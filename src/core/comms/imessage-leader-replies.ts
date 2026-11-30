@@ -14,6 +14,9 @@
  *     already seen (`baseline`), so old history is never texted out.
  *   - A reply is claimed (`pending`) before the send, so a crash cannot cause a
  *     second text. A failed send writes `failed`, which frees it for a retry.
+ *   - The dedupe read fails closed on a damaged ledger: a torn or off-contract
+ *     row errors the pass rather than claiming on partial coverage and risking
+ *     a second text.
  *   - The ledger stores a hash of the reply, never its text.
  *   - A live pass holds leader-replies.lock, so the CLI poll and the sidecar
  *     worker can never read the same ledger state and text a reply twice.
@@ -34,6 +37,9 @@ const MAX_TEXT_CHARS = 1500;
 const LEDGER_MAX_BYTES = 1024 * 1024;
 const LEDGER_FILE = 'leader-sent.jsonl';
 const LOCK_FILE = 'leader-replies.lock';
+/** The writer's hash shapes: replyTextHash's sha256 hex, or the 'start' ledger-creation marker. */
+const HASH_RE = /^[a-f0-9]{64}$/;
+const STATUSES = new Set(['pending', 'sent', 'failed', 'baseline']);
 
 type LedgerStatus = 'pending' | 'sent' | 'failed' | 'baseline';
 
@@ -64,18 +70,35 @@ function ledgerPath(runsDir?: string): string {
   return join(imessageStateDir(runsDir), LEDGER_FILE);
 }
 
-/** Hashes already claimed. The last line for a hash wins, so `failed` re-opens it. */
+/**
+ * Hashes already claimed. The last line for a hash wins, so `failed`
+ * re-opens it. Fails closed on anything but a clean fold — unreadable,
+ * oversize or damaged rows alike: a skipped row could be the recorded
+ * claim keeping a reply from being texted twice, so partial coverage must
+ * never pass as complete. Rows count only under the writer's own
+ * `{at, hash, status}` contract — the same one the ledger read and the
+ * improve backlog count skipped rows against.
+ */
 function readClaimed(runsDir?: string): Set<string> | null {
   const file = ledgerPath(runsDir);
   if (!existsSync(file)) return null;
   const state = new Map<string, LedgerStatus>();
   const read = readPrivateFileCapped(file, LEDGER_MAX_BYTES);
-  if (!read || read.truncated) throw new Error('ledger unreadable'); // fail closed: never resend on a bad ledger
+  if (!read || read.truncated) throw new Error('ledger unreadable');
   for (const line of read.text.split('\n')) {
-    try {
-      const row = JSON.parse(line) as { hash?: unknown; status?: unknown };
-      if (typeof row.hash === 'string' && typeof row.status === 'string') state.set(row.hash, row.status as LedgerStatus);
-    } catch { /* skip a torn line */ }
+    const trimmed = line.trim();
+    if (trimmed === '') continue;
+    let value: unknown;
+    try { value = JSON.parse(trimmed); } catch { throw new Error('ledger unreadable'); }
+    if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new Error('ledger unreadable');
+    const row = value as Record<string, unknown>;
+    const atMs = typeof row['at'] === 'string' ? Date.parse(row['at']) : NaN;
+    const hash = row['hash'];
+    const status = row['status'];
+    if (!Number.isFinite(atMs) || typeof hash !== 'string' ||
+      (hash !== 'start' && !HASH_RE.test(hash)) ||
+      typeof status !== 'string' || !STATUSES.has(status)) throw new Error('ledger unreadable');
+    state.set(hash, status as LedgerStatus);
   }
   return new Set([...state].filter(([, status]) => status !== 'failed').map(([hash]) => hash));
 }

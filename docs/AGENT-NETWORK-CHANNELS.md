@@ -53,14 +53,19 @@ shared send policy. See [the Slack bridge section](AGENT-NETWORK.md#slack-bridge
 for scopes, host credential injection, authenticated `probe`/`run` commands and uncertain-send reconciliation. Configuration readiness is not live health.
 
 The following commands inspect the channel contract. `bus` and `handoff` have
-registered local adapters. `channels test bus` and `channels test handoff`
-record one probe envelope in the private bus store and return `sent` when the
-store accepts it. They stop when the kill switch is on or communications are
-paused. Every other channel stays refused until an adapter is registered. No
-command contacts the network.
+registered local adapters. `channels list` reports each adapter's registration
+and its health verdict — `ok`, `down` or `unknown`, never guessed — read
+against the bus store `--root` names (the default store without it), the same
+verdict `agents bus status` reports; an unregistered channel's health stays
+`unknown`. `channels test bus` and `channels test handoff` record one probe
+envelope in the private bus store and return `sent` when the store accepts it.
+They stop when the kill switch is on or communications are paused. Every other
+channel stays refused until an adapter is registered. No command contacts the
+network.
 
 ```sh
 phm agents bus channels list --json
+phm agents bus channels list --root /abs/fleet-root --json
 phm agents bus channels test bus --json
 phm agents bus channels test email --json
 ```

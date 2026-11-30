@@ -106,7 +106,7 @@ describe('fleet_bus_show reader', () => {
       job: { jobId: 'RQ-9', feed: 'ok', job: null },
       wakeHint: { to: 'agent:holder', statusId: 'st-1', jobId: 'RQ-9', status: 'done', detail: 'finished' },
     });
-    expect(result.message).toMatchObject({ cursor: 7, fromAgent: 'sender' });
+    expect(result).toMatchObject({ message: { cursor: 7, fromAgent: 'sender' } });
   });
 
   it.each([
@@ -118,7 +118,7 @@ describe('fleet_bus_show reader', () => {
     const read: typeof readBusEnvelopeById = () => lookup;
     const result = await readFleetBusShow(parseFleetBusShowArgs({ id: 'ghost' })!, { read });
     expect(result).toMatchObject({ status: lookup.status });
-    expect(result.message).toBeUndefined();
+    expect(result).not.toHaveProperty('message');
   });
 });
 
@@ -132,6 +132,7 @@ describe('fleet_bus_show MCP tool', () => {
       readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false,
     });
     expect(tool?.description).toContain('no caller root, path or cwd is accepted');
+    expect(tool?.description).toContain('untrusted data the caller interprets');
     expect(tool?.inputSchema).toMatchObject({ type: 'object', additionalProperties: false, required: ['id'] });
     expect(tool?.inputSchema.properties?.['id'])
       .toMatchObject({ type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$' });

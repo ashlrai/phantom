@@ -59,7 +59,7 @@ describe('Leader composer slash commands', () => {
     const { net, input } = await setup();
     fireEvent.change(input, { target: { value: 'hi' } });
     fireEvent.click(screen.getByRole('button', { name: 'Send' }));
-    await waitFor(() => expect(inboxPosts(net)).toEqual([{ url: inboxPath, body: { source: 'Phantom desktop', text: 'hi' } }]));
+    await waitFor(() => expect(inboxPosts(net)).toEqual([{ url: inboxPath, body: { source: 'Phantom desktop', text: 'hi', requestId: expect.stringMatching(/^req-/) } }]));
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
@@ -69,7 +69,7 @@ describe('Leader composer slash commands', () => {
     fireEvent.keyDown(input, { key: 'Enter', code: 'Enter' });
     expect(inboxPosts(net)).toEqual([]);
     fireEvent.click(screen.getByRole('button', { name: 'Send' }));
-    await waitFor(() => expect(inboxPosts(net)).toEqual([{ url: inboxPath, body: { source: 'Phantom desktop', text: '/unknown thing' } }]));
+    await waitFor(() => expect(inboxPosts(net)).toEqual([{ url: inboxPath, body: { source: 'Phantom desktop', text: '/unknown thing', requestId: expect.stringMatching(/^req-/) } }]));
   });
 
   it('shows hints while the draft starts with "/", Tab completes, /help answers locally', async () => {

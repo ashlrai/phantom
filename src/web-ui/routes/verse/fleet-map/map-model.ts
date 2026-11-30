@@ -94,7 +94,7 @@ export function narrowMapReplay(raw: unknown): MapReplay | null {
   return { schema: MAP_REPLAY_SCHEMA, version: 1, generatedAt: text(raw.generatedAt) ?? 'unknown', since: text(raw.since) ?? frames[0]!.from, until: text(raw.until) ?? frames.at(-1)!.at,
     stepSeconds: step, sources: { jobs: sources.jobs === 'available' ? 'available' : 'unknown', pools: sources.pools === 'available' ? 'available' : 'unknown',
       messages: sources.messages === 'available' || sources.messages === 'missing' ? sources.messages : 'unavailable' },
-    frames, gaps: (list(raw.gaps) ?? []).flatMap(gap => text(gap) ? [text(gap)!] : []) };
+    frames, gaps: (list(raw.gaps) ?? []).flatMap(gap => text(gap) ? [text(gap)!] : []), skipped: count(raw.skipped) ?? 0 };
 }
 export const MAP_REPLAY_API = '/api/verse/fleet/control/map-replay';
 /** Refreshed once a minute: frames are history, not a live feed. */

@@ -75,7 +75,14 @@ export async function readGapQueueInputs(runsDir: string, room: GapLaneRoom | nu
   const q = await readFleetQueue({ runsDir }).catch(() => null);
   const readyRows = q && q.sources.ready !== 'degraded' ? q.ready : null;
   const deadRows = room?.live && q ? q.byLane.filter(row => !room.live!.has(row.lane)).reduce((sum, row) => sum + row.ready, 0) : 0;
-  const parkedRows = (room?.stuck ?? 0) + deadRows;
+  // room.stuck sums each waiting lane's queued figure — the dispatcher's own
+  // per-lane count when status.json publishes one, which reads the raw lane
+  // column and includes rows the market would reject. readyRows and byLane
+  // come from the shared parser's market-resolved attribution, so the parked
+  // subtraction must use the same units or launchableRows miscounts exactly
+  // where preferred_lane overrides and market-dead rows live.
+  const stuckRows = room && q ? room.waiting.reduce((sum, w) => sum + (q.byLane.find(row => row.lane === w.lane)?.ready ?? 0), 0) : 0;
+  const parkedRows = stuckRows + deadRows;
   const launchableRows = readyRows === null ? null : Math.max(0, readyRows - parkedRows);
   return { readyRows, parkedRows, launchableRows, limit: DROP_JOB_QUEUE_LIMIT, lanesSource: room ? 'lane readings' : 'unavailable', full: launchableRows !== null && launchableRows >= DROP_JOB_QUEUE_LIMIT };
 }
@@ -193,7 +200,7 @@ const PROSE_NONE = /\b(?:no|none|nothing|zero|without any)\b[^.]{0,30}\b(?:gaps?
 export const PROSE_TITLE_MAX = 120;
 
 /** Pure: one candidate per sentence that names a gap in free prose (a job final message only). Headings and code are skipped. */
-export function extractProseGaps(text: string): { title: string; why: string }[] {
+function extractProseGaps(text: string): { title: string; why: string }[] {
   const found: { title: string; why: string }[] = [];
   let fenced = false;
   for (const line of text.split(/\r?\n/)) {
@@ -226,14 +233,14 @@ export function extractAllGaps(notes: string, finalMessage = ''): { title: strin
 }
 
 /** The last paragraph of a log tail: what the worker said when it finished. */
-export function finalMessageOf(tail: string): string {
+function finalMessageOf(tail: string): string {
   const paragraphs = tail.split(/\r?\n\s*\r?\n/).map(p => p.trim()).filter(Boolean);
   return paragraphs.length ? paragraphs[paragraphs.length - 1]! : '';
 }
 
 const STOP = new Set('a an the and or of to in on for is are be it its this that with without by from as at not yet still no'.split(' '));
 /** The stems of a title's words, stop words dropped; the basis for matching titles. */
-export function titleStems(title: string): string[] {
+function titleStems(title: string): string[] {
   const out = [...new Set(words(title).filter(w => !STOP.has(w)).map(w => stem(w).replace(/(?<=..)e$/, '')))].sort();
   return out;
 }

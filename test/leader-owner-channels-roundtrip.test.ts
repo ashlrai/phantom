@@ -62,7 +62,9 @@ type Intake = (ctx: ReturnType<typeof setup>, sender?: string) => Promise<unknow
 
 /** Each channel's real intake function, with the verified-Mason sender id overridable. */
 const INTAKE: Partial<Record<OwnerChannel, { sender: string; ingest: Intake }>> = {
-  desktop: { sender: 'local-owner', ingest: ctx => composeLeaderInbox(TEXT, ctx.runtime) },
+  // The desktop composer carries a client-minted request id, so a resent
+  // compose dedupes across the network route, the bus inbox and this thread.
+  desktop: { sender: 'local-owner', ingest: ctx => composeLeaderInbox(TEXT, ctx.runtime, 'req-owner-roundtrip-0001') },
   imessage: { sender: IMESSAGE, ingest: (ctx, s = IMESSAGE) => receiptLeaderChannel(channelEnvelope('imessage', s, 'imessage-dedupe-0001'), ctx.runtime) },
   telegram: { sender: TELEGRAM, ingest: (ctx, s = TELEGRAM) => receiptLeaderChannel(channelEnvelope('telegram', s, 'telegram-dedupe-0001'), ctx.runtime) },
   email: { sender: EMAIL, ingest: (ctx, s = EMAIL) => receiptLeaderChannel(channelEnvelope('email', s, 'email-dedupe-00001'), ctx.runtime) },
@@ -101,11 +103,8 @@ describe('owner channels round trip', () => {
       const inbound = () => readOwnerThread(ctx.thread).messages.filter(line => line.direction === 'inbound');
       expect(inbound()).toHaveLength(1);
       expect(inbound()[0]).toMatchObject({ channel, senderId: entry.sender, text: TEXT, direction: 'inbound' });
-      // composeLeaderInbox mints a fresh id per compose and takes no client key, so a desktop resend is a new message (see the todo below).
-      if (channel !== 'desktop') {
-        await entry.ingest(ctx);
-        expect(inbound()).toHaveLength(1);
-      }
+      await entry.ingest(ctx);
+      expect(inbound()).toHaveLength(1);
 
       const spy = spyTransports();
       const result = await sendOwnerReply({ text: 'Synthetic ack' }, { ...ctx.thread, transports: spy.transports });
@@ -121,7 +120,24 @@ describe('owner channels round trip', () => {
     });
   }
 
-  it.todo('desktop: a resent compose with the same id is deduped (composeLeaderInbox takes no idempotency key, every compose is a new message)');
+  it('desktop: a resent compose with the same request id is deduped, a changed text is a conflict, a bad id is refused', async () => {
+    const ctx = setup();
+    const first = await composeLeaderInbox(TEXT, ctx.runtime, 'req-desktop-dedupe-01');
+    expect(first).toMatchObject({ ok: true, duplicate: false });
+    const resend = await composeLeaderInbox(TEXT, ctx.runtime, 'req-desktop-dedupe-01');
+    expect(resend).toMatchObject({ ok: true, duplicate: true, id: first.ok ? first.id : undefined });
+    const inbound = () => readOwnerThread(ctx.thread).messages.filter(line => line.direction === 'inbound');
+    expect(inbound()).toHaveLength(1);
+
+    // The same id under different text is a conflict, never a silent second message.
+    const conflict = await composeLeaderInbox('Synthetic changed wording', ctx.runtime, 'req-desktop-dedupe-01');
+    expect(conflict).toMatchObject({ ok: false, status: 'refused' });
+    expect(inbound()).toHaveLength(1);
+
+    const bad = await composeLeaderInbox('Synthetic bad id', ctx.runtime, 'not a valid id!');
+    expect(bad).toMatchObject({ ok: false, reason: 'Invalid request id.', status: 'refused' });
+    expect(inbound()).toHaveLength(1);
+  });
 
   it('imessage: an unverified sender never enters the thread as Mason', async () => {
     const ctx = setup();

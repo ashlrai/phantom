@@ -15,10 +15,12 @@
  *        (core/routing/readiness.ts)
  *
  * NOTHING HERE SPENDS. Headroom is computed from the account collector's
- * existing readings (no probe is started), the preview runs the pure router,
- * and a policy change is a private file write. The preview is NOT logged as a
- * shadow decision: the log is for decisions the fleet would actually have
- * made, and an operator poking at the panel is not one.
+ * existing readings (no probe is started), the preview runs the pure router
+ * over the same learned seat evidence the fleet's route calls carry
+ * (learned-seat-evidence.ts, fail-closed to no penalty), and a policy change
+ * is a private file write. The preview is NOT logged as a shadow decision:
+ * the log is for decisions the fleet would actually have made, and an
+ * operator poking at the panel is not one.
  *
  * Security posture matches every Verse route: GETs sit behind the read-session
  * boundary in server.ts; the POST is 404 unless the server allows dispatch,
@@ -83,6 +85,10 @@ import {
   type BudgetView,
 } from './policy.js';
 import { routeSeat } from './router.js';
+import {
+  learnedSeatRouteEvidence,
+  type LearnedSeatRouteEvidence,
+} from './learned-seat-evidence.js';
 import { buildSchedulingView } from './scheduling.js';
 import { readRecordedScheduling } from './scheduling-cache.js';
 import { projectResetSpendingStatus } from './reset-spending.js';
@@ -156,6 +162,29 @@ export function setReadinessSourceForTest(source?: (cfg: AshlrConfig) => Promise
 /** Test hook: replace (or with no argument, restore) the capacity source; also resets caches. */
 export function setBudgetCapacitySourceForTest(source?: CapacitySource): void {
   setCapacitySourceForTest(source);
+}
+
+// ---------------------------------------------------------------------------
+// Learned seat evidence (injectable for tests)
+// ---------------------------------------------------------------------------
+
+type LearnedSeatEvidenceSource = (nowMs: number) => LearnedSeatRouteEvidence;
+
+/** The outcome-learning join every routeSeat caller shares; injectable for tests. */
+let learnedSeatEvidenceSource: LearnedSeatEvidenceSource = learnedSeatRouteEvidence;
+
+/** Test hook: replace (or with no argument, restore) the learned seat evidence source. */
+export function setLearnedSeatEvidenceSourceForTest(source?: LearnedSeatEvidenceSource): void {
+  learnedSeatEvidenceSource = source ?? learnedSeatRouteEvidence;
+}
+
+/** Fail-closed like the source itself: any failure means no penalty, never a broken route. */
+function learnedSeatEvidence(nowMs: number): LearnedSeatRouteEvidence {
+  try {
+    return learnedSeatEvidenceSource(nowMs);
+  } catch {
+    return { learnedPenalty: {} };
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -436,7 +465,8 @@ export const handleBudgetApi: ApiModule = async (ctx, req, res, path, method) =>
       }
       const policy = loadPolicyForPanel();
       const reading = await readCapacity(ctx.cfg);
-      sendJson(res, 200, routeSeat(request, reading.seats, policy, { nowMs: Date.now() }));
+      const nowMs = Date.now();
+      sendJson(res, 200, routeSeat(request, reading.seats, policy, { nowMs, ...learnedSeatEvidence(nowMs) }));
       return true;
     }
 
@@ -522,7 +552,8 @@ export async function routeSeatShadow(
 ): Promise<SeatDecision | null> {
   try {
     const reading = await readCapacity(cfg);
-    const decision = routeSeat(request, reading.seats, loadBudgetPolicy(), { nowMs: Date.now() });
+    const nowMs = Date.now();
+    const decision = routeSeat(request, reading.seats, loadBudgetPolicy(), { nowMs, ...learnedSeatEvidence(nowMs) });
     recordShadowDecision({ source, request, decision, actual: actual ?? null });
     return decision;
   } catch {

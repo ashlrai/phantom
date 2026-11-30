@@ -20,19 +20,26 @@ it('reports absent, empty, populated, unavailable and partial reads truthfully',
     const api = createFleetHandoffsApi({ runsDir: root, ...(fail ? { read: dir => readHandoffFiles(dir, readDir) } : {}) });
     let body = '';
     const res = { writeHead() { return this; }, end(text: string) { body = text; } } as unknown as ServerResponse;
-    await api({ cfg: {}, allowDispatch: true } as VerseApiContext, new PassThrough() as IncomingMessage, res, VERSE_FLEET_HANDOFFS_PATH, 'GET');
+    await api({ cfg: {}, allowDispatch: true } as VerseApiContext, new PassThrough() as unknown as IncomingMessage, res, VERSE_FLEET_HANDOFFS_PATH, 'GET');
     expect(body).not.toContain(root);
     expect(body).not.toContain('private path');
     return JSON.parse(body);
   }
   expect((await call()).state).toBe('absent');
+  expect((await call()).coverage).toEqual({ matched: 0, omitted: 0 });
   await mkdir(join(root, 'handoff', 'good'), { recursive: true });
   expect((await call()).handoffs).toEqual([]);
   await writeFile(join(root, 'handoff', 'good', 'note.md'), 'retained context');
-  expect((await call()).handoffs[0].preview).toBe('retained context');
-  expect((await call('handoff')).state).toBe('unavailable');
+  const populated = await call();
+  expect(populated.handoffs[0].preview).toBe('retained context');
+  expect(populated.coverage).toEqual({ matched: 1, omitted: 0 });
+  const unavailable = await call('handoff');
+  expect(unavailable.state).toBe('unavailable');
+  expect(unavailable.coverage).toEqual({ matched: null, omitted: null });
   await mkdir(join(root, 'handoff', 'bad'));
   const partial = await call('bad');
   expect(partial.state).toBe('partial');
   expect(partial.handoffs).toHaveLength(1);
+  // A folder that cannot be enumerated makes the total unknown, never a floor.
+  expect(partial.coverage).toEqual({ matched: null, omitted: null });
 });

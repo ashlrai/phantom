@@ -28,11 +28,11 @@ import type {
 import { resolveEngineSpec } from '../run/engine-registry.js';
 
 export const EXECUTION_IDENTITY_V1_SCHEMA_VERSION = 1 as const;
-export const EXECUTION_IDENTITY_V1_MAX_IDENTITIES = 32;
-export const EXECUTION_IDENTITY_V1_MAX_CONCURRENT = 32;
+const EXECUTION_IDENTITY_V1_MAX_IDENTITIES = 32;
+const EXECUTION_IDENTITY_V1_MAX_CONCURRENT = 32;
 export const EXECUTION_IDENTITY_V1_OBSERVATION_MAX_AGE_MS = 5 * 60_000;
 export const EXECUTION_IDENTITY_V1_MAX_FUTURE_SKEW_MS = 60_000;
-export const EXECUTION_IDENTITY_V1_MAX_BACKOFF_MS = 24 * 60 * 60_000;
+const EXECUTION_IDENTITY_V1_MAX_BACKOFF_MS = 24 * 60 * 60_000;
 const PRIVATE_STORE_MAX_BYTES = 64 * 1024;
 
 const IDENTITY_REF_RE = /^eid_[0-9a-f]{32}$/;
@@ -97,12 +97,12 @@ export type ExecutionIdentityResourceReasonV1 =
   | 'backoff-provider-refused'
   | 'backoff-transport-error';
 
-export type ExecutionIdentityBackoffReasonV1 =
+type ExecutionIdentityBackoffReasonV1 =
   | 'rate-limited'
   | 'provider-refused'
   | 'transport-error';
 
-export interface ExecutionIdentityResourceObservationV1 {
+interface ExecutionIdentityResourceObservationV1 {
   identityRef: ExecutionIdentityRefV1;
   state: 'open' | 'near' | 'exhausted' | 'unreachable';
   availableSlots: number;
@@ -196,17 +196,24 @@ function record(value: unknown): Record<string, unknown> | null {
     : null;
 }
 
-function exactKeys(value: Record<string, unknown>, keys: readonly string[]): boolean {
-  const actual = Object.keys(value).sort();
-  const expected = [...keys].sort();
-  return actual.length === expected.length && actual.every((key, index) => key === expected[index]);
+export function exactKeys(
+  value: Record<string, unknown>,
+  keys: readonly string[] | ReadonlySet<string>,
+): boolean {
+  const actual = Object.keys(value);
+  if (keys instanceof Set) {
+    return actual.length === keys.size && actual.every((key) => keys.has(key));
+  }
+  const sortedActual = actual.sort();
+  const expected = [...(keys as readonly string[])].sort();
+  return sortedActual.length === expected.length && sortedActual.every((key, index) => key === expected[index]);
 }
 
-function sha256(domain: string, value: string): `sha256:${string}` {
+export function sha256(domain: string, value: string): `sha256:${string}` {
   return `sha256:${createHash('sha256').update(domain, 'utf8').update('\0').update(value, 'utf8').digest('hex')}`;
 }
 
-function canonicalJson(value: unknown): string {
+export function canonicalJson(value: unknown): string {
   if (value === null || typeof value !== 'object') return JSON.stringify(value);
   if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
   const row = value as Record<string, unknown>;
@@ -224,7 +231,7 @@ export function digestExecutionIdentityModelResourcesV1(
   return sha256(MODEL_RESOURCE_DIGEST_DOMAIN, canonicalJson({ sourceState, resources: sorted }));
 }
 
-export function isExecutionIdentityRefV1(value: unknown): value is ExecutionIdentityRefV1 {
+function isExecutionIdentityRefV1(value: unknown): value is ExecutionIdentityRefV1 {
   return typeof value === 'string' && IDENTITY_REF_RE.test(value);
 }
 
@@ -236,11 +243,11 @@ export function digestExecutionIdentityRefV1(value: unknown): ExecutionIdentityD
   return isExecutionIdentityRefV1(value) ? sha256(IDENTITY_DIGEST_DOMAIN, value) : null;
 }
 
-export function executionIdentityPrivateStorePathV1(): string {
+function executionIdentityPrivateStorePathV1(): string {
   return join(homedir(), '.ashlr', 'private', 'execution-identities-v1.json');
 }
 
-function canonicalTimestamp(value: unknown): value is string {
+export function canonicalTimestamp(value: unknown): value is string {
   if (typeof value !== 'string' || value.length > 40) return false;
   const ms = Date.parse(value);
   return Number.isFinite(ms) && new Date(ms).toISOString() === value;

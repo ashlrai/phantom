@@ -23,7 +23,11 @@ has its model, repo, state, when it last spoke, its last message, PR and the
 computer it runs on. A session with no output for 10 minutes is marked quiet,
 and finished sessions stay for an hour. Narrow it with `--lane <lane>`,
 `--repo <repo>` or `--live` (running only), and add `--json` for the
-`fleet.live-sessions.v1` document. The desktop Sessions pane shows the same tree.
+`fleet.live-sessions.v1` document. `--frame <cli>` (claude, codex, devin,
+cursor or grok) prints the same read as one bounded block marked untrusted
+under BEGIN/END UNTRUSTED AGENT SESSION TRANSCRIPT markers — the same frame
+the bus reads produce, under its own markers — with `--json` carrying it as
+`framed` beside the projection. The desktop Sessions pane shows the same tree.
 
 The leader's row shows what the leader last told you and when. It reads
 `idle` while its last planning pass is under two hours old; with an older
@@ -170,6 +174,23 @@ filter, ↑ and ↓ (or `j` and `k`) to move between sessions, Enter to open one
 the Worker log, and Esc to clear the typed filter. Narrowing happens in the
 window only; it sends no request and changes nothing for agents.
 
+A row above the conversation narrows it. **Everything**, **Messages** and
+**Work** each carry the number of entries they would show. Messages are the
+words exchanged: the brief, what you wrote, where it was routed, the Leader's
+replies, bus messages, and the session's notes and latest line. Work is
+everything else on record: steps, commands, changed files, output and the
+requests made of its job. The find box keeps only the entries whose label or
+text holds every word you type, and the three counts follow it, so you can see
+where the hits are before choosing. While anything is hidden the row says how
+many entries are shown, such as "3 of 41 shown", and **Show everything**
+brings the rest back. From anywhere in the conversation but a text field,
+press `/` to type in the find box and `1`, `2` or `3` to choose the view;
+Escape in the find box clears the words, and pressed again hands the keyboard
+back to the conversation. The view you choose is kept in this browser for
+every conversation; find words are not kept. Narrowing hides entries of the
+read already made and requests nothing, so it does not search anything the
+read left out, and a narrowed conversation is not counted as read to its end.
+
 To see what one session is doing right now, run `phm sessions tail <id>`
 with the job id from the tree. It prints the session's lane, model, start and
 PR, then its last 200 log lines (`--lines N`, 1 to 200); `--follow` streams
@@ -192,7 +213,10 @@ the tree. It shows up to 40 sessions, running ones before ended ones, and
 says how many it left out and of which kind ("12 more sessions not shown (12
 ended)"). `--json`
 prints `fleet.session-threads.v1`; when the session list cannot be read it
-says so and exits 1 instead of printing an empty list. See
+says so and exits 1 instead of printing an empty list. `--frame <cli>` prints
+the same read as one bounded block marked untrusted under BEGIN/END
+UNTRUSTED AGENT SESSION TRANSCRIPT markers, with `--json` carrying it as
+`framed` beside the projection. See
 [session threads](FLEET-API.md#session-threads).
 
 The console's Conversations pane puts every session on one screen. Each
@@ -297,11 +321,20 @@ sessions past the 40 on screen (a search reads up to 120). It keeps the lane,
 repo and "Running only" you narrowed to. A session listed with no line holds
 the words in its id, lane, repo or summary. Click a result, or press Down
 from the find box and Enter, to open that conversation; arrow keys move
-between results and go on to the cards after the last one. A word needs two
+between results and go on to the cards after the last one. A result with
+lines opens at the newest line shown, and clicking a line opens at that line.
+The conversation is then read with its earlier entries, the entry is ringed
+and scrolled to the middle, and the words are marked in every entry that
+holds them. A bar under the header says which entry you are at ("entry 2 of
+7"); `,` goes to the earlier one and `.` to the later one, and "Done" drops
+the marks and leaves you where you are. If the line has left the records the
+bar says so and you are at the newest entry that holds the words. A word needs two
 letters. If the search cannot be read the list says why and the cards are
 still filtered. From a terminal, `phm sessions find <words>` prints the same
 results; add `--json` for the document described under
-[session find](FLEET-API.md#session-find).
+[session find](FLEET-API.md#session-find), or `--frame <cli>` for the same
+read as one bounded block marked untrusted under BEGIN/END UNTRUSTED AGENT
+SESSION TRANSCRIPT markers.
 
 The pane opens the way you left it: the words in the find box and the lane,
 repo and "Running only" you narrowed to are kept in this browser, across a
@@ -379,7 +412,10 @@ session speaking and `-` is a recorded step, which includes each pause,
 resume, stop or move asked of its job with what became of it. The summary is assembled from the
 records, not written by a model. A "To write to it" line near the end says
 where a message to that session goes, or why none can be sent. `--json` prints `fleet.session-thread.v1`;
-an unknown id exits 2. See [session thread](FLEET-API.md#session-thread).
+an unknown id exits 2. `--frame <cli>` prints the same read as one bounded
+block marked untrusted under BEGIN/END UNTRUSTED AGENT SESSION TRANSCRIPT
+markers, with `--json` carrying it as `framed` beside the projection. See
+[session thread](FLEET-API.md#session-thread).
 
 The thread shows the newest few of each record. When earlier ones exist it
 ends with a note naming the command that shows them:

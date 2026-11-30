@@ -25,6 +25,7 @@ export const SSE_EVENT_NAMES = [
   'fleet-activity-observation',
   'snapshot',
   'leader-thread',
+  'fleet-board',
   'session-expired',
 ] as const;
 export type SseEventName = (typeof SSE_EVENT_NAMES)[number];
@@ -62,6 +63,11 @@ const EVENT_TO_CACHE_KEYS: Record<SseEventName, string[]> = {
   // projection advances alongside the server's general snapshot signal.
   snapshot: ['dashboard-snapshot', 'agent-os-snapshot'],
   'leader-thread': [],
+  // The Leader rewrites coordination/leader-board.json once per tick; the
+  // server pushes this invalidation (never the board) when its digest moves,
+  // so a mounted FleetBoardPane refetches /api/fleet/board instead of waiting
+  // out its visibility-gated poll.
+  'fleet-board': ['fleet-board'],
   'session-expired': [],
 };
 

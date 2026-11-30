@@ -129,8 +129,8 @@ export interface LaneHeld {
   next_step: string;
 }
 
-/** One `<job>.launch` file: first line and modified time (ms). */
-export interface LaunchFile { job: string; firstLine: string; atMs: number }
+/** One `<job>.launch` file: its verdict line and modified time (ms). */
+export interface LaunchFile { job: string; verdict: string; atMs: number }
 
 export interface LaneHeldInput {
   launches: readonly LaunchFile[];
@@ -160,18 +160,18 @@ const laneName = (lane: string): string => { const w = lane.split(/[-_.]/)[0] ||
 export function summarizeLaneHeld(input: LaneHeldInput): Map<string, LaneHeld> {
   const byLane = new Map<string, LaunchFile[]>();
   for (const launch of input.launches) {
-    if (!launch.firstLine.trim() || launch.atMs > input.now || input.now - launch.atMs > HELD_LOOKBACK_MS) continue;
+    if (!launch.verdict.trim() || launch.atMs > input.now || input.now - launch.atMs > HELD_LOOKBACK_MS) continue;
     const lane = input.laneOf(launch.job);
     if (lane) byLane.set(lane, [...(byLane.get(lane) ?? []), launch]);
   }
   const out = new Map<string, LaneHeld>();
   for (const [lane, files] of byLane) {
     files.sort((a, b) => b.atMs - a.atMs || a.job.localeCompare(b.job)); // newest first
-    const held1h = files.filter(f => isHeld(f.firstLine) && input.now - f.atMs <= HOUR_MS).length;
-    if (held1h === 0 || !isHeld(files[0]!.firstLine)) continue; // The newest launch went through: not held now.
+    const held1h = files.filter(f => isHeld(f.verdict) && input.now - f.atMs <= HOUR_MS).length;
+    if (held1h === 0 || !isHeld(files[0]!.verdict)) continue; // The newest launch went through: not held now.
     let since = files[0]!.atMs;
-    for (const f of files) { if (!isHeld(f.firstLine)) break; since = f.atMs; }
-    const line = files[0]!.firstLine.trim();
+    for (const f of files) { if (!isHeld(f.verdict)) break; since = f.atMs; }
+    const line = files[0]!.verdict.trim();
     const observed = input.meterObservedAt(lane);
     const meterAgeH = observed === null || observed > input.now ? null : Math.round((input.now - observed) / HOUR_MS * 10) / 10;
     const stale = STALE_READING.test(line);

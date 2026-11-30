@@ -27,7 +27,7 @@ describe('buildMapReplay', () => {
   const replay = buildMapReplay({ entries: ENTRIES, bus: bus([receipt('claude', 'RQ-BBB', T(11, 32))]), since: SINCE, now: NOW, stepMs: STEP });
 
   it('has the stable schema, one frame per step, oldest first', () => {
-    expect(Object.keys(replay)).toEqual(['schema', 'version', 'generatedAt', 'since', 'until', 'stepSeconds', 'sources', 'frames', 'gaps']);
+    expect(Object.keys(replay)).toEqual(['schema', 'version', 'generatedAt', 'since', 'until', 'stepSeconds', 'sources', 'frames', 'gaps', 'skipped']);
     expect(replay).toMatchObject({ schema: MAP_REPLAY_SCHEMA, version: 1, stepSeconds: 900, sources: { jobs: 'available', messages: 'available', pools: 'unknown' }, gaps: ['Pools unknown: no pool usage history has been recorded.'] });
     // New frame fields are appended, so `fleet.map-replay.v1` readers of the older keys keep working.
     expect(Object.keys(replay.frames[0]!)).toEqual(['from', 'at', 'state', 'running', 'launched', 'prsOpened', 'merged', 'messages', 'lanes', 'pools']);
@@ -77,6 +77,20 @@ describe('buildMapReplay', () => {
 
   it('is deterministic', () => {
     expect(JSON.stringify(buildMapReplay({ entries: [...ENTRIES].reverse(), bus: bus([receipt('claude', 'RQ-BBB', T(11, 32))]), since: SINCE, now: NOW, stepMs: STEP }))).toBe(JSON.stringify(replay));
+  });
+
+  it('reports the damaged bus rows the message scan skipped, the way every sibling bus read does', () => {
+    const damaged = buildMapReplay({ entries: ENTRIES, since: SINCE, now: NOW, stepMs: STEP,
+      bus: { source: 'available', rows: [receipt('claude', 'RQ-BBB', T(11, 32))], skipped: 2 } });
+    expect(damaged.skipped).toBe(2);
+    expect(damaged.gaps).toContain('Some message lines may be missing: 2 damaged bus records were skipped while reading the agent bus.');
+    expect(formatMapReplayText(damaged)).toContain('2 damaged bus records were skipped');
+    // A clean scan and an unreadable store report the same honest zero: nothing was skipped.
+    for (const clean of [bus([]), bus([], 'unavailable')]) {
+      const none = buildMapReplay({ entries: ENTRIES, bus: clean, since: SINCE, now: NOW, stepMs: STEP });
+      expect(none.skipped).toBe(0);
+      expect(none.gaps.some(gap => gap.includes('damaged bus record'))).toBe(false);
+    }
   });
 });
 
