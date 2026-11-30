@@ -11,7 +11,7 @@ const master = 'a'.repeat(40), head = 'b'.repeat(40), merged = 'c'.repeat(40), s
 const dirs: string[] = [];
 afterEach(() => dirs.splice(0).forEach(d => rmSync(d, { recursive: true, force: true })));
 
-function github(options: { count?: number; sameHead?: boolean; touched?: string; pass?: boolean; stale?: boolean; unknown?: boolean; unreadable?: boolean; imports?: string; merged?: boolean; web?: boolean; suite?: boolean; tsc?: boolean; tap?: boolean; docs?: boolean; generated?: boolean; digest?: boolean; version?: boolean; perf?: boolean; audit?: boolean; auditOsv?: boolean; pack?: boolean; trust?: boolean | 'broker' | 'fmt' | 'test'; trustGate?: boolean; script?: boolean; fastSelect?: boolean; fastRun?: boolean; osPaths?: boolean; docsMd?: boolean; opsWorkflows?: boolean; install?: boolean; installSmoke?: boolean; membench?: boolean; lint?: boolean; lintTestFile?: boolean; realio?: boolean; verse?: boolean; flaky?: boolean; gate?: boolean; gateEvidence?: 'fail' | 'pass'; bound?: boolean; boundHead?: string; checkoutRef?: 'self' | 'other' | 'branch' | 'mixed' | 'twice' | 'envonly' | 'unpinned'; filePass?: boolean; firstPaint?: boolean; firstPaintGate?: boolean; runner?: boolean; rust?: boolean | 'broker' | 'fmt' | 'test'; build?: boolean; buildHelper?: boolean; smoke?: boolean; unittest?: boolean; poolBridge?: boolean; recover?: boolean; preflight?: boolean; masterFixture?: string; tree?: { path: string; type?: string; mode?: string }[]; treeError?: boolean; treeTruncated?: boolean; contents?: Record<string, string>; contentsMiss?: 'error'; contentsError?: string[]; masterJobConclusion?: string; prJobConclusion?: string; extraMasterJob?: string; extraPrJob?: string; osGate?: boolean; runConclusion?: string; masterRunConclusion?: string; masterEvent?: string; prEvent?: string; noJobs?: boolean } = {}) {
+function github(options: { count?: number; sameHead?: boolean; touched?: string; pass?: boolean; stale?: boolean; unknown?: boolean; unreadable?: boolean; imports?: string; merged?: boolean; web?: boolean; suite?: boolean; tsc?: boolean; tap?: boolean; docs?: boolean; generated?: boolean; digest?: boolean; version?: boolean; perf?: boolean; audit?: boolean; auditOsv?: boolean; pack?: boolean; trust?: boolean | 'broker' | 'fmt' | 'test'; trustGate?: boolean; script?: boolean; fastSelect?: boolean; fastRun?: boolean; osPaths?: boolean; docsMd?: boolean; opsWorkflows?: boolean; install?: boolean; installSmoke?: boolean; membench?: boolean; lint?: boolean; lintTestFile?: boolean; realio?: boolean; verse?: boolean; flaky?: boolean; gate?: boolean; gateEvidence?: 'fail' | 'pass'; bound?: boolean; boundHead?: string; checkoutRef?: 'self' | 'other' | 'branch' | 'mixed' | 'twice' | 'envonly' | 'unpinned'; filePass?: boolean; firstPaint?: boolean; firstPaintGate?: boolean; runner?: boolean; qualification?: boolean; rust?: boolean | 'broker' | 'fmt' | 'test'; build?: boolean; buildHelper?: boolean; smoke?: boolean; unittest?: boolean; poolBridge?: boolean; recover?: boolean; preflight?: boolean; masterFixture?: string; tree?: { path: string; type?: string; mode?: string }[]; treeError?: boolean; treeTruncated?: boolean; contents?: Record<string, string>; contentsMiss?: 'error'; contentsError?: string[]; masterJobConclusion?: string; prJobConclusion?: string; extraMasterJob?: string; extraPrJob?: string; osGate?: boolean; runConclusion?: string; masterRunConclusion?: string; masterEvent?: string; prEvent?: string; noJobs?: boolean } = {}) {
   const calls: string[][] = [];
   const gh: CloudGh = async args => {
     calls.push(args);
@@ -90,7 +90,7 @@ function github(options: { count?: number; sameHead?: boolean; touched?: string;
         ].join('\n'));
       }
       const isMaster = endpoint.includes('/jobs/10/') || endpoint.includes('/jobs/30/');
-      const name = options.unknown && !isMaster ? 'unknown' : isMaster && options.masterFixture !== undefined ? options.masterFixture : isMaster && options.pass ? (options.filePass ? 'pass-file' : options.web ? 'web-pass' : 'pass') : options.suite ? 'suite-shared' : options.tsc ? 'tsc-shared' : options.tap ? 'tap-shared' : options.docs ? 'docs-shared' : options.generated ? 'generated-shared' : options.digest ? 'digest-shared' : options.version ? 'version-shared' : options.perf ? 'perf-shared' : options.audit ? 'audit-shared' : options.auditOsv ? 'audit-osv' : options.pack ? 'pack-shared' : options.trust ? 'trust-shared' : options.trustGate ? 'trust-gate-shared' : options.fastSelect ? 'script-fast-select' : options.fastRun ? 'script-fast-run' : options.osPaths ? 'script-os-paths' : options.docsMd ? 'docs-md-shared' : options.opsWorkflows ? 'ops-workflows' : options.install ? 'install-shared' : options.installSmoke ? 'install-smoke-shared' : options.script ? 'script-shared' : options.membench ? 'membench-shared' : options.lint ? 'lint-shared' : options.lintTestFile ? 'lint-test-file' : options.realio ? 'realio-shared' : options.verse ? 'verse-shared' : options.flaky ? 'flaky-shared' : options.firstPaint ? 'firstpaint-shared' : options.firstPaintGate ? 'firstpaint-gate' : options.runner ? 'runner-shared' : options.rust === true ? 'rust-shared' : typeof options.rust === 'string' ? `rust-${options.rust}` : options.buildHelper ? 'build-helper-shared' : options.build ? 'build-shared' : options.smoke ? 'companion-smoke' : options.unittest ? 'unittest-shared' : options.poolBridge ? 'pool-bridge-shared' : options.recover ? 'unrelated-recover' : options.preflight ? 'preflight-reds' : options.web ? 'web-shared' : 'shared';
+      const name = options.unknown && !isMaster ? 'unknown' : isMaster && options.masterFixture !== undefined ? options.masterFixture : isMaster && options.pass ? (options.filePass ? 'pass-file' : options.web ? 'web-pass' : 'pass') : options.suite ? 'suite-shared' : options.tsc ? 'tsc-shared' : options.tap ? 'tap-shared' : options.docs ? 'docs-shared' : options.generated ? 'generated-shared' : options.digest ? 'digest-shared' : options.version ? 'version-shared' : options.perf ? 'perf-shared' : options.audit ? 'audit-shared' : options.auditOsv ? 'audit-osv' : options.pack ? 'pack-shared' : options.trust ? 'trust-shared' : options.trustGate ? 'trust-gate-shared' : options.fastSelect ? 'script-fast-select' : options.fastRun ? 'script-fast-run' : options.osPaths ? 'script-os-paths' : options.docsMd ? 'docs-md-shared' : options.opsWorkflows ? 'ops-workflows' : options.install ? 'install-shared' : options.installSmoke ? 'install-smoke-shared' : options.script ? 'script-shared' : options.membench ? 'membench-shared' : options.lint ? 'lint-shared' : options.lintTestFile ? 'lint-test-file' : options.realio ? 'realio-shared' : options.verse ? 'verse-shared' : options.flaky ? 'flaky-shared' : options.firstPaint ? 'firstpaint-shared' : options.firstPaintGate ? 'firstpaint-gate' : options.runner ? 'runner-shared' : options.qualification ? 'qualification-lane-shared' : options.rust === true ? 'rust-shared' : typeof options.rust === 'string' ? `rust-${options.rust}` : options.buildHelper ? 'build-helper-shared' : options.build ? 'build-shared' : options.smoke ? 'companion-smoke' : options.unittest ? 'unittest-shared' : options.poolBridge ? 'pool-bridge-shared' : options.recover ? 'unrelated-recover' : options.preflight ? 'preflight-reds' : options.web ? 'web-shared' : 'shared';
       const sha = isMaster ? master : prHead;
       let prefix: string;
       if (options.checkoutRef !== undefined) {
@@ -3183,6 +3183,83 @@ describe('CI baseline evidence', () => {
     }
     // The PR-observed vitest failure keeps its richer evidence group.
     expect(report.groups.find(g => g.file === 'test/example.test.ts')).toMatchObject({ prs: [1, 2] });
+  });
+
+  it('parses qualification-lane verdicts and leaves companion-owned failures to their parsers', () => {
+    // ci-qualification-lane.mjs wraps the web/general/isolated vitest
+    // lanes: its own integrity verdicts (report shape, source identity,
+    // case totals) are the step's only output when they fire, while inner
+    // runner watchdogs and flaky-case verdicts belong to their parsers.
+    const failures = parseBaselineFailures(fixture('qualification-lane-shared'), 'owner/repo');
+    expect(failures.map(f => f.testId)).toEqual([
+      '.github/scripts/ci-qualification-lane.mjs > (qualification-lane)',
+      'test/example.test.ts > owner status reports delivery',
+      'scripts/test-ci.mjs > (test-ci)',
+    ]);
+    expect(failures[0]).toMatchObject({ file: '.github/scripts/ci-qualification-lane.mjs', names: '(qualification-lane)' });
+    expect(failures[0]?.excerpt).toContain('Vitest case totals disagree');
+    // Three lane steps failed but only the integrity verdict groups under
+    // the gate: the watchdog and flaky steps were suppressed.
+    expect(failures.filter(f => f.names === '(qualification-lane)')).toHaveLength(1);
+    // Timestamped job-log lines parse identically.
+    const stamped = fixture('qualification-lane-shared').split('\n').map(l => `2026-01-01T00:00:00.0000000Z ${l}`).join('\n');
+    expect(parseBaselineFailures(stamped, 'owner/repo').map(f => f.testId)).toEqual(failures.map(f => f.testId));
+  });
+  it('groups qualification-lane verdicts and attributes their closed input sets', async () => {
+    const report = await analyzeCiBaseline('owner/repo', github({ qualification: true }).gh);
+    expect(report.freshness.map(p => p.state)).toEqual(['fresh', 'fresh']);
+    expect(report.groups.map(g => g.testId)).toEqual([
+      '.github/scripts/ci-qualification-lane.mjs > (qualification-lane)',
+      'scripts/test-ci.mjs > (test-ci)',
+      'test/example.test.ts > owner status reports delivery',
+    ]);
+    for (const group of report.groups) {
+      expect(group).toMatchObject({ classification: 'shared-baseline', action: 'queue-master-fix', master: 'fail', prs: [1, 2] });
+      expect(group.brief).toContain(group.testId);
+    }
+    // The lane script, its ci.yml step and the report-shaping runner
+    // surface are pr-caused for the gate identity; the spawned runner
+    // keeps its own (test-ci) attribution.
+    for (const [touched, id] of [
+      ['.github/scripts/ci-qualification-lane.mjs', '.github/scripts/ci-qualification-lane.mjs > (qualification-lane)'],
+      ['.github/workflows/ci.yml', '.github/scripts/ci-qualification-lane.mjs > (qualification-lane)'],
+      ['vitest.config.web.ts', '.github/scripts/ci-qualification-lane.mjs > (qualification-lane)'],
+      ['scripts/test-ci-sharded.mjs', '.github/scripts/ci-qualification-lane.mjs > (qualification-lane)'],
+      ['scripts/test-ci.mjs', 'scripts/test-ci.mjs > (test-ci)'],
+      ['vitest.config.ts', 'scripts/test-ci.mjs > (test-ci)'],
+    ] as const) {
+      const caused = await analyzeCiBaseline('owner/repo', github({ qualification: true, touched }).gh);
+      const byId = new Map(caused.groups.map(g => [g.testId, g.action]));
+      expect(byId.get(id), touched).toBe('pr-caused');
+    }
+    // Unrelated changes and the flaky case's own file stay unattributed
+    // for the gate and runner identities.
+    for (const touched of ['docs/README.md', 'src/core/status.ts', 'test/example.test.ts']) {
+      const shared = await analyzeCiBaseline('owner/repo', github({ qualification: true, touched }).gh);
+      const byId = new Map(shared.groups.map(g => [g.testId, g.action]));
+      expect(byId.get('.github/scripts/ci-qualification-lane.mjs > (qualification-lane)'), touched).toBe('queue-master-fix');
+      expect(byId.get('scripts/test-ci.mjs > (test-ci)'), touched).toBe('queue-master-fix');
+    }
+    // Parenthesized gate and runner identities can never resolve through
+    // a vitest pass line: a singleton unaffected failure stays unknown.
+    // The flaky verdict names a real test, so master's green module
+    // resolves that one to probable-flake/rerun-failed instead.
+    const singleton = await analyzeCiBaseline('owner/repo', github({ qualification: true, count: 1, pass: true, filePass: true }).gh);
+    const singletonById = new Map(singleton.groups.map(g => [g.testId, g]));
+    expect(singletonById.get('.github/scripts/ci-qualification-lane.mjs > (qualification-lane)')).toMatchObject({ classification: 'unknown', action: 'unknown' });
+    expect(singletonById.get('scripts/test-ci.mjs > (test-ci)')).toMatchObject({ classification: 'unknown', action: 'unknown' });
+    expect(singletonById.get('test/example.test.ts > owner status reports delivery')).toMatchObject({ classification: 'probable-flake', action: 'rerun-failed', master: 'pass' });
+  });
+  it('keeps unrecognized native path/lifecycle output unparsed', () => {
+    for (const line of [
+      '[native-path-lifecycle] aggregate hard-runtime-cap reached after soon',
+      'native-path-lifecycle aggregate hard-runtime-cap reached after 900000ms',
+      '[native-path-lifecycle] invalid native path/lifecycle test manifest',
+      'invalid native path lifecycle test manifest',
+      'Usage: test-native-path-lifecycle.mjs',
+    ]) {
+      expect(parseBaselineFailures(line, 'owner/repo'), line).toEqual([]);
+    }
   });
   it('parses companion-smoke FAIL rows as gate failures', () => {
     // The scheduled companion-smoke workflow prints one
