@@ -458,6 +458,48 @@ describe('A9 — a SeatRouter shadow beside master\'s real dispatch', () => {
     expect(daemon!.decision.why).toContain('Fleet outcome learning');
   });
 
+  it('scores the shadow with the fleet\'s learned seat penalty, like the router\'s other surfaces', async () => {
+    resetLearnedSeatEvidenceCacheForTests();
+    // The fleet's own outcome record under the fixture's ~/.ashlr-runs:
+    // devin merges twice, codex-cmp closes twice — the pooled penalty must
+    // reorder the shadow exactly as the Leader route and budget shadow
+    // already do, or every learned flip would read as a
+    // router-vs-actual disagreement that never happened.
+    const runsDir = join(fx.home, '.ashlr-runs');
+    mkdirSync(join(runsDir, 'metrics'), { recursive: true });
+    const t0 = '2026-11-01T00:00:00+00:00';
+    const t1 = '2026-11-01T01:00:00+00:00';
+    const launch = (job: string, lane: string) => JSON.stringify({ event: 'launch', job, repo: 'phantom', lane, tier: 'work', model: 'm', ts: t0 });
+    const finish = (job: string, lane: string) => JSON.stringify({ event: 'finish', job, lane, tokens_total: 500, wall_s: 600 });
+    const merged = (job: string, pr: number) => JSON.stringify({ event: 'publish', source: 'metrics-outcomes-reconciler', jobId: job, prUrl: `https://github.com/ashlrai/phantom/pull/${pr}`, outcome: 'MERGED', mergedAt: t1, ts: t1 });
+    const closed = (job: string, pr: number) => JSON.stringify({ event: 'publish', source: 'metrics-outcomes-reconciler', jobId: job, prUrl: `https://github.com/ashlrai/phantom/pull/${pr}`, outcome: 'CLOSED', closedAt: t1, ts: t1 });
+    writeFileSync(join(runsDir, 'metrics', 'jobs.jsonl'), [
+      launch('J-D1', 'devin'), finish('J-D1', 'devin'), merged('J-D1', 1),
+      launch('J-D2', 'devin'), finish('J-D2', 'devin'), merged('J-D2', 2),
+      launch('J-C1', 'codex-cmp'), finish('J-C1', 'codex-cmp'), closed('J-C1', 3),
+      launch('J-C2', 'codex-cmp'), finish('J-C2', 'codex-cmp'), closed('J-C2', 4),
+    ].join('\n') + '\n');
+    fx.makeRepo().enroll();
+    const seat = (seatId: string) => ({
+      seatId, engine: 'local' as const, label: seatId, free: true, windows: [], signedOut: false, reachable: true,
+      contextWindow: 65_536, observedAt: new Date().toISOString(), spentTodayUsd: null,
+    });
+    // Identical seats tie on the weights; codex-cmp sits first so the
+    // weights-alone ranking picks it and only the learned penalty flips.
+    writeCapacitySnapshot([seat('codex-cmp'), seat('devin')]);
+    await tick(cfgFor(), { dryRun: false });
+    expect(mockRunSwarm).toHaveBeenCalledTimes(1);
+    let rows = readShadowDecisions(10);
+    for (let i = 0; i < 50 && rows.length === 0; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      rows = readShadowDecisions(10);
+    }
+    expect(rows.length).toBeGreaterThan(0);
+    expect(rows[0]!.decision.seatId).toBe('devin');
+    expect(rows[0]!.decision.candidates.slice(0, 2)).toEqual(['devin', 'codex-cmp']);
+    expect(rows[0]!.decision.why).toContain('Fleet outcome learning');
+  });
+
   it('logs nothing when no capacity was ever published, or when turned off', async () => {
     fx.makeRepo().enroll();
     await tick(cfgFor(), { dryRun: false });
