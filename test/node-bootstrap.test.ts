@@ -8,6 +8,11 @@ vi.mock('node:child_process', () => ({
   spawn: () => { throw new Error('No processes in the planner'); },
 }));
 vi.mock('node:fs', () => ({
+  // The unsupported join form loads the fleet module, which binds its
+  // durability adapters on import. Binding is harmless; calling them is not.
+  openSync: () => { throw new Error('No filesystem descriptors in the planner'); },
+  fsyncSync: () => { throw new Error('No filesystem sync in the planner'); },
+  closeSync: () => { throw new Error('No filesystem descriptors in the planner'); },
   readFileSync: () => { throw new Error('No host reads in the planner'); },
   writeFileSync: () => { throw new Error('No writes in the planner'); },
 }));
