@@ -215,7 +215,7 @@ export class DriveNodes implements QueueV1 {
     if (live !== null) return live;
     const recorded = state.leader;
     if (recorded !== null && sameSession(recorded, session)) {
-      recorded.expiresAt = now + this.leaderTtl;
+      recorded.expiresAt = Math.max(recorded.expiresAt, now + this.leaderTtl);
       return recorded;
     }
     const elected: LeaderLease = { ...session, token: nextToken(state), expiresAt: now + this.leaderTtl };
@@ -264,7 +264,7 @@ export class DriveNodes implements QueueV1 {
       // Resolve authority before extending node liveness, so expired authority never revives.
       const leader = this.leaderFor(state, now, session);
       node.heartbeatAt = now;
-      node.expiresAt = now + this.nodeTtl;
+      node.expiresAt = Math.max(node.expiresAt, now + this.nodeTtl);
       if (report?.usage !== undefined) node.usage = report.usage;
       const capacity = report?.capacity;
       if (capacity === undefined) {
@@ -275,12 +275,15 @@ export class DriveNodes implements QueueV1 {
         if (capacity.sampledAtMs <= now &&
             (previousSample === undefined || previousSample > now || capacity.sampledAtMs >= previousSample)) {
           node.capacity = structuredClone(capacity);
-          node.slots = capacity.slots;
+          // The advertised bound is the tighter of an explicit --slots and the
+          // measured sample. A bare capacity.slots overwrite would let a ready
+          // measurement lift an operator hold or throttle.
+          node.slots = report?.slots !== undefined ? Math.min(report.slots, capacity.slots) : capacity.slots;
         }
       }
       if (report?.auth !== undefined) node.auth = report.auth;
       if (report?.hostStats !== undefined) node.hostStats = structuredClone(report.hostStats);
-      if (sameSession(leader, session)) leader.expiresAt = now + this.leaderTtl;
+      if (sameSession(leader, session)) leader.expiresAt = Math.max(leader.expiresAt, now + this.leaderTtl);
       const held = node.capacity?.held;
       return { leader: state.leader, expiresAt: node.expiresAt,
         ...(node.slots === undefined ? {} : { slots: node.slots }),
@@ -451,17 +454,17 @@ export class DriveNodes implements QueueV1 {
     return this.transaction((state, now) => {
       if (!this.currentClaim(state, claim, now)) return null;
       const stored = state.jobs.find(j => j.id === claim.jobId)!.claim!;
-      stored.expiresAt = now + this.claimTtl;
+      stored.expiresAt = Math.max(stored.expiresAt, now + this.claimTtl);
       // A renewed claim is proof the holder is alive: carry its session —
       // and the leader lease when the holder is that leader — forward with
       // it, so `renew --watch` keeps a pulled job alive without a parallel
       // beat watch. Authority still dies with the session or a new
       // election's token; heartbeatAt stays the last real beat.
       const node = state.nodes.find(n => sameSession(n, stored));
-      if (node !== undefined) node.expiresAt = now + this.nodeTtl;
+      if (node !== undefined) node.expiresAt = Math.max(node.expiresAt, now + this.nodeTtl);
       const leader = state.leader;
       if (leader !== null && leader.token === stored.leaderToken && sameSession(leader, stored)) {
-        leader.expiresAt = now + this.leaderTtl;
+        leader.expiresAt = Math.max(leader.expiresAt, now + this.leaderTtl);
       }
       return stored;
     });

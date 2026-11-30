@@ -261,7 +261,11 @@ reading is measured on this machine â€” macOS kernel telemetry or Linux /proc â€
 and a platform with no reader reports `memory-unmeasured`. `held` is `null` or
 `memory-unmeasured`, `memory-pressure`, `disk-unmeasured` or `disk-pressure`,
 and a held node reports
-`"slots":0`. A node held for a reason the sample cannot express (`cpu-*`,
+`"slots":0`. When a beat sends both `--slots` and a fresh capacity sample, the
+advertised bound is the tighter of the two; a sample older than the one already
+stored, or dated in the future, does not replace it. A heartbeat or claim
+renewal from a router with a shorter TTL does not pull a live lease deadline
+forward. A node held for a reason the sample cannot express (`cpu-*`,
 `host-slots-*`) makes `measure` exit 1; on that beat omit `--capacity` and pass
 `--slots 0`, as the worker does, so the node holds admission rather than
 reading wrongly ready. A `--capacity`
