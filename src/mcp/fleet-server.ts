@@ -374,7 +374,8 @@ async function readSlackRepliesEvidence() {
   const status = buildSlackBridgeStatus();
   const { state, answered, unanswered, oldestUnansweredAt, uncertainSends, unverified, uncertainRequests, rejected, futureDated, unansweredSample, busFailed, busFailedSample } = status.replies;
   return { asOf: status.at, state, answered, unanswered, oldestUnansweredAt, uncertainSends, unverified, uncertainRequests, rejected, futureDated, unansweredSample, busFailed, busFailedSample,
-    ...(status.journal.projectionOmitted === true ? { journalProjectionOmitted: true } : {}) };
+    ...(status.journal.projectionOmitted === true ? { journalProjectionOmitted: true } : {}),
+    ...(status.journal.skipped !== undefined ? { journalSkipped: status.journal.skipped } : {}) };
 }
 
 /** Bounded Slack-replies read. A throw or timeout is reported as status

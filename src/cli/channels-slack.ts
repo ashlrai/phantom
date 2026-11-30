@@ -74,7 +74,8 @@ function printStatus(status: SlackBridgeStatus): void {
   console.log(`team identities: slack=${status.teamIdentities.slack} total=${status.teamIdentities.total}`);
   console.log(`comms confirmedByMason: ${cell(status.comms.confirmedByMason)}`);
   console.log(`journal: ${status.journal.state} ingested=${status.journal.ingested} ignored=${status.journal.ignored} last=${cell(status.journal.lastAt)}` +
-    `${status.journal.projectionOmitted === true ? ' projectionOmitted=true (counts cover the retained window only)' : ''}`);
+    `${status.journal.projectionOmitted === true ? ' projectionOmitted=true (counts cover the retained window only)' : ''}` +
+    `${status.journal.skipped !== undefined ? ` skipped=${status.journal.skipped} (damaged rows skipped)` : ''}`);
   const ignoredReasons = status.journal.ignoredReasons ?? [];
   console.log(`ignored reasons: ${ignoredReasons.length === 0 ? 'none' : ignoredReasons.map((row) => `${row.reason}=${row.count}`).join(', ')}`);
   const r = status.replies;
