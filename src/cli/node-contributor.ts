@@ -91,6 +91,6 @@ export function cmdNodeContributor(args: string[]): number {
   }
   if (json) console.log(JSON.stringify({ schemaVersion: 1, command: 'contributor', ...answer }));
   else if (v === 'status') console.log(`No contributor enrollment: the public broker is not deployed (enrolled:false). ${JOIN_FIX}`);
-  else console.log(`Nothing to revoke: no contributor session exists and the public broker is not deployed. ${PLAN_POINTER}`);
+  else console.log(`Nothing to revoke: no contributor session exists and the public broker is not deployed. ${JOIN_FIX}`);
   return 0;
 }
