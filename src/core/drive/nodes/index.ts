@@ -1,10 +1,10 @@
 import type { JobClaim, LeaderLease, NodeSession, QueueJobV1, QueueV1 } from './queue-v1.js';
 import { validNodeTask, type EmbeddedNodeTask } from './task.js';
-import { actionableClaim, jobBlockers, nodeCapacityView, nodeCanAcceptWork, planRoutes, routable, type RouteAssignment } from './router.js';
+import { NODE_OFFLINE_MS, actionableClaim, jobBlockers, nodeCapacityView, nodeCanAcceptWork, planRoutes, routable, type RouteAssignment } from './router.js';
 import { validCap, validId, validSecretName, type NodeAuth, type NodesState, type NodesStore } from './state.js';
 import { isLocalModelCap } from '../../local-runtime/omlx/models.js';
 import { isVersionCap } from './phm-version.js';
-import { isNodeCapacity, isHostStats, type NodeCapacitySample, type HostStats } from './state.js';
+import { isNodeCapacity, isHostStats, NODE_HEARTBEAT_MS, type NodeCapacitySample, type HostStats } from './state.js';
 export { planRoutes } from './router.js';
 export type { RouteAssignment } from './router.js';
 export { LocalNodesStore } from './local-store.js';
@@ -106,6 +106,8 @@ export interface NodeView {
   capacity?: NodeCapacitySample;
   nodeId: string;
   live: boolean;
+  /** Unexpired session with a heartbeat that meets the router's freshness rule. */
+  routingLive?: boolean;
   owners: string[];
   caps: string[];
   /** Self-reported permille load; null until a heartbeat reports one — never a fabricated 0. */
@@ -119,6 +121,8 @@ export interface NodeView {
    * (`aider`, `gemini`, ...) reads as a lane here too, never as `[]`. The
    * narrower model-lane subset the ready-bridge offloads is `nodeModelLaneCaps`. */
   lanes: string[];
+  /** Aggregate counts across owner scopes, including assignments waiting to be pulled. */
+  routerSlots?: { running: number; reserved: number; hostRunning: number; hostReserved: number };
 }
 
 export interface Pulled {
@@ -419,23 +423,53 @@ export class DriveNodes implements QueueV1 {
    */
   view(owners: string[]): { owners: string[]; nodes: NodeView[]; jobs: JobView[]; routes: RouteAssignment[]; asOf: number } {
     const scope = new Set(names(owners, validId, 'owner scope'));
-    return this.transaction((state, now) => ({
-      owners: [...scope], asOf: now,
-      nodes: state.nodes.filter(n => n.owners?.some(o => scope.has(o)))
-        .map(n => ({ nodeId: n.nodeId, live: n.expiresAt > now, owners: (n.owners ?? []).filter(o => scope.has(o)),
-          caps: n.caps ?? [], lanes: (n.caps ?? []).filter(c => !isVersionCap(c)),
-          heartbeatAt: n.heartbeatAt, expiresAt: n.expiresAt, usage: n.usage ?? null, auth: n.auth ?? 'unknown',
-          ...(n.capacity ? { capacity: n.capacity } : {}),
-          ...(n.slots === undefined ? {} : { slots: n.slots }) }))
-        .sort((a, b) => (a.nodeId < b.nodeId ? -1 : 1)),
-      jobs: state.jobs.filter(j => j.owner && scope.has(j.owner)).map(j => ({ ...this.jobView(j),
-        // enqueuedAt rides the status view only: pull's job payload feeds the
-        // runner's closed request protocol, which a claimed job has no wait
-        // age for anyway.
-        ...(j.enqueuedAt === undefined ? {} : { enqueuedAt: j.enqueuedAt }),
-        ...(actionableClaim(state, j, now) ? { claimedBy: j.claim!.nodeId } : {}) })),
-      routes: planRoutes(state, now).filter(a => scope.has(a.owner)),
-    }));
+    return this.transaction((state, now) => {
+      const routes = planRoutes(state, now);
+      const hosts = new Map(state.nodes.map(n => [n.nodeId, n.capacity?.hostId ?? n.nodeId]));
+      const heartbeatAge = (node: NodesState['nodes'][number]) => node.heartbeatAt > 0 && node.heartbeatAt <= now
+        ? now - node.heartbeatAt : Infinity;
+      const bridgeCandidates = new Set(state.nodes.filter(node => node.capacity
+        ? heartbeatAge(node) <= 2 * NODE_HEARTBEAT_MS : heartbeatAge(node) < NODE_OFFLINE_MS).map(node => node.nodeId));
+      const countByNode = new Map<string, number>();
+      const countByHost = new Map<string, number>();
+      const reservedByNode = new Map<string, number>();
+      const reservedByHost = new Map<string, number>();
+      const increment = (counts: Map<string, number>, key: string) => counts.set(key, (counts.get(key) ?? 0) + 1);
+      for (const job of state.jobs) {
+        if (!actionableClaim(state, job, now)) continue;
+        const nodeId = job.claim!.nodeId;
+        increment(countByNode, nodeId);
+        increment(countByHost, job.executionHostId ?? hosts.get(nodeId) ?? nodeId);
+      }
+      for (const route of routes) {
+        if (route.nodeId === null || !bridgeCandidates.has(route.nodeId)) continue;
+        increment(reservedByNode, route.nodeId);
+        increment(reservedByHost, hosts.get(route.nodeId) ?? route.nodeId);
+      }
+      return {
+        owners: [...scope], asOf: now,
+        nodes: state.nodes.filter(n => n.owners?.some(o => scope.has(o)))
+          .map(n => {
+            const host = hosts.get(n.nodeId)!;
+            return { nodeId: n.nodeId, live: n.expiresAt > now, routingLive: nodeCanAcceptWork(n, now),
+              owners: (n.owners ?? []).filter(o => scope.has(o)),
+              caps: n.caps ?? [], lanes: (n.caps ?? []).filter(c => !isVersionCap(c)),
+              heartbeatAt: n.heartbeatAt, expiresAt: n.expiresAt, usage: n.usage ?? null, auth: n.auth ?? 'unknown',
+              ...(n.capacity ? { capacity: n.capacity } : {}),
+              ...(n.slots === undefined ? {} : { slots: n.slots }),
+              routerSlots: { running: countByNode.get(n.nodeId) ?? 0, reserved: reservedByNode.get(n.nodeId) ?? 0,
+                hostRunning: countByHost.get(host) ?? 0, hostReserved: reservedByHost.get(host) ?? 0 } };
+          })
+          .sort((a, b) => (a.nodeId < b.nodeId ? -1 : 1)),
+        jobs: state.jobs.filter(j => j.owner && scope.has(j.owner)).map(j => ({ ...this.jobView(j),
+          // enqueuedAt rides the status view only: pull's job payload feeds the
+          // runner's closed request protocol, which a claimed job has no wait
+          // age for anyway.
+          ...(j.enqueuedAt === undefined ? {} : { enqueuedAt: j.enqueuedAt }),
+          ...(actionableClaim(state, j, now) ? { claimedBy: j.claim!.nodeId } : {}) })),
+        routes: routes.filter(a => scope.has(a.owner)),
+      };
+    });
   }
 
   /** The leader lease a claim answers to: the live leader, or — while no other

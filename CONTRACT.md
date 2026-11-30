@@ -2994,8 +2994,13 @@ The planner takes `now` in epoch milliseconds to check capacity samples against
 the two-heartbeat freshness window. Each `BridgeNodeView` reports the node's
 full advertised `caps` — the set offload `requires` (lane cap, `pack:*`,
 `needs`) tests — beside `lanes`, the codex/claude/omlx model-lane subset.
-Assigned routes reserve slots on their destination node and host. Older views
-that omit routes use capability-based reservation estimates.
+Assigned routes reserve slots on their destination node and host. Scoped
+status nodes may carry `routingLive`. The bridge excludes `routingLive: false`
+even while the session lease is valid, and treats an absent field as `live`.
+`NodeView.routerSlots` counts running claims and assigned routes across owner
+scopes, including a shared host. The bridge subtracts those counts once.
+Older views that omit them use scoped claims and routes, or capability-based
+reservation estimates when routes are absent.
 Bridge manifests bind `owner` and
 optional `routerScope`; reconciliation holds owner mismatches as
 `hold-owner-mismatch` and missing or changed scopes as `hold-router-mismatch`,

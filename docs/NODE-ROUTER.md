@@ -746,7 +746,11 @@ work_market gives remote built-ins), `requirement_unverifiable` (`min_tier`,
 working GitHub auth), `slots_unknown` (every eligible node lacks a measured
 node or shared host slot budget), `pass_limit` or `no_free_slot`. Free slots are a node's
 `slots` minus its running claims and the reservations in the router's placement
-plan. A waiting router job with no assignment, for example because it needs
+plan. The router supplies aggregate counts across owner scopes, including
+other owners' workers on the same host. Job and node details stay owner-scoped.
+`routingLive` is false when the heartbeat is missing, future, or at least five
+minutes old, even if the session lease is still valid. Older views that omit
+`routingLive` use session liveness. A waiting router job with no assignment, for example because it needs
 local GitHub auth, uses no slot. Older router views without a placement plan
 use capability and auth matching to estimate reservations. Nodes with a capacity
 sample share one physical host's slots. The bridge uses the lowest advertised or
