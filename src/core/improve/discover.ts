@@ -3493,6 +3493,24 @@
  *     longer reaches the mirror — owned by the liveness folds), and
  *     items emit only for the fleet's own repository since the
  *     records describe this install's autonomous-lane clones;
+ *   - the fleet backpressure state document: the
+ *     ~/.ashlr/fleet/backpressure.json BackpressureStateV1 record
+ *     saveBackpressureState rewrites on every resident fleet tick —
+ *     the live route demotions (engine × repo × kind benched for 6h
+ *     after 3 consecutive work-judging rejects or reverts), the
+ *     lastCooldownAt/lastDemotedAt watermarks that survive each
+ *     brake's expiry, and the document's own contract damage
+ *     (backpressureBacklogItems below). Until now the file's only
+ *     consumers were point-in-time surfaces — the tick's own
+ *     lenient loadBackpressureState read, the dispatch router's
+ *     activeDemotion check, fleet-doctor's paused-repo line — so a
+ *     route that keeps tripping the failure brake or a document the
+ *     sanctioned reader silently empties never became work; a live
+ *     demotion emits a per-route cell, a watermark inside the
+ *     freshness window emits a mark cell, off-contract content
+ *     emits the unreadable cell, and items emit only for the fleet's
+ *     own repository since the document describes this install's
+ *     production brakes;
  *
  * Items land in the operator backlog (`appendUserBacklogItems`), which dedupes
  * by id and title: running discovery again adds only what is new and
@@ -3769,6 +3787,7 @@ import { actionIntentsBacklogItems } from './action-intents-backlog.js';
 import { resourceLiveBacklogItems } from './resource-live-backlog.js';
 import { draftsBacklogItems } from './drafts-backlog.js';
 import { effectJournalBacklogItems } from './effect-journal-backlog.js';
+import { backpressureBacklogItems } from './backpressure-backlog.js';
 
 export interface DiscoverDeps {
   gh?: AutomationGh;
@@ -8172,6 +8191,33 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // machinery and carries no repository column; a missing journal or
   // a degraded read without proven damage stays silent.
   await feed('effectJournalBacklogItems', () => effectJournalBacklogItems({ repo }));
+
+  // Fleet backpressure state (~/.ashlr/fleet/backpressure.json under
+  // the OS home): saveBackpressureState rewrites the
+  // BackpressureStateV1 document on every resident fleet tick after
+  // evaluateBackpressure folds the authority ledger's outcome events
+  // into the production brakes — live route demotions (engine × repo
+  // × kind benched 6h at 3 consecutive work-judging rejects or
+  // reverts), the lastCooldownAt/lastDemotedAt watermarks that
+  // survive each brake's expiry, and the per-tick holds never
+  // persisted. Until now the file's only consumers were
+  // point-in-time surfaces — the tick's own lenient
+  // loadBackpressureState read (missing or mangled reads as the
+  // empty state, dropping every demotion and watermark), the
+  // dispatch router's activeDemotion check at selection time and
+  // fleet-doctor's paused-repo line — so the fleet's own recorded
+  // verdicts that a producer route or repo keeps failing never
+  // became work, and off-contract content (which fails demotion
+  // OPEN and lets brakes re-fire on stale evidence) was invisible.
+  // backpressureBacklogItems emits a per-route cell per live
+  // demotion (the router's own until > now liveness rule), a
+  // cooldown and demotion-mark cell per watermark inside the 24h
+  // freshness window, and one unreadable cell for contract-failing
+  // files or dropped/capped entries; stale updatedAt is measured
+  // absence owned by the liveness folds, and only the fleet's own
+  // repository inherits the items since the document describes this
+  // install's production brakes.
+  await feed('backpressureBacklogItems', () => backpressureBacklogItems({ repo }));
   return { items, errors };
 }
 
