@@ -1078,7 +1078,7 @@ function workNextHuman(result: BusNextResult, owner: string): string {
       `${summary === '' ? '' : `: ${summary}`}`;
   }
   if ('candidates' in result) return `empty candidates=${result.candidates} held=${result.held}`;
-  return result.status;
+  return `${result.status}${claimSkippedSuffix(result.skipped)}`;
 }
 
 /** One human line for the live feed state `show` resolved beside a work envelope. */

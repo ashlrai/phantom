@@ -1,5 +1,5 @@
 /** One-shot local coordination; message labels do not authenticate or authorize execution. */
-import { BUS_INBOX_MAX_MESSAGES, BUS_INBOX_MAX_READ, listBusInboxAfter, type BusInboxReceipt } from './bus-inbox.js';
+import { BUS_INBOX_MAX_MESSAGES, BUS_INBOX_MAX_READ, listBusInboxAfter, scanBusInbox, type BusInboxReceipt } from './bus-inbox.js';
 import { BUS_PRIORITIES, isClaimableWork, type BusPriority } from './bus-envelope.js';
 import { groupAddressTopicOf } from './bus-group.js';
 import { mutateBusWorkClaim, validBusClaimRequest } from './bus-work-claims.js';
@@ -102,10 +102,33 @@ export interface BusNextRequest {
  * other reasons (completed, expired, lost, missing, or a receipt that changed
  * mid-claim); expired envelopes never reach the scan, so they are not
  * candidates. Both counts are observed over the filtered scan, never
- * estimated. */
+ * estimated. The failure variant's `skipped` is the tolerant scan's verified
+ * damaged-row count, attached only to an inbox-read failure a tolerant probe
+ * could verify — the strict claim scan stays the gate (a store it cannot
+ * verify is never claimed against), so `skipped` names how much retained
+ * damage a readable store held rather than claiming the well was clean;
+ * absent when the store itself was unreadable, never an invented 0, and
+ * absent on `acquired`/`empty` whose completed strict scan already proved
+ * zero damaged rows. `acquired`/`empty` therefore carry no `skipped`. */
 export type BusNextResult = { status: 'acquired'; receipt: BusInboxReceipt; token: string; leaseUntil: number }
   | { status: 'empty'; candidates: number; held: number }
-  | { status: string };
+  | { status: string; skipped?: number };
+
+/**
+ * One failed inbox-scan verdict, qualified by the tolerant scan's verified
+ * damaged-row count when a probe can prove one. The strict page read stays
+ * the claim gate — it still refuses to pick "next" over a store it cannot
+ * verify — but a damaged retained row and a dead store no longer answer the
+ * same bare `unavailable`: `skipped` reports the count a tolerant
+ * `scanBusInbox` read proved (0 on a clean or verified-missing store), and
+ * stays absent only when the probe itself could not read the store, so
+ * coverage is unknown rather than invented. The probe runs once per failure,
+ * never on the claim path.
+ */
+function claimScanFailure(status: string, root?: string): BusNextResult {
+  const scan = scanBusInbox({ root });
+  return scan.source === 'unavailable' ? { status } : { status, skipped: scan.skipped };
+}
 
 /**
  * `--to` claims for one agent identity under every routing label that
@@ -180,9 +203,9 @@ export function claimNextBusWork(request: BusNextRequest): BusNextResult {
   // An extra page is needed when a full page ends exactly at the high-water mark.
   for (let page = 0; page <= Math.ceil(BUS_INBOX_MAX_MESSAGES / BUS_INBOX_MAX_READ); page++) {
     const result = listBusInboxAfter(cursor, BUS_INBOX_MAX_READ, { root: request.root });
-    if (result.status !== 'ok') return { status: result.status };
+    if (result.status !== 'ok') return claimScanFailure(result.status, request.root);
     scanned += result.messages.length;
-    if (scanned > BUS_INBOX_MAX_MESSAGES || result.nextCursor < cursor) return { status: 'retryable' };
+    if (scanned > BUS_INBOX_MAX_MESSAGES || result.nextCursor < cursor) return claimScanFailure('retryable', request.root);
     for (const receipt of result.messages) {
       // The read filters every bus surface shares apply to the claimable set
       // the same way: `since` is the inclusive receivedAt cutoff, `before` the
@@ -223,10 +246,10 @@ export function claimNextBusWork(request: BusNextRequest): BusNextResult {
       }
     }
     if (result.messages.length < BUS_INBOX_MAX_READ) { finished = true; break; }
-    if (result.nextCursor <= cursor) return { status: 'retryable' };
+    if (result.nextCursor <= cursor) return claimScanFailure('retryable', request.root);
     cursor = result.nextCursor;
   }
-  if (!finished) return { status: 'retryable' };
+  if (!finished) return claimScanFailure('retryable', request.root);
   candidates.sort((a, b) => BUS_PRIORITIES.indexOf(a.envelope.priority) - BUS_PRIORITIES.indexOf(b.envelope.priority) || a.cursor - b.cursor);
   let held = 0;
   for (const candidate of candidates) {
@@ -243,7 +266,7 @@ export function claimNextBusWork(request: BusNextRequest): BusNextResult {
         return { status: 'acquired', receipt: row, token: result.token, leaseUntil: result.leaseUntil };
       }
       const released = mutateBusWorkClaim({ action: 'release', id: candidate.envelope.id, token: result.token, root: request.root });
-      if (current.status !== 'ok') return { status: current.status };
+      if (current.status !== 'ok') return claimScanFailure(current.status, request.root);
       if (!['released', 'lost', 'missing', 'expired', 'mismatched-token'].includes(released.status)) return { status: released.status };
       continue;
     }
