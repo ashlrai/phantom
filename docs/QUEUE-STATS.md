@@ -73,6 +73,12 @@ Station mapping (visit id `<job>:a<attempt>`, pool = the launch lane):
   otherwise absent.
 - **merged** — zero-dwell marker at the merge stamp for throughput.
 
+`ci_start`/`ci_complete` rows are produced by the daemon's
+`ci-boundary-sync` off-tick job, which polls each published job's PR
+check suite and stamps the checks' own `startedAt`/`completedAt`
+envelope; jobs whose suites never resolved simply lack the boundary and
+stay unknown.
+
 Known gaps stay unknown: `planned`, `released`, `fix-main`, review and release
 stations have no ledger boundaries; a re-queued attempt whose re-arrival left
 no `enqueue`/`queued`/`launch_failed`-retry/`launch_terminal` stamp and no

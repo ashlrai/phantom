@@ -25,9 +25,9 @@ describe('joinSlackWork', () => {
   it('reports ambiguous on two matches', () => {
     expect(joinSlackWork(TS, 'C0AGENTS', board([it1(), it1({ id: 'wi-2' })]))).toEqual({ kind: 'ambiguous', count: 2 });
   });
-  it('truncated + zero matches is unknown, but a match still wins', () => {
+  it('reports unknown on a truncated board with zero or one visible match', () => {
     expect(joinSlackWork('1.1', 'C0AGENTS', board([it1()], { truncated: true }))).toEqual({ kind: 'unknown' });
-    expect(joinSlackWork(TS, 'C0AGENTS', board([it1()], { truncated: true })).kind).toBe('item');
+    expect(joinSlackWork(TS, 'C0AGENTS', board([it1()], { truncated: true }))).toEqual({ kind: 'unknown' });
   });
   it('unavailable inbox is unknown', () => {
     expect(joinSlackWork(TS, 'C0AGENTS', board([it1()], { inbox: 'unavailable' }))).toEqual({ kind: 'unknown' });

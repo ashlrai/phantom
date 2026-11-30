@@ -6,6 +6,7 @@ import { receiptOwnerChat } from '../agents/chat-owner-ingress.js';
  * chat.db read-only and hands back allowlisted messages past a persisted
  * message.ROWID cursor; only the verified Mason handle is receipted as operator
  * input through the shared channel receiver (fleet/channel-envelope.ts):
+ * Known Phantom outbound echoes from that handle advance the cursor without receipt or ack.
  *
  *   imessageChannelMessage(msg)   - pure mapping to channel `imessage`.
  *   ingestIMessages(cfg, deps)    - poll, receipt, advance the cursor.
@@ -22,6 +23,10 @@ import { receiptOwnerChat } from '../agents/chat-owner-ingress.js';
  * receipt: a store-side failure only leaves `findings.pending` for the next
  * pass. Mason's ordinary texts are never mirrored; an exact agent-chat.share request
  * after native owner verification can publish only its explicitly selected text.
+ *
+ * Phantom's own pairing text, echoed back by a self-chat as a received row from
+ * the owner handle, is skipped and counted (`selfEcho`) before any receipt; the
+ * cursor still advances past it (phantom-own-texts.ts).
  *
  * Chunked patch transfers (RQ-SWE3-IMSGDEEP-1, imessage-patch-transfer.ts):
  * PATCH-BEGIN/PART/END frames from an allowlisted teammate are consumed by the
@@ -58,7 +63,9 @@ import { receiptOwnerChat } from '../agents/chat-owner-ingress.js';
  * retry safe. Never throws.
  */
 
+import { isPhantomOwnText } from './phantom-own-texts.js';
 import { sendIMessageOutbox } from './imessage-outbox.js';
+import { isPhantomOutboundEcho } from './phantom-outbound-echo.js';
 import { recordTeammateText, senderIdFor } from './imessage-teammate-inbox.js';
 import { bridgeTeammateFindings, type FindingsBridgeOptions, type FindingsBridgeReport } from './imessage-findings-bridge.js';
 import { recordPatchFrame, sweepPatchTransfers, type PatchFrameOutcome, type PatchSweepReport } from './imessage-patch-transfer.js';
@@ -132,10 +139,14 @@ export interface IMessageIngestResult {
   scanned: number;
   accepted: number;
   notMason: number;
+  /** Phantom's own pairing text echoed back by a self-chat; skipped, never receipted. */
+  selfEcho: number;
   /** Allowlisted non-Mason texts recorded to the local teammate inbox. */
   teammate: number;
   duplicate: number;
   refused: number;
+  /** Known Phantom outbound payloads skipped in the verified-owner self-chat. */
+  echo?: number;
   /** Stopped early on a transient failure; the rest is retried next poll. */
   deferred: boolean;
   cursor: number | null;
@@ -240,7 +251,7 @@ function recordAck(ack: ChannelAck, rowid: number, runsDir: string | undefined, 
 }
 
 export async function ingestIMessages(cfg: AshlrConfig, deps: IMessageIngestDeps = {}): Promise<IMessageIngestResult> {
-  const result: IMessageIngestResult = { ok: false, state: 'error', scanned: 0, accepted: 0, notMason: 0, teammate: 0, duplicate: 0, refused: 0, deferred: false, cursor: null, findings: null, patches: null };
+  const result: IMessageIngestResult = { ok: false, state: 'error', scanned: 0, accepted: 0, notMason: 0, selfEcho: 0, teammate: 0, duplicate: 0, refused: 0, deferred: false, cursor: null, findings: null, patches: null };
   try {
     if (cfg.comms?.enabled !== true || imessageAllowlist(cfg).length === 0) return { ...result, state: 'disabled' };
     if ((deps.platform ?? process.platform) !== 'darwin') return { ...result, state: 'unsupported' };
@@ -309,6 +320,12 @@ export async function ingestIMessages(cfg: AshlrConfig, deps: IMessageIngestDeps
     for (const msg of polled.messages) {
       result.scanned++;
       const message = imessageChannelMessage(msg);
+      if (isPhantomOwnText(msg.text)) {
+        // Phantom's own text echoed in a self-chat: handled, not owner input.
+        result.selfEcho++;
+        cursor = msg.rowid;
+        continue;
+      }
       if (!isVerifiedMasonHandle(msg.handle, cfg)) {
         result.notMason++;
         // Keep protocol frames out of the teammate findings mirror.
@@ -327,6 +344,8 @@ export async function ingestIMessages(cfg: AshlrConfig, deps: IMessageIngestDeps
           result.deferred = true;
           break;
         }
+      } else if (isPhantomOutboundEcho(msg.text)) {
+        result.echo = (result.echo ?? 0) + 1;
       } else if (message) {
         current = msg.rowid;
         currentHandle = msg.handle;

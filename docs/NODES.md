@@ -91,6 +91,12 @@ consecutive `failures`. The slot pulls once more in the same session; a second
 consecutive failure of the same pack is released with `--decline`, so another node
 takes it, and a success resets the count.
 
+When the `packs` probe answered with a non-empty list, that list is
+authoritative: a pulled job whose `pack` it does not name is declined before
+spawn (`unsupported-job`, with `--decline`) instead of spending a runner
+attempt on a guaranteed `pack-error`. An empty or failed probe stays
+ambiguous, so the runner itself still decides those jobs.
+
 ### `codex-file` scratch directory
 
 `runCodexFilePack` (`src/core/drive/nodes/codex-pack.ts`) is the reference for the
@@ -157,7 +163,11 @@ After installing the reviewed Phantom build, enroll each additional Mac with
 The node ID defaults to a sanitized hostname. Subsequent `phm node join --json`
 uses the saved identity and preserves primary/backup roles. SSH trust and each
 provider's local sign-in remain prerequisites; join does not discover devices or
-install a runner.
+install a runner. The reply also reports `installedClis` — community agent CLIs
+whose binaries are installed on the joining machine, found by file presence
+only — and a join that detects no codex/claude sign-in or local model lane
+names them in its `note` with the explicit join that advertises them:
+`phm node join --node <id> --caps <cap[,cap]> --slots <n> --json`.
 
 Reserve at least 4 GiB or 30% of RAM, whichever is larger. The advertised
 `codex-file` budget is 1 GiB per slot (11 slots at 16 GiB; 4 at 8 GiB), capped
@@ -169,8 +179,11 @@ and disk must have at least 20 GB free. Unknown telemetry holds admission;
 runtime pressure stops the worker.
 On macOS the kernel reading is vm_stat/sysctl; on Linux it is /proc/meminfo
 (MemAvailable and used swap) plus /proc/pressure/memory PSI `some avg10`, where
-under 10 is normal and 10 or more holds admission as memory pressure. A platform
-with no reader reports `memory-unmeasured` and stays held.
+under 10 is normal and 10 or more holds admission as memory pressure. On Windows
+it is one inbox PowerShell CIM snapshot: `Available MBytes` over physical RAM,
+used pagefile as swap, and `% Committed Bytes In Use` bands (under 80 normal,
+80–90 warning, 90+ critical). A platform with no reader reports
+`memory-unmeasured` and stays held.
 A worker launches one bounded batch
 of up to its RAM slot ceiling concurrently under one session, waits for every
 started slot, then leaves. No permanent supervisor is installed. Disk telemetry
@@ -185,8 +198,10 @@ atomic slot leases, even with different `ASHLR_HOME` directories. The registry i
 `~/.ashlr-runs/node-host-slots/<hardware-digest>/<boot-uuid>/`, using the OS account
 home rather than the process `HOME`. The hardware digest and boot UUID come from
 the macOS IOPlatformUUID and boot-session readers or, on Linux, the machine-id
-(`/etc/machine-id`, falling back to the D-Bus copy) and kernel boot_id, under
-separate digest domains so the platforms never alias one machine record. New directories are 0700 and lease files 0600;
+(`/etc/machine-id`, falling back to the D-Bus copy) and kernel boot_id, or on
+Windows the MachineGuid registry value and a SHA-256-derived boot UUID from
+`LastBootUpTime` ticks — each under separate digest domains so the platforms
+never alias one machine record. New directories are 0700 and lease files 0600;
 symlinks, ambiguous identity, malformed state and unsafe permissions hold admission.
 The lowest free slot is leased before pull and released only after runner close.
 Exhaustion reports `slots: 0, held: host-slots-exhausted`; unmeasured registry state

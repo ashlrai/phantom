@@ -94,6 +94,7 @@ describe('native MCP tool surface lock', () => {
       'ashlr_browser_task:proposal',
       'ashlr_comms:read',
       'ashlr_comms_agent_drafts:read',
+      'ashlr_comms_agent_inbox:read',
       'ashlr_comms_agent_run:append',
       'ashlr_comms_agent_status:read',
       'ashlr_comms_send_owner:append',
@@ -186,6 +187,11 @@ describe('native MCP tool surface lock', () => {
       'phm_wiki_brain:read',
       'phm_wiki_ecosystem:read',
       'phm_wiki_map:read',
+      'self_act:append',
+      'self_check:append',
+      'self_navigate:append',
+      'self_screenshot:read',
+      'self_snapshot:read',
       'world_model:read',
     ]);
   });

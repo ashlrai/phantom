@@ -5,9 +5,9 @@
  * node advertises at `phm node join` / `phm node worker` time. Swap and memory
  * pressure back the lane off: advertised caps always reflect the last probe.
  */
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { totalmem } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { ashlrHome, ashlrHomePath } from '../../cloud/store.js';
 import { readMacHostHeadroom, type HostHeadroom } from '../../run/host-headroom.js';
 import {
@@ -17,6 +17,37 @@ import {
 
 export function localLaneConfigPath(home = ashlrHome()): string {
   return join(home, 'local-lanes.json');
+}
+
+/** The starter file `phm node lanes --init` writes: enable the lane and let the
+ * planner pick the model and slot count from this machine's RAM and headroom.
+ * model/maxSlots stay absent — the catalog pick is the honest default, and a
+ * hand-edited file always wins because init never overwrites. */
+const LOCAL_LANE_INIT_JSON = `${JSON.stringify({ schemaVersion: 1, enabled: true })}\n`;
+
+export interface LocalLaneInitResult {
+  path: string;
+  /** 'written' this call created the file; 'exists' it was already there (never
+   * clobbered, valid or not); 'error' the write itself failed. */
+  status: 'written' | 'exists' | 'error';
+  error: string | null;
+}
+
+/** Create the starter local-lanes.json when absent. Idempotent: an existing
+ * file — valid config or a malformed one the user is mid-edit on — is reported
+ * and left untouched, so --init is safe to re-run. */
+export function initLocalLaneConfig(deps: { configPath?: string } = {}): LocalLaneInitResult {
+  const path = deps.configPath ?? localLaneConfigPath();
+  if (existsSync(path)) return { path, status: 'exists', error: null };
+  try {
+    mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+    const tmp = `${path}.tmp`;
+    writeFileSync(tmp, LOCAL_LANE_INIT_JSON, { mode: 0o600 });
+    renameSync(tmp, path);
+    return { path, status: 'written', error: null };
+  } catch (err) {
+    return { path, status: 'error', error: err instanceof Error ? err.message : String(err) };
+  }
 }
 
 const CONFIG_KEYS = new Set(['schemaVersion', 'enabled', 'model', 'maxSlots']);

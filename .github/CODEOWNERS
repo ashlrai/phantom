@@ -362,6 +362,7 @@
 /test/daemon-cli-help-safety.test.ts @masonwyatt23
 /test/daemon-first-tick-314.test.ts @masonwyatt23
 /test/daemon-health-revive.test.ts @masonwyatt23
+/test/daemon-idle-park-budget.test.ts @masonwyatt23
 /test/daemon-liveness-310b.test.ts @masonwyatt23
 /test/daemon-resident-capacity-publisher-310.test.ts @masonwyatt23
 /test/daemon-start-temp-worktree-sweep.test.ts @masonwyatt23
@@ -667,6 +668,7 @@
 /test/improve-disk-sweep-backlog.test.ts @masonwyatt23
 /test/improve-dispatch-production-backlog.test.ts @masonwyatt23
 /test/improve-dispatchd-health-backlog.test.ts @masonwyatt23
+/test/improve-drafts-backlog.test.ts @masonwyatt23
 /test/improve-drop-reject-backlog.test.ts @masonwyatt23
 /test/improve-dupcheck-gate-backlog.test.ts @masonwyatt23
 /test/improve-efficiency-backlog.test.ts @masonwyatt23
@@ -1305,6 +1307,7 @@
 /test/merge-cockpit-owner-qualification-302s.test.ts @masonwyatt23
 /test/merge-cockpit-recovery-132.test.ts @masonwyatt23
 /test/merge-cockpit.test.ts @masonwyatt23
+/test/merge-count-q8.test.ts @masonwyatt23
 /test/merge-gate-latency.test.ts @masonwyatt23
 /test/merge-gates-310b.test.ts @masonwyatt23
 /test/merge-graph-original-246s.test.ts @masonwyatt23
@@ -1546,6 +1549,7 @@
 /test/send-policy-email-outbox.test.ts @masonwyatt23
 /test/send-policy-recut2.test.ts @masonwyatt23
 /test/send-policy.test.ts @masonwyatt23
+/test/skill-inject.test.ts @masonwyatt23
 /test/skill-library-wire-31.test.ts @masonwyatt23
 /test/slack-notice-policy-recovery-574s.test.ts @masonwyatt23
 /test/spend-budget.test.ts @masonwyatt23

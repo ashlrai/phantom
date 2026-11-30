@@ -8,7 +8,9 @@ it('preserves unavailable sources and all pool reset readings', async () => {
   const result = projectLiveStatus({ ...snapshot, merged24h: null, summary: { ...snapshot.summary, building: null } }, resources);
   expect(result.running).toBeNull();
   expect(result.merged).toBeNull();
-  expect(result.spent).toHaveLength(6);
+  expect(result.spent.map(pool => pool.pool)).toEqual([
+    'grok-ultra', 'codex-personal', 'claude-max', 'terra', 'devin',
+  ]);
   expect(result.spent.every(pool => pool.pctUsed === null && pool.resetAt === null)).toBe(true);
 });
 it('uses recorded 24h merges rather than the 12h run list', async () => {

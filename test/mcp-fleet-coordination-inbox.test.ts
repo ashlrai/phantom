@@ -56,7 +56,7 @@ describe('fleet coordination inbox real MCP handler', () => {
     const tool = tools.find(t => t.name === name);
     expect(tool?.inputSchema).toMatchObject({ type: 'object', additionalProperties: false, required: ['agent'] });
     expect(Object.keys((tool?.inputSchema as { properties?: Record<string, unknown> }).properties ?? {}).sort())
-      .toEqual(['agent', 'before', 'contains', 'excludeFrom', 'from', 'id', 'repo', 'since']);
+      .toEqual(['agent', 'before', 'contains', 'excludeFrom', 'from', 'id', 'kind', 'repo', 'since']);
     expect(tool?.annotations?.readOnlyHint).toBe(true);
     expect(tool?.annotations).toEqual(tools.find(t => t.name === 'fleet_coordination_returns')?.annotations);
   });

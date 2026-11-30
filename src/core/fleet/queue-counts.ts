@@ -37,7 +37,7 @@ interface LaneQueueCountsReport {
   lanes: LaneQueueCountsRow[];
 }
 
-const sum = (rows: readonly LaneQueueCountsRow[], key: 'ready' | 'parked' | 'running' | 'merges' | 'stale'): number =>
+const sum = (rows: readonly LaneQueueCountsRow[], key: 'parked' | 'running' | 'merges' | 'stale'): number =>
   rows.reduce((total, row) => total + (row[key] ?? 0), 0);
 
 const rankReasons = (counts: ReadonlyMap<string, number>) => [...counts]
@@ -57,8 +57,9 @@ const MEMBER_RETRY_OUTCOMES = new Set(['failed', 'deferred', 'unreported']);
 /**
  * Per-lane ready / parked / running counts plus actual merges in the trailing
  * hour. Composes the existing readers so every count keeps their rules:
- * rows without a pool are dropped, rows without a usable timestamp never count
- * as merges, and duplicate merge events fold by PR, then job. Read-only.
+ * lane-open READY jobs count toward the fleet total only, rows without a usable
+ * timestamp never count as merges, and duplicate merge events fold by PR,
+ * then job. Read-only.
  */
 export async function getLaneQueueCounts(
   opts: { runsDir: string; now?: () => Date; ledgerBytes?: number },
@@ -86,7 +87,7 @@ export async function getLaneQueueCounts(
   // requeues (deferred launches, released batches, spawn failures) leave no
   // row, so a job whose last mark is a departure has unknown wait and the
   // lane reports null rather than a fabricated one.
-  const marks = new Map<string, { at: number; entry: boolean; restart: boolean }[]>();
+  const marks = new Map<string, { at: number | null; entry: boolean; restart: boolean }[]>();
   for (const line of metrics.text.split('\n')) {
     let row: Record<string, unknown>;
     try {
@@ -106,9 +107,13 @@ export async function getLaneQueueCounts(
     const id = row.job ?? row.job_id ?? row.jobId ?? row.id;
     const raw = row.ts ?? row.timestamp ?? row.at ?? row.time ?? row.mergedAt ?? row.closedAt ?? row.recordedAt ?? row.updatedAt;
     const time = typeof raw === 'string' ? Date.parse(raw) : NaN;
-    if (typeof id !== 'string' || !Number.isFinite(time) || time > at.getTime()) continue;
+    if (typeof id !== 'string' || time > at.getTime()) continue;
+    const recordedAt = Number.isFinite(time) ? time : null;
+    // A departure or retry invalidates the previous dwell even when its own
+    // time is unknown. An ordinary enqueue without a timestamp adds no evidence.
+    if (recordedAt === null && mark.entry && !mark.restart) continue;
     const list = marks.get(id) ?? [];
-    list.push({ at: time, ...mark });
+    list.push({ at: recordedAt, ...mark });
     marks.set(id, list);
   }
   /** Current queue-dwell start for one job: the first entry mark after its last departure. */
@@ -124,6 +129,8 @@ export async function getLaneQueueCounts(
     return arrival;
   };
   const byLane = new Map(queue.byLane.map(row => [row.lane, row]));
+  // The queue health projection distinguishes an unreadable file from a
+  // readable file with malformed rows and usable partial observations.
   const readyKnown = typeof queue.health?.counts.ready === 'number';
   // Budget- and hold-only lanes carry no queue activity; leave them out.
   const lanes = new Set([
@@ -188,7 +195,7 @@ export async function getLaneQueueCounts(
     generatedAt: at.toISOString(),
     windowMinutes: 60,
     totals: {
-      ready: readyKnown ? sum(rows, 'ready') : null,
+      ready: queue.health?.counts.ready ?? null,
       parked: readyKnown ? sum(rows, 'parked') : null,
       running: (snapshot.sources.queueState.state === 'healthy' || snapshot.sources.queue.state === 'healthy') && rows.every(r => r.running !== null) ? sum(rows, 'running') : null,
       merges: ledgerState === 'healthy' && rows.every(r => r.merges !== null) ? sum(rows, 'merges') : null,
