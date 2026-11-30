@@ -267,16 +267,62 @@ describe('standalone join advertises the planned local lane caps', () => {
     } finally { vi.restoreAllMocks(); }
   });
 
-  it('adds no localLanes field when the config is absent, disabled, valid or the probe fails', async () => {
+  it('names the advertised lane caps, model and slots when local-lanes.json is enabled', async () => {
+    writeFileSync(configPath, JSON.stringify(enable));
+    const r = await joinOnce('n-clean-valid', deps({ headroom: headroom() }), 'build');
+    expect(r.out['caps']).toContain('omlx');
+    expect(r.out['localLanes']).toEqual({
+      state: 'advertised',
+      caps: ['omlx', 'omlx-work'],
+      model: 'qwen2.5-coder-7b-instruct-4bit',
+      slots: 2,
+    });
+  });
+
+  it('names the measured hold when an enabled lane cannot advertise', async () => {
+    writeFileSync(configPath, JSON.stringify(enable));
+    const r = await joinOnce('n-held', deps({ headroom: headroom(60, 0, 4) }), 'build');
+    expect(r.out['caps']).toEqual(['build']);
+    expect(r.out['localLanes']).toEqual({
+      state: 'held',
+      reason: 'Host memory pressure critical (level 4); launch held until normal.',
+    });
+  });
+
+  it('prints the advertised lane in text mode', async () => {
+    writeFileSync(configPath, JSON.stringify(enable));
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      const store = new MemoryStore();
+      const code = await cmdNodeFleet('join',
+        ['--node', 'n-lanes-text', '--owner', 'mason', '--caps', 'build'],
+        { store, phmVersion: () => null, localLanes: deps({ headroom: headroom() }), providerLanes: () => [] });
+      expect(code).toBe(0);
+      expect(lines.join('\n')).toContain('Local model lanes from local-lanes.json: this node advertises omlx, omlx-work (model qwen2.5-coder-7b-instruct-4bit).');
+    } finally { vi.restoreAllMocks(); }
+  });
+
+  it('prints the held lane and its reason in text mode', async () => {
+    writeFileSync(configPath, JSON.stringify(enable));
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      const store = new MemoryStore();
+      const code = await cmdNodeFleet('join',
+        ['--node', 'n-held-text', '--owner', 'mason', '--caps', 'build'],
+        { store, phmVersion: () => null, localLanes: deps({ headroom: headroom(60, 0, 4) }), providerLanes: () => [] });
+      expect(code).toBe(0);
+      expect(lines.join('\n')).toContain('Local model lanes from local-lanes.json are held: Host memory pressure critical (level 4); launch held until normal. — no local-model caps advertised; run: phm node lanes');
+    } finally { vi.restoreAllMocks(); }
+  });
+
+  it('adds no localLanes field when the config is absent, disabled or the probe fails', async () => {
     let r = await joinOnce('n-clean-absent', deps({ headroom: headroom() }), 'build');
     expect(r.out['localLanes']).toBeUndefined();
     writeFileSync(configPath, JSON.stringify({ schemaVersion: 1, enabled: false }));
     r = await joinOnce('n-clean-disabled', deps({ headroom: headroom() }), 'build');
     expect(r.out['localLanes']).toBeUndefined();
-    writeFileSync(configPath, JSON.stringify(enable));
-    r = await joinOnce('n-clean-valid', deps({ headroom: headroom() }), 'build');
-    expect(r.out['localLanes']).toBeUndefined();
-    expect(r.out['caps']).toContain('omlx');
     // A probe that throws (here: the headroom reader) advertises nothing and
     // reports no config error — same never-throw contract as before.
     r = await joinOnce('n-clean-throw', deps({ headroom: () => { throw new Error('sysctl unavailable'); } }), 'build');
