@@ -6424,3 +6424,9 @@ milliseconds, defaulting to the current time. It projects the validated
 launch guard's public reason and exposes `nextWindowSeconds` only for
 open or settling guard states. Missing or invalid guard evidence leaves
 both fields null. Queue counts use independent dispatcher evidence.
+
+## Node routing eligibility
+
+`nodeCanAcceptWork(node, now)` accepts a node's `expiresAt` and `heartbeatAt`
+timestamps in epoch milliseconds. The router and ready-queue bridge share this
+check for new placements. See [Node router](docs/NODE-ROUTER.md#ready-queue-bridge).
