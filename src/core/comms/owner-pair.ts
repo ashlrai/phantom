@@ -269,10 +269,12 @@ export async function checkOwnerPair(deps: PairDeps): Promise<PairCheckResult> {
   const replyTime = clock(deps);
   if (pending.expiresAt <= replyTime) {
     const current = readPairState(deps.configDir);
-    const p = current.status === 'unavailable' ? null : current.state.pending;
-    if (p && p.startedAt === pending.startedAt && p.expiresAt === pending.expiresAt && p.afterRowId === pending.afterRowId
-      && p.handles.length === pending.handles.length && p.handles.every((h, i) => h === pending.handles[i])) {
-      writePairState(deps.configDir, { ...current.state, pending: null });
+    if (current.status !== 'unavailable') {
+      const p = current.state.pending;
+      if (p && p.startedAt === pending.startedAt && p.expiresAt === pending.expiresAt && p.afterRowId === pending.afterRowId
+        && p.handles.length === pending.handles.length && p.handles.every((h, i) => h === pending.handles[i])) {
+        writePairState(deps.configDir, { ...current.state, pending: null });
+      }
     }
     return { status: 'expired' };
   }

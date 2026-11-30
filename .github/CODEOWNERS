@@ -1608,6 +1608,7 @@
 /test/universe-supervisor-enrollment-stop.test.ts @masonwyatt23
 /test/universe-value-allocation-store.test.ts @masonwyatt23
 /test/universe-value-allocation.test.ts @masonwyatt23
+/test/update-doctor.test.ts @masonwyatt23
 /test/update-why.test.ts @masonwyatt23
 /test/usage-sensors.test.ts @masonwyatt23
 /test/verify-changed-router-check.test.ts @masonwyatt23
