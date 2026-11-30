@@ -33,12 +33,10 @@ runs on two nodes.
   fenced by a rejoin, departure, or loss of its leader epoch frees the node's
   slot and host budget at once even though the job itself stays fenced until
   the claim expires. A lapsed leader lease whose recorded session still lives
-  is pending renewal and still consumes capacity. Pull can route a fenced job
-  again when its claim expires.
-  fenced by a rejoin or departure frees the node's slot and host budget at
-  once even though the job itself stays fenced until the claim expires.
-  A leader change fences the previous token immediately. Both pull and direct
-  leader assignment wait for the job's claim to expire before reassigning it.
+  is pending renewal and still consumes capacity, and a leader change fences
+  the previous token immediately. Pull can route a fenced job again when its
+  claim expires; direct leader assignment waits for the same expiry before
+  reassigning it.
 - **Handing a claim back.** A node that pulls a job it will not run releases
   the claim at once with `phm node release`, so the job returns to pending
   instead of showing as running until the lease lapses. A pool worker
@@ -268,11 +266,6 @@ live session and its command, a successful `leave` names the running jobs
 its session still held under `fenced` — they stay fenced until each lease
 expires, then route again — and `release` says the job is pending again —
 with `--decline`, that this session is barred from being offered it.
-`complete` and `leave` name what happened — `complete` also names the `pull`
-that asks for the next job on the still-live session (its `next` field in
-`--json`) — a refused `leave` names the live session and its command, and
-`release` says the job is pending again — with `--decline`, that this
-session is barred from being offered it.
 
 A `beat` answers `Beat <node>; leader` or `Beat <node>; follower`, appending
 `; gh auth <ok|missing|unknown>` when auth was reported — the same line
@@ -306,14 +299,9 @@ measurement the beat already runs for itself — so manual and
 worker samples cannot drift apart. `--capacity` also accepts the
 `phm node measure --json` report — the same sample under its `capacity` key —
 so the parseable spelling of the documented paste works unchanged. The memory
-reading is measured on this machine — macOS kernel telemetry or Linux /proc —
-and a platform with no reader reports `memory-unmeasured`. `held` is `null` or
-`memory-unmeasured`, `memory-pressure`, `disk-unmeasured` or `disk-pressure`,
-and a held node reports
-on this machine under the same rules the pool worker applies, so manual and
-worker samples cannot drift apart. The memory reading is measured on this
-machine — macOS kernel telemetry, Linux /proc, or a Windows CIM snapshot —
-and a platform with no reader reports `memory-unmeasured`. `held` is `null` or `memory-unmeasured`,
+reading is measured on this machine — macOS kernel telemetry, Linux /proc, or
+a Windows CIM snapshot — and a platform with no reader reports
+`memory-unmeasured`. `held` is `null` or `memory-unmeasured`,
 `memory-pressure`, `disk-unmeasured` or `disk-pressure`, and a held node reports
 `"slots":0`. A node held for a reason the sample cannot express (`cpu-*`,
 `host-slots-*`) makes `measure` exit 1; on that beat omit `--capacity` and pass
@@ -348,8 +336,10 @@ omits `--capacity` but still advertises `--slots 0` — the same zero bound the
 pool worker sends — so the node holds admission instead of keeping its last
 reported slots; a caller-supplied `--slots` wins, and a measurement that fails
 stays unknown rather than held. The interval
-defaults to 10 seconds and must be between 1 and 25 seconds, inside the expiry
-window. Ctrl-C or SIGTERM stops the loop and prints a confirmation; a beat that
+defaults to 10 seconds and must be between 1 and 25 seconds, inside the 30-second
+expiry window for both the node session and the leader lease. A heartbeat from
+the current leader renews its lease without changing the fencing token. Ctrl-C
+or SIGTERM stops the loop and prints a confirmation; a beat that
 exits non-zero for any reason other than a lapsed session stops it at once
 with that beat's error. On the standalone registry a `session-expired` pass is
 the one failure the watch repairs itself: it asks the registry to rejoin the
@@ -386,14 +376,6 @@ then one beat envelope per pass. On a pool-configured Mac it is refused with a
 usage error: a pool join releases its probe session on purpose and
 `phm node worker` holds the live sessions, so there is nothing for the watch
 to keep alive.
-on this machine unless the caller passed those flags explicitly. The interval
-defaults to 10 seconds and is capped at 25, inside the 30-second expiry window
-for both the node session and the leader lease. A heartbeat from the current
-leader renews its lease without changing the fencing token. Ctrl-C or
-SIGTERM stops the loop and prints a confirmation; a beat that exits non-zero —
-a lapsed session, a refused flag — stops it at once with that beat's error. The
-watch flags are consumed by the dispatcher and never reach the beat parser, so
-older stores and pool primaries see only the usual beat arguments.
 
 `phm node renew --watch [--every <seconds>]` is the claim-side counterpart: a
 pull's lease expires 30 seconds after the last renew, so a job that takes

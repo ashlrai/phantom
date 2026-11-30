@@ -70,18 +70,14 @@ measured harnesses — found by file presence at the usual install locations
 only. No CLI is executed, no sign-in is checked and no credential is read,
 so the list is `--caps` candidates, not advertised lanes: pass the names to
 keep (plus the sign-in lanes, since `--caps` replaces the whole set) to
-advertise them. An explicit `--caps` that names an agent CLI — `codex`,
+advertise them — the text reply prints that re-join as a ready `phm node
+join` command naming this node, its owners, the caps and `--watch`. An
+explicit `--caps` that names an agent CLI — `codex`,
 `claude` or a community harness such as `aider` or `gemini` — or a
 provider-suffixed pack cap such as `pack:codex-file` (the pack runs that
 provider's CLI) is checked for the CLI's binary at the usual install
 locations (file presence only; nothing is executed and no sign-in is
 checked). The reply names any cap it cannot
-advertise them — the text reply prints that re-join as a ready `phm node
-join` command naming this node, its owners, the caps and `--watch`. An
-explicit `--caps` that names an agent CLI — `codex`,
-`claude` or a community harness such as `aider` or `gemini` — is checked for
-the CLI's binary at the usual install locations (file presence only; nothing
-is executed and no sign-in is checked). The reply names any cap it cannot
 find under `unverifiedCaps` in `--json` and in a plain-words line in text
 mode: jobs requiring those caps will route here and cannot run until the CLI
 is installed, so install it or rejoin without the cap. `phm node status` and
@@ -141,25 +137,18 @@ phm node status --owner acme --json
 Each beat measures this computer's capacity and host stats itself, so a paced
 beat reports them with nothing extra to pass — `--capacity` and `--host-stats`
 are overrides for pinning a specific sample (`--capacity "$(phm node measure)"`
-prints the same measurement the beat already runs). When the measured hold is
-one the sample cannot express, the beat advertises `--slots 0` itself — the same
-zero bound the worker sends — so the node holds admission rather than reading
-unbounded. See the [node router guide](NODE-ROUTER.md). Memory headroom is
-measured on macOS and Linux; on a platform with no reader the sample reports
-`memory-unmeasured`, so the router keeps work away from that node until one
-exists.
-To report measured capacity, generate the sample on this computer and pass it to
-each beat: `--capacity "$(phm node measure)"`. When `phm node measure` exits 1
-the node is held; omit `--capacity` on that beat. See the
-[node router guide](NODE-ROUTER.md). Memory headroom is measured on macOS,
+prints the same measurement the beat already runs). To pin a measured sample
+instead, generate it on this computer and pass it to each beat: `--capacity
+"$(phm node measure)"`. When `phm node measure` exits 1 the node is held; omit
+`--capacity` on that beat — the paste is still safe to keep, since an empty
+`--capacity` value reads as no sample, exactly like omitting the flag. When
+the measured hold is one the sample cannot express, the beat advertises
+`--slots 0` itself — the same zero bound the worker sends — so the node holds
+admission rather than reading unbounded. Memory headroom is measured on macOS,
 Linux and Windows (one inbox PowerShell CIM snapshot per read); on a platform
-with no reader the sample reports `memory-unmeasured`, so
-the node is held; omit `--capacity` on that beat — the paste is still safe to
-keep, since an empty `--capacity` value reads as no sample, exactly like
-omitting the flag. See the
-[node router guide](NODE-ROUTER.md). Memory headroom is measured on macOS and
-Linux; on a platform with no reader the sample reports `memory-unmeasured`, so
-the router keeps work away from that node until one exists.
+with no reader the sample reports `memory-unmeasured`, so the node is held and
+the router keeps work away from it until one exists. See the
+[node router guide](NODE-ROUTER.md).
 
 Check that `<nodeId>` appears live with the intended caps and, for GitHub jobs,
 that its auth is `ok` — `phm nodes` prints the verdict on the computer's row
@@ -247,11 +236,6 @@ included) — or
 still live — the node is busy, not idle, so keep working the held leases
 (`renew`, `complete` or `release` with the printed lease flags) rather than
 waiting for more work. Read the outcome back with:
-session — alive on its own (see
-[NODE-ROUTER.md](NODE-ROUTER.md)). A `complete` reply names the `pull` that
-asks for the next job on the same live session — run it to keep the loop
-going while work remains. If `plan` routed the job to a different
-node, pull on that node instead. Read the outcome back with:
 
 ```sh
 phm node result --job hello-1 --owner acme --json
