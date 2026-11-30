@@ -176,6 +176,16 @@ all resources are scored on the posterior good-merge rate alone.
 Both normalize the same way: the best resource's penalty is 0 and every other
 resource's stays inside [0, 1].
 
+`learnedRepoSeatPenalty` is the middle granularity for callers that know the
+repo but not the job type: it pools only that repo's cells per resource and
+scores them exactly like `learnedFleetSeatPenalty`, but a resource earns a
+repo-scoped score only when its repo cells carry at least
+`REPO_SEAT_MIN_ATTEMPTS` (3) recorded attempts — thinner records keep the
+fleet-wide prior rather than a one-job verdict, and the function returns {}
+when nothing clears the floor. Cells key repos by the bare ledger name;
+callers pass any identity form and both sides join on the last path segment,
+lowercased — the granularity the ledger itself can distinguish.
+
 `learned-seat-evidence.ts` is the production join that was missing: it reads
 the same bounded evidence `phm fleet outcomes` folds — the dispatch event
 log (first readable canonical candidate, whole file capped at 8 MiB) and the
@@ -198,7 +208,10 @@ routeSeat consumers supply it: `LeaderSeatDeps.route`
 fleet tick's dispatch router (`LiveHooksDeps.learnedSeatEvidence`, default
 `learnedSeatRouteEvidence`, spread into the tick's `DispatchRouterContext`
 once per `beforeTick` so every `routeWorkItem` call — fleet job dispatch —
-ranks seats by the same record). The result is cached
+ranks seats by the same record, refined per item by `penaltyForRepo`: the
+repo's own cells override the pooled penalty for resources with enough
+recorded attempts on it (`learnedRepoSeatPenalty`), and a repo with no
+usable evidence keeps the fleet-wide prior). The result is cached
 for `LEARNED_SEAT_EVIDENCE_TTL_MS` (15 minutes) because planning calls
 `route` once per seat variant; a changed `ASHLR_RUNS_DIR` invalidates
 immediately. Every read failure degrades to `{ learnedPenalty: {} }` —
