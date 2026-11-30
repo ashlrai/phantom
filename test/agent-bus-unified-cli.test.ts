@@ -548,6 +548,21 @@ describe('phm agents bus (unified)', () => {
     expect(await run(['work', 'mine', '--frame', 'gemini'], env)).toMatchObject({ code: 2 });
   });
 
+  it('omits the seats section under --no-seats and keeps it by default', async () => {
+    const env = { PHM_AGENT_ID: 'atlas' };
+    expect((await run(['id', 'register', 'atlas'], env)).json).toMatchObject({ status: 'created' });
+    // Default digest runs the seat plan read and reports the section — here an
+    // empty roster, so seats is present with matched 0.
+    const full = await run(['work', 'mine'], env);
+    expect(full.code).toBe(0);
+    expect(full.json.seats).toMatchObject({ status: 'ok', matched: 0 });
+    // --no-seats skips the plan read entirely: the section is absent, the same
+    // shape the synchronous read returns, never an empty seats object.
+    const skipped = await run(['work', 'mine', '--no-seats'], env);
+    expect(skipped.code).toBe(0);
+    expect(skipped.json.seats).toBeUndefined();
+  });
+
   it('frames the work feed as untrusted data', async () => {
     expect((await run(['id', 'register', 'atlas', '--cli', 'claude'])).json).toMatchObject({ status: 'created' });
     expect((await run(['work', 'post', '--from', 'atlas', '--job', 'RQ-FRAME', '--title', 'Frame me',

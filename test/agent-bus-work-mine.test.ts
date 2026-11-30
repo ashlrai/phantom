@@ -6042,6 +6042,35 @@ describe('seats section', () => {
     expect(seats).toEqual({ status: 'ok', matched: 0, seats: [], truncated: false });
   });
 
+  it('skips the seat plan read entirely under includeSeats:false', async () => {
+    const options = setup();
+    register(options, 'atlas');
+    const home = seatHome();
+    writeSeatStore(home,
+      [seatRecord('helper', 'atlas')],
+      { helper: draining(options.clock.now) });
+    claim(options, 'repo:a/b', 'atlas', 'test:atlas-1', options.clock.now);
+    let quotaReads = 0;
+    const counted: BusWorkMineOptions = { ...withSeats(options, home),
+      seats: { ...seatOptions(options, home),
+        readQuota: async () => { quotaReads += 1; return seatQuota(options.clock.now); } } };
+
+    const skipped = await readBusWorkMineWithSeats('atlas', { ...counted, includeSeats: false });
+    expect(skipped.status).toBe('ok');
+    if (skipped.status !== 'ok') throw new Error('unreachable');
+    expect(skipped.seats).toBeUndefined();
+    expect(formatBusWorkMine(skipped).some(line => line.startsWith('seats='))).toBe(false);
+    // The plan's per-seat quota evidence never ran — the read was skipped,
+    // not merely filtered to an empty section.
+    expect(quotaReads).toBe(0);
+
+    const full = await readBusWorkMineWithSeats('atlas', counted);
+    expect(full.status).toBe('ok');
+    if (full.status !== 'ok') throw new Error('unreachable');
+    expect(full.seats).toMatchObject({ status: 'ok', matched: 1 });
+    expect(quotaReads).toBeGreaterThan(0);
+  });
+
   it('lists pending seat handoffs only for seats the agent denotes', async () => {
     const options = setup();
     const home = seatHome();

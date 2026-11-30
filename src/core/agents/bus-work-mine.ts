@@ -111,6 +111,17 @@ export interface BusWorkMineOptions {
    * coordination table, identity registry and quota evidence the rest of the
    * digest reads. */
   seats?: SeatOptions;
+  /** When false, `readBusWorkMineWithSeats` leaves `seats` absent — the same
+   * shape the synchronous `readBusWorkMine` returns — and skips the seat
+   * plan read entirely: no roster scan, no coordination join and no quota
+   * evidence, so a caller that does not need seat-handoff work avoids the
+   * plan's custody-subprocess quota reads on every digest. Absent or true
+   * keeps the full digest. Consumed only by the async seats read like
+   * `seats`; the synchronous read never reads seats regardless, so the flag
+   * is a no-op there. Seat handoffs stay reachable through `phm bots
+   * handoffs`, `phm comms inbox --source seats` and an unflagged
+   * `work mine`. */
+  includeSeats?: boolean;
   /** Advisory fleet coordination ledger (`fleet.coordination.v1`) overrides
    * for the `coordination` section. `path` defaults to the ledger's own
    * locator — `PHANTOM_FLEET_LEDGER_PATH`, else `$ASHLR_HOME/fleet/
