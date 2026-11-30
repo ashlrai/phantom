@@ -45,6 +45,22 @@ describe('owner-scoped routing preview', () => {
     expect(f.a.plan('beta')).toEqual([{ jobId: 'later-job', owner: 'beta', nodeId: worker.nodeId }]);
     expect(f.a.pull(worker)?.job.id).toBe('later-job');
   });
+
+  it('matches status and pull when owners share a node slot', () => {
+    const f = fixture();
+    const worker = f.a.join('shared', { owners: ['acme', 'ops'], slots: 1 })!;
+    f.a.enqueue('ops-first', { owner: 'ops' });
+    f.a.enqueue('acme-next', { owner: 'acme' });
+
+    const { routes } = executeNodeFleet('plan', ['--owner', 'acme'], f.a);
+    expect(routes).toEqual([expect.objectContaining({ jobId: 'acme-next', owner: 'acme', nodeId: null })]);
+    expect(routes).toEqual(f.a.view(['acme']).routes);
+    const first = f.a.pull(worker)!;
+    expect(first.job.id).toBe('ops-first');
+    expect(f.a.complete(first.claim, 'done')).toBe(true);
+    expect(f.a.plan('acme')).toEqual([{ jobId: 'acme-next', owner: 'acme', nodeId: 'shared' }]);
+    expect(f.a.pull(worker)?.job.id).toBe('acme-next');
+  });
 });
 
 describe('drive node leases', () => {
