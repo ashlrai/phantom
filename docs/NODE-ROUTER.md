@@ -306,14 +306,9 @@ measurement the beat already runs for itself — so manual and
 worker samples cannot drift apart. `--capacity` also accepts the
 `phm node measure --json` report — the same sample under its `capacity` key —
 so the parseable spelling of the documented paste works unchanged. The memory
-reading is measured on this machine — macOS kernel telemetry or Linux /proc —
-and a platform with no reader reports `memory-unmeasured`. `held` is `null` or
-`memory-unmeasured`, `memory-pressure`, `disk-unmeasured` or `disk-pressure`,
-and a held node reports
-on this machine under the same rules the pool worker applies, so manual and
-worker samples cannot drift apart. The memory reading is measured on this
-machine — macOS kernel telemetry, Linux /proc, or a Windows CIM snapshot —
-and a platform with no reader reports `memory-unmeasured`. `held` is `null` or `memory-unmeasured`,
+reading is measured on this machine — macOS kernel telemetry, Linux /proc, or a
+Windows CIM snapshot — and a platform with no reader reports
+`memory-unmeasured`. `held` is `null` or `memory-unmeasured`,
 `memory-pressure`, `disk-unmeasured` or `disk-pressure`, and a held node reports
 `"slots":0`. A node held for a reason the sample cannot express (`cpu-*`,
 `host-slots-*`) makes `measure` exit 1; on that beat omit `--capacity` and pass
@@ -333,10 +328,11 @@ a hold still advertises zero. A sample too old or future-dated to store leaves
 a bound already in place, and applies the explicit `--slots` only when the node
 has not advertised one yet.
 An empty value is the exception: `--capacity "$(phm node measure)"` on a beat
-whose `measure` exited 1 arrives as `--capacity ""`, and empty means no
-sample — the beat lands without one, exactly like omitting the flag (the same
-contract the optional list flags follow), so the paste pattern is safe to keep
-in a loop.
+whose `measure` exited 1 arrives as `--capacity ""`. An empty value pins no
+sample, so the beat measures fresh exactly as if the flag were omitted (the
+same contract the optional list flags follow) — the paste pattern is safe to
+keep in a loop, and `beat --watch` drops the empty flag before each pass for
+the same reason.
 
 A standalone session expires 30 seconds after its last beat, so
 `phm node beat --watch [--every <seconds>]` keeps one alive in the foreground:

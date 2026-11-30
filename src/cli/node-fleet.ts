@@ -953,7 +953,15 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
     // cmdNodePool above carry the worker's own sample, and watch beats arrive
     // here already measured, so neither is touched twice.
     if (verb === 'beat') {
-      for (const [name, value] of beatMeasurementFlags(flag => flags.has(flag), deps.beatSample ?? {})) flags.set(name, value);
+      // --capacity/--host-stats pin a sample only when non-empty: the
+      // `$(phm node measure)` paste on a held machine arrives as an empty
+      // value, and counting it as pinned would suppress the fresh
+      // self-measurement — the beat would report no capacity and no --slots 0
+      // hold where a bare beat reports honestly. --slots stays
+      // presence-based: an empty value is malformed input the parser must
+      // still refuse, not an unpinned flag.
+      const pinned = (name: string) => name === '--slots' ? flags.has(name) : (flags.get(name) ?? '') !== '';
+      for (const [name, value] of beatMeasurementFlags(pinned, deps.beatSample ?? {})) flags.set(name, value);
     }
     const out = runNodeFleet(verb, flags, drive, deps.probeAuth ?? probeLocalAuth, { rejoinWatch: true, joinAuth });
     // Standalone join names its keep-alive beat. This stays out of runNodeFleet:

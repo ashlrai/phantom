@@ -144,22 +144,14 @@ are overrides for pinning a specific sample (`--capacity "$(phm node measure)"`
 prints the same measurement the beat already runs). When the measured hold is
 one the sample cannot express, the beat advertises `--slots 0` itself — the same
 zero bound the worker sends — so the node holds admission rather than reading
-unbounded. See the [node router guide](NODE-ROUTER.md). Memory headroom is
-measured on macOS and Linux; on a platform with no reader the sample reports
-`memory-unmeasured`, so the router keeps work away from that node until one
-exists.
-To report measured capacity, generate the sample on this computer and pass it to
-each beat: `--capacity "$(phm node measure)"`. When `phm node measure` exits 1
-the node is held; omit `--capacity` on that beat. See the
-[node router guide](NODE-ROUTER.md). Memory headroom is measured on macOS,
-Linux and Windows (one inbox PowerShell CIM snapshot per read); on a platform
-with no reader the sample reports `memory-unmeasured`, so
-the node is held; omit `--capacity` on that beat — the paste is still safe to
-keep, since an empty `--capacity` value reads as no sample, exactly like
-omitting the flag. See the
-[node router guide](NODE-ROUTER.md). Memory headroom is measured on macOS and
-Linux; on a platform with no reader the sample reports `memory-unmeasured`, so
-the router keeps work away from that node until one exists.
+unbounded. Memory headroom is measured on macOS, Linux and Windows (one inbox
+PowerShell CIM snapshot per read); on a platform with no reader the sample
+reports `memory-unmeasured`, so the router keeps work away from that node until
+one exists. The manual `--capacity "$(phm node measure)"` paste stays safe on a
+held machine too: `phm node measure` exits 1 with empty stdout when the hold
+has no sample form, the empty value pins no sample, and the beat then measures
+fresh — reporting the hold (or `--slots 0`) exactly as if the flag were
+omitted. See the [node router guide](NODE-ROUTER.md).
 
 Check that `<nodeId>` appears live with the intended caps and, for GitHub jobs,
 that its auth is `ok` — `phm nodes` prints the verdict on the computer's row

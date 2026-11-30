@@ -259,14 +259,21 @@ describe('drive node leases', () => {
     f.advance(20); // old worker still believes it leads, and its claim has not expired
     const newLeader = f.b.heartbeat(f.bob)!.leader!;
     expect(f.a.complete(oldClaim, 'before replacement claim')).toBe(false);
-    const newClaim = f.b.claim(newLeader, f.bob, 'job')!;
+    // The leader change fences the old token at once, but the job itself
+    // stays fenced until the claim's lease lapses — claim and pull both wait
+    // it out rather than double-assign a job the old holder may still run.
+    expect(f.b.claim(newLeader, f.bob, 'job')).toBeNull();
+    expect(f.b.pull(f.bob)).toBeNull();
+    f.advance(20); // claim and leader leases both lapse; renew the leader lease
+    const renewedLeader = f.b.heartbeat(f.bob)!.leader!;
+    const newClaim = f.b.claim(renewedLeader, f.bob, 'job')!;
     expect(newClaim.token).toBeGreaterThan(oldClaim.token);
     expect(f.a.renewClaim(oldClaim)).toBeNull();
     expect(f.a.complete(oldClaim, 'stale')).toBe(false);
     expect(f.b.complete(newClaim, 'winner')).toBe(true);
     expect(f.a.complete(oldClaim, 'overwrite')).toBe(false);
     expect(f.b.complete(newClaim, 'duplicate')).toBe(false);
-    expect(f.b.claim(newLeader, f.bob, 'job')).toBeNull();
+    expect(f.b.claim(renewedLeader, f.bob, 'job')).toBeNull();
     expect(f.b.enqueue('job')).toBe(false);
     expect(f.a.snapshot().jobs[0].result).toBe('winner');
   });
@@ -291,7 +298,12 @@ describe('drive node leases', () => {
     const old = f.a.claim(leader, f.bob, 'job')!;
     f.b.leave(f.bob);
     expect(f.a.complete(old, 'stale')).toBe(false);
-    const next = f.a.claim(leader, f.alice, 'job')!;
+    // The departed worker's claim is fenced at once, but the job stays fenced
+    // until the claim's lease lapses — reassignment waits it out like pull.
+    expect(f.a.claim(leader, f.alice, 'job')).toBeNull();
+    f.advance(40);
+    const renewed = f.a.heartbeat(f.alice)!.leader!;
+    const next = f.a.claim(renewed, f.alice, 'job')!;
     expect(next.token).toBeGreaterThan(old.token);
   });
 
@@ -2447,6 +2459,50 @@ describe('bare beat self-measurement', () => {
       expect(await cmdNodeFleet('beat', ['--node', 'box', '--session', session, '--json'], deps)).toBe(0);
       expect(node().capacity).toBeUndefined();
       expect(node().slots).toBe(0);
+    } finally { vi.restoreAllMocks(); }
+  });
+
+  it('an empty --capacity/--host-stats pins no sample — the beat self-measures like a bare beat', async () => {
+    // `phm node measure` exits 1 without printing on a hold the sample cannot
+    // express, so `--capacity "$(phm node measure)"` arrives empty. Empty pins
+    // nothing: counting it as supplied would suppress the fresh measurement
+    // and leave the node reporting no capacity where a bare beat reports one.
+    for (const args of [
+      ['--capacity', ''],
+      ['--capacity='],
+      ['--host-stats', ''],
+      ['--capacity', '', '--host-stats='],
+    ]) {
+      const { deps, session, node, quiet } = rig();
+      quiet();
+      try {
+        expect(await cmdNodeFleet('beat', ['--node', 'box', '--session', session, ...args, '--json'], deps)).toBe(0);
+        expect(node().capacity).toEqual(sample);
+        expect(node().hostStats).toEqual(stats);
+      } finally { vi.restoreAllMocks(); }
+    }
+  });
+
+  it('an empty --capacity on an unreportable hold still advertises --slots 0', async () => {
+    const { deps, session, node, quiet } = rig({
+      measure: () => ({ ramBytes: 16 * GIB, slots: 0, held: 'cpu-pressure' }) });
+    quiet();
+    try {
+      expect(await cmdNodeFleet('beat', ['--node', 'box', '--session', session, '--capacity', '', '--json'], deps)).toBe(0);
+      expect(node().capacity).toBeUndefined();
+      expect(node().slots).toBe(0);
+    } finally { vi.restoreAllMocks(); }
+  });
+
+  it('a caller --slots still wins over the held-node zero when --capacity is the empty paste', async () => {
+    const { deps, session, node, quiet } = rig({
+      measure: () => ({ ramBytes: 16 * GIB, slots: 0, held: 'cpu-pressure' }) });
+    quiet();
+    try {
+      expect(await cmdNodeFleet('beat', ['--node', 'box', '--session', session,
+        '--capacity', '', '--slots', '4', '--json'], deps)).toBe(0);
+      expect(node().capacity).toBeUndefined();
+      expect(node().slots).toBe(4);
     } finally { vi.restoreAllMocks(); }
   });
 });
