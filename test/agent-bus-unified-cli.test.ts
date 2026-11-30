@@ -1617,6 +1617,18 @@ describe('phm agents bus (unified)', () => {
       .toMatchObject({ code: 1, json: { status: 'invalid' } });
     expect(await run(['post', '--from', 'atlas', '--to', 'group:release:general', '--text', 'x']))
       .toMatchObject({ code: 1, json: { status: 'invalid' } });
+    for (const to of ['bus.dead-letter', 'Bus.Dead-Letter']) {
+      expect(await run(['post', '--from', 'atlas', '--to', to, '--text', 'x', '--id', `dl-${to}`]))
+        .toMatchObject({ code: 1, json: { status: 'invalid' } });
+    }
+    expect(await run(['work', 'post', '--from', 'atlas', '--job', 'RQ-DL', '--title', 'x', '--repo', 'a/b',
+      '--to', 'bus.dead-letter', '--id', 'dl-wpost']))
+      .toMatchObject({ code: 1, json: { status: 'invalid' } });
+    expect(await run(['work', 'status', '--from', 'atlas', '--job', 'RQ-DL', '--status', 'done',
+      '--to', 'bus.dead-letter', '--id', 'dl-wst']))
+      .toMatchObject({ code: 1, json: { status: 'invalid' } });
+    // Nothing reached the store as a dead letter.
+    expect((await run(['dead-letters'])).json).toMatchObject({ status: 'ok', letters: [], matched: 0 });
     expect(await run(['post', '--from', 'atlas', '--to', 'fleet.mesh', '--text', 'x', '--kind', 'work.post']))
       .toMatchObject({ code: 2 });
     // The posted envelopes are readable by id with their v2 bodies.
@@ -1706,7 +1718,7 @@ describe('phm agents bus (unified)', () => {
         detail: 'picked up the feed' }] });
     expect((await run(['work', 'feed', '--status', 'queued'])).json).toMatchObject({ status: 'ok', jobs: [] });
     expect((await run(['work', 'feed', '--status', 'running', '--claims'])).json)
-      .toMatchObject({ status: 'ok', claims: { source: 'missing', holds: [] } });
+      .toMatchObject({ status: 'ok', claims: { source: 'available', holds: [] } });
 
     // A live claim lists with no token, narrows by --key, and joins the feed.
     expect((await run(['claim', 'acquire', '--key', 'repo:ashlrai/phantom', '--lease-ms', '600000',
@@ -2906,7 +2918,7 @@ describe('phm agents bus (unified)', () => {
     // Filters compose: atlas's running job only; holds regroup under shown jobs.
     expect((await run(['work', 'feed', '--owner', 'atlas', '--status', 'queued'])).json.jobs).toEqual([]);
     expect((await run(['work', 'feed', '--job', 'RQ-J-1', '--owner', 'atlas', '--claims'])).json)
-      .toMatchObject({ status: 'ok', claims: { source: 'missing', holds: [] } });
+      .toMatchObject({ status: 'ok', claims: { source: 'available', holds: [] } });
     expect((await run(['work', 'feed', '--job', 'RQ-J-1', '--owner', 'nova'])).json.jobs).toEqual([]);
     // --exclude-owner drops jobs announced by that agent under the same
     // identity-label rule, inverted.

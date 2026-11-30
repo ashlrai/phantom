@@ -30,7 +30,7 @@ import { isFleetJobId } from '../fleet/runs-job-detail.js';
 import { LEADERS_ADDRESS } from '../fleet/bus-leader-inbox.js';
 import { scrubSecrets } from '../util/scrub.js';
 import { localWriteGate } from './send-gate.js';
-import { coordinationRowBlocks, listCoordination } from './claim-store.js';
+import { coordinationRowBlocks, listCoordination, setWorkStatus } from './claim-store.js';
 import { BUS_V2_TEXT_MAX, WORK_RESULT_OUTCOMES, busBodyKind, busBodyResultOutcome, busBodyThread, contextBodySchema,
   noteBodySchema, wakeBodySchema, workPostBodySchema, workStatusBodySchema,
   type Participant, type WorkJob, type WorkResultOutcome } from './bus-v2-schema.js';
@@ -77,7 +77,19 @@ export type UnifiedSendResult =
        * that could not be written), never a complete one. Absent and null on
        * the same conditions as `claimHoldersWoken`.
        */
-      claimHolders?: number | null }
+      claimHolders?: number | null;
+      /**
+       * `work.status` only, and only on a newly-posted envelope: whether the
+       * job's latest status was recorded in the shared coordination
+       * `statuses` table — true when the row was written, false on a
+       * definitive refusal (store full), null when the store could not be
+       * read or written (unknown). Absent on a duplicate post, which adds no
+       * cursor so the recorded status must not be overwritten stale. The
+       * announce verb does not record: `queued` is already the feed's
+       * projection of `work.post`, and a locked coordination write on every
+       * announcement is too costly for a state the feed already shows.
+       */
+      statusRecorded?: boolean | null }
   | { status: 'invalid' | 'unknown-sender' | 'unknown-recipient' | 'not-member' | 'refused' |
       'unavailable' | 'retryable' | 'full' | 'conflict'; reason: string };
 
@@ -256,6 +268,23 @@ export async function postChannelMessage(input: ChannelPostInput, options: Unifi
 }
 
 /**
+ * The transport dead-letter sink address — the same literal the status
+ * probe, the unified inbox, fleet-edges and `bus-dead-letter` keep; no
+ * import widens the Tier-1 closure just to name it.
+ */
+const BUS_DEAD_LETTER_ADDRESS = 'bus.dead-letter';
+
+/**
+ * `bus.dead-letter` is the one routing label no unified send may address:
+ * the router files delivery-failure letters there through `appendBusInbox`
+ * directly, and agent mail under it would list as a dead letter it never
+ * was — a false "provably never arrived" in every dead-letter read. The
+ * match is case-insensitive like the reserved prefixes: a case variant is
+ * the same system address, never a new label.
+ */
+const isDeadLetterAddress = (label: string): boolean => label.toLowerCase() === BUS_DEAD_LETTER_ADDRESS;
+
+/**
  * Post a v2 `note` (or `context`) to a plain routing label — the address every
  * other send verb refuses by design: `dm` needs two registered identities,
  * `channel post` needs membership, `work post`/`status` need a job, and the
@@ -264,7 +293,10 @@ export async function postChannelMessage(input: ChannelPostInput, options: Unifi
  * (`fleet.mesh`) or any label a subscriber reads through `comms bus read`,
  * `bus-follow` or an identity's alias matching; the sender is still a
  * registered identity and the mail carries the same sender metadata, scrub,
- * wake and append path as a DM. It is untrusted data: addressing a label
+ * wake and append path as a DM. `bus.dead-letter` — the transport sink only
+ * the router files letters under — is refused alongside the reserved
+ * prefixes, so agent mail can never list as a dead letter it is not. It is
+ * untrusted data: addressing a label
  * grants no authority, reaches no inbox unless the label is one of the
  * target's identity labels, and wakes only by the priority rules.
  */
@@ -280,6 +312,9 @@ export async function postLabelMessage(input: LabelPostInput, options: UnifiedBu
   }
   if (RESERVED_PREFIXES.some(prefix => to.toLowerCase().startsWith(prefix))) {
     return refuse('invalid', 'Address prefix is reserved for the dedicated verbs.');
+  }
+  if (isDeadLetterAddress(to)) {
+    return refuse('invalid', 'Address is reserved for the transport dead-letter sink.');
   }
   const reg = registry(options);
   if ('status' in reg) return reg;
@@ -361,7 +396,7 @@ export async function sendWakeRequest(input: WakeRequestInput, options: UnifiedB
 }
 
 export interface WorkAnnouncementInput extends SendCommon {
-  /** Routing label the announcement addresses; default `leaders`. */
+  /** Routing label the announcement addresses; default `leaders`. The transport dead-letter sink is refused. */
   to?: string;
   jobId: string;
   title: string;
@@ -372,7 +407,7 @@ export interface WorkAnnouncementInput extends SendCommon {
   dispatch?: { tier: 'fast' | 'mid' | 'work' | 'frontier'; scope: string; acceptance: string };
 }
 export interface WorkStatusInput extends SendCommon {
-  /** Routing label the status addresses; default `leaders`. */
+  /** Routing label the status addresses; default `leaders`. The transport dead-letter sink is refused. */
   to?: string;
   jobId: string;
   status: WorkJob['status'];
@@ -382,9 +417,13 @@ export interface WorkStatusInput extends SendCommon {
 /** Work bodies address a plain routing label (default the fleet work sink), never an identity. */
 function workRoute(to: string | undefined): string | UnifiedSendResult {
   const address = to ?? DEFAULT_WORK_ADDRESS;
-  return THREAD.test(address) && scrubSecrets(address) === address
-    ? address
-    : refuse('invalid', 'Work address must be a printable routing label.');
+  if (!THREAD.test(address) || scrubSecrets(address) !== address) {
+    return refuse('invalid', 'Work address must be a printable routing label.');
+  }
+  if (isDeadLetterAddress(address)) {
+    return refuse('invalid', 'Work address is reserved for the transport dead-letter sink.');
+  }
+  return address;
 }
 
 /**
@@ -502,6 +541,30 @@ function signalWorkClaimHolders(job: WorkJob, sender: AgentIdentity, registry: A
 }
 
 /**
+ * Record one job's latest status in the shared coordination `statuses`
+ * table — the durable per-job status rows `claimBoard` returns and
+ * `agents bus status` counts beside live claims, the registry that survives
+ * feed retention. Best-effort like the claim-holder fan-out: a store fault
+ * reports null (unknown) and never fails the posted message. Call only for
+ * a newly-posted envelope — a duplicate adds no cursor, so the feed's
+ * newest status may already differ and must not be overwritten with a stale
+ * value. Returns true when the row was written, false on a definitive
+ * refusal (the store is full), null when the outcome is unknown.
+ */
+function recordCoordinationWorkStatus(input: {
+  jobId: string; owner: string; provider: string; repo: string;
+  claimKeys: readonly string[]; status: string;
+}, options: UnifiedBusOptions): boolean | null {
+  try {
+    const result = setWorkStatus({ root: options.root, jobId: input.jobId, owner: input.owner,
+      provider: input.provider, repo: input.repo, claimKeys: [...input.claimKeys], status: input.status,
+      updatedAt: (options.now ?? Date.now)() });
+    if (result.status === 'acquired') return true;
+    return result.status === 'unavailable' ? null : false;
+  } catch { return null; }
+}
+
+/**
  * Post a v2 `work.status` for a job the feed shows. Only the identity that
  * announced the job may move it — the same owner rule the projection enforces —
  * so this verb cannot post the status that would refuse the whole feed.
@@ -532,11 +595,23 @@ export async function updateWorkStatus(input: WorkStatusInput, options: UnifiedB
     priority: base.priority, ttl: base.ttl, body: body.data,
     ...metadata(sender, 'bus', `work:${body.data.jobId}`),
   }, shouldWake(base.priority, input.wake), options);
+  if (sent.status !== 'posted' && sent.status !== 'duplicate') return sent;
+  // Record the job's latest status in the coordination `statuses` table — the
+  // durable per-job registry `claimBoard` and `agents bus status` report —
+  // only for a newly-posted envelope, so a duplicate never overwrites a newer
+  // feed status with a stale one. Best-effort: a store fault reports null and
+  // never fails the posted send.
+  const statusRecorded = sent.status === 'posted'
+    ? recordCoordinationWorkStatus({ jobId: job.id, owner: job.owner, provider: job.provider,
+        repo: job.repo, claimKeys: job.claimKeys, status: body.data.status }, options)
+    : undefined;
+  const recorded = statusRecorded === undefined ? {} : { statusRecorded };
   // A terminal status also hints every live claim holder on the job's keys;
   // --no-wake opts out of that fan-out as well as the message's own hint. A
   // fan-out fault leaves holder state unknown — it never fails the posted send.
-  if ((sent.status !== 'posted' && sent.status !== 'duplicate') ||
-      input.wake === false || !WORK_TERMINAL_STATUSES.has(body.data.status)) return sent;
+  // The fan-out runs for a reposted status too: the deduped hint ids keep it
+  // idempotent, exactly like the envelope dedupe keeps the feed unchanged.
+  if (input.wake === false || !WORK_TERMINAL_STATUSES.has(body.data.status)) return { ...sent, ...recorded };
   let claimHoldersWoken: number | null;
   let claimHolders: number | null;
   try {
@@ -547,7 +622,7 @@ export async function updateWorkStatus(input: WorkStatusInput, options: UnifiedB
     claimHoldersWoken = null;
     claimHolders = null;
   }
-  return { ...sent, claimHoldersWoken, claimHolders };
+  return { ...sent, claimHoldersWoken, claimHolders, ...recorded };
 }
 
 export type InboxKind = 'dm' | 'channel' | 'handoff' | 'legacy';

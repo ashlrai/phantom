@@ -4916,7 +4916,7 @@ with a `reason`); they never throw for bad input or storage faults.
 `postLabelMessage`, `sendHandoff`, `sendWakeRequest`, `announceWork`,
 `updateWorkStatus` (all `Promise<UnifiedSendResult>`: `posted|duplicate` with `id`,
 `cursor`, `to`, `wake`, or a refusal with `reason`; the posted shape may also
-carry `claimHoldersWoken` and `claimHolders`; the three conversational sends accept `replyTo`,
+carry `claimHoldersWoken`, `claimHolders` and `statusRecorded`; the three conversational sends accept `replyTo`,
 stamped as the body's `inReplyTo` citation after the same printable-label
 check `thread` gets, and `kind` — `note` or `context`, the v2 conversational
 body kind `postLabelMessage` already exposed, now shared by all three so a
@@ -5493,12 +5493,15 @@ resulting `filter` to `readUnifiedInbox`, echoing the report's applied
 value is a 400, never a silently ignored filter.
 Every send is one `appendBusInbox` post; wakes go through `createBusWakeHook`.
 `announceWork(WorkAnnouncementInput)` posts a schema-checked v2 `work.post` to
-`DEFAULT_WORK_ADDRESS` (`leaders`, overridable per send) at P2 with a 7-day
+`DEFAULT_WORK_ADDRESS` (`leaders`, overridable per send — the `to` label
+refuses `bus.dead-letter`, the transport sink only the router files letters
+under) at P2 with a 7-day
 TTL; its provider is the explicit input or the sender identity's newest
 runtime provider (`runtimeProvider`), and it refuses `conflict` when the live
 feed already shows the job id. `updateWorkStatus(WorkStatusInput)` posts a
 v2 `work.status` only for a job the feed shows, and only from the identity
-that announced it (resolved through any of its labels). Both read
+that announced it (resolved through any of its labels), under the same `to`
+rule. Both read
 `readBusWorkFeed` before appending and propagate a refused, retryable,
 invalid or unavailable feed as a refusal — they never post unchecked and never
 dispatch, claim or execute. A terminal `work.status` (`done`, `failed`,
@@ -5508,15 +5511,16 @@ claim owner whose coordination keys overlap the job's claim keys — capped at
 poster's own identity, and suppressed by `--no-wake`; the posted result's
 `claimHoldersWoken` counts hints present afterwards and `claimHolders` the
 full distinct live-holder total before the cap, so a bounded fan-out never
-reads as complete — both `null` when the claim table is unreadable. `sendWakeRequest(WakeRequestInput)` posts a
+reads as complete — both `null` when the claim table is unreadable. `updateWorkStatus` also records the job's latest status in the shared coordination `statuses` table (`setWorkStatus`) on a newly-posted envelope — the durable per-job registry `claimBoard` returns and `agents bus status` counts beside live claims, surviving feed retention. `announceWork` does not record: `queued` is already the feed's projection of `work.post`, and a locked coordination write on every announcement is too costly for a state the feed already shows. A duplicate post adds no cursor so it never overwrites a newer feed status with a stale one, and the posted result's `statusRecorded` reports the write (`true` written, `false` on a definitive refusal such as a full store, `null` when the outcome is unknown). A store fault never fails the posted send. `sendWakeRequest(WakeRequestInput)` posts a
 schema-checked v2 `wake` body to `agent:<handle>` for a registered recipient
 and always records the routing-only wake hint for that same address — the
 body's purpose is the hint, so `wake: false` is refused — with `reason` capped
 at 512 characters and an optional `jobId` that only threads the message, never
 a feed lookup. `postLabelMessage(LabelPostInput)` posts a schema-checked v2
 `note` (or `context` with `kind`) to any printable routing label outside
-`RESERVED_PREFIXES` — the sink/topic mail the identity and channel verbs
-cannot carry — under the same registered-sender, scrub, wake and dedupe rules;
+`RESERVED_PREFIXES` and the `bus.dead-letter` transport sink — the
+sink/topic mail the identity and channel verbs cannot carry — under the
+same registered-sender, scrub, wake and dedupe rules;
 a `to` that resolves to a registered identity — any of its labels, exact
 first then lowercase — lands in its inbox as
 legacy mail.
