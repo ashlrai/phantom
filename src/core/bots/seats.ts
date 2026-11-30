@@ -456,6 +456,15 @@ function seatHandoffRecords(seatId: string, work: SeatOpenWork, now: string): Se
  * than report or release against damaged evidence. Value-free like the
  * other apply failure phrases, and listed in `APPLY_FIXED_REASONS`. */
 const SEAT_HANDOFF_JOURNAL_UNREADABLE = 'Seat handoff journal unreadable.';
+/** The refusal the apply raises on a notices file it cannot use as the
+ * receipt map — the same shape rule `inspectSeatStore` reports: only a
+ * plain object survives the `saveReceipts` round trip. `null` throws on a
+ * receipt lookup, primitives throw on the write and an array silently drops
+ * the string-keyed receipts on stringify, so each would fail mid-apply or
+ * resend notices the file exists to suppress; the apply refuses rather than
+ * guess which notices already went out. Value-free like the other apply
+ * failure phrases, and listed in `APPLY_FIXED_REASONS`. */
+const SEAT_HANDOFF_NOTICES_UNREADABLE = 'Seat handoff notices unreadable.';
 /** The snapshot the plan/apply reads share: `snapshot()` plus the
  * complete-journal rule the seat views deliberately relax. */
 async function planSnapshot(o: SeatOptions) {
@@ -583,7 +592,18 @@ export async function applySeatHandoff(id: string, o: SeatOptions = {}) {
   try {
     const { data, row, records } = await plan(id, o);
     const owners = claimOwnerResolver(o);
-    const receipts = JSON.parse(await read(o, 'handoff-notices.json') ?? '{}') as Record<string, NoticeReceipt>;
+    // The receipts map is the apply's notice-dedup evidence, held to the same
+    // plain-object rule inspectSeatStore reports — a damaged file refuses
+    // here, before any state persist, journal append, release or notice,
+    // with the same fixed-phrase class a damaged handoff journal raises.
+    let receipts: Record<string, NoticeReceipt>;
+    try {
+      const parsed: unknown = JSON.parse(await read(o, 'handoff-notices.json') ?? '{}');
+      if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) throw new Error('not a receipts map');
+      receipts = parsed as Record<string, NoticeReceipt>;
+    } catch {
+      throw new Error(SEAT_HANDOFF_NOTICES_UNREADABLE);
+    }
     const pending = [...records];
     for (const old of data.history.filter(h => h.seatId === id)) {
       if (!pending.some(h => h.handoffId === old.handoffId) && (!receipts[old.handoffId]?.bus || !receipts[old.handoffId]?.owner)) pending.push(old);
@@ -695,6 +715,7 @@ const APPLY_FIXED_REASONS: ReadonlySet<string> = new Set([
   'Seat must be draining or idle with open work.',
   'Seat handoff store unavailable or contended.',
   'Seat handoff journal unreadable.',
+  'Seat handoff notices unreadable.',
   'Node claim release refused.',
   'Bus claim release refused.',
 ]);

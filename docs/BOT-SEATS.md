@@ -197,7 +197,14 @@ execution or delivery across independent systems.
 `agents bus status`'s seats section probes the same store files — roster,
 state map, handoff journal and this receipts map — so a corrupt
 `handoff-notices.json` is named there (`notices: null`) instead of leaving
-status green while every apply fails or resends notices.
+status green while every apply fails or resends notices. The apply enforces
+the same rule: only a plain object survives the `saveReceipts` round trip,
+so a receipts file holding malformed JSON, `null`, an array or a primitive
+makes `applySeatHandoff` throw `Seat handoff notices unreadable.` and
+`applySeatHandoffs` report that seat `failed` with the same reason — before
+any state persist, journal append, release or notice, since a non-object
+file would otherwise drop string-keyed receipts on the next save or throw
+mid-apply. The dry-run plans never read the receipts map and are unaffected.
 
 The seat roster reads tolerate a damaged `handoffs.jsonl` the way every
 other bus journal read does: a line that is not parseable JSON (or parses
