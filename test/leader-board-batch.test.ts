@@ -58,6 +58,26 @@ describe('leader board rebase members recovered from #7167', () => {
     ]);
   });
 
+  it('counts rebase ids for repository names with dots, underscores or leading digits', () => {
+    const ids = conflictingPrIds([
+      'READY\tRQ-REBASE-my_repo-42-abcdef0\tdevin\twork',
+      'READY\tRQ-REBASE-repo.name-7-u3f2a1b\tdevin\twork',
+      'READY\tRQ-REBASE-BATCH-404page-7-8-abcdef\tdevin\twork',
+      'READY\tRQ-REBASE-BATCH-my.repo-9-10-1a2b3c\tdevin\twork',
+      'READY\tRQ-REBASE-BATCH-PHANTOM-4021-4023-a1b2c3\tdevin\twork',
+    ].join('\n'));
+    expect([...ids].sort()).toEqual([
+      '404PAGE-7',
+      '404PAGE-8',
+      'MY.REPO-10',
+      'MY.REPO-9',
+      'MY_REPO-42',
+      'PHANTOM-4021',
+      'PHANTOM-4023',
+      'REPO.NAME-7',
+    ]);
+  });
+
   it.each([
     'RQ-REBASE-BATCH-PHANTOM-7-8-abcdef-suffix',
     'RQ-REBASE-BATCH-PHANTOM-7-8-abcdefX',

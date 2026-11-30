@@ -51,9 +51,9 @@ const TIER_RE = /^[a-z][a-z0-9-]{0,15}$/;
 /** RQ-REBASE-<REPO>-<pr number>-<head sha7> from queuegen (queuegen.rebaseId).
  * <REPO> is the raw org/repo tail: letters, digits, '.', '_' and '-' with an
  * alphanumeric first character (rebase_order.py's REBASE_ID agrees). */
-const REBASE_JOB_RE = /^RQ-REBASE-(?!BATCH-)([A-Za-z0-9][A-Za-z0-9._-]*)-(\d{1,7})-(?:[0-9a-f]{7,40}|u[0-9a-f]{6})$/i;
-/** Batch members share a repo and end with a six-character hash; same repo charset as the single. */
-const REBASE_BATCH_RE = /^RQ-REBASE-BATCH-([A-Za-z0-9][A-Za-z0-9._-]*?)-((?:\d{1,7}-)*\d{1,7})-[0-9a-f]{6}$/i;
+const REBASE_JOB_RE = /^RQ-REBASE-(?!BATCH-)([A-Z0-9][A-Z0-9._-]*)-(\d{1,7})-(?:[0-9a-f]{7,40}|u[0-9a-f]{6})$/i;
+/** Batch members use the same repo name syntax and end with a six-character hash. */
+const REBASE_BATCH_RE = /^RQ-REBASE-BATCH-([A-Z0-9][A-Z0-9._-]*?)-((?:\d{1,7}-)*\d{1,7})-[0-9a-f]{6}$/i;
 /** queuegen retries a failed dirty rebase as `<base id>-retry<N>`; the suffix is attempt noise. */
 const RETRY_SUFFIX_RE = /-retry\d+$/i;
 const KEYED_JOB_ID = /^(?:id|job|job[._-]?id|task|name)=\s*/i;
