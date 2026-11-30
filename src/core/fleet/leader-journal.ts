@@ -426,6 +426,21 @@ export async function readFleetBoard(opts: { runsDir?: string } = {}): Promise<F
   return board === null ? { status: 'unavailable', board: null } : { status: 'ok', board };
 }
 
+/** File fingerprint for fleet-board invalidation events; null means unavailable. */
+export async function fleetBoardDigest(opts: { runsDir?: string } = {}): Promise<string | null> {
+  let file: Awaited<ReturnType<typeof open>> | undefined;
+  try {
+    file = await open(fleetBoardPath(opts.runsDir ?? defaultFleetBoardRunsDir()), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    const info = await file.stat();
+    if (!info.isFile() || info.size > MAX_BOARD_BYTES) return null;
+    return `${info.size}:${info.mtimeMs}`;
+  } catch {
+    return null;
+  } finally {
+    await file?.close().catch(() => undefined);
+  }
+}
+
 /** Build the `{schema, status, ageSeconds, board}` envelope — identical fields to `phm fleet board --json`. */
 export function fleetBoardResponse(read: FleetBoardRead, nowMs: number): FleetBoardResponse {
   const ageMs = read.board === null ? null : Math.max(0, nowMs - Date.parse(read.board.generatedAt));

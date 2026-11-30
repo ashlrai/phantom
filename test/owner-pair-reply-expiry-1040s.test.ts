@@ -32,7 +32,9 @@ it.each([PAIR_TTL_MS, PAIR_TTL_MS + 1])('expires a deferred YES at offset %i', a
   s.advance(offset);
   s.reply();
   expect(await s.check).toEqual({ status: 'expired' });
-  expect(readPairState(s.dir).pending).toBeNull();
+  const current = readPairState(s.dir);
+  expect(current.status).toBe('ok');
+  expect(current.status !== 'unavailable' && current.state.pending).toBeNull();
   expect(loadOwnerThreadSettings(s.dir).owners.imessage).toBeUndefined();
   expect(readFileSync(join(s.dir, 'comms.toml'), 'utf8')).toBe('confirmedByMason = false\n');
 });
@@ -64,4 +66,16 @@ it('preserves an unpair while the original expires during I/O', async () => {
   s.reply();
   expect(await s.check).toEqual({ status: 'expired' });
   expect(readPairState(s.dir)).toEqual(state);
+});
+
+it('preserves unreadable state when the original expires during I/O', async () => {
+  const s = await setup();
+  const file = join(s.dir, 'comms', 'owner-pair.json');
+  writeFileSync(file, 'not json');
+  s.advance(PAIR_TTL_MS);
+  s.reply();
+  expect(await s.check).toEqual({ status: 'state-unavailable' });
+  expect(readFileSync(file, 'utf8')).toBe('not json');
+  expect(existsSync(join(s.dir, 'agent-network.toml'))).toBe(false);
+  expect(readFileSync(join(s.dir, 'comms.toml'), 'utf8')).toBe('confirmedByMason = false\n');
 });

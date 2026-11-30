@@ -182,9 +182,11 @@ describe('cmdHelp routing', () => {
   it('help --all → every command', async () => {
     expect(await cmdHelp(['--all'])).toBe(0);
     const text = output();
-    for (const e of HELP_ENTRIES.slice(0, 30)) {
+    for (const e of HELP_ENTRIES) {
       expect(text).toContain(e.cmd);
     }
+    expect(text).toContain('run flags:');
+    expect(text).toContain('swarm flags:');
   });
 
   it('help --search finds commands by keyword', async () => {
@@ -192,14 +194,12 @@ describe('cmdHelp routing', () => {
     expect(output()).toContain('enroll kill on|off');
   });
 
-  it('help --search matches every word of a multi-word query, in any order', async () => {
+  it.each(['join computer', 'computer join'])('help --search matches every word in "%s"', async (query) => {
     // "join computer" is how a newcomer looks for the node router; the words
     // sit in different halves of the entry (cmd vs desc), so a contiguous
     // substring search can never find it.
-    expect(await cmdHelp(['--search', 'join computer'])).toBe(0);
-    expect(output()).toContain('node join|beat|enqueue|plan|pull|complete|status');
-    expect(await cmdHelp(['--search', 'computer join'])).toBe(0);
-    expect(output()).toContain('node join|beat|enqueue|plan|pull|complete|status');
+    expect(await cmdHelp(['--search', query])).toBe(0);
+    expect(output()).toContain('node join|beat|enqueue|plan|pull|renew|complete|release|withdraw|result|list|status|leave');
   });
 
   it('help --search still requires every word, so unrelated rows stay out', async () => {

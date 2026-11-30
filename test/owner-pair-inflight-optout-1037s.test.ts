@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -36,7 +36,7 @@ it.each(['ownHandles', 'baseline'] as const)('honors unpair while %s is suspende
   gate.resolve();
   expect((await start).status).toBe('too-soon');
   expect(bridge.send).not.toHaveBeenCalled();
-  expect(readPairState(configDir)).toEqual({ pending: null, lastStartAt: null, autoOff: true });
+  expect(readPairState(configDir)).toEqual({ status: 'ok', state: { pending: null, lastStartAt: null, autoOff: true, autoUnanswered: 0 } });
   expect((await pairTick(deps)).action).toBe('none');
   expect(bridge.send).not.toHaveBeenCalled();
 });
@@ -52,7 +52,7 @@ it('stops further sends and preserves unpair while a send is in flight', async (
   gate.resolve(true);
   expect((await start).status).toBe('too-soon');
   expect(bridge.send).toHaveBeenCalledTimes(1);
-  expect(readPairState(configDir)).toEqual({ pending: null, lastStartAt: null, autoOff: true });
+  expect(readPairState(configDir)).toEqual({ status: 'ok', state: { pending: null, lastStartAt: null, autoOff: true, autoUnanswered: 0 } });
   expect((await pairTick(deps)).action).toBe('none');
   expect(bridge.send).toHaveBeenCalledTimes(1);
 });
@@ -63,5 +63,30 @@ it('starts normally and manual pairing opts back in', async () => {
   expect(bridge.send).toHaveBeenCalledTimes(2);
   unpairOwner(configDir);
   expect((await startOwnerPair(deps)).status).toBe('pending');
-  expect(readPairState(configDir).autoOff).toBe(false);
+  const current = readPairState(configDir);
+  expect(current.status).toBe('ok');
+  expect(current.status !== 'unavailable' && current.state.autoOff).toBe(false);
+});
+
+it.each(['ownHandles', 'baseline', 'first-send', 'last-send'] as const)('preserves unreadable state after %s is suspended', async stage => {
+  const { configDir, bridge, deps } = setup();
+  const gate = deferred<void>();
+  const entered = deferred<void>();
+  const pause = async () => { entered.resolve(); await gate.promise; };
+  if (stage === 'ownHandles') bridge.ownHandles.mockImplementation(async () => { await pause(); return ['one@example.test']; });
+  else if (stage === 'baseline') bridge.baseline.mockImplementation(async () => { await pause(); return 10; });
+  else bridge.send.mockImplementation(async () => {
+    if (stage === 'first-send' || bridge.send.mock.calls.length === 2) await pause();
+    return true;
+  });
+  const start = startOwnerPair(deps, { auto: true });
+  await entered.promise;
+  mkdirSync(join(configDir, 'comms'), { recursive: true });
+  const file = join(configDir, 'comms', 'owner-pair.json');
+  writeFileSync(file, 'not json');
+  gate.resolve();
+  expect(await start).toEqual({ status: 'state-unavailable' });
+  expect(bridge.send).toHaveBeenCalledTimes(stage === 'last-send' ? 2 : stage === 'first-send' ? 1 : 0);
+  expect(readPairState(configDir)).toEqual({ status: 'unavailable' });
+  expect(readFileSync(file, 'utf8')).toBe('not json');
 });

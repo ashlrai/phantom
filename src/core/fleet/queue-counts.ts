@@ -119,9 +119,14 @@ export async function getLaneQueueCounts(
   /** Current queue-dwell start for one job: the first entry mark after its last departure. */
   const arrivalOf = (id: string): number | null => {
     let arrival: number | null = null;
-    // A late receipt can describe an older dwell. Stable sorting keeps ledger
-    // order for transitions recorded at the same timestamp.
-    const ordered = marks.get(id)?.sort((a, b) => a.at - b.at) ?? [];
+    const timeline = marks.get(id) ?? [];
+    let start = 0;
+    timeline.forEach((mark, index) => { if (mark.at === null) start = index + 1; });
+    // An undated transition invalidates everything before it. Sort only the
+    // subsequent known times so late receipts cannot revive an earlier dwell.
+    const ordered = timeline.slice(start)
+      .filter((mark): mark is typeof mark & { at: number } => mark.at !== null)
+      .sort((a, b) => a.at - b.at);
     for (const mark of ordered) {
       if (!mark.entry) arrival = null;
       else if (mark.restart || arrival === null) arrival = mark.at;

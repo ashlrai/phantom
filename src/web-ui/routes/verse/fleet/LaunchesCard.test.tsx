@@ -15,6 +15,7 @@ const REPORT: LaunchRateReport = {
   waste_rule: { merged_per_start_under: 0.1, min_starts_24h: 10 },
   starts: 60, starts_per_hour: 2.5, wasted_starts: 21, longest_gap: { from: '2026-11-18T10:00:00.000Z', to: '2026-11-18T12:10:00.000Z', minutes: 130 },
   lanes: [], headline: '60 starts in the last 24 h (2.5 an hour), 21 wasted, longest gap 2 h 10 m',
+  relaunches: {}, repeat_jobs: [],
   recommendations: ['zai took 21 of 60 starts in 24 h and merged 0; send its rows to claude (9% used, 48 h left).', 'second'],
 };
 
