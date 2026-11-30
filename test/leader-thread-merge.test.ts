@@ -204,7 +204,7 @@ describe('phm leader thread', () => {
     expect(page.thread).toHaveLength(2);
     expect(page.matched).toBe(3);
     expect(page.omitted).toBe(1);
-    expect(page.matched).toBe(page.thread.length + page.omitted);
+    expect(page.matched).toBe(page.thread.length + 1);
     expect(page.windowed).toBeUndefined();
   });
 
