@@ -213,7 +213,11 @@ live (the same hint a session-expired error prints; the join-managed
 `phm=unreported`, or `phm=unknown` when this machine's own version cannot be
 determined and no `--target` applies — beats never re-stamp caps, so a node
 that outlived an upgrade reads as behind) and point at `phm node self-update --owner <scope>`
-when any node drifted, mark producer withdrawals, name a pending job's wait
+when any node drifted, mark producer withdrawals, name each job's required caps,
+pack and secret NAMES on its line (`requires=`, `pack=`, `secrets=` — names only,
+never values, and only the fields the job carries, so a bare connectivity-ping
+job keeps its one-word state) so a queue survey answers what a job demands
+without claiming it, name a pending job's wait
 age (`enqueued 5 min ago`, against the read's own `asOf` clock — a fresh job,
 a pre-field job or an unorderable timestamp stays bare), carry the
 same fix `phm node plan` prints on a job that still has no taker, annotate a
