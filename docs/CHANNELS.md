@@ -126,7 +126,15 @@ receipt source exists (mobile, the Phantom page, the terminal). A
 exists but cannot be read makes the facts it feeds — Telegram's setup state
 and the iMessage verified-sender count — read `unknown` as well, never a
 guessed "not set up" or 0; the iMessage count itself is the size of the
-`comms.imessageAllow`/`imessageHandle` allowlist, not just the handle.
+`comms.imessageAllow`/`imessageHandle` allowlist, not just the handle. The
+24 h counts read the same bounded tail of `MASON-INBOX.md` as
+`phm comms inbox read`: when the file is larger than that tail the retained
+window may not reach back the whole day, and the row then carries
+`messages24hFloor: true` in `--json` (the table and pane mark the count
+`≥n`) — a proven floor, never a complete total passed off as fact. When the
+oldest retained entry already predates the window the count stays exact and
+the flag stays absent; Slack and iMessage count their own relay stores and
+are never floored by the inbox tail.
 
 ## Setup and status from the CLI
 
@@ -144,7 +152,11 @@ phm channels status --json
 `phm comms setup-telegram` still discovers the chat id. `status` reports each
 channel's `configured`/`credential`/`paired` state plus `received`,
 `pendingOutbound`, and `lastSeenAt` — measured numbers, or `"unknown"` when a
-source cannot be read. Pairing stores follow the same rule: a missing
+source cannot be read. `received` counts the bounded inbox tail; when the
+inbox file is larger than that tail the report carries
+`inboxTailTruncated: true` and every `received` is a proven floor of the
+observed window (the table marks it `≥n`), while `lastSeenAt` stays exact —
+the tail always holds the newest entries. Pairing stores follow the same rule: a missing
 `queue/telegram-pair.json` or `queue/email-paired.json` is a measured
 unpaired/zero, while an unreadable or malformed record reports `"unknown"` —
 never a guessed "not paired". `cli`, `desktop`, and `page` need no setup and

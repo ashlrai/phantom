@@ -27,6 +27,12 @@ export interface ChannelOverviewRow {
   lastOutboundAt: Unknowable<string | null>;
   /** Inbound messages received in the 24 h before `at`. */
   messages24h: Unknowable<number>;
+  /** Present (true) only when `messages24h` is a proven floor, not a
+   * complete count: the shared inbox file exceeded its bounded tail read
+   * and the observed window cannot prove it reached back past the whole
+   * 24 h, so entries inside the window were never seen. Absent means the
+   * count is complete — or `messages24h` is already 'unknown'. */
+  messages24hFloor?: true;
   /** Senders the channel has verified; null for local channels with no sender check. */
   verifiedSenders: Unknowable<number> | null;
   /** The channel's address, masked (last 4 characters at most); null when none is configured. */
