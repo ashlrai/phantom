@@ -3238,7 +3238,16 @@ the stream holds its checkpoint behind the first such row — later matches
 still emit and a resume after recovery replays the held span
 at-least-once — instead of checkpointing past mail that might be ours;
 registry-free filters and `--exclude-from` drops still advance checkpoints
-exactly like before. `phm comms bus read|watch` resolves its `--to`,
+exactly like before. The stream pages through the tolerant
+`scanBusInboxPage` walk the raw page reads share: a damaged retained row
+is skipped and counted in the page's `skipped` rather than failing the
+stream, every checkpoint record — including the final one an expired
+stream emits — carries that verified count (0 on a clean or
+verified-absent store, absent only until a page first verifies it), and
+the result reports it as `skipped`, the same coverage `agents bus follow`
+keeps, so a watch parked on a partially damaged store never passes as
+complete coverage; a store the scan cannot read still fails the stream.
+`phm comms bus read|watch` resolves its `--to`,
 `--from` and `--exclude-from` address filters the same way, once per read:
 a filter naming any label of a registered identity matches every label of
 that identity, and an unresolvable label or an unreadable registry keeps

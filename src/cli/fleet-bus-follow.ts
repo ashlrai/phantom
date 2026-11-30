@@ -1,4 +1,4 @@
-import { listBusInboxAfter } from '../core/fleet/bus-inbox.js';
+import { scanBusInboxPage } from '../core/fleet/bus-inbox.js';
 import { parseSince } from '../core/fleet/agent-messages.js';
 import { followBusStream, validBusFollowRequest, type BusFollowRecord, type BusFollowRequest } from '../core/fleet/bus-follow-stream.js';
 import { sanitizePublicJson } from '../core/util/public-json.js';
@@ -8,7 +8,7 @@ const usage = 'Usage: ashlr fleet bus-follow --after <nonnegative-safe-cursor> -
 interface Dependencies {
   /** Receives one scrubbed JSON line per record; resolves when the line is accepted. */
   emit?: (json: string) => void | Promise<void>;
-  list?: typeof listBusInboxAfter;
+  list?: typeof scanBusInboxPage;
   signal?: AbortSignal;
   now?: () => number;
   clock?: () => number;
@@ -51,7 +51,9 @@ export async function cmdFleetBusFollow(args: string[], deps: Dependencies = {})
   const invalid = async (): Promise<number> => { await say(JSON.stringify({ status: 'invalid' })); return 2; };
   if (args.length === 1 && ['--help', '-h'].includes(args[0]!)) {
     console.log(`${usage}\nEmits {"type":"message",cursor,receivedAt,envelope} and {"type":"checkpoint","cursor":N} records, ` +
-      'then a final checkpoint at the deadline. --to matches mail addressed to one registered agent identity under ' +
+      'each checkpoint carrying the page scan\'s skipped count of damaged retained rows it passed over ' +
+      '(absent only until a page first verifies the store), then a final checkpoint at the deadline. ' +
+      '--to matches mail addressed to one registered agent identity under ' +
       'every routing label or to a channel it belongs to, minus its own channel posts — the same pending-work rule ' +
       'bus next claims by; an unresolvable --to or unreadable registry keeps exact-label matching — ' +
       'and while the registry is unreadable the checkpoint holds behind the first row only the ' +
