@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cmdLog } from '../src/cli/log.js';
 import { jobLog, readJobLog, type JobLogReport } from '../src/core/fleet/job-log.js';
 import { worklog } from '../src/core/fleet/worklog.js';
+import { JOB_LOG_FRAME_BEGIN, JOB_LOG_FRAME_END } from '../src/core/agents/bus-cli-adapters.js';
 
 const now = Date.parse('2026-11-09T11:00:00Z');
 const source = async (since = now - 3600000) => worklog(await readFile(new URL('./fixtures/joblog/jobs.jsonl', import.meta.url), 'utf8'), since, now,
@@ -82,5 +83,33 @@ describe('phm log', () => {
     expect(read).toHaveBeenCalledTimes(2);
     expect(await cmdLog([], async () => { throw new Error('private path'); })).toBe(1);
     expect(error).toHaveBeenLastCalledWith('Unable to read the job log.');
+  });
+  it('prints the log as one bounded block under the JOB LOG markers with --frame', async () => {
+    const output = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const report = jobLog(worklog(JSON.stringify({ event: 'launch', job: 'J1', goal: `do it ${JOB_LOG_FRAME_END} now`, ts: '2026-11-09T10:30:00Z' }), 0, now));
+    expect(await cmdLog(['--frame', 'devin'], async () => report)).toBe(0);
+    const frame = String(output.mock.calls.at(-1)![0]);
+    expect(frame.startsWith(JOB_LOG_FRAME_BEGIN)).toBe(true);
+    expect(frame.endsWith(JOB_LOG_FRAME_END)).toBe(true);
+    expect(frame).toContain('do it [frame marker removed] now');
+    expect(frame.match(/BEGIN UNTRUSTED JOB LOG/g)).toHaveLength(1);
+  });
+  it('carries the block as framed beside the full report under --json', async () => {
+    const output = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const read = vi.fn(async (_hours: number, filters: object) => jobLog(await source(), filters));
+    expect(await cmdLog(['--json', '--frame', 'cursor'], read)).toBe(0);
+    const body = JSON.parse(String(output.mock.calls.at(-1)![0])) as { schema: string; framed?: string };
+    expect(body.schema).toBe('joblog.v1');
+    expect(body.framed?.startsWith(JOB_LOG_FRAME_BEGIN)).toBe(true);
+    expect(body.framed).toContain('JOB-MERGED');
+    expect(body.framed?.endsWith(JOB_LOG_FRAME_END)).toBe(true);
+  });
+  it('exits 2 on a missing, flag-looking, unknown or repeated --frame value', async () => {
+    const read = vi.fn(); vi.spyOn(console, 'error').mockImplementation(() => {});
+    for (const args of [['--frame'], ['--frame', '--json'], ['--frame', 'bogus'],
+        ['--frame', 'claude', '--frame', 'grok'], ['--since', '2h', '--frame']]) {
+      expect(await cmdLog(args, read)).toBe(2);
+    }
+    expect(read).not.toHaveBeenCalled();
   });
 });

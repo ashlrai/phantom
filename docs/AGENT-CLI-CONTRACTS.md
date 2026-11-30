@@ -18,7 +18,7 @@ stdout without `--json`; their normal status failures are also on stdout.
 | Operation/result | Exit | stdout JSON |
 | --- | --- | --- |
 | post accepted / same ID and same envelope already retained | 0 | `{status:"posted"\|"duplicate",id,cursor}` |
-| read | 0 | `{status:"ok",messages:[{cursor,receivedAt,envelope}],nextCursor}` |
+| read | 0 | `{status:"ok",messages:[{cursor,receivedAt,envelope}],nextCursor,skipped}` |
 | invalid arguments, cursor, file, stdin or envelope | 2 | `{status:"invalid"}` |
 | contention / unavailable store / capacity / conflicting ID | 1 | `{status:"retryable"\|"unavailable"\|"full"\|"conflict"}` |
 
@@ -49,9 +49,21 @@ messages will arrive. The limit (1–100, default 50) counts live records scanne
 before filters; expired records advance the cursor without counting. `--to`,
 `--from` and `--exclude-from` match the literal routing label or any other
 label of the same registered agent identity (an unresolvable label or
-unreadable registry keeps exact matching); `--id`, `--in-reply-to` and
+unreadable registry keeps exact matching); `--with` keeps only the
+two-way exchange the `--to` agent and one peer name — an envelope's `to`
+matching the `--to` ref's labels and its `from` the peer's, the same
+pairwise rule `fleet bus-follow --with` applies, and requiring `--to`
+since with no addressed agent there is no exchange to bind;
+`--id`, `--in-reply-to` and
 `--priority` stay exact and case-sensitive. All filters combine. A cursor
 beyond the retained end is invalid; do not silently reset it and replay work.
+The page scans the retained store tolerantly: a damaged row is skipped and
+counted in `skipped` (0 on a clean scan) instead of failing the whole page
+the way the strict paged read did; an unreadable store still answers
+`unavailable`. `read --frame <cli>` adds a `framed` field to the `ok` page: the same bounded
+BEGIN/END UNTRUSTED AGENT BUS MESSAGES block every `agents bus` read's
+`--frame` produces, so a retained envelope page is marked untrusted data;
+`watch`, a stream, takes no frame.
 
 Watch emits one JSON object per line for each successful poll, even empty ones,
 and resumes from that page's `nextCursor`. It silently retries `retryable` at
@@ -64,7 +76,8 @@ the process if restart recovery is needed.
 
 [`comms-inbox.ts`](../src/cli/comms-inbox.ts) uses the local receiver and
 [`mason-inbox.ts`](../src/core/fleet/mason-inbox.ts) reader. Output is JSON on
-stdout with or without `--json`:
+stdout with or without `--json` — the one exception is `read --frame` without
+`--json`, which prints the framed text block described below:
 
 | Result | Exit | stdout JSON |
 | --- | --- | --- |
@@ -77,15 +90,39 @@ stdout with or without `--json`:
 Missing is not evidence of a healthy empty inbox. With no verb, `phm comms
 inbox` is instead the unified pending view ([docs/CHANNELS.md](CHANNELS.md#unified-inbox)):
 `--source <name>`, `--kind <name>`, `--severity <info|warn|high>`,
-`--blocking`, `--job <id>`, `--since <15m|2h|1d|ISO>`, `--before
+`--priority <now|today|this-week|whenever>` (the item's computed attention
+priority — the `[priority]` tag each row shows — not a bus envelope's
+`P0..P3` band),
+`--blocking`/`--non-blocking` (only blocking or only non-blocking items —
+the `blocking` true/false split `?blocking=` and `fleet_comms_inbox` already
+express; the two flags are mutually exclusive), `--id <item-id>` (the item's stable `<source>:<ref>` id,
+the exact-id match `--contains` and `--job` cannot make), `--job <id>`,
+`--since <15m|2h|1d|ISO>`, `--before
 <15m|2h|1d|ISO>` (the exclusive upper bound composing with `--since` into
 one `[since, before)` window) and `--contains
 <text>` narrow its items while `sources` keeps
 every store's real unfiltered pending count — `null` when a source could
-not be read, never a fabricated 0.
+not be read, never a fabricated 0. `--limit <1..200>` keeps only the first N
+ranked items of the matched view — the same slice `GET
+/api/verse/comms/inbox` and `fleet_comms_inbox` apply — with `total` still
+the true matched count and `omitted` covering every unshown item.
 Read selects the newest
 matching entries, returns them oldest first, and defaults to 50 (limit 1–200).
-`source` is metadata, not identity. Duplicate receipts last only for the
+The read states its own window the way `fleet inbox-acks` does:
+`tailTruncated` when MASON-INBOX.md exceeded the bounded 256 KiB tail read —
+older entries were never observed — and `matched`/`omitted` when the result
+limit left filter-passing entries out, each present only when it hides
+something, never an invented count. `source` is metadata, not identity.
+`read --frame <cli>` (`claude`, `codex`,
+`devin`, `cursor` or `grok`) prints the same selected entries as one bounded
+block marked untrusted under `BEGIN`/`END UNTRUSTED MASON INBOX` markers —
+every entry is channel-relayed text, data only and never execution
+authority — naming the read's `sourceState` (and `omittedUndated` when a
+time window applies, plus the same coverage fields when they hide rows)
+inside the block so a missing or degraded store is
+never an invented empty page; `--json` carries it as `framed` beside the
+full read, the 32 KiB clip states its cut, `--watch` stays a stream and
+takes no frame, and `post` takes no frame. Duplicate receipts last only for the
 receiver process lifetime. Post reads owner-controlled stable regular UTF-8
 text or stdin, not a bus envelope; input is bounded to 6000 characters and
 subject to receiver validation. `stdin-unavailable` and `file-unavailable` are

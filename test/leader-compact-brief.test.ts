@@ -53,8 +53,8 @@ it('bounds 500 jobs, ranks zero PRs in six launches first, and reads status and 
   }
   await writeFile(join(dir, 'metrics/jobs.jsonl'), rows.map(r => JSON.stringify(r)).join('\n'));
   await writeFile(join(dir, 'queue/slots.json'), JSON.stringify({ local: { target: 4 } }));
-  await writeFile(join(dir, 'queue/status.json'), JSON.stringify({ last_tick: at, paused: false, lanes: { local: { running: 2, held: false } }, budget: { local: { used_pct: 40, hours_to_reset: 10, burn_pct_per_hour: 2 } } }));
-  await writeFile(join(dir, 'queue/ready.tsv'), 'waiting\tphantom\tlocal\twork\tplain\n');
+  await writeFile(join(dir, 'queue/status.json'), JSON.stringify({ last_tick: at, paused: false, lanes: { local: { running: 2, held: false } }, budget: { local: { observed_at: at, used_pct: 40, hours_to_reset: 10, burn_pct_per_hour: 2 } } }));
+  await writeFile(join(dir, 'queue/ready.tsv'), 'RQ-WAIT-1\tphantom\tlocal\twork\tplain\n');
   await writeFile(join(dir, 'stops.tsv'), `^empty.*$\t${now / 1000 + 60}\tquiet\n`);
   const host = groupHostFamilies(Array.from({ length: 8 }, (_, i) => `${100 + i} 1 5 1024 00:01 worker /repo/wt/RQ-WORK-${i}`).join('\n'));
   const b = await readCompactBrief(dir, now, async () => host);
@@ -68,9 +68,105 @@ it('bounds 500 jobs, ranks zero PRs in six launches first, and reads status and 
   expect(b.stopped[0]).toMatchObject({ until: now / 1000 + 60 }); expect(b.omitted).toBeGreaterThan(0);
   expect(compactBriefLines(b).length).toBeGreaterThanOrEqual(10); expect(compactBriefLines(b).length).toBeLessThanOrEqual(19);
 });
+it('counts queued supply by the market-resolved lane hint and reports lane-open rows', async () => {
+  await writeFile(join(dir, 'queue/slots.json'), JSON.stringify({
+    personal: { target: 20, held: false }, gemini: { target: 4, held: false }, local: { target: 2, held: false },
+  }));
+  await writeFile(join(dir, 'queue/status.json'), JSON.stringify({
+    last_tick: at, paused: false,
+    lanes: { personal: { running: 1 }, gemini: { running: 0 }, local: { running: 0 } },
+  }));
+  await writeFile(join(dir, 'queue/router-queue.md'), [
+    '- READY phantom RQ-ENV (preferred_lane=gemini): hinted work',
+    '- READY phantom RQ-ENVALPHA (preferred_lane=personal): back on the column lane anyway',
+    '- READY phantom RQ-ENVBAD (preferred_lane=CLAUDE!): rejected spec',
+  ].join('\n'));
+  await writeFile(join(dir, 'queue/ready.tsv'), [
+    // requirements preferred_lane beats the lane column
+    'RQ-HINTED\tphantom\tpersonal\twork\tplain\t{"preferred_lane":"gemini"}',
+    // spec-less rows resolve their router-queue.md envelope the same way
+    'RQ-ENV\tphantom\tpersonal\twork\tplain',
+    'RQ-ENVALPHA\tphantom\tpersonal\twork\tplain',
+    'RQ-ENVLONE\tphantom\tpersonal\twork\tplain',
+    // explicit null and empty lane cells are lane-open shared supply
+    'RQ-OPEN1\tphantom\t\twork\tplain',
+    'RQ-OPEN2\tphantom\tpersonal\twork\tplain\t{"preferred_lane":null}',
+    // a hint naming no snapshot lane is unattributed, never open supply
+    'RQ-GHOST\tphantom\tpersonal\twork\tplain\t{"preferred_lane":"ghost"}',
+    // market-rejected rows and parked rows are dead work, never queued
+    'RQ-ENVBAD\tphantom\tpersonal\twork\tplain',
+    'RQ-BADTIER\tphantom\tpersonal\tbogus\tplain',
+    'PARKED-DEP.personal\tparked\tpersonal\twork\tplain',
+  ].join('\n'));
+  const b = await readCompactBrief(dir, now);
+  expect(b.openRows).toBe(2);
+  expect(b.lanes).toEqual(expect.arrayContaining([
+    expect.objectContaining({ lane: 'personal', queued: 2, queuedReady: 2 }),
+    expect.objectContaining({ lane: 'gemini', queued: 2, queuedReady: 2 }),
+    expect.objectContaining({ lane: 'local', queued: 0, queuedReady: 0 }),
+  ]));
+  // personal still starves (2 hinted + 2 open cannot fill 19 free slots),
+  // gemini and local do not (open supply could fill their free slots).
+  expect(b.headline).toBe('personal 1/20 running, 2 queued +2 lane-open: supply-starved');
+  // Open supply means "0 ready jobs" is unproven for the empty local lane.
+  expect(b.whyIdle).toEqual([]);
+  expect(compactBriefLines(b)).toContain(`Leader: ready (${b.at}); lanes: 3; pools: ${b.pools.length}; lane-open ready: 2`);
+  // Without lane-open rows the same empty lane is explained as out of work.
+  await writeFile(join(dir, 'queue/ready.tsv'), [
+    'RQ-HINTED\tphantom\tpersonal\twork\tplain\t{"preferred_lane":"gemini"}',
+    'RQ-ENV\tphantom\tpersonal\twork\tplain',
+    'RQ-ENVALPHA\tphantom\tpersonal\twork\tplain',
+    'RQ-ENVLONE\tphantom\tpersonal\twork\tplain',
+  ].join('\n'));
+  const dry = await readCompactBrief(dir, now);
+  expect(dry.openRows).toBe(0);
+  expect(dry.headline).toBe('personal 1/20 running, 2 queued: supply-starved');
+  expect(dry.whyIdle).toContain('Local models: 2 free spots, 0 ready jobs');
+});
+it('counts the launch target, not the configured target, for starvation and idle spots', async () => {
+  const stamp = localIso(new Date(now)).slice(0, 19).replace('T', ' ');
+  await writeFile(join(dir, 'dispatchd.log'), `${stamp} tick run={"personal":1} q=0 launched=0 reap=0 pause=False wall=1s\n`);
+  await writeFile(join(dir, 'queue/slots.json'), JSON.stringify({ personal: { target: 20, held: false } }));
+  await writeFile(join(dir, 'queue/ready.tsv'), '# no runnable rows\n');
+  await writeFile(join(dir, 'queue/status.json'), JSON.stringify({
+    last_tick: at, paused: false,
+    lanes: { personal: { running: 1, target: 20, effective_target: 1, held: false } },
+  }));
+  const shed = await readCompactBrief(dir, now);
+  // Shed to one slot and already running it: no phantom room, no starvation.
+  expect(shed.lanes[0]).toMatchObject({ lane: 'personal', running: 1, target: 1 });
+  expect(shed.headline).toBe('No measured supply-starved lane');
+  expect(shed.whyIdle).toEqual([]);
+  // Without the shed reading the configured target stands and the lane starves.
+  await writeFile(join(dir, 'queue/status.json'), JSON.stringify({
+    last_tick: at, paused: false, lanes: { personal: { running: 1, target: 20, held: false } },
+  }));
+  const full = await readCompactBrief(dir, now);
+  expect(full.lanes[0]).toMatchObject({ lane: 'personal', running: 1, target: 20 });
+  expect(full.headline).toBe('personal 1/20 running, 0 queued: supply-starved');
+  expect(full.whyIdle).toContain('Codex: 19 free spots, 0 ready jobs');
+});
+it('reports starvation when duplicate ready rows would otherwise fill the lane', async () => {
+  await writeFile(join(dir, 'queue/slots.json'), JSON.stringify({ personal: { target: 4 } }));
+  await writeFile(join(dir, 'queue/status.json'), JSON.stringify({
+    last_tick: at, paused: false, lanes: { personal: { running: 0, held: false } },
+  }));
+  await writeFile(join(dir, 'queue/ready.tsv'), [
+    'RQ-A\tphantom\tpersonal\tbogus\tplain',
+    'RQ-A\tphantom\t\twork\tplain',
+    'RQ-A\tphantom\tpersonal\twork\tplain',
+    'RQ-B\tphantom\tpersonal\twork\tplain',
+    'RQ-B\tphantom\t\twork\tplain',
+  ].join('\n'));
+
+  const brief = await readCompactBrief(dir, now);
+  expect(brief.openRows).toBe(1);
+  expect(brief.lanes[0]).toMatchObject({ lane: 'personal', queued: 1, queuedReady: 1 });
+  expect(brief.headline).toBe('personal 0/4 running, 1 queued +1 lane-open: supply-starved');
+});
 it('returns no data on an empty directory and writes a private snapshot each tick', async () => {
   expect(await readCompactBrief(dir, now)).toMatchObject({ state: 'no data', lanes: [], medianOpenToMergeSeconds: null });
-  const steps = Object.fromEntries(SELF_TICK_STEP_ORDER.map(s => [s, async () => ({ exitCode: 0, output: '{}' })])) as SelfTickSteps;
+  const steps = Object.fromEntries(SELF_TICK_STEP_ORDER.map(s => [s, async () => ({ exitCode: 0, output: '{}' })])) as unknown as SelfTickSteps;
   expect((await runSelfTick({ runsDir: dir, now: () => now, steps })).report.leaderBrief).toBe('written');
   expect(JSON.parse(await readFile(join(dir, LEADER_COMPACT_FILE), 'utf8')).at).toBe(at);
   expect((await stat(join(dir, LEADER_COMPACT_FILE))).mode & 0o777).toBe(0o600);
@@ -84,7 +180,7 @@ it('shows active automatic stops in plain words and carries them in the self-tic
   const brief = await readCompactBrief(dir, now);
   expect(brief.stopped).toHaveLength(1);
   expect(compactBriefLines(brief)).toContain("Stopped 'red' for 12 h: 0 of 12 merged");
-  const steps = Object.fromEntries(SELF_TICK_STEP_ORDER.map(s => [s, async () => ({ exitCode: 0, output: JSON.stringify({ familyStops: [stop] }) })])) as SelfTickSteps;
+  const steps = Object.fromEntries(SELF_TICK_STEP_ORDER.map(s => [s, async () => ({ exitCode: 0, output: JSON.stringify({ familyStops: [stop] }) })])) as unknown as SelfTickSteps;
   expect((await runSelfTick({ runsDir: dir, now: () => now, steps })).report.familyStops).toEqual([stop]);
   expect(JSON.parse(await readFile(join(dir, 'queue/self-tick-last.json'), 'utf8')).familyStops).toEqual([stop]);
 });

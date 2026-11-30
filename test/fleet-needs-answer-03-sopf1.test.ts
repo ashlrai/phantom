@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cmdFleetNeedsAnswer } from '../src/cli/fleet-needs-answer.js';
 import { resolveFleetSubcommand } from '../src/cli/fleet-subcommand-resolve.js';
-import { appendBusInbox, BUS_INBOX_MAX_READ, listBusInboxAfter } from '../src/core/fleet/bus-inbox.js';
+import { appendBusInbox, BUS_INBOX_MAX_READ, listBusInboxAfter, scanBusInbox } from '../src/core/fleet/bus-inbox.js';
 import { readNeedsMasonAnswer } from '../src/core/fleet/needs-mason-answer.js';
 import { resolveNeedsMason, type NeedsMasonOptions } from '../src/core/fleet/needs-mason-resolve.js';
 
@@ -129,14 +129,43 @@ describe('fleet needs-answer', () => {
     expect(JSON.parse(out[0]!)).toEqual({ v: 1, status: 'unavailable', itemId });
   });
 
-  it('surfaces page-shape violations and transport failures as unavailable', () => {
-    const failing = { status: 'unavailable' as const };
-    expect(readNeedsMasonAnswer(itemId, busOpts(), { list: () => failing })).toEqual({ status: 'unavailable' });
-    const backwards = () => ({ status: 'ok' as const, nextCursor: -1, messages: [] });
-    expect(readNeedsMasonAnswer(itemId, busOpts(), { list: backwards })).toEqual({ status: 'unavailable' });
-    const badRow = { status: 'ok' as const, nextCursor: 1, messages: [{ cursor: 0, receivedAt: 0, envelope: {} }] };
-    expect(readNeedsMasonAnswer(itemId, busOpts(), { list: (() => badRow) as unknown as typeof listBusInboxAfter }))
+  it('finds an intact answer past a damaged retained row the strict page read cannot serve', () => {
+    const answerBody = { kind: 'needs_mason.resolved', itemId, item: itemText, reply: 'fake past damage', source: 'cli', resolvedAt: resolvedAt(NOW) };
+    const filler = (cursor: number) => ({ cursor, receivedAt: NOW,
+      envelope: { id: `fake-fill-${cursor}`, from: 'faker', to: 'leaders', priority: 'P3', ttl: TTL, body: { fake: cursor } } });
+    // A receipt that fails validation is skipped and counted by the tolerant scan.
+    const damaged = { cursor: 2, receivedAt: NOW, envelope: { id: 'fake-damaged' } };
+    const answer = { cursor: 3, receivedAt: NOW,
+      envelope: { id: envelopeId, from: 'mason', to: 'leaders', priority: 'P1', ttl: TTL, body: answerBody } };
+    seedRows([filler(1), damaged, answer]);
+    // The strict paged read still fails the whole store on the damaged row.
+    expect(listBusInboxAfter(0, BUS_INBOX_MAX_READ, busOpts())).toMatchObject({ status: 'unavailable' });
+    expect(readNeedsMasonAnswer(itemId, busOpts())).toEqual({
+      status: 'found', id: envelopeId, cursor: 3, receivedAt: NOW,
+      answer: { itemId, item: itemText, reply: 'fake past damage', source: 'cli', resolvedAt: resolvedAt(NOW) },
+    });
+    // With no verified match the same damaged row can only hide an answer:
+    // unknown stays unknown, never an invented unavailable or a guess.
+    seedRows([filler(1), damaged]);
+    expect(readNeedsMasonAnswer(itemId, busOpts())).toEqual({ status: 'unknown' });
+  });
+
+  it('surfaces scan failures and contract violations as unavailable', () => {
+    const failing = () => { throw new Error('fake'); };
+    expect(readNeedsMasonAnswer(itemId, busOpts(), { scan: failing })).toEqual({ status: 'unavailable' });
+    const unavailable = { source: 'unavailable' as const, rows: [], skipped: 0, highWater: null };
+    expect(readNeedsMasonAnswer(itemId, busOpts(), { scan: () => unavailable })).toEqual({ status: 'unavailable' });
+    const malformed = { source: 'available' as const, rows: 'nope', skipped: 0, highWater: 1 };
+    expect(readNeedsMasonAnswer(itemId, busOpts(), { scan: (() => malformed) as unknown as typeof scanBusInbox }))
       .toEqual({ status: 'unavailable' });
+    // A match-shaped row with unverifiable coordinates is skipped, never reported.
+    const badCoordinates = { source: 'available' as const, skipped: 0, highWater: 1, rows: [{
+      cursor: 'x', receivedAt: NOW,
+      envelope: { id: envelopeId, from: 'mason', to: 'leaders', priority: 'P1', ttl: TTL,
+        body: { kind: 'needs_mason.resolved', itemId, item: itemText, source: 'cli', resolvedAt: resolvedAt(NOW) } },
+    }] };
+    expect(readNeedsMasonAnswer(itemId, busOpts(), { scan: (() => badCoordinates) as unknown as typeof scanBusInbox }))
+      .toEqual({ status: 'unknown' });
   });
 
   it('validates arguments, prints help and resolves by convention', async () => {

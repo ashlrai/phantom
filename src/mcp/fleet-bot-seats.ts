@@ -46,9 +46,13 @@ interface FleetBotSeatsMeta {
  * configured secret handle name and the adapter's internal status record. */
 export type FleetBotSeatEntry = Omit<BotSeatsRoster['seats'][number], 'secretHandle' | 'adapter'>;
 
-/** The shared roster union with the MCP envelope metadata on every member. */
+/** The shared roster union with the MCP envelope metadata on every member.
+ * `handoffsSkipped` is the journal coverage count the shared read verifies:
+ * damaged `handoffs.jsonl` rows the tolerant parse dropped, so the per-seat
+ * `handoffs` lists cover only the records it verified — 0 on a clean or
+ * absent journal, never an estimate. */
 export type FleetBotSeatsResult = FleetBotSeatsMeta & (
-  | { schema: 'phantom-bot-seats.v1'; persisted: false; seats: FleetBotSeatEntry[] }
+  | { schema: 'phantom-bot-seats.v1'; persisted: false; seats: FleetBotSeatEntry[]; handoffsSkipped: number }
   | { status: 'unavailable'; reason: 'bot-seat-roster-unreadable' }
 );
 
@@ -57,9 +61,11 @@ export type FleetBotSeatsResult = FleetBotSeatsMeta & (
  * identical seat views `phm bots seats` computes, minus the lifecycle
  * persist that makes the CLI roster read a write. `persisted: false` stays
  * on every ok result as the explicit contract that this surface never
- * mutates seat state. A throwing roster read reports `unavailable` with its
- * own reason — the same honesty `fleet_seat_handoffs` applies — never an
- * empty roster passed off as fact.
+ * mutates seat state, and `handoffsSkipped` carries the shared read's
+ * verified damaged-journal-row count so a partial per-seat handoff list
+ * never passes as complete coverage. A throwing roster read reports
+ * `unavailable` with its own reason — the same honesty
+ * `fleet_seat_handoffs` applies — never an empty roster passed off as fact.
  */
 export async function readFleetBotSeats(
   deps: FleetBotSeatsDeps = {},
@@ -74,6 +80,7 @@ export async function readFleetBotSeats(
     return {
       ...meta, schema: 'phantom-bot-seats.v1' as const, persisted: false as const,
       seats: roster.seats.map(({ secretHandle: _handle, adapter: _adapter, ...entry }) => entry),
+      handoffsSkipped: roster.handoffsSkipped,
     };
   } catch {
     return { ...meta, status: 'unavailable' as const, reason: 'bot-seat-roster-unreadable' as const };

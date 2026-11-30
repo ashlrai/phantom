@@ -69,6 +69,20 @@ type InboxReadQuery = {
 export type FleetInboxReadV1 = {
   v: 1; generatedAt: string; sourceState: 'healthy' | 'degraded' | 'missing';
   limit: number; source: string | null; dropped: number;
+  /** Present (true) only when the inbox file exceeded the bounded tail read
+   * and older entries were never observed — passed through from the reader's
+   * own `tailTruncated` (`readInboxEntries`), the same signal
+   * `fleet inbox-acks` reports for this store. Absent means the observed
+   * window held the whole file, or an injected reader reported no coverage —
+   * never an invented claim either way. */
+  tailTruncated?: true;
+  /** Present together with `omitted` only when the `limit` slice dropped
+   * matching entries: the filter-passing count the observed window produced
+   * before the slice — a floor while `tailTruncated`, since entries older
+   * than the window were never parsed. */
+  matched?: number;
+  /** Matching entries the `limit` slice left out: `matched - entries.length`. */
+  omitted?: number;
   /** Selected newest matching entries, in oldest-first file order (including timestamp ties). */
   entries: Array<{ at: string; source: string; priority: string | null; text: string }>;
 };
@@ -135,7 +149,16 @@ export function projectInboxRead(raw: unknown, query: InboxReadQuery): FleetInbo
     entries.push({ at, source, priority, text });
   }
   // The inbox reader supplies newest-first file order; select before reversing
-  // for the oldest-first wire contract used by the phone reader.
+  // for the oldest-first wire contract used by the phone reader. The page is
+  // sliced after every filter, so matched is the observed window's true
+  // filter-passing total and omitted the rows the limit left out — coverage
+  // fields appear only when they hide something, and tailTruncated passes the
+  // reader's own bounded-window claim through verbatim.
+  const page = entries.slice(0, query.limit);
+  const omitted = entries.length - page.length;
   return { v: 1, generatedAt: new Date().toISOString(), sourceState: raw.sourceState as FleetInboxReadV1['sourceState'],
-    limit: query.limit, source: query.source === null ? null : scrubSecrets(query.source), dropped, entries: entries.slice(0, query.limit).reverse() };
+    limit: query.limit, source: query.source === null ? null : scrubSecrets(query.source), dropped,
+    ...(raw.tailTruncated === true ? { tailTruncated: true as const } : {}),
+    ...(omitted > 0 ? { matched: entries.length, omitted } : {}),
+    entries: page.reverse() };
 }

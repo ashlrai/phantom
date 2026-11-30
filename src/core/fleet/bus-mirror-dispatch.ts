@@ -10,7 +10,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { readFleetBusFeed, type BusFeedEvent, type FleetBusFeedV1 } from './bus-feed.js';
+import { readFleetBusFeed, type BusFeedEvent } from './bus-feed.js';
 import { appendBusInbox, inspectBusInbox, type BusInboxInspection, type BusInboxOptions, type BusInboxPost } from './bus-inbox.js';
 import { CHANNEL_BUS_TTL_MS } from './channel-bus-publish.js';
 import type { BusEnvelope } from './bus-envelope.js';
@@ -19,11 +19,13 @@ export const BUS_MIRROR_INTERVAL_MS = 30_000;
 export const BUS_MIRROR_HEADROOM_COUNT = 900;
 export const BUS_MIRROR_HEADROOM_BYTES = 0.9;
 export const BUS_MIRROR_EVENT_TEXT_MAX = 500;
+/** The widest feed page the mirror asks for; matches `clampLimit`'s ceiling and `readFleetBusFeed`'s own bound. */
+export const BUS_MIRROR_FEED_LIMIT_MAX = 500;
 export const BUS_MIRROR_JOB_RE = /\bRQ-PHX-[A-Z0-9]+/;
 /** Lane names the dispatch log has ever used: the dispatcher's lanes plus the
  * current fleet engine ids. A whitespace-delimited token must match exactly. */
 export const BUS_MIRROR_KNOWN_LANES: ReadonlySet<string> = new Set([
-  'codex-cmp', 'codex-personal', 'claude', 'devin', 'claude-api', 'codex-local',
+  'codex-personal', 'claude', 'devin', 'claude-api', 'codex-local',
   'local', 'grok-cli', 'claude-cli', 'codex', 'devin-cli',
 ]);
 export interface BusMirrorCursor { at: string; key: string }
@@ -31,9 +33,32 @@ export type BusMirrorReason = 'ok' | 'headroom' | 'full' | 'unavailable' | 'retr
 export interface BusMirrorRunResult {
   scanned: number; posted: number; duplicate: number; skipped: number;
   reason: BusMirrorReason;
+  /**
+   * Dispatch events the feed parsed but did not return after the mirror's
+   * widest read — the page was still limit-cut, so events inside the scanned
+   * window went unmirrored. Null when the feed does not report coverage
+   * (older readers) or the events source could not be read: unknown, never 0.
+   */
+  omitted: number | null;
+  /**
+   * The feed's events file exceeded its read window, so older events were
+   * never observed and no page size recovers them — a possible permanent
+   * gap behind the cursor. Null when the feed does not report coverage.
+   */
+  windowed: boolean | null;
+}
+/**
+ * One feed page as the mirror consumes it. `FleetBusFeedV1` satisfies this
+ * structurally; the coverage fields stay optional so injected readers that
+ * predate them keep working — absent means unknown, never assumed 0/false.
+ */
+export interface BusMirrorFeedPage {
+  events: BusFeedEvent[];
+  eventsOmitted?: number | null;
+  eventsWindowed?: boolean | null;
 }
 export interface MirrorDispatchDeps {
-  read?: (opts: { limit: number }) => Promise<Pick<FleetBusFeedV1, 'events'>>;
+  read?: (opts: { limit: number }) => Promise<BusMirrorFeedPage>;
   append?: (envelope: BusEnvelope, options?: BusInboxOptions) => BusInboxPost;
   inspect?: (options?: BusInboxOptions) => BusInboxInspection;
   cursorFile?: string;
@@ -46,7 +71,7 @@ function runsDir(): string { return process.env.ASHLR_RUNS_DIR ?? join(homedir()
 function defaultCursorFile(): string { return join(runsDir(), 'queue', 'bus-mirror.cursor'); }
 function clampLimit(limit: number | undefined): number {
   const value = Number.isFinite(limit) ? Math.floor(limit!) : 50;
-  return Math.min(500, Math.max(1, value));
+  return Math.min(BUS_MIRROR_FEED_LIMIT_MAX, Math.max(1, value));
 }
 
 /** fleet-<kind>-<16 hex of sha256(at + text)>: one id per distinct event, so a
@@ -110,14 +135,25 @@ function headroomReached(inspection: BusInboxInspection): boolean {
  * over events the store accepted (posted, duplicate) or permanently refused
  * (invalid, conflict); a transient stop leaves it for the next run to retry. */
 export async function mirrorDispatchToBus(deps: MirrorDispatchDeps = {}): Promise<BusMirrorRunResult> {
-  const result: BusMirrorRunResult = { scanned: 0, posted: 0, duplicate: 0, skipped: 0, reason: 'ok' };
+  const result: BusMirrorRunResult = { scanned: 0, posted: 0, duplicate: 0, skipped: 0, reason: 'ok',
+    omitted: null, windowed: null };
   try {
     const read = deps.read ?? ((opts: { limit: number }) => readFleetBusFeed(opts));
     const append = deps.append ?? appendBusInbox;
     const inspect = deps.inspect ?? inspectBusInbox;
     const clock = deps.now ?? Date.now;
     const cursorFile = deps.cursorFile ?? defaultCursorFile();
-    const feed = await read({ limit: clampLimit(deps.limit) });
+    const limit = clampLimit(deps.limit);
+    let feed = await read({ limit });
+    // A page that reports omitted events was limit-cut: one wider read
+    // shrinks the gap before the mirror commits to the newest suffix it can
+    // see. A still-omitted page — or a windowed file no page size recovers —
+    // is reported on the result, never silently skipped.
+    if (limit < BUS_MIRROR_FEED_LIMIT_MAX && (feed.eventsOmitted ?? 0) > 0) {
+      feed = await read({ limit: BUS_MIRROR_FEED_LIMIT_MAX });
+    }
+    result.omitted = feed.eventsOmitted ?? null;
+    result.windowed = feed.eventsWindowed ?? null;
     const events = [...(feed.events ?? [])]
       .map((event) => ({ event, envelope: buildFleetBusEnvelope(event) }))
       .sort((a, b) => (a.event.at < b.event.at ? -1 : a.event.at > b.event.at ? 1 : 0));
@@ -166,8 +202,11 @@ export async function mirrorDispatchToBus(deps: MirrorDispatchDeps = {}): Promis
 export interface BusMirrorState {
   started: boolean; lastRunAt: string | null;
   posted: number; skipped: number; reason: BusMirrorReason | null;
+  /** Last run's feed-coverage report: parsed events still hidden after the widest read, and whether the events file exceeded its read window. Null until a run reports them — unknown, never assumed clear. */
+  omitted: number | null; windowed: boolean | null;
 }
-const mirrorState: BusMirrorState = { started: false, lastRunAt: null, posted: 0, skipped: 0, reason: null };
+const mirrorState: BusMirrorState = { started: false, lastRunAt: null, posted: 0, skipped: 0, reason: null,
+  omitted: null, windowed: null };
 let timer: ReturnType<typeof setInterval> | null = null;
 let tickInFlight: Promise<void> | null = null;
 
@@ -188,6 +227,8 @@ export function startBusMirrorLoop(opts: StartBusMirrorOptions = {}): () => void
         mirrorState.posted += run.posted;
         mirrorState.skipped += run.skipped;
         mirrorState.reason = run.reason;
+        mirrorState.omitted = run.omitted;
+        mirrorState.windowed = run.windowed;
       })
       .catch(() => { mirrorState.reason = 'unavailable'; })
       .finally(() => { tickInFlight = null; });

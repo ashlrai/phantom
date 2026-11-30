@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { cmdCommsBus } from '../src/cli/comms-bus.js';
 import { BUS_PRIORITIES, type BusPriority } from '../src/core/fleet/bus-envelope.js';
-import { appendBusInbox, listBusInboxAfter, type BusInboxPage } from '../src/core/fleet/bus-inbox.js';
+import { appendBusInbox, listBusInboxAfter, scanBusInboxPage, type BusInboxPage } from '../src/core/fleet/bus-inbox.js';
 
 const roots: string[] = [];
 const setup = () => {
@@ -28,7 +28,7 @@ it('reads each priority exactly, combines filters, and preserves unfiltered page
     return JSON.parse(String(log.mock.calls.at(-1)?.[0]));
   };
   const original = await read();
-  expect(original).toEqual(listBusInboxAfter(0, 50, options));
+  expect(original).toEqual(scanBusInboxPage(0, 50, options));
   for (const priority of BUS_PRIORITIES) {
     const page = await read('--priority', priority);
     expect(page.nextCursor).toBe(original.nextCursor);
@@ -51,9 +51,9 @@ it('filters only the scanned page and resumes without changing cursor, order, or
     return JSON.parse(String(log.mock.calls.at(-1)?.[0]));
   };
   const first = await read(0, 1);
-  expect(first).toEqual({ status: 'ok', messages: [], nextCursor: 1 });
+  expect(first).toEqual({ status: 'ok', messages: [], nextCursor: 1, skipped: 0 });
   const second = await read(first.nextCursor, 2);
-  expect(second).toEqual(listBusInboxAfter(1, 2, later));
+  expect(second).toEqual(scanBusInboxPage(1, 2, later));
   expect(second.messages.map((row: { receivedAt: number }) => row.receivedAt)).toEqual([100, 100]);
   expect(second.messages.map((row: { envelope: { ttl: number } }) => row.envelope.ttl)).toEqual([950, 950]);
 });
@@ -66,7 +66,7 @@ it('watch emits an unmatched page and polls from its cursor', async () => {
   }
   const list = vi.fn(listBusInboxAfter);
   const run = cmdCommsBus(['watch', '--priority', 'P0', '--to', 'worker', '--from', 'alice', '--limit', '1', '--interval-ms', '100'], options,
-    { signal: abort.signal, list, emit: json => pages.push(JSON.parse(json)) });
+    { signal: abort.signal, list, emit: json => { pages.push(JSON.parse(json)); } });
   expect(pages).toEqual([{ status: 'ok', messages: [], nextCursor: 1 }]);
   await vi.advanceTimersByTimeAsync(100);
   expect(list.mock.calls.map(call => [call[0], call[1]])).toEqual([[0, 1], [1, 1]]);
@@ -131,7 +131,7 @@ it('filters read and watch pages by the v2 thread label on note/context bodies',
   vi.useFakeTimers();
   const abort = new AbortController(), pages: { messages: { envelope: { id: string } }[] }[] = [];
   const watching = cmdCommsBus(['watch', '--thread', 'rq-1', '--interval-ms', '100', '--timeout-ms', '1000'], options,
-    { signal: abort.signal, emit: json => pages.push(JSON.parse(json)) });
+    { signal: abort.signal, emit: json => { pages.push(JSON.parse(json)); } });
   expect(pages[0]!.messages.map(row => row.envelope.id)).toEqual(['n1', 'c1']);
   abort.abort();
   expect(await watching).toBe(0);

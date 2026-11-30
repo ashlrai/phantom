@@ -1,6 +1,7 @@
 import { readImessageAckEvidence } from '../core/comms/imessage-ack-evidence.js';
 
-const USAGE = 'Usage: phm fleet imessage-acks [--limit N] [--json]';
+const USAGE = 'Usage: phm fleet imessage-acks [--limit N] [--rowid N] [--json]';
+const HELP = `${USAGE}\nPrint the newest recorded iMessage intake acknowledgements: timestamp, rowid and status, with delivery always unknown — an ack is a recorded receipt, never delivery proof. --rowid N reports whether that rowid has a recorded ack inside the bounded tail. Coverage is honest: matched counts the valid rows the scanned window held before --limit, omitted the ones beyond the shown page, and tailTruncated says the 256 KiB tail bound cut older history — all null when the journal is unreadable, never an invented count. --json prints the acknowledgement evidence report verbatim.`;
 export interface FleetImessageAcksDeps {
   runsDir?: string;
   output?: (line: string) => void;
@@ -10,6 +11,7 @@ export interface FleetImessageAcksDeps {
 export async function cmdFleetImessageAcks(args: string[], deps: FleetImessageAcksDeps = {}): Promise<number> {
   const output = deps.output ?? console.log;
   const error = deps.error ?? console.error;
+  if (args.length === 1 && ['--help', '-h'].includes(args[0]!)) { output(HELP); return 0; }
   let limit = 20;
   let json = false;
   let seenLimit = false;
@@ -23,14 +25,22 @@ export async function cmdFleetImessageAcks(args: string[], deps: FleetImessageAc
       limit = Number(value);
     } else if (args[i] === '--rowid' && rowid === undefined) {
       const value = args[++i];
-      if (!value || !/^[1-9]\d*$/.test(value) || !Number.isSafeInteger(Number(value))) { error(`${USAGE} [--rowid N]`); return 2; }
+      if (!value || !/^[1-9]\d*$/.test(value) || !Number.isSafeInteger(Number(value))) { error(USAGE); return 2; }
       rowid = Number(value);
-    } else { error(args.includes('--rowid') ? `${USAGE} [--rowid N]` : USAGE); return 2; }
+    } else { error(USAGE); return 2; }
   }
   const report = await readImessageAckEvidence(limit, deps.runsDir, rowid);
   if (json) output(JSON.stringify(report));
   else {
-    output(`iMessage acknowledgement source: ${report.sourceState}; malformed rows: ${report.malformedRows}`);
+    // Coverage is stated only when it hides something: ack rows the
+    // --limit slice dropped, or a tail window the 256 KiB bound cut — a
+    // fully shown window and an unknown one add nothing a reader can act on.
+    const coverage: string[] = [];
+    if (typeof report.omitted === 'number' && report.omitted > 0) {
+      coverage.push(`${report.omitted} older acknowledgement record${report.omitted === 1 ? '' : 's'} beyond --limit`);
+    }
+    if (report.tailTruncated === true) coverage.push('acknowledgement tail truncated — older records may be unscanned');
+    output(`iMessage acknowledgement source: ${report.sourceState}; malformed rows: ${report.malformedRows}${coverage.length ? `; ${coverage.join('; ')}` : ''}`);
     if (rowid !== undefined) {
       if (report.match === 'unknown') output(`Cannot check rowid ${rowid}: acknowledgement source is ${report.sourceState}.`);
       else if (report.match === 'no-match') output(`No matching acknowledgement for rowid ${rowid} in the bounded tail; ingestion may have occurred outside it.`);

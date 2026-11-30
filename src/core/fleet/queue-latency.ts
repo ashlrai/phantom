@@ -1,13 +1,13 @@
 import { attributeMergeWait, recutRequest, type MergeRecutRequest, type MergeWaitCause } from '../merge-eta.js';
 
-export const QUEUE_LATENCY_SCHEMA = 'fleet.queue-latency.v1';
+const QUEUE_LATENCY_SCHEMA = 'fleet.queue-latency.v1';
 /** After this many recut requests for one PR, a person should look at it. */
-export const MAX_QUEUE_RECUTS = 3;
+const MAX_QUEUE_RECUTS = 3;
 
 /** Where a PR entered a step on its way to merging. Each step lasts until the next one starts. */
 export type QueueStage = 'opened' | 'approved' | 'queued' | 'checks_started';
-export const QUEUE_STAGES: readonly QueueStage[] = ['opened', 'approved', 'queued', 'checks_started'];
-export const QUEUE_STAGE_LABELS: Record<QueueStage, string> = {
+const QUEUE_STAGES: readonly QueueStage[] = ['opened', 'approved', 'queued', 'checks_started'];
+const QUEUE_STAGE_LABELS: Record<QueueStage, string> = {
   opened: 'waiting for approval', approved: 'waiting to join the queue',
   queued: 'waiting in the queue', checks_started: 'running required checks',
 };

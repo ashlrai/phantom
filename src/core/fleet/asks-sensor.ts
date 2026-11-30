@@ -30,7 +30,7 @@ export async function readUsageSensor(pool: string, options: AsksOptions = {}, d
 }
 
 /** "read from sensor <name> at <time>", then the value, in plain words. */
-export const sensorActionText = (r: SensorReading): string =>
+const sensorActionText = (r: SensorReading): string =>
   `read from sensor ${r.sensor} at ${r.at}: ${r.pool} is ${r.pctUsed}% used${r.resetAt ? `, resets ${r.resetAt}` : ''}`;
 
 export type AskOrActionResult = RaiseAskResult | { ok: true; handled: true; id: null; action: string };

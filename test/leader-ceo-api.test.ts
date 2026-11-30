@@ -82,6 +82,21 @@ describe('Leader durable inbox API', () => {
     expect(view.body).toMatchObject({ schema: 'leader.inbox.v1', inbox: { entries: [{ text: 'Synthetic accepted fixture' }] } });
   });
 
+  it('dedupes a resent compose carrying the same requestId and refuses it under different text', async () => {
+    configuration();
+    const first = await request('POST', { text: 'Synthetic dedupe fixture', source: 'Phantom desktop', requestId: 'req-ceo-api-0001' });
+    expect(first.status).toBe(200);
+    expect(first.body).toMatchObject({ ok: true, duplicate: false });
+    const resend = await request('POST', { text: 'Synthetic dedupe fixture', source: 'Phantom desktop', requestId: 'req-ceo-api-0001' });
+    expect(resend.status).toBe(200);
+    expect(resend.body).toMatchObject({ ok: true, duplicate: true, id: (first.body as { id?: string }).id });
+    expect(readFileSync(join(root, 'runs', 'leader', 'MASON-INBOX.md'), 'utf8').match(/Synthetic dedupe fixture/g)).toHaveLength(1);
+    const conflict = await request('POST', { text: 'Synthetic changed fixture', requestId: 'req-ceo-api-0001' });
+    expect(conflict.status).toBe(403);
+    expect(conflict.body).toMatchObject({ ok: false });
+    expect((await request('POST', { text: 'Synthetic bad id', requestId: 'not a valid id!' })).status).toBe(400);
+  });
+
   it('requires an active read session for the durable conversation', async () => {
     expect((await request('GET')).status).toBe(401);
   });

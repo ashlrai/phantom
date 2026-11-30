@@ -1,3 +1,5 @@
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
@@ -16,7 +18,7 @@ async function connect(extra: Partial<FleetReaders> = {}) {
   await client.connect(ct);
   return client;
 }
-const parse = (result: { content?: unknown }) => JSON.parse((result.content as Array<{ text: string }>)[0].text);
+const parse = (result: unknown) => JSON.parse(((result as { content: Array<{ text: string }> }).content)[0].text);
 
 const row = (job: string, cls: string, ts: string) => JSON.stringify({ job, class: cls, ts });
 const ledger = [
@@ -83,11 +85,20 @@ describe('fleet_trim', () => {
     });
   });
 
-  it('returns the error body on invalid or unreadable status', async () => {
-    const body = { schema: 'fleet.trim.v1', readOnly: true, error: 'Queue status is unreadable or invalid.' };
-    expect(await readFleetTrimTool({ readStatus: async () => '{"lanes":{}}' })).toEqual(body);
-    expect(await readFleetTrimTool({ readStatus: async () => 'nope' })).toEqual(body);
-    expect(await readFleetTrimTool({ readStatus: async () => { throw new Error('ENOENT'); } })).toEqual(body);
+  it('returns the classified error body on invalid, unreadable or missing status', async () => {
+    const statusPath = join(process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs'), 'queue', 'status.json');
+    const invalid = `Cannot read queue status: ${statusPath} is not a valid dispatchd status document.`;
+    const unreadable = `Cannot read queue status: ${statusPath} exists but cannot be read.`;
+    expect(await readFleetTrimTool({ readStatus: async () => '{"lanes":{}}' }))
+      .toEqual({ schema: 'fleet.trim.v1', readOnly: true, error: invalid });
+    expect(await readFleetTrimTool({ readStatus: async () => 'nope' }))
+      .toEqual({ schema: 'fleet.trim.v1', readOnly: true, error: invalid });
+    expect(await readFleetTrimTool({ readStatus: async () => { throw new Error('x'); } }))
+      .toEqual({ schema: 'fleet.trim.v1', readOnly: true, error: unreadable });
+    const enoent = Object.assign(new Error('gone'), { code: 'ENOENT' });
+    const missing = await readFleetTrimTool({ readStatus: async () => { throw enoent; } });
+    expect(missing).toMatchObject({ schema: 'fleet.trim.v1', readOnly: true });
+    expect((missing as { error: string }).error).toContain(`No dispatcher status at ${statusPath}`);
   });
 
   it('takes no arguments', () => {

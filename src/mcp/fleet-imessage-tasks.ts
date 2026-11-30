@@ -28,8 +28,9 @@ import { lstatSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import {
-  listTeammateTasks, teammateQueueJobMatchesIdentity, teammateTaskQueueIdentities,
-  type TeammateTaskOptions,
+  listTeammateTasks, teammateQueueJobMatchesIdentity, teammateTaskLedgerMatch, teammateTaskQueueIdentities,
+  TEAMMATE_TASK_KINDS, TEAMMATE_TASK_PEERS, TEAMMATE_TASK_STATES,
+  type TeammateTaskKind, type TeammateTaskOptions, type TeammateTaskPeer, type TeammateTaskState,
 } from '../core/comms/imessage-teammate-tasks.js';
 import { imessageStateDir } from '../core/integrations/imessage.js';
 import { QueueStore } from '../core/queue/store.js';
@@ -48,6 +49,12 @@ export type FleetImessageLedgerState = 'present' | 'missing' | 'unavailable';
 export interface FleetImessageTasksArgs {
   /** Optional exact jobId selector, applied before limit truncation. */
   jobId?: string;
+  /** Optional exact peer selector (dot|instinct), ANDed with the others. */
+  peer?: TeammateTaskPeer;
+  /** Optional exact ledger-state selector, ANDed with the others. */
+  state?: TeammateTaskState;
+  /** Optional exact work-kind selector, ANDed with the others. */
+  kind?: TeammateTaskKind;
   /** Cap on returned rows after filtering; the newest matches are kept. */
   limit: number;
 }
@@ -78,10 +85,22 @@ export interface FleetImessageTasksReport {
   authority: 'none';
   generatedAt: string;
   limit: number;
-  /** Echo of the exact selector; null when the read is unfiltered. */
+  /** Echo of the exact jobId selector; null when that dimension is unfiltered. */
   jobId: string | null;
-  /** Selector outcome on a healthy read; null when unfiltered or unavailable. */
-  matched: boolean | null;
+  /** Echo of each supplied enum selector; absent when that dimension is unfiltered, so an
+   * unfiltered report never carries a `kind` key (kind stays off the row projection). */
+  peer?: TeammateTaskPeer;
+  state?: TeammateTaskState;
+  kind?: TeammateTaskKind;
+  /** True filtered total on a healthy read — the same count every other bus read's
+   * `matched` reports, so a page capped by `limit` still names how many rows the
+   * selectors admit; null when unfiltered or unavailable, never an invented 0. */
+  matched: number | null;
+  /** Collected rows beyond the shown page — the same count every other bus read's
+   * `omitted` reports, so a `limit`-capped page still names what it left behind
+   * even when `matched` is null (unfiltered); 0 when the page shows every
+   * collected row; null when the collector is unavailable, never an invented 0. */
+  omitted: number | null;
   /** 'ok' only for a healthy collector report; otherwise 'unavailable'. */
   sourceState: FleetImessageSourceState;
   /** Filesystem presence of teammate-tasks.json at the server-owned root. */
@@ -107,19 +126,31 @@ type ListedTask = ReturnType<typeof listTeammateTasks>['tasks'][number];
 /**
  * Runtime argument validation: low-level SDK servers never check the
  * tools/list schema, so the server re-validates on every call. Only
- * `jobId` (an exact envelope-shaped id) and `limit` are accepted; any
- * other key — including caller dir, root, cwd, path, config, send,
- * enqueue, poll or claim options — is an argument error rejected before
- * any filesystem read.
+ * `jobId` (an exact envelope-shaped id), the bounded `peer`/`state`/`kind`
+ * selectors and `limit` are accepted; any other key — including caller
+ * dir, root, cwd, path, config, send, enqueue, poll or claim options — is
+ * an argument error rejected before any filesystem read.
  */
 export function parseFleetImessageTasksArgs(args: Record<string, unknown>): FleetImessageTasksArgs | null {
   const limit = args['limit'] ?? DEFAULT_FLEET_IMESSAGE_TASKS;
   const jobId = args['jobId'];
-  if (Object.keys(args).some(key => key !== 'jobId' && key !== 'limit') ||
-    args['jobId'] === null || args['limit'] === null ||
+  const peer = args['peer'];
+  const state = args['state'];
+  const kind = args['kind'];
+  const member = (value: unknown, allowed: readonly string[]) =>
+    value === undefined || typeof value === 'string' && (allowed as readonly string[]).includes(value);
+  if (Object.keys(args).some(key => !['jobId', 'peer', 'state', 'kind', 'limit'].includes(key)) ||
+    args['jobId'] === null || args['peer'] === null || args['state'] === null || args['kind'] === null || args['limit'] === null ||
     jobId !== undefined && (typeof jobId !== 'string' || !JOB_ID_PATTERN.test(jobId) || scrubSecrets(jobId) !== jobId) ||
+    !member(peer, TEAMMATE_TASK_PEERS) || !member(state, TEAMMATE_TASK_STATES) || !member(kind, TEAMMATE_TASK_KINDS) ||
     typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > MAX_FLEET_IMESSAGE_TASKS) return null;
-  return { ...(jobId === undefined ? {} : { jobId: jobId as string }), limit };
+  return {
+    ...(jobId === undefined ? {} : { jobId: jobId as string }),
+    ...(peer === undefined ? {} : { peer: peer as TeammateTaskPeer }),
+    ...(state === undefined ? {} : { state: state as TeammateTaskState }),
+    ...(kind === undefined ? {} : { kind: kind as TeammateTaskKind }),
+    limit,
+  };
 }
 
 /** Presence of the ledger file only — never its contents. */
@@ -190,6 +221,9 @@ export async function readFleetImessageTasks(
     generatedAt: new Date().toISOString(),
     limit: input.limit,
     jobId: input.jobId ?? null,
+    ...(input.peer === undefined ? {} : { peer: input.peer }),
+    ...(input.state === undefined ? {} : { state: input.state }),
+    ...(input.kind === undefined ? {} : { kind: input.kind }),
     coverage: 'local-evidence-only-peer-reported-results-unverified' as const,
   };
   const ledgerState = probeLedger(runsDir);
@@ -202,17 +236,26 @@ export async function readFleetImessageTasks(
     if (!collected || collected.state !== 'healthy' || !Array.isArray(collected.tasks)) throw new Error('invalid collector report');
     tasks = collected.tasks;
   } catch {
-    return { ...base, sourceState: 'unavailable', ledgerState, queueState, matched: null, tasks: null };
+    return { ...base, sourceState: 'unavailable', ledgerState, queueState, matched: null, omitted: null, tasks: null };
   }
-  const matchedTasks = input.jobId === undefined ? tasks : tasks.filter(task => task.jobId === input.jobId);
+  const filter = {
+    ...(input.jobId === undefined ? {} : { jobId: input.jobId }),
+    ...(input.peer === undefined ? {} : { peer: input.peer }),
+    ...(input.state === undefined ? {} : { state: input.state }),
+    ...(input.kind === undefined ? {} : { kind: input.kind }),
+  };
+  const filtered = Object.keys(filter).length > 0;
+  const matchedTasks = filtered ? tasks.filter(task => teammateTaskLedgerMatch(task, filter)) : tasks;
   let identities: ReturnType<typeof teammateTaskQueueIdentities> | null = null;
   try { identities = (deps.listIdentities ?? teammateTaskQueueIdentities)({ runsDir }); } catch { /* Unverifiable identity is not a match. */ }
+  const shown = matchedTasks.slice(-input.limit);
   return {
     ...base,
     sourceState: 'ok',
     ledgerState,
     queueState,
-    matched: input.jobId === undefined ? null : matchedTasks.length > 0,
-    tasks: matchedTasks.slice(-input.limit).map(task => projectTask(task, jobs, identities)),
+    matched: filtered ? matchedTasks.length : null,
+    omitted: matchedTasks.length - shown.length,
+    tasks: shown.map(task => projectTask(task, jobs, identities)),
   };
 }

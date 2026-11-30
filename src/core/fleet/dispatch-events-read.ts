@@ -1,15 +1,18 @@
-/** Descriptor-bound tail read of the runs-dir dispatch event log. Read only. */
+/** Descriptor-bound tail read of the runs-dir dispatch event log. Read only.
+ * The default root is the fleet runs-dir convention — `runsRoot()` honors an
+ * absolute ASHLR_RUNS_DIR and falls back to ~/.ashlr-runs — so callers that
+ * pass nothing (`phm lanes held`, `phm router rank`, `phm fleet
+ * lane-streaks`) read the same log every sibling fleet reader does. */
 import { constants } from 'node:fs';
 import { open } from 'node:fs/promises';
-import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { runsRoot } from '../metrics/loop-collect.js';
 import { dispatchEventsCandidates } from './dispatch-events-path.js';
 
 const DISPATCH_EVENTS_TAIL = 8 * 1024 * 1024;
 
 /** First readable candidate wins (queue first, root second); the logs are never merged. */
 export async function readDispatchEventsLog(runsDir?: string): Promise<string | null> {
-  for (const path of dispatchEventsCandidates(runsDir ?? join(homedir(), '.ashlr-runs'))) {
+  for (const path of dispatchEventsCandidates(runsDir ?? runsRoot())) {
     const text = await readEventsTail(path);
     if (text !== undefined) return text;
   }

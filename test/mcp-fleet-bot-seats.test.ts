@@ -37,11 +37,10 @@ const seat = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 const roster = (over: Partial<BotSeatsRoster> = {}): BotSeatsRoster => ({
-  schema: 'phantom-bot-seats.v1',
+  schema: 'phantom-bot-seats.v1', handoffsSkipped: 0,
   seats: [{
     id: 'helper', kind: 'devin-bot', displayName: 'Helper', capabilities: ['code'],
     participantId: 'helper', provider: 'devin', nodeId: undefined, secretHandle: 'phm_devin_api_key',
-    quota: { source: 'none' },
     participant: { participantId: 'helper', provider: 'devin', displayName: 'Helper', capabilities: ['code'], wake: { kind: 'poll', target: 'helper' }, status: 'active' },
     state: 'active', acceptsNewWork: false, quota: unknownQuota,
     claims: [], inFlight: [], handoffs: [], adapter: { status: 'unknown', reason: 'no-documented-bot-messaging-api' },
@@ -110,7 +109,7 @@ describe('fleet_bot_seats reader', () => {
       schema: 'phantom-bot-seats.v1', persisted: false,
     });
     expect(result.generatedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
-    const seats = result.seats as FleetBotSeatEntry[];
+    const seats = (result as { seats: FleetBotSeatEntry[] }).seats;
     expect(seats).toHaveLength(1);
     expect(seats[0]).toMatchObject({
       id: 'helper', participantId: 'helper', state: 'active', acceptsNewWork: false,
@@ -170,6 +169,15 @@ describe('fleet_bot_seats reader', () => {
       state: 'active', acceptsNewWork: false,
       quota: { status: 'unknown', reason: 'missing-key', asOf: null },
     });
+  });
+
+  it('carries the verified damaged-journal count through handoffsSkipped', async () => {
+    const { home, root } = await fixture();
+    await writeFile(join(root, 'handoffs.jsonl'), '{corrupt\nnull\n');
+    const result = await readFleetBotSeats({
+      seats: () => readBotSeats({ home, now: () => now }),
+    });
+    expect(result).toMatchObject({ schema: 'phantom-bot-seats.v1', persisted: false, handoffsSkipped: 2 });
   });
 });
 

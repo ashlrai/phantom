@@ -59,7 +59,8 @@ describe('Library handoffs HTTP response contract', () => {
   it('returns the exact reader rows with the fixed observation time', async () => {
     const list = vi.fn(async () => rows);
     await withServer(present, list, async (request, runsDir) => {
-      expect(await json(await request(), runsDir)).toEqual({ v: 1, observedAt, handoffs: rows });
+      expect(await json(await request(), runsDir)).toEqual({ v: 1, observedAt, handoffs: rows,
+        coverage: { matched: rows.length, omitted: 0 } });
       expect(list).toHaveBeenCalledExactlyOnceWith(runsDir);
     });
   });
@@ -67,11 +68,13 @@ describe('Library handoffs HTTP response contract', () => {
   it('distinguishes an absent directory from an empty inbox', async () => {
     const list = vi.fn(async () => []);
     await withServer(absent, list, async (request, runsDir) => {
-      expect(await json(await request(), runsDir)).toEqual({ v: 1, observedAt, handoffs: [], state: 'absent' });
+      expect(await json(await request(), runsDir)).toEqual({ v: 1, observedAt, handoffs: [], state: 'absent',
+        coverage: { matched: 0, omitted: 0 } });
       expect(list).not.toHaveBeenCalled();
     });
     await withServer(present, list, async (request, runsDir) => {
-      expect(await json(await request(), runsDir)).toEqual({ v: 1, observedAt, handoffs: [] });
+      expect(await json(await request(), runsDir)).toEqual({ v: 1, observedAt, handoffs: [],
+        coverage: { matched: 0, omitted: 0 } });
       expect(list).toHaveBeenCalledExactlyOnceWith(runsDir);
     });
   });
@@ -79,7 +82,8 @@ describe('Library handoffs HTTP response contract', () => {
   it('reports a non-directory handoff path as unavailable', async () => {
     const list = vi.fn(async () => []);
     await withServer(async dir => { await writeFile(join(dir, 'handoff'), 'fake'); }, list, async (request, runsDir) => {
-      expect(await json(await request(), runsDir)).toEqual({ v: 1, observedAt, handoffs: [], state: 'unavailable' });
+      expect(await json(await request(), runsDir)).toEqual({ v: 1, observedAt, handoffs: [], state: 'unavailable',
+        coverage: { matched: null, omitted: null } });
       expect(list).not.toHaveBeenCalled();
     });
   });
@@ -87,7 +91,8 @@ describe('Library handoffs HTTP response contract', () => {
   it('hides reader errors and reports unavailable', async () => {
     const list = vi.fn(async () => { throw new Error('fake private error detail'); });
     await withServer(present, list, async (request, runsDir) => {
-      expect(await json(await request(), runsDir)).toEqual({ v: 1, observedAt, handoffs: [], state: 'unavailable' });
+      expect(await json(await request(), runsDir)).toEqual({ v: 1, observedAt, handoffs: [], state: 'unavailable',
+        coverage: { matched: null, omitted: null } });
       expect(list).toHaveBeenCalledExactlyOnceWith(runsDir);
     });
   });
