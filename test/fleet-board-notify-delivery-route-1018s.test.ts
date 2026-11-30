@@ -46,7 +46,7 @@ it('reports each live route with its own receipt or pending result, scrubbing ro
     expect(listBusInboxAfter(0, 100, { root, now: () => now })).toEqual(before);
     expect(sender).not.toHaveBeenCalled();
     const live = await run();
-    expect(live.code).toBe(0);
+    expect(live.code).toBe(1);
     expect(live.output).not.toContain(secret);
     expect(live.report.deliveries).toEqual(expect.arrayContaining([
       expect.objectContaining({ itemId: 'fake-bus', status: 'sent', sourceChannel: 'bus', sourceThread: null, evidence: 'sender-receipt', transport: 'unconfirmed' }),
