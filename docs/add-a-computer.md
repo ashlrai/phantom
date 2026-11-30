@@ -154,7 +154,9 @@ example the session expired — the watch stops and prints the beat's error.
 If the session lapses anyway, join again and use the new session number — `beat`,
 `pull` and the claim verbs (`renew`, `complete`, `release`) all answer
 `session-expired` once it lapses, and the error's `fix`
-prints the rejoin command with this node's last advertised owner and caps
+prints the rejoin command with this node's last advertised owner and caps —
+or, when the store holds no record for that node id (it never joined, or it
+left), says so and prints a first `join` instead
 (`phm nodes` and `phm node status` print the same hint ending in `--watch`, so
 the suggested rejoin also keeps the session live). For `beat` and `pull`, if
 the node already rejoined under a newer session the fix names that session and

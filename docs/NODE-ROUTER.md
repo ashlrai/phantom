@@ -362,7 +362,11 @@ future-dated or conflicting sample, or an unattributed live claim — reads
 session lapsed: its `fix` prints the rejoin command,
 carrying the node's last advertised owner scopes, caps and slots while the
 registry still holds the record (placeholders when it does not — the
-`--owner` placeholder then names the scopes the store does know, when any). For `beat`
+`--owner` placeholder then names the scopes the store does know, when any).
+When the store holds no record for the id at all — it never joined, or it
+left and `leave` removed the record — the message says so instead of claiming
+the session expired, and the fix leads `Join with:` rather than `Rejoin with:`;
+the printed command is the same. For `beat`
 and `pull`, if the node already rejoined under a newer session the fix names
 that session and the exact `leave` command instead, so an operator who lost
 track of the number can resume without re-joining again; a claim verb's fix
