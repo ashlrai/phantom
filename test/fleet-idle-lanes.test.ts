@@ -17,12 +17,16 @@ async function fixture(contents: unknown) {
   await writeFile(path, typeof contents === 'string' ? contents : JSON.stringify(contents));
   return vi.fn(async (_path: string) => readFile(path, 'utf8'));
 }
+/** A dispatchd.status.v1 document whose last_tick is fresh against the active clock. */
+function statusDoc(lanes: unknown, over: Record<string, unknown> = {}) {
+  return { schema: 'dispatchd.status.v1', last_tick: new Date().toISOString(), ...over, lanes };
+}
 it('reports every idle lane and queued held lane, with red exit status', async () => {
   const row = (running: number, target: number, queued: number, held = false) => ({ running, target, queued, held });
-  const reader = await fixture({ lanes: {
+  const reader = await fixture(statusDoc({
     codex: row(1, 3, 4), local: row(0, 2, 1), held: row(3, 2, 5, true),
     full: row(2, 2, 3), over: row(3, 2, 1), empty: row(0, 2, 0), heldEmpty: row(0, 2, 0, true),
-  } });
+  }));
   const output = vi.spyOn(console, 'log').mockImplementation(() => undefined);
   expect(await cmdFleetIdleLanes(['--json'], reader)).toBe(1);
   expect(reader.mock.calls[0]![0]).toMatch(/\.ashlr-runs\/queue\/status.json$/);
@@ -33,7 +37,7 @@ it('reports every idle lane and queued held lane, with red exit status', async (
   ]);
 });
 it('warns without failing for held work and prints plain words', async () => {
-  const reader = await fixture({ lanes: { held: { running: 0, target: 2, queued: 3, held: true } } });
+  const reader = await fixture(statusDoc({ held: { running: 0, target: 2, queued: 3, held: true } }));
   const output = vi.spyOn(console, 'log').mockImplementation(() => undefined);
   expect(await cmdFleetIdleLanes([], reader)).toBe(0);
   expect(output).toHaveBeenCalledWith('warn: held: 0/2 running, 3 queued');
@@ -43,13 +47,13 @@ it.each([
   { admission: { decision: 'stop' } },
   { admission: { cap: 4, running: 4 } },
 ])('suppresses red and preserves held warnings during a fleet-wide block (%j)', async block => {
-  const tick = '2026-11-02T12:00:00Z';
+  const tick = new Date().toISOString();
   const lanes = {
     codex: { running: 1, target: 3, queued: 4, held: false },
     local: { running: 0, target: 2, queued: 3, held: true },
   };
-  const reader = await fixture({ last_tick: tick, lanes, paused: block.paused,
-    admission: block.admission && { ts: tick, ...block.admission } });
+  const reader = await fixture(statusDoc(lanes, { last_tick: tick, paused: block.paused,
+    admission: block.admission && { ts: tick, ...block.admission } }));
   const output = vi.spyOn(console, 'log').mockImplementation(() => undefined);
   expect(await cmdFleetIdleLanes(['--json'], reader)).toBe(0);
   expect(JSON.parse(output.mock.calls[0]![0]).lanes).toEqual([
@@ -58,15 +62,15 @@ it.each([
 });
 
 it('keeps the lane-local verdict when a stop belongs to another tick', async () => {
-  const reader = await fixture({ last_tick: '2026-11-02T12:00:30Z',
-    admission: { ts: '2026-11-02T12:00:00Z', decision: 'stop' },
-    lanes: { codex: { running: 1, target: 3, queued: 4, held: false } } });
+  const reader = await fixture(statusDoc(
+    { codex: { running: 1, target: 3, queued: 4, held: false } },
+    { last_tick: new Date().toISOString(), admission: { ts: '2026-11-02T12:00:00Z', decision: 'stop' } }));
   vi.spyOn(console, 'log').mockImplementation(() => undefined);
   expect(await cmdFleetIdleLanes(['--json'], reader)).toBe(1);
 });
 it('accepts an empty fleet and classifies invalid status without echoing its contents', async () => {
   const output = vi.spyOn(console, 'log').mockImplementation(() => undefined);
-  expect(await cmdFleetIdleLanes([], await fixture({ lanes: {} }))).toBe(0);
+  expect(await cmdFleetIdleLanes([], await fixture(statusDoc({})))).toBe(0);
   for (const contents of ['private malformed data', {}, { lanes: [] }, { lanes: { bad: { held: false, running: -1, target: 2, queued: 1 } } }]) {
     expect(await cmdFleetIdleLanes(['--json'], await fixture(contents))).toBe(2);
     expect(JSON.parse(output.mock.calls.at(-1)![0]).error).toContain('is not a valid dispatchd status document');
@@ -82,6 +86,51 @@ it('names the probed path and the no-fleet fix when no dispatcher status exists'
   expect(body.error).toContain('No dispatcher status at ');
   expect(body.error).toContain('queue/status.json');
   expect(body.error).toContain('phm fleet idle-lanes');
+});
+it('exits 2 and flags the snapshot when status.json is stale, untimestamped or not a dispatchd status', async () => {
+  const output = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+  const now = Date.parse('2026-11-19T12:00:00Z');
+  const lanes = { codex: { running: 1, target: 3, queued: 4, held: false } };
+  const staleTick = new Date(now - 130_000).toISOString();
+  const cases: Array<[string, unknown, string | null]> = [
+    ['stale tick', { schema: 'dispatchd.status.v1', last_tick: staleTick, lanes }, staleTick],
+    ['future tick', { schema: 'dispatchd.status.v1', last_tick: new Date(now + 60_000).toISOString(), lanes }, new Date(now + 60_000).toISOString()],
+    ['missing tick', { schema: 'dispatchd.status.v1', lanes }, null],
+    ['unparseable tick', { schema: 'dispatchd.status.v1', last_tick: 'not a time', lanes }, null],
+    ['missing schema', { last_tick: new Date(now).toISOString(), lanes }, new Date(now).toISOString()],
+  ];
+  for (const [name, doc, asOf] of cases) {
+    const reader = await fixture(doc);
+    expect(await cmdFleetIdleLanes(['--json'], reader, now), name).toBe(2);
+    const body = JSON.parse(output.mock.calls.at(-1)![0]);
+    expect(body.statusFresh, name).toBe(false);
+    expect(body.statusAsOf, name).toBe(asOf);
+    // The last published lanes are still reported, never hidden.
+    expect(body.lanes, name).toEqual([{ lane: 'codex', status: 'red', running: 1, target: 3, queued: 4 }]);
+  }
+});
+it('reports a fresh status.json as live and exits on the lane verdict', async () => {
+  const now = Date.parse('2026-11-19T12:00:00Z');
+  const tick = new Date(now - 30_000).toISOString();
+  const reader = await fixture({ schema: 'dispatchd.status.v1', last_tick: tick,
+    lanes: { codex: { running: 1, target: 3, queued: 4, held: false } } });
+  const output = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+  expect(await cmdFleetIdleLanes(['--json'], reader, now)).toBe(1);
+  const body = JSON.parse(output.mock.calls[0]![0]);
+  expect(body.statusFresh).toBe(true);
+  expect(body.statusAsOf).toBe(tick);
+});
+it('warns that a stale snapshot is not live in text output', async () => {
+  const now = Date.parse('2026-11-19T12:00:00Z');
+  const staleTick = new Date(now - 130_000).toISOString();
+  const reader = await fixture({ schema: 'dispatchd.status.v1', last_tick: staleTick,
+    lanes: { codex: { running: 1, target: 3, queued: 4, held: false } } });
+  const output = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+  expect(await cmdFleetIdleLanes([], reader, now)).toBe(2);
+  const text = String(output.mock.calls.at(-1)![0]);
+  expect(text).toContain('red: codex: 1/3 running, 4 queued');
+  expect(text).toContain('Status snapshot is stale');
+  expect(text).toContain(staleTick);
 });
 it('handles help and rejects unknown or duplicate flags without reading status', async () => {
   vi.spyOn(console, 'log').mockImplementation(() => undefined);
