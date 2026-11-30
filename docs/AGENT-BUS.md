@@ -1312,7 +1312,14 @@ per-job registry `claimBoard` returns and `agents bus status` counts beside
 live claims; a duplicate post adds no cursor so it never overwrites a newer
 feed status with a stale one, and the send result's `statusRecorded` reports
 the write (`true`/`false`/`null` for written/refused/unknown), a store fault
-never failing the posted send. The announce verb does not record — `queued`
+never failing the posted send. The registry is itself bounded inside the
+shared table — it keeps at most half the table's row budget and only the
+bytes the serialized live claims leave of the store's byte cap, so when
+either bound is reached the newest `updatedAt` rows survive and the oldest
+drop first; best-effort status history yields to leases rather than letting
+a chatty job log wedge every coordination write — claim acquire/renew/
+release, board and team leases, message claims — behind the table's full
+budget. The announce verb does not record — `queued`
 is already the feed's projection of `work.post`, and a locked coordination
 write per announcement is too costly for a state the feed already shows.
 
