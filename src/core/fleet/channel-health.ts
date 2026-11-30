@@ -270,8 +270,17 @@ export function defaultChannelSources(runsDir?: string): Record<ChannelName, Cha
       },
       inboundEvidence: async () => {
         const ev = await inboundSnapshot();
+        // The bounded ack read keeps the newest `limit` rows and drops the
+        // rest — `omitted` counts rows beyond that slice and `tailTruncated`
+        // marks a journal that exceeded the tail window, so either one means
+        // the retained inbound set is a floor, never the complete history.
+        // Slack's journal evidence already reports the same signal; without
+        // it here an iMessage read could claim verified coverage it never
+        // proved. Nulls (an unread journal) stay unproven through `store`.
+        const projectionOmitted = (ev.omitted ?? 0) > 0 || ev.tailTruncated === true;
         return {
           store: ev.malformedRows ? 'unreadable' : ev.sourceState,
+          ...(projectionOmitted ? { projectionOmitted: true as const } : {}),
           rows: ev.rows.filter((r) => r.status === 'accepted').map((r) => ({ at: r.timestamp })),
         };
       },
