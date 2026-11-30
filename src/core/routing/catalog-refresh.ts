@@ -50,8 +50,8 @@ export function diffCatalog(current: CatalogData, sources: CatalogSource[], patt
     confirmedMissing.add(model);
   }
   const missing = Object.entries(sorted(unseen)).map(([model, unseenSince]) => ({ model, unseenSince }));
-  const older = (days: number) => missing.filter(m =>
-    confirmedMissing.has(m.model) && Date.parse(now) - Date.parse(m.unseenSince) > days * 86400_000);
+  const older = (days: number) => missing.filter(({ model, unseenSince }) =>
+    confirmedMissing.has(model) && Date.parse(now) - Date.parse(unseenSince) > days * 86400_000);
   return {
     report: { schema: 'router.catalog-refresh.v1' as const, generatedAt: now, dryRun, sources, additions, reappeared, unseen: missing, deprecations: older(30), proposedRemovals: older(90), unknown, rejectedRules },
     data: { tiers, unassigned: [...unassigned].sort(), unseen },
