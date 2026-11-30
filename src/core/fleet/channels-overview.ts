@@ -44,7 +44,7 @@ import {
 import { buildChannelsStatus, channelKindForSource, emailPairedCount, type ChannelsStatus } from './channels.js';
 import { readInboxEntries } from './mason-inbox.js';
 import { maskHandle } from './teammate-status.js';
-import { readLatestDeliveredAt } from '../leader/delivery-receipts.js';
+import { isDeliveryReceiptChannel, readLatestDeliveredAtDetailed } from '../leader/delivery-receipts.js';
 
 export * from './channels-schema.js';
 
@@ -77,6 +77,13 @@ export interface ChannelFacts {
    * owner-channel receipts at all. Never a fabricated time.
    */
   outboundAt?: Partial<Record<ReceiverChannel, string>>;
+  /** Present (true) only when the bounded delivery-receipts tail read behind
+   * `outboundAt` was truncated or held damaged rows — a channel the fold
+   * does not name may still have a newer proven outbound the read never
+   * saw, so `lastOutboundAt` is the newest proven send, not a verified
+   * latest. Absent means the receipt coverage was complete (or the read
+   * never ran — test fixtures). */
+  outboundReceiptsPartial?: true;
   verified: { email: Unknowable<number>; mobile: Unknowable<number>; slack: Unknowable<number>; imessage: Unknowable<number> };
   emailConfig: 'ok' | 'missing' | 'invalid';
   /**
@@ -222,6 +229,11 @@ function relayRow(channel: ChannelName, facts: ChannelFacts, nowMs: number): Cha
     verifiedSenders: facts.verified[channel],
     address: maskAddress(facts.addresses[channel]),
     next: plain(next),
+    // Slack and iMessage are both inside the receipts vocabulary, so a
+    // partial tail qualifies their last-out exactly like the other
+    // receipt-capable rows below.
+    ...(facts.outboundReceiptsPartial === true && isDeliveryReceiptChannel(channel)
+      ? { lastOutboundReceiptsPartial: true as const } : {}),
   };
 }
 
@@ -289,6 +301,12 @@ export function buildChannelsOverview(facts: ChannelFacts): ChannelsOverview {
       lastOutboundAt: provenOutboundAt(facts, channel) ?? 'unknown',
       messages24h: facts.inbox === null ? 'unknown' : within24h(inboxBy.get(channel) ?? [], nowMs, parseInboxAt),
       ...(inbox24hFloor ? { messages24hFloor: true as const } : {}),
+      // Only channels inside the receipts vocabulary can have an outbound
+      // the bounded tail failed to observe — mobile, page and cli have no
+      // owner-channel receipts, so the flag would claim a gap that cannot
+      // exist for them.
+      ...(facts.outboundReceiptsPartial === true && isDeliveryReceiptChannel(channel)
+        ? { lastOutboundReceiptsPartial: true as const } : {}),
       verifiedSenders,
       address: maskAddress(facts.addresses[channel]),
       next: state === 'connected' ? null : plain(nextStep ?? row.next ?? null),
@@ -389,6 +407,11 @@ export function createDefaultChannelsReader(opts: DefaultChannelsReaderOptions =
     const slackStatus = await settle(() => buildSlackBridgeStatus({ runsDir }));
     const imessageHandle = typeof cfg.comms?.imessageHandle === 'string' ? cfg.comms.imessageHandle : '';
     const telegramChat = typeof cfg.comms?.telegram?.chatId === 'string' ? cfg.comms.telegram.chatId : '';
+    // The detailed read carries the tail coverage: a truncated or damaged
+    // window means a channel absent from `latest` is unproven, so the
+    // overview flags receipt-capable rows rather than passing the fold
+    // off as the whole journal.
+    const delivered = readLatestDeliveredAtDetailed(runsDir);
     return {
       now,
       status,
@@ -396,7 +419,8 @@ export function createDefaultChannelsReader(opts: DefaultChannelsReaderOptions =
       ...(inboxRead.tailTruncated === true ? { inboxTailTruncated: true as const } : {}),
       health,
       relay,
-      outboundAt: readLatestDeliveredAt(runsDir),
+      outboundAt: delivered.latest,
+      ...(delivered.truncated || delivered.skipped > 0 ? { outboundReceiptsPartial: true as const } : {}),
       verified: {
         email: await settle(() => emailPairedCount(runsDir)),
         mobile: await settle(opts.mobileDevices ?? (() => createRemoteDeviceStore().list().filter((d) => d.revokedAt === null).length)),
