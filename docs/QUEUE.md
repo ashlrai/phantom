@@ -1878,6 +1878,10 @@ dispatcher snapshot. When its admission record carries `ts`, it must match the
 snapshot's `last_tick`. A mismatch leaves the ready queue and reroute journal
 untouched. Older records that omit the admission timestamp still use
 `last_tick` for freshness.
+Expiring-capacity queue reroutes require an admitting dispatcher snapshot.
+When its admission record carries `ts`, it must match the snapshot's
+`last_tick`. A mismatch leaves the ready queue and reroute journal untouched.
+Legacy admission records without `ts` remain usable.
 
 ## Is each pool fed?
 
