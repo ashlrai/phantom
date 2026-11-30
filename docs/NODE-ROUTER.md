@@ -155,7 +155,11 @@ job carries one, the lease token pair and expiry, and paste-ready `renew`,
 `complete` and `release` commands — the last names `--decline` for a job this
 node can never run. The claim's lease slides 30 seconds from the last renew,
 so the output says so and names `renew --watch` beside the one-shot renew; a
-`--json` pull carries the same command as `next`. A job that names a pack but
+`--json` pull carries the same command as `next`. A secrets job's pull names
+the same custody rule the `plan` note previews — each secret name resolves
+from that machine's own custody (jobs carry names, never values) and this
+manual pull is the only way it runs, since every shipped runner refuses a
+secrets job. A job that names a pack but
 carries no task text — every non-`codex-file` pack, since only `codex-file`
 jobs embed instructions (`codex-file` always carries one, so this is a runner
 or custom pack; every pack but `codex-file` may be taskless) — says the

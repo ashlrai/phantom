@@ -585,6 +585,11 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
       `Claimed ${claim.jobId}${facts.length ? ` (${facts.join('; ')})` : ''}.`,
       `Lease token ${claim.token}, leader-token ${claim.leaderToken}; expires ${new Date(claim.expiresAt).toISOString()}. Renew before expiry. The lease lapses 30 seconds after the last renew; pass the token to every effect.`,
     ];
+    // A secrets job completes only through this manual pull — every shipped
+    // runner refuses one — so the operator learns the names resolve from this
+    // machine's own custody. plan and status carry the same note while the
+    // job awaits a taker.
+    if (job?.secrets?.length) lines.push('', 'This job declares secrets — resolve each name from this machine\'s own custody; jobs carry names, never values. Automated runners decline secret jobs, so this manual pull is the only way it runs.');
     if (typeof job?.task?.text === 'string' && job.task.text.length) lines.push('', 'Task:', job.task.text);
     // A job with neither embedded task text nor a pack carries no work at
     // all: the bare enqueue is the documented connectivity ping, so the pull

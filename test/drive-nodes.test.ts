@@ -1427,6 +1427,7 @@ describe('result: read-only owner-scoped outcome', () => {
       const claim = store.state.jobs[0]!.claim!;
       expect(out).toContain('Claimed task-job (owner o; requires build; pack codex-file; secrets DEPLOY_KEY).');
       expect(out).toContain(`Lease token ${claim.token}, leader-token ${claim.leaderToken};`);
+      expect(out).toContain('This job declares secrets — resolve each name from this machine\'s own custody; jobs carry names, never values. Automated runners decline secret jobs, so this manual pull is the only way it runs.');
       expect(out).toContain('Task:');
       expect(out).toContain(taskText);
       // A job carrying work never reads as a connectivity ping.
@@ -1460,6 +1461,7 @@ describe('result: read-only owner-scoped outcome', () => {
       const out = lines.at(-1)!;
       expect(out).toContain('Claimed ping (owner o).');
       expect(out).toContain('connectivity ping');
+      expect(out).not.toContain('declares secrets');
       expect(out).not.toContain('Task:');
       // The ping still completes through the same lease verbs as real work.
       expect(out).toContain('Done? Run: phm node complete');
