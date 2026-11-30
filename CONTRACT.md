@@ -5046,7 +5046,17 @@ every registered spelling of one identity through the same matcher and
 exact-label fallback, composing with `from` so a sender both included
 and excluded matches nothing — the drop runs inside the queue-tail
 match, so `matched` stays the count the whole filter set accepts, with a
-malformed exclusion answering `invalid`; `filter.with` keeps only the
+malformed exclusion answering `invalid`; `filter.to` keeps only hints
+addressed to one ref through the same `agentRefAddressMatcher`
+identity-label rule `filter.from` applies on the sender side — a handle,
+`agent:<handle>`, stable id or alias matching every label of that
+identity, an unresolvable ref or unreadable registry keeping
+exact-label matching — decided on the hint row's own `to` label inside
+the same queue-tail match, so it needs no referent resolution, counts
+in `matched` with the rest, composes with the addressee scope (on the
+addressed read it intersects the agent's own addressing, so a different
+addressee is an honest empty page) and with every other filter, with a
+malformed addressee answering `invalid`; `filter.with` keeps only the
 two-way exchange the addressee and one peer name — the same pairwise
 rule `readAgentInbox`'s `with` applies, decided on the hint row's own
 `to`/`from` endpoints: the `to` must resolve to the queried identity's
@@ -5144,9 +5154,10 @@ each row's own `to` naming its addressee; the ok page carries
 `scope:'fleet'`, `wakes`, `matched`, `truncated` and `skipped` under the
 same queue-tail semantics `readAgentWakes` documents — `skipped` the
 verified damaged-row count inside the observed window — and the same
-`job`/`from`/`excludeFrom`/`with`/`channel`/`topic`/`contains`/`priority`/`before`/`thread`/`inReplyTo`/`bodyKind`/`result`/`id` filter set validates
-and resolves referents identically — sender matchers resolve through
-the registry with exact-label fallback, `with` names no addressee on
+`job`/`from`/`excludeFrom`/`to`/`with`/`channel`/`topic`/`contains`/`priority`/`before`/`thread`/`inReplyTo`/`bodyKind`/`result`/`id` filter set validates
+and resolves referents identically — sender and addressee matchers resolve through
+the registry with exact-label fallback, `to` keeps only hints addressed
+to one ref on the hint's own `to` label, `with` names no addressee on
 the fleet read so the agent side of the pair can never be proven and
 every hint fails the match — an honest empty page (`matched: 0`),
 never a widened one, the same rule `readAgentConversations`' `with`
