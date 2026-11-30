@@ -176,7 +176,9 @@ pack but carries no task text — every non-`codex-file` pack, since only
 `codex-file` jobs embed instructions — gets its own note: the pull says the
 pack's work is defined by the runner contract outside the job record, so a
 node that cannot run that pack releases it instead of hunting for a prompt
-that was never sent.
+that was never sent. A job carrying secret names is told they are names only:
+values never transit the registry, each node resolves them from its own
+custody or releases `--decline`.
 
 `phm node plan` prints one `job -> node` line per routable job, or `nobody`
 with the fix when no live node can take it. With `--owner`, the preview shows
@@ -236,7 +238,11 @@ live (the same hint a session-expired error prints; the join-managed
 `phm=unreported`, or `phm=unknown` when this machine's own version cannot be
 determined and no `--target` applies — beats never re-stamp caps, so a node
 that outlived an upgrade reads as behind) and point at `phm node self-update --owner <scope>`
-when any node drifted, mark producer withdrawals, name a pending job's wait
+when any node drifted, mark producer withdrawals, name each job's required caps,
+pack and secret NAMES on its line (`requires=`, `pack=`, `secrets=` — names only,
+never values, and only the fields the job carries, so a bare connectivity-ping
+job keeps its one-word state) so a queue survey answers what a job demands
+without claiming it, name a pending job's wait
 age (`enqueued 5 min ago`, against the read's own `asOf` clock — a fresh job,
 a pre-field job or an unorderable timestamp stays bare), carry the
 same fix `phm node plan` prints on a job that still has no taker, annotate a
@@ -255,7 +261,9 @@ withdrawn job keeps its id reserved and the only fix for different work is a new
 id;
 `withdraw` names `held` (a live claim still owns it — retry after it lapses),
 `completed` and `absent`; `renew` prints the lease expiry as a time;
-`complete` and `leave` name what happened, a refused `leave` names the
+`complete` and `leave` name what happened — `complete` also names the `pull`
+that asks for the next job on the still-live session (its `next` field in
+`--json`) — a refused `leave` names the
 live session and its command, a successful `leave` names the running jobs
 its session still held under `fenced` — they stay fenced until each lease
 expires, then route again — and `release` says the job is pending again —

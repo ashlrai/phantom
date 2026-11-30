@@ -31,9 +31,10 @@ and adds `--probe-auth` when `gh` was advertised, so GitHub jobs can actually
 route to this node once `gh auth login` has run here.
 
 To join and stay live in one step, add `--watch` to the join itself:
-`phm node join --owner acme --caps build,gh --watch` prints the same join
-answer, then holds the new session with the same beat watch described below
-(`--every <seconds>` works too). It is refused on a pool-configured Mac —
+`phm node join --owner acme --caps build,gh --watch` prints the join answer —
+its keep-alive line notes the watch is already beating at the `--every`
+interval — then holds the new session with the same beat watch described
+below (`--every <seconds>` works too). It is refused on a pool-configured Mac —
 there `phm node worker` holds the live sessions instead.
 
 To keep the exercise fully separate from real Phantom state, point
@@ -234,7 +235,9 @@ session — alive on its own, though it is not a heartbeat: about five minutes
 after the last beat the router stops offering the node new jobs until
 `phm node beat` runs again, so keep `beat --watch` running alongside when the
 node should keep taking work (see
-[NODE-ROUTER.md](NODE-ROUTER.md)). If `plan` routed the job to a different
+[NODE-ROUTER.md](NODE-ROUTER.md)). A `complete` reply names the `pull` that
+asks for the next job on the same live session — run it to keep the loop
+going while work remains. If `plan` routed the job to a different
 node, pull on that node instead. A `pull` that finds nothing new says why:
 `No job for this node` when the queue has nothing this node can take —
 including scoped jobs its caps, `gh` auth or a session decline fence out,

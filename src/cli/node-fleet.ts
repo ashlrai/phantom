@@ -96,6 +96,20 @@ function enqueuedWords(enqueuedAt: unknown, asOf: unknown): string | null {
 /** Plain-words job state for the status list. `claimedBy` is present only while
  * a live session can still act on the claim, so a running job without it has a
  * lapsed or fenced claim and is routable again once the claim expires. */
+/** The job's stored demands — required caps, pack and secret NAMES — named on
+ * the status/list line so a queue survey answers "what does this job need"
+ * without claiming it (pull) or reading --json. Secret names only, never
+ * values; fields the job does not carry print nothing, so a bare
+ * connectivity-ping job keeps its one-word line. */
+function jobSpecWords(job: { requires?: string[]; pack?: string; secrets?: string[] }): string {
+  const parts = [
+    job.requires?.length ? `requires=${job.requires.join(',')}` : null,
+    job.pack === undefined ? null : `pack=${job.pack}`,
+    job.secrets?.length ? `secrets=${job.secrets.join(',')}` : null,
+  ].filter((part): part is string => part !== null);
+  return parts.length ? ` ${parts.join(' ')}` : '';
+}
+
 function jobStateWords(job: { state: string; claimedBy?: string; completedBy?: string; producerWithdrawn?: true }): string {
   if (job.state === 'running') return job.claimedBy ? `running (claimed by ${job.claimedBy})` : 'running (no live claim)';
   if (job.state === 'completed') {
@@ -233,6 +247,8 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
    * lack per-job secrets, so text mode looks them up here. Only jobIds already
    * in the scope-filtered routes are ever read. */
   secretsJobs?: ReadonlyMap<string, readonly string[]>;
+  /** The join's --watch interval when it ran under --watch: the keep-alive line then says the watch is already running instead of reading as a second step. */
+  joinWatchEverySeconds?: number;
 }): string {
   if (verb === 'join') {
     // Join is the first command every new node runs; its text answer is a
@@ -242,9 +258,16 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
     // private to this machine, so the node only ever sees jobs enqueued here.
     const owners = out['owners'] as string[];
     const caps = out['caps'] as string[];
+    // A join --watch already holds the session with the same beat watch the
+    // `next` command names, so its keep-alive line says the watch is running
+    // rather than reading as a step the operator still owes; the command
+    // stays as the standalone/restart form either way.
+    const watchEvery = notes?.joinWatchEverySeconds;
     const lines = [
       `Joined ${String(out['nodeId'])} as session ${String(out['session'])} for ${owners.length === 1 ? 'owner' : 'owners'} ${owners.join(', ')} (caps: ${caps.join(', ') || 'none'}).`,
-      'The session expires 30 seconds after the last beat. Keep it live:',
+      watchEvery === undefined
+        ? 'The session expires 30 seconds after the last beat. Keep it live:'
+        : `The session expires 30 seconds after the last beat. This join's --watch is already beating every ${watchEvery} s to keep the session live (Ctrl-C stops it); the same keep-alive standalone:`,
       `  ${String(out['next'])}`,
       'This registry is local to this machine — the node sees only jobs enqueued on this computer; other machines cannot see it. A shared queue needs the SSH pool (docs/NODES.md; join commands: docs/AGENT-NETWORK.md).',
       // The standalone join just proved this machine can hold a session; the
@@ -385,15 +408,6 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
       : slots === 0 ? '; this node advertises zero job slots' : '';
     return `Heartbeat recorded for ${String(out['nodeId'])}${out['leader'] === true ? ' (leader)' : ''}${auth}${admission}.`;
   }
-  if (verb === 'beat') {
-    // beat is the keep-alive every joined node runs — `beat --watch` repeats
-    // it each pass — so its text answer is a sentence naming the node, whether
-    // it holds the leader lease, and the gh-auth status when one was reported:
-    // the same facts the --json envelope carries.
-    const parts = [`Beat ${String(out['nodeId'])}`, out['leader'] === true ? 'leader' : 'follower'];
-    if (typeof out['auth'] === 'string') parts.push(`gh auth ${out['auth']}`);
-    return `${parts.join('; ')}.`;
-  }
   if (verb === 'plan') {
     const routes = out['routes'] as { jobId: string; nodeId: string | null; fix?: string }[];
     if (!routes.length) return notes?.planEmpty ?? 'No routable jobs.';
@@ -410,7 +424,7 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
   if (verb === 'status' || verb === 'list') {
     const nodes = out['nodes'] as { nodeId: string; live: boolean; usage: number | null; auth: string; caps: string[];
       slots?: number; capacity?: { held?: string | null } }[];
-    const jobs = out['jobs'] as { id: string; state: string; claimedBy?: string; completedBy?: string; producerWithdrawn?: true; secrets?: string[]; enqueuedAt?: number }[];
+    const jobs = out['jobs'] as { id: string; state: string; claimedBy?: string; completedBy?: string; producerWithdrawn?: true; secrets?: string[]; enqueuedAt?: number; requires?: string[]; pack?: string }[];
     const asOf = out['asOf'];
     const scope = (out['owners'] as string[]).join(',');
     // A job still waiting on a taker carries the same fix `phm node plan`
@@ -465,7 +479,7 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
         // "pending" cannot carry. Running and completed jobs are not waiting
         // on a taker, so they stay unannotated.
         const wait = j.state === 'pending' ? enqueuedWords(j.enqueuedAt, asOf) : null;
-        return `job ${j.id} ${jobStateWords(j)}${wait === null ? '' : ` (${wait})`}${note === null ? '' : ` (${note})`}${fixes.has(j.id) ? ` — ${fixes.get(j.id)}` : ''}`;
+        return `job ${j.id} ${jobStateWords(j)}${jobSpecWords(j)}${wait === null ? '' : ` (${wait})`}${note === null ? '' : ` (${note})`}${fixes.has(j.id) ? ` — ${fixes.get(j.id)}` : ''}`;
       })];
     // An empty scope is the first-run case: say so and print the join command,
     // the same next step `phm node plan` prints for a job with no live node.
@@ -672,6 +686,11 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
     // hunting for instructions that were never sent; the release hint below
     // already carries the way out.
     else lines.push('', `This job names pack ${packName} and carries no task text — only codex-file jobs embed instructions, so this pack's work is defined by the runner contract outside the job record. If this node cannot run pack ${packName}, release it below.`);
+    // Secret names are the whole custody story: the job carries NAMES and
+    // values never transit the registry, so the node resolves each from its
+    // own custody — or hands the claim back when it cannot.
+    const secretNames = job?.secrets ?? [];
+    if (secretNames.length) lines.push('', `Secret names only — the job carries ${secretNames.join(', ')} and no values; resolve ${secretNames.length === 1 ? 'it' : 'them'} from this node's own custody, or release --decline if it cannot.`);
     // The third lifecycle verb matters as much as renew/complete here: a manual
     // runner that cannot do the job (missing secret, wrong pack, out of its
     // depth) must hand the claim back at once instead of stranding it until the
@@ -1115,7 +1134,18 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
     const secretsJobs = !json && verb === 'plan' && Array.isArray(out['routes']) && (out['routes'] as unknown[]).length > 0
       ? secretsJobNames(drive)
       : undefined;
-    console.log(json ? JSON.stringify({ schemaVersion: 1, command: verb, ...out }) : text(verb, out, { rejoin, drift, knownScopes, planEmpty, unverifiedCaps, secretsJobs }));
+    // complete closes the manual claim loop pull opened; name the pull that
+    // asks for the next job on the still-live session, the same way join
+    // names its keep-alive beat. This stays in the CLI layer like join's
+    // next: runNodeFleet is shared with the SSH endpoint, where a pool worker
+    // pulls on its own loop and a hand-typed `phm node pull` would mislead.
+    if (verb === 'complete') {
+      const nodeId = flags.get('--node'), session = flags.get('--session');
+      if (nodeId !== undefined && session !== undefined) {
+        out['next'] = `phm node pull --node ${nodeId} --session ${session}`;
+      }
+    }
+    console.log(json ? JSON.stringify({ schemaVersion: 1, command: verb, ...out }) : text(verb, out, { rejoin, drift, knownScopes, planEmpty, unverifiedCaps, secretsJobs, joinWatchEverySeconds: joinWatch?.everySeconds }));
     if (joinWatch !== null) {
       // The join printed its session; now hold it live exactly like
       // `phm node beat --watch` — same loop, same fresh capacity/host-stats
