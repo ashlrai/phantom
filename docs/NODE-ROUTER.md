@@ -157,8 +157,9 @@ node can never run. The claim's lease slides 30 seconds from the last renew,
 so the output says so and names `renew --watch` beside the one-shot renew; a
 `--json` pull carries the same command as `next`. A job that names a pack but
 carries no task text — every non-`codex-file` pack, since only `codex-file`
-jobs embed instructions — says the pack's work is defined by the runner
-contract outside the job record, and a node that cannot run that pack releases
+jobs embed instructions (`codex-file` always carries one, so this is a runner
+or custom pack) — says the registry stores no instructions for it and the
+pack's runner defines the work, and a node that cannot run that pack releases
 it. A job with neither task text nor a pack is the bare enqueue's connectivity
 ping: the pull says there is no work to run, and completing it with any result
 text is the whole exercise.

@@ -592,7 +592,7 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
     // that were never sent. Completing it with any result text is the whole
     // exercise — the lease loop is what is being proven.
     else if (job?.pack === undefined) lines.push('', 'This job carries no task or pack — a bare enqueue is a connectivity ping, so there is no work to run. Completing it with any result text proves the claim loop.');
-    else lines.push('', `This job names pack ${job.pack} and carries no task text — only codex-file jobs embed instructions, so this pack's work is defined by the runner contract outside the job record. If this node cannot run pack ${job.pack}, release it below.`);
+    else lines.push('', `This job names pack ${job.pack} but carries no embedded task and carries no task text — only codex-file jobs embed instructions, so this pack's work is defined by the runner contract outside the job record. The registry stores no instructions for it. If this node cannot run pack ${job.pack}, release it below.`);
     // The third lifecycle verb matters as much as renew/complete here: a manual
     // runner that cannot do the job (missing secret, wrong pack, out of its
     // depth) must hand the claim back at once instead of stranding it until the
