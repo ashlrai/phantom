@@ -233,7 +233,12 @@ specific errors include `INBOX_REFUSED` (422) and `INBOX_UNAVAILABLE` (503).
 The desktop and phone use these projections with their own session flows. The
 CLI has related, independently shaped views and controls: `phm fleet status`,
 `phm fleet watch`, `phm fleet lanes`, `phm fleet direction`, `phm fleet pause`,
-`phm fleet resume`, and `phm fleet queue read`. The proposal inbox has
+`phm fleet resume`, and `phm fleet queue read`. The utilization reports read
+the same `queue/status.json` projection the machine API serves:
+`phm fleet unfed`, `phm fleet starved`, `phm fleet lane-starve`,
+`phm fleet launchable`, `phm fleet lane-share`, and `phm fleet admission`
+([queue market](QUEUE.md#utilization-and-unfed-capacity) has the verdict
+rules). The proposal inbox has
 `phm inbox list`, `phm inbox show`, `phm inbox approve`, `phm inbox submit`,
 `phm inbox reject`, and `phm inbox automerge`. That proposal inbox is distinct
 from the runs leader inbox above. See the [fleet CLI](../src/cli/fleet.ts) and
