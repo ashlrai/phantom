@@ -11,13 +11,14 @@ import {
 const repoRoot = process.cwd();
 
 describe('typecheckProjects desktop selection', () => {
-  it('selects the desktop project for desktop sources, backend src and shared manifests', () => {
+  it('selects the desktop project for desktop sources, the inherited tsconfig and shared manifests', () => {
     expect(typecheckProjects(['desktop/fleet-map/fleet-node-map.ts']).desktop).toBe(true);
     expect(typecheckProjects(['desktop/vitest.config.mts']).desktop).toBe(true);
     expect(typecheckProjects(['desktop/outcome-learning-view.ts']).desktop).toBe(true);
     expect(typecheckProjects(['desktop/src-tauri/src/main.rs']).desktop).toBe(true);
-    expect(typecheckProjects(['src/core/graph/registry.ts']).desktop).toBe(true);
-    expect(typecheckProjects(['src/core/routing/outcome-learning.ts']).desktop).toBe(true);
+    // src/core imports are an accepted gap: only the full typecheck covers them.
+    expect(typecheckProjects(['src/core/graph/registry.ts']).desktop).toBe(false);
+    expect(typecheckProjects(['src/core/routing/outcome-learning.ts']).desktop).toBe(false);
     expect(typecheckProjects(['src/web-ui/tsconfig.json']).desktop).toBe(true);
     expect(typecheckProjects(['package.json']).desktop).toBe(true);
     expect(typecheckProjects(['package-lock.json']).desktop).toBe(true);

@@ -3,7 +3,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import { copyFileSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { collectChangedPaths, selectChangedFiles } from './verify-changed.mjs';
+import { collectChangedPaths, typecheckProjects } from './verify-changed.mjs';
 
 export function parseArgs(argv) {
   const options = { slots: Number(process.env.PHANTOM_TSC_SLOTS ?? 4), waitSeconds: 600, timeoutSeconds: 900, seed: true, json: false, help: false };
@@ -28,10 +28,9 @@ export function parseArgs(argv) {
 export function selectProjects(changedPaths, projectFlag) {
   if (projectFlag === 'all') return ['backend', 'web', 'desktop'];
   if (projectFlag) return [projectFlag];
-  const projects = ['backend'];
-  if (selectChangedFiles(changedPaths, []).webTypecheck) projects.push('web');
-  if (changedPaths.some((path) => path.startsWith('desktop/') || ['src/web-ui/tsconfig.json', 'package.json', 'package-lock.json'].includes(path))) projects.push('desktop');
-  return projects;
+  // Backend always runs: its shared build-info is the long pole this tool warms.
+  const projects = typecheckProjects(changedPaths);
+  return ['backend', 'web', 'desktop'].filter((name) => name === 'backend' || projects[name]);
 }
 
 export function slotState({ pidAlive, ageMs, now }) {

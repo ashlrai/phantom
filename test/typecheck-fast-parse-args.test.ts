@@ -14,6 +14,7 @@ describe('parseArgs', () => {
   it('accepts valid --project values', () => {
     expect(parseArgs(['--project', 'backend']).project).toBe('backend');
     expect(parseArgs(['--project', 'web']).project).toBe('web');
+    expect(parseArgs(['--project', 'desktop']).project).toBe('desktop');
     expect(parseArgs(['--project', 'all']).project).toBe('all');
   });
 

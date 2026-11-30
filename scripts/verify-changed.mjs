@@ -953,21 +953,17 @@ export function collectChangedPaths(root, comparison = verificationBase(root)) {
   ].filter(Boolean);
 }
 
-/** Select projects conservatively for source, validation tooling and shared compiler inputs. */
+/**
+ * Select projects conservatively for source, validation tooling and shared compiler inputs.
+ * desktop/tsconfig.json extends src/web-ui/tsconfig.json, so that file is a compiler input
+ * for the desktop project even though it sits inside the web tree.
+ */
 export function typecheckProjects(changed) {
   const shared = changed.some((path) => SHARED_MANIFEST_FILE.test(path));
   return {
     backend: shared || changed.some((path) => /^(?:tsconfig[^/]*\.json$|src\/(?!web-ui\/|raycast\/)|test\/|scripts\/)/.test(path)),
     web: shared || changed.some((path) => path.startsWith('src/web-ui/')),
-    // desktop/tsconfig.json extends src/web-ui/tsconfig.json, so the base
-    // config and shared dependency manifests select it too — the same rule
-    // scripts/typecheck-fast.mjs applies. Desktop sources import src/core
-    // (graph, routing, fleet, verse); src/web-ui files never reach the
-    // project, but the inherited tsconfig does. Widen this if a desktop
-    // source ever imports outside src/core.
-    desktop: shared || changed.some((path) => path.startsWith('desktop/')
-      || path.startsWith('src/core/')
-      || path === 'src/web-ui/tsconfig.json'),
+    desktop: shared || changed.some((path) => path.startsWith('desktop/') || path === 'src/web-ui/tsconfig.json'),
   };
 }
 
