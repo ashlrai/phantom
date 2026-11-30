@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cmdQueueAutofill } from '../src/cli/queue-autofill.js';
+import { readLiveLaneFacts } from '../src/core/fleet/live-lane-facts.js';
 import type { BetsProposal } from '../src/core/fleet/bets-propose.js';
 import { planAutofill, QUEUE_AUTOFILL_SCHEMA } from '../src/core/fleet/queue-autofill.js';
 import { parseFollowUps, STEP_ZERO, SHIP_PARTIAL, type AutofillCandidate } from '../src/core/fleet/autofill-sources.js';
@@ -128,6 +129,93 @@ describe('phm queue autofill', () => {
   it('rejects a missing lane', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     expect(await cmdQueueAutofill([])).toBe(2);
+  });
+});
+
+describe('live lane supply counts', () => {
+  // The dispatcher's status.json `queued` counts ready.tsv rows by their lane
+  // column; the market routes by the resolved hint (requirements or the
+  // router-queue.md envelope), which can name another lane. Autofill's
+  // "already queued" count must use the resolved count — the same one the
+  // starved verdict reads — or a lane whose column rows all resolve
+  // elsewhere reports "Lane is full." while genuinely starved.
+  const idea = (n: number) => ({
+    id: `empty-launches:lane-${n}`, signal: 'empty-launches', title: `Lane job ${n} ends empty`,
+    evidence: {}, payoff: { score: 5, text: 'saves slots' }, task: `Fix lane job ${n}.`, why: 'w', lane: 'lane-a', status: 'proposed',
+  } as const);
+  const sources = {
+    readIdeas: async () => [idea(1), idea(2), idea(3)],
+    readFollowUps: async () => [],
+    readStopped: async () => new Set<string>(),
+  };
+
+  async function fixture(extraReadyLine = ''): Promise<{ runsDir: string; root: string; dir: string }> {
+    const runsDir = mkdtempSync(join(tmpdir(), 'autofill-runs-'));
+    const queueDir = join(runsDir, 'queue');
+    mkdirSync(queueDir, { recursive: true });
+    const root = mkdtempSync(join(tmpdir(), 'autofill-root-'));
+    writeFileSync(join(root, 'package.json'), '{"name":"@ashlr/phantom"}');
+    const dir = mkdtempSync(join(tmpdir(), 'autofill-store-'));
+    // ready.tsv's lane column says lane-a, but the router-queue.md envelope
+    // resolves preferred_lane=lane-b — the market will route the row to lane-b.
+    writeFileSync(join(queueDir, 'ready.tsv'),
+      `RQ-FIX-A\tphantom\tlane-a\twork\tprompts/a.md\n${extraReadyLine}`);
+    writeFileSync(join(queueDir, 'router-queue.md'),
+      '- READY RQ-FIX-A (P1, pool=lane-b, tier=work, repo=phantom): do the bounded thing\n');
+    // dispatchd's per-lane queued counts the raw lane column: lane-a shows 5.
+    writeFileSync(join(queueDir, 'status.json'), JSON.stringify({
+      schema: 'dispatchd.status.v1', last_tick: new Date().toISOString(),
+      lanes: {
+        'lane-a': { running: 0, target: 3, queued: 5 },
+        'lane-b': { running: 0, target: 2, queued: 0 },
+      },
+    }));
+    return { runsDir, root, dir };
+  }
+
+  const cleanup = (f: { runsDir: string; root: string; dir: string }) => {
+    vi.unstubAllEnvs();
+    for (const d of [f.runsDir, f.root, f.dir]) rmSync(d, { recursive: true, force: true });
+  };
+
+  it('counts READY rows by the market-resolved hint, not the dispatcher lane column', async () => {
+    const f = await fixture();
+    vi.stubEnv('ASHLR_RUNS_DIR', f.runsDir);
+    try {
+      const { lanes } = await readLiveLaneFacts(f.runsDir);
+      expect(lanes.find(l => l.lane === 'lane-a')).toMatchObject({ running: 0, target: 3, queued: 0 });
+      expect(lanes.find(l => l.lane === 'lane-b')).toMatchObject({ running: 0, target: 2, queued: 1 });
+
+      const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+      const codeA = await cmdQueueAutofill(['--lane', 'lane-a', '--min', '3', '--json', '--dir', f.dir],
+        { root: f.root, runsDir: f.runsDir, sources });
+      const reportA = JSON.parse(String(log.mock.calls.at(-1)![0]));
+      expect(codeA).toBe(0);
+      expect(reportA).toMatchObject({ lane: 'lane-a', queued: 0 });
+      expect(reportA.drafted).toHaveLength(3);
+
+      const codeB = await cmdQueueAutofill(['--lane', 'lane-b', '--min', '3', '--json', '--dir', f.dir],
+        { root: f.root, runsDir: f.runsDir, sources });
+      const reportB = JSON.parse(String(log.mock.calls.at(-1)![0]));
+      expect(codeB).toBe(0);
+      expect(reportB).toMatchObject({ lane: 'lane-b', queued: 1 });
+      expect(reportB.drafted).toHaveLength(2);
+    } finally { cleanup(f); }
+  });
+
+  it('keeps queued unknown, never the lane-column count, when the queue read is degraded', async () => {
+    const f = await fixture('garbage row with spaces\n');
+    vi.stubEnv('ASHLR_RUNS_DIR', f.runsDir);
+    try {
+      const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+      const code = await cmdQueueAutofill(['--lane', 'lane-a', '--min', '3', '--json', '--dir', f.dir],
+        { root: f.root, runsDir: f.runsDir, sources });
+      const report = JSON.parse(String(log.mock.calls.at(-1)![0]));
+      expect(code).toBe(0);
+      expect(report.queued).toBeNull();
+      expect(report.drafted).toEqual([]);
+      expect(report.summary).toContain('unknown');
+    } finally { cleanup(f); }
   });
 });
 

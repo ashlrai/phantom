@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cmdFleetHeld } from '../src/cli/fleet-held.js';
 import { FLEET_SUBCOMMAND_LOADERS } from '../src/cli/fleet-subcommand-registry.js';
-import { fleetNotRunning, formatNotRunning, unblockFor } from '../src/core/fleet/fleet-held.js';
+import { fleetNotRunning, formatNotRunning, launchVerdictLine, unblockFor } from '../src/core/fleet/fleet-held.js';
 import { readFleetRunsDirState } from '../src/core/fleet/runs-dir-state.js';
 
 const now = Date.parse('2026-11-18T12:00:00Z');
@@ -35,6 +35,8 @@ async function fixture(): Promise<string> {
   await mkdir(join(dir, 'queue')); await mkdir(join(dir, 'metrics'));
   await record(dir, 'grok-one.launch', 'HELD: ultra reading older than 8h\n', 5);
   await record(dir, 'odd-one.launch', 'something new went wrong\nsecond line\n', 20);
+  await record(dir, 'noisy-one.launch', 'rmdir: /runs/.lock-noisy-one: No such file or directory\nDELETED_STALE_BRANCH codex-bridge/noisy-one (abc1234)\nlaunched noisy-one claude pid 5 base abc\n', 30);
+  await record(dir, 'held-noise.launch', 'rmdir: /runs/.lock-held-noise: No such file or directory\nBUNDLE_PREPARED held-noise\nHELD: launches paused (security)\n', 15);
   await record(dir, 'slow-one.launch', 'launched slow-one claude pid 1 base abc\n', 90);
   await record(dir, 'fresh-one.launch', 'launched fresh-one claude pid 2 base abc\n', 10);
   await record(dir, 'done-one.launch', 'launched done-one claude pid 3 base abc\n', 180);
@@ -64,7 +66,8 @@ describe('fleet held: launched but not actually running', () => {
     const { notRunning } = await read(await fixture());
     expect(notRunning).toEqual([
       { job_or_lane: 'grok-one', kind: 'held_launch', reason: 'ultra reading older than 8h', since: ago(4000), unblock: 'Record a current Grok usage percent' },
-      { job_or_lane: 'odd-one', kind: 'held_launch', reason: 'something new went wrong', since: ago(20), unblock: 'unknown' },
+      { job_or_lane: 'odd-one', kind: 'held_launch', reason: 'second line', since: ago(20), unblock: 'unknown' },
+      { job_or_lane: 'held-noise', kind: 'held_launch', reason: 'launches paused (security)', since: ago(15), unblock: 'Resume launches for this lane' },
       { job_or_lane: 'cursor', kind: 'idle_lane', reason: 'Target above 0 with nothing running and nothing queued', since: ago(300), unblock: 'Queue work for this lane' },
       { job_or_lane: 'slow-one', kind: 'launched_no_finish', reason: 'No finish recorded more than 60 minutes after launch', since: ago(90), unblock: 'Check the job log, then stop or requeue the job' },
       { job_or_lane: 'done-one', kind: 'finished_no_publish', reason: 'Finished with no publish record', since: ago(120), unblock: 'Republish this job or requeue it' },
@@ -85,7 +88,7 @@ describe('fleet held: launched but not actually running', () => {
 
   it('leaves out a lane with target 0, fresh launches, published jobs and week-old records', async () => {
     const names = (await read(await fixture())).notRunning!.map(row => row.job_or_lane);
-    for (const name of ['devin', 'grok', 'claude', 'zai', 'fresh-one', 'pub-one', 'merged-one', 'cursor-old', 'old-one']) expect(names).not.toContain(name);
+    for (const name of ['devin', 'grok', 'claude', 'zai', 'fresh-one', 'pub-one', 'merged-one', 'cursor-old', 'old-one', 'noisy-one']) expect(names).not.toContain(name);
   });
 
   it('returns an empty list without throwing when the runs directory is missing', async () => {
@@ -98,13 +101,13 @@ describe('fleet held: launched but not actually running', () => {
     expect(unblockFor('HELD: brand new reason')).toBe('unknown');
     expect(unblockFor('HELD: ultra reading older than 8h')).toBe('Record a current usage percent for this lane');
     expect(unblockFor('HELD: launches paused (security)', 'grok')).toBe('Resume launches for this lane');
-    const launches = [{ job: 'a', firstLine: 'launched a claude pid 1 base x', at: ago(600) }];
+    const launches = [{ job: 'a', verdict: 'launched a claude pid 1 base x', at: ago(600) }];
     // No readable metrics, or a tail that starts after the launch: the finish is unknown, so nothing is claimed.
     expect(fleetNotRunning({ lanes: [], launches, metricsTail: null, now })).toEqual([]);
     const later = JSON.stringify({ job: 'b', event: 'launch', ts: ago(30) });
     expect(fleetNotRunning({ lanes: [], launches, metricsTail: later, metricsClipped: true, now })).toEqual([]);
     expect(fleetNotRunning({ lanes: [], launches, metricsTail: later, now }).map(row => row.kind)).toEqual(['launched_no_finish']);
-    expect(fleetNotRunning({ lanes: [], launches: [{ job: 'c', firstLine: '', at: ago(1) }], metricsTail: '', now })).toEqual([]);
+    expect(fleetNotRunning({ lanes: [], launches: [{ job: 'c', verdict: '', at: ago(1) }], metricsTail: '', now })).toEqual([]);
   });
 
   it('names the hold on an idle held lane and prints plain text', () => {
@@ -120,6 +123,17 @@ describe('fleet held: launched but not actually running', () => {
     const partial = { ...shed, effectiveTarget: 2 };
     expect(fleetNotRunning({ lanes: [partial], launches: [], metricsTail: '', now }).map(row => row.job_or_lane)).toEqual(['gemini']);
   });
+
+  it('reads the verdict line, not launch-file preamble', () => {
+    // launch.sh prints lock-dir warnings, branch notes and bundle lines before the outcome.
+    expect(launchVerdictLine('rmdir: /runs/.lock-j: No such file or directory\nDELETED_STALE_BRANCH b (abc)\nlaunched j claude pid 1 base x\n'))
+      .toBe('launched j claude pid 1 base x');
+    expect(launchVerdictLine('BUNDLE_PREPARED j\nMEMBER_DEFERRED j (no worktree)\nHELD: repo lock busy\n'))
+      .toBe('HELD: repo lock busy');
+    expect(launchVerdictLine('error: cannot lock ref \'refs/heads/x\': is at a but expected b\n')).toBe('error: cannot lock ref \'refs/heads/x\': is at a but expected b');
+    expect(launchVerdictLine('  \n\n')).toBe('');
+    expect(launchVerdictLine('first\nsecond\n')).toBe('second');
+  });
 });
 
 describe('phm fleet held', () => {
@@ -129,14 +143,14 @@ describe('phm fleet held', () => {
     expect(await cmdFleetHeld(['--json'], () => read(dir))).toBe(0);
     const report = JSON.parse(log.mock.calls[0]![0] as string);
     expect(Object.keys(report)).toEqual(['schema', 'generatedAt', 'count', 'items']);
-    expect(report).toMatchObject({ schema: 'fleet.held.v1', generatedAt: new Date(now).toISOString(), count: 5 });
+    expect(report).toMatchObject({ schema: 'fleet.held.v1', generatedAt: new Date(now).toISOString(), count: 6 });
     for (const item of report.items) {
       expect(Object.keys(item).sort()).toEqual(['job_or_lane', 'kind', 'reason', 'since', 'unblock']);
       expect(['held_launch', 'idle_lane', 'launched_no_finish', 'finished_no_publish']).toContain(item.kind);
     }
     expect(await cmdFleetHeld([], () => read(dir))).toBe(0);
     expect((log.mock.calls[1]![0] as string).split('\n').slice(0, 3)).toEqual([
-      'Not actually running: 5', `grok-one  held_launch  since ${ago(4000)}`, '  Why: ultra reading older than 8h']);
+      'Not actually running: 6', `grok-one  held_launch  since ${ago(4000)}`, '  Why: ultra reading older than 8h']);
   });
 
   it('finds the runs directory through ASHLR_RUNS_DIR', async () => {

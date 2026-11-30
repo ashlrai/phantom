@@ -13,6 +13,8 @@
  * an empty list has no supported source yet and stays unverified.
  */
 import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { z } from 'zod';
 import { readLatestClaudeRateLimitEvent } from '../../fabric/claude-rate-limit-event.js';
 import { readCodexUsage, type CodexUsageReading } from '../../fabric/readers/codex-usage.js';
 import { readClaudeQuotaReading, usableClaudeWeekly, type ClaudeQuotaReadingV1 } from '../../fleet/claude-quota-reading.js';
@@ -28,22 +30,26 @@ import { codexPoolHomeAllowed } from '../sensor-pull.js';
 import type { DevinModelCatalog } from '../../devin/models.js';
 import type { DevinWeeklyCapacity } from '../../devin/weekly-capacity.js';
 import { NEEDS_SIGNIN, type ResourceLiveSource, type ResourceLiveSources } from './source-types.js';
-import type { ResourceLiveTier } from './types.js';
+import { RESOURCE_LIVE_STALE_MS, type ResourceLiveTier } from './types.js';
+import { readPrivateJson, readResourceEvidenceFile } from './store.js';
 import type { CapacitySnapshot } from '../../routing/budget-store.js';
 import type { LiveSourcesConfig } from './config.js';
 import { capacitySource } from './capacity-source.js';
 import { anthropicCostSource } from '../../fabric/readers/anthropic-cost.js';
 import { operatorPageSources, type OperatorUsagePageReader } from './operator-page.js';
+import { publishCodexResetBank } from './banked-resets.js';
+import { ANTIGRAVITY_USAGE_TIMEOUT_MS, readAntigravityUsage } from '../../fabric/readers/antigravity-usage.js';
+import { ANTIGRAVITY_SOURCE } from './antigravity-quota.js';
 
 export interface ResourceLiveSourceOptions extends LiveSourcesConfig {
   readCapacity?: () => CapacitySnapshot | null;
   operatorPageReader?: OperatorUsagePageReader;
   runAnthropicCost?: () => Promise<string>;
+  readAntigravity?: typeof readAntigravityUsage;
   /** Runs dir holding metrics/claude-quota.json and queue/resources.json. */
   runsDir: string;
   operatorHome?: string;
   /** Explicit Codex pool homes. Refused when they are the operator home or under ~/.codex*. */
-  codexCmpHome?: string;
   codexPersonalHome?: string;
   /** Accounts root of the Claude API grant store. Absent leaves the credit unverified. */
   accountsRoot?: string;
@@ -55,7 +61,7 @@ export interface ResourceLiveSourceOptions extends LiveSourcesConfig {
   readClaudeQuota?: (runsDir: string) => Promise<ClaudeQuotaReadingV1 | null>;
   readClaudeEvent?: (nowMs: number) => unknown;
   readFable?: (nowMs: number) => FablePlan;
-  readCodex?: (home: string) => Promise<Pick<CodexUsageReading, 'pctUsed' | 'resetAt' | 'fetchedAt'>>;
+  readCodex?: (home: string) => Promise<Pick<CodexUsageReading, 'pctUsed' | 'resetAt' | 'fetchedAt' | 'windows' | 'resetBank' | 'resetBankUnknownReason'>>;
   readGrok?: (nowMs: number) => Promise<GrokUltraRunway>;
   resourceReaders?: UsageResourceReaderDeps;
   /** Devin weekly session-list measurement and the last published one. */
@@ -94,13 +100,51 @@ function claudeFable(o: ResourceLiveSourceOptions): ResourceLiveSource[] {
   } }];
 }
 
-function codex(o: ResourceLiveSourceOptions, home: string | undefined): ResourceLiveSource[] {
-  return [{ tier: 'official', read: async () => {
+function codexPersonal(o: ResourceLiveSourceOptions): Record<'5h' | 'weekly', ResourceLiveSource> {
+  let last: { at: number; reading: ReturnType<NonNullable<ResourceLiveSourceOptions['readCodex']>> } | undefined;
+  const source = (kind: '5h' | 'weekly'): ResourceLiveSource => ({ tier: 'official', read: async now => {
+    const home = o.codexPersonalHome;
     if (!home || !codexPoolHomeAllowed(home, o.operatorHome ?? homedir())) return null;
-    const reading = await (o.readCodex ?? (dir => readCodexUsage({ home: dir })))(home);
-    if (reading.pctUsed === null) return null;
-    return { used: reading.pctUsed, limit: 100, unit: 'percent', reset_at: reading.resetAt, source: 'codex-app-server', observed_at: reading.fetchedAt };
-  } }];
+    if (last?.at !== now) {
+      const reading = (o.readCodex ?? (dir => readCodexUsage({ personalHome: dir, includeResetBank: true })))(home).then(async row => {
+        const fetched = Date.parse(row.fetchedAt);
+        if ((row.resetBank || row.resetBankUnknownReason) && Number.isFinite(fetched) && now - fetched < RESOURCE_LIVE_STALE_MS) {
+          await publishCodexResetBank(o.runsDir, iso(Math.min(now, fetched)), row.resetBank ?? null, row.resetBankUnknownReason).catch(() => {});
+        }
+        return row;
+      });
+      last = { at: now, reading };
+    }
+    const reading = await last.reading;
+    const window = reading.windows?.[kind];
+    const fetched = Date.parse(reading.fetchedAt);
+    return window && Number.isFinite(fetched) ? { used: window.pctUsed, limit: 100, unit: 'percent', reset_at: window.resetAt,
+      source: `codex-app-server-${kind}`, observed_at: iso(Math.min(now, fetched)) } : null;
+  } });
+  return { '5h': source('5h'), weekly: source('weekly') };
+}
+
+const weeklyBudget = z.object({
+  'codex-personal': z.object({
+    weekly_used_pct: z.number().min(0).max(100),
+    reset_at: z.iso.datetime({ offset: true }),
+    as_of: z.iso.datetime({ offset: true }),
+    source: z.enum(['reader-1 codex app-server rateLimits', 'codex-app-server-rate-limits-weekly']),
+    estimated: z.literal(false).optional(),
+  }),
+});
+
+function codexBudgetWeekly(runsDir: string): ResourceLiveSource {
+  return { tier: 'official', read: async now => {
+    const parsed = weeklyBudget.safeParse(await readPrivateJson(join(runsDir, 'queue', 'budget-overrides.json'), 1024 * 1024));
+    if (!parsed.success) return null;
+    const row = parsed.data['codex-personal'];
+    const observed = Date.parse(row.as_of);
+    const reset = Date.parse(row.reset_at);
+    if (observed > now || now - observed >= RESOURCE_LIVE_STALE_MS || reset <= now || reset - observed > 7 * 86_400_000) return null;
+    return { used: row.weekly_used_pct, limit: 100, unit: 'percent', reset_at: iso(reset),
+      source: 'codex-budget-overrides-weekly', observed_at: iso(observed) };
+  } };
 }
 
 /** A row of the "Every resource" registry, which already validates and normalizes these readers. */
@@ -110,7 +154,10 @@ function registry(o: ResourceLiveSourceOptions, id: UsageResourceId, tier: Resou
       env: { ...(o.resourceReaders?.env ?? {}), ASHLR_RUNS_DIR: o.runsDir } })[id];
     const reading = reader ? await reader() : null;
     if (!reading || !validUsageReading(reading)) return null;
-    return { used: reading.used, limit: reading.limit, unit: reading.unit, reset_at: reading.resetsAt, source: reading.source, observed_at: reading.asOf };
+    return { used: reading.used, limit: reading.limit, unit: reading.unit,
+      reset_at: id === 'claude-api-gift' ? null : reading.resetsAt,
+      ...(id === 'claude-api-gift' && reading.resetsAt ? { expires_at: reading.resetsAt } : {}),
+      source: reading.source, observed_at: reading.asOf };
   } };
 }
 
@@ -136,6 +183,61 @@ function local(o: ResourceLiveSourceOptions): ResourceLiveSource[] {
     if (count === 0) return null;
     return { used: null, limit: count, unit: 'models', reset_at: null, source: 'omlx-loopback-models', observed_at: iso(nowMs) };
   } }];
+}
+
+function loopbackModels(o: ResourceLiveSourceOptions, runtime: 'lm-studio' | 'ollama'): ResourceLiveSource[] {
+  const path = runtime === 'lm-studio' ? 'http://127.0.0.1:1234/v1/models' : 'http://127.0.0.1:11434/api/tags';
+  return [{ tier: 'official', read: async nowMs => {
+    const response = await (o.fetchImpl ?? fetch)(path, { redirect: 'error', signal: AbortSignal.timeout(3000) });
+    if (!response.ok) return null;
+    const body = await response.json() as { data?: unknown; models?: unknown } | null;
+    const models = runtime === 'lm-studio' ? body?.data : body?.models;
+    return Array.isArray(models) ? { used: null, limit: models.length, unit: 'models', reset_at: null,
+      source: `${runtime}-loopback-models`, observed_at: iso(nowMs) } : null;
+  } }];
+}
+
+const evidenceSchema = z.object({
+  used: z.number().finite().nonnegative(),
+  limit: z.number().finite().positive(),
+  observed_at: z.string().datetime(),
+  reset_at: z.string().datetime().nullable(),
+  window_start: z.string().datetime().optional(),
+  expires_at: z.string().datetime().optional(),
+}).strict();
+
+type EvidenceId = 'antigravity' | 'google-workspace' | 'dot' | 'cursor' | 'grok-bot' | 'claude-api' | 'openai-api';
+function agentCheck(load: () => Promise<unknown>, id: EvidenceId): ResourceLiveSource {
+  const credit = id === 'claude-api' || id === 'openai-api';
+  return { tier: 'operator-entry', read: async nowMs => {
+    const file = await load() as Record<string, unknown> | null;
+    if (file?.schema !== 'resource-evidence.v1' || typeof file.readings !== 'object' || file.readings === null) return null;
+    const parsed = evidenceSchema.safeParse((file.readings as Record<string, unknown>)[id]);
+    if (!parsed.success) return null;
+    const row = parsed.data;
+    const observed = Date.parse(row.observed_at);
+    const start = row.window_start ? Date.parse(row.window_start) : null;
+    if (observed > nowMs || nowMs - observed >= RESOURCE_LIVE_STALE_MS || row.used > row.limit
+      || (start !== null && (start > observed || row.reset_at === null || start >= Date.parse(row.reset_at)))
+      || (!credit && row.limit !== 100) || (credit && (!row.expires_at || Date.parse(row.expires_at) <= nowMs))) return null;
+    return { ...row, unit: credit ? 'usd' : 'percent', source: `${id}-agent-check` };
+  } };
+}
+
+export function antigravityAgentCheck(runsDir: string): ResourceLiveSource {
+  return agentCheck(() => readResourceEvidenceFile(runsDir), 'antigravity');
+}
+
+function antigravity(o: ResourceLiveSourceOptions): ResourceLiveSource {
+  return { tier: 'official', deadlineMs: ANTIGRAVITY_USAGE_TIMEOUT_MS + 2_000, read: async now => {
+    const result = await (o.readAntigravity ?? readAntigravityUsage)(o.antigravityModel);
+    if (result.groups === null) return { reason: result.reason, execution_context: result.execution_context };
+    const future = result.groups.flatMap(group => group.buckets.map(bucket => bucket.reset_at))
+      .filter(at => Date.parse(at) > now).sort();
+    if (future.length === 0) return { reason: 'invalid-reading', execution_context: result.execution_context };
+    return { groups: result.groups, execution_context: result.execution_context, used: null, limit: null, unit: 'percent',
+      reset_at: future[0]!, source: ANTIGRAVITY_SOURCE, observed_at: iso(now) };
+  } };
 }
 
 function visible(o: ResourceLiveSourceOptions, siteId: UsageSite['id']): ResourceLiveSource[] {
@@ -176,25 +278,35 @@ function devinPreview(o: ResourceLiveSourceOptions): ResourceLiveSource[] {
 }
 
 export function defaultResourceLiveSources(o: ResourceLiveSourceOptions): ResourceLiveSources {
-  const operator = (provider: 'claude' | 'codex-personal' | 'codex-cmp') => operatorPageSources(o.operatorPageFallback, provider, o.operatorPageReader);
+  const personal = codexPersonal(o);
+  const operator = (provider: 'claude' | 'codex-personal') => operatorPageSources(o.operatorPageFallback, provider, o.operatorPageReader);
+  const evidence = (id: EvidenceId) => agentCheck(() => readResourceEvidenceFile(o.runsDir), id);
+  const anthropic = o.anthropicCost ? [anthropicCostSource(o.anthropicCost, o.runAnthropicCost)] : [];
   return {
     'claude-weekly': [...claudeWeekly(o), ...visible(o, 'claude'), ...operator('claude')],
     'claude-fable': claudeFable(o),
-    'claude-api': [...(o.anthropicCost ? [anthropicCostSource(o.anthropicCost, o.runAnthropicCost)] : []),
-      ...(o.accountsRoot ? [registry(o, 'claude-api-gift', 'official')] : [])],
-    'codex-personal': [...codex(o, o.codexPersonalHome), capacitySource('codex-personal', o.codexSeatMap, o.readCapacity), ...visible(o, 'chatgpt-codex'), ...operator('codex-personal')],
-    'codex-cmp': [...codex(o, o.codexCmpHome), capacitySource('codex-cmp', o.codexSeatMap, o.readCapacity), ...operator('codex-cmp')],
+    'claude-api': [...(o.anthropicCost?.expiresAt ? anthropic : []),
+      ...(o.accountsRoot ? [registry(o, 'claude-api-gift', 'operator-entry')] : []), evidence('claude-api'),
+      ...(!o.anthropicCost?.expiresAt ? anthropic : [])],
+    'codex-personal': [personal.weekly, codexBudgetWeekly(o.runsDir), capacitySource('codex-personal', o.codexSeatMap, o.readCapacity),
+      ...visible(o, 'chatgpt-codex'), ...operator('codex-personal')],
+    'codex-personal-5h': [personal['5h']],
+    'openai-api': [evidence('openai-api')],
     devin: [registry(o, 'devin', 'official'), ...devinWeekly(o), ...visible(o, 'devin')],
     // Zero-cost SWE-2 Lightning/Flash previews the CLI lists as free, until they expire.
     'devin-flash': devinPreview(o),
     // The lane's own quota window, published by the dispatcher from its own calls.
     'glm-lite': [registry(o, 'zai', 'own-call'), ...visible(o, 'zai')],
     gemini: visible(o, 'gemini'),
-    antigravity: [],
-    dot: [],
+    antigravity: [antigravity(o)],
+    'google-workspace': [evidence('google-workspace')],
+    dot: [evidence('dot')],
     instinct: [],
     local: local(o),
+    'lm-studio': loopbackModels(o, 'lm-studio'),
+    ollama: loopbackModels(o, 'ollama'),
     grok: grok(o),
-    cursor: [],
+    cursor: [evidence('cursor')],
+    'grok-bot': [evidence('grok-bot')],
   };
 }

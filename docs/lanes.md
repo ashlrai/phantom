@@ -7,7 +7,6 @@ yet** only show status or are held; Phantom does not send them jobs.
 | Lane | What it runs on | Best at |
 | --- | --- | --- |
 | `codex-personal` | OpenAI Codex on your personal account (usage read from Codex's own session logs) | Landing and cleanup jobs: LAND, FIXUP, DRAIN, DAILYFIX. Nothing else. |
-| `codex-cmp` | OpenAI Codex on the second Codex seat (rate limits read through Codex App Server) | Frontier-tier work, when the router picks it. The name "cmp" is not explained in this repo. |
 | `claude` | Claude Code on your Claude subscription | Coding jobs on the Claude subscription you already pay for. |
 | `claude-api` | Anthropic API key, paid per use | Pay-per-use Anthropic work. Closed by default: the spend budget is $0 until you raise it. |
 | `devin` | Devin, a cloud coding agent by Cognition | GEN, PLAN, SELFOPT and DESK jobs, and well-scoped backlog PRs. |
@@ -16,7 +15,9 @@ yet** only show status or are held; Phantom does not send them jobs.
 | `gemini` | Google Gemini CLI | **Not a job lane yet.** Phantom only reads its MCP status with `phm wire status gemini`. |
 | `grok` | xAI Grok API key, plus Grok Bot agents on the bus | **Not a job lane yet.** The API key is only checked. Grok Build is not an enrollable pool provider. |
 | `cursor` | Cursor's hosted cloud agents (bus participant `cursor-cloud`) | Overflow capacity, planned for when local lanes are full. No job lane runs it now. |
-| `agy` | Not described in this repo | **Unknown.** It appears only as a usage meter named `agy`. |
+| `agy` | Google Antigravity CLI on a Google AI subscription | The Mac launcher candidate uses subscription quota only. See [Gemini 4 and Antigravity](https://github.com/ashlrai/phantom/blob/master/docs/ROUTING.md#gemini-4-and-antigravity) for model availability and fallbacks. |
+
+`codex-cmp` is retired. It is still identified in historical runs, but it no longer accepts work or reserves floor slots.
 
 ## Check a lane from the command line
 
@@ -47,11 +48,27 @@ that can launch now, using the same rule.
 to avoid. `phm lanes yield` shows, per lane and size, merged PRs per launch over the
 last 50 jobs, the empty rate and the weight the router uses (1 is neutral; a lane with
 fewer than 10 jobs is unknown and stays neutral). A merge recorded as reverted
-counts as reverted, never as merged. The lane router sends rows bigger
+counts as reverted, never as merged. The yield weight and lane verdict count
+timestamped launch receipts at their first occurrence, including replays with
+different JSON key order or whitespace. A replay therefore preserves the
+original order used to attribute a finish when timestamps tie or the finish
+has no timestamp. The lane router sends rows bigger
 than small to lanes at 0.5 or better when they have room, and gives a low-yield lane
 small, test-only rows. The yield fold reads the fleet's jobs-ledger dialect, so
 GitHub-resolved merges recorded by the outcome reconciler (`jobId`/`prUrl`/
-`outcome` rows) count the same as dispatcher outcome rows. `phm lanes yield` also gives every lane a verdict over `--since`
+`outcome` rows) count the same as dispatcher outcome rows. Rows with explicit
+`launched: false` supply no finish or empty evidence, even when an earlier
+attempt used the same job ID. Finish, empty, merge and revert evidence must
+follow the job's latest launch by timestamp. A reconciled merge uses its
+recorded merge time when available. When timestamps tie or either receipt
+lacks one, ledger order determines whether the outcome follows the launch.
+A retry with only earlier outcome evidence contributes a launch to the yield
+window and no finished job to the lane verdict. The synthetic `RQ-BATCH-*`
+session's own launch/finish rows are batch infrastructure, not job attempts —
+members arrive through `batch_claim`/`task_outcome` — so they never count as a
+launch or a finished job, the same exclusion the outcome, reward and claims
+readers already apply.
+`phm lanes yield` also gives every lane a verdict over `--since`
 (default 24h): "low-yield" when 80% or more of at least 20 finished jobs ended empty,
 "unknown" under 10 finished jobs, else "productive". The router skips a low-yield lane
 for remaps and free capacity ("skipped zai: 92 of 99 recent jobs ended empty") unless the

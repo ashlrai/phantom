@@ -37,7 +37,11 @@ table is read directly and rechecked before each assignment.
 The ready file uses the dispatcher's job, repo, lane, tier, prompt-path columns.
 Comments and parked rows are ignored; malformed active rows refuse the sweep.
 Lane names are routing hints. A live PR, queue or repository lease, an explicit
-owner, or an existing live bus work post prevents reassignment. Duplicate queue
+owner, or an existing live bus work post prevents reassignment. A retained
+`work.post` announcing the same `jobId` under any claim keys also prevents
+reassignment — the sweep reports the row `owned` by its announcer instead of
+posting a second receipt, because the work feed refuses a duplicate job id
+until the offending receipt expires. Duplicate queue
 IDs across repositories and conflicting bus owners fail closed.
 
 Apply holds one exclusive bus coordination lease for the entire sweep. It posts

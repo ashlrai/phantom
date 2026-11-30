@@ -1790,8 +1790,6 @@ export function appendRevision(
   return appendRevisionInternal(expected, update, options, false);
 }
 
-export const compareAndAppendRevision = appendRevision;
-
 /** Constrained CAS transition for an operator-requested shadow halt; it performs no outward action. */
 export function haltShadow(
   expected: AutoMergeCanaryCas,

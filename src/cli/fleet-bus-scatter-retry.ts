@@ -7,12 +7,14 @@ import { BUS_SCATTER_DEFAULT_CONCURRENCY, BUS_SCATTER_DEFAULT_TIMEOUT_MS, BUS_SC
   type ScatterStatus } from '../core/fleet/bus-scatter-request.js';
 import { BUS_SCATTER_RETRY_MAX_REPORT_BYTES, parseBusScatterRetryFile, previewBusScatterRetry,
   retryBusScatter, type BusScatterRetryReport } from '../core/fleet/bus-scatter-retry.js';
+import { BUS_CLIS, type BusCli } from '../core/agents/bus-identity.js';
+import { frameCommsBusRead } from '../core/agents/bus-cli-adapters.js';
 import { sanitizePublicJson } from '../core/util/public-json.js';
 import { readStableRegularFile } from '../core/util/stable-file-read.js';
 
 interface Dependencies extends ScatterDependencies { output?: (text: string) => void }
 
-const usage = `Usage: ashlr fleet bus-scatter-retry --file <absolute batch JSON> --report <absolute prior report> [--apply] [--timeout-ms <1..60000>] [--concurrency <1..8>] [--json]
+const usage = `Usage: ashlr fleet bus-scatter-retry --file <absolute batch JSON> --report <absolute prior report> [--apply] [--timeout-ms <1..60000>] [--concurrency <1..8>] [--frame <cli>] [--json]
 Retries the unreplied rows of a fleet.bus-scatter.v1 run or of a previous
 fleet.bus-scatter-retry.v1 run, so a partially recovered fan-out can be retried
 repeatedly from the immediately previous report. --file is the original
@@ -33,7 +35,8 @@ minus recorded elapsedMs). A later report's mtime never refreshes a TTL: a row t
 cannot prove unexpired life is refused rather than reposted and stays refused in later
 generations, and the shared wait never exceeds the shortest remaining life. Rows never
 posted keep their full TTL. Without --apply nothing is posted, and every emitted
-report carries the evidence needed to feed the next retry.`;
+report carries the evidence needed to feed the next retry.
+--frame <cli> (${BUS_CLIS.join(', ')}) marks every peer-authored reply this run's report carries: the replied rows' receipts render as one bounded BEGIN/END UNTRUSTED AGENT BUS MESSAGES block — the same scrub and 32 KiB clip bound comms bus read --frame produces — appended after the text report and carried as the framed field beside the --json result, so the answers a next turn acts on are marked untrusted data exactly like every bus read; rows without a reply frame nothing.`;
 
 function redactFields(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(redactFields);
@@ -72,7 +75,15 @@ export async function cmdFleetBusScatterRetry(args: string[], options: BusInboxO
   const emit = (report: BusScatterRetryReport): number => {
     try {
       const safe = sanitizePublicJson(redactFields(report)) as BusScatterRetryReport;
-      output(json || report.status === 'invalid-input' ? JSON.stringify(safe) : formatRetryText(safe));
+      const frameArg = values['--frame'];
+      const replies = frameArg === undefined ? [] : safe.requests.flatMap(row => {
+        const reply = row.result?.reply;
+        return reply ? [reply] : [];
+      });
+      const framed = replies.length === 0 ? undefined : frameCommsBusRead(frameArg as BusCli, replies);
+      output(json || report.status === 'invalid-input'
+        ? JSON.stringify(framed === undefined ? safe : { ...safe, framed })
+        : framed === undefined ? formatRetryText(safe) : `${formatRetryText(safe)}\n${framed}`);
     } catch { return 1; }
     return report.status === 'preview' || report.status === 'all-replied' ? 0
       : report.status === 'invalid-input' ? 2 : 1;
@@ -87,7 +98,7 @@ export async function cmdFleetBusScatterRetry(args: string[], options: BusInboxO
     const arg = args[i]!;
     if (arg === '--json' && !json) { json = true; continue; }
     if (arg === '--apply' && !apply) { apply = true; continue; }
-    const match = /^(--file|--report|--timeout-ms|--concurrency)(?:=(.*))?$/.exec(arg);
+    const match = /^(--file|--report|--timeout-ms|--concurrency|--frame)(?:=(.*))?$/.exec(arg);
     if (!match || Object.hasOwn(values, match[1]!)) return emit(report('invalid-input'));
     const value = match[2] ?? args[++i];
     if (!value || value.startsWith('--')) return emit(report('invalid-input'));
@@ -96,10 +107,11 @@ export async function cmdFleetBusScatterRetry(args: string[], options: BusInboxO
   const number = (value: string | undefined): number => value && /^\d+$/.test(value) ? Number(value) : NaN;
   const timeout = values['--timeout-ms'] === undefined ? BUS_SCATTER_DEFAULT_TIMEOUT_MS : number(values['--timeout-ms']);
   const concurrency = values['--concurrency'] === undefined ? BUS_SCATTER_DEFAULT_CONCURRENCY : number(values['--concurrency']);
-  const file = values['--file'], reportPath = values['--report'];
+  const file = values['--file'], reportPath = values['--report'], frameArg = values['--frame'];
   if (!file || !isAbsolute(file) || !reportPath || !isAbsolute(reportPath) ||
       !Number.isSafeInteger(timeout) || timeout < BUS_SCATTER_MIN_TIMEOUT_MS || timeout > BUS_SCATTER_MAX_TIMEOUT_MS ||
-      !Number.isSafeInteger(concurrency) || concurrency < BUS_SCATTER_MIN_CONCURRENCY || concurrency > BUS_SCATTER_MAX_CONCURRENCY) {
+      !Number.isSafeInteger(concurrency) || concurrency < BUS_SCATTER_MIN_CONCURRENCY || concurrency > BUS_SCATTER_MAX_CONCURRENCY ||
+      (frameArg !== undefined && !(BUS_CLIS as readonly string[]).includes(frameArg))) {
     return emit(report('invalid-input'));
   }
   const controller = new AbortController(), stop = (): void => controller.abort();

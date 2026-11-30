@@ -28,7 +28,7 @@ inventory, not this overview.
 
 Build and test: `npm run build` (version check, `tsc`, asset copy, web console
 build and release inventory), `npm test` (Vitest), `npm run test:web` (console
-tests), `npm run lint`, `npm run typecheck` and `npm run check:docs`.
+and desktop component tests), `npm run lint`, `npm run typecheck` and `npm run check:docs`.
 `npm run gate` runs the local release gate. See
 [CONTRIBUTING.md](https://github.com/ashlrai/phantom/blob/master/CONTRIBUTING.md).
 
@@ -272,7 +272,7 @@ and evaluator isolation profile. Do not infer one path's confinement from anothe
 
 | File | Responsibility |
 |------|---------------|
-| `store.ts` | `loadGenome`, `appendHubEntry`: aggregate the hub store (`~/.ashlr/genome/hub.jsonl`) with every project's `<repo>/.ashlrcode/genome/`. Append-only; never modifies existing entries. |
+| `store.ts` | `loadGenome`, `appendHubEntry`: aggregate the hub store (`~/.ashlr/genome/hub.jsonl`) with every project's `<repo>/.ashlrcode/genome/`. Append-only; never modifies existing entries. The hub read is a bounded window of the NEWEST entries so recall, playbook synthesis, export and capture dedupe follow the tail of the log as it grows. |
 | `recall.ts` | `recall`: keyword/TF-IDF ranked retrieval, with optional Ollama embedding rerank. Fully offline. |
 | `consolidate.ts` | Periodic consolidation: cluster related entries, synthesize playbooks. |
 | `playbook.ts` | Build structured playbooks from genome entries. |

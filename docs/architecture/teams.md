@@ -164,8 +164,10 @@ The view is evidence to review, not a readiness or access certification.
 
 Phase 1 logs are local to `$ASHLR_HOME`: matching team IDs on different machines
 do not share state. Confirm the authoritative log before joining an empty view;
-the first joining human becomes owner. Join/approval identity is derived from
-the local OS user and optional owner configuration, never from `--as`.
+the first joining human becomes owner. CLI join and `phm team approve|deny`
+derive identity from the local OS user and optional owner configuration, never
+from `--as`. The web decision route uses the authenticated principal: a bare
+token is not a human, and a human decision needs presence evidence.
 A member cannot self-promote with `join --role admin`.
 
 Keep two questions separate: protocol role controls team operations; repository
@@ -311,7 +313,9 @@ narrow or widen it. Everything else runs without ceremony.
   choose `--install` to write and activate the job; it remains report-only unless
   `--apply` is also selected. Install as a regular user with a built CLI
   (`npm run build` for a source checkout). Output goes to
-  `~/.ashlr/logs/steward.jsonl`. Existing job files and linked config/log paths
+  `~/.ashlr/logs/steward.jsonl`; every report carries its own `generatedAt`
+  measurement stamp so journaled evidence can be windowed and aged honestly.
+  Existing job files and linked config/log paths
   are refused. Activation failures exit nonzero and print manual recovery
   commands; verify the job with `launchctl print gui/$(id -u)/ai.ashlr.phm.steward`
   or `systemctl --user status phm-steward.timer`, as appropriate.

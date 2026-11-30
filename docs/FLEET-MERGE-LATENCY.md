@@ -12,7 +12,9 @@ phm fleet merge-latency --events merge-events.jsonl --record '{"repo":"ashlrai/p
 phm fleet merge-latency --events merge-events.jsonl --json
 ```
 
-Use actual observed timestamps. Eligible means the observer saw the PR satisfy its merge requirements; this command does not determine eligibility. Blocker reasons are `required_checks`, `review`, `conflict`, `queue`, or `other`. The report retains blocker timestamps and measures eligibility-to-merge even when readiness precedes enqueue or enqueue is missing. Each measured boundary must be unique and ordered; reblocking, conflicts, closure or observed head changes after readiness make that episode unknown. Missing or ambiguous evidence stays unknown. The ledger is not populated automatically, and recording an observation never changes the queue or bypasses required checks. The JSON report is the agent interface; omit `--json` for plain words.
+Use actual observed timestamps. Eligible means the observer saw the PR satisfy its merge requirements; this command does not determine eligibility. Blocker reasons are `required_checks`, `review`, `conflict`, `queue`, or `other`. The report retains blocker timestamps and measures eligibility-to-merge even when readiness precedes enqueue or enqueue is missing. Each measured boundary must be unique and ordered; reblocking, conflicts, closure or observed head changes after readiness make that episode unknown. Missing or ambiguous evidence stays unknown. Recording an observation never changes the queue or bypasses required checks. The JSON report is the agent interface; omit `--json` for plain words.
+
+The ledger is populated automatically: each real `node scripts/merge-queue-loop.mjs cycle` pass appends the merge-queue state transitions it sampled for fleet PRs (see [QUEUE.md](QUEUE.md#merge-queue-throughput-loop)) — `eligible`, `queued` and `checks_passed` at most once per PR, `conflict` once per head, `blocked` on dominant-reason change, `check_observed` on check-rollup change, and `auto_merge_enabled`/`auto_merge_disabled` on observed auto-merge toggles. Every row's `at` is the cycle's observation instant, a sample rather than an exact GitHub transition time; `--record` remains for manual or backfill rows, and `--no-events`/`--events` control the cycle's sink. A dry run records nothing.
 
 Each `queue_timelines` row splits readiness-to-merge into `ready_to_queue_s`
 and `ready_in_queue_s` when enqueue is unique and no later than merge.
@@ -120,3 +122,14 @@ failed submissions mark the drop `request-failed` and stop automatic retries
 for good. A failed state read records nothing: it was never a submission
 attempt and retries for free. `retry_failed` lines dedupe like retries — a
 replayed line counts once — and `retry_failed` is a `--record` type too.
+
+The merge-queue throughput loop runs this same bounded pass automatically:
+each `node scripts/merge-queue-loop.mjs cycle` with event recording invokes
+the command against the cycle's ledger after the pass (`mergeRetrySweep`),
+so a queue-attributed drop is re-armed on the pipeline's cadence rather than
+waiting for an operator — including drops whose PR sits `blocked`, which the
+cycle's own gated enqueue path never re-arms. `--dry-run` cycles preview the
+sweep without `--apply`; `--no-events` cycles skip it because the ledger
+dedupe is what makes the retry bound honest. The summary's `mergeRetry`
+field carries the compact result; running `phm fleet merge-retry` by hand
+remains valid — the ledger dedupes whichever writer requests first.

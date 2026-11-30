@@ -104,6 +104,7 @@ export function parseState(value: unknown): NodesState {
     ['pending', 'running', 'completed'].includes(String(j.state)) &&
     (j.executionHostId === undefined || validId(j.executionHostId)) &&
     (j.startedAt === undefined || integer(j.startedAt)) && (j.completedAt === undefined || integer(j.completedAt)) &&
+    (j.enqueuedAt === undefined || integer(j.enqueuedAt)) &&
     (j.result === undefined || typeof j.result === 'string') &&
     (j.producerWithdrawn === undefined || (j.producerWithdrawn === true && j.state === 'completed')) &&
     (j.state !== 'completed' || typeof j.result === 'string') &&

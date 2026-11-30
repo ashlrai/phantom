@@ -11,6 +11,10 @@ export interface BusFeedData {
   hopsDropped: number;
   lastHopAt: string | null;
   events: BusEvent[];
+  /** Parsed events the `limit` slice did not return inside the scanned window; absent on hubs that predate coverage reporting — unknown, never assumed 0. */
+  eventsOmitted?: number | null;
+  /** The events file exceeded the read window, so older events were never observed; absent means unknown. */
+  eventsWindowed?: boolean | null;
   sources: { hops: Source; events: Source };
 }
 const record = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null && !Array.isArray(x);
@@ -27,6 +31,8 @@ export function narrowBusFeed(x: unknown): BusFeedData | null {
       && typeof h.from === 'string' && typeof h.to === 'string' && tokens(h.inputTokens) && tokens(h.outputTokens))
     || !Array.isArray(x.events) || !x.events.every(e => record(e) && timestamp(e.at)
       && typeof e.kind === 'string' && kinds.includes(e.kind) && typeof e.text === 'string')
+    || (x.eventsOmitted !== undefined && x.eventsOmitted !== null && !count(x.eventsOmitted))
+    || (x.eventsWindowed !== undefined && x.eventsWindowed !== null && typeof x.eventsWindowed !== 'boolean')
     || !record(x.sources) || !source(x.sources.hops) || !source(x.sources.events)) return null;
   return x as unknown as BusFeedData;
 }

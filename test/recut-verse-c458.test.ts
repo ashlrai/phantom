@@ -18,7 +18,7 @@ async function call(api: ReturnType<typeof createFleetTeammateTasksApi>, query =
 }
 
 it('awaits an asynchronous report while preserving active binding and privacy', async () => {
-  const report: Report = {
+  const report = {
     schema: 'imessage.teammate-tasks.v1', state: 'healthy', tasks: [{
       jobId: 'RQ-FAKE-C458', peer: 'dot', kind: 'report', repo: 'ashlrai/phantom', prRefs: [1],
       deadline: '2026-11-17T00:00:00.000Z', createdAt: Date.UTC(2026, 10, 16), state: 'pending',
@@ -27,16 +27,16 @@ it('awaits an asynchronous report while preserving active binding and privacy', 
       attemptedAt: Date.UTC(2026, 10, 16), result: null,
       receipt: { rowid: 1, sent: true, delivered: false, error: 0 },
     }],
-  };
-  const api = createFleetTeammateTasksApi(async () => report, undefined, (raw, jobId) => {
+  } as unknown as Report;
+  const api = createFleetTeammateTasksApi(async () => report, undefined, (raw, filter) => {
     expect(raw).toBe(report);
-    expect(jobId).toBe('RQ-FAKE-C458');
+    expect(filter).toEqual({ jobId: 'RQ-FAKE-C458' });
     return new Map([['RQ-FAKE-C458', { queueBinding: 'bound', queueClaim: 'active' }]]);
   });
   const response = await call(api, '?job=RQ-FAKE-C458');
   expect(response.status).toBe(200);
   const body = response.body;
-  expect(body).toMatchObject({ matched: true, counts: { pending: 1 }, rows: [{
+  expect(body).toMatchObject({ matched: 1, counts: { pending: 1 }, rows: [{
     jobId: 'RQ-FAKE-C458', workState: 'TRANSPORT_CONFIRMED', queueBinding: 'bound',
     queueClaim: 'active', executionVerified: false,
   }] });
