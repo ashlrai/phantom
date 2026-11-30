@@ -1,0 +1,16 @@
+##[group]Run rustfmt --edition 2021 --check desktop/src-tauri/src/lib.rs desktop/src-tauri/src/native_launchd_broker.rs desktop/src-tauri/src/native_updates.rs desktop/src-tauri/src/native_update_client.rs
+Diff in desktop/src-tauri/src/native_updates.rs at line 42:
+ 
+ fn apply_update() {
+-        launch();
++    launch();
+ }
+ 
+Diff in desktop/src-tauri/src/lib.rs at line 91:
+ 
+ mod voice;
+-mod  hotkey;
++mod hotkey;
+ 
+Incorrect newline style in /home/runner/work/repo/repo/desktop/src-tauri/src/voice/mod.rs
+##[error]Process completed with exit code 1.

@@ -11,7 +11,7 @@ const master = 'a'.repeat(40), head = 'b'.repeat(40), merged = 'c'.repeat(40), s
 const dirs: string[] = [];
 afterEach(() => dirs.splice(0).forEach(d => rmSync(d, { recursive: true, force: true })));
 
-function github(options: { count?: number; sameHead?: boolean; touched?: string; pass?: boolean; stale?: boolean; unknown?: boolean; unreadable?: boolean; imports?: string; merged?: boolean; web?: boolean; suite?: boolean; tsc?: boolean; tap?: boolean; docs?: boolean; generated?: boolean; digest?: boolean; version?: boolean; perf?: boolean; audit?: boolean; auditOsv?: boolean; pack?: boolean; trust?: boolean; trustGate?: boolean; script?: boolean; fastSelect?: boolean; fastRun?: boolean; osPaths?: boolean; docsMd?: boolean; install?: boolean; installSmoke?: boolean; membench?: boolean; lint?: boolean; lintTestFile?: boolean; realio?: boolean; verse?: boolean; flaky?: boolean; gate?: boolean; gateEvidence?: 'fail' | 'pass'; bound?: boolean; boundHead?: string; checkoutRef?: 'self' | 'other' | 'branch' | 'mixed' | 'twice' | 'envonly' | 'unpinned'; filePass?: boolean; firstPaint?: boolean; firstPaintGate?: boolean; runner?: boolean; rust?: boolean; build?: boolean; buildHelper?: boolean; smoke?: boolean; recover?: boolean; preflight?: boolean; masterFixture?: string; tree?: { path: string; type?: string; mode?: string }[]; treeError?: boolean; treeTruncated?: boolean; contents?: Record<string, string>; contentsMiss?: 'error'; contentsError?: string[]; masterJobConclusion?: string; prJobConclusion?: string; extraMasterJob?: string; extraPrJob?: string; runConclusion?: string; masterRunConclusion?: string; masterEvent?: string; prEvent?: string; noJobs?: boolean } = {}) {
+function github(options: { count?: number; sameHead?: boolean; touched?: string; pass?: boolean; stale?: boolean; unknown?: boolean; unreadable?: boolean; imports?: string; merged?: boolean; web?: boolean; suite?: boolean; tsc?: boolean; tap?: boolean; docs?: boolean; generated?: boolean; digest?: boolean; version?: boolean; perf?: boolean; audit?: boolean; auditOsv?: boolean; pack?: boolean; trust?: boolean | 'broker' | 'fmt' | 'test'; trustGate?: boolean; script?: boolean; fastSelect?: boolean; fastRun?: boolean; osPaths?: boolean; docsMd?: boolean; install?: boolean; installSmoke?: boolean; membench?: boolean; lint?: boolean; lintTestFile?: boolean; realio?: boolean; verse?: boolean; flaky?: boolean; gate?: boolean; gateEvidence?: 'fail' | 'pass'; bound?: boolean; boundHead?: string; checkoutRef?: 'self' | 'other' | 'branch' | 'mixed' | 'twice' | 'envonly' | 'unpinned'; filePass?: boolean; firstPaint?: boolean; firstPaintGate?: boolean; runner?: boolean; rust?: boolean | 'broker' | 'fmt' | 'test'; build?: boolean; buildHelper?: boolean; smoke?: boolean; recover?: boolean; preflight?: boolean; masterFixture?: string; tree?: { path: string; type?: string; mode?: string }[]; treeError?: boolean; treeTruncated?: boolean; contents?: Record<string, string>; contentsMiss?: 'error'; contentsError?: string[]; masterJobConclusion?: string; prJobConclusion?: string; extraMasterJob?: string; extraPrJob?: string; runConclusion?: string; masterRunConclusion?: string; masterEvent?: string; prEvent?: string; noJobs?: boolean } = {}) {
   const calls: string[][] = [];
   const gh: CloudGh = async args => {
     calls.push(args);
@@ -65,7 +65,7 @@ function github(options: { count?: number; sameHead?: boolean; touched?: string;
         return success(gateLog);
       }
       const isMaster = endpoint.includes('/jobs/10/') || endpoint.includes('/jobs/30/');
-      const name = options.unknown && !isMaster ? 'unknown' : isMaster && options.masterFixture !== undefined ? options.masterFixture : isMaster && options.pass ? (options.filePass ? 'pass-file' : options.web ? 'web-pass' : 'pass') : options.suite ? 'suite-shared' : options.tsc ? 'tsc-shared' : options.tap ? 'tap-shared' : options.docs ? 'docs-shared' : options.generated ? 'generated-shared' : options.digest ? 'digest-shared' : options.version ? 'version-shared' : options.perf ? 'perf-shared' : options.audit ? 'audit-shared' : options.auditOsv ? 'audit-osv' : options.pack ? 'pack-shared' : options.trust ? 'trust-shared' : options.trustGate ? 'trust-gate-shared' : options.fastSelect ? 'script-fast-select' : options.fastRun ? 'script-fast-run' : options.osPaths ? 'script-os-paths' : options.docsMd ? 'docs-md-shared' : options.install ? 'install-shared' : options.installSmoke ? 'install-smoke-shared' : options.script ? 'script-shared' : options.membench ? 'membench-shared' : options.lint ? 'lint-shared' : options.lintTestFile ? 'lint-test-file' : options.realio ? 'realio-shared' : options.verse ? 'verse-shared' : options.flaky ? 'flaky-shared' : options.firstPaint ? 'firstpaint-shared' : options.firstPaintGate ? 'firstpaint-gate' : options.runner ? 'runner-shared' : options.rust ? 'rust-shared' : options.buildHelper ? 'build-helper-shared' : options.build ? 'build-shared' : options.smoke ? 'companion-smoke' : options.recover ? 'unrelated-recover' : options.preflight ? 'preflight-reds' : options.web ? 'web-shared' : 'shared';
+      const name = options.unknown && !isMaster ? 'unknown' : isMaster && options.masterFixture !== undefined ? options.masterFixture : isMaster && options.pass ? (options.filePass ? 'pass-file' : options.web ? 'web-pass' : 'pass') : options.suite ? 'suite-shared' : options.tsc ? 'tsc-shared' : options.tap ? 'tap-shared' : options.docs ? 'docs-shared' : options.generated ? 'generated-shared' : options.digest ? 'digest-shared' : options.version ? 'version-shared' : options.perf ? 'perf-shared' : options.audit ? 'audit-shared' : options.auditOsv ? 'audit-osv' : options.pack ? 'pack-shared' : options.trust ? 'trust-shared' : options.trustGate ? 'trust-gate-shared' : options.fastSelect ? 'script-fast-select' : options.fastRun ? 'script-fast-run' : options.osPaths ? 'script-os-paths' : options.docsMd ? 'docs-md-shared' : options.install ? 'install-shared' : options.installSmoke ? 'install-smoke-shared' : options.script ? 'script-shared' : options.membench ? 'membench-shared' : options.lint ? 'lint-shared' : options.lintTestFile ? 'lint-test-file' : options.realio ? 'realio-shared' : options.verse ? 'verse-shared' : options.flaky ? 'flaky-shared' : options.firstPaint ? 'firstpaint-shared' : options.firstPaintGate ? 'firstpaint-gate' : options.runner ? 'runner-shared' : options.rust === true ? 'rust-shared' : typeof options.rust === 'string' ? `rust-${options.rust}` : options.buildHelper ? 'build-helper-shared' : options.build ? 'build-shared' : options.smoke ? 'companion-smoke' : options.recover ? 'unrelated-recover' : options.preflight ? 'preflight-reds' : options.web ? 'web-shared' : 'shared';
       const sha = isMaster ? master : prHead;
       let prefix: string;
       if (options.checkoutRef !== undefined) {
@@ -3177,6 +3177,132 @@ describe('CI baseline evidence', () => {
       '##[error]Process completed with exit code 1.',
     ].join('\n');
     expect(parseBaselineFailures(suppressed, 'owner/repo')).toEqual([]);
+  });
+  it('parses cargo check/clippy diagnostics as per-file gate failures', () => {
+    // The native-macos-broker-foundation job runs cargo check, clippy
+    // -D warnings and test on desktop/src-tauri; rustc diagnostics
+    // merge per file under (rust) like (typecheck). Package-relative
+    // `src/…` locations gain the crate prefix; the trailing
+    // `error: could not compile` carries no file and stays unparsed.
+    const failures = parseBaselineFailures(fixture('rust-broker'), 'owner/repo');
+    expect(failures.map(f => f.testId)).toEqual([
+      'desktop/src-tauri/src/native_launchd_broker.rs > (rust)',
+      'desktop/src-tauri/src/lib.rs > (rust)',
+    ]);
+    expect(failures[0]).toMatchObject({ file: 'desktop/src-tauri/src/native_launchd_broker.rs', names: '(rust)' });
+    expect(failures[0]?.excerpt).toContain('error[E0308]');
+    expect(failures[0]?.excerpt).toContain('--> src/native_launchd_broker.rs:412:9');
+    // Timestamped job-log lines keep the diagnostics.
+    const stamped = fixture('rust-broker').split('\n').map(l => `2026-01-01T00:00:00.0000000Z ${l}`).join('\n');
+    expect(parseBaselineFailures(stamped, 'owner/repo').map(f => f.testId)).toEqual(failures.map(f => f.testId));
+  });
+  it('parses rustfmt check diffs and newline-style verdicts per file', () => {
+    // rustfmt --check prints `Diff in <file> at line N:` per file needing
+    // formatting; `Incorrect newline style in <file>` covers line-ending
+    // drift. Absolute runner paths resolve through the checkout marker.
+    const failures = parseBaselineFailures(fixture('rust-fmt'), 'owner/repo');
+    expect(failures.map(f => f.testId)).toEqual([
+      'desktop/src-tauri/src/native_updates.rs > (rustfmt)',
+      'desktop/src-tauri/src/lib.rs > (rustfmt)',
+      'desktop/src-tauri/src/voice/mod.rs > (rustfmt)',
+    ]);
+    for (const failure of failures) {
+      expect(failure).toMatchObject({ names: '(rustfmt)' });
+      expect(failure.testId).toBe(`${failure.file} > (rustfmt)`);
+    }
+    expect(failures[2]?.excerpt).toContain('Incorrect newline style');
+  });
+  it('parses cargo test FAILED lines by their panic location', () => {
+    // `test <name> ... FAILED` pairs with the `panicked at <path>:l:c`
+    // inside that test's capture block -- package-relative or absolute.
+    const failures = parseBaselineFailures(fixture('rust-test'), 'owner/repo');
+    expect(failures.map(f => f.testId)).toEqual([
+      'desktop/src-tauri/src/native_launchd_broker.rs > (rust-test) native_launchd_broker::tests::revoke',
+      'desktop/src-tauri/src/native_updates.rs > (rust-test) native_updates::tests::apply',
+    ]);
+    expect(failures[0]?.excerpt).toContain('panicked at src/native_launchd_broker.rs:412:9');
+    expect(failures[1]?.excerpt).toContain('panicked at /home/runner/work/repo/repo/desktop/src-tauri/src/native_updates.rs:57:21');
+  });
+  it('keeps rustc- and cargo-test-shaped text without cargo context unparsed', () => {
+    // A bare rustc span still groups: the earlier per-file parser does not
+    // require cargo execution context. Broker-lane context below unlocks the
+    // scheduled native job's shapes.
+    expect(parseBaselineFailures('error[E0308]: mismatched types\n  --> src/lib.rs:1:1', 'owner/repo').map(f => f.testId)).toEqual(['desktop/src-tauri/src/lib.rs > (rust)']);
+    // A vitest excerpt or fixture quoting rustc output must not mint a
+    // phantom group: diagnostics and test verdicts require cargo
+    // execution markers in the same log. rustfmt's own `Diff in` lines
+    // are self-evidencing, but paths outside the crate stay unparsed.
+    for (const log of [
+            'test foo::bar ... FAILED\n---- foo::bar stdout ----\nthread \'foo::bar\' panicked at src/lib.rs:2:3:',
+      'warning: unused variable\n  --> src/lib.rs:9:9\nwarning: `ashlar-desktop` (lib) generated 1 warning',
+      'error: could not compile `ashlar-desktop` (lib) due to 2 previous errors',
+      'error: test failed, to rerun pass `--lib`',
+      'Diff in src/web-ui/pane.ts at line 3:',
+      'Diff in ../outside.rs at line 3:',
+      'Diff in /cargo/registry/src/index.crates.io-abc/serde-1.0.0/src/lib.rs at line 3:',
+      '   Compiling ashlar-desktop v0.1.0\nerror[E0308]: mismatched types\n  --> /cargo/registry/src/index.crates.io-abc/serde-1.0.0/src/lib.rs:1:1',
+      '   Compiling ashlar-desktop v0.1.0\ntest foo::bar ... FAILED\n---- foo::bar stdout ----\nnote: test did not panic as expected',
+    ]) {
+      expect(parseBaselineFailures(log, 'owner/repo'), log.slice(0, 60)).toEqual([]);
+    }
+    // Cargo context unlocks the same diagnostic shapes.
+    const withContext = `   Compiling ashlar-desktop v0.1.0\nerror[E0308]: mismatched types\n  --> src/lib.rs:1:1`;
+    expect(parseBaselineFailures(withContext, 'owner/repo').map(f => f.testId)).toEqual(['desktop/src-tauri/src/lib.rs > (rust)']);
+  });
+  it('groups Rust failures and attributes their closed crate input set', async () => {
+    // All three identities group shared-baseline on untouched PRs; the
+    // crate's own sources, manifests and toolchain files decide
+    // pr-caused.
+    const report = await analyzeCiBaseline('owner/repo', github({ rust: 'broker' }).gh);
+    expect(report.freshness.map(p => p.state)).toEqual(['fresh', 'fresh']);
+    expect(report.groups.map(g => g.testId)).toEqual([
+      'desktop/src-tauri/src/lib.rs > (rust)',
+      'desktop/src-tauri/src/native_launchd_broker.rs > (rust)',
+    ]);
+    for (const group of report.groups) {
+      expect(group).toMatchObject({ classification: 'shared-baseline', action: 'queue-master-fix', master: 'fail', prs: [1, 2] });
+      expect(group.brief).toContain(group.testId);
+    }
+    // The failing file itself and the crate inputs are pr-caused.
+    for (const [fixture, touched, id] of [
+      ['broker', 'desktop/src-tauri/src/native_launchd_broker.rs', 'desktop/src-tauri/src/native_launchd_broker.rs > (rust)'],
+      ['broker', 'desktop/src-tauri/src/lib.rs', 'desktop/src-tauri/src/lib.rs > (rust)'],
+      ['broker', 'desktop/src-tauri/Cargo.toml', 'desktop/src-tauri/src/lib.rs > (rust)'],
+      ['fmt', 'desktop/src-tauri/src/native_updates.rs', 'desktop/src-tauri/src/native_updates.rs > (rustfmt)'],
+      ['test', 'desktop/src-tauri/Cargo.lock', 'desktop/src-tauri/src/native_updates.rs > (rust-test) native_updates::tests::apply'],
+    ] as const) {
+      const caused = await analyzeCiBaseline('owner/repo', github({ rust: fixture, touched }).gh);
+      const byId = new Map(caused.groups.map(g => [g.testId, g.action]));
+      expect(byId.get(id), `${fixture} ${touched}`).toBe('pr-caused');
+    }
+    // rustfmt's input set is narrower: manifests cannot change a format
+    // diff, so a Cargo.toml-only PR leaves the (rustfmt) group shared.
+    const fmtManifest = await analyzeCiBaseline('owner/repo', github({ rust: 'fmt', touched: 'desktop/src-tauri/Cargo.toml' }).gh);
+    expect(fmtManifest.groups.every(g => g.action === 'queue-master-fix')).toBe(true);
+    for (const touched of ['docs/README.md', 'src/core/status.ts']) {
+      const shared = await analyzeCiBaseline('owner/repo', github({ rust: 'broker', touched }).gh);
+      expect(shared.groups.every(g => g.action === 'queue-master-fix'), touched).toBe(true);
+    }
+    // Parenthesized Rust identities can never resolve through a vitest
+    // pass line: a singleton unaffected failure stays unknown.
+    const singleton = await analyzeCiBaseline('owner/repo', github({ rust: 'broker', count: 1, pass: true, filePass: true }).gh);
+    for (const group of singleton.groups) expect(group).toMatchObject({ classification: 'unknown', action: 'unknown' });
+  });
+  it('emits master-observed Rust failures no open PR reproduced', async () => {
+    // The native broker job only runs on the scheduled master lane, so
+    // its diagnostics are master evidence: they group with no PR victims
+    // and queue a master fix directly.
+    const report = await analyzeCiBaseline('owner/repo', github({ masterFixture: 'rust-broker' }).gh);
+    expect(report.master.known).toBe(true);
+    const rust = report.groups.filter(g => g.file.startsWith('desktop/src-tauri/'));
+    expect(rust.map(g => g.testId)).toEqual([
+      'desktop/src-tauri/src/lib.rs > (rust)',
+      'desktop/src-tauri/src/native_launchd_broker.rs > (rust)',
+    ]);
+    for (const group of rust) {
+      expect(group).toMatchObject({ classification: 'shared-baseline', action: 'queue-master-fix', master: 'fail', prs: [] });
+      expect(group.brief).toContain('master run no open pull request reproduced');
+    }
   });
   it('keeps TAP indentation on timestamped job-log lines', () => {
     const block = [
