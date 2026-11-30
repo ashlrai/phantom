@@ -937,7 +937,15 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
         // would claim "probed, found none" where the field's absence already
         // says the bare-join machine probe was stubbed or found nothing worth
         // naming.
-        if (installedClis !== undefined && installedClis.length > 0) out['installedClis'] = installedClis;
+        if (installedClis !== undefined && installedClis.length > 0) {
+          out['installedClis'] = installedClis;
+          // The --caps value that advertises the detected community CLIs while
+          // keeping the sign-in lanes — the same union the text renderer spells
+          // out, so a --json consumer need not recompute it to re-join with
+          // those caps. It is a hint only: installed is not signed in, and the
+          // operator still chooses which of them to advertise.
+          out['capsHint'] = [...new Set([...autoCaps, ...installedClis])].sort().join(',');
+        }
         // A provider CLI that is installed but whose sign-in check did not
         // pass never reached autoCaps — the lane probe dropped it silently, so
         // "no sign-ins detected" would read as "nothing installed". Name each
