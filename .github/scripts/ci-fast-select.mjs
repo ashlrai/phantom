@@ -511,6 +511,27 @@ export function selectFallback({ cwd, requiredTests = [] }) {
 
 export { changedPaths };
 
+// A master push runs the same diff selection a pull request would, then unions
+// the bounded fallback sample. That sample is the set most red pull requests
+// actually run, so a failure on master shows up on the push instead of only
+// on the next pull request.
+export function masterUnion(sel, cwd) {
+  const broad = selectFallback({
+    cwd,
+    requiredTests: [...(sel.tests ?? []), ...(sel.node ?? [])],
+  });
+  return {
+    mode: 'fallback',
+    reason: `master push unions the diff selection with the bounded fallback sample (${sel.reason ?? sel.mode ?? 'no diff selection'})`,
+    tests: broad.tests,
+    shards: broad.shards,
+    node: sel.node ?? [],
+    web: sel.web ?? [],
+    capped: sel.capped ?? 0,
+    deferred: sel.deferred ?? [],
+  };
+}
+
 function pinnedWeb(paths, files) {
   const web = [];
   for (const path of paths) {
@@ -616,6 +637,9 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     // Selection errors fall back to the bounded broader set, never to no tests.
     console.error(`fast-gate selection failed (${error.message}); using fallback`);
     result = { paths: [], mode: 'fallback', reason: `selection error: ${error.message}`, ...selectFallback({ cwd }), web: [], capped: 0 };
+  }
+  if (process.env.ASHLR_CI_FAST_SCOPE === 'master-union') {
+    result = { paths: result.paths ?? [], ...masterUnion(result, cwd) };
   }
   const out = process.env.RUNNER_TEMP ?? '.';
   writeFileSync(resolve(out, 'fast-gate-plan.json'), JSON.stringify(result, null, 2));

@@ -9,7 +9,7 @@ import process from 'node:process';
 import { clearTimeout, setTimeout } from 'node:timers';
 import { RESOLVER, updateGraph } from '../scripts/ci-dep-graph.mjs';
 import {
-  classifyPaths, plan, changedPaths, selectRelated, selectFallback, selectSmoke, loadSmokeSet,
+  classifyPaths, plan, changedPaths, selectRelated, selectFallback, selectSmoke, loadSmokeSet, masterUnion,
   TIER1_TESTS, MAX_RELATED_TESTS, FALLBACK_SHARDS, SMOKE_SCHEMA,
 } from '../scripts/ci-fast-select.mjs';
 import { commandsFor, failedTestFiles, settleJobs, shardWorkers } from '../scripts/ci-fast-run.mjs';
@@ -636,6 +636,26 @@ test('web failures are named and web tests run under the web vitest config', () 
     ['scripts/test-ci.mjs', '--bail=1', '--maxWorkers=4', 'test/a.test.ts', 'test/b.test.ts'],
     ['scripts/test-ci.mjs', '--bail=1', '--config', 'vitest.config.web.ts', 'src/web-ui/Widget.test.tsx'],
   ]);
+});
+
+test('a master push unions the diff selection with the bounded fallback sample', (t) => {
+  const { dir, commit } = repo(t, {
+    'test/alpha.test.ts': 'export {};\n',
+    'test/beta.test.ts': 'export {};\n',
+  });
+  commit('seed');
+  const union = masterUnion({
+    mode: 'related',
+    reason: 'one file',
+    tests: ['test/alpha.test.ts'],
+    node: [],
+    web: ['src/web-ui/Widget.test.tsx'],
+  }, dir);
+  assert.equal(union.mode, 'fallback');
+  assert.ok(union.tests.includes('test/alpha.test.ts'));
+  assert.ok(union.tests.includes('test/beta.test.ts'));
+  assert.ok(union.shards.flat().includes('test/beta.test.ts'));
+  assert.deepEqual(union.web, ['src/web-ui/Widget.test.tsx']);
 });
 
 test('fallback does not oversubscribe a two-vCPU runner or drop any shard', () => {
