@@ -1483,36 +1483,43 @@ describe('CI baseline evidence', () => {
     expect(leaky[0]?.excerpt).not.toContain(secret);
   });
   it('groups cargo-audit failures and attributes the lockfile input set', async () => {
-    // Minimal gh double: one open PR pair plus a failing master run, the
-    // cargo-audit job log on both. The audit leg needs no exception file
+    // Minimal gh double: two distinct PR heads plus a failing master run,
+    // each with its own cargo-audit job log. The audit leg needs no exception file
     // or harness discovery, so contents calls only see the exceptions
     // lookup (absent -> no exceptions).
-    const masterSha = 'a'.repeat(40), headSha = 'b'.repeat(40);
+    const masterSha = 'a'.repeat(40), headSha = 'b'.repeat(40), secondHeadSha = 'd'.repeat(40);
     const auditLog = (sha: string) => `/usr/bin/git log -1 --format=%H\n${sha}\n${fixture('cargo-audit')}`;
     const cargoGithub = (touched: string) => {
       const gh: CloudGh = async args => {
         const endpoint = args[1] ?? '';
+        const secondPr = endpoint.includes('branch=second-feature') || endpoint.includes('/runs/3/');
+        const prHeadSha = secondPr ? secondHeadSha : headSha;
         const json = (value: unknown) => ({ ok: true, stdout: JSON.stringify(value), stderr: '' });
         const text = (stdout: string) => ({ ok: true, stdout, stderr: '' });
-        if (args[0] === 'pr') return json([{ number: 1, headRefOid: headSha, headRefName: 'feature', files: [{ path: touched }] }, { number: 2, headRefOid: headSha, headRefName: 'feature', files: [{ path: touched }] }]);
+        if (args[0] === 'pr') return json([{ number: 1, headRefOid: headSha, headRefName: 'feature', files: [{ path: touched }] }, { number: 2, headRefOid: secondHeadSha, headRefName: 'second-feature', files: [{ path: touched }] }]);
         if (endpoint.includes('/branches/')) return json({ commit: { sha: masterSha } });
         if (endpoint.includes('/actions/runs?head_sha=')) return json({ total_count: 1, workflow_runs: [{ id: 1, workflow_id: 1, status: 'completed', head_sha: masterSha, conclusion: 'failure' }] });
-        if (endpoint.includes('/actions/runs?branch=')) return json({ total_count: 1, workflow_runs: [{ id: 2, workflow_id: 1, status: 'completed', head_sha: headSha, conclusion: 'failure' }] });
-        if (endpoint.includes('/jobs?')) return json({ total_count: 1, jobs: [{ id: endpoint.includes('/runs/1/') ? 10 : 20, conclusion: 'failure', head_sha: endpoint.includes('/runs/1/') ? masterSha : headSha }] });
+        if (endpoint.includes('/actions/runs?branch=')) return json({ total_count: 1, workflow_runs: [{ id: secondPr ? 3 : 2, workflow_id: 1, status: 'completed', head_sha: prHeadSha, conclusion: 'failure' }] });
+        if (endpoint.includes('/jobs?')) return json({ total_count: 1, jobs: [{ id: endpoint.includes('/runs/1/') ? 10 : secondPr ? 30 : 20, conclusion: 'failure', head_sha: endpoint.includes('/runs/1/') ? masterSha : prHeadSha }] });
         if (endpoint.includes('/jobs/10/logs')) return text(auditLog(masterSha));
         if (endpoint.includes('/jobs/20/logs')) return text(auditLog(headSha));
+        if (endpoint.includes('/jobs/30/logs')) return text(auditLog(secondHeadSha));
         if (endpoint.includes('/contents/')) return { ok: false, stdout: '', stderr: 'HTTP 404: Not Found' };
         throw new Error(`unexpected call ${args.join(' ')}`);
       };
       return gh;
     };
     const report = await analyzeCiBaseline('owner/repo', cargoGithub('docs/README.md'));
-    expect(report.freshness.map(p => p.state)).toEqual(['fresh', 'fresh']);
+    expect(report.freshness.map(p => [p.state, p.head])).toEqual([['fresh', headSha], ['fresh', secondHeadSha]]);
     expect(report.groups).toHaveLength(1);
     expect(report.groups[0]).toMatchObject({
       testId: 'desktop/src-tauri/Cargo.lock > (dependency-audit) cargo-audit',
       classification: 'shared-baseline', action: 'queue-master-fix', master: 'fail', prs: [1, 2],
+      unaffectedPrs: [1, 2],
     });
+    expect(report.groups[0]?.runs).toEqual([
+      { pr: 1, head: headSha, runId: 2 }, { pr: 2, head: secondHeadSha, runId: 3 },
+    ]);
     expect(report.groups[0]?.brief).toContain('desktop/src-tauri/Cargo.lock > (dependency-audit) cargo-audit');
     // The lockfile, its manifest and the audit workflow are pr-caused;
     // unrelated manifest and test-infra changes stay shared-baseline.
