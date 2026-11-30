@@ -129,6 +129,19 @@
  *     dead or stalled watch pass — merges that went red after landing
  *     silently losing their verify, revert and repair evidence —
  *     becomes work instead of rendering "unknown" on the Fleet API;
+ *   - the ci-boundary-sync state file's own machinery health: the
+ *     metrics/ci-boundaries.json dedup map the daemon's
+ *     ci-boundary-sync off-tick job writes under the runs dir — a file
+ *     the writer's tolerant reader empties (unreadable, oversized,
+ *     malformed or off-schema, so every pass loses durable dedup),
+ *     jobs retired dead on twelve consecutive gh read misses, jobs
+ *     retired dead on merged/closed PRs whose check rollups never went
+ *     all-terminal, and live gh-miss streaks approaching that limit
+ *     (ciBoundarySyncBacklogItems below), so CI-boundary evidence
+ *     silently going dark — job-latency's ci/merge phases, visit-sync's
+ *     pr-ci and merge-queue stations and reward-feed's ciWallMs staying
+ *     unknown — becomes work instead of sitting in a state file only
+ *     the sync itself reads;
  *   - the resident ci-rerun journal's recurring fail verdicts and failed
  *     rerun calls: the probable-flake classifications whose reruns keep
  *     concluding failure and the `gh run rerun` calls that keep erroring,
@@ -3445,6 +3458,7 @@ import { scannerCoverageBacklogItems } from './scanner-coverage-backlog.js';
 import { compressorOutcomesBacklogItems } from './compressor-outcomes-backlog.js';
 import { postMergeBacklogItems } from './postmerge-backlog.js';
 import { postMergeWatchBacklogItems } from './post-merge-watch-backlog.js';
+import { ciBoundarySyncBacklogItems } from './ci-boundary-sync-backlog.js';
 import { ideationOutcomeBacklogItems } from './ideation-outcome-backlog.js';
 import { ideationTickBacklogItems } from './ideation-tick-backlog.js';
 import { ciRerunBacklogItems } from './ci-rerun-backlog.js';
@@ -3950,6 +3964,21 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // writer's own store bound; a missing store is a clean empty source,
   // and every cell emits only for the fleet's own repository.
   await feed('postMergeWatchBacklogItems', () => postMergeWatchBacklogItems({ repo }));
+
+  // CI-boundary sync state: the metrics/ci-boundaries.json dedup map the
+  // ci-boundary-sync off-tick job writes under the runs dir — a file the
+  // writer's tolerant reader empties on any read or schema failure
+  // (every pass then loses durable dedup), jobs retired dead on
+  // CI_BOUNDARY_GH_MISS_LIMIT consecutive gh misses, jobs retired dead
+  // on merged/closed PRs whose rollups never went all-terminal, and live
+  // miss streaks at the cluster or half-limit depth — becomes backlog
+  // items too. Until now the file's only reader was the sync itself and
+  // its per-pass result is discarded by the off-tick launcher, so gh
+  // auth/rate-limit failures and permanently unstampable boundaries
+  // never became work. Same bounded no-follow read at the writer's own
+  // state bound; a missing file is a clean empty source, and every cell
+  // emits only for the fleet's own repository.
+  await feed('ciBoundarySyncBacklogItems', () => ciBoundarySyncBacklogItems({ repo }));
 
   // CI rerun journal: the resident ci-rerun pass's recorded fail verdicts
   // — probable-flake classifications whose reruns keep concluding failure —

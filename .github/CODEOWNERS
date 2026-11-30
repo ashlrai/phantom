@@ -638,6 +638,7 @@
 /test/improve-catalog-refresh-backlog.test.ts @masonwyatt23
 /test/improve-catalog-refresh-run-backlog.test.ts @masonwyatt23
 /test/improve-change-requests-backlog.test.ts @masonwyatt23
+/test/improve-ci-boundary-sync-backlog.test.ts @masonwyatt23
 /test/improve-ci-rerun-backlog.test.ts @masonwyatt23
 /test/improve-claim-bindings-backlog.test.ts @masonwyatt23
 /test/improve-claim-notice-state-backlog.test.ts @masonwyatt23
