@@ -2460,6 +2460,50 @@ describe('bare beat self-measurement', () => {
       expect(node().slots).toBe(0);
     } finally { vi.restoreAllMocks(); }
   });
+
+  it('an empty --capacity/--host-stats pins no sample — the beat self-measures like a bare beat', async () => {
+    // `phm node measure` exits 1 without printing on a hold the sample cannot
+    // express, so `--capacity "$(phm node measure)"` arrives empty. Empty pins
+    // nothing: counting it as supplied would suppress the fresh measurement
+    // and leave the node reporting no capacity where a bare beat reports one.
+    for (const args of [
+      ['--capacity', ''],
+      ['--capacity='],
+      ['--host-stats', ''],
+      ['--capacity', '', '--host-stats='],
+    ]) {
+      const { deps, session, node, quiet } = rig();
+      quiet();
+      try {
+        expect(await cmdNodeFleet('beat', ['--node', 'box', '--session', session, ...args, '--json'], deps)).toBe(0);
+        expect(node().capacity).toEqual(sample);
+        expect(node().hostStats).toEqual(stats);
+      } finally { vi.restoreAllMocks(); }
+    }
+  });
+
+  it('an empty --capacity on an unreportable hold still advertises --slots 0', async () => {
+    const { deps, session, node, quiet } = rig({
+      measure: () => ({ ramBytes: 16 * GIB, slots: 0, held: 'cpu-pressure' }) });
+    quiet();
+    try {
+      expect(await cmdNodeFleet('beat', ['--node', 'box', '--session', session, '--capacity', '', '--json'], deps)).toBe(0);
+      expect(node().capacity).toBeUndefined();
+      expect(node().slots).toBe(0);
+    } finally { vi.restoreAllMocks(); }
+  });
+
+  it('a caller --slots still wins over the held-node zero when --capacity is the empty paste', async () => {
+    const { deps, session, node, quiet } = rig({
+      measure: () => ({ ramBytes: 16 * GIB, slots: 0, held: 'cpu-pressure' }) });
+    quiet();
+    try {
+      expect(await cmdNodeFleet('beat', ['--node', 'box', '--session', session,
+        '--capacity', '', '--slots', '4', '--json'], deps)).toBe(0);
+      expect(node().capacity).toBeUndefined();
+      expect(node().slots).toBe(4);
+    } finally { vi.restoreAllMocks(); }
+  });
 });
 
 describe('fleet flag value validation', () => {
