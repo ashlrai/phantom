@@ -80,32 +80,41 @@ export async function cmdFleetIdleLanes(
   return lanes.some(lane => lane.status === 'red') ? 1 : 0;
 }
 
-/** Parse `--stuck-after` from args. Returns the numeric value, or 'EXIT2' for bad input. */
+/** Parse `--stuck-after <min>` or `--stuck-after=<min>` — the `=` spelling
+ * matches the `--flag=value` form the node, org and pool parsers take. */
 function parseStuckAfterArg(args: string[]): number | 'EXIT2' {
   let found = false;
   let jsonSeen = 0;
   let value: number | null = null;
   const consumed = new Set<number>();
   for (let i = 0; i < args.length; i++) {
-    if (args[i] === '--stuck-after') {
+    const arg = args[i]!;
+    const eq = arg.indexOf('=');
+    const name = eq === -1 ? arg : arg.slice(0, eq);
+    if (name === '--stuck-after') {
       if (found) return 'EXIT2'; // repeated flag
-      const raw = args[i + 1];
+      const raw = eq === -1 ? args[i + 1] : arg.slice(eq + 1);
       if (raw === undefined) return 'EXIT2'; // missing value
       const n = Number(raw);
       if (!Number.isFinite(n) || !Number.isInteger(n) || n < 1 || n > 1440) return 'EXIT2';
       found = true;
       value = n;
-      consumed.add(i + 1); // mark the value token so it isn't treated as unknown
-      i++; // skip the value token
-    } else if (args[i] === '--json') {
+      if (eq === -1) {
+        consumed.add(i + 1); // mark the value token so it isn't treated as unknown
+        i++; // skip the value token
+      }
+    } else if (arg === '--json') {
       jsonSeen++;
     }
   }
-  // Reject unknown or duplicate flags
+  // Reject unknown or duplicate flags. Only --stuck-after takes `=`; --json
+  // stays exact-match so `--json=<x>` is refused rather than silently ignored.
   if (found || jsonSeen > 0) {
-    const known = new Set(['--json', '--stuck-after']);
     for (let i = 0; i < args.length; i++) {
-      if (!known.has(args[i]!) && !consumed.has(i)) return 'EXIT2';
+      const arg = args[i]!;
+      const eq = arg.indexOf('=');
+      const name = eq === -1 ? arg : arg.slice(0, eq);
+      if (!(arg === '--json' || name === '--stuck-after') && !consumed.has(i)) return 'EXIT2';
     }
     if (jsonSeen > 1) return 'EXIT2'; // duplicate --json
     return value ?? DEFAULT_STUCK_AFTER_MIN;

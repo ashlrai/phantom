@@ -106,6 +106,39 @@ it('flag order --stuck-after 15 --json works the same way', async () => {
   } finally { vi.useRealTimers(); }
 });
 
+it('--stuck-after=15 spells the same flag as --stuck-after 15', async () => {
+  const lane = 'eq-test';
+  const status = JSON.stringify({ lanes: { [lane]: { running: 0, target: 4, queued: 17, held: false } } });
+  const ledger = JSON.stringify({ pool: lane, ts: ago(20) });
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(NOW);
+  try {
+    const logs = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    const r = readerWithLedger(status, ledger);
+    expect(await cmdFleetIdleLanes(['--json', '--stuck-after=15'], r)).toBe(1);
+    const parsed = JSON.parse(logs.mock.calls[0]![0]);
+    expect(parsed.stuckAfterMin).toBe(15);
+    expect(parsed.lanes[0].stuck).toBe(true);
+  } finally { vi.useRealTimers(); }
+});
+
+it('exits 2 for bad --stuck-after=: empty, out of range, non-numeric, repeated across spellings, --json=<x>', async () => {
+  const r = fixture({ lanes: {} });
+  const bads: string[][] = [
+    ['--stuck-after='],                 // empty value
+    ['--stuck-after=0'],                // under 1
+    ['--stuck-after=1441'],             // over 1440
+    ['--stuck-after=abc'],              // non-numeric
+    ['--stuck-after=15', '--stuck-after', '20'], // repeated across spellings
+    ['--stuck-after', '15', '--stuck-after=20'], // repeated across spellings
+    ['--json=x', '--stuck-after=15'],   // bare flag must not take =
+    ['--json=x'],                       // bare flag must not take =
+  ];
+  for (const args of bads) {
+    expect(await cmdFleetIdleLanes(args, r)).toBe(2);
+  }
+});
+
 it('exits 2 for bad --stuck-after: missing, 0, 1441, 2.5, abc, repeated, --bogus', async () => {
   const r = fixture({ lanes: {} });
   const bads: string[][] = [
