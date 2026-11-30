@@ -485,6 +485,32 @@ describe('phm comms-agent', () => {
     expect(ran.summaries.map(row => `${row.id}:${row.class}`).sort()).toEqual(['mail-1:person', 'mail-2:bulk']);
   }, 60_000);
 
+  it('run keeps feeder fields on stored rows whose id needed canonicalizing', async () => {
+    const runsDir = temp();
+    mkdirSync(join(runsDir, 'comms-agent'), { recursive: true });
+    // A stored document can carry an id with surrounding whitespace: the parse
+    // trims the message id, and the kept row must carry that same canonical id
+    // or the run's rewrite and archive lookups miss and silently drop the
+    // feeder's extra fields.
+    writeFileSync(join(runsDir, 'comms-agent', 'inbox.json'), JSON.stringify({ messages: [
+      { id: ' mail-1 ', transport: 'email', from: 'ada@example.com', subject: 'Hi', body: 'Body', receivedAt: 'keep-me' },
+      { id: ' mail-2 ', transport: 'email', from: 'news@example.com', subject: 'Bulk', body: 'Promo', labels: ['bulk'], receivedAt: 'keep-me-too' },
+    ] }), { mode: 0o600 });
+
+    const run = capture();
+    expect(await cmdCommsAgent(['run', '--dir', runsDir, '--json'])).toBe(0);
+    run.restore();
+
+    const stored = JSON.parse(readFileSync(join(runsDir, 'comms-agent', 'inbox.json'), 'utf8')) as { messages: Array<Record<string, unknown>> };
+    expect(stored.messages).toHaveLength(1);
+    expect(stored.messages[0]).toMatchObject({ id: 'mail-1', receivedAt: 'keep-me' });
+
+    const archived = readFileSync(join(runsDir, 'comms-agent', 'archive.jsonl'), 'utf8').trim().split('\n')
+      .map(line => JSON.parse(line) as Record<string, unknown>);
+    expect(archived).toHaveLength(1);
+    expect(archived[0]).toMatchObject({ id: 'mail-2', receivedAt: 'keep-me-too' });
+  }, 60_000);
+
   it('intake skips ids already pending or archived, including repeats inside one document', async () => {
     const runsDir = temp();
     await writeInbox(runsDir, [
