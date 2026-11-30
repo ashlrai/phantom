@@ -90,6 +90,13 @@ export interface FindingsBridgeReport {
   pending: number;
   /** Durable watermark after this pass: every rowid at or below it was handled. */
   lastRowid: number;
+  /** The bounded tail read left older recorded rows unobserved — every count
+   * covers only the newest window, never the whole store; the same flag
+   * `readTeammateTexts` reports. Absent on a complete read. */
+  windowed?: true;
+  /** Damaged rows the bounded read dropped — present only when at least one
+   * was skipped, so a partial read never passes as the whole store. */
+  skipped?: number;
 }
 
 export interface FindingsBridgeOptions {
@@ -276,9 +283,24 @@ export function bridgeTeammateFindings(options: FindingsBridgeOptions = {}): Fin
     const inbox = (options.readTexts ?? readTeammateTexts)({
       runsDir: options.runsDir, includeAnswered: true, now: () => now().getTime(),
     });
+    // A windowed tail read leaves older recorded rows unobserved. When the
+    // durable watermark sits below the oldest row the window can prove, rows
+    // between them were never seen — advancing `lastRowid` across them would
+    // claim coverage the read never had and silently drop findings. The pass
+    // still mirrors what it can prove (the priority posts and patch
+    // announcements carry their own dedupe) but the sequential watermark
+    // pass fails closed: nothing examined, no `lastRowid` advance, degraded
+    // state — the same verdict every other bounded-coverage read reports.
+    const oldestObserved = inbox.texts.reduce((min, row) => Math.min(min, row.rowid), Number.POSITIVE_INFINITY);
+    const coverageGap = inbox.windowed === true && watermark.lastRowid < oldestObserved;
     const announced = new Set(watermark.announcedPatchIds);
     let announcedDirty = false;
-    const report = empty(inbox.sourceState === 'missing' ? 'missing' : inbox.sourceState === 'degraded' ? 'degraded' : 'healthy', watermark.lastRowid);
+    const report = empty(
+      inbox.sourceState === 'missing' ? 'missing'
+        : inbox.sourceState === 'degraded' || coverageGap ? 'degraded' : 'healthy',
+      watermark.lastRowid);
+    if (inbox.windowed === true) report.windowed = true;
+    if (inbox.skipped !== undefined) report.skipped = inbox.skipped;
     const candidates = inbox.texts.filter((row) => row.rowid > watermark.lastRowid).sort((a, b) => a.rowid - b.rowid);
     const limit = options.maxBatch ?? FINDINGS_BATCH_MAX;
     const append = options.append ?? appendBusInbox;
@@ -312,7 +334,7 @@ export function bridgeTeammateFindings(options: FindingsBridgeOptions = {}): Fin
     }
     let handled = watermark.lastRowid;
     let pending = candidates.length;
-    if (inbox.sourceState !== 'missing') {
+    if (inbox.sourceState !== 'missing' && !coverageGap) {
       let index = 0;
       for (; index < candidates.length; index++) {
         const row = candidates[index]!;

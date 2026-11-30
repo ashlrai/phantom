@@ -110,7 +110,7 @@ describe('bridgeTeammateFindings', () => {
     seed(1, 'old finding', new Date(NOW.getTime() - 2 * 86400_000));
     seed(2, 'recent reply');
     const seen: string[] = [];
-    const append = (env: Parameters<NonNullable<Parameters<typeof bridgeTeammateFindings>[0]>['append']>[0], opts: { reservedHeadroom?: boolean }) => {
+    const append = (env: Parameters<NonNullable<NonNullable<Parameters<typeof bridgeTeammateFindings>[0]>['append']>>[0], opts: { reservedHeadroom?: boolean }) => {
       seen.push(`${env.id}:${String(opts.reservedHeadroom)}`);
       return opts.reservedHeadroom ? { status: 'posted' as const, id: env.id, cursor: 1 } : { status: 'full' as const };
     };
@@ -265,5 +265,49 @@ describe('bridgeTeammateFindings', () => {
     expect(bridge()).toMatchObject({ state: 'healthy', posted: 1 });
     expect(bridge()).toMatchObject({ state: 'healthy', posted: 0 });
     expect(existsSync(join(dir(), 'findings-bridge.lock'))).toBe(false);
+  });
+
+  it('fails closed when a windowed read leaves rows between the watermark and the observed window unseen', () => {
+    // A real watermark at rowid 5; the next pass's tail read is windowed and
+    // can only see rows 11-12, so rows 6-10 were never observed. Advancing
+    // lastRowid across them would claim coverage the read never had.
+    for (let rowid = 1; rowid <= 5; rowid++) seed(rowid, `finding ${rowid}`);
+    expect(bridge()).toMatchObject({ posted: 5, lastRowid: 5 });
+    const texts = [11, 12].map(rowid => ({ at: NOW.toISOString(), rowid, senderId: SENDER, text: `finding ${rowid}`, ageMinutes: 0 }));
+    const readTexts = () => ({ sourceState: 'healthy' as const, texts, windowed: true as const });
+    expect(bridge({ readTexts })).toMatchObject({
+      state: 'degraded', examined: 0, posted: 0, pending: 2, lastRowid: 5, windowed: true,
+    });
+    expect(busMessages()).toHaveLength(5);
+    const state = JSON.parse(readFileSync(join(dir(), 'findings-bridge.json'), 'utf8')) as { lastRowid: number };
+    expect(state.lastRowid).toBe(5);
+  });
+
+  it('bridges a windowed read whose watermark already reaches the observed window', () => {
+    for (let rowid = 1; rowid <= 3; rowid++) seed(rowid, `finding ${rowid}`);
+    expect(bridge()).toMatchObject({ posted: 3, lastRowid: 3 });
+    // Windowed, but the oldest observed row (3) does not sit above the
+    // watermark — every row the pass could advance across was observed.
+    const texts = [3, 4, 5].map(rowid => ({ at: NOW.toISOString(), rowid, senderId: SENDER, text: `finding ${rowid}`, ageMinutes: 0 }));
+    const readTexts = () => ({ sourceState: 'healthy' as const, texts, windowed: true as const });
+    expect(bridge({ readTexts })).toMatchObject({ state: 'healthy', posted: 2, lastRowid: 5, windowed: true });
+    expect(busMessages().map(m => m.envelope.id)).toEqual([
+      'imessage-teammate-1', 'imessage-teammate-2', 'imessage-teammate-3',
+      'imessage-teammate-4', 'imessage-teammate-5',
+    ]);
+  });
+
+  it('reports degraded on a windowed read that observed no rows', () => {
+    const readTexts = () => ({ sourceState: 'healthy' as const, texts: [], windowed: true as const });
+    expect(bridge({ readTexts })).toMatchObject({
+      state: 'degraded', examined: 0, posted: 0, pending: 0, lastRowid: 0, windowed: true,
+    });
+    expect(busMessages()).toHaveLength(0);
+  });
+
+  it('reports skipped coverage on a partial read', () => {
+    const texts = [11].map(rowid => ({ at: NOW.toISOString(), rowid, senderId: SENDER, text: `finding ${rowid}`, ageMinutes: 0 }));
+    const readTexts = () => ({ sourceState: 'degraded' as const, texts, skipped: 2 });
+    expect(bridge({ readTexts })).toMatchObject({ state: 'degraded', skipped: 2, posted: 1, lastRowid: 11 });
   });
 });

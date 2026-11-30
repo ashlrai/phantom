@@ -76,6 +76,15 @@ counted `refused` and skipped permanently; transient store states stop the
 pass and leave them `pending` for the next one. A batch is capped and
 serialized under `findings-bridge.lock`; a contended pass reports `busy`.
 
+The inbox read is a bounded tail of `teammates.jsonl`, so it can report
+`windowed` (older records never observed) or `skipped` (damaged rows
+dropped); the bridge surfaces both on its report. When a windowed read's
+oldest observed row sits above the durable watermark, rows between them
+were never seen — the pass reports `degraded`, examines nothing through
+the sequential path and never advances `lastRowid` across the unseen gap,
+rather than claim coverage it did not have. Priority posts and patch
+announcements still run on their own dedupe.
+
 Findings are untrusted data, never `kind: 'work'` — the work loop cannot claim
 them, select argv or execute them. A fleet agent reads the topic with
 `phm comms bus read --to teammate.findings`, then coordinates on one finding by
