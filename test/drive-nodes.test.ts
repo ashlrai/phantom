@@ -359,6 +359,37 @@ describe('drive node leases', () => {
     expect(next).toMatchObject({ jobId: 'next', leaderToken: leader.token });
   });
 
+  it.each(['pull', 'claim'] as const)('%s reuses capacity fenced by a leader change', method => {
+    const f = fixture();
+    const worker = f.a.join('worker', { owners: ['o'], slots: 1 })!;
+    const leader = f.a.heartbeat(f.alice)!.leader!;
+    f.a.heartbeat(worker, { capacity: {
+      hostId: 'worker-host', ramBytes: 1_000_000, slots: 1, held: null, sampledAtMs: 1_000,
+    } });
+    f.a.enqueue('job1', { owner: 'o' });
+    f.a.enqueue('job2', { owner: 'o' });
+    const first = f.a.pull(worker)!.claim;
+    const host = () => nodeCapacityView(f.store.state, 1_000)
+      .find(h => h.hostId === 'worker-host');
+    expect(first.leaderToken).toBe(leader.token);
+    expect(host()).toMatchObject({ running: 1, freeSlots: 0 });
+    expect(f.a.plan('o')).toMatchObject([{ jobId: 'job2', nodeId: null }]);
+
+    f.advance(20);
+    const next = f.b.heartbeat(f.bob)!.leader!;
+    expect(next.token).toBeGreaterThan(leader.token);
+    const after = () => nodeCapacityView(f.store.state, 1_020).find(h => h.hostId === 'worker-host');
+    expect(after()).toMatchObject({ running: 0, freeSlots: 1 });
+    expect(f.a.plan('o')).toEqual([{ jobId: 'job2', owner: 'o', nodeId: 'worker' }]);
+    const second = method === 'pull' ? f.a.pull(worker)?.claim : f.a.claim(next, worker, 'job2');
+    expect(second).toMatchObject({ jobId: 'job2', leaderToken: next.token });
+    expect(nodeCapacityView(f.store.state, 1_020).find(h => h.hostId === 'worker-host'))
+      .toMatchObject({ running: 1, freeSlots: 0 });
+    expect(f.a.renewClaim(first)).toBeNull();
+    expect(f.a.complete(first, 'stale')).toBe(false);
+    expect(f.a.complete(second!, 'finished')).toBe(true);
+  });
+
   it('pull plans past a claim fenced by a rejoined session', () => {
     const f = fixture();
     const worker = f.a.join('worker', { owners: ['o'], slots: 1 })!;
