@@ -121,7 +121,7 @@ export async function getLaneQueueCounts(
     let arrival: number | null = null;
     // A late receipt can describe an older dwell. Stable sorting keeps ledger
     // order for transitions recorded at the same timestamp.
-    const ordered = marks.get(id)?.sort((a, b) => a.at - b.at) ?? [];
+    const ordered = marks.get(id)?.sort((a, b) => (a.at ?? Number.MAX_SAFE_INTEGER) - (b.at ?? Number.MAX_SAFE_INTEGER)) ?? [];
     for (const mark of ordered) {
       if (!mark.entry) arrival = null;
       else if (mark.restart || arrival === null) arrival = mark.at;
