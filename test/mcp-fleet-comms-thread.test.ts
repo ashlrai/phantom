@@ -146,6 +146,7 @@ describe('fleet_comms_thread reader', () => {
       schema: 'comms.owner-thread.v1' as const, threadId: 'owner' as const,
       messages: [inbound(1, 'inbound-key-1', 'status check')],
       receipts: {}, awaitingReply: ['m1'], undeliveredReplies: [], matched: 1, omitted: 0,
+      receiptsCoverage: { truncated: false, skipped: 0 },
     };
     const thread: typeof readOwnerThread = (...args: Parameters<typeof readOwnerThread>) => {
       seen.push(args as unknown[]);

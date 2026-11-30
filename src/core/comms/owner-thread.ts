@@ -8,7 +8,7 @@
  * KILL and the comms pause halt every adapter before a transport is called.
  */
 import { teammateReplyGapFromInbox, type TeammateReplyGap } from './teammate-reply-gap.js';
-import { readReceipts, recordDelivery, type MessageReceipts } from '../leader/delivery-receipts.js';
+import { readReceiptsDetailed, recordDelivery, type DeliveryReceiptCoverage, type MessageReceipts } from '../leader/delivery-receipts.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { linkSync, lstatSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
@@ -131,6 +131,11 @@ export interface OwnerCommsStatus {
   undeliveredReplies: number | null;
   /** Additive: live messages whose bus mirror still owes a post; null when the thread is unreadable. */
   pendingMirrors: number | null;
+  /** Additive: coverage of the bounded delivery-receipts tail read behind
+   * `undeliveredReplies` — `truncated`/`skipped` mean a reply's 'delivered'
+   * receipt may sit beyond the window or inside a damaged row, so the count
+   * rests on partial evidence; null when the thread is unreadable. */
+  receiptsCoverage: DeliveryReceiptCoverage | null;
 }
 
 function clock(options: OwnerThreadOptions): number {
@@ -787,8 +792,13 @@ export function ownerThreadViewPredicate(filter?: OwnerThreadReadFilter): (messa
  * list passed off as fact.
  */
 export function readOwnerThread(options: OwnerThreadOptions, limit = 200, filter?: OwnerThreadReadFilter):
-  | { schema: 'comms.owner-thread.v1'; threadId: typeof OWNER_THREAD_ID; messages: OwnerThreadMessage[]; receipts: OwnerThreadReceipts; awaitingReply: string[]; undeliveredReplies: string[]; matched: number; omitted: number }
-  | { schema: 'comms.owner-thread.v1'; threadId: typeof OWNER_THREAD_ID; messages: []; receipts: OwnerThreadReceipts; awaitingReply: null; undeliveredReplies: null; unavailable: true; matched: null; omitted: null } {
+  | { schema: 'comms.owner-thread.v1'; threadId: typeof OWNER_THREAD_ID; messages: OwnerThreadMessage[]; receipts: OwnerThreadReceipts; awaitingReply: string[]; undeliveredReplies: string[]; matched: number; omitted: number;
+      /** Coverage of the bounded delivery-receipts tail the `receipts` join
+       * and `undeliveredReplies` mark were folded from — `truncated`/`skipped`
+       * mean a 'delivered' receipt may sit beyond the window or inside a
+       * damaged row, so those fields rest on partial evidence. */
+      receiptsCoverage: DeliveryReceiptCoverage }
+  | { schema: 'comms.owner-thread.v1'; threadId: typeof OWNER_THREAD_ID; messages: []; receipts: OwnerThreadReceipts; awaitingReply: null; undeliveredReplies: null; unavailable: true; matched: null; omitted: null; receiptsCoverage: null } {
   const cap = Number.isSafeInteger(limit) && limit > 0 ? Math.min(limit, 200) : 200;
   const inView = ownerThreadViewPredicate(filter);
   try {
@@ -799,7 +809,8 @@ export function readOwnerThread(options: OwnerThreadOptions, limit = 200, filter
     // The undelivered mark is a standing read field like awaitingReply, so
     // the reply scan runs on every view — the same bounded receipt join
     // readOwnerCommsStatus pays — never only when the slice asks for it.
-    const undelivered = new Set(undeliveredReplyItems(state, options.runsDir).map(item => item.id));
+    const undeliveredRead = undeliveredReplyItems(state, options.runsDir);
+    const undelivered = new Set(undeliveredRead.items.map(item => item.id));
     // Marks follow the same effective slice as the messages — the shared
     // predicate plus whichever live-window slices are set — so a filtered
     // view never reports marks for rows it hid: an outbound-only
@@ -817,16 +828,27 @@ export function readOwnerThread(options: OwnerThreadOptions, limit = 200, filter
     const slice = state.messages.filter(inSlice);
     const matched = slice.length;
     const messages = slice.slice(-cap);
+    const receiptRead = readReceiptsDetailed(options.runsDir, messages.filter(m => m.direction === 'outbound').map(m => m.id));
+    // Two folds read the same bounded tail — the join over the shown
+    // outbound ids and the undelivered scan over every recorded reply — so
+    // the view's coverage is the worse of the two: either read vacuous on
+    // an empty id set still reports the other's partial window, never a
+    // complete verdict the marks did not earn.
+    const receiptsCoverage = {
+      truncated: receiptRead.truncated || undeliveredRead.coverage.truncated,
+      skipped: Math.max(receiptRead.skipped, undeliveredRead.coverage.skipped),
+    };
     return {
       schema: 'comms.owner-thread.v1', threadId: OWNER_THREAD_ID, messages,
-      receipts: readReceipts(options.runsDir, messages.filter(m => m.direction === 'outbound').map(m => m.id)),
+      receipts: receiptRead.receipts,
+      receiptsCoverage,
       awaitingReply: awaitingReplyMessages(state).filter(inSlice).map(message => message.id),
       undeliveredReplies: state.messages.filter(message => undelivered.has(message.id) && inSlice(message)).map(message => message.id),
       matched,
       omitted: matched - messages.length,
     };
   } catch {
-    return { schema: 'comms.owner-thread.v1', threadId: OWNER_THREAD_ID, messages: [], receipts: {}, awaitingReply: null, undeliveredReplies: null, unavailable: true, matched: null, omitted: null };
+    return { schema: 'comms.owner-thread.v1', threadId: OWNER_THREAD_ID, messages: [], receipts: {}, awaitingReply: null, undeliveredReplies: null, unavailable: true, matched: null, omitted: null, receiptsCoverage: null };
   }
 }
 
@@ -898,7 +920,12 @@ export interface OwnerUndeliveredReply {
 }
 
 export type OwnerUndeliveredReplies =
-  | { status: 'ok'; items: OwnerUndeliveredReply[] }
+  | { status: 'ok'; items: OwnerUndeliveredReply[];
+      /** Coverage of the bounded delivery-receipts tail the items were
+       * folded from — `truncated`/`skipped` mean a reply's 'delivered'
+       * receipt may sit beyond the window or inside a damaged row, so an
+       * item (or an absent one) is decided on partial evidence. */
+      receiptsCoverage: DeliveryReceiptCoverage }
   | { status: 'unavailable' };
 
 /**
@@ -911,13 +938,21 @@ export type OwnerUndeliveredReplies =
  * journal rotation, and a rotated or crashed-away row reads 'unknown',
  * never delivered. Hellos carry no `replyTo` and live notices are excluded
  * by `recordedReplies`: neither was a reply to a waiting owner message, and
- * their own receipts report their delivery. An unreadable thread
- * reports `unavailable` — never an empty list passed off as fact.
+ * their own receipts report their delivery. The receipt journal read is the
+ * same bounded tail every consumer shares, so the items come back with its
+ * `DeliveryReceiptCoverage`: on a truncated or damaged window an item is a
+ * maybe-false-positive — the 'delivered' receipt it lacks may sit beyond
+ * the bound — and the coverage says so rather than passing the fold off as
+ * the whole journal. A thread with no recorded replies never reads the
+ * journal at all: no receipt could change the answer, so the coverage is
+ * vacuously complete. An unreadable thread reports `unavailable` — never
+ * an empty list passed off as fact.
  */
-function undeliveredReplyItems(state: ThreadState, runsDir: string): OwnerUndeliveredReply[] {
+function undeliveredReplyItems(state: ThreadState, runsDir: string): { items: OwnerUndeliveredReply[]; coverage: DeliveryReceiptCoverage } {
   const replies = recordedReplies(state).filter(message => Array.isArray(message.fanout) && message.fanout.length > 0);
-  if (replies.length === 0) return [];
-  const receipts = readReceipts(runsDir, replies.map(message => message.id));
+  if (replies.length === 0) return { items: [], coverage: { truncated: false, skipped: 0 } };
+  const receiptRead = readReceiptsDetailed(runsDir, replies.map(message => message.id));
+  const receipts = receiptRead.receipts;
   const items: OwnerUndeliveredReply[] = [];
   for (const message of replies) {
     const channels = [...new Set(message.fanout!.filter(isOwnerChannel))];
@@ -940,7 +975,7 @@ function undeliveredReplyItems(state: ThreadState, runsDir: string): OwnerUndeli
       });
     }
   }
-  return items;
+  return { items, coverage: { truncated: receiptRead.truncated, skipped: receiptRead.skipped } };
 }
 
 /**
@@ -949,11 +984,16 @@ function undeliveredReplyItems(state: ThreadState, runsDir: string): OwnerUndeli
  * Resending the same text with `--reply-to <replyTo>` and
  * `--idempotency-key <idempotencyKey>` reproduces the reply identity —
  * explicit or derived key alike — and retries only the destinations still
- * unconfirmed.
+ * unconfirmed. `receiptsCoverage` reports the bounded delivery-receipts
+ * tail the items were folded from: on a truncated or damaged window an
+ * item is decided on partial evidence — the 'delivered' receipt it lacks
+ * may sit beyond the bound — so consumers can mark the list a floor of
+ * proven gaps rather than the whole ledger's verdict.
  */
 export function readOwnerUndeliveredReplies(options: { runsDir: string }): OwnerUndeliveredReplies {
   try {
-    return { status: 'ok', items: undeliveredReplyItems(readState(options), options.runsDir) };
+    const read = undeliveredReplyItems(readState(options), options.runsDir);
+    return { status: 'ok', items: read.items, receiptsCoverage: read.coverage };
   } catch {
     return { status: 'unavailable' };
   }
@@ -966,11 +1006,14 @@ export function readOwnerCommsStatus(options: OwnerThreadOptions): OwnerCommsSta
   let awaitingReply: number | null = null;
   let undeliveredReplies: number | null = null;
   let pendingMirrors: number | null = null;
+  let receiptsCoverage: DeliveryReceiptCoverage | null = null;
   try {
     const state = readState(options);
     messages = (state.base ?? 0) + state.messages.length;
     awaitingReply = awaitingReplyIds(state).length;
-    undeliveredReplies = undeliveredReplyItems(state, options.runsDir).length;
+    const undelivered = undeliveredReplyItems(state, options.runsDir);
+    undeliveredReplies = undelivered.items.length;
+    receiptsCoverage = undelivered.coverage;
     pendingMirrors = state.pendingMirror?.length ?? 0;
   } catch { /* unreadable thread: all counts stay null, never a fabricated 0 */ }
   return {
@@ -978,6 +1021,7 @@ export function readOwnerCommsStatus(options: OwnerThreadOptions): OwnerCommsSta
     claimKey: OWNER_THREAD_CLAIM_KEY,
     threadId: OWNER_THREAD_ID,
     kill, paused: hold, messages, awaitingReply, undeliveredReplies, pendingMirrors,
+    receiptsCoverage,
     adapters: listAdapterStatus(options.settings, kill, hold),
     replyGap: teammateReplyGapFromInbox(clock(options), options.runsDir),
   };

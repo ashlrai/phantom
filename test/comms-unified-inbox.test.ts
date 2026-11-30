@@ -1646,7 +1646,7 @@ describe('owner-delivery undelivered replies in the unified inbox', () => {
     expect(throwing.sources['owner-delivery']).toEqual({ state: 'unavailable', pending: null });
     const stubbed = await readUnifiedInbox({
       runsDir, busRoot, now: () => now,
-      readOwnerUndelivered: () => ({ status: 'ok', items: [
+      readOwnerUndelivered: () => ({ status: 'ok', receiptsCoverage: { truncated: false, skipped: 0 }, items: [
         { id: 'm7', idempotencyKey: 'reply-owner-07', replyTo: 'desktop-msg-0007',
           at: new Date(now - 60_000).toISOString(), text: 'stubbed answer',
           destinations: [{ channel: 'telegram' as const, state: 'unknown' as const, reason: null }] },
@@ -1666,6 +1666,25 @@ describe('owner-delivery undelivered replies in the unified inbox', () => {
     const guarded = stubbed.items.find(i => i.id === 'owner-delivery:m8')!;
     expect(guarded.act).toEqual(['phm comms thread']);
     expect(stubbed.sources['owner-delivery']).toEqual({ state: 'healthy', pending: 2 });
+  });
+
+  it('degrades the source when the receipt tail the items fold from is partial', async () => {
+    // A truncated or damaged delivery-receipts window means a listed
+    // destination's 'delivered' receipt may sit outside the window — the
+    // items still list (they are the proven gaps the window did show) but
+    // the source reports degraded, never a complete verdict.
+    for (const coverage of [{ truncated: true, skipped: 0 }, { truncated: false, skipped: 2 }]) {
+      const inbox = await readUnifiedInbox({
+        runsDir, busRoot, now: () => now,
+        readOwnerUndelivered: () => ({ status: 'ok', receiptsCoverage: coverage, items: [
+          { id: 'm9', idempotencyKey: 'reply-owner-09', replyTo: 'desktop-msg-0009',
+            at: new Date(now - 60_000).toISOString(), text: 'partial answer',
+            destinations: [{ channel: 'desktop' as const, state: 'unknown' as const, reason: null }] },
+        ] }),
+      });
+      expect(inbox.sources['owner-delivery']).toEqual({ state: 'degraded', pending: 1 });
+      expect(inbox.items.filter(i => i.source === 'owner-delivery')).toHaveLength(1);
+    }
   });
 });
 
