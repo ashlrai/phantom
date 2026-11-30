@@ -2313,8 +2313,12 @@ There are two ways to launch backlog items:
   Scheduled launches need
   self-improvement switched on **and** the self-improvement gate open. So with
   the defaults Phantom starts at most 4 sessions a day on its own, and stops
-  when the estimate reaches the $40 reserve. The two jobs never overlap
-  themselves, and each distinct error is logged once.
+  when the estimate reaches the $40 reserve. A sibling hourly job scores
+  launched bets (`syncBetScoring`, the same cycle `phm bets score` runs): it
+  folds `metrics/bets.jsonl` first and only pays for the full loop collection
+  — `gh` reads, the installed-bundle probe, node and teammate sources — while
+  a bet is actually launched, so the common tick is one small file read. The
+  jobs never overlap themselves, and each distinct error is logged once.
 
 ---
 
