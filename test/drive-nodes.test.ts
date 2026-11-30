@@ -1433,10 +1433,16 @@ describe('result: read-only owner-scoped outcome', () => {
       expect(out).not.toContain('connectivity ping');
       const lease = `--job task-job --node worker --session ${session} --token ${claim.token} --leader-token ${claim.leaderToken}`;
       expect(out).toContain(`Run: phm node renew ${lease}`);
+      // The lease line names the keep-alive form: a job longer than the
+      // 30-second claim needs `renew --watch`, which also carries the session.
+      expect(out).toContain('add --watch to the renew command below');
       expect(out).toContain(`Done? Run: phm node complete ${lease} --result <text>`);
       // The hand-back verb is named too: a runner that cannot do the job must
       // not have to discover `release` in the guide while the lease ticks down.
       expect(out).toContain(`Cannot run it? Run: phm node release ${lease} (add --decline if this node can never run it)`);
+      // Real work outlives the 30-second lease, so the pull names the
+      // keep-alive renew form — a one-shot renew alone loses the claim mid-run.
+      expect(out).toContain(`Work taking over 30 seconds? Keep the lease and this session alive in a spare terminal: phm node renew ${lease} --watch`);
       // A second pull finds no new job but names the claim this session still
       // holds — "no job" must not read as an idle node.
       lines.length = 0;
@@ -1462,6 +1468,9 @@ describe('result: read-only owner-scoped outcome', () => {
       // The ping still completes through the same lease verbs as real work.
       expect(out).toContain('Done? Run: phm node complete');
       expect(out).toContain('Cannot run it? Run: phm node release');
+      // A connectivity ping finishes inside the lease window, so the
+      // keep-alive renew hint does not apply to it.
+      expect(out).not.toContain('--watch');
     } finally { vi.restoreAllMocks(); }
   });
 });
