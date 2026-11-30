@@ -47,6 +47,8 @@ test('pool dispatch prefers measured free slots and shares one host budget acros
   expect(f.run('pull', ['--node', sibling.nodeId, '--session', String(sibling.session)])).toMatchObject({
     pulled: true, job: { id: 'j1' },
   });
+  expect(projectFleetAwareness(f.state, f.now()).hosts.find(h => h.hostId === 'mbp'))
+    .toMatchObject({ slots: 3, running: 2, freeSlots: 1 });
 });
 
 test('unknown, stale, future and expired reports never become pool capacity; exact two-interval boundary is fresh', () => {
