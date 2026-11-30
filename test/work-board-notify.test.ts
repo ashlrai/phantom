@@ -105,8 +105,8 @@ describe('planNotifications', () => {
       evidence: { asOf: AT, source: 'bus-reply:rb-2', pr: 4321, head: 'fakeheadsha' } });
     const plan = planNotifications([blocked, verified], new Set());
     expect(plan.notices.map(n => n.text)).toEqual([
-      `BLOCKED req-fake-1 as of ${AT} — fake-dep-123 (source: bus-reply:rb-1)`,
-      `VERIFIED req-fake-2 as of ${AT} — PR #4321 head fakeheadsha (source: bus-reply:rb-2)`]);
+      `BLOCKED req-fake-1 as of ${AT} — fake-dep-123 (evidence date: unknown; evidence source: unknown) (source: bus-reply:rb-1)`,
+      `VERIFIED req-fake-2 as of ${AT} — PR #4321 head fakeheadsha (evidence date: unknown; evidence source: unknown) (source: bus-reply:rb-2)`]);
   });
 
   it('never posts RUNNING or RECEIVED transitions', () => {
@@ -322,6 +322,15 @@ describe('boardNoticeText', () => {
     expect(boardNoticeText('VERIFIED', 'req-fake-9', '2026-11-14T01:00:00.000Z', 'PR #5555', 'bus-reply:rb-1'))
       .toBe('VERIFIED req-fake-9 as of 2026-11-14T01:00:00.000Z — PR #5555 (source: bus-reply:rb-1)');
   });
+
+  it('redacts the evidence source before truncation cuts through the value', () => {
+    const prefix = 'fake '.repeat(22);
+    const notice = boardNoticeText('BLOCKED', 'req-fake-1', AT, 'fake dependency', 'fake-source', {
+      evidenceAt: AT, evidenceSource: `${prefix}token=fake-fake-fake`,
+    });
+    expect(notice).toContain(`evidence source: ${prefix}token=[RED`);
+    expect(notice).not.toContain('token=fake');
+  });
 });
 
 const TTL = 10_000_000;
@@ -383,7 +392,9 @@ describe('cmdFleetBoardNotify on real durable stores', { timeout: 60_000 }, () =
     const notice = slack.mock.calls[0]![0] as BoardNotice;
     expect(notice.sourceChannel).toBe('slack');
     expect(notice.sourceThread).toBe(TS_A);
-    expect(notice.text).toBe(`BLOCKED slack-order-1 as of ${new Date(now).toISOString()} — fake-dep-123 (source: bus-reply:fake-blocked-reply)`);
+    const recordedAt = new Date(now).toISOString();
+    expect(notice.text).toBe(`BLOCKED slack-order-1 as of ${recordedAt} — fake-dep-123 `
+      + `(evidence date: ${recordedAt}; evidence source: bus-reply:fake-blocked-reply) (source: bus-reply:fake-blocked-reply)`);
 
     // Third pass: no transition, nothing sent.
     expect(await cmdFleetBoardNotify(['--root', root, '--state-dir', dir, '--json'], { senders: { slack }, now: () => now })).toBe(0);
@@ -454,11 +465,11 @@ describe('cmdFleetBoardNotify on real durable stores', { timeout: 60_000 }, () =
     expect(postBusReply('slack-order-7', 'fake-blocked-7', { blocked: { dependency: 'fake-dep-7' } },
       { root, now: () => now }).outcome).toBe('posted');
 
-    // A refusing sender: the send fails, the pass still exits 0, the
-    // outcome is journaled, and sent.jsonl records nothing for it.
+    // A refusing sender leaves the notification pending and journals the
+    // failure. sent.jsonl records nothing for it.
     const slack = vi.fn().mockResolvedValue({ status: 'refused', reason: 'unmapped-channel' });
-    expect(await cmdFleetBoardNotify(['--root', root, '--state-dir', dir, '--json'], { senders: { slack }, now: () => now })).toBe(0);
-    expect(lastJson(log)).toMatchObject({ status: 'completed', sent: 0, attemptJournal: 'ok' });
+    expect(await cmdFleetBoardNotify(['--root', root, '--state-dir', dir, '--json'], { senders: { slack }, now: () => now })).toBe(1);
+    expect(lastJson(log)).toMatchObject({ status: 'notifications-pending', sent: 0, pending: 1, attemptJournal: 'ok' });
     const readRows = () => readFileSync(attemptsPath, 'utf8').trim().split('\n').map(l => JSON.parse(l) as Record<string, unknown>);
     expect(readRows()).toHaveLength(1);
     expect(readRows()[0]).toMatchObject({
@@ -469,7 +480,7 @@ describe('cmdFleetBoardNotify on real durable stores', { timeout: 60_000 }, () =
 
     // The failed send stays pending: the next pass retries and journals again.
     now += 60_000;
-    expect(await cmdFleetBoardNotify(['--root', root, '--state-dir', dir, '--json'], { senders: { slack }, now: () => now })).toBe(0);
+    expect(await cmdFleetBoardNotify(['--root', root, '--state-dir', dir, '--json'], { senders: { slack }, now: () => now })).toBe(1);
     expect(readRows()).toHaveLength(2);
     expect(readRows()[1]).toMatchObject({ stage: 'send', outcome: 'refused', itemId: 'slack-order-7' });
 

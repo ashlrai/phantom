@@ -162,7 +162,7 @@ export interface BoardNotice {
   detail: string;
   /** Evidence source label, e.g. `claim:<receipt>` or `bus-reply:<id>`. */
   source: string;
-  /** `<STATE> <itemId> as of <ISO> — <detail> (source: <source>)`. */
+  /** One line with state, as-of time, detail, outcome provenance and source. */
   text: string;
   sourceChannel: string;
   sourceThread: string | null;
@@ -286,7 +286,8 @@ function transitionDeltaMaterial(t: BoardTransition): string | null {
 /** Compose the single-line thread message; the whole line is scrubbed so
  * a secret-looking substring in untrusted evidence can never ride out. */
 export function boardNoticeText(state: BoardNotifyState, itemId: string, asOf: string, detail: string, source: string,
-  evidenceAt?: string, evidenceSource?: string): string {
+  outcome?: Pick<BoardTransitionEvidence, 'evidenceAt' | 'evidenceSource'>): string {
+  const evidenceAt = outcome?.evidenceAt;
   const date = typeof evidenceAt === 'string' ? evidenceAt.trim() : '';
   // Require an explicit ISO timestamp and reject impossible calendar dates.
   const match = /^(\d{4}-\d{2}-\d{2})T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})$/.exec(date);
@@ -294,7 +295,13 @@ export function boardNoticeText(state: BoardNotifyState, itemId: string, asOf: s
   const validDay = day !== undefined && !Number.isNaN(Date.parse(`${day}T00:00:00Z`))
     && new Date(`${day}T00:00:00Z`).toISOString().startsWith(day);
   const validDate = validDay && !Number.isNaN(Date.parse(date));
-  const provenance = state === 'ASSIGNED' ? '' : ` (evidence date: ${validDate ? field(date, 40) : 'unknown'}; evidence source: ${field(evidenceSource ?? '', 120) || 'unknown'})`;
+  let provenance = '';
+  if (state !== 'ASSIGNED' && outcome !== undefined) {
+    const evidenceSource = typeof outcome.evidenceSource === 'string'
+      ? field(scrubSecrets(outcome.evidenceSource), 120)
+      : '';
+    provenance = ` (evidence date: ${validDate ? field(date, 40) : 'unknown'}; evidence source: ${evidenceSource || 'unknown'})`;
+  }
   return scrubSecrets(`${state} ${field(itemId, 80)} as of ${field(asOf, 40)} — ${detail}${provenance} (source: ${field(source, 120)})`);
 }
 
@@ -393,7 +400,7 @@ export function planNotifications(
     notices.push({
       itemId: t.itemId, state, asOf: t.evidence.asOf, delta, detail: text,
       source: t.evidence.source,
-      text: boardNoticeText(state, t.itemId, t.evidence.asOf, text, t.evidence.source, t.evidence.evidenceAt, t.evidence.evidenceSource),
+      text: boardNoticeText(state, t.itemId, t.evidence.asOf, text, t.evidence.source, t.evidence),
       sourceChannel: t.sourceChannel, sourceThread: t.sourceThread,
     });
   }

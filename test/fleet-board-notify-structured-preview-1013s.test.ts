@@ -32,9 +32,11 @@ it('previews receipt-backed notices without writing or sending, including on fir
     for (const killed of [false, true]) {
       const report = await run(killed);
       expect(report).toMatchObject({ status: 'dry-run', baselined: true, killed, planned: 1, dropped: [] });
+      const recordedAt = new Date(now).toISOString();
       expect(report.notices).toEqual([{ itemId: 'fake-item', state: 'BLOCKED', sourceChannel: 'slack',
-        sourceThread: thread, asOf: new Date(now).toISOString(), source: 'bus-reply:fake-reply',
-        detail: 'fake-dependency', text: `BLOCKED fake-item as of ${new Date(now).toISOString()} — fake-dependency (source: bus-reply:fake-reply)` }]);
+        sourceThread: thread, asOf: recordedAt, source: 'bus-reply:fake-reply',
+        detail: 'fake-dependency', text: `BLOCKED fake-item as of ${recordedAt} — fake-dependency `
+          + `(evidence date: ${recordedAt}; evidence source: bus-reply:fake-reply) (source: bus-reply:fake-reply)` }]);
       expect(report.lines).toContain(`would-post [slack ${thread}] ${report.notices[0].text}`);
     }
     expect(readdirSync(dir)).toEqual([]);
