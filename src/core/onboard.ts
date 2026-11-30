@@ -24,6 +24,7 @@ import { listLocalModels, ollamaInstalled } from './run/model-manager.js';
 import { detectEditors, wireEditor } from './integrations/editors.js';
 import { getPhantomStatus } from './phantom.js';
 import { runDoctor, prewarmDoctor } from './doctor.js';
+import { findDoctorExecutable } from '../doctor/executable.js';
 
 // Modules only needed by the extended setup/status surfaces load lazily inside
 // their step functions. onboard() itself keeps this file's static graph to a
@@ -132,7 +133,14 @@ async function stepEditors(opts: { wire: boolean }): Promise<OnboardStep> {
  * source bin/ashlr file can be resolved from this module's location. Never
  * modifies shell profiles. If the source cannot be resolved → manual guidance.
  */
-async function stepSymlink(): Promise<OnboardStep> {
+export async function stepSymlink(): Promise<OnboardStep> {
+  const installed = findDoctorExecutable('phm') ?? findDoctorExecutable('ashlr');
+  if (installed) return step('symlink', 'ok', `CLI present on PATH: ${installed}`);
+  if (process.platform === 'win32') {
+    // npm creates native .cmd/.ps1 shims without requiring symlink privileges.
+    return step('symlink', 'manual',
+      'CLI not found on PATH. Run: npm install -g @ashlr/phantom, then reopen PowerShell.');
+  }
   const localBin = join(homedir(), '.local', 'bin');
   const names = ['phm', 'ashlr'] as const;
 
@@ -176,7 +184,7 @@ async function stepSymlink(): Promise<OnboardStep> {
     return step(
       'symlink',
       'manual',
-      `Could not link ${failed}. Run: ./install.sh  (from a clone of github.com/ashlrai/phantom)`,
+      `Could not link ${failed}. Run: ./install.sh  (from a clone of github.com/ashlrai/phantom), or npm install -g @ashlr/phantom`,
     );
   }
   if (missing.length > 0) {
@@ -732,7 +740,7 @@ export async function onboard(
     nextSteps.push('Wire your editor: ashlr init --wire');
   }
   if (symlinkStep.status === 'manual') {
-    nextSteps.push('Install the CLI on PATH: ./install.sh  (from a clone of github.com/ashlrai/phantom)');
+    nextSteps.push('Install the CLI on PATH: ./install.sh  (from a clone of github.com/ashlrai/phantom), or npm install -g @ashlr/phantom');
   }
   // Surface doctor guidance for any remaining issues (blocking or advisory) —
   // doctorStep is 'manual' on a blocking fail and 'detected' when there are
