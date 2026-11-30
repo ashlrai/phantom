@@ -58,6 +58,7 @@
  */
 import type { EffectivePolicy, LedgerAppendInput, LedgerAppendResult } from '../authority/types.js';
 import type { BacklogClaimTask } from '../cloud/backlog.js';
+import { backlogInputsKey } from '../cloud/backlog-inputs.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import type { BudgetPolicy } from '../routing/types.js';
 import type { AshlrConfig } from '../types.js';
@@ -330,7 +331,7 @@ export async function runDevinFleetTick(depsIn?: Partial<DevinFleetTickDeps>): P
       return { outcome: 'held', code: 'ledger', reason: `the launch was not recorded (${intent.reason}), so it did not happen`, repo, itemId: item.id, taskId: null };
     }
     lastLedgeredHold = null;
-    const response = await deps.launch({ repo, title: item.title, prompt: devinFleetPrompt(item), origin: 'fleet', backlogItemId: item.id });
+    const response = await deps.launch({ repo, title: item.title, prompt: devinFleetPrompt(item), origin: 'fleet', backlogItemId: item.id, backlogInputs: backlogInputsKey(item) });
     if (response.ok && response.task) {
       note(deps, policy, repo, 'devin:fleet-launched', `Devin task ${response.task.id} launched on ${repo} for backlog item ${item.id}.`);
       return { outcome: 'launched', code: 'launched', reason: `launched ${response.task.id}`, repo, itemId: item.id, taskId: response.task.id };

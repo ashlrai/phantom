@@ -28,6 +28,7 @@ import {
   CLOUD_TASK_SCHEMA_VERSION,
 } from './types.js';
 import { readCloudBacklog, nextBacklogItem, type BacklogClaimTask } from './backlog.js';
+import { backlogInputsKey, validBacklogInputs } from './backlog-inputs.js';
 import { checkDoneWhen, type DoneChecker } from './backlog-done.js';
 import { listDevinTasks } from '../devin/store.js';
 import { cloudBudgetView } from './budget.js';
@@ -58,6 +59,7 @@ export interface CloudServiceDeps {
 export type CloudInternalLaunch = Omit<CloudLaunchRequest, 'origin'> & {
   origin: 'leader' | 'self-improve';
   backlogItemId?: string | null;
+  backlogInputs?: string | null;
   needsYouId?: string | null;
 };
 
@@ -134,6 +136,7 @@ async function launchWithGate(req: CloudLaunchRequest | CloudInternalLaunch, gat
   if (givenBase !== '' && !isSafeBranchName(givenBase)) return refusal(`"${givenBase.slice(0, 80)}" isn't a branch name the cloud lane accepts.`);
   const internal = req as Partial<CloudInternalLaunch>;
   const backlogItemId = typeof internal.backlogItemId === 'string' && REF_ID_RE.test(internal.backlogItemId) ? internal.backlogItemId : null;
+  const backlogInputs = backlogItemId ? validBacklogInputs(internal.backlogInputs) : null;
   const needsYouId = typeof internal.needsYouId === 'string' && REF_ID_RE.test(internal.needsYouId) ? internal.needsYouId : null;
   // Resolved before the gate so no await separates the gate from the queued write.
   const baseBranch = givenBase !== '' ? givenBase : (await defaultBranchOf(repo, deps)) ?? FALLBACK_BASE_BRANCH;
@@ -177,6 +180,7 @@ async function launchWithGate(req: CloudLaunchRequest | CloudInternalLaunch, gat
     report: null,
     estimatedCostUsd: budget.estimatedCostPerSessionUsd,
     backlogItemId,
+    ...(backlogInputs ? { backlogInputs } : {}),
     needsYouId,
     ...(playbook.ref ? { playbookRef: playbook.ref } : {}),
   };
@@ -271,6 +275,7 @@ export async function runSelfImprove(opts: { count?: number; auto: boolean }, de
       prompt: item.prompt,
       origin: 'self-improve',
       backlogItemId: item.id,
+      backlogInputs: backlogInputsKey(item),
     }, opts?.auto ? 'self-improve' : 'launch', deps);
     if (res.ok && res.task) {
       launched.push(res.task);

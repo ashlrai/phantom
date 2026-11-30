@@ -2,7 +2,8 @@
  * Self-improvement backlog (unit C1): built-in items (improvement-backlog.ts)
  * plus operator/Leader items at `<cloudHome>/backlog.json`. An item is
  * "claimed" by its newest task; it becomes available again 3 days after
- * that task ends closed/failed/expired, never after merged or a "no-change" report.
+ * that task ends closed/failed/expired, never after merged. A "no-change" report
+ * (an empty outcome) holds the item until its inputs change (backlog-inputs.ts).
  *
  * File: `{ "v": 1, "items": CloudBacklogItem[] }`, 0600, at most
  * CLOUD_BACKLOG_MAX_USER_ITEMS items. Readers validate every item and skip
@@ -12,6 +13,7 @@ import { join } from 'node:path';
 
 import { kindLeverage, kindOf, readLedger, scoreOutcomes, validateMetricSpec, type MetricSpec } from '../improve/outcomes.js';
 import { writePrivateFileAtomic } from '../verse/preferences.js';
+import { backlogInputsKey, validBacklogInputs } from './backlog-inputs.js';
 import { BUILTIN_IMPROVEMENT_BACKLOG } from './improvement-backlog.js';
 import { cloudHome, ensureCloudDirectory, listCloudTasks, readCloudJsonFile } from './store.js';
 import {
@@ -129,7 +131,7 @@ interface Claim {
  * Devin session is working on is never also handed to a cloud session, and
  * the reverse.
  */
-export type BacklogClaimTask = Pick<CloudTaskV1, 'id' | 'backlogItemId' | 'createdAt' | 'updatedAt'> & Partial<Pick<CloudTaskV1, 'report'>> & {
+export type BacklogClaimTask = Pick<CloudTaskV1, 'id' | 'backlogItemId' | 'createdAt' | 'updatedAt'> & Partial<Pick<CloudTaskV1, 'report' | 'backlogInputs'>> & {
   /** A cloud state, or Devin's extra in-progress `blocked` (waiting for Mason). */
   state: CloudTaskState | 'blocked';
 };
@@ -149,9 +151,20 @@ function claimOf(item: CloudBacklogItem, task: BacklogClaimTask | undefined, now
   if (!task) return { claimedBy: null, lastState: null };
   // A Devin session waiting for Mason is still in progress.
   const state: CloudTaskState = task.state === 'blocked' ? 'running' : task.state;
-  // A session that reported "no-change" found the work already done; closing
-  // its empty PR must not put the item back in rotation every few days.
-  if (RETRYABLE.includes(state) && task.report?.status !== 'no-change') {
+  // An empty outcome: the session reported "no-change", so the work was
+  // already done or its premise was wrong. Launching the same item again
+  // repeats the empty result, so the claim holds — whether the PR closed or
+  // merged, and however often a producer re-asserts the item — until the
+  // item's inputs differ from the ones the session ran on. A task stamped
+  // before launches recorded inputs keeps the claim for good. A later
+  // failed/closed/expired attempt is the newest task and retries on the
+  // normal clock instead, so a failure never wedges the item.
+  if (task.report?.status === 'no-change' && (RETRYABLE.includes(state) || state === 'merged')) {
+    const ran = validBacklogInputs(task.backlogInputs);
+    const changed = ran !== null && ran !== backlogInputsKey(item);
+    return { claimedBy: changed ? null : task.id, lastState: state };
+  }
+  if (RETRYABLE.includes(state)) {
     // updatedAt is when the task last changed — for a terminal task, when it ended.
     const endedAt = Date.parse(task.updatedAt);
     const released = Number.isFinite(endedAt) && nowMs - endedAt >= CLOUD_BACKLOG_RETRY_MS;
