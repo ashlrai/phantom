@@ -316,3 +316,15 @@ describe('node store path honesty under a relocated ASHLR_HOME', () => {
     expect(lines.at(-1)).toContain('~/.ashlr/node-bridge.json');
   });
 });
+
+describe('node bridge store-state error honesty', () => {
+  it('bridge names the node store file on state failures, not the bridge config', async () => {
+    deps.bridge.mockImplementation(() => { throw new Error('Corrupt drive nodes state'); });
+    const lines = capture();
+    expect(await cmdNodeBridge(['--json'])).toBe(1);
+    const out = lastJson(lines);
+    expect(out.error.message).toBe('Corrupt drive nodes state');
+    expect(out.error.fix).toContain('nodes.json failed its integrity checks');
+    expect(out.error.fix).not.toContain('node-bridge.json');
+  });
+});

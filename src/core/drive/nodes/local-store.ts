@@ -40,6 +40,7 @@ export class LocalNodesStore implements NodesStore {
         } catch {
           // Content that is not a nodes state is a corrupt file, not bad
           // flags: name it so callers never point the operator at --caps.
+          // JSON.parse's own message is dropped — it can quote file bytes.
           throw new Error('Drive nodes state file is corrupt');
         }
       } catch (error) {

@@ -54,11 +54,25 @@ export async function cmdNodeBridge(args: string[]): Promise<number> {
   } catch (error) {
     // Store and privacy messages in this stack are fixed operator-facing
     // strings; anything else stays masked, as in the node fleet verbs.
-    const operatorMessage = /^(?:Invalid |Drive |(?:Universe|Private) storage|Unsafe drive|Cannot create filesystem root)/;
+    const operatorMessage = /^(?:Invalid |Drive |(?:Universe|Private) storage|Unsafe drive|Cannot create filesystem root|Corrupt drive)/;
     const message = error instanceof Error && operatorMessage.test(error.message)
       ? error.message : 'Node bridge unavailable or misconfigured.';
+    // The local bridge reads the same nodes store as the fleet verbs; a
+    // state-file failure names that file, not the bridge config.
+    const storeState = message === 'Drive nodes state file is corrupt'
+      || /^(?:Unsafe drive nodes state|Corrupt drive nodes state|Invalid drive nodes state|Drive nodes state capacity exceeded)$/.test(message);
+    let nodesFile = '~/.ashlr/nodes/nodes.json';
+    try {
+      const { ashlrHomePath } = await import('../core/cloud/store.js');
+      nodesFile = `${ashlrHomePath('nodes')}/nodes.json`;
+    } catch { /* documented default when home resolution itself fails */ }
+    const fix = message === 'Drive nodes state file is corrupt'
+      ? `The registry file ${nodesFile} is corrupt and cannot be read. To start a fresh registry — queued jobs and live sessions are lost — move that file aside and retry.`
+      : storeState
+        ? `The node store file ${nodesFile} failed its integrity checks — unsafe file, damaged JSON, invalid state, or over the 16 MiB bound. Inspect it; if it cannot be repaired, move it aside and rejoin — the store never resets its records on its own.`
+        : `Check ${await bridgeConfigLabel()} and the node pool config.`;
     if (json) console.log(JSON.stringify({ schemaVersion: 1, command: 'bridge',
-      error: { code: 'error', message, fix: `Check ${await bridgeConfigLabel()} and the node pool config.` } }));
+      error: { code: 'error', message, fix } }));
     else console.error(message);
     return 1;
   }
