@@ -1608,6 +1608,18 @@ describe('phm agents bus (unified)', () => {
       .toMatchObject({ code: 1, json: { status: 'invalid' } });
     expect(await run(['post', '--from', 'atlas', '--to', 'group:release:general', '--text', 'x']))
       .toMatchObject({ code: 1, json: { status: 'invalid' } });
+    for (const to of ['bus.dead-letter', 'Bus.Dead-Letter']) {
+      expect(await run(['post', '--from', 'atlas', '--to', to, '--text', 'x', '--id', `dl-${to}`]))
+        .toMatchObject({ code: 1, json: { status: 'invalid' } });
+    }
+    expect(await run(['work', 'post', '--from', 'atlas', '--job', 'RQ-DL', '--title', 'x', '--repo', 'a/b',
+      '--to', 'bus.dead-letter', '--id', 'dl-wpost']))
+      .toMatchObject({ code: 1, json: { status: 'invalid' } });
+    expect(await run(['work', 'status', '--from', 'atlas', '--job', 'RQ-DL', '--status', 'done',
+      '--to', 'bus.dead-letter', '--id', 'dl-wst']))
+      .toMatchObject({ code: 1, json: { status: 'invalid' } });
+    // Nothing reached the store as a dead letter.
+    expect((await run(['dead-letters'])).json).toMatchObject({ status: 'ok', letters: [], matched: 0 });
     expect(await run(['post', '--from', 'atlas', '--to', 'fleet.mesh', '--text', 'x', '--kind', 'work.post']))
       .toMatchObject({ code: 2 });
     // The posted envelopes are readable by id with their v2 bodies.
