@@ -246,6 +246,22 @@ const NON_UNIT_TEST_FILES = new Set([...REAL_IO_TEST_FILES, ...SERIAL_CPU_TEST_F
 const MAX_CHANGED_UNIT_TESTS = 25;
 
 /**
+ * The vitest web lane's own changed suites — `.test.{ts,tsx}` files under
+ * `src/web-ui/` and `desktop/`, the include globs vitest.config.web.ts's
+ * console, transcript and desktop projects collect (the same WEB_TEST
+ * shape .github/scripts/ci-fast-select.mjs uses). They are the only
+ * changed test files outside `test/` verify-changed can execute itself:
+ * they run under jsdom through the same `scripts/test-ci.mjs` wrapper
+ * with `--config vitest.config.web.ts`, which prepush-gate and
+ * ci-fast-run already invoke for the fast gate's `web` bucket. A changed
+ * web source file's colocated suite stays with Merge Gate's
+ * related-test selection, exactly like the unit lane's.
+ */
+const WEB_TEST_FILE = /^(?:src\/web-ui|desktop)\/(?:[^/]+\/)*[^/]+\.test\.(?:ts|tsx)$/;
+/** Changed web suites run per invocation; beyond the cap Merge Gate's web related-test selection covers the rest. */
+const MAX_CHANGED_WEB_TESTS = 25;
+
+/**
  * scripts/check-verse-sync-io.mjs scans every *-api.ts under
  * src/core/verse/ plus its own regexes and allow rules, so only a route
  * file or the checker itself can move its verdict.
@@ -421,6 +437,13 @@ export function selectChangedFiles(changedPaths, existingPaths) {
     // node:test contract lane). Deletions carry no file to run.
     changedUnitTestFiles: changed.filter((path) =>
       existing.has(path) && UNIT_TEST_FILE.test(path) && !NON_UNIT_TEST_FILES.has(path)),
+    // The web lane's own changed suites — `.test.{ts,tsx}` under
+    // `src/web-ui/` and `desktop/` — are the same kind of fast, hermetic
+    // changed-suite verdict the unit step gives `test/`: vitest.config.web.ts
+    // runs them under jsdom through the same test-ci wrapper with
+    // `--config`. Deletions carry no file to run.
+    changedWebTestFiles: changed.filter((path) =>
+      existing.has(path) && WEB_TEST_FILE.test(path)),
     // examples/ (minus the self-toolchained universe-site subtree) and
     // benchmarks/ are the remaining authored TypeScript no check
     // type-checked: ESLint lints changed files but cannot type-check,
@@ -4285,6 +4308,23 @@ async function main() {
       }
       if (!run('changed unit tests', 'scripts/test-ci.mjs', runFiles, 600)) {
         console.error('A changed vitest unit-lane suite failed — the same hermetic runner Merge Gate uses for the related-test step.');
+      }
+    }
+  }
+  if (selection.changedWebTestFiles.length === 0) {
+    console.log('PASS changed web tests skipped: no changed web-lane suite');
+  } else {
+    const vitest = vitestPreflight(root);
+    if (!vitest.ok) {
+      console.log(`SKIP changed web tests: ${vitest.reason}; Merge Gate runs them on CI`);
+    } else {
+      const webFiles = selection.changedWebTestFiles;
+      const runFiles = webFiles.slice(0, MAX_CHANGED_WEB_TESTS);
+      if (webFiles.length > runFiles.length) {
+        console.log(`WARN changed web tests: running first ${runFiles.length} of ${webFiles.length}; the rest stay with Merge Gate's web related-test selection`);
+      }
+      if (!run('changed web tests', 'scripts/test-ci.mjs', ['--config', 'vitest.config.web.ts', ...runFiles], 600)) {
+        console.error('A changed web-lane suite failed — the same hermetic runner Merge Gate uses for the web related-test step.');
       }
     }
   }
