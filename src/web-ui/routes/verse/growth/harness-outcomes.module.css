@@ -1,0 +1,33 @@
+/* Tokens only: style-scan-310 bans raw hex colours and px font sizes here. */
+.table {
+  width: 100%;
+  margin-top: var(--space-3);
+  border-collapse: collapse;
+  font-size: var(--text-2xs-size);
+  line-height: var(--text-2xs-line);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+}
+
+.caption {
+  text-align: left;
+  color: var(--text-tertiary);
+  padding-bottom: var(--space-1);
+}
+
+.table th,
+.table td {
+  padding: var(--space-1) var(--space-2);
+  text-align: right;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.table th:first-child {
+  text-align: left;
+  font-weight: var(--font-weight-semibold);
+}
+
+.table thead th {
+  color: var(--text-tertiary);
+  font-weight: var(--font-weight-regular, 400);
+}

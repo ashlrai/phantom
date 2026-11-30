@@ -1,11 +1,13 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DriveNodes, LocalNodesStore, type NodesState, type NodesStore } from '../src/core/drive/nodes/index.js';
 import { probeLocalAuth } from '../src/core/drive/nodes/auth-probe.js';
 import { emptyState, parseState } from '../src/core/drive/nodes/state.js';
+import { localPhmVersion, versionCap } from '../src/core/drive/nodes/phm-version.js';
 import { cmdNode } from '../src/cli/node.js';
+import { cmdNodeFleet } from '../src/cli/node-fleet.js';
 
 class MemoryStore implements NodesStore {
   state = emptyState();
@@ -16,6 +18,19 @@ class MemoryStore implements NodesStore {
     return structuredClone(result);
   }
 }
+
+// A bare `phm node beat` now measures this machine's capacity and host stats
+// the way `beat --watch` does each pass. These suites assert routing and
+// envelopes, not the measured sample, so the beatSample seam returns one fixed
+// honest sample — deterministic, and it keeps the real sysctl/vm_stat/df
+// probes out of the suite.
+const BEAT_SAMPLE = {
+  measure: () => ({ ramBytes: 16 * 1024 ** 3, slots: 4, held: null }),
+  hostStats: () => ({ sampledAtMs: 1_000, uptimeSeconds: 1, load: [1, 1, 1],
+    ramTotal: 16 * 1024 ** 3, ramUsed: 8 * 1024 ** 3, diskFree: 100 * 1024 ** 3, cores: [] }),
+  now: () => 1_000_000,
+  host: () => 'test-host',
+};
 
 function fixture() {
   let now = 1_000;
@@ -63,12 +78,188 @@ describe('node router', () => {
     expect(f.box.plan()[0]!.nodeId).toBe('n');
   });
 
+  it('the gh-auth fix prints a runnable beat command naming the blocked node', () => {
+    const f = fixture();
+    const s = f.box.join('n', { owners: ['o'], caps: ['gh'] })!;
+    f.box.enqueue('j', { owner: 'o', requires: ['gh'] });
+    // `phm node beat --probe-auth` alone is a missing-flag error: the fix must
+    // carry the node id and live session so a first-run operator or agent can
+    // run it verbatim. One --probe-auth beat sticks — later beats only
+    // overwrite auth when they carry it.
+    const fix = f.box.plan()[0]!.fix!;
+    expect(fix).toContain('gh auth login');
+    expect(fix).toContain(`phm node beat --node n --session ${s.session} --probe-auth`);
+    // The printed command is the real fix: running that beat routes the job.
+    f.box.heartbeat(s, { auth: 'ok' });
+    expect(f.box.plan()[0]).toMatchObject({ jobId: 'j', nodeId: 'n' });
+  });
+
   it('skips expired nodes and tells the operator how to add one', () => {
     const f = fixture();
     f.box.join('n', { owners: ['o'] });
     f.box.enqueue('j', { owner: 'o' });
     f.advance(100);
     expect(f.box.plan()[0]).toMatchObject({ nodeId: null, fix: expect.stringContaining('phm node join') });
+  });
+
+  it('the no-node fix prints the shortest runnable join, naming the caps the job needs', () => {
+    const f = fixture();
+    f.box.enqueue('j-caps', { owner: 'o', requires: ['build', 'gh'] });
+    f.box.enqueue('j-plain', { owner: 'o' });
+    const plan = f.box.plan();
+    expect(plan.find(r => r.jobId === 'j-caps')).toMatchObject({ nodeId: null,
+      fix: "No live node belongs to owner 'o'. Run: phm node join --owner o --caps build,gh" });
+    expect(plan.find(r => r.jobId === 'j-plain')).toMatchObject({ nodeId: null,
+      fix: "No live node belongs to owner 'o'. Run: phm node join --owner o" });
+  });
+
+  it('names the gh-auth fix when a node advertises the cap but is unauthed', () => {
+    const f = fixture();
+    const a = f.box.join('node-a', { owners: ['acme'], caps: ['gh', 'build'] })!;
+    f.box.heartbeat(a, { auth: 'missing' });
+    f.mac.join('node-b', { owners: ['acme'], caps: ['build'] });
+    f.box.enqueue('job-1', { owner: 'acme', requires: ['gh'] });
+    const route = f.box.plan().find(r => r.jobId === 'job-1')!;
+    expect(route.nodeId).toBeNull();
+    // node-a does advertise gh: the fix is its missing auth, not a caps gap.
+    expect(route.fix).toContain('gh auth login');
+    expect(route.fix).toContain(`phm node beat --node node-a --session ${a.session} --probe-auth`);
+    expect(route.fix).not.toContain('advertises gh');
+  });
+
+  it('names the runnable auth fix over a capacity wait when nodes block differently', () => {
+    const f = fixture();
+    const a = f.box.join('node-a', { owners: ['acme'], caps: ['gh'] })!;
+    f.box.heartbeat(a, { auth: 'missing' });
+    const b = f.box.join('node-b', { owners: ['acme'], caps: ['gh'], slots: 1 })!;
+    const leader = f.box.heartbeat(b, { auth: 'ok' })!.leader!;
+    // node-b's only slot is busy; node-a passed every fence but auth and its
+    // room was never measured — it can sit idle with free slots, so the
+    // runnable auth fix outranks the "wait for work to finish" capacity fix.
+    f.box.enqueue('job-0', { owner: 'acme' });
+    expect(f.box.claim(leader, b, 'job-0')).not.toBeNull();
+    f.box.enqueue('job-1', { owner: 'acme', requires: ['gh'] });
+    const route = f.box.plan().find(r => r.jobId === 'job-1')!;
+    expect(route.nodeId).toBeNull();
+    expect(route.fix).toContain('gh auth login');
+    expect(route.fix).toContain(`phm node beat --node node-a --session ${a.session} --probe-auth`);
+    expect(route.fix).not.toContain('no free job slots');
+    // The printed fix is the real one: that beat routes the job to node-a.
+    f.box.heartbeat(a, { auth: 'ok' });
+    expect(f.box.plan().find(r => r.jobId === 'job-1')!.nodeId).toBe('node-a');
+  });
+
+  it('names the all-declined fix when the cap-ready node released the job unrun', () => {
+    const f = fixture();
+    const a = f.box.join('node-a', { owners: ['acme'], caps: ['gh'] })!;
+    const leader = f.box.heartbeat(a, { auth: 'ok' })!.leader!;
+    f.mac.join('node-b', { owners: ['acme'], caps: ['build'] });
+    f.box.enqueue('job-1', { owner: 'acme', requires: ['gh'] });
+    const claim = f.box.claim(leader, a, 'job-1')!;
+    expect(f.box.release(claim, true)).toBe(true);
+    const route = f.box.plan().find(r => r.jobId === 'job-1')!;
+    expect(route.nodeId).toBeNull();
+    // node-a advertises gh and declined: every eligible node released it unrun.
+    expect(route.fix).toContain('unrun');
+    expect(route.fix).not.toContain('advertises gh');
+    // Job ids are single-use, so the fix must say a NEW id — re-enqueueing
+    // this one is refused as a spec diff.
+    expect(route.fix).toContain('new job id');
+  });
+
+  it('keeps the caps fix when the declined node never advertised the required cap', () => {
+    const f = fixture();
+    const a = f.box.join('node-a', { owners: ['acme'], caps: ['build'] })!;
+    f.box.heartbeat(a);
+    f.box.enqueue('job-1', { owner: 'acme', requires: ['gh'] });
+    // A decline recorded against a session that also lacks the cap: no node is
+    // eligible, so the honest fix names the missing advertisement, not a release.
+    f.store.state.jobs[0]!.declined = [a.session];
+    const route = f.box.plan().find(r => r.jobId === 'job-1')!;
+    expect(route.nodeId).toBeNull();
+    expect(route.fix).toContain("advertises every required cap (gh)");
+    // The fix is runnable: it names the node and the rejoin that adds the cap
+    // while keeping the profile the node already advertised.
+    expect(route.fix).toContain('phm node join --node node-a --owner acme --caps build,gh');
+  });
+
+  it('the caps fix picks the in-scope node missing the fewest caps and keeps its profile', () => {
+    const f = fixture();
+    // node-a misses both required caps; node-b already has gh and is closer.
+    // Router order is node-id order, so node-a would win a plain first-match.
+    const a = f.box.join('node-a', { owners: ['acme', 'ops'], caps: ['build'], slots: 2 })!;
+    const b = f.mac.join('node-b', { owners: ['acme'], caps: ['gh', 'claude', versionCap('1.2.3')!] })!;
+    f.box.heartbeat(a);
+    f.mac.heartbeat(b);
+    f.box.enqueue('job-1', { owner: 'acme', requires: ['gh', 'aider'] });
+    const route = f.box.plan().find(r => r.jobId === 'job-1')!;
+    expect(route.nodeId).toBeNull();
+    // node-b is missing only aider, so the rejoin targets it — and carries its
+    // owners, non-version caps plus the job's caps (state keeps both lists
+    // sorted), and its slot bound. The join-managed phm-<version> marker stays
+    // out, as joinHintCommand rules.
+    expect(route.fix).toContain('On node-b, rejoin with: phm node join --node node-b --owner acme --caps claude,gh,aider');
+    expect(route.fix).not.toContain(versionCap('1.2.3')!);
+    expect(route.fix).not.toContain('node-a');
+    // node-a's wider profile would have been the worse pick: two missing caps.
+    expect(route.fix).not.toContain('--slots');
+  });
+
+  it('the caps fix names a required phm-<version> cap as a build, not a --caps choice', () => {
+    const f = fixture();
+    const a = f.box.join('node-a', { owners: ['acme'], caps: ['build'] })!;
+    f.box.heartbeat(a);
+    // A job can require the build marker like any cap, but join re-derives it:
+    // no --caps list can advertise a version the node does not run, so the fix
+    // must say so instead of printing a command that cannot deliver it.
+    f.box.enqueue('job-1', { owner: 'acme', requires: [versionCap('2.0.0')!] });
+    const route = f.box.plan().find(r => r.jobId === 'job-1')!;
+    expect(route.nodeId).toBeNull();
+    expect(route.fix).toContain('names a phm build, not a --caps choice');
+    expect(route.fix).toContain('phm node self-update');
+    // The rejoin still closes the fix — the shape that earns --watch — and
+    // keeps only the caps join can actually advertise.
+    expect(route.fix).toContain('rejoin with: phm node join --node node-a --owner acme --caps build');
+    expect(route.fix).not.toContain(`--caps build,${versionCap('2.0.0')!}`);
+  });
+
+  it('the no-node join fix drops required phm-<version> caps the same way', () => {
+    const f = fixture();
+    // With no in-scope node at all the fix is a first join, but join re-derives
+    // the build marker: --caps phm-2.0.0 could never advertise that version, so
+    // the command must not promise it — same rule the caps fix follows. The
+    // note still names the required build (it is what the job asks for); the
+    // assertions anchor on the join command the fix ends with.
+    f.box.enqueue('job-1', { owner: 'acme', requires: ['build', versionCap('2.0.0')!] });
+    f.box.enqueue('job-2', { owner: 'acme', requires: [versionCap('2.0.0')!] });
+    const plan = f.box.plan();
+    const mixed = plan.find(r => r.jobId === 'job-1')!;
+    expect(mixed.nodeId).toBeNull();
+    expect(mixed.fix).toContain('names a phm build, not a --caps choice');
+    expect(mixed.fix).toContain('phm node self-update');
+    expect(mixed.fix).toMatch(/Run: phm node join --owner acme --caps build$/);
+    // A version cap alone leaves nothing --caps can advertise: the bare join
+    // (auto-detect plus the node's own build marker) is the honest command.
+    const only = plan.find(r => r.jobId === 'job-2')!;
+    expect(only.nodeId).toBeNull();
+    expect(only.fix).toContain('names a phm build, not a --caps choice');
+    expect(only.fix).toMatch(/Run: phm node join --owner acme$/);
+  });
+
+  it('prefers the auth fix over all-declined when another node merely lacks gh auth', () => {
+    const f = fixture();
+    const a = f.box.join('node-a', { owners: ['acme'], caps: ['gh'] })!;
+    f.box.heartbeat(a, { auth: 'missing' });
+    const b = f.mac.join('node-b', { owners: ['acme'], caps: ['gh'] })!;
+    const leader = f.box.heartbeat(b, { auth: 'ok' })!.leader!;
+    f.box.enqueue('job-1', { owner: 'acme', requires: ['gh'] });
+    const claim = f.box.claim(leader, b, 'job-1')!;
+    expect(f.box.release(claim, true)).toBe(true);
+    const route = f.box.plan().find(r => r.jobId === 'job-1')!;
+    expect(route.nodeId).toBeNull();
+    // node-b declined but node-a never declined — it only lacks gh auth.
+    expect(route.fix).toContain('gh auth login');
+    expect(route.fix).not.toContain('unrun');
   });
 });
 
@@ -121,9 +312,43 @@ describe('job leases: no job runs twice', () => {
       expect([x.pull(sx), y.pull(sy)].filter(Boolean)).toHaveLength(1);
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
+
+  it('names corrupt registry content instead of flag-validation state', () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'node-router-')));
+    try {
+      const priv = join(dir, 'n');
+      mkdirSync(priv, { mode: 0o700 });
+      const file = join(priv, 'nodes.json');
+      const x = new DriveNodes(new LocalNodesStore(priv));
+      // Valid JSON with the wrong schema and unparseable bytes are both a
+      // corrupt file — never the 'Invalid drive ...' flag refusals.
+      for (const bytes of ['{"version":"drive.nodes.v1","sequence":0}', 'not json{']) {
+        writeFileSync(file, bytes);
+        chmodSync(file, 0o600);
+        expect(() => x.snapshot()).toThrow('Drive nodes state file is corrupt');
+      }
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
 });
 
 describe('owner scope isolation', () => {
+  it('accounts for other owners competing for a shared slot in scoped plans', () => {
+    const f = fixture();
+    const shared = f.box.join('shared', { owners: ['A', 'B'], slots: 1 })!;
+    f.box.enqueue('job-b', { owner: 'B' });
+    f.box.enqueue('job-a', { owner: 'A' });
+
+    const scoped = f.box.plan('A');
+    expect(scoped).toEqual([{ jobId: 'job-a', owner: 'A', nodeId: null,
+      fix: expect.stringContaining('no free job slots') }]);
+    expect(f.box.view(['A']).routes).toEqual(scoped);
+    const first = f.box.pull(shared)!;
+    expect(first.job.id).toBe('job-b');
+    expect(f.box.complete(first.claim, 'done')).toBe(true);
+    expect(f.box.plan('A')).toEqual([{ jobId: 'job-a', owner: 'A', nodeId: 'shared' }]);
+    expect(f.box.pull(shared)?.job.id).toBe('job-a');
+  });
+
   function two() {
     const f = fixture();
     const a = f.box.join('node-a', { owners: ['A'], caps: ['gh'] })!;
@@ -181,7 +406,7 @@ describe('phm node CLI', () => {
   async function cli(...args: string[]) {
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const code = await cmdNode(args);
+    const code = await cmdNode(args, { beatSample: BEAT_SAMPLE });
     const out = log.mock.calls.map(c => String(c[0])).join('\n');
     const err = error.mock.calls.map(c => String(c[0])).join('\n');
     log.mockRestore(); error.mockRestore();
@@ -192,7 +417,9 @@ describe('phm node CLI', () => {
     dir = realpathSync(mkdtempSync(join(tmpdir(), 'node-cli-')));
     vi.stubEnv('ASHLR_HOME', dir);
     const joined = JSON.parse((await cli('join', '--node', 'box', '--owner', 'acme', '--caps', 'build', '--json')).out);
-    expect(joined).toMatchObject({ schemaVersion: 1, command: 'join', nodeId: 'box', owners: ['acme'], caps: ['build'] });
+    expect(joined).toMatchObject({ schemaVersion: 1, command: 'join', nodeId: 'box', owners: ['acme'] });
+    // A standalone join also advertises this build as a phm-<version> cap.
+    expect(joined.caps).toEqual(['build', versionCap(localPhmVersion())!]);
     const s = String(joined.session);
     expect((await cli('enqueue', '--job', 'j1', '--owner', 'acme', '--requires', 'build', '--pack', 'pack-1', '--secrets', 'DEPLOY_KEY', '--json')).code).toBe(0);
     expect(JSON.parse((await cli('plan', '--json')).out).routes).toEqual([{ jobId: 'j1', owner: 'acme', nodeId: 'box' }]);
@@ -209,6 +436,188 @@ describe('phm node CLI', () => {
     expect(status.out).not.toContain('j1');
   });
 
+  it('rejoin hints drop the join-managed phm-<version> cap', async () => {
+    dir = realpathSync(mkdtempSync(join(tmpdir(), 'node-cli-')));
+    vi.stubEnv('ASHLR_HOME', dir);
+    const marker = versionCap(localPhmVersion())!;
+    const store = new MemoryStore();
+    let now = 1_000_000;
+    const fleet = async (verb: string, args: string[]) => {
+      const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+      const code = await cmdNodeFleet(verb, args, { store, now: () => now, beatSample: BEAT_SAMPLE });
+      const out = log.mock.calls.map(c => String(c[0])).join('\n');
+      log.mockRestore();
+      return { code, out };
+    };
+    // Every standalone join stores the build marker beside the operator's caps:
+    // --caps build advertises [build, phm-<this build>], a bare join advertises
+    // only the marker. The marker is join-managed — join re-derives it from the
+    // running build and discards any version cap passed in --caps — so the
+    // paste-ready rejoin must not carry it back as a cap the operator chose.
+    const boxed = JSON.parse((await fleet('join', ['--node', 'boxed', '--owner', 'acme', '--caps', 'build', '--json'])).out);
+    expect(boxed.caps).toEqual(['build', marker]);
+    const bare = JSON.parse((await fleet('join', ['--node', 'bare', '--owner', 'acme', '--json'])).out);
+    expect(bare.caps).toEqual([marker]);
+    now += 31_000; // both 30-second sessions lapse; the records keep their profiles
+    const boxedBeat = JSON.parse((await fleet('beat', ['--node', 'boxed', '--session', String(boxed.session), '--json'])).out);
+    expect(boxedBeat.error).toMatchObject({ code: 'session-expired' });
+    expect(boxedBeat.error.fix).toContain('phm node join --node boxed --owner acme --caps build --watch');
+    expect(boxedBeat.error.fix).not.toContain(marker);
+    const bareBeat = JSON.parse((await fleet('beat', ['--node', 'bare', '--session', String(bare.session), '--json'])).out);
+    expect(bareBeat.error.fix).toContain('phm node join --node bare --owner acme --watch');
+    expect(bareBeat.error.fix).not.toContain('--caps');
+    expect(bareBeat.error.fix).not.toContain(marker);
+    // status/list print the same hint per expired node; it drops the marker too
+    // (the node line still reports the advertised caps, marker included — the
+    // exact rejoin strings above cannot match if the marker leaked back in).
+    const status = await fleet('status', ['--owner', 'acme']);
+    expect(status.out).toContain('rejoin: phm node join --node boxed --owner acme --caps build --watch');
+    expect(status.out).toContain('rejoin: phm node join --node bare --owner acme --watch');
+  });
+
+  it('join prints its keep-alive beat and session refusals name the live session', async () => {
+    dir = realpathSync(mkdtempSync(join(tmpdir(), 'node-cli-')));
+    vi.stubEnv('ASHLR_HOME', dir);
+    const joined = JSON.parse((await cli('join', '--node', 'laptop', '--owner', 'acme', '--json')).out);
+    // next is the --watch keep-alive: a one-shot beat would expire 30 s later.
+    expect(joined.next).toBe(`phm node beat --node laptop --session ${joined.session} --watch`);
+    const text = await cli('join', '--node', 'desktop', '--owner', 'acme');
+    // Text mode answers in plain words: the join fact, the 30 s session expiry
+    // and the keep-alive command — not the key:value dump --json uses.
+    expect(text.out).toContain('Joined desktop as session ');
+    expect(text.out).toContain('for owner acme');
+    expect(text.out).toContain('expires 30 seconds after the last beat');
+    expect(text.out).toContain('phm node beat --node desktop --session ');
+    const again = await cli('join', '--node', 'laptop', '--owner', 'acme', '--json');
+    expect(again.code).toBe(1);
+    expect(JSON.parse(again.out).error).toMatchObject({ code: 'node-live',
+      fix: expect.stringContaining(`phm node leave --node laptop --session ${joined.session}`) });
+    const stale = await cli('beat', '--node', 'laptop', '--session', '999', '--json');
+    expect(stale.code).toBe(1);
+    const error = JSON.parse(stale.out).error;
+    expect(error.code).toBe('session-expired');
+    expect(error.fix).toContain(`live as session ${joined.session}`);
+    const left = await cli('leave', '--node', 'laptop', '--session', '999', '--json');
+    expect(left.code).toBe(0);
+    expect(JSON.parse(left.out)).toMatchObject({ left: false, liveSession: joined.session,
+      next: `phm node leave --node laptop --session ${joined.session}` });
+  });
+
+  it('join next probes gh auth only when the node advertised the gh cap', async () => {
+    dir = realpathSync(mkdtempSync(join(tmpdir(), 'node-cli-')));
+    vi.stubEnv('ASHLR_HOME', dir);
+    // Routing refuses gh jobs until a heartbeat reports auth ok, so a node that
+    // advertised gh gets --probe-auth in its keep-alive; other caps do not.
+    const gh = JSON.parse((await cli('join', '--node', 'ghbox', '--owner', 'acme', '--caps', 'build,gh', '--json')).out);
+    expect(gh.next).toBe(`phm node beat --node ghbox --session ${gh.session} --probe-auth --watch`);
+    const build = JSON.parse((await cli('join', '--node', 'buildbox', '--owner', 'acme', '--caps', 'build', '--json')).out);
+    expect(build.next).toBe(`phm node beat --node buildbox --session ${build.session} --watch`);
+    expect(build.next).not.toContain('--probe-auth');
+  });
+
+  it('join names the local registry boundary in JSON and text', async () => {
+    dir = realpathSync(mkdtempSync(join(tmpdir(), 'node-cli-')));
+    vi.stubEnv('ASHLR_HOME', dir);
+    // A standalone join reaches only this machine's private store, so the
+    // reply itself must say so — an outside contributor's first command is
+    // where the "I joined the fleet" misunderstanding starts.
+    const joined = JSON.parse((await cli('join', '--node', 'laptop', '--owner', 'acme', '--json')).out);
+    expect(joined.registry).toBe('local');
+    const text = await cli('join', '--node', 'desktop', '--owner', 'acme');
+    expect(text.out).toContain('local to this machine');
+    expect(text.out).toContain('docs/NODES.md');
+    // The shared-queue pointer names the doc that carries the join commands,
+    // not only the design doc — a first-run node must see how to enroll.
+    expect(text.out).toContain('docs/AGENT-NETWORK.md');
+    // The standalone path also points at the guided first-run walkthrough —
+    // add-a-computer.md is the doc this join output was written from and the
+    // one a new contributor needs next; it is the only guide the reply did
+    // not already name.
+    expect(text.out).toContain('docs/add-a-computer.md');
+    // The beat keep-alive hint is unchanged; the boundary line follows it.
+    expect(text.out.indexOf('phm node beat --node desktop')).toBeLessThan(text.out.indexOf('local to this machine'));
+  });
+
+  it('reports unmeasured load as unknown, never a fabricated 0', async () => {
+    dir = realpathSync(mkdtempSync(join(tmpdir(), 'node-cli-')));
+    vi.stubEnv('ASHLR_HOME', dir);
+    const joined = JSON.parse((await cli('join', '--node', 'laptop', '--owner', 'acme', '--json')).out);
+    const s = String(joined.session);
+    const before = JSON.parse((await cli('status', '--owner', 'acme', '--json')).out);
+    expect(before.nodes).toEqual([expect.objectContaining({ nodeId: 'laptop', usage: null })]);
+    // Text mode renders the node view, not the plan's routes array.
+    expect((await cli('status', '--owner', 'acme')).out).toContain('node laptop live usage=unknown');
+    expect((await cli('list', '--owner', 'acme')).out).toContain('node laptop live usage=unknown');
+    expect((await cli('plan', '--owner', 'acme')).out).toBe("No jobs queued in owner 'acme'. Enqueue one: phm node enqueue --job <id> --owner acme");
+    expect((await cli('beat', '--node', 'laptop', '--session', s, '--usage', '250', '--json')).code).toBe(0);
+    const after = JSON.parse((await cli('status', '--owner', 'acme', '--json')).out);
+    expect(after.nodes[0].usage).toBe(250);
+    // A beat without --usage keeps the last reported value rather than resetting it.
+    expect((await cli('beat', '--node', 'laptop', '--session', s, '--json')).code).toBe(0);
+    expect(JSON.parse((await cli('status', '--owner', 'acme', '--json')).out).nodes[0].usage).toBe(250);
+  });
+
+  it('plan names the next step on an empty queue and counts jobs that cannot route', async () => {
+    dir = realpathSync(mkdtempSync(join(tmpdir(), 'node-cli-')));
+    vi.stubEnv('ASHLR_HOME', dir);
+    // First run: nothing queued — plan names the enqueue step, the same
+    // next-step naming status and the session-expired fix already give.
+    expect((await cli('plan', '--owner', 'acme')).out)
+      .toBe("No jobs queued in owner 'acme'. Enqueue one: phm node enqueue --job <id> --owner acme");
+    // A job in another scope stays out of the count: the note is scope-exact.
+    expect((await cli('enqueue', '--job', 'j-b', '--owner', 'beta', '--json')).code).toBe(0);
+    expect((await cli('plan', '--owner', 'acme')).out).toContain("No jobs queued in owner 'acme'");
+    // The whole-store plan still routes beta's pending job, so no empty note.
+    expect((await cli('plan')).out).toContain('j-b ->');
+    // Claimed or completed work is not routable; the note says what the
+    // scope holds instead of implying an empty queue.
+    const joined = JSON.parse((await cli('join', '--node', 'n1', '--owner', 'acme', '--json')).out);
+    const s = String(joined.session);
+    expect((await cli('enqueue', '--job', 'j1', '--owner', 'acme', '--json')).code).toBe(0);
+    const pulled = JSON.parse((await cli('pull', '--node', 'n1', '--session', s, '--json')).out);
+    const lease = ['--job', 'j1', '--node', 'n1', '--session', s, '--token', String(pulled.claim.token), '--leader-token', String(pulled.claim.leaderToken)];
+    const running = await cli('plan', '--owner', 'acme');
+    expect(running.out).toContain('No routable jobs');
+    expect(running.out).toContain('1 running');
+    expect((await cli('complete', ...lease, '--result', 'done', '--json')).code).toBe(0);
+    const done = await cli('plan', '--owner', 'acme');
+    expect(done.out).toContain('No routable jobs');
+    expect(done.out).toContain('1 completed');
+    // --json keeps the routes array alone; the note is text-only.
+    expect(JSON.parse((await cli('plan', '--owner', 'acme', '--json')).out).routes).toEqual([]);
+  });
+
+  it('runs the documented flow through a symlinked ASHLR_HOME (scratch homes under macOS $TMPDIR)', async () => {
+    // /var -> /private/var on macOS makes every mkdtemp home "symlinked"; the
+    // store must canonicalize before its private-directory checks.
+    if (process.platform === 'win32') return;
+    const real = realpathSync(mkdtempSync(join(tmpdir(), 'node-cli-real-')));
+    const link = join(realpathSync(tmpdir()), `node-cli-link-${process.pid}-${Date.now()}`);
+    symlinkSync(real, link, 'dir');
+    dir = real;
+    vi.stubEnv('ASHLR_HOME', join(link, '.ashlr'));
+    try {
+      const joined = JSON.parse((await cli('join', '--node', 'scratch', '--owner', 'acme', '--caps', 'build', '--json')).out);
+      expect(joined).toMatchObject({ schemaVersion: 1, command: 'join', nodeId: 'scratch', owners: ['acme'] });
+      expect(joined.caps).toEqual(['build', versionCap(localPhmVersion())!]);
+      const s = String(joined.session);
+      expect((await cli('beat', '--node', 'scratch', '--session', s, '--json')).code).toBe(0);
+      const status = JSON.parse((await cli('status', '--owner', 'acme', '--json')).out);
+      expect(status.nodes.map((n: { nodeId: string }) => n.nodeId)).toEqual(['scratch']);
+      expect(JSON.parse((await cli('leave', '--node', 'scratch', '--session', s, '--json')).out)).toMatchObject({ left: true });
+    } finally { rmSync(link, { recursive: true, force: true }); }
+  });
+
+  it('surfaces the real store error instead of a generic store failure', async () => {
+    dir = realpathSync(mkdtempSync(join(tmpdir(), 'node-cli-err-')));
+    mkdirSync(join(dir, '.ashlr'), { recursive: true });
+    writeFileSync(join(dir, '.ashlr', 'nodes'), 'not a directory');
+    vi.stubEnv('ASHLR_HOME', join(dir, '.ashlr'));
+    const res = await cli('join', '--node', 'x', '--owner', 'o', '--json');
+    expect(res.code).toBe(1);
+    expect(JSON.parse(res.out).error).toMatchObject({ code: 'rejected', message: expect.stringContaining('private directory') });
+  });
+
   it('errors say how to fix themselves and never echo argument values', async () => {
     dir = realpathSync(mkdtempSync(join(tmpdir(), 'node-cli-')));
     vi.stubEnv('ASHLR_HOME', dir);
@@ -217,9 +626,12 @@ describe('phm node CLI', () => {
     expect(missing.err).toContain('--owner is required');
     expect(missing.err).toContain('Fix:');
     const secret = await cli('enqueue', '--job', 'j', '--owner', 'o', '--secrets', 'sk-live-supersecret');
-    expect(secret.code).toBe(1);
+    expect(secret.code).toBe(2);
     expect(secret.err).not.toContain('supersecret');
     expect(secret.err).toContain('NAME');
+    const secretJson = await cli('enqueue', '--job', 'j', '--owner', 'o', '--secrets', 'sk-live-supersecret', '--json');
+    expect(JSON.parse(secretJson.out).error).toMatchObject({ code: 'bad-secrets' });
+    expect(secretJson.out).not.toContain('supersecret');
     const bad = await cli('join', '--node', 'x', '--owner', 'o', '--token=supersecret');
     expect(bad.code).toBe(2);
     expect(bad.err).not.toContain('supersecret');
@@ -228,18 +640,239 @@ describe('phm node CLI', () => {
     expect(JSON.parse(stale.out).error.fix).toContain('phm node join');
   });
 
+  it('reports flag parse errors through the documented JSON error envelope with --json', async () => {
+    dir = realpathSync(mkdtempSync(join(tmpdir(), 'node-cli-')));
+    vi.stubEnv('ASHLR_HOME', dir);
+    const cases: [string[], string][] = [
+      [['join', '--node', 'x', '--owner', 'o', '--bogus', '--json'], 'unknown-flag'],
+      [['join', '--node', 'x', '--owner', 'o', '--caps', '--json'], 'missing-value'],
+      [['join', '--node', 'a', '--node', 'b', '--owner', 'o', '--json'], 'duplicate-flag'],
+      [['plan', '--owner', '--json'], 'missing-value'],
+    ];
+    for (const [args, code] of cases) {
+      const res = await cli(...args);
+      expect(res.code).toBe(2);
+      expect(res.err).toBe('');
+      expect(JSON.parse(res.out)).toMatchObject({ schemaVersion: 1, command: args[0],
+        error: { code, message: expect.any(String), fix: expect.any(String) } });
+    }
+    // Without --json the same failures stay human text on stderr.
+    const text = await cli('join', '--node', 'x', '--owner', 'o', '--bogus');
+    expect(text.code).toBe(2);
+    expect(text.out).toBe('');
+    expect(text.err).toContain('That flag is not supported');
+    // A rejected flag's value is never echoed into the JSON error either.
+    const secret = await cli('join', '--node', 'x', '--owner', 'o', '--token=supersecret', '--json');
+    expect(secret.code).toBe(2);
+    expect(secret.out).not.toContain('supersecret');
+    expect(JSON.parse(secret.out).error.code).toBe('unknown-flag');
+  });
+
+  it('reports out-of-range measured flags as usage errors, not store failures', async () => {
+    dir = realpathSync(mkdtempSync(join(tmpdir(), 'node-cli-')));
+    vi.stubEnv('ASHLR_HOME', dir);
+    const joined = JSON.parse((await cli('join', '--node', 'laptop', '--owner', 'acme', '--json')).out);
+    const s = String(joined.session);
+    // The store bounds --usage at 0-1000 permille and --slots at 0-64; a value
+    // past them is bad usage (exit 2, code naming the flag), never the masked
+    // "Invalid drive ..." store error with the ids/caps fix.
+    const cases: [string[], string, string][] = [
+      [['beat', '--node', 'laptop', '--session', s, '--usage', '1001', '--json'], 'bad-usage', '--usage must be an integer from 0 to 1000.'],
+      [['beat', '--node', 'laptop', '--session', s, '--slots', '65', '--json'], 'bad-slots', '--slots must be an integer from 0 to 64.'],
+      [['join', '--node', 'other', '--owner', 'acme', '--slots', '65', '--json'], 'bad-slots', '--slots must be an integer from 0 to 64.'],
+    ];
+    for (const [args, code, message] of cases) {
+      const res = await cli(...args);
+      expect(res.code).toBe(2);
+      expect(res.err).toBe('');
+      expect(JSON.parse(res.out)).toMatchObject({ schemaVersion: 1, command: args[0],
+        error: { code, message, fix: expect.stringContaining('phm node --help') } });
+    }
+    // The documented ceilings themselves still pass, and text mode keeps the
+    // same usage classification on stderr.
+    expect((await cli('beat', '--node', 'laptop', '--session', s, '--usage', '1000', '--slots', '64', '--json')).code).toBe(0);
+    expect((await cli('join', '--node', 'edge', '--owner', 'acme', '--slots', '0', '--json')).code).toBe(0);
+    const text = await cli('beat', '--node', 'laptop', '--session', s, '--usage', '1001');
+    expect(text.code).toBe(2);
+    expect(text.out).toBe('');
+    expect(text.err).toContain('--usage must be an integer from 0 to 1000.');
+  });
+
+  it('names each self-reported flag\'s own fix on a non-numeric value', async () => {
+    dir = realpathSync(mkdtempSync(join(tmpdir(), 'node-cli-')));
+    vi.stubEnv('ASHLR_HOME', dir);
+    const joined = JSON.parse((await cli('join', '--node', 'laptop', '--owner', 'acme', '--json')).out);
+    const s = String(joined.session);
+    // --slots and --usage are bounds the operator chooses; join and pull never
+    // print them, so their fix must describe the flag itself. Lease numbers
+    // (--session, --token) do come from join/pull and keep that pointer.
+    const cases: [string[], string][] = [
+      [['join', '--node', 'other', '--owner', 'acme', '--slots', 'lots', '--json'], 'concurrent job slots'],
+      [['beat', '--node', 'laptop', '--session', s, '--slots', 'lots', '--json'], 'concurrent job slots'],
+      [['beat', '--node', 'laptop', '--session', s, '--usage', 'busy', '--json'], 'self-reported load in permille'],
+      [['beat', '--node', 'laptop', '--session', 'many', '--json'], 'printed by phm node join or pull'],
+    ];
+    for (const [args, fixPart] of cases) {
+      const res = await cli(...args);
+      expect(res.code).toBe(2);
+      expect(res.err).toBe('');
+      expect(JSON.parse(res.out)).toMatchObject({ schemaVersion: 1, command: args[0],
+        error: { code: 'bad-number', fix: expect.stringContaining(fixPart) } });
+    }
+  });
+
+  it('sends bare and --json-only join to the standalone registry error, not the pool', async () => {
+    dir = realpathSync(mkdtempSync(join(tmpdir(), 'node-cli-')));
+    vi.stubEnv('ASHLR_HOME', dir);
+    // No pool config exists here: argument-free join must reach the standalone
+    // parser's missing-flag error, never the multi-Mac pool's SSH-alias error.
+    const bare = await cli('join');
+    expect(bare.code).toBe(2);
+    expect(bare.err).toContain('--owner is required');
+    expect(bare.err).not.toContain('--primary');
+    const json = await cli('join', '--json');
+    expect(json.code).toBe(2);
+    expect(JSON.parse(json.out).error).toMatchObject({ code: 'missing-flag' });
+  });
+
+  it('reports usage for bare and unknown node verbs instead of the bootstrap error', async () => {
+    const bare = await cli();
+    expect(bare.code).toBe(2);
+    expect(bare.err).toContain('phm node --help');
+    expect(bare.err).not.toContain('bootstrap');
+    const bogus = await cli('frobnicate');
+    expect(bogus.code).toBe(2);
+    expect(bogus.err).toContain("Unknown node command 'frobnicate'");
+  });
+
   it('keeps bootstrap and help working', async () => {
     expect((await cli('--help')).out).toContain('Usage: phm node bootstrap --dry-run');
     expect((await cli('--help')).out).toContain('phm node pull');
+  });
+
+  it('scopes --help to the verb asked instead of leading with bootstrap', async () => {
+    // A first-run user typing `phm node join --help` (or any verb's --help)
+    // must land on that verb's usage, not the whole command list led by the
+    // bootstrap stub. Unknown and bare verbs keep the full list.
+    const join = await cli('join', '--help');
+    expect(join.code).toBe(0);
+    expect(join.out).toContain('Usage: phm node join [--node <id>] --owner <scope[,scope]>');
+    expect(join.out).toContain('All node commands: phm node --help');
+    expect(join.out).not.toContain('Usage: phm node bootstrap');
+
+    const beat = await cli('beat', '--help');
+    expect(beat.out).toContain('Usage: phm node beat --node <id> --session <n>');
+    expect(beat.out).toContain('--watch');
+
+    const status = await cli('status', '--help');
+    expect(status.out).toContain('Usage: phm node list|status --owner');
+
+    const capacity = await cli('capacity', '--help');
+    expect(capacity.out).toContain('Usage: phm node capacity');
+    expect(capacity.out).toContain('--outcomes-ledger');
+
+    const route = await cli('route', '--help');
+    expect(route.out).toContain('phm node route --capacity');
+
+    const measure = await cli('measure', '--help');
+    expect(measure.out).toContain('Usage: phm node measure');
+
+    const pool = await cli('pool', '--help');
+    expect(pool.out).toContain('phm node pool --role primary|backup');
+    expect(pool.out).toContain('phm node worker');
+    expect(pool.out).not.toContain('phm node capacity');
+
+    const light = await cli('light', '--help');
+    expect(light.out).toContain('phm node light restock');
+    expect(light.out).toContain('phm node light run');
+    expect(light.out).not.toContain('phm node pool --role');
+
+    const lanes = await cli('lanes', '--help');
+    expect(lanes.out).toContain('phm node lanes [--init] [--json]');
+
+    // `replica` rides the pool dispatch but needs no pool enrollment, so its
+    // help is its own two usage lines — not the pool cluster or the full list.
+    const replica = await cli('replica', '--help');
+    expect(replica.code).toBe(0);
+    expect(replica.out).toContain('Usage: phm node replica status [--json]');
+    expect(replica.out).toContain('phm node replica sync [--leader <alias>]');
+    expect(replica.out).toContain('All node commands: phm node --help');
+    expect(replica.out).not.toContain('Usage: phm node bootstrap');
+    expect(replica.out).not.toContain('phm node pool --role');
+
+    // Pool enrollment is `join --primary`, not the standalone fleet join.
+    const joinPrimary = await cli('join', '--primary', 'mbp', '--help');
+    expect(joinPrimary.out).toContain('phm node pool --role primary|backup');
+
+    const bridge = await cli('bridge', '--help');
+    expect(bridge.out).toContain('Usage: phm node bridge');
+    expect(bridge.out).toContain('Dry run by default');
+
+    // Bare and unknown verbs still print the full command list; bootstrap's
+    // own scoped help keeps its usage line without the rest of the list.
+    for (const args of [['--help'], ['-h'], ['frobnicate', '--help']]) {
+      const res = await cli(...args);
+      expect(res.code).toBe(0);
+      expect(res.out).toContain('Usage: phm node bootstrap --dry-run');
+      expect(res.out).toContain('phm node bridge [--owner');
+    }
+    const bootstrapHelp = await cli('bootstrap', '--execute', '--help');
+    expect(bootstrapHelp.code).toBe(0);
+    expect(bootstrapHelp.out).toContain('Usage: phm node bootstrap --dry-run');
+    expect(bootstrapHelp.out).not.toContain('phm node bridge [--owner');
+  });
+
+  it('replica sync with no configured leader names the missing precondition', async () => {
+    // `replica` needs no pool enrollment, so a machine that never ran join or
+    // pool can reach sync. With nothing configured every status field stays
+    // null; the reply must say why it failed and how to fix it like every
+    // other node refusal, not exit 1 on a silent all-null object.
+    dir = realpathSync(mkdtempSync(join(tmpdir(), 'node-cli-')));
+    vi.stubEnv('ASHLR_HOME', dir);
+    const synced = await cli('replica', 'sync', '--json');
+    expect(synced.code).toBe(1);
+    const out = JSON.parse(synced.out);
+    expect(out).toMatchObject({ schema: 'fleet.replica.status.v1', leader: null, lastAttemptAt: null });
+    expect(out.error).toMatchObject({ code: 'no-leader', fix: expect.stringContaining('--leader') });
+
+    // `status` stays a plain read: the same all-null view, exit 0, no error.
+    const status = await cli('replica', 'status', '--json');
+    expect(status.code).toBe(0);
+    const view = JSON.parse(status.out);
+    expect(view).toMatchObject({ leader: null });
+    expect(view.error).toBeUndefined();
+  });
+
+  it('help advertises the embedded-task enqueue flags a producer needs', async () => {
+    // The codex-file task path is how a job carries real work to a node; it
+    // must be discoverable from `phm node --help`, not only from source.
+    const help = (await cli('--help')).out;
+    expect(help).toContain('--task-part');
+    expect(help).toContain('--task-sha256');
+    expect(help).toContain('codex-file');
   });
 });
 
 describe('local auth probe', () => {
   it('reads only the exit status and never captures output', () => {
     const run = vi.fn().mockReturnValue({ status: 0, error: undefined });
-    expect(probeLocalAuth(run as never)).toBe('ok');
+    // executable: () => false leaves no allowlisted gh, so the probe falls back
+    // to the bare name — the PATH-only behavior this machine's real gh would
+    // otherwise resolve past.
+    expect(probeLocalAuth(run as never, { executable: () => false })).toBe('ok');
     expect(run).toHaveBeenCalledWith('gh', ['auth', 'status'], expect.objectContaining({ stdio: 'ignore' }));
     expect(probeLocalAuth((() => ({ status: 1 })) as never)).toBe('missing');
     expect(probeLocalAuth((() => ({ error: new Error('ENOENT') })) as never)).toBe('unknown');
+  });
+
+  it('spawns the allowlisted gh binary when one is installed, without a PATH lookup', () => {
+    // A sanitized environment (sandboxed agent, launchd) can strip PATH while gh
+    // still sits at a standard install path; the probe must find it there and
+    // report the real verdict instead of 'unknown'.
+    const run = vi.fn().mockReturnValue({ status: 0, error: undefined });
+    const deps = { home: '/nonexistent-home', execPath: '/nonexistent-node',
+      executable: (path: string) => path === '/opt/homebrew/bin/gh' };
+    expect(probeLocalAuth(run as never, deps)).toBe('ok');
+    expect(run).toHaveBeenCalledWith('/opt/homebrew/bin/gh', ['auth', 'status'], expect.objectContaining({ stdio: 'ignore' }));
   });
 });

@@ -51,6 +51,7 @@ import { passesMutationGate, readBody, sendJson } from './api-http-helpers.js';
 
 import { handleTeamInvites } from '../../api/team-invites.js';
 import { handleFrictionFeedback } from '../verse/feedback-api.js';
+import { CHANGE_REQUEST_PATH, CHANGE_REQUESTS_PATH, handleChangeRequestApi } from '../verse/change-request-api.js';
 import { COMMS_CONFIRM_PATH, handleCommsConfirmRoute } from './comms-confirm-route.js';
 import { watchLeaderThread } from './leader-thread-watch.js';
 import type { IncomingMessage, ServerResponse } from 'node:http';
@@ -121,6 +122,7 @@ import { handleRunEventsSse, RUN_EVENTS_PATH_RE } from './run-stream.js';
 import { buildHostSummary, HOST_SUMMARY_PATH } from './host-summary.js';
 import { handleUiSettingsApi, UI_SETTINGS_PATH } from './ui-settings-api.js';
 import { handleVerseApi, isVerseApiPath, verseSessionsDigest, verseSessionsSnapshot, verseAccountReadingsDigest } from '../verse/verse-api.js';
+import { fleetBoardDigest } from '../fleet/leader-journal.js';
 import { handleIdeasDraftApi, isIdeasDraftPath } from './ideas-draft-route.js';
 // V2 autonomy control plane (mounted BEFORE handleVerseApi — see handleApi).
 import { handleVerseControlApi, isVerseControlPath } from '../verse/control-api.js';
@@ -229,7 +231,7 @@ let sseHistoryProjection: SseHistoryProjection | null = null;
  * No `topics` parameter means every group (the historical behaviour).
  */
 export const SSE_TOPICS = [
-  'verse-sessions', 'verse-account-readings', 'runs', 'swarms', 'inbox', 'daemon', 'fleet-activity', 'snapshot', 'leader-thread',
+  'verse-sessions', 'verse-account-readings', 'runs', 'swarms', 'inbox', 'daemon', 'fleet-activity', 'fleet-compute', 'snapshot', 'leader-thread', 'fleet-board',
 ] as const;
 export type SseTopic = typeof SSE_TOPICS[number];
 
@@ -958,6 +960,33 @@ function handleSseEvents(
     } catch { /* unavailable publications never imply a completed reading */ }
   }
 
+  // Fleet board: the Leader rewrites coordination/leader-board.json once per
+  // tick from another process, so the file's size:mtime digest is the cheap
+  // per-tick check fleetBoardDigest was written for. The payload is
+  // invalidation-only ({changed:true}) — the pane refetches /api/fleet/board,
+  // which carries the board itself; the digest never leaves the process. The
+  // first sample sets the baseline silently: the pane's own mount fetch
+  // already holds the current board, so an immediate invalidation would only
+  // force a duplicate read. undefined = not yet sampled; null is a real
+  // digest state (absent/unreadable board) and diffs against it push like any
+  // other change.
+  let fleetBoardDigestState: string | null | undefined;
+  let fleetBoardDigestInFlight = false;
+  function pushFleetBoardIfChanged(): void {
+    if (cleaned || backpressured || fleetBoardDigestInFlight || !topics.has('fleet-board')) return;
+    fleetBoardDigestInFlight = true;
+    void fleetBoardDigest()
+      .then((digest) => {
+        if (cleaned || backpressured) return;
+        if (fleetBoardDigestState !== undefined && digest !== fleetBoardDigestState) {
+          sendNamed('fleet-board', { changed: true });
+        }
+        fleetBoardDigestState = digest;
+      })
+      .catch(() => { /* a failed stat is not a change */ })
+      .finally(() => { fleetBoardDigestInFlight = false; });
+  }
+
   // Emit one full update (runs, swarms, inbox, daemon slices) for the
   // subscribed topics.
   async function emitUpdate(): Promise<void> {
@@ -1044,6 +1073,7 @@ function handleSseEvents(
   const unwatchLeaderThread = topics.has('leader-thread')
     ? watchLeaderThread(() => sendNamed('leader-thread', { at: new Date().toISOString() }))
     : () => {};
+  let lastComputePulse = 0;
 
   // Send an initial snapshot immediately.
   pushVerseSessionsIfChanged();
@@ -1060,6 +1090,13 @@ function handleSseEvents(
   const intervalId = setInterval(() => {
     pushVerseSessionsIfChanged();
     pushAccountReadingsIfChanged();
+    pushFleetBoardIfChanged();
+    // External dispatchd and node workers don't share this process. The
+    // console resamples its local observations on this bounded cadence.
+    if (topics.has('fleet-compute') && !cleaned && !backpressured && Date.now() - lastComputePulse >= 3 * SSE_POLL_MS) {
+      lastComputePulse = Date.now();
+      sendNamed('fleet-compute', { refresh: true });
+    }
     try {
       void emitUpdate().catch(() => { /* Retry a failed read on the next bounded tick. */ });
     } catch {
@@ -1237,6 +1274,36 @@ export async function handleApi(
   const method = (req.method ?? 'GET').toUpperCase();
 
   try {
+    if (path === '/api/repos' && method === 'GET') {
+      const { listManagedRepos } = await import('../fleet/repos-manager.js');
+      sendJson(res, 200, await listManagedRepos());
+      return true;
+    }
+
+    if (path === '/api/repos/priority' && method === 'POST') {
+      if (!ctx.allowDispatch) {
+        sendJson(res, 404, { error: 'not found' });
+        return true;
+      }
+      if (!passesMutationGate(req, res, ctx.token)) return true;
+      let body: { repo?: unknown; priority?: unknown } | null;
+      try { body = JSON.parse(await readBody(req)); }
+      catch { body = null; }
+      const { canonicalMarketRepo, isRepoPriority } = await import('../fleet/repo-market.js');
+      const repo = typeof body?.repo === 'string' ? canonicalMarketRepo(body.repo) : null;
+      if (!repo || !body || !isRepoPriority(body.priority)) {
+        sendJson(res, 400, { error: 'Use a GitHub owner/name and a priority of boost, normal, or pause.' });
+        return true;
+      }
+      const { requestRepoPriority } = await import('../fleet/repos-manager.js');
+      if (!requestRepoPriority(repo, body.priority)) {
+        sendJson(res, 403, { error: 'Request priority changes on the fleet leader.', code: 'priority-leader-only' });
+        return true;
+      }
+      sendJson(res, 202, { repo, priority: body.priority, status: 'pending-scheduler' });
+      return true;
+    }
+
     if (path === '/api/agents/chat') {
       const response = agentChatResponse(method, req.url ?? '');
       sendJson(res, response.code, response.body);
@@ -2585,11 +2652,11 @@ export async function handleApi(
     }
 
     if (path === '/api/feed' && method === 'GET') {
-      const { FEED_QUERY_ERROR, parseFeedQuery, readFeed } = await import('../feed.js');
+      const { FEED_QUERY_ERROR, parseFeedQuery, readFeedShared } = await import('../feed.js');
       const params = new URL(req.url ?? '', 'http://localhost').searchParams;
       const query = parseFeedQuery({ limit: params.get('limit') ?? undefined, since: params.get('since') ?? undefined, kind: params.get('kind') ?? undefined });
       if (!query) sendJson(res, 400, { error: FEED_QUERY_ERROR });
-      else sendJson(res, 200, await readFeed(query));
+      else sendJson(res, 200, await readFeedShared(query));
       return true;
     }
 
@@ -2954,6 +3021,10 @@ export async function handleApi(
 
     if (path === '/api/verse/feedback') {
       return handleFrictionFeedback(ctx, req, res);
+    }
+
+    if (path === CHANGE_REQUEST_PATH || path === CHANGE_REQUESTS_PATH) {
+      return handleChangeRequestApi(ctx, req, res, path);
     }
 
     // Before the V1 catch-all, which 404s every /api/verse/* path it does not know.

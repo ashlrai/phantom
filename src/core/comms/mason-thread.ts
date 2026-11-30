@@ -11,7 +11,8 @@
  * a different channel or a different store). A source that cannot be read is
  * named in `gaps`; a state that cannot be known is UNKNOWN, never guessed. */
 import { readOwnerThread, type OwnerThreadOptions } from './owner-thread.js';
-import { deriveBusWorkItemEvidence, readBusInboxEvidence } from './work-item-bus-evidence.js';
+import { authoritativeBusClaims, deriveBusWorkItemEvidence, readBusClaimAuthority, readBusInboxEvidence,
+  type BusClaimAuthority } from './work-item-bus-evidence.js';
 import { MASON_THREAD_SCHEMA, type MasonThread, type MasonThreadItem, type MasonThreadState } from './mason-thread-model.js';
 import { classifyWorkItem, type WorkItemState } from './work-item-state.js';
 import { inspectBusWorkClaims, type BusWorkClaimView } from '../fleet/bus-work-claims.js';
@@ -99,9 +100,16 @@ export async function readMasonThread(opts: MasonThreadOptions): Promise<MasonTh
   const entries = readRecentChannelEntries(opts.runsDir, opts.now, Math.max(1, opts.now - opts.sinceMs), opts.beforeMs);
   const inbox = await readInboxEntries({ runsDir: opts.runsDir, limit: Number.MAX_SAFE_INTEGER });
   if (inbox.sourceState === 'degraded') gaps.push('The shared inbox could not be read: some messages may be missing.');
+  // The same bounded tail feeds both inbox reads above; when the file
+  // exceeds it, entries older than the window were never observed, so the
+  // thread covers only the recent slice — named, never silently partial.
+  if (inbox.tailTruncated === true) gaps.push('The shared inbox file exceeds the bounded tail read: older entries may be missing from this thread.');
   let trace: OrderTraceV1 | null = null;
   try { trace = await (opts.trace ?? ((dir, now) => readOrderTrace({ runsDir: dir, now: () => now })))(opts.runsDir, opts.now); } catch { /* named below */ }
-  if (trace === null || trace.sources.inbox === 'degraded') gaps.push('Jobs for inbox messages are unknown: the order trace could not be read.');
+  // A tail-truncated trace is degraded coverage, not a failed read: the gap
+  // above already names the bounded tail, and the orders it did observe still
+  // attach their jobs — only a genuinely unreadable inbox means "unknown".
+  if (trace === null || (trace.sources.inbox === 'degraded' && trace.inboxTailTruncated !== true)) gaps.push('Jobs for inbox messages are unknown: the order trace could not be read.');
   for (const e of entries) {
     const entry = inbox.entries.find(x => x.id === e.id);
     const order = trace?.orders.find(o => entry !== undefined && o.at === entry.at && o.source === entry.source && o.requestId === entry.requestId);
@@ -115,9 +123,21 @@ export async function readMasonThread(opts: MasonThreadOptions): Promise<MasonTh
   let receipts: BusInboxReceipt[] = [];
   let claims: BusWorkClaimView[] = [];
   let busOk = false;
-  try { const read = readBusInboxEvidence(opts.busRoot); busOk = read.status === 'ok'; receipts = read.receipts; } catch { /* busOk stays false */ }
+  let busSkipped: number | undefined;
+  try {
+    const read = readBusInboxEvidence(opts.busRoot);
+    busOk = read.status === 'ok';
+    receipts = read.receipts;
+    busSkipped = read.status === 'ok' ? read.skipped : undefined;
+  } catch { /* busOk stays false */ }
   try { claims = inspectBusWorkClaims(opts.busRoot).claims; } catch { /* no claims */ }
+  let authority: BusClaimAuthority | undefined;
+  try { authority = readBusClaimAuthority(opts.busRoot, opts.now); } catch { /* journal claims unverified */ }
+  claims = authoritativeBusClaims(claims, authority, opts.now);
   if (!busOk) gaps.push('Reply states are unknown where no job is linked: the bus inbox could not be read.');
+  else if (busSkipped !== undefined && busSkipped > 0) {
+    gaps.push(`The bus inbox scan skipped ${busSkipped} damaged row${busSkipped === 1 ? '' : 's'}: reply states may be incomplete.`);
+  }
 
   drafts.sort((a, b) => a.at - b.at);
   const kept: Draft[] = [];

@@ -54,6 +54,73 @@ describe('fleet lane-reward', () => {
       reasons: { 'invalid-usage': 1 } });
   });
 
+  it('preserves lane evidence through unknown receipts and groups missing lanes as unattributed', async () => {
+    const report = await readLaneReward({ deps: deps({ jobsText: read(rows(
+      { event: 'launch', job: 'RQ-FAKE-L1', lane: 'lane-a' },
+      { event: 'finish', job: 'RQ-FAKE-L1', lane: 'unknown', tokens_total: 120 },
+      { event: 'publish', job: 'RQ-FAKE-L1', lane: 'UNKNOWN', url: URL(11) },
+      { event: 'finish', job: 'RQ-FAKE-L2', lane: 'unknown', pool: 'lane-b', tokens_total: 80 },
+      { event: 'finish', job: 'RQ-FAKE-L3', pool: 'unknown', tokens_total: 50 },
+    )) }) });
+    expect(report.lanes).toMatchObject([
+      { lane: 'lane-a', tokensMeasured: 120, outcomes: { published: 1 } },
+      { lane: 'lane-b', tokensMeasured: 80 },
+      { lane: 'unattributed', tokensMeasured: 50 },
+    ]);
+  });
+
+  it('bounds spend, PR ownership and terminal evidence by the report time', async () => {
+    const at = '2026-10-31T12:00:00Z';
+    const future = '2026-10-31T12:00:01Z';
+    const first = 'RQ-FAKE-T1';
+    const second = 'RQ-FAKE-T2';
+    const jobsText = read(rows(
+      { event: 'finish', job: first, lane: 'lane-a', tokens_total: 120 },
+      { event: 'publish', job: first, url: URL(21), ts: at },
+      { event: 'merged', url: URL(21), mergedAt: at },
+      { event: 'finish', job: first, lane: 'lane-b', tokens_total: 900, ts: future },
+      { event: 'publish', job: second, url: URL(21), ts: future },
+      { event: 'closed', job: first, ts: at, closedAt: future },
+      { event: 'merged', job: second, ts: future, mergedAt: at },
+    ));
+    const score: LaneRewardDeps['score'] = input => input.outcome.kind === 'merged'
+      ? { state: 'scored', outcome: 'stable', rewardPerToken: 0.001 }
+      : { state: 'scored', outcome: 'published', rewardPerToken: 0 };
+    const proposal: LaneRewardDeps['proposal'] = id => ({ id } as Proposal);
+    const report = await readLaneReward({ deps: deps({ jobsText, score, proposal }) });
+    expect(report).toMatchObject({ attempts: 1, tokensMeasured: 120, verifiedResults: 1 });
+    expect(report.lanes).toMatchObject([{ lane: 'lane-a', outcomes: { stable: 1 } }]);
+
+    const later = await readLaneReward({
+      deps: deps({ jobsText, score, proposal, nowMs: () => Date.parse(future) }),
+    });
+    expect(later).toMatchObject({ attempts: 2, tokensMeasured: 900, verifiedResults: 0 });
+  });
+
+  it('uses the latest measured finish despite late arrivals and replays', async () => {
+    const job = 'RQ-FAKE-USAGE';
+    const old = { event: 'finish', job, tokens_total: 100, ts: '2026-10-31T09:00:00Z' };
+    const latest = { event: 'finish', job, tokens_total: 200, ts: '2026-10-31T10:00:00Z' };
+    const undated = { event: 'finish', job, tokens_total: 300 };
+    const report = await readLaneReward({ deps: deps({ jobsText: read(rows(
+      old, latest, old, latest, undated,
+    )) }) });
+    expect(report).toMatchObject({ attempts: 1, tokensMeasured: 200 });
+  });
+
+  it('withholds conflicting measurements until a newer measured finish', () => {
+    const job = 'RQ-FAKE-USAGE';
+    const first = { event: 'finish', job, tokens_total: 100, ts: '2026-10-31T09:00:00Z' };
+    const conflict = { ...first, tokens_total: 200 };
+    const later = { ...first, tokens_total: 300, ts: '2026-10-31T10:00:00Z' };
+    const undated = { event: 'finish', job, tokens_total: 400 };
+    expect(foldLaneRewardAttempts(rows(first, conflict, first, undated)).attempts.get(job)?.tokens).toBeNull();
+    expect(foldLaneRewardAttempts(rows(conflict, first)).attempts.get(job)?.tokens).toBeNull();
+    expect(foldLaneRewardAttempts(rows(first, conflict, later, first)).attempts.get(job)?.tokens).toBe(300);
+    expect(foldLaneRewardAttempts(rows({ event: 'finish', job, tokens_total: 50 }, undated))
+      .attempts.get(job)?.tokens).toBe(400);
+  });
+
   it('scores merged attempts through the inspector using the trusted proposal', async () => {
     const proposal = { id: 'RQ-FAKE-M1', repo: '/fake/repo', status: 'applied' } as Proposal;
     const seen: unknown[] = [];
@@ -133,9 +200,29 @@ describe('fleet lane-reward', () => {
       tokensPerVerifiedResult: null });
   });
 
-  it('joins url-keyed outcome rows, folds closed as published and lets the latest outcome win', () => {
+  it('scores a closed attempt as published only with recorded publication evidence', async () => {
+    const report = await readLaneReward({
+      deps: deps({ jobsText: read(rows(
+        { event: 'finish', job: 'RQ-FAKE-C5', lane: 'lane-a', tokens_total: 200 },
+        { event: 'closed', job: 'RQ-FAKE-C5' },
+        { event: 'finish', job: 'RQ-FAKE-C6', lane: 'lane-b', tokens_total: 300 },
+        { event: 'publish', job: 'RQ-FAKE-C6', url: URL(6) },
+        { event: 'closed', job: 'RQ-FAKE-C6' },
+      )) }),
+    });
+    expect(report.lanes.find(lane => lane.lane === 'lane-a')).toMatchObject({
+      scored: 0, unscored: 1, tokensMeasured: 200, meanReward: null,
+      outcomes: { published: 0 }, reasons: { 'publication-unobserved': 1 },
+    });
+    expect(report.lanes.find(lane => lane.lane === 'lane-b')).toMatchObject({
+      scored: 1, unscored: 0, tokensMeasured: 300, meanReward: 0, outcomes: { published: 1 },
+    });
+  });
+
+  it('joins url-keyed outcome rows and lets the latest outcome win', () => {
     const fold = foldLaneRewardAttempts(rows(
       { event: 'finish', job: 'RQ-FAKE-U1', lane: 'lane-a', tokens_total: 100 },
+      { event: 'publish', job: 'RQ-FAKE-U1', lane: 'lane-a', url: URL(5) },
       { event: 'publish', job: 'RQ-FAKE-U1', lane: 'lane-a', url: URL(5) },
       { event: 'outcome', url: URL(5), state: 'MERGED', ttm_s: 300, ts: '2026-10-31T07:00:00Z' },
       { event: 'finish', job: 'RQ-FAKE-T1', lane: 'lane-a', tokens_total: 100 },
@@ -144,6 +231,134 @@ describe('fleet lane-reward', () => {
     ));
     expect(fold.attempts.get('RQ-FAKE-U1')).toMatchObject({ lane: 'lane-a', tokens: 100, outcome: 'merged' });
     expect(fold.attempts.get('RQ-FAKE-T1')?.outcome).toBe('closed');
+  });
+
+  it('withholds disputed terminal outcomes until a newer dated verdict arrives', async () => {
+    const job = 'RQ-FAKE-TIE';
+    const finish = { event: 'finish', job, lane: 'lane-a', tokens_total: 100, url: URL(8) };
+    const merge = { event: 'merged', url: URL(8), mergedAt: '2026-10-31T08:00:00Z' };
+    const close = { event: 'closed', job, closedAt: '2026-10-31T04:00:00-04:00' };
+    const undated = { event: 'closed', job };
+    const newer = { ...close, closedAt: '2026-10-31T09:00:00Z' };
+    for (const [first, second] of [[merge, close], [close, merge]]) {
+      const text = rows(finish, first!, second!, first!, undated);
+      expect(foldLaneRewardAttempts(text).attempts.get(job)).toMatchObject({
+        outcome: null, outcomeDisputed: true, outcomeTsMs: Date.parse(merge.mergedAt),
+      });
+      const report = await readLaneReward({ deps: deps({ jobsText: read(text) }) });
+      expect(report).toMatchObject({ scored: 0, unscored: 1, meanReward: null, tokensMeasured: 100 });
+      expect(report.lanes[0]?.reasons).toEqual({ 'disputed-outcome': 1 });
+    }
+    const resolved = foldLaneRewardAttempts(rows(finish, merge, close, newer, merge, undated)).attempts.get(job);
+    expect(resolved?.outcome).toBe('closed');
+    expect(resolved?.outcomeDisputed).toBeUndefined();
+    expect(foldLaneRewardAttempts(rows(finish, merge, merge)).attempts.get(job)?.outcome).toBe('merged');
+  });
+
+  it('withholds URL-only outcomes for contested PRs and honors explicit job IDs', () => {
+    const fold = foldLaneRewardAttempts(rows(
+      { event: 'publish', job: 'RQ-FAKE-A1', lane: 'lane-a', url: URL(5) },
+      { event: 'publish', job: 'RQ-FAKE-B1', lane: 'lane-b', url: URL(5) },
+      { event: 'publish', job: 'RQ-FAKE-A1', lane: 'lane-a', url: URL(5) },
+      { event: 'outcome', job: 'RQ-FAKE-B1', url: URL(5), state: 'CLOSED', ts: '2026-10-31T07:00:00Z' },
+      { event: 'outcome', url: URL(5), state: 'MERGED', ts: '2026-10-31T08:00:00Z' },
+    ));
+    expect(fold.attempts.get('RQ-FAKE-A1')).toMatchObject({ lane: 'lane-a', published: true, outcome: null });
+    expect(fold.attempts.get('RQ-FAKE-B1')).toMatchObject({ lane: 'lane-b', published: true, outcome: 'closed' });
+  });
+
+  it('joins URL-only outcomes across GitHub repository casing and trailing slashes', () => {
+    const fold = foldLaneRewardAttempts(rows(
+      { event: 'publish', job: 'RQ-FAKE-A1', prUrl: 'https://github.com/Fake-Org/Fake-Repo/pull/5/' },
+      { event: 'publish', job: 'RQ-FAKE-B1', url: URL(6) },
+      { event: 'merged', pr_url: URL(5), html_url: 'https://github.com/Fake-Org/Fake-Repo/pull/5/' },
+    ));
+    expect(fold.attempts.get('RQ-FAKE-A1')?.outcome).toBe('merged');
+    expect(fold.attempts.get('RQ-FAKE-B1')?.outcome).toBeNull();
+  });
+
+  it('counts every URL alias on a job receipt when checking competing PR claims', () => {
+    const fold = foldLaneRewardAttempts(rows(
+      { event: 'publish', job: 'RQ-FAKE-A1', url: URL(5) },
+      { event: 'publish', job: 'RQ-FAKE-B1', url: URL(6), html_url: URL(5) },
+      { event: 'merged', url: URL(5) },
+    ));
+    expect(fold.attempts.get('RQ-FAKE-A1')?.outcome).toBeNull();
+    expect(fold.attempts.get('RQ-FAKE-B1')?.outcome).toBeNull();
+  });
+
+  it('withholds a URL-only outcome that names multiple PRs even for the same claimant', () => {
+    const fold = foldLaneRewardAttempts(rows(
+      { event: 'publish', job: 'RQ-FAKE-A1', url: URL(5) },
+      { event: 'publish', job: 'RQ-FAKE-A1', url: URL(6) },
+      { event: 'merged', url: URL(5), prUrl: URL(6) },
+    ));
+    expect(fold.attempts.get('RQ-FAKE-A1')?.outcome).toBeNull();
+  });
+
+  it('treats differently spelled claims on one GitHub PR as contested', () => {
+    const fold = foldLaneRewardAttempts(rows(
+      { event: 'publish', job: 'RQ-FAKE-A1', url: URL(5) },
+      { event: 'publish', job: 'RQ-FAKE-B1', url: 'https://github.com/Fake-Org/Fake-Repo/pull/5/' },
+      { event: 'merged', url: URL(5) },
+    ));
+    expect(fold.attempts.get('RQ-FAKE-A1')?.outcome).toBeNull();
+    expect(fold.attempts.get('RQ-FAKE-B1')?.outcome).toBeNull();
+  });
+
+  it('excludes receipts marked as never launched from usage, attempts and PR claims', async () => {
+    const job = 'RQ-FAKE-EXECUTED';
+    const url = URL(7);
+    const text = rows(
+      { event: 'finish', job, lane: 'lane-a', tokens_total: 100, ts: '2026-10-31T09:00:00Z' },
+      { event: 'publish', job, url },
+      { event: 'finish', job, lane: 'lane-b', tokens_total: 900, launched: false, ts: '2026-10-31T10:00:00Z' },
+      { event: 'finish', job: 'RQ-FAKE-UNLAUNCHED', lane: 'lane-b', url, tokens_total: 800, launched: false },
+      { event: 'merged', url },
+    );
+    const report = await readLaneReward({ deps: deps({ jobsText: read(text) }) });
+    expect(report).toMatchObject({ source: 'healthy', attempts: 1, tokensMeasured: 100 });
+    expect(report.lanes).toMatchObject([
+      { lane: 'lane-a', attempts: 1, tokensMeasured: 100, reasons: { 'proposal-unavailable': 1 } },
+    ]);
+  });
+
+  it('excludes batch wrappers and node-pool telemetry from measured attempts and PR claims', async () => {
+    const job = 'RQ-FAKE-MEMBER';
+    const url = URL(7);
+    const text = rows(
+      { event: 'batch_claim', job, batch: 'RQ-BATCH-FAKE' },
+      { event: 'finish', job, lane: 'lane-a', tokens_total: 100 },
+      { event: 'publish', job, url },
+      { event: 'finish', job: 'RQ-BATCH-FAKE', lane: 'lane-a', tokens_total: 900, url },
+      { schema: 'fleet.session-pool.v1', event: 'launch', id: 'session-fake', url },
+      { schema: 'phm-node-runner.v1', event: 'finish', jobId: job, lane: 'node-lane', tokens_total: 800 },
+      { event: 'merged', url },
+    );
+    const report = await readLaneReward({ deps: deps({ jobsText: read(text) }) });
+    expect(report).toMatchObject({ source: 'healthy', attempts: 1, tokensMeasured: 100 });
+    expect(report.lanes).toMatchObject([
+      { lane: 'lane-a', attempts: 1, tokensMeasured: 100, reasons: { 'proposal-unavailable': 1 } },
+    ]);
+  });
+
+  it('uses batch member claim lanes when execution and outcome receipts lack a lane', async () => {
+    const text = rows(
+      { event: 'batch_claim', job: 'RQ-FAKE-PENDING', lane: 'lane-a' },
+      { event: 'batch_claim', job: 'RQ-FAKE-RESOLVED', lane: 'lane-a' },
+      { event: 'finish', job: 'RQ-FAKE-RESOLVED', tokens_total: 100 },
+      { event: 'merged', job: 'RQ-FAKE-RESOLVED' },
+      { event: 'batch_claim', job: 'RQ-FAKE-OVERRIDE', lane: 'lane-a' },
+      { event: 'finish', job: 'RQ-FAKE-OVERRIDE', lane: 'lane-b', tokens_total: 200 },
+      { event: 'batch_claim', job: 'RQ-BATCH-FAKE', lane: 'lane-a' },
+    );
+    const report = await readLaneReward({ deps: deps({ jobsText: read(text) }) });
+    expect(report).toMatchObject({ attempts: 3, tokensMeasured: 300 });
+    expect(report.lanes).toMatchObject([
+      { lane: 'lane-a', attempts: 2, measured: 1, tokensMeasured: 100,
+        reasons: { unresolved: 1, 'proposal-unavailable': 1 } },
+      { lane: 'lane-b', attempts: 1, measured: 1, tokensMeasured: 200 },
+    ]);
   });
 
   it('reads alias timestamp fields and prefers mergedAt/closedAt on terminal rows', () => {
@@ -158,6 +373,20 @@ describe('fleet lane-reward', () => {
     ));
     expect(fold.attempts.get('RQ-FAKE-W1')?.outcome).toBe('closed');
     expect(fold.attempts.get('RQ-FAKE-W3')?.outcome).toBe('merged');
+  });
+
+  it('resolves terminal evidence behind generic lifecycle fields', () => {
+    const text = rows(
+      { job: 'RQ-FAKE-P1', event: 'publish', state: 'PUBLISHED', outcome: 'MERGED', mergedAt: '2026-10-31T08:00:00Z' },
+      { job: 'RQ-FAKE-P1', event: 'outcome', status: 'completed', conclusion: 'CLOSED', closedAt: '2026-11-01T08:00:00Z' },
+      { job: 'RQ-FAKE-P2', event: 'closed', status: 'completed' },
+      { job: 'RQ-FAKE-P3', state: 'completed', outcome: 'PUBLISHED' },
+    );
+    const fold = foldLaneRewardAttempts(text, NOW);
+    expect(fold.attempts.get('RQ-FAKE-P1')).toMatchObject({ published: true, outcome: 'merged' });
+    expect(fold.attempts.get('RQ-FAKE-P2')?.outcome).toBe('closed');
+    expect(fold.attempts.get('RQ-FAKE-P3')).toMatchObject({ published: true, outcome: null });
+    expect(foldLaneRewardAttempts(text).attempts.get('RQ-FAKE-P1')?.outcome).toBe('closed');
   });
 
   it('wires the real inspector by default and reports degraded sources', async () => {
@@ -181,12 +410,13 @@ describe('fleet lane-reward', () => {
     ));
     const human = await run(['--jobs', file]);
     expect(human).toMatchObject({ code: 0, err: '' });
-    expect(human.out).toContain('fleet lane-reward: 2 attempts, 2 scored, 0 unscored, mean reward 0.000000');
+    expect(human.out).toContain('fleet lane-reward: 2 attempts, 1 scored, 1 unscored, mean reward 0.000000');
     expect(human.out).toContain('lane-a: 1 attempts, 1 scored, 0 unscored, mean reward 0.000000');
+    expect(human.out).toContain('lane-b: 1 attempts, 0 scored, 1 unscored, mean reward n/a');
     const json = await run(['--jobs', file, '--json']);
     expect(json.code).toBe(0);
     expect(JSON.parse(json.out)).toMatchObject({ schema: 'fleet.lane-reward.v1',
-      lanes: [{ lane: 'lane-a' }, { lane: 'lane-b' }] });
+      lanes: [{ lane: 'lane-a' }, { lane: 'lane-b', reasons: { 'publication-unobserved': 1 } }] });
   });
 
   it('reads the newest bounded tail of an oversized ledger, never the stale head', async () => {

@@ -44,6 +44,8 @@ import { resolveLeaderPreferences, unavailableLeaderPreferences } from '../src/c
 import { defaultBudgetPolicy } from '../src/core/routing/policy.js';
 import { standingSeatFor } from '../src/core/authority/effective-config.js';
 import { resolveEngineSpec } from '../src/core/run/engine-registry.js';
+import { indexLaneAutoScores } from '../src/core/router/lane-auto-score.js';
+import type { LaneAutoEvidence } from '../src/core/fleet/lane-auto-model.js';
 import type { SeatCapacity } from '../src/core/routing/headroom.js';
 import type { BudgetPolicy } from '../src/core/routing/types.js';
 import type { EffectivePolicy, EffectiveSeatPolicy } from '../src/core/authority/types.js';
@@ -168,7 +170,7 @@ function ctx(capacity: SeatCapacity[], over: Partial<DispatchRouterContext> = {}
     budget,
     capacity,
     lanes: lanes(),
-    laneEngines: { local: 'llama-server' as EngineId, 'grok-cli': 'grok-cli' as EngineId, 'claude-cli': 'claude' as EngineId, codex: 'codex' as EngineId },
+    laneEngines: { local: 'llama-server' as EngineId, 'grok-cli': 'grok-cli' as EngineId, 'claude-cli': 'claude' as EngineId, codex: 'codex' as EngineId, 'devin-cli': null },
     demotions: [],
     repoOf: (path) => (path === REPO_PATH ? REPO : null),
     tierOf: (engine) => {
@@ -197,6 +199,116 @@ function item(over: Partial<WorkItem> = {}): WorkItem {
 }
 
 const LEGACY_LOCAL: LegacyRoute = { backend: 'builtin' as EngineId, tier: 'local', reason: 'legacy: builtin' };
+
+describe('resident lane auto', () => {
+  const prior = 'gpt-6.2-sol', alternative = 'gpt-6.1-sol';
+  const accountHint = 'a'.repeat(64);
+  const paidSeat = codex(5, IN_3H);
+  const included: SeatCapacity = { ...paidSeat, accountHint, subscriptionOnlyBoundary: {
+    source: 'codex-siwc-app-credit-control', accountHint, creditsEnabled: false,
+    observedAt: NOW_ISO, expiresAt: new Date(NOW + 60_000).toISOString(),
+  } };
+  const task = item({ tags: ['tier:work'] });
+  const row = (model: string): Parameters<typeof indexLaneAutoScores>[0][number] => ({
+    lane: 'codex-personal', tier: 'work', work_class: 'feature',
+    model, merged: true, reverted: false, ci_first_pass: true, cost_usd: 1,
+  });
+  const evidence = (rows = [row(alternative)], over: Partial<LaneAutoEvidence> = {}): LaneAutoEvidence => ({
+    models: new Map([['codex', 'auto']]), registry: [], docs: [], score: indexLaneAutoScores(rows), workClassFor: () => 'feature',
+    nativeModels: () => new Set([prior, alternative, 'claude-opus-5-5']), ...over,
+  });
+  const pick = (input: LaneAutoEvidence, cap = included) =>
+    executionForSeat(task, LEGACY_LOCAL, cap, ctx([cap], { laneAuto: input }));
+
+  it('falls back to the tier default without enough comparable samples; honors more specific pins', () => {
+    expect(pick(evidence())).toMatchObject({ model: prior, autoModel: { via: 'codex', reason: 'threshold-fallback' } });
+    expect(pick(evidence([], { models: new Map([['codex.work', 'auto'], ['codex-personal', prior]]) }))?.autoModel).toBeUndefined();
+  });
+
+  it('ranks held merges and CI before observed USD and ignores other tiers, providers, and unknown work classes', () => {
+    const rows = [...Array.from({ length: 5 }, () => row(prior)),
+      ...Array.from({ length: 5 }, () => ({ ...row(alternative), cost_usd: 0.5 })),
+      { ...row(alternative), reverted: true, lane: 'claude' },
+      { ...row(alternative), reverted: true, lane: 'codex-cmp' },
+      { ...row(alternative), reverted: true, tier: 'fast' },
+      { ...row(alternative), reverted: true, work_class: 'repair' },
+      { ...row(alternative), reverted: true, work_class: '' }];
+    expect(pick(evidence(rows))).toMatchObject({ model: alternative, autoModel: { reason: 'scored',
+      candidates: [{ model: alternative, samples: 5, heldMergeRate: 1, firstPassCiRate: 1, usdPerHeldMerge: 0.5 },
+        { model: prior, samples: 5 }] } });
+    expect(pick(evidence(rows, { workClassFor: () => null }))).toMatchObject({
+      model: prior, autoModel: { reason: 'threshold-fallback' },
+    });
+    rows.push({ ...row(alternative), reverted: true, ci_first_pass: false, cost_usd: 0 });
+    expect(pick(evidence(rows))).toMatchObject({ model: prior, autoModel: { reason: 'scored' } });
+    rows.pop();
+    rows.push({ ...row(alternative), cost_usd: NaN });
+    expect(pick(evidence(rows))).toMatchObject({ model: prior, autoModel: { candidates: [
+      { model: alternative, usdPerHeldMerge: null }, { model: prior },
+    ] } });
+  });
+
+  it('breaks held-merge ties on CI only when every tied model has a recorded rate', () => {
+    const rows = (ci: boolean | null, cost: number) => [
+      ...Array.from({ length: 5 }, () => ({ ...row(prior), ci_first_pass: ci })),
+      ...Array.from({ length: 5 }, () => ({ ...row(alternative), ci_first_pass: true, cost_usd: cost })),
+    ];
+    expect(pick(evidence(rows(null, 1)))).toMatchObject({ model: prior, autoModel: { candidates: [
+      { model: alternative, firstPassCiRate: 1 }, { model: prior, firstPassCiRate: null },
+    ] } });
+    expect(pick(evidence(rows(null, 0.5)))?.model).toBe(alternative);
+    expect(pick(evidence(rows(false, 2)))?.model).toBe(alternative);
+  });
+
+  it.each([
+    { priorCi: null, alternativeCi: false, alternativeCost: 1, expected: prior },
+    { priorCi: null, alternativeCi: false, alternativeCost: 0.5, expected: alternative },
+    { priorCi: true, alternativeCi: false, alternativeCost: 0.5, expected: prior },
+  ])('compares CI only when all held-merge leaders have a measured rate (case %#)', ({
+    priorCi, alternativeCi, alternativeCost, expected,
+  }) => {
+    const rows = [
+      ...Array.from({ length: 5 }, () => ({ ...row(prior), ci_first_pass: priorCi })),
+      ...Array.from({ length: 5 }, () => ({ ...row(alternative), ci_first_pass: alternativeCi, cost_usd: alternativeCost })),
+    ];
+    expect(pick(evidence(rows))).toMatchObject({ model: expected, autoModel: { reason: 'scored',
+      candidates: [{ model: alternative, firstPassCiRate: 0 },
+        { model: prior, firstPassCiRate: priorCi === null ? null : 1 }] } });
+  });
+
+  it.each([
+    paidSeat, { ...included, costBasis: 'per-token' as const }, { ...included, costBasis: 'credits' as const },
+    { ...included, onDemandEnabled: true },
+  ])('holds an auto lane without a non-metered billing boundary', cap => {
+    expect(pick(evidence(), cap)).toMatchObject({ model: null, autoModel: { reason: 'held', candidates: [] } });
+  });
+
+  it('drops deprecated, retired, and unlisted models, including the tier default', () => {
+    const docs: LaneAutoEvidence['docs'] = [
+      { id: alternative, provider: 'openai', status: 'deprecated', source_url: 'https://developers.openai.com', seen_at: NOW_ISO },
+      { id: prior, provider: 'openai', status: 'retired', source_url: 'https://developers.openai.com', seen_at: NOW_ISO },
+    ];
+    expect(pick(evidence([], { docs }))).toMatchObject({ model: null, autoModel: { reason: 'held', candidates: [] } });
+    expect(pick(evidence([], { nativeModels: () => new Set([alternative]) }))).toMatchObject({
+      model: null, autoModel: { reason: 'held', candidates: [{ model: alternative, samples: 0 }] },
+    });
+    expect(pick(evidence([], { nativeModels: () => null }))).toMatchObject({
+      model: prior, autoModel: { reason: 'threshold-fallback', candidates: [{ model: prior }] },
+    });
+  });
+
+  it('excludes explicit-only Fable even when the account lists it', () => {
+    const cap: SeatCapacity = { ...claude(5, 15), accountHint, subscriptionOnlyBoundary: {
+      source: 'claude-native-extra-usage', accountHint, creditsEnabled: false,
+      observedAt: NOW_ISO, expiresAt: new Date(NOW + 60_000).toISOString(),
+    } };
+    const laneAuto = evidence([], { models: new Map([['claude-cli', 'auto']]),
+      nativeModels: () => new Set(['claude-opus-5-5', 'claude-fable-5-2']) });
+    expect(executionForSeat(task, LEGACY_LOCAL, cap, ctx([cap], { laneAuto }))).toMatchObject({
+      model: 'claude-opus-5-5', autoModel: { candidates: [{ model: 'claude-opus-5-5' }] },
+    });
+  });
+});
 
 describe('exact candidate model identity', () => {
   it('preserves a captured same-engine model unless the operator explicitly changes it', () => {
@@ -319,7 +431,7 @@ describe('Codex waits for its reset', () => {
   it('keeps Codex grant roles and unavailable-engine checks authoritative', async () => {
     const input = { policy: policy(), directives: null, presence: ABSENT, localServingSlots: 4, engineUnavailable: {} };
     const p = policy();
-    p.spend.seats['codex-personal'] = seat('codex-personal', ['judge']);
+    p.spend.seats = { ...p.spend.seats, 'codex-personal': seat('codex-personal', ['judge']) };
     expect((await planLanes({ ...input, policy: p })).codex.slots).toBe(0);
     expect((await planLanes({ ...input, engineUnavailable: { codex: 'Account-bound native adapter unavailable.' } })).codex).toMatchObject({ slots: 0, capReason: 'Account-bound native adapter unavailable.' });
   });
@@ -573,6 +685,70 @@ describe('routing weights reach the seat ranking', () => {
   });
 });
 
+describe('learned seat penalties reach the seat ranking', () => {
+  const capacity: SeatCapacity[] = [
+    { ...grok(10), costBasis: 'credits' },
+    { ...claude(10, 10), costBasis: 'subscription' },
+  ];
+  const pinned = {
+    mode: 'balanced' as const,
+    updatedAt: NOW_ISO,
+    seats: {
+      claude: { seatId: 'claude', enabled: true, reservePercent: 40, maxSessionWindowPercent: 70 },
+      grok: { seatId: 'grok', enabled: true, reservePercent: 0 },
+    },
+  };
+
+  it('demotes the seat the pooled outcome record penalizes and keeps the provenance note', () => {
+    const baseline = routeWorkItem(item({ effort: 3 }), LEGACY_LOCAL, ctx(capacity, { budget: pinned }));
+    expect(baseline.seatDecision?.candidates).toEqual(['grok', 'claude']);
+    const learned = routeWorkItem(item({ effort: 3 }), LEGACY_LOCAL, ctx(capacity, {
+      budget: pinned,
+      learnedPenalty: { grok: 1 },
+      learningNote: 'Fleet outcome learning ranked seats using their recorded merge outcomes.',
+    }));
+    expect(learned.seatDecision?.candidates).toEqual(['claude', 'grok']);
+    expect(learned.lane).toBe('claude-cli');
+    expect(learned.seatDecision?.why).toContain('Fleet outcome learning ranked seats');
+  });
+
+  it('leaves the ranking byte-identical when the evidence map is empty or names no seat', () => {
+    const baseline = routeWorkItem(item({ effort: 3 }), LEGACY_LOCAL, ctx(capacity, { budget: pinned }));
+    const learnedCases: Readonly<Record<string, number>>[] = [{}, { 'codex-personal': 1 }];
+    for (const learnedPenalty of learnedCases) {
+      const route = routeWorkItem(item({ effort: 3 }), LEGACY_LOCAL, ctx(capacity, { budget: pinned, learnedPenalty }));
+      expect(route.seatDecision?.candidates).toEqual(baseline.seatDecision?.candidates);
+      expect(route.backend).toBe(baseline.backend);
+      expect(route.seatDecision?.why).toBe(baseline.seatDecision?.why);
+    }
+  });
+
+  it('lets the item repo override the pooled penalty for covered resources', () => {
+    const pooled = {
+      budget: pinned,
+      learnedPenalty: { grok: 1 },
+      learningNote: 'Fleet outcome learning ranked seats using their recorded merge outcomes.',
+    };
+    // The fleet-wide record penalizes grok, flipping the baseline order.
+    const flipped = routeWorkItem(item({ effort: 3 }), LEGACY_LOCAL, ctx(capacity, pooled));
+    expect(flipped.seatDecision?.candidates).toEqual(['claude', 'grok']);
+    // On this repo grok's own record is clean (penalty 0 = repo-best), so the
+    // repo-scoped map restores it ahead of claude; a repo with no evidence
+    // keeps the pooled verdict.
+    const restored = routeWorkItem(item({ effort: 3 }), LEGACY_LOCAL, ctx(capacity, {
+      ...pooled,
+      penaltyForRepo: (repo) => (repo === REPO ? { grok: 0 } : undefined),
+    }));
+    expect(restored.seatDecision?.candidates).toEqual(['grok', 'claude']);
+    // A repo the evidence has nothing for keeps the pooled verdict.
+    const uncovered = routeWorkItem(item({ effort: 3 }), LEGACY_LOCAL, ctx(capacity, {
+      ...pooled,
+      penaltyForRepo: () => undefined,
+    }));
+    expect(uncovered.seatDecision?.candidates).toEqual(['claude', 'grok']);
+  });
+});
+
 describe('lanes and requests', () => {
   const cfg = { user: { id: 't', name: 'T' } } as unknown as AshlrConfig;
 
@@ -617,7 +793,7 @@ describe('lanes and requests', () => {
 
   it('picks best-of-N candidates from distinct engines, grok first', () => {
     const open = lanes();
-    const engines = { local: 'llama-server' as EngineId, 'grok-cli': 'grok-cli' as EngineId, 'claude-cli': null, codex: null };
+    const engines = { local: 'llama-server' as EngineId, 'grok-cli': 'grok-cli' as EngineId, 'claude-cli': null, codex: null, 'devin-cli': null };
     expect(bestOfNCandidates(open, engines, ['llama-server' as EngineId, 'local-coder' as EngineId])).toEqual(['grok-cli', 'llama-server', 'local-coder']);
     expect(bestOfNCandidates(open, engines, ['llama-server' as EngineId, 'llama-server' as EngineId])).toEqual(['grok-cli', 'llama-server']);
     expect(bestOfNCandidates(lanes({ 'grok-cli': 0 }), engines, ['llama-server' as EngineId])).toEqual([]);
@@ -696,7 +872,7 @@ describe('best-of-N lane accounting (review c15)', () => {
       item: { effort: 5, source: 'todo', tags: [] },
       route: { hold: null, lane: 'grok-cli' },
       lanes: lanes({ local: 2 }),
-      laneEngines: { local: 'llama-server' as EngineId, 'grok-cli': 'grok-cli' as EngineId, 'claude-cli': null, codex: null },
+      laneEngines: { local: 'llama-server' as EngineId, 'grok-cli': 'grok-cli' as EngineId, 'claude-cli': null, codex: null, 'devin-cli': null },
       mode: 'balanced',
       weights: { lambdaCost: 1, lambdaPressure: 1, lambdaLatency: 1, bonThreshold: 'high' },
       priorFailures: 0,
@@ -812,6 +988,11 @@ describe('shared outcome manager routing', () => {
     const route = routeWorkItem(manager(), LEGACY_LOCAL, context);
     expect(route.hold).toBeNull(); expect(route.backend).toBe('devin-cli'); expect(route.tier).toBe('mid');
     expect(route.seatDecision?.seatId).toBe('devin'); expect(route.model).toEqual(expect.any(String));
+    const auto = routeWorkItem(manager(), LEGACY_LOCAL, { ...context, laneAuto: {
+      models: new Map([['devin-cli', 'auto']]), registry: [], docs: [], score: indexLaneAutoScores([]),
+      nativeModels: () => new Set(['swe-2-1']),
+    } });
+    expect(auto).toMatchObject({ hold: { kind: 'park' }, autoModel: { reason: 'held', model: null } });
     const wrong = routeWorkItem(manager(), LEGACY_LOCAL, { ...context,
       laneEngines: { ...context.laneEngines, 'devin-cli': 'codex' as EngineId } });
     expect(wrong.hold).not.toBeNull(); expect(wrong.seatDecision?.exclusions).toContainEqual(expect.objectContaining({ seatId: 'devin',
@@ -1016,7 +1197,8 @@ describe('land-first scheduling', () => {
     });
 
     it('changes nothing while counts are healthy or never taken', () => {
-      for (const counts of [undefined, {}, { [REPO]: LAND_FIRST_OPEN_PR_LIMIT }]) {
+      const countsCases: (Readonly<Record<string, number>> | undefined)[] = [undefined, {}, { [REPO]: LAND_FIRST_OPEN_PR_LIMIT }];
+      for (const counts of countsCases) {
         const context = ctx([grok()], { openPrsByRepo: counts });
         expect(landFirstPriority(item(), context)).toBe(2);
         expect(landFirstPriority(item({ tags: ['land'] }), context)).toBe(2);

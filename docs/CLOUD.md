@@ -227,8 +227,9 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
 - **Discovered items** are added by `phm improve discover` and the
   scheduler's refresh: a red default branch, issues someone with triage
   rights labelled `phantom`, evidence-backed proposals, the fleet's own
-  outcome learning — recurring breakage, revert, dirty, fixup and low-merge
-  patterns the jobs ledger and dispatch log already prove become items
+  outcome learning — recurring breakage, revert, dirty, fixup,
+  empty-failure, launch-death and low-merge patterns the jobs ledger and
+  dispatch log already prove become items
   whose ids embed the stable `improve-<hash>` job id, so refreshes add only new
   patterns — the nightly local retro's proposals, the recurring
   verification, scope, safety, review and execution findings it mines from
@@ -248,8 +249,9 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   newest persisted eval report still shows the regression or the journal
   shows it recurring across eval reports — and the fleet friction fold's
   firing categories, the dispatch→merge drags `phm friction` scores over
-  a 7-day window across jobs.jsonl, the dispatch event log, ready.tsv,
-  guardian state, lane slots, overrides and its own note ledger
+  a 7-day window across jobs.jsonl, the merge-events ledger, the dispatch
+  event log, ready.tsv, guardian state, lane slots, overrides and its own
+  note ledger
   (otherwise only visible in that report). A friction category becomes an
   item while its own open condition holds — the primary signal or a
   declared open-on signal counted something in the window — and no
@@ -265,14 +267,81 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   item while `state-persistence-failed` or `activation-refused` recurs;
   policy reasons like `budget-exhausted` never do. A missing or unreadable
   state file emits nothing —
+  and the resident daemon's own heartbeat journal, the metadata-only
+  `DaemonActivityRowV1` rows `writeDaemonActivity` appends to
+  `daemon-activity/<UTC-date>.jsonl` under the state home on every
+  lock-heartbeat beat and phase transition (otherwise only visible
+  through `phm fleet status`'s daemon card and the web journal model,
+  both point-in-time freshness views — and the tick ledger only sees
+  exits inside a recorded tick). Each daemon process run mints one
+  `instanceId`, and the loop's cleanup writes a final `stopping` row on
+  every handled exit, so an instance whose heartbeats stop on any other
+  phase provably never ran it — SIGKILL, an OOM kill, a native crash,
+  power loss or an ownership loss that suppressed the heartbeat. The
+  cell — unclean exits — becomes an item only while its count reaches
+  three across two distinct UTC days inside the 7-day window; clean
+  `stopping` exits and the possibly-live instance that owns the
+  journal's newest heartbeat never count, malformed lines drop like the
+  writer's contract, a truncated partition tail is stated as a lower
+  bound, and rows emit only for the fleet's own repository since the
+  journal describes this install's daemon and carries no repository
+  column —
+  and the auto-merge canary store's recurring adverse shadow outcomes
+  and unresolved store/epoch health, the signed `AutoMergeCanaryStateV1`
+  revisions `appendShadowObservation` writes under
+  `fleet/automerge-canary` in the state home while a manually activated
+  shadow epoch classifies each staged auto-merge proposal (otherwise
+  only visible through the point-in-time `phm fleet automerge-canary
+  status` card — `AUTOMERGE_CANARY_ENFORCE_SUPPORTED` stays false, so
+  the canary never grants merge authority). Each observation appends
+  one revision whose `lastShadowEvidence` records eligible, rejected,
+  binding-mismatch or inspection-error; an outcome cell becomes an
+  item only at three adverse observations inside the 7-day window —
+  'eligible' rows are context, never evidence — and one health item
+  emits while the read is degraded, critical or halt-requested, a
+  missing store stays a clean empty source, terminal summaries'
+  per-observation counters are stated as not retained, and rows emit
+  only for the fleet's own repository since the canary describes this
+  install's merge path —
+  and the post-merge credit release funnel's recurring machinery
+  failures, the per-reason skip tallies and source-completeness verdicts
+  `sweepPostMergeCreditReleases` records on each producer-maintenance
+  pass's `producerMaintenance.postMergeCredit*` fields in `daemon.json`
+  (otherwise only visible through `phm daemon status`'s last-tick
+  summary — and released credit is what learned-skill card attestation
+  requires, so a stuck funnel starves the skills lane). A skip reason, an
+  incomplete-source streak or an unattributed-skip streak becomes an item
+  while it recurs across in-window sweep passes; the funnel's designed
+  holds — the observation window, missing merge or stability witnesses,
+  recorded adverse outcomes and the operational-release ops gate — never
+  do. A missing or unreadable state file emits nothing —
+  and the daemon producer-maintenance passes' recurring machinery
+  failures, the per-pass health counters
+  `queueProposalRepairWorkForPendingProposals` and the dispatch
+  selection record on each tick's `producerMaintenance.*` fields in
+  `daemon.json` — the proposals-inbox and dispatch-event-source abort
+  verdicts, the repair-handoff journal's read health and compaction,
+  unexplained repair-queue failures, lifecycle and prune errors,
+  ambiguous attempt-reservation blocks, missing reslice parents and
+  the rejection-learning sweep's source completeness (otherwise only
+  visible through `phm daemon status`'s last-tick summary, and the
+  repair queue is what turns failed dispatches back into proposals,
+  so a pass that keeps aborting starves the self-improvement loop's
+  own repair lane). A cell becomes an item while its recorded evidence
+  recurs across in-window ticks — the two abort paths each get their
+  own cell and never double-count, designed holds (cadence skips, the
+  proposalRepair config gate, 'missing' sources, lifecycle
+  dispositions, admission guards) and every postMergeCredit* field
+  never do. A missing or unreadable state file emits nothing —
   and the cross-model review journal's recurring findings, the reject
   reason codes and review failures `fleet/cross-review.jsonl` records for
   each repository's pull requests (otherwise only visible through
   `phm router outcomes`/`phm fleet router-weights` tallies and the audit
-  log). A finding becomes an item while its recorded rows span enough
-  distinct pull requests inside the recency window — a producer whose
-  diffs keep failing independent review for the same reason, or a
-  reviewer pipeline that keeps failing before a verdict — and the
+  log). A finding becomes an item when at least three receipts span at
+  least two pull requests within the 30-day window ending at evaluation
+  time, inclusive, with exact journal replays counted once. These findings
+  cover recurring rejection reasons and repeated reviewer failures
+  before a verdict. Discovery also reads the
   empty-job tag ledger's recurring
   actionable tags, the `job.empty-tag.v1` rows the daemon's empty-tag-sync
   and `phm jobs empty --record` write to `metrics/empty-tags.jsonl`
@@ -300,19 +369,25 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   prompts quote only the measured merged/adverse counts and the
   deterministic/heuristic confidence split — never a durability rate the
   gh-less fold cannot support —
-  and the resident ci-rerun journal's recurring fail verdicts and failed
-  rerun calls, the probable-flake classifications whose reruns keep
-  concluding failure and the `gh run rerun --failed` calls that keep
-  erroring, journaled to `ci-reruns/journal.jsonl` under the Phantom state
+  and the resident ci-rerun journal's recurring fail verdicts, failed
+  rerun calls and fired reruns that expire without a verdict, the
+  probable-flake classifications whose reruns keep
+  concluding failure, the `gh run rerun --failed` calls that keep
+  erroring and the fired reruns that age past the 24-hour verdict
+  polling expiry without a verdict row ever landing, journaled to
+  `ci-reruns/journal.jsonl` under the Phantom state
   directory by the daemon's ci-rerun pass (otherwise only visible through
   `phm ci reruns` and `phm daemon status`'s last-pass status). A test
   becomes an item while its recorded fail verdicts reach the recurring
   bar across at least two distinct heads inside the journal's own
   7-day window — the probable-flake classification is not holding, so
-  the grouping or the test itself needs work — and a repository becomes
+  the grouping or the test itself needs work — a repository becomes
   an item while its failed rerun calls reach the recurring bar and
   outnumber the window's successful calls, the signature of a rerun loop
-  that cannot fire. Verdict rows without a recorded test id never emit,
+  that cannot fire, and a repository becomes an item while its
+  expired-unresolved fired reruns reach the recurring bar and outnumber
+  the same-age resolved calls, the signature of a verdict half of the
+  loop that has gone dark. Verdict rows without a recorded test id never emit,
   and a missing or unreadable journal emits nothing —
   and the lost-launch report's corroborated losses, the launches whose
   `<ID>.launch` first line records the launcher dying or whose launch
@@ -325,6 +400,24 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   window — jobs the dispatcher still counts as running are excluded, so
   a long job never queues work — and an unreadable ledger or run-marker
   directory emits nothing —
+  and the jobs ledger's claude_recovery rows, the dispatcher's own
+  auto-recovery record — the `claude_recovery` rows
+  claudeRecoveryBacklogItems folds from `metrics/jobs.jsonl`, appended
+  by the claim loop when `claude_recoveries()` in
+  contrib/mac/launch_precheck.py sees two fresh exit-1 empty claude
+  finishes on distinct attempts inside a day and dispatchd spawns a
+  `<job>-CR1` child carrying the same prompt (until now the one
+  jobs.jsonl lifecycle event with no reader at all: every other event
+  folds somewhere, but the fleet's record that the claude lane kept
+  producing empty exit-1 finishes never became work). A
+  recorded-reason cell becomes an item while its distinct parent_job
+  count reaches the recurring bar inside the 72-hour window — each
+  counted job already burned two exit-1 empty finishes, so three
+  recoveries stand for six wasted attempts — truncated tails are
+  stated as lower bounds, the row's `line`/`source` local path fields
+  never reach a prompt, and items emit only for the fleet's own
+  repository since the recovery machinery is this install's
+  dispatcher —
   and the swapout-rate ledger's recurring memory evidence, the per-sample
   `free_pct`/`swap_gb`/`swapouts_per_min` rows the daemon's swapout-sync
   job folds from the bridge's memstat.json into
@@ -409,7 +502,15 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   inside the 7-day window, the CONTRACT-M334 stage-3 bar being zero; a
   divergence item emits while the window holds at least 50 shadowed
   decisions and the measured divergence rate reaches the stage-2
-  tolerance of 2%, naming the largest recorded backend disagreements. A
+  tolerance of 2%, naming the largest recorded backend disagreements.
+  The same journal also feeds the stage-2 exit-criteria verdict itself,
+  evaluated over the full journal rather than the window: once the
+  journal holds the contract's own 200-decision bar, a soak that clears
+  the criteria (under 2% divergence, zero safety-relevant) becomes an
+  item queueing the stage-3 `gateway` default flip, and a cumulative
+  record that fails them becomes an item naming the blocker the window
+  cannot see — an old safety-relevant row or an all-time rate over
+  tolerance bars the flip for the life of the append-only journal. A
   missing or unreadable fabric directory emits nothing, and rows emit
   only for the fleet's own repository since the shadow covers this
   install's dispatches —
@@ -461,6 +562,35 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   truncated tails are stated as lower bounds, and rows emit only for
   the fleet's own repository since the reaper is this install's
   machinery —
+  and the dispatchd guard's anomaly ledger, the
+  `{ts, job, kind, detail}` rows `dispatchd_guard.py`'s `alert()`
+  appends to `metrics/anomalies.jsonl` under the fleet runs
+  directory — at most one per job+kind per hour while a condition
+  holds, alongside point-in-time `bus/eo/ANOMALY-<job>-<kind>.md`
+  snapshots the next alert overwrites (the ops-side guard the live
+  `~/.ashlr-runs/bin/dispatchd.py` imports; `contrib/mac/dispatchd.py`
+  carries no guard module). Kinds are `no_progress` (a job in the
+  dispatcher's own alive set whose `<job>.log` went untouched for
+  over an hour), `reap_rate` and `launch_rate` (the job's
+  trailing-hour counts in `queue/breaker.json`'s `_rate` ledger past
+  the per-hour bars). Until now the ledger was write-only audit
+  with no reader at all — the bus snapshots are per-alert state,
+  not a trend — while the sibling stuck-job feed reads the
+  phantom-side reaper's ledgers, a different evidence class
+  covering only jobs that reaper can see. A (kind, job) cell
+  becomes an item while its rows reach the recurring bar of three
+  across at least two distinct UTC days inside the 7-day window —
+  the guard alerts at most hourly, so the prompt quotes the
+  recorded detail (the growing 'log idle' minutes show whether the
+  silence kept deepening) rather than claiming independent
+  recurrences — and each kind's fleet-wide cell becomes an item
+  while it spans at least three distinct jobs across the same
+  days; lane and repo attribution joins `metrics/jobs.jsonl` as
+  enrichment that degrades to 'unknown' rather than suppressing
+  the guard evidence, each kind folds only its own rows, truncated
+  tails are stated as lower bounds, and rows emit only for the
+  fleet's own repository since the journal describes this
+  install's dispatcher —
   and the cloud lesson holdout trial's adverse verdicts, the
   randomized served-vs-holdout landing comparison `lessonTrial`
   (src/core/improve/lesson-trial.ts) folds from the cloud task files
@@ -484,11 +614,13 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   (otherwise only visible through `phm fleet unfed`, `phm route
   explain` and the router outcome/weight folds — reports someone had
   to run and read). A lane becomes an item while its recorded unfed
-  ticks span enough distinct UTC days inside the 7-day window — free
-  target slots while runnable rows waited under other lanes' hints —
+  ticks span enough distinct UTC days inside the 7-day window. It counts the
+  last usable snapshot per timestamp at or before report time. It shares the
+  unfed report's cross-checks for holds, headroom and waiting counts.
   a (lane, reason-code) cell becomes an item while distinct jobs keep
   recording that lane's rejection for the same non-mechanical code
-  across days (lower_rank, saturated, held and hysteresis_* never
+  across days. Each exact lane and code pair must meet the recurrence
+  threshold independently (lower_rank, saturated, held and hysteresis_* never
   emit — the market working as designed), and unrouted decisions and
   unknown_preference overrides become umbrella items at the same
   recurring bar; route decisions collapse to each job's latest
@@ -522,8 +654,11 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   loop's own measured verdicts never became work). A signal becomes
   an item at the recurring bar of three distinct proposals: registered
   proposals with a recorded PR but no `measured` event past the
-  24-hour grace — registration is automated but the later verbs are
-  manual and unscheduled, so the scorecard starves — is a
+  24-hour grace — registration, checkout-free observation and bounded
+  measurement (`syncImproveMeasurements`, its own scheduler job driving
+  `measureAt` on the fleet mirror) are all automated, so a stall now
+  means the pass cannot reach the proposal — no mirror, a closed PR, a
+  metric that never measures — is a
   current-state stall tally; in-window `measured` events that keep
   returning no value become an item at three recorded events across
   two distinct proposals, quoting the recorded reasons; measured
@@ -589,15 +724,18 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   join — reports and joins someone had to run and read, so a dispatch
   pool whose resolved work kept not holding never became work even
   though the ledger exists to score which arm deserves the next
-  dispatch). A pool becomes an item while its in-window resolved rows
-  reach the recurring bars — enough rows, enough not-held rows, a
+  dispatch). Discovery uses the first valid retained row for each job ID
+  before applying the time window, so replays cannot inflate counts or
+  make an older resolution recent. A pool becomes an item while its
+  in-window resolved jobs reach the recurring bars — enough jobs, enough not-held jobs, a
   strict majority not held and evidence spanning distinct UTC days
   inside the 7-day window — with rows whose pool field went unrecorded
   grouping as the calibration arm's own 'unknown' cell, in-flight jobs
-  absent by design and never counted; a missing or unreadable ledger
-  emits nothing, rows failing the writer's closed contract drop like
-  the substrate readers' own parse, truncated tails are stated as lower
-  bounds, and another repository emits nothing since the ledger is
+  absent by design and never counted. A missing, unreadable or truncated
+  ledger emits nothing. An invalid JSON row or a row failing the writer's
+  closed contract also withholds all reward briefs. Either omitted or
+  invalid rows could change the majority and first-row attribution.
+  Another repository emits nothing since the ledger is
   this install's dispatch record —
   and the job-control steering ledger's recurring unacknowledged
   requests, the fleet.job.control.v1 rows `phm job <action>`, POST
@@ -933,6 +1071,36 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   emit only for the fleet's own repository since the journal
   describes this install's machinery and carries no repository
   column,
+  and the empty-stop apply stage's commit health, the
+  `queue/empty-family-actions.json` action record
+  (jobs.empty.actions.v1 — last_run_ms plus the stop/reroute
+  entries still nominally in force) that applyEmptyFamilies in
+  `src/core/fleet/empty-family-apply.ts` commits at most once an
+  hour inside the planner-tick step of every `ashlr fleet
+  self-tick` — a stage that never fails the tick and whose
+  ran/reason is merged into the step's --json output but never
+  journaled, so a stage that stopped committing looked exactly
+  like a healthy quiet fleet and last_run_ms had no reader but
+  `phm jobs empty --by-family --undo`. Three cells — a stalled
+  last_run_ms older than three times the stage's hourly gate
+  with at least two apply-mode self-tick records stamped at or
+  past the gate boundary, a record that fails the writer's own
+  parseState contract (runEmptyApplyTick then skips 'action
+  record unknown' on every tick forever), and a record never
+  created while apply-mode records prove the stage attempts
+  every tick — become items only while at least one apply-mode
+  record sits inside the recent window (dry-run ticks never
+  count, since they cannot commit by design), the corrupt and
+  missing cells additionally need two such records, the
+  empty_stop.off kill switch suppresses every cell while a
+  degraded config read leaves the evidence standing with the
+  uncertainty named, a missing or unreadable self-tick journal
+  yields nothing since the stage's health is then
+  unverifiable, item ids key on the cell kind so a refresh
+  re-adds nothing and a resumed stage simply stops re-adding,
+  a truncated journal tail is stated as a lower bound, and
+  items emit only for the fleet's own repository since the
+  evidence describes this install's machinery,
   and the autonomous-action audit journal's recurring adverse
   outcomes, the per-action {ts, action, repo, sandboxId, summary,
   result} rows audit() in `src/core/sandbox/audit.ts` appends to
@@ -1101,17 +1269,475 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   no-follow tail read is stated as a lower bound when it truncates,
   and rows emit only for the fleet's own repository since the
   journal describes this install's schedules and executors and
-  carries no repository column.
+  carries no repository column,
+  and the Claude CLI rate-limit journal's recurring adverse
+  pressure, the sanitized {type, status, rateLimitType, utilization,
+  resetsAt, capturedAt} rows recordClaudeRateLimitEventLine in
+  `src/core/fabric/claude-rate-limit-event.ts` appends to
+  `~/.ashlr/fabric/claude-rate-limit-events.jsonl` from every Claude
+  run's captured output — the CLI's own rate_limit_event metadata
+  line, prompts, diffs, tool arguments and model text never
+  persisted (otherwise only visible through the resource monitor's
+  live snapshot — readLatestClaudeRateLimitEvent's newest unexpired
+  event per window type, a point-in-time verdict that resets every
+  poll — so a fleet that kept exhausting the same provider window
+  week after week looked healthy between events, never work). A
+  cell — a (rateLimitType, tier) group on 'exhausted' (utilization
+  >= 1, the provider reports the window fully consumed) and
+  'near-limit' (utilization >= 0.75, the monitor's 'near' band) —
+  becomes an item only while its in-window rows reach the recurring
+  bars of three across two distinct UTC days AND two distinct
+  provider reset windows inside the 7-day window; healthier rows
+  count as events but never form cells, rows count only under the
+  writer's own parser (type 'rate_limit_event', finite utilization,
+  positive resetsAt, a capturedAt inside the window — undated rows
+  fold as the epoch, outside every window), a bounded no-follow tail
+  read at the writer's compaction bound is stated as a lower bound
+  when it truncates, and rows emit only for the fleet's own
+  repository since the journal describes this install's Claude runs
+  and carries no repository column,
+  and the queue-visit journal's recurring saturation and parked
+  visits, the per-attempt {id, station, pool, arrivedAt, startedAt?,
+  completedAt?} snapshots the daemon's visit-sync off-tick job
+  (syncQueueVisits in src/core/queue/visit-sync.ts) appends to
+  queue/visits.jsonl under the Ashlr home — each a job attempt's
+  (<job>:a<attempt>) recorded dwell through a pipeline station, READY
+  queue wait, claimed worker service, publish slot, pr-ci CI dwell,
+  merge-queue dwell and the zero-dwell merged marker — folded from
+  metrics/jobs.jsonl and the live `- READY` rows of
+  queue/router-queue.md (otherwise only visible through
+  point-in-time reports — `phm queue stats` and GET /api/queue/stats,
+  the Fleet Dashboard's station graph — that rate only the windows
+  asked for, so a station that kept rating red or visits that kept
+  parking open week after week looked like ordinary current-state
+  numbers, never work). A cell — a (station|pool, name) group —
+  becomes an item only while its in-window evidence reaches the
+  recurring bars: 'saturated' needs the same estimateQueueStats fold
+  the dashboard runs to rate the cell's rho at or above 0.9, the
+  documented red band, on at least two distinct UTC days inside the
+  7-day window with at least three in-window arrivals, and 'stuck'
+  needs at least two distinct latest snapshots with no completedAt
+  aged at least 24h at the clock spanning two distinct UTC days;
+  rows count only under the writer's own contract (isQueueVisit —
+  non-empty id/station/pool, finite arrivedAt, startedAt >= arrivedAt
+  and completedAt >= startedAt when present — with the last appended
+  snapshot per (station, pool, id) winning, the same dedup the
+  journal's own compaction applies), a bounded no-follow tail read at
+  twice the writer's 4 MiB compaction bound is stated as a lower
+  bound when it truncates, and rows emit only for the fleet's own
+  repository since the journal is this install's dispatch record and
+  carries no repository column,
+  and the Devin PR-review journal's recurring adverse outcomes and
+  oversize condition, the per-attempt {v, key, repo, number, headSha,
+  at, day, origin, outcome, reason?, status?} rows
+  triggerDevinPrReviewOnce in `src/core/devin/pr-review.ts` appends to
+  pr-reviews.jsonl under the devin directory of the Ashlr home on
+  every `ashlr devin review` (origin 'cli') and every merge-autopilot
+  advisory review (origin 'fleet') — outcome the writer's closed
+  vocabulary, 'requested' always paired with exactly one terminal row
+  ('triggered', 'failed' or 'quota-exhausted') since the writer
+  captures `now` once per call and refusals journal nothing (otherwise
+  only visible through the writer's own dedupe scans — journalRows
+  inside triggerDevinPrReviewOnce and the fleetDevinReview duplicate
+  check — point-in-time "have we already asked" reads that never fold
+  a recurrence, so a review path whose API calls kept failing, whose
+  provider quota kept exhausting, or whose requests kept orphaning
+  mid-flight — a 'requested' row with no terminal sibling refuses
+  'duplicate' for that PR head forever — never became work, and the
+  append-only file's growth past its own 8 MiB read bound, which
+  makes every trigger refuse 'unavailable', was invisible). A cell —
+  a per-outcome group on 'failed', 'quota-exhausted' or
+  'orphaned-request' (a 'requested' row older than an hour whose key
+  has no terminal sibling among the parsed rows) — becomes an item
+  only while its in-window rows reach the recurring bars of three
+  across two distinct UTC days AND two distinct pull requests inside
+  the 7-day window; 'requested' and 'triggered' rows are the healthy
+  path and never form cells, rows count only under the writer's
+  contract (v === 1, the repo#number@headSha key bounds, the owner/name
+  repo pattern, a safe-integer PR number, the 40-64 hex headSha, a
+  parseable `at`, the closed origin/outcome vocabularies and the
+  bounded reason/status strings), a bounded no-follow tail read at
+  the writer's own read bound is stated as a lower bound when it
+  truncates — and truncation IS the oversize condition, since the
+  file has no rotation and past the bound the writer's journalRows
+  refuses every trigger, which emits its own item for the fleet's own
+  repository while the outcome cells emit only for the repository the
+  rows name, case-insensitively,
+  and the fleet custody spawns ledger's recurring unwrapped reasons,
+  the {schema, at, wrapped, engine, preflight_exit, reason?} rows
+  appendCustodyRecord (src/core/run/custody-ledger.ts) appends to
+  ~/.ashlr/custody/spawns.jsonl — plus its one rotated generation
+  spawns.jsonl.1 — on every engine spawn runEngine makes, carrying the
+  closed UnwrappedReason vocabulary decidePhantomCustody names when a
+  spawn runs without `phantom exec` (otherwise only visible through
+  `phm status`'s point-in-time custody summary and the receipt
+  timeline's per-run window — reports someone had to run — so a fleet
+  whose spawns kept missing custody for the same reason never became
+  work). An (engine, reason) cell becomes an item only while its
+  in-window rows reach the recurring bars of three across two distinct
+  UTC days inside the 7-day window; the by-design verdicts
+  self-authenticating-engine and phantom-disabled count toward spawn
+  totals but never emit, rows count only under the writer's contract
+  (schema 1, a parseable at, boolean wrapped, the engine shape bound,
+  preflight_exit null or a bounded integer, the closed reason
+  vocabulary on unwrapped rows), a bounded no-follow tail read at the
+  writer's own read bound is stated as a lower bound when it
+  truncates, and rows emit only for the fleet's own repository since
+  the ledger describes this install's spawn machinery and carries no
+  repository column, and the launch-cost probe journal's silent,
+  coverage and storm cells, the fleet.launch-cost.v1 rows
+  contrib/mac/launch_cost.py appends to
+  <runs>/metrics/launch-cost.jsonl — the fleet's only per-attempt
+  first-minute process/CPU probe and the only resource-cost evidence
+  subscription lanes record, since their finish rows carry no
+  cost_usd — read until now only by `phm fleet vitals`, `phm router
+  outcomes` and `phm fleet router-weights`, reports that never queued
+  work (launchCostBacklogItems). A silent cell becomes an item when
+  the jobs ledger proves at least three distinct launches inside the
+  window while the probe file yields zero in-window valid rows — the
+  producer exists and is tested but nothing in the launch path invokes
+  it; per-lane coverage cells become items when non-measured rows
+  ('unknown'/'partial' — the probe ran but could not fully measure)
+  reach the recurring bars of three rows across two distinct UTC days
+  of dated evidence, a lane whose non-measured evidence is entirely
+  undated emitting on attempt count instead with the unrecorded dates
+  stated; and per-lane cost cells become items when measured launches
+  keep crossing the feed's documented storm bar (>=100 session
+  processes or >=800% of one core for the full minute) across two
+  distinct UTC days. Rows count only under the producer's closed
+  contract (exact schema, bounded lane/launchId identifiers,
+  windowSeconds 60, the measured/partial/unknown vocabulary, metric
+  figures inside their shapes — unknown rows carry none, measured rows
+  require nearly-full coverage with at least 12 samples, mean CPU never
+  exceeds peak); dated rows window on startedAt inside the 7-day
+  window, undated rows join only by append order after the window's
+  first dated row — or wholesale when the file holds no dated row at
+  all, the probe-blind case — truncated tails are stated as lower
+  bounds, and items emit only for the fleet's own repository since the
+  probe is this install's launch machinery —
+  and the knowledge-note trajectory outcome tallies' recurring adverse
+  evidence, the per-note {runs, joined, outcomes?, realized?} rows
+  readKnowledgeNoteOutcomes (src/core/learn/retro/knowledge-outcomes.ts)
+  folds from the knowledge-runs ledger — the per-injection
+  {trajectoryId, ids, at} rows recordKnowledgeRuns appends when an
+  approved note reaches a fleet producer brief — against trajectory
+  records, published on each approved note's `outcomes` field in the
+  Lessons state (otherwise only visible inside that one API payload —
+  the Verse Lessons panel renders the causal holdout `trial` line but
+  not `outcomes`, and no CLI folds them — so a note whose served runs
+  keep company with merges that did not hold never became work). A
+  note becomes an item only while its realized adverse tally —
+  reverted + regressed + followed-up, the same adverse trio the
+  skill-outcome feed counts — reaches the recurring bar of three
+  among its joined runs AND the note is still `approved`, the state
+  that keeps it eligible for injection; pending, rejected and
+  unresolvable notes emit nothing, a withheld projection (a degraded
+  or truncated runs log, degraded trajectory sources) or a failed
+  knowledge read emits nothing, and another repository emits nothing
+  since the ledger describes this install's injection machinery —
+  and the approved-knowledge consumption gap, the learn store's
+  approved-note corpus (readKnowledge over knowledge.json) joined to
+  the injection hits log (readKnowledgeHits over
+  knowledge-hits.jsonl) — the counters every rendered
+  knowledgeBlockFor/withApprovedKnowledge injection records, reaching
+  until now only the Verse Lessons panel's per-note numbers, so
+  approved notes that never reached a task prompt or whose recorded
+  injections went quiet never became work (knowledgeServeBacklogItems).
+  A never-served cell becomes an item at the population bar of
+  qualifying notes — approved at least seven days with zero recorded
+  hits — or for a single note approved past the thirty-day long bar,
+  and a stale-served cell at its own higher bar of notes whose newest
+  recorded hit is thirty-plus days old; only 'approved' notes count
+  since pending was never injected by design and rejected was already
+  handled, the approval clock is decidedAt falling back to createdAt
+  with unparseable dates skipped and disclosed, stored and logged hits
+  sum exactly as the Lessons view publishes them, a failed notes or
+  hits read withholds rather than guesses, and another repository
+  emits nothing since the store describes this install's lesson
+  machinery —
+  and the playbook-version trajectory outcome tallies' recurring
+  adverse evidence, the per-version {merged, refused, reverted,
+  failed, total} buckets countPlaybookOutcomes
+  (src/core/playbooks/stats.ts) folds from the learn/retro
+  ended-run store's playbookRef field — attached by the retro
+  sweep's uses.jsonl lane:key join for fleet dispatches and by
+  playbookForLaunch for cloud/Devin tasks — the same tallies `phm
+  playbook show` prints per version and the playbooks API serves
+  (otherwise only visible through those two surfaces — reports
+  someone had to run and read — so a playbook version whose runs
+  kept being reverted or failing never became work even though
+  every matching launch pays the injected prompt bytes). A version
+  becomes an item only at the recurring bars of three adverse runs
+  (reverted + failed — the refused bucket stays reported but never
+  counts, since gate-refused, owner-laned, closed and vetoed are
+  gate and owner decisions, not evidence about the version)
+  across two distinct UTC days inside the 7-day window AND only
+  while its playbook id still resolves — built-ins are always
+  live, disk playbooks only while the id remains in the store; a
+  deleted playbook's history is moot, rows with malformed refs or
+  unparseable endedAt never reach a cell, a retro store whose
+  newest-500 bound lands wholly inside the window states its
+  tallies as lower bounds, and another repository emits nothing
+  since the store describes this install's procedure memory —
+  and the landed-close attempt journal's recurring adverse cells, the
+  {at, pr, head, outcome, reason?} rows `ashlr fleet landed-close
+  --apply` appends to <runs>/queue/landed-closes.jsonl for each
+  attempted close of a DIRTY bridge PR whose changed paths already
+  match master, fed every applied self-tick by step 14's landed-sweep
+  (landedCloseBacklogItems). Until now the ledger's only readers were
+  the Verse Live home card — a last-256-KiB/24-hour view — and the
+  self-tick step's aggregate closed=/planned= counts, so recurring
+  per-PR `gh pr close` failures (the run stops at the first failure,
+  leaving the PR at the head of every later plan), 'head-moved' skips
+  (the PR's head or state keeps changing between the dirty-landed
+  report and the close re-read — churn the sweeper re-plans every
+  tick), 'view-failed' skips recurring across PRs (the gh read path
+  degraded while the step still reports success, since skips never
+  fail the sweep) and skipped rows whose reason sits outside the
+  writer's {view-failed, head-moved} vocabulary never became work. A
+  cell emits only at the recurring bars of three adverse rows across
+  two distinct UTC days inside the 7-day window, truncated tails are
+  stated as lower bounds, and items emit only for the fleet's own
+  repository since the journal carries no repo column,
+  and the live fleet-config audit journal's recurring per-key churn
+  and off-contract rows, the {v, at, op, key, from, to, by, reason}
+  fleet.config.audit.v1 rows `phm fleet config set|unset` appends to
+  <runs>/queue/live-config-audit.jsonl — the runtime-dynamic layer
+  above slots.json, budget-overrides.json and the pinned dispatcher's
+  own lane controller (liveConfigBacklogItems). Until now the
+  journal's only reader was `phm fleet config audit`'s point-in-time
+  display, so a mutable key that kept being hand-retuned — lane
+  bounds, the fleet hard_cap, the *.off kill switches,
+  local.worker_gb, the compact.lanes.* freeze lines — or audit rows
+  whose keys fell outside the writer's current mutable vocabulary
+  never became work. A cell emits only at the recurring bars of three
+  change rows across two distinct UTC days inside the 7-day window —
+  per-key for keys in the mutable vocabulary, global for off-contract
+  rows — truncated tails are stated as lower bounds, actor and reason
+  text is never emitted, and items emit only for the fleet's own
+  repository since the journal describes this install's config and
+  carries no repo column,
+  and the owner-thread delivery ledger's recurring failed deliveries,
+  the {messageId, channel, state, reason?, at} rows recordDelivery
+  (src/core/leader/delivery-receipts.ts) appends per fanout destination
+  on every sendOwnerReply — `phm comms send-owner`, the MCP send tool,
+  the leader-live notices — to <real home>/.ashlr-runs/leader/
+  delivery-receipts.jsonl (deliveryReceiptsBacklogItems). Until now the
+  ledger's only reader was readReceipts' point-in-time
+  latest-receipt-per-channel join behind `phm comms thread`'s marks and
+  the undelivered-replies read, so a channel whose deliveries kept
+  failing never became work. A (channel, signal) cell emits at the
+  recurring bars of three in-window 'failed' rows across two distinct
+  UTC days AND two distinct message ids — a retried reply re-records
+  the same send — where the signal is the fixed reason vocabulary
+  (transport refusal, no transport attached, owner-policy, or
+  unclassified with the recorded reason quoted bounded); the designed
+  holds (KILL, comms pause, unconfigured adapters) never emit, rows
+  written before the `at` stamp existed stay undated context, the read
+  mirrors the writer's own bounded tail and line cap with truncation
+  stated as lower bounds, and items emit only for the fleet's own
+  repository since the ledger describes this install's comms and
+  carries no repo column,
+  and the post-run publish journal's recurring adverse cells, the
+  `POSTRUN_PR <action> <job>` outcome lines contrib/mac/postrun_pr.py
+  appends to <runs>/dispatchd.log per spawned publish — dispatchd's
+  reap step spawns it once per finished RESULT EMPTY job whose
+  worktree is ahead of origin/master, counting spawns in
+  queue/run/<job>.postrun up to three ever — plus dispatchd's own
+  `postrun_pr err` spawn failures (postrunBacklogItems). Until now the
+  lines had no reader at all: the tick reports that scan dispatchd.log
+  never fold POSTRUN_PR outcomes, and the only other surfaces (`phm
+  fleet republish`, `phm fleet stranded`) are point-in-time reports
+  someone had to run, so a publish path that kept failing across jobs,
+  a gh PR-lookup that kept refusing, or jobs whose three-attempt budget
+  burned on pre-publish skips and spawn failures with the work still
+  unpublished never became work. Because the child writes
+  queue/run/<job>.postrun.json on every outcome past the PR lookup —
+  making any publish-step result final per job — publish failures
+  aggregate globally by exception type and RESULT-prefix class while a
+  job with three consumed non-terminal attempts and no terminal outcome
+  emits an 'exhausted' item on its own bar; the global skip and spawn
+  cells emit at the recurring bars of three adverse rows across two
+  distinct UTC days inside the 7-day window, designed outcomes
+  (off-switch, repo-not-allowlisted, exists, published, in-flight
+  publish markers) count as context only, truncated tails are stated as
+  lower bounds, recorded exception/result text is scrubbed and capped,
+  and items emit only for the fleet's own repository since the journal
+  describes this install's dispatch machinery and carries no repo
+  column,
+  and the dispatchd degradation journal's recurring failure cells, the
+  `<local-ts> <msg>` lines contrib/mac/dispatchd.py's log() appends to
+  <runs>/dispatchd.log from its own per-tick failure paths —
+  `job_watchdog err`/`batch reap err`/`metric finish err` per-job
+  sweeps, `autobackoff err`/`authbackoff err` per-lane scans, the
+  autopilot disk-gate, fleet-controller plan/state and backpressure
+  writes, and the repo-freshness, restock-budget, disk-maintenance and
+  worktree-maintenance availability checks (dispatchdHealthBacklogItems).
+  Every handler is a try/except so the tick survives and the line is
+  the only trace; until now nothing folded them — the postrun feed
+  reads only POSTRUN_PR on the same file, process-snapshot reads the
+  state file, ready-lock reads dispatch-events.log, and SLOW/TICK
+  telemetry feeds reports — so a sweep, emit, scan or write that kept
+  throwing every tick looked like quiet ticks. Cells key on the
+  failure kind (plus lane for the backoff scans) and emit at three
+  adverse rows across two distinct UTC days inside the 7-day window;
+  job-subject err lines aggregate per kind since jobs are ephemeral,
+  covered-elsewhere lines are never re-counted, truncated tails are
+  stated as lower bounds, recorded exception/helper text is scrubbed
+  and capped, and items emit only for the fleet's own repository since
+  the journal describes this install's dispatch machinery and carries
+  no repo column —
+  and the jobs ledger's Git-operation observations' recurring adverse
+  cells, the `git_operation` rows `observeGit`/`observeGitSync`/
+  `observeGitAsync` (src/core/fleet/git-observations.ts) and
+  `router_git_observed` (contrib/router/lib/git_safety.sh) append to
+  `metrics/jobs.jsonl` under the fleet runs directory around every
+  fleet and router Git invocation — `index.lock` rows written only
+  when a Git call failed on a detected index.lock, `fetch`/`push`
+  rows carrying the recorded retries count, and timed
+  `worktree_add`/`worktree_remove`/`fetch`/`push` rows (otherwise only
+  visible through `phm fleet job-latency`'s git_contention section — a
+  report someone had to run and read, so recurring Git contention
+  never became work). A cell emits only at the recurring bars of three
+  adverse rows across two distinct UTC days inside the 7-day window —
+  identical receipt lines (ignoring surrounding whitespace) count once
+  toward both recurrence and recorded retry totals. Distinct lines can
+  contribute even when they share a timestamp. The job latency report
+  counts timestamped Git-operation receipts with identical JSON content
+  once in its timing, failure, retry, and cross-lane overlap tallies,
+  even if the key order or whitespace changes. Undated observations
+  retain their per-row counts and supply no overlap evidence. For recurrence,
+  index.lock cells count rows recorded `failed`, fetch/push cells
+  count rows whose `retries` is a recorded positive integer, timed
+  rows and clean retries are context never counted as adverse — a
+  missing or unreadable ledger emits nothing, malformed lines and
+  off-contract rows drop like the sibling jobs-ledger readers' own
+  parse, truncated tails are stated as lower bounds, and items emit
+  only for the fleet's own repository since the rows describe this
+  install's hosts and lanes and carry no repository column —
+  and the jobs ledger's per-phase latency totals, the phases and
+  top_wastes sections of `phm fleet job-latency`
+  (src/core/fleet/job-latency.ts) folded from the same lifecycle
+  boundary rows in `metrics/jobs.jsonl` — queue_wait, checkout,
+  model, worker, publish_wait, check_wait, ci and merge, each carrying
+  measured_jobs, missing_jobs, total_seconds and the report's own
+  fix_line (otherwise only visible through that report — a report
+  someone had to run and read, so a fleet whose jobs kept piling
+  wall time into one stage never became work). For phases bounded by PR
+  events, fleet job latency and pulse merge latency withhold a sample when
+  publish, CI, merge or close receipts identify conflicting PRs within the
+  span. Undated PR receipts can also make the span ambiguous. A batch claim
+  at either endpoint or inside the span withholds the sample. A solo claim
+  follows the same rule after queue wait, with an exception for a claim
+  sharing the phase's starting launch timestamp. Undated claims also withhold
+  affected samples. Queue wait includes solo claims because failed attempts
+  are part of the admission delay.
+  A phase emits only
+  when measured on at least ten job attempts and carrying at least
+  six hours of recorded wait across the bounded tail — enough
+  samples that the total is not one fluke and enough accumulated
+  wait that the phase is a fleet-level bottleneck — with totals and
+  counts quoted only as recorded, missing boundary coverage quoted
+  as the report counts it, truncated tails stated as lower bounds,
+  and items emitting only for the fleet's own repository since the
+  phases describe this install's dispatch, checkout, model, publish,
+  CI and merge path and carry no repository column —
+  and the job-reissue audit ledger's recurring rescue cells, the
+  {at, from, to, lane, tier, file} rows reissueJob (src/core/fleet/
+  job-reissue.ts) appends to queue/job-reissues.jsonl under the fleet
+  runs directory for POST /api/verse/outcomes/fleet-reissue and the
+  Fleet Outcomes pane's Reissue button — one per successful re-drop of
+  a finished job's prompt under the next <stem>R<n> id, published as
+  RQ-PHX-<to> under leader/drop/<lane>/ (otherwise only visible as
+  unrelated R-suffix generations scattered across jobs.jsonl — the
+  ledger had no reader at all, so a job family that kept needing
+  manual rescue never became work). A family emits only at the
+  recurring bars of two rescue rows across two distinct UTC days
+  inside the 7-day window, a wave cell emits only at three distinct
+  rescued families across two days, lane/tier tallies ride inside the
+  prompts while the local `file` path is never quoted, a missing or
+  unreadable ledger emits nothing, malformed lines and off-contract
+  ids drop like the sibling queue-ledger readers' own parse, whether a
+  rescue landed is left to the RQ-PHX-<to> generations' own jobs.jsonl
+  rows rather than claimed, truncated tails are stated as lower
+  bounds, and items emit only for the fleet's own repository since
+  the ledger is this install's rescue record and carries no
+  repository column —
+  and the session-handoff checkpoint journals' recurring failover
+  pressure, stranded open state and unreadable files, the
+  session-handoff.v1 revision records checkpointSession atomically
+  rewrites to <runs>/handffs/<job>.jsonl on every `phm checkpoint
+  handoff save` — rate-limit, quota-exhausted and budget signals
+  beside plain checkpoints and completions (otherwise only visible
+  through `phm checkpoint handoff list|show`, the
+  fleet_session_handoffs MCP tool, unified-inbox, bus-status and
+  bus-work-mine — point-in-time surfaces answering what one
+  checkpoint says now, never what keeps happening). A (lane, signal)
+  cell becomes an item while its handoffPressure revisions — the
+  fleet's own failover verdict — span enough distinct UTC days
+  inside the 7-day window, a lane's stranded cell becomes an item
+  while distinct jobs' latest open revisions sit past
+  planSessionResume's 24-hour expiry, unreadable journals become one
+  item at the recurring count, journals are read under the same
+  validation `show` applies, truncated scans are stated as lower
+  bounds, and items emit only for the fleet's own repository since
+  the journals describe this install's session machinery —
+  and the route shadow journal's recurring adverse divergence
+  cells, the advisory route.shadow.v1 records `phm route shadow
+  eval --record` appends to metrics/route.shadow.jsonl under the
+  fleet runs directory through recordShadowPolicyDecision
+  (src/core/router/shadow-policy.ts) — the live router's pick next
+  to the class-failure-avoidance policy's pick per evaluation,
+  always dispatched:false. Until now the journal's only readers
+  were `phm route shadow report` and the shadow_comparison inside
+  `phm route explain` — reports someone had to run — so a
+  (repo, task_class) cell where the two routers kept disagreeing
+  and the live lane's resolved picks kept failing never became
+  work. A cell emits only at the recurring bars of supported
+  disagreements across distinct UTC days inside the 7-day window
+  with resolved live failures at the adverse bar — at least two
+  failures and at least half of the cell's resolved disagreed
+  outcomes — where disagreement is recomputed
+  live_lane !== shadow_lane like the report (the stored flag is
+  never trusted), insufficient_support and no_candidates rows
+  never count, the outcome join reads the canonical
+  readRouterOutcomes projection only once a cell is already
+  recurring on disagreements and days, the shadow pick's own
+  outcome stays counterfactual and unobserved, truncated tails
+  are stated as lower bounds, and items emit only for the fleet's
+  own repository since the journal describes this install's
+  routing —
+  and the scheduled disk-maintenance journals' recurring adverse
+  run verdicts, the pretty-printed disk-maint.v1 documents
+  `phm disk-maint schedule --install`'s units append to
+  ~/.ashlr/logs/disk-maint.jsonl (daily, all classes) and
+  disk-maint-worktrees.jsonl (every 30 minutes, worktree classes
+  only) — applied runs' per-class failures, jobsSource reads of
+  'missing'/'degraded', worktree protectReasons on the
+  evidence-unknown family and report-only reclaimAdvice verdicts
+  of 'insufficient' (otherwise only visible through the units' own
+  log files and a hand-run `phm disk-maint --json` — the standing
+  mitigation's recorded outcomes never became work). A cell becomes
+  an item while its adverse documents span enough distinct UTC
+  days inside the 7-day window measured on the documents' own
+  generatedAt — per class for apply failures, per state for the
+  jobs source, per worktree class and reason for evidence-unknown
+  protects, per unit for the advice verdict; malformed documents,
+  torn mid-writes, stray stderr lines, exact replays and truncated
+  tails count as coverage, and items emit only for the fleet's own
+  repository since the journals describe this install's host and
+  maintenance policy and carry no repo column.
   Fleet, nightly, policy, local-gate, pass^k, friction, tick-health,
-  cross-review, empty-tag, post-merge, ci-rerun, lost-launch,
-  memory-pressure, fleet-controller, skill-outcome, precheck-skip,
+  daemon-activity, automerge-canary, credit-release, cross-review, empty-tag, post-merge, ci-rerun, lost-launch,
+  claude-recovery, memory-pressure, fleet-controller, skill-outcome, precheck-skip,
   source-yield, gateway-shadow, recheck, stuck-job, stray-stop, lesson-trial,
   work-market, dupcheck, improve-outcome, typed-route, branch-gardener,
   reward, job-control, usage-gap, runtime-journal, generator-yield,
   incident-gate, jev-decisions, worktree-reap, gap-proposal,
   recut-loop, judge-verdicts, disk-pressure, devin-autoland, host-load,
   audit-trail, desktop-console, fleet-self-tick, repair-handoff,
-  catalog-refresh, mcp-gateway and routines items carry priority 3;
+  catalog-refresh, mcp-gateway, routines, rate-limit, queue-visit,
+  devin-review, custody, launch-cost, knowledge-outcome, knowledge-serve, playbook-outcome, landed-close, live-config, delivery-receipts, postrun, git-contention, job-latency, job-reissue, route-shadow, producer-maintenance, session-handoff and disk-maintenance items carry priority 3;
   fleet items name the fleet repo label in the prompt, nightly items keep the
   proposal's advisory framing and name the evidence record ids to
   inspect, policy items keep the suggestion's advisory framing and name
@@ -1128,7 +1754,18 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   dispatch, queue and lane machinery. Tick-health items name the state
   ledger and keep the inspect-the-phase-deadlines framing, emitting only
   for the fleet's own repository since the daemon is this install's
-  machinery. Cross-review items name the review
+  machinery. Credit-release items name the daemon state ledger and the
+  post-merge-credit sweep, keep the find-why-the-release-funnel-keeps-
+  failing-closed framing — a degraded ledger, witness producer or
+  eligibility path this repository owns versus a designed hold or the
+  ops gate — and emit only for the fleet's own repository since the
+  sweep is this install's machinery. Producer-maintenance items name the
+  daemon state ledger and the proposal-repair pass's recorded fields,
+  keep the find-which-ledger-or-lock-keeps-failing framing per cell —
+  inbox, dispatch source, handoff journal, compaction, lifecycle, prune,
+  reservations, reslice parents or the learning sweep — and emit only
+  for the fleet's own repository since the repair machinery is this
+  install's. Cross-review items name the review
   journal and keep the find-why-review-keeps-failing framing, emitting
   only when a review row's recorded repository matches the discovery
   target — findings on another repository's pull requests never land on
@@ -1147,7 +1784,12 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   evidence, keep the find-which-side-owns-the-cause framing — pinned ops
   machinery versus the queue/job lifecycle this repository owns — and
   emit only for the fleet's own repository since the launch machinery is
-  this install's. Memory-pressure items name the swapout-rate ledger,
+  this install's. Claude-recovery items name the jobs ledger and the
+  claude-recoveries state file, keep the find-which-side-owns-the-cause
+  framing — a lane or job-spec defect this repository owns versus pinned
+  ops machinery or host state — and emit only for the fleet's own
+  repository since the recovery machinery is this install's
+  dispatcher. Memory-pressure items name the swapout-rate ledger,
   `phm fleet vitals` and the lane-memory-pressure throttle, keep the
   find-what-is-holding-the-memory framing for recorded pressure and the
   retune-the-unmeasured-guard-constants framing for withheld raises —
@@ -1368,7 +2010,7 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   only for the fleet's own repository since the journal records this
   install's gateway and carries no repository column — and the desktop
   friction-flag journal's reported surfaces, the per-flag rows the
-  console's Flag UI friction action appends to
+  console's Improve this screen action's Just flag it choice appends to
   `~/.ashlr/router/feedback.jsonl` through `enqueueFrictionFlag` in
   `src/core/verse/feedback-queue.ts` (otherwise write-only evidence:
   `contrib/router/queue-writer.mjs` only re-exports the writer and
@@ -1387,17 +2029,262 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   billing and provider-side quota only the owner can fix — with the
   same owner-side no-change escape, and emit only for the fleet's own
   repository since the journal describes this install's schedules and
-  executors and carries no repository column. They
+  executors and carries no repository column. Rate-limit items name
+  the rate-limit journal,
+  `src/core/fabric/claude-rate-limit-event.ts` and
+  `src/core/fabric/resource-monitor.ts`, keep the
+  provider-window-versus-seat-spread-versus-plan-cap framing per
+  tier — too many concurrent Claude runs on one account, the budget
+  policy scheduling work into an already-exhausted window, demand
+  genuinely growing toward the cap, or the provider plan's own
+  window limit only the owner can change — with the same owner-side
+  no-change escape for a rolled-forward window, a planned burst or
+  owner-pinned plan limits, and emit only for the fleet's own
+  repository since the journal describes this install's Claude runs
+  and carries no repository column. Queue-visit items name the
+  visits journal, `src/core/queue/visit-sync.ts`,
+  `src/core/queue/stats.ts` and the `phm queue stats` / Fleet
+  Dashboard station-graph readers, keep the
+  capacity-versus-arrival-versus-parked-work framing per cell — a
+  station whose service rate is genuinely the binding constraint
+  (worker concurrency, CI runner capacity, publisher or merge
+  throughput), a lane absorbing work shaped for other lanes, or
+  visits parked because the boundary that should close the dwell is
+  never recorded upstream — with the same owner-side no-change escape
+  for deliberately held jobs (KILL, park, foreign-owner rows), a
+  planned capacity push the later days recovered from, or a producer
+  that stopped feeding leaving stale residue, and emit only for the
+  fleet's own repository since the journal is this install's dispatch
+  record and carries no repository column. Devin-review items name the
+  review journal, `src/core/devin/pr-review.ts`,
+  `src/core/devin/client.ts` and `src/core/devin/weekly-capacity.ts`,
+  keep the find-why-the-review-path-keeps-failing framing per outcome
+  cell — a client timeout or retry gap versus a Devin-side incident,
+  provider quota only Mason's plan can raise versus review volume the
+  capacity gate should have refused earlier, or host instability
+  orphaning requests mid-flight versus a dedupe that treats a stale
+  unresolved request as permanently 'duplicate' — with the same
+  owner-side no-change escape for a transient incident, a rolled-
+  forward window or pinned ops machinery, and emit outcome cells only
+  for the repository the rows name while the journal-oversize item —
+  the file-level condition with no repo attribution — emits only for
+  the fleet's own repository. Custody items name the
+  custody spawns ledger, `src/core/run/custody-ledger.ts`,
+  `src/core/run/phantom-custody.ts` and the `phm status` custody
+  summary, keep the find-why-spawns-keep-missing-custody framing per
+  cell — init coverage, the pending worktree source binding, a
+  preflight check or a classification gap this repository owns versus
+  owner-side install state, config and posture — quoting the recorded
+  wrapped share of the engine's in-window spawns, with the same
+  owner-side no-change escape, and emit only for the fleet's own
+  repository since the ledger describes this install's spawn machinery
+  and carries no repository column. Git-contention items name the
+  jobs-ledger git_operation rows, `phm fleet job-latency`'s
+  git_contention fold and the observation wrappers in
+  src/core/fleet/git-observations.ts, keep the
+  find-what-serializes-or-wedges-fleet-git framing per cell — fleet
+  Git call patterns, worktree lifecycle serialization or a missing
+  lock-retry posture this repository owns versus pinned contrib/mac
+  machinery, host Git or AV/indexing state only the owner can fix —
+  quoting recorded lanes, host and day counts without hostnames, with
+  the same owner-side no-change escape, and emit only for the fleet's
+  own repository since the rows describe this install's hosts and
+  lanes. Job-latency items name the jobs-ledger lifecycle boundary
+  rows, `phm fleet job-latency`'s phases/top_wastes fold and the
+  per-phase ownership map in src/core/improve/job-latency-backlog.ts,
+  keep the find-where-this-stage's-wall-time-concentrates framing per
+  phase — dispatch admission, worktree checkout, model execution,
+  publish, the CI critical path or merge-queue dwell this repository
+  owns versus pinned contrib/mac machinery, the .github/workflows
+  files, host capacity or owner-side state only the owner can fix —
+  quoting the report's own fix_line and the recorded totals, counts
+  and mean wait, with the same owner-side no-change escape, and emit
+  only for the fleet's own repository since the phases describe this
+  install's job lifecycle and carry no repository column —
+  and the fleet scorecard history journal's sustained week-over-week
+  regressions, the ScorecardSnapshotRecord lines appendScorecardSnapshot
+  writes to ~/.ashlr/scorecard-history/<YYYY-MM>.jsonl — one '7d' and
+  one '30d' computeFleetScorecard snapshot per daily
+  snapshotScorecardIfDue pass while the Verse fleet-history service is
+  up (otherwise only visible through readScorecardTrend's Growth
+  charts and the fleet-history API — trend surfaces answering what the
+  scorecard looks like now, never what kept getting worse). A
+  (window, signal) cell becomes an item when the window's newest
+  snapshot sits inside the freshness bound, a same-window snapshot at
+  least 7 days older supplies the baseline, both endpoints' section
+  source reads were healthy and complete at snapshot time, and the
+  recorded values cross the signal's own bar — realized merges at
+  least halved against a >=5 baseline, the newest persisted eval
+  resolve rate down >=10 points to <=70% of the prior on >=20-task
+  reports, cost per merged change up >=50%
+  from a positive baseline or recorded tokens per realized merge
+  (cost.totalTokensIn/totalTokensOut over cost.mergedChanges) up
+  >=50% on >=3-merge endpoints, proposals filed or rejection lessons
+  written stalled at zero against theirs, judge calls stalled at zero
+  while the newest endpoint still filed >=3 proposals, judge failure
+  rate up >=15 points to >=25% on >=10-call endpoints, zero real
+  judge verdicts on >=10-call endpoints against a verdict-landing
+  prior, judge failure mixes whose >=70%-dominant class flipped
+  between parse and network on >=10-call, >=5-failure endpoints,
+  dispatch-to-verdict median latency doubled past 4h on >=8-pair
+  endpoints, the
+  partial-capture proposal share up >=20 points to >=40%, per-job
+  recorded memory footprint (RSS·hours per memory-accounted job) up
+  >=50% on >=5-job endpoints, or recorded merges per GB·hour of job
+  memory (memory.impactPerGbHour — realized merges among
+  memory-accounted jobs over recorded RSS·hours) down >=33% to <=2/3
+  of the prior on >=5-job endpoints with >=3 prior recorded merges,
+  or verified skill-card writes
+  ('skill-library:written' decision rows) stalled at zero against a
+  >=1 prior-window baseline; the cost section's own capped flag
+  emits when the newest endpoint records the per-proposal join
+  bound was hit — its degraded sourceQuality is the evidence, so
+  the healthy+complete gate that guards the numeric reads cannot
+  apply to the flag itself; the capability section's own recorded
+  availability flag emits when the newest endpoint records state
+  'unavailable' where the baseline endpoint recorded 'observed' —
+  the eval report store's 'missing' shape (no persisted swe-bench
+  report) or 'degraded' shape (the eval directory read threw,
+  'eval-report-read-error') — quoting both endpoints' state, the
+  newest sourceQuality.sourceState and recorded reason and the
+  prior's last persisted report, read directly off the section
+  body since the unavailable shape's degraded or missing
+  sourceQuality is the evidence the healthy+complete gate cannot
+  apply to, while capability-resolve-drop and every numeric
+  capability read go dark for as long as the section stays down;
+  the snapshot's byEngine split folds the
+  same endpoint comparison per (engine, model) cell — a lane that
+  recorded >=3 realized merges at the baseline, kept >=3 dispatches
+  coming and recorded zero realized merges at the newest endpoint
+  (engine-merge-stall), or whose cost per realized merge rose >=50%
+  with >=3 merges on both endpoints (engine-cost-rise), or whose
+  recorded tokens per realized merge (the cell's tokensIn+tokensOut
+  over its realized merges) rose >=50% from a positive baseline with
+  >=3 merges on both endpoints (engine-token-spend-rise — the
+  per-lane read of the subscription-seat token axis a no-USD lane's
+  flat cost-per-merge cannot show) — each cell
+  emitting its own hash-suffixed item naming the engine and model so
+  a second regressing lane still becomes work, at most 3 offenders
+  per (window, signal); a frozen
+  journal, degraded endpoints, thin series and improving moves emit
+  nothing, degraded reads are stated inside the prompts, and items
+  emit only for the fleet's own repository since the journal describes
+  this install's fleet scorecard. Disk-maintenance items name the two scheduled
+  journals and the `phm disk-maint [--apply] --json` reports they
+  record, keep the
+  find-why-the-mitigation-keeps-failing framing per cell — the
+  removal path inside applyDiskMaint, the jobs-ledger read bound or
+  path resolution, the failing evidence read behind an
+  evidence-unknown protect, or the reclaim shortlist's coverage of
+  the 150 GB target — with the same owner-side no-change escape, and
+  emit only for the fleet's own repository since the journals
+  describe this install's host and carry no repository column —
+  and the retro sweep outcome journal's recurring source failures,
+  the learn.retro-sweep.v1 rows recordRetroSweep appends to
+  ~/.ashlr/learn/retro-sweeps.jsonl at the end of every completed
+  runSweep — {sweptAt, created, candidates, modelRefined,
+  unavailable} (otherwise the outcome reached only the POST
+  /api/verse/learning/lessons/sweep response, since the hourly
+  sweep-timer and the stale-GET kick discard the result and
+  retro-sweep.json keeps cursors only, so a sweep whose sources kept
+  failing produced created:0 with a fresh sweptAt — indistinguishable
+  from a quiet window — and the learning pipeline could stall
+  silently forever). A source cell becomes an item while in-window
+  completed sweep rows carrying it in their unavailable list span
+  enough distinct UTC days inside the 7-day window, partial-evidence
+  labels (execution-feedback-partial, execution-proposal-join)
+  count as degradation the sweep itself flags, missing or degraded
+  journals and off-vocabulary rows emit nothing, a truncated tail
+  read is stated as a lower bound, and items emit only for the
+  fleet's own repository since the journal describes this install's
+  learning machinery — and the nightly retro run journal's recurring
+  adverse outcomes, the learn.nightly-retro.v1 rows
+  recordNightlyRetroRun appends to ~/.ashlr/learn/nightly-retro.jsonl
+  per terminal runNightlyRetro attempt — 'completed' carrying the
+  mined jobs/reviews/proposals counts, 'unavailable' or 'busy'
+  carrying none — whose {status, jobs, reviews, proposals} result
+  otherwise reached only the sweep timer's onNightly observability
+  callback, which production never wires, so a due night that threw
+  inside the state transaction returned 'unavailable' with the same
+  empty counts a quiet night carries and retried silently forever,
+  stalling the priors/lessons/proposals mining
+  (~/.ashlr/learn/retro-proposals.json) with no surface. An
+  adverse-status cell becomes an item while in-window journaled rows
+  carrying it span enough distinct UTC days inside the 7-day window —
+  'completed' is the healthy baseline the prompts quote, never
+  evidence; routine gate outcomes ('disabled', 'not-due') write no
+  row; missing or degraded journals and off-contract rows emit
+  nothing; a truncated tail read is stated as a lower bound; and
+  items emit only for the fleet's own repository since the journal
+  describes this install's learning machinery — and the planner-pass
+  stream's recurring per-executor failures, the LEADER rows of
+  queue/dispatch-events.log (falling back to dispatch-events.log)
+  that the planner-tick pass's runPlannerPass and the
+  ops-side hourly executor append — `ok` on a clean exit, the `rc=`
+  shape on a failure whose value is unreliable — beside the
+  PLANNER_TICK rows that record only the tick's run/skip decision
+  (otherwise only visible through `phm fleet brains` staleness,
+  `phm fleet leader-health` streaks and readPlannerHealth's
+  newest-streak read — point-in-time reports someone had to run, so
+  a planner login that kept dying still ticked on time and never
+  became work). An executor cell becomes an item while its failed
+  LEADER rows reach three across two distinct UTC days inside the
+  7-day window, pass rows count as recovery context, other event
+  kinds on the stream stay with their own feeds, a truncated tail is
+  stated as a lower bound, and rows emit only for the fleet's own
+  repository since the stream describes this install's planner
+  machinery —
+  and the leader orchestration cycle's assignment journal, the
+  `queue/specialists/orchestration.json` receipts `orchestrateFleet`
+  appends under the specialists directory (~/.ashlr-runs, or
+  <runsDir>/queue/specialists when ASHLR_RUNS_DIR redirects the CLI
+  while the CoS peer-plan path and MCP read always use the default)
+  for every advisory `phm fleet orchestrate --apply` assignment
+  (otherwise only visible through the apply report's ephemeral
+  unresolved list and the fleet-orchestration-read MCP tool). A
+  'reserved' receipt — persisted before sendPeerMessage so a crash
+  cannot duplicate a send, with no transition path out — becomes an
+  item at the first stuck send since each one pins its specialist
+  busy and forces attention verdicts forever; 'admitted' receipts
+  released only by a later observed finish become an item at three
+  receipts older than the module's own 168-hour outcome window; a
+  journal file that exists but fails the read or the writer's own
+  schema becomes an item since every apply run throws on it; and the
+  never-pruned receipt count becomes an item at 80% of the schema's
+  2000-receipt cap where every apply run throws
+  'Orchestration receipt capacity reached'. Receipts merge by key
+  across the writer resolutions, fields are scrubbed and capped, and
+  items emit only for the fleet's own repository since the journal
+  describes this install's coordination machinery and carries no
+  repo column. They
   launch only for the repository self-improvement is pointed at.
 - **Claims.** An item is claimed by its newest task. It becomes available
-  again 3 days after that task ends `closed`, `failed` or `expired`, and never
+  again 3 days after that task ends `closed`, `failed` or `expired` —
+  doubling per consecutive unmerged ending (6, 12, 24 days) and capped at
+  30 days, so a persistently failing item still retries about monthly
+  instead of spending a session every 3 days forever — and never
   after it ends `merged` or its session reported `no-change` (the work was
-  already done).
+  already done); a merged, no-change or still-running older task breaks the
+  consecutive-ending count — with one exception: every append stamps the item
+  `assertedAt`, and re-emitting an id already in the file refreshes its
+  prompt and stamp in place instead of duplicating. When the newest task
+  ended `merged` but the item's `assertedAt` is later than that task's
+  creation, evidence arrived after the prompt was minted — evidence the
+  merge cannot have covered — so the claim releases and the item is
+  claimable again. Items never re-asserted (built-in, hand-written, or a
+  producer whose condition cleared) carry no later stamp and stay done for
+  good.
 - **Order.** The next item is the highest priority (1 first). Within a
   priority, areas whose measured outcomes improved their metric go first
   (higher measured leverage first), unmeasured areas next, and areas with a
   measured zero or negative record last (`phm improve outcomes` shows the
-  ledger); then built-in order.
+  ledger). Most discovered items declare no metric, so their areas never
+  leave "unmeasured"; for those, merge/revert evidence folded from the
+  tasks' own post-merge records (merged task outcomes, fleet merge state,
+  the revert journal — the same checkout-free evidence `improve observe`
+  syncs) orders the unmeasured tier: areas whose carrier PRs still stand
+  ahead of areas with none, and an area whose items keep ending in
+  standing reverts drops behind the clean ones. Then built-in order.
 
 There are two ways to launch backlog items:
 
@@ -1408,13 +2295,30 @@ There are two ways to launch backlog items:
   module first loads, never under a test runner. Every 10 minutes it refreshes
   task states from GitHub. Two minutes after start, and then every 60 minutes,
   it launches the next backlog item. Before each launch pick it also registers
-  every unclosed backlog PR whose item declares a metric into the outcome
-  ledger — the same records `phm improve sync-backlog` writes by hand — so
-  measured outcomes keep feeding the order above. Scheduled launches need
+  every backlog task — cloud or Devin lane, which claims items from the same
+  backlog — whose item declares a metric and whose carrier PR is
+  still live into the outcome ledger — the same records `phm improve
+  sync-backlog` writes by hand — so measured outcomes keep feeding the order
+  above. When the standing-pass intake has superseded a task's cloud PR, the
+  carrier is the fleet App PR (`supersededBy`): that is the PR number the
+  ledger records, measures and watches. The same pass records
+  checkout-free post-merge observations (`syncCloudOutcomeObservations`)
+  for both lanes: merged task outcomes (cloud tasks only — a Devin task
+  carries no outcome block, so its merge evidence is the fleet merge-state
+  record and the revert journal), the fleet merge-state landing record for a
+  superseded task's intake proposal, and the revert-outcomes journal become
+  `observed` events — a proposal still naming the closed cloud PR is
+  re-pointed at the fleet PR — so standing reverts discount the proposals
+  that caused them without anyone running `phm improve observe` by hand.
+  Scheduled launches need
   self-improvement switched on **and** the self-improvement gate open. So with
   the defaults Phantom starts at most 4 sessions a day on its own, and stops
-  when the estimate reaches the $40 reserve. The two jobs never overlap
-  themselves, and each distinct error is logged once.
+  when the estimate reaches the $40 reserve. A sibling hourly job scores
+  launched bets (`syncBetScoring`, the same cycle `phm bets score` runs): it
+  folds `metrics/bets.jsonl` first and only pays for the full loop collection
+  — `gh` reads, the installed-bundle probe, node and teammate sources — while
+  a bet is actually launched, so the common tick is one small file read. The
+  jobs never overlap themselves, and each distinct error is logged once.
 
 ---
 
@@ -1459,6 +2363,27 @@ launch failure code, expired) and what is still in flight. Its merged rate is
 merged PRs over finished PRs that carried a change: a PR closed after the
 session reported no change was needed is a correct verdict, so it is counted
 under closed but left out of the rate.
+
+### Lesson trial evidence by task family
+
+`phm improve lessons` reports a family gate in addition to the existing
+overall and per-note effects. The JSON report includes it as `byFamily`:
+the candidate is the served arm and the incumbent is the holdout. Each
+family shows both arm counts and landing rates, the rate difference when
+measured, and its verdict. A reverted merge does not count as landed.
+
+Repair, test-writing, refactor and any other observed family must each
+have at least three finished runs per arm. A missing or undersampled
+family has a null difference and an `unknown` verdict. It blocks promotion
+just like a family with a lower candidate landing rate; an aggregate gain
+cannot compensate. The report retains the incumbent on a refusal.
+
+Tasks without a recorded family appear as `unclassified`; they do not fill
+the named cohorts. The live report does not classify launches or change the
+active prompt or harness. The separate harness adoption gate checks verified
+pairs from its fixed held-out edit and refuse cohorts under the same
+evaluation envelope. It refuses adoption if any cohort regressed or if its
+evidence is missing or undersampled, even if the aggregate improved.
 
 ### Triage in Needs you
 
@@ -1533,8 +2458,12 @@ App PR is never touched.
 the diff that was filed, the intake comments "Superseded by #N" on the cloud
 PR, closes it, and records `supersededBy` on the task. From then on the
 tracker follows the App PR: open stays `pr-open`, merged makes the task
-`merged` (so its backlog item is done for good), and closed makes it
-`closed`. Needs you no longer offers actions on a superseded PR.
+`merged` (so its backlog item is done for good unless the item is asserted
+again — see Claims), and closed makes it
+`closed`. The App PR's own merge/CI/review verdict is kept on the task's
+`outcome` at that terminal transition, exactly as the cloud PR's was — it is
+the evidence the outcome ledger, retros and lesson trial read for the PR
+that actually landed. Needs you no longer offers actions on a superseded PR.
 
 KILL stops the intake before it reads anything. It never runs outside a
 standing tick and never merges.

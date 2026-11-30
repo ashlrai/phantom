@@ -79,6 +79,21 @@ describe('decidePlannerAutorun — fixed check order', () => {
 });
 
 describe('decidePlannerAutorun — defaults and edge inputs', () => {
+  it('allows empty full lanes to restock at five minutes, retaining shorter configured gaps', () => {
+    expect(decidePlannerAutorun(input({ phxReady: 0, lanes: [], health: okHealth(minutesAgo(5)) })).reason).toBe('supply-floor');
+    expect(decidePlannerAutorun(input({ phxReady: 0, minGapMinutes: 1, health: okHealth(minutesAgo(1)) })).run).toBe(true);
+  });
+
+  it.each([1, Number.NaN, -1])('keeps the normal gap for supply %s without confirmed emptiness', phxReady => {
+    expect(decidePlannerAutorun(input({ phxReady, health: okHealth(minutesAgo(5)) })).reason).toBe('too-soon');
+  });
+
+  it('keeps the normal gap when the queue is unreadable, and respects ORCH_OFF when empty', () => {
+    expect(decidePlannerAutorun(input({ phxReady: 0, queueUnreadable: true, health: okHealth(minutesAgo(5)) })).reason).toBe('too-soon');
+    expect(decidePlannerAutorun(input({ phxReady: 0, orchOff: true })).reason).toBe('orch-off');
+    expect(decidePlannerAutorun(input({ phxReady: 0, health: failingHealth('usage-limit') })).reason).toBe('planner-failing');
+  });
+
   it('defaults to a 24-job floor: 23 is low, 24 is enough', () => {
     expect(decidePlannerAutorun(input({ phxReady: 23 })).reason).toBe('low-supply');
     expect(decidePlannerAutorun(input({ phxReady: 24 })).reason).toBe('enough-supply');
@@ -166,6 +181,7 @@ describe('readPlannerAutorunInput', () => {
     try {
       await writeFile(join(dir, 'queue', 'ready.tsv'), [
         'RQ-PHX-A\tphantom\tcodex-personal\twork\t/q/p/a.md',
+        'RQ-PHX-A\tphantom\t\twork\t/q/p/a.md',
         'RQ-PHX-B\tphantom\tPARKED-BYHAND.codex-local\twork\t/q/p/b.md',
         'RQ-OTHR-C\tother\tdevin\twork\t/q/p/c.md',
       ].join('\n'));
@@ -178,7 +194,28 @@ describe('readPlannerAutorunInput', () => {
         { lane: 'devin', running: 2, target: 2, held: false },
       ]);
       expect(read.health.status).toBe('ok');
-      expect(decidePlannerAutorun(read)).toMatchObject({ run: true, reason: 'low-supply', freeSlots: 2 });
+      expect(decidePlannerAutorun({ ...read, lowSupply: 2 })).toMatchObject({ run: true, reason: 'low-supply', freeSlots: 2 });
+    } finally { await rm(dir, { recursive: true, force: true }); }
+  });
+
+  it.each([
+    { effectiveTarget: 0, target: 0, freeSlots: 0, reason: 'no-free-slots' },
+    { effectiveTarget: 2, target: 2, freeSlots: 1, reason: 'low-supply' },
+    { effectiveTarget: 5, target: 3, freeSlots: 2, reason: 'low-supply' },
+  ])('uses effective target $effectiveTarget for planner headroom', async ({ effectiveTarget, target, freeSlots, reason }) => {
+    const dir = await fixture();
+    try {
+      const status = JSON.parse(statusJson());
+      status.lanes['codex-personal'].effective_target = effectiveTarget;
+      await writeFile(join(dir, 'queue', 'status.json'), JSON.stringify(status));
+      await writeFile(join(dir, 'queue', 'ready.tsv'), 'RQ-PHX-A\tphantom\tcodex-personal\twork\t/q/p/a.md\n');
+
+      const read = await readPlannerAutorunInput(dir, NOW);
+      expect(read.lanes[0]).toMatchObject({ lane: 'codex-personal', target });
+      expect(decidePlannerAutorun({ ...read, supplyFloor: 1 })).toMatchObject({ freeSlots, reason });
+      if (freeSlots === 0) {
+        expect(decidePlannerAutorun(read)).toMatchObject({ run: true, freeSlots: 0, reason: 'supply-floor' });
+      }
     } finally { await rm(dir, { recursive: true, force: true }); }
   });
 

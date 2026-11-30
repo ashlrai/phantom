@@ -9,7 +9,7 @@ import process from 'node:process';
 import { clearTimeout, setTimeout } from 'node:timers';
 import { RESOLVER, updateGraph } from '../scripts/ci-dep-graph.mjs';
 import {
-  classifyPaths, plan, changedPaths, selectRelated, selectFallback, selectSmoke, loadSmokeSet,
+  classifyPaths, plan, changedPaths, selectRelated, selectFallback, selectSmoke, loadSmokeSet, masterUnion,
   TIER1_TESTS, MAX_RELATED_TESTS, FALLBACK_SHARDS, SMOKE_SCHEMA,
 } from '../scripts/ci-fast-select.mjs';
 import { commandsFor, failedTestFiles, settleJobs, shardWorkers } from '../scripts/ci-fast-run.mjs';
@@ -36,7 +36,7 @@ function repo(t, files) {
 
 function freshGraph(dir) {
   const head = sh(dir, 'rev-parse', 'HEAD');
-  const listed = sh(dir, 'ls-files', '-z').split('\0').filter((file) => /^(?:src|test|scripts)\/.+\.[cm]?[jt]sx?$/.test(file));
+  const listed = sh(dir, 'ls-files', '-z').split('\0').filter((file) => /^(?:src|test|scripts|desktop)\/.+\.[cm]?[jt]sx?$/.test(file));
   const entries = listed.map((path) => ({
     path,
     hash: sh(dir, 'rev-parse', `HEAD:${path}`),
@@ -235,6 +235,80 @@ test('workflow and script edits select their node and m30 tests', (t) => {
   const r = plan({ cwd: dir, paths: ['.github/workflows/ci.yml', '.github/scripts/ci-x.mjs'] });
   assert.deepEqual(r.tests, ['test/m30.ci.test.ts']);
   assert.deepEqual(r.node, ['.github/tests/ci-x.test.mjs']);
+});
+
+test('scripts edits select every scripts/*.test.mjs node suite', (t) => {
+  const { dir, commit } = repo(t, {
+    'scripts/foo.mjs': 'export {};\n',
+    'scripts/foo.test.mjs': 'export {};\n',
+    'scripts/nested/deep.test.mjs': 'export {};\n',
+    'scripts/notes.txt': 'notes\n',
+    'test/unrelated.test.ts': 'export {};\n',
+  });
+  commit('seed');
+  // No stem convention ties a scripts suite to one script, so any scripts/
+  // change runs the whole set — the same rule verify-changed applies.
+  for (const path of ['scripts/foo.mjs', 'scripts/notes.txt', 'scripts/foo.test.mjs']) {
+    const r = planned(dir, [path]);
+    assert.deepEqual([...r.node].sort(), ['scripts/foo.test.mjs', 'scripts/nested/deep.test.mjs'], path);
+  }
+  const outside = planned(dir, ['test/unrelated.test.ts']);
+  assert.deepEqual(outside.node, []);
+});
+
+test('script edits select .github/tests suites that import them beyond the stem rule', (t) => {
+  const { dir, commit } = repo(t, {
+    '.github/scripts/ci-fast-run.mjs': 'export {};\n',
+    '.github/scripts/ci-fast-attribute.mjs': 'export {};\n',
+    'scripts/build-sea.mjs': 'export {};\n',
+    '.github/tests/ci-os-gates.test.mjs': "import '../scripts/ci-fast-run.mjs';\nimport '../scripts/ci-fast-attribute.mjs';\n",
+    '.github/tests/release-train.test.mjs': "import '../../scripts/build-sea.mjs';\n",
+    '.github/tests/unrelated.test.mjs': 'export {};\n',
+  });
+  commit('seed');
+  // ci-fast-run has no <stem>.test.mjs — only the grab-bag suite's import
+  // edge selects it, the same dependents rule verify-changed applies.
+  const run = planned(dir, ['.github/scripts/ci-fast-run.mjs']);
+  assert.deepEqual(run.node, ['.github/tests/ci-os-gates.test.mjs']);
+  // A repo scripts/ file reaches .github/tests suites the same way; the
+  // repo-suite catch-all never covers .github/tests, so the import edge is
+  // the only selection.
+  const sea = planned(dir, ['scripts/build-sea.mjs']);
+  assert.deepEqual(sea.node, ['.github/tests/release-train.test.mjs']);
+  assert.ok(!run.node.includes('.github/tests/unrelated.test.mjs'));
+  assert.ok(!run.node.includes('.github/tests/release-train.test.mjs'));
+});
+
+test('script-tree and repo suite edits select every repo node:test suite', (t) => {
+  const { dir, commit } = repo(t, {
+    'scripts/foo.mjs': 'export {};\n',
+    'scripts/foo.test.mjs': 'export {};\n',
+    'tests/drain.test.mjs': 'export {};\n',
+    'test/retry.test.mjs': 'export {};\n',
+    'test/sweep.test.mjs': 'export {};\n',
+    'test/contracts/optin.test.mjs': 'export {};\n',
+    'contrib/mac/bridge.test.mjs': 'export {};\n',
+    '.github/scripts/gh-x.mjs': 'export {};\n',
+    '.github/tests/gh-x.test.mjs': 'export {};\n',
+    'test/unrelated.test.ts': 'export {};\n',
+  });
+  commit('seed');
+  // scripts/**, tests/** and test/** .test.mjs suites guard the script trees
+  // but sit outside the .github stem mapping and vitest's test/** collection;
+  // test/contracts/ is the opt-in Secrets lane and contrib/mac is pinned
+  // host machinery — neither joins the set. A script-tree change or a suite
+  // file change runs all of them, the same rule verify-changed applies.
+  const repoSuites = ['scripts/foo.test.mjs', 'test/retry.test.mjs', 'test/sweep.test.mjs', 'tests/drain.test.mjs'];
+  for (const path of ['scripts/foo.mjs', 'tests/drain.test.mjs', 'test/retry.test.mjs', 'test/sweep.test.mjs']) {
+    const r = planned(dir, [path]);
+    assert.deepEqual([...r.node].sort(), repoSuites, path);
+  }
+  const gh = planned(dir, ['.github/scripts/gh-x.mjs']);
+  assert.deepEqual([...gh.node].sort(), [...repoSuites, '.github/tests/gh-x.test.mjs'].sort());
+  for (const path of ['test/contracts/optin.test.mjs', 'contrib/mac/bridge.test.mjs', 'test/unrelated.test.ts']) {
+    const r = planned(dir, [path]);
+    assert.ok(!r.node.some((p) => repoSuites.includes(p)), `${path} selects no repo suite`);
+  }
 });
 
 test('CLI registry edits select the anti-drift suite that reads the dispatch switch as text', (t) => {
@@ -443,6 +517,30 @@ test('colocated and transitively reached web tests are selected for the web runn
   assert.deepEqual(changed.web, ['src/web-ui/Widget.test.tsx']);
 });
 
+test('desktop component tests select into the web runner like src/web-ui suites', (t) => {
+  const { dir, commit } = repo(t, {
+    'desktop/fleet-map/map.ts': 'export const map = 1;\n',
+    'desktop/fleet-map/map.test.ts': "import { map } from './map.js';\nimport { shared } from '../../src/core/shared.js';\nexport const seen = [map, shared];\n",
+    'src/core/shared.ts': 'export const shared = 1;\n',
+    'src/web-ui/uses-desktop.ts': "import { map } from '../../desktop/fleet-map/map.js';\nexport const uses = map;\n",
+  });
+  commit('seed');
+  // Without the graph, selection degrades to fallback but still pins the
+  // colocated suite for the web runner.
+  const colocated = plan({ cwd: dir, paths: ['desktop/fleet-map/map.ts'], graph: null });
+  assert.equal(colocated.mode, 'fallback');
+  assert.deepEqual(colocated.web, ['desktop/fleet-map/map.test.ts']);
+  // The import graph reaches the same suite, including through the
+  // src/core module the desktop test imports (the real suite reads
+  // src/core/graph/registry.js the same way).
+  const reached = planned(dir, ['desktop/fleet-map/map.ts']);
+  assert.equal(reached.mode, 'related');
+  assert.deepEqual(reached.web, ['desktop/fleet-map/map.test.ts']);
+  const viaCore = planned(dir, ['src/core/shared.ts']);
+  assert.equal(viaCore.mode, 'related');
+  assert.ok(viaCore.web.includes('desktop/fleet-map/map.test.ts'));
+});
+
 test('a v2 cache file without resolver 2 is rebuilt and then takes the narrow path', (t) => {
   const { dir, commit } = repo(t, {
     'src/core/beta.ts': 'export const b = 1;\n',
@@ -557,8 +655,40 @@ test('web failures are named and web tests run under the web vitest config', () 
     node: [],
     shards: [['test/a.test.ts'], [], ['test/b.test.ts']],
   }, 4);
-  assert.equal(fallback.length, 3);
-  assert.ok(fallback[0].args.includes('--maxWorkers=2'));
-  assert.ok(fallback[0].args.includes('--bail=1'));
-  assert.deepEqual(fallback[2].args, ['scripts/test-ci.mjs', '--bail=1', '--config', 'vitest.config.web.ts', 'src/web-ui/Widget.test.tsx']);
+  assert.deepEqual(fallback.map(({ args }) => args), [
+    ['scripts/test-ci.mjs', '--bail=1', '--maxWorkers=4', 'test/a.test.ts', 'test/b.test.ts'],
+    ['scripts/test-ci.mjs', '--bail=1', '--config', 'vitest.config.web.ts', 'src/web-ui/Widget.test.tsx'],
+  ]);
+});
+
+test('a master push unions the diff selection with the bounded fallback sample', (t) => {
+  const { dir, commit } = repo(t, {
+    'test/alpha.test.ts': 'export {};\n',
+    'test/beta.test.ts': 'export {};\n',
+  });
+  commit('seed');
+  const union = masterUnion({
+    mode: 'related',
+    reason: 'one file',
+    tests: ['test/alpha.test.ts'],
+    node: [],
+    web: ['src/web-ui/Widget.test.tsx'],
+  }, dir);
+  assert.equal(union.mode, 'fallback');
+  assert.ok(union.tests.includes('test/alpha.test.ts'));
+  assert.ok(union.tests.includes('test/beta.test.ts'));
+  assert.ok(union.shards.flat().includes('test/beta.test.ts'));
+  assert.deepEqual(union.web, ['src/web-ui/Widget.test.tsx']);
+});
+
+test('fallback does not oversubscribe a two-vCPU runner or drop any shard', () => {
+  const jobs = commandsFor({
+    mode: 'fallback', tests: ['test/a.test.ts', 'test/b.test.ts', 'test/c.test.ts'],
+    shards: [['test/a.test.ts'], ['test/b.test.ts'], ['test/c.test.ts']],
+    node: ['.github/tests/a.test.mjs'],
+  }, 2);
+  assert.deepEqual(jobs.map(({ args }) => args), [
+    ['scripts/test-ci.mjs', '--bail=1', '--maxWorkers=2', 'test/a.test.ts', 'test/b.test.ts', 'test/c.test.ts'],
+    ['--test', '.github/tests/a.test.mjs'],
+  ]);
 });

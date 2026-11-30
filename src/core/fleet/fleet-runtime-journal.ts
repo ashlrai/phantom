@@ -28,7 +28,8 @@ import { boundSeatReasons } from '../routing/seat-reasons.js';
 import { scrubSecrets } from '../util/scrub.js';
 import { ensurePrivateDirectory, readPrivateFileCapped, writePrivateFileAtomic } from '../verse/preferences.js';
 import type { OperatorPresence } from './dispatch-router.js';
-import type { FleetEngine, FleetLaneState, RouteHold } from './fleet-types.js';
+import type { FleetEngine, FleetLaneState, FleetPausedRepoKind, RouteHold } from './fleet-types.js';
+import { FLEET_PAUSED_REPO_KINDS } from './fleet-types.js';
 
 export const RUNS_JOURNAL_MAX_BYTES = 2 * 1024 * 1024;
 const MAX_LINE_BYTES = 32 * 1024;
@@ -73,7 +74,8 @@ export interface FleetTickStateV1 {
   presence: OperatorPresence;
   /** Non-null ⇒ no new production this tick, and why. */
   holdProduction: string | null;
-  pausedRepos: { repo: string; reason: string }[];
+  /** Repos kept out of production this tick; `kind` is absent on pre-kind records. */
+  pausedRepos: { repo: string; reason: string; kind?: FleetPausedRepoKind }[];
   waitingVerify: number | null;
   openPrsByRepo: Record<string, number> | null;
   ledgerHead: { seq: number; hash: string } | null;
@@ -106,6 +108,8 @@ export interface DispatchJournalRecord {
   proposalId: string | null;
   spentUsd: number;
   seatDecision: SeatDecision | null;
+  /** Model selection evidence for the resident lane auto decision. */
+  autoModel?: import('./lane-auto-model.js').LaneAutoReceipt;
   /** Historical task-admission explanation, never a reusable grant or quota signal. */
   resetSpending?: import('../routing/reset-spending-types.js').ResetSpendingStatus;
   hold: RouteHold | null;
@@ -190,7 +194,11 @@ export function writeTickState(state: FleetTickStateV1, file: string = tickState
     const bounded: FleetTickStateV1 = {
       ...state,
       holdProduction: state.holdProduction ? scrubSecrets(state.holdProduction).slice(0, 600) : null,
-      pausedRepos: state.pausedRepos.slice(0, 64).map((p) => ({ repo: p.repo, reason: scrubSecrets(p.reason).slice(0, 400) })),
+      pausedRepos: state.pausedRepos.slice(0, 64).map((p) => ({
+        repo: p.repo,
+        reason: scrubSecrets(p.reason).slice(0, 400),
+        ...(p.kind !== undefined && FLEET_PAUSED_REPO_KINDS.includes(p.kind) ? { kind: p.kind } : {}),
+      })),
       held: state.held.slice(-MAX_HELD_PER_TICK).map((h) => ({
         ...h,
         title: cleanTitle(h.title),
@@ -248,6 +256,12 @@ export function normalizeJournalRecord(record: FleetJournalRecord): FleetJournal
     repo: cleanTitle(record.repo),
     skipReason: record.skipReason ? scrubSecrets(record.skipReason).slice(0, 400) : null,
     seatDecision: scrubDecision(record.seatDecision),
+    ...(record.autoModel ? { autoModel: {
+      ...record.autoModel,
+      via: scrubSecrets(record.autoModel.via),
+      model: record.autoModel.model === null ? null : scrubSecrets(record.autoModel.model),
+      candidates: record.autoModel.candidates.map(candidate => ({ ...candidate, model: scrubSecrets(candidate.model) })),
+    } } : {}),
     hold: scrubHold(record.hold),
     spentUsd: Number.isFinite(record.spentUsd) ? Math.max(0, record.spentUsd) : 0,
   };

@@ -42,6 +42,8 @@ import {
   pickModel,
   claude5ExcludeIds,
   CLAUDE5_CATALOG_IDS,
+  GEMINI_API_DEFAULT_MODEL,
+  MODEL_DEFAULTS_BY_TIER,
   resolveSelectedEngineModel,
   type ModelEntry,
   type ModelCapability,
@@ -64,6 +66,8 @@ import {
   explicitModelTier,
   modelTierForTask,
   codexDefaultForTask,
+  LEARNED_ROUTING_MIN_SAMPLES,
+  type EngineScore,
   type EngineScoreMap,
 } from './learned-router.js';
 export { modelTierForTask } from './learned-router.js';
@@ -80,9 +84,10 @@ import {
 // RQ-OT-P1-BANDIT: contextual Thompson sampler over the routing arm registry
 // (routing/arms.ts). Selection only; outcome recording is caller-driven via
 // routing/bandit.ts recordOutcome. Everything is gated on cfg.router.bandit.
-import { loadArmRegistry, type ArmKey } from '../routing/arms.js';
+import { armPrior, loadArmRegistry, type ArmKey, type ArmRegistry } from '../routing/arms.js';
 import {
   banditContextLabel,
+  contextualArmKey,
   createSeededRng,
   selectArm,
   type BanditContext,
@@ -191,13 +196,13 @@ function pickCloudProvider(chain: string[]): string | null {
 
 /**
  * Derive a cloud model label from a provider id.
- * Used only in the reason string — never affects routing logic.
+ * Used for the selected escalation model and its reason string.
  */
 function defaultCloudModel(provider: string): string {
   const models: Record<string, string> = {
     anthropic: 'claude-haiku-4-5',
     openai: 'gpt-4o-mini',
-    gemini: 'gemini-1.5-flash',
+    gemini: GEMINI_API_DEFAULT_MODEL,
     cohere: 'command-r',
     groq: 'llama3-8b-8192',
     mistral: 'mistral-small',
@@ -489,6 +494,12 @@ export function modelForSelectedEngine(item: WorkItem, engine: EngineId, cfg: As
         reason: 'M323 qualified learned model for the selected engine.' };
     }
     if (engine === 'codex') return codexDefaultForTask(item, cfg);
+    if (engine === 'claude' && !cfg.foundry?.engines?.claude) {
+      const tier = modelTierForTask(item);
+      const model = MODEL_DEFAULTS_BY_TIER.claude[tier === 'computer' ? 'work' : tier];
+      return { engine, model, catalogEntry: KNOWN_MODELS.find(entry => entry.id === `claude:${model}`) ?? null,
+        reason: `Claude ${tier} model default.` };
+    }
     const model = resolveSelectedEngineModel({ engine, spec: resolveEngineSpec(engine, cfg) });
     return { engine, model, catalogEntry: model ? KNOWN_MODELS.find(entry => entry.engine === engine &&
       (entry.id === `${engine}:${model}` || entry.apiModelId === model)) ?? null : null,
@@ -675,6 +686,60 @@ function banditCandidateArms(
 }
 
 /**
+ * The M240 ship-rate evidence for one bandit arm: the exact
+ * `<engine>:<model>` score when the arm names a concrete catalog model,
+ * else the engine's aggregate across its scored models — the same
+ * exact-then-aggregate fallback engineScoreFor applies. 'default' arms
+ * name no concrete model, so they always take the aggregate. Undefined
+ * when the engine has no scored evidence at all.
+ */
+function banditArmScore(scores: EngineScoreMap, arm: ArmKey): EngineScore | undefined {
+  if (arm.model !== 'default') {
+    const exact = scores.get(`${arm.provider}:${arm.model}`);
+    if (exact !== undefined) return exact;
+  }
+  const provider = arm.provider as EngineId;
+  let ship = 0;
+  let samples = 0;
+  let found = false;
+  for (const s of scores.values()) {
+    if (s.engine !== provider) continue;
+    found = true;
+    ship += s.score * s.samples;
+    samples += s.samples;
+  }
+  if (!found) return undefined;
+  const score = samples >= LEARNED_ROUTING_MIN_SAMPLES
+    ? Math.min(1, Math.max(0, ship / samples))
+    : 0.5;
+  return { key: arm.provider, engine: provider, model: null, score, samples };
+}
+
+/**
+ * The registry selectArm samples: recorded posteriors verbatim, plus an
+ * armPrior() seeded from each candidate arm's verified M240 ship-rate for
+ * every contextual key the registry does not already hold. Seeds fill gaps
+ * only — a recorded outcome always wins — and null or empty scores return
+ * the loaded registry untouched, so absent evidence changes nothing.
+ */
+export function banditSeededArmRegistry(
+  registry: ArmRegistry,
+  ctx: BanditContext,
+  arms: readonly ArmKey[],
+  scores: EngineScoreMap | null,
+): ArmRegistry {
+  if (!scores || scores.size === 0) return registry;
+  const seeded: ArmRegistry = new Map(registry);
+  for (const arm of arms) {
+    const key = contextualArmKey(arm, ctx);
+    if (seeded.has(key)) continue;
+    const score = banditArmScore(scores, arm);
+    if (score !== undefined) seeded.set(key, armPrior(score));
+  }
+  return seeded;
+}
+
+/**
  * The bandit route, or null to defer to the static policy. Null when the flag
  * is off, when no candidate clears the hard gates, or on ANY error (including
  * an unreadable/corrupt arm registry) - routeTask never throws, so a broken
@@ -694,10 +759,22 @@ function routeTaskBandit(
     const registry = loadArmRegistry();
     const banditCtx = banditContextFor(item);
     const candidates = banditCandidateArms(item, cfg, ctx, claude5ExcludeIds(cfg, ctx.cappedModels));
+    const arms = candidates.map((c) => c.arm);
+    // M240's verified judge-outcome ship-rates seed each cold arm's prior,
+    // but only when the operator also enabled learned routing — the same
+    // evidence gate the static path applies, and
+    // operationalEngineScoresForRouting fails closed to an empty map
+    // without authenticated steering authority. Recorded posteriors always
+    // win; absent evidence leaves the pick byte-identical to today.
     const selection = selectArm(
-      registry,
+      banditSeededArmRegistry(
+        registry,
+        banditCtx,
+        arms,
+        cfg.foundry?.learnedRouting === true ? operationalEngineScoresForRouting(item.source) : null,
+      ),
       banditCtx,
-      candidates.map((c) => c.arm),
+      arms,
       createSeededRng(item.id),
     );
     if (!selection) return null;

@@ -81,9 +81,9 @@ const externalSeam: Partial<StatusDigestSources> = {
   publishedVersion: async () => '3.30.32',
   mergeFacts: async (sinceMs, nowMs) => ({
     shipped: nowMs - sinceMs <= 3_600_000
-      ? [{ text: 'ashlrai/phantom#6100: synthetic hourly merge' }]
-      : [{ text: 'ashlrai/phantom#6100: a' }, { text: 'ashlrai/phantom#6101: b' },
-         { text: 'ashlrai/phantom#6102: c' }, { text: 'ashlrai/other#9: not phantom' }],
+      ? [{ at: new Date(nowMs).toISOString(), text: 'ashlrai/phantom#6100: synthetic hourly merge' }]
+      : [{ at: new Date(nowMs).toISOString(), text: 'ashlrai/phantom#6100: a' }, { at: new Date(nowMs).toISOString(), text: 'ashlrai/phantom#6101: b' },
+         { at: new Date(nowMs).toISOString(), text: 'ashlrai/phantom#6102: c' }, { text: 'ashlrai/other#9: not phantom' }],
     mergeCountUnavailable: false,
   }),
   workClaims: undefined,
@@ -169,7 +169,7 @@ describe('Slack "Phantom status" digest from persisted runs state (PR #4885 disk
     expect(body.text).toContain('App: installed 3.29.15 · published 3.30.32 · update pending');
     expect(body.text).toContain('Merges: 1 in the last hour · 3 in the last 24h');
     expect(body.text).toContain('Lanes: claude 4/8, devin 2/6 · held: zai (usage cap)');
-    expect(body.text).toContain('Needs Mason: 1 hard-limit ask waiting');
+    expect(body.text).toContain('Needs the owner: 1 hard-limit ask waiting');
     expect(body.text).toContain('Top P0: Phantom status (0m ago)');
 
     // The socket ack is transport bookkeeping, not delivery. The journaled

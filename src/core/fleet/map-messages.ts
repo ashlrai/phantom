@@ -6,11 +6,11 @@
  * Not a second bus: a read-only projection of the durable bus inbox through
  * the shared `phm messages` pipeline (agent-messages.ts) with the map's own
  * agent-to-agent rule and the same filter vocabulary `phm messages` parses —
- * agent/with, kind, priority, job, thread, channel, contains,
- * from/exclude-from, in-reply-to and id all match exactly the way that read
- * matches them, so a filtered question about the map feed gets the same
- * answer every other bus read gives. Display text and a short summary leave
- * this read, and both are passed through the shared secret scrub again here,
+ * agent/with, kind, priority, job, thread, channel, topic, contains,
+ * from/exclude-from, in-reply-to, id, body-kind and to all match exactly the way
+ * that read matches them, so a filtered question about the map feed gets the
+ * same answer every other bus read gives. Display text and a short summary
+ * leave this read, and both are passed through the shared secret scrub again here,
  * so the raw envelope is never echoed. Names are routing labels, not proven
  * identities; an agent the map does not draw has a null node (unknown, never
  * guessed).
@@ -32,8 +32,9 @@ export const MAP_MESSAGES_MAX_LIMIT = 100;
 export interface MapMessagesFlags {
   since?: string; before?: string; limit?: string;
   agent?: string; with?: string; kind?: string; priority?: string; job?: string;
-  thread?: string; channel?: string; contains?: string;
-  from?: string; excludeFrom?: string; inReplyTo?: string; id?: string;
+  thread?: string; channel?: string; topic?: string; contains?: string;
+  from?: string; excludeFrom?: string; inReplyTo?: string; id?: string; bodyKind?: string; to?: string;
+  result?: string;
 }
 
 /** Key order is the JSON contract. `fromNode`/`toNode` are map node ids (`leader`, `lane:<name>`, `job:<id>`), null when the map does not draw that agent. */
@@ -60,6 +61,8 @@ export interface MapMessages {
   messages: MapMessage[] | null;
   /** Messages the filters kept in the window before the limit; null with `messages`. */
   matched: number | null;
+  /** Matched messages beyond the shown page (`matched` minus `messages.length`); null with `matched`. */
+  omitted: number | null;
   /** Damaged bus rows skipped while reading. */
   skipped: number;
 }
@@ -77,7 +80,7 @@ export function buildMapMessages(scan: { source: MapMessages['source']; matched:
   query: { since: number; limit?: number }, now: number,
   redact: (text: string) => string = scrubSecrets): MapMessages {
   const head = { schema: 'fleet.map-messages.v1' as const, version: 1 as const, generatedAt: new Date(now).toISOString(), since: new Date(query.since).toISOString(), source: scan.source };
-  if (scan.source === 'unavailable') return { ...head, messages: null, matched: null, skipped: scan.skipped ?? 0 };
+  if (scan.source === 'unavailable') return { ...head, messages: null, matched: null, omitted: null, skipped: scan.skipped ?? 0 };
   const messages = scan.matched.slice(0, query.limit ?? MAP_MESSAGES_DEFAULT_LIMIT).map(message => {
     const from = mapEdgeAgent(message.from), to = mapEdgeAgent(message.to);
     const body = scan.bodies?.get(message.id);
@@ -87,7 +90,7 @@ export function buildMapMessages(scan: { source: MapMessages['source']; matched:
     return { id: message.id, from: from.name, to: to.name, fromNode: from.node, toNode: to.node, kind: message.kind,
       summary: redact(message.summary).replace(/\s+/g, ' ').trim().slice(0, MAP_EDGE_SUMMARY_MAX) || 'No text.', at: message.ts, text };
   });
-  return { ...head, messages, matched: scan.matched.length, skipped: scan.skipped ?? 0 };
+  return { ...head, messages, matched: scan.matched.length, omitted: scan.matched.length - messages.length, skipped: scan.skipped ?? 0 };
 }
 
 /** `limit` is a whole number from 1 to 100; null when it is anything else. */
@@ -120,8 +123,9 @@ export function parseMapMessagesQuery(input: MapMessagesFlags = {}, now = Date.n
   }
   const shared = parseAgentMessagesQuery({
     agent: input.agent, with: input.with, kind: input.kind, priority: input.priority, job: input.job,
-    thread: input.thread, channel: input.channel, contains: input.contains,
+    thread: input.thread, channel: input.channel, topic: input.topic, contains: input.contains,
     from: input.from, excludeFrom: input.excludeFrom, inReplyTo: input.inReplyTo, id: input.id,
+    bodyKind: input.bodyKind, to: input.to, result: input.result,
   }, now);
   if (!shared.ok) return shared;
   return { ok: true, query: { ...shared.query, since, before, limit } };
@@ -154,7 +158,8 @@ export function readMapMessages(input: MapMessagesFlags = {}, options: MapMessag
 
 /** The query keys the read accepts — the CLI filter dimensions plus `limit`. */
 const MAP_MESSAGES_QUERY_KEYS = ['since', 'before', 'limit', 'agent', 'with', 'kind', 'priority',
-  'job', 'thread', 'channel', 'contains', 'from', 'excludeFrom', 'inReplyTo', 'id'] as const;
+  'job', 'thread', 'channel', 'topic', 'contains', 'from', 'excludeFrom', 'inReplyTo', 'id', 'bodyKind', 'to',
+  'result'] as const;
 
 /** GET /api/fleet/map/messages[?since=15m&before=1h&limit=20&…]: 200 the messages, 400 a bad query, 503 the typed "unknown" read. */
 export function mapMessagesResponse(url: string, options: BusInboxOptions = {}): { status: 200 | 400 | 503; body: MapMessages | { error: string } } {

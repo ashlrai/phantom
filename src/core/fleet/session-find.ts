@@ -17,6 +17,7 @@ import { flatTree, type LiveSessionsV1 } from './live-sessions.js';
 import { buildSessionThread, type SessionThreadMessage, type SessionThreadSession, type SessionThreadSource, type SessionThreadV1 } from './session-thread.js';
 import { pickSessions, type SessionThreadsParts } from './session-threads.js';
 import { sanitizePublicJson } from '../util/public-json.js';
+import { ownerDisplayName } from '../owner-display.js';
 
 export const SESSION_FIND_SCHEMA = 'fleet.session-find.v1';
 /** The most sessions one search reads, the newest matching messages a result carries, and the longest excerpt. */
@@ -100,7 +101,7 @@ export function buildSessionFind(list: LiveSessionsV1, parts: SessionThreadsPart
   const results: SessionFindResult[] = [];
   let read = 0;
   for (const { id, jobId, kind } of searched) {
-    const thread = sanitizePublicJson(buildSessionThread(list, id, { sessionsRead: true, bus: parts.bus,
+    const thread = sanitizePublicJson(buildSessionThread(list, id, { sessionsRead: true, bus: parts.bus, ownerName: parts.ownerName,
       ...(jobId !== null && parts.activity.has(jobId) ? { activity: parts.activity.get(jobId) } : {}),
       ...(jobId !== null && parts.output?.has(jobId) ? { output: parts.output.get(jobId) } : {}),
       ...(jobId !== null && parts.controls !== undefined ? { controls: parts.controls } : {}),
@@ -116,10 +117,14 @@ export function buildSessionFind(list: LiveSessionsV1, parts: SessionThreadsPart
   if (words.length === 0) gaps.push('Nothing to search for: give at least one word of two characters or more.');
   if (total > searched.length) gaps.push(`${total - searched.length} more session${total - searched.length === 1 ? '' : 's'} not searched: a search reads ${FIND_SESSIONS_MAX}. Narrow it with a lane or repo, or ask for running ones only.`);
   const busDown = parts.bus === null || parts.bus.source === 'unavailable', ownerDown = parts.owner === null || parts.owner?.sourceState === 'degraded';
-  const ordersDown = parts.orders === null || parts.orders?.sources.inbox === 'degraded';
+  // A tail-truncated inbox read is degraded coverage, not a failed read: the
+  // observed orders still route, so routing is searched — the bound is named
+  // as a gap rather than the whole source reported unreadable.
+  const ordersDown = parts.orders === null || (parts.orders?.sources.inbox === 'degraded' && parts.orders?.inboxTailTruncated !== true);
   if (busDown) gaps.push('Bus messages not searched: the agent bus could not be read.');
-  if (ownerDown) gaps.push('Messages from Mason not searched: the Leader inbox could not be read.');
+  if (ownerDown) gaps.push(`Messages from ${ownerDisplayName(parts.ownerName)} not searched: the Leader inbox could not be read.`);
   if (ordersDown) gaps.push('Routing not searched: the order trace could not be read.');
+  else if (parts.orders?.inboxTailTruncated === true) gaps.push('Routing may be incomplete: the order trace covered only the recent inbox tail.');
   if ([...parts.activity.values()].some(activity => activity === null)) gaps.push('Some sessions\' recorded steps not searched: their activity could not be read.');
   const source = (down: boolean, asked: boolean): SessionThreadSource => (down ? 'unavailable' : asked ? 'available' : 'none');
   return { ...base, counts: { sessions: total, searched: read, found: results.length }, results,

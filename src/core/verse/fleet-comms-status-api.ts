@@ -37,8 +37,8 @@ export interface FleetCommsStatusApiDeps {
   sendPolicy?: typeof readLocalSendPolicy;
   /** Slack/iMessage bridge health reader. Default: readChannelHealth() on the request clock. */
   channelHealth?: () => Promise<ChannelHealthReport>;
-  /** Slack request-to-receipt binding seam. Default: buildSlackBridgeStatus().replies on the request clock. */
-  slackReplies?: () => SlackBridgeStatus['replies'];
+  /** Slack request-to-receipt binding seam. Default: buildSlackBridgeStatus() on the request clock. */
+  slackReplies?: () => { replies: SlackBridgeStatus['replies']; journalProjectionOmitted?: boolean; journalSkipped?: number };
   /** Clock seam for tests; stamps generatedAt. */
   now?: () => Date;
 }
@@ -148,6 +148,11 @@ export function createFleetCommsStatusApi(deps: FleetCommsStatusApiDeps = {}): A
         oldestUnanswered: t.oldestUnanswered === null ? null : { ageMinutes: t.oldestUnanswered.ageMinutes },
         latestTextAt: t.latestTextAt ?? null,
         sourceState: t.sourceState,
+        // Coverage flags: skipped counts damaged rows dropped, windowed marks
+        // a tail read that left older records unobserved — counts stay a
+        // proven floor, never a complete total passed off as fact.
+        ...(t.skipped !== undefined ? { skipped: t.skipped } : {}),
+        ...(t.windowed === true ? { windowed: true } : {}),
       };
       teammateSource = t.sourceState;
     } catch {
@@ -215,10 +220,19 @@ export function createFleetCommsStatusApi(deps: FleetCommsStatusApiDeps = {}): A
       unverified: number; uncertainRequests: number; busFailed: number;
       busFailedSample: { channelId: string; threadTs: string; at: string }[];
       sample: { channelId: string; threadTs: string; at: string }[];
+      journalProjectionOmitted?: true;
+      journalSkipped?: number;
+      sendsSkipped?: number;
     } | null = null;
     let slackRepliesSource: 'healthy' | 'degraded' = 'healthy';
     try {
-      const r = (deps.slackReplies ?? (() => buildSlackBridgeStatus({ now: () => generatedAt }).replies))();
+      const read = (deps.slackReplies ?? (() => {
+        const s = buildSlackBridgeStatus({ now: () => generatedAt });
+        return { replies: s.replies, journalProjectionOmitted: s.journal.projectionOmitted === true,
+          ...(s.journal.skipped !== undefined ? { journalSkipped: s.journal.skipped } : {}) };
+      }))();
+      const r = read.replies;
+      if (read.journalProjectionOmitted === true || (read.journalSkipped ?? 0) > 0) slackRepliesSource = 'degraded';
       slackReplies = {
         state: r.state, answered: r.answered, unanswered: r.unanswered,
         oldestUnansweredAt: r.oldestUnansweredAt, uncertainSends: r.uncertainSends,
@@ -231,6 +245,9 @@ export function createFleetCommsStatusApi(deps: FleetCommsStatusApiDeps = {}): A
           .filter(row => SLACK_CHANNEL_ID.test(row.channelId) && SLACK_TS.test(row.threadTs))
           .slice(0, SLACK_SAMPLE_MAX)
           .map(row => ({ channelId: row.channelId, threadTs: row.threadTs, at: row.at })),
+        ...(read.journalProjectionOmitted === true ? { journalProjectionOmitted: true as const } : {}),
+        ...(read.journalSkipped !== undefined ? { journalSkipped: read.journalSkipped } : {}),
+        ...(r.sendsSkipped !== undefined ? { sendsSkipped: r.sendsSkipped } : {}),
       };
     } catch {
       slackRepliesSource = 'degraded';

@@ -46,9 +46,9 @@ it('posts, resumes and reports contention and conflicts with separate streams', 
     expect(output()).toEqual({ status: 'retryable' });
   } finally { releaseLocalStoreLock(lock); }
   expect(await cmdCommsBus(['read', '--after', '0', '--to', 'fake-other'], options)).toBe(0);
-  expect(output()).toEqual({ status: 'ok', messages: [], nextCursor: 1 });
+  expect(output()).toEqual({ status: 'ok', messages: [], nextCursor: 1, skipped: 0 });
   expect(await cmdCommsBus(['read', '--after', '1'], options)).toBe(0);
-  expect(output()).toEqual({ status: 'ok', messages: [], nextCursor: 1 });
+  expect(output()).toEqual({ status: 'ok', messages: [], nextCursor: 1, skipped: 0 });
   expect(await cmdCommsBus(['read', '--limit', '0'], options)).toBe(2);
   expect(output()).toEqual({ status: 'invalid' });
   expect(stderr).toBe('');

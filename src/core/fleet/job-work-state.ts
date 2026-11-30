@@ -8,7 +8,8 @@
  *   queue/ready.tsv              - queued, with the lane
  *   queue/run/<id>.launches/.rc  - started / finished with an exit code
  *   <runs>/<id>.publish          - `RESULT PR <url>` or `RESULT EMPTY <reason>`
- * The furthest evidence wins: PR > finished > launched > ready.tsv > READY.
+ * Publication results outrank exit, launch and queue evidence, but a PR URL
+ * proves publication only; head and test verification remain unavailable.
  * `phm jobs state` and the Slack/iMessage status reply both call this.
  */
 import { lstat, open } from 'node:fs/promises';
@@ -27,9 +28,9 @@ export interface JobWorkState {
   as_of: string | null;
   /** The file that decided it, relative to the runs folder. */
   source: string | null;
-  /** The lane for ASSIGNED, when one is named. */
+  /** Named owner for ASSIGNED, when supported by durable evidence. */
   owner: string | null;
-  /** Plain words: the PR url (VERIFIED) or the reason (BLOCKED). */
+  /** Plain words describing the result, block, or queue context. */
   detail: string | null;
   evidence: string[];
 }
@@ -64,7 +65,7 @@ export function workStateOf(e: WorkStateEvidence): JobWorkState {
     const { result } = parsePublishResult(e.publish.text);
     const emptyWithReason = result === null && /^RESULT\s+EMPTY\s*:/m.test(e.publish.text);
     if (result?.kind === 'pr') {
-      return make('VERIFIED', e.publish, `${e.job}.publish`, { detail: result.url, evidence: [`publish record says RESULT PR ${result.url}`] });
+      return make('BLOCKED', e.publish, `${e.job}.publish`, { detail: `PR published; head and test verification evidence unavailable: ${result.url}`, evidence: [`publish record says RESULT PR ${result.url}`] });
     }
     if (result?.kind === 'empty' || emptyWithReason) {
       const why = emptyReason(e.publish.text);
@@ -85,13 +86,17 @@ export function workStateOf(e: WorkStateEvidence): JobWorkState {
   if (e.launches) {
     return make('RUNNING', e.launches, `queue/run/${e.job}.launches`, { evidence: ['launched, no exit code yet'] });
   }
-  const ready = e.readyTsv ? parseReadyTsv(e.readyTsv.text).rows.find(r => r.id === e.job) : undefined;
+  const ready = e.readyTsv ? parseReadyTsv(e.readyTsv.text, e.routerQueue?.text).rows.find(r => r.id === e.job) : undefined;
   if (e.readyTsv && ready?.pool) {
-    return make('ASSIGNED', e.readyTsv, 'queue/ready.tsv', { owner: ready.pool, evidence: [`queued for lane ${ready.pool}`] });
+    const detail = `queued for lane ${ready.pool}; lane is a queue destination, not an assigned owner`;
+    return make('RECEIVED', e.readyTsv, 'queue/ready.tsv', { detail, evidence: [detail] });
   }
   if (e.routerQueue) {
     const line = e.routerQueue.text.split(/\r?\n/).find(l => new RegExp(`^- CLAIMED ${e.job.replace(/[.]/g, '\\.')}(\\s|$)`).test(l));
-    if (line) return make('ASSIGNED', e.routerQueue, 'queue/router-queue.md', { evidence: ['marked CLAIMED, no lane named'] });
+    if (line) {
+      const detail = 'marked CLAIMED, but named owner and durable claim/task receipt are not evidenced';
+      return make('RECEIVED', e.routerQueue, 'queue/router-queue.md', { detail, evidence: [detail] });
+    }
     if (readyJobs(e.routerQueue.text).some(j => j.id === e.job)) {
       return make('RECEIVED', e.routerQueue, 'queue/router-queue.md', { evidence: ['READY in the queue, no lane yet'] });
     }

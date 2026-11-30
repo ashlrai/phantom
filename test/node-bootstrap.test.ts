@@ -7,11 +7,13 @@ vi.mock('node:child_process', () => ({
   execFile: () => { throw new Error('No processes in the planner'); },
   spawn: () => { throw new Error('No processes in the planner'); },
 }));
-vi.mock('node:fs', () => ({
+vi.mock('node:fs', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('node:fs')>()),
   readFileSync: () => { throw new Error('No host reads in the planner'); },
   writeFileSync: () => { throw new Error('No writes in the planner'); },
 }));
-vi.mock('node:fs/promises', () => ({
+vi.mock('node:fs/promises', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('node:fs/promises')>()),
   readFile: () => { throw new Error('No host reads in the planner'); },
   writeFile: () => { throw new Error('No writes in the planner'); },
 }));

@@ -1,11 +1,11 @@
 /** Production boundary for the CEO network. Only trusted channel receivers call
  * receiptLeaderChannel; bus sender labels never establish operator identity. */
 import { takeLeaderReplyBatch } from './leader-reply-queue.js';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { AshlrConfig } from '../types.js';
-import type { ChannelEnvelope } from '../fleet/channel-envelope.js';
+import { CHANNEL_REQUEST_ID_PATTERN, type ChannelEnvelope } from '../fleet/channel-envelope.js';
 import { CHANNEL_BUS_TTL_MS } from '../fleet/channel-bus-publish.js';
 import { readInboxEntries } from '../fleet/mason-inbox.js';
 import { readOutboxEntries } from '../fleet/mason-outbox.js';
@@ -95,22 +95,38 @@ export async function readLeaderInbox(options: LeaderRuntimeOptions & { limit?: 
     outbox, ceo, planSource: journal.sources.planLog };
 }
 
+/** One client request id fixes one envelope id: hash it into the same
+ * uuid-shaped `local-` id a fresh compose mints, so a resend dedupes. The
+ * digest is grouped like a UUID because a bare 64-hex run reads as a secret
+ * to the envelope scrub gate and the compose would be ignored. */
+function composeEnvelopeId(requestId: string): string {
+  const hex = createHash('sha256').update(`leader-compose:${requestId}`).digest('hex');
+  return `local-${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
+}
+
 /** Local terminal / mutation-authenticated desktop compose. The trusted endpoint
- * supplies local-owner; the request body cannot choose an owner identity. */
-export async function composeLeaderInbox(text: string, options: LeaderRuntimeOptions = {}) {
+ * supplies local-owner; the request body cannot choose an owner identity.
+ * A client-minted requestId marks one composed message: its hash fixes the
+ * envelope id, so a resent compose (double submit, lost response, retry) lands
+ * once across the network route, the bus inbox and the owner thread, while the
+ * same id under different text is a conflict, never a silent second message. */
+export async function composeLeaderInbox(text: string, options: LeaderRuntimeOptions = {}, requestId?: string) {
   const sources = leaderNetworkSources(options);
   const decision = checkSendPolicy({ channel: 'bus', recipients: ['leader'], teamIdentities: parseTeamIdentities(sources.configSource), external: false, confirmedByMason: parseCommsConfirmation(sources.commsSource) });
   if (decision.status !== 'sent') return { ok: false as const, reason: decision.reason, status: decision.status };
+  if (requestId !== undefined && (typeof requestId !== 'string' || !CHANNEL_REQUEST_ID_PATTERN.test(requestId) || scrubSecrets(requestId) !== requestId)) {
+    return { ok: false as const, reason: 'Invalid request id.', status: 'refused' as const };
+  }
   const at = (options.now ?? Date.now)();
   const network = createLeaderNetwork({ ...sources, runsDir: runsRoot(options), busRoot: options.busRoot, now: options.now, appendInbox: leaderInboxAppender(options) });
   const result = await network.ingest({ message: {
-    id: `local-${randomUUID()}`, from: 'mason', to: 'leader', priority: 'P0', ttl: CHANNEL_BUS_TTL_MS,
+    id: requestId === undefined ? `local-${randomUUID()}` : composeEnvelopeId(requestId), from: 'mason', to: 'leader', priority: 'P0', ttl: CHANNEL_BUS_TTL_MS,
     body: { text }, channel: 'bus', channel_ref: 'local-owner',
     sender: { agent_id: 'mason', vendor: 'phantom', human: true, team: true }, external: false,
   }, verifiedSender: LOCAL_LEADER_IDENTITY });
   if (result.status !== 'accepted' && result.status !== 'duplicate' && !result.recorded) return { ok: false as const, reason: result.reason ?? 'Leader inbox is unavailable or local-owner is not verified.', status: result.status };
   await noteUnifiedOwner('desktop', LOCAL_LEADER_IDENTITY.id, text, `desk-${(result.requestId ?? 'local').slice(0, 64)}`, at, options, 'local-owner');
-  return { ok: true as const, at: new Date(at).toISOString(), id: result.requestId, bytes: Buffer.byteLength(text), mirror: result.recorded ? 'pending' as const : 'published' as const };
+  return { ok: true as const, at: new Date(at).toISOString(), id: result.requestId, bytes: Buffer.byteLength(text), mirror: result.recorded ? 'pending' as const : 'published' as const, duplicate: result.status === 'duplicate' };
 }
 
 /** Circular with the owner-thread store, which calls back into this runtime's leader network. */
@@ -176,10 +192,9 @@ export function defaultLeaderDelivery(cfg: AshlrConfig, options: LeaderRuntimeOp
       return createSlackLeaderAdapter({ ...options, call: options.slackCall }).deliver(identity, message);
     }
     if (identity.channel === 'telegram') {
-      const { sendTelegramMessage } = await import('../integrations/telegram.js');
+      const { sendTelegramMessage, telegramReplyMessageId } = await import('../integrations/telegram.js');
       if (cfg.comms?.enabled !== true || identity.id !== `telegram:${cfg.comms.telegram?.chatId}`) return { status: 'refused', reason: 'No matching configured private channel.' };
-      const ref = message.channel_ref;
-      const replyToMessageId = ref && /^[1-9]\d*$/.test(ref) && Number.isSafeInteger(Number(ref)) ? Number(ref) : undefined;
+      const replyToMessageId = telegramReplyMessageId(message.channel_ref);
       const result = await sendTelegramMessage(text, replyToMessageId ? { replyToMessageId } : undefined, cfg);
       if (!result.ok) throw new Error('Channel delivery outcome is unconfirmed.');
       return { status: 'sent', reason: 'Channel transport accepted the reply.' };

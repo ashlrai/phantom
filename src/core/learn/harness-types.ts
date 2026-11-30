@@ -18,6 +18,7 @@
  */
 import type { RoutingDifficulty } from '../routing/types.js';
 import type { FleetEngine } from '../fleet/fleet-types.js';
+import type { FamilyEvidence } from '../improve/lesson-trial.js';
 
 export const VERSE_LEARNING_PATH = '/api/verse/learning';
 
@@ -159,6 +160,8 @@ export interface ExperimentResultV1 {
   claimedChangeNoneMadeDelta: number | null;
   /** Wall-time / cost change in percent; must be ≤ +20 to adopt. */
   costDeltaPct: number | null;
+  /** Verified pairs by task expectation; null or absent on legacy records means unmeasured. */
+  families?: FamilyEvidence[] | null;
   /** null while running. */
   verdict: ExperimentVerdict | null;
   /** Specific sentences behind the verdict. */
@@ -170,8 +173,9 @@ export interface ExperimentResultV1 {
 /**
  * The adoption gate (SPEC-310B §5) — frozen numbers. Adoption is a Leader
  * class-B action and requires ALL of: pairs ≥ minPairs, lift.ciLow >
- * minLiftCiLow, no refuse regression, claimedChangeNoneMadeDelta ≤ 0, and
- * costDeltaPct ≤ maxCostIncreasePct.
+ * minLiftCiLow, no refuse regression, claimedChangeNoneMadeDelta ≤ 0,
+ * costDeltaPct ≤ maxCostIncreasePct, and at least MIN_FAMILY_PAIRED pairs
+ * with no observed drop in each task family's pass rate.
  */
 export const HARNESS_ADOPTION_GATE = Object.freeze({
   minPairs: 8,
@@ -250,6 +254,24 @@ export interface HarnessCanaryState {
   runs: number;
 }
 
+/** One harness version's dispatches over the window. null = unknown, never 0. */
+export interface HarnessOutcomeRowV1 {
+  /** null = the compiled baseline. */
+  versionId: string | null;
+  dispatches: number;
+  merges: number;
+  mergeRate: number | null;
+  /** Median estimated run spend over dispatches that reported one. */
+  medianCostUsd: number | null;
+  /** Median dispatch → merge time; null until something merged. */
+  medianWallMs: number | null;
+}
+
+export interface HarnessOutcomesV1 {
+  windowDays: number;
+  rows: HarnessOutcomeRowV1[];
+}
+
 export interface LearningStateV1 {
   v: 1;
   generatedAt: string;
@@ -262,4 +284,6 @@ export interface LearningStateV1 {
   experiments: ExperimentResultV1[];
   /** Open hypotheses not yet tested. */
   hypotheses: HarnessHypothesis[];
+  /** Additive: per-version dispatch outcomes (learn/harness-outcomes.ts). Absent on older servers. */
+  outcomes?: HarnessOutcomesV1;
 }

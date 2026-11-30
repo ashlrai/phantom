@@ -10,8 +10,11 @@ import {
   type FleetAutopilotState,
 } from '../src/core/fleet/autopilot.js';
 import { readFleetQueue } from '../src/core/fleet/runs-parked-queue.js';
+import { parseReadyMarketRows } from '../src/core/fleet/unfed-market.js';
 import { cmdFleetAutopilot, formatAutopilotReport } from '../src/cli/fleet-autopilot.js';
 import type { FleetAdmissionReport } from '../src/cli/fleet-admission.js';
+import { parseAdmissionCtl } from '../src/core/fleet/load-owners.js';
+import { settleAdvice } from '../src/core/fleet/settle-advice.js';
 import type { FleetQueueV1 } from '../src/core/fleet/runs-parked-queue.js';
 import type { LaneTargetsV1 } from '../src/core/fleet/runs-lane-targets.js';
 
@@ -42,6 +45,8 @@ const admission = (
       at_cap: at, closed: at || nonCapClosed, non_cap_closed: nonCapClosed,
     },
     lanes,
+    launchGuard: parseAdmissionCtl(null),
+    settleAdvice: settleAdvice(null, 0),
   };
 };
 
@@ -73,6 +78,34 @@ const state = (patch: Partial<FleetAutopilotState> = {}): FleetAutopilotState =>
 // ---------------------------------------------------------------------------
 
 describe('planFleetAutopilot', () => {
+  it.each([
+    { workers: 1, cap: 10, target: 3, freeSlots: 1, restock: 1 },
+    { workers: 0, cap: 10, target: 2, freeSlots: 0, restock: null },
+    { workers: 8, cap: 10, target: 5, freeSlots: 3, restock: 3 },
+    { workers: 8, cap: 3, target: 5, freeSlots: 3, restock: 1 },
+    { workers: null, cap: 10, target: 5, freeSlots: 3, restock: 3 },
+  ])('bounds local restock with $workers additional workers and fleet cap $cap', ({ workers, cap, target, freeSlots, restock }) => {
+    const report = planFleetAutopilot(state({
+      admission: admission([admissionLane('codex-local', 2, 6, 0)], cap, 2),
+      slots: slotsView([slotLane('codex-local', 5)]),
+      localWorkers: workers,
+    }));
+    expect(report.lanes).toMatchObject([{ lane: 'codex-local', running: 2, target, freeSlots }]);
+    if (restock === null) expect(report.action).toMatchObject({ kind: 'no-op' });
+    else expect(report.action).toMatchObject({ kind: 'enqueue', type: 'restock', lane: 'codex-local', count: restock });
+  });
+
+  it('keeps local running and headroom unknown when only configuration and memory are available', () => {
+    const report = planFleetAutopilot(state({
+      admission: null,
+      sources: { status: 'degraded', queue: 'healthy', slots: 'healthy', rebase: 'unconfigured' },
+      slots: slotsView([slotLane('codex-local', 5)]),
+      localWorkers: 1,
+    }));
+    expect(report.lanes).toMatchObject([{ lane: 'codex-local', target: 5, running: null, freeSlots: null }]);
+    expect(report.action).toMatchObject({ kind: 'no-op' });
+  });
+
   it('reports fleet-healthy when every lane is at target', () => {
     const report = planFleetAutopilot(state({
       admission: admission([admissionLane('devin', 2, 2, 3), admissionLane('codex-local', 1, 1, 0)]),
@@ -108,6 +141,61 @@ describe('planFleetAutopilot', () => {
     }));
     expect(report.topGap?.kind).toBe('starved-lane');
     expect(report.action).toMatchObject({ kind: 'no-op', reason: 'capacity-bound' });
+  });
+
+  it.each([
+    { secondHeld: true, expected: { kind: 'no-op', reason: 'capacity-bound', detail: expect.stringContaining('jobs on held lanes') } },
+    { secondHeld: false, expected: { kind: 'hold-lane', lane: 'claude' } },
+  ])('checks whether existing holds can drain below the cap (second held: $secondHeld)', ({ secondHeld, expected }) => {
+    const report = planFleetAutopilot(state({
+      admission: admission([
+        admissionLane('devin', 0, 2, 6),
+        admissionLane('codex', 1, 1, 0, true),
+        admissionLane('codex-local', 1, 1, 0),
+        admissionLane('claude', 2, 2, 8),
+      ], 3, 4),
+      operatorHolds: new Set(secondHeld ? ['codex-local'] : []),
+      queue: queueView({ byLane: [{ lane: 'devin', ready: 6, parked: 0 }, { lane: 'claude', ready: 8, parked: 0 }] }),
+    }));
+    expect(report.topGap).toMatchObject({ kind: 'starved-lane', lane: 'devin' });
+    expect(report.action).toMatchObject(expected);
+  });
+
+  it.each([
+    { cap: 2, expected: { kind: 'hold-lane', lane: 'claude' } },
+    { cap: 1, expected: { kind: 'no-op', reason: 'capacity-bound' } },
+  ])('checks whether a sibling can drain below a reduced cap of $cap', ({ cap, expected }) => {
+    const report = planFleetAutopilot(state({
+      admission: admission([
+        admissionLane('devin', 0, 2, 6),
+        admissionLane('codex', 1, 1, 12),
+        admissionLane('claude', 2, 2, 8),
+      ], cap, 3),
+      queue: queueView({ byLane: [
+        { lane: 'devin', ready: 6, parked: 0 },
+        { lane: 'codex', ready: 12, parked: 0 },
+        { lane: 'claude', ready: 8, parked: 0 },
+      ] }),
+    }));
+    expect(report.topGap).toMatchObject({ kind: 'starved-lane', lane: 'devin' });
+    expect(report.action).toMatchObject(expected);
+  });
+
+  it.each([
+    { cap: 2, expected: { kind: 'hold-lane', lane: 'claude', detail: expect.stringContaining('already-held lanes') } },
+    { cap: 1, expected: { kind: 'no-op', reason: 'capacity-bound' } },
+  ])('counts existing and proposed holds together at cap $cap', ({ cap, expected }) => {
+    const report = planFleetAutopilot(state({
+      admission: admission([
+        admissionLane('devin', 0, 2, 6),
+        admissionLane('codex', 1, 1, 0, true),
+        admissionLane('claude', 1, 1, 8),
+        admissionLane('grok', 1, 1, 0),
+      ], cap, 3),
+      queue: queueView({ byLane: [{ lane: 'devin', ready: 6, parked: 0 }, { lane: 'claude', ready: 8, parked: 0 }] }),
+    }));
+    expect(report.topGap).toMatchObject({ kind: 'starved-lane', lane: 'devin' });
+    expect(report.action).toMatchObject(expected);
   });
 
   it('answers dispatch-stall when a lane is starved while the fleet is under the cap', () => {
@@ -167,6 +255,18 @@ describe('planFleetAutopilot', () => {
     expect(report.action).toMatchObject({ kind: 'enqueue', type: 'restock', count: 3, lane: 'devin' });
   });
 
+  it.each([
+    { running: 3, closed: false, expected: { kind: 'enqueue', type: 'restock', count: 1, lane: 'devin' } },
+    { running: 4, closed: false, expected: { kind: 'no-op', reason: 'capacity-bound' } },
+    { running: 3, closed: true, expected: { kind: 'no-op', reason: 'admission-closed' } },
+  ])('honors shared admission for restock with $running of 4 slots used and gate closed=$closed', ({ running, closed, expected }) => {
+    const report = planFleetAutopilot(state({
+      admission: admission([admissionLane('devin', 0, 3, 0)], 4, running, undefined, closed),
+    }));
+    expect(report.topGap).toMatchObject({ kind: 'missing-restock', evidence: { freeSlots: 3 } });
+    expect(report.action).toMatchObject(expected);
+  });
+
   it('does not propose restock while lane-open rows wait as open supply', () => {
     // Unhinted READY rows are launchable supply the market may place on any
     // lane — a free lane is fed-pending, not missing restock.
@@ -177,6 +277,15 @@ describe('planFleetAutopilot', () => {
     }));
     expect(report.gaps.every((g) => g.kind !== 'missing-restock')).toBe(true);
     expect(report.action).toMatchObject({ kind: 'no-op', reason: 'fleet-healthy' });
+  });
+
+  it.each(['codex-local', 'omlx'])('proposes restock for %s while open work feeds cloud lanes', local => {
+    const report = planFleetAutopilot(state({
+      admission: admission([admissionLane('devin', 0, 3, 0), admissionLane(local, 0, 2, 0)], 18, 0),
+      queue: queueView({ ready: 2, total: 2, unhinted: 2 }),
+    }));
+    expect(report.gaps.map(gap => [gap.kind, gap.lane])).toEqual([['missing-restock', local]]);
+    expect(report.action).toMatchObject({ kind: 'enqueue', type: 'restock', count: 2, lane: local });
   });
 
   it('proposes rebase jobs for uncovered conflicting PRs, capped', () => {
@@ -207,6 +316,48 @@ describe('planFleetAutopilot', () => {
     }));
     expect(report.gaps).toEqual([]);
     expect(report.action).toMatchObject({ kind: 'no-op', reason: 'fleet-healthy' });
+  });
+
+  it.each([0, 5])('honors a new slots hold before dispatcher status catches up with %i ready rows', (ready) => {
+    const report = planFleetAutopilot(state({
+      admission: admission([admissionLane('devin', 0, 2, ready)], 4, 0),
+      queue: queueView({ byLane: [{ lane: 'devin', ready, parked: 0 }] }),
+      slots: slotsView([slotLane('devin', 2, true)]),
+    }));
+    expect(report.lanes[0]).toMatchObject({ held: true, freeSlots: null, ready });
+    expect(report.gaps).toEqual([]);
+    expect(report.action.kind).toBe('no-op');
+  });
+
+  it.each([0, 5])('honors a lower configured target before the next tick with %i ready rows', (ready) => {
+    const report = planFleetAutopilot(state({
+      admission: admission([admissionLane('devin', 1, 3, ready)], 4, 1),
+      queue: queueView({ byLane: [{ lane: 'devin', ready, parked: 0 }] }),
+      slots: slotsView([slotLane('devin', 1)]),
+    }));
+    expect(report.lanes[0]).toMatchObject({ running: 1, target: 1, utilization: 1, freeSlots: 0 });
+    expect(report.gaps).toEqual([]);
+    expect(report.action).toMatchObject({ kind: 'no-op', reason: 'fleet-healthy' });
+  });
+
+  it('keeps the last tick’s launch ceiling when the configured target is higher', () => {
+    const report = planFleetAutopilot(state({
+      admission: admission([admissionLane('devin', 1, 1, 5)], 4, 1),
+      queue: queueView({ byLane: [{ lane: 'devin', ready: 5, parked: 0 }] }),
+      slots: slotsView([slotLane('devin', 3)]),
+    }));
+    expect(report.lanes[0]).toMatchObject({ target: 1, freeSlots: 0 });
+    expect(report.gaps).toEqual([]);
+  });
+
+  it('skips a sibling already held in slots when looking for a lane to hold', () => {
+    const report = planFleetAutopilot(state({
+      admission: admission([admissionLane('devin', 0, 2, 5), admissionLane('codex', 2, 2, 12)], 2, 2),
+      queue: queueView({ byLane: [{ lane: 'devin', ready: 5, parked: 0 }, { lane: 'codex', ready: 12, parked: 0 }] }),
+      slots: slotsView([slotLane('codex', 2, true)]),
+    }));
+    expect(report.topGap).toMatchObject({ kind: 'starved-lane', lane: 'devin' });
+    expect(report.action).toMatchObject({ kind: 'no-op', reason: 'capacity-bound' });
   });
 
   it('does not flag a lane whose only queued rows are parked (unmet deps are waiting, not starvation)', () => {
@@ -240,6 +391,24 @@ describe('planFleetAutopilot', () => {
     expect(report.action.kind).toBe('no-op');
   });
 
+  it.each(['missing', 'degraded'] as const)('keeps queue gaps unknown when ready supply is %s', (source) => {
+    const report = planFleetAutopilot(state({
+      sources: { status: 'healthy', queue: source, slots: 'healthy', rebase: 'unconfigured' },
+      admission: admission([
+        admissionLane('devin', 0, 2, 6),
+        admissionLane('codex-local', 0, 2, 0),
+      ]),
+      queue: queueView({ sources: { ready: source, skips: 'healthy' } }),
+    }));
+
+    expect(report.lanes).toEqual(expect.arrayContaining([
+      expect.objectContaining({ lane: 'devin', ready: null, queued: 6 }),
+      expect.objectContaining({ lane: 'codex-local', ready: null, queued: 0 }),
+    ]));
+    expect(report.gaps).toEqual([]);
+    expect(report.action).toMatchObject({ kind: 'no-op', detail: expect.stringContaining('ready queue supply is unknown') });
+  });
+
   it('joins a lane seen only in slots with unknown utilization and no free slots', () => {
     const [lane] = autopilotLanes(state({
       admission: admission([]),
@@ -247,6 +416,67 @@ describe('planFleetAutopilot', () => {
       queue: queueView(),
     }));
     expect(lane).toMatchObject({ lane: 'devin', running: null, target: 3, freeSlots: null, utilization: null });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// planFleetAutopilot — work-market launchable replay
+// ---------------------------------------------------------------------------
+
+const marketRows = (lines: string[]) => parseReadyMarketRows(lines.join('\n'), null).rows;
+const devinRows = (n: number) => Array.from({ length: n }, (_, i) => `RQ-M-${i}\tphantom\tdevin\twork\tp${i}.md`);
+const marketState = (
+  patch: Partial<FleetAutopilotState>, slots: unknown, rows: string[],
+): FleetAutopilotState => state({
+  ...patch,
+  market: {
+    inputs: { slots: JSON.stringify(slots), nowMs: Date.parse('2026-11-07T00:00:00Z') },
+    rows: marketRows(rows),
+  },
+});
+
+describe('planFleetAutopilot work-market replay', () => {
+  it('suppresses starvation when the market rejects every hinted row', () => {
+    // devin's slot advertises quota 0 — the market rejects all six hinted
+    // rows, so the lane is blocked on quota, not starved of slots.
+    const report = planFleetAutopilot(marketState({
+      admission: admission([admissionLane('devin', 0, 2, 6)], 18, 0),
+      queue: queueView({ byLane: [{ lane: 'devin', ready: 6, parked: 0 }] }),
+    }, { devin: { quota: 0 } }, devinRows(6)));
+    expect(report.lanes[0]).toMatchObject({ lane: 'devin', ready: 6, launchable: 0 });
+    expect(report.gaps.every((g) => g.kind !== 'starved-lane')).toBe(true);
+    expect(report.action).toMatchObject({ kind: 'no-op', reason: 'fleet-healthy' });
+  });
+
+  it('counts only the hinted rows the market would launch', () => {
+    // The lane drops the gh capability, so the two gh-needing rows are
+    // rejected while the two plain rows stay launchable.
+    const rows = [
+      ...devinRows(2),
+      'RQ-M-GH1\tphantom\tdevin\twork\tp.md\t{"needs":["gh"]}',
+      'RQ-M-GH2\tphantom\tdevin\twork\tp.md\t{"needs":["gh"]}',
+    ];
+    const report = planFleetAutopilot(marketState({
+      admission: admission([admissionLane('devin', 0, 2, 4)], 18, 0),
+      queue: queueView({ byLane: [{ lane: 'devin', ready: 4, parked: 0 }] }),
+    }, { devin: { capabilities: ['git', 'node'] } }, rows));
+    expect(report.lanes[0]).toMatchObject({ lane: 'devin', ready: 4, launchable: 2 });
+    expect(report.topGap).toMatchObject({ kind: 'starved-lane', lane: 'devin' });
+    expect(report.topGap?.evidence).toMatchObject({ waiting: 2, ready: 4, launchable: 2 });
+    expect(report.topGap?.detail).toContain('2 launchable jobs');
+    expect(report.action).toMatchObject({ kind: 'no-op', reason: 'dispatch-stall' });
+  });
+
+  it('keeps the ready count when the market inputs cannot be read', () => {
+    const report = planFleetAutopilot(marketState({
+      admission: admission([admissionLane('devin', 0, 2, 4)], 18, 0),
+      queue: queueView({ byLane: [{ lane: 'devin', ready: 4, parked: 0 }] }),
+    }, 'not json', devinRows(4)));
+    // slots: 'not json' — marketContext cannot parse it, so launchable stays
+    // unmeasured and starvation falls back to the queue's ready count.
+    expect(report.lanes[0]).toMatchObject({ ready: 4, launchable: null });
+    expect(report.topGap).toMatchObject({ kind: 'starved-lane', lane: 'devin' });
+    expect(report.topGap?.evidence).toMatchObject({ waiting: 4 });
   });
 });
 
@@ -264,7 +494,8 @@ describe('readFleetAutopilotState', () => {
       runsDir: dir,
       repos: ['ashlrai/phantom'],
       statusText: async () => JSON.stringify({
-        admission: { cap: 4, running: 2, load1: 1, reason: null },
+        last_tick: '2026-11-06T23:59:00Z',
+        admission: { admit: true, cap: 4, running: 2, load1: 1, reason: null },
         lanes: { devin: { running: 1, target: 2, queued: 1, held: false } },
       }),
       queue: async () => queue,
@@ -282,6 +513,86 @@ describe('readFleetAutopilotState', () => {
     expect(assembled.sources).toEqual({ status: 'healthy', queue: 'healthy', slots: 'healthy', rebase: 'ok' });
     expect(assembled.admission?.lanes[0]).toMatchObject({ lane: 'devin', running: 1, target: 2 });
     expect(assembled.rebase).toEqual([{ repo: 'ashlrai/phantom', source: 'ok', conflicting: 2, uncovered: 1, staleHeadOnly: 0 }]);
+  });
+
+  it.each([undefined, 'invalid', '2026-11-06T23:58:59.999Z', '2026-11-07T00:00:00.001Z'])(
+    'withholds utilization recommendations when the dispatcher tick is %s',
+    async (last_tick) => {
+      const state = await readFleetAutopilotState({
+        now: () => new Date('2026-11-07T00:00:00Z'),
+        statusText: async () => JSON.stringify({
+          last_tick,
+          admission: { admit: true, cap: 4, running: 1, load1: 1, reason: null },
+          lanes: {
+            devin: { running: 1, target: 2, queued: 1, held: false },
+            codex: { running: 0, target: 2, queued: 0, held: false },
+          },
+        }),
+        queue: async () => queueView({ byLane: [{ lane: 'devin', ready: 1, parked: 0 }] }),
+        slots: async () => slotsView([slotLane('devin', 2), slotLane('codex', 2)]),
+      });
+      const report = planFleetAutopilot(state);
+      expect(report.sources.status).toBe('degraded');
+      expect(report.global).toMatchObject({ running: null, cap: null, atCap: null });
+      expect(report.lanes.find((lane) => lane.lane === 'devin')).toMatchObject({
+        running: null, queued: null, freeSlots: null, ready: 1, target: 2,
+      });
+      expect(report.gaps).toEqual([]);
+      expect(report.action).toMatchObject({ kind: 'no-op' });
+    },
+  );
+
+  it.each([
+    ['2026-11-07T00:00:00Z', 'healthy', 'enqueue'],
+    ['2026-11-06T23:59:30Z', 'degraded', 'no-op'],
+    [null, 'degraded', 'no-op'],
+  ])('checks embedded admission tick %s against fresh dispatcher status', async (ts, source, action) => {
+    const lastTick = '2026-11-07T00:00:00Z';
+    const assembled = await readFleetAutopilotState({
+      now: () => new Date(lastTick),
+      statusText: async () => JSON.stringify({
+        last_tick: lastTick,
+        admission: { ts, admit: true, cap: 4, running: 1, load1: 1 },
+        lanes: { devin: { running: 0, target: 2, queued: 0, held: false } },
+      }),
+      queue: async () => queueView(),
+      slots: async () => slotsView([slotLane('devin', 2)]),
+    });
+    const report = planFleetAutopilot(assembled);
+    expect(report.sources.status).toBe(source);
+    expect(report.global.cap).toBe(source === 'healthy' ? 4 : null);
+    expect(report.lanes[0]).toMatchObject({ ready: 0, target: 2 });
+    expect(report.action.kind).toBe(action);
+  });
+
+  it.each([
+    { fields: {}, closed: null },
+    { fields: { admit: 'true' }, closed: null },
+    { fields: { decision: 'unknown' }, closed: null },
+    { fields: { admit: true, decision: 'stop' }, closed: null },
+    { fields: { admit: false, decision: 'admit' }, closed: null },
+    { fields: { decision: 'admit' }, closed: false },
+    { fields: { admit: false }, closed: true },
+    { fields: { admit: false, decision: 'stop' }, closed: true },
+  ])('requires usable dispatcher admission evidence from $fields', async ({ fields, closed }) => {
+    const lastTick = '2026-11-07T00:00:00Z';
+    const assembled = await readFleetAutopilotState({
+      now: () => new Date(lastTick),
+      statusText: async () => JSON.stringify({
+        last_tick: lastTick,
+        admission: { ...fields, ts: lastTick, cap: 4, running: 1, load1: 1 },
+        lanes: { devin: { running: 1, target: 2, queued: 0, held: false } },
+      }),
+      queue: async () => queueView(),
+      slots: async () => slotsView([slotLane('devin', 2)]),
+    });
+    const report = planFleetAutopilot(assembled);
+    expect(report.sources.status).toBe(closed === null ? 'degraded' : 'healthy');
+    expect(report.global.closed).toBe(closed);
+    expect(report.lanes[0]).toMatchObject({ ready: 0, target: 2, freeSlots: closed === null ? null : 1 });
+    expect(report.action).toMatchObject(closed === false
+      ? { kind: 'enqueue', type: 'restock', count: 1 }
+      : { kind: 'no-op', reason: closed ? 'admission-closed' : 'fleet-healthy' });
   });
 
   it('reports missing status and skips rebase reads without --repo', async () => {
@@ -397,6 +708,32 @@ describe('readFleetQueue depDetail metDeps', () => {
     return dir;
   };
 
+  it.each([
+    { hint: 'devin', readyFirst: false },
+    { hint: 'devin', readyFirst: true },
+    { hint: '', readyFirst: false },
+    { hint: '', readyFirst: true },
+  ])('skips dependency recovery for a READY copy ($hint, first=$readyFirst)', async ({ hint, readyFirst }) => {
+    const dir = await seed();
+    const metPrompt = join(dir, 'queue', 'prompts', 'met.md');
+    const unmetPrompt = join(dir, 'queue', 'prompts', 'unmet.md');
+    await writeFile(metPrompt, 'DEPENDENCY GATE: RQ-DONE\n');
+    await writeFile(unmetPrompt, 'DEPENDENCY GATE: RQ-OPEN\n');
+    const ready = `RQ-MET\tphantom\t${hint}\twork\t${metPrompt}`;
+    const parked = `RQ-MET\tphantom\tPARKED-DEP.devin\twork\t${metPrompt}`;
+    await writeFile(join(dir, 'queue', 'ready.tsv'), [
+      ...(readyFirst ? [ready, parked] : [parked, ready]),
+      `RQ-UNMET\tphantom\tPARKED-DEP.devin\twork\t${unmetPrompt}`,
+    ].join('\n'));
+    await writeFile(join(dir, 'metrics', 'jobs.jsonl'), '{"event":"outcome","state":"MERGED","job":"RQ-DONE"}\n');
+
+    const queue = await readFleetQueue({ runsDir: dir, depDetail: true });
+    expect(queue).toMatchObject({ ready: 1, parked: 2, malformed: 0, unhinted: hint === '' ? 1 : 0, metDeps: [] });
+    expect(queue.unmetDeps).toEqual([{ job: 'RQ-UNMET', lane: 'devin', unmet: ['RQ-OPEN'] }]);
+    const report = planFleetAutopilot(state({ queue }));
+    expect(report.gaps.some((gap) => gap.kind === 'stale-parked-deps')).toBe(false);
+  });
+
   it('caps met and unmet dependency projections independently at 50 rows', async () => {
     const dir = await seed();
     const metPrompt = join(dir, 'queue', 'prompts', 'met.md');
@@ -440,6 +777,36 @@ describe('readFleetQueue depDetail metDeps', () => {
 });
 
 describe('fleet autopilot end-to-end on a fixture runs dir', () => {
+  it('honors operator lane holds before the next dispatcher tick', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'fleet-autopilot-e2e-'));
+    dirs.push(dir);
+    await mkdir(join(dir, 'queue'));
+    await writeFile(join(dir, 'HOLD'), 'devin\t\ncodex-local\n');
+    await writeFile(join(dir, 'queue', 'ready.tsv'),
+      'READY\tRQ-NEW\tdevin\twork\tphantom\tprompts/x.md\n');
+    await writeFile(join(dir, 'queue', 'status.json'), JSON.stringify({
+      last_tick: '2026-11-07T00:00:00Z',
+      admission: { admit: true, cap: 4, running: 1, load1: 1, reason: null },
+      lanes: {
+        devin: { running: 1, target: 2, queued: 1, held: false },
+        'codex-local': { running: 0, target: 2, queued: 0, held: false },
+        claude: { running: 0, target: 1, queued: 0, held: false },
+      },
+    }));
+
+    const state = await readFleetAutopilotState({ runsDir: dir, now: () => new Date('2026-11-07T00:00:00Z') });
+    const report = planFleetAutopilot(state);
+    expect(report.lanes).toMatchObject([
+      { lane: 'claude', held: false, freeSlots: 1 },
+      { lane: 'codex-local', held: true, freeSlots: null },
+      { lane: 'devin', held: true, freeSlots: null },
+    ]);
+    expect(report.gaps.map(({ kind, lane }) => ({ kind, lane }))).toEqual([
+      { kind: 'missing-restock', lane: 'claude' },
+    ]);
+    expect(report.action).toMatchObject({ kind: 'enqueue', type: 'restock', count: 1, lane: 'claude' });
+  });
+
   it('proposes an unpark sweep from real queue/status/slots files', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'fleet-autopilot-e2e-'));
     dirs.push(dir);
@@ -452,7 +819,8 @@ describe('fleet autopilot end-to-end on a fixture runs dir', () => {
     await writeFile(join(dir, 'metrics', 'jobs.jsonl'),
       `${JSON.stringify({ event: 'outcome', state: 'MERGED', job: 'RQ-DONE' })}\n`);
     await writeFile(join(dir, 'queue', 'status.json'), JSON.stringify({
-      admission: { cap: 4, running: 2, load1: 1, reason: null },
+      last_tick: '2026-11-07T00:00:00Z',
+      admission: { admit: true, cap: 4, running: 2, load1: 1, reason: null },
       lanes: { devin: { running: 2, target: 2, queued: 1, held: false } },
     }));
     await writeFile(join(dir, 'queue', 'slots.json'), JSON.stringify({
@@ -476,17 +844,66 @@ describe('fleet autopilot end-to-end on a fixture runs dir', () => {
     await writeFile(join(dir, 'queue', 'ready.tsv'),
       'READY\tRQ-NEW\tdevin\twork\tphantom\tprompts/x.md\n');
     await writeFile(join(dir, 'queue', 'status.json'), JSON.stringify({
-      admission: { cap: 4, running: 1, load1: 1, reason: null },
+      last_tick: '2026-11-07T00:00:00Z',
+      admission: { admit: true, cap: 4, running: 1, load1: 1, reason: null },
       lanes: {
         devin: { running: 1, target: 1, queued: 1, held: false },
         'codex-local': { running: 0, target: 2, queued: 0, held: false },
       },
     }));
-    const st = await readFleetAutopilotState({ runsDir: dir });
+    const st = await readFleetAutopilotState({ runsDir: dir, now: () => new Date('2026-11-07T00:00:00Z') });
     const report = planFleetAutopilot(st);
     expect(report.topGap?.kind).toBe('missing-restock');
     expect(report.action).toMatchObject({ kind: 'enqueue', type: 'restock', count: 2, lane: 'codex-local' });
     // The starved sibling (running 1/1) is at target — no starvation gap.
     expect(report.gaps).toHaveLength(1);
+  });
+
+  it('replays market eligibility so a quota-blocked lane earns no starvation gap', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'fleet-autopilot-e2e-'));
+    dirs.push(dir);
+    await mkdir(join(dir, 'queue'), { recursive: true });
+    await writeFile(join(dir, 'queue', 'ready.tsv'), [
+      'RQ-B-1\tphantom\tdevin\twork\tp1.md',
+      'RQ-B-2\tphantom\tdevin\twork\tp2.md',
+      'RQ-B-3\tphantom\tdevin\twork\tp3.md',
+      'RQ-C-1\tphantom\tclaude\twork\tp4.md',
+      'RQ-C-2\tphantom\tclaude\twork\tp5.md',
+    ].join('\n') + '\n');
+    await writeFile(join(dir, 'queue', 'status.json'), JSON.stringify({
+      last_tick: '2026-11-07T00:00:00Z',
+      admission: { admit: true, cap: 4, running: 0, load1: 1, reason: null },
+      lanes: {
+        devin: { running: 0, target: 2, queued: 3, held: false },
+        claude: { running: 0, target: 1, queued: 2, held: false },
+      },
+    }));
+    // devin's slot advertises zero quota: the market rejects its three hinted
+    // rows, so only claude's two launchable rows may claim starvation.
+    await writeFile(join(dir, 'queue', 'slots.json'), JSON.stringify({
+      devin: { target: 2, quota: 0 },
+      claude: { target: 1 },
+    }));
+
+    const st = await readFleetAutopilotState({ runsDir: dir, now: () => new Date('2026-11-07T00:00:00Z') });
+    expect(st.market?.rows).toHaveLength(5);
+    const report = planFleetAutopilot(st);
+    expect(report.lanes.find((l) => l.lane === 'devin')).toMatchObject({ ready: 3, launchable: 0 });
+    expect(report.lanes.find((l) => l.lane === 'claude')).toMatchObject({ ready: 2, launchable: 2 });
+    expect(report.gaps.map((g) => [g.kind, g.lane])).toEqual([['starved-lane', 'claude']]);
+    expect(report.action).toMatchObject({ kind: 'no-op', reason: 'dispatch-stall' });
+  });
+
+  it('leaves the market unmeasured when ready.tsv is absent', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'fleet-autopilot-e2e-'));
+    dirs.push(dir);
+    await mkdir(join(dir, 'queue'), { recursive: true });
+    await writeFile(join(dir, 'queue', 'status.json'), JSON.stringify({
+      last_tick: '2026-11-07T00:00:00Z',
+      admission: { admit: true, cap: 4, running: 0, load1: 1, reason: null },
+      lanes: { devin: { running: 0, target: 2, queued: 0, held: false } },
+    }));
+    const st = await readFleetAutopilotState({ runsDir: dir, now: () => new Date('2026-11-07T00:00:00Z') });
+    expect(st.market).toBeNull();
   });
 });

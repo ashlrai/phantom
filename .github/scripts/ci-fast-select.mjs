@@ -131,9 +131,11 @@ export function needsDist(cwd, file) {
   return /require-built-dist/.test(text);
 }
 const TEST_FILE = /^test\/(?:[^/]+\/)*[^/]+\.test\.ts$/;
-const SOURCE_FILE = /^(?:src|test)\/.+\.(?:ts|tsx|mjs|js)$/;
-const WEB_TEST = /^src\/web-ui\/(?:[^/]+\/)*[^/]+\.test\.(?:ts|tsx)$/;
-const WEB_IMPL = /^src\/web-ui\/.+\.(?:ts|tsx)$/;
+const SOURCE_FILE = /^(?:src|test|desktop)\/.+\.(?:ts|tsx|mjs|js)$/;
+// Desktop component tests run under vitest.config.web.ts's desktop project,
+// so they select into the same web bucket as src/web-ui suites.
+const WEB_TEST = /^(?:src\/web-ui|desktop)\/(?:[^/]+\/)*[^/]+\.test\.(?:ts|tsx)$/;
+const WEB_IMPL = /^(?:src\/web-ui|desktop)\/.+\.(?:ts|tsx)$/;
 export const SMOKE_SCHEMA = 'phantom-fast-gate-smoke.v1';
 export const SMOKE_SET_PATH = '.github/fast-gate-smoke.json';
 
@@ -157,8 +159,60 @@ export function classifyPaths(paths) {
   return { mode: 'related', reason: 'changed sources' };
 }
 
+// .github/tests suites also cover scripts the stem rule cannot name: a
+// suite imports '../scripts/<path>' (a .github/scripts sibling) or
+// '../../scripts/<path>' (a repo scripts/ file), and several suites are
+// grab-bags — ci-os-gates.test.mjs alone exercises five .github/scripts
+// files, none of which has a <stem>.test.mjs. domainTests is path-pure, so
+// callers hand it the dependents index githubScriptDependents builds:
+// repo script path -> the suites whose source names it. Text matching is
+// deliberately generous — a specifier inside a comment or fixture string
+// still selects the suite (a wasted run), while a missed edge would skip
+// real coverage. verify-changed applies the same rule locally
+// (githubSuiteScriptIndex in scripts/verify-changed.mjs).
+const GITHUB_SUITE_SCRIPT_SPEC = /['"`]((?:\.\.\/)+)scripts\/([^'"`]+)['"`]/g;
+const GITHUB_SUITE_PATH = /^\.github\/tests\/[^/]+\.test\.mjs$/;
+
+/** Repo script paths one top-level .github/tests suite source names via relative specifiers. */
+export function githubSuiteScriptRefs(suite, text) {
+  const refs = new Set();
+  const dir = suite.slice(0, suite.lastIndexOf('/'));
+  for (const m of text.matchAll(GITHUB_SUITE_SCRIPT_SPEC)) {
+    const depth = m[1].split('../').length - 1;
+    const segs = dir.split('/');
+    let escaped = false;
+    for (let i = 0; i < depth; i++) {
+      if (segs.length === 0) { escaped = true; break; }
+      segs.pop();
+    }
+    if (escaped) continue;
+    refs.add(segs.length === 0 ? `scripts/${m[2]}` : `${segs.join('/')}/scripts/${m[2]}`);
+  }
+  return refs;
+}
+
+/** script repo path -> the .github/tests suites (from `existing`) whose source names it. */
+export function githubScriptDependents(cwd, existing) {
+  const index = new Map();
+  for (const suite of existing) {
+    if (!GITHUB_SUITE_PATH.test(suite)) continue;
+    let text;
+    try {
+      text = readFileSync(resolve(cwd, suite), 'utf8');
+    } catch {
+      continue;
+    }
+    for (const ref of githubSuiteScriptRefs(suite, text)) {
+      const list = index.get(ref) ?? [];
+      list.push(suite);
+      index.set(ref, list);
+    }
+  }
+  return index;
+}
+
 // Extra named tests for workflow and script edits, computed from paths only.
-export function domainTests(paths, existing) {
+export function domainTests(paths, existing, scriptDependents = null) {
   const tests = new Set();
   const node = new Set();
   if (paths.some((p) => TIER1_PATH.some((re) => re.test(p)))) for (const t of TIER1_TESTS) tests.add(t);
@@ -173,6 +227,22 @@ export function domainTests(paths, existing) {
     const m = /^\.github\/(?:scripts\/([^/]+)\.mjs|tests\/([^/]+)\.test\.mjs)$/.exec(p);
     const stem = m?.[1] ?? m?.[2];
     if (stem && existing.has(`.github/tests/${stem}.test.mjs`)) node.add(`.github/tests/${stem}.test.mjs`);
+    for (const suite of scriptDependents?.get(p) ?? []) {
+      if (existing.has(suite)) node.add(suite);
+    }
+  }
+  // Repo node:test suites that guard the script trees but live outside the
+  // .github stem mapping — scripts/** beside the scripts, tests/** and
+  // test/** (test/contracts/ is the opt-in Secrets lane and stays out).
+  // No stem convention ties a suite to one script and vitest never collects
+  // them, so a change under scripts/ or .github/scripts/, or to a suite
+  // file itself, selects the whole set — verify-changed applies the same
+  // rule locally (repoNodeTestSuites).
+  const repoSuite = /^(?:scripts\/(?:[^/]+\/)*[^/]+|tests\/(?:[^/]+\/)*[^/]+|test\/(?!contracts\/)(?:[^/]+\/)*[^/]+)\.test\.mjs$/;
+  if (paths.some((p) => p.startsWith('scripts/') || p.startsWith('.github/scripts/') || repoSuite.test(p))) {
+    for (const p of existing) {
+      if (repoSuite.test(p)) node.add(p);
+    }
   }
   return { tests: [...tests], node: [...node] };
 }
@@ -261,7 +331,7 @@ export function assessGraph({ cwd, graph, base, sources }) {
 }
 
 function webTests(cwd) {
-  return new Set(git(cwd, ['ls-files', '-z', '--', 'src/web-ui']).split('\0').filter((file) => WEB_TEST.test(file)));
+  return new Set(git(cwd, ['ls-files', '-z', '--', 'src/web-ui', 'desktop']).split('\0').filter((file) => WEB_TEST.test(file)));
 }
 
 function colocatedWeb(path, files) {
@@ -353,7 +423,7 @@ export function selectSmoke({ cwd }) {
 export function selectRelated({ cwd, paths, cap = MAX_RELATED_TESTS, graph = null }) {
   const testFiles = new Set(git(cwd, ['ls-files', '-z', '--', 'test']).split('\0').filter((f) => TEST_FILE.test(f)));
   const webFiles = webTests(cwd);
-  const existing = new Set(git(cwd, ['ls-files', '-z', '--', '.github/tests', 'test']).split('\0'));
+  const existing = new Set(git(cwd, ['ls-files', '-z', '--', '.github/tests', 'test', 'tests', 'scripts']).split('\0'));
   const alive = paths.filter((p) => existing.has(p) || git(cwd, ['ls-files', '--', p]).trim() !== '');
   const ranked = [];
   const web = [];
@@ -371,7 +441,7 @@ export function selectRelated({ cwd, paths, cap = MAX_RELATED_TESTS, graph = nul
   };
   for (const p of alive) if (TEST_FILE.test(p)) add(p); // changed tests first
   for (const p of alive) if (WEB_TEST.test(p)) add(p, false, web);
-  const domain = domainTests(paths, existing);
+  const domain = domainTests(paths, existing, paths.some((p) => p.includes('scripts/')) ? githubScriptDependents(cwd, existing) : null);
   for (const t of domain.tests) add(t); // named Tier-1 tests are never capped away
   // A diff touching a recorded closure member — the snapshot itself, or a
   // prefix where a new file becomes a root — can grow the authority import
@@ -496,6 +566,27 @@ export function selectFallback({ cwd, requiredTests = [] }) {
 
 export { changedPaths };
 
+// A master push runs the same diff selection a pull request would, then unions
+// the bounded fallback sample. That sample is the set most red pull requests
+// actually run, so a failure on master shows up on the push instead of only
+// on the next pull request.
+export function masterUnion(sel, cwd) {
+  const broad = selectFallback({
+    cwd,
+    requiredTests: [...(sel.tests ?? []), ...(sel.node ?? [])],
+  });
+  return {
+    mode: 'fallback',
+    reason: `master push unions the diff selection with the bounded fallback sample (${sel.reason ?? sel.mode ?? 'no diff selection'})`,
+    tests: broad.tests,
+    shards: broad.shards,
+    node: sel.node ?? [],
+    web: sel.web ?? [],
+    capped: sel.capped ?? 0,
+    deferred: sel.deferred ?? [],
+  };
+}
+
 function pinnedWeb(paths, files) {
   const web = [];
   for (const path of paths) {
@@ -508,8 +599,8 @@ function pinnedWeb(paths, files) {
 // Stride sample plus the pins a precise selection would have kept, and any
 // colocated web test. Used whenever the precise set would be a guess.
 function broaden({ cwd, paths, reason, extraRequired = [] }) {
-  const existing = new Set(git(cwd, ['ls-files', '-z', '--', '.github/tests', 'test']).split('\0').filter(Boolean));
-  const domain = domainTests(paths, existing);
+  const existing = new Set(git(cwd, ['ls-files', '-z', '--', '.github/tests', 'test', 'tests', 'scripts']).split('\0').filter(Boolean));
+  const domain = domainTests(paths, existing, paths.some((p) => p.includes('scripts/')) ? githubScriptDependents(cwd, existing) : null);
   const changed = paths.filter((path) => TEST_FILE.test(path) && existing.has(path));
   const picked = selectFallback({ cwd, requiredTests: [...extraRequired, ...changed, ...domain.tests] });
   return {
@@ -601,6 +692,9 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     // Selection errors fall back to the bounded broader set, never to no tests.
     console.error(`fast-gate selection failed (${error.message}); using fallback`);
     result = { paths: [], mode: 'fallback', reason: `selection error: ${error.message}`, ...selectFallback({ cwd }), web: [], capped: 0 };
+  }
+  if (process.env.ASHLR_CI_FAST_SCOPE === 'master-union') {
+    result = { paths: result.paths ?? [], ...masterUnion(result, cwd) };
   }
   const out = process.env.RUNNER_TEMP ?? '.';
   writeFileSync(resolve(out, 'fast-gate-plan.json'), JSON.stringify(result, null, 2));

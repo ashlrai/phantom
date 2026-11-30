@@ -14,14 +14,14 @@ import { modelTiers, type ModelTier } from '../../resources/model-tiers.js';
 import { assessHostHeadroom, type HostHeadroom } from '../../run/host-headroom.js';
 
 const MIB = 1024 ** 2;
-export const LANE_MODEL_ENVELOPE_FRACTION = 0.5;
+const LANE_MODEL_ENVELOPE_FRACTION = 0.5;
 /** Resident runtime beyond weights + KV: server process, activations, scratch. */
-export const LANE_PROCESS_OVERHEAD_BYTES = 1024 ** 3;
+const LANE_PROCESS_OVERHEAD_BYTES = 1024 ** 3;
 export const LANE_MAX_SLOTS = 4;
 export const LANE_DEFAULT_SLOTS = 2;
 
 /** Caps a node may advertise; anything else named omlx-* is not ours. */
-export const LOCAL_MODEL_CAPS = ['omlx', 'omlx-fast', 'omlx-work', 'omlx-frontier'] as const;
+const LOCAL_MODEL_CAPS = ['omlx', 'omlx-fast', 'omlx-work', 'omlx-frontier'] as const;
 export const isLocalModelCap = (cap: string): boolean => (LOCAL_MODEL_CAPS as readonly string[]).includes(cap);
 
 export interface OmlxModelQuality {
@@ -203,6 +203,10 @@ export interface OmlxLaneInput {
   headroom: HostHeadroom | null;
   /** Parsed local-lanes.json; null or enabled:false disables the lane. */
   config?: OmlxLaneConfig | null;
+  /** Operator-facing path of the local-lanes.json the disabled backoff names;
+   * the caller passes its display spelling (ashlrHomePath honours $ASHLR_HOME).
+   * Defaults to the documented ~/.ashlr location. */
+  configPath?: string;
   catalog?: OmlxModelCatalog;
   /** oMLX only runs on Apple Silicon macOS; anything else never advertises. */
   platform?: string;
@@ -238,7 +242,7 @@ export function planOmlxLocalLanes(input: OmlxLaneInput): OmlxLanePlan {
   }
   if (!Number.isSafeInteger(total) || total <= 0) return base({ backoff: 'telemetry-unavailable', backoffReason: 'Unknown physical RAM' });
   const budget = Math.floor(total * LANE_MODEL_ENVELOPE_FRACTION / MIB) * MIB;
-  if (input.config?.enabled !== true) return base({ budgetBytes: budget, backoff: 'disabled', backoffReason: 'Enable with ~/.ashlr/local-lanes.json {"schemaVersion":1,"enabled":true}' });
+  if (input.config?.enabled !== true) return base({ budgetBytes: budget, backoff: 'disabled', backoffReason: `Enable with ${input.configPath ?? '~/.ashlr/local-lanes.json'} {"schemaVersion":1,"enabled":true}` });
   const decision = assessHostHeadroom(input.headroom);
   if (!decision.allowed) {
     return base({ budgetBytes: budget,

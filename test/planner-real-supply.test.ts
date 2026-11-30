@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { buildPlannerBrief, type PlannerBriefGit } from '../src/core/fleet/planner-brief.js';
 import {
   collectRealSupply,
+  COMPANION_PROBE_REPOS,
   rankRealSupply,
   realSupplyBriefLines,
   REAL_SUPPLY_BRIEF_CAP,
@@ -14,7 +15,6 @@ import {
   type RealSupplyV1,
 } from '../src/core/fleet/planner-real-supply.js';
 import type { CloudGh } from '../src/core/cloud/pr-actions.js';
-import { QUEUEGEN_REPOS } from '../src/core/drive/queuegen.js';
 
 const NOW = new Date('2026-11-01T12:00:00.000Z');
 const clock = () => NOW;
@@ -57,7 +57,7 @@ function fakeGh(responses: Record<string, unknown>): { gh: CloudGh; calls: strin
 
 /** All seven repos stubbed clean (master branch, no alerts/runs/issues), plus overrides. */
 const cleanRepos = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
-  ...Object.fromEntries(QUEUEGEN_REPOS.flatMap(repo => [
+  ...Object.fromEntries(COMPANION_PROBE_REPOS.flatMap(repo => [
     [`repos/${repo}`, { default_branch: 'master' }],
     [`repos/${repo}/dependabot/alerts`, []],
     [`repos/${repo}/actions/runs`, { workflow_runs: [] }],
@@ -142,7 +142,7 @@ describe('collectRealSupply', () => {
     }));
     const supply = await collectRealSupply({ gh, now: clock, local: false });
     expect(supply).toMatchObject({ v: 1, generatedAt: NOW.toISOString(), local: { status: 'skipped' } });
-    expect(supply.repos).toEqual(QUEUEGEN_REPOS.map(repo => ({ repo, status: 'ok' })));
+    expect(supply.repos).toEqual(COMPANION_PROBE_REPOS.map(repo => ({ repo, status: 'ok' })));
     expect(supply.candidates.map(c => `${c.kind}:${c.repo}:${c.target}`)).toEqual([
       'dependabot-critical:ashlrai/phantom:package-lock.json (crit-dep -> 7.7.7)',
       'scheduled-red:ashlrai/locus:Nightly',
@@ -160,7 +160,7 @@ describe('collectRealSupply', () => {
     };
     const supply = await collectRealSupply({ reader, now: clock, local: false });
     expect(supply.candidates).toEqual([]);
-    expect(supply.repos).toHaveLength(QUEUEGEN_REPOS.length);
+    expect(supply.repos).toHaveLength(COMPANION_PROBE_REPOS.length);
     const lexicon = supply.repos.find(r => r.repo === 'ashlrai/lexicon')!;
     const locus = supply.repos.find(r => r.repo === 'ashlrai/locus')!;
     expect(lexicon).toMatchObject({ status: 'unknown' });
@@ -178,6 +178,30 @@ describe('collectRealSupply', () => {
     expect(supply.repos).toEqual([
       { repo: 'ashlrai/phantom', status: 'unknown', reason: 'gh api repos/ashlrai/phantom/dependabot/alerts?state=open&per_page=100 did not return JSON' },
       { repo: 'ashlrai/phantom-secrets', status: 'unknown', reason: 'gh api actions/runs for ashlrai/phantom-secrets returned an invalid listing' },
+    ]);
+  });
+
+  it('counts every red scheduled-run conclusion, not only failure', async () => {
+    const { gh } = fakeGh(cleanRepos({
+      'repos/ashlrai/phantom/actions/runs': { workflow_runs: [run(1, 'Timed Out Suite', 'timed_out')] },
+      'repos/ashlrai/locus/actions/runs': { workflow_runs: [run(2, 'Startup Failure Suite', 'startup_failure')] },
+      'repos/ashlrai/lexicon/actions/runs': { workflow_runs: [run(3, 'Approval Suite', 'action_required')] },
+      'repos/ashlrai/ashlr-md/actions/runs': {
+        workflow_runs: [
+          run(4, 'Cancelled Suite', 'cancelled'), run(5, 'Stale Suite', 'stale'),
+          run(6, 'Skipped Suite', 'skipped'), run(7, 'Neutral Suite', 'neutral'),
+        ],
+      },
+      'repos/ashlrai/ashlr-plugin/actions/runs': {
+        // Latest scheduled run is green; an older failure does not make the suite red.
+        workflow_runs: [run(9, 'Recovered Suite', 'success'), run(9, 'Recovered Suite', 'failure')],
+      },
+    }));
+    const supply = await collectRealSupply({ gh, now: clock, local: false });
+    expect(supply.candidates.filter(c => c.kind === 'scheduled-red').map(c => `${c.repo}:${c.target}`)).toEqual([
+      'ashlrai/lexicon:Approval Suite',
+      'ashlrai/locus:Startup Failure Suite',
+      'ashlrai/phantom:Timed Out Suite',
     ]);
   });
 });

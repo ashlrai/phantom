@@ -29,6 +29,31 @@ describe('router catalog refresh', () => {
     expect(renderCatalog(data).split('MODEL_CATALOG_UNASSIGNED')[0]).not.toContain('gpt-99-mystery');
     expect(modelModeTier('gpt-99-mystery')).toBeNull();
   });
+  it('uses the Antigravity CLI catalog without inventing an unlisted Neon seat model', async () => {
+    const run = vi.fn(async () => [
+      'gemini-4-hydrogen-medium', 'gemini-4-hydrogen-high', 'gemini-3.8-flash-medium',
+      'claude-sonnet-4-6', 'claude-opus-4-6-thinking', 'gpt-oss-120b-medium',
+    ].join('\n'));
+    const sources = await collectCatalogSources(false, {
+      resolve: bin => bin === 'agy' ? bin : null, run, fetch: async () => new Response('', { status: 503 }),
+    });
+    expect(run).toHaveBeenCalledWith('agy', ['models']);
+    const seat = sources.find(source => source.id === 'agy')!;
+    expect(seat.models).toEqual([
+      'claude-opus-4-6-thinking', 'claude-sonnet-4-6', 'gemini-3.8-flash-medium',
+      'gemini-4-hydrogen-high', 'gemini-4-hydrogen-medium', 'gpt-oss-120b-medium',
+    ]);
+    const current = { ...empty, tiers: { 'gemini-4-neon': 'normal' } } as const;
+    const before = diffCatalog(current, sources, MODEL_CATALOG_PATTERNS, now);
+    expect(before.data.tiers['gemini-4-neon']).toBe('normal');
+    expect(before.data.unseen).toEqual({});
+    expect(before.data.tiers).not.toHaveProperty('gemini-4-neon-high');
+
+    const after = diffCatalog(current, [{ ...seat, models: [...seat.models, 'gemini-4-neon-high'] }], MODEL_CATALOG_PATTERNS, now);
+    expect(after.data.tiers).toMatchObject({
+      'gemini-4-neon-high': 'normal', 'gemini-4-hydrogen-high': 'lite', 'gemini-3.8-flash-medium': 'lite',
+    });
+  });
   it.each(['ultra', 'fusion', 'other'])('rejects %s rules at load', tier => {
     const rules = [{ pattern: '^new', sources: ['codex'], tier }] as unknown as CatalogPattern[];
     const { data, report } = diffCatalog(empty, [{ id: 'codex', status: 'ok', models: ['new-model'] }], rules, now);
@@ -48,9 +73,62 @@ describe('router catalog refresh', () => {
     expect(report.unknown).toHaveLength(2); expect(data.unseen).toEqual({});
     expect(catalogPatch(renderCatalog(empty), renderCatalog(empty))).toBe('');
   });
+  it('requires current absence evidence to deprecate or propose removal of a previously unseen model', () => {
+    const unseenSince = '2026-01-01T00:00:00Z';
+    const current: CatalogData = {
+      tiers: { 'gpt-old': 'lite', alias: 'lite' },
+      unassigned: [],
+      unseen: { 'gpt-old': unseenSince, alias: unseenSince },
+    };
+    const unverified = diffCatalog(current, [
+      { id: 'codex', status: 'ok', models: [] },
+      { id: 'devin', status: 'unknown', models: [] },
+    ], MODEL_CATALOG_PATTERNS, now);
+    expect(unverified.report.unknown).toEqual([
+      { model: 'alias', reason: 'No owning source pattern' },
+      { model: 'gpt-old', reason: 'Owning source unavailable' },
+    ]);
+    expect(unverified.report.unseen).toEqual(['alias', 'gpt-old'].map(model => ({ model, unseenSince })));
+    expect(unverified.data.unseen).toEqual(current.unseen);
+    expect(unverified.report.deprecations).toEqual([]);
+    expect(unverified.report.proposedRemovals).toEqual([]);
+
+    const verified = diffCatalog(unverified.data, ['codex', 'devin'].map(id => ({
+      id, status: 'ok', models: [],
+    })), MODEL_CATALOG_PATTERNS, now);
+    expect(verified.report.deprecations).toEqual([{ model: 'gpt-old', unseenSince }]);
+    expect(verified.report.proposedRemovals).toEqual([{ model: 'gpt-old', unseenSince }]);
+  });
   it('handles empty and invalid rules', () => {
     expect(diffCatalog(empty, [], [], now).report.additions).toEqual([]);
     expect(diffCatalog(empty, [], [{ pattern: '[', sources: ['codex'] }], now).report.rejectedRules).toHaveLength(1);
+  });
+  it('requires current absence evidence to recommend deprecation or removal', () => {
+    const unseenSince = '2026-01-01T00:00:00Z';
+    const current: CatalogData = {
+      tiers: { 'gpt-old': 'lite', alias: 'lite' },
+      unassigned: [],
+      unseen: { 'gpt-old': unseenSince, alias: unseenSince },
+    };
+    const rules: CatalogPattern[] = [{ pattern: '^gpt-', sources: ['codex', 'devin'] }];
+    const incomplete = diffCatalog(current, [
+      { id: 'codex', status: 'ok', models: ['gpt-new'] },
+      { id: 'devin', status: 'unknown', models: [] },
+    ], rules, now);
+    expect(incomplete.data.unseen).toEqual(current.unseen);
+    expect(incomplete.report.unknown).toEqual([
+      { model: 'alias', reason: 'No owning source pattern' },
+      { model: 'gpt-old', reason: 'Owning source unavailable' },
+    ]);
+    expect(incomplete.report.deprecations).toEqual([]);
+    expect(incomplete.report.proposedRemovals).toEqual([]);
+
+    const recovered = diffCatalog(incomplete.data, [
+      { id: 'codex', status: 'ok', models: ['gpt-new'] },
+      { id: 'devin', status: 'ok', models: ['gpt-new'] },
+    ], rules, now);
+    expect(recovered.report.deprecations).toEqual([{ model: 'gpt-old', unseenSince }]);
+    expect(recovered.report.proposedRemovals).toEqual([{ model: 'gpt-old', unseenSince }]);
   });
   it('uses stubbed discovery and treats errors, empty output and nonloopback as unknown', async () => {
     const fetch = vi.fn(async () => new Response(JSON.stringify({ models: [{ name: 'qwen:7b' }] })));

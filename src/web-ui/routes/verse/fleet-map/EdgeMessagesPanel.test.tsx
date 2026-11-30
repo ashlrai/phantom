@@ -33,7 +33,7 @@ const ref = (name: string) => ({ name, lane: name === 'leader' ? 'leader' : name
 const msg = (id: string, from: string, to: string, secondsAgo: number, over: Partial<AgentMessage> = {}): AgentMessage => ({
   id, ts: at(secondsAgo), priority: 'P2', from: ref(from), to: ref(to), kind: 'status', summary: `${id} text`, conversation: 'c', job: null, pr: null, ...over,
 });
-const page = (messages: AgentMessage[], matched = messages.length): AgentMessages => ({ schema: 'agent-messages.v1', source: messages.length ? 'available' : 'missing', messages, matched, skipped: 0 });
+const page = (messages: AgentMessage[], matched = messages.length): AgentMessages => ({ schema: 'agent-messages.v1', source: messages.length ? 'available' : 'missing', messages, matched, omitted: matched - messages.length, skipped: 0 });
 
 const ONE_PAIR: [string, string, number | null, number][] = [['leader', 'lane:claude', 2, 20], ['lane:claude', 'leader', 1, 300]];
 const MANY: [string, string, number | null, number][] = [...ONE_PAIR, ['lane:claude', 'lane:codex-local', 4, 90], ['lane:grok', 'job:RQ-A', null, 600]];

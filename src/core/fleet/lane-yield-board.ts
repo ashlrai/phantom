@@ -8,41 +8,9 @@
  */
 import { readLedgerLines, type YieldLineReader } from './ledger-lines.js';
 import { yieldTally, type YieldRun } from './slot-yield.js';
-import { LANE_YIELD_SCHEMA } from './fleet-view-schemas.js';
-export { LANE_YIELD_SCHEMA };
+import { LANE_YIELD_SCHEMA, NOT_PAYING_OFF_LAUNCHES, type LaneYieldReport, type LaneYieldRow } from './lane-yield-board-types.js';
 
-/** A lane with no merge and at least this many launches is "not paying off". */
-export const NOT_PAYING_OFF_LAUNCHES = 3;
-
-export interface LaneYieldRow {
-  lane: string;
-  launches: number;
-  finished: number;
-  prs_opened: number;
-  merged: number;
-  /** Empty finishes over finished runs; null when nothing finished (unknown, not zero). */
-  empty_rate: number | null;
-  merged_per_launch: number;
-  /** Median minutes from launch to the newest recorded row of merged runs; null when nothing merged. */
-  median_minutes_to_merge: number | null;
-  not_paying_off: boolean;
-  /** One plain sentence for phones and agents. */
-  sentence: string;
-}
-
-export interface LaneYieldReport {
-  schema: typeof LANE_YIELD_SCHEMA;
-  version: 1;
-  window_hours: number;
-  /** False when the ledger could not be read. */
-  known: boolean;
-  launches: number | null;
-  merged: number | null;
-  /** First line of every human surface. */
-  summary: string;
-  /** Best merged-per-launch first. */
-  lanes: LaneYieldRow[];
-}
+export { LANE_YIELD_SCHEMA, NOT_PAYING_OFF_LAUNCHES, type LaneYieldReport, type LaneYieldRow } from './lane-yield-board-types.js';
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const rate = (n: number) => n.toFixed(2);
@@ -82,7 +50,7 @@ export function laneYieldFromRuns(runs: readonly YieldRun[], hours: number): Lan
   return { schema: LANE_YIELD_SCHEMA, version: 1, window_hours: hours, known: true, launches: runs.length, merged, summary: laneYieldSummary(lanes, merged, hours), lanes };
 }
 
-export function laneYieldSummary(lanes: readonly LaneYieldRow[], merged: number, hours: number): string {
+function laneYieldSummary(lanes: readonly LaneYieldRow[], merged: number, hours: number): string {
   if (!lanes.length) return `No jobs in this window (last ${windowWords(hours)}).`;
   const best = lanes[0]!, weak = lanes[lanes.length - 1]!;
   const head = `Last ${windowWords(hours)}: ${plural(merged, 'merged PR')}.`;

@@ -49,6 +49,10 @@ on:
         description: Run the per-OS npm install smokes for this commit and the published release
         type: boolean
         default: false
+      windows_fast:
+        description: Run the Windows Fast Gate regression suites and print their full diagnostics
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -463,15 +467,19 @@ jobs:
     # diffs typecheck and run zero tests. Real-io, serial-cpu and dist-bound
     # suites stay on the master full schedule. Merge-group failures write an
     # attribution report and nothing else. Quick, clean-tree, secret-shape and
-    # Merge Gate keep their GATE-SPLIT roles.
+    # Merge Gate keep their GATE-SPLIT roles. A direct master push runs the
+    # same selection and unions the bounded fallback sample, so a red the PR
+    # gate would see is visible on that commit.
     name: Fast gate (typecheck + affected tests)
-    if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+    if: github.event_name == 'pull_request' || github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/master')
     runs-on: ubuntu-latest
     timeout-minutes: 8
     env:
       # PR: base..head. merge_group: the whole batch, base_sha..head_sha.
-      ASHLR_CI_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+      # Master push: the push range (before..sha). An all-zero before is unset.
+      ASHLR_CI_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
       ASHLR_CI_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
+      ASHLR_CI_FAST_SCOPE: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' && 'master-union' || '' }}
     steps:
       # Keep blobs local for dependency-graph reads and full-tree expansion.
       - name: Checkout
@@ -491,7 +499,7 @@ jobs:
           persist-credentials: false
       - name: Fetch the candidate range
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
           BASE_REF: ${{ github.event.pull_request.base.ref || github.event.merge_group.base_ref }}
         run: node .github/scripts/ci-fetch-range.mjs
@@ -766,7 +774,7 @@ jobs:
   fast-windows:
     name: Fast gate (windows)
     needs: classify
-    if: (github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.classify.outputs.os_sensitive == 'true'
+    if: (github.event_name == 'workflow_dispatch' && inputs.windows_fast == true) || ((github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.classify.outputs.os_sensitive == 'true')
     runs-on: windows-latest
     timeout-minutes: 8
     defaults:
@@ -784,6 +792,7 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
           persist-credentials: false
       - name: Fetch the candidate range
+        if: github.event_name != 'workflow_dispatch'
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
@@ -791,6 +800,7 @@ jobs:
         run: node .github/scripts/ci-fetch-range.mjs
       - name: Restore dependency graph
         id: dep_graph
+        if: github.event_name != 'workflow_dispatch'
         continue-on-error: true
         uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809
         with:
@@ -798,11 +808,12 @@ jobs:
           key: phantom-dep-graph-v2-${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
           restore-keys: phantom-dep-graph-v2-
       - name: Update dependency graph
+        if: github.event_name != 'workflow_dispatch'
         env:
           CI_DEP_GRAPH: ${{ runner.temp }}/dep-graph.json
         run: node .github/scripts/ci-dep-graph.mjs update --out "$CI_DEP_GRAPH"
       - name: Save dependency graph
-        if: steps.dep_graph.outputs.cache-hit != 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        if: github.event_name != 'workflow_dispatch' && steps.dep_graph.outputs.cache-hit != 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
         continue-on-error: true
         uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809
         with:
@@ -810,11 +821,13 @@ jobs:
           key: phantom-dep-graph-v2-${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
       - name: Select affected tests
         id: select
+        if: github.event_name != 'workflow_dispatch'
         env:
           CI_DEP_GRAPH: ${{ runner.temp }}/dep-graph.json
         run: node .github/scripts/ci-fast-select.mjs
       - name: Hash typecheck inputs
         id: inputs
+        if: github.event_name != 'workflow_dispatch'
         env:
           CI_DEP_GRAPH: ${{ runner.temp }}/dep-graph.json
         run: node .github/scripts/ci-fast-inputs.mjs plan
@@ -830,8 +843,14 @@ jobs:
           PROJECTS: ${{ steps.inputs.outputs.projects }}
         run: node .github/scripts/ci-os-typecheck.mjs
       - name: Run affected tests
-        if: steps.select.outputs.mode != 'docs'
+        if: github.event_name != 'workflow_dispatch' && steps.select.outputs.mode != 'docs'
         run: node .github/scripts/ci-fast-run.mjs
+      - name: Run Windows regression suites
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          tests=$(node .github/scripts/ci-os-paths.mjs --windows-tests)
+          mapfile -t windows_tests <<< "$tests"
+          node scripts/test-ci.mjs "${windows_tests[@]}"
 
   fast-macos:
     name: Fast gate (macos)
@@ -975,6 +994,8 @@ jobs:
         run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Install this commit and run phm --version
         run: node .github/scripts/ci-install-smoke.mjs commit
+        env:
+          NODE_OPTIONS: --max-old-space-size=5120
       - name: Install the published release and run phm --version
         run: node .github/scripts/ci-install-smoke.mjs release
 
@@ -1984,6 +2005,37 @@ jobs:
           fi
           exit "$code"
 
+  security-gate:
+    # Separate status context for the security floor, so Merge Gate can later
+    # be lowered without dropping it. It does not re-run the scans or the
+    # Tier-1 tests: Secret-shape scan, Secret scan (diff), and Check authority
+    # drift (hermetic) already run those, and Merge Gate still requires the
+    # two scans. This job only fails closed unless all three succeeded. No
+    # path filter. Pull requests and the merge queue only.
+    name: Security Gate
+    needs: [secret-shape, secret-scan, authority-drift]
+    if: ${{ always() && (github.event_name == 'pull_request' || github.event_name == 'merge_group') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require Secret-shape scan, Secret scan (diff), and Tier-1 tests
+        env:
+          GATE_NEEDS: ${{ toJSON(needs) }}
+        run: |
+          node <<'NODE'
+          const jobs = JSON.parse(process.env.GATE_NEEDS || 'null');
+          const expected = ['secret-shape', 'secret-scan', 'authority-drift'];
+          if (!jobs || typeof jobs !== 'object' || Array.isArray(jobs) ||
+              expected.some((name) => !Object.hasOwn(jobs, name)) || Object.keys(jobs).length !== expected.length) {
+            throw new Error('Security Gate dependency inventory is incomplete');
+          }
+          const outcome = (name) => jobs[name]?.result;
+          if (outcome('secret-shape') !== 'success') throw new Error(`Secret-shape scan concluded ${outcome('secret-shape') ?? 'missing'}`);
+          if (outcome('secret-scan') !== 'success') throw new Error(`Secret scan (diff) concluded ${outcome('secret-scan') ?? 'missing'}`);
+          if (outcome('authority-drift') !== 'success') throw new Error(`Tier-1 security tests concluded ${outcome('authority-drift') ?? 'missing'}`);
+          console.log('Security Gate passed: Secret-shape scan, Secret scan (diff), and Tier-1 tests');
+          NODE
+
   merge-gate:
     # One stable required check. PR and merge_group: Secret-shape scan, Secret
     # scan, Classify, Check generated files (clean-tree) and Fast gate must
@@ -2057,10 +2109,10 @@ jobs:
           // deliberately off Merge Gate needs; Auto-tag and the release gate
           // read it from the exact sha instead.
           // RQ-CI-FASTGATE-2: fast-gate (typecheck plus affected tests) is a
-          // hard requirement on pull_request and merge_group only. Master
-          // pushes and every other event skip it. It does not replace
-          // clean-tree, secret-shape or secret-scan.
-          const fastGate = process.env.EVENT_NAME === 'pull_request' || process.env.EVENT_NAME === 'merge_group';
+          // hard requirement on pull_request, merge_group, and a direct master
+          // push. Tag pushes, the schedule, and dispatch skip it. It does not
+          // replace clean-tree, secret-shape or secret-scan.
+          const fastGate = process.env.EVENT_NAME === 'pull_request' || process.env.EVENT_NAME === 'merge_group' || masterPush;
           const chosen = release ? ['release-build'] : fastGate ? ['clean-tree', 'fast-gate'] : fast ? ['clean-tree'] : selected;
           const advisory = fast && !release ? ['quick'] : [];
           const excluded = ['quick', 'clean-tree', 'fast-gate', ...lanes].filter((name) => !chosen.includes(name) && !advisory.includes(name));

@@ -63,12 +63,101 @@ describe('node slot admission', () => {
     expect(nodes.pull(session)?.job.id).toBe('job');
   });
 
+  it('names a zero advertised bound instead of exhausted slots when nothing runs', () => {
+    const { nodes } = fixture();
+    nodes.join('parked', { owners: ['mason'], slots: 0 });
+    nodes.enqueue('job', { owner: 'mason' });
+    const [route] = nodes.plan();
+    expect(route?.nodeId).toBeNull();
+    expect(route?.fix).toContain('advertise zero job slots');
+    expect(route?.fix).not.toContain('no free job slots');
+    expect(route?.fix).not.toContain('Wait for work to finish');
+    expect(route?.fix).toContain('--slots');
+  });
+
+  it('keeps the exhausted-slots fix when running claims fill a zeroed bound', () => {
+    const { nodes } = fixture();
+    const session = nodes.join('busy', { owners: ['mason'], slots: 1 })!;
+    nodes.enqueue('job', { owner: 'mason' });
+    nodes.enqueue('job2', { owner: 'mason' });
+    expect(nodes.pull(session)?.job.id).toBe('job');
+    nodes.heartbeat(session, { slots: 0 });
+    const route = nodes.plan().find(r => r.jobId === 'job2');
+    expect(route?.nodeId).toBeNull();
+    expect(route?.fix).toBe("Nodes owned by 'mason' have no free job slots. Wait for work to finish or memory headroom to recover.");
+  });
+
+  it('names a zero bound and exhausted slots together when nodes block differently', () => {
+    const { nodes } = fixture();
+    nodes.join('parked', { owners: ['mason'], slots: 0 });
+    const busy = nodes.join('busy', { owners: ['mason'], slots: 1 })!;
+    nodes.enqueue('job', { owner: 'mason' });
+    nodes.enqueue('job2', { owner: 'mason' });
+    expect(nodes.pull(busy)?.job.id).toBe('job');
+    const route = nodes.plan().find(r => r.jobId === 'job2');
+    expect(route?.nodeId).toBeNull();
+    expect(route?.fix).toContain('advertise zero job slots');
+    expect(route?.fix).toContain('no free job slots');
+  });
+
   it('also enforces slots on the direct queue claim API', () => {
     const { nodes } = fixture();
     const session = nodes.join('pro', { owners: ['mason'], slots: 0 })!;
     const leader = nodes.heartbeat(session)!.leader!;
     nodes.enqueue('job', { owner: 'mason' });
     expect(nodes.claim(leader, session, 'job')).toBeNull();
+  });
+
+  it('keeps newer capacity when delayed beats arrive out of order', () => {
+    const store = new MemoryStore();
+    let now = 1_000;
+    const nodes = new DriveNodes(store, { now: () => now });
+    const session = nodes.join('pro', { owners: ['mason'] })!;
+    const held = { hostId: 'mac', ramBytes: 8 * 1024 ** 3, sampledAtMs: now, slots: 0, held: 'memory-pressure' as const };
+    nodes.heartbeat(session, { capacity: held });
+    nodes.enqueue('job', { owner: 'mason' });
+
+    now++;
+    const ready = { ...held, sampledAtMs: held.sampledAtMs - 1, slots: 2, held: null };
+    const leader = nodes.heartbeat(session, { capacity: ready, slots: 2 })!.leader!;
+    expect(nodes.view(['mason']).nodes[0]).toMatchObject({ heartbeatAt: now, capacity: held, slots: 0 });
+    expect(nodes.claim(leader, session, 'job')).toBeNull();
+    expect(nodes.pull(session)).toBeNull();
+
+    nodes.heartbeat(session, { capacity: { ...ready, sampledAtMs: now } });
+    now++;
+    nodes.heartbeat(session, { capacity: held });
+    expect(nodes.pull(session)?.job.id).toBe('job');
+  });
+
+  it('accepts corrected capacity after a future-dated sample', () => {
+    const { nodes } = fixture();
+    const session = nodes.join('pro', { owners: ['mason'] })!;
+    const sample = { hostId: 'mac', ramBytes: 8 * 1024 ** 3, slots: 1, held: null };
+    nodes.heartbeat(session, { capacity: { ...sample, sampledAtMs: 2_000 } });
+    nodes.heartbeat(session, { capacity: { ...sample, sampledAtMs: 1_000 } });
+    expect(nodes.view(['mason']).nodes[0]?.capacity?.sampledAtMs).toBe(1_000);
+  });
+
+  it('keeps the newer capacity and slot bound when a delayed beat arrives', () => {
+    const store = new MemoryStore();
+    let now = 1000;
+    const nodes = new DriveNodes(store, { now: () => now });
+    const session = nodes.join('pro', { owners: ['mason'] })!;
+    const sample = { hostId: 'pro', ramBytes: 16 * 1024 ** 3 };
+    nodes.enqueue('job', { owner: 'mason' });
+    nodes.heartbeat(session, { capacity: { ...sample, slots: 0, held: 'memory-pressure', sampledAtMs: now } });
+
+    now++;
+    nodes.heartbeat(session, { slots: 2, capacity: { ...sample, slots: 2, held: null, sampledAtMs: now - 2 } });
+    expect(nodes.view(['mason']).nodes[0]).toMatchObject({
+      heartbeatAt: now, slots: 0, capacity: { held: 'memory-pressure', sampledAtMs: now - 1 },
+    });
+    expect(nodes.pull(session)).toBeNull();
+
+    nodes.heartbeat(session, { capacity: { ...sample, slots: 1, held: null, sampledAtMs: now } });
+    nodes.heartbeat(session, { capacity: { ...sample, slots: 0, held: 'memory-pressure', sampledAtMs: now - 1 } });
+    expect(nodes.pull(session)?.job.id).toBe('job');
   });
 
   it('keeps existing records without slots compatible', () => {
@@ -96,5 +185,68 @@ describe('node slot admission', () => {
     executeNodeFleet('beat', ['--node', 'pro', '--session', String(joined['session']), '--slots', '0'], nodes);
     expect(nodes.view(['mason']).nodes[0]?.slots).toBe(0);
     expect(() => executeNodeFleet('join', ['--node', 'bad', '--owner', 'mason', '--slots', '65'], nodes)).toThrow();
+  });
+
+  it('beat replies with the advertised slots and measured hold the keep-alive just applied', () => {
+    const { nodes } = fixture();
+    const joined = executeNodeFleet('join', ['--node', 'air', '--owner', 'mason', '--slots', '2'], nodes);
+    const session = String(joined['session']);
+    // A healthy beat reports the bound and no hold; an unreported node stays absent, never a guessed zero.
+    const ok = executeNodeFleet('beat', ['--node', 'air', '--session', session], nodes);
+    expect(ok['slots']).toBe(2);
+    expect(ok['held']).toBeUndefined();
+    // A --capacity sample reporting memory pressure holds admission at zero slots;
+    // the beat echoes both so `beat --watch` can say the node is held, not just alive.
+    const held = executeNodeFleet('beat', ['--node', 'air', '--session', session, '--capacity',
+      JSON.stringify({ hostId: 'air', ramBytes: 17179869184, slots: 0, held: 'memory-pressure', sampledAtMs: 1000 })], nodes);
+    expect(held['slots']).toBe(0);
+    expect(held['held']).toBe('memory-pressure');
+    // The hold persists on later beats that carry no fresh sample — it is the last measured hold.
+    const again = executeNodeFleet('beat', ['--node', 'air', '--session', session], nodes);
+    expect(again['slots']).toBe(0);
+    expect(again['held']).toBe('memory-pressure');
+  });
+
+  it('lets an explicit --slots bound win over a fresh capacity sample', () => {
+    const { nodes } = fixture();
+    const joined = executeNodeFleet('join', ['--node', 'air', '--owner', 'mason'], nodes);
+    const session = String(joined['session']);
+    // `beat --watch --slots 4` re-measures --capacity every pass; the operator's
+    // bound must survive the measured sample's own slots count.
+    const beat = executeNodeFleet('beat', ['--node', 'air', '--session', session, '--slots', '4', '--capacity',
+      JSON.stringify({ hostId: 'air', ramBytes: 17179869184, slots: 8, held: null, sampledAtMs: 1000 })], nodes);
+    expect(beat['slots']).toBe(4);
+    const view = nodes.view(['mason']).nodes[0]!;
+    expect(view.slots).toBe(4);
+    // The sample itself is still stored: host grouping keeps the measured evidence.
+    expect(view.capacity?.slots).toBe(8);
+    // A later capacity-only beat returns to the measured bound.
+    const measured = executeNodeFleet('beat', ['--node', 'air', '--session', session, '--capacity',
+      JSON.stringify({ hostId: 'air', ramBytes: 17179869184, slots: 8, held: null, sampledAtMs: 1000 })], nodes);
+    expect(measured['slots']).toBe(8);
+  });
+
+  it('still advertises zero when a fresh capacity hold meets an explicit --slots', () => {
+    const { nodes } = fixture();
+    const joined = executeNodeFleet('join', ['--node', 'air', '--owner', 'mason', '--slots', '4'], nodes);
+    const session = String(joined['session']);
+    const beat = executeNodeFleet('beat', ['--node', 'air', '--session', session, '--slots', '4', '--capacity',
+      JSON.stringify({ hostId: 'air', ramBytes: 17179869184, slots: 0, held: 'memory-pressure', sampledAtMs: 1000 })], nodes);
+    expect(beat['slots']).toBe(0);
+    expect(beat['held']).toBe('memory-pressure');
+    expect(nodes.view(['mason']).nodes[0]?.slots).toBe(0);
+  });
+
+  it('applies an explicit --slots even when the capacity sample is rejected', () => {
+    const { nodes } = fixture();
+    const joined = executeNodeFleet('join', ['--node', 'air', '--owner', 'mason'], nodes);
+    const session = String(joined['session']);
+    // A future-dated sample is refused as evidence (now is pinned at 1000) but
+    // must not silently discard the beat's own advertised bound.
+    const beat = executeNodeFleet('beat', ['--node', 'air', '--session', session, '--slots', '3', '--capacity',
+      JSON.stringify({ hostId: 'air', ramBytes: 17179869184, slots: 8, held: null, sampledAtMs: 2000 })], nodes);
+    expect(beat['slots']).toBe(3);
+    expect(nodes.view(['mason']).nodes[0]?.capacity).toBeUndefined();
+    expect(nodes.view(['mason']).nodes[0]?.slots).toBe(3);
   });
 });

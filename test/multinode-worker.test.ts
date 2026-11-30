@@ -1,9 +1,11 @@
 import { EventEmitter } from 'node:events';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const ports = vi.hoisted(() => ({ spawn: vi.fn(), call: vi.fn(), stat: vi.fn(), check: vi.fn(), capacity: vi.fn(), hostStats: vi.fn(), acquire: vi.fn(), release: vi.fn() }));
-vi.mock('node:child_process', () => ({ spawn: ports.spawn, spawnSync: () => ({ status: 0 }) }));
+const ports = vi.hoisted(() => ({ spawn: vi.fn(), spawnSync: vi.fn(), call: vi.fn(), stat: vi.fn(), check: vi.fn(), capacity: vi.fn(), hostStats: vi.fn(), acquire: vi.fn(), release: vi.fn() }));
+vi.mock('node:child_process', () => ({ spawn: ports.spawn, spawnSync: ports.spawnSync }));
 vi.mock('node:fs', async original => ({ ...await original<typeof import('node:fs')>(), lstatSync: ports.stat }));
 vi.mock('../src/core/drive/script-bridge.js', () => ({ checkDriveExecutable: ports.check }));
 vi.mock('../src/core/drive/nodes/pool-host.js', () => ({ callPool: ports.call }));
@@ -12,7 +14,7 @@ vi.mock('../src/core/drive/nodes/capacity.js', () => ({ readNodeCapacity: ports.
 vi.mock('../src/core/drive/nodes/host-slots.js', () => ({ hostSlots: () => ({ acquire: ports.acquire }) }));
 vi.mock('../src/core/drive/nodes/provider-binary.js', async original => ({ ...await original<typeof import('../src/core/drive/nodes/provider-binary.js')>(),
   resolveProviderBinary: (provider: string) => `/usr/local/bin/${provider}` }));
-import { runNodeWorker } from '../src/core/drive/nodes/worker.js';
+import { runNodeWorker, nodeStopped } from '../src/core/drive/nodes/worker.js';
 
 const config = { role: 'worker' as const, primary: 'main', backup: 'backup', owner: 'mason', node: 'worker' };
 class Child extends EventEmitter {
@@ -25,6 +27,8 @@ let child: Child;
 beforeEach(() => {
   vi.useFakeTimers();
   vi.clearAllMocks();
+  ports.spawnSync.mockReset();
+  ports.spawnSync.mockReturnValue({ status: 0 });
   ports.capacity.mockReturnValue({ slots: 1, ramBytes: 16 * 1024 ** 3, held: null });
   ports.acquire.mockImplementation(() => ({ release: ports.release }));
   ports.hostStats.mockImplementation(() => ({ sampledAtMs: Date.now(), uptimeSeconds: 1, load: [0, 0, 0], ramTotal: 16, ramUsed: 8, diskFree: 4, cores: [] }));
@@ -192,6 +196,35 @@ describe('multi-Mac worker lifecycle', () => {
     expect(ports.spawn).not.toHaveBeenCalled();
     expect(ports.call.mock.calls.some(c => c[1] === 'complete')).toBe(false);
   });
+  it('declines a pulled pack the runner provably does not serve, without spawning it', async () => {
+    // The runner's own `packs` reply is authoritative: pack-1 is not in it, so
+    // the claim is a permanent inability — release with --decline at once
+    // instead of spawning a runner that can only answer pack-error.
+    ports.spawnSync.mockImplementation((_command: unknown, argv: unknown) =>
+      Array.isArray(argv) && argv[0] === 'packs'
+        ? { status: 0, stdout: JSON.stringify({ protocol: 'phm-node-worker/v1', packs: ['shell-check'] }) }
+        : { status: 0 });
+    const route = ports.call.getMockImplementation()!;
+    ports.call.mockImplementation((...args) => {
+      if (args[1] === 'release') return { demoted: false, result: { released: true } };
+      return route(...args);
+    });
+    expect(await runNodeWorker(config, '/reviewed/runner')).toEqual({ held: 'unsupported-job', released: true });
+    const release = ports.call.mock.calls.find(c => c[1] === 'release')![2] as string[];
+    expect(release).toEqual(expect.arrayContaining(['--job', 'j', '--token', '4', '--leader-token', '3', '--decline']));
+    expect(ports.spawn).not.toHaveBeenCalled();
+    expect(ports.call.mock.calls.some(c => c[1] === 'complete')).toBe(false);
+  });
+  it('still runs a pulled pack the runner advertises in its packs reply', async () => {
+    ports.spawnSync.mockImplementation((_command: unknown, argv: unknown) =>
+      Array.isArray(argv) && argv[0] === 'packs'
+        ? { status: 0, stdout: JSON.stringify({ protocol: 'phm-node-worker/v1', packs: ['pack-1'] }) }
+        : { status: 0 });
+    const { result } = await start();
+    child.stdout.write('{"resultRef":"branch:job-j"}'); child.emit('close', 0);
+    expect(await result).toEqual({ jobId: 'j', completed: true });
+    expect(ports.spawn).toHaveBeenCalledWith('/reviewed/runner', ['run'], expect.objectContaining({ detached: true, shell: false }));
+  });
   it('releases a pack-capacity hold for retry: no decline, capacity payload kept, host slot freed', async () => {
     ports.capacity.mockImplementation((_light, options) => options?.pack
       ? { slots: 0, held: 'cpu-pressure' } : { slots: 1, held: null });
@@ -296,6 +329,35 @@ describe('multi-Mac worker lifecycle', () => {
     await vi.advanceTimersByTimeAsync(3000);
     expect(await result).toMatchObject({ completed: false });
     expect(ports.call.mock.calls.some(c => c[1] === 'complete')).toBe(false);
+  });
+  it('reads PAUSE and KILL under ASHLR_RUNS_DIR when it is set', () => {
+    const previous = process.env['ASHLR_RUNS_DIR'];
+    const dir = '/fleet-runs-override';
+    process.env['ASHLR_RUNS_DIR'] = dir;
+    try {
+      ports.stat.mockImplementation((path: unknown) => {
+        if (path === join(dir, 'KILL')) return {};
+        throw Object.assign(new Error('missing'), { code: 'ENOENT' });
+      });
+      expect(nodeStopped()).toBe(true);
+      const probed = ports.stat.mock.calls.map(call => String(call[0]));
+      expect(probed).toEqual([join(dir, 'PAUSE'), join(dir, 'KILL')]);
+    } finally {
+      if (previous === undefined) delete process.env['ASHLR_RUNS_DIR'];
+      else process.env['ASHLR_RUNS_DIR'] = previous;
+    }
+  });
+  it('ignores a relative ASHLR_RUNS_DIR and keeps the default runs root', () => {
+    const previous = process.env['ASHLR_RUNS_DIR'];
+    process.env['ASHLR_RUNS_DIR'] = 'relative/runs';
+    try {
+      expect(nodeStopped()).toBe(false);
+      const probed = ports.stat.mock.calls.map(call => String(call[0]));
+      expect(probed).toEqual([join(homedir(), '.ashlr-runs', 'PAUSE'), join(homedir(), '.ashlr-runs', 'KILL')]);
+    } finally {
+      if (previous === undefined) delete process.env['ASHLR_RUNS_DIR'];
+      else process.env['ASHLR_RUNS_DIR'] = previous;
+    }
   });
   it('rejects a successful process without a valid result reference', async () => {
     const { result } = await start();

@@ -3,6 +3,15 @@
 Status: source-complete. The dispatch log is the memory. There is no operator
 setting for the weights, the exploration rate, or the failure threshold.
 
+## Skill outcome content identity
+
+An optional `skillContentHash` in each `TrajectorySkillOutcomeRow` carries
+the recorded content digest when every joined observation for the revision
+identifies the same content. Conflicting digests withhold the revision's
+tallies. A missing digest leaves the historical tallies available without
+the field. Improvement discovery requires this digest to match the current
+card and requires agreement across all records of that current revision.
+
 ## What it records
 
 `learnOutcomes` reads a dispatch event log. A finished job is an `ASSIGN` or
@@ -119,6 +128,26 @@ improvement patterns reach the self-improvement backlog. `phm select` and
 the fleet context pack do not consume the friction fields and pass
 nothing.
 
+Dead-attempt evidence names why an attempt produced nothing, additively
+like the friction flags — the attempt keeps its `closed` state while the
+cell's named-cause counts record the reason. An `empty: true` finish
+counts the cell's `emptyFailures` only when its empty class is
+infrastructure failure: the recorded `empty_class` when it carries the
+closed vocabulary, else re-derived from the row's own `exit_code` and
+`pool_error` exactly like dispatchd's `classify_empty` — a pool error or
+nonzero exit is `error`, a clean zero exit is the healthy `no_diff`
+no-op, and a missing exit status is `unknown`. No-op and capture-gap
+empties never count, matching the lane penalty's rule that only
+infra-failed empties are evidence. A `launch_failed`/`launch_terminal`
+row — `retry` and `give_up` actions alike, on a solo job or a dead batch
+session closing its member attempts — resolves its open assign as
+`closed` and counts the cell's `launchDeaths`; batch-member
+`task_outcome` requeues and reverted closes are not launch deaths, and a
+requeued relaunch is a fresh assign exactly like the attempt count
+already treats it. `emptyFailureRate`/`launchDeathRate` report each
+count over the cell's attempts; both are jobs-ledger evidence only — the
+dispatch log carries no such rows, so dispatch-dialect cells report 0.
+
 ## How it routes
 
 `routeLearnedJob` draws a Thompson sample from a Beta success posterior and a
@@ -137,11 +166,25 @@ for example `Sent to Devin because CMP Codex resets in 40 min with 5% left.`
 
 `learnedSeatPenalty` turns the same posterior means into seat-router penalties
 for one (job type, repo) cell. `learnedFleetSeatPenalty` pools every recorded
-cell per resource instead — attempts, good merges and usage summed across
-models, job types and repos — because a seat-router request carries no fleet
-job type or repo, so the resource's whole dispatch record is the honest prior.
+cell per resource across models, job types and repos because a seat-router
+request carries no fleet job type or repo. It scores the posterior good-merge
+rate and includes an allowance cost factor only when every pooled resource
+has at least one recorded allowance reading. The cost factor uses the sum
+and count of those readings. Jobs-ledger token totals and imputed usage
+contribute no allowance evidence. When any resource's allowance is unknown,
+all resources are scored on the posterior good-merge rate alone.
 Both normalize the same way: the best resource's penalty is 0 and every other
 resource's stays inside [0, 1].
+
+`learnedRepoSeatPenalty` is the middle granularity for callers that know the
+repo but not the job type: it pools only that repo's cells per resource and
+scores them exactly like `learnedFleetSeatPenalty`, but a resource earns a
+repo-scoped score only when its repo cells carry at least
+`REPO_SEAT_MIN_ATTEMPTS` (3) recorded attempts — thinner records keep the
+fleet-wide prior rather than a one-job verdict, and the function returns {}
+when nothing clears the floor. Cells key repos by the bare ledger name;
+callers pass any identity form and both sides join on the last path segment,
+lowercased — the granularity the ledger itself can distinguish.
 
 `learned-seat-evidence.ts` is the production join that was missing: it reads
 the same bounded evidence `phm fleet outcomes` folds — the dispatch event
@@ -149,14 +192,37 @@ log (first readable canonical candidate, whole file capped at 8 MiB) and the
 jobs-ledger tail (`ROUTER_OUTCOME_LEDGER_LIMIT`), plus the standing revert
 keys and the router censor config — through synchronous bounded readers, and
 hands `routeSeat` the pooled penalty and a one-line provenance note via
-`LeaderSeatDeps.route` (`loadDefaultLeaderSeatDeps`). The result is cached
+`LeaderSeatDeps.route` (`loadDefaultLeaderSeatDeps`) and via the budget
+surface's preview and shadow route calls (`routing/budget-api.ts`), so the
+Fleet Router pane ranks seats the way production dispatch does. The
+daemon's beside-dispatch shadow (`shadowSeatRouteBeside` in
+`daemon/loop.ts`) scores its `routeSeat` call with the same evidence, so
+the shadow decision recorded for non-standing dispatches ranks on the
+router configuration its evidence-bearing surfaces actually run — a
+learned reordering can no longer read as a router-vs-actual disagreement
+that never happened. The result
+is cached
+hands `routeSeat` the pooled penalty and a one-line provenance note. Two
+routeSeat consumers supply it: `LeaderSeatDeps.route`
+(`loadDefaultLeaderSeatDeps`, which the router gateway reuses) and the
+fleet tick's dispatch router (`LiveHooksDeps.learnedSeatEvidence`, default
+`learnedSeatRouteEvidence`, spread into the tick's `DispatchRouterContext`
+once per `beforeTick` so every `routeWorkItem` call — fleet job dispatch —
+ranks seats by the same record, refined per item by `penaltyForRepo`: the
+repo's own cells override the pooled penalty for resources with enough
+recorded attempts on it (`learnedRepoSeatPenalty`), and a repo with no
+usable evidence keeps the fleet-wide prior). The result is cached
 for `LEARNED_SEAT_EVIDENCE_TTL_MS` (15 minutes) because planning calls
 `route` once per seat variant; a changed `ASHLR_RUNS_DIR` invalidates
 immediately. Every read failure degrades to `{ learnedPenalty: {} }` —
 missing, unreadable, oversized or non-regular files contribute nothing, so
 with no usable evidence the seat ranking is byte-identical to the weights
 alone and no note is appended. Penalty keys are fleet resource names; a seat
-whose id does not match a recorded resource simply takes no penalty.
+whose id does not match a recorded resource simply takes no penalty. The
+daemon's beside-dispatch shadow (`shadowSeatRouteBeside` in
+`src/core/daemon/loop.ts`) reads the same cached evidence so the shadow
+journal records the routeSeat configuration production routing actually
+runs; its rows carry the same provenance note when evidence exists.
 
 ## Improvement jobs
 
@@ -169,7 +235,12 @@ rate is the share of the cell's attempts that resolved `reverted`. The
 `dirty` and `fixup` patterns count both the dispatch log's exclusive
 outcome states and the merge-queue friction flags above, so recurring
 merge conflicts and required-check failures surface as improvement work
-even though every affected attempt still merged. The jobs are data. This
+even though every affected attempt still merged. The `empty-failure` and
+`launch-death` patterns count the dead-attempt evidence above at the
+same three-attempt threshold, so a seat that repeatedly produces
+infrastructure-dead finishes or loses launches before a run starts
+surfaces as named work — with the low-merge pattern still firing
+alongside when good merges stay the minority. The jobs are data. This
 module does not enqueue them, spend, or merge.
 
 ## Surfaces
@@ -196,3 +267,12 @@ the verdict belongs to an earlier merge era and leaves the merge a fresh
 held merge, absent or unmatched keys change nothing, a contested or
 foreign claim never resolves, and a verdict with no job id stays unmarked
 rather than guessed.
+
+## Skill-use report window
+
+`ReadSkillRecordsOptions.asOfMs` is an optional inclusive upper bound in
+Unix milliseconds for bounded ledger reads. The reader excludes UTC
+partitions starting after that bound and rows timestamped after it before
+applying file and row limits or checking skill-use event-ID conflicts.
+Complete corpus reads ignore the window options. Fleet status and skill
+outcome reports supply their report timestamp as the upper bound.

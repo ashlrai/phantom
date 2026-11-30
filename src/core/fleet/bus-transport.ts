@@ -76,8 +76,6 @@ export interface BusTransport {
 const TOKEN = /^[\x21-\x7e]+(?![\s\S])/;
 const BODY_KEYS = ['correlation_id', 'payload', 'protocol'];
 
-export const TRANSPORT_DEFAULT_TTL_MS = 60 * 60 * 1000;
-
 function token(value: unknown): value is string {
   return typeof value === 'string' && value.length <= MAX_BUS_ADDRESS_LENGTH && TOKEN.test(value);
 }

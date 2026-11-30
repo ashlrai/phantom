@@ -32,7 +32,8 @@ function outcome(over: Partial<RouterOutcome> = {}): RouterOutcome {
   return {
     schema: 'router.outcome.v1', job_id: 'RQ-X', lane: 'alpha', model: null, tier: 'work', work_class: null, repo: null,
     lane_hint: null, lane_override: null,
-    merged: null, reverted: null, ci_first_pass: null, review_findings: null, cost_usd: null, wall_s: null,
+    sublane: null, ab: null, arm: null,
+    merged: null, reverted: null, ci_first_pass: null, review_findings: null, cost_usd: null, pool_pct_used: null, wall_s: null,
     tokens_total: null, acus: null, tokens_in: null, tokens_out: null,
     tokens_cache_read: null, tokens_cache_write: null,
     usage_source: null, usage_missing: null,
@@ -96,7 +97,7 @@ describe('routerOutcomeToDatasetJob', () => {
     ['empty finish', { empty: true, wall_s: 10 }],
     ['failed node verdict', { node_outcome: 'failed' }],
   ] as const)('maps dispatched failure evidence (%s) to failed', (_name, over) => {
-    const line = routerOutcomeToDatasetJob(outcome({ ...over, wall_s: over.wall_s ?? 5 }))!;
+    const line = routerOutcomeToDatasetJob(outcome({ ...over, wall_s: 'wall_s' in over ? over.wall_s : 5 }))!;
     expect(line.outcome).toBe('failed');
     expect(line.chosen).toBe('alpha');
   });
@@ -281,7 +282,7 @@ describe('end-to-end ledger fold', () => {
       '',
     ].join('\n'));
     writeFileSync(join(root, 'metrics', 'work-market.jsonl'), [
-      JSON.stringify({ schema: 'work-market.v1', event: 'route_decision', job: 'RQ-MERGED', chosen_lane: 'alpha', preferred_lane: 'beta', reason_codes: ['preferred_lane'], ts: 1761955260000 }),
+      JSON.stringify({ schema: 'work-market.v1', event: 'route_decision', job: 'RQ-MERGED', chosen_lane: 'alpha', preferred_lane: 'beta', reason_codes: ['preferred_lane'], ts: Date.parse('2026-11-01T00:01:00Z') / 1000 }),
       '',
     ].join('\n'));
 

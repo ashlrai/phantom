@@ -41,6 +41,15 @@ it('reads only the bounded tail and never relays an orphan reply', async () => {
   expect((await syncLeaderReplies()).posted).toHaveLength(1);
   expect(readFileSync(leaderThreadPath(), 'utf8')).not.toContain('Orphan');
 });
+it('reports windowed when the plan log exceeds the tail bound', async () => {
+  // The old reply sits above the 256 KiB window: the sync sees only the
+  // newest slice and says so rather than claiming complete coverage.
+  writeFileSync(plan, `## 2026-11-08 01:00 ET\n### Reply for Mason\nOld reply.\n${'- plan note\n'.repeat(25000)}## 2026-11-09 02:00 ET\nReply for Mason: Latest`);
+  const result = await syncLeaderReplies();
+  expect(result.windowed).toBe(true);
+  expect(result.posted).toHaveLength(1);
+  expect(readFileSync(leaderThreadPath(), 'utf8')).not.toContain('Old reply.');
+});
 it('preserves uncertain receipts and refuses malformed receipt state', async () => {
   writeFileSync(plan, '## 2026-11-09 01:00 ET\nReply for Mason: Hello');
   const first = await syncLeaderReplies();

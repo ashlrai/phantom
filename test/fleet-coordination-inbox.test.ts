@@ -128,6 +128,56 @@ describe('fleet coordination inbox read filters', () => {
     expect(composed.json.proposals).toEqual([]);
   });
 
+  it('narrows by id, excluded sender and repo like the board view', async () => {
+    await seed();
+    const all = await inbox('bob');
+    const proposalIds = all.json.proposals.map((p: any) => p.id as string);
+    expect(proposalIds).toHaveLength(2);
+    const phantomProposal = all.json.proposals.find((p: any) => p.repo === 'ashlrai/phantom').id as string;
+    const otherProposal = all.json.proposals.find((p: any) => p.repo === 'ashlrai/other').id as string;
+
+    const byId = await inbox('bob', ['--id', 'm-deploy']);
+    expect(byId.json.messages.map((m: any) => m.id)).toEqual(['m-deploy']);
+    expect(byId.json.proposals).toEqual([]);
+
+    const proposalId = await inbox('bob', ['--id', otherProposal]);
+    expect(proposalId.json.messages).toEqual([]);
+    expect(proposalId.json.proposals.map((p: any) => p.id)).toEqual([otherProposal]);
+
+    const messagesOnly = await inbox('bob', ['--kind', 'message']);
+    expect(messagesOnly.json.messages.length).toBeGreaterThan(0);
+    expect(messagesOnly.json.proposals).toEqual([]);
+    const proposalsOnly = await inbox('bob', ['--kind', 'proposal']);
+    expect(proposalsOnly.json.messages).toEqual([]);
+    expect(proposalsOnly.json.proposals.map((p: any) => p.id).sort()).toEqual([...proposalIds].sort());
+
+    // --exclude-from drops the named sender's posts; proposals record no
+    // sender and stay listed, the same rule the board view applies.
+    const excluded = await inbox('bob', ['--exclude-from', 'alice']);
+    expect(excluded.json.messages.map((m: any) => m.id)).toEqual(['m-lunch']);
+    expect(excluded.json.proposals).toHaveLength(2);
+
+    // A sender both included and excluded matches nothing.
+    const both = await inbox('bob', ['--from', 'alice', '--exclude-from', 'alice']);
+    expect(both.json.messages).toEqual([]);
+    expect(both.json.proposals).toEqual([]);
+
+    // --repo keeps only proposals on that repo; messages record no repo
+    // and drop out of a repo read.
+    const repo = await inbox('bob', ['--repo', 'ASHLRAI/PHANTOM']);
+    expect(repo.json.messages).toEqual([]);
+    expect(repo.json.proposals.map((p: any) => p.id)).toEqual([phantomProposal]);
+
+    const otherRepo = await inbox('bob', ['--repo', 'ashlrai/other']);
+    expect(otherRepo.json.proposals.map((p: any) => p.id)).toEqual([otherProposal]);
+    expect(otherRepo.json.messages).toEqual([]);
+
+    // Filters compose: one proposal by id inside one repo.
+    const composed = await inbox('bob', ['--repo', 'ashlrai/phantom', '--id', phantomProposal]);
+    expect(composed.json.proposals.map((p: any) => p.id)).toEqual([phantomProposal]);
+    expect(composed.json.messages).toEqual([]);
+  });
+
   it('accepts the shared relative and ISO since grammar', async () => {
     await seed();
     at(T0 + 61_000);
@@ -141,10 +191,15 @@ describe('fleet coordination inbox read filters', () => {
     expect(iso.json.messages.map((m: any) => m.id).sort()).toEqual(['m-all', 'm-late']);
   });
 
-  it('refuses malformed filters and keeps board free of them', async () => {
+  it('refuses malformed inbox filters and rejects returns-only flags on board', async () => {
     await seed();
     for (const args of [
       ['--from', 'bad label'],
+      ['--exclude-from', 'bad label'],
+      ['--id', 'bad id'],
+      ['--kind', 'claim'],
+      ['--repo', 'not-a-repo'],
+      ['--repo', 'ashlrai/'],
       ['--since', 'bogus'],
       ['--before', '15x'],
       ['--contains', '   '],
@@ -152,8 +207,10 @@ describe('fleet coordination inbox read filters', () => {
       const { code } = await inbox('bob', args);
       expect(code).toBe(2);
     }
-    const { code: boardCode } = await cli(['board', '--from', 'alice', '--json']);
-    expect(boardCode).toBe(2);
+    for (const args of [['board', '--claim', 'x', '--json'], ['board', '--result', 'VERIFIED', '--json']]) {
+      const { code: boardCode } = await cli(args);
+      expect(boardCode).toBe(2);
+    }
   });
 
   it('serves the same filters through the phm fleet inbox alias', async () => {
@@ -164,10 +221,37 @@ describe('fleet coordination inbox read filters', () => {
     expect(json.proposals).toEqual([]);
   });
 
+  it('reports per-class coverage and caps messages in ledger order', async () => {
+    await seed();
+    const all = await inbox('bob');
+    expect(all.json.coverage).toEqual({
+      messages: { matched: 3, omitted: 0 },
+      proposals: { matched: 2, omitted: 0 },
+    });
+
+    for (let i = 0; i < 55; i++) {
+      await post('alice', 'zoe', `bulk ${i}`, 10_000 + i, `m-bulk-${i}`);
+    }
+    at(70_000);
+    const zoe = await inbox('zoe');
+    expect(zoe.code).toBe(0);
+    expect(zoe.json.messages).toHaveLength(50);
+    expect(zoe.json.messages[0].id).toBe('m-all');
+    expect(zoe.json.messages[1].id).toBe('m-bulk-0');
+    expect(zoe.json.messages.at(-1).id).toBe('m-bulk-48');
+    expect(zoe.json.coverage.messages).toEqual({ matched: 56, omitted: 6 });
+    expect(zoe.json.coverage.proposals).toEqual({ matched: 0, omitted: 0 });
+
+    const filtered = await inbox('zoe', ['--contains', 'bulk 54']);
+    expect(filtered.json.messages).toEqual([expect.objectContaining({ id: 'm-bulk-54' })]);
+    expect(filtered.json.coverage.messages).toEqual({ matched: 1, omitted: 0 });
+  });
+
   it('keeps an unreadable ledger unknown instead of fabricating rows', async () => {
     vi.stubEnv('PHANTOM_FLEET_LEDGER_PATH', join(dir, 'missing', 'coordination.jsonl'));
     const { code, json } = await inbox('bob', ['--from', 'alice', '--contains', 'deploy']);
     expect(code).toBe(1);
-    expect(json).toMatchObject({ schema: 'fleet.coordination.v1', state: 'unknown', messages: [], proposals: [] });
+    expect(json).toMatchObject({ schema: 'fleet.coordination.v1', state: 'unknown', messages: [], proposals: [],
+      coverage: { messages: { matched: null, omitted: null }, proposals: { matched: null, omitted: null } } });
   });
 });

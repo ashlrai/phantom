@@ -4,8 +4,9 @@
  * notices that carry their required evidence, and reply in the thread the
  * request came from through the existing senders. RUNNING and RECEIVED
  * never post; the sent ledger keeps every delivered `(itemId, state)`
- * entry once-only and every distinct meaningful delta once-only, and
- * the first pass only baselines the snapshot so history
+ * entry once-only and every distinct meaningful delta once-only, plan
+ * drops and failed sends are journaled to `attempts.jsonl` beside it,
+ * and the first pass only baselines the snapshot so history
  * is never replayed into threads. `--dry-run` prints the plan and writes
  * or sends nothing; the ~/.ashlr/KILL switch halts sends the same way it
  * halts every other outward channel. Labels grant no authority. */
@@ -20,11 +21,12 @@ import { validateBusEnvelope } from '../core/fleet/bus-envelope.js';
 import { appendBusInbox } from '../core/fleet/bus-inbox.js';
 import { postBusReply } from '../core/fleet/bus-reply-post.js';
 import { CHANNEL_BUS_TTL_MS } from '../core/fleet/channel-bus-publish.js';
-import { boardNotifyDir, boardNotifyLedgerPath, diffBoard, planNotifications,
-  readBoardNotifySent, readBoardNotifySnapshot, sendNotifications, snapshotAfterSend,
-  snapshotBoard, writeBoardNotifySnapshot,
+import { appendBoardNotifyAttempts, boardNotifyAttemptRows, boardNotifyDir, boardNotifyLedgerPath,
+  diffBoard, planNotifications, readBoardNotifySent, readBoardNotifySnapshot, sendNotifications,
+  snapshotAfterSend, snapshotBoard, writeBoardNotifySnapshot,
   type BoardNotice, type BoardNotifySender, type BoardNotifySenders } from '../core/fleet/work-board-notify.js';
 import { killSwitchOn } from '../core/sandbox/policy.js';
+import { scrubSecrets } from '../core/util/scrub.js';
 
 const usage = 'Usage: ashlr fleet board-notify [--root <absolute>] [--state-dir <absolute>] [--limit <1..100>] [--dry-run] [--json]\n'
   + 'Diffs the work board against the last snapshot and replies in each item\'s source thread: ASSIGNED <id> — owner,\n'
@@ -157,13 +159,24 @@ export async function cmdFleetBoardNotify(args: string[], deps: BoardNotifyDeps 
   const dir = stateDir ?? boardNotifyDir();
   const now = (deps.now ?? Date.now)();
   const ledgerPath = boardNotifyLedgerPath(dir);
-  const emit = (report: Record<string, unknown>, code = 0): number => {
+  const board = listWorkBoard({ root: busRoot, now, limit });
+  const coverage = board.inbox === 'unavailable' ? undefined : {
+    truncated: board.truncated, inspected: board.items.length, complete: !board.truncated,
+  };
+  const emit = (report: { status: string; lines: string[]; [field: string]: unknown }, code = 0): number => {
+    if (coverage) report.coverage = coverage;
+    if (coverage?.truncated) {
+      report.lines.push('board-notify: scan truncated; unseen work may remain (pending covers inspected work only)');
+      if (!dryRun && report.status !== 'halted' && code === 0) {
+        report.reason = 'scan-incomplete';
+        code = 1;
+      }
+    }
     if (json) console.log(JSON.stringify(report));
-    else for (const line of (report.lines as string[] | undefined) ?? []) console.log(line);
+    else for (const line of report.lines) console.log(line);
     return code;
   };
 
-  const board = listWorkBoard({ root: busRoot, now, limit });
   if (board.inbox === 'unavailable') return emit({
     status: 'inbox-unavailable', inbox: board.inbox,
     lines: ['board-notify: inbox unavailable; snapshot and sent ledger preserved'],
@@ -180,6 +193,11 @@ export async function cmdFleetBoardNotify(args: string[], deps: BoardNotifyDeps 
     return emit({
       status: 'dry-run', baselined: prev === null, killed, inbox: board.inbox,
       transitions: transitions.length, planned: plan.notices.length, dropped: plan.dropped,
+      notices: plan.notices.map(n => ({
+        itemId: scrubSecrets(n.itemId), state: n.state, sourceChannel: scrubSecrets(n.sourceChannel),
+        sourceThread: n.sourceThread === null ? null : scrubSecrets(n.sourceThread),
+        asOf: scrubSecrets(n.asOf), source: scrubSecrets(n.source), detail: scrubSecrets(n.detail), text: n.text,
+      })),
       lines: [
         `board-notify dry-run: transitions=${transitions.length} planned=${plan.notices.length} dropped=${plan.dropped.length}${prev === null ? ' (first pass would baseline)' : ''}${killed ? ' (KILL armed)' : ''}`,
         ...plan.notices.map(n => `would-post [${n.sourceChannel}${n.sourceThread ? ` ${n.sourceThread}` : ''}] ${n.text}`),
@@ -189,7 +207,10 @@ export async function cmdFleetBoardNotify(args: string[], deps: BoardNotifyDeps 
   }
   if (killed) return emit({ status: 'halted', planned: plan.notices.length, lines: ['board-notify: KILL is armed; sends halted, snapshot kept for the next pass'] });
   if (prev === null) {
-    writeBoardNotifySnapshot(dir, next);
+    if (!writeBoardNotifySnapshot(dir, next).ok) return emit({
+      status: 'snapshot-persistence-failed', reason: 'snapshot-write-failed',
+      lines: ['board-notify: baseline snapshot could not be saved; retry after restoring state storage'],
+    }, 1);
     return emit({ status: 'baselined', items: next.length, planned: plan.notices.length,
       lines: [`board-notify: baseline recorded for ${next.length} item(s); transitions post from the next pass`] });
   }
@@ -208,34 +229,48 @@ export async function cmdFleetBoardNotify(args: string[], deps: BoardNotifyDeps 
     if (!sender) continue;
     tracked[channel] = async notice => {
       const receipt = await sender(notice);
-      if (receipt.status === 'sent' || receipt.status === 'duplicate') {
+      if (receipt !== null && typeof receipt === 'object' && !Array.isArray(receipt)
+        && (receipt.status === 'sent' || receipt.status === 'duplicate')
+        && typeof receipt.receipt === 'string' && receipt.receipt.trim() !== '') {
         evidence.set(notice, deliveryFor(channel, injected, receipt.status === 'duplicate'));
       }
       return receipt;
     };
   }
   const results = await sendNotifications(plan.notices, { senders: tracked, ledgerPath });
+  // sent.jsonl owns durable receipts only; the attempt journal is the
+  // durable trace of everything else this pass decided — plan drops and
+  // non-delivered sends — so recurring failures reach the improvement
+  // backlog instead of dying in this overwritten report.
+  const attempts = appendBoardNotifyAttempts(dir, boardNotifyAttemptRows(plan, results, new Date(now).toISOString()));
   const delivered = results.filter(r => r.status === 'sent' || r.status === 'duplicate');
+  const resultEvidence = (r: typeof results[number]): NoticeDelivery | undefined =>
+    r.status === 'sent' || r.status === 'duplicate' ? evidence.get(r.notice) : undefined;
   const deliveries = results.map(r => ({ itemId: r.notice.itemId, state: r.notice.state, status: r.status,
-    ...(evidence.get(r.notice) ?? { evidence: 'none', transport: 'none' }) }));
+    ...(resultEvidence(r) ?? { evidence: 'none', transport: 'none' }) }));
   const count = (e: NoticeDelivery['evidence']): number => deliveries.filter(d => d.evidence === e).length;
   const queued = count('slack-bus-note-enqueued');
   const busPosted = count('bus-reply-posted');
   const pending = new Set(results.filter(r => r.status !== 'sent' && r.status !== 'duplicate').map(r => r.notice.itemId));
+  for (const drop of plan.dropped) {
+    if (drop.reason !== `${drop.state} dropped: already notified`) pending.add(drop.itemId);
+  }
   // A truncated listing is a bounded projection, not the whole board:
   // preserve prior rows for items outside the page so their baselines —
   // including pending undelivered updates — are not silently discarded.
-  writeBoardNotifySnapshot(dir, snapshotAfterSend(prev, next, pending, { preserveUnseen: board.truncated }));
+  const saved = writeBoardNotifySnapshot(dir, snapshotAfterSend(prev, next, pending, { preserveUnseen: board.truncated })).ok;
   return emit({
-    status: 'completed', transitions: transitions.length, planned: plan.notices.length,
+    status: !saved ? 'snapshot-persistence-failed' : pending.size > 0 ? 'notifications-pending' : 'completed',
+    ...(!saved ? { reason: 'snapshot-write-failed' } : {}), transitions: transitions.length, planned: plan.notices.length,
     // `sent` is the legacy count of durable sender receipts (incl. dedupes). It
     // is NOT a count of Slack deliveries: see `queued`, `busPosted`, `deliveries`.
     sent: delivered.length, queued, busPosted, pending: pending.size, dropped: plan.dropped,
-    deliveries,
+    deliveries, attemptJournal: attempts.ok ? 'ok' : 'failed',
     lines: [
+      ...(!saved ? ['board-notify: snapshot could not be saved; retry after restoring state storage'] : []),
       `board-notify: transitions=${transitions.length} planned=${plan.notices.length} receipts=${delivered.length} queued=${queued} bus-posted=${busPosted} pending=${pending.size} dropped=${plan.dropped.length}`,
-      ...results.map(r => `${describeResult(r.status, evidence.get(r.notice))} [${r.notice.sourceChannel}${r.notice.sourceThread ? ` ${r.notice.sourceThread}` : ''}] ${r.notice.text}${r.reason ? ` (${r.reason})` : ''}`),
+      ...results.map(r => `${describeResult(r.status, resultEvidence(r))} [${r.notice.sourceChannel}${r.notice.sourceThread ? ` ${r.notice.sourceThread}` : ''}] ${r.notice.text}${r.reason ? ` (${r.reason})` : ''}`),
       ...plan.dropped.map(d => `dropped ${d.itemId}: ${d.reason}`),
     ],
-  });
+  }, saved && pending.size === 0 ? 0 : 1);
 }

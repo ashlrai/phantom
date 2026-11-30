@@ -4,7 +4,7 @@
  * "All repos" opens the full list in place, so there is no second screen.
  */
 import { useState } from 'react';
-import { releaseDueLine } from '../../../../core/release/release-lines.js';
+import { releaseDueLine } from '../../../../core/release/releases-lines.js';
 import type { ReleasesReport } from '../../../../core/release/status.js';
 import { useQuery } from '../../../data/hooks.js';
 import { releasesQuery } from '../fleet-metrics/releases-query.js';

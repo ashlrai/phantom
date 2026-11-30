@@ -7,7 +7,9 @@ import { addTeamPerson, DirectoryInputError, DirectoryRefusedError, OWNER_ONLY, 
 import { memberRunningJobs } from '../core/teams/running-jobs.js';
 import { shareTotal, TEAM_SCHEMA, toMember } from '../shared/team-directory.js';
 import {
-  inviteMember, joinWithInvite, localHumanActor, memberIdForGithubUser, DEFAULT_TEAM, acquireClaim, appendEvent, decideApproval, describeAccessAction, releaseClaim, teamState, updateWorkspace, type TeamActor,
+  AgentProcessRefusedError, inviteMember, isAssignableMemberRole, isOpenHandoff, joinWithInvite, localHumanActor, memberIdForGithubUser,
+  normalizeHandle, DEFAULT_TEAM, acquireClaim, appendEvent, decideApproval, describeAccessAction, releaseClaim,
+  teamState, updateWorkspace, type TeamActor,
 } from '../core/teams/index.js';
 
 const USAGE = `Usage: phm team <list|add|show|view|join|invite|remove|role|link|approve|deny|claim|release|say> [--team <id>] [--as <name>] [--json]
@@ -20,7 +22,7 @@ const USAGE = `Usage: phm team <list|add|show|view|join|invite|remove|role|link|
                                --verified: you checked the sender ids yourself, so their messages route to this teammate
   remove <id>                  Owner only. Remove a teammate by the id shown in list; the last owner cannot be removed
   view                         Members, presence, claims, handoffs and pending approvals
-  join [--role admin]          Join as the local human (first human becomes owner; --as is ignored)
+  join [--role admin|member|owner]  Join as the local human; the reply names the role granted — the first human becomes owner and members cannot self-promote (--as is ignored)
   join <invite>                Accept an invite on your own node (team comes from the invite; uses only this node's local auth)
   invite <gh-user>             Invite a GitHub user (owner/admin); prints an invite that grants membership only, never credentials
   remove <gh-user>             Revoke membership (owner/admin); drains that member's claims and reopens their accepted handoffs
@@ -35,7 +37,13 @@ Start: view --team <id>; confirm the authoritative local log and your task with 
 Team names do not sync machines. Roles do not grant repository or connector access.
 Missing access/context: ask the owner/admin with a task reference and redacted error.
 Returning: review handoff details with view --json, source links and claims before editing.
-Guide: docs/TEAM.md`;
+With --json every failure prints {"schema":"phantom.team.v1","version":1,"error","refused"}
+on stderr (refused marks an identity or owner-only refusal) instead of "phm team: ..." text;
+exit codes are unchanged. Guide: docs/TEAM.md`;
+
+/** `join --role` spellings the protocol can express; anything else is refused
+ * before it reaches the log. */
+const JOIN_ROLE_REQUESTS: ReadonlySet<string> = new Set(['admin', 'member', 'owner']);
 
 function flag(args: string[], name: string): string | undefined {
   const i = args.indexOf(name);
@@ -47,9 +55,15 @@ function flag(args: string[], name: string): string | undefined {
 
 export async function cmdTeam(argv: string[]): Promise<number> {
   const args = [...argv];
+  // `--help`/`-h` anywhere prints usage and exits 0 without acting — the same
+  // contract test/cli-help-no-side-effects guards for every command. It must
+  // be intercepted before flag() splices values and before any verb runs:
+  // `team say --help` would otherwise post "--help" and `team join --help`
+  // would enroll the local human.
+  if (args.includes('--help') || args.includes('-h')) { console.log(USAGE); return 0; }
   const json = args.includes('--json'); if (json) args.splice(args.indexOf('--json'), 1);
   const team = flag(args, '--team') ?? DEFAULT_TEAM;
-  const name = (flag(args, '--as') ?? process.env['PHM_TEAM_USER'] ?? userInfo().username).toLowerCase().replace(/[^a-z0-9._-]/g, '');
+  const name = normalizeHandle(flag(args, '--as') ?? process.env['PHM_TEAM_USER'] ?? userInfo().username);
   const me: TeamActor = { kind: 'human', id: `human:${name || 'me'}` };
   const [sub = 'list', ...rest] = args;
   const out = (v: unknown, text: string) => { console.log(json ? JSON.stringify(v, null, 2) : text); return 0; };
@@ -87,7 +101,8 @@ export async function cmdTeam(argv: string[]): Promise<number> {
       case 'view': {
         const s = teamState(team);
         if (json) return out(s, '');
-        const lines = [`Team ${team} — ${s.members.length} members, ${s.claims.length} claims, ${s.handoffs.filter((h) => h.state !== 'completed' && h.state !== 'declined').length} open handoffs`];
+        const openHandoffs = s.handoffs.filter(isOpenHandoff);
+        const lines = [`Team ${team} — ${s.members.length} members, ${s.claims.length} claims, ${openHandoffs.length} open handoffs`];
         // Role labels state approval responsibility, so a member can see who may decide a handoff.
         const roleLabels: Record<string, string> = {
           owner: 'human owner; approves consequential actions', admin: 'human admin; approves consequential actions',
@@ -97,7 +112,7 @@ export async function cmdTeam(argv: string[]): Promise<number> {
         lines.push('  Presence: ● seen within 5 minutes; ○ inactive (membership is retained).');
         for (const repo of s.repos) lines.push(`  repo: ${repo}`);
         for (const c of s.claims) lines.push(`  ⚑ ${c.target.repo}${c.target.branch ? `@${c.target.branch}` : ''}${c.target.path ? `:${c.target.path}` : ''} by ${c.holder} until ${c.expiresAt} [${c.id}]`);
-        for (const h of s.handoffs.filter((x) => x.state !== 'completed' && x.state !== 'declined')) lines.push(`  → ${h.title} (${h.state}) ${h.from} → ${h.assignee ?? h.to ?? 'anyone'} [${h.id}]`);
+        for (const h of openHandoffs) lines.push(`  → ${h.title} (${h.state}) ${h.from} → ${h.assignee ?? h.to ?? 'anyone'} [${h.id}]`);
         const pending = s.approvals.filter((a) => a.state === 'pending');
         for (const a of pending) lines.push(`  ! approval needed: ${a.access ? `access request (${describeAccessAction(a.access)})` : a.action} requested by ${a.requestedBy}${a.note ? ` — "${a.note}"` : ''} — human owner/admin: phm team approve ${a.id} --team ${team}`);
         for (const m of s.messages.slice(-5)) lines.push(`  # ${m.channel} ${m.from} (${m.ts}): ${m.text}`);
@@ -121,7 +136,7 @@ export async function cmdTeam(argv: string[]): Promise<number> {
           const p = ev.payload as { drainedClaims: string[]; reopenedHandoffs: string[] };
           return out(ev, `Removed ${rest[0]} from ${team}: drained ${p.drainedClaims.length} claims, reopened ${p.reopenedHandoffs.length} handoffs. Re-invite with: phm team invite ${rest[0]} --team ${team}`);
         }
-        if (sub === 'role' && rest[1] !== 'admin' && rest[1] !== 'member') throw new Error('role must be admin or member.');
+        if (sub === 'role' && !isAssignableMemberRole(rest[1])) throw new Error('role must be admin or member.');
         const action = sub === 'link' ? { type: 'repo.linked' as const, repo: rest[0]! }
           : sub === 'invite' ? { type: 'member.invited' as const, memberId: rest[0]! }
           : { type: 'member.role-changed' as const, memberId: rest[0]!, role: rest[1] as 'admin' | 'member' };
@@ -130,8 +145,32 @@ export async function cmdTeam(argv: string[]): Promise<number> {
       }
       case 'join': if (rest[0] && !rest[0].startsWith('-')) {
         const r = joinWithInvite(rest[0]);
-        return out(r, `${r.alreadyJoined ? 'Already joined' : 'Joined'} ${r.team} as ${r.member}. Your own local auth is used; nothing was shared.`);
-      } else { const actor = localHumanActor(); const role = flag(rest, '--role'); const ev = appendEvent(team, actor, 'member.joined', role ? { role } : {}); return out(ev, `Joined ${team} as ${actor.id}.`); }
+        const granted = teamState(r.team).members.find(m => m.id === r.member)?.role;
+        return out({ ...r, grantedRole: granted ?? null }, `${r.alreadyJoined ? 'Already joined' : 'Joined'} ${r.team} as ${r.member}${granted ? ` (${granted})` : ''}. Your own local auth is used; nothing was shared.`);
+      } else {
+        const actor = localHumanActor();
+        const role = flag(rest, '--role');
+        // The fold refuses self-promotion, so a --role ask is only ever a
+        // request: validate the spelling here instead of logging values the
+        // protocol cannot express, then let the reply name what was granted.
+        if (role !== undefined && !JOIN_ROLE_REQUESTS.has(role.toLowerCase())) {
+          throw new Error(`join --role must be admin, member or owner, not '${role}'.`);
+        }
+        const ev = appendEvent(team, actor, 'member.joined', role ? { role: role.toLowerCase() } : {});
+        const granted = teamState(team).members.find(m => m.id === actor.id)?.role;
+        if (granted === undefined) {
+          // foldTeam drops every event a removed member emits, so the join
+          // above is dead evidence: say so instead of printing Joined.
+          throw new Error(`${actor.id} was removed from ${team} and stays removed until an owner/admin re-invites them — on the owner node: phm team invite ${actor.id} --team ${team}, then join the printed invite on this machine.`);
+        }
+        const requested = role?.toLowerCase();
+        const denied = granted === 'member' && requested !== undefined && requested !== 'member'
+          ? requested === 'owner'
+            ? ' — owner is the first human who joined this log; it cannot be granted later'
+            : ` — ${requested} is granted by an owner/admin, not at join: phm team role ${actor.id} ${requested} --team ${team}`
+          : '';
+        return out({ ...ev, grantedRole: granted }, `Joined ${team} as ${actor.id} (${granted})${denied}.`);
+      }
       case 'approve': case 'deny': { const r = decideApproval(team, localHumanActor(), rest[0] ?? '', sub === 'approve' ? 'approve' : 'deny'); return out(r, `${r.approvalId}: ${r.state}${'applied' in r && r.applied ? ` — applied ${r.applied.type} [${r.applied.eventId}]` : ''}`); }
       case 'claim': {
         const branch = flag(rest, '--branch'); const path = flag(rest, '--path'); const reason = flag(rest, '--reason') ?? ''; const ttl = flag(rest, '--ttl-min');
@@ -141,14 +180,25 @@ export async function cmdTeam(argv: string[]): Promise<number> {
       }
       case 'release': return out(releaseClaim(team, me, rest[0] ?? ''), 'Released.');
       case 'say': { if (!rest.length) throw new Error('say needs text'); const ev = appendEvent(team, me, 'message.posted', { channel: 'general', text: rest.join(' ') }); return out(ev, 'Posted.'); }
-      default: console.error(USAGE); return 2;
+      default:
+        if (json) { console.error(JSON.stringify({ schema: TEAM_SCHEMA, version: 1, error: `Unknown team command '${sub}'.`, refused: false })); return 2; }
+        console.error(USAGE); return 2;
     }
   } catch (err) {
-    if (['list', 'show', 'add'].includes(sub) || (sub === 'remove' && /^(person|human):/.test(rest[0] ?? ''))) {
-      const error = err instanceof DirectoryInputError ? err.message : sub === 'remove' && err instanceof Error ? err.message : 'Team directory unavailable.';
-      console.error(json ? JSON.stringify({ schema: TEAM_SCHEMA, version: 1, error, refused: err instanceof DirectoryRefusedError }) : `phm team: ${error}`); return 1;
+    // Directory verbs keep their redacted operational message; every other verb
+    // reports the thrown message. Under --json all verbs emit the same
+    // phantom.team.v1 envelope on stderr, so --json callers always get
+    // machine-readable output — docs/TEAM.md promises it on invite/join/remove too.
+    const directoryOp = ['list', 'show', 'add'].includes(sub) || (sub === 'remove' && /^(person|human):/.test(rest[0] ?? ''));
+    const error = directoryOp
+      ? (err instanceof DirectoryInputError ? err.message : sub === 'remove' && err instanceof Error ? err.message : 'Team directory unavailable.')
+      : err instanceof Error ? err.message : String(err);
+    if (json) {
+      console.error(JSON.stringify({ schema: TEAM_SCHEMA, version: 1, error,
+        refused: err instanceof DirectoryRefusedError || err instanceof AgentProcessRefusedError }));
+      return 1;
     }
-    console.error(`phm team: ${err instanceof Error ? err.message : String(err)}`);
+    console.error(`phm team: ${error}`);
     return 1;
   }
 }

@@ -160,7 +160,7 @@ import {
   VERSE_MEMORY_BODY_MAX_BYTES,
 } from './types.js';
 import { handleVerseEventsSse, VERSE_EVENTS_PATH_RE, VERSE_SESSION_ID_RE } from './verse-stream.js';
-import { handleAppearanceSettings, handleUiAppearance, VERSE_APPEARANCE_SETTINGS_PATH, VERSE_UI_APPEARANCE_PATH } from './ui-appearance-api.js';
+import { handleAppearanceSettings, handleBrandImage, handleUiAppearance, VERSE_APPEARANCE_SETTINGS_PATH, VERSE_BRAND_IMAGE_PATH, VERSE_UI_APPEARANCE_PATH } from './ui-appearance-api.js';
 import type { ApiModule } from './api-modules.js';
 import { REASONING_API_PREFIX } from '../reasoning/types.js';
 import { VERSE_FLEET_CONTROL_HOLDS_PATH } from '../fleet/runs-lane-hold.js';
@@ -271,6 +271,8 @@ const DEFAULT_API_MODULES: readonly MountedApiModule[] = [
   { id: 'fleet-slow-prs' as MountedApiModuleId, load: async () => (await import('./slow-prs-api.js')).handleSlowPrsApi },
   // The `phm commands` catalog for the palette, plus bounded read-only runs (core/verse/commands-api.ts).
   { id: 'commands' as MountedApiModuleId, load: async () => (await import('./commands-api.js')).handleCommandsApi },
+  // Phantom sees and drives its own window (core/verse/self-surface-api.ts).
+  { id: 'self-surface' as MountedApiModuleId, load: async () => (await import('./self-surface-api.js')).handleSelfSurfaceApi },
 ];
 
 let mountedModules: readonly MountedApiModule[] = DEFAULT_API_MODULES;
@@ -339,7 +341,9 @@ async function dispatchMountedModules(
       sendJson(res, 404, { error: `not found: ${method} ${path}` });
       return true;
     }
-    if (!passesMutationGate(req, res, ctx.token)) return true;
+    // The self-surface request route takes its own scoped token (or this one) and
+    // refuses browser origins itself (self-surface-api.ts); nothing else is exempt.
+    if (path !== '/api/verse/self/request' && !passesMutationGate(req, res, ctx.token)) return true;
   }
   const unavailable: MountedApiModuleId[] = [];
   for (const entry of mountedModules) {
@@ -2599,6 +2603,7 @@ export async function handleVerseApi(
 
     if (path === VERSE_UI_APPEARANCE_PATH) return handleUiAppearance(ctx, req, res, method);
     if (path === VERSE_APPEARANCE_SETTINGS_PATH) return handleAppearanceSettings(ctx, req, res, method);
+    if (path === VERSE_BRAND_IMAGE_PATH) return handleBrandImage(ctx, req, res, method);
 
     // ── workbench families (V3.10 Tracks B + C) ─────────────────────────
     // After every V1 route, like the modules below. Prefix-routed: a path a

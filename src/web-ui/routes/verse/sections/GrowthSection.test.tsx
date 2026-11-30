@@ -142,6 +142,17 @@ describe('GrowthSection', () => {
     expect(within(screen.getByRole('figure', { name: 'Experiments' })).getByText('No experiments yet.')).toBeInTheDocument();
   });
 
+  it('lists per-harness outcomes under Harness level, unknowns as dashes', async () => {
+    const now = Date.parse('2026-09-24T15:00:00Z');
+    const learning = { ...learningState('live', now), outcomes: { windowDays: 30, rows: [
+      { versionId: null, dispatches: 5, merges: 2, mergeRate: 0.4, medianCostUsd: null, medianWallMs: null },
+    ] } };
+    stubSurfaceFetch({ kind: 'live', now, routes: { '/api/models': models, '/api/verse/learning': learning } });
+    render(<GrowthSection />);
+    const table = await screen.findByRole('table', { name: 'Harness outcomes · 30d' });
+    expect(within(table).getAllByRole('cell').map((c) => c.textContent)).toEqual(['5', '2', '40%', '—', '—']);
+  });
+
   it('stacks into one column at 375', async () => {
     vp?.restore();
     vp = mockCompactViewport({ dark: true });

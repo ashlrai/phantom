@@ -118,7 +118,7 @@ export async function readLeaderJournal(opts: { runsDir?: string; now?: () => nu
   const state: LeaderJournalV1 = { v: 1, generatedAt: new Date(now).toISOString(),
     sources: { orchestration: 'missing', planLog: 'missing', ingestLog: 'missing', ingested: 'missing' },
     notes: [], passes: [], ingest: [], ingested: [], rejectedLastHour: null };
-  const root = opts.runsDir ?? join(homedir(), '.ashlr-runs');
+  const root = opts.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
   const leader = join(root, 'leader');
   const drop = join(leader, 'drop');
   async function source(key: keyof LeaderJournalV1['sources'], path: string, dirs: string[], consume: (text: string, truncated: boolean) => void): Promise<void> {
@@ -210,6 +210,10 @@ export interface FleetBoardV1 {
   schema: typeof FLEET_BOARD_SCHEMA;
   generatedAt: string;
   lanes: FleetBoardLane[];
+  resourcePlan?: {
+    lanes: { lane: string; running: number | null; target_concurrency: number | null }[];
+    deadlines: { id: string; label: string; lane: string | null; unit: string; deadline_at: string; projected_waste_at_deadline: number | null }[];
+  } | null;
   queueDepthByTier: Record<string, number> | null;
   mergesLastHour: number | null;
   conflictingPrs: {
@@ -306,6 +310,26 @@ function parseDepthByTier(raw: unknown): Record<string, number> | null {
   return out;
 }
 
+function parseResourcePlan(raw: unknown): FleetBoardV1['resourcePlan'] {
+  const obj = rec(raw);
+  if (!obj || !Array.isArray(obj.lanes) || !Array.isArray(obj.deadlines)) return null;
+  const key = (value: unknown): value is string => typeof value === 'string' && value.length > 0 && value.length <= MAX_KEY;
+  return {
+    lanes: obj.lanes.slice(0, MAX_LANES).flatMap(entry => {
+      const row = rec(entry);
+      return row && key(row.lane) ? [{ lane: row.lane, running: countOrNull(row.running), target_concurrency: countOrNull(row.target_concurrency) }] : [];
+    }),
+    deadlines: obj.deadlines.slice(0, 256).flatMap(entry => {
+      const row = rec(entry);
+      if (!row || !key(row.id) || !key(row.unit) || typeof row.label !== 'string' || !key(row.deadline_at) ||
+          !Number.isFinite(Date.parse(row.deadline_at))) return [];
+      const waste = finiteOrNull(row.projected_waste_at_deadline);
+      return [{ id: row.id, label: row.label.slice(0, MAX_ITEM_TEXT), lane: key(row.lane) ? row.lane : null, unit: row.unit,
+        deadline_at: row.deadline_at, projected_waste_at_deadline: waste !== null && waste >= 0 ? waste : null }];
+    }),
+  };
+}
+
 function parseConflicts(raw: unknown): FleetBoardV1['conflictingPrs'] {
   const fallback: FleetBoardV1['conflictingPrs'] = { count: null, delta: null, trend: 'unknown', history: [] };
   const obj = rec(raw);
@@ -384,12 +408,24 @@ export function parseFleetBoard(text: string): FleetBoardV1 | null {
     schema: FLEET_BOARD_SCHEMA,
     generatedAt,
     lanes: parseLanes(obj['lanes']),
+    ...(obj['resourcePlan'] === undefined ? {} : { resourcePlan: parseResourcePlan(obj['resourcePlan']) }),
     queueDepthByTier: parseDepthByTier(obj['queueDepthByTier']),
     mergesLastHour: countOrNull(obj['mergesLastHour']),
     conflictingPrs: parseConflicts(obj['conflictingPrs']),
     needsMason: parseNeedsMason(obj['needsMason']),
     sources: parseSources(obj['sources']),
   };
+}
+
+/** Size and mtime of the board file. Null when the file is absent, unreadable, or not a regular file. */
+export async function fleetBoardDigest(runsDir?: string): Promise<string | null> {
+  try {
+    const stat = await lstat(fleetBoardPath(runsDir ?? defaultFleetBoardRunsDir()));
+    if (!stat.isFile() || stat.isSymbolicLink()) return null;
+    return `${stat.size}:${Math.trunc(stat.mtimeMs)}`;
+  } catch {
+    return null;
+  }
 }
 
 /** Bounded, symlink-refusing read of the board file (same readSource the fleet queue readers use). */
@@ -399,25 +435,6 @@ export async function readFleetBoard(opts: { runsDir?: string } = {}): Promise<F
   if (source.state !== 'healthy') return { status: 'unavailable', board: null };
   const board = parseFleetBoard(source.text);
   return board === null ? { status: 'unavailable', board: null } : { status: 'ok', board };
-}
-
-/**
- * `size:mtimeMs` fingerprint of the board file for the /api/events pusher —
- * the cheap per-tick check that decides whether a `fleet-board` event is owed.
- * null means absent/unreadable; a transition to or from null is itself a change.
- */
-export async function fleetBoardDigest(opts: { runsDir?: string } = {}): Promise<string | null> {
-  let file: Awaited<ReturnType<typeof open>> | undefined;
-  try {
-    file = await open(fleetBoardPath(opts.runsDir ?? defaultFleetBoardRunsDir()), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-    const info = await file.stat();
-    if (!info.isFile() || info.size > MAX_BOARD_BYTES) return null;
-    return `${info.size}:${info.mtimeMs}`;
-  } catch {
-    return null;
-  } finally {
-    await file?.close().catch(() => undefined);
-  }
 }
 
 /** Build the `{schema, status, ageSeconds, board}` envelope — identical fields to `phm fleet board --json`. */

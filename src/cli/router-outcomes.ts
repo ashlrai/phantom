@@ -13,7 +13,9 @@
  * ACU spend and usage provenance labels), the finish row's recorded diff
  * size (diff_files/diff_lines), the batch member's recorded
  * task_outcome word, the dispatch claim's recorded lane override
- * (lane_hint/lane_override), the work market's recorded routing verdict
+ * (lane_hint/lane_override), the dispatch-stamped job labels
+ * (sublane/ab/arm — the fleet's recorded sublane word and the router
+ * line's A/B experiment tag and arm), the work market's recorded routing verdict
  * (market_lane/market_preferred/market_override/market_reasons/
  * market_rejected, joined
  * from the same route_decision rows as work_class), the skip gate's
@@ -125,7 +127,7 @@ export interface RouterOutcomesReport {
   eval_state: RouterOutcomeRead['eval_state'];
   /** Health of the api-spend.jsonl tail behind spend-derived cost_usd. */
   spend_state: RouterOutcomeRead['spend_state'];
-  /** True when the spend tail was cut; joined per-job costs are lower bounds. */
+  /** True when the spend tail was cut and spend-derived costs were withheld. */
   spend_truncated: boolean;
   /** Health of the work-market.jsonl tail behind work_class joins. */
   market_state: RouterOutcomeRead['market_state'];
@@ -221,6 +223,7 @@ function outcomeLine(o: RouterOutcome): string {
     o.job_id,
     `lane=${text(o.lane)}`, `model=${text(o.model)}`, `tier=${text(o.tier)}`, `work_class=${text(o.work_class)}`, `repo=${text(o.repo)}`,
     `lane_hint=${text(o.lane_hint)}`, `lane_override=${text(o.lane_override)}`,
+    `sublane=${text(o.sublane)}`, `ab=${text(o.ab)}`, `arm=${text(o.arm)}`,
     `merged=${text(o.merged)}`, `reverted=${text(o.reverted)}`, `ci_first_pass=${text(o.ci_first_pass)}`, `review=${review}`,
     `cost_usd=${text(o.cost_usd)}`, `pool_pct_used=${text(o.pool_pct_used)}`, `acus=${text(o.acus)}`, `wall_s=${text(o.wall_s)}`, `ttm_s=${text(o.ttm_s)}`, `queue_wait_s=${text(o.queue_wait_s)}`, `ci_wall_s=${text(o.ci_wall_s)}`, `publish_wait_s=${text(o.publish_wait_s)}`, `tokens_total=${text(o.tokens_total)}`, `passk=${text(o.passk)}`,
     `empty=${text(o.empty)}`, `exit_code=${text(o.exit_code)}`, `failure_class=${text(o.failure_class)}`,
@@ -247,7 +250,7 @@ export function routerOutcomeLines(report: RouterOutcomesReport): string[] {
     `router outcomes state=${report.state} eval=${report.eval_state} spend=${report.spend_state} market=${report.market_state} empty_tags=${report.empty_tag_state} merge_events=${report.merge_events_state} revert_ledger=${report.revert_ledger_state} reward=${report.reward_state} launch_cost=${report.launch_cost_state} cross_review=${report.cross_review_state} jobs=${report.total} shown=${report.returned} truncated=${report.truncated} malformed=${report.malformed_rows} unattached=${report.unattached_rows} ambiguous_urls=${report.ambiguous_urls} session_rows=${report.session_rows}`,
     `ledger ${report.path}`,
     ...(report.truncated ? ['coverage: retained tail only; older ledger rows were not read'] : []),
-    ...(report.spend_truncated ? ['spend coverage: retained tail only; per-job costs are lower bounds'] : []),
+    ...(report.spend_truncated ? ['spend coverage: truncated ledger, spend-derived job costs withheld'] : []),
     ...(report.market_truncated ? ['market coverage: retained tail only; work_class joins cover the newest bytes'] : []),
     ...(report.empty_tag_truncated ? ['empty-tag coverage: retained tail only; empty_tag joins cover the newest bytes'] : []),
     ...(report.merge_events_truncated ? ['merge-event coverage: retained tail only; merge_queue joins cover the newest bytes'] : []),

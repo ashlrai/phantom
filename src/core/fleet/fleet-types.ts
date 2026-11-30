@@ -20,6 +20,8 @@
  * imports and plain constants, no node: modules.
  */
 import type { RoutingDifficulty, SeatDecision } from '../routing/types.js';
+import type { FleetReplicaSource } from './fleet-replica.js';
+import type { LiveJobsReport } from './live-jobs.js';
 
 // ---------------------------------------------------------------------------
 // Primitives
@@ -535,6 +537,16 @@ export interface FleetLiveRun {
   seatDecision: SeatDecision | null;
 }
 
+/**
+ * The `capReason` the live snapshot stamps on every lane when no standing tick
+ * has reported lanes recently. `slots` is then a placeholder, not an observation:
+ * readers must treat capacity as unknown rather than an observed count. The
+ * producer (verse/fleet-live-api.ts) and every consumer (the CLI lane-slots
+ * read, the Fleet UI chips) compare against this one constant so the sentinel
+ * cannot drift into a silently wrong "0 slots".
+ */
+export const STALE_STANDING_TICK_REASON = 'No standing tick has reported lanes in the last 10 minutes.';
+
 export interface FleetLaneState {
   lane: FleetEngine;
   /** Slots this lane may use right now. 0 = off. */
@@ -542,6 +554,12 @@ export interface FleetLaneState {
   busy: number;
   /** Why `slots` differs from the lane's default (presence, Leader, budget, grant); null = default. */
   capReason: string | null;
+}
+
+export interface FleetLiveLaneState extends Omit<FleetLaneState, 'slots' | 'busy'> {
+  slots: number | null;
+  busy: number | null;
+  machine?: string;
 }
 
 export interface FleetFunnelStage {
@@ -606,11 +624,22 @@ export interface FleetLiveSummary {
  */
 export type FleetLiveState = 'dark' | 'idle' | 'running' | 'paused' | 'stopped';
 
+/**
+ * Why the standing tick kept a repo out of production. `mirror`/`origin` are
+ * faults (prep failed, no GitHub origin to check the grant against);
+ * `stage`/`hold`/`backpressure` are policy or throttle outcomes. Written into
+ * tick.json by the daemon; absent on records from before the field existed.
+ */
+export type FleetPausedRepoKind = 'mirror' | 'origin' | 'stage' | 'hold' | 'backpressure';
+
+export const FLEET_PAUSED_REPO_KINDS: readonly FleetPausedRepoKind[] = ['mirror', 'origin', 'stage', 'hold', 'backpressure'];
+
 export interface FleetLiveSnapshotV1 {
-  liveJobs?: import('./live-jobs.js').LiveJobsReport;
+  liveJobs?: LiveJobsReport;
+  source?: FleetReplicaSource;
   v: 1;
   generatedAt: string;
-  state: FleetLiveState;
+  state: FleetLiveState | null;
   stateReason: string | null;
   /** When the fleet last did anything; null = never / unknown. */
   lastActivityAt: string | null;
@@ -634,7 +663,7 @@ export interface FleetLiveSnapshotV1 {
   summary: FleetLiveSummary;
   /** Short commit of the build serving this view; null/absent = unknown. */
   commit?: string | null;
-  lanes: FleetLaneState[];
+  lanes: FleetLiveLaneState[];
   /** Live runs plus the last 12 h (Swimlane), newest first. */
   runs: FleetLiveRun[];
   funnel: FleetGateFunnel | null;
@@ -647,6 +676,15 @@ export interface FleetLiveSnapshotV1 {
    * absent from a snapshot served by an older build.
    */
   mirrors?: FleetMirrorSummary | null;
+  /**
+   * The repos the last fresh standing tick paused, with the tick's own reason
+   * ("Its mirror is not current (…)", "On quarantine: …", "not in the grant's
+   * current rollout stage"…). `repo` is nameWithOwner when known, else the
+   * enrolled directory's name — the same label the runtime journal uses.
+   * `null` = no fresh standing tick to report (unknown is never "none");
+   * absent from a snapshot served by an older build.
+   */
+  pausedRepos?: { repo: string; reason: string; kind?: FleetPausedRepoKind }[] | null;
 }
 
 /** Enrolled fleet mirror clones, apart from Mason's repos (FleetLiveSnapshotV1.mirrors). */

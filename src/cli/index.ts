@@ -2121,6 +2121,22 @@ async function main(): Promise<void> {
     }
   }
 
+  // Anonymous install / weekly-active ping (docs/TELEMETRY.md). Fire-and-forget:
+  // at most one request per week, opt out with ASHLR_TELEMETRY=0 or DO_NOT_TRACK=1.
+  if (cmd !== '--ashlr-handshake') {
+    void (async () => {
+      let version = process.env.ASHLR_VERSION;
+      if (!version) {
+        try {
+          const { createRequire } = await import('node:module');
+          version = (createRequire(import.meta.url)('../../package.json') as { version: string }).version;
+        } catch { version = 'unknown'; }
+      }
+      const { maybeSendUsagePing } = await import('../core/metrics/usage-ping.js');
+      await maybeSendUsagePing('phantom', version);
+    })().catch(() => undefined);
+  }
+
   try {
     switch (cmd) {
       case 'check': {
@@ -2880,7 +2896,12 @@ async function main(): Promise<void> {
 
       case 'repos': {
         if (wantsHelp(rest)) {
-          printCoreUsage('repos', 'Repository ranking.', [
+          printCoreUsage('repos', 'Ecosystem repository management and allocation.', [
+            ['phm repos list [--json]', 'Show enrollment, grant, health and allocation'],
+            ['phm repos add <repo> [--json]', 'Plan enrollment and standing grant review'],
+            ['phm repos remove <repo> [--json]', 'Plan removal from standing authority'],
+            ['phm repos stage <repo> <propose|merge> [--json]', 'Plan standing grant stage review'],
+            ['phm repos priority <repo> <boost|normal|pause> [--json]', 'Set a scheduling nudge'],
             ['phm repos rank [--json]', 'Rank enrolled repositories'],
             ['phm repos proposals [--json]', 'Read ranking proposals'],
           ]);
@@ -2888,7 +2909,7 @@ async function main(): Promise<void> {
           break;
         }
         const { cmdReposRank } = await import('./repos-rank.js');
-        process.exitCode = cmdReposRank(rest);
+        process.exitCode = await cmdReposRank(rest);
         break;
       }
 
@@ -3215,9 +3236,11 @@ async function main(): Promise<void> {
       case 'settings': {
         if (wantsHelp(rest)) {
           printCoreUsage('settings', 'Desktop and phone app appearance: theme, accent, density, font size.', [
-            ['phm settings appearance [--json]', 'Read the four appearance settings'],
+            ['phm settings appearance [--json]', 'Read the appearance settings'],
             ['phm settings appearance [--theme <t>] [--accent <hex>] [--density <d>] [--font-size <n>] [--json]', 'Change any of them in one write; a running app applies it live'],
             ['phm settings appearance --reset [--json]', 'Back to the defaults'],
+            ['phm settings appearance set --brand <p|ghost> [--json]', 'Choose a built-in sidebar mark'],
+            ['phm settings appearance set --brand-file <path> [--json]', 'Upload an SVG, PNG or WebP sidebar mark'],
           ]);
           process.exitCode = 0;
           break;
@@ -3409,9 +3432,10 @@ async function main(): Promise<void> {
       case 'owner-live': {
         // Why each phone channel is on or off, and the one step that changes it (src/cli/fleet-owner-live.ts).
         const { cmdOwnerLiveStatus, cmdOwnerLiveSwitch } = await import('./fleet-owner-live.js');
+        const ownerLiveUsage = 'usage: phm owner-live status|enable imessage|disable imessage [--json]';
         process.exitCode = rest[0] === 'status' ? await cmdOwnerLiveStatus(rest.slice(1))
           : rest[0] === 'enable' || rest[0] === 'disable' ? await cmdOwnerLiveSwitch(rest)
-          : (console.error('usage: phm owner-live status|enable imessage|disable imessage [--json]'), 2);
+          : (console.error(ownerLiveUsage), 2);
         break;
       }
 

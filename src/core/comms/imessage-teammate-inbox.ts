@@ -10,6 +10,9 @@
  *     <imessageStateDir>/teammates.jsonl, dir 0700, file 0600.
  *   readTeammateTexts(opts)          - unanswered texts, newest last, each with
  *     its age in minutes; malformed lines flag `degraded`, never an error.
+ *     The bounded tail read also reports `skipped` (damaged rows dropped)
+ *     and `windowed` (older records beyond the cap unobserved), so a
+ *     partial read never passes as the store's whole pending set.
  *   markTeammateTextsAnswered(rowids) - append `{answered:<rowid>}` markers to
  *     the same file; readTeammateTexts hides them unless includeAnswered.
  *   senderIdFor(handle)              - `imessage:<sha256-16>`; the raw handle is
@@ -136,14 +139,17 @@ const isTextRow = (r: TeammateRow): r is TextRow =>
 /** Rows are ~200-2500 bytes each; 8 MiB keeps many thousand of the newest. */
 const STORE_READ_BYTES = 8 * 1024 * 1024;
 
-export function readRows(runsDir?: string): { rows: TeammateRow[]; state: TeammateSourceState } {
+export function readRows(runsDir?: string): { rows: TeammateRow[]; state: TeammateSourceState; skipped?: number; windowed?: true } {
   const read = readPrivateFileTailCapped(file(runsDir), STORE_READ_BYTES);
   if (read === null) return { rows: [], state: 'missing' };
   let raw = read.text;
   let degraded = false;
+  let skipped = 0;
   if (read.truncated) {
     // Torn first line is dropped; the newest rows (the only ones rowid
-    // dedupe and unanswered-text reads ever need) live at the tail.
+    // dedupe and unanswered-text reads ever need) live at the tail. The
+    // window itself is reported as `windowed` below — older records were
+    // never observed, so coverage is partial even on a clean tail.
     const firstBreak = raw.indexOf('\n');
     if (firstBreak < 0) degraded = true;
     raw = firstBreak < 0 ? '' : raw.slice(firstBreak + 1);
@@ -156,13 +162,16 @@ export function readRows(runsDir?: string): { rows: TeammateRow[]; state: Teamma
       if (row && typeof row === 'object' && !Array.isArray(row)) {
         const entry = row as TeammateRow;
         if (isTextRow(entry) || validRowid(entry.answered)) rows.push(entry);
-        else degraded = true;
-      } else degraded = true;
+        else { degraded = true; skipped += 1; }
+      } else { degraded = true; skipped += 1; }
     } catch {
       degraded = true;
+      skipped += 1;
     }
   }
-  return { rows, state: degraded ? 'degraded' : 'healthy' };
+  return { rows, state: degraded ? 'degraded' : 'healthy',
+    ...(skipped > 0 ? { skipped } : {}),
+    ...(read.truncated ? { windowed: true as const } : {}) };
 }
 
 function appendLines(lines: string[], runsDir?: string): void {
@@ -199,16 +208,16 @@ export function recordTeammateText(
   }
 }
 
-/** Unanswered teammate texts, newest last. Never throws; missing file is `missing`, bad lines are `degraded`. */
+/** Unanswered teammate texts, newest last. Never throws; missing file is `missing`, bad lines are `degraded`. `skipped` counts the damaged rows the bounded read dropped and `windowed` marks a tail read that left older records unobserved — both absent on a clean, complete read, so `texts` is then the store's whole pending set. */
 export function readTeammateTexts(opts: {
   runsDir?: string;
   sinceMs?: number;
   includeAnswered?: boolean;
   now?: () => number;
-} = {}): { sourceState: TeammateSourceState; texts: TeammateText[] } {
+} = {}): { sourceState: TeammateSourceState; texts: TeammateText[]; skipped?: number; windowed?: true } {
   try {
     const now = opts.now ?? (() => Date.now());
-    const { rows, state } = readRows(opts.runsDir);
+    const { rows, state, skipped, windowed } = readRows(opts.runsDir);
     const answered = new Set<number>();
     for (const r of rows) if (validRowid(r.answered)) answered.add(r.answered);
     const texts: TeammateText[] = [];
@@ -223,7 +232,9 @@ export function readTeammateTexts(opts: {
       });
     }
     texts.sort((a, b) => Date.parse(a.at) - Date.parse(b.at) || a.rowid - b.rowid);
-    return { sourceState: state, texts };
+    return { sourceState: state, texts,
+      ...(skipped !== undefined ? { skipped } : {}),
+      ...(windowed !== undefined ? { windowed } : {}) };
   } catch {
     return { sourceState: 'degraded', texts: [] };
   }

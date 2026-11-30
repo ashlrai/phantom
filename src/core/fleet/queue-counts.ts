@@ -2,7 +2,7 @@ import { join } from 'node:path';
 import { getFleetLaneSnapshot } from './lane-console.js';
 import { readFleetQueue, readSourceEnds } from './runs-parked-queue.js';
 
-export interface LaneQueueCountsRow {
+interface LaneQueueCountsRow {
   lane: string;
   /** READY rows queued for the lane; null when ready.tsv was unreadable. */
   ready: number | null;
@@ -20,9 +20,9 @@ export interface LaneQueueCountsRow {
   stale: number | null;
 }
 
-export type QueueCountsSourceState = 'healthy' | 'missing' | 'degraded' | 'unavailable';
+type QueueCountsSourceState = 'healthy' | 'missing' | 'degraded' | 'unavailable';
 
-export interface LaneQueueCountsReport {
+interface LaneQueueCountsReport {
   schema: 'fleet.queue-counts.v1';
   generatedAt: string;
   windowMinutes: 60;
@@ -37,7 +37,7 @@ export interface LaneQueueCountsReport {
   lanes: LaneQueueCountsRow[];
 }
 
-const sum = (rows: readonly LaneQueueCountsRow[], key: 'ready' | 'parked' | 'running' | 'merges' | 'stale'): number =>
+const sum = (rows: readonly LaneQueueCountsRow[], key: 'parked' | 'running' | 'merges' | 'stale'): number =>
   rows.reduce((total, row) => total + (row[key] ?? 0), 0);
 
 const rankReasons = (counts: ReadonlyMap<string, number>) => [...counts]
@@ -45,7 +45,7 @@ const rankReasons = (counts: ReadonlyMap<string, number>) => [...counts]
   .sort((a, b) => b.count - a.count || a.reason.localeCompare(b.reason));
 
 /** Per-end bound on the metrics ledger read; the two windows can overlap on smaller files. */
-export const QUEUE_COUNTS_LEDGER_BYTES = 2 * 1024 * 1024;
+const QUEUE_COUNTS_LEDGER_BYTES = 2 * 1024 * 1024;
 
 /** Queue-arrival event spellings in metrics/jobs.jsonl — dispatchd writes `enqueue`; `queued` is the older alias. */
 const ARRIVAL_EVENTS = new Set(['enqueue', 'queued']);
@@ -57,8 +57,9 @@ const MEMBER_RETRY_OUTCOMES = new Set(['failed', 'deferred', 'unreported']);
 /**
  * Per-lane ready / parked / running counts plus actual merges in the trailing
  * hour. Composes the existing readers so every count keeps their rules:
- * rows without a pool are dropped, rows without a usable timestamp never count
- * as merges, and duplicate merge events fold by PR, then job. Read-only.
+ * lane-open READY jobs count toward the fleet total only, rows without a usable
+ * timestamp never count as merges, and duplicate merge events fold by PR,
+ * then job. Read-only.
  */
 export async function getLaneQueueCounts(
   opts: { runsDir: string; now?: () => Date; ledgerBytes?: number },
@@ -73,10 +74,11 @@ export async function getLaneQueueCounts(
     } }),
     getFleetLaneSnapshot({
       queueDir, now: () => at, mergeWindowMs: 3_600_000, usageLogPaths: [], budgetsDir: join(queueDir, 'budgets'),
+      ledgerBytes: opts.ledgerBytes,
     }),
     readSourceEnds(join(opts.runsDir, 'metrics', 'jobs.jsonl'), opts.ledgerBytes ?? QUEUE_COUNTS_LEDGER_BYTES),
   ]);
-  // Queue marks per job in ledger order. dispatchd emits `enqueue` once per
+  // Queue marks per job, collected in ledger order. dispatchd emits `enqueue` once per
   // job (its .enqueued receipt), so a re-queued job's current wait starts at
   // its latest re-arrival — a launch_failed retry, a retried task_outcome or
   // a fresh enqueue — not its first-ever enqueue. A departure clears the
@@ -85,7 +87,7 @@ export async function getLaneQueueCounts(
   // requeues (deferred launches, released batches, spawn failures) leave no
   // row, so a job whose last mark is a departure has unknown wait and the
   // lane reports null rather than a fabricated one.
-  const marks = new Map<string, { at: number; entry: boolean; restart: boolean }[]>();
+  const marks = new Map<string, { at: number | null; entry: boolean; restart: boolean }[]>();
   for (const line of metrics.text.split('\n')) {
     let row: Record<string, unknown>;
     try {
@@ -105,22 +107,31 @@ export async function getLaneQueueCounts(
     const id = row.job ?? row.job_id ?? row.jobId ?? row.id;
     const raw = row.ts ?? row.timestamp ?? row.at ?? row.time ?? row.mergedAt ?? row.closedAt ?? row.recordedAt ?? row.updatedAt;
     const time = typeof raw === 'string' ? Date.parse(raw) : NaN;
-    if (typeof id !== 'string' || !Number.isFinite(time) || time > at.getTime()) continue;
+    if (typeof id !== 'string' || time > at.getTime()) continue;
+    const recordedAt = Number.isFinite(time) ? time : null;
+    // A departure or retry invalidates the previous dwell even when its own
+    // time is unknown. An ordinary enqueue without a timestamp adds no evidence.
+    if (recordedAt === null && mark.entry && !mark.restart) continue;
     const list = marks.get(id) ?? [];
-    list.push({ at: time, ...mark });
+    list.push({ at: recordedAt, ...mark });
     marks.set(id, list);
   }
   /** Current queue-dwell start for one job: the first entry mark after its last departure. */
   const arrivalOf = (id: string): number | null => {
     let arrival: number | null = null;
-    for (const mark of marks.get(id) ?? []) {
+    // A late receipt can describe an older dwell. Stable sorting keeps ledger
+    // order for transitions recorded at the same timestamp.
+    const ordered = marks.get(id)?.sort((a, b) => (a.at ?? Number.MAX_SAFE_INTEGER) - (b.at ?? Number.MAX_SAFE_INTEGER)) ?? [];
+    for (const mark of ordered) {
       if (!mark.entry) arrival = null;
       else if (mark.restart || arrival === null) arrival = mark.at;
     }
     return arrival;
   };
   const byLane = new Map(queue.byLane.map(row => [row.lane, row]));
-  const readyKnown = queue.sources.ready !== 'missing';
+  // The queue health projection distinguishes an unreadable file from a
+  // readable file with malformed rows and usable partial observations.
+  const readyKnown = typeof queue.health?.counts.ready === 'number';
   // Budget- and hold-only lanes carry no queue activity; leave them out.
   const lanes = new Set([
     ...byLane.keys(),
@@ -161,13 +172,21 @@ export async function getLaneQueueCounts(
   for (const row of rows) for (const r of row.blockedReasons) totalReasons.set(r.reason, (totalReasons.get(r.reason) ?? 0) + r.count);
   const runningState: QueueCountsSourceState = snapshot.sources.queueState.state === 'healthy' || snapshot.sources.queue.state === 'healthy'
     ? 'healthy' : snapshot.sources.queueState.state === 'degraded' || snapshot.sources.queue.state === 'degraded' ? 'degraded' : 'missing';
-  const sources = { ready: queue.sources.ready, running: runningState, ledger: snapshot.sources.ledger.state };
+  // The merge ledger's file state can be degraded (a truncated tail) while
+  // the merge window itself is still fully observed; the report's ledger
+  // source answers whether merge counts are complete, not whether every
+  // byte was read.
+  const ledgerState: QueueCountsSourceState = snapshot.sources.ledger.mergeWindow === 'complete' ? 'healthy'
+    : snapshot.sources.ledger.mergeWindow === 'partial' ? 'degraded' : 'missing';
+  const sources = { ready: queue.sources.ready, running: runningState, ledger: ledgerState };
   const notes: string[] = [];
   const say = (what: string, state: QueueCountsSourceState, effect: string) => {
     if (state === 'missing') notes.push(`${what} not found: ${effect}.`);
     else if (state === 'degraded' || state === 'unavailable') notes.push(`${what} is unreadable or has malformed rows: ${effect}.`);
   };
-  say('queue/ready.tsv', sources.ready, 'ready, parked and blocked reasons are unknown');
+  say('queue/ready.tsv', sources.ready, readyKnown
+    ? 'ready, parked and blocked reasons may be incomplete'
+    : 'ready, parked and blocked reasons are unknown');
   say('queue state (queue.v1.json)', sources.running, 'running counts are unknown');
   say('merge ledger (jobs.jsonl)', sources.ledger, 'merges are unknown');
   say('metrics/jobs.jsonl', metrics.state, 'oldest waits are unknown');
@@ -176,10 +195,10 @@ export async function getLaneQueueCounts(
     generatedAt: at.toISOString(),
     windowMinutes: 60,
     totals: {
-      ready: readyKnown ? sum(rows, 'ready') : null,
+      ready: queue.health?.counts.ready ?? null,
       parked: readyKnown ? sum(rows, 'parked') : null,
       running: (snapshot.sources.queueState.state === 'healthy' || snapshot.sources.queue.state === 'healthy') && rows.every(r => r.running !== null) ? sum(rows, 'running') : null,
-      merges: snapshot.sources.ledger.state === 'healthy' && rows.every(r => r.merges !== null) ? sum(rows, 'merges') : null,
+      merges: ledgerState === 'healthy' && rows.every(r => r.merges !== null) ? sum(rows, 'merges') : null,
       blockedReasons: rankReasons(totalReasons),
       stale: readyKnown ? sum(rows, 'stale') : null,
     },

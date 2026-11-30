@@ -68,11 +68,11 @@ describe('readLeaderReplies', () => {
   });
   afterEach(async () => { vi.unstubAllEnvs(); vi.restoreAllMocks(); await rm(dir, { recursive: true, force: true }); });
 
-  it('reads only the last 200 KB of a large plan log', async () => {
+  it('reads only the last 200 KB of a large plan log and reports the window', async () => {
     const filler = `## 2026-11-16 ~08:00 ET\n${'- plan note\n'.repeat(Math.ceil(LEADER_REPLIES_TAIL_BYTES / 12) + 100)}`;
     await writeFile(plan, pass('07:00', '"Too old to read."') + filler + pass('10:00', '"Newest."'));
     const result = await readLeaderReplies({ planLog: plan });
-    expect(result).toMatchObject({ schema: 'leader.replies.v1', version: 1, sourceState: 'healthy' });
+    expect(result).toMatchObject({ schema: 'leader.replies.v1', version: 1, sourceState: 'healthy', windowed: true });
     expect(result.replies).toEqual([{ at: '2026-11-17 10:00', text: 'Newest.', source: 'plan-log' }]);
   });
 
@@ -103,6 +103,31 @@ describe('readLeaderReplies', () => {
     expect(result).toMatchObject({ schema: 'leader.replies.v1', version: 1, sourceState: 'healthy' });
     expect(result.replies).toEqual([{ at: 'unknown', text: 'No clock here.', source: 'plan-log' }, { at: '2026-11-17 09:00', text: 'Queue is moving.', source: 'plan-log' }]);
     expect(result.entries.map((entry: { at: string }) => entry.at)).toEqual(['2026-11-17 09:00']);
+  }, 60_000);
+
+  it('frames the replies read as bounded untrusted data with --frame', async () => {
+    await writeFile(plan, pass('09:00', '"Queue is moving."'));
+    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    const { runLeaderCli } = await import('../src/cli/leader.js');
+    // --json carries the frame as `framed` beside the full report.
+    expect(await runLeaderCli(['replies', '--json', '--frame', 'claude', '--file', plan])).toBe(0);
+    const framedJson = JSON.parse(String(log.mock.calls.at(-1)![0]));
+    expect(framedJson.framed).toContain('BEGIN UNTRUSTED OWNER THREAD');
+    expect(framedJson.framed).toContain('Queue is moving.');
+    expect(framedJson.framed).toContain('END UNTRUSTED OWNER THREAD');
+    expect(framedJson.entries).toHaveLength(1);
+    // Human output is the bare frame, not a JSON envelope.
+    log.mockClear();
+    expect(await runLeaderCli(['replies', '--frame', 'grok', '--file', plan])).toBe(0);
+    const framedText = String(log.mock.calls.at(-1)![0]);
+    expect(framedText.startsWith('BEGIN UNTRUSTED OWNER THREAD')).toBe(true);
+    expect(framedText).toContain('Queue is moving.');
+    expect(framedText).toContain('END UNTRUSTED OWNER THREAD');
+    // A missing or unknown cli is a usage error; `replies sync` writes, so it takes none.
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    expect(await runLeaderCli(['replies', '--frame'])).toBe(2);
+    expect(await runLeaderCli(['replies', '--frame', 'gemini', '--file', plan])).toBe(2);
+    expect(await runLeaderCli(['replies', 'sync', '--frame', 'claude'])).toBe(2);
   }, 60_000);
 
   it('serves the same report to the Home cards, read only', async () => {

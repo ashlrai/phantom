@@ -4,8 +4,8 @@
  * empty temp home. No real home, no network, no real bridge.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import {
@@ -139,6 +139,17 @@ describe('buildChannelsOverview', () => {
     expect(row.next).not.toContain('/Users/someone');
   });
 
+  it('a paused email-drop config is failing with the pause as the reason, never connected', () => {
+    const facts = connectedFacts();
+    facts.status.channels[0] = statusRow('email', {
+      credential: 'file', paired: true, ready: false, paused: true,
+      next: 'the saved email-drop config sets "enabled": false — polling is paused; set "enabled": true to resume',
+    });
+    const row = byChannel(buildChannelsOverview(facts).channels)['email']!;
+    expect(row).toMatchObject({ state: 'failing', reason: 'email-drop polling is paused (enabled:false)' });
+    expect(row.next).toContain('enabled');
+  });
+
   it('none set up: every remote channel says how to start; built-ins stay connected', () => {
     const facts = connectedFacts();
     facts.status.channels = [
@@ -216,6 +227,87 @@ describe('buildChannelsOverview', () => {
     const row = byChannel(buildChannelsOverview(facts).channels)['imessage']!;
     expect(row).toMatchObject({ state: 'unknown', reason: 'imessage bridge process liveness unverifiable' });
   });
+
+  it('marks 24 h inbox counts as floors when the truncated tail cannot reach back a day', () => {
+    const facts = connectedFacts();
+    facts.inboxTailTruncated = true;
+    // Every retained entry sits inside 24 h, so unobserved older entries
+    // could too — each inbox-derived count is a proven floor.
+    facts.inbox = [
+      { at: inboxAt(1), source: 'telegram' },
+      { at: inboxAt(2), source: 'telegram' },
+      { at: inboxAt(3), source: 'email' },
+    ];
+    const by = byChannel(buildChannelsOverview(facts).channels);
+    expect(by['telegram']).toMatchObject({ messages24h: 2, messages24hFloor: true });
+    expect(by['email']).toMatchObject({ messages24h: 1, messages24hFloor: true });
+    expect(by['desktop']).toMatchObject({ messages24h: 0, messages24hFloor: true });
+    // Slack and iMessage count their own relay stores — never floored by the inbox tail.
+    expect(by['slack']!.messages24h).toBe(2);
+    expect(by['slack']!.messages24hFloor).toBeUndefined();
+    expect(by['imessage']!.messages24hFloor).toBeUndefined();
+  });
+
+  it('keeps 24 h counts exact when the truncated tail still spans the whole day', () => {
+    const facts = connectedFacts();
+    facts.inboxTailTruncated = true;
+    // The oldest retained row (last, newest-first order) already predates the
+    // 24 h window, so no cut entry can land inside it — the count stays exact.
+    facts.inbox = [
+      { at: inboxAt(1), source: 'telegram' },
+      { at: inboxAt(30), source: 'Phantom desktop' },
+    ];
+    const by = byChannel(buildChannelsOverview(facts).channels);
+    expect(by['telegram']).toMatchObject({ messages24h: 1 });
+    expect(by['telegram']!.messages24hFloor).toBeUndefined();
+    expect(by['desktop']!.messages24hFloor).toBeUndefined();
+  });
+
+  it('never marks a floor on an unreadable inbox — unknown stays unknown', () => {
+    const facts = connectedFacts();
+    facts.inbox = null;
+    facts.inboxTailTruncated = true;
+    const by = byChannel(buildChannelsOverview(facts).channels);
+    expect(by['telegram']).toMatchObject({ messages24h: 'unknown' });
+    expect(by['telegram']!.messages24hFloor).toBeUndefined();
+  });
+
+  it('merges owner-thread delivery receipts into last outbound: newest proven wins, receipt-less channels stay unknown', () => {
+    const facts = connectedFacts();
+    facts.outboundAt = {
+      email: hoursAgo(1), telegram: hoursAgo(2), desktop: hoursAgo(5),
+      slack: hoursAgo(0.25), imessage: hoursAgo(5),
+    };
+    const by = byChannel(buildChannelsOverview(facts).channels);
+    expect(by['email']!.lastOutboundAt).toBe(hoursAgo(1));
+    expect(by['telegram']!.lastOutboundAt).toBe(hoursAgo(2));
+    expect(by['desktop']!.lastOutboundAt).toBe(hoursAgo(5));
+    // The receipt is newer than the dedicated reply store's hoursAgo(0.5).
+    expect(by['slack']!.lastOutboundAt).toBe(hoursAgo(0.25));
+    // The dedicated reply store's hoursAgo(3) is newer than the receipt's hoursAgo(5).
+    expect(by['imessage']!.lastOutboundAt).toBe(hoursAgo(3));
+    // No owner-channel receipts exist for these — honest unknown, never a guess.
+    for (const channel of ['mobile', 'page', 'cli'] as const) {
+      expect(by[channel]!.lastOutboundAt).toBe('unknown');
+    }
+  });
+
+  it('a proven receipt fills an unreadable or empty dedicated reply store', () => {
+    const facts = connectedFacts();
+    facts.relay.slack = { inbound: 'unknown', replies: 'unknown' };
+    facts.relay.imessage = { inbound: [hoursAgo(4)], replies: [] };
+    facts.outboundAt = { slack: hoursAgo(1), imessage: hoursAgo(2) };
+    const by = byChannel(buildChannelsOverview(facts).channels);
+    expect(by['slack']!.lastOutboundAt).toBe(hoursAgo(1));
+    expect(by['imessage']!.lastOutboundAt).toBe(hoursAgo(2));
+    // Without a receipt, an unreadable store still reads unknown and an empty
+    // one still reads "never sent" — the receipt adds proof, it never invents it.
+    const bare = connectedFacts();
+    bare.relay.slack = { inbound: 'unknown', replies: 'unknown' };
+    const bareBy = byChannel(buildChannelsOverview(bare).channels);
+    expect(bareBy['slack']!.lastOutboundAt).toBe('unknown');
+    expect(bareBy['imessage']!.lastOutboundAt).toBe(hoursAgo(3));
+  });
 });
 
 describe('phm channels (overview CLI)', () => {
@@ -288,6 +380,45 @@ describe('default reader', () => {
     expect(view.channels).toHaveLength(8);
   });
 
+  it('folds the owner-thread delivery journal into last outbound per channel', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'channels-overview-'));
+    roots.push(root);
+    const runsDir = join(root, '.ashlr-runs');
+    mkdirSync(join(runsDir, 'leader'), { recursive: true });
+    writeFileSync(join(runsDir, 'leader', 'delivery-receipts.jsonl'), [
+      { messageId: 'm1', channel: 'telegram', state: 'delivered', at: hoursAgo(2) },
+      // A newer failed attempt never claims the outbound time.
+      { messageId: 'm1', channel: 'telegram', state: 'failed', at: hoursAgo(0.5) },
+      { messageId: 'm1', channel: 'desktop', state: 'delivered', at: hoursAgo(5) },
+      { messageId: 'm1', channel: 'email', state: 'delivered', at: hoursAgo(1) },
+      { messageId: 'm1', channel: 'slack', state: 'delivered', at: hoursAgo(4) },
+      { messageId: 'm1', channel: 'imessage', state: 'delivered', at: hoursAgo(3) },
+      // Off-contract channel name: the writer only ever emits owner channels.
+      { messageId: 'm1', channel: 'mobile', state: 'delivered', at: hoursAgo(0.1) },
+    ].map((r) => JSON.stringify(r)).join('\n') + '\n');
+    const source = (name: string): ChannelSource => ({
+      configMissing: () => [`${name} config`],
+      processAlive: () => false,
+      inbound: () => [],
+      replies: () => [],
+    });
+    const reader = createDefaultChannelsReader({
+      cfg: {} as never, homeDir: root, runsDir, env: {}, now: () => NOW,
+      sources: { slack: source('slack'), imessage: source('imessage') },
+      mobileDevices: () => 0,
+    });
+    const by = byChannel(buildChannelsOverview(await reader()).channels);
+    expect(by['telegram']!.lastOutboundAt).toBe(hoursAgo(2));
+    expect(by['desktop']!.lastOutboundAt).toBe(hoursAgo(5));
+    expect(by['email']!.lastOutboundAt).toBe(hoursAgo(1));
+    // The dedicated reply stores read empty, so the receipt is the proven outbound.
+    expect(by['slack']!.lastOutboundAt).toBe(hoursAgo(4));
+    expect(by['imessage']!.lastOutboundAt).toBe(hoursAgo(3));
+    for (const channel of ['mobile', 'page', 'cli'] as const) {
+      expect(by[channel]!.lastOutboundAt).toBe('unknown');
+    }
+  });
+
   it('propagates an unreadable pairing store as unknown verified senders', async () => {
     const root = mkdtempSync(join(tmpdir(), 'channels-overview-'));
     roots.push(root);
@@ -310,5 +441,99 @@ describe('default reader', () => {
     const by = byChannel(view.channels);
     expect(by['telegram']!.verifiedSenders).toBe('unknown');
     expect(by['email']!.verifiedSenders).toBe('unknown');
+  });
+
+  it('counts every allowlisted iMessage sender, not just the handle', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'channels-overview-'));
+    roots.push(root);
+    const source = (name: string): ChannelSource => ({
+      configMissing: () => [`${name} config`],
+      processAlive: () => false,
+      inbound: () => [],
+      replies: () => [],
+    });
+    const reader = createDefaultChannelsReader({
+      cfg: {
+        comms: {
+          enabled: true,
+          imessageHandle: '+15550001111',
+          imessageAllow: ['+15550001111', '+15550002222', '+15550003333', '+15550002222'],
+        },
+      } as never,
+      homeDir: root, runsDir: join(root, '.ashlr-runs'), env: {}, now: () => NOW,
+      sources: { slack: source('slack'), imessage: source('imessage') },
+      mobileDevices: () => 0,
+    });
+    const view = buildChannelsOverview(await reader());
+    expect(byChannel(view.channels)['imessage']!.verifiedSenders).toBe(3);
+  });
+
+  it('flags floored 24 h counts end-to-end when MASON-INBOX exceeds the bounded tail', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'channels-overview-'));
+    roots.push(root);
+    const runsDir = join(root, '.ashlr-runs');
+    mkdirSync(join(runsDir, 'leader'), { recursive: true });
+    // Well over the 256 KiB tail bound, all inside 24 h — the retained window
+    // cannot prove it saw every in-window entry, so counts are floors.
+    const entry = (i: number): string =>
+      `${NOW.toISOString()} [src:telegram id:tg-${i}] status ping ${'x'.repeat(700)}`;
+    writeFileSync(join(runsDir, 'leader', 'MASON-INBOX.md'), `\n${Array.from({ length: 400 }, (_, i) => entry(i)).join('\n')}\n`);
+    const source = (name: string): ChannelSource => ({
+      configMissing: () => [`${name} config`],
+      processAlive: () => false,
+      inbound: () => [],
+      replies: () => [],
+    });
+    const reader = createDefaultChannelsReader({
+      cfg: {} as never, homeDir: root, runsDir, env: {}, now: () => NOW,
+      sources: { slack: source('slack'), imessage: source('imessage') },
+      mobileDevices: () => 0,
+    });
+    const facts = await reader();
+    expect(facts.inboxTailTruncated).toBe(true);
+    expect(facts.status.inboxTailTruncated).toBe(true);
+    const telegram = facts.status.channels.find((c) => c.kind === 'telegram')!;
+    expect(telegram.received).toBeGreaterThan(0);
+    const by = byChannel(buildChannelsOverview(facts).channels);
+    expect(by['telegram']!.messages24hFloor).toBe(true);
+    expect(typeof by['telegram']!.messages24h).toBe('number');
+    expect(by['slack']!.messages24hFloor).toBeUndefined();
+  });
+
+  it('reports config-derived facts as unknown when the main config cannot be read', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'channels-overview-'));
+    roots.push(root);
+    // loadConfigReadOnlyStrict resolves ~/.ashlr/config.json under the isolated
+    // worker HOME; snapshot whatever is there and restore it afterwards.
+    const configPath = join(homedir(), '.ashlr', 'config.json');
+    const prior = existsSync(configPath) ? readFileSync(configPath, 'utf8') : null;
+    mkdirSync(join(homedir(), '.ashlr'), { recursive: true });
+    writeFileSync(configPath, '{broken');
+    try {
+      const source = (name: string): ChannelSource => ({
+        configMissing: () => [`${name} config`],
+        processAlive: () => false,
+        inbound: () => [],
+        replies: () => [],
+      });
+      const reader = createDefaultChannelsReader({
+        homeDir: root, runsDir: join(root, '.ashlr-runs'), env: {}, now: () => NOW,
+        sources: { slack: source('slack'), imessage: source('imessage') },
+        mobileDevices: () => 0,
+      });
+      const view = buildChannelsOverview(await reader());
+      const by = byChannel(view.channels);
+      // The allowlist is unprovable — never a guessed 0.
+      expect(by['imessage']!.verifiedSenders).toBe('unknown');
+      // Telegram's configured flag comes from the same unreadable config, so
+      // "not set up" would be a guess; it must read unknown instead.
+      expect(by['telegram']).toMatchObject({ state: 'unknown', reason: 'the main config could not be read' });
+      expect(by['telegram']!.next).toContain('config.json');
+      // Stores independent of the main config still report measured values.
+      expect(by['mobile']!.verifiedSenders).toBe(0);
+    } finally {
+      if (prior === null) rmSync(configPath, { force: true });
+      else writeFileSync(configPath, prior);
+    }
   });
 });

@@ -1,4 +1,6 @@
 import { readFile } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { queueReportFromText } from '../core/queue-metrics.js';
 import { readQueueVisits } from '../core/queue/journal.js';
 import { estimateQueueStats } from '../core/queue/stats.js';
@@ -137,16 +139,31 @@ export async function cmdQueue(args: string[]): Promise<number> {
   if (args.length === 0 || args.includes('--help') || args.includes('-h')) { console.log(HELP); return 0; }
   if (args[0] === 'stuck') {
     if (args.slice(1).some(arg => arg !== '--json')) { console.error(HELP); return 2; }
+    const jsonOut = args.includes('--json');
+    // The same runs-root default readStuckQueue applies, resolved once so a
+    // failed read can name the exact queue file it probed — the same honesty
+    // phm fleet unfed gives a missing status.json.
+    const root = process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+    const queuePath = join(root, 'queue', 'router-queue.md');
     try {
-      const report = await (await import('../core/queue/stuck.js')).readStuckQueue();
-      if (args.includes('--json')) console.log(JSON.stringify(report));
+      const { readStuckQueue } = await import('../core/queue/stuck.js');
+      const report = await readStuckQueue(root);
+      if (jsonOut) console.log(JSON.stringify(report));
       else {
         if (!report.eventsAvailable) console.log('Dispatch events unavailable; launches may be missing.');
         if (!report.jobs.length) console.log('No waiting jobs found.');
         for (const job of report.jobs) console.log(`${job.id} · ${job.age_s === undefined ? 'age unknown' : `${job.age_s} seconds`}`);
       }
       return 0;
-    } catch { console.error('Queue unavailable.'); return 1; }
+    } catch (error) {
+      const missing = (error as NodeJS.ErrnoException | null)?.code === 'ENOENT';
+      const message = missing
+        ? `No dispatcher queue at ${queuePath}: this machine has no fleet router-queue.md. phm queue stuck reads the local dispatcher's queue — run it on a node running the fleet, or set ASHLR_RUNS_DIR to a runs root that has one.`
+        : `Cannot read the dispatcher queue at ${queuePath}: the file exists but cannot be read.`;
+      if (jsonOut) console.log(JSON.stringify({ error: message }));
+      else console.error(message);
+      return 1;
+    }
   }
   if (args[0] === 'stats') return cmdQueueStats(args);
   if (args[0] === 'report') return cmdQueueReport(args);

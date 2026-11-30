@@ -67,12 +67,46 @@ it('links jobs from the inbox order trace and reports their state', async () => 
   expect(thread.items[0]).toMatchObject({ channel: 'telegram', also_on: ['slack'], state: 'RUNNING', job_ids: ['RQ-ONE'] });
 });
 
+it('keeps jobs and skips the unknown gap when the trace inbox read was only tail-truncated', async () => {
+  const f = fixture();
+  const dir = join(f.runsDir, 'leader'); mkdirSync(dir, { recursive: true });
+  const iso = new Date(NOW - 300_000).toISOString();
+  writeFileSync(join(dir, 'MASON-INBOX.md'), `${iso} [src:telegram id:abc123] Fix the login page\n`);
+  const [entry] = (await import('../src/core/fleet/mason-inbox.js')).parseInbox(`${iso} [src:telegram id:abc123] Fix the login page\n`);
+  // degraded + inboxTailTruncated is bounded coverage, not a failed read: the
+  // observed order still attaches its job and no "could not be read" gap fires.
+  const trace = async (): Promise<OrderTraceV1> => ({
+    ...(await noTrace()),
+    sources: { inbox: 'degraded', prompts: 'healthy', publishes: 'healthy', queue: 'healthy' },
+    inboxTailTruncated: true,
+    orders: [{ at: entry!.at, source: entry!.source, key: 'k', jobs: [{ id: 'RQ-ONE', lane: null, state: 'launched', url: null }] }],
+  });
+  const thread = await readMasonThread({ runsDir: f.runsDir, busRoot: join(f.runsDir, 'bus'), owner: f.owner, sinceMs: NOW - 86_400_000, now: NOW, trace });
+  expect(thread.items[0]).toMatchObject({ job_ids: ['RQ-ONE'] });
+  expect(thread.gaps.join(' ')).not.toContain('could not be read');
+});
+
 it('says unknown when the stores cannot be read', async () => {
   const f = fixture();
   const dir = join(f.runsDir, 'leader'); mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, 'owner-thread.json'), 'not json');
   const thread = await f.read();
   expect(thread.gaps.join(' ')).toContain('Owner thread could not be read');
+});
+
+it('names the bounded tail read when the shared inbox exceeds it', async () => {
+  const f = fixture();
+  const dir = join(f.runsDir, 'leader'); mkdirSync(dir, { recursive: true });
+  const iso = new Date(NOW - 300_000).toISOString();
+  // The older entry sits beyond the 256 KiB tail: the thread covers only the
+  // observed window and says so in gaps rather than reading as complete.
+  writeFileSync(join(dir, 'MASON-INBOX.md'),
+    `${iso} [src:telegram id:ancient1] ancient note beyond the tail\n` +
+    'x'.repeat(256 * 1024) + '\n' +
+    `${new Date(NOW - 200_000).toISOString()} [src:telegram id:recent1] recent note inside the tail\n`);
+  const thread = await f.read();
+  expect(thread.gaps.join(' ')).toContain('bounded tail read');
+  expect(thread.items.map(i => i.text)).toEqual(['recent note inside the tail']);
 });
 
 it('keeps only the [since, before) window across owner and inbox sightings', async () => {
@@ -202,4 +236,34 @@ it('parses --channel, --direction and --contains on the thread command and refus
   expect(await cmdMason(['thread', '--direction', 'sideways'], deps)).toBe(2);
   expect(await cmdMason(['thread', '--contains', '   '], deps)).toBe(2);
   expect(await cmdMason(['thread', '--contains', '--json'], deps)).toBe(2);
+});
+
+it('frames the thread as bounded untrusted data with --frame and refuses a bad cli', async () => {
+  const f = fixture();
+  await f.inbound('imessage', 'key-frame-1', 'frame this note', NOW - 300_000);
+  const deps = { runsDir: f.runsDir, busRoot: join(f.runsDir, 'bus'), owner: f.owner, now: NOW, trace: noTrace };
+  const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  // An explicit --since keeps the read inside the fixture window whatever the real clock says.
+  const since = '--since', at = '2026-11-18T00:00:00.000Z';
+  // --json carries the frame as `framed` beside the full thread.
+  expect(await cmdMason(['thread', '--json', since, at, '--frame', 'claude'], deps)).toBe(0);
+  const framedJson = JSON.parse(String(log.mock.calls.at(-1)?.[0]));
+  expect(framedJson.framed).toContain('BEGIN UNTRUSTED OWNER THREAD');
+  expect(framedJson.framed).toContain('Mason via imessage');
+  expect(framedJson.framed).toContain('frame this note');
+  expect(framedJson.framed).toContain('END UNTRUSTED OWNER THREAD');
+  expect(framedJson.items.map((i: { text: string }) => i.text)).toEqual(['frame this note']);
+  // Human output is the bare frame, not a JSON envelope.
+  log.mockClear();
+  expect(await cmdMason(['thread', since, at, '--frame', 'grok'], deps)).toBe(0);
+  const framedText = String(log.mock.calls.at(-1)?.[0]);
+  expect(framedText).toContain('BEGIN UNTRUSTED OWNER THREAD');
+  expect(framedText).toContain('frame this note');
+  expect(framedText).toContain('END UNTRUSTED OWNER THREAD');
+  expect(framedText.startsWith('BEGIN UNTRUSTED OWNER THREAD')).toBe(true);
+  // A missing or unknown cli is a usage error.
+  expect(await cmdMason(['thread', '--frame', 'gemini'], deps)).toBe(2);
+  expect(await cmdMason(['thread', '--frame'], deps)).toBe(2);
+  expect(await cmdMason(['thread', '--frame', '--json'], deps)).toBe(2);
 });

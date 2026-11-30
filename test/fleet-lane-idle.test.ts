@@ -69,14 +69,23 @@ it('handles pauses, closed admission without a gate reason, and an empty fleet',
   expect(explainIdleLanes({ lanes: {} })).toEqual([]);
 });
 
-it('rejects invalid or missing status without echoing its contents or reader errors', async () => {
+it('classifies invalid status without echoing its contents or reader errors', async () => {
   const output = vi.spyOn(console, 'log').mockImplementation(() => undefined);
   for (const data of ['private broken json', '{}', JSON.stringify({ lanes: { bad: lane({ running: -1 }) } })]) {
-    expect(await cmdFleetLaneIdle(['--json'], async () => data)).toBe(1);
-    expect(JSON.parse(output.mock.calls.at(-1)![0]).error).toBe('Queue status unavailable or invalid.');
+    expect(await cmdFleetLaneIdle(['--json'], async () => data)).toBe(2);
+    expect(JSON.parse(output.mock.calls.at(-1)![0]).error).toContain('is not a valid dispatchd status document');
   }
-  expect(await cmdFleetLaneIdle([], async () => { throw new Error('private path'); })).toBe(1);
+  expect(await cmdFleetLaneIdle([], async () => { throw new Error('private path'); })).toBe(2);
   expect(output.mock.calls.at(-1)![0]).not.toContain('private path');
+});
+it('names the probed path and the no-fleet fix when no dispatcher status exists', async () => {
+  const output = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+  const enoent = Object.assign(new Error('missing'), { code: 'ENOENT' });
+  expect(await cmdFleetLaneIdle(['--json'], async () => { throw enoent; })).toBe(2);
+  const body = JSON.parse(output.mock.calls.at(-1)![0]);
+  expect(body.error).toContain('No dispatcher status at ');
+  expect(body.error).toContain('queue/status.json');
+  expect(body.error).toContain('phm fleet lane-idle');
 });
 
 it('validates arguments and prints help without reading', async () => {

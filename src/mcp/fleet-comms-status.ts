@@ -7,7 +7,8 @@
  * comms-pause verdicts the thread's adapters answer to (the same gates
  * `fleet_bus_status`'s sendGate reports for bus writes), the live plus
  * archived message count, inbound messages awaiting a recorded reply,
- * recorded replies whose fanout delivery evidence cannot confirm, the
+ * recorded replies whose fanout delivery evidence cannot confirm, live
+ * messages whose bus mirror still owes a post, the
  * per-channel owner adapter rollup (configured/enabled/halted with the
  * fixed reason and next step, secret handle names at most — never
  * values) and the teammate reply-gap read. An unreadable thread keeps

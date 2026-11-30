@@ -501,6 +501,31 @@ describe('routeSeat — today’s machine in balanced mode', () => {
     expect(held.exclusions.find((row) => row.seatId === 'claude')?.reasons[0]).toContain('autonomy stops at 70% to protect your live session');
   });
 
+  it.each([
+    { sessionUsed: 95, weeklyReset: iso(30 * H), expected: iso(30 * H) },
+    { sessionUsed: 100, weeklyReset: iso(30 * H), expected: iso(30 * H) },
+    { sessionUsed: 95, weeklyReset: null, expected: null },
+  ])('waits for every quota blocker before reporting a seat reopening (%j)', ({ sessionUsed, weeklyReset, expected }) => {
+    const capacity = seat('claude', 'claude', [
+      win('five_hour', sessionUsed, { resetsAt: iso(H) }),
+      win('seven_day', 65, { resetsAt: weeklyReset }),
+      win('seven_day_fable', 100),
+    ]);
+    const decision = routeSeat(auto('code', 'high'), [capacity], {
+      ...balanced(),
+      seats: { claude: { seatId: 'claude', enabled: true, reservePercent: 40, maxSessionWindowPercent: 70 } },
+    }, opts);
+    expect(decision.seatId).toBeNull();
+    expect(decision.exclusions[0]).toMatchObject({ seatId: 'claude', nextEligibleAt: expected });
+  });
+
+  it('has no reopening estimate for a seat with a 100% reserve', () => {
+    const capacity = seat('claude', 'claude', [win('seven_day', 0, { resetsAt: iso(30 * H) })]);
+    const assessment = assessSeat(capacity, { seatId: 'claude', enabled: true, reservePercent: 100 }, opts);
+    expect(assessment.headroom.eligibleForAutonomy).toBe(false);
+    expect(assessment.reopensAt).toBeNull();
+  });
+
   it('closes the Claude fail-open: unknown Claude usage is never routed autonomous work', () => {
     const d = routeSeat(auto('leader', 'high'), [seat('claude', 'claude', [])], balanced(), opts);
     expect(d.seatId).toBeNull();
@@ -727,6 +752,18 @@ describe('seat reasons as data (3.10.1)', () => {
     const stored = normalizeJournalRecord(record) as DispatchJournalRecord;
     expect(stored.seatDecision!.summary).toBe(decision.summary);
     expect(stored.seatDecision!.exclusions[0]!.details).toEqual(decision.exclusions[0]!.details);
+  });
+
+  it('scrubs credential-shaped values before persisting a lane auto receipt', () => {
+    const model = 'sk-' + 'not-a-real-credential-fixture';
+    const stored = normalizeJournalRecord({
+      v: 1, type: 'dispatch', at: iso(0), itemId: 'i', taskId: null, runId: null, repo: 'a/b', title: 't', source: 'todo',
+      backend: 'grok-cli', model: null, lane: 'grok-cli', seatId: 'grok', dispatched: false, skipReason: null, proposalId: null,
+      spentUsd: 0, seatDecision: null, hold: null,
+      autoModel: { schema: 'route.lane-auto.v1', lane: 'grok-cli', tier: 'work', via: 'grok-cli.work', model,
+        reason: 'scored', minimumSamples: 5, candidates: [{ model, samples: 5, heldMergeRate: 1, firstPassCiRate: 1, usdPerHeldMerge: null }] },
+    });
+    expect(stored).toMatchObject({ autoModel: { model: '[REDACTED]', candidates: [{ model: '[REDACTED]', samples: 5 }] } });
   });
 });
 

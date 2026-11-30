@@ -5,7 +5,7 @@ import { join, resolve } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { afterEach, describe, expect, it } from 'vitest';
 import { DriveNodes, type NodesState, type NodesStore } from '../src/core/drive/nodes/index.js';
-import { bridgeLeaseOwner, localBridgeRouter, nodeBridgeReadiness, runNodeBridge, type BridgeRouter, type NodeBridgeHost } from '../src/core/drive/nodes/ready-bridge.js';
+import { NODE_BRIDGE_CALL_MS, NODE_BRIDGE_PASS_BUDGET_MS, bridgeLeaseOwner, localBridgeRouter, nodeBridgeHeldFix, nodeBridgeInertFix, nodeBridgeReadiness, runNodeBridge, type BridgeRouter, type NodeBridgeHost } from '../src/core/drive/nodes/ready-bridge.js';
 import { emptyState } from '../src/core/drive/nodes/state.js';
 import { probeNodeLanes } from '../src/core/drive/nodes/worker.js';
 import { probeRunnerPacks } from '../src/core/drive/nodes/runner-packs.js';
@@ -80,6 +80,55 @@ describe('ready.tsv -> node router bridge', () => {
       pack: 'codex-file', secrets: [] })]);
   });
 
+  it('keeps work local when the worker lease outlives heartbeat freshness', async () => {
+    const job = 'RQ-REVIEW-STALE';
+    const f = fixture([row(job)], [{ id: 'air', caps: READ, slots: 1 }]);
+    f.advance(300_000);
+    expect(f.router.view('ashlr').nodes[0]).toMatchObject({ live: true, routingLive: false });
+    const held = await f.pass();
+    expect(held.rows[0]).toMatchObject({ offload: false, reasons: ['no_live_node'] });
+    expect(held.claimed).toEqual([]);
+    expect(f.ready()).toBe(f.line(job) + '\n');
+    expect(existsSync(f.lease(job))).toBe(false);
+
+    const session = f.sessions.get('air')!;
+    f.nodes.heartbeat(session);
+    expect((await f.pass()).claimed).toEqual([job]);
+    expect(f.nodes.pull(session)?.job.id).toBe(`ready:${job}:1`);
+  });
+
+  it.each(['worker', 'sibling'])('charges other owners’ reservations and claims on %s', async (executor) => {
+    const job = 'RQ-REVIEW-SHARED';
+    const f = fixture([row(job)], [{ id: 'worker', caps: READ, slots: 1 }]);
+    if (executor === 'worker') expect(f.nodes.leave(f.sessions.get('worker')!)).toBe(true);
+    const session = f.nodes.join(executor, {
+      owners: executor === 'worker' ? ['ashlr', 'other'] : ['other'],
+      caps: executor === 'worker' ? [...READ, 'build'] : ['build'],
+      slots: 1,
+    })!;
+    const capacity = { hostId: 'shared-host', ramBytes: 8 * 1024 ** 3, slots: 1, held: null, sampledAtMs: 1_000_000 };
+    f.nodes.heartbeat(session, { capacity });
+    if (executor === 'sibling') f.nodes.heartbeat(f.sessions.get('worker')!, { capacity });
+    f.nodes.enqueue('other-job', { owner: 'other', requires: ['build'] });
+
+    const scoped = f.nodes.view(['ashlr']);
+    expect(scoped.jobs).toEqual([]);
+    expect(scoped.routes).toEqual([]);
+    expect(scoped.nodes.map(n => n.nodeId)).toEqual(['worker']);
+    const pending = await f.pass();
+    expect(pending.rows[0]).toMatchObject({ offload: false, reasons: ['no_free_slot'] });
+    expect(pending.claimed).toEqual([]);
+
+    const pulled = f.nodes.pull(session)!;
+    expect(pulled.job.id).toBe('other-job');
+    const running = await f.pass();
+    expect(running.rows[0]).toMatchObject({ offload: false, reasons: ['no_free_slot'] });
+    expect(running.claimed).toEqual([]);
+
+    expect(f.nodes.complete(pulled.claim, 'done')).toBe(true);
+    expect((await f.pass()).claimed).toEqual([job]);
+  });
+
   it('keeps ineligible rows local with a reason code', async () => {
     const f = fixture([row('RQ-REVIEW-EX', 'codex-cmp', { exclusive: true }), row('RQ-REVIEW-LOC', 'codex-local'),
       row('RQ-REVIEW-DC', 'codex-cmp', { data_class: 'confidential' }), row('RQ-REVIEW-CL', 'claude'),
@@ -89,6 +138,34 @@ describe('ready.tsv -> node router bridge', () => {
       'RQ-REVIEW-EX': ['exclusive'], 'RQ-REVIEW-LOC': ['local_execution_required'], 'RQ-REVIEW-DC': ['data_class_exceeded'],
       'RQ-REVIEW-CL': ['lane_mismatch'], 'RQ-REVIEW-DV': ['lane_not_remote'], 'RQ-FEAT-W': ['pack_inert'],
       'RQ-REVIEW-T': ['requirement_unverifiable'] });
+    expect(report.claimed).toEqual([]);
+  });
+
+  it('claims and restores a valid row after a malformed copy of the same job', async () => {
+    const job = 'RQ-REVIEW-DUP';
+    const malformed = `${job}\tphantom`;
+    const f = fixture([malformed, row(job)]);
+    const dry = await f.pass(false);
+    expect(dry.rows.map(r => r.reasons)).toEqual([['invalid_row'], []]);
+    expect(dry.rows[1]?.offload).toBe(true);
+
+    expect((await f.pass()).claimed).toEqual([job]);
+    expect(f.ready()).toBe(malformed + '\n');
+    expect(f.nodes.view(['ashlr']).jobs.map(j => j.id)).toEqual([`ready:${job}:1`]);
+
+    f.advance(61_000);
+    expect((await f.pass()).requeued).toEqual([job]);
+    expect(f.ready()).toBe(`${malformed}\n${f.line(job)}\n`);
+  });
+
+  it('keeps an earlier parked or valid row authoritative for its job id', async () => {
+    const parked = 'RQ-REVIEW-PARKED-DUP';
+    const local = 'RQ-REVIEW-LOCAL-DUP';
+    const f = fixture([row(parked, 'PARKED-DEP.codex'), row(parked), row(local, 'codex-local'), row(local)]);
+    const report = await f.pass();
+    expect(report.rows.map(r => r.reasons)).toEqual([
+      ['parked_row'], ['duplicate_row'], ['local_execution_required'], ['duplicate_row'],
+    ]);
     expect(report.claimed).toEqual([]);
   });
 
@@ -147,6 +224,61 @@ describe('ready.tsv -> node router bridge', () => {
     expect(report.rows.find(r => r.job === 'RQ-REVIEW-GOOD')!.offload).toBe(true);
   });
 
+  it('resolves spec-less rows through router-queue envelopes like the work market', async () => {
+    const f = fixture([
+      // Lane cell says codex but the envelope prefers claude: the market routes
+      // by the envelope, so the bridge must too — no codex cap is required.
+      row('RQ-REVIEW-ENV-LANE', 'codex-cmp'),
+      // Envelope-declared constraints a spec-less row used to bypass entirely.
+      row('RQ-REVIEW-ENV-DC', 'codex-cmp'),
+      row('RQ-REVIEW-ENV-EX', 'codex-cmp'),
+      row('RQ-REVIEW-ENV-GH', 'codex-cmp'),
+      // No matching envelope: the lane cell still stands.
+      row('RQ-REVIEW-ENV-NONE', 'codex-cmp'),
+      // Envelope naming no lane leaves the row open; the lane cell is the fallback.
+      row('RQ-REVIEW-ENV-OPEN', 'codex-cmp'),
+    ]);
+    writeFileSync(join(f.host.runsRoot, 'queue', 'router-queue.md'), [
+      '- READY RQ-REVIEW-ENV-LANE (priority=P2, pool=claude, tier=work, repo=phantom): env lane',
+      '- READY RQ-REVIEW-ENV-DC (priority=P2, pool=codex-cmp, tier=work, repo=phantom, data_class=confidential): env dc',
+      '- READY RQ-REVIEW-ENV-EX (priority=P2, pool=codex-cmp, tier=work, repo=phantom, exclusive=true): env ex',
+      '- READY RQ-REVIEW-ENV-GH (priority=P2, pool=codex-cmp, tier=work, repo=phantom, needs=gh): env gh',
+      '- READY RQ-REVIEW-ENV-OPEN (priority=P2, tier=work, repo=phantom): env open',
+    ].join('\n') + '\n');
+    const report = await f.pass(false);
+    const byJob = Object.fromEntries(report.rows.map(r => [r.job, r]));
+    // preferred_lane=claude maps to the claude cap no node advertises.
+    expect(byJob['RQ-REVIEW-ENV-LANE']).toMatchObject({ lane: 'claude', offload: false, reasons: ['lane_mismatch'] });
+    expect(byJob['RQ-REVIEW-ENV-DC']).toMatchObject({ offload: false, reasons: ['data_class_exceeded'] });
+    expect(byJob['RQ-REVIEW-ENV-EX']).toMatchObject({ offload: false, reasons: ['exclusive'] });
+    // needs=gh joins the requires, so a node must advertise gh and report auth.
+    expect(byJob['RQ-REVIEW-ENV-GH']).toMatchObject({ offload: false, reasons: ['caps_missing'] });
+    expect(byJob['RQ-REVIEW-ENV-NONE']).toMatchObject({ offload: true, lane: 'codex-cmp' });
+    expect(byJob['RQ-REVIEW-ENV-OPEN']).toMatchObject({ offload: true, lane: 'codex-cmp' });
+  });
+
+  it('rejects spec-less rows the market would call invalid_requirements', async () => {
+    const f = fixture([
+      // No envelope: a lane cell that is not a lane id fails requirements().
+      ['RQ-REVIEW-ENV-BADLANE', 'phantom', 'Not A Lane', 'work', '/prompts/RQ-REVIEW-ENV-BADLANE.md'].join('\t'),
+      // A matching envelope replaces requirements wholesale, so the lane cell
+      // is never consulted — the row offloads on the envelope's lane.
+      ['RQ-REVIEW-ENV-RESCUED', 'phantom', 'Not A Lane', 'work', '/prompts/RQ-REVIEW-ENV-RESCUED.md'].join('\t'),
+      // Malformed envelope exclusive: from_envelope raises before the market sees the row.
+      row('RQ-REVIEW-ENV-BADENV', 'codex-cmp'),
+      row('RQ-REVIEW-ENV-FINE', 'codex-cmp'),
+    ]);
+    writeFileSync(join(f.host.runsRoot, 'queue', 'router-queue.md'),
+      '- READY RQ-REVIEW-ENV-RESCUED (priority=P2, pool=codex-cmp, tier=work, repo=phantom): rescued\n' +
+      '- READY RQ-REVIEW-ENV-BADENV (priority=P2, pool=codex-cmp, tier=work, repo=phantom, exclusive=maybe): bad env\n');
+    const report = await f.pass(false);
+    const reasons = Object.fromEntries(report.rows.map(r => [r.job, r.reasons]));
+    expect(reasons['RQ-REVIEW-ENV-BADLANE']).toEqual(['invalid_requirements']);
+    expect(reasons['RQ-REVIEW-ENV-BADENV']).toEqual(['invalid_requirements']);
+    expect(report.rows.find(r => r.job === 'RQ-REVIEW-ENV-RESCUED')!.offload).toBe(true);
+    expect(report.rows.find(r => r.job === 'RQ-REVIEW-ENV-FINE')!.offload).toBe(true);
+  });
+
   it('refuses rows past free slots and treats unknown slots as unknown, not zero', async () => {
     const f = fixture(['A', 'B', 'C', 'D'].map(j => row(`RQ-REVIEW-${j}`)));
     const report = await f.pass(false);
@@ -156,6 +288,174 @@ describe('ready.tsv -> node router bridge', () => {
     const r2 = await unknown.pass(false);
     expect(r2.nodes).toEqual([expect.objectContaining({ nodeId: 'muse-w5', slots: null, freeSlots: null })]);
     expect(r2.rows[0]!.reasons).toEqual(['slots_unknown']);
+  });
+
+  it('accounts free slots once per physical host for capacity-reporting nodes', async () => {
+    // Two sessions on one host each advertise the host's measured slots; the
+    // pair offers the host's 2 slots once, not 4 — matching nodeCapacityView.
+    const f = fixture(['A', 'B', 'C'].map(j => row(`RQ-REVIEW-${j}`)),
+      [{ id: 'node-a', caps: READ, slots: 2 }, { id: 'node-b', caps: READ, slots: 2 }]);
+    const capacity = { hostId: 'shared-host', ramBytes: 8 * 1024 ** 3, slots: 2, held: null, sampledAtMs: 1_000_000 };
+    for (const id of ['node-a', 'node-b']) f.nodes.heartbeat(f.sessions.get(id)!, { capacity });
+    const report = await f.pass(false);
+    expect(report.rows.map(r => r.offload)).toEqual([true, true, false]);
+    expect(report.rows[2]!.reasons).toEqual(['no_free_slot']);
+    // A second host with its own measured slots still takes the third row.
+    const g = fixture(['A', 'B', 'C', 'D'].map(j => row(`RQ-REVIEW-${j}`)),
+      [{ id: 'node-a', caps: READ, slots: 2 }, { id: 'node-b', caps: READ, slots: 2 }, { id: 'node-c', caps: READ, slots: 2 }]);
+    for (const id of ['node-a', 'node-b']) g.nodes.heartbeat(g.sessions.get(id)!, { capacity });
+    g.nodes.heartbeat(g.sessions.get('node-c')!, { capacity: { ...capacity, hostId: 'other-host' } });
+    const second = await g.pass(false);
+    expect(second.rows.map(r => r.offload)).toEqual([true, true, true, true]);
+    expect(new Set(second.rows.map(r => r.nodeId))).toEqual(new Set(['node-a', 'node-c']));
+  });
+
+  it('keeps a capped sibling from reducing measured host headroom', async () => {
+    const f = fixture([row('RQ-REVIEW-A'), row('RQ-REVIEW-B'), row('RQ-REVIEW-C')], [
+      { id: 'capped', caps: READ, slots: 0 },
+      { id: 'worker', caps: READ, slots: 3 },
+    ]);
+    const capacity = { hostId: 'shared-host', ramBytes: 8 * 1024 ** 3, slots: 2, held: null, sampledAtMs: 1_000_000 };
+    f.nodes.heartbeat(f.sessions.get('capped')!, { capacity });
+    f.nodes.heartbeat(f.sessions.get('worker')!, { capacity });
+    f.nodes.heartbeat(f.sessions.get('capped')!, { slots: 0 });
+    f.nodes.heartbeat(f.sessions.get('worker')!, { slots: 3 });
+
+    const report = await f.pass(false);
+    expect(report.nodes).toMatchObject([
+      { nodeId: 'capped', freeSlots: 0 },
+      { nodeId: 'worker', freeSlots: 2 },
+    ]);
+    expect(report.rows).toMatchObject([
+      { offload: true, nodeId: 'worker' },
+      { offload: true, nodeId: 'worker' },
+      { offload: false, reasons: ['no_free_slot'] },
+    ]);
+  });
+
+  it('reserves slots for router assignments only when the router provides a plan', async () => {
+    const f = fixture([row('RQ-REVIEW-A')], [{ id: 'worker', caps: [...READ, 'gh'], slots: 1 }]);
+    f.nodes.enqueue('needs-auth', { owner: 'ashlr', requires: ['gh'] });
+
+    const blocked = await f.pass(false);
+    expect(blocked.nodes[0]).toMatchObject({ freeSlots: 1 });
+    expect(blocked.rows[0]).toMatchObject({ offload: true, nodeId: 'worker' });
+
+    f.nodes.heartbeat(f.sessions.get('worker')!, { auth: 'ok' });
+    const assigned = await f.pass(false);
+    expect(assigned.nodes[0]).toMatchObject({ freeSlots: 0 });
+    expect(assigned.rows[0]).toMatchObject({ offload: false, reasons: ['no_free_slot'] });
+  });
+
+  it('reports each live node\'s full advertised caps beside the model-lane subset', async () => {
+    // 'aider' is a community harness cap: it is a capability lane in caps but
+    // maps to no remote-offloadable market lane, so the bridge's lanes subset
+    // still names only codex.
+    const f = fixture([row('RQ-REVIEW-A')], [{ id: 'worker', caps: [...READ, 'gh', 'build', 'aider'], slots: 1 }]);
+    const report = await f.pass(false);
+    expect(report.nodes).toEqual([expect.objectContaining({
+      nodeId: 'worker', lanes: ['codex'], caps: ['aider', 'build', 'codex', 'gh', 'pack:codex-file'] })]);
+  });
+
+  it('keeps work ready during a shared host hold and resumes within measured headroom', async () => {
+    const jobs = ['RQ-REVIEW-A', 'RQ-REVIEW-B'];
+    const f = fixture(jobs.map(job => row(job)), [
+      { id: 'worker', caps: READ, slots: 4 },
+      { id: 'sibling', caps: [], slots: 4 },
+    ]);
+    const sample = { hostId: 'mac', ramBytes: 8 * 1024 ** 3, slots: 1, held: null, sampledAtMs: 1_000_000 };
+    f.nodes.heartbeat(f.sessions.get('worker')!, { capacity: sample });
+    f.nodes.heartbeat(f.sessions.get('sibling')!, { capacity: { ...sample, slots: 0, held: 'memory-pressure' } });
+    const held = await f.pass();
+    expect(held.claimed).toEqual([]);
+    expect(held.rows.map(r => r.reasons)).toEqual([['no_free_slot'], ['no_free_slot']]);
+    expect(f.ready()).toBe(jobs.map(job => f.line(job) + '\n').join(''));
+
+    f.advance(6001);
+    for (const session of f.sessions.values()) f.nodes.heartbeat(session);
+    const stale = await f.pass(false);
+    expect(stale.rows.map(r => r.reasons)).toEqual([['slots_unknown'], ['slots_unknown']]);
+
+    for (const session of f.sessions.values()) {
+      f.nodes.heartbeat(session, { capacity: { ...sample, sampledAtMs: 1_006_001 } });
+    }
+    expect((await f.pass()).claimed).toEqual([jobs[0]]);
+    expect(f.ready()).toBe(f.line(jobs[1]!) + '\n');
+  });
+
+  it('reports shared headroom after sibling reservations', async () => {
+    const f = fixture([row('RQ-REVIEW-A')], [
+      { id: 'node-a', caps: [...READ, 'build'], slots: 1 },
+      { id: 'node-b', caps: READ, slots: 1 },
+    ]);
+    const capacity = { hostId: 'shared-host', ramBytes: 8 * 1024 ** 3, slots: 1, held: null, sampledAtMs: 1_000_000 };
+    for (const id of ['node-a', 'node-b']) f.nodes.heartbeat(f.sessions.get(id)!, { capacity });
+    f.nodes.enqueue('needs-build', { owner: 'ashlr', requires: ['build'] });
+
+    const report = await f.pass(false);
+    expect(report.nodes.map(n => [n.nodeId, n.freeSlots])).toEqual([['node-a', 0], ['node-b', 0]]);
+    expect(report.rows[0]).toMatchObject({ offload: false, reasons: ['no_free_slot'] });
+  });
+
+  it('uses fresh workers on a host while still charging a stale sibling’s claim', async () => {
+    const job = 'RQ-REVIEW-HEARTBEAT';
+    const f = fixture([row(job)], [
+      { id: 'sibling', caps: ['build'], slots: 1 },
+      { id: 'worker', caps: READ, slots: 1 },
+    ]);
+    const sample = { hostId: 'shared-host', ramBytes: 8 * 1024 ** 3, slots: 1, held: null, sampledAtMs: 1_000_000 };
+    const sibling = f.sessions.get('sibling')!;
+    f.nodes.heartbeat(sibling, { capacity: sample });
+    f.advance(5_999);
+    f.nodes.enqueue('needs-build', { owner: 'ashlr', requires: ['build'] });
+    const pulled = f.nodes.pull(sibling)!;
+    expect(pulled.job.id).toBe('needs-build');
+
+    f.advance(2);
+    f.nodes.heartbeat(f.sessions.get('worker')!, {
+      capacity: { ...sample, sampledAtMs: 1_006_001 },
+    });
+    const busy = await f.pass();
+    expect(busy.nodes).toMatchObject([{ nodeId: 'worker', freeSlots: 0 }]);
+    expect(busy.rows[0]).toMatchObject({ offload: false, reasons: ['no_free_slot'] });
+    expect(busy.claimed).toEqual([]);
+
+    f.advance(1_000);
+    const available = await f.pass();
+    expect(available.claimed).toEqual([job]);
+    expect(available.rows[0]).toMatchObject({ offload: true, nodeId: 'worker' });
+  });
+
+  it('reports unknown headroom when a shared host has incomplete slot telemetry', async () => {
+    const f = fixture([row('RQ-REVIEW-A')], [
+      { id: 'worker', caps: READ, slots: 1 },
+      { id: 'shared-host', caps: [] },
+    ]);
+    f.nodes.heartbeat(f.sessions.get('worker')!, {
+      capacity: { hostId: 'shared-host', ramBytes: 8 * 1024 ** 3, slots: 1, held: null, sampledAtMs: 1_000_000 },
+    });
+
+    const report = await f.pass(false);
+    expect(report.nodes.find(n => n.nodeId === 'worker')).toMatchObject({ slots: 1, freeSlots: null });
+    expect(report.rows[0]).toMatchObject({ offload: false, reasons: ['slots_unknown'] });
+  });
+
+  it('keeps gh work local until a capable node reports working auth', async () => {
+    const f = fixture([row('RQ-REVIEW-GH', 'codex-cmp', { needs: ['gh'] })], [
+      { id: 'unknown-auth', caps: [...READ, 'gh'], slots: 2 },
+      { id: 'worker', caps: [...READ, 'gh'], slots: 1 },
+    ]);
+    f.nodes.heartbeat(f.sessions.get('worker')!, { auth: 'missing' });
+    const blocked = await f.pass();
+    expect(blocked.rows[0]).toMatchObject({ offload: false, reasons: ['auth_missing'] });
+    expect(blocked.claimed).toEqual([]);
+    expect(f.ready()).toContain('RQ-REVIEW-GH');
+    expect(existsSync(f.lease('RQ-REVIEW-GH'))).toBe(false);
+
+    f.nodes.heartbeat(f.sessions.get('worker')!, { auth: 'ok' });
+    const assigned = await f.pass();
+    expect(assigned.rows[0]).toMatchObject({ offload: true, nodeId: 'worker' });
+    expect(assigned.claimed).toHaveLength(1);
   });
 
   it('never offers a job to a node whose local capability probe failed', async () => {
@@ -389,5 +689,81 @@ describe('ready.tsv -> node router bridge', () => {
     rmSync(join(f.host.runsRoot, 'bin', 'dispatchd.py'));
     expect(nodeBridgeReadiness(f.host)).toBe('dispatcher-absent');
     expect((await f.pass(true, { owner: null })).inert).toBe('bridge-owner-unset');
+  });
+
+  it('names a remediation for every inert reason the bridge can report', () => {
+    // docs/NODE-ROUTER.md enumerates the inert codes; each must map to a fix,
+    // and an unknown code must stay unmapped rather than inventing guidance.
+    for (const code of ['bridge-owner-unset', 'bridge-config-invalid', 'bridge-disabled',
+      'pool-config-invalid', 'not-pool-primary', 'owner-not-pool-scope', 'router-unavailable',
+      'stopped', 'queue-absent', 'dispatcher-absent', 'dispatcher-lease-unsupported']) {
+      expect(nodeBridgeInertFix(code, '/x/node-bridge.json'), code).toBeTruthy();
+    }
+    expect(nodeBridgeInertFix('bridge-owner-unset', '/x/node-bridge.json')).toContain('/x/node-bridge.json');
+    expect(nodeBridgeInertFix('bridge-config-invalid')).toContain('{"enabled": true, "owner": "<scope>"}');
+    expect(nodeBridgeInertFix(null)).toBeNull();
+    expect(nodeBridgeInertFix('some-future-code')).toBeNull();
+  });
+  it('names a remediation for every held reason the bridge can report', () => {
+    // bridge-pass-journal's NODE_BRIDGE_HELD_CODES enumerates the held codes;
+    // each must map to a fix, and an unknown code must stay unmapped rather
+    // than inventing guidance.
+    for (const code of ['dispatcher-tick-busy', 'ready-lock-busy', 'lock-timeout',
+      'lock-helper-unavailable', 'aborted', 'deadline', 'router-unavailable']) {
+      expect(nodeBridgeHeldFix(code), code).toBeTruthy();
+    }
+    expect(nodeBridgeHeldFix('lock-helper-unavailable')).toContain('python3');
+    expect(nodeBridgeHeldFix('deadline')).toContain('Re-run');
+    expect(nodeBridgeHeldFix(null)).toBeNull();
+    expect(nodeBridgeHeldFix('some-future-code')).toBeNull();
+  });
+  it('starts no router call that cannot finish before the pass deadline', async () => {
+    const f = fixture([row('RQ-REVIEW-A'), row('RQ-REVIEW-B'), row('RQ-REVIEW-C')]);
+    let clock = 0;
+    const calls: string[] = [];
+    // Each router call blocks for the SSH transport's worst case, as a slow witness does.
+    const slow: BridgeRouter = {
+      scope: f.router.scope,
+      view: (owner) => { calls.push('view'); clock += NODE_BRIDGE_CALL_MS; return f.router.view(owner); },
+      enqueue: (jobId, spec) => { calls.push('enqueue'); clock += NODE_BRIDGE_CALL_MS; return f.router.enqueue(jobId, spec); },
+      withdraw: (jobId, owner) => { calls.push('withdraw'); clock += NODE_BRIDGE_CALL_MS; return f.router.withdraw(jobId, owner); },
+    };
+    const report = await f.pass(true, { router: slow, clock: () => clock, deadlineAt: NODE_BRIDGE_PASS_BUDGET_MS });
+    expect(clock).toBeLessThanOrEqual(NODE_BRIDGE_PASS_BUDGET_MS);
+    expect(calls).toEqual(['view', 'enqueue']);
+    expect(report.held).toBe('deadline');
+    expect(report.claimed).toHaveLength(1);
+    // The rows it had no time for stay in ready.tsv for the next pass.
+    expect(f.ready().trim().split('\n')).toHaveLength(2);
+    expect(report.rows.filter(r => r.reasons.includes('deadline'))).toHaveLength(2);
+  });
+
+  it('counts claimed only for router-accepted enqueues and requeues a refused one next pass', async () => {
+    const f = fixture([row('RQ-REVIEW-A')]);
+    const base = f.router;
+    // The router refuses the enqueue (job id taken, witness demoted, store
+    // contended): the row is still claimed locally — lease and manifest exist
+    // and ready.tsv lost it — but no router job was created, so the pass must
+    // not report it claimed.
+    const refusing: BridgeRouter = {
+      scope: base.scope,
+      view: owner => base.view(owner),
+      withdraw: (jobId, owner) => base.withdraw(jobId, owner),
+      enqueue: () => false,
+    };
+    const first = await f.pass(true, { router: refusing });
+    expect(first.claimed).toEqual([]);
+    expect(first.rows[0]).toMatchObject({ job: 'RQ-REVIEW-A', offload: true });
+    expect(existsSync(f.lease('RQ-REVIEW-A'))).toBe(true);
+    expect(f.ready()).toBe('');
+    expect(f.nodes.view(['ashlr']).jobs).toEqual([]);
+
+    // Next pass the manifest's router job is absent, so reconcile requeues
+    // the row instead of holding the lease.
+    const second = await f.pass(true);
+    expect(second.requeued).toEqual(['RQ-REVIEW-A']);
+    expect(f.ready()).toBe(`${f.line('RQ-REVIEW-A')}\n`);
+    expect(existsSync(f.lease('RQ-REVIEW-A'))).toBe(false);
+    expect(f.nodes.view(['ashlr']).jobs).toEqual([]);
   });
 });

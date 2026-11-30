@@ -38,6 +38,7 @@ import { appendLaneLog, laneEventItems, laneTransitions, loadLaneLog, type LaneE
 import { fleetInbox, fleetOutbox, lineChannel, lineSourceLabel, mergeThread } from './thread-merge-model.js';
 import { canSend, scrollTargetIndex, trimReply } from './thread-reply-model.js';
 import { stepMatch, threadMatches, type ThreadFindItem } from './thread-find-model.js';
+import { LeaderFleetContext } from './LeaderFleetContext.js';
 import { LeaderCatchUp } from './LeaderCatchUp.js';
 import { mentionedRefs } from './thread-refs.js';
 import { MentionedSessions } from './MentionedSessions.js';
@@ -57,7 +58,7 @@ import { NO_OWNER_THREAD, ownerThreadQuery } from './owner-thread-queries.js';
 import { LeaderHealth } from './LeaderHealth.js';
 import { LeaderPresence } from './LeaderPresence.js';
 import { fetchLeaderStatusNow } from './leader-status-now.js';
-import { sendLeaderInboxMessage, sendLeaderThreadMessage } from './leader-inbox-data.js';
+import { leaderComposeKey, sendLeaderInboxMessage, sendLeaderThreadMessage, type LeaderComposeKey } from './leader-inbox-data.js';
 import { subscribeLeaderDraft, takeLeaderDraft } from './leader-draft-store.js';
 import { ReplyDraft } from './ReplyDraft.js';
 import { COMMS_CONFIRM_LINE, COMMS_TOML_PATH, INBOX_HELD_SENTENCE, inboxHeld } from './inbox-held-model.js';
@@ -74,6 +75,9 @@ import { EarlierMessages, useEarlierMessages } from './LeaderEarlier.js';
 import { ComposerResultLine } from './ComposerResultLine.js';
 import { AppActionRunView, useThreadAppActions } from './AppActionRun.js';
 import { conversationActions, runCountWords, weaveAppActions } from './thread-app-actions.js';
+import { AskNowPending, useAskNow } from './AskNow.js';
+import { askGate, isAskChord, putBack } from './ask-now-model.js';
+import askStyles from './ask-now.module.css';
 
 /** Shared 'verse-fleet-runs' key so the pane rides the same cache and SSE invalidation as the other fleet panes. */
 const fleetRunsQuery: QueryDef<unknown> = {
@@ -211,6 +215,9 @@ export function LeaderThreadPane({ visible }: Pick<PaneProps, 'visible'>) {
   const logRef = useRef<HTMLDivElement>(null);
   const atEnd = useRef(true);
   const inFlight = useRef(false);
+  // One request id per composed message: a retry reposts it and the hub
+  // lands the compose once; a confirmed send clears it for the next message.
+  const composeKey = useRef<LeaderComposeKey | null>(null);
   const [statusNow, setStatusNow] = useState<string | null>(null);
   const [checkingStatus, setCheckingStatus] = useState(false);
   const [needsYouOnly, setNeedsYouOnly] = useState(false);
@@ -224,7 +231,11 @@ export function LeaderThreadPane({ visible }: Pick<PaneProps, 'visible'>) {
   const [failure, setFailure] = useState<string | null>(null);
   const [held, setHeld] = useState(false);
   const [unlockOpen, setUnlockOpen] = useState(false);
+  /** Which of the two sends the token dialog was opened for, so unlocking finishes that one. */
+  const unlockFor = useRef<'send' | 'ask'>('send');
   const [scrollVersion, setScrollVersion] = useState(0);
+  // Ask now: the thread answers in the same request; the inbox read follows so the line's routing and receipts catch up.
+  const askNow = useAskNow(() => { refetchRuns(); setScrollVersion(version => version + 1); });
   const [addingDirective, setAddingDirective] = useState(false);
   /** Composer command results; local to this session, never sent as messages. */
   const [commandLines, setCommandLines] = useState<LabeledLine[]>([]);
@@ -384,6 +395,7 @@ export function LeaderThreadPane({ visible }: Pick<PaneProps, 'visible'>) {
       return;
     }
     if (!hasMutationHold()) {
+      unlockFor.current = 'send';
       setUnlockOpen(true);
       return;
     }
@@ -393,7 +405,9 @@ export function LeaderThreadPane({ visible }: Pick<PaneProps, 'visible'>) {
     setFailure(null);
     setHeld(false);
     try {
-      await sendLeaderInboxMessage(text);
+      composeKey.current = leaderComposeKey(composeKey.current, text);
+      await sendLeaderInboxMessage(text, composeKey.current.id);
+      composeKey.current = null;
       setDraft('');
       await refetchQuery(fleetRunsQuery.key, () => fleetRunsQuery.fetch(), true);
       setScrollVersion(version => version + 1);
@@ -410,6 +424,7 @@ export function LeaderThreadPane({ visible }: Pick<PaneProps, 'visible'>) {
   async function sendToThread() {
     if (inFlight.current || !canSend(draft, sending) || actions.readOnly) return;
     if (!hasMutationHold()) {
+      unlockFor.current = 'send';
       setUnlockOpen(true);
       return;
     }
@@ -431,6 +446,26 @@ export function LeaderThreadPane({ visible }: Pick<PaneProps, 'visible'>) {
     }
   }
 
+  /** Ask now: the words show at once as a pending line and the box is free while the Leader answers. A command still runs as a command. */
+  function ask() {
+    if (!askGate({ draft, readOnly: actions.readOnly, threadMissing, asking: askNow.asking }).can || sending) return;
+    if (parseComposerDraft(draft).kind === 'command') {
+      void send();
+      return;
+    }
+    if (!hasMutationHold()) {
+      unlockFor.current = 'ask';
+      setUnlockOpen(true);
+      return;
+    }
+    const text = trimReply(draft);
+    setDraft('');
+    setFailure(null);
+    setHeld(false);
+    setScrollVersion(version => version + 1);
+    askNow.ask(text);
+  }
+
   function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     void send();
@@ -447,6 +482,13 @@ export function LeaderThreadPane({ visible }: Pick<PaneProps, 'visible'>) {
       if (completed !== null) { event.preventDefault(); setDraft(completed); }
       return;
     }
+    // Cmd/Ctrl+Shift+Enter asks the Leader now instead of leaving the words for its next pass.
+    if (isAskChord(event) && !event.nativeEvent.isComposing && event.keyCode !== 229) {
+      event.preventDefault();
+      event.stopPropagation();
+      ask();
+      return;
+    }
     // A command runs on plain Enter; a message still needs Cmd/Ctrl+Enter.
     const command = !event.shiftKey && parseComposerDraft(draft).kind === 'command';
     if (event.key !== 'Enter' || (!command && !event.metaKey && !event.ctrlKey) || event.nativeEvent.isComposing || event.keyCode === 229) return;
@@ -457,7 +499,9 @@ export function LeaderThreadPane({ visible }: Pick<PaneProps, 'visible'>) {
 
   const hints = commandHints(draft);
   const threadMissing = read !== undefined && read.value === null;
-  const empty = items.length === 0;
+  const asking = askGate({ draft, readOnly: actions.readOnly, threadMissing, asking: askNow.asking });
+  // An ask that is out is conversation too: it replaces the "All quiet" placeholder.
+  const empty = items.length === 0 && askNow.pending.length === 0;
   const loading = empty && read === undefined && runs.data === undefined && runs.error === undefined;
   const busError = busStatus.error ?? busPage.error;
   const busUnavailable = agentBusMissing() || (busError instanceof ApiError && (busError.status === 404 || busError.status === 503))
@@ -465,7 +509,6 @@ export function LeaderThreadPane({ visible }: Pick<PaneProps, 'visible'>) {
   let note: string | null = null;
   if (!empty && threadMissing) note = read!.reason ?? 'The Leader conversation is not available on this server.';
   else if (!empty && !inbox.length && runs.error !== undefined) note = 'The fleet inbox could not be reached.';
-  else if (!empty && !inbox.length && runs.data !== undefined) note = 'Nothing in Mason’s inbox yet — posts from any channel join this conversation.';
 
   let body: ReactNode;
   if (loading) {
@@ -530,6 +573,11 @@ export function LeaderThreadPane({ visible }: Pick<PaneProps, 'visible'>) {
         {busUnavailable ? <span role="status" data-tone="unknown">Durable bus unavailable</span> : null}
       </span>
     </header>
+    <LeaderFleetContext evidence={{
+      routing: trace === null ? null : routedInFlight,
+      lanes: !fleet.error && health ? health.lanes.length : null,
+      delivery: !runs.error && merges.sourceState === 'healthy' ? merges.count : null,
+    }} onOpen={openDockPane} />
     {findOpen ? <div className={styles.findBar} onKeyDown={event => {
       if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeFind(); }
     }}>
@@ -558,6 +606,8 @@ export function LeaderThreadPane({ visible }: Pick<PaneProps, 'visible'>) {
         {/* A command's answer; the jobs it names open as conversations. */}
         {commandLines.map(line => <ComposerResultLine key={line.id} text={line.text} at={line.at}
           onOpenConversation={openConversationFromLeader} />)}
+        {/* Asked now and not in the thread yet: Mason's words, then the Leader's typing dots or the reason it did not go. */}
+        <AskNowPending askNow={askNow} onEdit={text => { setDraft(prev => putBack(prev, text)); inputRef.current?.focus(); }} />
       </div>
     </div>
     {/* What the Leader is waiting on Mason for, answerable without scrolling back. */}
@@ -570,15 +620,18 @@ export function LeaderThreadPane({ visible }: Pick<PaneProps, 'visible'>) {
       <div className={styles.replyRow}>
         <textarea ref={inputRef} aria-label="Reply to the Leader" placeholder="Reply to the Leader…" value={draft} maxLength={6000}
           disabled={sending || actions.readOnly} {...assist.inputProps} onKeyDown={onKeyDown} />
+        <button type="button" className={askStyles.button} disabled={!asking.can || sending} title={asking.why} aria-keyshortcuts="Meta+Shift+Enter Control+Shift+Enter"
+          aria-busy={askNow.asking || undefined} onClick={ask}>Ask now</button>
         <button type="submit" className={styles.send} disabled={!canSend(draft, sending) || actions.readOnly}>Send</button>
       </div>
+      {askNow.notice ? <p className={askStyles.notice} role="status">{askNow.notice}</p> : null}
       {hints.length ? <ul className={styles.note} aria-label="Composer commands">
         {hints.map(hint => <li key={hint.name}><code>{hint.usage}</code> {hint.summary}</li>)}
       </ul> : null}
       {/* The unsent draft is kept on this computer and put back after a reload. */}
       <ReplyDraft draft={draft} onDraft={setDraft} />
       {held ? <div className={styles.note} role="status">
-        <p>{INBOX_HELD_SENTENCE} Only Mason edits this file.</p>
+        <p>{INBOX_HELD_SENTENCE} Only the owner edits this file.</p>
         <CopyPill text={COMMS_TOML_PATH} what="the comms.toml path" />
         <CopyPill text={COMMS_CONFIRM_LINE} what="the comms.toml confirmation line" />
         <button type="button" className={styles.tool} disabled={!canSend(draft, sending) || actions.readOnly} onClick={() => void sendToThread()}>Send to the Leader thread instead</button>
@@ -589,7 +642,7 @@ export function LeaderThreadPane({ visible }: Pick<PaneProps, 'visible'>) {
     </form>
     {/* Under the reply box: when the Leader last read the inbox and when it reads next. */}
     <LeaderPresence visible={visible} />
-    <MutationTokenDialog open={unlockOpen} onClose={() => setUnlockOpen(false)} onUnlocked={() => void send()}
+    <MutationTokenDialog open={unlockOpen} onClose={() => setUnlockOpen(false)} onUnlocked={() => { if (unlockFor.current === 'ask') ask(); else void send(); }}
       reason="Messaging the Leader requires the dispatch token." tokenHelp="the mutation token ashlr verse printed" />
     {actions.dialogs}
   </div>;

@@ -3,6 +3,7 @@ import { tmpdir, userInfo } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cmdCommsOwner, cmdCommsOwnerStatus } from '../src/cli/comms-owner-thread.js';
+import { OWNER_THREAD_FRAME_BEGIN, OWNER_THREAD_FRAME_END } from '../src/core/agents/bus-cli-adapters.js';
 import { createLeaderMailbox } from '../src/core/comms/leader-mailbox.js';
 import { fixedOwnerConfigDir, fixedOwnerRunsDir, loadOwnerThreadSettings, type OwnerChannelTransport, type OwnerDelivery, type OwnerThreadSettings } from '../src/core/comms/owner-channel.js';
 import { liveOwnerTransports, proveOwnerDirectMessage, resolveLiveEmailRecipient, resolveLiveIMessageHandle, resolveLiveSlackOwnerId } from '../src/core/comms/owner-live-transport.js';
@@ -384,6 +385,51 @@ describe('owner thread', () => {
     expect(sent.status).toBe('sent');
   });
 
+  it('frames the thread read as bounded untrusted data under --frame', async () => {
+    const { options } = fixture();
+    await acceptOwnerInbound({ channel: 'telegram', senderId: 'telegram:100', text: 'deploy the fix?', idempotencyKey: 'telegram-msg-1', at: 1_700_000_000_000 }, options);
+    await sendOwnerReply({ text: 'on it', idempotencyKey: 'reply-owner-01' }, options);
+    const lines: string[] = [];
+    const write = console.log;
+    console.log = (line?: unknown) => { lines.push(String(line)); };
+    try {
+      expect(await cmdCommsOwner(['thread', '--frame', 'claude'], options)).toBe(0);
+      expect(await cmdCommsOwner(['thread', '--frame', 'codex', '--json'], options)).toBe(0);
+      expect(await cmdCommsOwner(['thread', '--frame', 'emacs'], options)).toBe(2);
+      expect(await cmdCommsOwner(['thread', '--frame'], options)).toBe(2);
+      expect(await cmdCommsOwner(['send-owner', '--frame', 'claude'], options)).toBe(2);
+    } finally { console.log = write; }
+    const framed = lines[0] ?? '';
+    expect(framed.startsWith(OWNER_THREAD_FRAME_BEGIN)).toBe(true);
+    expect(framed.endsWith(OWNER_THREAD_FRAME_END)).toBe(true);
+    expect(framed).toContain('deploy the fix?');
+    expect(framed).toContain('on it');
+    const json = JSON.parse(lines[1] ?? '{}') as { schema: string; framed?: string };
+    expect(json.schema).toBe('comms.owner-thread.v1');
+    expect(json.framed?.startsWith(OWNER_THREAD_FRAME_BEGIN)).toBe(true);
+    expect(json.framed).toContain('deploy the fix?');
+  });
+
+  it('frames an empty thread with its own state line, never a bare marker pair', async () => {
+    const { options } = fixture();
+    const lines: string[] = [];
+    const write = console.log;
+    console.log = (line?: unknown) => { lines.push(String(line)); };
+    try { expect(await cmdCommsOwner(['thread', '--frame', 'devin'], options)).toBe(0); } finally { console.log = write; }
+    expect(lines[0]).toBe([OWNER_THREAD_FRAME_BEGIN, '(empty)', 'matched=0 omitted=0', OWNER_THREAD_FRAME_END].join('\n'));
+  });
+
+  it('frames an unreadable thread as unavailable, never as an empty conversation', async () => {
+    const { options } = fixture();
+    mkdirSync(join(options.runsDir, 'leader'), { recursive: true });
+    writeFileSync(join(options.runsDir, 'leader', 'owner-thread.json'), 'not json', { mode: 0o600 });
+    const lines: string[] = [];
+    const write = console.log;
+    console.log = (line?: unknown) => { lines.push(String(line)); };
+    try { expect(await cmdCommsOwner(['thread', '--frame', 'claude'], options)).toBe(1); } finally { console.log = write; }
+    expect(lines[0]).toBe([OWNER_THREAD_FRAME_BEGIN, '(owner thread unavailable)', OWNER_THREAD_FRAME_END].join('\n'));
+  });
+
   it('keeps email, Slack and iMessage on the account home when HOME is forged', async () => {
     useAccountHomeForTest();
     const forged = mkdtempSync(join(tmpdir(), 'owner-forged-home-'));
@@ -427,6 +473,33 @@ describe('owner thread', () => {
     expect((await transports.slack!.deliver({ idempotencyKey: 'slack-reply-1', text: 'no', ownerId: 'U0123456789', channelRef: ref })).status).toBe('refused');
     expect(channel.methods).not.toContain('chat.postMessage');
     expect(await proveOwnerDirectMessage(slackProbe({ id: 'C123', is_im: false }, ['U0123456789', 'U0BOTUSER1']).call, 'slack:T123:C123:1700000000.000100', 'U0123456789')).toBe(false);
+  });
+
+  it('threads a Telegram owner reply under the inbound message id and never fails on a foreign ref', async () => {
+    const forged = mkdtempSync(join(tmpdir(), 'owner-telegram-'));
+    roots.push(forged);
+    const ash = join(forged, '.ashlr');
+    mkdirSync(join(ash, 'comms'), { recursive: true, mode: 0o700 });
+    writeFileSync(join(ash, 'agent-network.toml'),
+      '[mason]\nidentities = [{ channel = "telegram", id = "telegram:4242" }]\n' +
+      '[team]\nidentities = [{ channel = "telegram", id = "telegram:4242" }]\n', { mode: 0o600 });
+    writeFileSync(join(ash, 'comms', 'owner-adapters.toml'),
+      '[telegram]\nsecretHandle = "phm_TELEGRAM_BOT_TOKEN"\n', { mode: 0o600 });
+    writeFileSync(join(ash, 'config.json'),
+      JSON.stringify({ comms: { telegram: { chatId: '4242' } } }), { mode: 0o600 });
+    vi.stubEnv('HOME', forged);
+    try {
+      const replyTargets: (number | undefined)[] = [];
+      const transports = liveOwnerTransports(loadOwnerThreadSettings(ash), join(forged, '.ashlr-runs'), {
+        telegramSend: async (_text, opts) => { replyTargets.push(opts?.replyToMessageId); return { ok: true, messageId: 1 }; },
+      });
+      const deliver = transports.telegram!.deliver;
+      expect((await deliver({ idempotencyKey: 'tg-key-0001', text: 'threaded', ownerId: 'telegram:4242', channelRef: '777001' })).status).toBe('sent');
+      expect((await deliver({ idempotencyKey: 'tg-key-0002', text: 'plain', ownerId: 'telegram:4242', channelRef: 'slack:T123:D123:1700000000.000100' })).status).toBe('sent');
+      expect((await deliver({ idempotencyKey: 'tg-key-0003', text: 'plain', ownerId: 'telegram:4242' })).status).toBe('sent');
+      expect((await deliver({ idempotencyKey: 'tg-key-0004', text: 'no', ownerId: 'telegram:9999', channelRef: '777001' })).status).toBe('refused');
+      expect(replyTargets).toEqual([777001, undefined, undefined]);
+    } finally { vi.unstubAllEnvs(); }
   });
 
   it('blocks a delivery when KILL is armed after the reply is queued', async () => {
@@ -533,6 +606,55 @@ describe('owner thread', () => {
     const view = readOwnerThread(options, 200, { channel: 'telegram', since: 1 });
     expect('unavailable' in view).toBe(true);
     expect(view.awaitingReply).toBeNull();
+    expect(view.matched).toBeNull();
+    expect(view.omitted).toBeNull();
+  });
+
+  it('reports matched as the filtered total before the limit cap', async () => {
+    const { options } = fixture();
+    await acceptOwnerInbound({ channel: 'telegram', senderId: 'telegram:100', text: 'tg one', idempotencyKey: 'telegram-msg-1', at: 1_700_000_000_000 }, options);
+    await acceptOwnerInbound({ channel: 'email', senderId: 'email:owner@example.com', text: 'em two', idempotencyKey: 'email-msg-0001', at: 1_700_000_100_000 }, options);
+    await acceptOwnerInbound({ channel: 'slack', senderId: 'U0123456789', text: 'sl three', idempotencyKey: 'slack-msg-0003', at: 1_700_000_200_000 }, options);
+    // m1 telegram, m2 email, m3 slack — all live inbound, all still awaiting.
+    const all = readOwnerThread(options, 200);
+    expect(all.matched).toBe(3);
+    expect(all.omitted).toBe(0);
+    expect(all.messages).toHaveLength(3);
+    // The cap slices the page, never the count: matched stays the filtered total
+    // and omitted the matched rows the page left out.
+    const capped = readOwnerThread(options, 1);
+    expect(capped.matched).toBe(3);
+    expect(capped.omitted).toBe(2);
+    expect(capped.messages.map(message => message.seq)).toEqual([3]);
+    const email = readOwnerThread(options, 200, { channel: 'email' });
+    expect(email.matched).toBe(1);
+    expect(email.omitted).toBe(0);
+    // The live-window slices count into matched the same way the view filters do.
+    const awaiting = readOwnerThread(options, 200, { awaiting: true });
+    expect(awaiting.matched).toBe(3);
+    const none = readOwnerThread(options, 200, { contains: 'no-such-text' });
+    expect(none.matched).toBe(0);
+    expect(none.omitted).toBe(0);
+    expect(none.messages).toEqual([]);
+  });
+
+  it('prints the matched and omitted footer on the thread CLI', async () => {
+    const { options } = fixture();
+    await acceptOwnerInbound({ channel: 'telegram', senderId: 'telegram:100', text: 'tg one', idempotencyKey: 'telegram-msg-1', at: 1_700_000_000_000 }, options);
+    await acceptOwnerInbound({ channel: 'email', senderId: 'email:owner@example.com', text: 'em two', idempotencyKey: 'email-msg-0001', at: 1_700_000_100_000 }, options);
+    await acceptOwnerInbound({ channel: 'slack', senderId: 'U0123456789', text: 'sl three', idempotencyKey: 'slack-msg-0003', at: 1_700_000_200_000 }, options);
+    const lines: string[] = [];
+    const write = console.log;
+    console.log = (line?: unknown) => { lines.push(String(line)); };
+    try {
+      expect(await cmdCommsOwner(['thread', '--limit', '2'], options)).toBe(0);
+      expect(await cmdCommsOwner(['thread', '--frame', 'devin'], options)).toBe(0);
+    } finally { console.log = write; }
+    // --limit 2 shows the newest two of three matched; omitted names the third.
+    expect(lines[0]?.trimEnd().endsWith('matched=3 omitted=1')).toBe(true);
+    // The framed read takes no --limit here: the whole filtered view is shown.
+    expect(lines[1]).toContain('matched=3 omitted=0');
+    expect(lines[1]).toContain(OWNER_THREAD_FRAME_BEGIN);
   });
 
   it('filters the thread read by contains text, keeping marks inside the slice', async () => {
@@ -665,6 +787,263 @@ describe('owner thread', () => {
     const outbound = JSON.parse(lines[1] ?? '{}') as { messages: Array<{ direction: string }> };
     expect(inbound.messages.map(message => message.direction)).toEqual(['inbound']);
     expect(outbound.messages.map(message => message.direction)).toEqual(['outbound']);
+  });
+
+  it('filters the thread read by awaiting, keeping only unanswered inbound in the slice', async () => {
+    const { options } = fixture();
+    await acceptOwnerInbound({ channel: 'telegram', senderId: 'telegram:100', text: 'tg question', idempotencyKey: 'telegram-msg-1', at: 1_700_000_000_000 }, options);
+    await acceptOwnerInbound({ channel: 'email', senderId: 'email:owner@example.com', text: 'em ping', idempotencyKey: 'email-msg-0001', at: 1_700_000_100_000 }, options);
+    await sendOwnerReply({ text: 'answer', replyTo: 'telegram-msg-1', idempotencyKey: 'reply-owner-01' }, options);
+    await acceptOwnerInbound({ channel: 'desktop', senderId: 'local-owner', text: 'desk note', idempotencyKey: 'desktop-msg-001', at: 1_700_000_200_000 }, options);
+    // m1 telegram inbound answered, m2 email inbound awaiting, m3 outbound reply, m4 desktop inbound awaiting.
+    const awaiting = readOwnerThread(options, 200, { awaiting: true });
+    expect(awaiting.messages.map(message => message.seq)).toEqual([2, 4]);
+    expect(awaiting.awaitingReply).toEqual(['m2', 'm4']);
+    // Awaiting composes with the other slices and is inherently inbound-only.
+    const emailAwaiting = readOwnerThread(options, 200, { awaiting: true, channel: 'email' });
+    expect(emailAwaiting.messages.map(message => message.seq)).toEqual([2]);
+    expect(readOwnerThread(options, 200, { awaiting: true, direction: 'outbound' }).messages).toEqual([]);
+    expect(readOwnerThread(options, 200, { awaiting: true, contains: 'ping' }).messages.map(message => message.seq)).toEqual([2]);
+    expect(readOwnerThread(options, 200, { awaiting: true, contains: 'answer' }).messages).toEqual([]);
+  });
+
+  it('serves awaiting on the thread CLI', async () => {
+    const { options } = fixture();
+    await acceptOwnerInbound({ channel: 'telegram', senderId: 'telegram:100', text: 'tg question', idempotencyKey: 'telegram-msg-1', at: 1_700_000_000_000 }, options);
+    await sendOwnerReply({ text: 'answer', idempotencyKey: 'reply-owner-01' }, options);
+    await acceptOwnerInbound({ channel: 'email', senderId: 'email:owner@example.com', text: 'em ping', idempotencyKey: 'email-msg-0001', at: 1_700_000_100_000 }, options);
+    const lines: string[] = [];
+    const write = console.log;
+    console.log = (line?: unknown) => { lines.push(String(line)); };
+    try {
+      expect(await cmdCommsOwner(['thread', '--awaiting', '--json'], options)).toBe(0);
+    } finally { console.log = write; }
+    const view = JSON.parse(lines[0] ?? '{}') as { messages: Array<{ seq: number; direction: string }>; awaitingReply: string[] };
+    expect(view.messages.map(message => [message.seq, message.direction])).toEqual([[3, 'inbound']]);
+    expect(view.awaitingReply).toEqual(['m3']);
+  });
+
+  it('filters the thread read by undelivered and marks unconfirmed replies', async () => {
+    const { options } = fixture();
+    options.transports!.telegram = {
+      async pull() { return []; },
+      async deliver() { return { status: 'refused' as const, reason: 'fixture refusal' }; },
+    };
+    await acceptOwnerInbound({ channel: 'telegram', senderId: 'telegram:100', text: 'tg question', idempotencyKey: 'telegram-msg-1', at: 1_700_000_000_000 }, options);
+    await acceptOwnerInbound({ channel: 'email', senderId: 'email:owner@example.com', text: 'em ping', idempotencyKey: 'email-msg-0001', at: 1_700_000_100_000 }, options);
+    // m3 fans out to telegram+desktop: telegram refuses, desktop confirms — the reply stays unconfirmed on one leg.
+    await sendOwnerReply({ text: 'answer one', replyTo: 'telegram-msg-1', idempotencyKey: 'reply-owner-01' }, options);
+    // m4 answers the email inbound and every leg confirms — a delivered reply stays out of the slice.
+    await sendOwnerReply({ text: 'answer two', replyTo: 'email-msg-0001', idempotencyKey: 'reply-owner-02' }, options);
+    await acceptOwnerInbound({ channel: 'desktop', senderId: 'local-owner', text: 'desk note', idempotencyKey: 'desktop-msg-001', at: 1_700_000_200_000 }, options);
+    // m1 telegram inbound answered, m2 email inbound answered, m3 undelivered reply, m4 delivered reply, m5 desktop inbound awaiting.
+    const view = readOwnerThread(options);
+    expect(view.undeliveredReplies).toEqual(['m3']);
+    expect(view.awaitingReply).toEqual(['m5']);
+    const undelivered = readOwnerThread(options, 200, { undelivered: true });
+    expect(undelivered.messages.map(message => message.seq)).toEqual([3]);
+    expect(undelivered.undeliveredReplies).toEqual(['m3']);
+    // The slice is outbound-only and composes with every other dimension; marks never name rows the slice hid.
+    expect(readOwnerThread(options, 200, { undelivered: true, direction: 'inbound' }).messages).toEqual([]);
+    expect(readOwnerThread(options, 200, { undelivered: true, direction: 'inbound' }).awaitingReply).toEqual([]);
+    expect(readOwnerThread(options, 200, { undelivered: true, channel: 'email' }).messages).toEqual([]);
+    expect(readOwnerThread(options, 200, { undelivered: true, channel: 'telegram' }).messages.map(message => message.seq)).toEqual([3]);
+    expect(readOwnerThread(options, 200, { undelivered: true, contains: 'answer one' }).messages.map(message => message.seq)).toEqual([3]);
+    expect(readOwnerThread(options, 200, { undelivered: true, contains: 'answer two' }).messages).toEqual([]);
+    // awaiting and undelivered are disjoint live-window slices — both together is an honest empty view.
+    const both = readOwnerThread(options, 200, { awaiting: true, undelivered: true });
+    expect(both.messages).toEqual([]);
+    expect(both.awaitingReply).toEqual([]);
+    expect(both.undeliveredReplies).toEqual([]);
+    // An awaiting slice reports no undelivered mark — the view holds no outbound rows.
+    const awaiting = readOwnerThread(options, 200, { awaiting: true });
+    expect(awaiting.messages.map(message => message.seq)).toEqual([5]);
+    expect(awaiting.undeliveredReplies).toEqual([]);
+    // The mark follows the shared predicate: a channel slice keeps only that channel's unconfirmed replies.
+    expect(readOwnerThread(options, 200, { channel: 'telegram' }).undeliveredReplies).toEqual(['m3']);
+    expect(readOwnerThread(options, 200, { channel: 'email' }).undeliveredReplies).toEqual([]);
+  });
+
+  it('serves undelivered on the thread CLI and marks unconfirmed replies', async () => {
+    const { options } = fixture();
+    options.transports!.telegram = {
+      async pull() { return []; },
+      async deliver() { return { status: 'refused' as const, reason: 'fixture refusal' }; },
+    };
+    await acceptOwnerInbound({ channel: 'telegram', senderId: 'telegram:100', text: 'tg question', idempotencyKey: 'telegram-msg-1', at: 1_700_000_000_000 }, options);
+    await sendOwnerReply({ text: 'answer', idempotencyKey: 'reply-owner-01' }, options);
+    const lines: string[] = [];
+    const write = console.log;
+    console.log = (line?: unknown) => { lines.push(String(line)); };
+    try {
+      expect(await cmdCommsOwner(['thread', '--undelivered', '--json'], options)).toBe(0);
+    } finally { console.log = write; }
+    const view = JSON.parse(lines[0] ?? '{}') as { messages: Array<{ seq: number; direction: string }>; undeliveredReplies: string[] };
+    expect(view.messages.map(message => [message.seq, message.direction])).toEqual([[2, 'outbound']]);
+    expect(view.undeliveredReplies).toEqual(['m2']);
+    // The human read marks the unconfirmed reply beside its per-channel receipt states.
+    const human: string[] = [];
+    console.log = (line?: unknown) => { human.push(String(line)); };
+    try {
+      expect(await cmdCommsOwner(['thread'], options)).toBe(0);
+    } finally { console.log = write; }
+    expect(human.join('\n')).toContain('[undelivered]');
+    expect(human.join('\n')).toContain('telegram:failed');
+  });
+});
+
+describe('owner thread watch', () => {
+  const idleDeps = { wait: async () => {}, signals: { on: () => {}, off: () => {} } };
+
+  function capture(): { lines: string[]; restore: () => void } {
+    const lines: string[] = [];
+    const write = console.log;
+    console.log = (line?: unknown) => { lines.push(String(line)); };
+    return { lines, restore: () => { console.log = write; } };
+  }
+
+  it('streams the thread view as JSONL snapshots under --watch', async () => {
+    const { options } = fixture();
+    await acceptOwnerInbound({ channel: 'telegram', senderId: 'telegram:100', text: 'hello', idempotencyKey: 'telegram-msg-1', at: 1_700_000_000_000 }, options);
+    const out = capture();
+    const waits: number[] = [];
+    try {
+      expect(await cmdCommsOwner(['thread', '--watch', '--max-samples', '3', '--interval-ms', '1000', '--json'], options, {
+        wait: async ms => { waits.push(ms); },
+        signals: { on: () => {}, off: () => {} },
+      })).toBe(0);
+    } finally { out.restore(); }
+    expect(out.lines).toHaveLength(3);
+    // Two waits between three samples, each at the requested interval.
+    expect(waits).toEqual([1000, 1000]);
+    for (const line of out.lines) {
+      const sample = JSON.parse(line) as { schema: string; matched: number; omitted: number; messages: Array<{ id: string }> };
+      expect(sample.schema).toBe('comms.owner-thread.v1');
+      expect(sample.matched).toBe(1);
+      expect(sample.omitted).toBe(0);
+      expect(sample.messages.map(message => message.id)).toEqual(['m1']);
+    }
+  });
+
+  it('emits only newly-appeared messages under --watch --new-only', async () => {
+    const { options } = fixture();
+    await acceptOwnerInbound({ channel: 'telegram', senderId: 'telegram:100', text: 'first', idempotencyKey: 'telegram-msg-1', at: 1_700_000_000_000 }, options);
+    const out = capture();
+    let waits = 0;
+    try {
+      expect(await cmdCommsOwner(['thread', '--watch', '--new-only', '--max-samples', '3'], options, {
+        wait: async () => {
+          waits += 1;
+          if (waits === 1) {
+            await acceptOwnerInbound({ channel: 'email', senderId: 'email:owner@example.com', text: 'second', idempotencyKey: 'email-msg-0002', at: 1_700_000_001_000 }, options);
+          }
+        },
+        signals: { on: () => {}, off: () => {} },
+      })).toBe(0);
+    } finally { out.restore(); }
+    const samples = out.lines.map(line => JSON.parse(line) as {
+      matched: number; omitted: number; messages: Array<{ id: string }>; awaitingReply: string[] | null;
+      observation: { bounded: boolean; selectionReduced: boolean; recovered: boolean };
+    });
+    expect(samples).toHaveLength(3);
+    // Sample 1: the existing message is the initial selection.
+    expect(samples[0]!.messages.map(message => message.id)).toEqual(['m1']);
+    expect(samples[0]!.matched).toBe(1);
+    expect(samples[0]!.omitted).toBe(0);
+    expect(samples[0]!.observation).toEqual({ bounded: true, selectionReduced: false, recovered: false });
+    // Sample 2: only the message posted during the first wait is new; matched
+    // still reports the whole filtered view, not the fresh subset, and omitted
+    // recounts against the emitted rows — every matched message not shown.
+    expect(samples[1]!.messages.map(message => message.id)).toEqual(['m2']);
+    expect(samples[1]!.matched).toBe(2);
+    expect(samples[1]!.omitted).toBe(1);
+    expect(samples[1]!.awaitingReply).toEqual(['m2']);
+    expect(samples[1]!.observation).toEqual({ bounded: true, selectionReduced: false, recovered: false });
+    // Sample 3: carryover is not re-emitted and nothing left the page; omitted
+    // now covers every matched message the empty sample did not show.
+    expect(samples[2]!.messages).toEqual([]);
+    expect(samples[2]!.matched).toBe(2);
+    expect(samples[2]!.omitted).toBe(2);
+    expect(samples[2]!.observation).toEqual({ bounded: true, selectionReduced: false, recovered: false });
+  });
+
+  it('applies the view filters to every watch sample', async () => {
+    const { options } = fixture();
+    await acceptOwnerInbound({ channel: 'telegram', senderId: 'telegram:100', text: 'tg', idempotencyKey: 'telegram-msg-1', at: 1_700_000_000_000 }, options);
+    await acceptOwnerInbound({ channel: 'email', senderId: 'email:owner@example.com', text: 'em', idempotencyKey: 'email-msg-0002', at: 1_700_000_001_000 }, options);
+    const out = capture();
+    try {
+      expect(await cmdCommsOwner(['thread', '--watch', '--channel', 'telegram', '--max-samples', '1'], options, idleDeps)).toBe(0);
+    } finally { out.restore(); }
+    const sample = JSON.parse(out.lines[0]!) as { matched: number; omitted: number; messages: Array<{ channel: string }> };
+    expect(sample.matched).toBe(1);
+    expect(sample.omitted).toBe(0);
+    expect(sample.messages.map(message => message.channel)).toEqual(['telegram']);
+  });
+
+  it('emits the unavailable state and exits 1 when the thread cannot be read', async () => {
+    const { options } = fixture();
+    mkdirSync(join(options.runsDir, 'leader'), { recursive: true });
+    writeFileSync(join(options.runsDir, 'leader', 'owner-thread.json'), 'not json', { mode: 0o600 });
+    const out = capture();
+    try {
+      expect(await cmdCommsOwner(['thread', '--watch', '--max-samples', '2'], options, idleDeps)).toBe(1);
+    } finally { out.restore(); }
+    expect(out.lines).toHaveLength(2);
+    for (const line of out.lines) {
+      const sample = JSON.parse(line) as { unavailable?: boolean; matched: number | null; omitted: number | null; awaitingReply: string[] | null };
+      expect(sample.unavailable).toBe(true);
+      expect(sample.matched).toBeNull();
+      expect(sample.omitted).toBeNull();
+      expect(sample.awaitingReply).toBeNull();
+    }
+  });
+
+  it('stops the watch stream on SIGINT and removes its handlers', async () => {
+    const { options } = fixture();
+    await acceptOwnerInbound({ channel: 'desktop', senderId: 'local-owner', text: 'ping', idempotencyKey: 'desktop-msg-01', at: 1_700_000_000_000 }, options);
+    const listeners = new Map<string, () => void>();
+    const signals = {
+      on: (event: string, listener: () => void) => { listeners.set(event, listener); },
+      off: (event: string) => { listeners.delete(event); },
+    };
+    const out = capture();
+    let waits = 0;
+    try {
+      expect(await cmdCommsOwner(['thread', '--watch'], options, {
+        signals,
+        wait: async () => { waits += 1; listeners.get('SIGINT')?.(); },
+      })).toBe(0);
+    } finally { out.restore(); }
+    expect(out.lines).toHaveLength(1);
+    expect(waits).toBe(1);
+    expect(listeners.size).toBe(0);
+  });
+
+  it('refuses watch misuse: tuning flags without --watch, --frame with --watch and bad bounds', async () => {
+    const { options } = fixture();
+    const errors: string[] = [];
+    const write = console.error;
+    console.error = (line?: unknown) => { errors.push(String(line)); };
+    const codes: number[] = [];
+    try {
+      for (const args of [
+        ['thread', '--new-only'], ['thread', '--interval-ms', '1000'], ['thread', '--max-samples', '2'],
+        ['thread', '--new-only', '--interval-ms', '1000'],
+        ['thread', '--watch', '--frame', 'claude'], ['thread', '--frame', 'claude', '--watch'],
+        ['thread', '--watch', '--interval-ms'], ['thread', '--watch', '--interval-ms', '--json'],
+        ['thread', '--watch', '--interval-ms', '999'], ['thread', '--watch', '--interval-ms', '60001'],
+        ['thread', '--watch', '--interval-ms', '1.5'], ['thread', '--watch', '--interval-ms', 'abc'],
+        ['thread', '--watch', '--max-samples'], ['thread', '--watch', '--max-samples', '--json'],
+        ['thread', '--watch', '--max-samples', '0'], ['thread', '--watch', '--max-samples', '10001'],
+        ['thread', '--watch', '--max-samples', '-1'], ['thread', '--watch', '--max-samples', '1.5'],
+      ]) {
+        codes.push(await cmdCommsOwner(args, options, idleDeps));
+      }
+    } finally { console.error = write; }
+    expect(codes).toHaveLength(18);
+    expect(codes.every(code => code === 2)).toBe(true);
+    expect(errors.some(line => line.includes('usage: phm comms thread'))).toBe(true);
   });
 });
 

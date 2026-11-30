@@ -85,6 +85,14 @@ describe('claim keys and overlap', () => {
     // shared path: 'src/' matches nothing 'src/*.ts' matches.
     ['path:a/b:src/', 'path:a/b:src/*.ts', false],
     ['path:a/b:*.md', 'path:a/b:*.md', true],
+    // `.` segments and empty segments name the same files on disk, so claim
+    // globs differing only by them cover identical scopes.
+    ['path:a/b:src/./core/**', 'path:a/b:src/core/**', true],
+    ['path:a/b:src//core/**', 'path:a/b:src/core/**', true],
+    ['path:a/b:./src/**', 'path:a/b:src/**', true],
+    ['path:a/b:src/core/./x.ts', 'path:a/b:src/core/*.ts', true],
+    ['path:a/b:src//*.ts', 'path:a/b:src/*.ts', true],
+    ['path:a/b:src/./docs/**', 'path:a/b:src/core/**', false],
     ['queue:q1', 'queue:q1', true],
     ['queue:q1', 'queue:q2', false],
     ['pr:a/b#1', 'pr:a/b#1', true],
@@ -235,5 +243,24 @@ describe('ashlr agents bus contract', () => {
       expect(result.out).toContain('phm agents list|show <id>');
       expect(result.err).toBe('');
     }
+  });
+  it.each([
+    ['bus', '--help'],
+    ['bus', '-h'],
+    ['bus', 'contract', '--help'],
+    ['bus', 'channels', 'list', '--help'],
+    ['edges', '--help'],
+    ['edges', '-h'],
+    ['mesh', '--help'],
+    ['mesh', 'status', '--help'],
+    ['mesh', 'status', '-h'],
+    ['chat', 'list', '--help'],
+  ])('answers %j with usage and exit 0', async (...args) => {
+    const result = await run(args);
+    expect(result.code).toBe(0);
+    // The contract/help texts name the agents surface (`ashlr agents …`,
+    // `phm agents chat …`); chat's scoped help is covered in agent-chat.test.ts.
+    expect(result.out).toContain('agents');
+    expect(result.err).toBe('');
   });
 });

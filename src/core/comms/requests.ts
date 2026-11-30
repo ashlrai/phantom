@@ -102,7 +102,7 @@ function readStore(): { text: string; truncated: boolean } | null {
   }
 }
 
-function parseRequests(raw: string, truncated: boolean): CommsRequest[] {
+function parseRequests(raw: string, truncated: boolean): { requests: CommsRequest[]; skipped: number } {
   let text = raw;
   if (truncated) {
     // The first retained line is torn mid-record — drop it. Live records
@@ -112,23 +112,34 @@ function parseRequests(raw: string, truncated: boolean): CommsRequest[] {
     text = firstBreak < 0 ? '' : text.slice(firstBreak + 1);
   }
   const results: CommsRequest[] = [];
+  let skipped = 0;
   for (const line of text.split('\n')) {
     const t = line.trim();
     if (!t) continue;
     try {
-      results.push(JSON.parse(t) as CommsRequest);
+      const row: unknown = JSON.parse(t);
+      // A record is a JSON object. A scalar/null/array line parses but is
+      // not a request — admitting it would crash the .status/.type reads
+      // every consumer makes, so it counts as a damaged row like a line
+      // that fails to parse at all.
+      if (row !== null && typeof row === 'object' && !Array.isArray(row)) {
+        results.push(row as CommsRequest);
+      } else {
+        skipped += 1;
+      }
     } catch {
       // skip malformed lines
+      skipped += 1;
     }
   }
-  return results;
+  return { requests: results, skipped };
 }
 
 function loadAll(): CommsRequest[] {
   try {
     const read = readStore();
     if (read === null) return [];
-    return parseRequests(read.text, read.truncated);
+    return parseRequests(read.text, read.truncated).requests;
   } catch {
     return [];
   }
@@ -140,6 +151,19 @@ export type CommsRequestsRead = {
    * could not be read — never an empty list passed off as fact. */
   status: 'missing' | 'available' | 'unavailable';
   requests: CommsRequest[];
+  /** `true` when the bounded tail read left older records unobserved — the
+   * file held more than STORE_READ_BYTES, so `requests` and every count a
+   * consumer derives cover only the newest window, never the whole store.
+   * Absent means the returned requests are the store's complete contents at
+   * read time (the same `windowed` flag `readInboxEntries` reports). */
+  windowed?: true;
+  /** Damaged retained rows the parse skipped and counted — lines that fail
+   * `JSON.parse` or yield a non-object (a scalar/null/array is not a
+   * request record). Present only when at least one row was skipped, so a
+   * consumer can tell a clean read from one that dropped records; the
+   * returned `requests` are then a proven floor, never the whole store.
+   * Absent on 'missing'/'unavailable' reads and on a fully-clean parse. */
+  skipped?: number;
 };
 
 /**
@@ -156,7 +180,13 @@ export function readCommsRequests(): CommsRequestsRead {
     }
     const read = readStore();
     if (read === null) return { status: 'unavailable', requests: [] };
-    return { status: 'available', requests: parseRequests(read.text, read.truncated) };
+    const parsed = parseRequests(read.text, read.truncated);
+    return {
+      status: 'available',
+      requests: parsed.requests,
+      ...(read.truncated ? { windowed: true as const } : {}),
+      ...(parsed.skipped > 0 ? { skipped: parsed.skipped } : {}),
+    };
   } catch {
     return { status: 'unavailable', requests: [] };
   }
@@ -233,6 +263,98 @@ export function listRequests(filter?: RequestFilter): CommsRequest[] {
   });
 }
 
+/** Longest `--contains` needle the `phm comms requests` read accepts; the row text it matches is already bounded far shorter. */
+export const COMMS_REQUESTS_CONTAINS_MAX = 512;
+
+/** Default and maximum row counts for the `phm comms requests` ledger read. */
+export const COMMS_REQUESTS_VIEW_LIMIT_DEFAULT = 50;
+export const COMMS_REQUESTS_VIEW_LIMIT_MAX = 200;
+
+/**
+ * The filter set `phm comms requests` applies. `status`/`type` are
+ * exact-match sets (absent = every value); `kind`/`id` are exact single
+ * matches. `sinceMs`/`beforeMs` bound `createdAt` as the shared
+ * [since, before) window every comms read uses — a record whose createdAt
+ * does not parse never matches a bounded window, so unknown never counts
+ * as in-range. `contains` is a case-insensitive substring (whitespace
+ * collapsed on both sides) over the row's own text: the request text, its
+ * kind, each option, the recorded answer and the expiry reason — never
+ * the id or metadata.
+ */
+export type CommsRequestsQuery = {
+  status?: CommsRequest['status'][];
+  type?: CommsRequest['type'][];
+  kind?: string;
+  id?: string;
+  sinceMs?: number;
+  beforeMs?: number;
+  contains?: string;
+};
+
+export type CommsRequestsView = {
+  /** 'missing': no store file exists (a verified-empty ledger). 'available':
+   * the file was read and parsed. 'unavailable': a store entry exists but
+   * could not be read — never an empty list passed off as fact. */
+  status: 'missing' | 'available' | 'unavailable';
+  /** Rows matching every supplied filter, newest `createdAt` first, at most `limit`. */
+  requests: CommsRequest[];
+  /** Rows matching every supplied filter before the limit cut; null when the store could not be read. */
+  matched: number | null;
+  /** The applied row cap. */
+  limit: number;
+};
+
+/** The searchable text of one ledger row — the fields its rendered line carries. */
+function requestSearchText(r: CommsRequest): string {
+  const options = Array.isArray(r.options) ? r.options : [];
+  return [r.text, r.kind, ...options, r.answerText, r.expiredReason]
+    .filter((v): v is string => typeof v === 'string')
+    .join(' ')
+    .toLowerCase()
+    .replace(/\s+/g, ' ');
+}
+
+/**
+ * The filtered ledger read behind `phm comms requests`: the same honest
+ * store tri-state as readCommsRequests, exact status/type/kind/id matches,
+ * the shared [since, before) window on createdAt and the shared
+ * whitespace-collapsed contains rule. Ordering is newest createdAt first;
+ * a record whose createdAt does not parse sorts last rather than
+ * masquerading as fresh. Never throws.
+ */
+export function readCommsRequestsView(query: CommsRequestsQuery | undefined, limit: number): CommsRequestsView {
+  const read = readCommsRequests();
+  if (read.status !== 'available') {
+    return { status: read.status, requests: [], matched: read.status === 'missing' ? 0 : null, limit };
+  }
+  const needle = query?.contains === undefined ? undefined
+    : query.contains.toLowerCase().replace(/\s+/g, ' ').trim();
+  const bounded = query?.sinceMs !== undefined || query?.beforeMs !== undefined;
+  const matched = read.requests.filter((r) => {
+    if (r === null || typeof r !== 'object') return false;
+    if (query?.status !== undefined && !query.status.includes(r.status)) return false;
+    if (query?.type !== undefined && !query.type.includes(r.type)) return false;
+    if (query?.kind !== undefined && r.kind !== query.kind) return false;
+    if (query?.id !== undefined && r.id !== query.id) return false;
+    if (bounded) {
+      const at = Date.parse(r.createdAt);
+      if (!Number.isFinite(at)) return false;
+      if (query.sinceMs !== undefined && at < query.sinceMs) return false;
+      if (query.beforeMs !== undefined && at >= query.beforeMs) return false;
+    }
+    if (needle !== undefined && needle !== '' && !requestSearchText(r).includes(needle)) return false;
+    return true;
+  });
+  const keyed = matched.map((r, index) => ({ r, index, at: Date.parse(r.createdAt) }));
+  keyed.sort((a, b) => {
+    const ka = Number.isFinite(a.at) ? a.at : Number.NEGATIVE_INFINITY;
+    const kb = Number.isFinite(b.at) ? b.at : Number.NEGATIVE_INFINITY;
+    return kb - ka || a.index - b.index;
+  });
+  const ordered = keyed.map(({ r }) => r);
+  return { status: 'available', requests: ordered.slice(0, limit), matched: ordered.length, limit };
+}
+
 /** Mark a request as sent (in-flight, awaiting reply). */
 export function markSent(id: string): void {
   try {
@@ -274,13 +396,11 @@ export function resolveRequest(id: string, answerIndex: number, answerText?: str
   }
 }
 
-/**
- * Return the one currently-outstanding request (status='sent', type question
- * or approval). There should be at most one at any time; returns the most
- * recently sent if somehow multiple exist.
- */
-export function outstanding(): CommsRequest | undefined {
-  const sent = loadAll().filter(
+/** The outstanding pick every surface shares: the one currently-outstanding
+ * request (status='sent', type question or approval). There should be at most
+ * one at any time; the most recently sent wins if somehow multiple exist. */
+function pickOutstanding(requests: CommsRequest[]): CommsRequest | undefined {
+  const sent = requests.filter(
     (r) => r.status === 'sent' && (r.type === 'question' || r.type === 'approval'),
   );
   if (sent.length === 0) return undefined;
@@ -288,6 +408,67 @@ export function outstanding(): CommsRequest | undefined {
   return sent.sort((a, b) =>
     (b.sentAt ?? b.createdAt) > (a.sentAt ?? a.createdAt) ? 1 : -1,
   )[0];
+}
+
+/**
+ * Return the one currently-outstanding request (status='sent', type question
+ * or approval). There should be at most one at any time; returns the most
+ * recently sent if somehow multiple exist.
+ */
+export function outstanding(): CommsRequest | undefined {
+  return pickOutstanding(loadAll());
+}
+
+export interface CommsQueueRead {
+  /** The same store state `readCommsRequests` reports: 'unavailable' means the
+   * store exists but could not be read, so every count below is null —
+   * unknown stays unknown, never a fabricated zero; 'missing' is a
+   * verified-absent store, an honest empty. */
+  status: CommsRequestsRead['status'];
+  /** Requests in 'pending' status; null when the store is unreadable. */
+  pending: number | null;
+  /** Requests in 'sent' status; null when the store is unreadable. */
+  sent: number | null;
+  /** The outstanding question/approval under `outstanding()`'s rule; null
+   * when none is outstanding or the store is unreadable — read `status` to
+   * tell an honest empty from unknown. */
+  outstanding: CommsRequest | null;
+  /** `true` when the bounded tail read left older records unobserved — the
+   * pending/sent counts then cover only the newest window, a proven floor
+   * rather than the whole queue. Absent on a complete read and on
+   * 'unavailable', where the window itself is unknown. */
+  windowed?: true;
+  /** Damaged retained rows the store parse skipped and counted — present
+   * only when at least one was dropped, so the pending/sent counts are then
+   * a proven floor rather than the whole queue. Same passthrough
+   * `readCommsRequests` reports; absent on a clean parse and on
+   * 'unavailable'. */
+  skipped?: number;
+}
+
+/**
+ * The queue counts status surfaces report — `phm comms status`, the
+ * `ashlr_comms` MCP tool, the Telegram status line and the visibility
+ * snapshot's escalation count — derived from the honest `readCommsRequests`
+ * read so an unreadable store reports unknown instead of the fabricated
+ * zeros `listRequests`' silent degradation produces. Send-path callers keep
+ * `listRequests`/`outstanding`, where an unreadable store must fail closed,
+ * not fail loud. Never throws.
+ */
+export function readCommsQueue(): CommsQueueRead {
+  const read = readCommsRequests();
+  if (read.status === 'unavailable') {
+    return { status: 'unavailable', pending: null, sent: null, outstanding: null };
+  }
+  const requests = read.requests;
+  return {
+    status: read.status,
+    pending: requests.filter((r) => r.status === 'pending').length,
+    sent: requests.filter((r) => r.status === 'sent').length,
+    outstanding: pickOutstanding(requests) ?? null,
+    ...(read.windowed === true ? { windowed: true as const } : {}),
+    ...(read.skipped !== undefined ? { skipped: read.skipped } : {}),
+  };
 }
 
 /** Default lifetime of a comms request before it is expired (hours). */

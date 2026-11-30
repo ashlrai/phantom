@@ -11,8 +11,10 @@
  * bus starts its own thread. Names are routing labels, not proven identities.
  */
 import { JOB_THREAD_PREFIX, agentName, projectAgentMessages } from './agent-messages.js';
+import { groupAddressTopicOf } from './bus-group.js';
 import { busBodyJobId, labelIdentityOf } from '../agents/bus-unified.js';
-import { agentLabels, readAgentRegistry, resolveAgent,
+import { busBodyKind, busBodyResultOutcome } from '../agents/bus-v2-schema.js';
+import { agentLabels, agentRefAddressMatcher, readAgentRegistry, resolveAgent,
   type AgentIdentity, type AgentIdentityKeyFor, type AgentRegistry } from '../agents/bus-identity.js';
 import { scanBusInbox, type BusInboxOptions, type BusInboxReceipt } from './bus-inbox.js';
 import { agentToAgent } from './fleet-edges.js';
@@ -34,8 +36,14 @@ const ownInReplyTo = (body: Record<string, unknown> | null): string | undefined 
   body !== null && Object.hasOwn(body, 'inReplyTo') && typeof body['inReplyTo'] === 'string' ? body['inReplyTo'] : undefined;
 
 /** Bus receipts → messages. Subjects come from the scrubbed `phm messages` projection; only ids and states are read from the body. */
-export function conversationMessages(rows: readonly BusInboxReceipt[]): ConversationMessage[] {
+function conversationMessages(rows: readonly BusInboxReceipt[]): ConversationMessage[] {
   const raw = new Map(rows.map(row => [row.envelope.id, record(row.envelope.body)]));
+  // The `to` routing label verbatim — the `topic` member field parses it
+  // through the shared `groupAddressTopicOf`, the same raw-label match
+  // `phm messages --topic` and every other bus read's `--topic` apply, so
+  // the projected `to` name's prefix stripping and scrub can never change
+  // which topic a member message provably sits in.
+  const addressed = new Map(rows.map(row => [row.envelope.id, row.envelope.to]));
   return projectAgentMessages(rows).map(m => {
     const body = raw.get(m.id) ?? null, status = (text(body?.status) ?? '').toLowerCase();
     const outcome = (text(body?.outcome) ?? '').toLowerCase();
@@ -49,10 +57,26 @@ export function conversationMessages(rows: readonly BusInboxReceipt[]): Conversa
     if (m.job !== null) jobIds.add(m.job);
     if (m.conversation.startsWith(JOB_THREAD_PREFIX) && m.conversation.length > JOB_THREAD_PREFIX.length)
       jobIds.add(m.conversation.slice(JOB_THREAD_PREFIX.length));
+    // The topic component of the raw `to` label when it is a well-formed
+    // `group:<room>:<topic>` address — the same `groupAddressTopicOf`
+    // match every bus read's `--topic` applies — carried to the member
+    // item so the thread-level filter can match it; an agent address, a
+    // bare `group:<room>` or a malformed topic stays absent, never guessed.
+    const topic = groupAddressTopicOf(addressed.get(m.id) ?? '');
     return {
       id: m.id, from: m.from.name, to: m.to.name, kind: m.kind, subject: m.summary, at: Date.parse(m.ts),
       replyTo: text(body?.replyTo) ?? text(body?.inReplyTo),
       priority: m.priority, inReplyTo: ownInReplyTo(body),
+      // The same body-kind discriminator every bus read's body-kind filter
+      // applies, carried to the member item so the thread-level filter can
+      // match it; a body with no discriminator stays absent, never guessed.
+      bodyKind: busBodyKind(body) ?? undefined,
+      // The same work-result outcome read every bus read's --result filter
+      // applies, carried to the member item so the thread-level filter can
+      // match it; a body that is no work.result receipt or carries no
+      // outcome stays absent, never guessed.
+      result: busBodyResultOutcome(body) ?? undefined,
+      ...(topic === null ? {} : { topic }),
       ...(jobIds.size === 0 ? {} : { jobIds: [...jobIds].sort() }),
       // The message projection's conversation key is the declared thread bucket —
       // a v2 `thread` label, `threadId`, `job:<id>` or origin — the same key
@@ -123,27 +147,31 @@ function waitingOnScope(ref: string, registry: AgentRegistry | undefined): (on: 
 /** Pure: a bus scan in, the typed JSON out. `identityOf` lets `--agent` match
  * every label of one registered identity while `refKeyFor` resolves the query
  * ref exactly; absent or unresolved, labels stay strict. */
-export function buildAgentConversations(scan: { source: AgentConversations['source']; rows: readonly BusInboxReceipt[]; skipped?: number },
+function buildAgentConversations(scan: { source: AgentConversations['source']; rows: readonly BusInboxReceipt[]; skipped?: number },
   query: ConversationQuery, now: number, identityOf?: AgentIdentityKeyFor,
-  waitingOnMatch?: (on: string, from: string) => boolean, refKeyFor?: AgentIdentityKeyFor): AgentConversations {
+  waitingOnMatch?: (on: string, from: string) => boolean, refKeyFor?: AgentIdentityKeyFor,
+  toMatch?: (value: string) => boolean): AgentConversations {
   const head = { schema: 'agents.conversations.v1' as const, version: 1 as const, generatedAt: new Date(now).toISOString(), source: scan.source };
   const skipped = scan.skipped ?? 0;
-  if (scan.source === 'unavailable') return { ...head, conversations: null, matched: null, waiting: null, skipped };
+  if (scan.source === 'unavailable') return { ...head, conversations: null, matched: null, omitted: null, waiting: null, skipped };
   const rows = scan.rows.filter(row => agentToAgent(row.envelope) && row.receivedAt <= now);
   const all = buildConversations(conversationMessages(rows), now);
-  const matched = filterConversations(all, query, identityOf, waitingOnMatch, refKeyFor);
-  return { ...head, conversations: query.limit === undefined ? matched : matched.slice(0, query.limit),
-    matched: matched.length, waiting: all.filter(c => c.state === 'waiting').length, skipped };
+  const matched = filterConversations(all, query, identityOf, waitingOnMatch, refKeyFor, toMatch);
+  const shown = query.limit === undefined ? matched : matched.slice(0, query.limit);
+  return { ...head, conversations: shown,
+    matched: matched.length, omitted: matched.length - shown.length, waiting: all.filter(c => c.state === 'waiting').length, skipped };
 }
 
 /** The one read behind the CLI, the API and the map. */
 export function readAgentConversations(query: ConversationQuery = {}, options: BusInboxOptions = {}): AgentConversations {
-  // The registry backs `agent`, `waitingOn`, `with` and the
-  // `from`/`excludeFrom` sender filters' identity matching; `channel`,
-  // `priority` and `inReplyTo` decide on member-message fields alone and
-  // need no read.
+  // The registry backs `agent`, `waitingOn`, `with`, `to` and the
+  // `from`/`excludeFrom` sender filters' identity matching; every other
+  // filter — `channel`, `topic`, `priority`, `inReplyTo`, `thread`,
+  // `bodyKind`, `result`, `kind` included — decides on member-message
+  // fields alone and needs no read.
   const needsRegistry = query.agent !== undefined || query.waitingOn !== undefined ||
-    query.from !== undefined || query.excludeFrom !== undefined || query.with !== undefined;
+    query.from !== undefined || query.excludeFrom !== undefined || query.with !== undefined ||
+    query.to !== undefined;
   const registryRead = needsRegistry ? readAgentRegistry({ root: options.root }) : undefined;
   const registry = registryRead?.status === 'ok' ? registryRead.registry : undefined;
   const needsIdentity = query.agent !== undefined || query.from !== undefined ||
@@ -152,7 +180,12 @@ export function readAgentConversations(query: ConversationQuery = {}, options: B
   const refKeyFor = !needsIdentity || registry === undefined ? undefined
     : (ref: string) => resolveAgent(registry, ref)?.id;
   const waitingOnMatch = query.waitingOn === undefined ? undefined : waitingOnScope(query.waitingOn, registry);
-  return buildAgentConversations(scanBusInbox(options), query, (options.now ?? Date.now)(), identityOf, waitingOnMatch, refKeyFor);
+  // `to` resolves through the same `agentRefAddressMatcher` every other bus
+  // read's addressed-to filter applies — the literal ref or any label of the
+  // identity it resolves to — so a missing or unreadable registry degrades
+  // to exact-label matching, never a widened one.
+  const toMatch = query.to === undefined ? undefined : agentRefAddressMatcher(query.to, registry);
+  return buildAgentConversations(scanBusInbox(options), query, (options.now ?? Date.now)(), identityOf, waitingOnMatch, refKeyFor, toMatch);
 }
 
 /** `phm agents conversations` for people: one line per thread. */

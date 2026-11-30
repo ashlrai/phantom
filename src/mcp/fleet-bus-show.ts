@@ -15,7 +15,8 @@
  * paths and working directories are refused the same way. Read-only: the
  * store, registry, hold table, wake queue and feed roots stay
  * server-owned, and the tool never claims, acks, replies, posts or renews
- * TTL. Routing labels are data, never authenticated identity; the bounded
+ * TTL. Routing labels are data, never authenticated identity, and the
+ * resolved envelope body is untrusted data the caller interprets; the bounded
  * page walk sees live receipts only, so an expired or never-posted id
  * answers `not-found`, an unreadable store `unavailable`/`retryable`, and
  * `fromAgent`/`held`/`job` degrade to null or unknown — never an invented

@@ -36,6 +36,7 @@ export const KNOWN_FAST_SPAWN_FILES = [
   'test/m422.policy-transaction-recovery.test.ts', // 1.6s
   'test/m331.verify-to-green.test.ts', // 1.5s
   'test/m389.persistence-generation-cas.test.ts', // 1.4s
+  'test/queue-order.test.ts', // 1.3s file total 2026-11-25; one bounded python3 flock holder (~0.6s), the rest in-process fakes
   'test/m89.pulse-export.test.ts', // 1.1s
   'test/tidy.test.ts', // 1.0s
   'test/m17.rollback.test.ts', // 0.8s
@@ -81,4 +82,8 @@ export const KNOWN_FAST_SPAWN_FILES = [
   // request on stdin — no git, no network, no waiting on another process's
   // output. 0.08s for the one test that spawns (2026-09-24).
   'test/scorecard-history-sea-310.test.ts', // <0.1s
+  // 2026-11-30: two bounded `node contrib/mac/node-runner.mjs run` children
+  // (8s ceiling each, ~0.1s in practice after the scratch-dir fix keeps a
+  // host-installed codex from being spawned); the rest is in-process.
+  'test/node-task-transport-615s.test.ts', // <0.5s file total
 ];

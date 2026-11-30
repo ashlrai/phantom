@@ -112,9 +112,10 @@ export function bindSlackReplies(input: {
   }
   // Sent evidence identifies a physical message by channel + canonical ts (Slack
   // ts is unique per channel). A physical message recorded under conflicting threads (including
-  // top-level) proves no answer. Attempts never establish or override sent evidence.
+  // top-level) or multiple send keys proves no answer. Attempts never establish or override sent evidence.
   const physical = new Map<string, { channel: string; thread?: string; ts: string; conflicted: boolean; keys: Set<string> }>();
   const attemptedKeys = new Set<string>();
+  const malformedKeys = new Set<string>();
   for (const row of receipts) {
     // Attempted receipts legitimately have no ts, but malformed evidence is still rejected.
     if (!record(row) || (row.state !== 'attempted' && row.state !== 'sent') || !isSlackChannelId(row.channel) ||
@@ -122,25 +123,29 @@ export function bindSlackReplies(input: {
         (row.thread !== undefined && !isSlackTs(row.thread)) ||
         (row.key !== undefined && !isSlackSendStoreKey(row.key))) {
       result.rejected++;
+      if (record(row) && isSlackSendStoreKey(row.key)) malformedKeys.add(row.key);
     } else if (row.state === 'attempted') {
       if (typeof row.key === 'string') attemptedKeys.add(row.key);
     } else if (!isSlackTs(row.ts)) {
       result.rejected++;
+      if (typeof row.key === 'string') malformedKeys.add(row.key);
     } else if (cutoffMs < 0 || compareTs(row.ts, cutoff) > 0) {
       result.futureDated++;
-    } else if (typeof row.key === 'string') {
+    } else {
       const id = `${row.channel}:${canonicalTs(row.ts)}`;
       const kept = physical.get(id);
       if (kept) {
-        if (kept.thread !== row.thread) kept.conflicted = true;
+        if (kept.thread === undefined ? row.thread !== undefined :
+            row.thread === undefined || canonicalTs(kept.thread) !== canonicalTs(row.thread)) kept.conflicted = true;
         if (compareText(row.ts, kept.ts) < 0) kept.ts = row.ts;
-        kept.keys.add(row.key);
+        if (typeof row.key === 'string') kept.keys.add(row.key);
       } else {
-        physical.set(id, { channel: row.channel, thread: row.thread, ts: row.ts, conflicted: false, keys: new Set([row.key]) });
+        physical.set(id, { channel: row.channel, thread: row.thread, ts: row.ts, conflicted: false,
+          keys: new Set(typeof row.key === 'string' ? [row.key] : []) });
       }
     }
   }
-  const sentByKey = new Map<string, Array<{ channel: string; thread?: string; ts: string; conflicted: boolean }>>();
+  const sentByKey = new Map<string, Array<{ channel: string; thread?: string; ts: string; conflicted: boolean; keys: Set<string> }>>();
   for (const p of physical.values()) {
     for (const key of p.keys) sentByKey.set(key, [...(sentByKey.get(key) ?? []), p]);
   }
@@ -150,7 +155,7 @@ export function bindSlackReplies(input: {
   // Rows sharing a requestId must describe the same message. If they disagree
   // (different channel, thread or message ts) the evidence is inconsistent: fail
   // closed as uncertain for every such row instead of letting the first row win.
-  const location = (r: InboundRequest): string => `${r.channelId}:${r.threadTs}:${r.messageTs}`;
+  const location = (r: InboundRequest): string => `${r.channelId}:${canonicalTs(r.threadTs)}:${canonicalTs(r.messageTs)}`;
   const seenLocation = new Map<string, string>();
   const inconsistentIds = new Set<string>();
   for (const request of ordered) {
@@ -175,11 +180,13 @@ export function bindSlackReplies(input: {
     const sent = sentByKey.get(key);
     let verdict: Exclude<SlackReplyVerdict, 'unverified'> = 'unanswered';
     let replyTs: string | undefined;
-    if (sent !== undefined) {
+    if (malformedKeys.has(key)) {
+      verdict = 'uncertain';
+    } else if (sent !== undefined) {
       // Exactly one consistent physical message in this request's own thread,
       // after the request message on the same Slack clock.
-      const ok = sent.length === 1 && !sent[0]!.conflicted && sent[0]!.channel === request.channelId &&
-        sent[0]!.thread === request.threadTs && compareTs(sent[0]!.ts, request.messageTs) > 0;
+      const ok = sent.length === 1 && !sent[0]!.conflicted && sent[0]!.keys.size === 1 && sent[0]!.channel === request.channelId &&
+        sent[0]!.thread !== undefined && canonicalTs(sent[0]!.thread) === canonicalTs(request.threadTs) && compareTs(sent[0]!.ts, request.messageTs) > 0;
       if (ok) { verdict = 'answered'; replyTs = sent[0]!.ts; } else verdict = 'uncertain';
     } else if (attemptedKeys.has(key)) {
       verdict = 'uncertain';

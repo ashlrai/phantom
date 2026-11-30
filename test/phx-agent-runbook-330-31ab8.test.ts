@@ -59,7 +59,7 @@ describe('agent-first-run-330 documented local bus exchange', () => {
     // epoch-ms receivedAt and the validated envelope with remaining TTL.
     expect(await cmdCommsBus(['read', '--after', '0'], { root, now: () => 1_500 })).toBe(0);
     expect(lastJson(log)).toEqual({
-      status: 'ok', nextCursor: 1,
+      status: 'ok', nextCursor: 1, skipped: 0,
       messages: [{ cursor: 1, receivedAt: 1_000, envelope: { ...envelope, ttl: 299_500 } }],
     });
 
@@ -69,7 +69,7 @@ describe('agent-first-run-330 documented local bus exchange', () => {
 
     // Resuming from nextCursor yields an empty page that keeps the cursor.
     expect(await cmdCommsBus(['read', '--after', '1'], { root, now: () => 2_000 })).toBe(0);
-    expect(lastJson(log)).toEqual({ status: 'ok', messages: [], nextCursor: 1 });
+    expect(lastJson(log)).toEqual({ status: 'ok', messages: [], nextCursor: 1, skipped: 0 });
   });
 
   it('treats a repost as a duplicate receipt, conflicting IDs as conflict, and filters as non-mutating', async () => {
@@ -89,7 +89,7 @@ describe('agent-first-run-330 documented local bus exchange', () => {
 
     // A non-matching routing-label filter returns no rows but still advances the cursor.
     expect(await cmdCommsBus(['read', '--after', '0', '--to', 'fake-other'], { root, now: () => 2_000 })).toBe(0);
-    expect(lastJson(log)).toEqual({ status: 'ok', messages: [], nextCursor: 1 });
+    expect(lastJson(log)).toEqual({ status: 'ok', messages: [], nextCursor: 1, skipped: 0 });
 
     // A cursor beyond the retained end is invalid (exit 2), not silently reset.
     expect(await cmdCommsBus(['read', '--after', '2'], { root, now: () => 2_000 })).toBe(2);

@@ -6,6 +6,14 @@ model calls, writes, routing changes or sending. The CLI only reads a ledger.
 
 ## Interface and commands
 
+`currentAttemptFinishes(text, nowMs, hours)` in
+`src/core/fleet/empty-finishes.ts` folds the supplied jobs ledger window
+into the newest finish per job, including its receipt time `at` in epoch
+milliseconds. A launch or batch claim supersedes earlier finishes for that
+job. Receipt time determines ordering, with ledger order breaking ties.
+Identical receipts at the same timestamp retain their first ledger position.
+Empty-tag sync and backlog discovery share this projection.
+
 `phm fleet metrics --json` (or `metrics series --json`) returns
 `fleet.metrics-series.v1`, shared with the Metrics pane through
 `GET /api/verse/fleet/runs/metrics` (`series`). It streams the same
@@ -92,6 +100,10 @@ emits policy. Plain output is Markdown. Nothing schedules or sends a brief.
   regardless of launch time. `outcome` MERGED (including raw
   `metrics-outcomes-reconciler` rows) requires `mergedAt`; `merged` may use
   its event timestamp. Missing/conflicting times increment `unknownMergeTimes`.
+  Eventless MERGED rows and reconciler rows retaining a publication event
+  also contribute merge evidence. Reconciled merges and closures supply no
+  publication evidence for attempt rates or time-to-merge. Eventless
+  PUBLISHED rows can supply that evidence.
   Repeated observations cannot inflate merges. `mergesPerDay = merged*24/hours`.
   Time-to-merge is explicit `ttm_s`, else merge minus earliest observed
   publication. Conflicting `ttm_s` stays unknown. Percentiles p50/p90/p95 use

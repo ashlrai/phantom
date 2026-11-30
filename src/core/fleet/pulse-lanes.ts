@@ -6,39 +6,18 @@
 import { join } from 'node:path';
 import { defaultRunsDir } from './landed-closes-read.js';
 import { durationText, readThroughput, type ThroughputReport } from './throughput.js';
-import { PULSE_LANES_SCHEMA } from './fleet-view-schemas.js';
-export { PULSE_LANES_SCHEMA };
+import { PULSE_LANES_SCHEMA, PULSE_WINDOW_H, type PulseLaneV1, type PulseLanesV1, type PulseSeriesV1 } from './pulse-lanes-types.js';
 
-export const PULSE_WINDOW_H = 24;
-/** measured: the ledger has this lane's jobs. idle: the ledger is readable and nothing happened anywhere, so zeros are facts.
- * no_data: the ledger is unreadable, or shows other lanes at work and nothing for this one yet. */
-export type PulseLaneState = 'measured' | 'idle' | 'no_data';
-export interface PulseLaneV1 {
-  lane: string; state: PulseLaneState;
-  running: number | null; capacity: number | null;
-  merged_per_h: number | null; median_open_to_merge_s: number | null; empty_rate: number | null;
-  /** The counts the rates come from; null when unknown. `empty_rate` is null when `finished` is 0 or unknown. */
-  merged: number | null; finished: number | null;
-  line: string;
-}
-/** 24 hourly values, oldest first; null where nothing could be worked out for that hour. Empty when unreadable. */
-export interface PulseSeriesV1 { merged_per_h: number[]; median_open_to_merge_s: (number | null)[]; empty_rate: (number | null)[] }
-export interface PulseLanesV1 {
-  schema: typeof PULSE_LANES_SCHEMA; v: 1; as_of: string; window_h: number;
-  headline: string;
-  lanes: PulseLaneV1[];
-  /** Sums run over the lanes that report a figure; null when none does. `series` has no running/capacity history, so it is not kept. */
-  totals: { running: number | null; capacity: number | null; merged_per_h: number | null; median_open_to_merge_s: number | null; empty_rate: number | null;
-    merged: number | null; finished: number | null; series: PulseSeriesV1 };
-}
+export { PULSE_LANES_SCHEMA, PULSE_WINDOW_H, type PulseLaneState, type PulseLaneV1, type PulseSeriesV1, type PulseLanesV1 } from './pulse-lanes-types.js';
+
 export interface LaneSlotRead { lane: string; running: number | null; capacity: number | null }
 /** Every reader's output as it returned it; null when that reader failed. */
 export interface PulseLanesInputs { throughput: ThroughputReport | null; slots: LaneSlotRead[] | null }
 
 const round = (n: number, places: number): number => Math.round(n * 10 ** places) / 10 ** places;
-const sumKnown = (values: (number | null)[]): number | null => {
-  const known = values.filter((v): v is number => v !== null);
-  return known.length ? known.reduce((a, b) => a + b, 0) : null;
+const sumComplete = (values: (number | null)[]): number | null => {
+  if (values.length === 0 || !values.every(v => v !== null)) return null;
+  return values.reduce((total, value) => total + value, 0);
 };
 const percent = (rate: number | null): string => rate === null ? 'unknown' : `${Math.round(rate * 100)}%`;
 const laneLine = (row: Omit<PulseLaneV1, 'line'>): string => {
@@ -71,7 +50,7 @@ export function buildPulseLanes(inputs: PulseLanesInputs, now: number): PulseLan
   const series: PulseSeriesV1 = { merged_per_h: (report?.buckets ?? []).map(hour => hour.merged ?? 0),
     median_open_to_merge_s: (report?.buckets ?? []).map(hour => hour.median_publish_to_merge_s), empty_rate: (report?.buckets ?? []).map(hour => hour.empty_rate) };
   const totals: PulseLanesV1['totals'] = {
-    running: sumKnown(lanes.map(l => l.running)), capacity: sumKnown(lanes.map(l => l.capacity)),
+    running: sumComplete(lanes.map(l => l.running)), capacity: sumComplete(lanes.map(l => l.capacity)),
     merged_per_h: merged === null ? null : round(merged / hours, 2), median_open_to_merge_s: t?.median_publish_to_merge_s ?? null,
     empty_rate: t?.empty_rate ?? null, merged, finished, series,
   };

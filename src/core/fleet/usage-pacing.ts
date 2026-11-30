@@ -7,7 +7,7 @@ import { writePrivateFileAtomically } from '../util/private-file-write.js';
 
 export interface UsageReading { pct: number; at: string }
 export interface UsagePool { resetAt: string; readings: UsageReading[] }
-export interface FleetUsageConfig { usage: Record<string, UsagePool>; [key: string]: unknown }
+interface FleetUsageConfig { usage: Record<string, UsagePool>; [key: string]: unknown }
 const HOUR = 3_600_000;
 // Mason's Nov 5, 2026 no-reserve order: use the full subscription pool.
 export const USAGE_PACE_TARGET_PCT = 100;
@@ -55,7 +55,7 @@ export function usagePacing(pool: UsagePool, now = Date.now()) {
   };
 }
 
-export const fleetUsagePath = () => join(homedir(), '.ashlr', 'fleet.json');
+const fleetUsagePath = () => join(homedir(), '.ashlr', 'fleet.json');
 export function readFleetUsage(path = fleetUsagePath()): FleetUsageConfig {
   const value = JSON.parse(readFileSync(path, 'utf8')) as FleetUsageConfig;
   if (!value || typeof value !== 'object' || !value.usage || typeof value.usage !== 'object' || Array.isArray(value.usage)) throw new Error('fleet.json must contain a usage pool map');

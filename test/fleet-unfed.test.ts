@@ -1,24 +1,35 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync, truncateSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FLEET_SUBCOMMAND_LOADERS } from '../src/cli/fleet-subcommand-registry.js';
 import { cmdFleetUnfed } from '../src/cli/fleet-unfed.js';
-import { currentUnfed, foldClaimOverrides, foldDecisionOutcomes, foldMarketOverrides, foldRouteRejections, foldUnfedHistory, readyHints, renderUnfed } from '../src/core/fleet/unfed-capacity.js';
+import { currentUnfed, foldClaimOverrides, foldDecisionOutcomes, foldMarketOverrides, foldReroutes, foldRouteRejections, foldUnfedHistory, readyHints, renderUnfed } from '../src/core/fleet/unfed-capacity.js';
+import { readyMarketLine } from '../src/core/fleet/unfed-market.js';
 
 let dir: string;
 const saved = process.env.ASHLR_RUNS_DIR;
+const savedDiskEnv = {
+  DISKGUARD_FREE_GB: process.env.DISKGUARD_FREE_GB,
+  DISK_REUSE_ONLY_GB: process.env.DISK_REUSE_ONLY_GB,
+};
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'fleet-unfed-'));
   mkdirSync(join(dir, 'queue'));
   mkdirSync(join(dir, 'metrics'));
   process.env.ASHLR_RUNS_DIR = dir;
+  delete process.env.DISKGUARD_FREE_GB;
+  delete process.env.DISK_REUSE_ONLY_GB;
 });
 afterEach(() => {
   vi.restoreAllMocks();
   if (saved === undefined) delete process.env.ASHLR_RUNS_DIR;
   else process.env.ASHLR_RUNS_DIR = saved;
+  for (const [key, value] of Object.entries(savedDiskEnv)) {
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
   rmSync(dir, { recursive: true, force: true });
 });
 
@@ -38,6 +49,14 @@ const unfedRow = (ts: number, lanes: Record<string, unknown>) =>
   JSON.stringify({ schema: 'work-market.v1', event: 'unfed_capacity', ts, lanes });
 const decisionRow = (job: string, ts: number, override: unknown = { from: 'codex-personal', to: 'claude', reason: 'preferred_lane_fallback' }) =>
   JSON.stringify({ schema: 'work-market.v1', event: 'route_decision', job, ts, chosen_lane: 'claude', preferred_lane: 'codex-personal', override });
+const rerouteRow = (job: string, ts: number, extra: Record<string, unknown> = {}) =>
+  JSON.stringify({
+    schema: 'work-market.v1', event: 'queue_reroute', job, ts,
+    preferred_lane: 'codex-personal', target_lane: 'codex-cmp',
+    deadline_at: new Date((ts + 3600) * 1000).toISOString(), running: 1, target: 4,
+    reason_codes: ['resource_plan_under_target', 'expiring_included_quota'],
+    ...extra,
+  });
 
 async function run(args: string[] = ['--json']) {
   const out = vi.spyOn(console, 'log').mockImplementation(() => undefined);
@@ -52,6 +71,25 @@ describe('readyHints', () => {
     expect(hints.waiting).toBe(4);
     expect(Object.fromEntries(hints.byLane)).toEqual({ 'codex-personal': 3, 'codex-cmp': 1 });
   });
+
+  it('skips status-first rows the way countReady does', () => {
+    const hints = readyHints(READY + '\n' + [
+      'READY\tRQ-F\tclaude\twork\tphantom\t/p/f', // status-first, six cells: was counted invalid
+      'DONE\tRQ-G\tclaude\twork\tphantom',        // status-first, five cells: was a phantom valid row
+      'CLAIMED\tRQ-H\tcodex-cmp\twork\tphantom',  // status-first on a hinted lane
+    ].join('\n'));
+    expect(hints.waiting).toBe(4);
+    expect(hints.invalid).toBe(0);
+    expect(Object.fromEntries(hints.byLane)).toEqual({ 'codex-personal': 3, 'codex-cmp': 1 });
+  });
+});
+
+describe('readyMarketLine', () => {
+  it('returns null for status-first rows — they are not dispatcher jobs', () => {
+    expect(readyMarketLine('READY\tRQ-F\tclaude\twork\tphantom\t/p/f')).toBeNull();
+    expect(readyMarketLine('DONE\tRQ-G\tclaude\twork\tphantom')).toBeNull();
+    expect(readyMarketLine('CLAIMED\tRQ-H\tcodex-cmp\twork\tphantom')).toBeNull();
+  });
 });
 
 describe('currentUnfed', () => {
@@ -65,12 +103,60 @@ describe('currentUnfed', () => {
     // The effective target, not the stored one, bounds headroom.
     expect(byLane['codex-cmp']).toEqual({
       lane: 'codex-cmp', running: 1, target: 4, held: false, utilization: 0.25, headroom: 3,
-      readyHinted: 1, waitingElsewhere: 3, unfed: true, blocked: {},
+      readyHinted: 1, waitingElsewhere: 3, unfed: true, blocked: {}, hintedBlocked: null, feedable: null,
     });
     expect(byLane['codex-personal']).toMatchObject({ utilization: 1, headroom: 0, unfed: false, waitingElsewhere: 0 });
     // Held and zero-target lanes are never unfed.
     expect(byLane.devin).toMatchObject({ held: true, headroom: 3, unfed: false });
     expect(byLane.claude).toMatchObject({ utilization: null, unfed: false });
+  });
+
+  it.each(['derived', 'dispatcher'] as const)('caps %s headroom at the configured target', (source) => {
+    const lanes = { a: { running: 2, target: 2, effective_target: 4 } };
+    const unfed_capacity = source === 'dispatcher'
+      ? { waiting: 1, lanes: { a: { waiting_elsewhere: 1 } } }
+      : undefined;
+    const report = currentUnfed(JSON.stringify({ lanes, unfed_capacity }), row('RQ-A', 'elsewhere'));
+
+    expect(report).toMatchObject({ source, unfedLanes: [], unfedSlots: 0 });
+    expect(report.resources[0]).toMatchObject({ target: 2, headroom: 0, utilization: 1, unfed: false });
+  });
+
+  it('rejects a lane whose configured target is missing even when an effective target is present', () => {
+    const status = JSON.stringify({ lanes: { a: { running: 0, effective_target: 2 } } });
+    expect(() => currentUnfed(status, '')).toThrow('invalid lane');
+  });
+
+  it.each([
+    { configured: 1, target: 1, headroom: 0 },
+    { configured: 3, target: 3, headroom: 2 },
+    { configured: 6, target: 4, headroom: 3 },
+    { configured: -1, target: 4, headroom: 3 },
+    { configured: undefined, target: 4, headroom: 3 },
+  ])('bounds derived unfed capacity with slots.json target $configured', ({ configured, target, headroom }) => {
+    const slots = JSON.stringify({ 'codex-cmp': { target: configured } });
+    const report = currentUnfed(JSON.stringify({ lanes: LANES }), READY, { slots });
+
+    expect(report.unfedSlots).toBe(headroom);
+    expect(report.resources.find(r => r.lane === 'codex-cmp')).toMatchObject({
+      target, headroom, unfed: headroom > 0,
+    });
+  });
+
+  it.each([
+    { hardCap: 0, target: 0, headroom: 0 },
+    { hardCap: 2, target: 2, headroom: 1 },
+    { hardCap: 6, target: 3, headroom: 2 },
+    { hardCap: -1, target: 3, headroom: 2 },
+    { hardCap: 1.5, target: 3, headroom: 2 },
+  ])('bounds derived unfed capacity with slots.json hard_cap $hardCap', ({ hardCap, target, headroom }) => {
+    const slots = JSON.stringify({ 'codex-cmp': { target: 3, hard_cap: hardCap } });
+    const report = currentUnfed(JSON.stringify({ lanes: LANES }), READY, { slots });
+
+    expect(report.unfedSlots).toBe(headroom);
+    expect(report.resources.find(r => r.lane === 'codex-cmp')).toMatchObject({
+      target, headroom, unfed: headroom > 0,
+    });
   });
 
   it('prefers the dispatcher verdict and keeps only well-formed reason codes', () => {
@@ -84,7 +170,7 @@ describe('currentUnfed', () => {
         },
       },
     });
-    const report = currentUnfed(status, READY);
+    const report = currentUnfed(status, READY, { slots: JSON.stringify({ 'codex-cmp': { target: 0, hard_cap: 0 } }) });
     expect(report.source).toBe('dispatcher');
     expect(report.waiting).toBe(2);
     expect(report.unfedSlots).toBe(2);
@@ -93,10 +179,106 @@ describe('currentUnfed', () => {
     expect(report.resources.find(r => r.lane === 'devin')?.waitingElsewhere).toBe(0);
   });
 
+  it('applies new operator holds to a published summary while retaining tick evidence', () => {
+    const status = JSON.stringify({
+      lanes: LANES,
+      unfed_capacity: {
+        waiting: 2,
+        lanes: { 'codex-cmp': { waiting_elsewhere: 2, blocked: { missing_capability: 2 } } },
+      },
+    });
+    const report = currentUnfed(status, READY, { hold: '\nclaude\tcodex-cmp\n' });
+
+    expect(report).toMatchObject({ source: 'dispatcher', waiting: 2, unfedLanes: [], unfedSlots: 0 });
+    expect(report.resources.find(r => r.lane === 'codex-cmp')).toMatchObject({
+      held: true, headroom: 3, unfed: false, waitingElsewhere: 2, blocked: { missing_capability: 2 },
+    });
+    expect(report.resources.find(r => r.lane === 'devin')).toMatchObject({ held: true });
+  });
+
   it('reports nothing unfed when every waiting row is hinted at the idle lane', () => {
     const report = currentUnfed(JSON.stringify({ lanes: { a: { running: 0, target: 2 } } }), row('RQ-A', 'a'));
     expect(report.unfedLanes).toEqual([]);
     expect(report.resources[0]).toMatchObject({ readyHinted: 1, waitingElsewhere: 0 });
+  });
+
+  it.each([
+    { slots: JSON.stringify({ 'codex-cmp': { held: true } }) },
+    { hold: 'codex-cmp', slots: '{}' },
+    { hold: 'codex-cmp', slots: 'unreadable' },
+  ])('excludes configured holds from derived unfed capacity (%j)', market => {
+    const status = JSON.stringify({ lanes: LANES });
+    for (const ready of [READY, null]) {
+      const report = currentUnfed(status, ready, market);
+      expect(report).toMatchObject({ unfedLanes: [], unfedSlots: 0 });
+      expect(report.resources.find(r => r.lane === 'codex-cmp')).toMatchObject({
+        held: true, headroom: 3, unfed: false, waitingElsewhere: 0, blocked: {},
+      });
+    }
+  });
+
+  it.each([undefined, { waiting_elsewhere: -1 }])(
+    'keeps an idle lane unknown when its published count is unavailable (%j)',
+    (entry) => {
+      const lanes = { a: { running: 0, target: 2 }, b: { running: 0, target: 2 } };
+      const unfed_capacity = { waiting: 2, lanes: { a: { waiting_elsewhere: 1 }, b: entry } };
+      const report = currentUnfed(JSON.stringify({ lanes, unfed_capacity }), '');
+      expect(report).toMatchObject({ waiting: 2, unfedLanes: ['a'], unfedSlots: null });
+      expect(report.resources[1]).toMatchObject({ lane: 'b', readyHinted: 0, waitingElsewhere: null, unfed: null });
+    },
+  );
+
+  it('distinguishes a missing dispatcher total from a measured empty tick', () => {
+    const lanes = { a: { running: 0, target: 2 } };
+    const ready = row('RQ-A', 'elsewhere');
+    const partial = currentUnfed(JSON.stringify({ lanes, unfed_capacity: { lanes: {} } }), ready);
+    expect(partial).toMatchObject({ waiting: null, unfedSlots: null });
+    expect(partial.resources[0]).toMatchObject({ waitingElsewhere: null, unfed: null });
+
+    const empty = currentUnfed(JSON.stringify({ lanes, unfed_capacity: { waiting: 0, lanes: {} } }), ready);
+    expect(empty).toMatchObject({ waiting: 0, unfedSlots: 0 });
+    expect(empty.resources[0]).toMatchObject({ waitingElsewhere: 0, unfed: false });
+  });
+
+  it('omits impossible blocker counts without losing valid overlapping reasons or unfed capacity', () => {
+    const status = JSON.stringify({
+      lanes: { a: { running: 0, target: 2 }, b: { running: 0, target: 2 } },
+      unfed_capacity: {
+        waiting: 3,
+        lanes: {
+          a: { waiting_elsewhere: 1, blocked: { admission_stopped: 2, missing_capability: 1, tier_unavailable: 1 } },
+          b: { waiting_elsewhere: 0, blocked: { global_admission: 1 } },
+        },
+      },
+    });
+
+    const report = currentUnfed(status, null);
+    expect(report).toMatchObject({ fleetStop: null, unfedLanes: ['a'], unfedSlots: 1 });
+    expect(report.resources.map(lane => lane.blocked)).toEqual([{ missing_capability: 1, tier_unavailable: 1 }, {}]);
+  });
+
+  it.each([0, 1])('rejects a published lane count above the tick total of %i', waiting => {
+    const lanes = { a: { running: 0, target: 2 } };
+    const unfed_capacity = {
+      waiting,
+      lanes: { a: { waiting_elsewhere: 2, blocked: { missing_capability: 2 } } },
+    };
+    const report = currentUnfed(JSON.stringify({ lanes, unfed_capacity }), row('RQ-A', 'elsewhere'));
+    const expected = waiting === 0 ? 0 : null;
+
+    expect(report).toMatchObject({ waiting, unfedLanes: [], unfedSlots: expected });
+    expect(report.resources[0]).toMatchObject({
+      readyHinted: 0, waitingElsewhere: expected, unfed: waiting === 0 ? false : null, blocked: {},
+    });
+  });
+
+  it.each(['derived', 'dispatcher'] as const)('bounds %s unfed slots by the shared waiting count', (source) => {
+    const lanes = { a: { running: 0, target: 2 }, b: { running: 0, target: 2 } };
+    const entry = { waiting_elsewhere: 1, blocked: { missing_capability: 1 } };
+    const unfed_capacity = source === 'dispatcher' ? { waiting: 1, lanes: { a: entry, b: entry } } : undefined;
+    const report = currentUnfed(JSON.stringify({ lanes, unfed_capacity }), row('RQ-A', 'elsewhere'));
+    expect(report).toMatchObject({ source, waiting: 1, unfedLanes: ['a', 'b'], unfedSlots: 1 });
+    expect(report.resources.map(r => r.waitingElsewhere)).toEqual([1, 1]);
   });
 
   it('rejects malformed status', () => {
@@ -126,15 +308,141 @@ describe('foldUnfedHistory', () => {
       { lane: 'devin', unfedTicks: 1, slotTicks: 2, lastUnfedAt: new Date((t - 120) * 1000).toISOString(), blocked: {} },
     ]);
   });
+  it('uses an inclusive trailing window and excludes even slightly future ticks', () => {
+    const lanes = { claude: { unfed: true, headroom: 2, waiting_elsewhere: 1 } };
+    const start = t - 3600;
+    const text = [start - 1, start, t, t + 1].map(ts => unfedRow(ts, lanes)).join('\n');
+
+    expect(foldUnfedHistory(text, now, 1)).toMatchObject({
+      ticks: 2,
+      lanes: [{ lane: 'claude', unfedTicks: 2, slotTicks: 2, lastUnfedAt: new Date(now).toISOString() }],
+    });
+  });
+
   it('says when there is no history file', () => {
     expect(foldUnfedHistory(null, now, 24)).toEqual({ windowHours: 24, available: false, ticks: 0, lanes: [] });
     expect(foldUnfedHistory('', now, 24)).toEqual({ windowHours: 24, available: true, ticks: 0, lanes: [] });
+  });
+
+  it('counts a replayed tick once and uses the last usable snapshot as a whole', () => {
+    const codex = { unfed: true, headroom: 3, waiting_elsewhere: 3 };
+    const claude = { unfed: true, headroom: 2, waiting_elsewhere: 1, blocked: { missing_capability: 1 } };
+    const replay = unfedRow(t, { claude });
+    const text = [
+      unfedRow(t, { codex }),
+      replay,
+      unfedRow(t - 60, { codex }),
+      replay,
+      unfedRow(t, { codex: { ...codex, headroom: 0 } }),
+    ].join('\n');
+
+    expect(foldUnfedHistory(text, now, 1)).toMatchObject({
+      ticks: 2,
+      lanes: [
+        { lane: 'codex', unfedTicks: 1, slotTicks: 3, lastUnfedAt: new Date(now - 60_000).toISOString(), blocked: {} },
+        { lane: 'claude', unfedTicks: 1, slotTicks: 1, lastUnfedAt: new Date(now).toISOString(), blocked: { missing_capability: 1 } },
+      ],
+    });
+  });
+
+  it('counts only lanes with both spare slots and waiting work', () => {
+    const full = { unfed: true, headroom: 0, waiting_elsewhere: 2, blocked: { saturated: 2 } };
+    const idle = { unfed: true, headroom: 2, waiting_elsewhere: 0 };
+    const starved = { unfed: true, headroom: 2, waiting_elsewhere: 1 };
+    const text = [
+      unfedRow(t - 60, { codex: starved }),
+      unfedRow(t - 30, { codex: full, claude: idle }),
+      unfedRow(t, { codex: full, claude: starved }),
+    ].join('\n');
+
+    expect(foldUnfedHistory(text, now, 24)).toMatchObject({
+      ticks: 2,
+      lanes: [
+        { lane: 'claude', unfedTicks: 1, slotTicks: 1, lastUnfedAt: new Date(now).toISOString(), blocked: {} },
+        { lane: 'codex', unfedTicks: 1, slotTicks: 1, lastUnfedAt: new Date(now - 60_000).toISOString(), blocked: {} },
+      ],
+    });
+  });
+
+  it('excludes contradictory lane evidence without losing valid siblings or earlier replays', () => {
+    const lane = { unfed: true, held: false, headroom: 2, running: 1, target: 3, waiting_elsewhere: 2 };
+    const tick = (ts: number, waiting: number, lanes: Record<string, unknown>) =>
+      JSON.stringify({ schema: 'work-market.v1', event: 'unfed_capacity', ts, waiting, lanes });
+    const text = [
+      tick(t, 2, {
+        codex: { ...lane, held: true },
+        devin: { ...lane, waiting_elsewhere: 3 },
+        omlx: { ...lane, running: 3 },
+        claude: lane,
+      }),
+      tick(t, 0, { codex: lane }),
+      tick(t - 60, 1, { codex: lane }),
+    ].join('\n');
+
+    expect(foldUnfedHistory(text, now, 24)).toMatchObject({
+      ticks: 1,
+      lanes: [{ lane: 'claude', unfedTicks: 1, slotTicks: 2, lastUnfedAt: new Date(now).toISOString() }],
+    });
   });
 });
 
 describe('foldMarketOverrides', () => {
   const now = 1_800_000_000_000;
   const t = now / 1000;
+  it('keeps the latest decision as of the report time across all decision folds', () => {
+    const text = [
+      decision('RQ-A', t - 24 * 3600),
+      decision('RQ-B', t),
+      decision('RQ-B', t + 1, { chosen_lane: null, override: null }),
+      decision('RQ-C', t + 1),
+    ].join('\n');
+
+    expect(foldMarketOverrides(text, now, 24)).toMatchObject({ decided: 2, overridden: 2 });
+    expect(foldRouteRejections(text, now, 24)).toMatchObject({ decided: 2, unrouted: 0 });
+    expect(foldDecisionOutcomes(text, null, now, 24)).toMatchObject({
+      decided: 2, overridden: { decided: 2 }, unrouted: { decided: 0 },
+    });
+  });
+
+  it('requires recorded lane fields across all decision folds', () => {
+    const text = [
+      decision('RQ-A', t - 90),
+      decision('RQ-A', t - 30, { chosen_lane: undefined }),
+      decision('RQ-B', t - 30, { preferred_lane: undefined }),
+      decision('RQ-C', t - 30, { chosen_lane: 'invalid lane' }),
+      decision('RQ-D', t - 30, { preferred_lane: false }),
+      decision('RQ-E', t - 30, { preferred_lane: null, override: null }),
+      decision('RQ-F', t - 30, { chosen_lane: null, override: null }),
+    ].join('\n');
+
+    expect(foldMarketOverrides(text, now, 24)).toMatchObject({ decided: 3, overridden: 1 });
+    expect(foldRouteRejections(text, now, 24)).toMatchObject({ decided: 3, unrouted: 1 });
+    expect(foldDecisionOutcomes(text, null, now, 24)).toMatchObject({
+      decided: 3, overridden: { decided: 1 }, open: { decided: 1 }, unrouted: { decided: 1 },
+    });
+  });
+
+  it('uses the last valid journal entry for decisions from the same tick', () => {
+    const text = [
+      decision('RQ-A', t, {
+        chosen_lane: null, preferred_lane: undefined, override: null,
+        reason_codes: ['invalid_requirements'],
+      }),
+      decision('RQ-A', t, {
+        rejected_lanes: [{ lane: 'codex-personal', reason_codes: ['saturated'] }],
+      }),
+      decision('RQ-A', t, { chosen_lane: undefined }),
+      decision('RQ-A', t - 1, { chosen_lane: null, override: null }),
+    ].join('\n');
+
+    expect(foldMarketOverrides(text, now, 24)).toMatchObject({ decided: 1, overridden: 1 });
+    expect(foldRouteRejections(text, now, 24)).toMatchObject({
+      decided: 1, unrouted: 0, byReason: { saturated: 1 },
+    });
+    expect(foldDecisionOutcomes(text, null, now, 24)).toMatchObject({
+      decided: 1, overridden: { decided: 1 }, unrouted: { decided: 0 },
+    });
+  });
   const decision = (job: string, ts: number, extra: Record<string, unknown> = {}) =>
     JSON.stringify({
       schema: 'work-market.v1', event: 'route_decision', job, ts,
@@ -143,13 +451,31 @@ describe('foldMarketOverrides', () => {
       ...extra,
     });
 
+  it('lets a dispatcher requirements failure supersede an earlier route without guessing a preference', () => {
+    const invalid = (job: string) => JSON.stringify({
+      schema: 'work-market.v1', event: 'route_decision', job, ts: t - 30,
+      chosen_lane: null, rejected_lanes: [], reason_codes: ['invalid_requirements'],
+    });
+    const text = [
+      invalid('RQ-A'),
+      decision('RQ-A', t - 90, { rejected_lanes: [{ lane: 'devin', reason_codes: ['saturated'] }] }),
+      invalid('RQ-B'),
+    ].join('\n');
+
+    expect(foldMarketOverrides(text, now, 24)).toMatchObject({ decided: 2, overridden: 0 });
+    expect(foldRouteRejections(text, now, 24)).toMatchObject({ decided: 2, unrouted: 2, lanes: [], byReason: {} });
+    expect(foldDecisionOutcomes(text, null, now, 24)).toMatchObject({
+      decided: 2, overridden: { decided: 0 }, open: { decided: 0 }, unrouted: { decided: 2 },
+    });
+  });
+
   it("collapses route decisions to each job's latest in-window decision", () => {
     const journal = [
       // Same job decided twice: only the latest counts, and it ran on-hint.
       decision('RQ-A', t - 300),
       decision('RQ-A', t - 60, { override: null, chosen_lane: 'codex-personal' }),
       decision('RQ-B', t - 120),
-      decision('RQ-B', t - 30, { override: { from: null, to: 'devin', reason: 'resource_fit' } }),
+      decision('RQ-B', t - 30, { chosen_lane: 'devin', override: { from: 'codex-personal', to: 'devin', reason: 'resource_fit' } }),
       decision('RQ-C', t - 90, { chosen_lane: null, override: null, reason_codes: ['no_runnable_lane'] }),
       // Out-of-window, future, missing-ts, malformed and non-decision rows never count.
       decision('RQ-D', t - 25 * 3600),
@@ -164,9 +490,9 @@ describe('foldMarketOverrides', () => {
     expect(foldMarketOverrides(journal, now, 24)).toEqual({
       available: true,
       decided: 5, // RQ-A, RQ-B, RQ-C, RQ-G, RQ-H
-      overridden: 1, // only RQ-B's latest decision left its (open) hint
+      overridden: 1, // only RQ-B's latest decision left its hint with a valid override
       byReason: { resource_fit: 1 },
-      lanes: [{ from: null, to: 'devin', reason: 'resource_fit', jobs: 1 }],
+      lanes: [{ from: 'codex-personal', to: 'devin', reason: 'resource_fit', jobs: 1 }],
     });
   });
 
@@ -174,8 +500,8 @@ describe('foldMarketOverrides', () => {
     const journal = [
       decision('RQ-A', t - 100),
       decision('RQ-B', t - 90),
-      decision('RQ-C', t - 80, { override: { from: 'codex-personal', to: 'devin', reason: 'resource_fit' } }),
-      decision('RQ-D', t - 70, { override: { from: 'claude', to: 'codex-cmp', reason: 'preferred_lane_fallback' } }),
+      decision('RQ-C', t - 80, { chosen_lane: 'devin', override: { from: 'codex-personal', to: 'devin', reason: 'resource_fit' } }),
+      decision('RQ-D', t - 70, { preferred_lane: 'claude', chosen_lane: 'codex-cmp', override: { from: 'claude', to: 'codex-cmp', reason: 'preferred_lane_fallback' } }),
     ].join('\n');
     const tally = foldMarketOverrides(journal, now, 24);
     expect(tally.decided).toBe(4);
@@ -186,6 +512,40 @@ describe('foldMarketOverrides', () => {
       { from: 'claude', to: 'codex-cmp', reason: 'preferred_lane_fallback', jobs: 1 },
       { from: 'codex-personal', to: 'devin', reason: 'resource_fit', jobs: 1 },
     ]);
+  });
+
+  it('counts contradictory override records only as decisions and classifies them by recorded lanes', () => {
+    const journal = [
+      decision('RQ-A', t - 100),
+      decision('RQ-A', t - 50, { chosen_lane: 'devin' }),
+      decision('RQ-B', t - 50, { preferred_lane: 'devin' }),
+      decision('RQ-C', t - 50, { chosen_lane: null }),
+      decision('RQ-D', t - 50, { preferred_lane: null, override: { from: null, to: 'claude', reason: 'resource_fit' } }),
+      decision('RQ-E', t - 50, { preferred_lane: 'claude', override: { from: 'claude', to: 'claude', reason: 'resource_fit' } }),
+    ].join('\n');
+    expect(foldMarketOverrides(journal, now, 24)).toEqual({
+      available: true, decided: 5, overridden: 0, byReason: {}, lanes: [],
+    });
+    const outcomes = foldDecisionOutcomes(journal, null, now, 24);
+    expect(outcomes.unexplained.decided).toBe(2);
+    expect(outcomes.unrouted.decided).toBe(1);
+    expect(outcomes.open.decided).toBe(1);
+    expect(outcomes.hinted.decided).toBe(1);
+    expect(outcomes.overridden.decided).toBe(0);
+  });
+
+  it('does not tally a proposed override when global admission clears the chosen lane', () => {
+    const journal = [
+      decision('RQ-A', t - 120),
+      decision('RQ-A', t - 60, { chosen_lane: null, reason_codes: ['healthy_capacity', 'global_admission'] }),
+    ].join('\n');
+    expect(foldMarketOverrides(journal, now, 24)).toEqual({
+      available: true, decided: 1, overridden: 0, byReason: {}, lanes: [],
+    });
+    expect(foldDecisionOutcomes(journal, '', now, 24)).toMatchObject({
+      decided: 1, unrouted: { decided: 1 }, overridden: { decided: 0 },
+    });
+    expect(foldRouteRejections(journal, now, 24)).toMatchObject({ decided: 1, unrouted: 1 });
   });
 
   it('says when there is no history file', () => {
@@ -203,6 +563,17 @@ describe('foldClaimOverrides', () => {
   const batchClaim = (job: string, ts: string, extra: Record<string, unknown> = {}) =>
     JSON.stringify({ event: 'batch_claim', job, batch: 'B-1', repo: 'phantom', lane: 'claude', tier: 'work', ts, ...extra });
 
+  it('includes both report window endpoints and excludes slightly future launches', () => {
+    const override = { lane_hint: 'devin', lane_override: 'batch_session' };
+    const journal = [
+      claim('RQ-A', iso(now - 24 * 3_600_000)),
+      batchClaim('RQ-B', iso(now), override),
+      batchClaim('RQ-C', iso(now + 1), override),
+    ].join('\n');
+
+    expect(foldClaimOverrides(journal, now, 24)).toMatchObject({ claimed: 2, overridden: 1 });
+  });
+
   it('tallies claim launches that left their hinted lane, batch_session included', () => {
     const journal = [
       claim('RQ-A', iso(now - 100_000)),
@@ -210,6 +581,7 @@ describe('foldClaimOverrides', () => {
       claim('RQ-B', iso(now - 80_000), { lane_hint: 'codex-personal', lane_override: 'preferred_lane_fallback' }),
       batchClaim('RQ-C', iso(now - 70_000), { lane_hint: 'devin', lane_override: 'batch_session' }),
       batchClaim('RQ-D', iso(now - 60_000), { lane_hint: null, lane_override: 'resource_fit' }),
+      claim('RQ-BATCH-1', iso(now - 60_000)),
       // Out-of-window, future, missing-ts, malformed and non-claim rows never count.
       claim('RQ-E', iso(now - 25 * 3_600_000)),
       claim('RQ-F', iso(now + 3_600_000)),
@@ -223,11 +595,13 @@ describe('foldClaimOverrides', () => {
       claim('RQ-K', iso(now - 30_000), { lane_hint: 'bad lane!', lane_override: 'resource_fit' }),
       // An invalid override code is not counted.
       claim('RQ-L', iso(now - 20_000), { lane_hint: 'devin', lane_override: 'NOT_A_CODE' }),
+      claim('RQ-M', iso(now - 10_000), { lane_hint: 'claude', lane_override: 'resource_fit' }),
     ].join('\n');
     expect(foldClaimOverrides(journal, now, 24)).toEqual({
       available: true, truncated: false,
-      claimed: 8, // RQ-A, RQ-B x2, RQ-C, RQ-D, RQ-J, RQ-K, RQ-L — events, not distinct jobs
+      claimed: 9, // RQ-A, RQ-B x2, RQ-C, RQ-D, RQ-J through RQ-M — events, not distinct jobs
       overridden: 4, // RQ-B x2, RQ-C, RQ-D
+      unclaimedLaunches: 0, // no `launch` receipts in this journal
       byReason: { preferred_lane_fallback: 2, batch_session: 1, resource_fit: 1 },
       lanes: [
         { from: 'codex-personal', to: 'claude', reason: 'preferred_lane_fallback', claims: 2 },
@@ -244,11 +618,156 @@ describe('foldClaimOverrides', () => {
     expect(foldClaimOverrides(journal, at - 25 * 3_600_000, 24).claimed).toBe(0);
   });
 
+  it('counts reservation-backed overrides only on the matching launch', () => {
+    const start = now - 24 * 3_600_000;
+    const reserve = (job: string, at: number, hint = 'devin') => claim(job, iso(at), {
+      launch_dedupe: true, lane_hint: hint, lane_override: 'preferred_lane_fallback',
+    });
+    const launch = (job: string, at: number, lane = 'claude') =>
+      JSON.stringify({ event: 'launch', job, ts: iso(at), lane });
+    const journal = [
+      reserve('RQ-A', start - 1),
+      launch('RQ-A', start),
+      launch('RQ-A', start),
+      reserve('RQ-B', start + 1),
+      JSON.stringify({ event: 'launch_terminal', job: 'RQ-B', ts: iso(start + 1), reason: 'spawn-failed' }),
+      launch('RQ-B', start + 2),
+      reserve('RQ-B', start + 3, 'codex-personal'),
+      launch('RQ-B', start + 3),
+      reserve('RQ-C', start + 4),
+      launch('RQ-C', start + 5, 'codex-personal'),
+      reserve('RQ-D', now),
+      launch('RQ-D', now + 1),
+      claim('RQ-E', iso(now), { launched: false, lane_hint: 'devin', lane_override: 'preferred_lane_fallback' }),
+    ].join('\n');
+
+    expect(foldClaimOverrides(journal, now, 24)).toMatchObject({
+      claimed: 2,
+      overridden: 2,
+      // Launch receipts with no usable claim pair: RQ-A's second receipt, RQ-B's
+      // post-terminal receipt, and RQ-C's lane-mismatched receipt. RQ-D's launch
+      // is future-dated and never reaches pairing.
+      unclaimedLaunches: 3,
+      byReason: { preferred_lane_fallback: 2 },
+      lanes: [
+        { from: 'codex-personal', to: 'claude', reason: 'preferred_lane_fallback', claims: 1 },
+        { from: 'devin', to: 'claude', reason: 'preferred_lane_fallback', claims: 1 },
+      ],
+    });
+  });
+
+  it('counts batch members only when the session launch receipt confirms them', () => {
+    const batchClaimLinked = (job: string, batch: string, ts: string, extra: Record<string, unknown> = {}) =>
+      JSON.stringify({ event: 'batch_claim', job, batch, repo: 'phantom', lane: 'claude', tier: 'work', ts, ...extra });
+    const batchReceipt = (event: string, batch: string, ts: string, extra: Record<string, unknown> = {}) =>
+      JSON.stringify({ event, job: batch, repo: 'phantom', lane: 'claude', ts, ...extra });
+    const journal = [
+      // A launched session: both members count, batch_session overrides included.
+      batchClaimLinked('RQ-A', 'RQ-BATCH-1', iso(now - 100_000), { lane_hint: 'devin', lane_override: 'batch_session' }),
+      batchClaimLinked('RQ-B', 'RQ-BATCH-1', iso(now - 90_000)),
+      batchReceipt('launch', 'RQ-BATCH-1', iso(now - 80_000)),
+      // A session that died before launch: launch_terminal releases its members.
+      batchClaimLinked('RQ-C', 'RQ-BATCH-2', iso(now - 70_000), { lane_hint: 'devin', lane_override: 'batch_session' }),
+      batchReceipt('launch_terminal', 'RQ-BATCH-2', iso(now - 60_000), { reason: 'spawn-failed' }),
+      // A released session journals no receipt (route lock busy): members stay uncounted.
+      batchClaimLinked('RQ-D', 'RQ-BATCH-3', iso(now - 50_000), { lane_hint: 'devin', lane_override: 'batch_session' }),
+      // An RQ-BATCH launch with no pending members stays excluded, and a
+      // launched:false receipt confirms nothing.
+      batchReceipt('launch', 'RQ-BATCH-9', iso(now - 40_000)),
+      batchClaimLinked('RQ-E', 'RQ-BATCH-4', iso(now - 30_000), { lane_hint: 'devin', lane_override: 'batch_session' }),
+      batchReceipt('launch', 'RQ-BATCH-4', iso(now - 20_000), { launched: false }),
+      // A batch_claim without a session id cannot be confirmed and counts as before.
+      batchClaim('RQ-F', iso(now - 10_000), { lane_hint: 'devin', lane_override: 'batch_session' }),
+    ].join('\n');
+
+    expect(foldClaimOverrides(journal, now, 24)).toEqual({
+      available: true, truncated: false,
+      claimed: 3, // RQ-A, RQ-B and the unlinked RQ-F — RQ-C/D/E never launched
+      overridden: 2, // RQ-A and RQ-F
+      unclaimedLaunches: 0,
+      byReason: { batch_session: 2 },
+      lanes: [{ from: 'devin', to: 'claude', reason: 'batch_session', claims: 2 }],
+    });
+  });
+
+  it('counts a released batch member on its next claim, never twice', () => {
+    const batchClaimLinked = (job: string, batch: string, ts: string, extra: Record<string, unknown> = {}) =>
+      JSON.stringify({ event: 'batch_claim', job, batch, repo: 'phantom', lane: 'claude', tier: 'work', ts, ...extra });
+    const journal = [
+      // Receiptless release (route lock busy): the member goes back and is
+      // re-batched under a new session id, which does launch.
+      batchClaimLinked('RQ-A', 'RQ-BATCH-1', iso(now - 100_000), { lane_hint: 'devin', lane_override: 'batch_session' }),
+      batchClaimLinked('RQ-A', 'RQ-BATCH-2', iso(now - 90_000), { lane_hint: 'codex-personal', lane_override: 'batch_session' }),
+      JSON.stringify({ event: 'launch', job: 'RQ-BATCH-2', repo: 'phantom', lane: 'claude', ts: iso(now - 80_000) }),
+      // Two claims under one session id before its launch: the member's
+      // newest row supersedes, so the single launch counts once.
+      batchClaimLinked('RQ-B', 'RQ-BATCH-3', iso(now - 70_000), { lane_hint: 'devin', lane_override: 'batch_session' }),
+      batchClaimLinked('RQ-B', 'RQ-BATCH-3', iso(now - 65_000), { lane_hint: 'gemini', lane_override: 'batch_session' }),
+      JSON.stringify({ event: 'launch', job: 'RQ-BATCH-3', repo: 'phantom', lane: 'claude', ts: iso(now - 60_000) }),
+      // The member's batch claim dies with its session; a solo dedupe claim
+      // and launch then count the job exactly once.
+      batchClaimLinked('RQ-C', 'RQ-BATCH-4', iso(now - 30_000), { lane_hint: 'devin', lane_override: 'batch_session' }),
+      JSON.stringify({ event: 'launch_terminal', job: 'RQ-BATCH-4', repo: 'phantom', lane: 'claude', ts: iso(now - 25_000), reason: 'launcher-exited' }),
+      claim('RQ-C', iso(now - 20_000), { launch_dedupe: true, lane_hint: 'devin', lane_override: 'preferred_lane_fallback' }),
+      JSON.stringify({ event: 'launch', job: 'RQ-C', repo: 'phantom', lane: 'claude', ts: iso(now - 10_000) }),
+    ].join('\n');
+
+    expect(foldClaimOverrides(journal, now, 24)).toMatchObject({
+      claimed: 3, overridden: 3,
+      byReason: { batch_session: 2, preferred_lane_fallback: 1 },
+      lanes: [
+        { from: 'codex-personal', to: 'claude', reason: 'batch_session', claims: 1 },
+        { from: 'devin', to: 'claude', reason: 'preferred_lane_fallback', claims: 1 },
+        { from: 'gemini', to: 'claude', reason: 'batch_session', claims: 1 },
+      ],
+    });
+  });
+
+  it('applies the report window to the batch launch receipt, not the member claims', () => {
+    const batchClaimLinked = (job: string, batch: string, ts: string, extra: Record<string, unknown> = {}) =>
+      JSON.stringify({ event: 'batch_claim', job, batch, repo: 'phantom', lane: 'claude', tier: 'work', ts, ...extra });
+    const journal = [
+      // Member claims just before the window still count when the session
+      // launch lands inside it — the same rule dedupe reservations follow.
+      batchClaimLinked('RQ-A', 'RQ-BATCH-1', iso(now - 24 * 3_600_000 - 1), { lane_hint: 'devin', lane_override: 'batch_session' }),
+      JSON.stringify({ event: 'launch', job: 'RQ-BATCH-1', repo: 'phantom', lane: 'claude', ts: iso(now - 24 * 3_600_000) }),
+      // A launch outside the window confirms nothing inside it.
+      batchClaimLinked('RQ-B', 'RQ-BATCH-2', iso(now - 30 * 3_600_000), { lane_hint: 'devin', lane_override: 'batch_session' }),
+      JSON.stringify({ event: 'launch', job: 'RQ-BATCH-2', repo: 'phantom', lane: 'claude', ts: iso(now - 25 * 3_600_000) }),
+    ].join('\n');
+
+    expect(foldClaimOverrides(journal, now, 24)).toMatchObject({ claimed: 1, overridden: 1 });
+  });
+
   it('marks a tail-truncated ledger as a lower bound', () => {
     const journal = claim('RQ-A', iso(now - 1000));
     expect(foldClaimOverrides(journal, now, 24, true)).toMatchObject({ available: true, truncated: true, claimed: 1 });
-    expect(foldClaimOverrides(null, now, 24, true)).toEqual({ available: false, truncated: false, claimed: 0, overridden: 0, byReason: {}, lanes: [] });
-    expect(foldClaimOverrides('', now, 24)).toEqual({ available: true, truncated: false, claimed: 0, overridden: 0, byReason: {}, lanes: [] });
+    expect(foldClaimOverrides(null, now, 24, true)).toEqual({ available: false, truncated: false, claimed: null, overridden: null, unclaimedLaunches: null, byReason: {}, lanes: [] });
+    expect(foldClaimOverrides('', now, 24)).toEqual({ available: true, truncated: false, claimed: 0, overridden: 0, unclaimedLaunches: 0, byReason: {}, lanes: [] });
+  });
+
+  it('counts launch receipts no claim record covers as unclaimedLaunches', () => {
+    const launch = (job: string, at: number, lane = 'claude') =>
+      JSON.stringify({ event: 'launch', job, ts: iso(at), lane });
+    const journal = [
+      // A dispatcher predating claim journaling writes launch receipts only:
+      // real launch activity the override fold cannot attribute.
+      launch('RQ-A', now - 100_000),
+      launch('RQ-B', now - 90_000, 'codex-cmp'),
+      // A failed spawn is not a launch; the synthetic batch session receipt is
+      // excluded like its claim; out-of-window, future-adjacent and malformed
+      // receipts never count.
+      JSON.stringify({ event: 'launch_terminal', job: 'RQ-C', ts: iso(now - 80_000), lane: 'claude' }),
+      launch('RQ-BATCH-9', now - 70_000),
+      launch('RQ-D', now - 25 * 3_600_000),
+      JSON.stringify({ event: 'launch', job: 'RQ-E', ts: iso(now - 60_000), lane: 'bad lane!' }),
+      // A reservation-confirmed launch counts as claimed, not unclaimed.
+      claim('RQ-F', iso(now - 50_000), { launch_dedupe: true }),
+      launch('RQ-F', now - 40_000),
+    ].join('\n');
+    expect(foldClaimOverrides(journal, now, 24)).toMatchObject({
+      claimed: 1, overridden: 0, unclaimedLaunches: 2,
+    });
   });
 });
 
@@ -328,6 +847,57 @@ describe('foldDecisionOutcomes', () => {
     expect(truncated.overridden).toMatchObject({ decided: 1, merged: 1 });
   });
 
+  it('uses only merge and revert evidence dated at or before the report time', () => {
+    const market = [
+      decision('RQ-MERGED', t - 100),
+      decision('RQ-FUTURE', t - 100),
+      decision('RQ-UNDATED', t - 100),
+    ].join('\n');
+    const jobs = [
+      outcome('RQ-MERGED', { mergedAt: iso(now), reverted: true, revertedAt: iso(now + 1) }),
+      outcome('RQ-MERGED', { phase: 'CLOSED', ts: iso(now + 1) }),
+      outcome('RQ-FUTURE', { mergedAt: iso(now + 1) }),
+      outcome('RQ-UNDATED', { ts: undefined }),
+    ].join('\n');
+
+    expect(foldDecisionOutcomes(market, jobs, now, 24).overridden).toEqual({
+      decided: 3, known: 1, merged: 1, unmerged: 0, reverted: 0, unresolved: 2,
+    });
+  });
+
+  it('uses the first parseable verdict stamp while preserving terminal timestamp precedence', () => {
+    const market = ['RQ-MERGED', 'RQ-CLOSED', 'RQ-REVERTED', 'RQ-FUTURE']
+      .map(job => decision(job, t - 100)).join('\n');
+    const jobs = [
+      outcome('RQ-MERGED', { mergedAt: 'invalid', ts: iso(now) }),
+      outcome('RQ-CLOSED', { phase: 'CLOSED', closedAt: 'invalid', ts: 'invalid', at: iso(now) }),
+      outcome('RQ-REVERTED', { reverted: true, reverted_at: 'invalid', revertedAt: iso(now) }),
+      outcome('RQ-FUTURE', { mergedAt: iso(now + 1), ts: iso(now) }),
+    ].join('\n');
+
+    expect(foldDecisionOutcomes(market, jobs, now, 24).overridden).toEqual({
+      decided: 4, known: 3, merged: 2, unmerged: 1, reverted: 1, unresolved: 1,
+    });
+  });
+
+  it('joins only verdicts dated at or after each job’s latest decision', () => {
+    const market = [
+      decision('RQ-REQUEUED', t - 200),
+      decision('RQ-REQUEUED', t - 100),
+      decision('RQ-BOUNDARY', t - 50),
+      decision('RQ-LATER', t - 40),
+    ].join('\n');
+    const jobs = [
+      outcome('RQ-REQUEUED', { phase: 'CLOSED', closedAt: iso(now - 100_001) }),
+      outcome('RQ-BOUNDARY', { mergedAt: iso(now - 50_000), revertedAt: iso(now - 50_001) }),
+      outcome('RQ-LATER', { mergedAt: iso(now - 39_999), revertedAt: iso(now - 39_998) }),
+    ].join('\n');
+
+    expect(foldDecisionOutcomes(market, jobs, now, 24).overridden).toEqual({
+      decided: 3, known: 2, merged: 2, unmerged: 0, reverted: 1, unresolved: 1,
+    });
+  });
+
   it('says when there is no market journal', () => {
     expect(foldDecisionOutcomes(null, outcome('RQ-A'), now, 24)).toMatchObject({
       available: false, jobsAvailable: true, decided: 0,
@@ -395,6 +965,39 @@ describe('foldRouteRejections', () => {
     ]);
   });
 
+  it('counts fleet admission blocks instead of provisional lane rankings', () => {
+    const journal = [
+      decision('RQ-A', t - 120, { rejected_lanes: [rejected('devin', 'held')] }),
+      decision('RQ-A', t - 60, {
+        chosen_lane: null,
+        reason_codes: ['healthy_capacity', 'global_admission'],
+        rejected_lanes: [rejected('codex-cmp', 'saturated'), rejected('devin', 'lower_rank')],
+      }),
+      decision('RQ-B', t - 60, { chosen_lane: null, reason_codes: ['global_admission'] }),
+      decision('RQ-C', t - 60, { rejected_lanes: [rejected('devin', 'held')] }),
+    ].join('\n');
+    expect(foldRouteRejections(journal, now, 24)).toEqual({
+      available: true,
+      decided: 3,
+      unrouted: 2,
+      byReason: { global_admission: 2, held: 1 },
+      lanes: [{ lane: 'devin', jobs: 1, reasons: { held: 1 } }],
+    });
+    const report = {
+      ...currentUnfed('{"lanes":{}}', ''),
+      marketTruncated: false,
+      history: foldUnfedHistory(journal, now, 24),
+      overrides: foldMarketOverrides(journal, now, 24),
+      claims: foldClaimOverrides(null, now, 24),
+      decisionOutcomes: foldDecisionOutcomes(journal, null, now, 24),
+      rejections: foldRouteRejections(journal.split('\n')[2]!, now, 24),
+      reroutes: foldReroutes(journal, now, 24),
+    };
+    expect(renderUnfed(report)).toContain(
+      'Last 24h: lane rejections across 1 decided job(s), 1 routed nowhere: global_admission 1',
+    );
+  });
+
   it('skips malformed rejected_lanes entries and reason codes, never guessing', () => {
     const journal = [
       decision('RQ-A', t - 100, {
@@ -403,7 +1006,11 @@ describe('foldRouteRejections', () => {
           { lane: 'bad lane!', reason_codes: ['quota_exhausted'] },
           { lane: 'omlx' },                                  // no reason_codes array
           { lane: 'omlx', reason_codes: 'quota_exhausted' }, // reason_codes not an array
-          { lane: 'claude', reason_codes: ['NOT_A_CODE', 'also bad', 'quota_exhausted'] },
+          { lane: 'claude', reason_codes: ['saturated'] }, // contradicts chosen_lane
+          { lane: 'omlx', reason_codes: [] },
+          { lane: 'codex-cmp', reason_codes: ['NOT_A_CODE'] },
+          { lane: 'codex-cmp', reason_codes: ['also bad', 'quota_exhausted'] },
+          { lane: 'codex-local', reason_codes: ['NOT_A_CODE'] },
           { lane: 'devin', reason_codes: ['quota_exhausted', 'quota_exhausted'] }, // dup code deduped
           { lane: 'devin', reason_codes: ['saturated'] },    // duplicate lane: first entry wins
         ],
@@ -416,7 +1023,7 @@ describe('foldRouteRejections', () => {
       decided: 2,
       unrouted: 0,
       lanes: [
-        { lane: 'claude', jobs: 1, reasons: { quota_exhausted: 1 } },
+        { lane: 'codex-cmp', jobs: 1, reasons: { quota_exhausted: 1 } },
         { lane: 'devin', jobs: 1, reasons: { quota_exhausted: 1 } },
       ],
       // RQ-A hit quota_exhausted on two lanes but counts once; RQ-B recorded none.
@@ -430,6 +1037,121 @@ describe('foldRouteRejections', () => {
   });
 });
 
+describe('foldReroutes', () => {
+  const now = 1_800_000_000_000;
+  const t = now / 1000;
+  const reroute = (job: string, ts: number, extra: Record<string, unknown> = {}) =>
+    JSON.stringify({
+      schema: 'work-market.v1', event: 'queue_reroute', job, ts,
+      preferred_lane: 'codex-personal', target_lane: 'codex-cmp',
+      deadline_at: '2026-11-28T00:00:00.000Z', running: 1, target: 4,
+      reason_codes: ['resource_plan_under_target', 'expiring_included_quota'],
+      ...extra,
+    });
+
+  it('counts every applied re-hint while collapsing jobs to distinct ids', () => {
+    const journal = [
+      reroute('RQ-A', t - 300),
+      reroute('RQ-A', t - 200), // same job, same route: churn counts as two receipts
+      reroute('RQ-B', t - 100, {
+        preferred_lane: null, target_lane: 'claude',
+        reason_codes: ['resource_plan_under_target', 'expiring_reset_bank'],
+      }),
+      // Out-of-window, future, broken and non-reroute rows never count.
+      reroute('RQ-OLD', t - 25 * 3600),
+      reroute('RQ-FUTURE', t + 1),
+      '{"event":"queue_reroute" broken',
+      unfedRow(t - 60, {}),
+      JSON.stringify({ schema: 'work-market.v1', event: 'route_decision', job: 'RQ-D', ts: t - 50 }),
+    ].join('\n');
+    expect(foldReroutes(journal, now, 24)).toEqual({
+      available: true,
+      receipts: 3,
+      jobs: 2,
+      byReason: { expiring_included_quota: 2, expiring_reset_bank: 1 },
+      lanes: [
+        { from: 'codex-personal', to: 'codex-cmp', reason: 'expiring_included_quota', receipts: 2, jobs: 1 },
+        { from: null, to: 'claude', reason: 'expiring_reset_bank', receipts: 1, jobs: 1 },
+      ],
+    });
+  });
+
+  it('tracks distinct jobs per route separately from receipt churn', () => {
+    const journal = [
+      reroute('RQ-A', t - 300),
+      reroute('RQ-A', t - 200, { target_lane: 'claude' }), // the same job moved again elsewhere
+      reroute('RQ-B', t - 100),
+    ].join('\n');
+    const tally = foldReroutes(journal, now, 24);
+    expect(tally).toMatchObject({ receipts: 3, jobs: 2 });
+    expect(tally.lanes).toEqual([
+      { from: 'codex-personal', to: 'codex-cmp', reason: 'expiring_included_quota', receipts: 2, jobs: 2 },
+      { from: 'codex-personal', to: 'claude', reason: 'expiring_included_quota', receipts: 1, jobs: 1 },
+    ]);
+  });
+
+  it('skips rows that fail the writer contract, never guessing', () => {
+    const journal = [
+      reroute('RQ-A', t - 100),
+      JSON.stringify({ schema: 'other.v1', event: 'queue_reroute', job: 'RQ-B', ts: t - 90,
+        preferred_lane: 'codex-personal', target_lane: 'codex-cmp', deadline_at: '2026-11-28T00:00:00.000Z',
+        running: 1, target: 4, reason_codes: ['resource_plan_under_target', 'expiring_included_quota'] }),
+      reroute('RQ-C', t - 90, { preferred_lane: undefined }), // key dropped by JSON: not a receipt
+      reroute('RQ-D', t - 80, { preferred_lane: 'bad lane!' }),
+      reroute('RQ-E', t - 80, { target_lane: 'bad lane!' }),
+      reroute('RQ-F', t - 80, { deadline_at: 'not a date' }),
+      reroute('RQ-G', t - 80, { running: -1 }),
+      reroute('RQ-H', t - 80, { target: 1.5 }),
+      reroute('RQ-I', t - 80, { reason_codes: 'expiring_included_quota' }),
+      // The marker and an expiring_* code are both required.
+      reroute('RQ-J', t - 80, { reason_codes: ['expiring_included_quota'] }),
+      reroute('RQ-K', t - 80, { reason_codes: ['resource_plan_under_target'] }),
+      reroute('RQ-L', t - 80, { reason_codes: ['resource_plan_under_target', 'not_expiring'] }),
+      // Non-code entries are ignored; a valid pair still counts the row.
+      reroute('RQ-M', t - 70, { reason_codes: ['resource_plan_under_target', 'BAD CODE', 'expiring_reset_bank'] }),
+    ].join('\n');
+    expect(foldReroutes(journal, now, 24)).toEqual({
+      available: true,
+      receipts: 2,
+      jobs: 2,
+      byReason: { expiring_included_quota: 1, expiring_reset_bank: 1 },
+      lanes: [
+        { from: 'codex-personal', to: 'codex-cmp', reason: 'expiring_included_quota', receipts: 1, jobs: 1 },
+        { from: 'codex-personal', to: 'codex-cmp', reason: 'expiring_reset_bank', receipts: 1, jobs: 1 },
+      ],
+    });
+  });
+
+  it('tallies each expiring code a receipt records under its own reason', () => {
+    const journal = reroute('RQ-A', t - 100, {
+      reason_codes: ['resource_plan_under_target', 'expiring_included_quota', 'expiring_reset_bank'],
+    });
+    expect(foldReroutes(journal, now, 24)).toEqual({
+      available: true, receipts: 1, jobs: 1,
+      byReason: { expiring_included_quota: 1, expiring_reset_bank: 1 },
+      lanes: [
+        { from: 'codex-personal', to: 'codex-cmp', reason: 'expiring_included_quota', receipts: 1, jobs: 1 },
+        { from: 'codex-personal', to: 'codex-cmp', reason: 'expiring_reset_bank', receipts: 1, jobs: 1 },
+      ],
+    });
+  });
+
+  it('includes both window endpoints and excludes slightly future receipts', () => {
+    const journal = [
+      reroute('RQ-A', t - 24 * 3600),
+      reroute('RQ-B', t - 24 * 3600 - 1),
+      reroute('RQ-C', t),
+      reroute('RQ-D', t + 0.5),
+    ].join('\n');
+    expect(foldReroutes(journal, now, 24)).toMatchObject({ receipts: 2, jobs: 2 });
+  });
+
+  it('says when there is no history file', () => {
+    expect(foldReroutes(null, now, 24)).toEqual({ available: false, receipts: 0, jobs: 0, byReason: {}, lanes: [] });
+    expect(foldReroutes('', now, 24)).toEqual({ available: true, receipts: 0, jobs: 0, byReason: {}, lanes: [] });
+  });
+});
+
 describe('phm fleet unfed', () => {
   it('is registered as a fleet verb', async () => {
     const mod = await FLEET_SUBCOMMAND_LOADERS.unfed!();
@@ -440,7 +1162,8 @@ describe('phm fleet unfed', () => {
     const help = await run(['--help']);
     expect(help.code).toBe(0);
     expect(help.lines[0]).toContain('Usage: phm fleet unfed');
-    for (const args of [['--nope'], ['--window'], ['--window', '0'], ['--window', '169'], ['--window', 'abc'], ['--json', '--json']]) {
+    for (const args of [['--nope'], ['--window'], ['--window', '0'], ['--window', '169'], ['--window', 'abc'],
+      ['--window='], ['--window=0'], ['--window=169'], ['--window=abc'], ['--window=1', '--window=2'], ['--json=x'], ['--json', '--json']]) {
       const bad = await run(args);
       expect(bad.code).toBe(2);
       expect(bad.errors).toBe(1);
@@ -457,6 +1180,95 @@ describe('phm fleet unfed', () => {
     expect((await run([])).code).toBe(2);
   });
 
+  it('names the status path and the no-dispatcher case when status.json is absent', async () => {
+    const statusPath = join(dir, 'queue', 'status.json');
+    const missing = await run();
+    expect(missing.code).toBe(2);
+    const payload = JSON.parse(missing.lines[0]!);
+    expect(payload).toMatchObject({ schema: 'fleet.unfed.v1', readOnly: true });
+    expect(payload.error).toContain(statusPath);
+    expect(payload.error).toMatch(/no fleet publishing|no dispatcher/i);
+    vi.restoreAllMocks();
+    const text = await run([]);
+    expect(text.code).toBe(2);
+    expect(text.lines.join('\n')).toContain(statusPath);
+  });
+
+  it('distinguishes a malformed status.json from an absent one', async () => {
+    writeFileSync(join(dir, 'queue', 'status.json'), 'not json{');
+    const bad = await run();
+    expect(bad.code).toBe(2);
+    expect(JSON.parse(bad.lines[0]!).error).toContain('not a valid dispatchd status document');
+    vi.restoreAllMocks();
+    writeFileSync(join(dir, 'queue', 'status.json'), '{"lanes":[]}');
+    const wrongShape = await run();
+    expect(wrongShape.code).toBe(2);
+    expect(JSON.parse(wrongShape.lines[0]!).error).toContain('not a valid dispatchd status document');
+  });
+
+  it.each(['missing', 'unreadable'])('preserves unknown queue counts when ready.tsv is %s', async unavailable => {
+    writeFileSync(join(dir, 'queue', 'status.json'), JSON.stringify({
+      schema: 'dispatchd.status.v1', last_tick: new Date().toISOString(), lanes: LANES,
+    }));
+    const ready = join(dir, 'queue', 'ready.tsv');
+    if (unavailable === 'unreadable') mkdirSync(ready);
+
+    const result = await run();
+    expect(result.code).toBe(2);
+    expect(JSON.parse(result.lines[0]!)).toMatchObject({
+      statusFresh: true, waiting: null, invalidRows: null, unfedSlots: null, unfedLanes: [],
+      resources: expect.arrayContaining([
+        expect.objectContaining({ lane: 'codex-cmp', headroom: 3, readyHinted: null, waitingElsewhere: null, unfed: null }),
+        expect.objectContaining({ lane: 'devin', unfed: false }),
+      ]),
+    });
+    vi.restoreAllMocks();
+    expect((await run([])).lines.join('\n')).toContain('Unfed capacity unknown: unknown rows waiting.');
+
+    vi.restoreAllMocks();
+    rmSync(ready, { recursive: true, force: true });
+    writeFileSync(ready, '');
+    const empty = await run();
+    expect(JSON.parse(empty.lines[0]!)).toMatchObject({ waiting: 0, invalidRows: 0, unfedSlots: 0 });
+  });
+
+  it.each(['missing', 'unreadable'])('reports unknown claim counts through the CLI for a %s jobs ledger', async unavailable => {
+    writeFileSync(join(dir, 'queue', 'status.json'), JSON.stringify({
+      schema: 'dispatchd.status.v1', last_tick: new Date().toISOString(), lanes: LANES,
+    }));
+    writeFileSync(join(dir, 'queue', 'ready.tsv'), '');
+    const ledger = join(dir, 'metrics', 'jobs.jsonl');
+    if (unavailable === 'unreadable') mkdirSync(ledger);
+
+    const json = await run();
+    expect(JSON.parse(json.lines[0]!)).toMatchObject({
+      claims: { available: false, claimed: null, overridden: null },
+    });
+    vi.restoreAllMocks();
+    expect((await run([])).lines.join('\n')).toContain('claim counts unknown');
+
+    vi.restoreAllMocks();
+    if (unavailable === 'unreadable') rmSync(ledger, { recursive: true });
+    writeFileSync(ledger, '');
+    const empty = await run();
+    expect(JSON.parse(empty.lines[0]!)).toMatchObject({
+      claims: { available: true, claimed: 0, overridden: 0 },
+    });
+  });
+
+  it('preserves published unfed counts when ready.tsv is unavailable', () => {
+    const report = currentUnfed(JSON.stringify({
+      lanes: LANES,
+      unfed_capacity: { waiting: 2, lanes: { 'codex-cmp': { waiting_elsewhere: 2 } } },
+    }), null);
+    expect(report).toMatchObject({
+      source: 'dispatcher', waiting: 2, invalidRows: null, unfedSlots: 2, unfedLanes: ['codex-cmp'],
+      resources: expect.arrayContaining([
+        expect.objectContaining({ lane: 'codex-cmp', readyHinted: null, waitingElsewhere: 2, unfed: true }),
+      ]),
+    });
+  });
+
   it('reports utilization, unfed lanes and windowed history from the runs directory', async () => {
     writeFileSync(join(dir, 'queue', 'status.json'), JSON.stringify({
       schema: 'dispatchd.status.v1', last_tick: new Date().toISOString(), lanes: LANES,
@@ -471,6 +1283,15 @@ describe('phm fleet unfed', () => {
       // RQ-M1's latest decision also records the lanes it rejected and why.
       JSON.stringify({ schema: 'work-market.v1', event: 'route_decision', job: 'RQ-M1', ts: t - 100, chosen_lane: 'claude', preferred_lane: 'codex-personal', override: null,
         rejected_lanes: [{ lane: 'codex-cmp', reason_codes: ['saturated'] }, { lane: 'devin', reason_codes: ['quota_exhausted'] }] }),
+      // Leader re-hints: RQ-R1 moved twice (churn), RQ-R2 once from an open hint.
+      rerouteRow('RQ-R1', t - 500),
+      rerouteRow('RQ-R1', t - 200, { preferred_lane: 'claude', target_lane: 'devin' }),
+      rerouteRow('RQ-R2', t - 300, {
+        preferred_lane: null, target_lane: 'codex-cmp',
+        reason_codes: ['resource_plan_under_target', 'expiring_reset_bank'],
+      }),
+      // Outside the one-hour JSON window but inside the text run's 24h window.
+      rerouteRow('RQ-R3', t - 3700),
     ].join('\n') + '\n');
     const claimTs = (msAgo: number) => new Date(Date.now() - msAgo).toISOString();
     writeFileSync(join(dir, 'metrics', 'jobs.jsonl'), [
@@ -485,11 +1306,18 @@ describe('phm fleet unfed', () => {
     const json = await run(['--json', '--window', '1']);
     expect(json.code).toBe(1);
     const report = JSON.parse(json.lines[0]!);
+    // --window=<hours> is the inline spelling of the same flag; it reports the
+    // identical window the separate form does.
+    vi.restoreAllMocks();
+    const eqJson = await run(['--json', '--window=1']);
+    expect(eqJson.code).toBe(json.code);
+    expect(JSON.parse(eqJson.lines[0]!).history.windowHours).toBe(1);
     expect(report).toMatchObject({
       schema: 'fleet.unfed.v1', readOnly: true, source: 'derived',
       unfedLanes: ['codex-cmp'], unfedSlots: 3,
       statusAsOf: expect.any(String), statusFresh: true,
     });
+    expect(report.marketTruncated).toBe(false);
     expect(report.history).toMatchObject({ windowHours: 1, available: true, ticks: 1 });
     expect(report.history.lanes[0]).toMatchObject({ lane: 'codex-cmp', unfedTicks: 1, slotTicks: 2 });
     // RQ-M1's latest in-window decision ran on-hint; only RQ-M2 counts as overridden.
@@ -500,7 +1328,7 @@ describe('phm fleet unfed', () => {
     });
     // Claims count launch events in the window: RQ-J4 is outside it, RQ-J1 ran on-hint.
     expect(report.claims).toEqual({
-      available: true, truncated: false, claimed: 3, overridden: 2,
+      available: true, truncated: false, claimed: 3, overridden: 2, unclaimedLaunches: 0,
       byReason: { batch_session: 1, preferred_lane_fallback: 1 },
       lanes: [
         { from: 'codex-personal', to: 'codex-cmp', reason: 'preferred_lane_fallback', claims: 1 },
@@ -529,13 +1357,23 @@ describe('phm fleet unfed', () => {
       ],
       byReason: { saturated: 1, quota_exhausted: 1 },
     });
+    // The one-hour window keeps the three recent re-hints and drops RQ-R3.
+    expect(report.reroutes).toEqual({
+      available: true, receipts: 3, jobs: 2,
+      byReason: { expiring_included_quota: 2, expiring_reset_bank: 1 },
+      lanes: [
+        { from: null, to: 'codex-cmp', reason: 'expiring_reset_bank', receipts: 1, jobs: 1 },
+        { from: 'claude', to: 'devin', reason: 'expiring_included_quota', receipts: 1, jobs: 1 },
+        { from: 'codex-personal', to: 'codex-cmp', reason: 'expiring_included_quota', receipts: 1, jobs: 1 },
+      ],
+    });
     vi.restoreAllMocks();
     const text = await run([]);
     expect(text.code).toBe(1);
     const body = text.lines.join('\n');
     expect(body).toContain('codex-cmp  1/4 running (25%), 1 hinted here  UNFED: 3 free, 3 rows waiting elsewhere');
     expect(body).toContain('devin  0/3 running (0%), 0 hinted here  HELD');
-    expect(body).toContain('3 slot(s) could be filled now across codex-cmp; 4 rows waiting.');
+    expect(body).toContain('Up to 3 unfed slot(s) across codex-cmp; 4 rows waiting.');
     expect(body).toContain('Last 24h: 2 tick(s) left capacity unfed.');
     expect(body).toContain('codex-cmp: 2 tick(s), 3 slot-tick(s) lost (missing_capability 4)');
     expect(body).toContain('Last 24h: 2 job(s) decided, 1 left their hinted lane.');
@@ -549,9 +1387,36 @@ describe('phm fleet unfed', () => {
     expect(body).toContain('Last 24h: outcomes for 2 decided job(s): 1 merged, 1 unmerged, 0 unresolved.');
     expect(body).toContain('overridden: 1 decided, 0 merged, 1 unmerged, 0 unresolved');
     expect(body).toContain('unexplained: 1 decided, 1 merged, 0 unmerged, 0 unresolved');
+    // Neither decision row recorded a work_class, so the per-class split
+    // lands entirely under 'unclassified' — still printed, never dropped.
+    expect(body).toContain('  class unclassified: 2 decided, 1 merged, 1 unmerged, 0 unresolved');
     expect(body).toContain('Last 24h: lane rejections across 2 decided job(s): quota_exhausted 1, saturated 1');
     expect(body).toContain('codex-cmp: 1 job(s) rejected (saturated 1)');
     expect(body).toContain('devin: 1 job(s) rejected (quota_exhausted 1)');
+    // The 24h text window also counts RQ-R3: four receipts over three jobs.
+    expect(body).toContain('Last 24h: 4 queue re-hint(s) moved 3 job(s) toward expiring-quota lanes.');
+    expect(body).toContain('re-hint reasons: expiring_included_quota 3, expiring_reset_bank 1');
+    expect(body).toContain('open -> codex-cmp (expiring_reset_bank): 1 re-hint(s)');
+    expect(body).toContain('claude -> devin (expiring_included_quota): 1 re-hint(s)');
+    expect(body).toContain('codex-personal -> codex-cmp (expiring_included_quota): 2 re-hint(s)');
+  });
+
+  it('labels window folds built from a truncated work-market journal', async () => {
+    writeFileSync(join(dir, 'queue', 'status.json'), '{"lanes":{}}');
+    const market = join(dir, 'metrics', 'work-market.jsonl');
+    writeFileSync(market, decisionRow('RQ-OLDER', Date.now() / 1000 - 60) + '\n');
+    truncateSync(market, 32 * 1024 * 1024);
+    appendFileSync(market, '\n' + decisionRow('RQ-RETAINED', Date.now() / 1000 - 30) + '\n');
+
+    const json = await run();
+    expect(JSON.parse(json.lines[0]!)).toMatchObject({
+      marketTruncated: true,
+      history: { available: true, ticks: 0 },
+      overrides: { available: true, decided: 1 },
+    });
+    vi.restoreAllMocks();
+    const text = await run([]);
+    expect(text.lines.join('\n')).toContain('Last 24h: work-market journal tail only.');
   });
 
   it('exits 0 with no unfed capacity and no history file', async () => {
@@ -559,6 +1424,7 @@ describe('phm fleet unfed', () => {
       schema: 'dispatchd.status.v1', last_tick: new Date().toISOString(),
       lanes: { a: { running: 2, target: 2 } },
     }));
+    writeFileSync(join(dir, 'queue', 'ready.tsv'), '');
     const result = await run([]);
     expect(result.code).toBe(0);
     expect(result.lines).toEqual([
@@ -566,24 +1432,71 @@ describe('phm fleet unfed', () => {
       'No unfed capacity: 0 rows waiting.',
       'Derived from lane counts and ready.tsv hints: this dispatcher does not publish reasons.',
       'Last 24h: no metrics/work-market.jsonl history.',
+      'Last 24h: claim counts unknown — metrics/jobs.jsonl is missing or unreadable.',
     ]);
   });
 
-  it('flags a stale status snapshot in json and text without hiding the counts', async () => {
+  it('returns an unknown live verdict for stale status and preserves counts in both formats', async () => {
     const staleTick = new Date(Date.now() - 10 * 60_000).toISOString();
     writeFileSync(join(dir, 'queue', 'status.json'), JSON.stringify({
       schema: 'dispatchd.status.v1', last_tick: staleTick, lanes: LANES,
     }));
     writeFileSync(join(dir, 'queue', 'ready.tsv'), READY);
     const json = await run(['--json']);
-    expect(json.code).toBe(1);
+    expect(json.code).toBe(2);
     const report = JSON.parse(json.lines[0]!);
     expect(report).toMatchObject({ statusAsOf: staleTick, statusFresh: false, unfedLanes: ['codex-cmp'] });
     vi.restoreAllMocks();
     const text = await run([]);
-    expect(text.code).toBe(1);
+    expect(text.code).toBe(2);
     expect(text.lines.join('\n')).toContain(`Status snapshot is stale: last dispatcher tick ${staleTick}`);
-    expect(text.lines.join('\n')).toContain('3 slot(s) could be filled now across codex-cmp');
+    expect(text.lines.join('\n')).toContain('Up to 3 unfed slot(s) across codex-cmp');
+  });
+
+  it.each([
+    ['missing', undefined],
+    ['future', new Date(Date.now() + 60_000).toISOString()],
+  ])('returns an unknown live verdict for a %s tick even with no waiting work', async (_kind, lastTick) => {
+    writeFileSync(join(dir, 'queue', 'status.json'), JSON.stringify({
+      schema: 'dispatchd.status.v1', last_tick: lastTick, lanes: LANES,
+    }));
+    writeFileSync(join(dir, 'queue', 'ready.tsv'), '');
+    const result = await run();
+    expect(result.code).toBe(2);
+    expect(JSON.parse(result.lines[0]!)).toMatchObject({ statusFresh: false, unfedSlots: 0 });
+  });
+
+  it.each([
+    { waiting: 2, lanes: undefined, ready: '', hinted: 0, unfed: null, code: 2 },
+    { waiting: 0, lanes: [], ready: row('RQ-A', 'b'), hinted: 1, unfed: false, code: 0 },
+  ])('preserves a fresh dispatcher total of $waiting without a usable lane map', async ({
+    waiting, lanes, ready, hinted, unfed, code,
+  }) => {
+    writeFileSync(join(dir, 'queue', 'status.json'), JSON.stringify({
+      schema: 'dispatchd.status.v1', last_tick: new Date().toISOString(),
+      lanes: { b: { running: 0, target: 2 } },
+      unfed_capacity: { waiting, lanes },
+    }));
+    writeFileSync(join(dir, 'queue', 'ready.tsv'), ready);
+
+    const result = await run();
+    expect(result.code).toBe(code);
+    expect(JSON.parse(result.lines[0]!)).toMatchObject({
+      source: 'dispatcher', statusFresh: true, waiting, unfedLanes: [], invalidRows: 0,
+      unfedSlots: waiting === 0 ? 0 : null,
+      resources: [{ lane: 'b', readyHinted: hinted, waitingElsewhere: waiting === 0 ? 0 : null, unfed }],
+    });
+  });
+
+  it('signals a confirmed unfed lane even when the fleet-wide bound is unknown', async () => {
+    writeFileSync(join(dir, 'queue', 'status.json'), JSON.stringify({
+      schema: 'dispatchd.status.v1', last_tick: new Date().toISOString(),
+      lanes: { a: { running: 0, target: 2 }, b: { running: 0, target: 2 } },
+      unfed_capacity: { waiting: 2, lanes: { a: { waiting_elsewhere: 1 } } },
+    }));
+    const result = await run();
+    expect(result.code).toBe(1);
+    expect(JSON.parse(result.lines[0]!)).toMatchObject({ statusFresh: true, unfedSlots: null, unfedLanes: ['a'] });
   });
 });
 
@@ -595,7 +1508,7 @@ describe('status freshness', () => {
     ...(lastTick === undefined ? {} : { last_tick: lastTick }),
   });
   const render = (report: ReturnType<typeof currentUnfed>) =>
-    renderUnfed({ ...report, history: foldUnfedHistory('', 0, 24), overrides: foldMarketOverrides('', 0, 24), claims: foldClaimOverrides('', 0, 24), decisionOutcomes: foldDecisionOutcomes('', '', 0, 24), rejections: foldRouteRejections('', 0, 24) });
+    renderUnfed({ ...report, marketTruncated: false, history: foldUnfedHistory('', 0, 24), overrides: foldMarketOverrides('', 0, 24), claims: foldClaimOverrides('', 0, 24), decisionOutcomes: foldDecisionOutcomes('', '', 0, 24), rejections: foldRouteRejections('', 0, 24), reroutes: foldReroutes('', 0, 24) });
 
   it('marks a fresh dispatcher tick fresh and reports its timestamp', () => {
     const tick = new Date(NOW - 30_000).toISOString();
@@ -638,22 +1551,101 @@ describe('status freshness', () => {
 
 describe('renderUnfed', () => {
   it('says so when there are no lanes', () => {
-    const report = { ...currentUnfed('{"lanes":{}}', ''), history: foldUnfedHistory('', 0, 24), overrides: foldMarketOverrides('', 0, 24), claims: foldClaimOverrides('', 0, 24), decisionOutcomes: foldDecisionOutcomes('', '', 0, 24), rejections: foldRouteRejections('', 0, 24) };
+    const report = { ...currentUnfed('{"lanes":{}}', ''), marketTruncated: false, history: foldUnfedHistory('', 0, 24), overrides: foldMarketOverrides('', 0, 24), claims: foldClaimOverrides('', 0, 24), decisionOutcomes: foldDecisionOutcomes('', '', 0, 24), rejections: foldRouteRejections('', 0, 24), reroutes: foldReroutes('', 0, 24) };
     expect(renderUnfed(report)).toEqual(['No lanes in queue/status.json.', 'No unfed capacity: 0 rows waiting.',
       'Derived from lane counts and ready.tsv hints: this dispatcher does not publish reasons.', 'Last 24h: no unfed ticks recorded.',
-      'Last 24h: no route decisions recorded.', 'Last 24h: no claims recorded.']);
+      'Last 24h: no route decisions recorded.', 'Last 24h: no queue re-hints recorded.', 'Last 24h: no claims recorded.']);
+  });
+
+  it('marks a lane whose unfed verdict is unknown instead of leaving it blank', () => {
+    const report = currentUnfed(JSON.stringify({
+      lanes: { a: { running: 0, target: 2 }, b: { running: 2, target: 2 } },
+    }), null);
+    const text = renderUnfed({ ...report, marketTruncated: false, history: foldUnfedHistory('', 0, 24), overrides: foldMarketOverrides('', 0, 24), claims: foldClaimOverrides('', 0, 24), decisionOutcomes: foldDecisionOutcomes('', '', 0, 24), rejections: foldRouteRejections('', 0, 24), reroutes: foldReroutes('', 0, 24) }).join('\n');
+    // Lane a has headroom but no readable queue: its unfed verdict is unknown,
+    // which must not render identically to lane b's confirmed-fed state.
+    expect(text).toContain('a  0/2 running (0%), unknown hinted here  UNFED?: 2 free, elsewhere rows unknown');
+    expect(text).toContain('b  2/2 running (100%), unknown hinted here\n');
+  });
+
+  it('reports launch activity the claim fold cannot attribute instead of "no claims"', () => {
+    const base = { ...currentUnfed('{"lanes":{}}', ''), marketTruncated: false,
+      history: foldUnfedHistory('', 0, 24), overrides: foldMarketOverrides('', 0, 24),
+      decisionOutcomes: foldDecisionOutcomes('', '', 0, 24), rejections: foldRouteRejections('', 0, 24), reroutes: foldReroutes('', 0, 24) };
+    const at = (ms: number) => new Date(ms).toISOString();
+    // Launch receipts only — the shape an older pinned dispatcher's ledger has.
+    const bare = foldClaimOverrides([
+      JSON.stringify({ event: 'launch', job: 'RQ-A', ts: at(-100_000), lane: 'claude' }),
+      JSON.stringify({ event: 'launch', job: 'RQ-B', ts: at(-90_000), lane: 'codex-cmp' }),
+    ].join('\n'), 0, 24);
+    const text = renderUnfed({ ...base, claims: bare }).join('\n');
+    expect(text).toContain('Last 24h: 2 launch(es) recorded without claim detail; whether they left their hinted lane is unknown.');
+    expect(text).not.toContain('no claims recorded');
+    // Claim-attributed launches keep their line; unattributed receipts get their own.
+    const mixed = foldClaimOverrides([
+      JSON.stringify({ event: 'claim', job: 'RQ-C', ts: at(-50_000), lane: 'claude', launch_dedupe: true }),
+      JSON.stringify({ event: 'launch', job: 'RQ-C', ts: at(-40_000), lane: 'claude' }),
+      JSON.stringify({ event: 'launch', job: 'RQ-D', ts: at(-30_000), lane: 'devin' }),
+    ].join('\n'), 0, 24);
+    const mixedText = renderUnfed({ ...base, claims: mixed }).join('\n');
+    expect(mixedText).toContain('Last 24h: 1 claim(s) launched, 0 left their hinted lane.');
+    expect(mixedText).toContain('1 further launch(es) carry no claim record; their lane overrides are unknown.');
+  });
+
+  it('renders the per-work-class outcome split after the route-group lines', () => {
+    const now = 1_800_000_000_000;
+    const t = now / 1000;
+    const decision = (job: string, ts: number, extra: Record<string, unknown> = {}) =>
+      JSON.stringify({
+        schema: 'work-market.v1', event: 'route_decision', job, ts,
+        chosen_lane: 'claude', preferred_lane: 'codex-personal',
+        override: { from: 'codex-personal', to: 'claude', reason: 'preferred_lane_fallback' },
+        ...extra,
+      });
+    const market = [
+      decision('RQ-J', t - 500, { chosen_lane: 'claude', preferred_lane: 'claude', override: null, work_class: 'judgment' }),
+      decision('RQ-B1', t - 400, { work_class: 'bulk' }),
+      decision('RQ-B2', t - 300, { chosen_lane: 'devin', preferred_lane: null, override: null, work_class: 'bulk' }),
+      decision('RQ-U', t - 200, { chosen_lane: null, preferred_lane: null, override: null }),
+    ].join('\n');
+    const jobs = [
+      JSON.stringify({ event: 'finish', job: 'RQ-J', phase: 'MERGED', ts: new Date(now - 100).toISOString() }),
+      JSON.stringify({ event: 'finish', job: 'RQ-B1', phase: 'MERGED', reverted: true, ts: new Date(now - 90).toISOString() }),
+      JSON.stringify({ event: 'finish', job: 'RQ-B2', phase: 'CLOSED', ts: new Date(now - 80).toISOString() }),
+    ].join('\n');
+    const report = { ...currentUnfed('{"lanes":{}}', ''), marketTruncated: false,
+      history: foldUnfedHistory('', 0, 24), overrides: foldMarketOverrides('', 0, 24),
+      claims: foldClaimOverrides('', 0, 24), decisionOutcomes: foldDecisionOutcomes(market, jobs, now, 24),
+      rejections: foldRouteRejections('', 0, 24), reroutes: foldReroutes('', 0, 24) };
+    const text = renderUnfed(report).join('\n');
+    expect(text).toContain('Last 24h: outcomes for 4 decided job(s): 2 merged (1 reverted), 1 unmerged, 1 unresolved.');
+    // Named classes sort in market order (bulk, standard, judgment) with
+    // 'unclassified' last; each line carries the same tally shape the
+    // route-group lines use.
+    expect(text).toContain('  class bulk: 2 decided, 1 merged, 1 unmerged, 0 unresolved, 1 reverted');
+    expect(text).toContain('  class judgment: 1 decided, 1 merged, 0 unmerged, 0 unresolved');
+    expect(text).toContain('  class unclassified: 1 decided, 0 merged, 0 unmerged, 1 unresolved');
+    const bulk = text.indexOf('  class bulk:');
+    const judgment = text.indexOf('  class judgment:');
+    const unclassified = text.indexOf('  class unclassified:');
+    const unrouted = text.indexOf('  unrouted:');
+    expect(unrouted).toBeGreaterThan(-1);
+    expect(unrouted).toBeLessThan(bulk);
+    expect(bulk).toBeLessThan(judgment);
+    expect(judgment).toBeLessThan(unclassified);
+    expect(text).not.toContain('  class standard:');
   });
 });
 
 describe('derived market reasons', () => {
   const MLANES = {
-    'codex-cmp': { running: 0, target: 2, held: false },
+    'codex-personal': { running: 0, target: 2, held: false },
     cursor: { running: 0, target: 2, held: false },
     'codex-local': { running: 0, target: 1, held: false },
   };
   const mrow = (job: string, lane: string, tier: string, req?: string) =>
     [job, 'phantom', lane, tier, `/q/prompts/${job}.md`, ...(req === undefined ? [] : [req])].join('\t');
-  const SLOTS = JSON.stringify({ 'codex-cmp': {}, cursor: { tiers: ['fast', 'work'] }, 'codex-local': {} });
+  const SLOTS = JSON.stringify({ 'codex-personal': {}, cursor: { tiers: ['fast', 'work'] }, 'codex-local': {} });
   const READY2 = [
     mrow('RQ-F1', 'claude', 'frontier'), mrow('RQ-F2', 'claude', 'fast'),
     mrow('RQ-F3', 'claude', 'work', '{"preferred_lane":"codex-local"}'),
@@ -671,14 +1663,122 @@ describe('derived market reasons', () => {
     expect(byLane.cursor!.blocked).toEqual({
       tier_unavailable: 2, cost_class_unknown: 4, local_execution_required: 1, missing_capability: 1,
     });
-    // codex-cmp is a builtin with all tiers: only the pinned and secrets rows are truly blocked.
-    expect(byLane['codex-cmp']!.blocked).toEqual({
+    // codex-personal is a builtin with all tiers: only the pinned and secrets rows are truly blocked.
+    expect(byLane['codex-personal']!.blocked).toEqual({
       local_execution_required: 1, missing_capability: 1, deferred_after_selection: 2,
     });
     // codex-local is a local lane: open rows need local_opt_in_required.
     expect(byLane['codex-local']!.blocked).toEqual({
       local_opt_in_required: 3, tier_unavailable: 1, missing_capability: 1,
     });
+  });
+
+  it('counts feedable waiting rows per unfed lane and rolls them up', () => {
+    const report = currentUnfed(JSON.stringify({ lanes: MLANES }), READY2, { slots: SLOTS });
+    const byLane = Object.fromEntries(report.resources.map(r => [r.lane, r]));
+    // feedable is the deferred_after_selection blocked count: rows the lane
+    // does not reject. cursor rejects every row (cost_class_unknown),
+    // codex-local every open row (local_opt_in_required); only
+    // codex-personal leaves two rows eligible on paper.
+    expect(byLane['codex-personal']!.feedable).toBe(2);
+    expect(byLane.cursor!.feedable).toBe(0);
+    expect(byLane['codex-local']!.feedable).toBe(0);
+    // unfedSlots bounds headroom; feedableSlots bounds the subset that can
+    // actually take a waiting row — here only codex-personal's two slots.
+    expect(report).toMatchObject({
+      unfedLanes: ['codex-local', 'codex-personal', 'cursor'],
+      unfedSlots: 4, feedableLanes: ['codex-personal'], feedableSlots: 2,
+    });
+  });
+
+  it('keeps feedable unknown when no market view evaluated the rows', () => {
+    // slots.json absent: reasons stay unknown, so "does not reject" cannot
+    // be told from "never checked" — feedable is null, never an invented 0.
+    const report = currentUnfed(JSON.stringify({ lanes: MLANES }), READY2, { slots: 'not json' });
+    expect(report.derivedReasons).toBe(false);
+    expect(report.resources.every(r => r.feedable === null)).toBe(true);
+    expect(report).toMatchObject({ unfedLanes: ['codex-local', 'codex-personal', 'cursor'], feedableSlots: null });
+    // A fleet stop stamps one code per row instead of eligibility: the
+    // dispatcher's own accounting records no feedable row, matching the
+    // published path's deferred_after_selection-free blocked map.
+    const stopped = currentUnfed(JSON.stringify({ lanes: MLANES, paused: 'hold' }), READY2, { slots: SLOTS });
+    expect(stopped.fleetStop).toBe('admission_stopped');
+    expect(stopped.resources.find(r => r.lane === 'codex-personal')).toMatchObject({
+      feedable: 0, blocked: { admission_stopped: 4 },
+    });
+    expect(stopped).toMatchObject({ feedableLanes: [], feedableSlots: 0 });
+  });
+
+  it('reads feedable from published blocked codes and stays unknown without them', () => {
+    const lanes = {
+      a: { running: 0, target: 2, held: false },
+      b: { running: 0, target: 2, held: false },
+      c: { running: 0, target: 2, held: false },
+    };
+    const unfed_capacity = {
+      waiting: 2,
+      lanes: {
+        a: { waiting_elsewhere: 2, blocked: { deferred_after_selection: 1, quota_exhausted: 1 } },
+        b: { waiting_elsewhere: 2, blocked: { quota_exhausted: 2 } },
+        // No blocked map at all: the dispatcher recorded counts but no
+        // per-row eligibility, so feedable is unknown — never a zero.
+        c: { waiting_elsewhere: 2 },
+      },
+    };
+    const report = currentUnfed(JSON.stringify({ lanes, unfed_capacity }), '');
+    const byLane = Object.fromEntries(report.resources.map(r => [r.lane, r]));
+    expect(byLane.a).toMatchObject({ feedable: 1, unfed: true });
+    expect(byLane.b).toMatchObject({ feedable: 0, unfed: true });
+    expect(byLane.c).toMatchObject({ feedable: null, unfed: true });
+    expect(report).toMatchObject({ unfedLanes: ['a', 'b', 'c'], feedableLanes: ['a'], feedableSlots: null });
+    // With every lane's blocked map present the fleet bound resolves.
+    const full = currentUnfed(JSON.stringify({
+      lanes,
+      unfed_capacity: {
+        waiting: 2,
+        lanes: {
+          a: { waiting_elsewhere: 2, blocked: { deferred_after_selection: 1, quota_exhausted: 1 } },
+          b: { waiting_elsewhere: 2, blocked: { deferred_after_selection: 2 } },
+          c: { waiting_elsewhere: 2, blocked: { quota_exhausted: 2 } },
+        },
+      },
+    }), '');
+    expect(full).toMatchObject({ feedableLanes: ['a', 'b'], feedableSlots: 2 });
+  });
+
+  const fullReport = (report: ReturnType<typeof currentUnfed>) => ({
+    ...report, marketTruncated: false, history: foldUnfedHistory('', 0, 24),
+    overrides: foldMarketOverrides('', 0, 24), claims: foldClaimOverrides('', 0, 24),
+    decisionOutcomes: foldDecisionOutcomes('', '', 0, 24), rejections: foldRouteRejections('', 0, 24),
+    reroutes: foldReroutes('', 0, 24),
+  });
+
+  it('prints per-lane feedable counts and the fleet feedable bound', () => {
+    const report = currentUnfed(JSON.stringify({ lanes: MLANES }), READY2, { slots: SLOTS });
+    const text = renderUnfed(fullReport(report)).join('\n');
+    expect(text).toContain('codex-personal  0/2 running (0%), 0 hinted here  UNFED: 2 free, 4 rows waiting elsewhere (deferred_after_selection 2, local_execution_required 1, missing_capability 1), 2 feedable');
+    expect(text).toContain('cursor  0/2 running (0%), 0 hinted here  UNFED: 2 free, 4 rows waiting elsewhere (cost_class_unknown 4, tier_unavailable 2, local_execution_required 1), 0 feedable');
+    expect(text).toContain('Up to 4 unfed slot(s) across codex-local, codex-personal, cursor; 4 rows waiting. Up to 2 feedable slot(s) across codex-personal.');
+  });
+
+  it('says when unfed lanes reject every row waiting elsewhere', () => {
+    const report = currentUnfed(JSON.stringify({
+      lanes: { a: { running: 0, target: 2, held: false } },
+      unfed_capacity: { waiting: 2, lanes: { a: { waiting_elsewhere: 2, blocked: { quota_exhausted: 2 } } } },
+    }), '');
+    const text = renderUnfed(fullReport(report)).join('\n');
+    expect(text).toContain('a  0/2 running (0%), 0 hinted here  UNFED: 2 free, 2 rows waiting elsewhere (quota_exhausted 2), 0 feedable');
+    expect(text).toContain('Up to 2 unfed slot(s) across a; 2 rows waiting. Unfed lanes reject every row waiting elsewhere.');
+  });
+
+  it('does not claim lane rejection when a fleet stop kept the rows from running', () => {
+    const report = currentUnfed(JSON.stringify({
+      lanes: { a: { running: 0, target: 2, held: false } }, paused: 'hold',
+    }), row('RQ-A', 'b'));
+    expect(report).toMatchObject({ fleetStop: 'admission_stopped', feedableSlots: 0 });
+    const text = renderUnfed(fullReport(report)).join('\n');
+    expect(text).toContain('Up to 1 unfed slot(s) across a; 1 rows waiting.');
+    expect(text).not.toContain('reject every row');
   });
 
   it('keeps reasons unknown when slots.json is absent or unparsable', () => {
@@ -689,15 +1789,388 @@ describe('derived market reasons', () => {
     }
   });
 
+  it('uses the first valid row per job for derived waiting and blocker counts', () => {
+    const ready = [
+      mrow('RQ-DUP', 'codex-personal', 'work', '{broken'),
+      mrow('RQ-DUP', 'claude', 'work', '{"needs":["browser"]}'),
+      mrow('RQ-DUP', 'claude', 'work'),
+      mrow('RQ-DUP', 'codex-personal', 'work'),
+    ].join('\n');
+    const report = currentUnfed(JSON.stringify({ lanes: MLANES }), ready, { slots: SLOTS });
+    expect(report).toMatchObject({ waiting: 1, invalidRows: 1, unfedSlots: 1 });
+    const lane = report.resources.find(r => r.lane === 'codex-personal');
+    expect(lane).toMatchObject({ readyHinted: 0, waitingElsewhere: 1 });
+    expect(lane?.blocked).toEqual({ missing_capability: 1 });
+  });
+
+  it('requires explicit metered opt-in for API lanes with a known metered cost class', () => {
+    const ready = [
+      mrow('RQ-DEFAULT', 'claude', 'work'),
+      mrow('RQ-INCLUDED', 'claude', 'work', '{"max_cost_class":"included"}'),
+      mrow('RQ-METERED', 'claude', 'work', '{"max_cost_class":"metered"}'),
+    ].join('\n');
+    const lanes = {
+      'claude-api': { running: 0, target: 2, held: false },
+      'openai-api': { running: 0, target: 2, held: false },
+    };
+    const report = currentUnfed(JSON.stringify({ lanes }), ready, {
+      slots: JSON.stringify({
+        'claude-api': {},
+        'openai-api': { cost_class: 'metered', tiers: ['work'] },
+      }),
+    });
+    expect(report.resources.map(({ lane, blocked }) => [lane, blocked])).toEqual([
+      ['claude-api', { metered_api_opt_in_required: 2, cost_class_exceeded: 1, deferred_after_selection: 1 }],
+      ['openai-api', { metered_api_opt_in_required: 2, cost_class_exceeded: 1, deferred_after_selection: 1 }],
+    ]);
+  });
+
+  it('keeps one unavailable verdict when a metered API lane also advertises bad capabilities', () => {
+    const ready = [mrow('RQ-OPEN', 'claude', 'work')].join('\n');
+    const report = currentUnfed(JSON.stringify({
+      lanes: { 'openai-api': { running: 0, target: 2, held: false } },
+    }), ready, {
+      slots: JSON.stringify({
+        'openai-api': { cost_class: 'metered', tiers: ['work'], capabilities: ['Bad_Cap'] },
+      }),
+    });
+    // lane_view's invalid_capability_advertisement is overwritten by the
+    // dispatcher's metered-API gate, so choose records one unavailable code.
+    expect(report.resources.map(({ lane, blocked }) => [lane, blocked])).toEqual([
+      ['openai-api', { metered_api_opt_in_required: 1 }],
+    ]);
+  });
+
+  it('marks a proven-unhealthy omlx lane local_unhealthy, overwriting invalid capabilities', () => {
+    const lanes = {
+      omlx: { running: 0, target: 2, held: false, healthy: false },
+      // A healthy flag on a non-local lane is not the dispatcher's omlx gate.
+      claude: { running: 0, target: 2, held: false, healthy: false },
+    };
+    const ready = [
+      mrow('RQ-A', 'claude', 'mid'),
+      mrow('RQ-B', 'claude', 'mid', '{"preferred_lane":"omlx"}'),
+    ].join('\n');
+    const report = currentUnfed(JSON.stringify({ lanes }), ready, {
+      slots: JSON.stringify({ omlx: { capabilities: ['Bad_Cap'] }, claude: {} }),
+    });
+    const byLane = Object.fromEntries(report.resources.map(r => [r.lane, r]));
+    // dispatchd writes local_unhealthy after lane_view's
+    // invalid_capability_advertisement, so the lane records one unavailable
+    // code — never both — plus the ordinary local opt-in rejection.
+    expect(byLane.omlx!.blocked).toEqual({ local_opt_in_required: 1, local_unhealthy: 1 });
+    expect(byLane.omlx!.unfed).toBe(true);
+    expect(byLane.claude!.blocked).toEqual({ local_execution_required: 1 });
+  });
+
+  it('keeps omlx eligible when its published health is true, absent or unreadable', () => {
+    for (const healthy of [true, 'yes'] as const) {
+      const report = currentUnfed(JSON.stringify({
+        lanes: { omlx: { running: 0, target: 2, held: false, healthy } },
+      }), mrow('RQ-A', 'claude', 'mid'), { slots: JSON.stringify({ omlx: {}, claude: {} }) });
+      expect(report.resources.find(r => r.lane === 'omlx')!.blocked).toEqual({ local_opt_in_required: 1 });
+    }
+    const report = currentUnfed(JSON.stringify({
+      lanes: { omlx: { running: 0, target: 2, held: false } },
+    }), mrow('RQ-A', 'claude', 'mid'), { slots: JSON.stringify({ omlx: {}, claude: {} }) });
+    expect(report.resources.find(r => r.lane === 'omlx')!.blocked).toEqual({ local_opt_in_required: 1 });
+  });
+
   it('does not recompute reasons when the dispatcher published its verdict', () => {
     const status = JSON.stringify({
       lanes: MLANES,
-      unfed_capacity: { waiting: 1, lanes: { 'codex-cmp': { waiting_elsewhere: 1, blocked: { saturated: 1 } } } },
+      unfed_capacity: { waiting: 1, lanes: { 'codex-personal': { waiting_elsewhere: 1, blocked: { saturated: 1 } } } },
     });
-    const report = currentUnfed(status, READY2, { slots: SLOTS });
+    const hinted = mrow('RQ-HINTED', 'codex-personal', 'work');
+    const report = currentUnfed(status, [READY2, hinted, hinted].join('\n'), { slots: SLOTS, hold: 'codex-personal' });
     expect(report.source).toBe('dispatcher');
     expect(report.derivedReasons).toBe(false);
-    expect(report.resources.find(r => r.lane === 'codex-cmp')!.blocked).toEqual({ saturated: 1 });
+    expect(report.resources.find(r => r.lane === 'codex-personal')).toMatchObject({
+      held: true, unfed: false, readyHinted: 1, waitingElsewhere: 1, blocked: { saturated: 1 },
+      hintedBlocked: null,
+    });
+  });
+
+  it("reports each lane's own hinted-row verdicts as hintedBlocked", () => {
+    // Rows hinting a lane answer "why did my hinted work not run here"; the
+    // same rows keep feeding every other lane's waiting-elsewhere blocked map.
+    const ready = [
+      mrow('RQ-P1', 'codex-personal', 'work'),
+      mrow('RQ-P2', 'codex-personal', 'frontier'),
+      mrow('RQ-P3', 'codex-personal', 'mid', '{"needs":["browser"]}'),
+      mrow('RQ-C1', 'cursor', 'work'),
+      mrow('RQ-C2', 'cursor', 'frontier'),
+      mrow('RQ-X1', 'claude', 'work'),
+    ].join('\n');
+    const report = currentUnfed(JSON.stringify({ lanes: MLANES }), ready, { slots: SLOTS });
+    const byLane = Object.fromEntries(report.resources.map(r => [r.lane, r]));
+    // codex-personal serves every tier at included cost: its hinted rows are
+    // eligible on paper (deferred_after_selection) except the browser need.
+    expect(byLane['codex-personal']!.hintedBlocked).toEqual({
+      deferred_after_selection: 2, missing_capability: 1,
+    });
+    // The same three codex-personal rows are elsewhere work for cursor, which
+    // rejects them on cost class (and tier for the frontier/mid rows).
+    expect(byLane.cursor!.hintedBlocked).toEqual({ cost_class_unknown: 2, tier_unavailable: 1 });
+    expect(byLane.cursor!.blocked).toEqual({
+      cost_class_unknown: 4, tier_unavailable: 2, missing_capability: 1,
+    });
+    // codex-local's only hinted row (none here) stays an empty evaluated map;
+    // feedable still reads only the elsewhere blocked codes.
+    expect(byLane['codex-local']!.hintedBlocked).toEqual({});
+    expect(byLane['codex-personal']!.feedable).toBe(3);
+  });
+
+  it('stamps the fleet stop on hinted rows exactly as blocked stamps elsewhere rows', () => {
+    const ready = [
+      mrow('RQ-P1', 'codex-personal', 'work'),
+      mrow('RQ-P2', 'codex-personal', 'work'),
+      mrow('RQ-X1', 'claude', 'work'),
+    ].join('\n');
+    const report = currentUnfed(JSON.stringify({ lanes: MLANES, paused: 'hold' }), ready, { slots: SLOTS });
+    expect(report.fleetStop).toBe('admission_stopped');
+    const lane = report.resources.find(r => r.lane === 'codex-personal')!;
+    expect(lane).toMatchObject({
+      readyHinted: 2, waitingElsewhere: 1, blocked: { admission_stopped: 1 },
+      hintedBlocked: { admission_stopped: 2 },
+    });
+    // A lane with no hinted rows records the evaluated empty map, not a stop count.
+    expect(report.resources.find(r => r.lane === 'cursor')!.hintedBlocked).toEqual({});
+  });
+
+  it('keeps hintedBlocked unknown when the lane evaluation never ran', () => {
+    const ready = mrow('RQ-P1', 'codex-personal', 'work');
+    // No market view: reasons stay unknown, so hinted rows are not evaluated.
+    const noView = currentUnfed(JSON.stringify({ lanes: MLANES }), ready, { slots: 'not json' });
+    expect(noView.resources.find(r => r.lane === 'codex-personal')!.hintedBlocked).toBeNull();
+    // A published dispatcher verdict is authoritative; no derived hinted pass runs.
+    const published = currentUnfed(JSON.stringify({
+      lanes: MLANES,
+      unfed_capacity: { waiting: 1, lanes: { 'codex-personal': { waiting_elsewhere: 1, blocked: {} } } },
+    }), ready, { slots: SLOTS });
+    expect(published.resources.find(r => r.lane === 'codex-personal')!.hintedBlocked).toBeNull();
+    // A held lane cannot be unfed, so its hinted rows are never evaluated.
+    const held = currentUnfed(JSON.stringify({
+      lanes: { 'codex-personal': { running: 0, target: 2, held: true } },
+    }), ready, { slots: SLOTS });
+    expect(held.resources[0]!.hintedBlocked).toBeNull();
+  });
+
+  it('prints hinted-row reason codes beside the hinted count', () => {
+    const ready = [
+      mrow('RQ-P1', 'codex-personal', 'work'),
+      mrow('RQ-P2', 'codex-personal', 'work', '{"needs":["browser"]}'),
+      mrow('RQ-X1', 'claude', 'work'),
+    ].join('\n');
+    const report = currentUnfed(JSON.stringify({ lanes: MLANES }), ready, { slots: SLOTS });
+    const text = renderUnfed(fullReport(report)).join('\n');
+    expect(text).toContain('codex-personal  0/2 running (0%), 2 hinted here (deferred_after_selection 1, missing_capability 1)');
+    expect(text).toContain('cursor  0/2 running (0%), 0 hinted here  UNFED:');
+  });
+
+  it('serves every repo when the slots repos allowlist is absent or null', () => {
+    // work_market.lane_view guards on `slot.get("repos") is not None`: an absent
+    // or explicit-null advertisement is no allowlist. A present value still restricts.
+    const ready = [mrow('RQ-OPEN', 'codex-personal', 'work')].join('\n');
+    const lanes = { claude: { running: 0, target: 2, held: false } };
+    const codes = (repos: unknown) => currentUnfed(JSON.stringify({ lanes }), ready, {
+      slots: JSON.stringify({ claude: { repos } }),
+    }).resources.map(({ lane, blocked }) => [lane, blocked]);
+    expect(codes(undefined)).toEqual([['claude', { deferred_after_selection: 1 }]]);
+    expect(codes(null)).toEqual([['claude', { deferred_after_selection: 1 }]]);
+    expect(codes([])).toEqual([['claude', { repo_unserved: 1 }]]);
+    expect(codes(['other-repo'])).toEqual([['claude', { repo_unserved: 1 }]]);
+  });
+
+  it('names disk-guarded waiting rows disk_guarded and never feedable', () => {
+    // RQ-F1/RQ-F2 are the two rows codex-personal leaves eligible on paper;
+    // the dispatcher's disk mark held them before market selection, so they
+    // record the observed gate instead of deferred_after_selection.
+    const report = currentUnfed(JSON.stringify({ lanes: MLANES }), READY2, { slots: SLOTS },
+      new Set(['RQ-F1', 'RQ-F2']));
+    const byLane = Object.fromEntries(report.resources.map(r => [r.lane, r]));
+    expect(byLane['codex-personal']!.blocked).toEqual({
+      disk_guarded: 2, local_execution_required: 1, missing_capability: 1,
+    });
+    expect(byLane['codex-personal']!.feedable).toBe(0);
+    // A guarded row the lane would reject anyway keeps its rejection codes
+    // and still records the observed mark beside them.
+    expect(byLane.cursor!.blocked).toEqual({
+      tier_unavailable: 2, cost_class_unknown: 4, local_execution_required: 1,
+      missing_capability: 1, disk_guarded: 2,
+    });
+    expect(byLane['codex-local']!.blocked).toEqual({
+      local_opt_in_required: 3, tier_unavailable: 1, missing_capability: 1, disk_guarded: 2,
+    });
+    expect(report).toMatchObject({ diskGuardedRows: 2, feedableLanes: [], feedableSlots: 0 });
+  });
+
+  it('keeps feedable for unguarded eligible rows when only rejected rows are disk-held', () => {
+    // RQ-F3 is market-rejected everywhere it waits elsewhere (pinned to
+    // codex-local); guarding it adds disk_guarded beside the rejections but
+    // leaves the two eligible rows feedable.
+    const report = currentUnfed(JSON.stringify({ lanes: MLANES }), READY2, { slots: SLOTS },
+      new Set(['RQ-F3']));
+    const byLane = Object.fromEntries(report.resources.map(r => [r.lane, r]));
+    expect(byLane['codex-personal']!.blocked).toEqual({
+      deferred_after_selection: 2, local_execution_required: 1, missing_capability: 1, disk_guarded: 1,
+    });
+    expect(byLane['codex-personal']!.feedable).toBe(2);
+    // RQ-F3 is hinted to codex-local, so it is not waiting-elsewhere there
+    // and its mark never enters that lane's blocked tally.
+    expect(byLane['codex-local']!.blocked).toEqual({
+      local_opt_in_required: 3, tier_unavailable: 1, missing_capability: 1,
+    });
+    expect(report).toMatchObject({ diskGuardedRows: 1, feedableLanes: ['codex-personal'], feedableSlots: 2 });
+  });
+
+  it('keeps diskGuardedRows unknown without a queue/run listing', () => {
+    for (const guarded of [undefined, null]) {
+      const report = currentUnfed(JSON.stringify({ lanes: MLANES }), READY2, { slots: SLOTS }, guarded);
+      expect(report.diskGuardedRows).toBeNull();
+      expect(report.resources.every(r => !('disk_guarded' in r.blocked))).toBe(true);
+    }
+    const listed = currentUnfed(JSON.stringify({ lanes: MLANES }), READY2, { slots: SLOTS }, new Set());
+    expect(listed.diskGuardedRows).toBe(0);
+    expect(listed.resources.every(r => !('disk_guarded' in r.blocked))).toBe(true);
+  });
+
+  it('weighs carried marks against the measured disk gate', () => {
+    // reuseOnly false: the volume recovered after the marks were written, so
+    // they are stale leftovers — ordinary market codes, feedable again, and
+    // no disk_guarded code on any lane. diskGuardedRows still totals the
+    // carried marks and diskGate carries the verdict that makes them stale.
+    const staleGate = { freeGb: 250, reuseOnlyBelowGb: 100, reuseOnly: false as const };
+    const stale = currentUnfed(JSON.stringify({ lanes: MLANES }), READY2, { slots: SLOTS },
+      new Set(['RQ-F1', 'RQ-F2']), staleGate);
+    const staleByLane = Object.fromEntries(stale.resources.map(r => [r.lane, r]));
+    expect(staleByLane['codex-personal']!.blocked).toEqual({
+      deferred_after_selection: 2, local_execution_required: 1, missing_capability: 1,
+    });
+    expect(staleByLane['codex-personal']!.feedable).toBe(2);
+    expect(stale.resources.every(r => !('disk_guarded' in r.blocked))).toBe(true);
+    expect(stale).toMatchObject({ diskGuardedRows: 2, diskGate: staleGate, feedableSlots: 2 });
+    // A live gate keeps the marks as evidence; an unmeasured one does too —
+    // the same fail-closed read dispatchd applies when its statvfs fails.
+    for (const diskGate of [
+      { freeGb: 40, reuseOnlyBelowGb: 100, reuseOnly: true as const },
+      { freeGb: null, reuseOnlyBelowGb: null, reuseOnly: null },
+    ]) {
+      const report = currentUnfed(JSON.stringify({ lanes: MLANES }), READY2, { slots: SLOTS },
+        new Set(['RQ-F1', 'RQ-F2']), diskGate);
+      expect(report.resources.find(r => r.lane === 'codex-personal')!.blocked).toEqual({
+        disk_guarded: 2, local_execution_required: 1, missing_capability: 1,
+      });
+      expect(report.resources.find(r => r.lane === 'codex-personal')!.feedable).toBe(0);
+    }
+  });
+
+  it('drops the disk-guarded qualifier when every carried mark is stale', () => {
+    // cursor rejects every waiting row, so feedableSlots is 0 either way;
+    // only live marks earn the "or disk-guarded" qualifier on the unfed line.
+    const status = JSON.stringify({ lanes: { cursor: { running: 0, target: 2, held: false } } });
+    const live = fullReport(currentUnfed(status, READY2, { slots: SLOTS }, new Set(['RQ-F1']),
+      { freeGb: 40, reuseOnlyBelowGb: 100, reuseOnly: true }));
+    const stale = fullReport(currentUnfed(status, READY2, { slots: SLOTS }, new Set(['RQ-F1']),
+      { freeGb: 250, reuseOnlyBelowGb: 100, reuseOnly: false }));
+    expect(renderUnfed(live).join('\n')).toContain('lane-rejected or disk-guarded');
+    expect(renderUnfed(stale).join('\n')).toContain('Unfed lanes reject every row waiting elsewhere.');
+  });
+
+  it('prints the disk-guard footer and the qualified unfed line', () => {
+    const report = currentUnfed(JSON.stringify({ lanes: MLANES }), READY2, { slots: SLOTS },
+      new Set(['RQ-F1', 'RQ-F2']));
+    const text = renderUnfed(fullReport(report)).join('\n');
+    expect(text).toContain('codex-personal  0/2 running (0%), 0 hinted here  UNFED: 2 free, 4 rows waiting elsewhere (disk_guarded 2, local_execution_required 1, missing_capability 1), 0 feedable');
+    expect(text).toContain('Up to 4 unfed slot(s) across codex-local, codex-personal, cursor; 4 rows waiting. Every row waiting elsewhere is lane-rejected or disk-guarded.');
+    expect(text).toContain('Disk guard: 2 waiting row(s) carry queue/run/*.diskguard — dispatchd\'s disk reuse-only gate deferred them before market selection; the mark clears when the job launches.');
+  });
+
+  it('reads disk-guard marks from queue/run through the CLI', async () => {
+    writeFileSync(join(dir, 'queue', 'status.json'), JSON.stringify({
+      schema: 'dispatchd.status.v1', last_tick: new Date().toISOString(), lanes: MLANES,
+    }));
+    writeFileSync(join(dir, 'queue', 'ready.tsv'), READY2);
+    writeFileSync(join(dir, 'queue', 'slots.json'), SLOTS);
+    mkdirSync(join(dir, 'queue', 'run'));
+    writeFileSync(join(dir, 'queue', 'run', 'RQ-F1.diskguard'), '');
+    writeFileSync(join(dir, 'queue', 'run', 'RQ-F3.diskguard'), '');
+    // A mark for a job with no waiting ready row is not counted.
+    writeFileSync(join(dir, 'queue', 'run', 'RQ-GONE.diskguard'), '');
+    // Pin the reuse-only gate live through dispatchd's own test seam: the
+    // host's real free space must not decide whether the marks count.
+    writeFileSync(join(dir, 'DISKGUARD_TEST'), '');
+    process.env.DISKGUARD_FREE_GB = '50';
+    const report = JSON.parse((await run()).lines[0]!);
+    expect(report.diskGuardedRows).toBe(2);
+    expect(report.diskGate).toEqual({ freeGb: 50, reuseOnlyBelowGb: 100, reuseOnly: true });
+    const cp = report.resources.find((r: any) => r.lane === 'codex-personal');
+    expect(cp.blocked).toMatchObject({ disk_guarded: 2, deferred_after_selection: 1 });
+    expect(cp.feedable).toBe(1);
+    vi.restoreAllMocks();
+    expect((await run([])).lines.join('\n')).toContain('Disk guard: 2 waiting row(s) carry queue/run/*.diskguard');
+  });
+
+  it('treats disk-guard marks as stale leftovers once the volume reads above the reuse-only threshold', async () => {
+    writeFileSync(join(dir, 'queue', 'status.json'), JSON.stringify({
+      schema: 'dispatchd.status.v1', last_tick: new Date().toISOString(), lanes: MLANES,
+    }));
+    writeFileSync(join(dir, 'queue', 'ready.tsv'), READY2);
+    writeFileSync(join(dir, 'queue', 'slots.json'), SLOTS);
+    mkdirSync(join(dir, 'queue', 'run'));
+    writeFileSync(join(dir, 'queue', 'run', 'RQ-F1.diskguard'), '');
+    writeFileSync(join(dir, 'queue', 'run', 'RQ-F3.diskguard'), '');
+    // The volume recovered after the marks were written: the gate is off, so
+    // the marks are stale and the rows record their ordinary market codes.
+    writeFileSync(join(dir, 'DISKGUARD_TEST'), '');
+    process.env.DISKGUARD_FREE_GB = '250';
+    const report = JSON.parse((await run()).lines[0]!);
+    expect(report.diskGuardedRows).toBe(2);
+    expect(report.diskGate).toEqual({ freeGb: 250, reuseOnlyBelowGb: 100, reuseOnly: false });
+    const cp = report.resources.find((r: any) => r.lane === 'codex-personal');
+    // RQ-F1/RQ-F2 record their ordinary deferred_after_selection again and
+    // RQ-F3 keeps only its market rejection — no disk_guarded codes anywhere.
+    expect(cp.blocked).toEqual({
+      deferred_after_selection: 2, local_execution_required: 1, missing_capability: 1,
+    });
+    expect(cp.feedable).toBe(2);
+    vi.restoreAllMocks();
+    const text = (await run([])).lines.join('\n');
+    expect(text).toContain('stale leftovers, not a live block');
+    expect(text).toContain('reads 250.0 GB free, reuse-only below 100 GB');
+  });
+
+  it('honors the DISK_REUSE_ONLY_GB threshold when weighing stale marks', async () => {
+    writeFileSync(join(dir, 'queue', 'status.json'), JSON.stringify({
+      schema: 'dispatchd.status.v1', last_tick: new Date().toISOString(), lanes: MLANES,
+    }));
+    writeFileSync(join(dir, 'queue', 'ready.tsv'), READY2);
+    writeFileSync(join(dir, 'queue', 'slots.json'), SLOTS);
+    mkdirSync(join(dir, 'queue', 'run'));
+    writeFileSync(join(dir, 'queue', 'run', 'RQ-F1.diskguard'), '');
+    writeFileSync(join(dir, 'DISKGUARD_TEST'), '');
+    // 250 GB is above the default 100 GB threshold but below an operator's
+    // raised 300 GB one — the marks stay live evidence either way dispatchd
+    // itself would read the gate.
+    process.env.DISKGUARD_FREE_GB = '250';
+    process.env.DISK_REUSE_ONLY_GB = '300';
+    const report = JSON.parse((await run()).lines[0]!);
+    expect(report.diskGate).toEqual({ freeGb: 250, reuseOnlyBelowGb: 300, reuseOnly: true });
+    const cp = report.resources.find((r: any) => r.lane === 'codex-personal');
+    expect(cp.blocked).toMatchObject({ disk_guarded: 1 });
+  });
+
+  it('keeps diskGuardedRows unknown through the CLI when queue/run cannot be listed', async () => {
+    writeFileSync(join(dir, 'queue', 'status.json'), JSON.stringify({
+      schema: 'dispatchd.status.v1', last_tick: new Date().toISOString(), lanes: MLANES,
+    }));
+    writeFileSync(join(dir, 'queue', 'ready.tsv'), READY2);
+    writeFileSync(join(dir, 'queue', 'slots.json'), SLOTS);
+    // A plain file where the run directory should be: readdir fails ENOTDIR.
+    writeFileSync(join(dir, 'queue', 'run'), 'not a directory');
+    const report = JSON.parse((await run()).lines[0]!);
+    expect(report.diskGuardedRows).toBeNull();
+    expect(report.resources.every((r: any) => !('disk_guarded' in r.blocked))).toBe(true);
   });
 });
 
@@ -738,6 +2211,18 @@ describe('ready row validation', () => {
     expect(report.resources.find(r => r.lane === 'a')).toMatchObject({ readyHinted: 1, waitingElsewhere: 0, unfed: false });
   });
 
+  it('rejects inherited names in closed tier, cost and data-class fields', () => {
+    const ready = [
+      vrow('RQ-TIER', 'a', 'constructor'),
+      vrow('RQ-MIN', 'a', 'work', '{"min_tier":"toString"}'),
+      vrow('RQ-MAX', 'a', 'work', '{"max_tier":"valueOf"}'),
+      vrow('RQ-COST', 'a', 'work', '{"max_cost_class":"__proto__"}'),
+      vrow('RQ-DATA', 'a', 'work', '{"data_class":"hasOwnProperty"}'),
+    ].join('\n');
+    const report = currentUnfed(JSON.stringify({ lanes: VLANES }), ready);
+    expect(report).toMatchObject({ waiting: 0, invalidRows: 5, unfedLanes: [] });
+  });
+
   it('resolves spec-less rows from the router-queue.md envelope like the dispatcher', () => {
     const routerQueue = [
       '- READY RQ-ENV (P1, pool=codex-personal, needs=git|secrets:DEPLOY_KEY, tier=mid): do the thing',
@@ -767,10 +2252,12 @@ describe('ready row validation', () => {
     expect(hints.invalid).toBe(1);
   });
 
-  it('rejects an envelope row whose lane column is not a lane id', () => {
-    // dispatchd runs work_market.requirements on the raw row before the
-    // envelope replaces the spec: the lane column defaults to preferred_lane
-    // and must be a lane id or empty, or the row is invalid — never open supply.
+  it('lets the envelope replace a bad lane cell, while a bare bad lane cell still rejects', () => {
+    // dispatchd's routed pass resolves the `(attrs)` envelope before launch
+    // and writes the spec into the requirements cell, so the lane column is
+    // never consulted for an enveloped row — a bad lane cell cannot reject
+    // it. With no envelope the requirements fallback still applies: the lane
+    // column defaults to preferred_lane and must be a lane id or empty.
     const routerQueue = [
       '- READY RQ-BADLANE (P1, pool=codex-cmp): valid envelope',
       '- READY RQ-OPENLANE (P1, pool=claude): envelope supplies the hint',
@@ -778,40 +2265,43 @@ describe('ready row validation', () => {
     const ready = [
       vrow('RQ-BADLANE', 'NOT_A_LANE'),
       vrow('RQ-OPENLANE', ''),
+      vrow('RQ-NOENV', 'NOT_A_LANE'),
       'RQ-RAWOPEN\tphantom\t\twork\t/q/prompts/RQ-RAWOPEN.md',
     ].join('\n');
     const hints = readyHints(ready, routerQueue);
-    expect(hints.waiting).toBe(2);
+    expect(hints.waiting).toBe(3);
     expect(hints.invalid).toBe(1);
-    // An empty lane cell stays open: the envelope's pool= hint applies, and a
-    // spec-less row with no envelope line stays unhinted.
-    expect(hints.rows[0]).toMatchObject({ hint: 'claude' });
-    expect(hints.rows[1]).toMatchObject({ hint: null });
+    // The envelope's pool= hint applies past the bad lane cell; an empty lane
+    // cell with no envelope stays open.
+    expect(hints.rows[0]).toMatchObject({ hint: 'codex-cmp' });
+    expect(hints.rows[1]).toMatchObject({ hint: 'claude' });
+    expect(hints.rows[2]).toMatchObject({ hint: null });
   });
 
   it('keeps the row repo through the envelope like the dispatcher re-parse', () => {
     const routerQueue = '- READY RQ-ENV (P1): open envelope row';
-    const ready = vrow('RQ-ENV', 'codex-cmp');
+    const ready = vrow('RQ-ENV', 'codex-personal');
     const hints = readyHints(ready, routerQueue);
     expect(hints.rows[0]).toMatchObject({ hint: null, repo: 'phantom' });
-    // repo_unserved is scored by the real repo: served on codex-cmp's allowlist,
+    // repo_unserved is scored by the real repo: served on codex-personal's allowlist,
     // blocked on claude's — never reported for every envelope row at once.
     const lanes = {
-      'codex-cmp': { running: 0, target: 1, held: false },
+      'codex-personal': { running: 0, target: 1, held: false },
       claude: { running: 0, target: 1, held: false },
     };
-    const slots = JSON.stringify({ 'codex-cmp': { repos: ['phantom'] }, claude: { repos: ['other-repo'] } });
+    const slots = JSON.stringify({ 'codex-personal': { repos: ['phantom'] }, claude: { repos: ['other-repo'] } });
     const report = currentUnfed(JSON.stringify({ lanes }), ready, { slots, routerQueue });
     const byLane = Object.fromEntries(report.resources.map(r => [r.lane, r]));
-    expect(byLane['codex-cmp']!.blocked).toEqual({ deferred_after_selection: 1 });
+    expect(byLane['codex-personal']!.blocked).toEqual({ deferred_after_selection: 1 });
     expect(byLane.claude!.blocked).toEqual({ repo_unserved: 1 });
   });
 
-  it('counts every JID+tier-valid row by raw lane column when admission stopped', () => {
+  it('counts the first JID+tier-valid row per job by raw lane when admission stopped', () => {
     const status = JSON.stringify({ lanes: VLANES, paused: 'hold' });
     const ready = [
       vrow('RQ-OK', 'a'),
       vrow('RQ-BADSPEC', 'a', 'work', '{"bogus":1}'),
+      vrow('RQ-BADSPEC', 'b'),
       vrow('RQ-BADTIER', 'a', 'bogus-tier'),
     ].join('\n');
     const report = currentUnfed(status, ready);
@@ -828,6 +2318,27 @@ describe('ready row validation', () => {
 describe('fleet stop verdicts', () => {
   const STOP_LANES = { a: { running: 0, target: 2, held: false }, b: { running: 1, target: 1, held: false } };
   const TWO_WAITING = [row('RQ-A', 'b'), row('RQ-B', 'b')].join('\n');
+
+  it.each([{ running: 1 }, { target: 3 }, { headroom: 1 }, { held: true }])(
+    'withholds published lane demand and blockers when the lane contradicts its status tick (%j)',
+    conflict => {
+      const entry = { running: 0, target: 2, headroom: 2, held: false,
+        waiting_elsewhere: 2, blocked: { global_admission: 2 } };
+      const report = currentUnfed(JSON.stringify({
+        lanes: { ...STOP_LANES, a: { ...STOP_LANES.a, target: 3, effective_target: 2 } },
+        unfed_capacity: { waiting: 2, lanes: { a: { ...entry, ...conflict } } },
+      }), TWO_WAITING);
+      expect(report).toMatchObject({ waiting: 2, unfedSlots: null, unfedLanes: [], fleetStop: null });
+      expect(report.resources.find(r => r.lane === 'a')).toMatchObject({
+        target: 2, headroom: 2, waitingElsewhere: null, unfed: null, blocked: {},
+      });
+      const matching = currentUnfed(JSON.stringify({
+        lanes: { ...STOP_LANES, a: { ...STOP_LANES.a, target: 3, effective_target: 2 } },
+        unfed_capacity: { waiting: 2, lanes: { a: entry } },
+      }), TWO_WAITING);
+      expect(matching).toMatchObject({ unfedSlots: 2, unfedLanes: ['a'], fleetStop: 'global_admission' });
+    },
+  );
 
   it('reports admission_stopped from a pause marker or a tripped admission gate', () => {
     for (const extra of [
@@ -865,9 +2376,44 @@ describe('fleet stop verdicts', () => {
     expect(report.resources.find(r => r.lane === 'a')!.blocked).toEqual({});
   });
 
-  it('reads the stop code back from dispatcher-published blocked reasons', () => {
+  it.each([
+    { admit: true, decision: 'stop' },
+    { admit: false, decision: 'admit', gate_reason: 'load guard' },
+    { admit: 'false', decision: 'stop' },
+    { admit: false, decision: 'unknown' },
+  ])('discards malformed or contradictory embedded admission evidence (%j)', admission => {
+    const status = JSON.stringify({ lanes: STOP_LANES, admission });
+    const ready = [TWO_WAITING, `${row('RQ-INVALID', 'b')}\t{broken`].join('\n');
+    const report = currentUnfed(status, ready);
+    expect(report).toMatchObject({ fleetStop: null, waiting: 2, invalidRows: 1 });
+    expect(report.resources.find(r => r.lane === 'a')?.blocked).toEqual({});
+  });
+
+  it('uses timestamped admission evidence only from the status tick', () => {
+    const tick = '2026-11-26T10:00:00-0500';
+    const ready = [TWO_WAITING, `${row('RQ-INVALID', 'b')}\t{broken`].join('\n');
+    const reportAt = (ts: string) => currentUnfed(JSON.stringify({
+      last_tick: tick,
+      lanes: STOP_LANES,
+      admission: { ts, gate_reason: 'load guard', admit: false },
+    }), ready);
+
+    expect(reportAt(tick)).toMatchObject({ fleetStop: 'admission_stopped', waiting: 3 });
+    for (const ts of ['2026-11-26T09:59:59-0500', '2026-11-26T10:00:01-0500']) {
+      const report = reportAt(ts);
+      expect(report).toMatchObject({ fleetStop: null, waiting: 2, invalidRows: 1 });
+      expect(report.resources.find(r => r.lane === 'a')?.blocked).toEqual({});
+    }
+  });
+
+  it.each([
+    { ts: '2026-11-26T09:59:59-0500', running: 4, cap: 4 },
+    { admit: true, decision: 'stop' },
+  ])('reads the stop code back from published reasons with unusable embedded evidence (%j)', admission => {
     const status = JSON.stringify({
       lanes: STOP_LANES,
+      last_tick: '2026-11-26T10:00:00-0500',
+      admission,
       unfed_capacity: {
         waiting: 2,
         lanes: {
@@ -881,6 +2427,23 @@ describe('fleet stop verdicts', () => {
     expect(report.fleetStop).toBe('admission_stopped');
   });
 
+  it.each([
+    [{ paused: 'maintenance' }, 'admission_stopped'],
+    [{ admission: { gate_reason: 'load guard' } }, 'admission_stopped'],
+    [{ admission: { running: 1, cap: 1 } }, 'global_admission'],
+    [{ admission: { claim_limit: 1 }, launched_this_tick: ['RQ-1'] }, 'global_admission'],
+  ])('honors the fleet stop with published lane data and no blocked rows (%j)', (extra, stop) => {
+    const report = currentUnfed(JSON.stringify({
+      lanes: STOP_LANES,
+      ...extra,
+      unfed_capacity: {
+        waiting: 0,
+        lanes: { a: { waiting_elsewhere: 0, blocked: {} } },
+      },
+    }), '');
+    expect(report).toMatchObject({ source: 'dispatcher', fleetStop: stop, unfedLanes: [] });
+  });
+
   it('prints the fleet stop line in text output', async () => {
     writeFileSync(join(dir, 'queue', 'status.json'), JSON.stringify({
       schema: 'dispatchd.status.v1', last_tick: new Date().toISOString(), lanes: STOP_LANES, paused: 'hold',
@@ -888,8 +2451,99 @@ describe('fleet stop verdicts', () => {
     writeFileSync(join(dir, 'queue', 'ready.tsv'), TWO_WAITING);
     const result = await run([]);
     expect(result.code).toBe(1);
-    expect(result.lines).toContain('a  0/2 running (0%), 0 hinted here  UNFED: 2 free, 2 rows waiting elsewhere (admission_stopped 2)');
-    expect(result.lines.join('\n')).toContain('Fleet admission stopped (pause, disk guard or load gate)');
+    expect(result.lines).toContain('a  0/2 running (0%), 0 hinted here  UNFED: 2 free, 2 rows waiting elsewhere (admission_stopped 2), 0 feedable');
+    expect(result.lines.join('\n')).toContain('Fleet admission stopped (pause file: hold)');
     expect(result.lines.join('\n')).toContain('status.json admission verdict');
+  });
+
+  it('names the PAUSE file reasons and timestamp the tick recorded', () => {
+    const report = currentUnfed(JSON.stringify({
+      lanes: STOP_LANES, paused: '2026-11-28 13:16:18 disk=14G',
+    }), TWO_WAITING);
+    expect(report.fleetStop).toBe('admission_stopped');
+    expect(report.fleetStopWhy).toBe(
+      `pause file: disk=14G, since ${new Date('2026-11-28 13:16:18').toISOString()}`);
+    const bare = currentUnfed(JSON.stringify({ lanes: STOP_LANES, paused: 'maintenance window' }), TWO_WAITING);
+    expect(bare.fleetStopWhy).toBe('pause file: maintenance window');
+    const flagOnly = currentUnfed(JSON.stringify({ lanes: STOP_LANES, paused: true }), TWO_WAITING);
+    expect(flagOnly.fleetStopWhy).toBe('pause file on');
+  });
+
+  it('names the admission gate reasons and joined admission reason', () => {
+    const gated = currentUnfed(JSON.stringify({
+      lanes: STOP_LANES,
+      admission: { gate_reason: 'disk_free 12GB < 20GB; loadavg 8.0 > 4.0 (2 x ncpu)', admit: false, decision: 'stop' },
+    }), TWO_WAITING);
+    expect(gated.fleetStop).toBe('admission_stopped');
+    expect(gated.fleetStopWhy).toBe('admission gate: disk_free 12GB < 20GB; loadavg 8.0 > 4.0 (2 x ncpu)');
+    const capped = currentUnfed(JSON.stringify({
+      lanes: STOP_LANES,
+      admission: { running: 9, cap: 9, reason: 'at_cap running 9 >= cap 9', admit: false, decision: 'stop' },
+    }), TWO_WAITING);
+    expect(capped.fleetStop).toBe('global_admission');
+    expect(capped.fleetStopWhy).toBe('at_cap running 9 >= cap 9');
+  });
+
+  it('composes cap and launch-budget detail when the dispatcher kept no reason string', () => {
+    const budget = currentUnfed(JSON.stringify({
+      lanes: STOP_LANES,
+      admission: { running: 1, cap: 9, claim_limit: 8, admit: true, decision: 'admit' },
+      launched_this_tick: ['RQ-1', 'RQ-2', 'RQ-3', 'RQ-4', 'RQ-5', 'RQ-6', 'RQ-7', 'RQ-8'],
+    }), TWO_WAITING);
+    expect(budget.fleetStop).toBe('global_admission');
+    expect(budget.fleetStopWhy).toBe('launch budget spent: 8 launches reached claim_limit 8');
+    const capped = currentUnfed(JSON.stringify({
+      lanes: STOP_LANES,
+      admission: { running: 9, cap: 9, admit: true, decision: 'admit' },
+    }), TWO_WAITING);
+    expect(capped.fleetStop).toBe('global_admission');
+    expect(capped.fleetStopWhy).toBe('fleet cap reached: running 9 >= cap 9');
+  });
+
+  it('keeps fleetStopWhy null when no stop was recorded or the stop kept no detail', () => {
+    const admitted = currentUnfed(JSON.stringify({
+      lanes: STOP_LANES,
+      admission: { running: 1, cap: 9, claim_limit: 8, admit: true, decision: 'admit', gate_reason: null },
+      launched_this_tick: ['RQ-1'],
+    }), TWO_WAITING);
+    expect(admitted).toMatchObject({ fleetStop: null, fleetStopWhy: null });
+    // A foreign-tick admission block supplies no reason detail even when
+    // published blocked codes still carry the fleet stop.
+    const foreign = currentUnfed(JSON.stringify({
+      lanes: STOP_LANES,
+      last_tick: '2026-11-26T10:00:00-0500',
+      admission: { ts: '2026-11-26T09:00:00-0500', gate_reason: 'load guard', admit: false, decision: 'stop' },
+      unfed_capacity: { waiting: 2, lanes: { a: { waiting_elsewhere: 2, blocked: { admission_stopped: 2 } } } },
+    }), TWO_WAITING);
+    expect(foreign).toMatchObject({ source: 'dispatcher', fleetStop: 'admission_stopped', fleetStopWhy: null });
+    // With no recorded detail the text render keeps its generic wording.
+    const full = { ...foreign, marketTruncated: false, history: foldUnfedHistory('', 0, 24),
+      overrides: foldMarketOverrides('', 0, 24), claims: foldClaimOverrides('', 0, 24),
+      decisionOutcomes: foldDecisionOutcomes('', '', 0, 24), rejections: foldRouteRejections('', 0, 24),
+      reroutes: foldReroutes('', 0, 24) };
+    expect(renderUnfed(full).join('\n')).toContain('Fleet admission stopped (pause, disk guard or load gate)');
+  });
+
+  it('bounds fleet-stop reason text to one plain line', () => {
+    const report = currentUnfed(JSON.stringify({
+      lanes: STOP_LANES,
+      admission: { gate_reason: `loadavg ${'9'.repeat(400)}\nsecond line`, admit: false, decision: 'stop' },
+    }), TWO_WAITING);
+    expect(report.fleetStopWhy).not.toBeNull();
+    expect(report.fleetStopWhy).toContain('admission gate: loadavg');
+    expect(report.fleetStopWhy).not.toContain('\n');
+    expect(report.fleetStopWhy!.length).toBeLessThanOrEqual(400);
+  });
+
+  it('prints the recorded fleet-stop reason in text output', async () => {
+    writeFileSync(join(dir, 'queue', 'status.json'), JSON.stringify({
+      schema: 'dispatchd.status.v1', last_tick: new Date().toISOString(), lanes: STOP_LANES,
+      paused: '2026-11-28 13:16:18 disk=14G',
+    }));
+    writeFileSync(join(dir, 'queue', 'ready.tsv'), TWO_WAITING);
+    const result = await run([]);
+    expect(result.code).toBe(1);
+    expect(result.lines.join('\n')).toContain('Fleet admission stopped (pause file: disk=14G, since ');
+    expect(result.lines.join('\n')).toContain('the market was not evaluated this tick.');
   });
 });

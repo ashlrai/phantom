@@ -9,10 +9,8 @@
 import { reservePace } from '../usage/reserve-pace.js';
 import { poolLabel } from '../usage/runway.js';
 import type { PoolRow } from './pools-view.js';
-import { PACE_SCHEMA } from './fleet-view-schemas.js';
-import { paceSentence, paceWhen, paceWord } from './pool-words.js';
-export { PACE_SCHEMA, paceSentence, paceWord };
 
+export const PACE_SCHEMA = 'fleet.pace.v1';
 /** A pool empty this many hours before its reset is "ahead". */
 export const AHEAD_EMPTY_EARLY_HOURS = 24;
 /** A pool that would end its window with at least this share unused is "behind". */
@@ -60,7 +58,8 @@ export function paceVerdict(pool: PaceInput, nowMs: number): PaceVerdict {
   return { ...base, state, emptyAt, evenPacePerHour: even, recentPerHour: round2(recent) };
 }
 
-const when = paceWhen;
+/** "Sat 4 PM" in the reader's zone. */
+const when = (iso: string): string => new Date(iso).toLocaleString('en-US', { weekday: 'short', hour: 'numeric' }).replace(',', '');
 
 /** "claude ahead of pace (empty Sat 4 PM, reset Thu 6 PM)". Only for an ahead pool. */
 export function aheadWords(v: PaceVerdict): string {
@@ -79,7 +78,23 @@ export function paceLine(v: PaceVerdict): string {
   return `${head}: ${rates}`;
 }
 
+/** The word a screen shows beside a pool: "ahead", "behind", "on pace" or "unknown". */
+export const paceWord = (state: PaceState): string => state === 'on-pace' ? 'on pace' : state;
 
+/**
+ * One plain sentence for a desktop or phone row: "Claude: 64%, empty about Sat 4 PM, resets Thu 6 PM. Ahead of pace."
+ * Only what the verdict holds is said; an unknown pool says so and guesses nothing.
+ */
+export function paceSentence(v: PaceVerdict): string {
+  if (v.line && ['free', 'stale', 'spent'].includes(v.verdict ?? '')) return v.line;
+  const label = poolLabel(v.pool);
+  if (v.state === 'unknown') return `${label}: unknown, no usable reading.`;
+  const parts = [`${Math.round(v.usedPct ?? 0)}%`];
+  if (v.state === 'ahead') parts.push(`empty about ${v.emptyAt ? when(v.emptyAt) : 'early'}`);
+  if (v.resetAt) parts.push(`resets ${when(v.resetAt)}`);
+  const verdict = v.state === 'ahead' ? 'Ahead of pace' : v.state === 'behind' ? 'Behind pace, room left over' : 'On pace';
+  return `${label}: ${parts.join(', ')}. ${verdict}.`;
+}
 
 export interface FleetPaceV1 { schema: typeof PACE_SCHEMA; generatedAt: string; pools: PaceVerdict[]; gaps: string[] }
 
@@ -139,6 +154,6 @@ function poolEvidence(p: PaceInput, now: number): Partial<PaceVerdict> | null {
     state: 'ahead', emptyAt: new Date(now).toISOString(), verdict: 'spent', safeBurnPerHour: 0, hoursToEmpty: 0, line: `${p.id}: spent until ${p.resetAt}`,
   };
   if (p.headroom) return { state: (p.headroom.slots ?? 0) > 0 ? 'behind' : 'unknown', verdict: p.headroom.slots === null ? 'unknown' : 'free', headroom: p.headroom, source: p.id === 'codex-local' ? 'local RAM/CPU and queue/status.json' : 'queue/status.json lane slots',
-    line: `${p.id}: free${p.id === 'codex-local' ? ': local RAM/CPU' : ''}; slot headroom is not billing eligibility; ${p.headroom.slots ?? 'unknown'} slots available${p.headroom.ramBytes === undefined ? '' : `; ${p.headroom.ramBytes} RAM bytes, ${p.headroom.cpuCores?.toFixed(1)} CPU cores available`}` };
+    line: `${p.id}: free${p.id === 'codex-local' ? ': local RAM/CPU' : ''}; slot headroom is not billing eligibility; ${p.headroom.slots ?? 'unknown'} slots available${p.headroom.ramBytes === undefined ? '' : `; ${p.headroom.ramBytes} RAM bytes`}${p.headroom.cpuCores === undefined ? '' : `, ${p.headroom.cpuCores.toFixed(1)} CPU cores available`}` };
   return null;
 }

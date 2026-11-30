@@ -7,11 +7,12 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { planDiskMaint, type MaintDeps, type MaintRoots } from '../src/core/disk-maint/plan.js';
 import { applyDiskMaint } from '../src/core/disk-maint/apply.js';
 import { protectedReason, protectedRoots, resolveMaintRoots } from '../src/core/disk-maint/protect.js';
 import { diskMaintSchedule } from '../src/core/disk-maint/schedule.js';
+import { readWorktreePulls } from '../src/core/disk-maint/worktree-evidence.js';
 import { cmdDiskMaint, formatDiskMaint } from '../src/cli/disk-maint.js';
 
 const NOW = Date.parse('2026-11-01T12:00:00Z');
@@ -58,6 +59,10 @@ const baseDeps = (extra: MaintDeps = {}): MaintDeps => ({
   now: NOW,
   roots,
   readJobs: HEALTHY(''),
+  readWorktreeProcesses: async () => ({ argv: '', cwd: '' }),
+  lookupWorktreePulls: async () => null,
+  readWorktreeBridgeCommits: async () => new Map(),
+  worktreeHasUnpushed: async () => false,
   kept: () => false,
   freeBytes: () => 200e9,
   measure: (_d: string) => ({ bytes: 1000, complete: true }),
@@ -302,6 +307,208 @@ describe('worktree classes', () => {
     const { cls } = await classPlan('worktrees-jobs', { readJobs: HEALTHY(ledger), kept: p => p === pinned });
     expect(cls.candidates).toHaveLength(0);
   });
+
+  it('uses live dispatcher finish and publish rows, not a guessed outcome field', async () => {
+    const base = { event: 'finish', lane: 'codex', exit_code: 0, empty: false, diff_files: 3, diff_lines: 15,
+      ended_ts: '2026-10-30T00:00:00Z', wall_s: 108 };
+    const pub = { event: 'publish', lane: 'codex', url: null, class: 'abort_other', ts: '2026-10-30T00:05:00Z' };
+    const url = 'https://github.com/ashlrai/phantom/pull/9147';
+    const jobs = ['RQ-MD-1', 'RQ-MD-2', 'RQ-MD-3', 'RQ-MD-4', 'RQ-MD-5', 'RQ-MD-6'];
+    for (const job of jobs) dir(`Projects/ashlrai/wt/${job}`, 5);
+    const lookup = vi.fn(async () => ({ pulls: [{ url, state: 'MERGED' as const, at: NOW - 48 * 3600000 }] }));
+    const { cls } = await classPlan('worktrees-jobs', {
+      readJobs: HEALTHY(jobsText([
+        { ...pub, job: jobs[0], url, class: 'published' },
+        { ...base, job: jobs[0] },
+        { ...base, job: jobs[1], empty: true }, { ...pub, job: jobs[1] },
+        { ...base, job: jobs[2], exit_code: 1 }, { ...pub, job: jobs[2] },
+        { ...base, job: jobs[3], exit_code: 1 }, { ...pub, job: jobs[3], class: 'abort_secret_shape' },
+        { ...pub, job: jobs[4], url: url.replace('9147', '9148') },
+        { ...base, job: jobs[5], exit_code: 1, ended_ts: new Date(NOW - 2 * 3600000).toISOString() },
+      ])),
+      lookupWorktreePulls: lookup,
+      worktreeHasUnpushed: async p => p.endsWith('RQ-MD-3'),
+    });
+    expect(cls).toMatchObject({ scanned: 6, reapable: 2, protected: 4,
+      reapReasons: { merged: 1, 'terminal-failed': 1 },
+      protectReasons: { 'unpushed-commits': 1, 'supervisor-review': 1, 'pr-state-unknown': 1, 'too-new': 1 },
+      prefixes: { 'RQ-MD': { scanned: 6, reapable: 2, protected: 4 } },
+    });
+    expect(lookup).toHaveBeenCalledTimes(1);
+  });
+
+  it('matches the 854-entry leader distribution without inferring outcomes from prefixes or bundles', async () => {
+    const groups = [
+      ['RQ-DEVINCLOUD-RQ-DVL-BUS', 65], ['RQ-DEVINCLOUD-RQ-DVL-RSI', 62], ['RQ-MD', 29], ['RQ-PS', 19],
+      ['RQ-REBASE-PHANTOM', 17], ['RQ-CL-DOCS', 13], ['RQ-STACK', 13], ['FIXUP-CI-phantom-ecosyst', 12],
+      ['RQ-DEVINCLOUD-RQ-DVL-FLE', 11], ['RQ-LOCUS', 10], ['RQ-RECUT-MR-CONFLICT-DRI', 10], ['RQ-DRAIN-phantom', 8],
+      ['RQ-OTHER', 572], ['guardian', 11],
+    ] as const;
+    const names = groups.flatMap(([prefix, count]) => Array.from({ length: count }, (_, n) => `${prefix}-${1795413651 + n}-N17`));
+    names.push('RQ-VAULT-PHM-1', 'RQ-DVL-FLEET-1795651732');
+    for (const name of names) dir(`Projects/ashlrai/wt/${name}`, 10);
+    const cloud = names.filter(name => name.startsWith('RQ-DEVINCLOUD'));
+    const dispatcher = names.filter(name => name.startsWith('RQ-MD-') || name.startsWith('RQ-PS-'));
+    const other = names.filter(name => name.startsWith('RQ-OTHER'));
+    for (const name of cloud) {
+      file(`.ashlr-runs/devin-cloud-in/${name}.bundle`, 5, 9);
+      file(`.ashlr-runs/devin-cloud-in/${name}.pr.md`, 5, 9);
+    }
+    for (const name of dispatcher) file(`.ashlr-runs/${name}.base`, 5, 9);
+    writeFileSync(file('.ashlr-runs/queue/keep.txt', 1, 9), other.slice(0, 83).join('\n'));
+    writeFileSync(file('.ashlr-runs/queue/ready.tsv', 1, 9), other.slice(122, 125).map(name => `${name}\tphantom`).join('\n'));
+    for (const name of other.slice(83, 116)) file(`.ashlr-runs/queue/run/${name}.dispatched`, 1, 9);
+    const at = NOW - 3 * DAY;
+    const ts = new Date(at).toISOString();
+    const head = 'a'.repeat(40);
+    const pulls = dispatcher.slice(0, 29).map((_, i) => ({ url: `https://github.com/ashlrai/phantom/pull/${i + 1}`, at,
+      state: i < 20 ? 'MERGED' as const : i < 25 ? 'CLOSED' as const : 'OPEN' as const, prHead: head }));
+    const ledger = dispatcher.flatMap((job, i) => [{
+      event: 'finish', job, lane: 'codex', exit_code: i >= 29 ? 2 : 0, empty: false, diff_files: 3, diff_lines: 9, ended_ts: ts, wall_s: 62,
+    }, { event: 'publish', job, lane: 'codex', url: pulls[i]?.url ?? null, class: i >= 44 ? 'abort_secret_shape' : 'publish_result', ts }]);
+    const local = new Map([...cloud.slice(0, 120), 'RQ-VAULT-PHM-1'].map(job => [job, { at }]));
+    const remote = Object.fromEntries([...cloud.slice(120, 133), 'RQ-DVL-FLEET-1795651732'].map(job => [job, { at, prHead: head }]));
+    const lookup = vi.fn(async () => ({ pulls, bridges: remote }));
+    const deps = baseDeps({
+      readJobs: HEALTHY(jobsText(ledger)),
+      readWorktreeProcesses: async () => ({ argv: '', cwd: other.slice(116, 122).map(job => `n${join(roots.wtDir, job)}`).join('\n') }),
+      readWorktreeBridgeCommits: async () => local,
+      lookupWorktreePulls: lookup,
+      worktreeHasUnpushed: async path => dispatcher.slice(40, 44).some(name => path === join(roots.wtDir, name)),
+    });
+    const log: string[] = [];
+    expect(await cmdDiskMaint(['--json', '--only', 'worktrees-runs,worktrees-jobs'],
+      { roots, now: NOW, plan: deps, output: { log: line => log.push(line), error: line => { throw new Error(line); } } })).toBe(0);
+    const report = JSON.parse(log.join(''));
+    expect(report.classes[0]).toMatchObject({ scanned: 0, reapable: 0, protected: 0, prefixes: {} });
+    const cls = report.classes[1];
+    expect(cls).toMatchObject({
+      scanned: 854, reapable: 171, protected: 683,
+      reapReasons: { 'bridge-merged': 135, merged: 20, closed: 5, 'terminal-failed': 11 },
+      protectReasons: { 'state-unknown': 535, 'live-process': 6, kept: 83, queued: 3, 'active-lease': 33, excluded: 11,
+        'pr-open': 4, 'unpushed-commits': 4, 'supervisor-review': 4 },
+      prefixes: {
+        'RQ-DEVINCLOUD-RQ-DVL-BUS': { scanned: 65, reapable: 65, protected: 0 },
+        'RQ-DEVINCLOUD-RQ-DVL-RSI': { scanned: 62, reapable: 62, protected: 0 },
+        'RQ-DEVINCLOUD-RQ-DVL-FLE': { scanned: 11, reapable: 6, protected: 5 },
+        'RQ-MD': { scanned: 29, reapable: 25, protected: 4 },
+        'RQ-PS': { scanned: 19, reapable: 11, protected: 8 },
+      },
+    });
+    expect(lookup).toHaveBeenCalledExactlyOnceWith(pulls.map(pull => pull.url), true);
+    expect(Object.values(cls.prefixes).reduce<number>((sum, value) => sum + Number((value as { scanned: number }).scanned), 0)).toBe(854);
+  });
+
+  it('reuses fresh pull verdicts from disk and refuses expired ones during a lookup outage', async () => {
+    const url = 'https://github.com/ashlrai/phantom/pull/9147';
+    const lookup = vi.fn(async () => ({ pulls: [{ url, state: 'CLOSED' as const, at: NOW - DAY }] }));
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(NOW);
+    try {
+      expect((await readWorktreePulls(roots, [url], false, lookup)).pulls).toHaveLength(1);
+      expect((await readWorktreePulls(roots, [url], false, lookup)).pulls).toHaveLength(1);
+      expect(lookup).toHaveBeenCalledTimes(1);
+      clock.mockReturnValue(NOW + 301_000);
+      expect(await readWorktreePulls(roots, [url], false, async () => null)).toEqual({ pulls: [] });
+    } finally { clock.mockRestore(); }
+  });
+
+  it('accounts for each of 846 leader-shaped worktrees once in the JSON dry run', async () => {
+    const rows: Record<string, unknown>[] = [];
+    const live: string[] = [];
+    const groups = [
+      ['RQ-DEVINCLOUD-RQ-DVL-BUS', 65], ['RQ-DEVINCLOUD-RQ-DVL-RSI', 60],
+      ['RQ-MD', 29], ['RQ-PS', 19], ['RQ-REBASE-PHANTOM', 17], ['RQ-STACK', 13], ['RQ-MIXED', 643],
+    ] as const;
+    for (const [prefix, count] of groups) {
+      for (let i = 0; i < count; i++) {
+        const job = `${prefix}-${i}`;
+        dir(`Projects/ashlrai/wt/${job}`, 10);
+        const prUrl = `https://github.com/ashlrai/phantom/pull/${i + 1}`;
+        if (prefix === 'RQ-MIXED' && i < 12) live.push(`n${roots.wtDir}/${job}/src`);
+        if (prefix === 'RQ-MIXED' && (i === 0 || (i >= 12 && i < 22))) file(`.ashlr-runs/queue/run/${job}.batched`, 1, 9);
+        if (prefix.startsWith('RQ-DEVINCLOUD-')) {
+          rows.push({ jobId: job, event: 'publish', prUrl, ts: '2026-10-01T00:05:00Z', headSha: 'a'.repeat(40) });
+        } else if (prefix !== 'RQ-MIXED' || i < 30 || i >= 40) rows.push({ jobId: job, prUrl,
+          outcome: 'MERGED', mergedAt: '2026-10-01T00:05:00Z', source: 'metrics-outcomes-reconciler' });
+      }
+    }
+    mkdirSync(join(roots.runsDir, 'wt'));
+    const log: string[] = [];
+    const plan = baseDeps({
+      readJobs: HEALTHY(jobsText(rows)),
+      readWorktreeProcesses: async () => ({ argv: '', cwd: live.join('\n') }),
+      lookupWorktreePulls: async urls => ({ pulls: urls.map(url => ({ url, state: 'MERGED', at: NOW - DAY, prHead: 'a'.repeat(40) })) }),
+      worktreeHasUnpushed: async (path, head) => /\/RQ-MIXED-2[2-9]$/.test(path) ||
+        (path.includes('/RQ-DEVINCLOUD-') && head !== 'a'.repeat(40)),
+    });
+    expect(await cmdDiskMaint(['--json', '--only', 'worktrees-runs,worktrees-jobs'],
+      { roots, now: NOW, plan, output: { log: line => log.push(line), error: line => { throw new Error(line); } } })).toBe(0);
+    const report = JSON.parse(log.join(''));
+    expect(report.apply).toBe(false);
+    expect(report.classes[0]).toMatchObject({
+      id: 'worktrees-runs', scanned: 0, reapable: 0, protected: 0, reapReasons: {}, protectReasons: {},
+    });
+    const cls = report.classes[1];
+    expect(cls.candidates).toHaveLength(806);
+    expect(cls).toMatchObject({
+      id: 'worktrees-jobs', scanned: 846, reapable: 806, protected: 40,
+      reapReasons: { merged: 806 },
+      protectReasons: { 'live-process': 12, 'active-lease': 10, 'unpushed-commits': 8, 'state-unknown': 10 },
+    });
+    expect(Object.values(cls.reapReasons).reduce<number>((sum, count) => sum + Number(count), 0)).toBe(cls.reapable);
+    expect(Object.values(cls.protectReasons).reduce<number>((sum, count) => sum + Number(count), 0)).toBe(cls.protected);
+  });
+
+  it('checks the exact cloud-publisher PR head, and keeps retried or queued jobs', async () => {
+    const names = ['RQ-DEVINCLOUD-PUSHED', 'RQ-RETRY', 'RQ-QUEUED'];
+    const ts = '2026-10-01T00:05:00Z';
+    const headSha = 'a'.repeat(40);
+    for (const name of names) dir(`Projects/ashlrai/wt/${name}`, 10);
+    writeFileSync(file('.ashlr-runs/queue/ready.tsv', 1, 9), 'RQ-QUEUED\tphantom\tcodex\twork\tqueue/prompt.md\n');
+    const checked: Array<[string, string | undefined]> = [];
+    const { cls } = await classPlan('worktrees-jobs', {
+      readJobs: HEALTHY(jobsText([
+        { job: names[0], event: 'publish', url: 'https://github.com/ashlrai/phantom/pull/1', ts, headSha },
+        { job: names[1], event: 'outcome', state: 'CLOSED', ts },
+        { job: names[1], event: 'claim', ts },
+        { job: names[2], event: 'outcome', state: 'CLOSED', ts },
+      ])),
+      lookupWorktreePulls: async urls => ({ pulls: urls.map(url => ({ url, state: 'CLOSED', at: NOW - DAY, prHead: headSha })) }),
+      worktreeHasUnpushed: async (path, head) => { checked.push([path, head]); return head !== headSha; },
+    });
+    expect(checked).toEqual([[join(roots.wtDir, names[0]!), headSha], [join(roots.wtDir, names[1]!), undefined]]);
+    expect(cls.reapReasons).toEqual({ closed: 1 });
+    // The retried job lost its verdict to the claim; the unpushed check is the
+    // gate that keeps it, not the state-unknown hold.
+    expect(cls.protectReasons).toEqual({ 'unpushed-commits': 1, queued: 1 });
+  });
+
+  it('reaps state-unknown worktrees only after the unpushed and payload gates pass', async () => {
+    const ts = '2026-10-01T00:05:00Z';
+    const names = ['RQ-UNKNOWN-CLEAN', 'RQ-UNKNOWN-DIRTY', 'RQ-UNKNOWN-RECENT', 'RQ-UNKNOWN-NO-TIME'];
+    for (const name of names) dir(`Projects/ashlrai/wt/${name}`, 10);
+    const unpushedCalls: string[] = [];
+    const { cls } = await classPlan('worktrees-jobs', {
+      readJobs: HEALTHY(jobsText([
+        // Clean finish, publish produced no PR and no outcome ever arrived.
+        { job: names[0], event: 'launch', ts },
+        { job: names[0], event: 'finish', ts, exit_code: 0, empty: false },
+        { job: names[0], event: 'publish', ts, url: null },
+        { job: names[1], event: 'finish', ts, exit_code: 0, empty: false },
+        { job: names[1], event: 'publish', ts, url: null },
+        // Verdict-less but finished minutes ago: too new to touch.
+        { job: names[2], event: 'finish', ts: new Date(NOW - 60_000).toISOString(), exit_code: 0, empty: false },
+        // No timestamp at all: never eligible.
+        { job: names[3], event: 'finish', exit_code: 0, empty: false },
+      ])),
+      worktreeHasUnpushed: async path => { unpushedCalls.push(path); return path.endsWith(names[1]!); },
+    });
+    expect(unpushedCalls.sort()).toEqual([join(roots.wtDir, names[0]!), join(roots.wtDir, names[1]!)].sort());
+    expect(cls.reapReasons).toEqual({ 'state-unknown': 1 });
+    expect(cls.protectReasons).toEqual({ 'unpushed-commits': 1, 'too-new': 1, 'state-unknown': 1 });
+    const candidate = cls.candidates.find(c => c.path.endsWith(names[0]!));
+    expect(candidate?.reason).toContain('no unpushed commits');
+  });
 });
 
 describe('bridge-targets class', () => {
@@ -423,10 +630,38 @@ describe('apply', () => {
       return '';
     };
     const plan = await planDiskMaint(baseDeps({ readJobs: HEALTHY(ledger), only: new Set(['worktrees-runs']) }));
-    const applied = await applyDiskMaint(plan, { roots, runner });
+    const applied = await applyDiskMaint(plan, { ...baseDeps({ readJobs: HEALTHY(ledger) }), runner });
     expect(calls.some(a => a.includes('worktree') && a.includes('remove'))).toBe(true);
     expect(calls.flat().some(a => a === '--force' || a === '-f')).toBe(false);
     expect(applied.classes[0]!.results[0]!.status).toBe('done');
+  });
+
+  it('rechecks leases created after planning before calling Git', async () => {
+    const name = 'RQ-NEW-LEASE';
+    dir(`Projects/ashlrai/wt/${name}`, 5);
+    const deps = baseDeps({ readJobs: HEALTHY(jobsText([
+      { job: name, event: 'outcome', state: 'CLOSED', ts: '2026-10-01T00:05:00Z' },
+    ])), only: new Set(['worktrees-jobs']) });
+    const plan = await planDiskMaint(deps);
+    expect(plan.classes[0]!.candidates).toHaveLength(1);
+    file(`.ashlr-runs/queue/run/${name}.batched`, 1, 0);
+    const applied = await applyDiskMaint(plan, { ...deps, runner: async () => { throw new Error('must not run Git'); } });
+    expect(applied.totals.refusals).toBe(1);
+    expect(applied.totals.failures).toBe(0);
+  });
+
+  it('preserves a worktree containing protected payloads, including when they appear after planning', async () => {
+    const name = 'RQ-WITH-PAYLOAD';
+    dir(`Projects/ashlrai/wt/${name}`, 5);
+    const deps = baseDeps({ readJobs: HEALTHY(jobsText([
+      { job: name, event: 'outcome', state: 'CLOSED', ts: '2026-10-01T00:05:00Z' },
+    ])), only: new Set(['worktrees-jobs']) });
+    const plan = await planDiskMaint(deps);
+    expect(plan.classes[0]!.candidates).toHaveLength(1);
+    file(`Projects/ashlrai/wt/${name}/ignored/model.gguf`, 1, 0);
+    expect((await planDiskMaint(deps)).classes[0]!.protectReasons).toEqual({ 'protected-payload': 1 });
+    const applied = await applyDiskMaint(plan, { ...deps, runner: async () => { throw new Error('must not run Git'); } });
+    expect(applied.classes[0]!.results[0]).toMatchObject({ status: 'refused', detail: 'protected-payload' });
   });
 });
 
@@ -554,6 +789,49 @@ describe('cli', () => {
     expect((await run(['--compress-days', 'abc'])).code).toBe(2);
     expect((await run(['--compress-days', '50', '--prune-days', '10'])).code).toBe(2);
     expect((await run(['--home', 'relative/path'])).code).toBe(2);
+    expect((await run(['--worktree', '../RQ-ESCAPE'])).code).toBe(2);
+    expect((await run(['--worktree', 'RQ-VALID', '--only', 'ashlr-logs'])).code).toBe(2);
+  });
+
+  it('scopes post-push cleanup to one job, defaults to dry run, and keeps leases', async () => {
+    const job = 'RQ-DEVINCLOUD-ONE';
+    const other = 'RQ-DEVINCLOUD-TWO';
+    const wt = dir(`Projects/ashlrai/wt/${job}`, 0);
+    const unrelated = dir(`Projects/ashlrai/wt/${other}`, 0);
+    const oldLog = file('.ashlr/agent-logs/unrelated.jsonl', 1024, 60);
+    const headSha = 'a'.repeat(40);
+    const ts = new Date(NOW - DAY).toISOString();
+    const receipt = (id: string) => ({ jobId: id, event: 'publish', prUrl: 'https://github.com/ashlrai/phantom/pull/1', ts, headSha });
+    const calls: string[][] = [];
+    const deps = {
+      ...baseDeps({ readJobs: HEALTHY(jobsText([receipt(job), receipt(other)])),
+        lookupWorktreePulls: async urls => ({ pulls: urls.map(url => ({ url, state: 'MERGED', at: NOW - DAY, prHead: headSha })) }),
+        worktreeHasUnpushed: async (path, head) => path !== wt || head !== headSha }),
+      now: NOW,
+      runner: async (_file: string, args: string[]) => {
+        calls.push(args);
+        if (args.includes('rev-parse')) return `${home}/repo/.git\n`;
+        rmSync(wt, { recursive: true });
+        return '';
+      },
+    };
+    const args = ['--worktree', job, '--only', 'worktrees-jobs'];
+    const preview = await run([...args, '--json'], deps);
+    expect(preview.code).toBe(0);
+    expect(JSON.parse(preview.logs.join(''))).toMatchObject({
+      apply: false, classes: [{ id: 'worktrees-jobs', scanned: 1, reapable: 1, protected: 0, reapReasons: { merged: 1 } }],
+    });
+    expect(existsSync(wt)).toBe(true);
+    expect(calls).toEqual([]);
+    const lease = file(`.ashlr-runs/queue/run/${job}.dispatched`, 1, 0);
+    expect(await cmdDiskMaint([...args, '--apply'], { ...deps, output: { log: () => {}, error: () => {} } })).toBe(0);
+    expect(calls).toEqual([]);
+    rmSync(lease);
+    expect(await cmdDiskMaint([...args, '--apply'], { ...deps, output: { log: () => {}, error: () => {} } })).toBe(0);
+    expect(calls.at(-1)).toEqual(['-C', `${join(home, 'repo')}/`, 'worktree', 'remove', '--', wt]);
+    expect(existsSync(wt)).toBe(false);
+    expect(existsSync(unrelated)).toBe(true);
+    expect(existsSync(oldLog)).toBe(true);
   });
 
   it('dry run --json prints the plan with bytes by class', async () => {
@@ -616,5 +894,16 @@ describe('schedule', () => {
     expect(() => diskMaintSchedule({ phmPath: 'relative', apply: false, platform: 'linux' })).toThrow(/paths/);
     expect(() => diskMaintSchedule({ phmPath: '/x\nExecStart=/bin/sh', apply: false, platform: 'linux' })).toThrow(/paths/);
     expect(() => diskMaintSchedule({ phmPath: '/bin/phm', apply: false, platform: 'win32' })).toThrow(/macOS and Linux/);
+  });
+
+  it('schedules a separate 30-minute job for the two worktree classes only', () => {
+    const opts = { phmPath: '/bin/phm', apply: true, worktrees: true };
+    const [mac] = diskMaintSchedule({ ...opts, platform: 'darwin' });
+    expect(mac!.path).toMatch(/disk-maint-worktrees\.plist$/);
+    expect(mac!.contents).toContain('<key>StartInterval</key><integer>1800</integer>');
+    expect(mac!.contents).toContain('<string>--only</string><string>worktrees-runs,worktrees-jobs</string>');
+    const [service, timer] = diskMaintSchedule({ ...opts, platform: 'linux' });
+    expect(service!.contents).toContain('"--apply" "--json" "--only" "worktrees-runs,worktrees-jobs"');
+    expect(timer!.contents).toContain('OnCalendar=*-*-* *:00,30:00');
   });
 });

@@ -5,11 +5,12 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { appendFileSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { cmdFleetTeammateTexts } from '../src/cli/fleet-teammate-texts.js';
 import { markTeammateTextsAnswered, recordTeammateText, senderIdFor } from '../src/core/comms/imessage-teammate-inbox.js';
+import { TEAMMATE_TEXTS_FRAME_BEGIN, TEAMMATE_TEXTS_FRAME_END } from '../src/core/agents/bus-cli-adapters.js';
 
 const HANDLE = 'teammate@example.test';
 const NOW = new Date('2026-11-04T23:46:00Z');
@@ -99,6 +100,113 @@ describe('fleet teammate-texts', () => {
     expect(await run(['--json'])).toBe(0);
     const json = JSON.parse(out[0]!);
     expect(json.sourceState).toBe('degraded');
+    expect(json.skipped).toBe(1);
     expect(json.texts).toHaveLength(1);
+    out.length = 0;
+    // The frame tail names the same coverage inside the untrusted block.
+    expect(await run(['--frame', 'claude'])).toBe(0);
+    expect(out[0]).toContain('sourceState=degraded skipped=1');
+  });
+
+  it('reports windowed coverage when the ledger outgrows the tail read', async () => {
+    // Rows past the 8 MiB tail cap: the newest still list, but older records
+    // were never observed — the frame tail and --json name windowed, never
+    // a complete inbox.
+    mkdirSync(join(runs, 'imessage'), { recursive: true });
+    const row = `{"v":1,"at":"${NOW.toISOString()}","rowid":9,"senderId":"${senderIdFor(HANDLE)}","text":"${'y'.repeat(60000)}"}\n`;
+    appendFileSync(file(), row.repeat(140));
+    seed(10, 'live tail row');
+    expect(await run(['--json'])).toBe(0);
+    const json = JSON.parse(out[0]!);
+    expect(json.sourceState).toBe('healthy');
+    expect(json.windowed).toBe(true);
+    expect(json.skipped).toBeUndefined();
+    expect(json.texts.some((t: { rowid: number }) => t.rowid === 10)).toBe(true);
+    out.length = 0;
+    expect(await run(['--frame', 'devin'])).toBe(0);
+    expect(out[0]).toContain('sourceState=healthy windowed=1');
+    expect(out[0]).toContain('live tail row');
+  });
+});
+
+describe('fleet teammate-texts --frame', () => {
+  it('prints the read as one bounded block under the TEAMMATE TEXTS markers', async () => {
+    seed(11, 'second', new Date(NOW_MS - 4 * 60_000));
+    seed(10, 'first', new Date(NOW_MS - 30 * 60_000));
+    expect(await run(['--frame', 'claude'])).toBe(0);
+    expect(out).toHaveLength(1);
+    const frame = out[0]!;
+    expect(frame.startsWith(TEAMMATE_TEXTS_FRAME_BEGIN)).toBe(true);
+    expect(frame.endsWith(TEAMMATE_TEXTS_FRAME_END)).toBe(true);
+    expect(frame).toContain('30m  10  ');
+    expect(frame).toContain('first');
+    expect(frame).toContain('4m  11  ');
+    expect(frame).toContain('second');
+    expect(frame).toContain('2 waiting, oldest 30m sourceState=healthy');
+    expect(frame).not.toContain(HANDLE);
+  });
+
+  it('carries the block as framed beside the full read under --json', async () => {
+    seed(10, 'hello team');
+    expect(await run(['--frame', 'grok', '--json'])).toBe(0);
+    const json = JSON.parse(out[0]!) as { v: number; sourceState: string; texts: unknown[]; framed: string };
+    expect(json.v).toBe(1);
+    expect(json.sourceState).toBe('healthy');
+    expect(json.texts).toHaveLength(1);
+    expect(json.framed.startsWith(TEAMMATE_TEXTS_FRAME_BEGIN)).toBe(true);
+    expect(json.framed).toContain('hello team');
+    expect(json.framed.endsWith(TEAMMATE_TEXTS_FRAME_END)).toBe(true);
+  });
+
+  it('names a missing ledger inside the block rather than an invented empty inbox', async () => {
+    expect(await run(['--frame', 'devin'])).toBe(0);
+    const frame = out[0]!;
+    expect(frame.startsWith(TEAMMATE_TEXTS_FRAME_BEGIN)).toBe(true);
+    expect(frame).toContain('0 waiting sourceState=missing');
+    expect(frame.endsWith(TEAMMATE_TEXTS_FRAME_END)).toBe(true);
+  });
+
+  it('names a degraded ledger inside the block', async () => {
+    seed(10, 'fine');
+    appendFileSync(file(), 'garbage line\n');
+    expect(await run(['--frame', 'codex'])).toBe(0);
+    expect(out[0]).toContain('sourceState=degraded');
+    expect(out[0]).toContain('fine');
+  });
+
+  it('flattens a multi-line text into one framed row', async () => {
+    seed(10, 'first line\nsecond\tline');
+    expect(await run(['--frame', 'cursor'])).toBe(0);
+    const frame = out[0]!;
+    expect(frame).toContain('first line second line');
+    // begin + 1 text row + tail + end = 4 lines
+    expect(frame.split('\n')).toHaveLength(4);
+  });
+
+  it('exits 2 on a missing, flag-looking, unknown or repeated --frame value', async () => {
+    for (const args of [['--frame'], ['--frame', '--json'], ['--frame', 'bogus'],
+        ['--frame', 'claude', '--frame', 'grok']]) {
+      out.length = 0; err = [];
+      expect(await run(args)).toBe(2);
+      expect(err[0]).toContain('Usage: ashlr fleet teammate-texts');
+      expect(out).toHaveLength(0);
+    }
+  });
+
+  it('refuses --frame with --answered, which stays a write', async () => {
+    seed(10, 'one');
+    out.length = 0; err = [];
+    expect(await run(['--answered', '10', '--frame', 'claude'])).toBe(2);
+    expect(err[0]).toContain('Usage: ashlr fleet teammate-texts');
+    expect(out).toHaveLength(0);
+    // The refused combo must not have marked the rowid.
+    expect(await run([])).toBe(0);
+    expect(out.join('\n')).toContain('one');
+  });
+
+  it('prints help naming the --frame flag', async () => {
+    expect(await cmdFleetTeammateTexts(['--help'])).toBe(0);
+    expect(out[0]).toContain('--frame <cli>');
+    expect(out[0]).toContain('UNTRUSTED TEAMMATE TEXTS');
   });
 });

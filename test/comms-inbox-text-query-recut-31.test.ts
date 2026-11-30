@@ -97,10 +97,19 @@ it('searches only the bounded read tail, like source queries', async () => {
   await mkdir(join(runsDir, 'leader'), { recursive: true });
   await writeFile(inboxPath, needle + filler);
   expect((await readInboxEntries({ runsDir, limit: Number.MAX_SAFE_INTEGER })).entries.length).toBeGreaterThan(0);
-  expect(await run('read', '--contains', 'fake ancient order')).toEqual({ code: 0, body: { sourceState: 'healthy', entries: [] } });
-  const newest = (await run('read', '--limit', '1')).body.entries;
-  expect(newest).toHaveLength(1);
-  expect(newest[0].text).toContain('fake filler 69');
+  // The needle sits beyond the 256 KiB tail, so the read answers empty — and
+  // now says why: tailTruncated marks the bounded window that never observed
+  // the older entries, instead of passing the slice off as the whole inbox.
+  expect(await run('read', '--contains', 'fake ancient order')).toEqual({ code: 0, body: { sourceState: 'healthy', entries: [], tailTruncated: true } });
+  const limited = await run('read', '--limit', '1');
+  expect(limited.body.entries).toHaveLength(1);
+  expect(limited.body.entries[0].text).toContain('fake filler 69');
+  // The page is one row of the whole observed window: coverage says how much
+  // the bounded tail and the result limit each hid, never an invented total.
+  const observed = await readInboxEntries({ runsDir, limit: Number.MAX_SAFE_INTEGER });
+  expect(limited.body).toMatchObject({
+    tailTruncated: true, matched: observed.entries.length, omitted: observed.entries.length - 1,
+  });
 });
 
 it('rejects empty, whitespace, duplicate, missing and post-only contains values without mutation', async () => {

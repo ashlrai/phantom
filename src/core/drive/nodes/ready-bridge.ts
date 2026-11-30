@@ -15,9 +15,15 @@ import { createHash } from 'node:crypto';
 import { closeSync, constants, existsSync, readFileSync, readdirSync, renameSync, realpathSync, unlinkSync, writeFileSync, writeSync, openSync, fstatSync, readSync } from 'node:fs';
 import { join, sep } from 'node:path';
 import { NODE_TASK_LIMIT, validNodeTask, nodeTaskArgs, type EmbeddedNodeTask } from './task.js';
-import { type DriveNodes, type JobView, type NodeView, type WithdrawOutcome } from './index.js';
-import { validCap } from './state.js';
+import { nodeModelLaneCaps, type DriveNodes, type JobView, type NodeView, type WithdrawOutcome } from './index.js';
+import { NODE_HEARTBEAT_MS, validCap } from './state.js';
+import { NODE_OFFLINE_MS, type RouteAssignment } from './router.js';
+import { LOCAL_LANES, MARKET_LANE_ID, readyEnvelopeSpec, remoteLaneCap } from '../../fleet/unfed-market.js';
 import { scrubSecrets } from '../../util/scrub.js';
+
+// The lane-to-cap map lives with the market semantics in unfed-market; the
+// contract surface keeps it exported here for existing readers.
+export { remoteLaneCap };
 
 export const NODE_BRIDGE_SCHEMA = 'phantom.node-bridge.v1';
 /** dispatchd keeps a lease only when its owner starts with RQ-BATCH- and has a manifest. */
@@ -34,10 +40,14 @@ export function remotePackFor(job: string, cap: string): { pack: string; writes:
 }
 export const NODE_BRIDGE_PENDING_TTL_MS = 5 * 60_000;
 export const NODE_BRIDGE_MAX_PER_PASS = 4;
+/** One router call's worst case: the node SSH transport's own timeout (ssh.ts). */
+export const NODE_BRIDGE_CALL_MS = 12_000;
+/** The daemon phase's pass budget, under its 30 s deadline (TICK_PHASE_NODE_BRIDGE_MS). */
+export const NODE_BRIDGE_PASS_BUDGET_MS = 25_000;
 
 const JID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
-const LOCAL_LANES = new Set(['codex-local', 'omlx']);
-const HOST_BOUND = ['RQ-FIX-MAIN-', 'RQ-REL-', 'RQ-DESK-', 'RQ-BATCH-'];
+/** Ready-row prefixes bound to this host: the bridge never offers them to a node, and the offload plan mirrors that. */
+export const NODE_BRIDGE_HOST_BOUND = ['RQ-FIX-MAIN-', 'RQ-REL-', 'RQ-DESK-', 'RQ-BATCH-'];
 const DATA_CLASSES: Record<string, number> = { public: 0, internal: 1, confidential: 2, restricted: 3 };
 /** work_market.py's clearance for a remote built-in executor. */
 const REMOTE_CLEARANCE = 'internal';
@@ -53,7 +63,14 @@ export interface BridgeRowDecision {
   job: string; lane: string; cap: string | null; pack: string | null; offload: boolean; reasons: string[];
   nodeId: string | null; routerJobId: string | null; requires: string[];
 }
-export interface BridgeNodeView { nodeId: string; lanes: string[]; slots: number | null; running: number; freeSlots: number | null }
+export interface BridgeNodeView {
+  nodeId: string;
+  /** Model lanes the node serves (the codex/claude/omlx subset of its advertisement). */
+  lanes: string[];
+  /** Every advertised cap — the set offload `requires` (lane cap, pack:*, needs) actually tests. */
+  caps: string[];
+  slots: number | null; running: number; freeSlots: number | null;
+}
 export interface BridgeLeaseView { job: string; leaseOwner: string; routerJobId: string; state: string; routerState: string | null; action: string }
 export interface NodeBridgeReport {
   schema: typeof NODE_BRIDGE_SCHEMA; mode: 'dry-run' | 'apply'; owner: string | null;
@@ -64,9 +81,14 @@ export interface NodeBridgeReport {
   nodes: BridgeNodeView[]; rows: BridgeRowDecision[]; leases: BridgeLeaseView[];
   claimed: string[]; requeued: string[]; completed: string[]; lostRace: string[];
 }
+interface BridgeRouterView {
+  nodes: NodeView[];
+  jobs: JobView[];
+  routes?: RouteAssignment[];
+}
 export interface BridgeRouter {
   scope: string;
-  view(owner: string): { nodes: NodeView[]; jobs: JobView[] };
+  view(owner: string): BridgeRouterView;
   enqueue(jobId: string, spec: { owner: string; requires: string[]; pack: string; task?: EmbeddedNodeTask }): boolean;
   withdraw(jobId: string, owner: string): WithdrawOutcome;
 }
@@ -87,15 +109,7 @@ export function bridgeLeaseOwner(job: string): string {
   return NODE_BRIDGE_LEASE_PREFIX + createHash('sha256').update(job).digest('hex').slice(0, 20);
 }
 
-/** The node cap a ready lane needs, or null when the lane only runs on this host or on an API key. */
-export function remoteLaneCap(lane: string): string | null {
-  if (LOCAL_LANES.has(lane)) return null;
-  if (lane === 'codex' || lane.startsWith('codex-')) return 'codex';
-  if (lane === 'claude' || (lane.startsWith('claude-') && lane !== 'claude-api')) return 'claude';
-  return null;
-}
-
-export function parseReadyRow(text: string): ReadyRow | null {
+export function parseReadyRow(text: string, routerQueue?: string | null): ReadyRow | null {
   const line = text.replace(/\r$/, '');
   if (!line.trim() || line.startsWith('#')) return null;
   const f = line.split('\t');
@@ -115,6 +129,20 @@ export function parseReadyRow(text: string): ReadyRow | null {
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || Object.keys(parsed).some(k => !SPEC_KEYS.has(k))) throw new Error('spec');
       spec = parsed as Record<string, unknown>;
     } catch { return { job, lane: f[2]!, line, spec: null, invalid: 'invalid_requirements' }; }
+  } else {
+    // A matching `- STATUS ... (attrs):` envelope replaces the requirements
+    // wholesale — exactly like dispatchd's from_envelope — so the envelope's
+    // preferred_lane (or explicit open) and declared needs/data_class reach the
+    // offload decision and the lane cell is never consulted: the dispatcher's
+    // routed pass writes the envelope spec into the requirements cell before
+    // launch. With no envelope the requirements fallback applies: a non-empty
+    // lane cell that is not a lane id is invalid_requirements.
+    const env = readyEnvelopeSpec(routerQueue, job);
+    if (env === 'invalid') return { job, lane: f[2]!, line, spec: null, invalid: 'invalid_requirements' };
+    if (env !== null) spec = env;
+    else if (laneCell !== '' && !MARKET_LANE_ID.test(laneCell)) {
+      return { job, lane: f[2]!, line, spec: null, invalid: 'invalid_requirements' };
+    }
   }
   return { job, lane: f[2]!, line, spec, invalid: null };
 }
@@ -125,22 +153,102 @@ function routerJobId(job: string, jobs: JobView[]): string {
   return `${prefix}${attempts.length ? Math.max(...attempts) + 1 : 1}`;
 }
 
+function reservesReadyId(row: ReadyRow): boolean {
+  return row.invalid === null || row.invalid === 'parked_row';
+}
+
 /** Pure eligibility plan. Unknown slot telemetry is `null` and never admits a row. */
-export function planNodeBridge(input: {
-  rows: ReadyRow[]; claimed: (job: string) => boolean; nodes: NodeView[]; jobs: JobView[]; maxPerPass?: number;
+export function planNodeBridge(input: BridgeRouterView & {
+  rows: ReadyRow[]; claimed: (job: string) => boolean; now: number; maxPerPass?: number;
 }): { nodes: BridgeNodeView[]; rows: BridgeRowDecision[] } {
-  const live = input.nodes.filter(n => n.live).sort((a, b) => (a.nodeId < b.nodeId ? -1 : 1));
-  const running = (id: string) => input.jobs.filter(j => j.state === 'running' && j.claimedBy === id).length;
-  const free = new Map<string, number | null>(live.map(n => [n.nodeId, n.slots === undefined ? null : Math.max(0, n.slots - running(n.nodeId))]));
-  const take = (requires: string[]): NodeView | null => {
-    const fits = live.filter(n => requires.every(c => n.caps.includes(c)) && (free.get(n.nodeId) ?? 0) > 0)
-      .sort((a, b) => (free.get(b.nodeId)! - free.get(a.nodeId)!) || (a.nodeId < b.nodeId ? -1 : 1));
-    if (fits[0]) free.set(fits[0].nodeId, free.get(fits[0].nodeId)! - 1);
-    return fits[0] ?? null;
+  const joined = input.nodes.filter(n => n.live && n.routingLive !== false);
+  const heartbeatAge = (n: NodeView) => n.heartbeatAt > 0 && n.heartbeatAt <= input.now
+    ? input.now - n.heartbeatAt : Infinity;
+  const live = joined.filter(n => n.capacity
+    ? heartbeatAge(n) <= 2 * NODE_HEARTBEAT_MS : heartbeatAge(n) < NODE_OFFLINE_MS)
+    .sort((a, b) => (a.nodeId < b.nodeId ? -1 : 1));
+  const claimsByNode = new Map<string, number>();
+  for (const job of input.jobs) {
+    if (job.state === 'running' && job.claimedBy) {
+      claimsByNode.set(job.claimedBy, (claimsByNode.get(job.claimedBy) ?? 0) + 1);
+    }
+  }
+  const hasRouterSlots = live.length > 0 && live.every(n => n.routerSlots !== undefined);
+  const running = (node: NodeView) => hasRouterSlots ? node.routerSlots!.running : claimsByNode.get(node.nodeId) ?? 0;
+  const free = new Map<string, number | null>(live.map(n => {
+    const reserved = hasRouterSlots ? n.routerSlots!.reserved : 0;
+    return [n.nodeId, n.slots === undefined ? null : Math.max(0, n.slots - running(n) - reserved)];
+  }));
+  // Count the physical host's budget once, including claims held by siblings.
+  // Legacy nodes without samples still use their advertised slot bounds.
+  const hostOf = (n: NodeView): string => n.capacity?.hostId ?? n.nodeId;
+  const hostGroups = new Map<string, NodeView[]>();
+  for (const n of live) { const host = hostOf(n); const members = hostGroups.get(host) ?? []; members.push(n); hostGroups.set(host, members); }
+  // An expired heartbeat stops new placement before the session and its claims expire.
+  const hostRunning = new Map<string, number>();
+  for (const node of joined) {
+    const host = hostOf(node);
+    hostRunning.set(host, (hostRunning.get(host) ?? 0) + running(node));
+  }
+  const hostFree = new Map<string, number | null>();
+  const freshCapacity = (node: NodeView) => {
+    const sample = node.capacity;
+    return sample && sample.sampledAtMs <= input.now &&
+      input.now - sample.sampledAtMs <= 2 * NODE_HEARTBEAT_MS ? sample : undefined;
   };
-  // Router jobs still waiting (or held by an unreported node) reserve a slot before any new row.
-  for (const job of input.jobs) if (job.state === 'pending' || (job.state === 'running' && !job.claimedBy)) take(job.requires);
-  const nodes = live.map(n => ({ nodeId: n.nodeId, lanes: n.lanes, slots: n.slots ?? null, running: running(n.nodeId), freeSlots: free.get(n.nodeId) ?? null }));
+  for (const [host, members] of hostGroups) {
+    const samples = members.map(freshCapacity);
+    if (samples.some(sample => sample?.held)) {
+      hostFree.set(host, 0);
+      continue;
+    }
+    const budgets = members.map((member, index) => {
+      const sample = samples[index];
+      if (member.capacity) return sample?.slots ?? null;
+      return member.slots ?? null;
+    });
+    const occupancy = hasRouterSlots
+      ? members[0]!.routerSlots!.hostRunning + members[0]!.routerSlots!.hostReserved
+      : hostRunning.get(host) ?? 0;
+    hostFree.set(host, budgets.every((budget): budget is number => budget !== null)
+      ? Math.max(0, Math.min(...budgets) - occupancy)
+      : null);
+  }
+  const reserve = (node: NodeView) => {
+    const host = hostOf(node);
+    const nodeSlots = free.get(node.nodeId);
+    const hostSlots = hostFree.get(host);
+    if (nodeSlots != null) free.set(node.nodeId, Math.max(0, nodeSlots - 1));
+    if (hostSlots != null) hostFree.set(host, Math.max(0, hostSlots - 1));
+  };
+  const hasAuth = (node: NodeView, requires: string[]) => !requires.includes('gh') || node.auth === 'ok';
+  const available = (node: NodeView): number | null => {
+    const nodeSlots = free.get(node.nodeId) ?? null;
+    const hostSlots = hostFree.get(hostOf(node)) ?? null;
+    return nodeSlots === null || hostSlots === null ? null : Math.min(nodeSlots, hostSlots);
+  };
+  const take = (requires: string[]): NodeView | null => {
+    const fits = live.filter(n => requires.every(c => n.caps.includes(c)) && hasAuth(n, requires) &&
+      (available(n) ?? 0) > 0)
+      .sort((a, b) => ((hostFree.get(hostOf(b)) ?? 0) - (hostFree.get(hostOf(a)) ?? 0)) || (a.nodeId < b.nodeId ? -1 : 1));
+    if (!fits[0]) return null;
+    reserve(fits[0]);
+    return fits[0];
+  };
+  if (!hasRouterSlots && input.routes) {
+    const byId = new Map(live.map(node => [node.nodeId, node]));
+    for (const route of input.routes) {
+      const node = route.nodeId === null ? undefined : byId.get(route.nodeId);
+      if (node) reserve(node);
+    }
+  } else if (!hasRouterSlots) {
+    // Older router views lack assignments. Keep their capability-based estimate.
+    for (const job of input.jobs) if (job.state === 'pending' || (job.state === 'running' && !job.claimedBy)) take(job.requires);
+  }
+  // BridgeNodeView.lanes stays the codex/claude/omlx model-lane subset the
+  // contract pins — NodeView.lanes now reports every advertised capability
+  // lane (community harnesses included), so the subset is recomputed from caps.
+  const nodes = live.map(n => ({ nodeId: n.nodeId, lanes: nodeModelLaneCaps(n.caps), caps: n.caps, slots: n.slots ?? null, running: running(n), freeSlots: available(n) }));
   const limit = input.maxPerPass ?? NODE_BRIDGE_MAX_PER_PASS;
   const seen = new Set<string>();
   let planned = 0;
@@ -157,7 +265,7 @@ export function planNodeBridge(input: {
     if (row.invalid) reasons.push(row.invalid);
     else {
       if (seen.has(row.job)) reasons.push('duplicate_row');
-      if (HOST_BOUND.some(p => row.job.startsWith(p))) reasons.push('host_bound_job');
+      if (NODE_BRIDGE_HOST_BOUND.some(p => row.job.startsWith(p))) reasons.push('host_bound_job');
       if (input.claimed(row.job)) reasons.push('local_claim_present');
       if (spec['exclusive'] === true) reasons.push('exclusive');
       if (LOCAL_LANES.has(lane) || LOCAL_LANES.has(row.lane)) reasons.push('local_execution_required');
@@ -169,16 +277,18 @@ export function planNodeBridge(input: {
       if (!needsValid) reasons.push('needs_invalid');
       if (needs.some(n => !validCap(n))) reasons.push('need_not_routable');
     }
-    seen.add(row.job);
+    if (reservesReadyId(row)) seen.add(row.job);
     let nodeId: string | null = null;
     if (!reasons.length) {
       const capable = live.filter(n => requires.every(c => n.caps.includes(c)));
+      const eligible = capable.filter(n => hasAuth(n, requires));
       if (!live.length) reasons.push('no_live_node');
       else if (!live.some(n => cap && n.caps.includes(cap))) reasons.push('lane_mismatch');
       else if (target!.writes && !NODE_BRIDGE_WORKTREE_PACK_ENABLED) reasons.push('pack_inert');
       else if (!live.some(n => n.caps.includes(`pack:${target!.pack}`))) reasons.push('node_pack_unsupported');
       else if (!capable.length) reasons.push('caps_missing');
-      else if (capable.every(n => free.get(n.nodeId) === null)) reasons.push('slots_unknown');
+      else if (!eligible.length) reasons.push('auth_missing');
+      else if (eligible.every(n => available(n) === null)) reasons.push('slots_unknown');
       else if (planned >= limit) reasons.push('pass_limit');
       else nodeId = take(requires)?.nodeId ?? null;
       if (!reasons.length && !nodeId) reasons.push('no_free_slot');
@@ -227,7 +337,11 @@ function readBridgeTask(host: NodeBridgeHost, row: ReadyRow): EmbeddedNodeTask {
 
 function readRows(host: NodeBridgeHost): { text: string; rows: ReadyRow[] } {
   const text = readText(join(queueDir(host), 'ready.tsv')) ?? '';
-  return { text, rows: text.split('\n').map(parseReadyRow).filter((r): r is ReadyRow => r !== null) };
+  // Spec-less rows inherit their requirements from the matching
+  // router-queue.md `(attrs)` envelope, exactly like dispatchd's from_envelope.
+  // A missing or unreadable queue leaves every spec-less row on its lane cell.
+  const routerQueue = readText(join(queueDir(host), 'router-queue.md'));
+  return { text, rows: text.split('\n').map(line => parseReadyRow(line, routerQueue)).filter((r): r is ReadyRow => r !== null) };
 }
 
 function claimedLocally(host: NodeBridgeHost, job: string): boolean {
@@ -267,6 +381,71 @@ export function nodeBridgeReadiness(host: NodeBridgeHost): string | null {
   if (!dispatcher.includes('SKIP_BATCHED') || !dispatcher.includes('LEASE_ORPHANED') ||
       !dispatcher.includes('dispatchd.tick.lock') || !dispatcher.includes('batcher.BATCH_PREFIX')) return 'dispatcher-lease-unsupported';
   return null;
+}
+
+/**
+ * The operator-facing remediation for each `inert` reason a bridge report can
+ * carry, or null for a code this build does not know. `configPath` is the
+ * bridge config path spelled for the operator (contracted to `~` on a default
+ * install); callers pass the same label the help and error text use.
+ */
+export function nodeBridgeInertFix(reason: string | null, configPath = '~/.ashlr/node-bridge.json'): string | null {
+  switch (reason) {
+    case 'bridge-owner-unset':
+      return `Pass --owner <scope> or set "owner" in ${configPath} to name the scope this bridge claims ready rows for.`;
+    case 'bridge-config-invalid':
+      return `${configPath} is not a valid bridge config; it must hold {"enabled": true, "owner": "<scope>"}.`;
+    case 'bridge-disabled':
+      return `Set "enabled": true in ${configPath} for --apply to claim; a dry run already lists what would offload.`;
+    case 'pool-config-invalid':
+      return 'The node pool config (node-pool/config.json under the Phantom home) could not be read; repair or remove it so the bridge can resolve its router.';
+    case 'not-pool-primary':
+      return 'Only the pool primary claims ready rows for nodes; run the bridge on the primary.';
+    case 'owner-not-pool-scope':
+      return 'The --owner scope does not match this pool\'s owner; omit --owner to use the pool scope.';
+    case 'router-unavailable':
+      return 'The node router is unavailable; check the node registry or pool config the bridge reads.';
+    case 'stopped':
+      return 'A KILL/PAUSE marker or queue/NODE_BRIDGE_OFF is present; remove it to let the bridge claim.';
+    case 'queue-absent':
+      return 'No queue/ready.tsv exists on this host; the bridge only runs where the dispatcher queue lives.';
+    case 'dispatcher-absent':
+      return 'No dispatcher is installed at ~/.ashlr-runs/bin/dispatchd.py; install it before bridging ready rows.';
+    case 'dispatcher-lease-unsupported':
+      return 'The installed dispatchd.py predates the lease protocol the bridge needs; update the dispatcher to enable it.';
+    default:
+      return null;
+  }
+}
+
+/**
+ * The operator-facing remediation for each `held` reason a bridge report can
+ * carry, or null for a code this build does not know — the same contract
+ * nodeBridgeInertFix follows. `held` and `inert` never coexist on one report
+ * (an inert pass returns before the apply path that sets held), so a caller
+ * prints whichever fix its report carries. Every held code is transient or
+ * environmental: the pass claimed nothing it could not safely retry, so each
+ * fix ends in the same re-run.
+ */
+export function nodeBridgeHeldFix(reason: string | null): string | null {
+  switch (reason) {
+    case 'dispatcher-tick-busy':
+      return 'A dispatcher tick holds the queue lock, so this pass claimed nothing. Re-run shortly; each pass is idempotent and resumes from the queue as it stands.';
+    case 'ready-lock-busy':
+      return 'ready.lock is held by another bridge pass or dispatcher run, so this pass claimed nothing. Re-run shortly; passes are idempotent.';
+    case 'lock-timeout':
+      return 'The dispatcher locks stayed busy past the 5 s acquire window. Re-run when the dispatcher is idle.';
+    case 'lock-helper-unavailable':
+      return 'The lock helper could not run — it needs python3 on PATH. Install python3 or run the pass on the host where the dispatcher runs.';
+    case 'aborted':
+      return 'The pass was aborted before it finished. Re-run to continue; staged claims are safe to retry.';
+    case 'deadline':
+      return 'The pass hit its time budget before finishing; remaining rows wait for the next pass. Re-run to continue.';
+    case 'router-unavailable':
+      return 'The node router stopped answering mid-pass. Check the node registry or pool config, then re-run.';
+    default:
+      return null;
+  }
 }
 
 const LOCK_SCRIPT = `import fcntl,sys,time
@@ -327,7 +506,7 @@ export function poolBridgeRouter(call: (verb: string, args: string[]) => { demot
   };
   return {
     scope: realpathSync(storeDirectory),
-    view: owner => ok('status', ['--owner', owner]) as unknown as { nodes: NodeView[]; jobs: JobView[] },
+    view: owner => ok('status', ['--owner', owner]) as unknown as BridgeRouterView,
     enqueue: (jobId, spec) => ok('enqueue', ['--job', jobId, '--owner', spec.owner, '--requires', spec.requires.join(','), '--pack', spec.pack, ...nodeTaskArgs(spec.task)])['enqueued'] === true,
     withdraw: (jobId, owner) => {
       const r = ok('withdraw', ['--job', jobId, '--owner', owner]);
@@ -347,6 +526,9 @@ export interface NodeBridgeOptions {
   pendingTtlMs?: number;
   maxPerPass?: number;
   signal?: AbortSignal;
+  /** Wall-clock end of the pass: no router call starts unless it can finish before it. */
+  deadlineAt?: number;
+  clock?: () => number;
   /** Overrides host readiness (e.g. a pool backup/worker never claims). */
   inert?: string | null;
 }
@@ -369,12 +551,16 @@ export async function runNodeBridge(opts: NodeBridgeOptions): Promise<NodeBridge
   report.inert = !owner ? 'bridge-owner-unset' : opts.inert !== undefined && opts.inert !== null ? opts.inert
     : nodeBridgeReadiness(host) ?? (opts.router ? null : 'router-unavailable');
   const ttl = opts.pendingTtlMs ?? NODE_BRIDGE_PENDING_TTL_MS;
+  const clock = opts.clock ?? Date.now;
+  /** Router calls that still fit before the deadline; each may block for NODE_BRIDGE_CALL_MS. */
+  const callsLeft = (): number => opts.signal?.aborted ? 0 : opts.deadlineAt === undefined ? Infinity
+    : Math.max(0, Math.floor((opts.deadlineAt - clock()) / NODE_BRIDGE_CALL_MS));
   const emptyView = { nodes: [], jobs: [] };
-  const readView = (): { nodes: NodeView[]; jobs: JobView[] } => {
+  const readView = (): BridgeRouterView => {
     if (!owner || !opts.router) return emptyView;
     try { return opts.router.view(owner); } catch { report.inert ??= 'router-unavailable'; return emptyView; }
   };
-  const recordSnapshot = (view: { nodes: NodeView[]; jobs: JobView[] }, manifests: Manifest[], fresh: { text: string; rows: ReadyRow[] }) => {
+  const recordSnapshot = (view: BridgeRouterView, manifests: Manifest[], fresh: { text: string; rows: ReadyRow[] }) => {
     report.leases = manifests.map(m => {
       const job = view.jobs.find(j => j.id === m.routerJobId);
       return { job: m.job, leaseOwner: m.id, routerJobId: m.routerJobId, state: m.state, routerState: job?.state ?? null,
@@ -382,7 +568,7 @@ export async function runNodeBridge(opts: NodeBridgeOptions): Promise<NodeBridge
     });
     const bridged = new Set(manifests.map(m => m.job));
     const plan = planNodeBridge({ rows: fresh.rows, claimed: j => bridged.has(j) || claimedLocally(host, j),
-      nodes: view.nodes, jobs: view.jobs, ...(opts.maxPerPass !== undefined ? { maxPerPass: opts.maxPerPass } : {}) });
+      ...view, now, ...(opts.maxPerPass !== undefined ? { maxPerPass: opts.maxPerPass } : {}) });
     report.nodes = plan.nodes;
     report.rows = plan.rows;
     return plan;
@@ -409,6 +595,8 @@ export async function runNodeBridge(opts: NodeBridgeOptions): Promise<NodeBridge
     for (const m of manifests) {
       const action = report.leases.find(l => l.leaseOwner === m.id)!.action;
       if (action === 'keep-completed' || action === 'wait' || action === 'hold-owner-mismatch' || action === 'hold-router-mismatch') continue;
+      // Out of time: the rest wait for the next pass (each lease's action is recomputed then).
+      if (callsLeft() < 1) { report.held = 'deadline'; break; }
       let outcome: WithdrawOutcome;
       try { outcome = router.withdraw(m.routerJobId, owner); } catch { continue; }
       if (outcome.state === 'withdrawn' || outcome.state === 'absent') requeue.push(m);
@@ -418,9 +606,12 @@ export async function runNodeBridge(opts: NodeBridgeOptions): Promise<NodeBridge
       }
     }
 
-    const claims = plan.rows.filter(r => r.offload);
+    let claims = plan.rows.filter(r => r.offload);
     if (!requeue.length && !claims.length) return report;
     if (opts.signal?.aborted) { report.held = 'aborted'; return report; }
+    // A withdrawn lease is requeued only after a second view; with no time for it, it is
+    // requeued by the next pass (its router job is gone, so its action is requeue).
+    if (requeue.length && callsLeft() < 1) { report.held = 'deadline'; return report; }
 
     let safeRequeue = requeue;
     if (requeue.length) {
@@ -442,13 +633,17 @@ export async function runNodeBridge(opts: NodeBridgeOptions): Promise<NodeBridge
 
     const lines = fresh.text.split('\n');
     if (lines.at(-1) === '') lines.pop();
+    const queuedIds = new Set(fresh.rows.filter(reservesReadyId).map(r => r.job));
     const toRequeue: Manifest[] = [];
     for (const m of safeRequeue) {
       if (!leaseHeldBy(host, m.job, m.id)) {
         try { unlinkSync(join(batchesDir(host), `${m.id}.json`)); } catch { /* gone */ }
         continue;
       }
-      if (!lines.some(l => l.split('\t')[0] === m.job)) lines.push(m.line);
+      if (!queuedIds.has(m.job)) {
+        lines.push(m.line);
+        queuedIds.add(m.job);
+      }
       toRequeue.push(m);
     }
     if (toRequeue.length) writeAtomic(join(queueDir(host), 'ready.tsv'), lines.map(l => l + '\n').join(''));
@@ -458,9 +653,22 @@ export async function runNodeBridge(opts: NodeBridgeOptions): Promise<NodeBridge
       report.requeued.push(m.job);
     }
 
+    // Claim only rows whose enqueue still fits: a staged claim leaves ready.tsv before it is enqueued.
+    const fits = callsLeft();
+    if (claims.length > fits) {
+      for (const decision of claims.slice(Math.max(0, fits))) {
+        decision.offload = false;
+        decision.reasons.push('deadline');
+        decision.nodeId = null;
+        decision.routerJobId = null;
+        decision.requires = [];
+      }
+      claims = claims.slice(0, Math.max(0, fits));
+      report.held ??= 'deadline';
+    }
     const staged: { decision: BridgeRowDecision; manifest: Manifest; task?: EmbeddedNodeTask }[] = [];
     for (const decision of claims) {
-      const row = fresh.rows.find(r => r.job === decision.job);
+      const row = fresh.rows.find(r => r.job === decision.job && r.invalid === null);
       const id = bridgeLeaseOwner(decision.job);
       if (!row || claimedLocally(host, decision.job) || existsSync(join(batchesDir(host), `${id}.json`))) { report.lostRace.push(decision.job); continue; }
       let task: EmbeddedNodeTask | undefined;
@@ -494,7 +702,12 @@ export async function runNodeBridge(opts: NodeBridgeOptions): Promise<NodeBridge
     for (const { decision, manifest, task } of staged) {
       let enqueued = false;
       try { enqueued = router.enqueue(manifest.routerJobId, { owner, requires: decision.requires, pack: decision.pack!, ...(task ? { task } : {}) }); } catch { /* next pass */ }
-      if (enqueued) writeAtomic(join(batchesDir(host), `${manifest.id}.json`), JSON.stringify({ ...manifest, state: 'offloaded' }) + '\n');
+      // Only a router-accepted job counts as claimed: a refused or failed
+      // enqueue leaves the manifest 'claimed' — the next pass's reconcile
+      // requeues the row — so counting the staged attempt would report an
+      // offload the router never took.
+      if (!enqueued) continue;
+      writeAtomic(join(batchesDir(host), `${manifest.id}.json`), JSON.stringify({ ...manifest, state: 'offloaded' }) + '\n');
       report.claimed.push(decision.job);
     }
     return report;

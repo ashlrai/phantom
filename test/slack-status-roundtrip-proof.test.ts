@@ -35,7 +35,7 @@ async function receive(user: string) {
     // Keep real gather/digest and disk-backed inbox/lane readers. Only external facts are synthetic.
     brief: async (dir, now) => ['Morning leader brief', ...buildStatusDigest(await gatherStatusDigestInput(dir, now, {
       installedVersion: () => '3.30.36', publishedVersion: async () => '3.30.37',
-      mergeFacts: async () => ({ shipped: [{ text: 'ashlrai/phantom#123: synthetic merge' }], mergeCountUnavailable: false }),
+      mergeFacts: async (_sinceMs: number, nowMs: number) => ({ shipped: [{ at: new Date(nowMs).toISOString(), text: 'ashlrai/phantom#123: synthetic merge' }], mergeCountUnavailable: false }),
       workClaims: undefined, peers: undefined, nodeRuns: undefined, mergeLatency: undefined,
     }))].join('\n'),
   }) });
@@ -61,7 +61,7 @@ it('answers the verified owner once in the inbound thread and records delivery',
     'App: installed 3.30.36 · published 3.30.37 · update pending',
     'Merges: 1 in the last hour · 1 in the last 24h',
     'Lanes: unknown (queue/status.json missing or invalid)',
-    'Needs Mason: none waiting',
+    'Needs the owner: none waiting',
     'Top P0: Phantom status (0m ago)',
   ]);
   await vi.waitFor(() => {

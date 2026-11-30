@@ -16,6 +16,9 @@ export interface QueueJobV1 {
   /** Secret NAMES the executor resolves from its own local custody, never values. */
   secrets?: string[];
   claim?: JobClaim;
+  /** Witness-clock enqueue time. Absent on jobs written before the field
+   * existed — their age stays unknown, never reported as zero. */
+  enqueuedAt?: number;
   /** Node sessions that released this job unrun (it cannot execute it). A session never re-pulls or
    * re-claims it; a rejoined node has a new session and tries again. Bounded to the newest 16. */
   declined?: number[];
@@ -49,7 +52,8 @@ export interface QueueV1 {
   enqueue(jobId: string): boolean;
   /** Assign `jobId` to `worker` under the live leader lease. Refuses (null) when the worker fails
    * the job's execution fences — its session declined the job, its caps miss `requires`, or `gh`
-   * work lacks a live local auth heartbeat — the same fences pull routing applies. */
+   * work lacks a live local auth heartbeat — the same fences pull routing applies.
+   * A running job is eligible only once its claim expires, even after a leader change. */
   claim(leader: LeaderLease, worker: NodeSession, jobId: string): JobClaim | null;
   renewClaim(claim: JobClaim): JobClaim | null;
   complete(claim: JobClaim, result: string): boolean;

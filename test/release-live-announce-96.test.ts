@@ -3,9 +3,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
-  planReleaseAnnouncement, readLiveRelease, runReleaseAnnouncement, type ObservedRelease,
+  appendReleaseLiveObservation, planReleaseAnnouncement, readLiveRelease, readLiveReleaseObservation,
+  releaseLiveObservationsPath, RELEASE_OBSERVATION_HEARTBEAT_MS, runReleaseAnnouncement,
+  type LiveReleaseObservation, type ObservedRelease,
 } from '../src/core/fleet/release-live-announce.js';
-import type { ReleaseRunner } from '../src/core/fleet/release-live-notice.js';
+import type { MilestoneObservation, ReleaseRunner } from '../src/core/fleet/release-live-notice.js';
 
 let dir: string;
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'rla96-')); });
@@ -106,5 +108,83 @@ describe('readLiveRelease', () => {
   it('ignores drafts', async () => {
     const run: ReleaseRunner = async () => ({ code: 0, stdout: body(names, true) });
     expect(await readLiveRelease(run, feedOk)).toBeNull();
+  });
+
+  it('readLiveReleaseObservation returns the verdict plus every milestone row', async () => {
+    const observation = await readLiveReleaseObservation(runner(names), feedOk);
+    expect(observation.release).toEqual({ version: v, live: true });
+    expect(observation.milestones.map(m => m.stage)).toEqual(['published', 'feed-ready', 'installed']);
+    expect(observation.milestones.every(m => m.repo === 'ashlrai/phantom' && m.tag === tag)).toBe(true);
+  });
+
+  it('readLiveReleaseObservation reports null release with no milestones when unreadable', async () => {
+    const run: ReleaseRunner = async () => ({ code: 0, stdout: body(names, true) });
+    expect(await readLiveReleaseObservation(run, feedOk)).toEqual({ release: null, milestones: [] });
+  });
+});
+
+describe('appendReleaseLiveObservation', () => {
+  const milestone = (stage: MilestoneObservation['stage'], status: 'observed' | 'unknown', reason: string | null): MilestoneObservation => ({
+    stage, status, repo: 'ashlrai/phantom', tag: 'v3.30.33',
+    version: status === 'observed' ? 'v3.30.33' : null,
+    source: stage === 'published' ? 'github-release' : stage === 'feed-ready' ? 'public-update-feed' : 'local-installed-version',
+    observedAt: status === 'observed' ? '2025-01-01T00:00:00Z' : null, reason,
+  });
+  const dark: LiveReleaseObservation = {
+    release: { version: '3.30.33', live: false },
+    milestones: [
+      milestone('published', 'observed', null),
+      milestone('feed-ready', 'unknown', 'feed unavailable or unsupported'),
+      milestone('installed', 'unknown', 'no safe desktop installed-version read contract available'),
+    ],
+  };
+  const liveObs: LiveReleaseObservation = {
+    release: { version: '3.30.33', live: true },
+    milestones: [
+      milestone('published', 'observed', null),
+      milestone('feed-ready', 'observed', null),
+      milestone('installed', 'unknown', 'no safe desktop installed-version read contract available'),
+    ],
+  };
+  const journalPath = () => releaseLiveObservationsPath(dir);
+  const lines = () => readFileSync(journalPath(), 'utf8').trim().split('\n').filter(Boolean);
+
+  it('appends one bounded row per observation', () => {
+    const now = new Date('2026-11-30T00:00:00Z');
+    expect(appendReleaseLiveObservation(dir, dark, now)).toBe(true);
+    const rows = lines().map(line => JSON.parse(line));
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ v: 1, at: now.toISOString(), repo: 'ashlrai/phantom', version: '3.30.33', live: false });
+    expect(rows[0].milestones).toHaveLength(3);
+  });
+
+  it('collapses identical observations inside the heartbeat window', () => {
+    const t0 = new Date('2026-11-30T00:00:00Z');
+    expect(appendReleaseLiveObservation(dir, dark, t0)).toBe(true);
+    expect(appendReleaseLiveObservation(dir, dark, new Date(t0.getTime() + 60_000))).toBe(false);
+    expect(lines()).toHaveLength(1);
+    // Past the heartbeat the same verdict re-journals as duration evidence.
+    expect(appendReleaseLiveObservation(dir, dark, new Date(t0.getTime() + RELEASE_OBSERVATION_HEARTBEAT_MS + 1))).toBe(true);
+    expect(lines()).toHaveLength(2);
+  });
+
+  it('writes immediately when the verdict changes', () => {
+    const t0 = new Date('2026-11-30T00:00:00Z');
+    appendReleaseLiveObservation(dir, dark, t0);
+    expect(appendReleaseLiveObservation(dir, liveObs, new Date(t0.getTime() + 60_000))).toBe(true);
+    expect(lines()).toHaveLength(2);
+  });
+
+  it('writes nothing without a release or milestones', () => {
+    const now = new Date('2026-11-30T00:00:00Z');
+    expect(appendReleaseLiveObservation(dir, { release: null, milestones: [] }, now)).toBe(false);
+    expect(appendReleaseLiveObservation(dir, { release: { version: '3.30.33', live: false }, milestones: [] }, now)).toBe(false);
+    expect(() => readFileSync(journalPath(), 'utf8')).toThrow();
+  });
+
+  it('appends anyway when the newest retained line is torn', () => {
+    writeFileSync(journalPath(), '{"v":1,"at":"2026-11-30T00:00:00Z","rep', { mode: 0o600 });
+    expect(appendReleaseLiveObservation(dir, dark, new Date('2026-11-30T01:00:00Z'))).toBe(true);
+    expect(lines()).toHaveLength(2);
   });
 });

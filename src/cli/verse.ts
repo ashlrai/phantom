@@ -343,6 +343,20 @@ export async function cmdVerse(args: string[], command: VerseCommandName = 'vers
     return parsed.code;
   }
 
+  const controller = new AbortController();
+  let stop!: () => void;
+  const stopped = new Promise<void>(resolve => { stop = resolve; });
+  const onSignal = () => { controller.abort(); stop(); };
+  process.on('SIGINT', onSignal);
+  process.on('SIGTERM', onSignal);
+  try { return await runVerse(parsed, command, controller.signal, stopped); }
+  finally {
+    process.removeListener('SIGINT', onSignal);
+    process.removeListener('SIGTERM', onSignal);
+  }
+}
+
+async function runVerse(parsed: VerseOptions, command: VerseCommandName, signal: AbortSignal, stopped: Promise<void>): Promise<number> {
   const { port, open, json, accounts, accountsPollSeconds, accountsIdleMinutes, remoteConfig, desktopTokenHandoff } = parsed;
 
   let loadConfig: Awaited<ReturnType<typeof importLoadConfig>>;
@@ -368,13 +382,15 @@ export async function cmdVerse(args: string[], command: VerseCommandName = 'vers
   let handle: import('../core/types.js').WebServerHandle;
   try {
     handle = await startServer(cfg, { port, open, allowDispatch });
+    // Local agents reach the self-surface through this 0600 file (docs/DESKTOP-OPERATOR.md).
+    try { (await import('../core/verse/self-surface.js')).publishSelfSurfaceEndpoint(handle.url); } catch { /* the console runs without it */ }
   } catch (err) {
     console.error(red('error: ') + (describeListenError(err, port) ?? 'Failed to start server: ' + String(err)));
     return 1;
   }
 
   let remote: Awaited<ReturnType<typeof import('../core/web/remote-runtime.js')['startRemoteRuntime']>> | null = null;
-  if (remoteConfig) {
+  if (remoteConfig && !signal.aborted) {
     try {
       const { startRemoteRuntime } = await import('../core/web/remote-runtime.js');
       remote = await startRemoteRuntime(remoteConfig, handle);
@@ -436,11 +452,12 @@ export async function cmdVerse(args: string[], command: VerseCommandName = 'vers
   // client interest so a backgrounded app never spawns processes forever.
   let collectorClose: (() => Promise<void>) | null = null;
   let collectorBanner: string | null = null;
-  if (accounts) {
+  if (accounts && !signal.aborted) {
     try {
       const { startVerseAccountCollector, setVerseAccountCollector } = await import('../core/verse/accounts.js');
       const { resolveAccountsRoot } = await import('../core/verse/seats.js');
       const collector = await startVerseAccountCollector({
+        signal,
         accountsRoot: resolveAccountsRoot(cfg),
         pollIntervalMs: accountsPollSeconds * 1_000,
         idleSuspendMs: accountsIdleMinutes * 60_000,
@@ -466,12 +483,21 @@ export async function cmdVerse(args: string[], command: VerseCommandName = 'vers
   //
   // After the collector, so the first health sweep and the first capacity
   // snapshot read live account telemetry rather than "unknown".
-  const background = await startVerseBackgroundServices(cfg, {
+  const background = signal.aborted ? null : await startVerseBackgroundServices(cfg, {
     accountServices: accounts,
     log: (message) => { if (!json) console.error(dim(`  ${message}`)); },
   });
 
   // ── Output (same token wording as serve.ts) ──────────────────────────────
+
+  let consoleAssets: { ready: boolean; fix: string | null } = { ready: true, fix: null };
+  try {
+    const { inspectConsoleAssets } = await import('../core/web/console-assets.js');
+    const status = inspectConsoleAssets();
+    consoleAssets = { ready: status.ready, fix: status.fix };
+  } catch {
+    // Best-effort check; server handles missing assets directly on request.
+  }
 
   if (json) {
     const out: Record<string, unknown> = {
@@ -483,16 +509,26 @@ export async function cmdVerse(args: string[], command: VerseCommandName = 'vers
       ...verseStartupTokenFields(remote !== null, desktopTokenHandoff, handle),
       accountTelemetry: accounts,
       accountTelemetryNote: collectorBanner,
+      consoleAssetsReady: consoleAssets.ready,
+      ...(consoleAssets.fix ? { consoleAssetsFix: consoleAssets.fix } : {}),
       remoteGateway: remote ? { url: remote.gateway.url, publicOrigin: remote.publicOrigin,
         operatorSocket: remote.admin.path } : null,
     };
     console.log(JSON.stringify(out));
+    if (!consoleAssets.ready && consoleAssets.fix) {
+      console.error(`Warning: Web console UI is not built yet. ${consoleAssets.fix}`);
+    }
   } else {
     console.log('');
     console.log(bold('  Phantom') + '  ' + cyan(verseUrl));
     console.log('');
     console.log(`  ${green('✓')} Listening on ${cyan(handle.url)}`);
     console.log(`  ${dim('Bound to 127.0.0.1 only — not externally reachable.')}`);
+    if (!consoleAssets.ready && consoleAssets.fix) {
+      console.log('');
+      console.log(`  ${yellow('⚠')}  ${bold('Web console UI is not built yet')} ${gray(`(${verseUrl} will return 503 until built)`)}`);
+      console.log(`  ${dim(consoleAssets.fix)}`);
+    }
     console.log('');
 
     if (remote) {
@@ -529,10 +565,10 @@ export async function cmdVerse(args: string[], command: VerseCommandName = 'vers
 
   // ── Open browser ──────────────────────────────────────────────────────────
 
-  if (open) {
+  if (open && !signal.aborted) {
     try {
-      await openBrowser(verseUrl);
-      if (!json) console.error(dim(`  Opening ${verseUrl} in your browser…`));
+      await Promise.race([openBrowser(verseUrl), stopped]);
+      if (!json && !signal.aborted) console.error(dim(`  Opening ${verseUrl} in your browser…`));
     } catch {
       if (!json) console.error(dim(`  Could not open browser automatically. Navigate to ${verseUrl}`));
     }
@@ -540,38 +576,17 @@ export async function cmdVerse(args: string[], command: VerseCommandName = 'vers
 
   // ── Keep alive until SIGINT ───────────────────────────────────────────────
 
-  await new Promise<void>((resolve) => {
-    const onSignal = async () => {
-      if (!json) {
-        process.stderr.write('\n');
-        console.error(dim('  Stopping server…'));
-      }
-      // Background timers stop first, so no health sweep or capacity tick
-      // fires into a collector or server that is half closed.
-      background.stop();
-      try {
-        // Release the metadata lease BEFORE the HTTP server goes away, so a
-        // waiting `ashlr resource-console` can take ownership immediately.
-        if (collectorClose) await collectorClose();
-      } catch {
-        // `ResourceConnectionMonitor.close()` throws when a sample ended
-        // `uncertain`. That is logged inside the collector; exit cleanly.
-      }
-      try {
-        if (remote) await remote.close();
-        await handle.close();
-      } catch {
-        // ignore close errors on shutdown
-      }
-      // After close(): the engine's own close has settled running turns into
-      // the reasoning tap; this writes whatever is still batched.
-      flushReasoning();
-      resolve();
-    };
-
-    process.once('SIGINT', () => void onSignal());
-    process.once('SIGTERM', () => void onSignal());
-  });
+  await stopped;
+  if (!json) {
+    process.stderr.write('\n');
+    console.error(dim('  Stopping server…'));
+  }
+  background?.stop();
+  // Native children settle before the collector releases its durable lease.
+  try { await collectorClose?.(); } catch { /* Uncertain teardown stays fenced. */ }
+  try { await remote?.close(); } catch { /* Still close the local listener. */ }
+  try { await handle.close(); } catch { /* Best-effort server shutdown. */ }
+  flushReasoning();
 
   uninstallCrashHandlers();
   if (!json) console.error(dim('  Server stopped.'));

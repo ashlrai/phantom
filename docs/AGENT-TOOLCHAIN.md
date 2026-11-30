@@ -109,6 +109,9 @@ node scripts/companion-workflow-smoke.mjs     # cross-tool smoke (ashlrai/phanto
 
 ## Lane tool parity audit (RQ-DELEGATE-SCOPE-1)
 
+The full matrix across lanes, node workers, iMessage teammates and desktop
+sessions, with gaps and intentional limits, is in [PARITY.md](PARITY.md).
+
 This is a read-only source audit of the repository launcher candidate and
 engine adapters, not proof of installed lane health. A server declaration
 does not prove that the process started or that an account is authorized.
@@ -116,7 +119,7 @@ No credential, auth file, TCC grant or lane configuration was changed.
 
 | Execution path / lanes | MCP servers supplied by this path | Gaps for task assignment |
 | --- | --- | --- |
-| Mac `codex-cmp`, `codex-personal` | `context7`, guarded `fetch` through per-invocation `-c` flags; pinned lane MCP files checked | No companion injection from the repository `.mcp.json`. Personal also uses a pinned, deny-by-default apps profile; an app being installed does not grant its tools. |
+| Mac `codex-personal` | `context7`, guarded `fetch` through per-invocation `-c` flags; pinned lane MCP files checked | No companion injection from the repository `.mcp.json`. Personal also uses a pinned, deny-by-default apps profile; an app being installed does not grant its tools. |
 | Mac `codex-local` | Same `context7` and guarded `fetch` flags | No companion injection; model inference remains loopback-only and prompt scope stays fast. Remote documentation MCP endpoints are distinct from model inference. |
 | Mac `claude`, `claude-api`, `zai` | Pinned lane `mcp.json` via `--strict-mcp-config`, intended shared `context7` and guarded `fetch` set | Strict configuration excludes the repository's six companions. Do not assume the broader interactive Claude tool set. |
 | Mac `gemini`, `agy`, `grok`, `cursor` | Lane-specific, hash-checked system settings, `mcp_config.json`, `config.toml`, or `mcp.json`; launcher comments identify the shared lane set | Actual contents and tool health are unverified here. Gemini comments conflict about MCP being disabled versus supplied in pinned settings; resolve with host-owned evidence before assigning a required tool. |

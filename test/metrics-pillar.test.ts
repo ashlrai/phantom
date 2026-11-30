@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { closeSync, ftruncateSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -56,6 +56,49 @@ describe('metrics pillar', () => {
   it('feeds low-quality agents into the self-improvement loop', () => {
     for (let i = 1; i <= 3; i++) session(`q${i}`, 'local-model', 'yolo', 1000, { number: 10 + i, followUpFixes: 3, ciPassedFirstTry: false });
     expect(gatherProposals('default').map((p) => p.local?.title ?? p.title)).toContain('Improve PR quality for local-model');
+  });
+
+  it('files one bounded proposal instead of crashing when telemetry exceeds the read bound', () => {
+    expect(gatherProposals('default').filter((p) => p.kind === 'telemetry-read')).toHaveLength(0);
+    mkdirSync(join(home, 'metrics'), { recursive: true });
+    const file = join(home, 'metrics', 'events.jsonl');
+    const fd = openSync(file, 'w');
+    try { ftruncateSync(fd, 64 * 1024 * 1024 + 1); } finally { closeSync(fd); }
+    expect(() => readTelemetry()).toThrow('Telemetry exceeds the local read limit.');
+    const proposals = gatherProposals('default');
+    expect(proposals).toHaveLength(1);
+    expect(proposals[0]).toMatchObject({ kind: 'telemetry-read', title: 'Bound the telemetry journal read' });
+    expect(proposals.filter((p) => p.kind === 'metrics-quality')).toHaveLength(0);
+  });
+
+  const seedJournal = (rows: number, padBytes: number) => {
+    mkdirSync(join(home, 'metrics'), { recursive: true });
+    const file = join(home, 'metrics', 'events.jsonl');
+    const pad = 'x'.repeat(padBytes);
+    writeFileSync(file, Array.from({ length: rows }, (_, i) => JSON.stringify({ seq: i, pad }) + '\n').join(''));
+    return file;
+  };
+
+  it('self-compacts a journal past the trigger on append, keeping the newest rows', () => {
+    // ~34 MiB of foreign rows: past the 32 MiB compaction trigger, under the read bound.
+    const file = seedJournal(4200, 8192);
+    const ev = recordEvent({ sessionId: 's', agent: 'a', kind: 'usage', inputTokens: 1, outputTokens: 1 });
+    expect(statSync(file).size).toBeLessThanOrEqual(17 * 1024 * 1024);
+    const lines = readFileSync(file, 'utf8').split('\n').filter((l) => l !== '');
+    expect(lines.length).toBeGreaterThan(0);
+    expect(lines.length).toBeLessThan(4200);
+    expect((JSON.parse(lines[0]!) as { seq: number }).seq).toBeGreaterThan(0);
+    expect(JSON.parse(lines.at(-1)!)).toMatchObject({ id: ev.id, kind: 'usage' });
+    expect(readTelemetry()).toHaveLength(1);
+  });
+
+  it('heals a journal already past the read bound on the next record', () => {
+    // ~72 MiB: readTelemetry refuses it until recordEvent compacts it back.
+    const file = seedJournal(4400, 16384);
+    expect(() => readTelemetry()).toThrow('Telemetry exceeds the local read limit.');
+    recordEvent({ sessionId: 's', agent: 'a', kind: 'usage', inputTokens: 1, outputTokens: 1 });
+    expect(statSync(file).size).toBeLessThanOrEqual(17 * 1024 * 1024);
+    expect(readTelemetry()).toHaveLength(1);
   });
 });
 

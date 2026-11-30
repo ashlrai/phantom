@@ -12,19 +12,27 @@
  * `work.status` receipt that woke the holder. A hint is a routing hint to
  * read the inbox — never a body, never authority.
  *
- * `agent` is required and resolves through the server-owned identity
- * registry with the same handle/`agent:`/stable-id/alias refs
+ * `agent` is optional. Supplied, it resolves through the server-owned
+ * identity registry with the same handle/`agent:`/stable-id/alias refs
  * `resolveAgent` accepts; a ref that resolves to no identity but matches
  * the printable-label rule keeps literal-`to` matching under `scope:
  * 'label'` — the same fallback the CLI read reports — so hints queued
- * under a bare coordination label stay readable by their addressee.
- * `since`, `job`, `from`, `excludeFrom`, `channel`, `priority`,
- * `contains` and `id` apply
+ * under a bare coordination label stay readable by their addressee, and a
+ * resolved ref reads that identity's queue under `scope: 'identity'`.
+ * Omitted, the read is fleet-wide — every hint in the bounded queue tail
+ * across all addressees under `scope: 'fleet'`, the same
+ * `phm agents bus wakes --all` read — so a leader or comms pass sees who
+ * has pending hints in one call instead of one per identity.
+ * `since`, `job`, `from`, `excludeFrom`, `to`, `with`, `channel`, `topic`,
+ * `priority`, `contains`, `thread`, `inReplyTo`, `bodyKind`, `result` and
+ * `id` apply
  * the same rules the `phm agents bus wakes` flags share and are validated
  * before any store read; the page always reports `matched` (every hint
- * the bounded queue tail accepted before its row cap) and `truncated`
- * (the queue tail or cap cut matches beyond the shown slice), so a
- * capped list is never passed off as the whole queue. Read-only: no
+ * the bounded queue tail accepted before its row cap), `truncated`
+ * (the queue tail or cap cut matches beyond the shown slice) and
+ * `skipped` (the verified damaged-row count inside the observed window),
+ * so a capped or partially damaged list is never passed off as the
+ * whole queue. Read-only: no
  * caller root, path or cwd is accepted — the store, registry, hold
  * table, wake queue and feed roots stay server-owned — and the tool
  * never claims, acks, replies, posts or renews TTL. Routing labels are
@@ -38,14 +46,15 @@ import {
   busReadContains, readAgentWakes, readAllWakes, type AllWakesPage, type WakePage,
 } from '../core/agents/bus-unified.js';
 import { agentChannelNameSchema } from '../core/agents/bus-identity.js';
+import { WORK_RESULT_OUTCOMES, type WorkResultOutcome } from '../core/agents/bus-v2-schema.js';
 import { BUS_PRIORITIES, type BusPriority } from '../core/fleet/bus-envelope.js';
 import { parseSince } from '../core/fleet/agent-messages.js';
 
 /** The printable-label rule `agent`, `job`, `from`, `excludeFrom` and `id` share. */
 const BUS_LABEL = /^[\x21-\x7e]{1,128}$/;
 
-const WAKE_KEYS = new Set(['agent', 'since', 'before', 'job', 'from', 'excludeFrom', 'channel', 'priority', 'contains', 'id']);
-const LABEL_KEYS = ['job', 'from', 'excludeFrom', 'id'] as const;
+const WAKE_KEYS = new Set(['agent', 'since', 'before', 'job', 'from', 'excludeFrom', 'to', 'with', 'channel', 'topic', 'priority', 'contains', 'id', 'thread', 'inReplyTo', 'bodyKind', 'result']);
+const LABEL_KEYS = ['job', 'from', 'excludeFrom', 'to', 'with', 'id', 'thread', 'inReplyTo', 'bodyKind'] as const;
 
 export interface FleetAgentWakesArgs {
   /** Agent ref — handle, `agent:<handle>`, stable `agt_` id or alias — resolved through the server-side registry. Omit for the fleet-wide read: every hint in the bounded queue tail, each row's own `to` naming its addressee. */
@@ -60,24 +69,41 @@ export interface FleetAgentWakesArgs {
   from?: string;
   /** Drop hints sent under any registered spelling of this sender ref. */
   excludeFrom?: string;
+  /** Keep only hints addressed to this addressee ref — the same agentRefAddressMatcher identity-label rule `phm agents bus wakes --to` applies on the hint's own `to` label; on the addressed read it intersects the agent's own addressing, and on the fleet-wide read it answers which hints one agent is being paged with. */
+  to?: string;
+  /** Keep only hints that ARE the two-way exchange the addressed agent and this peer name — decided on the hint's own queue-row to/from, an agent-identity to and a peer from; meaningful only with `agent` — the fleet-wide read reports an honest empty match — the same rule `phm agents bus wakes --with` applies. */
+  with?: string;
   /** Keep only hints addressed to `group:<name>:*` of this channel — the same room prefix `phm agents bus wakes --channel` and every other bus read's channel filter match. */
   channel?: string;
+  /** Keep only hints whose own `to` label parses to this exact topic component of a well-formed `group:<room>:<topic>` address — the same `groupAddressTopicOf` match `phm agents bus wakes --topic` and every other bus read's topic filter apply, composing with `channel` into one room AND one topic. */
+  topic?: string;
   /** Keep only hints in one exact P0–P3 band, decided on the resolved referent — the same match `phm agents bus wakes --priority` applies. */
   priority?: BusPriority;
   /** Keep only hints whose resolved referent text carries this needle — the shared `--contains` rule. */
   contains?: string;
   /** Keep only the hint whose own id is strictly equal to the value — the triggering envelope's wire id on a bus.send hint, the wh-… claim-holder id on those — the same exact-id match `phm agents bus wakes --id` applies. */
   id?: string;
+  /** Keep only hints whose resolved referent is a note/context body carrying this v2 thread label — the same match `phm agents bus wakes --thread` applies. */
+  thread?: string;
+  /** Keep only hints whose resolved referent body cites this envelope id through its own inReplyTo field — the same own-property exact match `phm agents bus wakes --in-reply-to` applies. */
+  inReplyTo?: string;
+  /** Keep only hints whose resolved referent body carries this exact kind discriminator — the same `busBodyKind` match `phm agents bus wakes --body-kind` applies; a resolved claim-holder hint's citing work.status receipt matches only `work.status`. */
+  bodyKind?: string;
+  /** Keep only hints whose resolved referent is a `work.result` body reporting this outcome — the same `WORK_RESULT_OUTCOMES` codes and kind-scoped `busBodyResultOutcome` match `phm agents bus wakes --result` applies; a claim-holder hint's citing work.status receipt and unresolved/unknown referents never match. */
+  result?: WorkResultOutcome;
 }
 
 /**
  * Runtime argument validation: low-level SDK servers never check the
  * tools/list schema, so the server re-validates on every call. `agent`
- * is required — the addressed read has no meaningful default — and every
+ * is optional — supplied it selects the addressed read, omitted it selects
+ * the fleet-wide read — and every
  * other key takes the same value rules `phm agents bus wakes` flags and
- * the other bus reads share: `job`/`from`/`excludeFrom`/`id` printable
+ * the other bus reads share: `job`/`from`/`excludeFrom`/`to`/`with`/`id`/`thread`/
+ * `inReplyTo`/`bodyKind` printable
  * routing labels (`id` the exact hint-id match), `channel` the strict
- * channel-name grammar, the P0–P3 priority enum, `since` the shared
+ * channel-name grammar, the P0–P3 priority enum, the
+ * `WORK_RESULT_OUTCOMES` result-outcome enum, `since` the shared
  * `15m`/`2h`/`1d`/epoch-ms/ISO grammar resolved
  * to a safe non-negative epoch-ms integer, and `contains` the bounded
  * free-text needle `busReadContains` normalizes. Unknown keys, wrong
@@ -102,10 +128,20 @@ export function parseFleetAgentWakesArgs(args: Record<string, unknown>): FleetAg
     if (typeof channel !== 'string' || !agentChannelNameSchema.safeParse(channel).success) return null;
     parsed.channel = channel;
   }
+  const topic = args.topic;
+  if (topic !== undefined) {
+    if (typeof topic !== 'string' || !agentChannelNameSchema.safeParse(topic).success) return null;
+    parsed.topic = topic;
+  }
   const priority = args.priority;
   if (priority !== undefined) {
     if (typeof priority !== 'string' || !(BUS_PRIORITIES as readonly string[]).includes(priority)) return null;
     parsed.priority = priority as BusPriority;
+  }
+  const result = args.result;
+  if (result !== undefined) {
+    if (typeof result !== 'string' || !(WORK_RESULT_OUTCOMES as readonly string[]).includes(result)) return null;
+    parsed.result = result as WorkResultOutcome;
   }
   const since = args.since;
   if (since !== undefined) {
@@ -145,9 +181,10 @@ export type FleetAgentWakesResult = (WakePage | AllWakesPage) extends infer Memb
   : never;
 
 /**
- * One wake-hint page through the shared `readAgentWakes` projection —
- * the identical read `phm agents bus wakes` runs, so identity/label
- * scope, queue-tail `matched`/`truncated` honesty, claim-holder citation
+ * One wake-hint page through the shared `readAgentWakes`/`readAllWakes`
+ * projections — the identical reads `phm agents bus wakes` and
+ * `phm agents bus wakes --all` run, so identity/label scope, fleet scope,
+ * queue-tail `matched`/`truncated` honesty, claim-holder citation
  * re-derivation and per-hint message resolution can never diverge
  * between the CLI and this tool. Every page status passes through
  * untouched: `ok` keeps `agent`, `scope`, `wakes`, `matched` and
@@ -163,11 +200,18 @@ export async function readFleetAgentWakes(
     ...(args.job === undefined ? {} : { job: args.job }),
     ...(args.from === undefined ? {} : { from: args.from }),
     ...(args.excludeFrom === undefined ? {} : { excludeFrom: args.excludeFrom }),
+    ...(args.to === undefined ? {} : { to: args.to }),
+    ...(args.with === undefined ? {} : { with: args.with }),
     ...(args.channel === undefined ? {} : { channel: args.channel }),
+    ...(args.topic === undefined ? {} : { topic: args.topic }),
     ...(args.priority === undefined ? {} : { priority: args.priority }),
     ...(args.before === undefined ? {} : { before: args.before }),
     ...(args.contains === undefined ? {} : { contains: args.contains }),
     ...(args.id === undefined ? {} : { id: args.id }),
+    ...(args.thread === undefined ? {} : { thread: args.thread }),
+    ...(args.inReplyTo === undefined ? {} : { inReplyTo: args.inReplyTo }),
+    ...(args.bodyKind === undefined ? {} : { bodyKind: args.bodyKind }),
+    ...(args.result === undefined ? {} : { result: args.result }),
   };
   const page: WakePage | AllWakesPage = args.agent === undefined
     ? (deps.readAll ?? readAllWakes)(args.since, {}, filter)

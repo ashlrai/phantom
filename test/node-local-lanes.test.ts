@@ -3,7 +3,7 @@
  * caps merged into the node join advertisement, and the router only sending
  * omlx-work jobs to nodes whose measured pick reaches that tier.
  */
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -11,9 +11,12 @@ import type { spawnSync } from 'node:child_process';
 import { DriveNodes } from '../src/core/drive/nodes/index.js';
 import { emptyState, parseState, type NodesState, type NodesStore } from '../src/core/drive/nodes/state.js';
 import {
-  localLanePlan, probeLocalModelCaps, readLocalLaneConfig,
+  initLocalLaneConfig, localLaneConfigPath, localLanePlan, probeLocalModelCaps, readLocalLaneConfig,
+  type LocalLaneProbeDeps,
 } from '../src/core/drive/nodes/local-model-caps.js';
 import { probeNodeLanes } from '../src/core/drive/nodes/worker.js';
+import { cmdNodeFleet } from '../src/cli/node-fleet.js';
+import { cmdNode } from '../src/cli/node.js';
 
 const GiB = 1024 ** 3;
 class MemoryStore implements NodesStore {
@@ -91,6 +94,21 @@ describe('lane plan and caps probe', () => {
     writeFileSync(configPath, JSON.stringify(enable));
     expect(probeLocalModelCaps(deps({ headroom: headroom(), platform: 'linux' }))).toEqual([]);
     expect(probeLocalModelCaps(deps({ headroom: headroom(60, 0, 4) }))).toEqual([]);
+  });
+
+  it('the disabled backoff names the local-lanes.json path the probe actually reads', () => {
+    // A custom configPath (an $ASHLR_HOME scratch home in practice) must appear
+    // verbatim — never the default ~/.ashlr spelling the file is not read from.
+    const custom = join(dir, 'scratch-home', 'local-lanes.json');
+    const p = localLanePlan(deps({ configPath: custom, headroom: headroom() })).plan;
+    expect(p.backoff).toBe('disabled');
+    expect(p.backoffReason).toContain(`Enable with ${custom} `);
+    expect(p.backoffReason).not.toContain('~/.ashlr');
+    // With no injected path the reason keeps the documented ~/.ashlr spelling:
+    // the worker home contracts to ~, matching a default install's display.
+    const d = localLanePlan({ totalBytes: () => 16 * GiB, platform: 'darwin', headroom: headroom() }).plan;
+    expect(d.backoff).toBe('disabled');
+    expect(d.backoffReason).toContain('Enable with ~/.ashlr/local-lanes.json ');
   });
 });
 
@@ -181,5 +199,162 @@ describe('unified pool routing over omlx caps', () => {
     const pulled = nodes.pull(big);
     expect(pulled?.job.id).toBe('draft-docs');
     expect(nodes.pull(small)).toBeNull(); // nothing left that a plain-omlx node can take
+  });
+});
+
+describe('standalone join advertises the planned local lane caps', () => {
+  const joinOnce = async (nodeId: string, localLanes: LocalLaneProbeDeps, capsArg?: string, phmVersion: () => string | null = () => null) => {
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      const store = new MemoryStore();
+      const code = await cmdNodeFleet('join',
+        ['--node', nodeId, '--owner', 'mason', '--json', ...(capsArg === undefined ? [] : ['--caps', capsArg])],
+        { store, phmVersion, localLanes });
+      return { code, store, out: JSON.parse(lines.at(-1)!) as Record<string, unknown> };
+    } finally { vi.restoreAllMocks(); }
+  };
+
+  it('merges the probe caps into --caps so a local-model node is routable standalone', async () => {
+    writeFileSync(configPath, JSON.stringify(enable));
+    const { code, store, out } = await joinOnce('mini-16gb', deps({ headroom: headroom() }), 'build');
+    expect(code).toBe(0);
+    expect(store.state.nodes[0]!.caps).toEqual(['build', 'omlx', 'omlx-work']);
+    expect(out['caps']).toEqual(['build', 'omlx', 'omlx-work']);
+  });
+
+  it('dedupes caps the operator already passed and keeps the version cap', async () => {
+    writeFileSync(configPath, JSON.stringify(enable));
+    const { store } = await joinOnce('mini-16gb', deps({ headroom: headroom() }), 'omlx,build', () => '9.9.9');
+    expect(store.state.nodes[0]!.caps).toEqual(['build', 'omlx', 'omlx-work', 'phm-9.9.9']);
+  });
+
+  it('advertises nothing extra when the lane is absent, disabled or backed off', async () => {
+    let r = await joinOnce('n-absent', deps({ headroom: headroom() }), 'build');
+    expect(r.store.state.nodes[0]!.caps).toEqual(['build']);
+    writeFileSync(configPath, JSON.stringify({ schemaVersion: 1, enabled: false }));
+    r = await joinOnce('n-disabled', deps({ headroom: headroom() }), 'build');
+    expect(r.store.state.nodes[0]!.caps).toEqual(['build']);
+    writeFileSync(configPath, JSON.stringify(enable));
+    r = await joinOnce('n-pressured', deps({ headroom: headroom(60, 0, 4) }), 'build');
+    expect(r.store.state.nodes[0]!.caps).toEqual(['build']);
+  });
+
+  it('names a malformed local-lanes.json in the reply instead of silently skipping the lane', async () => {
+    writeFileSync(configPath, 'not json');
+    const { code, store, out } = await joinOnce('n-broken-config', deps({ headroom: headroom() }), 'build');
+    expect(code).toBe(0);
+    expect(store.state.nodes[0]!.caps).toEqual(['build']);
+    expect(out['caps']).toEqual(['build']);
+    expect(out['localLanes']).toEqual({
+      state: 'invalid',
+      error: 'local-lanes.json is not valid JSON',
+      fix: 'Run: phm node lanes',
+    });
+  });
+
+  it('prints the same diagnostic in text mode', async () => {
+    writeFileSync(configPath, 'not json');
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      const store = new MemoryStore();
+      const code = await cmdNodeFleet('join',
+        ['--node', 'n-broken-text', '--owner', 'mason'],
+        { store, phmVersion: () => null, localLanes: deps({ headroom: headroom() }), providerLanes: () => [] });
+      expect(code).toBe(0);
+      expect(lines.join('\n')).toContain('Local model lanes not advertised: local-lanes.json is not valid JSON. Run: phm node lanes');
+    } finally { vi.restoreAllMocks(); }
+  });
+
+  it('adds no localLanes field when the config is absent, disabled, valid or the probe fails', async () => {
+    let r = await joinOnce('n-clean-absent', deps({ headroom: headroom() }), 'build');
+    expect(r.out['localLanes']).toBeUndefined();
+    writeFileSync(configPath, JSON.stringify({ schemaVersion: 1, enabled: false }));
+    r = await joinOnce('n-clean-disabled', deps({ headroom: headroom() }), 'build');
+    expect(r.out['localLanes']).toBeUndefined();
+    writeFileSync(configPath, JSON.stringify(enable));
+    r = await joinOnce('n-clean-valid', deps({ headroom: headroom() }), 'build');
+    expect(r.out['localLanes']).toBeUndefined();
+    expect(r.out['caps']).toContain('omlx');
+    // A probe that throws (here: the headroom reader) advertises nothing and
+    // reports no config error — same never-throw contract as before.
+    r = await joinOnce('n-clean-throw', deps({ headroom: () => { throw new Error('sysctl unavailable'); } }), 'build');
+    expect(r.out['localLanes']).toBeUndefined();
+    expect(r.store.state.nodes[0]!.caps).toEqual(['build']);
+  });
+});
+
+describe('phm node lanes --init writes the starter local-lanes.json', () => {
+  it('initLocalLaneConfig writes the minimal enable config and never clobbers', () => {
+    const target = join(dir, 'nested', 'local-lanes.json');
+    expect(initLocalLaneConfig({ configPath: target })).toEqual({ path: target, status: 'written', error: null });
+    // The written file is exactly the documented starter: enable, planner picks
+    // model and slots — and it parses clean through the same strict reader.
+    expect(JSON.parse(readFileSync(target, 'utf8'))).toEqual(enable);
+    expect(readLocalLaneConfig(target)).toEqual({ config: { enabled: true }, error: null });
+    // A second init reports exists and leaves the file byte-identical.
+    const before = readFileSync(target, 'utf8');
+    expect(initLocalLaneConfig({ configPath: target })).toEqual({ path: target, status: 'exists', error: null });
+    expect(readFileSync(target, 'utf8')).toBe(before);
+    // Even a malformed existing file is never overwritten — the user may be
+    // mid-edit; the plan surfaces its parse error instead.
+    const bad = join(dir, 'bad.json');
+    writeFileSync(bad, 'not json');
+    expect(initLocalLaneConfig({ configPath: bad }).status).toBe('exists');
+    expect(readFileSync(bad, 'utf8')).toBe('not json');
+  });
+
+  it('cmdNode lanes --init --json creates the config under ASHLR_HOME then plans it', async () => {
+    const prior = process.env['ASHLR_HOME'];
+    process.env['ASHLR_HOME'] = dir;
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      expect(await cmdNode(['lanes', '--init', '--json'])).toBe(0);
+      const out = JSON.parse(lines.at(-1)!);
+      expect(out.command).toBe('lanes');
+      expect(out.configPath).toBe(localLaneConfigPath(dir));
+      expect(out.init).toEqual({ path: localLaneConfigPath(dir), status: 'written', error: null });
+      expect(out.config).toEqual({ enabled: true });
+      expect(existsSync(localLaneConfigPath(dir))).toBe(true);
+      // The plan now reads the written config (enabled) rather than absent.
+      expect(out.plan.enabled).toBe(true);
+    } finally {
+      vi.restoreAllMocks();
+      if (prior === undefined) delete process.env['ASHLR_HOME']; else process.env['ASHLR_HOME'] = prior;
+    }
+  });
+
+  it('cmdNode lanes --init on an existing config reports exists and still exits 0', async () => {
+    const prior = process.env['ASHLR_HOME'];
+    process.env['ASHLR_HOME'] = dir;
+    writeFileSync(localLaneConfigPath(dir), JSON.stringify({ schemaVersion: 1, enabled: false }));
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      expect(await cmdNode(['lanes', '--init', '--json'])).toBe(0);
+      const out = JSON.parse(lines.at(-1)!);
+      expect(out.init.status).toBe('exists');
+      // The user's enabled:false survives — init never flips their choice.
+      expect(out.config).toEqual({ enabled: false });
+      expect(JSON.parse(readFileSync(localLaneConfigPath(dir), 'utf8'))).toEqual({ schemaVersion: 1, enabled: false });
+    } finally {
+      vi.restoreAllMocks();
+      if (prior === undefined) delete process.env['ASHLR_HOME']; else process.env['ASHLR_HOME'] = prior;
+    }
+  });
+
+  it('cmdNode lanes rejects unknown flags and a repeated --init as usage', async () => {
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      expect(await cmdNode(['lanes', '--bogus'])).toBe(2);
+      expect(await cmdNode(['lanes', '--init', '--init', '--json'])).toBe(2);
+      const usage = JSON.parse(lines.at(-1)!);
+      expect(usage.error.code).toBe('usage');
+      expect(usage.error.message).toContain('--init');
+    } finally { vi.restoreAllMocks(); }
   });
 });

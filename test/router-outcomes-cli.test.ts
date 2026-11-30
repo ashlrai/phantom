@@ -33,6 +33,7 @@ function outcome(job_id: string, over: Partial<RouterOutcome> = {}): RouterOutco
   return {
     schema: 'router.outcome.v1', job_id, lane: 'alpha', model: 'm1', tier: 'work', work_class: null, repo: null,
     lane_hint: null, lane_override: null,
+    sublane: null, ab: null, arm: null,
     merged: true, reverted: null, ci_first_pass: true, review_findings: null, cost_usd: 1.5, pool_pct_used: null, wall_s: 600,
     tokens_total: null, acus: null, tokens_in: null, tokens_out: null,
     tokens_cache_read: null, tokens_cache_write: null,
@@ -182,7 +183,7 @@ describe('phm router outcomes', () => {
     expect(lines[3]).toContain('lane_hint_blocked_by=[quota_exhausted,saturated] market_lane=beta market_preferred=alpha market_override=resource_fit market_reasons=[no_runnable_lane,global_admission] market_rejected=[alpha:quota_exhausted+held;beta]');
     expect(lines[3]).toContain('handoff_trigger=rate-limit handoff_lane=codex-personal handoff_target=unknown');
     expect(lines[3]).toContain('provider_wall_trigger=auth-failure provider_wall_pattern=claude_auth_401 provider_wall_lane=claude');
-    expect(lines[2]).toContain('B lane=unknown model=unknown tier=unknown work_class=docs repo=unknown lane_hint=unknown lane_override=unknown merged=true reverted=unknown');
+    expect(lines[2]).toContain('B lane=unknown model=unknown tier=unknown work_class=docs repo=unknown lane_hint=unknown lane_override=unknown sublane=unknown ab=unknown arm=unknown merged=true reverted=unknown');
     expect(lines[2]).toContain('task_outcome=unknown skipped=unknown skip_reason=unknown skip_code=unknown deferred=unknown defer_reason=unknown defer_repeat_of=unknown noop=unknown noop_reason=unknown noop_repeat_of=unknown lane_hint_blocked_by=unknown market_lane=unknown market_preferred=unknown market_override=unknown market_reasons=unknown market_rejected=unknown handoff_trigger=unknown handoff_lane=unknown handoff_target=unknown provider_wall_trigger=unknown provider_wall_pattern=unknown provider_wall_lane=unknown pool_kind=unknown pool_mem_free_pct=unknown pool_swap_gb=unknown node_outcome=unknown node_id=unknown node_pack=unknown launch_cost_status=unknown launch_peak_processes=unknown launch_mean_cpu_pct=unknown launch_peak_cpu_pct=unknown merge_queue=unknown');
   });
 
@@ -226,7 +227,7 @@ describe('phm router outcomes', () => {
     expect(report).toMatchObject({ spend_state: 'read', spend_truncated: true });
     const lines = routerOutcomeLines(report);
     expect(lines[0]).toContain('spend=read');
-    expect(lines).toContain('spend coverage: retained tail only; per-job costs are lower bounds');
+    expect(lines).toContain('spend coverage: truncated ledger, spend-derived job costs withheld');
 
     const h = harness(canned(read({ outcomes: [outcome('A')], spend_state: 'unreadable' })));
     expect(await cmdRouterOutcomes(['--json'], h.readFn)).toBe(0);
@@ -341,5 +342,20 @@ describe('phm router outcomes', () => {
     expect(await cmdRouterOutcomes(['--json', '--runs-dir', runsDir()], h.readFn)).toBe(0);
     const report = JSON.parse(h.out());
     expect(report).toMatchObject({ state: 'missing', total: 0, returned: 0, outcomes: [] });
+  });
+
+  it('can return recorded work classes for waiting jobs without inventing outcomes', async () => {
+    const root = runsDir();
+    mkdirSync(join(root, 'metrics'));
+    writeFileSync(join(root, 'metrics', 'work-market.jsonl'), [
+      '{"schema":"work-market.v1","event":"route_decision","job":"waiting","ts":1,"work_class":"repair"}',
+      '{"schema":"work-market.v1","event":"route_decision","job":"waiting","ts":2,"work_class":"feature"}',
+      '{"schema":"work-market.v1","event":"route_decision","job":"unknown","ts":2,"work_class":"Unknown"}',
+      '{"schema":"work-market.v1","event":"route_decision","job":"waiting","ts":4102444800,"work_class":"repair"}',
+    ].join('\n'));
+    const onRecordedWorkClasses = vi.fn();
+    const report = await readRouterOutcomes({ runsDir: root, ashlarDir: root, authorityEvidence: null, onRecordedWorkClasses });
+    expect(onRecordedWorkClasses).toHaveBeenCalledWith(new Map([['waiting', 'feature']]));
+    expect(report).toMatchObject({ state: 'missing', outcomes: [] });
   });
 });

@@ -51,7 +51,7 @@ const activity = (job: string, early: string): FleetJobActivityV1 => ({
 const message = (id: string, to: string, summary: string): AgentMessage => ({
   id, ts: ago(5), priority: 'P2', from: { name: 'reviewer', lane: null }, to: { name: to, lane: null }, kind: 'status', summary, conversation: 'c', job: to, pr: null,
 });
-const bus = (messages: AgentMessage[]): AgentMessages => ({ schema: 'agent-messages.v1', source: 'available', messages, matched: messages.length, skipped: 0 });
+const bus = (messages: AgentMessage[]): AgentMessages => ({ schema: 'agent-messages.v1', source: 'available', messages, matched: messages.length, omitted: 0, skipped: 0 });
 const LONG = `${'alpha '.repeat(80)}the Keychain prompt blocked the signing step ${'omega '.repeat(80)}`;
 const parts = (over: Partial<SessionThreadsParts> = {}): SessionThreadsParts => ({
   sessionsRead: true, bus: bus([message('m1', 'RQ-B', 'Please rebase onto master first.')]),
@@ -105,11 +105,21 @@ describe('fleet.session-find.v1', () => {
   it('says what it could not look through, and never reads an unreadable list as nothing found', async () => {
     const down = await find('pass', { bus: null, owner: null, orders: null, activity: new Map([['RQ-A', null]]) });
     expect(down.sources).toEqual({ sessions: 'available', bus: 'unavailable', owner: 'unavailable', orders: 'unavailable' });
-    expect(down.gaps).toEqual([LEADER_GAP, 'Bus messages not searched: the agent bus could not be read.', 'Messages from Mason not searched: the Leader inbox could not be read.',
+    expect(down.gaps).toEqual([LEADER_GAP, 'Bus messages not searched: the agent bus could not be read.', 'Messages from the owner not searched: the Leader inbox could not be read.',
       'Routing not searched: the order trace could not be read.', 'Some sessions\' recorded steps not searched: their activity could not be read.']);
     expect((await find('a')).gaps).toEqual([LEADER_GAP, 'Nothing to search for: give at least one word of two characters or more.']);
     const unread = buildSessionFind(buildLiveSessions(null, NOW), { sessionsRead: false, bus: null, activity: new Map() }, ['pass'], NOW);
     expect(unread).toMatchObject({ results: [], counts: { sessions: 0, searched: 0, found: 0 }, sources: { sessions: 'unavailable' }, gaps: ['Sessions unknown: the session list could not be read.'] });
+    // A tail-truncated order trace is degraded coverage, not unreadable: routing
+    // is still searched and the bound is named as a gap, never "not searched".
+    const windowed = await find('pass', { orders: {
+      v: 1, generatedAt: ago(0),
+      sources: { inbox: 'degraded', prompts: 'healthy', publishes: 'healthy', queue: 'healthy' },
+      inboxTailTruncated: true, orders: [],
+    } });
+    expect(windowed.sources.orders).toBe('available');
+    expect(windowed.gaps).toContain('Routing may be incomplete: the order trace covered only the recent inbox tail.');
+    expect(windowed.gaps).not.toContain('Routing not searched: the order trace could not be read.');
     const crowd = Array.from({ length: FIND_SESSIONS_MAX + 2 }, (_, n) => session(`RQ-N${n}`));
     const capped = buildSessionFind(await liveList(crowd), { sessionsRead: true, bus: bus([]), activity: new Map() }, ['rq-n1'], NOW);
     expect(capped.counts).toMatchObject({ sessions: FIND_SESSIONS_MAX + 3, searched: FIND_SESSIONS_MAX });
@@ -133,7 +143,7 @@ describe('the reader', () => {
     readOwner: vi.fn(async () => ({ sourceState: 'healthy' as const, entries: [] })),
     readReplies: vi.fn(async () => ({ schema: 'leader.replies.v1' as const, version: 1 as const, sourceState: 'healthy' as const, entries: [], replies: [] })),
     readOrders: vi.fn(async () => { throw new Error('no trace'); }), readControls: vi.fn(async () => []),
-    readOutput: vi.fn(async (job: string): Promise<SessionThreadOutputRead> => ({ source: 'healthy', truncated: false, lines: [`${job} wrote: compiling the sidecar`] } as SessionThreadOutputRead)),
+    readOutput: vi.fn(async (job: string): Promise<SessionThreadOutputRead> => ({ source: 'live', truncated: false, lines: [`${job} wrote: compiling the sidecar`] })),
   });
 
   it('reads the end of every job log, not only a running session\'s as the short threads do, and searches it', async () => {
@@ -229,6 +239,26 @@ describe('phm sessions find', () => {
     expect(JSON.parse(json.out)).toMatchObject({ schema: 'fleet.session-find.v1', words: ['keychain', 'prompt'], results: [{ session: { id: 'RQ-A' } }] });
     vi.restoreAllMocks();
     expect((await run(['nowhere'])).code).toBe(0);
+  });
+
+  it('the CLI --frame prints the matches as a bounded untrusted block and carries it as framed in JSON', async () => {
+    const text = await run(['rebase', '--frame', 'claude']);
+    expect(text.code).toBe(0);
+    expect(text.out).toContain('BEGIN UNTRUSTED AGENT SESSION TRANSCRIPT');
+    expect(text.out).toContain('END UNTRUSTED AGENT SESSION TRANSCRIPT');
+    expect(text.out).toContain('holds "rebase"');
+    vi.restoreAllMocks();
+    const json = await run(['rebase', '--frame', 'grok', '--json']);
+    expect(json.code).toBe(0);
+    expect(JSON.parse(json.out)).toMatchObject({ schema: 'fleet.session-find.v1', framed: expect.stringContaining('BEGIN UNTRUSTED AGENT SESSION TRANSCRIPT') });
+    vi.restoreAllMocks();
+    // Unknown cli names, repeats and a missing value are usage errors before any read.
+    for (const args of [['rebase', '--frame', 'gemini'], ['rebase', '--frame', 'claude', '--frame', 'grok'], ['rebase', '--frame']]) {
+      vi.restoreAllMocks();
+      const read = vi.fn();
+      expect([args, (await run(args, read as never)).code]).toEqual([args, 2]);
+      expect(read).not.toHaveBeenCalled();
+    }
   });
 
   it('exits 2 for bad usage and 1 when sessions cannot be read', async () => {

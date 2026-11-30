@@ -1,24 +1,38 @@
 # Channels CLI
 
 `phm channels` is the one path to bring a channel up (`add`) and read its state
-(`status`). The six kinds are `INBOUND_CHANNELS`: email, telegram, mobile,
-desktop, page, cli.
+(`status`). The seven kinds are `INBOUND_CHANNELS`: email, telegram, imessage,
+mobile, desktop, page, cli.
 
 ## Safety
 
 - `add` writes configuration only: `comms.*` in `~/.ashlr/config.json` for
   telegram, `queue/email-drop.json` for email. It starts no transport, pairs
-  nothing, and polls nothing.
+  nothing, and polls nothing. `add imessage` refuses: iMessage setup needs
+  `phm imessage doctor`, `comms.imessageHandle`, and macOS Full Disk Access —
+  none of which a config write can grant.
 - Credentials never move. Telegram reads `TELEGRAM_BOT_TOKEN` or
   `comms.telegram.botToken`; email reads `PHANTOM_OPERATOR_SECRET` or
   `~/.ashlr/comms/operator-secret`. `add` accepts no token argument, stores no
   secret, and prints no secret value — custody fields report `environment`,
   `config`, `file`, `none-needed`, or `missing`.
 - `status` is read-only. Counts are measured (`received` from the bounded inbox
-  tail, `pendingOutbound` from the Leader thread index or the email outbox) and
-  `paired` comes from the channel's pairing record (`queue/telegram-pair.json`,
-  `queue/email-paired.json`); a missing store is a measured unpaired/zero, and
-  a source that cannot be read reports `unknown`, never a fabricated number.
+  tail, `pendingOutbound` from the Leader thread index, the email outbox, or
+  the `imessage.teammate-tasks.v1` ledger's queued/sending rows) and `paired`
+  comes from the channel's pairing record (`queue/telegram-pair.json`,
+  `queue/email-paired.json`, or the `comms.imessageAllow`/`imessageHandle`
+  allowlist); a missing store is a measured unpaired/zero, and a source that
+  cannot be read reports `unknown`, never a fabricated number. When the inbox
+  file exceeds the bounded tail, the report carries `inboxTailTruncated: true`
+  and every `received` is a proven floor of the observed window — the CLI
+  table marks it `≥n` — while `lastSeenAt` stays exact because the tail always
+  holds the newest entries. The `imessage`
+  row's `ready` additionally requires a readable chat.db at
+  `~/Library/Messages/chat.db` under the reported home. The email row's
+  `ready` is also false while the saved `queue/email-drop.json` sets
+  `enabled:false` — the pause `phm comms cycle` and `phm comms email-cycle`
+  honor — and the row then carries `paused: true` plus the resume step as
+  `next`, so a paused channel never reports ready or `connected`.
 - `cli`, `desktop`, and `page` are built in — `add` writes nothing and reports
   the existing path. `mobile` points at the `~/.ashlr/verse-remote.json`
   gateway file; it is never written by this command.

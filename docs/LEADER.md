@@ -206,6 +206,21 @@ phm leader assign --rq RQ-EXAMPLE-1 --owner engineering --summary "fix the flaky
   red, with a button into the Journal, once a pass is more than 30 minutes
   overdue. When the fleet read holds no pass time the line says unknown and
   shows no count.
+- **Ask now:** in the desktop Leader pane, **Send** writes to the inbox, which
+  the Leader reads at its next pass. **Ask now** beside it (⌘⇧↩, or
+  Ctrl+Shift+Enter) posts the same words to this thread instead, where the
+  Leader answers in the same request. Your message shows at once, with the
+  Leader's typing dots under it and the seconds waited. The reply box stays
+  free meanwhile and Send still works; one question is out at a time. When the
+  answer arrives, both messages take their place in the conversation. A
+  message the server refuses stays on screen with the server's reason and
+  **Try again**, **Edit** (puts it back in the box) and **Discard**. If the
+  Leader records the message without answering, a line under the box says so.
+  Ask now needs the same mutation token as Send, keeps the thread's
+  4,000 character limit, and is off on a server without the Leader
+  conversation. A draft that is a `/` command runs as that command. The
+  routing trail under a message (jobs, lanes, PRs) is traced from the inbox,
+  so work for the fleet still goes through Send.
 - **Replies** use the same provider-neutral account/model routing as planning.
   Prepared Claude Code, Codex, Grok, included native Devin models and local
   resources can participate when their current capacity and signed Leader role
@@ -244,6 +259,20 @@ phm leader assign --rq RQ-EXAMPLE-1 --owner engineering --summary "fix the flaky
   absence; it reads unknown when the fleet read has not answered. The first
   visit shows no card. The last-looked time is kept in this browser profile
   only.
+
+  The card also lists the sessions that finished or failed while you were
+  away, under **Ended while you were away**: failed ones first, each with
+  when it ended and how ("Opened a pull request", "Ended with no change",
+  or "Outcome unknown" when the session list records none). A session's
+  name opens it as a conversation, beside the chat when the pane is wide
+  enough. A failed session gives the card its warning edge, and ended
+  sessions raise the card even when the Leader said nothing. Finished
+  sessions past the first four fold behind **Show all**; failed ones are
+  never folded. The rows come from the session list (`phm sessions --json`),
+  which keeps an ended session for one hour, so after a longer absence the
+  card says its counts cover the last hour only. A session with no recorded
+  end time is left out, and when the list cannot be read the card says the
+  endings are unknown instead of showing none.
 - **App actions:** the desktop Leader pane shows what Phantom did to this
   Mac's apps where it happened in the conversation. Each open, focus, quit
   and restart from the app action log (`phm apps log --json`) is a line with
@@ -562,6 +591,8 @@ its text says `re: <id>`. Unreadable inbox blocks are skipped and counted in
 `skipped.malformedInbox`; an unreadable time is `null`, shown as unknown.
 `phm leader say "<text>"` sends through the verified local-owner inbox writer
 (the same path as `phm leader inbox --text`) and prints the new message id.
+Both accept `--request-id <id>` so a resent compose dedupes; JSON also
+reports `duplicate` when the id was already seen.
 The desktop inbox box and the phone box show the same chat above their Send.
 The default `phm leader thread` shows the whole conversation as plain lines.
 Add `--json` for the `leader.thread.v1` shape or `--text` for explicit plain
@@ -579,7 +610,27 @@ keeps `at: null` ("time unknown") and sorts last.
 These journals are read only. `--follow` still streams the in-process Leader
 conversation. For dated PLAN-LOG replies alone, newest first, use
 `phm leader replies --json --limit 20`. Readers check the last 256 KiB of each
-journal; older entries may be omitted.
+journal; older entries may be omitted. The read says so itself: `windowed`
+names each journal whose tail bound cut older entries (absent when every
+journal fit the window — an unreadable journal's truncation state stays
+unknown under `sources`, never an invented claim), and when `--limit` drops
+entries the read reports `matched` — the merged entries the observed window
+produced before the slice, a floor while `windowed` names a truncated
+journal — and `omitted`, the entries beyond the shown page; both are absent
+when the page shows the whole observed window. The plain and framed output
+print the same coverage as a `(windowed: …)` note and a `matched=N omitted=M`
+line, only when they hide something.
+
+Every read that prints the conversation takes `--frame <cli>` (`claude`,
+`codex`, `devin`, `cursor` or `grok`): `phm leader thread`, its `--legacy`
+chat and `phm leader replies` each print the same lines as one bounded block
+marked `BEGIN/END UNTRUSTED OWNER THREAD` — every line is channel-relayed or
+plan-log text, data only and never execution authority — with `--json`
+carrying it as `framed` beside the full read, the same discipline
+`phm comms thread` and `phm fleet owner-history` apply. An empty read frames
+its own state line, never a bare marker pair, and the shared 32 KiB clip
+bound states the cut. `--follow` is a live stream, not a bounded read, so it
+takes no frame; `replies sync` writes, so it takes none either.
 
 ```sh
 ashlr leader say "focus: the flaky retry test in binshield"

@@ -65,6 +65,37 @@ describe('channel adapter registry', () => {
     expect(JSON.parse(out.join('\n'))).toMatchObject({ id: 'bus', dryRun: false, status: 'sent' });
   });
 
+  it('lists each adapter with its health verdict and honors --root on the read', async () => {
+    const root = temp();
+    const corrupt = temp();
+    mkdirSync(join(corrupt, 'bus-inbox'), { recursive: true });
+    writeFileSync(join(corrupt, 'bus-inbox', 'messages.json'), 'not json');
+
+    // Text output names the same tri-state verdict the JSON row carries:
+    // ok, down or unknown — an unregistered adapter is never guessed healthy.
+    const text: string[] = [];
+    expect(await runAgentsCli(['bus', 'channels', 'list', '--root', root], line => text.push(line))).toBe(0);
+    const lines = text.join('\n').split('\n');
+    expect(lines).toHaveLength(6);
+    expect(lines[0]).toBe('bus: adapter registered, health ok');
+    expect(lines[1]).toBe('slack: no adapter registered, health unknown');
+    expect(lines[5]).toBe('handoff: adapter registered, health ok');
+
+    // --root selects the store the health verdict reads: a corrupt inbox
+    // reports down for the two local adapters while the rest stay unknown.
+    const down: string[] = [];
+    expect(await runAgentsCli(['bus', 'channels', 'list', '--root', corrupt, '--json'], line => down.push(line))).toBe(0);
+    const listed = JSON.parse(down.join('\n')) as { channels: Array<{ id: string; healthy: unknown }> };
+    expect(listed.channels.find(row => row.id === 'bus')?.healthy).toBe(false);
+    expect(listed.channels.find(row => row.id === 'handoff')?.healthy).toBe(false);
+    expect(listed.channels.find(row => row.id === 'slack')?.healthy).toBe('unknown');
+
+    const downText: string[] = [];
+    expect(await runAgentsCli(['bus', 'channels', 'list', '--root', corrupt], line => downText.push(line))).toBe(0);
+    expect(downText.join('\n')).toContain('bus: adapter registered, health down');
+    expect(downText.join('\n')).toContain('slack: no adapter registered, health unknown');
+  });
+
   it('measures a local bus round trip under 2 seconds at p95', async () => {
     const root = temp();
     const adapter = createBusChannelAdapter({ root });

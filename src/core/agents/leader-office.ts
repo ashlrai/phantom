@@ -33,6 +33,7 @@ import {
   acquireWorkClaim,
   buildContextBrief,
   releaseWorkClaim,
+  worldBriefBottlenecks,
   type OpenWorkPull,
   type WorkHolder,
 } from './work-visibility.js';
@@ -388,6 +389,7 @@ async function look(deps: LeaderOfficeDeps, now: number): Promise<{ world: Leade
       world: model,
       claims: claims.claims,
       pulls: deps.pulls ?? [],
+      bottlenecks: worldBriefBottlenecks(model),
     });
     return {
       model,

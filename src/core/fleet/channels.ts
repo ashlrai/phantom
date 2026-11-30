@@ -1,5 +1,5 @@
 /**
- * `phm channels` — the six inbound channel kinds: what is configured, where the
+ * `phm channels` — the inbound channel kinds: what is configured, where the
  * credential lives, and how much each has carried.
  *
  * `add` writes configuration only. It never accepts, stores, or prints a
@@ -19,6 +19,8 @@ import {
   writeEmailDropConfig,
   type EmailDropConfig,
 } from '../comms/email-drop-config.js';
+import { commsEnabled, imessageAllowlist, probeChatDb } from '../integrations/imessage.js';
+import { listTeammateTasks } from '../comms/imessage-teammate-tasks.js';
 import { readPrivateFileCapped } from '../verse/preferences.js';
 import { INBOUND_CHANNELS, type InboundChannel } from './channel-envelope.js';
 import { readInboxEntries } from './mason-inbox.js';
@@ -35,7 +37,7 @@ export interface ChannelStatusRow {
   credential: ChannelCredential;
   /** Verified-sender pairing state; 'unknown' when the pairing store cannot be read; null when the channel has no pairing step. */
   paired: boolean | 'unknown' | null;
-  /** Inbox entries attributed to the channel (bounded tail — same read as `phm comms inbox read`). */
+  /** Inbox entries attributed to the channel (bounded tail — same read as `phm comms inbox read`); a proven floor of the observed window while the status's `inboxTailTruncated` is set, never a complete total. */
   received: CountOrUnknown;
   /** `at` string of the newest attributed entry; null when none; 'unknown' when unreadable. */
   lastSeenAt: string | null | 'unknown';
@@ -43,6 +45,8 @@ export interface ChannelStatusRow {
   pendingOutbound: CountOrUnknown;
   /** True when nothing stands between the channel and its next message. */
   ready: boolean;
+  /** Present only when the channel's own saved config pauses it — email-drop `enabled:false` stops the whole drop pass, so the row stays `configured` but never `ready`. */
+  paused?: boolean;
   /** Plain-language next step when the channel is not ready. */
   next?: string;
 }
@@ -52,6 +56,14 @@ export interface ChannelsStatus {
   at: string;
   /** Health of the shared inbox read every row's counts come from. */
   inbox: 'healthy' | 'missing' | 'degraded';
+  /** Present (true) only when MASON-INBOX.md exceeded the bounded tail read
+   * and older entries were never observed — the same `tailTruncated` signal
+   * `readInboxEntries` reports. Every row's `received` is then a proven
+   * floor of the observed window, not a complete count; `lastSeenAt` stays
+   * exact because the tail always holds the newest entries. Absent means
+   * the whole file fit the window, or the read failed — `inbox` already
+   * reports that. */
+  inboxTailTruncated?: true;
   channels: ChannelStatusRow[];
 }
 
@@ -71,7 +83,11 @@ export interface ChannelsStatusOptions {
 /** Map an inbox `source` label back to its channel kind. */
 export function channelKindForSource(source: string): InboundChannel | 'other' {
   const value = source.trim().toLowerCase();
-  if ((INBOUND_CHANNELS as readonly string[]).includes(value)) return value as InboundChannel;
+  // Channel entries round-trip as `<slug> (<id>)` — the parenthesised id is a
+  // storage artifact, so the exact-kind match runs on the bare slug. Without
+  // this, `imessage (imessage-…)` matched no substring fallback and read 'other'.
+  const slug = value.replace(/\s*\([^)]*\)\s*$/, '');
+  if ((INBOUND_CHANNELS as readonly string[]).includes(slug)) return slug as InboundChannel;
   if (value.includes('telegram')) return 'telegram';
   if (value.includes('mail')) return 'email';
   if (value.includes('mobile') || value.includes('remote') || value.includes('phone')) return 'mobile';
@@ -179,6 +195,23 @@ function emailPendingOutbound(config: EmailDropConfig | undefined): CountOrUnkno
   }
 }
 
+/**
+ * iMessage outbound work still queued: Dot/Instinct teammate tasks reserved
+ * or mid-dispatch in the `imessage.teammate-tasks.v1` ledger — the same read
+ * `phm fleet imessage-tasks list` and the unified inbox's teammate-tasks
+ * source serve. 'pending' tasks were already sent and await the peer's
+ * result, so they are not outbound queue; a missing ledger is a verified
+ * zero and an unreadable or invalid one is 'unknown', never a guessed 0.
+ */
+function imessagePendingOutbound(runsDir: string): CountOrUnknown {
+  try {
+    return listTeammateTasks({ runsDir }).tasks
+      .filter((task) => task.state === 'queued' || task.state === 'sending').length;
+  } catch {
+    return 'unknown';
+  }
+}
+
 const BUILT_IN: ReadonlySet<InboundChannel> = new Set(['cli', 'desktop', 'page']);
 
 export async function buildChannelsStatus(opts: ChannelsStatusOptions = {}): Promise<ChannelsStatus> {
@@ -216,10 +249,26 @@ export async function buildChannelsStatus(opts: ChannelsStatusOptions = {}): Pro
 
   const emailConfig = await readEmailDropConfig(runsDir);
   const emailConfigured = emailConfig.state === 'ok';
+  // `enabled:false` pauses the whole drop pass — inbound and outbound — the
+  // same flag `phm comms cycle` and `phm comms email-cycle` honor, so a
+  // paused channel is configured but carries nothing; reporting it ready
+  // would claim a connected channel (the unified inbox annotates the same
+  // pause on its pending files rather than calling the read degraded).
+  const emailPaused = emailConfigured && emailConfig.config?.enabled === false;
   const emailCred = emailCredential(homeDir, env);
   const emailPairs = emailPairedCount(runsDir);
 
   const mobileConfigured = existsSync(join(homeDir, '.ashlr', 'verse-remote.json'));
+
+  // iMessage is a first-class INBOUND_CHANNELS member: config is
+  // comms.enabled + comms.imessageHandle, verified senders are the
+  // imessageAllow/imessageHandle allowlist, and readiness needs chat.db
+  // readable for intake — probed at the same homeDir-derived path
+  // `phm imessage doctor` checks. No credential exists to custody.
+  const imessageConfigured = commsEnabled(cfg);
+  const imessagePaired = imessageAllowlist(cfg).length > 0;
+  const chatDbState = probeChatDb(join(homeDir, 'Library', 'Messages', 'chat.db'));
+  const imessageReady = imessageConfigured && chatDbState === 'ok';
 
   const rows: ChannelStatusRow[] = [
     {
@@ -245,11 +294,33 @@ export async function buildChannelsStatus(opts: ChannelsStatusOptions = {}): Pro
       received: receivedOf('email'),
       lastSeenAt: lastSeenOf('email'),
       pendingOutbound: emailPendingOutbound(emailConfig.config),
-      ready: emailConfigured,
-      ...(emailConfigured ? {} : {
-        next: emailConfig.state === 'invalid'
-          ? `email-drop config is invalid at ${emailConfig.path}`
-          : 'phm channels add email <inboxDir> --from <address>',
+      ready: emailConfigured && !emailPaused,
+      ...(emailPaused ? { paused: true } : {}),
+      ...(emailConfigured && !emailPaused ? {} : {
+        next: emailPaused
+          ? `the saved email-drop config sets "enabled": false — polling is paused; set "enabled": true in ${emailConfig.path} to resume`
+          : emailConfig.state === 'invalid'
+            ? `email-drop config is invalid at ${emailConfig.path}`
+            : 'phm channels add email <inboxDir> --from <address>',
+      }),
+    },
+    {
+      kind: 'imessage',
+      configured: imessageConfigured,
+      credential: 'none-needed',
+      paired: imessagePaired,
+      received: receivedOf('imessage'),
+      lastSeenAt: lastSeenOf('imessage'),
+      pendingOutbound: imessagePendingOutbound(runsDir),
+      ready: imessageReady,
+      ...(imessageReady ? {} : {
+        next: !imessageConfigured
+          ? 'run `phm imessage doctor`, then set comms.imessageHandle in ~/.ashlr/config.json'
+          : chatDbState === 'blocked_full_disk_access'
+            ? 'grant Full Disk Access to the app running Phantom (System Settings > Privacy & Security > Full Disk Access), then restart it'
+            : process.platform === 'darwin'
+              ? 'chat.db is not readable — Messages must have been used once on this Mac'
+              : 'iMessage intake needs macOS',
       }),
     },
     {
@@ -277,7 +348,11 @@ export async function buildChannelsStatus(opts: ChannelsStatusOptions = {}): Pro
 
   // Keep the documented INBOUND_CHANNELS order.
   rows.sort((a, b) => INBOUND_CHANNELS.indexOf(a.kind) - INBOUND_CHANNELS.indexOf(b.kind));
-  return { v: 1, at: now().toISOString(), inbox: inbox.sourceState, channels: rows };
+  return {
+    v: 1, at: now().toISOString(), inbox: inbox.sourceState,
+    ...(inbox.tailTruncated === true ? { inboxTailTruncated: true as const } : {}),
+    channels: rows,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -391,6 +466,18 @@ export async function addChannel(kind: InboundChannel, input: ChannelAddInput = 
       next: configured
         ? 'the phone gateway is already configured — open /verse/m'
         : 'the phone gateway needs a private ~/.ashlr/verse-remote.json — see docs/REMOTE-PHONE.md',
+    };
+  }
+
+  if (kind === 'imessage') {
+    // iMessage is a real INBOUND_CHANNELS member but its setup is not a
+    // config write this command can complete: it needs the owner's own
+    // handle in comms.imessageHandle, the macOS Full Disk Access and
+    // Automation grants `phm imessage doctor` verifies, and a readable
+    // chat.db. Reporting "built in" here would be a lie.
+    return {
+      ok: false, kind, changed: [], credential: 'none-needed',
+      reason: 'iMessage setup is `phm imessage doctor` plus comms.imessageHandle in ~/.ashlr/config.json and macOS permissions — `phm channels add` cannot grant those',
     };
   }
 

@@ -95,10 +95,10 @@ const STRICT_VERB_PARSER = 'its option parser turns every unrecognized flag, --h
 
 /** Intentionally strict: exit 2 with usage, no side effects (still asserted). */
 const HELP_STRICT_REFUSALS: Record<string, string> = {
-  team: 'the team dispatcher prints its Usage for anything that is not one of its verbs (src/cli/team.ts) and exits 2',
   improve: '`improve` only has the `propose` verb; anything else prints its Usage line and exits 2 (src/cli/improve.ts)',
   'desktop install': 'release installer with an exact grammar; an unrecognized token is a usage error before any download or stage',
   'desktop-update inspect': 'release updater with an exact grammar; an unrecognized token is a usage error before any stage is read',
+  'desktop-update prepare': 'release updater with an exact grammar; an unrecognized token is a usage error before any stage is prepared',
   'desktop-update apply': 'release updater with an exact grammar; an unrecognized token is a usage error before any stage is applied',
   'fleet automerge-canary prepare-shadow': 'auto-merge canary custody verbs accept only their exact flags; anything else prints the canary usage and exits 2',
   'fleet automerge-canary activate-shadow': 'auto-merge canary custody verbs accept only their exact flags; anything else prints the canary usage and exits 2',
@@ -129,10 +129,10 @@ const HELP_STRICT_REFUSALS: Record<string, string> = {
   'channels add': `rejectUnknownOptions in src/cli/args.ts: ${STRICT_VERB_PARSER}`,
   'channels status': `rejectUnknownOptions in src/cli/args.ts: ${STRICT_VERB_PARSER}`,
   'route': '`route` only has the `explain` verb and accepts only --json (src/cli/route.ts); anything else prints the usage line and exits 2',
+  'owner-live': 'the owner-live dispatcher requires one of its status|enable|disable verbs before any flag is accepted (src/cli/index.ts); a bare help flag prints the usage line and exits 2',
   'radar list': 'radar verbs take an exact grammar of only --json (src/cli/radar.ts); anything else prints the usage block and exits 2 before sources load',
   'radar run': 'radar verbs take an exact grammar of only --json (src/cli/radar.ts); anything else prints the usage block and exits 2 before any fetch',
   'radar diff': 'radar verbs take an exact grammar of only --json (src/cli/radar.ts); anything else prints the usage block and exits 2 before snapshots are read',
-  'agents bus': 'runAgentsCli accepts only `bus contract [--json]` (src/cli/agents-bus-contract.ts); anything else prints the contract help and exits 2',
   'capacity publish': '`publish` accepts only --json (src/cli/capacity.ts); anything else prints the usage line and exits 2 before the publisher is built',
 };
 

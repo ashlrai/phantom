@@ -22,8 +22,6 @@ import { resolveNeedsMasonWithInbox } from './needs-mason-relay.js';
 import { readNeedsMasonLedger, type NeedsMasonLedgerItem, type NeedsMasonOptions } from './needs-mason-resolve.js';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { formatAge } from './fleet-view-schemas.js';
-export { formatAge };
 
 export const ASK_KINDS = ['password', '2fa', 'device', 'payment', 'outreach', 'usage', 'approval'] as const;
 export type AskKind = typeof ASK_KINDS[number];
@@ -374,6 +372,13 @@ export function askAnswerText(outcome: AskAnswerResult): string {
   }
 }
 
+export function formatAge(seconds: number | null): string {
+  if (seconds === null) return 'unknown';
+  if (seconds < 90) return `${seconds}s`;
+  if (seconds < 90 * 60) return `${Math.round(seconds / 60)}m`;
+  if (seconds < 36 * 3600) return `${Math.round(seconds / 3600)}h`;
+  return `${Math.round(seconds / 86400)}d`;
+}
 
 export function asksText(list: AsksList): string[] {
   if (list.ledger === 'unavailable') return ['Asks: unknown (the needs-you ledger could not be read).'];

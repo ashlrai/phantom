@@ -8,7 +8,7 @@ import { cmdFleetRouterWeights, FLEET_ROUTER_WEIGHTS_USAGE } from '../src/cli/fl
 import { cmdFleet } from '../src/cli/fleet-entry.js';
 import { FLEET_SUBCOMMAND_LOADERS } from '../src/cli/fleet-subcommand-registry.js';
 import { resolveFleetSubcommand } from '../src/cli/fleet-subcommand-resolve.js';
-import { foldRouterOutcomes, ROUTER_OUTCOME_LEDGER_LIMIT, type RouterOutcome } from '../src/core/router/outcomes.js';
+import { foldRouterOutcomes, readRouterOutcomes, ROUTER_OUTCOME_LEDGER_LIMIT, type RouterOutcome } from '../src/core/router/outcomes.js';
 import { proposeRouterWeights } from '../src/core/router/weight-proposals.js';
 
 // Recovery test for the pure proposal slice of PR #6794 (head f9e484e87ec2d01f155cc280e818d2e98519dbe7).
@@ -202,6 +202,19 @@ describe('insufficient evidence', () => {
 });
 
 describe('isolation between work classes and lanes', () => {
+  it('excludes unknown lane and class placeholders even at the proposal threshold', async () => {
+    writeLedger([
+      ...merged(20, 'unknown', 'code'),
+      ...merged(20, 'alpha', 'UNKNOWN'),
+      ...merged(20, 'alpha', 'code'),
+    ]);
+
+    const { report } = await runJson();
+    expect(report).toMatchObject({ known_outcomes: 20, unclassified_outcomes: 40 });
+    expect(report.proposals).toHaveLength(1);
+    expect(report.proposals[0]).toMatchObject({ work_class: 'code', lane: 'alpha', known_n: 20, status: 'proposed' });
+  });
+
   it('keeps each (work_class, lane) group separate and counts unclassified rows', async () => {
     writeLedger([
       ...merged(20, 'alpha', 'code'), ...merged(19, 'alpha', 'docs'), ...closed(20, 'beta', 'code'),
@@ -574,16 +587,75 @@ describe('outcome-quality evidence', () => {
       // A job that never published likewise never fabricates a duration.
       { job: 'synthetic-pw-open', event: 'finish', ts: new Date(t0).toISOString() },
       event('synthetic-pw-open', 'alpha', 'code', 'MERGED'),
+      { job: 'synthetic-pw-undated', event: 'finish', ts: new Date(t0).toISOString() },
+      { job: 'synthetic-pw-undated', event: 'publish', ts: new Date(t0 + 900_000).toISOString() },
+      { job: 'synthetic-pw-undated', event: 'publish' },
+      event('synthetic-pw-undated', 'alpha', 'code', 'MERGED'),
     ]);
     const { code, report } = await runJson();
     expect(code).toBe(0);
     const p = report.proposals[0];
-    expect(p).toMatchObject({ work_class: 'code', lane: 'alpha', known_n: 22 });
+    expect(p).toMatchObject({ work_class: 'code', lane: 'alpha', known_n: 23 });
     // waits are 30s..600s over the 20 paired jobs -> mean 315s.
     expect(p.evidence.publish_wait_known).toBe(20);
     expect(p.evidence.publish_wait_s_mean).toBe(315);
     const { out } = await run(['--runs-dir', runs]);
     expect(out).toContain('publish_wait_s=315(20)');
+  });
+
+  it('withholds publish timing when a boundary has conflicting timestamp aliases', async () => {
+    const finish = '2026-11-20T00:00:00Z';
+    const publish = '2026-11-20T00:02:00Z';
+    const conflict = '2026-11-20T00:01:00Z';
+    const cases = [
+      { job: 'agree', finishAlias: finish, publishAlias: publish },
+      { job: 'finish-conflict', finishAlias: conflict, publishAlias: publish },
+      { job: 'publish-conflict', finishAlias: finish, publishAlias: conflict },
+    ];
+    writeLedger(cases.flatMap(({ job, finishAlias, publishAlias }) => [
+      { job, event: 'finish', ts: finish, timestamp: finishAlias },
+      { job, outcome: 'PUBLISHED', ts: publish, at: publishAlias },
+      event(job, 'alpha', 'code', 'MERGED'),
+    ]));
+
+    const { code, report } = await runJson();
+    expect(code).toBe(0);
+    expect(report.proposals[0]).toMatchObject({
+      known_n: 3,
+      evidence: { publish_wait_known: 1, publish_wait_s_mean: 120 },
+    });
+  });
+
+  it('withholds CI and publish timings across batch claims, including reward fallback', async () => {
+    const cases = [
+      { job: 'claim-before', ts: '2026-11-19T23:59:00Z' },
+      { job: 'claim-at-start', ts: '2026-11-20T00:00:00Z' },
+      { job: 'claim-inside', ts: '2026-11-20T00:01:00Z' },
+      { job: 'claim-at-end', ts: '2026-11-20T00:02:00Z' },
+      { job: 'claim-undated' },
+      { job: 'claim-after', ts: '2026-11-20T00:03:00Z' },
+    ];
+    writeLedger(cases.flatMap(({ job, ts }) => [
+      { job, event: 'ci_start', ts: '2026-11-20T00:00:00Z' },
+      { job, event: 'finish', ts: '2026-11-20T00:00:00Z' },
+      { job, event: 'batch_claim', ts },
+      { job, event: 'ci_complete', ts: '2026-11-20T00:02:00Z' },
+      { job, event: 'publish', ts: '2026-11-20T00:02:00Z' },
+      event(job, 'alpha', 'code', 'MERGED'),
+    ]));
+    writeRewardSignals(cases.map(({ job }) => rewardRow(job, true, null)));
+
+    const { code, report } = await runJson();
+    expect(code).toBe(0);
+    expect(report.proposals[0]).toMatchObject({
+      known_n: cases.length,
+      evidence: {
+        ci_wall_known: 2,
+        ci_wall_s_mean: 120,
+        publish_wait_known: 2,
+        publish_wait_s_mean: 120,
+      },
+    });
   });
 
   it('folds dispatch lane overrides into group evidence with reason tallies', async () => {
@@ -1957,6 +2029,30 @@ describe('merge-queue evidence', () => {
 });
 
 describe('reward-signal evidence', () => {
+  it('withholds a reward from another repository and accepts compatible legacy labels', async () => {
+    const labels = ['another-owner/phantom', 'ashlrai/lexicon', 'AshlrAI/Phantom', 'phantom', null];
+    writeLedger(labels.map((repo, index) => event(`reward-repo-${index}`, 'alpha', 'code', 'VERIFIED', { repo })));
+    writeRewardSignals(labels.map((_, index) => ({
+      ...rewardRow(`reward-repo-${index}`, true, 2),
+      cost: { pctUsedDelta: 2, costUsd: 3 },
+    })));
+
+    const read = await readRouterOutcomes({ runsDir: runs, ashlarDir: join(root, 'ashlr'), authorityEvidence: null });
+    expect(read.reward_state).toBe('read');
+    expect(read.outcomes).toHaveLength(labels.length);
+    const outcomes = new Map(read.outcomes.map(outcome => [outcome.job_id, outcome]));
+    for (const index of [0, 1]) {
+      expect(outcomes.get(`reward-repo-${index}`)).toMatchObject({
+        repo: labels[index], merged: null, ttm_s: null, ci_wall_s: null, cost_usd: null, pool_pct_used: null,
+      });
+    }
+    for (const index of [2, 3, 4]) {
+      expect(outcomes.get(`reward-repo-${index}`)).toMatchObject({
+        repo: labels[index] ?? 'ashlrai/phantom', merged: true, ttm_s: 3600, ci_wall_s: 600, cost_usd: 3, pool_pct_used: 2,
+      });
+    }
+  });
+
   it('lets reward rows resolve merge verdicts the jobs window dropped and supplies pool_pct_used', async () => {
     // 15 jobs-ledger merges plus 5 jobs whose terminal verdicts only the
     // reward substrate still records — the retained jobs tail dropped
