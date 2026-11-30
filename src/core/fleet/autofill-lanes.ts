@@ -15,7 +15,7 @@ export interface LaneFacts {
   running: number | null;
   /** Slot target; null when unknown. */
   target: number | null;
-  /** READY rows routed to this lane; null when unknown. */
+  /** READY rows the market routes to this lane (resolved hint, not the dispatcher's lane column); null when the queue read cannot account for them. */
   queued: number | null;
   held: boolean;
   /** Share of the pool still unspent (0-100); null when no budget reading exists. */
