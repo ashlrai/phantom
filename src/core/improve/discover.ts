@@ -3149,6 +3149,24 @@
  *     reader anywhere in src/; items emit only for the fleet's own
  *     repository since the snapshot describes this install's
  *     dispatcher;
+ *   - the local fleet's own observation snapshot: the
+ *     ~/.ashlr/local-fleet/snapshot.json LocalFleetSnapshotV1 document
+ *     LocalFleetMonitor.publish rewrites every daemon tick while
+ *     daemon.localFleet.enabled is on — the serving runtime's capacity
+ *     verdict, slot utilisation, in-flight and queued agents, the
+ *     bounded recent-completion tail, the monitor's health verdict and
+ *     since-start totals (localFleetBacklogItems below). Until now the
+ *     file's only readers were the web cockpit's control API and
+ *     LocalRuntimePanel — a current-state render, never work — and the
+ *     local fleet writes no jobs.jsonl rows, so its per-turn outcomes
+ *     lived nowhere the improvement loop could see; a runtime-down
+ *     health verdict, an unreadable snapshot, and an intermittent
+ *     failed/timeout rate over the bounded recent tail that never
+ *     trips the consecutive-failure streak never became items. Missing
+ *     and stale reads are measured absence (never enabled, or
+ *     daemon-liveness evidence owned elsewhere), and items emit only
+ *     for the fleet's own repository since the snapshot describes this
+ *     install's local dispatch runtime;
  *   - the node-capacity sampler ledger's recurring host and dispatch
  *     verdicts: the `ashlr.node-capacity/v1` rows the pinned
  *     ai.ashlr.node-capacity-sampler launchd job appends to
@@ -3491,6 +3509,7 @@ import type { Proposal } from './loop.js';
 import { nightlyLearningBacklogItems } from './nightly-backlog.js';
 import { fleetPolicyBacklogItems } from './policy-backlog.js';
 import { localGateBacklogItems } from './gate-backlog.js';
+import { localFleetBacklogItems } from './local-fleet-backlog.js';
 import { cosReconcileBacklogItems } from './cos-reconcile-backlog.js';
 import { passkAlertBacklogItems } from './passk-backlog.js';
 import { evalPasskBacklogItems } from './eval-passk-backlog.js';
@@ -7745,6 +7764,27 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // fleet's own repository inherits the item since the snapshot
   // describes this install's dispatcher.
   await feed('processSnapshotBacklogItems', () => processSnapshotBacklogItems({ repo }));
+
+  // Local fleet observation snapshot (~/.ashlr/local-fleet/snapshot.json
+  // under the OS home): while daemon.localFleet.enabled is on, every
+  // daemon tick projects the local fleet's own record — the serving
+  // runtime's capacity verdict, slot utilisation, in-flight and queued
+  // agents, the bounded recent-completion tail, the monitor's health
+  // verdict and since-start totals — through LocalFleetMonitor.publish.
+  // Until now the file's only readers were the web cockpit's control API
+  // and LocalRuntimePanel — a current-state render, never work — and the
+  // local fleet writes no jobs.jsonl rows, so its per-turn outcomes lived
+  // nowhere the improvement loop could see. A runtime-down health verdict
+  // (the monitor's own ≥2-consecutive-failure park), an unreadable
+  // snapshot, and an intermittent failed/timeout rate over the bounded
+  // recent tail that never trips the consecutive streak never became
+  // items. localFleetBacklogItems emits on a fresh enabled snapshot's
+  // runtime-down verdict or ≥50% adverse rate over ≥8 dispatched turns,
+  // plus the unreadable freshness state; missing and stale are measured
+  // absence (never enabled, or daemon-liveness evidence owned elsewhere),
+  // and only the fleet's own repository inherits the items since the
+  // snapshot describes this install's local dispatch runtime.
+  await feed('localFleetBacklogItems', () => localFleetBacklogItems({ repo }));
 
   // Node-capacity sampler ledger (<runs>/ledger/node-capacity.jsonl):
   // the pinned ai.ashlr.node-capacity-sampler launchd job appends one
