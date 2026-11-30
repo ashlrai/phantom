@@ -263,16 +263,18 @@ export async function readLeaderBoard(opts: { runsDir?: string } = {}): Promise<
   }
 }
 
-/** The prior conflict history on disk — validated, never trusted past shape and bound. */
+/** Recover distinct prior observations that strictly precede this tick. */
 function previousHistory(board: LeaderBoardV1 | null, nowMs: number): LeaderBoardConflictSample[] {
   if (!board || !Array.isArray(board.conflictingPrs?.history)) return [];
   const byTime = new Map<number, LeaderBoardConflictSample>();
   for (const sample of board.conflictingPrs.history) {
-    if (!sample || typeof sample.at !== 'string' || !Number.isSafeInteger(sample.count) || sample.count < 0) continue;
-    const at = Date.parse(sample.at);
-    if (Number.isFinite(at) && at <= nowMs) byTime.set(at, sample);
+    if (sample === null || typeof sample !== 'object' || typeof sample.at !== 'string'
+      || !Number.isSafeInteger(sample.count) || sample.count < 0) continue;
+    const timestamp = Date.parse(sample.at);
+    if (Number.isFinite(timestamp) && timestamp < nowMs) byTime.set(timestamp, sample);
   }
-  return [...byTime.entries()].sort(([a], [b]) => a - b).slice(-MAX_HISTORY).map(([, sample]) => sample);
+  return [...byTime.entries()].sort(([a], [b]) => a - b).map(([, sample]) => sample)
+    .slice(-MAX_HISTORY);
 }
 
 // ---------------------------------------------------------------------------
