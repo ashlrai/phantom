@@ -3758,7 +3758,14 @@ separately, so its `holds` cover every declared claim key, queue key
 included: a `job-not-open` or `undeclared-key` refusal already names who
 holds the job's scopes. Each hold is `{claimKey, owner, leaseUntil}`.
 `source` is `missing`, `available` or `unavailable`; an unavailable table
-means holds are unknown, never an empty free set. A feed that cannot be read refuses
+means holds are unknown, never an empty free set. Every outcome the feed
+read produced also carries `skipped` — the tolerant inbox scan's verified
+count of damaged retained rows dropped before projecting, 0 on a clean or
+verified-missing store — so a claim decided on partial coverage (a
+skipped `work.status` could have moved the job out of the open set) says
+how complete its verdict was; a refused feed carries the count its scan
+proved, while an argument rejected before any read or a feed that could
+not be scanned at all carries none. A feed that cannot be read refuses
 rather than claiming against a guessed job. `phm agents bus work claim --job <id> --lease-ms <ms> [--key]
 [--owner] [--id] [--frame <cli>]` prints it, exit 0 acquired, 2 invalid, 1 otherwise.
 `--frame` renders the echoed job ref — the announcement's title, newest
@@ -3785,6 +3792,13 @@ shape plus `attempted` (key-level acquire calls made); `empty` reports
 held the ones whose declared keys are all provably or observably held —
 while `invalid`/`refused`/`unavailable`/`retryable`/`full` stay honest
 failures and a feed that cannot be read never produces a guessed claim.
+Every outcome the candidate scan produced also carries `skipped` —
+required on `acquired`/`empty`, optional on the failure variant and
+present whenever a scan proved a count (ok or refused reads ran) but
+absent when coverage is unknown — the tolerant scan's verified
+damaged-row count, so a picked "next" job or a proven dry well says how
+complete the candidate set was: a skipped `work.post` could have
+announced work the scan never saw.
 `phm agents bus work claim-next [<agent>] --lease-ms <ms> [--owner]
 [--job] [--repo] [--provider] [--tier] [--announcer] [--exclude-announcer]
 [--channel] [--topic] [--with <peer>]
@@ -3819,10 +3833,13 @@ identically on every pass, `empty`/`retryable` keep polling until the
 deadline answers `timeout` or the caller's signal answers `cancelled`, and
 `acquired`/`invalid`/`refused`/`unavailable`/`full` return on the spot —
 an unreadable feed or hold table never becomes a guessed claim. Its
-`BusWorkJobNextWaitResult` is the `claimNextBusWorkJob` union plus bare
+`BusWorkJobNextWaitResult` is the `claimNextBusWorkJob` union plus
 `{status:'timeout'|'cancelled'}`: the last poll's `empty` totals describe
 a moment that has passed, so the wait reports its own end state rather
-than re-serving stale numbers.
+than re-serving stale numbers — `skipped` excepted, since the last
+completed poll's proven damaged-row count is still fact about the store
+when the wait ends and rides `timeout`/`cancelled` whenever a poll
+finished a scan that proved one (absent when no poll did).
 `phm agents bus claim message acquire|renew|release|complete --id <envelope-id>`
 is the same message-id claim journal `fleet bus-claim`/`comms bus claim` drive:
 `acquire` takes `--lease-ms` and `--owner` (default `PHM_AGENT_ID`), the other

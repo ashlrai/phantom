@@ -1484,7 +1484,13 @@ its `holds` cover every declared claim key — a `job-not-open` or
 included.
 `scope.source` is `missing`, `available` or
 `unavailable`; an unreadable table means holds are unknown, never a
-free set. `--frame <cli>` marks the echoed job ref's announcement-authored
+free set. Every outcome the feed read produced also carries `skipped` —
+the same verified damaged-row count the `work feed` summary prints, 0 on
+a clean or verified-missing store — so a claim decided on partial coverage
+(a skipped `work.status` could have moved the job out of the open set)
+says how complete its verdict was; a refused feed carries the count its
+scan proved, while an argument rejected before any read or a feed that
+could not be scanned at all carries none. `--frame <cli>` marks the echoed job ref's announcement-authored
 fields — title, newest status detail and declared dispatch scope/acceptance —
 as the same bounded untrusted block the message-level `work next --frame`
 produces for a claimed receipt: BEGIN/END UNTRUSTED AGENT BUS JOB CLAIM
@@ -1551,13 +1557,21 @@ key-level acquire calls made; `empty` reports the observed
 keyed jobs, held the ones whose declared keys are all provably or
 observably held — and every other status passes the feed or coordination
 store's own state through, so an unreadable feed or hold table never
-produces a guessed claim. `--wait-ms <1..300000>` turns the one-shot claim
+produces a guessed claim. Every outcome the candidate scan produced also
+carries `skipped` — required on `acquired`/`empty`, optional on the
+failure variant and present whenever a scan proved a count but absent
+when coverage is unknown — the tolerant scan's verified damaged-row
+count, so a picked "next" job or a proven dry well says how complete the
+candidate set was: a skipped `work.post` could have announced work the
+scan never saw. `--wait-ms <1..300000>` turns the one-shot claim
 into a bounded wait — the job-level counterpart of `fleet bus-wait-claim`'s
 poll loop and of `work next --wait-ms` on the envelope side: the whole
 `claim-next` scan repeats every interval until a job becomes claimable,
 the deadline answers `timeout`, and SIGINT/SIGTERM answer `cancelled`, so
 work announced mid-wait claims the moment it lands with every filter above
-applied to each poll; `empty` and `retryable` are the only outcomes that
+applied to each poll — the wait's own `timeout`/`cancelled` end states
+carry no work totals but do carry the last completed poll's `skipped`
+when a scan proved one; `empty` and `retryable` are the only outcomes that
 keep polling — `acquired`, `invalid`, `refused`, `unavailable` and `full`
 return on the spot, so an unreadable feed or hold table never becomes a
 guessed claim no matter how long the wait runs. `--frame <cli>` is the
