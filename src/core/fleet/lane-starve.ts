@@ -226,7 +226,7 @@ export function findStarvedLanes(
   const out: StarvedLane[] = [];
   const paused = data.paused === true || (typeof data.paused === 'string' && data.paused.trim().length > 0);
   const admissionClosed = paused || dispatcherAdmissionHeadroom(data.admission, data.last_tick) === 0;
-  const operatorHolds = new Set((market?.hold ?? '').split(/\s+/u).filter(Boolean));
+  const operatorHolds = new Set((market?.hold ?? '').trim().split(/\s+/u).filter(Boolean));
   for (const [lane, value] of Object.entries(data.lanes)) {
     if (!isRecord(value) || !count(value.running) || !count(value.target) || !count(value.queued)) {
       throw new Error('invalid lane');
