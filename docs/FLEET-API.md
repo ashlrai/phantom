@@ -1338,3 +1338,6 @@ Nonces are consumed for dry runs and failed attempts as well as successful
 applies, and survive server restarts. Use a fresh nonce to apply a reviewed dry
 run. `~/.ashlr/wb/audit.jsonl` records timestamps, fixed action names and outcomes;
 request values, capabilities, job IDs, paths and nonces are never recorded.
+`phm improve discover` folds recurring adverse outcomes (`unavailable`,
+`replay`, `refused`) into the self-improvement backlog
+(`src/core/improve/wb-action-audit-backlog.ts`).

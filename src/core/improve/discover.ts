@@ -1215,6 +1215,24 @@
  *     bounds, and items emit only for the fleet's own repository since
  *     the ledger describes this install's comms and carries no repo
  *     column;
+ *   - the desktop workbench action audit's recurring adverse
+ *     outcomes: the {v:1, at, action, outcome} rows audit()
+ *     (src/core/web/wb-action-api.ts) appends on every POST
+ *     /api/wb/v1/action that passes --allow-dispatch and the mutation
+ *     token gate — requests refused earlier write no rows — until now
+ *     read only by the wb-action-api and wb-steer test suites, so a
+ *     workbench action path that kept ending 'unavailable', a client
+ *     that kept replaying consumed nonces, or a caller that kept
+ *     emitting off-contract 'refused' bodies never became work
+ *     (wbActionAuditBacklogItems below). An (action, outcome) cell
+ *     emits at the recurring bars of three in-window adverse rows
+ *     across two distinct UTC days inside the 7-day window — the
+ *     journal records no request id, so rows and days are the honest
+ *     bars — while 'dry-run-attempt', 'apply-attempt' and 'completed'
+ *     stay out as the healthy path, the bounded no-follow tail is
+ *     stated as a lower bound, and items emit only for the fleet's
+ *     own repository since the journal describes this install's
+ *     workbench and carries no repo column;
  *   - the post-run publish journal's recurring adverse cells: the
  *     `POSTRUN_PR <action> <job>` outcome lines contrib/mac/postrun_pr.py
  *     appends to <runs>/dispatchd.log per spawned publish — dispatchd's
@@ -3494,6 +3512,7 @@ import { leaderRepliesBacklogItems } from './leader-replies-backlog.js';
 import { agentDiagnosticsBacklogItems } from './agent-diagnostics-backlog.js';
 import { agentActionsBacklogItems } from './agent-actions-backlog.js';
 import { deliveryReceiptsBacklogItems } from './delivery-receipts-backlog.js';
+import { wbActionAuditBacklogItems } from './wb-action-audit-backlog.js';
 import { postrunBacklogItems } from './postrun-backlog.js';
 import { dispatchdHealthBacklogItems } from './dispatchd-health-backlog.js';
 import { usageLiveAlertsBacklogItems } from './usage-live-alerts-backlog.js';
@@ -5457,6 +5476,23 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // repository inherits the items since the ledger describes this
   // install's comms and carries no repo column.
   await feed('deliveryReceiptsBacklogItems', () => deliveryReceiptsBacklogItems({ repo }));
+
+  // Desktop workbench action audit (~/.ashlr/wb/audit.jsonl): the
+  // {v:1, at, action, outcome} rows audit() appends on every POST
+  // /api/wb/v1/action that passes --allow-dispatch and the mutation
+  // token gate — recurring 'unavailable' endings, 'replay' nonce
+  // refusals and 'refused' bodies become backlog items too. Until now
+  // the journal's only readers were the wb-action-api and wb-steer
+  // test suites, so a workbench action path that kept failing never
+  // became work. The read is a bounded no-follow tail (newest 256 KiB,
+  // newest 500 non-blank lines) with truncation stated as lower
+  // bounds; an (action, outcome) cell emits at three in-window adverse
+  // rows across two distinct UTC days — the journal records no request
+  // id, so rows and days are the honest bars — while 'dry-run-attempt',
+  // 'apply-attempt' and 'completed' count as context only, and only
+  // the fleet's own repository inherits the items since the journal
+  // describes this install's workbench and carries no repo column.
+  await feed('wbActionAuditBacklogItems', () => wbActionAuditBacklogItems({ repo }));
 
   // Post-run publish journal (dispatchd.log's `POSTRUN_PR <action>
   // <job>` lines and dispatchd's `postrun_pr err` spawn failures under
