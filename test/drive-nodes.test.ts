@@ -1432,7 +1432,9 @@ describe('result: read-only owner-scoped outcome', () => {
       // A job carrying work never reads as a connectivity ping.
       expect(out).not.toContain('connectivity ping');
       const lease = `--job task-job --node worker --session ${session} --token ${claim.token} --leader-token ${claim.leaderToken}`;
+      expect(out).toContain('The lease lapses 30 seconds after the last renew');
       expect(out).toContain(`Run: phm node renew ${lease}`);
+      expect(out).toContain(`Keep it alive while you work: phm node renew ${lease} --watch`);
       expect(out).toContain(`Done? Run: phm node complete ${lease} --result <text>`);
       // The hand-back verb is named too: a runner that cannot do the job must
       // not have to discover `release` in the guide while the lease ticks down.
@@ -1462,6 +1464,25 @@ describe('result: read-only owner-scoped outcome', () => {
       // The ping still completes through the same lease verbs as real work.
       expect(out).toContain('Done? Run: phm node complete');
       expect(out).toContain('Cannot run it? Run: phm node release');
+    } finally { vi.restoreAllMocks(); }
+  });
+  it('a json pull names the renew --watch keep-alive as next, and an empty pull does not', async () => {
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      const store = new MemoryStore();
+      const nodes = new DriveNodes(store);
+      const joined = executeNodeFleet('join', ['--node', 'worker', '--owner', 'o'], nodes);
+      const session = String(joined['session']);
+      executeNodeFleet('enqueue', ['--job', 'job', '--owner', 'o'], nodes);
+      expect(await cmdNodeFleet('pull', ['--node', 'worker', '--session', session, '--json'], { store })).toBe(0);
+      const pulled = JSON.parse(lines.at(-1)!) as { pulled: boolean; claim: { jobId: string; token: number; leaderToken: number }; next?: string };
+      expect(pulled.pulled).toBe(true);
+      expect(pulled.next).toBe(`phm node renew --job job --node worker --session ${session}`
+        + ` --token ${pulled.claim.token} --leader-token ${pulled.claim.leaderToken} --watch`);
+      lines.length = 0;
+      expect(await cmdNodeFleet('pull', ['--node', 'worker', '--session', session, '--json'], { store })).toBe(0);
+      expect(JSON.parse(lines.at(-1)!).next).toBeUndefined();
     } finally { vi.restoreAllMocks(); }
   });
 });

@@ -583,7 +583,7 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
     const lease = `--job ${claim.jobId} --node ${claim.nodeId} --session ${claim.session} --token ${claim.token} --leader-token ${claim.leaderToken}`;
     const lines = [
       `Claimed ${claim.jobId}${facts.length ? ` (${facts.join('; ')})` : ''}.`,
-      `Lease token ${claim.token}, leader-token ${claim.leaderToken}; expires ${new Date(claim.expiresAt).toISOString()}. Renew before expiry; pass the token to every effect.`,
+      `Lease token ${claim.token}, leader-token ${claim.leaderToken}; expires ${new Date(claim.expiresAt).toISOString()}. Renew before expiry. The lease lapses 30 seconds after the last renew; pass the token to every effect.`,
     ];
     if (typeof job?.task?.text === 'string' && job.task.text.length) lines.push('', 'Task:', job.task.text);
     // A job with neither embedded task text nor a pack carries no work at
@@ -597,7 +597,10 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
     // depth) must hand the claim back at once instead of stranding it until the
     // lease lapses. --decline stays optional — only a permanent inability bars
     // this session; a temporary one releases plainly and stays retryable.
-    lines.push('', `Run: phm node renew ${lease}`, `Done? Run: phm node complete ${lease} --result <text>`,
+    lines.push('',
+      `Run: phm node renew ${lease}`,
+      `Keep it alive while you work: phm node renew ${lease} --watch`,
+      `Done? Run: phm node complete ${lease} --result <text>`,
       `Cannot run it? Run: phm node release ${lease} (add --decline if this node can never run it)`);
     return lines.join('\n');
   }
@@ -886,6 +889,15 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
     // prints; the enqueue flags already hold --owner, which plan reads. Reply-
     // level like join's `next`, so it rides --json too; the pool path returned
     // to cmdNodePool above.
+    // A claimed job's lease slides 30 s from the last renew. Text output prints
+    // the keep-alive; --json pullers get the same command as `next`, the way
+    // join hands beat keepers theirs. Stays in the CLI layer: runNodeFleet is
+    // shared with the SSH endpoint.
+    if (verb === 'pull' && out['pulled'] === true) {
+      const claim = out['claim'] as { jobId: string; nodeId: string; session: number; token: number; leaderToken: number };
+      out['next'] = `phm node renew --job ${claim.jobId} --node ${claim.nodeId} --session ${claim.session}`
+        + ` --token ${claim.token} --leader-token ${claim.leaderToken} --watch`;
+    }
     if (verb === 'enqueue' && out['enqueued'] === true) {
       try {
         const planned = runNodeFleet('plan', flags, drive, deps.probeAuth ?? probeLocalAuth, { rejoinWatch: true })['routes'] as RouteAssignment[] | undefined;
