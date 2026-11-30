@@ -581,7 +581,16 @@ keeps `at: null` ("time unknown") and sorts last.
 These journals are read only. `--follow` still streams the in-process Leader
 conversation. For dated PLAN-LOG replies alone, newest first, use
 `phm leader replies --json --limit 20`. Readers check the last 256 KiB of each
-journal; older entries may be omitted.
+journal; older entries may be omitted. The read says so itself: `windowed`
+names each journal whose tail bound cut older entries (absent when every
+journal fit the window — an unreadable journal's truncation state stays
+unknown under `sources`, never an invented claim), and when `--limit` drops
+entries the read reports `matched` — the merged entries the observed window
+produced before the slice, a floor while `windowed` names a truncated
+journal — and `omitted`, the entries beyond the shown page; both are absent
+when the page shows the whole observed window. The plain and framed output
+print the same coverage as a `(windowed: …)` note and a `matched=N omitted=M`
+line, only when they hide something.
 
 Every read that prints the conversation takes `--frame <cli>` (`claude`,
 `codex`, `devin`, `cursor` or `grok`): `phm leader thread`, its `--legacy`
