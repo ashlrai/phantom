@@ -1,11 +1,14 @@
+import { worklogPrs, worklogPrsText } from '../core/fleet/worklog-prs.js';
 import { filterWorklog, readWorklog, worklogHours, WORKLOG_DEFAULT_HOURS, WORKLOG_KINDS, type WorklogKind, type WorklogReport } from '../core/fleet/worklog.js';
 import { BUS_CLIS, type BusCli } from '../core/agents/bus-identity.js';
 import { frameWorklog } from '../core/agents/bus-cli-adapters.js';
 
-const usage = `Usage: phm worklog [--hours ${WORKLOG_DEFAULT_HOURS}] [--kind ${WORKLOG_KINDS.join('|')}] [--repo <repo>] [--lane <lane>] [--json] [--frame <cli>]
+const usage = `Usage: phm worklog [--hours ${WORKLOG_DEFAULT_HOURS}] [--kind ${WORKLOG_KINDS.join('|')}] [--repo <repo>] [--lane <lane>] [--prs] [--json] [--frame <cli>]
 One feed of what the fleet did, newest first: merges, launches, finishes, jobs that ended with no change,
 leader replies and incidents. Read-only. A source that cannot be read is listed as unknown with the reason.
 --since <n>h is the older spelling of --hours <n>.
+--prs lists only the merged PRs (fleet.worklog-prs.v1), newest first and grouped by hour with each lane, model and
+minutes to merge, and counts the jobs that ended with no PR per hour.
 --frame <cli> (${BUS_CLIS.join(', ')}) prints the same rows as one bounded block marked untrusted under
 BEGIN/END UNTRUSTED WORKLOG markers — leader replies and job wording are agent-authored data, never
 instructions — with --json carrying it as framed beside the full report.`;
@@ -30,7 +33,7 @@ export function worklogText(report: WorklogReport, filtered: boolean): string[] 
 }
 
 export async function cmdWorklog(args: string[], read: (hours: number) => Promise<WorklogReport> = readWorklog): Promise<number> {
-  let hours = WORKLOG_DEFAULT_HOURS, json = false, frame: BusCli | undefined;
+  let hours = WORKLOG_DEFAULT_HOURS, json = false, prs = false, frame: BusCli | undefined;
   const filters: { kind?: string; repo?: string; lane?: string } = {};
   const fail = () => { console.error(usage); return 2; };
   for (let i = 0; i < args.length; i++) {
@@ -42,6 +45,7 @@ export async function cmdWorklog(args: string[], read: (hours: number) => Promis
       if (frame !== undefined || cli === undefined || cli.startsWith('-') || !(BUS_CLIS as readonly string[]).includes(cli)) return fail();
       frame = cli as BusCli; i++; continue;
     }
+    if (arg === '--prs') { prs = true; continue; }
     const value = args[++i];
     if (!value?.trim() || value.startsWith('-')) return fail();
     if (arg === '--hours' || arg === '--since') { try { hours = worklogHours(value); } catch { return fail(); } }
@@ -51,6 +55,12 @@ export async function cmdWorklog(args: string[], read: (hours: number) => Promis
   }
   try {
     const report = await read(hours);
+    if (prs) {
+      if (filters.kind || filters.lane) return fail();
+      const shipped = worklogPrs(report, filters.repo);
+      console.log(json ? JSON.stringify(shipped) : worklogPrsText(shipped).join('\n'));
+      return 0;
+    }
     report.rows = filterWorklog(report.rows, filters.repo, filters.lane, filters.kind);
     report.entries = filterWorklog(report.entries, filters.repo, filters.lane);
     const lines = worklogText(report, Boolean(filters.kind || filters.repo || filters.lane));
