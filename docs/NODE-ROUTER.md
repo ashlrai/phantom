@@ -490,8 +490,11 @@ the median accepted claim-to-completion duration over 24 hours. A sample
 requires the execution host recorded at claim time because worker IDs can
 move between hosts.
 A producer withdrawal is a fence,
-not an execution, and adds no sample. Missing latency uses the mean of
-measured host medians (equal weights when none exist). Unknown duration is never
+not an execution, and adds no sample. For each job, missing latency uses the
+mean of positive measured medians from hosts with at least one worker eligible
+for that job and slots left after earlier assignments. Each eligible host
+contributes once. Without a positive measured median, hosts with missing
+latency receive equal latency weights. Unknown duration is never
 reported as zero. Among eligible workers on the same host, placement prefers
 the worker with fewer active claims and assignments already reserved in the
 current plan. Remaining ties use node ID. Owner, capability, local-auth and

@@ -240,8 +240,6 @@ function authFix(job: QueueJobV1, nodes: NodeRecord[], state: NodesState): strin
 export function planRoutes(state: NodesState, now: number, owner?: string): RouteAssignment[] {
   const capacity = nodeCapacityView(state, now);
   const hosts = new Map(capacity.flatMap(h => h.nodeIds.map(id => [id, h] as const)));
-  const measuredLatency = capacity.map(h => h.latency.medianMs).filter((n): n is number => n !== null && n > 0);
-  const neutralLatency = measuredLatency.length ? measuredLatency.reduce((a, b) => a + b, 0) / measuredLatency.length : 1;
   const reserved = new Map<string, number>();
   const nodes = liveNodes(state, now).sort((a, b) => (a.nodeId < b.nodeId ? -1 : 1));
   const load = new Map(nodes.map(n => [n.nodeId, (n.usage ?? 0) + CLAIM_LOAD * activeClaims(state, n, now)]));
@@ -279,9 +277,7 @@ export function planRoutes(state: NodesState, now: number, owner?: string): Rout
     const reasons = new Map<string, number>();
     const capacityBlocks = new Set<CapacityBlock>();
     const heldWhys = new Set<string>();
-    let best: NodeRecord | null = null;
-    let bestScore = Number.NEGATIVE_INFINITY;
-    let bestProtected = false;
+    const candidates: NodeRecord[] = [];
     for (const node of nodes) {
       const why = shortfall(node, job);
       if (why) { reasons.set(why.split(':')[0]!, 1); continue; }
@@ -318,6 +314,19 @@ export function planRoutes(state: NodesState, now: number, owner?: string): Rout
         else capacityBlocks.add('full');
         continue;
       }
+      candidates.push(node);
+    }
+    // Missing latency is the mean of positive medians on hosts that can take
+    // this job with slots left. A held or incompatible host does not pull the
+    // fallback toward its own duration. Each host contributes once.
+    const candidateHosts = new Set(state.pool ? candidates.map(node => hosts.get(node.nodeId)!) : []);
+    const measuredLatency = [...candidateHosts].map(h => h.latency.medianMs).filter((n): n is number => n !== null && n > 0);
+    const neutralLatency = measuredLatency.length ? measuredLatency.reduce((a, b) => a + b, 0) / measuredLatency.length : 1;
+    let best: NodeRecord | null = null;
+    let bestScore = Number.NEGATIVE_INFINITY;
+    let bestProtected = false;
+    for (const node of candidates) {
+      const host = hosts.get(node.nodeId);
       const room = state.pool && host ? (host.freeSlots ?? 0) - (reserved.get(host.hostId) ?? 0) : 0;
       // Prefer a host that is not the only place a not-yet-placed job can run.
       // When every candidate is protected, the job is still placed.
