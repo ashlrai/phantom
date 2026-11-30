@@ -62,7 +62,7 @@ export interface OwnerPairStatusV1 {
    * unknown — never reported as 'not-paired'. A bound owner still reads
    * 'paired' because the binding lives in agent-network.toml, not here. */
   state: 'not-paired' | 'waiting' | 'paired' | 'unknown';
-  /** One plain line: "not paired", "waiting for YES (sent to N)", "paired (**ab)" or "pairing state unreadable". */
+  /** One plain line: "not paired", "not paired (invitation expired)", "waiting for YES (sent to N)", "paired (**ab)" or "pairing state unreadable". */
   line: string;
   since?: string;
   /** How many own handles the pairing text went to (waiting only). */
@@ -203,7 +203,7 @@ function writeNetwork(configDir: string, edit: (text: string, section: Section) 
 
 const boundHandle = (configDir: string): string | undefined => loadOwnerThreadSettings(configDir).owners.imessage;
 
-export function readOwnerPairStatus(configDir: string): OwnerPairStatusV1 {
+export function readOwnerPairStatus(configDir: string, now: number = Date.now()): OwnerPairStatusV1 {
   const bound = boundHandle(configDir);
   if (bound) {
     const confirmed = readCommsLimits(configDir).state === 'confirmed';
@@ -214,6 +214,7 @@ export function readOwnerPairStatus(configDir: string): OwnerPairStatusV1 {
     return { schema: 'owner-pair.status.v1', state: 'unknown', line: 'pairing state unreadable' };
   }
   const { pending, autoUnanswered } = read.state;
+  if (pending && pending.expiresAt <= now) return { schema: 'owner-pair.status.v1', state: 'not-paired', line: 'not paired (invitation expired)' };
   if (pending) return { schema: 'owner-pair.status.v1', state: 'waiting', line: `waiting for YES (sent to ${pending.handles.length})`, since: new Date(pending.startedAt).toISOString(), sent: pending.handles.length };
   return { schema: 'owner-pair.status.v1', state: 'not-paired',
     line: autoUnanswered >= PAIR_AUTO_MAX_UNANSWERED ? `not paired (automatic invitations stopped after ${PAIR_AUTO_MAX_UNANSWERED} unanswered; run phm owner pair imessage)` : 'not paired' };
