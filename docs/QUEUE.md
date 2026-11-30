@@ -1592,7 +1592,11 @@ Run `phm fleet supply --lane codex-personal --n 5 --json` from the Phantom
 checkout. It suggests READY lines from open TODO issues, issues carrying the
 project's community starter-queue labels (`good first issue`, `help wanted` —
 the maintainer-applied marks CONTRIBUTING.md names for new contributors),
-unchecked root `ROADMAP.md` items and `// TODO(owner)` source comments. It reads
+unchecked root `ROADMAP.md` items and `// TODO(owner)` source comments. The
+checkout-local sources resolve the `@ashlr/phantom` checkout containing the
+working directory — a subdirectory of the checkout works the same — and report
+`unknown` outside one, so a foreign repository's files are never emitted as
+`repo=phantom` work. It reads
 `queue/router-queue.md` under the resolved runs dir (`ASHLR_RUNS_DIR`, else
 `~/.ashlr-runs`) to skip matching title hashes; it does
 not add lines to the queue — the text report names that same

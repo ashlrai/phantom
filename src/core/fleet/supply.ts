@@ -1,11 +1,41 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readdir, readFile } from 'node:fs/promises';
-import { join, relative } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
 import { promisify } from 'node:util';
 
 export interface SupplyCandidate { title: string; source: string }
 export type SupplySource = { status: 'ok' | 'unknown'; count: number | null };
+
+/** The published package name that identifies a phantom checkout. */
+const PHANTOM_PACKAGE_NAME = '@ashlr/phantom';
+/** Defensive bound on the ancestor walk; real checkouts sit far shallower. */
+const CHECKOUT_MAX_DEPTH = 64;
+
+/**
+ * The phantom checkout containing `startDir`: the nearest ancestor directory
+ * whose package.json names @ashlr/phantom. Nested packages inside the repo
+ * (desktop/, src/raycast/, test fixtures) carry their own package names and
+ * are walked past, so running from a subdirectory still resolves the checkout.
+ * A foreign repository's checkout — or no checkout at all — yields null:
+ * supply's emitted lines are stamped repo=phantom, so its checkout-local
+ * sources must never read another project's ROADMAP.md or src/ tree.
+ */
+export async function phantomCheckoutRoot(startDir: string): Promise<string | null> {
+  let dir = resolve(startDir);
+  for (let depth = 0; depth < CHECKOUT_MAX_DEPTH; depth++) {
+    try {
+      const pkg: unknown = JSON.parse(await readFile(join(dir, 'package.json'), 'utf8'));
+      if (pkg !== null && typeof pkg === 'object' && !Array.isArray(pkg) &&
+          (pkg as Record<string, unknown>)['name'] === PHANTOM_PACKAGE_NAME) return dir;
+    } catch { /* no readable package.json at this level — keep walking */ }
+    const parent = dirname(dir);
+    if (parent === dir) return null;
+    dir = parent;
+  }
+  return null;
+}
+
 const clean = (s: string) => Array.from(s, c => { const code = c.charCodeAt(0); return code < 32 || code === 127 ? ' ' : c; }).join('').replace(/\s+/g, ' ').trim();
 export function titleHash(title: string): string {
   return createHash('sha256').update(clean(title).toLowerCase().replace(/[.!?]+$/, '')).digest('hex').slice(0, 16);
