@@ -184,6 +184,10 @@ export async function cmdNodePool(verb: string, args: string[], deps: { installe
         const notes = [
           ...(released ? [] : ['the probe session was not released; it expires within about 30 seconds — a worker started now may report node-already-live once']),
           ...(readiness === undefined ? [] : [readiness]),
+          // First enrollment is the moment the runner question exists: `next`
+          // prints a placeholder path, so name where the reviewed wrapper
+          // comes from instead of leaving the command unrunnable.
+          ...(!existing ? ['The worker needs a reviewed host-owned runner — build the wrapper per docs/NODES.md (Reference runner), then pass its absolute path to --runner.'] : []),
         ];
         emit({ schemaVersion: 1, command: verb, registered: true, role: config.role, lanes, capacity,
           ready: !capacity.held && lanes.length > 0,
@@ -249,7 +253,7 @@ export async function cmdNodePool(verb: string, args: string[], deps: { installe
     if (verb === 'worker') {
       const f = flags(args, ['--runner'], ['--light']);
       const runner = f.get('--runner');
-      if (!runner) throw new PoolUsageError('Worker requires --runner /absolute/host-owned-runner');
+      if (!runner) throw new PoolUsageError('Worker requires --runner /absolute/host-owned-runner — a reviewed, host-owned wrapper; build it per docs/NODES.md (Reference runner).');
       emit({ schemaVersion: 1, ...await runNodeWorker(config, runner, f.has('--light')) });
       return 0;
     }

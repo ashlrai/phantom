@@ -340,4 +340,27 @@ describe('repeatable Mac enrollment', () => {
     expect(both.note).toContain('node-already-live once');
     expect(both.note).toContain('no capabilities');
   });
+  it('names the reviewed-runner recipe on first enrollment and on a runner-less worker call', async () => {
+    // `next` prints a placeholder --runner path; first enrollment is the
+    // moment the runner question exists, so the note names the recipe doc
+    // instead of leaving the command unrunnable for a new contributor.
+    deps.read.mockReturnValue(null);
+    expect(await cmdNodePool('join', ['--primary', 'primary-mac', '--backup', 'backup-mac', '--owner', 'mason', '--json'])).toBe(0);
+    const first = JSON.parse(vi.mocked(console.log).mock.calls.at(-1)![0]);
+    expect(first).toMatchObject({ registered: true });
+    expect(first.note).toContain('docs/NODES.md');
+    expect(first.note).toContain('--runner');
+    // A repeat join on a configured Mac does not repeat the setup note.
+    deps.read.mockReturnValue(config);
+    expect(await cmdNodePool('join', ['--json'])).toBe(0);
+    const again = JSON.parse(vi.mocked(console.log).mock.calls.at(-1)![0]);
+    expect(again).toMatchObject({ registered: true, ready: true });
+    expect(again.note).toBeUndefined();
+    // The worker refusal names the same recipe rather than the bare flag.
+    expect(await cmdNodePool('worker', ['--json'])).toBe(2);
+    const out = JSON.parse(vi.mocked(console.log).mock.calls.at(-1)![0]);
+    expect(out.error.code).toBe('usage');
+    expect(out.error.message).toContain('--runner');
+    expect(out.error.message).toContain('docs/NODES.md');
+  });
 });
