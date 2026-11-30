@@ -59,6 +59,57 @@ async function seed(): Promise<void> {
 }
 
 describe('recordLeaderBoard', () => {
+  it('uses dispatcher requirements when counting legacy ready rows by tier', async () => {
+    await writeFile(join(queueDir, 'ready.tsv'), [
+      'RQ-BAD\tphantom\tdevin\twork\tprompts/bad.md',
+      'RQ-OPEN\tphantom\tdevin\tfast\tprompts/open.md',
+      'RQ-INLINE\tphantom\tdevin\tmid\tprompts/inline.md\t{}',
+      'RQ-LEGACY\tphantom\tdevin\twork\tprompts/legacy.md',
+    ].join('\n'));
+    await writeFile(join(queueDir, 'router-queue.md'), [
+      '- READY RQ-BAD (P1, pool=devin, exclusive=maybe): fixture',
+      '- READY RQ-OPEN (P1, tier=fast): fixture',
+      '- READY RQ-INLINE (P1, pool=devin, exclusive=maybe): fixture',
+    ].join('\n'));
+
+    const result = await recordLeaderBoard({ runsDir: root, nowMs: NOW_MS });
+    expect(result).toMatchObject({ wrote: true, board: { queueDepthByTier: { work: 1, fast: 1, mid: 1 } } });
+  });
+
+  it('withholds tier counts when the requirements source is unreadable', async () => {
+    await seed();
+    await mkdir(join(queueDir, 'router-queue.md'));
+
+    const result = await recordLeaderBoard({ runsDir: root, nowMs: NOW_MS });
+    expect(result).toMatchObject({ wrote: true, board: { queueDepthByTier: null, conflictingPrs: { count: 2 } } });
+  });
+
+  it('uses routing envelopes to validate READY tier depth before deduplication', async () => {
+    await writeFile(join(queueDir, 'ready.tsv'), [
+      'RQ-BADENV\tphantom\tcodex\twork\tprompts/bad.md',
+      row('READY', 'RQ-BADENV', 'devin', 'mid'),
+      'RQ-OPEN\tphantom\tNOT_A_LANE\tfrontier\tprompts/open.md',
+      row('READY', 'RQ-OPEN', 'devin', 'fast'),
+      'RQ-PLAIN\tphantom\tcodex\twork\tprompts/plain.md',
+    ].join('\n'));
+    await writeFile(join(queueDir, 'router-queue.md'), [
+      '- READY RQ-BADENV (P1, exclusive=maybe): malformed requirements',
+      '- READY RQ-OPEN (P2): open to eligible lanes',
+    ].join('\n'));
+
+    const result = await recordLeaderBoard({ runsDir: root, nowMs: NOW_MS });
+    if (!result.wrote) throw new Error('unreachable');
+    expect(result.board.queueDepthByTier).toEqual({ frontier: 1, mid: 1, work: 1 });
+  });
+
+  it('reports unknown tier depth when the routing envelope source is unreadable', async () => {
+    await writeFile(join(queueDir, 'ready.tsv'), 'RQ-JOB\tphantom\tcodex\twork\tprompts/job.md');
+    await mkdir(join(queueDir, 'router-queue.md'));
+
+    const result = await recordLeaderBoard({ runsDir: root, nowMs: NOW_MS });
+    expect(result).toMatchObject({ wrote: true, board: { queueDepthByTier: null, sources: { readyTsv: 'healthy' } } });
+  });
+
   it('writes a fleet.leader-board.v1 snapshot covering lanes, tiers, merges, conflicts and needs-Mason', async () => {
     await seed();
     const result = await recordLeaderBoard({ runsDir: root, nowMs: NOW_MS });
