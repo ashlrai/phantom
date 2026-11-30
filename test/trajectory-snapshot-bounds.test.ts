@@ -1,7 +1,5 @@
 /**
  * Snapshot bounds for skill-use receipts and post-merge observations.
- * Carried from the D23 source PRs without editing the large trajectory suite,
- * which the file-scoped typecheck already rejects on master.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
