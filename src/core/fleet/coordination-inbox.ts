@@ -8,12 +8,19 @@ import { parseSince } from './agent-messages.js';
 import type { FleetAssignment, FleetBoard, FleetMessage } from './coordination.js';
 
 const IDENT = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
+const REPO = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}\/[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/;
 const CONTAINS_MAX = 512;
 const INBOX_VIEW_CAP = 50;
 
 export interface CoordinationInboxFilters {
   /** Exact sender label; proposals carry no sender and never match it. */
   from?: string;
+  /** Sender label to drop, inverted — proposals carry no sender and stay listed. */
+  excludeFrom?: string;
+  /** Exact record id; messages and proposals each carry one. */
+  id?: string;
+  /** One owner/name repo, compared case-insensitively; messages carry no repo and never match it. */
+  repo?: string;
   /** Inclusive lower bound on the record's `at` stamp, epoch ms. */
   since?: number;
   /** Exclusive upper bound on the record's `at` stamp, epoch ms. */
@@ -24,6 +31,9 @@ export interface CoordinationInboxFilters {
 
 export interface CoordinationInboxFilterInput {
   from?: string;
+  excludeFrom?: string;
+  id?: string;
+  repo?: string;
   /** `15m`, `2h`, `1d`, epoch ms or an ISO time — the shared parseSince grammar. */
   since?: string;
   before?: string;
@@ -41,9 +51,17 @@ function containsNeedle(value: string | undefined): string | null | undefined {
 /** Shared validation for the CLI flags; `now` anchors the relative grammar once per read. */
 export function parseCoordinationInboxFilters(input: CoordinationInboxFilterInput, now = Date.now()): CoordinationInboxQuery {
   const filters: CoordinationInboxFilters = {};
-  if (input.from !== undefined) {
-    if (!IDENT.test(input.from)) return { ok: false };
-    filters.from = input.from;
+  for (const key of ['from', 'excludeFrom', 'id'] as const) {
+    const value = input[key];
+    if (value === undefined) continue;
+    if (!IDENT.test(value)) return { ok: false };
+    filters[key] = value;
+  }
+  if (input.repo !== undefined) {
+    // The same owner/name grammar the claims and board reads validate,
+    // normalized to the lowercase key the stored repo compares under.
+    if (!REPO.test(input.repo)) return { ok: false };
+    filters.repo = input.repo.toLowerCase();
   }
   if (input.since !== undefined) {
     const since = parseSince(input.since, now);
@@ -89,9 +107,15 @@ function inboxPage<T>(rows: T[]): { shown: T[]; coverage: CoordinationInboxCover
  * the bus reads apply. `--contains` keeps messages whose scrubbed body and
  * proposals whose repo and task carry the needle; `--from` keeps only posts
  * the named sender label wrote, so every proposal drops out of a sender
- * read. Each class keeps the first 50 matches in ledger order and reports
- * counts before and beyond the cap. An unknown board has empty lists and
- * null counts.
+ * read; `--exclude-from` drops that sender's messages while proposals —
+ * which record no sender — stay listed, the same exclusion rule the board
+ * view applies; `--id` keeps only the row whose own id strictly equals it;
+ * `--repo` keeps only proposals on that owner/name repo compared
+ * case-insensitively — messages record no repo and drop out of a repo read,
+ * the same "positive filters require the field on the row" rule the board
+ * view's message and proposal matchers keep. Each class keeps the first 50
+ * matches in ledger order and reports counts before and beyond the cap.
+ * An unknown board has empty lists and null counts.
  */
 export function projectCoordinationInbox(board: FleetBoard, agent: string, filters: CoordinationInboxFilters = {}): CoordinationInboxView {
   if (board.state === 'unknown') {
@@ -112,11 +136,16 @@ export function projectCoordinationInbox(board: FleetBoard, agent: string, filte
   const needle = filters.contains;
   const messages = board.messages.filter(message =>
     (message.to === agent || message.to === 'all') &&
+    filters.repo === undefined &&
+    (filters.id === undefined || message.id === filters.id) &&
     (filters.from === undefined || message.from === filters.from) &&
+    (filters.excludeFrom === undefined || message.from !== filters.excludeFrom) &&
     windowed(message.at) &&
     (needle === undefined || fold(message.body).includes(needle)));
   const proposals = filters.from !== undefined ? [] : board.proposals.filter(proposal =>
     proposal.to === agent &&
+    (filters.id === undefined || proposal.id === filters.id) &&
+    (filters.repo === undefined || proposal.repo.toLowerCase() === filters.repo) &&
     windowed(proposal.at) &&
     (needle === undefined || fold(`${proposal.repo} ${proposal.task}`).includes(needle)));
   const messagePage = inboxPage(messages);

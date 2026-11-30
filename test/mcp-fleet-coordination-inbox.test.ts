@@ -56,7 +56,7 @@ describe('fleet coordination inbox real MCP handler', () => {
     const tool = tools.find(t => t.name === name);
     expect(tool?.inputSchema).toMatchObject({ type: 'object', additionalProperties: false, required: ['agent'] });
     expect(Object.keys((tool?.inputSchema as { properties?: Record<string, unknown> }).properties ?? {}).sort())
-      .toEqual(['agent', 'before', 'contains', 'from', 'since']);
+      .toEqual(['agent', 'before', 'contains', 'excludeFrom', 'from', 'id', 'repo', 'since']);
     expect(tool?.annotations?.readOnlyHint).toBe(true);
     expect(tool?.annotations).toEqual(tools.find(t => t.name === 'fleet_coordination_returns')?.annotations);
   });
@@ -87,6 +87,32 @@ describe('fleet coordination inbox real MCP handler', () => {
     const before = await read({ agent: 'bob', before: String(now - 2_500) });
     expect(before.value.messages.map((m: { id: string }) => m.id)).toEqual(['m-deploy', 'm-lunch']);
     expect(before.value.proposals).toEqual([]);
+  });
+
+  it('narrows by id, excluded sender and repo exactly like the CLI flags', async () => {
+    const byId = await read({ agent: 'bob', id: 'm-deploy' });
+    expect(byId.value.messages.map((m: { id: string }) => m.id)).toEqual(['m-deploy']);
+    expect(byId.value.proposals).toEqual([]);
+
+    const proposalId = await read({ agent: 'bob', id: 'p-2' });
+    expect(proposalId.value.messages).toEqual([]);
+    expect(proposalId.value.proposals.map((p: { id: string }) => p.id)).toEqual(['p-2']);
+
+    // excludeFrom drops the named sender's posts; proposals record no
+    // sender and stay listed, the same rule the board view applies.
+    const excluded = await read({ agent: 'bob', excludeFrom: 'alice' });
+    expect(excluded.value.messages.map((m: { id: string }) => m.id)).toEqual(['m-lunch']);
+    expect(excluded.value.proposals).toHaveLength(2);
+
+    // repo keeps only proposals on that owner/name repo; messages record
+    // no repo and drop out of a repo read.
+    const repo = await read({ agent: 'bob', repo: 'ASHLRAI/PHANTOM' });
+    expect(repo.value.messages).toEqual([]);
+    expect(repo.value.proposals.map((p: { id: string }) => p.id)).toEqual(['p-1']);
+
+    const composed = await read({ agent: 'bob', repo: 'ashlrai/phantom', id: 'p-1' });
+    expect(composed.value.proposals.map((p: { id: string }) => p.id)).toEqual(['p-1']);
+    expect(composed.value.messages).toEqual([]);
   });
 
   it('reports coverage for proposals beyond the first 50 matches', async () => {
@@ -134,6 +160,10 @@ describe('fleet coordination inbox real MCP handler', () => {
     { agent: 42 },
     { agent: 'bob', from: 'bad from' },
     { agent: 'bob', from: 7 },
+    { agent: 'bob', excludeFrom: 'bad label' },
+    { agent: 'bob', id: 'bad id' },
+    { agent: 'bob', repo: 'not-a-repo' },
+    { agent: 'bob', repo: 'ashlrai/' },
     { agent: 'bob', since: 'not-a-time' },
     { agent: 'bob', before: 'whenever' },
     { agent: 'bob', contains: '' },
