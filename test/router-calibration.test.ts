@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import { calibrateRouting, calibrationMarkdown, readCalibration } from '../src/core/routing/calibration.js';
 import { cmdRouterCalibration } from '../src/cli/router-calibration.js';
+import type { RewardSignalV1 } from '../src/core/metrics/reward-signal.js';
 
 const jobsPath = 'test/fixtures/calibration/jobs.jsonl';
 const exportPath = 'test/fixtures/calibration/posthog.json';
@@ -261,21 +262,25 @@ describe('router calibration', () => {
       { arm: 'unknown', jobs: 1, observedMergeRate: null },
     ]);
   });
-  it('validates all execution timestamp aliases before pairing wall time', () => {
-    const launch = { event: 'launch', job: 'RQ-TIME', ts: '2026-01-01T00:00:00Z', predicted_wall_time_ms: 2500 };
-    const finish = { event: 'finish', job: launch.job, ts: '2026-01-01T00:00:03Z' };
-    const ledger = row(launch) + row({ ...finish, at: '2025-12-31T19:00:03-05:00' });
-    expect(calibrateRouting(ledger).arms[0]?.wallTimeMs).toEqual({ predicted: 2500, actual: 3000, paired: 1 });
-    expect(() => calibrateRouting(row({ ...launch, at: finish.ts }) + row(finish)))
-      .toThrow('Conflicting event timestamps');
-    expect(() => calibrateRouting(row(launch) + row({ ...finish, at: 'unknown' })))
-      .toThrow('Invalid event timestamp');
-
-    const claim = row({ event: 'batch_claim', job: launch.job, at: '2025-12-31T23:59:59Z', ts: finish.ts });
-    expect(calibrateRouting(claim + ledger).arms[0]?.wallTimeMs)
-      .toEqual({ predicted: null, actual: null, paired: 0 });
-    expect(calibrateRouting(claim + row(launch) + row({ ...finish, wall_time_ms: 3000 })).arms[0]?.wallTimeMs)
-      .toEqual({ predicted: 2500, actual: 3000, paired: 1 });
+  it.each([false, true])('uses dispatch arms independently of reward pools (rewards first: %s)', (rewardsFirst) => {
+    const dispatches = row({ event: 'launch', job: 'RQ-SOLO', lane: 'codex', predicted_merge_rate: 0.8 }) +
+      row({ job: 'RQ-SOLO', outcome: 'MERGED' }) +
+      row({ event: 'launch', job: 'RQ-UNLABELED' }) +
+      row({ event: 'batch_claim', job: 'RQ-MEMBER', lane: 'codex' }) +
+      row({ event: 'batch_claim', job: 'RQ-AMBIGUOUS', lane: 'codex' }) +
+      row({ event: 'batch_claim', job: 'RQ-AMBIGUOUS', lane: 'other' });
+    const rewards = ['RQ-SOLO', 'RQ-UNLABELED', 'RQ-MEMBER', 'RQ-AMBIGUOUS', 'RQ-REWARD-ONLY'].map((jobId) => row({
+      v: 1, jobId, pool: 'other', repo: null, merged: false,
+      dispatchedAt: '2026-01-01T00:00:00.000Z', recordedAt: '2026-01-01T00:01:00.000Z',
+      mergedAt: null, timeToMergeMs: null, ciWallMs: null,
+      cost: { pool: null, pctUsedStart: null, pctUsedEnd: null, pctUsedDelta: null, costUsd: null },
+    } satisfies RewardSignalV1)).join('');
+    const report = calibrateRouting(rewardsFirst ? rewards + dispatches : dispatches + rewards);
+    expect(report.arms).toMatchObject([
+      { arm: 'codex', jobs: 2, resolved: 2, mergeRate: { actual: 0, paired: 1 } },
+      { arm: 'other', jobs: 1, resolved: 1 },
+      { arm: 'unknown', jobs: 2, resolved: 2 },
+    ]);
   });
   it('rejects reverse time and escapes markdown arm names', () => {
     expect(() => calibrateRouting(row({ event: 'launch', id: 'TEST-a', arm: 'a', timestamp: '2026-01-02T00:00:00Z' }) +

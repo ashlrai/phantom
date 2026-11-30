@@ -344,6 +344,9 @@ The Leader board's `queueDepthByTier` groups parsed ready rows under `frontier`,
 `work`, `mid`, `fast`, and the legacy `low` tier. Rows with missing or
 unrecognized tiers count under `unknown`, including experimental `bet:` tiers.
 The entire field is `null` when `ready.tsv` is unavailable.
+`phm fleet launch-stall-why` treats quota usage as unknown once its recorded
+reset time is at or before report time. A hold still reported by the dispatcher
+remains visible and prompts a check of the current hold status.
 
 `phm fleet autopilot --once --json` requires a healthy `ready.tsv` read to
 identify starved lanes or propose restock. When that read is missing or
@@ -526,8 +529,10 @@ the lane's waiting-elsewhere count. A job may contribute to several distinct
 reasons, so the sum across reasons can exceed the number of waiting jobs.
 
 The separate `resourcePlan` comparison uses the same advisory lane targets as
-`phm resources plan` and shows how many additional slots lack waiting rows
-hinted to that lane. The advisory `unfedSlots` count stays null when plan
+`phm resources plan` and shows how many additional slots could draw from
+other lane hints after allowing for rows hinted here and lane-open rows.
+Lane-open rows count as potential supply for each lane in this independent
+comparison. The advisory `unfedSlots` count stays null when plan
 capacity is unknown, dispatcher status is stale, or `ready.tsv` is missing.
 When the resource planner has an eligibility view of the ready queue, only
 lanes covered by that view can reserve shared slots. A lane outside the view
@@ -718,6 +723,11 @@ Before moving a hint, the Leader caps the plan's lane target by the dispatcher
 tick's configured target, its effective launch target when valid, and any
 valid lower target in the current `queue/slots.json`. A target increase takes
 effect only after the dispatcher reports it.
+Both the planning read of eligible READY rows and the locked re-hint pass
+require an admitting dispatcher snapshot. If the embedded admission record
+includes `ts`, it must match the snapshot's `last_tick`. On a mismatch the
+advisory plan falls back to dispatcher queue counts and the Leader leaves the
+ready file untouched. Older snapshots may omit `admission.ts`.
 The Leader only edits the existing `queue/ready.tsv` under the dispatcher
 and ready-file locks; it leaves held, parked, retired, exclusive and legacy
 rows without an explicit requirements cell alone. A re-hinted row cannot
@@ -741,11 +751,14 @@ If the Markdown file is absent, the parser uses the lane column. If the file
 exists but cannot be read within the 32 MiB bound, tier depth is unknown.
 
 The Leader board estimates the number of conflicting PRs from rebase job IDs
-in `ready.tsv`. It includes parked rebase jobs, expands batches into their
-member PRs, and counts each PR once across job IDs. Queuegen's `-retry<N>`
-rebase retries resolve to their base job's PRs — a retry is the same
-conflict, not a new one. References in titles, prompts, and requirements do
-not contribute to the estimate.
+in `ready.tsv`. It includes ready, waiting, blocked, held and parked rebase
+jobs, and rows from exports without a status. It excludes in-flight and
+historical rows (`RUNNING`, `DONE`, `FINISHED`, `LANDED`, `MERGED`, `FAILED`,
+`CANCELLED`, `SPLIT-PARENT`, and the same words under `status=` or `state=`).
+It expands batches into their member PRs, and counts each PR once across job
+IDs. Queuegen's `-retry<N>` rebase retries resolve to their base job's PRs —
+a retry is the same conflict, not a new one. References in titles, prompts,
+and requirements do not contribute to the estimate.
 
 The board groups reported tiers by the [router tier vocabulary](#tier-values)
 after trimming whitespace and folding case, and also keeps the legacy `low`
@@ -1418,6 +1431,7 @@ The command exits 1 when a lane is starved. The same data is the `starved` objec
 plus read-level `open_rows` — the lane-open READY rows (no lane hint) the market
 may place on eligible executors that accept open work. Open supply keeps a free
 lane that accepts it from reading as starved.
+may place on any lane. Open supply keeps a free lane from reading as starved.
 Usage-journal quota expires at its recorded reset even if the reading's
 freshness deadline is later. Once it expires, remaining quota stays unknown
 unless another source supplies a usable reading, and the expired reading no
@@ -1537,6 +1551,15 @@ enqueue. The lane report replays dated queue events in timestamp order, using
 ledger order for equal timestamps. It is `null` when there are no waiting jobs,
 the queue or metrics are unavailable, or any waiting job's arrival is unevidenced — including silent
 requeues (deferred launches, released batches) that leave no ledger row. The
+enqueue. It is `null` when there are no waiting jobs, the queue or metrics are
+enqueue. The lane counts and Leader board replay dated queue events in
+timestamp order, using ledger order for equal timestamps. It is `null`
+when there are no waiting jobs, the queue or metrics are
+unavailable, or any waiting job's arrival is unevidenced — including silent
+requeues (deferred launches, released batches) that leave no ledger row.
+A departure or retry with a missing or unreadable timestamp clears the
+previous wait. A later dated arrival establishes a new wait. These waits
+also appear on the Leader board. The
 command reads up to 2 MiB at each end of the metrics ledger — the oldest
 events near the head and the newest at the tail — so a job whose arrival
 event falls between the windows counts as missing evidence, never as a
@@ -1838,6 +1861,9 @@ slots, dispatcher lane caps and ready counts, and recent finishes in
 occupy slots but are not credited with future quota spend. Headroom must be
 observed and positive for a machine to offer extra slots; a shared slot can
 only be allocated once. Unhinted work and future arrivals are not counted.
+When the dispatcher publishes an effective target below a lane's configured
+target, the plan caps additional work at that reduced limit and leaves unused
+slots available to other lanes.
 
 Waste is in the allowance's own units. Where there is a quota change and
 matching finishes inside the observation interval, the estimate uses the
@@ -1850,6 +1876,10 @@ matching finishes. It stays `null` without two distinct observation times,
 when the interval starts outside the seven-day finish window, or when the
 retained ledger tail cannot establish coverage back to the first observation.
 These cases also leave quota per job unknown.
+An embedded admission record with a `ts` must match the status snapshot's
+`last_tick` for the planner to count reroutable ready rows or redirect them
+toward expiring quota. When the timestamps differ, the plan uses the
+dispatcher-reported lane queue counts and leaves ready rows in place.
 
 `phm resources plan --json --write-advice` explicitly publishes a private
 queue sidecar. The dispatcher uses it for five minutes as a tie-break among
@@ -1861,6 +1891,19 @@ The expiring-quota rerouter requires a valid configured target for a lane.
 A valid lower `effective_target` from the same dispatcher snapshot tightens
 the launch limit. An absent, invalid or higher ceiling leaves the configured
 target in effect.
+Live queue eligibility and expiring-capacity reroutes require a fresh admitting
+dispatcher snapshot. When its admission record carries `ts`, it must match the
+snapshot's `last_tick`. A mismatch leaves the ready queue and reroute journal
+untouched. Older records that omit the admission timestamp still use
+`last_tick` for freshness.
+Expiring-capacity queue reroutes require an admitting dispatcher snapshot.
+When its admission record carries `ts`, it must match the snapshot's
+`last_tick`. A mismatch leaves the ready queue and reroute journal untouched.
+Legacy admission records without `ts` remain usable.
+Live queue eligibility and expiring-quota reroutes require a fresh dispatcher
+snapshot that permits admission. When the admission record supplies a
+timestamp, it must match the snapshot's `last_tick`. Older records that omit
+the admission timestamp still use `last_tick` for freshness.
 
 ## Is each pool fed?
 

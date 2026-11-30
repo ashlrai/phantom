@@ -685,6 +685,45 @@ describe('routing weights reach the seat ranking', () => {
   });
 });
 
+describe('learned seat penalties reach the seat ranking', () => {
+  const capacity: SeatCapacity[] = [
+    { ...grok(10), costBasis: 'credits' },
+    { ...claude(10, 10), costBasis: 'subscription' },
+  ];
+  const pinned = {
+    mode: 'balanced' as const,
+    updatedAt: NOW_ISO,
+    seats: {
+      claude: { seatId: 'claude', enabled: true, reservePercent: 40, maxSessionWindowPercent: 70 },
+      grok: { seatId: 'grok', enabled: true, reservePercent: 0 },
+    },
+  };
+
+  it('demotes the seat the pooled outcome record penalizes and keeps the provenance note', () => {
+    const baseline = routeWorkItem(item({ effort: 3 }), LEGACY_LOCAL, ctx(capacity, { budget: pinned }));
+    expect(baseline.seatDecision?.candidates).toEqual(['grok', 'claude']);
+    const learned = routeWorkItem(item({ effort: 3 }), LEGACY_LOCAL, ctx(capacity, {
+      budget: pinned,
+      learnedPenalty: { grok: 1 },
+      learningNote: 'Fleet outcome learning ranked seats using their recorded merge outcomes.',
+    }));
+    expect(learned.seatDecision?.candidates).toEqual(['claude', 'grok']);
+    expect(learned.lane).toBe('claude-cli');
+    expect(learned.seatDecision?.why).toContain('Fleet outcome learning ranked seats');
+  });
+
+  it('leaves the ranking byte-identical when the evidence map is empty or names no seat', () => {
+    const baseline = routeWorkItem(item({ effort: 3 }), LEGACY_LOCAL, ctx(capacity, { budget: pinned }));
+    const learnedCases: Readonly<Record<string, number>>[] = [{}, { 'codex-personal': 1 }];
+    for (const learnedPenalty of learnedCases) {
+      const route = routeWorkItem(item({ effort: 3 }), LEGACY_LOCAL, ctx(capacity, { budget: pinned, learnedPenalty }));
+      expect(route.seatDecision?.candidates).toEqual(baseline.seatDecision?.candidates);
+      expect(route.backend).toBe(baseline.backend);
+      expect(route.seatDecision?.why).toBe(baseline.seatDecision?.why);
+    }
+  });
+});
+
 describe('lanes and requests', () => {
   const cfg = { user: { id: 't', name: 'T' } } as unknown as AshlrConfig;
 
@@ -1133,8 +1172,8 @@ describe('land-first scheduling', () => {
     });
 
     it('changes nothing while counts are healthy or never taken', () => {
-      const samples: Array<Readonly<Record<string, number>> | undefined> = [undefined, {}, { [REPO]: LAND_FIRST_OPEN_PR_LIMIT }];
-      for (const counts of samples) {
+      const countsCases: (Readonly<Record<string, number>> | undefined)[] = [undefined, {}, { [REPO]: LAND_FIRST_OPEN_PR_LIMIT }];
+      for (const counts of countsCases) {
         const context = ctx([grok()], { openPrsByRepo: counts });
         expect(landFirstPriority(item(), context)).toBe(2);
         expect(landFirstPriority(item({ tags: ['land'] }), context)).toBe(2);

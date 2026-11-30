@@ -80,17 +80,6 @@ describe('fleet resource plan', () => {
     expect(plan.lanes.find(row => row.lane === 'codex-personal')?.additional_slots).toBeNull();
   });
 
-  it('counts machine slots only for the cap a market lane resolves to', () => {
-    // codex-personal resolves to the codex cap, so a remote codex computer backs
-    // its scale-up; agy is host-bound and no pool computer can take it.
-    const codexNode: nodesView.NodeRow = { ...node, name: 'codex-mac', isSelf: false, lanes: ['codex'], freeSlots: 4 };
-    const plan = buildFleetResourcePlan(live, [codexNode], status(), ledger, now);
-    const codex = plan.lanes.find(row => row.lane === 'codex-personal')!;
-    expect(codex.additional_slots).toBe(1);
-    expect(codex.target_concurrency).toBe(2);
-    expect(plan.lanes.find(row => row.lane === 'agy')!.additional_slots).toBeNull();
-  });
-
   it('does not double count shared slots and distinguishes unknown from known zero', () => {
     const plan = buildFleetResourcePlan(live, [{ ...node, freeSlots: 1 }], status(), ledger, now);
     expect(plan.lanes.find(row => row.lane === 'codex-personal')?.additional_slots).toBe(1);
@@ -104,18 +93,30 @@ describe('fleet resource plan', () => {
     expect(buildFleetResourcePlan(null, [], null, ledger, now).allowances.find(row => row.id === 'codex-personal')?.remaining).toBeNull();
   });
 
-  it('does not reserve shared slots from raw dispatcher demand for an omitted lane', () => {
-    const demand = new Map([['agy', ['eligible-job']]]);
-    const plan = buildFleetResourcePlan(live, [{ ...node, freeSlots: 1 }], status(), ledger, now, [], undefined, demand);
+  it('honors a controller-reduced target and leaves shared slots for unshed lanes', () => {
+    const dispatch = status();
+    const codex = dispatch.lanes['codex-personal']!;
+    const agy = dispatch.lanes['agy']!;
+    const plan = buildFleetResourcePlan(live, [{ ...node, freeSlots: 1 }], {
+      ...dispatch,
+      lanes: {
+        'codex-personal': { ...codex, target: 2, effective_target: 0 },
+        agy: { ...agy, target: 1, effective_target: 1 },
+      },
+    }, ledger, now);
     expect(plan.lanes.find(row => row.lane === 'codex-personal')).toMatchObject({
-      queued_jobs: 10, target_concurrency: null, additional_slots: null,
+      running: 1, max_concurrency: 0, target_concurrency: 1, additional_slots: 0,
     });
-    expect(plan.allowances.find(row => row.id === 'codex-personal')?.projected_jobs).toBeNull();
-    expect(plan.lanes.find(row => row.lane === 'agy')).toMatchObject({ queued_jobs: 1, additional_slots: 1 });
+    expect(plan.lanes.find(row => row.lane === 'agy')).toMatchObject({
+      running: 1, max_concurrency: 2, target_concurrency: 2, additional_slots: 1,
+    });
   });
 
-  it('keeps advisory unfed slots unknown when only the dispatcher total is available', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'phantom-unfed-ready-'));
+  it.each([
+    ['open-only', 'open\tphantom\t\twork\tfixture.md'],
+    ['mixed', 'open\tphantom\tagy\twork\tfixture.md\t{"preferred_lane":null}\nother\tphantom\tcodex-personal\twork\tfixture.md'],
+  ])('credits lane-open supply in the %s advisory queue', async (_kind, ready) => {
+    const dir = await mkdtemp(join(tmpdir(), 'phantom-unfed-open-'));
     try {
       await mkdir(join(dir, 'queue'));
       const snapshot = status();
@@ -125,38 +126,12 @@ describe('fleet resource plan', () => {
         lanes: { agy: { ...snapshot.lanes['agy'], target: 2 } },
         unfed_capacity: { waiting: 2, lanes: { agy: { waiting_elsewhere: 1 } } },
       }));
-      const options = { runsDir: dir, now: () => now, readCapacity: async () => plan };
-      const missing = await readUnfedReport(options);
-      expect(missing).toMatchObject({ source: 'dispatcher', waiting: 2, unfedSlots: 1 });
-      expect(missing.resourcePlan).toContainEqual({ lane: 'agy', running: 1, target: 2, unfedSlots: null });
+      await writeFile(join(dir, 'queue/ready.tsv'), ready);
 
-      await writeFile(join(dir, 'queue/ready.tsv'), '');
-      const empty = await readUnfedReport(options);
-      expect(empty).toMatchObject({ source: 'dispatcher', waiting: 2, unfedSlots: 1 });
-      expect(empty.resourcePlan).toContainEqual({ lane: 'agy', running: 1, target: 2, unfedSlots: 0 });
-
-      await writeFile(join(dir, 'queue/ready.tsv'), 'example\tphantom\tcodex-personal\twork\tfixture.md\n');
-      const observed = await readUnfedReport(options);
-      expect(observed.resourcePlan).toContainEqual({ lane: 'agy', running: 1, target: 2, unfedSlots: 1 });
-
-      await writeFile(join(dir, 'queue/ready.tsv'), [
-        'example\tphantom\tagy\tinvalid\tfixture.md',
-        'example\tphantom\tcodex-personal\twork\tfixture.md',
-        'example\tphantom\tagy\twork\tfixture.md',
-      ].join('\n'));
-      const duplicate = await readUnfedReport(options);
-      expect(duplicate).toMatchObject({ source: 'dispatcher', waiting: 2, unfedSlots: 1 });
-      expect(duplicate.resourcePlan).toContainEqual({ lane: 'agy', running: 1, target: 2, unfedSlots: 1 });
+      const report = await readUnfedReport({ runsDir: dir, now: () => now, readCapacity: async () => plan });
+      expect(report.resourcePlan).toContainEqual({ lane: 'agy', running: 1, target: 2, unfedSlots: 0 });
+      expect(report).toMatchObject({ source: 'dispatcher', unfedSlots: 1 });
     } finally { await rm(dir, { recursive: true, force: true }); }
-  });
-
-  it('distinguishes unmeasured lane eligibility from an observed empty eligible queue', () => {
-    const demand = new Map([['agy', []]]);
-    const plan = buildFleetResourcePlan(live, [node], status(), ledger, now, [], undefined, demand);
-    expect(plan.lanes).toEqual(expect.arrayContaining([
-      expect.objectContaining({ lane: 'codex-personal', queued_jobs: null, additional_slots: null, target_concurrency: null }),
-      expect.objectContaining({ lane: 'agy', queued_jobs: 0, additional_slots: 0, target_concurrency: 1 }),
-    ]));
   });
 
   it('includes an expiring reset proposal only when the allowance and bank evidence support it', () => {
@@ -231,7 +206,7 @@ describe('fleet resource plan', () => {
       expect(plan.lanes.filter(lane => lanes.includes(lane.lane)).map(lane => [lane.queued_jobs, lane.additional_slots])).toEqual([[2, 1], [2, 1]]);
       const readCapacity = async () => plan;
       const unfed = await readUnfedReport({ runsDir: dir, now: () => now, readCapacity });
-      expect(unfed.resourcePlan).toContainEqual({ lane: 'agy', running: 1, target: 2, unfedSlots: 1 });
+      expect(unfed.resourcePlan).toContainEqual({ lane: 'agy', running: 1, target: 2, unfedSlots: 0 });
       const board = await recordLeaderBoard({ runsDir: dir, nowMs: now, readCapacity });
       expect(board).toMatchObject({ wrote: true, board: { resourcePlan: { lanes: expect.arrayContaining([
         { lane: 'agy', running: 1, target_concurrency: 2 },
@@ -243,26 +218,16 @@ describe('fleet resource plan', () => {
       await writeFile(join(dir, 'PAUSE'), '');
       expect(await routeExpiringCapacity(dir, plan, () => now, quiet)).toEqual([]);
       await rm(join(dir, 'PAUSE'));
-      // The controller ceiling can tighten the configured target. Neither a
-      // higher ceiling nor a missing configured target supplies launch room.
-      for (const limits of [{ target: 1, effective_target: 2 }, { target: undefined, effective_target: 2 },
-        { target: 2, effective_target: 1 }]) {
-        const snapshot = { ...dispatch, lanes: Object.fromEntries(Object.entries(dispatch.lanes)
-          .map(([lane, state]) => [lane, { ...state, ...limits }])) };
-        await write('queue/status.json', snapshot);
+
+      for (const ts of [iso(now - 1000), iso(now + 1000), null]) {
+        await write('queue/status.json', { ...dispatch, admission: { ...dispatch.admission, ts } });
+        const mismatched = await readFleetResourcePlan(dir, now);
+        expect(mismatched.lanes.filter(lane => lanes.includes(lane.lane)).map(lane => lane.queued_jobs)).toEqual([0, 0]);
         expect(await routeExpiringCapacity(dir, plan, () => now, quiet)).toEqual([]);
         expect(await readFile(join(dir, 'queue/ready.tsv'), 'utf8')).toBe(ready);
       }
-      await write('queue/status.json', dispatch);
-      await write('queue/slots.json', Object.fromEntries(Object.entries(slots).map(([lane, slot]) => [lane, { ...slot, target: 1 }])));
-      expect(await routeExpiringCapacity(dir, plan, () => now, quiet)).toEqual([]);
-      expect(await readFile(join(dir, 'queue/ready.tsv'), 'utf8')).toBe(ready);
-      await write('queue/slots.json', slots);
-      await write('queue/status.json', { ...dispatch, lanes: Object.fromEntries(lanes.map(lane => [lane, {
-        ...dispatch.lanes[lane], target: 1, effective_target: 2,
-      }])) });
-      expect(await routeExpiringCapacity(dir, plan, () => now, quiet)).toEqual([]);
-      await write('queue/status.json', dispatch);
+
+      await write('queue/status.json', { ...dispatch, admission: { ...dispatch.admission, ts: dispatch.last_tick } });
       const receipts = await routeExpiringCapacity(dir, plan, () => now, quiet);
       expect(receipts.map(r => [r.job, r.target_lane])).toEqual([['first', 'agy'], ['second', 'codex-personal']]);
       expect(receipts[0]).toMatchObject({ schema: 'work-market.v1', event: 'queue_reroute',

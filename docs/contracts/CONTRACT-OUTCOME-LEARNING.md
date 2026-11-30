@@ -192,6 +192,13 @@ router configuration its evidence-bearing surfaces actually run — a
 learned reordering can no longer read as a router-vs-actual disagreement
 that never happened. The result
 is cached
+hands `routeSeat` the pooled penalty and a one-line provenance note. Two
+routeSeat consumers supply it: `LeaderSeatDeps.route`
+(`loadDefaultLeaderSeatDeps`, which the router gateway reuses) and the
+fleet tick's dispatch router (`LiveHooksDeps.learnedSeatEvidence`, default
+`learnedSeatRouteEvidence`, spread into the tick's `DispatchRouterContext`
+once per `beforeTick` so every `routeWorkItem` call — fleet job dispatch —
+ranks seats by the same record). The result is cached
 for `LEARNED_SEAT_EVIDENCE_TTL_MS` (15 minutes) because planning calls
 `route` once per seat variant; a changed `ASHLR_RUNS_DIR` invalidates
 immediately. Every read failure degrades to `{ learnedPenalty: {} }` —

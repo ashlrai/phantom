@@ -1917,7 +1917,8 @@ when the report establishes no unfed capacity. The report's `marketTruncated` bo
 is true when the bounded work-market journal read omitted older bytes.
 History, overrides, rejections and decision outcomes may then be incomplete
 for the requested window. The additive `resourcePlan` block compares the
-advisory resource-plan target with running jobs and waiting work; it does
+advisory resource-plan target with running jobs and waiting work. Lane-open
+jobs count as potential lane supply in the advisory comparison. It does
 not reinterpret dispatcher decisions or change the exit status. A missing or unreadable journal is indicated by
 the market folds' `available: false`. `foldMarketOverrides` collapses the
 window's `route_decision` rows to each job's latest decision and tallies
@@ -2824,8 +2825,9 @@ integer `availableParallelism`; one-minute load plus one must fit parallelism.
 `omlx-chat` opts in; API/probe packs and unspecified hints retain memory-only
 admission. Existing RAM, pressure, disk and light-profile limits are unchanged.
 `readNodeCapacity` samples headroom through `readPlatformHostHeadroom`: macOS
-kernel telemetry or Linux /proc (meminfo plus PSI); other platforms read nothing
-and hold `memory-unmeasured`.
+kernel telemetry, Linux /proc (meminfo plus PSI), or Windows CIM (`Available
+MBytes`, commit charge over commit limit, used pagefile) through the inbox
+PowerShell; other platforms read nothing and hold `memory-unmeasured`.
 
 `readNodeCapacity` applies `shareNodeCapacity(capacity, options?)`, with optional
 injected `HostSlots` registry/owned `HostSlotLease`. The physical host's existing
@@ -2839,8 +2841,9 @@ New `NodeCapacity.held` values are `host-slots-exhausted`,
 `host-slots-unmeasured`, `cpu-pressure`, and `cpu-unmeasured`, always with zero
 slots. Pool `status` includes local `capacity`; worker results report holds.
 The private registry uses native hardware digest/boot identity (macOS
-IOPlatformUUID and boot-session UUID, or Linux machine-id and kernel boot_id
-under a separate digest domain); missing identity,
+IOPlatformUUID and boot-session UUID, Linux machine-id and kernel boot_id, or
+Windows MachineGuid and a SHA-256-derived boot UUID from LastBootUpTime ticks,
+each under a separate digest domain); missing identity,
 unsafe paths or corrupt state hold admission. Leases have no time-based expiry:
 a crashed worker's reservation remains until verified offline cleanup or reboot.
 See [node admission](docs/NODES.md#small-mac-enrollment-and-admission).
@@ -2951,6 +2954,13 @@ Calibration rejects a receipt when its explicit merge verdict disagrees
 with its terminal lifecycle state. A false merge flag on a nonterminal
 publish receipt leaves the outcome unresolved.
 
+When calibration joins dispatch receipts with reward signals, the standalone
+launch supplies the arm. For a batch member without a standalone launch,
+exactly one distinct observed claim lane supplies the arm. Missing or ambiguous
+dispatch attribution stays `unknown`. The reward pool supplies the arm only
+for jobs represented solely by reward and outcome evidence. A reward's merge
+verdict still takes precedence over the lifecycle verdict.
+
 ## Router queue generation
 
 `runQueuegenCycle` takes explicit repository scope in `QueuegenOptions.repos`.
@@ -3022,6 +3032,11 @@ record exactly like `join` under the caller-refreshed profile, and answers
 null when no record exists — a `leave`d node is never resurrected. It returns
 the session number to beat with, or null when the node is gone; the profile
 faces the same validation as `join`.
+`DriveNodes.heldJobs(nodeId)` is the read-only held-work read: the running
+jobs whose stored claim still passes the same `currentClaim` fence `release`,
+`renewClaim` and `complete` enforce — unexpired, live leader authority and a
+live node session — so a lapsed or fenced lease reads as already-gone work
+the router may re-dispatch, never as held.
 `src/core/drive/nodes/runner-packs.ts` exports
 `probeRunnerPacks(runner, run?)`, which returns `pack:<name>` caps from
 `<runner> packs`. `runner.ts` exports `NODE_RUNNER_PACKS` and
@@ -3047,6 +3062,10 @@ Per-job phase totals and job counts exclude
 receipts explicitly marked `launched: false`. Other receipts for the same
 job remain eligible. Batch member rows
 still contribute their own recorded boundaries. Excluded rows do not
+(`fleet.session-pool.v1` and `phm-node-runner.v1`). Receipts explicitly
+marked `launched: false` also contribute neither jobs nor boundaries.
+Other receipts for the same job and batch members' own execution
+receipts still contribute their recorded boundaries. Excluded rows do not
 count as ignored events. Merge and close verdicts across
 `outcome|state|status|phase|result|conclusion` take precedence over a publish
 claim, even when that claim is carried in an earlier field. A terminal receipt

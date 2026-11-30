@@ -1,4 +1,4 @@
-import type { JobClaim, LeaderLease, NodeSession, QueueV1 } from './queue-v1.js';
+import type { JobClaim, LeaderLease, NodeSession, QueueJobV1, QueueV1 } from './queue-v1.js';
 import { validNodeTask, type EmbeddedNodeTask } from './task.js';
 import { actionableClaim, jobBlockers, nodeCapacityView, nodeCanAcceptWork, planRoutes, routable, type RouteAssignment } from './router.js';
 import { validCap, validId, validSecretName, type NodeAuth, type NodesState, type NodesStore } from './state.js';
@@ -8,7 +8,7 @@ import { isNodeCapacity, isHostStats, type NodeCapacitySample, type HostStats } 
 export { planRoutes } from './router.js';
 export type { RouteAssignment } from './router.js';
 export { LocalNodesStore } from './local-store.js';
-export type { JobClaim, LeaderLease, NodeSession, QueueV1 } from './queue-v1.js';
+export type { JobClaim, LeaderLease, NodeSession, QueueJobV1, QueueV1 } from './queue-v1.js';
 export type { NodeRecord, NodesState, NodesStore } from './state.js';
 
 export interface NodesOptions {
@@ -162,7 +162,7 @@ export class DriveNodes implements QueueV1 {
 
   constructor(private readonly store: NodesStore, options: NodesOptions = {}) {
     this.nodeTtl = options.nodeTtlMs ?? 30_000;
-    this.leaderTtl = options.leaderTtlMs ?? 10_000;
+    this.leaderTtl = options.leaderTtlMs ?? 30_000;
     this.claimTtl = options.claimTtlMs ?? 30_000;
     this.clock = options.now ?? Date.now;
     for (const ttl of [this.nodeTtl, this.leaderTtl, this.claimTtl]) {
@@ -458,7 +458,7 @@ export class DriveNodes implements QueueV1 {
 
   /** Leader-side assignment under the live lease. Applies the same execution
    * fences as `pull` — a declined session, missing caps or absent `gh` auth is
-   * refused — so a claim can never hand a job to a node routing would reject.
+   * refused — and waits for a running job's lease to lapse, like `pull`.
    * Owner scope stays the leader's deliberate choice. */
   claim(leader: LeaderLease, worker: NodeSession, jobId: string): JobClaim | null {
     return this.transaction((state, now) => {
@@ -472,7 +472,7 @@ export class DriveNodes implements QueueV1 {
       if (node.slots !== undefined && active >= node.slots) return null;
       if (state.pool && !nodeCapacityView(state, now).some(h => h.eligibleNodeIds.includes(node.nodeId) && (h.freeSlots ?? 0) > 0)) return null;
       const job = state.jobs.find(j => j.id === jobId);
-      if (!job || job.state === 'completed' || (job.claim && this.currentClaim(state, job.claim, now))) return null;
+      if (!job || !routable(job, now)) return null;
       if (jobBlockers(node, job).length > 0) return null;
       const claim = { ...worker, jobId, token: nextToken(state), leaderToken: current.token,
         expiresAt: now + this.claimTtl };
@@ -586,5 +586,19 @@ export class DriveNodes implements QueueV1 {
       }
       return { state: 'pending' as const, asOf: now, ...enqueued };
     });
+  }
+
+  /** Running jobs `nodeId` still holds: a claim counts only while it passes
+   * the same `currentClaim` fence `release`, `renewClaim` and `complete`
+   * enforce — unexpired, the stored session and token, live leader authority
+   * and a live node session. An expired or fenced lease is already-gone work
+   * the router may re-dispatch, not held work a reader must account for. */
+  heldJobs(nodeId: string): QueueJobV1[] {
+    if (!validId(nodeId)) throw new Error('Invalid drive node ID');
+    return this.transaction((state, now) => state.jobs.filter(job => {
+      const claim = job.claim;
+      return job.state === 'running' && claim !== undefined && claim.nodeId === nodeId &&
+        this.currentClaim(state, claim, now);
+    }));
   }
 }

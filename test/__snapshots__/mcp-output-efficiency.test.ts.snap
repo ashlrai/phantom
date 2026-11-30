@@ -377,6 +377,10 @@ exports[`MCP CLI JSON inventory > keeps the inventory fields and native classifi
       "safety": "read",
     },
     {
+      "name": "ashlr_comms_agent_inbox",
+      "safety": "read",
+    },
+    {
       "name": "ashlr_comms_agent_run",
       "safety": "append",
     },
@@ -2789,10 +2793,78 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
   {
     "inputSchema": {
       "additionalProperties": false,
-      "properties": {},
+      "properties": {
+        "before": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "contains": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "id": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "limit": {
+          "description": "<description>",
+          "maximum": 200,
+          "minimum": 1,
+          "type": "integer",
+        },
+        "since": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "status": {
+          "enum": [
+            "pending",
+            "sent",
+            "all",
+          ],
+          "type": "string",
+        },
+        "to": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "transport": {
+          "type": "string",
+        },
+      },
       "type": "object",
     },
     "name": "ashlr_comms_agent_drafts",
+  },
+  {
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "class": {
+          "enum": [
+            "owner",
+            "person",
+            "bulk",
+            "bot",
+            "unknown",
+          ],
+          "type": "string",
+        },
+        "contains": {
+          "type": "string",
+        },
+        "limit": {
+          "maximum": 200,
+          "minimum": 1,
+          "type": "integer",
+        },
+        "transport": {
+          "type": "string",
+        },
+      },
+      "type": "object",
+    },
+    "name": "ashlr_comms_agent_inbox",
   },
   {
     "inputSchema": {

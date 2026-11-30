@@ -1,0 +1,33 @@
+##[group]Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+with:
+  persist-credentials: false
+  sparse-checkout: |
+    .github/scripts/ci-unrelated-recover.mjs
+    .github/tests/ci-unrelated-recover.test.mjs
+    .github/workflows/unrelated-pr-recover.yml
+  sparse-checkout-cone-mode: false
+##[endgroup]
+##[group]Run actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809
+with:
+  path: recover-state.json
+  key: unrelated-pr-recover-44894033637
+  restore-keys: unrelated-pr-recover-
+##[endgroup]
+##[group]Run set -euo pipefail
+set -euo pipefail
+node --test .github/tests/ci-unrelated-recover.test.mjs
+node .github/scripts/ci-unrelated-recover.mjs
+shell: /usr/bin/bash -e {0}
+env:
+  GH_TOKEN: ***
+  GITHUB_REPOSITORY: ashlrai/phantom
+  RECOVER_STATE: recover-state.json
+##[endgroup]
+✔ required checks come from rulesets and enforced classic protection
+✔ protected jobs stay outside recovery
+ℹ tests 18
+ℹ pass 18
+ℹ fail 0
+ℹ duration_ms 88.694722
+recover abort reason=pulls-truncated
+##[error]Process completed with exit code 1.

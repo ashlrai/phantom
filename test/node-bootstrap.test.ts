@@ -2,34 +2,21 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cmdNode } from '../src/cli/node.js';
 
 // Every capability the planner must avoid fails immediately if invoked.
-// The factories keep the real module surface: `phm node join` loads the
-// fleet store, whose lock evaluates `openSync` and `spawnSync` at import
-// time. A partial mock throws before the usage refusal can return.
-vi.mock('node:child_process', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('node:child_process')>();
-  return {
-    ...actual,
-    exec: () => { throw new Error('No processes in the planner'); },
-    execFile: () => { throw new Error('No processes in the planner'); },
-    spawn: () => { throw new Error('No processes in the planner'); },
-  };
-});
-vi.mock('node:fs', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('node:fs')>();
-  return {
-    ...actual,
-    readFileSync: () => { throw new Error('No host reads in the planner'); },
-    writeFileSync: () => { throw new Error('No writes in the planner'); },
-  };
-});
-vi.mock('node:fs/promises', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('node:fs/promises')>();
-  return {
-    ...actual,
-    readFile: () => { throw new Error('No host reads in the planner'); },
-    writeFile: () => { throw new Error('No writes in the planner'); },
-  };
-});
+vi.mock('node:child_process', () => ({
+  exec: () => { throw new Error('No processes in the planner'); },
+  execFile: () => { throw new Error('No processes in the planner'); },
+  spawn: () => { throw new Error('No processes in the planner'); },
+}));
+vi.mock('node:fs', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('node:fs')>()),
+  readFileSync: () => { throw new Error('No host reads in the planner'); },
+  writeFileSync: () => { throw new Error('No writes in the planner'); },
+}));
+vi.mock('node:fs/promises', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('node:fs/promises')>()),
+  readFile: () => { throw new Error('No host reads in the planner'); },
+  writeFile: () => { throw new Error('No writes in the planner'); },
+}));
 
 afterEach(() => {
   vi.restoreAllMocks();
