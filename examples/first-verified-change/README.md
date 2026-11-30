@@ -1,0 +1,54 @@
+# Start here: your first verified change
+
+Phantom Workbench by Ashlr helps you coordinate coding agents and review their work. This sample is the
+smallest version of that loop. It has one failing test. Your job is to fix it with the coding agent you
+already use, then leave evidence that another person can check.
+
+You need Node 18 or later and Git. You do not need Phantom, an account or any API key.
+
+## 1. See the failure
+
+```bash
+git clone https://github.com/ashlrai/phantom.git
+cd phantom/examples/first-verified-change
+npm test
+```
+
+Two of the three tests fail. `slugify("  Ship it  ")` returns `--ship-it--`, but the test expects `ship-it`.
+
+## 2. Ask your agent for the fix
+
+Open this folder in your agent (Claude Code, Codex, Cursor, Copilot or any other) and give it this task:
+
+> Make `npm test` pass in this folder. Change only `src/slugify.js`. Do not edit the tests.
+
+## 3. Check the work
+
+```bash
+npm run verify
+```
+
+The check confirms three things:
+
+- The test file is unchanged. An agent that edits the test to match the bug fails here.
+- All tests pass.
+- The change to `src/` is recorded as a diff.
+
+On success, it writes `EVIDENCE.md` with the test result and the diff. Read the diff yourself before you
+trust it: a passing test is evidence, not proof.
+
+## 4. Share what happened
+
+Post `EVIDENCE.md` on [The Dev Shack](https://discord.gg/jBQrSU6XeD) Discord. Tell us where you got stuck,
+even if you finished. Failed runs help us as much as wins. If you found a bug in the sample or these steps,
+[open a GitHub issue](https://github.com/ashlrai/phantom/issues/new).
+
+To go further, run the same task through Phantom to coordinate or review it in one place: see the
+[quickstart](../../docs/QUICKSTART.md).
+
+## Notes for maintainers
+
+- The failing test is intentional. `test/first-verified-change-sample.test.ts` checks that the sample stays
+  broken and that the fix passes `npm run verify`.
+- If you change `test/slugify.test.js`, update `TEST_SHA256` in `scripts/check-evidence.mjs`.
+- `EVIDENCE.md` is ignored by Git, so a contributor's evidence does not get committed by mistake.

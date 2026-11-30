@@ -16,7 +16,7 @@ Bring signed-in coding CLIs, supported cloud and API resources, and tool-capable
 
 **macOS · Windows · Linux** — run the [CLI and browser workbench](#quickstart) on any of the three. A [native desktop app](#the-desktop-app-macos) is available for Apple silicon Macs; provider and daemon capabilities vary by platform.
 
-**Like what you're building with Phantom?** Click **Star** at the top of this repo. For release notifications, choose **Watch → Custom → Releases**. Want to build with us? [Make a first contribution](https://github.com/ashlrai/phantom/blob/master/CONTRIBUTING.md) or [join Dev Shack](https://discord.gg/jBQrSU6XeD).
+**Like what you're building with Phantom?** Click **Star** at the top of this repo. For release notifications, choose **Watch → Custom → Releases**. New here? [Make your first verified change](https://github.com/ashlrai/phantom/tree/master/examples/first-verified-change) with the coding agent you already use. Want to build with us? [Make a first contribution](https://github.com/ashlrai/phantom/blob/master/CONTRIBUTING.md) or [join Dev Shack](https://discord.gg/jBQrSU6XeD).
 
 ## Mission
 
