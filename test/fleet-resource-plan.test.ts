@@ -222,7 +222,10 @@ describe('fleet resource plan', () => {
       for (const ts of [iso(now - 1000), iso(now + 1000), null]) {
         await write('queue/status.json', { ...dispatch, admission: { ...dispatch.admission, ts } });
         const mismatched = await readFleetResourcePlan(dir, now);
-        expect(mismatched.lanes.filter(lane => lanes.includes(lane.lane)).map(lane => lane.queued_jobs)).toEqual([0, 0]);
+        // An unverifiable tick supplies no demand evidence: queued_jobs stays
+        // unknown rather than falling back to dispatcher counts that can
+        // include parked work.
+        expect(mismatched.lanes.filter(lane => lanes.includes(lane.lane)).map(lane => lane.queued_jobs)).toEqual([null, null]);
         expect(await routeExpiringCapacity(dir, plan, () => now, quiet)).toEqual([]);
         expect(await readFile(join(dir, 'queue/ready.tsv'), 'utf8')).toBe(ready);
       }
@@ -263,6 +266,37 @@ describe('fleet resource plan', () => {
       expect(queue?.rows.map(entry => [entry.row.id, entry.index, entry.spec !== null])).toEqual([
         ['dup', 0, true], ['shadow', 2, true], ['lanepark', 4, true], ['solo', 6, true],
       ]);
+    } finally { await rm(dir, { recursive: true, force: true }); }
+  });
+
+  it('gates the resource queue on a consistent affirmative admission verdict', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'phantom-resource-admission-'));
+    try {
+      await mkdir(join(dir, 'queue'));
+      await writeFile(join(dir, 'queue/slots.json'), JSON.stringify({
+        agy: { cost_class: 'included', capabilities: ['git'], tiers: ['work'], data_class: 'internal' },
+      }));
+      await writeFile(join(dir, 'queue/ready.tsv'), 'job\tphantom\tagy\twork\tfixture.md\n');
+      const tick = iso(now);
+      const snapshot = (admission: Record<string, unknown>) => ({ schema: 'dispatchd.status.v1',
+        last_tick: tick, paused: null, admission: { ts: tick, ...admission }, lanes: {} });
+      // The verdict pair goes through the shared dispatcher contract: only an
+      // explicit admit unlocks rerouting and demand, contradictions and
+      // ambiguous legacy records stay closed.
+      const cases: [Record<string, unknown>, boolean][] = [
+        [{ admit: true, decision: 'admit' }, true],
+        [{ admit: true }, true],
+        [{ decision: 'admit' }, true],
+        [{ admit: true, decision: 'bogus' }, false],
+        [{ admit: true, decision: 'stop' }, false],
+        [{ admit: false, decision: 'stop' }, false],
+        [{ admit: 'yes', decision: 'admit' }, false],
+        [{ admit: true, decision: 'admit', gate_reason: 'load high' }, false],
+        [{}, false],
+      ];
+      for (const [admission, open] of cases) {
+        expect((await readResourceQueue(dir, now, snapshot(admission))) !== null, JSON.stringify(admission)).toBe(open);
+      }
     } finally { await rm(dir, { recursive: true, force: true }); }
   });
 });

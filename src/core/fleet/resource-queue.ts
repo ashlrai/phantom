@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import { laneLaunchTarget } from './lane-launch-target.js';
+import { laneLaunchTarget, validDispatcherAdmissionDecision } from './lane-launch-target.js';
 import { readSource } from './runs-parked-queue.js';
 import { derivedRowCodes, marketContext, marketLaneView, parseReadyMarketRows, readySpecCell, type ReadyMarketRow } from './unfed-market.js';
 
@@ -13,11 +13,17 @@ const count = (value: unknown): number | null => typeof value === 'number' && Nu
 export async function readResourceQueue(runsDir: string, now: number, status: unknown) {
   const snapshot = object(status), admission = object(snapshot.admission);
   const tick = Date.parse(String(snapshot.last_tick ?? ''));
+  // Only an affirmative admit verdict unlocks the queue: `admit: true` or an
+  // explicit `decision: 'admit'` with no contradicting `admit`. Routing the
+  // pair through the shared validator rejects records the old hand-rolled
+  // check let through — `admit: true` beside an unknown decision — while a
+  // legacy record omitting both verdict fields still degrades this read:
+  // rerouting writes, so ambiguous stays closed.
   if (snapshot.schema !== 'dispatchd.status.v1' || !(tick <= now && now - tick <= FRESH_MS) ||
       (admission.ts !== undefined && admission.ts !== snapshot.last_tick) ||
-      (snapshot.paused !== null && snapshot.paused !== false) || admission.admit !== true ||
-      (admission.ts !== undefined && admission.ts !== snapshot.last_tick) ||
-      admission.decision === 'stop' || admission.gate_reason) return null;
+      (snapshot.paused !== null && snapshot.paused !== false) ||
+      !validDispatcherAdmissionDecision(admission.admit, admission.decision) ||
+      (admission.admit !== true && admission.decision !== 'admit') || admission.gate_reason) return null;
   const read = (name: string, max = MAX_BYTES) => readSource(join(runsDir, name), max, false);
   const [ready, slots, models, budget, adaptive, hold, retired, router, pause, orchOff] = await Promise.all([
     read('queue/ready.tsv'), read('queue/slots.json'), read('models.json'), read('queue/budget-overrides.json'),
