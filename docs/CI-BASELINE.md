@@ -749,6 +749,14 @@ logged but never fail the run). `recover skip`/`rerun`/`note`/`done`
 lines are progress, not verdicts. The dependency set is a closed
 input list (the script and its workflow step): the script is
 REST-only, so no import closure reaches its real inputs.
+A qualified "Test and recover" step (`set -euo pipefail`, the
+`node --test` companion and the script) groups once as
+`.github/scripts/ci-unrelated-recover.mjs > (unrelated-pr-recover)`;
+the per-reason rows above stay the identity when that step tracker
+does not qualify the block. The weekly metrics recorder's pure node
+step stays `(release-metrics)` on its own, and groups as
+`(release-flow-metrics)` when the same log also contains the recover
+step.
 
 The preflight-fixer workflow (cron `37 5,11,17,23`) runs its predicted
 subset through `preflight-fixer.mjs run`, which spawns test-ci.mjs
