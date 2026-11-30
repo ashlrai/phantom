@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import { defaultRunsDir } from './landed-closes-read.js';
 import { readSource } from './runs-parked-queue.js';
-import { planSupply, readIssues, readRoadmap, readTodos, type SupplyCandidate, type SupplySource } from './supply.js';
+import { planSupply, phantomCheckoutRoot, readIssues, readRoadmap, readTodos, type SupplyCandidate, type SupplySource } from './supply.js';
 
 const usage = 'Usage: phm fleet supply --lane <lane> --n <1-100> [--json]';
 // router-queue.md is append-mostly Markdown history; the same 32 MiB bound the
@@ -15,6 +15,8 @@ export interface SupplyWorkDeps {
   readIssues?: typeof readIssues;
   readRoadmap?: typeof readRoadmap;
   readTodos?: typeof readTodos;
+  /** Resolves the phantom checkout containing the working directory; null outside one. Default: phantomCheckoutRoot(process.cwd()). */
+  checkoutRoot?: (startDir: string) => Promise<string | null>;
 }
 
 export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = {}): Promise<number> {
@@ -42,10 +44,17 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
   if (!/^[a-z0-9][a-z0-9-]{0,39}$/.test(lane) || n < 1 || n > 100) { console.error(usage); return 2; }
   const sources: Record<string, SupplySource> = {};
   const candidates: SupplyCandidate[] = [];
+  // Every emitted line is stamped repo=phantom, so the checkout-local sources
+  // may only read a phantom tree: the working directory can sit inside the
+  // checkout at any depth, or inside a foreign repository entirely. Outside a
+  // phantom checkout both report unknown — work borrowed from another project's
+  // ROADMAP.md or src/ tree would be mislabeled repo=phantom.
+  const checkout = await (deps.checkoutRoot ?? phantomCheckoutRoot)(process.cwd());
+  const outside = () => Promise.reject<SupplyCandidate[]>(new Error('cwd is outside a phantom checkout'));
   const scans = await Promise.allSettled([
     (deps.readIssues ?? readIssues)(),
-    (deps.readRoadmap ?? readRoadmap)(process.cwd()),
-    (deps.readTodos ?? readTodos)(process.cwd()),
+    checkout === null ? outside() : (deps.readRoadmap ?? readRoadmap)(checkout),
+    checkout === null ? outside() : (deps.readTodos ?? readTodos)(checkout),
   ]);
   for (const [i, name] of ['issues', 'roadmap', 'todos'].entries()) {
     const scan = scans[i]!;

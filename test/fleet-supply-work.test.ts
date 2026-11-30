@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { lintRestockDocument } from '../src/core/portfolio/restock-lint.js';
 import { cmdFleetSupplyWork } from '../src/core/fleet/supply-command.js';
-import { isSupplyIssue, planSupply, readIssues, readRoadmap, readTodos } from '../src/core/fleet/supply.js';
+import { isSupplyIssue, phantomCheckoutRoot, planSupply, readIssues, readRoadmap, readTodos } from '../src/core/fleet/supply.js';
 import { FLEET_SUBCOMMAND_LOADERS } from '../src/cli/fleet-subcommand-registry.js';
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); });
@@ -33,6 +33,69 @@ describe('fleet supply work', () => {
     expect(await readRoadmap(root)).toEqual([{ title: 'Do the thing', source: 'ROADMAP.md:1' }]);
     expect(await readTodos(root)).toEqual([{ title: 'Fix a thing', source: 'src/a.ts:1' }]);
     expect(typeof (await FLEET_SUBCOMMAND_LOADERS.supply!()).cmdFleetSupply).toBe('function');
+  });
+
+  it('resolves the phantom checkout containing the working directory, never a foreign repo', async () => {
+    const base = mkdtempSync(join(tmpdir(), 'supply-checkout-'));
+    try {
+      const phantom = join(base, 'phantom');
+      mkdirSync(join(phantom, 'src', 'deep'), { recursive: true });
+      writeFileSync(join(phantom, 'package.json'), JSON.stringify({ name: '@ashlr/phantom' }));
+      // A nested package inside the checkout carries its own name and is walked past.
+      mkdirSync(join(phantom, 'desktop'));
+      writeFileSync(join(phantom, 'desktop', 'package.json'), JSON.stringify({ name: 'ashlr-desktop' }));
+      expect(await phantomCheckoutRoot(join(phantom, 'src', 'deep'))).toBe(phantom);
+      expect(await phantomCheckoutRoot(join(phantom, 'desktop'))).toBe(phantom);
+      expect(await phantomCheckoutRoot(phantom)).toBe(phantom);
+      // A foreign repository's own package.json does not make it a phantom checkout.
+      const foreign = join(base, 'other');
+      mkdirSync(foreign, { recursive: true });
+      writeFileSync(join(foreign, 'package.json'), JSON.stringify({ name: 'other-repo' }));
+      expect(await phantomCheckoutRoot(foreign)).toBeNull();
+      // No package.json anywhere on the path is not a checkout either.
+      expect(await phantomCheckoutRoot(base)).toBeNull();
+    } finally { rmSync(base, { recursive: true, force: true }); }
+  });
+
+  it('reads checkout-local sources unknown outside a phantom checkout', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+    try {
+      mkdirSync(join(root, 'queue'), { recursive: true });
+      writeFileSync(join(root, 'queue', 'router-queue.md'), '');
+      const roadmap = vi.fn(async () => [{ title: 'Foreign work', source: 'ROADMAP.md:1' }]);
+      const todos = vi.fn(async () => [{ title: 'Foreign todo', source: 'src/x.ts:1' }]);
+      const { report } = await runSupply({ ...supplyDeps(root), checkoutRoot: async () => null, readRoadmap: roadmap, readTodos: todos });
+      // The issue scan is checkout-independent and still reports; the local
+      // sources stay unknown and their readers never run on a foreign tree.
+      expect(report.sources.roadmap).toEqual({ status: 'unknown', count: null });
+      expect(report.sources.todos).toEqual({ status: 'unknown', count: null });
+      expect(report.sources.issues.status).toBe('ok');
+      expect(roadmap).not.toHaveBeenCalled();
+      expect(todos).not.toHaveBeenCalled();
+      expect(report.lines).toEqual([]);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  it('passes the resolved checkout root to the local source readers', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+    const checkout = mkdtempSync(join(tmpdir(), 'supply-co-'));
+    try {
+      mkdirSync(join(root, 'queue'), { recursive: true });
+      writeFileSync(join(root, 'queue', 'router-queue.md'), '');
+      const seen: string[] = [];
+      const { report } = await runSupply({
+        ...supplyDeps(root),
+        checkoutRoot: async () => checkout,
+        readRoadmap: async (r: string) => { seen.push(r); return []; },
+        readTodos: async (r: string) => { seen.push(r); return []; },
+      });
+      expect(seen).toEqual([checkout, checkout]);
+      expect(report.sources.roadmap.status).toBe('ok');
+      expect(report.sources.todos.status).toBe('ok');
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+      rmSync(checkout, { recursive: true, force: true });
+    }
   });
 
   it('admits TODO-marked and community starter-queue issues, never PRs or noise', () => {
