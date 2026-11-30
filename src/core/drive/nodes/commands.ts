@@ -29,6 +29,11 @@ const FLAGS: Record<string, { value: string[]; boolean?: string[] }> = {
   leave: { value: ['--node', '--session'] },
 };
 
+/** The flag table `parseNodeFleetFlags` enforces, exported so the help text
+ * is held to it: test/node-help-coverage.test.ts fails when a verb's usage
+ * synopsis stops naming an accepted flag, or names one the parser rejects. */
+export const NODE_FLEET_FLAGS: Readonly<Record<string, { value: readonly string[]; boolean?: readonly string[] }>> = FLAGS;
+
 export function parseNodeFleetFlags(verb: string, args: string[]): Map<string, string> {
   const allowed = FLAGS[verb]!;
   const flags = new Map<string, string>();
