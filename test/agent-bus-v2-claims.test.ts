@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -1227,6 +1227,32 @@ describe('claimNextBusWorkJob', () => {
     expect(result).toEqual({ status: 'empty', candidates: 1, held: 1, attempted: 0, skipped: 0 });
     const dry = claimNextBusWorkJob({ root, now: NOW, owner: 'worker-1', leaseMs: 600_000, jobId: 'RQ-EMPTY' });
     expect(dry).toEqual({ status: 'empty', candidates: 0, held: 0, attempted: 0, skipped: 0 });
+  });
+
+  it('tries unheld-looking keys before provably-held ones under truncated hold coverage', () => {
+    const root = tempDir('v2jobnext-');
+    // RQ-T announces first so its holds land before the join's cap. RQ-FILLER's
+    // two claim keys both overlap the same seeded repo rows, so a few hundred
+    // rows push the hold join past its bound: coverage reads truncated,
+    // freeKeys stays null, yet heldKeys still names the shown-held queue key.
+    postWork(root, 'RQ-T', ['queue:RQ-T', 'repo:t/free'], 'a/b', 'leaders', NOW - 1_000);
+    postWork(root, 'RQ-FILLER', ['repo:filler/x', 'path:filler/x:**'], 'filler/x', 'leaders', NOW);
+    mkdirSync(join(root, 'coordination'), { recursive: true, mode: 0o700 });
+    const seeded = [{ key: 'queue:RQ-T', owner: 'other-owner' }];
+    for (let i = 0; i < 600; i += 1) seeded.push({ key: 'repo:filler/x', owner: `filler-${i}` });
+    writeFileSync(join(root, 'coordination', 'claims.json'), JSON.stringify({
+      version: 1,
+      claims: seeded.map((row, i) => ({ origin: 'resource', ...row,
+        token: i.toString(16).padStart(64, '0'), leaseMs: 600_000, leaseUntil: NOW + 600_000,
+        state: 'live', sourceId: `seed-${i}`, repo: null, branch: null, path: null })),
+      statuses: [],
+    }), { mode: 0o600 });
+    // queue:RQ-T is provably held but repo:t/free shows no hold; truncated
+    // coverage cannot prove it free either, so the unheld-looking key leads
+    // and the held key is only a last resort — one attempt, not two.
+    const result = claimNextBusWorkJob({ root, now: NOW, owner: 'worker-1', leaseMs: 600_000, jobId: 'RQ-T' });
+    expect(result).toMatchObject({ status: 'acquired', attempted: 1,
+      claim: { claimKey: 'repo:t/free', owner: 'worker-1' } });
   });
 
   it('narrows the candidate set with the feed filters', () => {

@@ -807,11 +807,29 @@ export type BusWorkJobNextResult =
   | { status: 'invalid' | 'refused' | 'unavailable' | 'retryable' | 'full'; reason: string; attempted: number;
       skipped?: number };
 
-/** The keys one candidate tries, `queue:<jobId>` first like `claimBusWorkJob`'s default: the provably-free set the claims join computed when it is non-empty, else every declared key — unknown coverage means a "held" key might still be free, so the attempt itself decides. */
+/**
+ * The keys one candidate tries, `queue:<jobId>` first like `claimBusWorkJob`'s
+ * default, ordered by the claims join's per-key hold evidence. Complete
+ * coverage computes the provably-free set, so only those keys are tried. Under
+ * truncated coverage a shown hold is real but unseen holds are not: keys with
+ * no shown hold outrank provably-held ones, which are retried last in case the
+ * hold expired between the scan and the attempt — never dropped, since a shown
+ * hold can be stale by claim time. Unknown coverage proves nothing per key, so
+ * every declared key stays in claim order and the attempt itself decides.
+ */
 function nextJobClaimKeys(job: BusWorkFeedJob): string[] {
-  const keys = job.freeKeys !== null && job.freeKeys !== undefined && job.freeKeys.length > 0 ? job.freeKeys : job.claimKeys;
   const queueKey = `queue:${job.id}`;
-  return keys.includes(queueKey) ? [queueKey, ...keys.filter(key => key !== queueKey)] : keys;
+  const queueFirst = (keys: readonly string[]): string[] =>
+    keys.includes(queueKey) ? [queueKey, ...keys.filter(key => key !== queueKey)] : [...keys];
+  if (job.freeKeys !== null && job.freeKeys !== undefined && job.freeKeys.length > 0) {
+    return queueFirst(job.freeKeys);
+  }
+  if (job.heldKeys !== null && job.heldKeys !== undefined) {
+    const held = new Set(job.heldKeys);
+    return [...queueFirst(job.claimKeys.filter(key => !held.has(key))),
+      ...queueFirst(job.claimKeys.filter(key => held.has(key)))];
+  }
+  return queueFirst(job.claimKeys);
 }
 
 /**
@@ -831,9 +849,11 @@ function nextJobClaimKeys(job: BusWorkFeedJob): string[] {
  * `claimable` is provably false counts as held with no attempt spent
  * re-learning what complete hold coverage already proved; otherwise its
  * keys are tried in `queue:<jobId>`-first order over the provably-free set
- * when the join computed one, else every declared key — a conflict on one
- * key still lets a sibling free key take the lease, and only a candidate
- * whose every tried key conflicts counts as `held`. `refused`/`invalid`
+ * when the join computed one, else under truncated coverage keys with no
+ * shown hold before provably-held ones, and under unknown coverage every
+ * declared key — a conflict on one key still lets a sibling free key take
+ * the lease, and only a candidate whose every tried key conflicts counts as
+ * `held`. `refused`/`invalid`
  * per-attempt outcomes (job-not-open, unknown-job, …) mark the candidate
  * stale and move to the next job; `unavailable`/`retryable`/`full` stop
  * the walk and return their own status. Claims coordinate scope only; they

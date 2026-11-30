@@ -1570,9 +1570,12 @@ newest-first `updatedAt` order — the `--open` rule minus its
 complete-coverage exclusion, so a job whose every key is provably held
 still counts as a held candidate the way `work next`'s drained `empty`
 reports held work rather than a dry well. Each candidate then runs the
-same `claimBusWorkJob` path per key — `queue:<jobId>` preferred, then the
-provably-free set the claims join computed, else every declared key under
-unknown coverage — with a fresh feed and coordination read per attempt, so
+same `claimBusWorkJob` path per key — `queue:<jobId>` preferred within each
+group, over the provably-free set the claims join computed under complete
+coverage, else under truncated coverage keys with no shown hold before
+provably-held ones (a shown hold is real but can be stale by claim time, so
+it is retried last rather than dropped), and under unknown coverage every
+declared key — with a fresh feed and coordination read per attempt, so
 a job that moved between the scan and its turn refuses rather than
 claiming stale state; a conflict on one key still lets a sibling free key
 take the lease. `acquired` returns the `work claim` acquired shape (job,
