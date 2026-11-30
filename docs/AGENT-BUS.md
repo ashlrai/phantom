@@ -1624,7 +1624,7 @@ otherwise — `capped` included, since the budget stop is not the proven dry
 well. Claims still coordinate scope only — holding one never permits
 a merge, a push, or spending.
 
-**Per-agent work view.** `phm agents bus work mine [<agent>] [--job <id>] [--contains <text>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--priority P0..P3] [--channel <name>] [--topic <name>] [--from <agent>] [--exclude-from <agent>] [--with <agent>] [--id <id>] [--in-reply-to <id>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--thread <t>] [--frame <cli>]` is the read-only
+**Per-agent work view.** `phm agents bus work mine [<agent>] [--job <id>] [--contains <text>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--priority P0..P3] [--channel <name>] [--topic <name>] [--from <agent>] [--exclude-from <agent>] [--with <agent>] [--id <id>] [--in-reply-to <id>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--thread <t>] [--no-seats] [--frame <cli>]` is the read-only
 digest that answers "what is pending for this agent" in one call: the live
 coordination claims it holds under any of its labels (with the
 announced jobs each claim's keys block — the reverse of `work feed --claims`,
@@ -1831,7 +1831,13 @@ deterministic `handoffId` the apply journal dedupes on plus the claim's
 owner-blocking, and the read never releases or applies — the act stays
 `phm bots handoff --seat <id> --apply`. An unreadable seat store,
 coordination table or node store reports `unavailable`, never an empty
-plan passed off as fact. The section rides the async digest read
+plan passed off as fact. Passing `--no-seats` skips the seat plan read
+entirely and leaves `seats` absent — the same shape a read that never ran
+the section returns — for callers that do not need seat-handoff work and
+want to avoid the plan's quota-evidence reads (the custody subprocess a
+devin-acu seat's quota consults); the section stays reachable through `phm
+bots handoffs`, `phm comms inbox --source seats` and an unflagged `work
+mine`. The section rides the async digest read
 (`readBusWorkMineWithSeats`, what the CLI serves); the synchronous
 `readBusWorkMine` leaves `seats` absent rather than reporting a section
 it never read.
