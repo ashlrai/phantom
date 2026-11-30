@@ -1045,7 +1045,7 @@ function messageClaimHuman(result: BusMessageClaimResult, id: string): string {
     return `${result.status} ${id} leaseUntil=${new Date(result.leaseUntil!).toISOString()}` +
       `${result.status === 'acquired' ? ` token=${result.token}` : ''}`;
   }
-  return `${result.status} ${id}`;
+  return `${result.status} ${id}${claimSkippedSuffix(result.skipped)}`;
 }
 
 /** work claim exit codes mirror claim acquire: acquired 0, invalid 2, every other refusal 1. */

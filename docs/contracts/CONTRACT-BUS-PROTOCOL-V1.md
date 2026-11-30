@@ -147,6 +147,13 @@ new state:
   length. A completed task is never claimed again. An expired lease can be
   reacquired.
 
+When the strict inbox receipt read behind any of these verbs fails, the
+`unavailable`/`retryable` result carries `skipped` — the verified count of
+damaged retained rows the tolerant scan skipped past, absent when the store
+cannot be read at all, so coverage stays unknown rather than an invented
+clean refusal. Failures from the claims journal, coordination store or
+filesystem carry no `skipped`: the count is inbox-specific.
+
 One claim row per message ID means one claimant per message, however many
 agents watch the same topic. The token is a bearer lease handle, not an
 identity. Treat it as sensitive: do not log it or paste it into a shared
