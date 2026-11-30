@@ -63,7 +63,7 @@ describe('work board result', { timeout: 60_000 }, () => {
 
   it('caps verified strings at 200 chars', () => {
     request('fake-long-333');
-    reply('fake-long-333', 'fake-reply-l', { verified: { tests: 'x'.repeat(500) } });
+    reply('fake-long-333', 'fake-reply-l', { verified: { tests: 'x'.repeat(500), artifact: 'fake-test-report.xml' } });
     const item = listWorkBoard({ root, now }).items.find(i => i.id === 'fake-long-333')!;
     expect(item.result).toMatchObject({ kind: 'verified' });
     expect((item.result as { tests: string }).tests).toHaveLength(200);

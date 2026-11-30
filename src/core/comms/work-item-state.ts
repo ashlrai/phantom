@@ -12,6 +12,7 @@ export const WORK_ITEM_STATES: readonly WorkItemState[] = ['RECEIVED', 'ASSIGNED
 export interface WorkItemEvidence {
   id: string;
   receivedAt?: string;
+  receivedSource?: string;
   owner?: string;
   claimReceipt?: string;
   runningEvidence?: { source: string; at: string };
@@ -55,7 +56,7 @@ export function classifyWorkItem(e: WorkItemEvidence, nowIso: string): WorkItemC
   const stale = hasRunning && (age > RUNNING_FRESH_MS || age < -FUTURE_SKEW_MS) ? ['fresh running evidence'] : [];
   const asOf = stamped(e.receivedAt) ? e.receivedAt : 'unknown';
   if (missing.length === 0) return { state: 'ASSIGNED', ...owner, asOf, source: `claim:${e.claimReceipt}`, missing: stale };
-  return { state: 'RECEIVED', asOf, source: asOf === 'unknown' ? 'unknown' : 'receivedAt', missing: [...missing, ...stale] };
+  return { state: 'RECEIVED', asOf, source: asOf === 'unknown' ? 'unknown' : e.receivedSource ?? 'receivedAt', missing: [...missing, ...stale] };
 }
 
 /** One scrubbed line, using the evidence's time rather than the read clock. */

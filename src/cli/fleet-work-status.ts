@@ -22,7 +22,8 @@ export async function cmdFleetWorkStatus(args: string[]): Promise<number> {
     && [row.eventId, row.envelopeId, row.requestId].includes(id));
   if (evidence.receivedAt === undefined && ingress) {
     evidence.receivedAt = new Date(ingress.at).toISOString();
-  }
+    evidence.receivedSource = 'slack-bridge/journal.jsonl';
+  } else if (sources.inbox === 'found') evidence.receivedSource = 'bus-inbox/messages.json';
   const result = { ...classifyWorkItem(evidence, new Date(now).toISOString()),
     ...(evidence.owner ? { owner: evidence.owner } : {}),
     sources: { ...sources, journal: journal.state } };
