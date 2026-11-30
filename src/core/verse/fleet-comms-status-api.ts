@@ -148,6 +148,11 @@ export function createFleetCommsStatusApi(deps: FleetCommsStatusApiDeps = {}): A
         oldestUnanswered: t.oldestUnanswered === null ? null : { ageMinutes: t.oldestUnanswered.ageMinutes },
         latestTextAt: t.latestTextAt ?? null,
         sourceState: t.sourceState,
+        // Coverage flags: skipped counts damaged rows dropped, windowed marks
+        // a tail read that left older records unobserved — counts stay a
+        // proven floor, never a complete total passed off as fact.
+        ...(t.skipped !== undefined ? { skipped: t.skipped } : {}),
+        ...(t.windowed === true ? { windowed: true } : {}),
       };
       teammateSource = t.sourceState;
     } catch {
