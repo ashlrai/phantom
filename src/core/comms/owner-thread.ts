@@ -539,7 +539,8 @@ export interface OwnerHelloResult {
 /**
  * Tell the owner, once per enabled channel, that the channel is live. Same gate
  * as `sendOwnerReply`: only the confirmed owner, never while halted or paused.
- * A recorded receipt makes every later call a no-op for that channel.
+ * A recorded receipt makes later calls a no-op for the same verified binding.
+ * Legacy channel-only receipts do not establish which owner received them.
  */
 export async function sendOwnerHello(options: OwnerThreadOptions): Promise<OwnerHelloResult> {
   if (halted(options) || paused(options)) return { status: 'halted', deliveries: [] };
@@ -548,12 +549,6 @@ export async function sendOwnerHello(options: OwnerThreadOptions): Promise<Owner
       const deliveries: OwnerHelloResult['deliveries'] = [];
       for (const channel of OWNER_CHANNELS) {
         if (channel === 'desktop') continue;
-        const key = `hello-${channel}-v1`;
-        const receiptKey = `${key}:${channel}`;
-        if (state.deliveries[receiptKey] === 'sent' || state.archivedKeys?.includes(keyDigest(key))) {
-          deliveries.push({ channel, status: 'duplicate', reason: 'Hello already sent.' });
-          continue;
-        }
         const ownerId = options.settings.owners[channel];
         const gate = adapterStatus(channel, options.settings, false, false);
         if (!gate.enabled || !ownerId) {
@@ -577,6 +572,13 @@ export async function sendOwnerHello(options: OwnerThreadOptions): Promise<Owner
         const hold = paused(options);
         if (kill || hold) {
           deliveries.push({ channel, status: 'halted', reason: 'Adapters are halted.' });
+          continue;
+        }
+        const digest = createHash('sha256').update(JSON.stringify([channel, ownerId])).digest('hex');
+        const key = `hello-${channel}-v2-${digest.slice(0, 40)}`;
+        const receiptKey = `${key}:${channel}`;
+        if (state.deliveries[receiptKey] === 'sent' || state.archivedKeys?.includes(keyDigest(key))) {
+          deliveries.push({ channel, status: 'duplicate', reason: 'Hello already sent.' });
           continue;
         }
         let result: { status: 'sent' | 'duplicate' | 'refused' };
