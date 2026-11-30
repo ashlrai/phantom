@@ -1619,7 +1619,7 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   top_wastes sections of `phm fleet job-latency`
   (src/core/fleet/job-latency.ts) folded from the same lifecycle
   boundary rows in `metrics/jobs.jsonl` — queue_wait, checkout,
-  model, worker, publish_wait, ci and merge, each carrying
+  model, worker, publish_wait, check_wait, ci and merge, each carrying
   measured_jobs, missing_jobs, total_seconds and the report's own
   fix_line (otherwise only visible through that report — a report
   someone had to run and read, so a fleet whose jobs kept piling

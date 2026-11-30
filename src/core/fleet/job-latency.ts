@@ -10,6 +10,7 @@ const jobPhases = [
   ['model', 'checkout_complete', 'finish', 'Profile model execution and reduce repeated context and tool work.'],
   ['worker', 'launch', 'finish', 'Profile the full worker slot; checkout and model refine it when their boundaries exist.'],
   ['publish_wait', 'finish', 'publish', 'Profile post-finish publish delay and unblock the publisher.'],
+  ['check_wait', 'publish', 'ci_start', 'Profile post-publish check admission delay and unblock the CI queue.'],
   ['ci', 'ci_start', 'ci_complete', 'Profile CI critical path and eliminate duplicate work.'],
   ['merge', 'ci_complete', 'merged', 'Profile post-CI merge delays and unblock the merge queue.'],
 ] as const;
