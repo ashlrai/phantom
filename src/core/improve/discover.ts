@@ -3706,6 +3706,13 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // a missing, unreadable or partially corrupt ledger yields no items.
   await feed('cosReconcileBacklogItems', () => cosReconcileBacklogItems({ repo }));
 
+  // Chief-of-staff reconcile ledger: manual resolutions of reply sends that
+  // ended 'uncertain' or stale 'sending' become backlog items too — until
+  // now they only surfaced in `phm fleet cos status`, a point-in-time
+  // lookup someone had to run and read. Same healthy-only evidence bar:
+  // a missing, unreadable or partially corrupt ledger yields no items.
+  items.push(...await cosReconcileBacklogItems({ repo }));
+
   // Pass^k eval alerts: the nightly golden-set eval's recorded regressions
   // become backlog items too — until now they only surfaced in
   // `phm eval passk alerts`, a report someone had to run and read. An
