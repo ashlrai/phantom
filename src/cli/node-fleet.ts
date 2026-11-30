@@ -105,6 +105,20 @@ function jobStateWords(job: { state: string; claimedBy?: string; completedBy?: s
   return job.state;
 }
 
+/** The job's stored demands — required caps, pack and secret NAMES — named on
+ * the status/list line so a queue survey answers "what does this job need"
+ * without claiming it (pull) or reading --json. Secret names only, never
+ * values; fields the job does not carry print nothing, so a bare
+ * connectivity-ping job keeps its one-word line. */
+function jobSpecWords(job: { requires?: string[]; pack?: string; secrets?: string[] }): string {
+  const parts = [
+    job.requires?.length ? `requires=${job.requires.join(',')}` : null,
+    job.pack === undefined ? null : `pack=${job.pack}`,
+    job.secrets?.length ? `secrets=${job.secrets.join(',')}` : null,
+  ].filter((part): part is string => part !== null);
+  return parts.length ? ` ${parts.join(' ')}` : '';
+}
+
 /** Plain words for the capacity holds a beat --capacity sample can report (isNodeCapacity). */
 const PULL_HELD_WORDS: Record<string, string> = {
   'memory-unmeasured': 'memory not measured',
@@ -430,7 +444,8 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
   if (verb === 'status' || verb === 'list') {
     const nodes = out['nodes'] as { nodeId: string; live: boolean; usage: number | null; auth: string; caps: string[];
       slots?: number; capacity?: { held?: string | null } }[];
-    const jobs = out['jobs'] as { id: string; state: string; claimedBy?: string; completedBy?: string; producerWithdrawn?: true; secrets?: string[]; enqueuedAt?: number }[];
+    const jobs = out['jobs'] as { id: string; state: string; claimedBy?: string; completedBy?: string; producerWithdrawn?: true;
+      requires?: string[]; pack?: string; secrets?: string[]; enqueuedAt?: number }[];
     const asOf = out['asOf'];
     const scope = (out['owners'] as string[]).join(',');
     // A job still waiting on a taker carries the same fix `phm node plan`
@@ -485,7 +500,7 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
         // "pending" cannot carry. Running and completed jobs are not waiting
         // on a taker, so they stay unannotated.
         const wait = j.state === 'pending' ? enqueuedWords(j.enqueuedAt, asOf) : null;
-        return `job ${j.id} ${jobStateWords(j)}${wait === null ? '' : ` (${wait})`}${note === null ? '' : ` (${note})`}${fixes.has(j.id) ? ` — ${fixes.get(j.id)}` : ''}`;
+        return `job ${j.id} ${jobStateWords(j)}${jobSpecWords(j)}${wait === null ? '' : ` (${wait})`}${note === null ? '' : ` (${note})`}${fixes.has(j.id) ? ` — ${fixes.get(j.id)}` : ''}`;
       })];
     // An empty scope is the first-run case: say so and print the join command,
     // the same next step `phm node plan` prints for a job with no live node.

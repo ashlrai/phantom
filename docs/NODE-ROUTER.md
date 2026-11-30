@@ -240,7 +240,11 @@ determined and no `--target` applies — beats never re-stamp caps, so a node
 that outlived an upgrade reads as behind) and point at `phm node self-update --owner <scope>`
 when any node drifted, mark producer withdrawals, name a pending job's wait
 age (`enqueued 5 min ago`, against the read's own `asOf` clock — a fresh job,
-a pre-field job or an unorderable timestamp stays bare), carry the
+a pre-field job or an unorderable timestamp stays bare), name each job's
+required caps, pack and secret NAMES on its line (`requires=`, `pack=`,
+`secrets=` — names only, never values, and only the fields the job carries,
+so a bare connectivity-ping job keeps its one-word state) so a queue survey
+answers what a job demands without claiming it, carry the
 same fix `phm node plan` prints on a job that still has no taker, annotate a
 secrets job still awaiting a taker (`pending`, or `running` on a claim no live
 session can act on) with the same manual-pull note `plan` prints — a claimed
