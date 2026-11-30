@@ -260,6 +260,11 @@ live session and its command, a successful `leave` names the running jobs
 its session still held under `fenced` — they stay fenced until each lease
 expires, then route again — and `release` says the job is pending again —
 with `--decline`, that this session is barred from being offered it.
+`complete` and `leave` name what happened — `complete` also names the `pull`
+that asks for the next job on the still-live session (its `next` field in
+`--json`) — a refused `leave` names the live session and its command, and
+`release` says the job is pending again — with `--decline`, that this
+session is barred from being offered it.
 
 A `beat` answers `Beat <node>; leader` or `Beat <node>; follower`, appending
 `; gh auth <ok|missing|unknown>` when auth was reported — the same line

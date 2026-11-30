@@ -238,6 +238,11 @@ included) — or
 still live — the node is busy, not idle, so keep working the held leases
 (`renew`, `complete` or `release` with the printed lease flags) rather than
 waiting for more work. Read the outcome back with:
+session — alive on its own (see
+[NODE-ROUTER.md](NODE-ROUTER.md)). A `complete` reply names the `pull` that
+asks for the next job on the same live session — run it to keep the loop
+going while work remains. If `plan` routed the job to a different
+node, pull on that node instead. Read the outcome back with:
 
 ```sh
 phm node result --job hello-1 --owner acme --json
