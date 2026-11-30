@@ -1,6 +1,6 @@
 import { scrubSecrets } from '../../util/scrub.js';
 import { isVersionCap } from './phm-version.js';
-import { isNodeCapacity, NODE_HEARTBEAT_MS, type NodeRecord, type NodesState } from './state.js';
+import { isNodeCapacity, NODE_HEARTBEAT_MS, type NodeAuth, type NodeRecord, type NodesState } from './state.js';
 import type { LeaderLease, QueueJobV1 } from './queue-v1.js';
 
 /** Load added per claim a node already holds or is planned to receive (permille). */
@@ -123,8 +123,14 @@ function versionCapNote(versioned: string[]): string {
  * for the owner fix. */
 function capsRejoinFix(job: QueueJobV1, candidates: NodeRecord[]): string {
   const requires = job.requires ?? [];
+  const needsGh = requires.includes('gh');
   const missing = (n: NodeRecord) => requires.filter(c => !(n.caps ?? []).includes(c)).length;
-  const best = candidates.reduce((a, b) => (missing(b) < missing(a) ? b : a));
+  // A rejoin adds caps; it does not fix gh auth. A node that would still refuse
+  // on auth after the rejoin ranks behind one the rejoin actually unblocks.
+  // Candidates arrive id-sorted and the comparison is strict, so equal scores
+  // keep the lowest id.
+  const score = (n: NodeRecord) => missing(n) + (needsGh && n.auth !== 'ok' ? 1000 : 0);
+  const best = candidates.reduce((a, b) => (score(b) < score(a) ? b : a));
   const versioned = requires.filter(isVersionCap);
   const caps = [...new Set([...(best.caps ?? []).filter(c => !isVersionCap(c)),
     ...requires.filter(c => !isVersionCap(c))])];
@@ -246,10 +252,20 @@ function capacityFix(owner: string, blocks: ReadonlySet<CapacityBlock>, held: Re
  * when they carry it). A pool worker's auth is self-reported on its own beats,
  * and --probe-auth run from any other machine would read that machine's gh
  * login, not the node's, so the pool fix stays guidance without a command. */
-function authFix(job: QueueJobV1, nodes: NodeRecord[], state: NodesState): string {
+function authFix(job: QueueJobV1, nodes: NodeRecord[], state: NodesState, authStates: ReadonlySet<NodeAuth | undefined>): string {
   const blocked = state.pool === undefined ? nodes.find(n =>
     n.owners?.includes(job.owner!) === true &&
     jobBlockers(n, job).length === 1 && jobBlockers(n, job)[0] === 'auth') : undefined;
+  // 'unknown' is the only state that proves the probe found no usable gh.
+  // 'missing' (signed out) and a node that never reported auth keep the login
+  // plus the runnable --probe-auth beat; a mix that includes either of those
+  // stays on that path, because login or the probe is the nearer unblock.
+  const ghMissing = authStates.size > 0 && [...authStates].every(s => s === 'unknown');
+  if (ghMissing) {
+    return blocked === undefined
+      ? `Nodes owned by '${job.owner}' could not confirm a gh login — the GitHub CLI may be missing on them. Install gh and run 'gh auth login' on a machine running a node in that scope; its own beats report the login.`
+      : `Nodes owned by '${job.owner}' could not confirm a gh login — the GitHub CLI may be missing on them. Install gh and run 'gh auth login' on this computer, then: phm node beat --node ${blocked.nodeId} --session ${blocked.session} --probe-auth`;
+  }
   return blocked === undefined
     ? `Nodes owned by '${job.owner}' lack local gh auth. Run 'gh auth login' on a machine running a node in that scope; its own beats report the login.`
     : `Nodes owned by '${job.owner}' lack local gh auth. Run 'gh auth login' on this computer, then: phm node beat --node ${blocked.nodeId} --session ${blocked.session} --probe-auth`;
@@ -263,11 +279,13 @@ function authFix(job: QueueJobV1, nodes: NodeRecord[], state: NodesState): strin
  * planned assignments. Standalone legacy queues rank by load alone. Remaining
  * ties break by node ID.
  * Pure: the same state and clock always produce the same plan. Jobs without an
- * owner scope are never routed. An owner filter only limits the returned
- * assignments so scoped previews account for shared capacity like pull does.
+ * owner scope are never routed, so a legacy job cannot leak across scopes.
+ * An owner filter limits the returned assignments after every owner has
+ * competed for shared slots and host capacity in queue order, matching pull.
+ * A standalone queue tallies claims without building the pool host view.
  */
 export function planRoutes(state: NodesState, now: number, owner?: string): RouteAssignment[] {
-  const capacity = nodeCapacityView(state, now);
+  const capacity = state.pool ? nodeCapacityView(state, now) : [];
   const hosts = new Map(capacity.flatMap(h => h.nodeIds.map(id => [id, h] as const)));
   // Ranking snapshot taken before any assignment. A measured median of zero is
   // a real sample and still counts as one millisecond. Hosts with no free slots
@@ -313,12 +331,13 @@ export function planRoutes(state: NodesState, now: number, owner?: string): Rout
     const reservedFor = soleHost.get(job.id);
     if (reservedFor !== undefined) demand.set(reservedFor, demand.get(reservedFor)! - 1);
     const reasons = new Map<string, number>();
+    const authStates = new Set<NodeAuth | undefined>();
     const capacityBlocks = new Set<CapacityBlock>();
     const heldWhys = new Set<string>();
     const candidates: NodeRecord[] = [];
     for (const node of nodes) {
       const why = shortfall(node, job);
-      if (why) { reasons.set(why.split(':')[0]!, 1); continue; }
+      if (why) { reasons.set(why.split(':')[0]!, 1); if (why === 'auth') authStates.add(node.auth); continue; }
       if (node.slots !== undefined && claims.get(node.nodeId)! >= node.slots) {
         reasons.set('capacity', 1);
         // A zero bound a fresh measured hold produced is a hold, not an
@@ -419,14 +438,14 @@ export function planRoutes(state: NodesState, now: number, owner?: string): Rout
     const fix = inScope.length === 0
       ? firstJoinFix(job, requires)
       : reasons.has('auth')
-        ? authFix(job, nodes, state)
+        ? authFix(job, nodes, state, authStates)
         : reasons.has('capacity')
           ? capacityFix(job.owner, capacityBlocks, heldWhys)
           : capsReady.length === 0
             ? capsRejoinFix(job, inScope)
             : reasons.has('declined')
               ? `Every eligible node released '${job.id}' unrun (it cannot execute the job). Enqueue a new job id with --requires naming a cap an eligible node advertises.`
-              : authFix(job, nodes, state);
+              : authFix(job, nodes, state, authStates);
     plan.push({ jobId: job.id, owner: job.owner, nodeId: null, fix });
   }
   // Scope the preview after every owner's jobs have reserved shared slots, matching pull and status.
