@@ -49,8 +49,10 @@ export function joinSlackWork(threadTs: string, channelId: string | undefined, b
       matches.push({ state: state as SlackWorkState, owner, id: typeof it['id'] === 'string' ? it['id'] : '' });
     }
   }
+  // Multiple visible matches prove ambiguity even if additional rows are hidden.
   if (matches.length > 1) return { kind: 'ambiguous', count: matches.length };
   // Missing or malformed markers cannot establish that all items were checked.
+  // The producer requires a boolean; a missing legacy marker proves nothing.
   if (b['truncated'] !== false) return UNKNOWN;
   if (matches.length === 1) return { kind: 'item', ...matches[0]! };
   return { kind: 'none' };
