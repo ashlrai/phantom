@@ -300,7 +300,11 @@ Run `phm capacity publish --json` on each node to refresh its local capacity
 snapshot once with that node's own local CLI authentication. Only usage metadata
 is published; credentials stay local. Exit 0 means published or already fresh,
 1 means unavailable (follow the returned recovery instruction), and 2 means bad
-arguments or configuration. The JSON `state` names the outcome: `published`,
+arguments or configuration. Under `--json` every failure prints the standard
+command envelope `{schemaVersion:1, command:"capacity", error:{code,message,fix}}`
+on stdout — `code` is `usage` for bad arguments and `error` for a publish
+failure — while text mode keeps the plain message on stderr. The JSON `state`
+names the outcome: `published`,
 `published-shared`, `fresh` or `dormant` on success; `unconfigured` when this
 node has no account configuration yet (a first-run state, not a lease
 conflict), and `idle`, `lease-held-elsewhere`, `sample-timeout` or `failed`

@@ -128,7 +128,7 @@ export const AGENT_COMMANDS: AgentCommandDoc[] = [
     usage: 'phm capacity publish [--json]',
     description: 'Publish local subscription usage metadata once using this node’s local auth. Exit 0 fresh/published, 1 unavailable, 2 bad usage/configuration. No model execution.',
     safety: 'append',
-    jsonShape: 'PublisherStatus {state,reason,lastPublishedAt}',
+    jsonShape: 'PublisherStatus {state,reason,lastPublishedAt} | {schemaVersion:1, command:"capacity", error:{code:"usage"|"error",message,fix}}',
   },
   {
     usage: 'phm graph nodes|edges|status [--json]',
