@@ -45,7 +45,7 @@
  */
 import { coordinationRowBlocks, listCoordination } from './claim-store.js';
 import { existsSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { hostname, homedir } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
 import { busClaimJobRef, listBusClaims, type BusClaimsListClaim, type BusClaimsOwnerMatch } from './bus-claims.js';
 import { agentChannelNameSchema, agentLabels, agentPendingAddressMatcher, agentRefAddressMatcher, readAgentRegistry, resolveAgent, type AgentIdentity, type AgentRegistry } from './bus-identity.js';
@@ -1907,10 +1907,15 @@ function boardText(text: string): string {
  * every routing label the agent answers to — the one pending-work store the
  * unified bus never carried, so without this section an agent on the board
  * still needs a separate `phm bus board pending --peer` read per label.
- * Labels are the resolved identity's `agentLabels` set, or the literal ref
- * alone when no identity resolves — the same narrowing the mailbox section
- * applies, so an unreadable registry or unregistered ref never widens the
- * match. Board paths derive exactly like the board CLI: `<dirname(root)>/bus`
+ * Labels are the resolved identity's `agentLabels` set unioned with the
+ * host's own board peer — `fleet.sharedQueue.machineId ?? hostname()`, the
+ * label `phm bus board` acts under when `--peer` is omitted — or the
+ * literal ref plus that host peer when no identity resolves, so the
+ * default-peer board mail the agent's own board commands see is never a
+ * second read away. The same narrowing the mailbox section
+ * applies keeps an unreadable registry or unregistered ref from widening
+ * the agent-label match; the host peer is host-scoped pending work the
+ * board itself still has to confirm as a member. Board paths derive exactly like the board CLI: `<dirname(root)>/bus`
  * and `<root>/bus-queue` (the fleet root's parent `bus/` dir and
  * `<ashlrHome>/fleet/bus-queue` when `root` is unset), or the configured
  * shared queue's `path` and `path/bus` under `fleet.sharedQueue.mode:
@@ -1949,7 +1954,16 @@ function boardSection(agent: string, identity: AgentIdentity | undefined,
       tasks: { matched: 0, items: [], truncated: false } };
   }
   try {
-    const labels = identity === undefined ? [agent] : agentLabels(identity);
+    // `phm bus board` acts as the host's own board peer —
+    // `shared.machineId ?? hostname()` — whenever `--peer` is omitted, so a
+    // delivery or task addressed to that default label is pending work this
+    // digest would otherwise hide behind a second `phm bus board pending`
+    // read. Union it with the agent's routing labels; the Set keeps one
+    // entry when an alias already spells the host label, and the board
+    // still decides membership — a host label no thread carries matches
+    // nothing.
+    const hostPeer = shared?.machineId ?? hostname();
+    const labels = [...new Set([...(identity === undefined ? [agent] : agentLabels(identity)), hostPeer])];
     // The board's deliveries carry a `sender` peer label and a `recipient`
     // that is always one of the agent's own labels (`labels.has` inside the
     // digest), so the exchange-peer filter reduces to the sender matching

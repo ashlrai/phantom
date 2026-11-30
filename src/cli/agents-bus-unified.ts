@@ -540,7 +540,9 @@ has answered yet, each naming who owes the reply — its
 pending wake hints, the next page of mail addressed
 to it, pending legacy phm bus mailbox mail addressed to any of its
 labels, the shared task board's pending digest (phm bus board pending)
-under the same labels, the coordination work board's requests still
+under the same labels plus the host's default board peer
+(shared.machineId ?? hostname(), the label phm bus board acts under when
+--peer is omitted), the coordination work board's requests still
 needing a decision that involve the agent — addressed to it, sent by it
 or naming it claim owner, each carrying the board's own
 RECEIVED/ASSIGNED/BLOCKED classification, claim receipt and missing

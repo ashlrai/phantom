@@ -4967,6 +4967,29 @@ describe('board section', () => {
       itemId: 'item-review', title: 'Review the patch', claimed: false, hold: 'open', owner: null });
   });
 
+  it('lists board work addressed to the host default peer label', async () => {
+    const options = setup();
+    register(options, 'atlas');
+    const store = board(options);
+    const threadId = store.createThread('nova', 'Host lane').id;
+    store.joinThread('testhost', threadId);
+    store.joinThread('atlas', threadId);
+    await store.post('nova', threadId, 'host ping');
+    store.createTask('nova', threadId, 'item-host', 'Host task');
+
+    // `phm bus board` acts as `shared.machineId ?? hostname()` when --peer is
+    // omitted; pinning machineId makes the host peer 'testhost' deterministic.
+    const boardSection = section(readBusWorkMine('atlas', { ...options,
+      board: { config: { fleet: { sharedQueue: { mode: 'off', machineId: 'testhost' } } } as AshlrConfig } }));
+    expect(boardSection.status).toBe('ok');
+    if (boardSection.status !== 'ok') throw new Error('unreachable');
+    // The host peer joins the queried label set, so its delivery and the
+    // thread's task list alongside the agent's own labels.
+    expect(boardSection.peers.sort()).toEqual(['atlas', 'testhost']);
+    expect(boardSection.deliveries.items.map(row => row.recipient)).toContain('testhost');
+    expect(boardSection.tasks.items.map(row => row.itemId)).toContain('item-host');
+  });
+
   it('annotates board task hold state from the live fleet queue', async () => {
     const options = setup();
     register(options, 'atlas');
