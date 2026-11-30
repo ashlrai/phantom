@@ -118,6 +118,7 @@ function deliveryFor(channel: string, injected: boolean, duplicate: boolean): No
 
 function describeResult(status: string, d: NoticeDelivery | undefined): string {
   if (!d) return status;
+  if (status !== 'sent' && status !== 'duplicate') return `${status}: sender succeeded, notification receipt unrecorded (${d.evidence}; transport ${d.transport})`;
   const dup = d.duplicate ? ' (already recorded)' : '';
   if (d.evidence === 'bus-reply-posted') return `posted to bus${dup}`;
   if (d.evidence === 'slack-bus-note-enqueued') return `queued for slack drain, transport delivery unconfirmed${dup}`;
@@ -230,8 +231,7 @@ export async function cmdFleetBoardNotify(args: string[], deps: BoardNotifyDeps 
     tracked[channel] = async notice => {
       const receipt = await sender(notice);
       if (receipt !== null && typeof receipt === 'object' && !Array.isArray(receipt)
-        && (receipt.status === 'sent' || receipt.status === 'duplicate')
-        && typeof receipt.receipt === 'string' && receipt.receipt.trim() !== '') {
+        && (receipt.status === 'sent' || receipt.status === 'duplicate')) {
         evidence.set(notice, deliveryFor(channel, injected, receipt.status === 'duplicate'));
       }
       return receipt;
@@ -244,13 +244,12 @@ export async function cmdFleetBoardNotify(args: string[], deps: BoardNotifyDeps 
   // backlog instead of dying in this overwritten report.
   const attempts = appendBoardNotifyAttempts(dir, boardNotifyAttemptRows(plan, results, new Date(now).toISOString()));
   const delivered = results.filter(r => r.status === 'sent' || r.status === 'duplicate');
-  const resultEvidence = (r: typeof results[number]): NoticeDelivery | undefined =>
-    r.status === 'sent' || r.status === 'duplicate' ? evidence.get(r.notice) : undefined;
   const deliveries = results.map(r => ({ itemId: r.notice.itemId, state: r.notice.state, status: r.status,
     // Sender text is untrusted; keep the structured reason single-line and bounded to 512 characters.
     ...(r.reason !== undefined ? { reason: scrubSecrets(r.reason).replace(/[\r\n\u2028\u2029]+/g, ' ').slice(0, 512) } : {}),
-    ...(resultEvidence(r) ?? { evidence: 'none', transport: 'none' }) }));
-  const count = (e: NoticeDelivery['evidence']): number => deliveries.filter(d => d.evidence === e).length;
+    ...(r.status === 'unavailable' ? { receiptRecorded: false } : {}),
+    ...(evidence.get(r.notice) ?? { evidence: 'none', transport: 'none' }) }));
+  const count = (e: NoticeDelivery['evidence']): number => deliveries.filter(d => (d.status === 'sent' || d.status === 'duplicate') && d.evidence === e).length;
   const queued = count('slack-bus-note-enqueued');
   const busPosted = count('bus-reply-posted');
   const pending = new Set(results.filter(r => r.status !== 'sent' && r.status !== 'duplicate').map(r => r.notice.itemId));
@@ -271,7 +270,7 @@ export async function cmdFleetBoardNotify(args: string[], deps: BoardNotifyDeps 
     lines: [
       ...(!saved ? ['board-notify: snapshot could not be saved; retry after restoring state storage'] : []),
       `board-notify: transitions=${transitions.length} planned=${plan.notices.length} receipts=${delivered.length} queued=${queued} bus-posted=${busPosted} pending=${pending.size} dropped=${plan.dropped.length}`,
-      ...results.map(r => `${describeResult(r.status, resultEvidence(r))} [${r.notice.sourceChannel}${r.notice.sourceThread ? ` ${r.notice.sourceThread}` : ''}] ${r.notice.text}${r.reason ? ` (${r.reason})` : ''}`),
+      ...results.map(r => `${describeResult(r.status, evidence.get(r.notice))} [${r.notice.sourceChannel}${r.notice.sourceThread ? ` ${r.notice.sourceThread}` : ''}] ${r.notice.text}${r.reason ? ` (${r.reason})` : ''}`),
       ...plan.dropped.map(d => `dropped ${d.itemId}: ${d.reason}`),
     ],
   }, saved && pending.size === 0 ? 0 : 1);
