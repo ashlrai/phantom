@@ -3950,9 +3950,13 @@ leaseUntil, origin}` (`BusWorkMineJobHold`) projected from the feed's
 claims join, so the digest names who blocks each key and until when without
 a `claim list --jobs` read; it is `null` when hold coverage is `unknown`
 (the coordination table could not be read) and the shown lower bound under
-`truncated`, and it never carries fencing tokens or lease source ids. A
-non-ok feed collapses the section to
-its own status (`refused` keeps `reason`/`receipts` and the blamed `receipt`
+`truncated`, and it never carries fencing tokens or lease source ids. The
+section also carries the feed read's own `skipped` count — the damaged
+retained rows the tolerant scan skipped while projecting — on both the `ok`
+and `refused` variants, the same coverage qualifier every other pending
+section reports, so a partial feed never passes as a complete jobs view.
+A non-ok feed collapses the section to
+its own status (`refused` keeps `reason`/`receipts`/`skipped` and the blamed `receipt`
 when the projection named one). `announced` is the
 outbound side of the same feed read: every job whose `owner` label resolves
 to the agent under the jobs section's owner matcher that has not reached
@@ -3973,7 +3977,8 @@ unknown/truncated honesty;
 `busWorkMineAnnouncedAnnotation(job, held, coverage, holds?)` is the exported pure
 rule over the same coverage/`heldByJob`/`holdsByJob` index the jobs section uses. A job still
 open with claim keys appears in both `jobs` (the claimable view) and
-`announced` (the ownership view). A non-ok feed reports the section's own
+`announced` (the ownership view). The section carries the same feed `skipped`
+damaged-row count the jobs section reports, on `ok` and `refused` alike. A non-ok feed reports the section's own
 `refused`/`unavailable`/`retryable`/`invalid` state, never an empty list.
 `next` lists the
 claimable work envelopes addressed to the agent — every live receipt whose
