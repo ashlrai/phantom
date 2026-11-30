@@ -529,8 +529,10 @@ the lane's waiting-elsewhere count. A job may contribute to several distinct
 reasons, so the sum across reasons can exceed the number of waiting jobs.
 
 The separate `resourcePlan` comparison uses the same advisory lane targets as
-`phm resources plan` and shows how many additional slots lack waiting rows
-hinted to that lane. The advisory `unfedSlots` count stays null when plan
+`phm resources plan` and shows how many additional slots could draw from
+other lane hints after allowing for rows hinted here and lane-open rows.
+Lane-open rows count as potential supply for each lane in this independent
+comparison. The advisory `unfedSlots` count stays null when plan
 capacity is unknown, dispatcher status is stale, or `ready.tsv` is missing.
 When the resource planner has an eligibility view of the ready queue, only
 lanes covered by that view can reserve shared slots. A lane outside the view
