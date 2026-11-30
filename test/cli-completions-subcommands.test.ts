@@ -59,7 +59,8 @@ describe('completions offer every dispatched verb', () => {
     inbox: ['submit'],
     authority: ['resident'],
     daemon: ['pause', 'resume', 'doctor'],
-    fleet: ['bus-hops', 'stray-slots', 'stray-stop', 'stranded', 'kept-worktrees', 'pace', 'lane-truth', 'queue-parked'],
+    fleet: ['bus-hops', 'stray-slots', 'stray-stop', 'stranded', 'kept-worktrees', 'pace', 'lane-truth', 'queue-parked', 'guardian-compact', 'guardian-retry', 'main-repair-time', 'intent-sweep', 'guidance'],
+    graph: ['node', 'neighbors', 'export', 'cycles', 'path'],
     nodes: ['offload', '--discover'],
     universe: [
       'controller', 'console', 'resources', 'firm', 'preparation-measurement',
