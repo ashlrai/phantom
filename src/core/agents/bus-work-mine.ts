@@ -716,9 +716,15 @@ export type BusWorkMineClaims =
 
 export type BusWorkMineJobs =
   | { status: 'ok'; holds: BusWorkMineHoldCoverage; open: number; receipts: number;
-      truncated: boolean; jobs: BusWorkMineJob[] }
+      truncated: boolean; jobs: BusWorkMineJob[];
+      /** Damaged retained rows the feed's tolerant scan skipped while projecting —
+       * the same coverage qualifier the work-feed read reports, so a partial
+       * feed never passes as a complete jobs view. */
+      skipped: number }
   | { status: 'refused'; reason: Extract<BusWorkFeedReadResult, { status: 'refused' }>['reason'];
-      receipts: number; receipt?: Extract<BusWorkFeedReadResult, { status: 'refused' }>['receipt'] }
+      receipts: number; receipt?: Extract<BusWorkFeedReadResult, { status: 'refused' }>['receipt'];
+      /** The same damaged-row coverage the ok variant reports — the scan ran before the projection refused. */
+      skipped: number }
   | { status: 'unavailable' | 'retryable' | 'invalid' };
 
 /** An announced feed job plus the live claim coverage of its declared keys. */
@@ -740,9 +746,15 @@ export interface BusWorkMineAnnouncedJob extends BusWorkFeedJob {
 export type BusWorkMineAnnounced =
   | { status: 'ok'; matched: number; items: BusWorkMineAnnouncedJob[];
       /** True only when live announced jobs remain beyond the shown page. */
-      truncated: boolean }
+      truncated: boolean;
+      /** Damaged retained rows the feed's tolerant scan skipped while projecting —
+       * the same coverage qualifier the work-feed read reports, so a partial
+       * feed never passes as a complete announced view. */
+      skipped: number }
   | { status: 'refused'; reason: Extract<BusWorkFeedReadResult, { status: 'refused' }>['reason'];
-      receipts: number; receipt?: Extract<BusWorkFeedReadResult, { status: 'refused' }>['receipt'] }
+      receipts: number; receipt?: Extract<BusWorkFeedReadResult, { status: 'refused' }>['receipt'];
+      /** The same damaged-row coverage the ok variant reports — the scan ran before the projection refused. */
+      skipped: number }
   | { status: 'unavailable' | 'retryable' | 'invalid' };
 
 export type BusWorkMineWakes =
@@ -1541,6 +1553,7 @@ function jobsSection(feed: BusWorkFeedReadResult, agent: string, root: string | 
   from?: string, excludeFrom?: string, envelopeId?: string, bodyKind?: string,
   resultOutcome?: WorkResultOutcome, topic?: string, withPeer?: string): BusWorkMineJobs {
   if (feed.status === 'refused') return { status: 'refused', reason: feed.reason, receipts: feed.receipts,
+    skipped: feed.skipped,
     ...(feed.receipt === undefined ? {} : { receipt: feed.receipt }) };
   if (feed.status !== 'ok') return { status: feed.status };
   const { coverage, heldByJob, holdsByJob } = feedHoldIndex(feed);
@@ -1585,7 +1598,7 @@ function jobsSection(feed: BusWorkFeedReadResult, agent: string, root: string | 
   const ownerMatch = busWorkFeedOwnerMatcher(agent, { root });
   return {
     status: 'ok', holds: coverage, open: open.length, receipts: feed.receipts,
-    truncated: open.length > WORK_MINE_JOBS_MAX,
+    truncated: open.length > WORK_MINE_JOBS_MAX, skipped: feed.skipped,
     jobs: open.slice(0, WORK_MINE_JOBS_MAX).map(job =>
       busWorkMineJobAnnotation(job, heldByJob.get(job.id), coverage, toMatch(job.to, job.owner),
         ownerMatch(job.owner), holdsByJob.get(job.id))),
@@ -1619,6 +1632,7 @@ function announcedSection(feed: BusWorkFeedReadResult, agent: string, root: stri
   from?: string, excludeFrom?: string, envelopeId?: string, bodyKind?: string,
   resultOutcome?: WorkResultOutcome, topic?: string, withPeer?: string): BusWorkMineAnnounced {
   if (feed.status === 'refused') return { status: 'refused', reason: feed.reason, receipts: feed.receipts,
+    skipped: feed.skipped,
     ...(feed.receipt === undefined ? {} : { receipt: feed.receipt }) };
   if (feed.status !== 'ok') return { status: feed.status };
   const ownerMatch = busWorkFeedOwnerMatcher(agent, { root });
@@ -1656,7 +1670,7 @@ function announcedSection(feed: BusWorkFeedReadResult, agent: string, root: stri
     items: live.slice(0, WORK_MINE_ANNOUNCED_MAX)
       .map(job => busWorkMineAnnouncedAnnotation(job, heldByJob.get(job.id), coverage,
         holdsByJob.get(job.id))),
-    truncated: live.length > WORK_MINE_ANNOUNCED_MAX };
+    truncated: live.length > WORK_MINE_ANNOUNCED_MAX, skipped: feed.skipped };
 }
 
 /**
@@ -3514,7 +3528,8 @@ export function formatBusWorkMine(result: BusWorkMineResult): string[] {
       ? `:${jobs.reason}${jobs.receipt === undefined ? '' : ` receipt=${jobs.receipt.id}`}` : ''}`);
   } else {
     lines.push(`jobs=${jobs.open} shown=${jobs.jobs.length}${jobs.truncated ? '+truncated' : ''} ` +
-      `holds=${jobs.holds} receipts=${jobs.receipts}`);
+      `holds=${jobs.holds} receipts=${jobs.receipts}` +
+      `${jobs.skipped === 0 ? '' : ` skipped=${jobs.skipped}`}`);
     for (const job of jobs.jobs) {
       const title = mineField(job.title, 80);
       const detail = job.detail === undefined ? '' : mineField(job.detail, 120);
@@ -3535,7 +3550,8 @@ export function formatBusWorkMine(result: BusWorkMineResult): string[] {
         ? `:${announced.reason}${announced.receipt === undefined ? '' : ` receipt=${announced.receipt.id}`}` : ''}`);
   } else {
     lines.push(`announced=${announced.matched} shown=${announced.items.length}` +
-      `${announced.truncated ? '+truncated' : ''}`);
+      `${announced.truncated ? '+truncated' : ''}` +
+      `${announced.skipped === 0 ? '' : ` skipped=${announced.skipped}`}`);
     for (const job of announced.items) {
       const title = mineField(job.title, 80);
       const detail = job.detail === undefined ? '' : mineField(job.detail, 120);

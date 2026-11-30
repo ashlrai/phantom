@@ -596,7 +596,7 @@ describe('readBusWorkMine', () => {
     if (result.status !== 'ok') throw new Error('unreachable');
     // The refused feed names the retained receipt that poisoned it.
     expect(result.announced).toEqual({ status: 'refused', reason: 'duplicate-job', receipts: 2,
-      receipt: { id: 'post-dup-2', receivedAt: 1_000, ttl: 120_000 } });
+      skipped: 0, receipt: { id: 'post-dup-2', receivedAt: 1_000, ttl: 120_000 } });
     // The jobs section reports the same feed state.
     expect(result.jobs).toMatchObject({ status: 'refused', reason: 'duplicate-job',
       receipt: { id: 'post-dup-2' } });
@@ -2160,6 +2160,45 @@ describe('readBusWorkMine', () => {
     if (result.claims.status !== 'ok') throw new Error('unreachable');
     const claim = result.claims.claims.find(row => row.key === 'queue:w-keep');
     expect(claim!.message).toMatchObject({ status: 'resolved', id: 'w-keep', pinned: true });
+  });
+
+  it('counts feed-scan skipped rows on the jobs and announced sections', async () => {
+    const options = setup(Date.now());
+    register(options, 'atlas', 'nova');
+    registerAgentIdentity({ handle: 'atlas', runtime: { cli: 'claude', provider: 'claude', model: null } }, options);
+    registerAgentIdentity({ handle: 'nova', runtime: { cli: 'codex', provider: 'codex-personal', model: null } }, options);
+    // nova announces work addressed to atlas (the jobs view) and atlas announces
+    // its own (the announced view), so both feed sections keep a surviving item.
+    await announce(options, 'nova', 'RQ-SK-1', ['queue:RQ-SK-1'], 'agent:atlas');
+    await announce(options, 'atlas', 'RQ-SK-2', ['queue:RQ-SK-2']);
+    // The claimable post is the row corrupted below — not a work.post, so every
+    // feed job survives while the shared tolerant scan still counts the damage.
+    postClaimable(options, 'w-skip-damage');
+
+    const clean = readBusWorkMine('atlas', options);
+    expect(clean.status).toBe('ok');
+    if (clean.status !== 'ok') throw new Error('unreachable');
+    expect(clean.jobs).toMatchObject({ status: 'ok', skipped: 0 });
+    expect(clean.announced).toMatchObject({ status: 'ok', skipped: 0 });
+
+    const file = join(options.root, 'bus-inbox', 'messages.json');
+    const snapshot = JSON.parse(readFileSync(file, 'utf8'));
+    snapshot.rows[snapshot.rows.length - 1].envelope = {};
+    writeFileSync(file, JSON.stringify(snapshot));
+
+    const result = readBusWorkMine('atlas', options);
+    expect(result.status).toBe('ok');
+    if (result.status !== 'ok') throw new Error('unreachable');
+    // The feed's tolerant scan skips the damaged retained row and the digest's
+    // feed-backed sections carry the same verified count, never a silent zero.
+    expect(result.jobs).toMatchObject({ status: 'ok', skipped: 1 });
+    expect(result.announced).toMatchObject({ status: 'ok', skipped: 1 });
+    if (result.jobs.status === 'ok') {
+      expect(result.jobs.jobs.map(entry => entry.id)).toContain('RQ-SK-1');
+    }
+    if (result.announced.status === 'ok') {
+      expect(result.announced.items.map(entry => entry.id)).toContain('RQ-SK-2');
+    }
   });
 
   it('filters the digest to one job id across every section', async () => {
