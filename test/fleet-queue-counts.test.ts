@@ -403,6 +403,7 @@ it('marks a malformed queue as degraded and keeps counts null-safe', async () =>
   expect(report.sources.ready).toBe('degraded');
   expect(report.totals.ready).toBe(1);
   expect(report.notes.join(' ')).toContain('may be incomplete');
+  expect(report.totals).toMatchObject({ ready: 1, parked: 0 });
   expect(report.sources.ledger).toBe('degraded');
   expect(report.notes.some(n => n.includes('unreadable or has malformed rows'))).toBe(true);
 });
@@ -414,7 +415,7 @@ it('keeps queue counts unknown when ready.tsv exists but cannot be read', async 
 
   const report = await getLaneQueueCounts({ runsDir: root, now });
   expect(report.sources.ready).toBe('degraded');
-  expect(report.totals).toMatchObject({ ready: null, parked: null, stale: null, merges: 1 });
+  expect(report.totals).toMatchObject({ ready: null, parked: null, stale: null, merges: 1, blockedReasons: [] });
   expect(report.lanes).toMatchObject([
     { lane: 'devin', ready: null, parked: null, stale: null, merges: 1 },
   ]);
