@@ -2325,6 +2325,30 @@
  *     bounds, and items emit only for the fleet's own repository
  *     since the journal describes this install's host and carries no
  *     repo column;
+ *   - the ops-side cruise watchdog's enforcement-action journal: the
+ *     same cruise package's third output, metrics/cruise-actions.jsonl
+ *     — one record per enforcement step the runner takes while
+ *     CRUISE_RSS_APPLY is on and no KILL file exists: rss_kill_term,
+ *     rss_kill_kill and rss_kill_eperm from kill_group (SIGTERM to an
+ *     over-cap job's process group, SIGKILL after the grace window,
+ *     PermissionError denial) and zombie_sigchld for each zombie
+ *     reaped inside a live fleet job group — until now read by
+ *     nothing at all, so hosts whose enforcement kept firing — jobs
+ *     blown through learned RSS caps, kills needing SIGKILL, denied
+ *     kills, accumulating zombies — never became work even though
+ *     every row is measured evidence about this install's memory
+ *     posture and process hygiene (cruiseActionsBacklogItems below).
+ *     Records count only under the producer's contract — the closed
+ *     four-event vocabulary, the JID-shaped job id on rss_kill_*
+ *     rows, sane process ids on zombie_sigchld rows, an in-window
+ *     epoch-seconds timestamp — an event-kind cell emits only at the
+ *     recurring bars of three action records across two UTC days
+ *     inside the 7-day window, rss_kill_term and rss_kill_kill count
+ *     as the phases of one enforcement they are, job ids are quoted
+ *     bounded while pgids and pids are counted never listed,
+ *     truncated tails are stated as lower bounds, and items emit only
+ *     for the fleet's own repository since the journal describes
+ *     this install's host and carries no repo column;
  *   - the Engineering Ops growth export series' recurring adverse
  *     cells: the growth-pulls-hourly.jsonl, growth-cost-hourly.jsonl
  *     and growth-releases.jsonl files plus the
@@ -3607,6 +3631,7 @@ import { commsRunBacklogItems } from './comms-run-backlog.js';
 import { banditOutcomeBacklogItems } from './bandit-outcome-backlog.js';
 import { cruiseShadowBacklogItems } from './cruise-shadow-backlog.js';
 import { cruiseAlertsBacklogItems } from './cruise-alerts-backlog.js';
+import { cruiseActionsBacklogItems } from './cruise-actions-backlog.js';
 import { growthBacklogItems } from './growth-backlog.js';
 import { northstarBacklogItems } from './northstar-backlog.js';
 import { readStandingRevertKeys } from './revert-ledger.js';
@@ -6727,6 +6752,27 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // the items since the journal describes this install's host and
   // carries no repo column.
   await feed('cruiseAlertsBacklogItems', () => cruiseAlertsBacklogItems({ repo }));
+
+  // Cruise watchdog enforcement-action journal (metrics/cruise-actions.jsonl
+  // under the runs root): the same ops-side cruise package's third
+  // journal — one record per enforcement step the runner takes while
+  // CRUISE_RSS_APPLY is on and no KILL file exists: rss_kill_term /
+  // rss_kill_kill / rss_kill_eperm from kill_group (SIGTERM, SIGKILL
+  // after the grace window, PermissionError denial) and
+  // zombie_sigchld for each zombie reaped inside a live fleet job
+  // group (cruiseActionsBacklogItems below). Until now the journal
+  // had no reader at all: the shadow fold sees what the controller
+  // would do and the alerts fold sees runaway daemons outside job
+  // groups, but what enforcement actually did to fleet jobs — kills,
+  // denied kills, zombie leaks — never became work. Same bounded tail
+  // read; an event-kind cell emits only at the recurring bars of
+  // three action records across two UTC days inside the 7-day window,
+  // rss_kill_term and rss_kill_kill count as the phases they are,
+  // job ids are quoted bounded while pgids and pids are counted never
+  // listed, truncated tails are stated as lower bounds, and only the
+  // fleet's own repository inherits the items since the journal
+  // describes this install's host and carries no repo column.
+  await feed('cruiseActionsBacklogItems', () => cruiseActionsBacklogItems({ repo }));
 
   // Engineering Ops growth export series: the growth-pulls-hourly,
   // growth-cost-hourly and growth-releases files plus the
