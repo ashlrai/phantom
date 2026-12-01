@@ -993,7 +993,12 @@ is unavailable cannot prove idleness and still publishes its measured cost.
 `phm node route` scores each job's feasible placements by learned lane merge
 rate per token and per minute, using one or more capacity documents, a
 cost/latency file (`[{provider, model, harness, tokensPerJob, minutesPerJob}]`)
-and lane outcomes (`{provider: {attempts, merged}}`). It prints a plan only; it
+and lane outcomes (`{provider: {attempts, merged}}`). Capacity documents can
+also arrive as a drop folder: `--capacity-dir <dir>` reads every `*.json` file
+in the directory as one document each — where a fleet sync lands each node's
+`capacity --out` — the flag repeats and mixes with `--capacity`, and every
+`*.json` there must be a `phantom.node-capacity.v1` document or the read fails
+naming the file. It prints a plan only; it
 never launches work. Providers passed with `--exhausted` are never routed.
 Among placements within 1e-12 of the highest normalized score, the planner
 prefers the one that needs fewer bytes of new model weights. For equal loads,
