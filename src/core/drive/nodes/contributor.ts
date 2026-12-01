@@ -75,6 +75,8 @@ export function contributorPlan(): ContributorPlan {
       leave: 'Retire the local session and drop its leases. Not deployed: reports left:false.',
     },
     today: [
+      { path: 'examples/first-verified-change/README.md',
+        does: 'Zero-setup first change: Node 18+ and Git only — no Phantom install, account or API key; fix the pinned failing test in the sample with the coding agent already in use, then npm run verify writes the EVIDENCE.md the community Discord asks contributors to share.' },
       { path: 'docs/CONTRIBUTE-WITH-AN-AGENT.md',
         does: 'Contribute code and intelligence: fork, one focused branch, local checks once, pull request through Merge Gate; phm fleet supply --contributor lists the open starter work to pick from.' },
       { path: 'docs/add-a-computer.md',

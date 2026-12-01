@@ -86,6 +86,17 @@ describe('node contributor plan', () => {
     const contribute = contributorPlan().today.find(p => p.path === 'docs/CONTRIBUTE-WITH-AN-AGENT.md');
     expect(contribute?.does).toContain('phm fleet supply --contributor');
   });
+
+  it('leads the working-today paths with the zero-setup first-change fixture', () => {
+    // Every other today path assumes a Phantom install or a sign-in; the
+    // first-verified-change sample needs only Node and Git, so a contributor
+    // whose agent can run `phm node contributor` but has never touched the
+    // repo lands on the README's own "new here" path first — the one that
+    // produces shareable EVIDENCE.md without an account.
+    const today = contributorPlan().today;
+    expect(today[0]).toMatchObject({ path: 'examples/first-verified-change/README.md' });
+    expect(today[0]!.does).toContain('EVIDENCE.md');
+  });
 });
 
 describe('node contributor verbs while the broker is absent', () => {

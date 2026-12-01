@@ -1086,7 +1086,9 @@ No public broker is deployed, so the command is a plan, not a service:
   contribution paths that work now, so a scripted first run never dead-ends
   on "not deployed".
 
-What works today for an outside machine: code through a fork pull request
+What works today for an outside machine: a zero-setup first change
+([first verified change](../examples/first-verified-change/README.md) — Node
+and Git only, no account), code through a fork pull request
 ([contribute with an agent](CONTRIBUTE-WITH-AN-AGENT.md) — its
 `phm fleet supply --contributor` lists the open starter work to pick from),
 this machine as a local node ([add a computer](add-a-computer.md)), and the
