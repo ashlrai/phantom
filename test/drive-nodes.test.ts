@@ -878,9 +878,13 @@ describe('live-session recovery hints', () => {
       next: `phm node leave --node laptop --session ${live}` });
     expect(executeNodeFleet('leave', args('laptop', live), f.a)).toMatchObject({ left: true });
   });
-  it('leave of an unknown node stays a bare false', () => {
+  it('leave of an unknown node marks the reply noRecord', () => {
     const f = fixture();
-    expect(executeNodeFleet('leave', args('ghost', 1), f.a)).toEqual({ nodeId: 'ghost', left: false });
+    // The store holds no record for the id — it never joined or already left —
+    // the same distinction beat and pull draw, so the reply never implies a
+    // session the store cannot prove.
+    expect(executeNodeFleet('leave', args('ghost', 1), f.a))
+      .toEqual({ nodeId: 'ghost', left: false, noRecord: true });
   });
   it('leave under a wrong session on an expired record names the dead session and its leave', () => {
     const f = fixture();
@@ -898,13 +902,14 @@ describe('live-session recovery hints', () => {
     // The named session is the one leave actually matches.
     expect(executeNodeFleet('leave', args('laptop', dead), f.a)).toMatchObject({ left: true });
   });
-  it('leave of a node that already left stays a bare false', () => {
+  it('leave of a node that already left marks the reply noRecord', () => {
     const f = fixture();
     const worker = executeNodeFleet('join', joinArgs('laptop'), f.a);
     expect(executeNodeFleet('leave', args('laptop', sessionOf(worker)), f.a)).toMatchObject({ left: true });
-    // The record is gone entirely: no live session and nothing expired to name.
+    // The record is gone entirely: no live session, nothing expired to name,
+    // and noRecord says the store holds nothing for the id.
     expect(executeNodeFleet('leave', args('laptop', sessionOf(worker) + 1000), f.a))
-      .toEqual({ nodeId: 'laptop', left: false });
+      .toEqual({ nodeId: 'laptop', left: false, noRecord: true });
   });
   it('leave names the running claims it fences, and only the still-leased ones', () => {
     const f = fixture();
@@ -1858,6 +1863,23 @@ describe('text output names outcomes in plain words', () => {
       expect(last(lines)).toBe(`Node box was not left; its session ${session} expired. Run: phm node leave --node box --session ${session}`);
       expect(await cmdNodeFleet('leave', ['--node', 'box', '--session', session], deps)).toBe(0);
       expect(last(lines)).toBe('Node box left the registry.');
+    } finally { vi.restoreAllMocks(); }
+  });
+  it('leave on an id the store never held marks the reply noRecord, text and json', async () => {
+    const { deps, nodes, lines } = harness();
+    try {
+      // A real leave removes the record, so the next leave for that id lands
+      // in the same no-record case as an id that never joined — both must say
+      // so rather than implying a session the store cannot prove.
+      const session = String(executeNodeFleet('join', ['--node', 'box', '--owner', 'acme'], nodes())['session']);
+      expect(await cmdNodeFleet('leave', ['--node', 'box', '--session', session], deps)).toBe(0);
+      expect(last(lines)).toBe('Node box left the registry.');
+      for (const id of ['box', 'never-joined']) {
+        expect(await cmdNodeFleet('leave', ['--node', id, '--session', '1'], deps)).toBe(0);
+        expect(last(lines)).toBe(`Node ${id} was not left; this store holds no record for it (it never joined here, or it left and its record was removed).`);
+        expect(await cmdNodeFleet('leave', ['--node', id, '--session', '1', '--json'], deps)).toBe(0);
+        expect(JSON.parse(last(lines))).toMatchObject({ command: 'leave', nodeId: id, left: false, noRecord: true });
+      }
     } finally { vi.restoreAllMocks(); }
   });
   it('status and result name how long a pending job has waited', async () => {
