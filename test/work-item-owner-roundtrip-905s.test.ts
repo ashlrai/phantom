@@ -24,7 +24,7 @@ it('round trips a durable receipt-bound claim into the formatted status', () => 
     if (page.status !== 'ok') throw new Error('inbox unavailable');
     const receipt = page.messages[0];
     const { evidence, sources } = collectBusWorkItemEvidence('fake-request', { root, now });
-    expect(sources).toEqual({ inbox: 'found', claims: 'available' });
+    expect(sources).toEqual({ inbox: 'found', inboxSkipped: 0, claims: 'available', coordination: 'available' });
     expect(evidence.claimReceipt).toBe(`bus-claim:fake-request:${receipt.cursor}:${receipt.receivedAt}`);
     const result = classifyWorkItem(evidence, iso);
     expect(result).toEqual({ state: 'RUNNING', owner: 'fake-owner', asOf: iso,
