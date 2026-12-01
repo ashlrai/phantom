@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { NODE_JOB_RESULT_LIMIT, type DriveNodes, type JobClaim, type JobSpec, type NodeProfile } from './index.js';
 import type { QueueJobV1 } from './queue-v1.js';
 import { isVersionCap } from './phm-version.js';
-import type { NodeAuth, NodeCapacitySample } from './state.js';
+import type { NodeAuth, NodeCapacitySample, NodesState } from './state.js';
 import { isNodeCapacity, isHostStats, validCap, validId, validSecretName } from './state.js';
 import { jobBlockers, nodeCanAcceptWork, nodeCapacityView, routable, type RouteAssignment } from './router.js';
 import { NODE_TASK_LIMIT, NODE_TASK_PART_LIMIT, validNodeTask, type EmbeddedNodeTask } from './task.js';
@@ -284,6 +284,17 @@ function expiredSession(nodes: DriveNodes, nodeId: string): number | null {
   } catch { return null; }
 }
 
+/** The owner scopes one registry snapshot already knows — node profiles and
+ * job owners — deduped and sorted. Pure over the state so a caller holding a
+ * single snapshot (the status/list/plan diagnostics) derives scopes without a
+ * second store read. */
+export function ownerScopesFromState(state: NodesState): string[] {
+  const scopes = new Set<string>();
+  for (const n of state.nodes) for (const o of n.owners ?? []) scopes.add(o);
+  for (const j of state.jobs) if (j.owner !== undefined) scopes.add(j.owner);
+  return [...scopes].sort();
+}
+
 /** The owner scopes a store already knows — node profiles and job owners —
  * deduped and sorted, for the missing --owner refusal and the empty-scope
  * status/list hint. null when the store cannot be read, so a fix never
@@ -291,10 +302,7 @@ function expiredSession(nodes: DriveNodes, nodeId: string): number | null {
 function ownerScopeContext(nodes: DriveNodes): { scopes: string[] | null; pooled: boolean } {
   try {
     const state = nodes.snapshot();
-    const scopes = new Set<string>();
-    for (const n of state.nodes) for (const o of n.owners ?? []) scopes.add(o);
-    for (const j of state.jobs) if (j.owner !== undefined) scopes.add(j.owner);
-    return { scopes: [...scopes].sort(), pooled: state.pool !== undefined };
+    return { scopes: ownerScopesFromState(state), pooled: state.pool !== undefined };
   } catch { return { scopes: null, pooled: false }; }
 }
 

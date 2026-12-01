@@ -1,12 +1,12 @@
 /** `phm node join|beat|enqueue|plan|pull|renew|complete|status|leave`: thin handlers over DriveNodes. */
 import { hostname } from 'node:os';
-import type { DriveNodes, NodesStore, RouteAssignment } from '../core/drive/nodes/index.js';
+import type { NodesStore, RouteAssignment } from '../core/drive/nodes/index.js';
 import { PROVIDER_LOGIN_COMMANDS, providerLaneCap, type ProviderBinaryDeps } from '../core/drive/nodes/provider-binary.js';
 import type { ProviderProbe } from '../core/drive/nodes/worker.js';
-import { UsageError, joinHintCommand, knownOwnerScopes, nodeFleetListItems, parseNodeFleetFlags, runNodeFleet } from '../core/drive/nodes/commands.js';
+import { UsageError, joinHintCommand, knownOwnerScopes, nodeFleetListItems, ownerScopesFromState, parseNodeFleetFlags, runNodeFleet } from '../core/drive/nodes/commands.js';
 import { nodeSampleHostId } from '../core/drive/nodes/capacity-sample.js';
 import { manualSecretsNote } from '../core/drive/nodes/router.js';
-import { validId, type NodeAuth } from '../core/drive/nodes/state.js';
+import { validId, type NodeAuth, type NodesState } from '../core/drive/nodes/state.js';
 import { NODE_RUNTIME_MIN, nodeRuntimeSupported } from '../core/util/node-runtime.js';
 import type { SelfUpdatePlan } from '../core/drive/nodes/phm-version.js';
 import type { LocalLaneProbeDeps } from '../core/drive/nodes/local-model-caps.js';
@@ -132,19 +132,31 @@ const PULL_HELD_WORDS: Record<string, string> = {
  * what the node last advertised and never silently drops a scope it joined
  * with. A profile read that fails degrades to the generic rejoin hint rather
  * than failing the status report. */
-function expiredRejoinHints(nodes: DriveNodes, out: Record<string, unknown>): Map<string, string> | undefined {
+function expiredRejoinHints(getState: () => NodesState | null, out: Record<string, unknown>): Map<string, string> | undefined {
   const view = out['nodes'];
   if (!Array.isArray(view)) return undefined;
+  const expired = (view as { nodeId?: unknown; live?: unknown }[])
+    .filter(n => n.live === false && typeof n.nodeId === 'string');
+  if (expired.length === 0) return undefined;
+  // One shared snapshot feeds every diagnostic, so each expired node's profile
+  // comes from the same read the other hints use instead of a nodeProfile
+  // transaction apiece — on the local store every transaction is a lock, a
+  // read and a write+fsync. A failed read degrades every profile to null, the
+  // same generic rejoin hint a per-node nodeProfile failure produced.
+  const state = getState();
   const hints = new Map<string, string>();
-  for (const n of view as { nodeId?: unknown; live?: unknown }[]) {
-    if (n.live !== false || typeof n.nodeId !== 'string') continue;
-    let profile: ReturnType<DriveNodes['nodeProfile']> = null;
-    try { profile = nodes.nodeProfile(n.nodeId); } catch { /* degrade to the generic rejoin hint */ }
+  for (const n of expired) {
+    const nodeId = n.nodeId as string;
+    const rec = state?.nodes.find(r => r.nodeId === nodeId);
+    // nodeProfile's exact projection — a record the snapshot cannot find
+    // degrades to the generic rejoin hint rather than failing the report.
+    const profile = rec === undefined ? null : { owners: [...(rec.owners ?? [])], caps: [...(rec.caps ?? [])],
+      ...(rec.slots === undefined ? {} : { slots: rec.slots }) };
     // The standalone keep-alive is `join --watch`: a bare join's session dies
     // 30 s after its last beat, so the hint that restores "Phantom running"
     // must also hold the session. This view only renders for the local store —
     // a pool Mac's status delegates before reaching here.
-    hints.set(n.nodeId, joinHintCommand(n.nodeId, profile, { watch: true }));
+    hints.set(nodeId, joinHintCommand(nodeId, profile, { watch: true }));
   }
   return hints.size ? hints : undefined;
 }
@@ -161,14 +173,14 @@ function expiredRejoinHints(nodes: DriveNodes, out: Record<string, unknown>): Ma
  * read. Undefined when nothing is stale or the store cannot be read — the
  * node line still marks heartbeat-stale either way; only the command is
  * omitted. */
-function staleBeatHints(nodes: DriveNodes, out: Record<string, unknown>): Map<string, string> | undefined {
+function staleBeatHints(getState: () => NodesState | null, out: Record<string, unknown>): Map<string, string> | undefined {
   const view = out['nodes'];
   if (!Array.isArray(view)) return undefined;
   const stale = (view as { nodeId?: unknown; live?: unknown; routingLive?: unknown }[])
     .filter(n => n.live === true && n.routingLive === false && typeof n.nodeId === 'string');
   if (stale.length === 0) return undefined;
-  let state: ReturnType<DriveNodes['snapshot']>;
-  try { state = nodes.snapshot(); } catch { return undefined; }
+  const state = getState();
+  if (state === null) return undefined;
   const hints = new Map<string, string>();
   for (const n of stale) {
     const nodeId = n.nodeId as string;
@@ -191,7 +203,7 @@ function staleBeatHints(nodes: DriveNodes, out: Record<string, unknown>): Map<st
  * the verdict through join's own probe. One snapshot read like
  * staleBeatHints; undefined when nothing qualifies or the store cannot be
  * read — the `auth=` word still renders either way. */
-function authBeatHints(nodes: DriveNodes, out: Record<string, unknown>): Map<string, string> | undefined {
+function authBeatHints(getState: () => NodesState | null, out: Record<string, unknown>): Map<string, string> | undefined {
   const view = out['nodes'];
   if (!Array.isArray(view)) return undefined;
   const fenced = (view as { nodeId?: unknown; live?: unknown; auth?: unknown; caps?: unknown }[])
@@ -199,8 +211,8 @@ function authBeatHints(nodes: DriveNodes, out: Record<string, unknown>): Map<str
       (n.auth === 'missing' || n.auth === 'unknown') &&
       Array.isArray(n.caps) && n.caps.includes('gh'));
   if (fenced.length === 0) return undefined;
-  let state: ReturnType<DriveNodes['snapshot']>;
-  try { state = nodes.snapshot(); } catch { return undefined; }
+  const state = getState();
+  if (state === null) return undefined;
   const hints = new Map<string, string>();
   for (const n of fenced) {
     const nodeId = n.nodeId as string;
@@ -217,28 +229,29 @@ function authBeatHints(nodes: DriveNodes, out: Record<string, unknown>): Map<str
  * ownerless legacy jobs never route and are not counted, and plan's --owner
  * is a single scope. The counts are point-in-time facts: a job enqueued
  * between the plan and this read still reports honestly. */
-function planEmptyNote(nodes: DriveNodes, owner: string | undefined): string {
-  try {
-    const jobs = nodes.snapshot().jobs.filter(j => j.owner && (owner === undefined || j.owner === owner));
-    const scope = owner === undefined ? 'any owner scope' : `owner '${owner}'`;
-    if (!jobs.length) {
-      // The same unknown-scope guard the status empty-scope hint applies: a
-      // mistyped --owner must not be invited to enqueue into a scope fragment
-      // no node serves, so the note names the scopes the store does know —
-      // but only when the requested scope is absent from them (a scope with a
-      // node and no jobs is legitimate and keeps the plain enqueue line). With
-      // no --owner at all, one known scope also replaces the <scope>
-      // placeholder with a runnable command.
-      const known = knownOwnerScopes(nodes) ?? [];
-      const hint = known.length > 0 && (owner === undefined || !known.includes(owner))
-        ? ` This store knows: ${known.join(', ')}.` : '';
-      const target = owner ?? (known.length === 1 ? known[0]! : '<scope>');
-      return `No jobs queued in ${scope}.${hint} Enqueue one: phm node enqueue --job <id> --owner ${target}`;
-    }
-    const counts = { pending: 0, running: 0, completed: 0 };
-    for (const j of jobs) counts[j.state] += 1;
-    return `No routable jobs. ${jobs.length} job(s) in ${scope}: ${counts.pending} pending, ${counts.running} running, ${counts.completed} completed.`;
-  } catch { return 'No routable jobs.'; }
+function planEmptyNote(getState: () => NodesState | null, owner: string | undefined): string {
+  const state = getState();
+  if (state === null) return 'No routable jobs.';
+  const jobs = state.jobs.filter(j => j.owner && (owner === undefined || j.owner === owner));
+  const scope = owner === undefined ? 'any owner scope' : `owner '${owner}'`;
+  if (!jobs.length) {
+    // The same unknown-scope guard the status empty-scope hint applies: a
+    // mistyped --owner must not be invited to enqueue into a scope fragment
+    // no node serves, so the note names the scopes the store does know —
+    // but only when the requested scope is absent from them (a scope with a
+    // node and no jobs is legitimate and keeps the plain enqueue line). With
+    // no --owner at all, one known scope also replaces the <scope>
+    // placeholder with a runnable command. Scopes come from the same shared
+    // snapshot as the job count, so the note cannot mix two points in time.
+    const known = ownerScopesFromState(state);
+    const hint = known.length > 0 && (owner === undefined || !known.includes(owner))
+      ? ` This store knows: ${known.join(', ')}.` : '';
+    const target = owner ?? (known.length === 1 ? known[0]! : '<scope>');
+    return `No jobs queued in ${scope}.${hint} Enqueue one: phm node enqueue --job <id> --owner ${target}`;
+  }
+  const counts = { pending: 0, running: 0, completed: 0 };
+  for (const j of jobs) counts[j.state] += 1;
+  return `No routable jobs. ${jobs.length} job(s) in ${scope}: ${counts.pending} pending, ${counts.running} running, ${counts.completed} completed.`;
 }
 
 /** jobId -> declared secret NAMES for every queued job that carries them, from
@@ -246,9 +259,11 @@ function planEmptyNote(nodes: DriveNodes, owner: string | undefined): string {
  * per-job secrets, so text mode looks a routed job's names up here; only
  * jobIds already in the scope-filtered routes are ever read, so the map can
  * never surface another owner's names. */
-function secretsJobNames(nodes: DriveNodes): Map<string, readonly string[]> {
+function secretsJobNames(getState: () => NodesState | null): Map<string, readonly string[]> {
   const map = new Map<string, readonly string[]>();
-  for (const job of nodes.snapshot().jobs) {
+  const state = getState();
+  if (state === null) return map;
+  for (const job of state.jobs) {
     if (job.secrets !== undefined && job.secrets.length > 0) map.set(job.id, job.secrets);
   }
   return map;
@@ -933,6 +948,21 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
       import('../core/drive/nodes/provider-binary.js')]);
     nodesDirLabel = ashlrHomePath('nodes');
     const drive = new DriveNodes(await standaloneNodesStore(deps), deps.now ? { now: deps.now } : {});
+    // One registry snapshot feeds every text-only diagnostic below (rejoin,
+    // stale-beat, auth-beat, plan-empty, secrets and expired-node hints).
+    // Each nodes.snapshot() is a lock, a read and a write+fsync on the local
+    // store, so resolving lazily and sharing keeps status/list/plan from
+    // paying that per hint — and keeps every note describing the same
+    // point-in-time state. A --json reply or a verb with no diagnostics never
+    // touches the store; a failed read degrades each hint exactly as its own
+    // snapshot failure did.
+    let diagState: NodesState | null | undefined;
+    const diagSnapshot = (): NodesState | null => {
+      if (diagState === undefined) {
+        try { diagState = drive.snapshot(); } catch { diagState = null; }
+      }
+      return diagState;
+    };
     // Join's lane probe runs once; a malformed local-lanes.json rides the reply
     // as a diagnostic below instead of silently costing the node its lane caps.
     let localLaneError: string | null = null;
@@ -1233,7 +1263,7 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
     // --json view stays the scope-filtered projection, and a machine caller
     // already gets the same command in a session-expired error's fix. The
     // profile reads run only for the rendered verbs, never for --json.
-    const rejoin = !json && (verb === 'status' || verb === 'list') ? expiredRejoinHints(drive, out) : undefined;
+    const rejoin = !json && (verb === 'status' || verb === 'list') ? expiredRejoinHints(diagSnapshot, out) : undefined;
     // status/list read phm-build drift against this machine through the same
     // pure plan self-update prints, so the two commands can never disagree.
     // This path only ever reads the local registry — pool verbs returned to
@@ -1258,7 +1288,7 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
     // jobs from one snapshot, like the status empty-scope hint. --json keeps
     // {routes} alone.
     const planEmpty = !json && verb === 'plan' && Array.isArray(out['routes']) && (out['routes'] as unknown[]).length === 0
-      ? planEmptyNote(drive, flags.get('--owner'))
+      ? planEmptyNote(diagSnapshot, flags.get('--owner'))
       : undefined;
     // status/list re-check advertised agent-CLI caps against this machine's
     // binaries, live — the same file-presence rule the join's unverifiedCaps
@@ -1275,18 +1305,18 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
     // nothing. The beat --watch that restores routing names the live session,
     // the same store read the refusal fixes already sanction. Text only,
     // like rejoin/drift: --json consumers already get routingLive per node.
-    const staleBeats = !json && (verb === 'status' || verb === 'list') ? staleBeatHints(drive, out) : undefined;
+    const staleBeats = !json && (verb === 'status' || verb === 'list') ? staleBeatHints(diagSnapshot, out) : undefined;
     // status/list name the --probe-auth beat that restores gh routing for a
     // live node whose recorded login verdict is not ok — the same store read
     // staleBeatHints makes. Text only, like rejoin/drift: --json consumers
     // already get auth per node.
-    const authBeats = !json && (verb === 'status' || verb === 'list') ? authBeatHints(drive, out) : undefined;
+    const authBeats = !json && (verb === 'status' || verb === 'list') ? authBeatHints(diagSnapshot, out) : undefined;
     // plan routes carry no per-job secrets, so a routed secrets job would read
     // as ordinary automation work; the text note names the manual pull it
     // actually needs. One snapshot read, text only — the --json routes stay
     // the pure projection.
     const secretsJobs = !json && verb === 'plan' && Array.isArray(out['routes']) && (out['routes'] as unknown[]).length > 0
-      ? secretsJobNames(drive)
+      ? secretsJobNames(diagSnapshot)
       : undefined;
     console.log(json ? JSON.stringify({ schemaVersion: 1, command: verb, ...out }) : text(verb, out, { rejoin, drift, knownScopes, planEmpty, unverifiedCaps, staleBeats, authBeats, secretsJobs, joinWatchEverySeconds: joinWatch?.everySeconds }));
     if (joinWatch !== null) {
