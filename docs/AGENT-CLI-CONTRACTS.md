@@ -173,9 +173,23 @@ text, kind, options, recorded answer or expiry reason carries the needle as
 a case-insensitive substring (whitespace collapsed on both sides, at most
 512 characters); the id and metadata are never searched.
 
+`--watch` streams the same view as JSONL — one complete snapshot of the
+same JSON object `--json` prints per interval (default 1000 ms;
+`--interval-ms` 1000–60000, `--max-samples` 1–10000, both refused without
+`--watch`) — so an agent or operator watches the ledger change without
+polling. Every view filter and `--limit` applies to each sample. Every
+sample is a complete snapshot, never a diff: a request's lifecycle move
+(`pending` → `sent` → `answered`/`expired`) keeps its id, so each
+transition shows as a changed row across samples — the event a watcher
+waits for is never filtered out the way an id-only new-arrivals diff
+would hide it. Snapshots can repeat rows, are process-local observation,
+not durable delivery, and SIGINT/SIGTERM stop the stream; a stream whose
+last sample read the store as unavailable exits 1.
+
 ```sh
 phm comms requests --status sent --json
 phm comms requests --type approval --status answered --since 7d --contains merge-gate --json
+phm comms requests --status sent --watch --interval-ms 5000
 ```
 
 ## Graph
