@@ -15,8 +15,6 @@ import { inspectBusWorkClaims, type BusWorkClaimView } from '../fleet/bus-work-c
 import { isGroupPresenceBody } from '../fleet/bus-group.js';
 import { listCoordination } from '../agents/claim-store.js';
 import { RUNNING_FRESH_MS, type WorkItemEvidence } from './work-item-state.js';
-import { parseSlackThreadRef } from '../agents/slack-network.js';
-import { slackTraceRowsToWorkItems } from './slack-trace-work-items.js';
 
 export interface BusWorkItemSources {
   /** 'found' when the message id was read; 'missing' when a settled scan did
@@ -41,22 +39,6 @@ export interface BusWorkItemEvidenceResult {
 }
 
 const nonempty = (v: unknown): v is string => typeof v === 'string' && v.trim() !== '';
-
-/** Explicit references must agree; absent metadata is the legacy reply path. */
-function sameThread(request: BusInboxReceipt, reply: BusInboxReceipt): boolean {
-  const a = request.envelope.channel_ref, b = reply.envelope.channel_ref;
-  if (a === undefined || b === undefined || a === b) return true;
-  if (request.envelope.channel !== 'slack' || reply.envelope.channel !== 'slack') return false;
-  const parse = (ref: string) => parseSlackThreadRef(ref) ??
-    parseSlackThreadRef(`slack:${ref.replaceAll('/', ':')}`);
-  const left = parse(a), right = parse(b);
-  if (!left || !right || left.teamId !== right.teamId || left.channelId !== right.channelId) return false;
-  const [joined] = slackTraceRowsToWorkItems(
-    [{ at: '', channelId: left.channelId, threadTs: left.rootTs, messageTs: left.rootTs, ingress: 'unknown', outcome: 'unanswered' }],
-    [{ threadKey: b, claimId: 'thread', repo: 'thread', agent: 'thread' }],
-  );
-  return joined?.claimReceipt === 'thread#thread';
-}
 
 /** Both aliases, when present, must name the same exact request. */
 function replyTargets(body: Record<string, unknown>, id: string): boolean {
@@ -215,7 +197,6 @@ export function deriveBusWorkItemEvidence(
       || row.receivedAt < request.receivedAt) continue;
     // Routing labels correlate replies; they do not authenticate participants.
     if (row.envelope.from !== request.envelope.to || row.envelope.to !== request.envelope.from) continue;
-    if (!sameThread(request, row)) continue;
     if (isGroupPresenceBody(row.envelope.body)) continue;
     // Match the classifier's private five-minute future-skew boundary; it has
     // no historical TTL. Check Date validity before reply conversion to ISO.
