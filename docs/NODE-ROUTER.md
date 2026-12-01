@@ -1087,10 +1087,11 @@ No public broker is deployed, so the command is a plan, not a service:
   on "not deployed".
 
 What works today for an outside machine: code through a fork pull request
-([contribute with an agent](CONTRIBUTE-WITH-AN-AGENT.md)), this machine as a
-local node ([add a computer](add-a-computer.md)), and the multi-Mac team pool
-by invitation ([NODES](NODES.md)). None of those pool credentials or share a
-queue across trust boundaries.
+([contribute with an agent](CONTRIBUTE-WITH-AN-AGENT.md) — its
+`phm fleet supply --contributor` lists the open starter work to pick from),
+this machine as a local node ([add a computer](add-a-computer.md)), and the
+multi-Mac team pool by invitation ([NODES](NODES.md)). None of those pool
+credentials or share a queue across trust boundaries.
 
 ## Limits
 

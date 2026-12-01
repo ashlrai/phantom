@@ -76,7 +76,7 @@ export function contributorPlan(): ContributorPlan {
     },
     today: [
       { path: 'docs/CONTRIBUTE-WITH-AN-AGENT.md',
-        does: 'Contribute code and intelligence: fork, one focused branch, local checks once, pull request through Merge Gate.' },
+        does: 'Contribute code and intelligence: fork, one focused branch, local checks once, pull request through Merge Gate; phm fleet supply --contributor lists the open starter work to pick from.' },
       { path: 'docs/add-a-computer.md',
         does: 'Run this machine as a node in a local owner scope it creates itself; single-host, no shared queue.' },
       { path: 'docs/OMLX-SMALL-MACS.md',

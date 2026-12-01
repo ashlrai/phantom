@@ -77,6 +77,15 @@ describe('node contributor plan', () => {
       expect(step.startsWith('When the broker ships')).toBe(false);
     }
   });
+
+  it('names the work-discovery command in the working-today paths', () => {
+    // A contributor who wants code work — not compute — needs the command that
+    // lists pickable starter items, not only the guide that mentions it: the
+    // plan and every verb's --json answer carry `today`, so the CONTRIBUTE
+    // entry names `phm fleet supply --contributor` where the agent lands.
+    const contribute = contributorPlan().today.find(p => p.path === 'docs/CONTRIBUTE-WITH-AN-AGENT.md');
+    expect(contribute?.does).toContain('phm fleet supply --contributor');
+  });
 });
 
 describe('node contributor verbs while the broker is absent', () => {
