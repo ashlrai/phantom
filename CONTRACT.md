@@ -3063,6 +3063,21 @@ standalone join's reply: installed `--caps` candidates, never advertised
 lanes. A ready join carries no readiness note; when both apply it shares the
 reply's `note` field with the probe-session release warning.
 
+The same module exports `poolJoinCapsHint(lanes, installedClis)` — the
+sorted union of the probed lanes and the installed CLI caps, or `null` when
+the probe found no CLIs — and `poolJoinCapsNote(lanes, installedClis,
+options)` where `options` may carry `nodeId` and `slots` for the explicit
+re-join command it prints. The enrollment reply reports the hint as
+`capsHint` whenever the installed-CLI probe finds candidates — the same
+field name as the standalone join's reply, but the value keeps the full
+probed lane set (local-model caps included) because the pool-side join
+takes `--caps` verbatim and re-derives nothing. The caps note joins the
+reply's `note` only when the join advertised lanes: with none, the
+readiness note's empty-lanes fix already prints the same explicit join, so
+the note stays quiet rather than print the command twice. A ready join with
+installed CLIs therefore carries the caps note even though it carries no
+readiness note.
+
 ## Router calibration
 
 `src/core/routing/calibration.ts` returns schema-version-1 calibration reports.

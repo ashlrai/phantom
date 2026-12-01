@@ -169,9 +169,14 @@ uses the saved identity and preserves primary/backup roles. SSH trust and each
 provider's local sign-in remain prerequisites; join does not discover devices or
 install a runner. The reply also reports `installedClis` -- community agent CLIs
 whose binaries are installed on the joining machine, found by file presence
-only -- and a join that detects no codex/claude sign-in or local model lane
-names them in its `note` with the explicit join that advertises them:
-`phm node join --node <id> --caps <cap[,cap]> --slots <n> --json`.
+only -- and, when the probe finds any, `capsHint`: the comma-separated `--caps`
+value that keeps every probed lane (local-model caps included, since the
+pool-side join takes `--caps` verbatim) and adds the installed CLIs. A join
+that detects no codex/claude sign-in or local model lane names the CLIs in its
+`note` with the explicit join that advertises them:
+`phm node join --node <id> --caps <cap[,cap]> --slots <n> --json`; a join that
+did advertise lanes carries the same explicit re-join in its `note` only when
+installed CLIs remain unadvertised, so the command is never printed twice.
 
 Reserve at least 4 GiB or 30% of RAM, whichever is larger. The advertised
 `codex-file` budget is 1 GiB per slot (11 slots at 16 GiB; 4 at 8 GiB), capped

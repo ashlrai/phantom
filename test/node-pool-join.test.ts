@@ -281,10 +281,11 @@ describe('repeatable Mac enrollment', () => {
       if (verb === 'leave') throw new Error('offline');
       return { demoted: false, result: verb === 'join' ? { session: 3 } : { nodes: [] } };
     });
-    expect(await cmdNodePool('join', ['--json'])).toBe(0);
+    expect(await cmdNodePool('join', ['--json'], { installedClis: () => [] })).toBe(0);
     const out = JSON.parse(vi.mocked(console.log).mock.calls.at(-1)![0]);
     expect(out).toMatchObject({ registered: true, session: 3 });
     expect(out.note).toContain('expires within about 30 seconds');
+    expect(out.note).not.toContain('--caps');
   });
   it('reports a local config write failure after remote registration succeeded', async () => {
     deps.read.mockReturnValue(null);
@@ -323,10 +324,44 @@ describe('repeatable Mac enrollment', () => {
     expect(out.installedClis).toBeUndefined();
     expect(out.note).toContain('phm node join --node air --caps <cap[,cap]> --slots 2 --json');
   });
-  it('reports installedClis on a ready join without a readiness note', async () => {
+  it('reports capsHint and the explicit re-join note on a ready join with installed CLIs', async () => {
+    // A ready join still leaves installed community CLIs unadvertised: the
+    // reply carries the standalone join's capsHint field — here the full
+    // probed lane set plus the CLIs, since the pool-side join takes --caps
+    // verbatim — and a note naming the explicit re-join that adds them.
     expect(await cmdNodePool('join', ['--json'], { installedClis: () => ['goose'] })).toBe(0);
     const out = JSON.parse(vi.mocked(console.log).mock.calls.at(-1)![0]);
-    expect(out).toMatchObject({ registered: true, ready: true, installedClis: ['goose'] });
+    expect(out).toMatchObject({ registered: true, ready: true, installedClis: ['goose'], capsHint: 'codex,goose' });
+    expect(out.note).toContain('goose');
+    expect(out.note).toContain('phm node join --node air --caps codex,goose --slots 2 --json');
+  });
+  it('keeps every probed lane, local-model caps included, in the pool capsHint', async () => {
+    // Unlike the standalone capsHint — which carries only sign-in lanes
+    // because local-model and version caps re-derive at join — the pool
+    // hint must name the probed omlx caps too: --caps replaces the whole
+    // advertisement pool-side, so omitting them would drop the lanes.
+    deps.lanes.mockReturnValue(['codex', 'omlx-qwen']);
+    expect(await cmdNodePool('join', ['--json'], { installedClis: () => ['aider'] })).toBe(0);
+    const out = JSON.parse(vi.mocked(console.log).mock.calls.at(-1)![0]);
+    expect(out).toMatchObject({ registered: true, ready: true, capsHint: 'aider,codex,omlx-qwen' });
+    expect(out.note).toContain('--caps aider,codex,omlx-qwen');
+  });
+  it('carries capsHint on an empty-lanes join without a second explicit-join note', async () => {
+    // With no probed lanes the readiness note already prints the explicit
+    // join; capsHint still rides the reply for --json consumers, and the
+    // caps note stays quiet so the same command is not printed twice.
+    deps.lanes.mockReturnValue([]);
+    expect(await cmdNodePool('join', ['--json'], { installedClis: () => ['aider', 'gemini'] })).toBe(0);
+    const out = JSON.parse(vi.mocked(console.log).mock.calls.at(-1)![0]);
+    expect(out).toMatchObject({ registered: true, ready: false, capsHint: 'aider,gemini' });
+    expect(out.note).toContain('phm node join --node air --caps aider,gemini --slots 2 --json');
+    expect(out.note.match(/phm node join --node/g)).toHaveLength(1);
+  });
+  it('stays quiet on a ready join when no community CLI is installed', async () => {
+    expect(await cmdNodePool('join', ['--json'], { installedClis: () => [] })).toBe(0);
+    const out = JSON.parse(vi.mocked(console.log).mock.calls.at(-1)![0]);
+    expect(out).toMatchObject({ registered: true, ready: true });
+    expect(out.capsHint).toBeUndefined();
     expect(out.note).toBeUndefined();
   });
   it('names the capacity hold keeping a registered join from taking work', async () => {
@@ -357,14 +392,16 @@ describe('repeatable Mac enrollment', () => {
     // moment the runner question exists, so the note names the recipe doc
     // instead of leaving the command unrunnable for a new contributor.
     deps.read.mockReturnValue(null);
-    expect(await cmdNodePool('join', ['--primary', 'primary-mac', '--backup', 'backup-mac', '--owner', 'mason', '--json'])).toBe(0);
+    expect(await cmdNodePool('join', ['--primary', 'primary-mac', '--backup', 'backup-mac', '--owner', 'mason', '--json'], { installedClis: () => [] })).toBe(0);
     const first = JSON.parse(vi.mocked(console.log).mock.calls.at(-1)![0]);
     expect(first).toMatchObject({ registered: true });
     expect(first.note).toContain('docs/NODES.md');
     expect(first.note).toContain('--runner');
-    // A repeat join on a configured Mac does not repeat the setup note.
+    // A repeat join on a configured Mac does not repeat the setup note. The
+    // installed-CLI probe is pinned empty so a developer machine's real CLIs
+    // cannot add the caps note this assertion does not cover.
     deps.read.mockReturnValue(config);
-    expect(await cmdNodePool('join', ['--json'])).toBe(0);
+    expect(await cmdNodePool('join', ['--json'], { installedClis: () => [] })).toBe(0);
     const again = JSON.parse(vi.mocked(console.log).mock.calls.at(-1)![0]);
     expect(again).toMatchObject({ registered: true, ready: true });
     expect(again.note).toBeUndefined();
