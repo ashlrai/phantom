@@ -2272,7 +2272,7 @@ function withholdAttemptJoinMetrics(
   };
 }
 
-function withholdTrajectoryMetrics(
+export function withholdTrajectoryMetrics(
   summary: TrajectoryLearningStatus,
   unavailable: Set<keyof TrajectoryRecordCoverage>,
   options: { terminal: boolean; realized: boolean; traces: boolean },
@@ -2283,10 +2283,24 @@ function withholdTrajectoryMetrics(
   if (unavailable.has('decision')) delete routeSpine.dispatchToDecision;
   if (unavailable.has('evidence')) delete routeSpine.dispatchToEvidence;
   if (!options.terminal) delete routeSpine.dispatchToMerge;
+  // producerOutcomes carries the same terminal tallies split by backend:
+  // withheld whole when terminal evidence is unavailable, and each row's
+  // realizedOutcomes stripped when realized evidence is unavailable.
+  const producerOutcomes = !options.terminal
+    ? undefined
+    : !options.realized && summary.producerOutcomes !== undefined
+      ? {
+          backends: summary.producerOutcomes.backends.map((row) => {
+            const { realizedOutcomes: _withheld, ...rest } = row;
+            return rest;
+          }),
+        }
+      : summary.producerOutcomes;
   return {
     ...summary,
     coverage,
     routeSpine,
+    producerOutcomes,
     ...(!options.terminal ? { terminalOutcomes: undefined, recent: undefined } : {}),
     ...(!options.realized ? { realizedOutcomes: undefined } : {}),
     ...(!options.traces ? { traces: { state: 'degraded', records: [] } } : {}),
@@ -4158,7 +4172,7 @@ export async function buildFleetStatus(
       );
       const withheldMetrics = [
         ...[...unavailable].map((metric) => `coverage.${metric}`),
-        ...(!terminalAvailable ? ['terminalOutcomes', 'routeSpine.dispatchToMerge'] : []),
+        ...(!terminalAvailable ? ['terminalOutcomes', 'producerOutcomes', 'routeSpine.dispatchToMerge'] : []),
         ...(!realizedAvailable ? ['realizedOutcomes'] : []),
         ...(!learningSourceAvailable(decisionSource) ? ['routeSpine.dispatchToDecision'] : []),
         ...(!learningSourceAvailable(evidenceSource) ? ['routeSpine.dispatchToEvidence'] : []),
@@ -4170,16 +4184,16 @@ export async function buildFleetStatus(
           workedSource, postMergeSource, skillSource,
         ],
         withheldMetrics,
-        12,
+        13,
       );
     } catch {
       status.learningMetrics.trajectoryLearning = learningMetricAvailability(
         [dispatchSource, { source: 'outcomes', sourceState: 'degraded', complete: false }],
         [
-          'terminalOutcomes', 'realizedOutcomes', 'coverage.proposal', 'coverage.evidence',
+          'terminalOutcomes', 'realizedOutcomes', 'producerOutcomes', 'coverage.proposal', 'coverage.evidence',
           'coverage.decision', 'coverage.agentAction', 'coverage.skillUse', 'routeSpine', 'traces', 'recent',
         ],
-        10,
+        11,
       );
     }
   }
@@ -4198,11 +4212,11 @@ export async function buildFleetStatus(
     status.learningMetrics.trajectoryLearning = learningMetricAvailability(
       [dispatchSource],
       [
-        'trajectories', 'terminalOutcomes', 'realizedOutcomes', 'coverage.dispatch',
+        'trajectories', 'terminalOutcomes', 'realizedOutcomes', 'producerOutcomes', 'coverage.dispatch',
         'coverage.proposal', 'coverage.evidence', 'coverage.decision', 'coverage.agentAction',
         'coverage.skillUse', 'routeSpine', 'traces', 'recent',
       ],
-      12,
+      13,
     );
   }
   status.skillCorpusReadiness = await readSkillCorpusReadiness(

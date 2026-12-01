@@ -240,6 +240,36 @@ export interface TrajectorySkillOutcomeSummary {
   perSkill: TrajectorySkillOutcomeRow[];
 }
 
+/** Outcome attribution for one producing backend across learning-eligible trajectories. */
+export interface TrajectoryProducerOutcomeRow {
+  /**
+   * The backend recorded on the trajectories (`EngineId` or the ledger's own
+   * string). Trajectories whose records carried no backend — absent, null or
+   * blank — group under the literal `'unknown'`, never a guessed engine.
+   */
+  backend: string;
+  /** Learning-eligible trajectories attributed to this backend. */
+  trajectories: number;
+  /** Sparse terminal-outcome tally over those trajectories. */
+  terminalOutcomes: Partial<Record<TrajectoryTerminalOutcome, number>>;
+  /** Sparse realized post-merge outcomes observed on merged trajectories. */
+  realizedOutcomes?: Partial<Record<TrajectoryRealizedOutcome, number>>;
+}
+
+/**
+ * Trajectory outcomes split by the producing backend each record carried.
+ * The same learning-eligible population `terminalOutcomes` counts, partitioned
+ * by recorded producer instead of pooled — "which agent backend's runs merge,
+ * and which revert or regress after merge" is answerable without replaying the
+ * recent list. Counts are tallies of already-published records, so no sample
+ * gate applies; the `'unknown'` row keeps the partition complete when records
+ * carried no backend.
+ */
+export interface TrajectoryProducerOutcomeSummary {
+  /** Per-backend rows, most trajectories first. */
+  backends: TrajectoryProducerOutcomeRow[];
+}
+
 export interface TrajectoryRouteDiagnosticSummary {
   trajectories: number;
   reasonCounts: Record<GeneratedRepairRouteReason, number>;
@@ -334,6 +364,13 @@ export interface TrajectoryLearningStatus {
   };
   terminalOutcomes?: TrajectoryTerminalOutcomeCounts;
   realizedOutcomes?: Record<TrajectoryRealizedOutcome, number>;
+  /**
+   * The same outcome tallies partitioned by recorded producing backend.
+   * Withheld together with `terminalOutcomes` when terminal evidence is
+   * unavailable, and each row's `realizedOutcomes` withheld with
+   * `realizedOutcomes` — the same source-health rules apply.
+   */
+  producerOutcomes?: TrajectoryProducerOutcomeSummary;
   coverage: PublishedCoverageMetrics;
   routeSpine: Partial<{
     dispatchToDecision: TrajectoryCoverageMetric;
@@ -2238,10 +2275,31 @@ export function summarizeTrajectoryLearning(
   let dispatchToDecision = 0;
   let dispatchToEvidence = 0;
   let dispatchToMerge = 0;
+  const producerRows = new Map<string, {
+    trajectories: number;
+    terminalOutcomes: Partial<Record<TrajectoryTerminalOutcome, number>>;
+    realizedOutcomes: Partial<Record<TrajectoryRealizedOutcome, number>>;
+  }>();
 
   for (const record of productionRecords) {
     terminalOutcomes[record.terminalOutcome]++;
     if (record.realizedOutcome) realizedOutcomes[record.realizedOutcome]++;
+    const backend = typeof record.backend === 'string' && record.backend.trim() !== ''
+      ? record.backend
+      : 'unknown';
+    const producer = producerRows.get(backend) ?? {
+      trajectories: 0,
+      terminalOutcomes: {},
+      realizedOutcomes: {},
+    };
+    producer.trajectories += 1;
+    producer.terminalOutcomes[record.terminalOutcome] =
+      (producer.terminalOutcomes[record.terminalOutcome] ?? 0) + 1;
+    if (record.realizedOutcome) {
+      producer.realizedOutcomes[record.realizedOutcome] =
+        (producer.realizedOutcomes[record.realizedOutcome] ?? 0) + 1;
+    }
+    producerRows.set(backend, producer);
     for (const key of Object.keys(coverageCounts) as Array<keyof TrajectoryRecordCoverage>) {
       if (record.coverage[key]) {
         coverageCounts[key]++;
@@ -2377,6 +2435,18 @@ export function summarizeTrajectoryLearning(
     population,
     terminalOutcomes,
     realizedOutcomes,
+    producerOutcomes: {
+      backends: [...producerRows.entries()]
+        .sort((a, b) => b[1].trajectories - a[1].trajectories || a[0].localeCompare(b[0]))
+        .map(([backend, row]) => ({
+          backend,
+          trajectories: row.trajectories,
+          terminalOutcomes: row.terminalOutcomes,
+          ...(Object.keys(row.realizedOutcomes).length > 0
+            ? { realizedOutcomes: row.realizedOutcomes }
+            : {}),
+        })),
+    },
     coverage: publishSkillMetrics
       ? { ...coverage, skillUse: rawObservedTrajectoryCoverage }
       : publishedCoverage,

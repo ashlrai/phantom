@@ -822,6 +822,17 @@ export function formatFleetStatus(s: FleetStatus): string {
       ? `  outcomes:     merged ${outcomes.merged}, pending ${outcomes.pending}, ` +
         `no-proposal ${outcomes['no-proposal']}, cancelled ${outcomes.cancelled ?? 0}, failed ${outcomes.failed}`
       : '  outcomes:     withheld (outcome denominator unavailable)');
+    const producerRows = trajectoryLearning.producerOutcomes?.backends ?? [];
+    if (producerRows.length > 0) {
+      const producerText = producerRows.slice(0, 4).map((row) => {
+        const merged = row.terminalOutcomes.merged ?? 0;
+        const adverse = (row.realizedOutcomes?.reverted ?? 0)
+          + (row.realizedOutcomes?.regressed ?? 0)
+          + (row.realizedOutcomes?.['followed-up'] ?? 0);
+        return `${row.backend} ${row.trajectories} (merged ${merged}${adverse > 0 ? `, adverse ${adverse}` : ''})`;
+      }).join(', ');
+      lines.push(`  producers:    ${producerText}${producerRows.length > 4 ? ` +${producerRows.length - 4} more` : ''}`);
+    }
     lines.push(
       `  spine:        dispatch->decision ${formatCoverageMetric(trajectoryLearning.routeSpine.dispatchToDecision)}, ` +
         `dispatch->evidence ${formatCoverageMetric(trajectoryLearning.routeSpine.dispatchToEvidence)}, ` +
