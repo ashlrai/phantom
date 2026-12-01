@@ -452,6 +452,59 @@ const LAUNCHER_DIGEST_INPUTS = new Set([
 ]);
 
 /**
+ * `node scripts/docs-sync.mjs --check --local` is the read-only drift
+ * verdict for the five committed generated surfaces docs-sync's
+ * LOCAL_SURFACES owns: markdown-freshness (the fresh: blocks in
+ * README.md, CHANGELOG.md and every docs/examples Markdown page),
+ * site-freshness (the fresh: blocks in site/index.html and
+ * site/ecosystem.html plus validation of every command line they show
+ * against the real dispatch switch, completion verb tables, .mcp.json
+ * servers, package.json facts and every --flag spelling under src/),
+ * codemap (the src/ and src/core/ directory inventory inside
+ * docs/CODEMAP.md), docs-llms (docs/llms.txt — the same output the
+ * llmsIndexCheck above verifies through generate-docs-llms.mjs) and
+ * site-llms (site/llms.txt and site/llms-full.txt from the site tree
+ * and package.json). Until now verify-changed covered only the
+ * docs-llms surface: a diff that staled any of the other four — a
+ * renamed or removed src flag a site page still shows, a new src or
+ * src/core directory CODEMAP.md does not list, a package.json
+ * version/bin/engines change the freshness blocks did not pick up, a
+ * new site page llms-full.txt misses, a hand-edited generated file —
+ * passed green locally and surfaced only where test/docs-sync.test.ts
+ * runs, a suite selection reaches for a fraction of those inputs. The
+ * check is one in-process pass over committed files (~1s, no network,
+ * no subprocess — --local skips the slow cli-docs/cli-reference
+ * generators, which keep their own drift suites), so the trigger
+ * mirrors the union of surface inputs: the manifests and root docs the
+ * freshness facts read, the docs/examples/site/src trees the
+ * generators scan, and the generator scripts themselves. Deletions
+ * count: removing a site page, a src directory or a freshness input
+ * stales the output the same way an edit does.
+ */
+const DOCS_SYNC_GENERATOR = 'scripts/docs-sync.mjs';
+const DOCS_SYNC_GENERATOR_FILES = new Set([
+  DOCS_SYNC_GENERATOR,
+  'scripts/site-freshness.mjs',
+  'scripts/codemap.mjs',
+  'scripts/generate-site-llms.mjs',
+  'scripts/lib/docs-pages.mjs',
+]);
+const DOCS_SYNC_INPUT_FILES = new Set([
+  'package.json',
+  'CHANGELOG.md',
+  'README.md',
+  '.mcp.json',
+]);
+const affectsDocsSync = (path) =>
+  path.startsWith('docs/') ||
+  path.startsWith('examples/') ||
+  path.startsWith('site/') ||
+  path.startsWith('src/') ||
+  path.startsWith('scripts/freshness/') ||
+  DOCS_SYNC_GENERATOR_FILES.has(path) ||
+  DOCS_SYNC_INPUT_FILES.has(path);
+
+/**
  * capabilities/generated/ is deterministic codegen output: `phm caps
  * generate` renders every registered surface/model pair's adapter configs
  * from capabilities/registry.v1.json through src/core/caps/ (generate,
@@ -666,6 +719,7 @@ export function selectChangedFiles(changedPaths, existingPaths) {
     verseSyncIoCheck: changed.some((path) => VERSE_ROUTE_FILE.test(path) || path === VERSE_SYNC_IO_CHECKER),
     llmsIndexCheck: changed.some((path) =>
       LLMS_INDEX_INPUT.test(path) || path === LLMS_INDEX_GENERATOR || path === LLMS_INDEX_PAGE_MODEL),
+    docsSyncCheck: changed.some(affectsDocsSync),
     launcherDigestCheck: changed.some((path) => LAUNCHER_DIGEST_INPUTS.has(path)),
     capsGeneratedCheck: changed.some((path) =>
       path.startsWith(CAPS_GENERATED_PREFIX) ||
@@ -4542,6 +4596,11 @@ async function main() {
     run('docs llms index freshness', 'scripts/generate-docs-llms.mjs', ['--check']);
   } else {
     console.log('PASS docs llms index freshness skipped: no docs page or index input change');
+  }
+  if (selection.docsSyncCheck) {
+    run('docs sync freshness', 'scripts/docs-sync.mjs', ['--check', '--local']);
+  } else {
+    console.log('PASS docs sync freshness skipped: no docs-sync surface input change');
   }
   if (selection.launcherDigestCheck) {
     run('canonical launcher digests', 'scripts/canonical-launcher-digests.mjs', ['--check']);
