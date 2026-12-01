@@ -3814,7 +3814,14 @@ whenever either is given; a feed that reads ok but names no such job leaves
 the list provably empty, a feed that cannot complete while claims remain
 listed answers `unavailable` with `feed` carrying the feed's own state
 (never an unfiltered or invented-empty list), and a claim table already
-empty keeps its proven-empty list under the reported `feed` state. A set
+empty keeps its proven-empty list under the reported `feed` state.
+Whenever that feed read ran far enough to prove its scan coverage the
+result also carries `feedSkipped` — the tolerant scan's verified
+damaged-row count, 0 on a clean or verified-missing store — so a `job` or
+`jobs` resolution decided on partial coverage (a skipped `work.post` or
+`work.status` could have changed the answer) reports how complete its
+verdict was; a feed that never scanned leaves `feedSkipped` absent, never
+an invented zero. A set
 `limit` keeps only the first `limit` claims of the fully filtered and
 joined list in the store's own order — a safe integer 1..1024, the
 coordination table's own row bound `BUS_CLAIMS_LIST_LIMIT_MAX`, so a page
