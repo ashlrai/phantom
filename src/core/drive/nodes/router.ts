@@ -276,6 +276,15 @@ function authFix(job: QueueJobV1, nodes: NodeRecord[], state: NodesState, authSt
 export function planRoutes(state: NodesState, now: number, owner?: string): RouteAssignment[] {
   const capacity = state.pool ? nodeCapacityView(state, now) : [];
   const hosts = new Map(capacity.flatMap(h => h.nodeIds.map(id => [id, h] as const)));
+  // Ranking snapshot taken before any assignment. A measured median of zero is
+  // a real sample and still counts as one millisecond. Hosts with no free slots
+  // at the start do not enter the fallback mean.
+  const rankAtStart = new Map<string, number | null>();
+  for (const host of capacity) {
+    if ((host.freeSlots ?? 0) > 0) {
+      rankAtStart.set(host.hostId, host.latency.medianMs === null ? null : Math.max(1, host.latency.medianMs));
+    }
+  }
   const reserved = new Map<string, number>();
   const nodes = liveNodes(state, now).sort((a, b) => (a.nodeId < b.nodeId ? -1 : 1));
   const load = new Map(nodes.map(n => [n.nodeId, (n.usage ?? 0) + CLAIM_LOAD * activeClaims(state, n, now)]));
@@ -353,16 +362,24 @@ export function planRoutes(state: NodesState, now: number, owner?: string): Rout
       }
       candidates.push(node);
     }
-    const measuredLatency: number[] = [];
+    // Missing latency stays the start-of-plan mean, so assigning a fast host
+    // does not drop its median for the jobs that follow. The mean includes a
+    // host only when it had free slots then and still has a worker eligible for
+    // this job: a held host was never free, and an incompatible host is not
+    // eligible. Each host contributes once.
+    const eligible = new Set<string>();
     if (state.pool) {
-      const seen = new Set<string>();
-      for (const node of candidates) {
-        const host = hosts.get(node.nodeId)!;
-        if (seen.has(host.hostId)) continue;
-        seen.add(host.hostId);
-        if (host.latency.medianMs !== null) measuredLatency.push(Math.max(1, host.latency.medianMs));
+      for (const node of nodes) {
+        if (shortfall(node, job)) continue;
+        const host = hosts.get(node.nodeId);
+        if (!host || !host.eligibleNodeIds.includes(node.nodeId) || !rankAtStart.has(host.hostId)) continue;
+        eligible.add(host.hostId);
       }
     }
+    const measuredLatency = [...eligible].flatMap(id => {
+      const rank = rankAtStart.get(id);
+      return rank === undefined || rank === null ? [] : [rank];
+    });
     const neutralLatency = measuredLatency.length ? measuredLatency.reduce((a, b) => a + b, 0) / measuredLatency.length : 1;
     let best: NodeRecord | null = null;
     let bestScore = Number.NEGATIVE_INFINITY;
