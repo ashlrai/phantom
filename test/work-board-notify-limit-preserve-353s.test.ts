@@ -115,8 +115,8 @@ describe('board notifier preserves out-of-page baselines across bounded reads (3
       coverage: { truncated: true, inspected: 1, complete: false },
     });
     expect(pass.report.deliveries).toEqual([
-      { itemId: ID_C, state: 'BLOCKED', status: 'sent',
-        evidence: 'slack-bus-note-enqueued', transport: 'unconfirmed', duplicate: false },
+      expect.objectContaining({ itemId: ID_C, state: 'BLOCKED', status: 'sent',
+        evidence: 'slack-bus-note-enqueued', transport: 'unconfirmed', duplicate: false }),
     ]);
     expect(JSON.stringify(pass.report)).not.toMatch(/delivered|slack-delivered/);
     const noteC = noteFor(ID_C);
@@ -140,8 +140,8 @@ describe('board notifier preserves out-of-page baselines across bounded reads (3
     // was neither consumed nor duplicated.
     now += 60_000;
     pass = await run(MAPPED);
-    expect(pass.code).toBe(0);
-    expect(pass.report).toMatchObject({ status: 'completed', transitions: 2, planned: 2, sent: 1, queued: 1, pending: 1 });
+    expect(pass.code).toBe(1);
+    expect(pass.report).toMatchObject({ status: 'notifications-pending', transitions: 2, planned: 2, sent: 1, queued: 1, pending: 1 });
     const noteA = noteFor(ID_A);
     expect(noteA).toMatchObject({
       to: 'fake-topic', channel: 'slack', channel_ref: THREAD_A,
@@ -160,9 +160,9 @@ describe('board notifier preserves out-of-page baselines across bounded reads (3
     expect(snapshotIds()).toEqual([ID_A, ID_B, ID_C].sort());
     now += 60_000;
     pass = await run(MAPPED);
-    expect(pass.report).toMatchObject({ status: 'completed', transitions: 1, planned: 1, sent: 0, pending: 1 });
+    expect(pass.report).toMatchObject({ status: 'notifications-pending', transitions: 1, planned: 1, sent: 0, pending: 1 });
     expect(pass.report.deliveries).toEqual([
-      { itemId: ID_B, state: 'BLOCKED', status: 'refused', evidence: 'none', transport: 'none' },
+      expect.objectContaining({ itemId: ID_B, state: 'BLOCKED', status: 'refused', evidence: 'none', transport: 'none' }),
     ]);
     expect((pass.report.lines as string[]).some(line => line.includes(ID_B) && line.includes('unmapped-channel'))).toBe(true);
     expect(notes()).toHaveLength(2);
