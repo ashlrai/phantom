@@ -1,0 +1,28 @@
+##[group]Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+with:
+  ref: 0123456789abcdef0123456789abcdef01234567
+  fetch-depth: 0
+  persist-credentials: false
+##[endgroup]
+##[group]Run node scripts/cleanup-launchd-test.mjs
+node scripts/cleanup-launchd-test.mjs
+shell: /bin/bash -e {0}
+env:
+  RUNNER_TEMP: /Users/runner/work/_temp
+##[endgroup]
+refusing cleanup without exact fixture ownership: launchctl print gui/501/ai.ashlr.m93.0123456789abcdef0123456789abcdef = {
+	path = /Users/runner/work/_temp/ashlr-m93-launchd-xYz012/home/.ashlr/launchd/ai.ashlr.m93.plist
+}
+##[error]Process completed with exit code 1.
+##[group]Run node scripts/test-native-path-lifecycle.mjs -- test/h1.fixture.test.ts test/m165.self-heal.test.ts -t "relocates homedir"
+node scripts/test-native-path-lifecycle.mjs -- test/h1.fixture.test.ts test/m165.self-heal.test.ts -t "relocates homedir"
+shell: C:\Program Files\PowerShell\7\pwsh.EXE -command ". '{0}'"
+env:
+  ASHLR_TEST_CI_TIMEOUT_MS: 5400000
+##[endgroup]
+[test-ci-progress] collected 11 module(s)
+[test-ci-progress] start test/h1.fixture.test.ts
+[test-ci-progress] end pass test/h1.fixture.test.ts completed=3
+[test-ci-progress] start test/m165.self-heal.test.ts
+[native-path-lifecycle] aggregate hard-runtime-cap reached after 900000ms
+##[error]Process completed with exit code 124.
