@@ -1361,3 +1361,14 @@ request values, capabilities, job IDs, paths and nonces are never recorded.
 `phm improve discover` folds recurring adverse outcomes (`unavailable`,
 `replay`, `refused`) into the self-improvement backlog
 (`src/core/improve/wb-action-audit-backlog.ts`).
+
+## Work log of merged PRs
+
+`GET /api/verse/fleet/worklog[?hours=24][&repo=<name>]` returns `fleet.worklog-prs.v1`:
+one entry per merged PR, newest first, with its merge time, repo, PR number and
+title, lane, model and minutes from publish to merge, plus an hourly list with a
+merged count and the number of jobs that ended with no PR (counted, not listed).
+Fields the ledger did not record are `null`. It reads the same jobs ledger
+projection as `phm worklog`, and `phm worklog --prs --json` prints the same report.
+`hours` runs from 1 to 168 (default 24); any other parameter is a 400. The
+numbers-only report stays at `/api/fleet/worklog` (`fleet.worklog.v1`).
