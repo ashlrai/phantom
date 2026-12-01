@@ -54,8 +54,8 @@ export function classifyWorkItem(e: WorkItemEvidence, nowIso: string): WorkItemC
   const missing: string[] = [];
   if (!text(e.owner)) missing.push('named owner');
   if (!text(e.claimReceipt)) missing.push('durable claim receipt');
-  const stale = hasRunning && !afterReceipt(r.at) ? ['running evidence at or after request']
-    : hasRunning && (age > RUNNING_FRESH_MS || age < -FUTURE_SKEW_MS) ? ['fresh running evidence'] : [];
+  const stale = hasRunning && (age > RUNNING_FRESH_MS || age < -FUTURE_SKEW_MS) ? ['fresh running evidence']
+    : hasRunning && !afterReceipt(r.at) ? ['running evidence at or after request'] : [];
   const asOf = stamped(e.receivedAt) ? e.receivedAt : 'unknown';
   if (missing.length === 0) return { state: 'ASSIGNED', ...owner, asOf, source: `claim:${e.claimReceipt}`, missing: stale };
   return { state: 'RECEIVED', asOf, source: asOf === 'unknown' ? 'unknown' : 'receivedAt', missing: [...missing, ...stale] };

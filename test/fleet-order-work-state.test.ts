@@ -61,7 +61,7 @@ describe('classifyOrder', () => {
   it('launched or published is ASSIGNED from the job id claim', () => {
     for (const s of ['launched', 'published'] as const) {
       expect(state(order([job('RQ-PHX-FAKE1', 'devin', s)]))).toEqual({
-        state: 'ASSIGNED', asOf: RECEIVED_ISO, source: 'claim:RQ-PHX-FAKE1', missing: [],
+        state: 'ASSIGNED', owner: 'devin', asOf: RECEIVED_ISO, source: 'claim:RQ-PHX-FAKE1', missing: [],
       });
     }
   });
@@ -72,7 +72,7 @@ describe('classifyOrder', () => {
   });
   it('merged with a github pull url is VERIFIED at the trace generation time', () => {
     expect(state(order([job('RQ-PHX-FAKE3', 'devin', 'merged', PR_URL)]))).toEqual({
-      state: 'VERIFIED', asOf: GENERATED, source: 'order-trace', missing: [],
+      state: 'VERIFIED', owner: 'devin', asOf: GENERATED, source: 'order-trace', missing: [],
     });
   });
   it('merged with a non-PR url is ASSIGNED, never VERIFIED', () => {

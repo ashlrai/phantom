@@ -28,7 +28,7 @@ it('requires both nonblank assignment fields even with fresh running evidence', 
   ] as const) {
     expect(classifyWorkItem({ ...base, ...fields }, now)).toMatchObject({ state: 'RECEIVED', missing });
   }
-  expect(classifyWorkItem({ ...base, ...assignment }, now)).toEqual({ state: 'RUNNING', asOf: now, source: 'fake-heartbeat', missing: [] });
+  expect(classifyWorkItem({ ...base, ...assignment }, now)).toEqual({ state: 'RUNNING', owner: 'fake-owner', asOf: now, source: 'fake-heartbeat', missing: [] });
 });
 
 it('preserves freshness boundaries and higher priority evidence', () => {
@@ -56,7 +56,7 @@ it('prints receipt-backed states through the public CLI in JSON and text', async
   expect(await cmdFleetWorkState(['--evidence', file, '--json'])).toBe(0);
   expect(JSON.parse(log.mock.calls[0]![0] as string)).toEqual([
     { id: 'FAKE-1', state: 'RECEIVED', asOf: at(-60), source: 'receivedAt', missing: ['named owner', 'durable claim receipt'] },
-    { id: 'FAKE-2', state: 'RUNNING', asOf: now, source: 'fake-heartbeat', missing: [] },
+    { id: 'FAKE-2', state: 'RUNNING', owner: 'fake-owner', asOf: now, source: 'fake-heartbeat', missing: [] },
   ]);
   log.mockClear();
   expect(await cmdFleetWorkState(['--evidence', file])).toBe(0);
