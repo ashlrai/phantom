@@ -3623,6 +3623,135 @@ const UNRELATED_RECOVER_INPUTS: Record<string, readonly string[]> = {
   [UNRELATED_RECOVER_FILE]: [UNRELATED_RECOVER_FILE, '.github/workflows/unrelated-pr-recover.yml'],
 };
 
+// ci.yml's `site` job ("Site PR (ecosystem)") runs only off
+// pull_request/merge_group heads -- master pushes whose classify lane is
+// `site`, the six-hourly schedule and dispatch -- with checkout pinned to
+// `ref: ${{ github.sha }}` plus the ci-source-binding receipt, so its
+// logs are verifiable master evidence. Its "Check ecosystem JavaScript
+// syntax" step runs `node --check site/assets/star-history.js && node
+// --check site/assets/ecosystem.js`: a syntax error prints node's check
+// output -- an absolute `<path>:<line>` header, blank lines, then
+// `SyntaxError: <message>` with node's internal stack and a
+// `Node.js v...` trailer -- plus the runner's `##[error]Process
+// completed with exit code` step marker: no vitest FAIL, TAP `not ok`,
+// tsc diagnostic or report shape names it, so without step attribution a
+// broken site asset on master marks masterKnown false and leaves every
+// open PR unknown. The same `##[group]Run` step tracking as the custody
+// and native-broker gates applies, and a step qualifies only when its
+// collected script is exactly the check command -- mixed steps, other
+// node invocations, `uses:` actions, cancelled and passing steps stay
+// unattributed, and node --test's own SyntaxError diagnostics inside TAP
+// blocks never reach this parser because they sit under a different step
+// signature. The `&&` chain short-circuits, so at most one file reports
+// per step. Each failing file groups under its own `<file> > (site-js)`
+// identity; like the other non-test identities these groups can never
+// resolve through a vitest pass line -- shared-baseline, pr-caused or
+// unknown, never probable-flake. A syntax error is a property of the
+// file's own bytes, so each group's closed inputs are the workflow step
+// and the checked file itself.
+const SITE_JS_STEP = 'node --check site/assets/star-history.js && node --check site/assets/ecosystem.js';
+const SITE_JS_NAMES = '(site-js)';
+const SITE_JS_FILES = new Set(['site/assets/star-history.js', 'site/assets/ecosystem.js']);
+const SITE_JS_INPUTS: Record<string, readonly string[]> = {
+  'site/assets/star-history.js': ['.github/workflows/ci.yml', 'site/assets/star-history.js'],
+  'site/assets/ecosystem.js': ['.github/workflows/ci.yml', 'site/assets/ecosystem.js'],
+};
+const SITE_JS_MAX = 4;
+const SITE_JS_OUTPUT_MAX = 400;
+const SITE_JS_SCAN = 12;
+const SITE_JS_HEADER = /^\/\S+:\d+(?::\d+)?$/;
+const SITE_JS_SYNTAX = /^SyntaxError: /;
+
+// `node --check` prints the resolved absolute runner path
+// (`.../<repo>/<repo>/<path>:<line>` on GitHub-hosted and default
+// self-hosted Actions images). Only the doubled repo-name checkout
+// marker resolves to a repo-relative path; anything else is left
+// unparsed rather than guessed, and the closed SITE_JS_FILES vocabulary
+// keeps a drifted check command from minting new identities.
+function siteJsRepoFile(header: string, repo: string | undefined): string | null {
+  const repoName = repo?.split('/')[1];
+  if (!repoName) return null;
+  const path = header.replace(/:\d+(?::\d+)?$/, '');
+  const marker = `/${repoName}/${repoName}/`;
+  const at = path.indexOf(marker);
+  if (at < 0) return null;
+  const rel = path.slice(at + marker.length);
+  return SITE_JS_FILES.has(rel) ? rel : null;
+}
+
+function parseSiteJsFailures(log: string, repo: string | undefined): Failure[] {
+  const out: Failure[] = [];
+  let phase: 'idle' | 'script' | 'meta' | 'output' = 'idle';
+  let disqualified = false;
+  let command: string | null = null;
+  let siteJs = false;
+  const stepLines: string[] = [];
+  const reset = () => {
+    phase = 'idle';
+    disqualified = false;
+    command = null;
+    siteJs = false;
+    stepLines.length = 0;
+  };
+  const noteScriptLine = (line: string) => {
+    if (line === '') return;
+    if (line !== SITE_JS_STEP || (command !== null && line !== command)) { disqualified = true; return; }
+    command = line;
+  };
+  for (const line of lines(log)) {
+    if (out.length >= SITE_JS_MAX) break;
+    if (line.startsWith('##[group]')) {
+      reset();
+      const run = CI_STEP_GROUP.exec(line);
+      if (run !== null) {
+        phase = 'script';
+        const first = run[1];
+        if (first !== undefined && first !== '') noteScriptLine(first);
+      }
+      continue;
+    }
+    if (phase === 'script') {
+      if (CI_STEP_END.test(line)) {
+        siteJs = !disqualified && command === SITE_JS_STEP;
+        phase = 'output';
+        continue;
+      }
+      if (CI_STEP_META.test(line)) { phase = 'meta'; continue; }
+      noteScriptLine(line);
+      continue;
+    }
+    if (phase === 'meta') {
+      if (CI_STEP_END.test(line)) {
+        siteJs = !disqualified && command === SITE_JS_STEP;
+        phase = 'output';
+      }
+      continue;
+    }
+    if (phase === 'output') {
+      if (CI_STEP_FAILED.test(line)) {
+        if (siteJs) {
+          for (let i = 0; i < stepLines.length && out.length < SITE_JS_MAX; i++) {
+            if (SITE_JS_HEADER.exec(stepLines[i]!) === null) continue;
+            let syntax = -1;
+            for (let j = i + 1; j < Math.min(i + SITE_JS_SCAN, stepLines.length); j++) {
+              if (SITE_JS_SYNTAX.test(stepLines[j]!)) { syntax = j; break; }
+            }
+            if (syntax < 0) continue;
+            const file = siteJsRepoFile(stepLines[i]!, repo);
+            if (file === null) continue;
+            out.push({ file, names: SITE_JS_NAMES, testId: `${file} > ${SITE_JS_NAMES}`, excerpt: clean(`${stepLines[i]}\n${stepLines[syntax]}`) });
+            break;
+          }
+        }
+        reset();
+        continue;
+      }
+      if (stepLines.length < SITE_JS_OUTPUT_MAX) stepLines.push(line);
+    }
+  }
+  return out;
+}
+
 export function parseBaselineFailures(log: string, repo?: string, auditExceptions: readonly DependencyAuditException[] | null = []): Failure[] {
   const result: Failure[] = [];
   const typecheck = new Map<string, Failure>();
@@ -3773,6 +3902,10 @@ export function parseBaselineFailures(log: string, repo?: string, auditException
     result.push(failure);
   }
   for (const failure of parseDocsMarkdownSelectorFailures(log)) {
+    if (result.length >= 100) break;
+    result.push(failure);
+  }
+  for (const failure of parseSiteJsFailures(log, repo)) {
     if (result.length >= 100) break;
     result.push(failure);
   }
@@ -4415,7 +4548,7 @@ export async function analyzeCiBaseline(repo: string, gh: CloudGh = defaultCiGh)
       // dependency set is each gate's closed input list rather than the
       // import closure walk.
       const rustNamed = failure.names === RUST_NAMES || failure.names === RUST_TEST_NAMES || failure.names === RUSTFMT_NAMES || failure.names.startsWith('(rust-test) ');
-      const flatInputs = rustNamed ? undefined : LINT_GUARD_INPUTS[failure.names] ?? FIRST_PAINT_INPUTS[failure.names] ?? TEST_RUNNER_INPUTS[failure.names] ?? SECRET_GATE_INPUTS[failure.names] ?? INSTALL_STEP_INPUTS[failure.names] ?? INSTALL_SMOKE_INPUTS[failure.names] ?? CUSTODY_INPUTS[failure.names] ?? NATIVE_BROKER_INPUTS[failure.names] ?? BUILD_STEP_INPUTS[failure.file] ?? COMPANION_SMOKE_INPUTS[failure.file] ?? UNRELATED_RECOVER_INPUTS[failure.file] ?? DOCS_MD_SELECTOR_INPUTS[failure.names] ?? NATIVE_SCRIPT_INPUTS[failure.names];
+      const flatInputs = rustNamed ? undefined : LINT_GUARD_INPUTS[failure.names] ?? FIRST_PAINT_INPUTS[failure.names] ?? TEST_RUNNER_INPUTS[failure.names] ?? SECRET_GATE_INPUTS[failure.names] ?? INSTALL_STEP_INPUTS[failure.names] ?? INSTALL_SMOKE_INPUTS[failure.names] ?? CUSTODY_INPUTS[failure.names] ?? NATIVE_BROKER_INPUTS[failure.names] ?? BUILD_STEP_INPUTS[failure.file] ?? COMPANION_SMOKE_INPUTS[failure.file] ?? UNRELATED_RECOVER_INPUTS[failure.file] ?? DOCS_MD_SELECTOR_INPUTS[failure.names] ?? NATIVE_SCRIPT_INPUTS[failure.names] ?? SITE_JS_INPUTS[failure.file];
       const deps = rustNamed ? await rustNamedDeps(failure.names, failure.file) : flatInputs !== undefined ? new Set<string>(flatInputs) : await dependencies(failure.file);
       // Generated artifacts are produced by the clean-tree job, not the test
       // runner: the vitest harness ambient set cannot stale them, so only
