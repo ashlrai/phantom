@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { loadOwnerThreadSettings, type OwnerChannelTransport } from '../src/core/comms/owner-channel.js';
 import { acceptOwnerInbound, readOwnerThread, sendOwnerReply, type OwnerThreadOptions } from '../src/core/comms/owner-thread.js';
-import { MAX_READ_LINES, readLatestDeliveredAt, readReceipts, recordDelivery } from '../src/core/leader/delivery-receipts.js';
+import { MAX_READ_LINES, readLatestDeliveredAt, readLatestDeliveredAtDetailed, readReceipts, readReceiptsDetailed, recordDelivery } from '../src/core/leader/delivery-receipts.js';
 
 const roots: string[] = [];
 afterEach(() => { roots.splice(0).forEach(r => rmSync(r, { recursive: true, force: true })); });
@@ -86,6 +86,71 @@ describe('readLatestDeliveredAt', () => {
     const out = readLatestDeliveredAt(dir);
     expect(out.desktop).toBeUndefined();
     expect(out.telegram).toBe('2026-01-01T00:00:00.000Z');
+  });
+});
+
+describe('receipt tail coverage', () => {
+  const file = (dir: string) => join(dir, 'leader', 'delivery-receipts.jsonl');
+  const row = (messageId: string, channel = 'desktop') =>
+    `${JSON.stringify({ messageId, channel, state: 'delivered', at: '2026-01-01T00:00:00.000Z' })}\n`;
+
+  it('reports complete coverage on a clean or absent journal', () => {
+    const dir = tmp();
+    expect(readReceiptsDetailed(dir, ['m1'])).toEqual({ receipts: {}, truncated: false, skipped: 0 });
+    expect(readLatestDeliveredAtDetailed(dir)).toEqual({ latest: {}, truncated: false, skipped: 0 });
+    mkdirSync(join(dir, 'leader'), { recursive: true });
+    writeFileSync(file(dir), row('m1') + row('m2', 'slack'));
+    expect(readReceiptsDetailed(dir, ['m1'])).toEqual({
+      receipts: { m1: { desktop: { state: 'delivered' } } }, truncated: false, skipped: 0,
+    });
+    expect(readLatestDeliveredAtDetailed(dir)).toEqual({
+      latest: { desktop: '2026-01-01T00:00:00.000Z', slack: '2026-01-01T00:00:00.000Z' },
+      truncated: false, skipped: 0,
+    });
+  });
+
+  it('counts damaged rows inside the window as skipped on both folds', () => {
+    const dir = tmp();
+    mkdirSync(join(dir, 'leader'), { recursive: true });
+    writeFileSync(file(dir), `${row('m1')}not json\n[1,2]\n${row('m2')}\n`);
+    const read = readReceiptsDetailed(dir, ['m1', 'm2']);
+    expect(read.truncated).toBe(false);
+    expect(read.skipped).toBe(2);
+    expect(read.receipts.m2?.desktop?.state).toBe('delivered');
+    const latest = readLatestDeliveredAtDetailed(dir);
+    expect(latest.truncated).toBe(false);
+    expect(latest.skipped).toBe(2);
+    expect(latest.latest.desktop).toBe('2026-01-01T00:00:00.000Z');
+  });
+
+  it('marks the read truncated when the line cap drops older rows', () => {
+    const dir = tmp();
+    mkdirSync(join(dir, 'leader'), { recursive: true });
+    writeFileSync(file(dir), Array.from({ length: MAX_READ_LINES + 1 }, (_, i) => row(`m${i}`)).join(''));
+    const read = readReceiptsDetailed(dir, ['m0', `m${MAX_READ_LINES}`]);
+    expect(read.truncated).toBe(true);
+    expect(read.receipts.m0).toBeUndefined();
+    expect(read.receipts[`m${MAX_READ_LINES}`]?.desktop?.state).toBe('delivered');
+    expect(readLatestDeliveredAtDetailed(dir).truncated).toBe(true);
+  });
+
+  it('marks the read truncated when the byte bound cuts the tail', () => {
+    const dir = tmp();
+    mkdirSync(join(dir, 'leader'), { recursive: true });
+    // Rows well past the 256 KiB byte bound — the receipts the fold never
+    // sees sit before the window, so absence is unproven, not confirmed.
+    const line = row('pad');
+    const needed = Math.ceil((256 * 1024) / line.length) + 50;
+    writeFileSync(file(dir), line.repeat(needed));
+    expect(readReceiptsDetailed(dir, ['pad']).truncated).toBe(true);
+    expect(readLatestDeliveredAtDetailed(dir).truncated).toBe(true);
+  });
+
+  it('answers vacuously complete coverage when no message ids are asked', () => {
+    const dir = tmp();
+    mkdirSync(join(dir, 'leader'), { recursive: true });
+    writeFileSync(file(dir), `${row('m1')}junk\n`.repeat(MAX_READ_LINES + 5));
+    expect(readReceiptsDetailed(dir, [])).toEqual({ receipts: {}, truncated: false, skipped: 0 });
   });
 });
 

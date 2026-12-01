@@ -548,6 +548,21 @@ describe('phm agents bus (unified)', () => {
     expect(await run(['work', 'mine', '--frame', 'gemini'], env)).toMatchObject({ code: 2 });
   });
 
+  it('omits the seats section under --no-seats and keeps it by default', async () => {
+    const env = { PHM_AGENT_ID: 'atlas' };
+    expect((await run(['id', 'register', 'atlas'], env)).json).toMatchObject({ status: 'created' });
+    // Default digest runs the seat plan read and reports the section — here an
+    // empty roster, so seats is present with matched 0.
+    const full = await run(['work', 'mine'], env);
+    expect(full.code).toBe(0);
+    expect(full.json.seats).toMatchObject({ status: 'ok', matched: 0 });
+    // --no-seats skips the plan read entirely: the section is absent, the same
+    // shape the synchronous read returns, never an empty seats object.
+    const skipped = await run(['work', 'mine', '--no-seats'], env);
+    expect(skipped.code).toBe(0);
+    expect(skipped.json.seats).toBeUndefined();
+  });
+
   it('frames the work feed as untrusted data', async () => {
     expect((await run(['id', 'register', 'atlas', '--cli', 'claude'])).json).toMatchObject({ status: 'created' });
     expect((await run(['work', 'post', '--from', 'atlas', '--job', 'RQ-FRAME', '--title', 'Frame me',
@@ -570,6 +585,43 @@ describe('phm agents bus (unified)', () => {
     expect(framedText.join('\n')).toContain('RQ-FRAME');
     expect(framedText.join('\n')).not.toContain('"status"');
     expect(await run(['work', 'feed', '--frame', 'gemini'])).toMatchObject({ code: 2 });
+  });
+  it('heartbeats presence and reads the live per-topic snapshot', async () => {
+    expect((await run(['id', 'register', 'atlas'])).json).toMatchObject({ status: 'created' });
+    expect((await run(['id', 'register', 'nova'])).json).toMatchObject({ status: 'created' });
+    expect((await run(['channel', 'create', 'release', '--from', 'atlas', '--member', 'nova'])).json).toMatchObject({ status: 'created' });
+    // --state is required and closed; a non-member or unknown channel refuses.
+    expect(await run(['channel', 'heartbeat', 'release', '--from', 'atlas'])).toMatchObject({ code: 2 });
+    expect(await run(['channel', 'heartbeat', 'release', '--from', 'atlas', '--state', 'away'])).toMatchObject({ code: 2 });
+    expect(await run(['channel', 'heartbeat', 'release', '--from', 'ghost', '--state', 'online'])).toMatchObject({ code: 1, json: { status: 'unknown-sender' } });
+    expect((await run(['id', 'register', 'orion'])).json).toMatchObject({ status: 'created' });
+    expect(await run(['channel', 'heartbeat', 'release', '--from', 'orion', '--state', 'online'])).toMatchObject({ code: 1, json: { status: 'not-member' } });
+    expect(await run(['channel', 'heartbeat', 'missing', '--from', 'atlas', '--state', 'online'])).toMatchObject({ code: 1, json: { status: 'unknown-recipient' } });
+
+    expect((await run(['channel', 'heartbeat', 'release', '--from', 'atlas', '--state', 'online', '--id', 'hb-a'])).json)
+      .toMatchObject({ status: 'posted', to: 'group:release:general', wake: 'not-requested' });
+    expect((await run(['channel', 'heartbeat', 'release', '--from', 'nova', '--topic', 'deploy', '--state', 'online'])).json)
+      .toMatchObject({ status: 'posted', to: 'group:release:deploy' });
+    // Presence reads need no identity; the snapshot groups online members per topic.
+    const all = await run(['channel', 'presence', 'release']);
+    expect(all.code).toBe(0);
+    expect(all.json).toMatchObject({ status: 'ok', channel: 'release' });
+    expect(all.json.topics).toEqual([
+      { topic: 'deploy', members: [{ member: 'agent:nova', memberAgent: 'nova', receivedAt: expect.any(Number) }] },
+      { topic: 'general', members: [{ member: 'agent:atlas', memberAgent: 'atlas', receivedAt: expect.any(Number) }] },
+    ]);
+    expect((await run(['channel', 'presence', 'release', '--topic', 'deploy'])).json.topics).toHaveLength(1);
+    // Offline clears the member; the transcript still shows no heartbeat rows.
+    await run(['channel', 'heartbeat', 'release', '--from', 'atlas', '--state', 'offline']);
+    expect((await run(['channel', 'presence', 'release', '--topic', 'general'])).json).toMatchObject({ topics: [] });
+    expect((await run(['channel', 'read', 'release'])).json.messages).toEqual([]);
+    expect(await run(['channel', 'presence', 'missing'])).toMatchObject({ code: 1, json: { status: 'unknown-channel' } });
+    expect(await run(['channel', 'presence', 'release', 'extra'])).toMatchObject({ code: 2 });
+    // Human output prints one line per topic with resolved handles.
+    const text: string[] = [];
+    expect(await runAgentsBusUnified(['channel', 'presence', 'release', '--root', root], t => text.push(t), () => {}, {})).toBe(0);
+    expect(text.join('\n')).toContain('topics=1');
+    expect(text.join('\n')).toContain('#release:deploy  online=agent:nova(nova)');
   });
 
   it('resolves one retained envelope by id without needing an identity', async () => {
@@ -1059,6 +1111,33 @@ describe('phm agents bus (unified)', () => {
     // The outcome vocabulary is closed: anything outside it is a usage error.
     expect(await run(['wakes', 'nova', '--result', 'bogus'])).toMatchObject({ code: 2, json: { error: 'invalid-argument' } });
     expect(await run(['wakes', '--all', '--result', 'released'])).toMatchObject({ code: 2, json: { error: 'invalid-argument' } });
+  });
+
+  it('filters wakes by --referent', async () => {
+    expect((await run(['id', 'register', 'atlas'])).json).toMatchObject({ status: 'created' });
+    expect((await run(['id', 'register', 'nova'])).json).toMatchObject({ status: 'created' });
+    // A live envelope plus its bus.send hint resolves; a hand-enqueued hint
+    // with no live envelope resolves unresolved.
+    expect(appendBusInbox({ id: 'rf-live', from: 'atlas', to: 'agent:nova', priority: 'P3', ttl: 60_000,
+      body: { kind: 'note', text: 'still here' } }, { root }).status).toBe('posted');
+    for (const id of ['rf-live', 'rf-ghost']) {
+      enqueueBusWake({ kind: 'bus.send', id, from: 'agent:atlas', to: 'agent:nova' }, { root: join(base, 'runs') });
+    }
+    const ids = (json: { wakes: { id: string }[] }) => json.wakes.map(w => w.id);
+    expect((await run(['wakes', 'nova', '--referent', 'resolved'])).json).toMatchObject({ matched: 1 });
+    expect(ids((await run(['wakes', 'nova', '--referent', 'resolved'])).json)).toEqual(['rf-live']);
+    expect(ids((await run(['wakes', 'nova', '--referent', 'unresolved'])).json)).toEqual(['rf-ghost']);
+    // The verdict filter composes with the other wakes filters.
+    expect((await run(['wakes', 'nova', '--referent', 'resolved', '--from', 'ghost'])).json)
+      .toMatchObject({ matched: 0, wakes: [] });
+    // The fleet-wide read resolves the same verdicts.
+    expect((await run(['wakes', '--all', '--referent', 'unresolved'])).json).toMatchObject({ matched: 1 });
+    expect(ids((await run(['wakes', '--all', '--referent', 'unresolved'])).json)).toEqual(['rf-ghost']);
+    // The verdict vocabulary is closed: 'unknown' is never a value because
+    // an unreadable store makes the read unavailable first.
+    expect(await run(['wakes', 'nova', '--referent', 'unknown'])).toMatchObject({ code: 2, json: { error: 'invalid-argument' } });
+    expect(await run(['wakes', 'nova', '--referent', 'bogus'])).toMatchObject({ code: 2, json: { error: 'invalid-argument' } });
+    expect(await run(['wakes', '--all', '--referent='])).toMatchObject({ code: 2, json: { error: 'invalid-argument' } });
   });
 
   it('filters inbox and channel reads by --priority', async () => {
@@ -3239,5 +3318,34 @@ describe('phm agents bus (unified)', () => {
       '--body-kind <kind>', '--result <reserved|admitted|complete|failed>', '--kind <ask|reply|handoff|status|blocker>']) {
       expect(help).toMatch(new RegExp(`ashlr agents conversations [^\\n]*${flag.replace(/[|<>]/g, '\\$&')}`));
     }
+  });
+
+  it('hops reads the recorded send tail with filters and honest bounds', async () => {
+    await run(['id', 'register', 'atlas']);
+    await run(['id', 'register', 'nova']);
+    // A P1 dm wakes the recipient, so the send appends a hop-log row.
+    const dm = await run(['dm', '--to', 'nova', '--text', 'hi', '--priority', 'P1', '--id', 'hop-1'],
+      { PHM_AGENT_ID: 'atlas' });
+    expect(dm.json).toMatchObject({ status: 'posted' });
+
+    const hops = await run(['hops']);
+    expect(hops.code).toBe(0);
+    expect(hops.json).toMatchObject({ status: 'ok', source: 'available', matched: 1, returnedHops: 1,
+      truncated: false });
+    expect(hops.json.hops[0]).toMatchObject({ id: 'hop-1', from: 'agent:atlas', to: 'agent:nova' });
+    expect(hops.json.usageSummary.hopCount).toBe(1);
+
+    expect((await run(['hops', '--from', 'atlas'])).json.matched).toBe(1);
+    expect((await run(['hops', '--to', 'atlas'])).json.matched).toBe(0);
+    expect((await run(['hops', '--id', 'hop-1'])).json.matched).toBe(1);
+    expect((await run(['hops', '--id', 'hop-'])).json.matched).toBe(0);
+    expect((await run(['hops', '--limit', '1'])).json.returnedHops).toBe(1);
+    expect((await run(['hops', '--limit', '0'])).code).toBe(2);
+    expect((await run(['hops', 'extra'])).code).toBe(2);
+
+    const text: string[] = [];
+    expect(await runAgentsBusUnified(['hops', '--root', root], t => text.push(t), () => {}, {})).toBe(0);
+    expect(text.join('\n')).toContain('hop-1 agent:atlas -> agent:nova');
+    expect(text.join('\n')).toContain('hops=1 matched=1 source=available');
   });
 });

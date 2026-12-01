@@ -108,9 +108,13 @@ export async function readBusWorkMineSeats(agent: string, options: BusWorkMineOp
  * The full `work mine` digest: every synchronous section plus the async
  * seat-handoff plan, merged into one `BusWorkMineResult`. An invalid agent or
  * job ref fails fast through `readBusWorkMine` before any seat read runs.
+ * `options.includeSeats === false` returns the synchronous result untouched —
+ * `seats` absent, the seat plan's roster/coordination/quota reads never run —
+ * for callers that do not need seat-handoff work; absent or true keeps the
+ * full digest.
  */
 export async function readBusWorkMineWithSeats(agent: string, options: BusWorkMineOptions = {}): Promise<BusWorkMineResult> {
   const base = readBusWorkMine(agent, options);
-  if (base.status !== 'ok') return base;
+  if (base.status !== 'ok' || options.includeSeats === false) return base;
   return { ...base, seats: await readBusWorkMineSeats(agent, options) };
 }

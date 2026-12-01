@@ -33,6 +33,14 @@ export interface ChannelOverviewRow {
    * 24 h, so entries inside the window were never seen. Absent means the
    * count is complete — or `messages24h` is already 'unknown'. */
   messages24hFloor?: true;
+  /** Present (true) only when the owner-thread delivery-receipts journal's
+   * bounded tail read was truncated or held damaged rows, so this row's
+   * `lastOutboundAt` rests on partial receipt coverage — a channel the
+   * fold does not name may still have a newer proven outbound the read
+   * never saw, making the shown time the newest proven send rather than a
+   * verified latest. Absent means the receipt coverage was complete, or
+   * the channel has no owner-channel receipts at all. */
+  lastOutboundReceiptsPartial?: true;
   /** Senders the channel has verified; null for local channels with no sender check. */
   verifiedSenders: Unknowable<number> | null;
   /** The channel's address, masked (last 4 characters at most); null when none is configured. */

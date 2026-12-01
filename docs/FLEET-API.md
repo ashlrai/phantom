@@ -236,7 +236,7 @@ CLI has related, independently shaped views and controls: `phm fleet status`,
 `phm fleet resume`, and `phm fleet queue read`. The utilization reports read
 the same `queue/status.json` projection the machine API serves:
 `phm fleet unfed`, `phm fleet starved`, `phm fleet lane-starve`,
-`phm fleet launchable`, `phm fleet lane-share`, and `phm fleet admission --details`
+`phm fleet launchable`, `phm fleet lane-share`, and `phm fleet admission`
 ([queue market](QUEUE.md#utilization-and-unfed-capacity) has the verdict
 rules). The proposal inbox has
 `phm inbox list`, `phm inbox show`, `phm inbox approve`, `phm inbox submit`,

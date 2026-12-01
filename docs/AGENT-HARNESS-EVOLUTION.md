@@ -295,3 +295,33 @@ digests without publishing content-bearing traces. Reproduce the task with:
 ashlr benchmark run --task multi-file-rename --trials 1 --concurrency 1 \
   --model qwen3.8:27b-q8_0 --cache-state uncontrolled --out report.json
 ```
+
+## Closed loop
+
+`phm learn propose [--json] [--apply]` closes the loop from fleet outcomes to
+harness experiments. It never adopts a harness, never spends, and touches no
+authority surface (`src/core/learn/propose.ts`).
+
+1. **Read.** The last 7 days of `metrics/jobs.jsonl` and the dispatch event
+   log under the runs dir, plus `phm lanes health` (error rate per lane). One
+   fact per job: the newest terminal row wins and a merge is final.
+2. **Cluster.** Failed jobs group by engine, tier and reason theme (`timeout`,
+   `empty`, `capacity`, `checks`, `format`, `other`). A cluster needs at least
+   3 failures; its score is failures weighted by the lane's error rate (an
+   unknown rate counts as 0, and the report says so).
+3. **Hypothesize.** Each cluster maps to one bounded patch: a producer prompt
+   overlay (at most 4 KB), lower effort for timeouts, a lower temperature for
+   malformed output, or a higher `lambdaPressure` for capacity failures. At
+   most 3 hypotheses are kept. Each must pass `validateHarnessHypothesis`; one
+   that fails, changes nothing in force, or duplicates another is refused with
+   its reason, never clamped. Patches the local evaluator can run
+   (`prompts.producer`, `effort.local`) sort first and are marked testable.
+4. **Dry run by default.** Without `--apply` nothing is written.
+5. **Apply.** `--apply` submits each accepted hypothesis through
+   `startExperiment()` as `daemon`: a held-out paired A/B on free local slots.
+   A patch the evaluator cannot exercise is refused there and reported. The
+   adoption gate and the 48 h canary are unchanged, and adoption stays a
+   separate Leader class-B action.
+
+The `weekly-harness-propose` automation template (Monday 07:30, created
+disabled) runs the apply form once a week.

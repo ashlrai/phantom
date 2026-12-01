@@ -756,6 +756,105 @@ describe('outcome learning', () => {
       expect(view.cells[0]).toMatchObject({ resource: 'devin', merges: 1, dirty: 1, fixups: 1 });
     });
 
+    it('marks recorded red-master culprits as breakage through each verdict\'s own PR claim', () => {
+      const ledger = [
+        // J-B1 merged pull/91 — a recorded culprit: breakage on a held merge.
+        JSON.stringify({ event: 'launch', job: 'J-B1', repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T00:00:00+00:00' }),
+        JSON.stringify({ event: 'finish', job: 'J-B1', lane: 'devin', tokens_total: 500, wall_s: 200 }),
+        JSON.stringify({ event: 'publish', source: 'metrics-outcomes-reconciler', jobId: 'J-B1', prUrl: 'https://github.com/ashlrai/phantom/pull/91', outcome: 'MERGED', mergedAt: '2026-11-01T01:00:00+00:00', ts: '2026-11-01T01:01:00+00:00' }),
+        // J-B2 merged pull/92 — no culprit record: a clean good merge.
+        JSON.stringify({ event: 'launch', job: 'J-B2', repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T02:00:00+00:00' }),
+        JSON.stringify({ event: 'publish', source: 'metrics-outcomes-reconciler', jobId: 'J-B2', prUrl: 'https://github.com/ashlrai/phantom/pull/92', outcome: 'MERGED', mergedAt: '2026-11-01T03:00:00+00:00', ts: '2026-11-01T03:01:00+00:00' }),
+        // J-B3 and J-B4 both claim pull/93 — a contested claim never marks
+        // either attempt, even though the PR is a recorded culprit.
+        JSON.stringify({ event: 'launch', job: 'J-B3', repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T04:00:00+00:00' }),
+        JSON.stringify({ event: 'launch', job: 'J-B4', repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T04:30:00+00:00' }),
+        JSON.stringify({ event: 'publish', source: 'metrics-outcomes-reconciler', jobId: 'J-B3', prUrl: 'https://github.com/ashlrai/phantom/pull/93', outcome: 'MERGED', mergedAt: '2026-11-01T05:00:00+00:00', ts: '2026-11-01T05:01:00+00:00' }),
+        JSON.stringify({ event: 'publish', source: 'metrics-outcomes-reconciler', jobId: 'J-B4', prUrl: 'https://github.com/ashlrai/phantom/pull/93', outcome: 'CLOSED', closedAt: '2026-11-01T05:30:00+00:00', ts: '2026-11-01T05:31:00+00:00' }),
+        // J-B5 closed pull/94 unmerged — a culprit key on a CLOSED verdict
+        // never counts a breakage: breakage is a property of a merge.
+        JSON.stringify({ event: 'launch', job: 'J-B5', repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T06:00:00+00:00' }),
+        JSON.stringify({ event: 'publish', source: 'metrics-outcomes-reconciler', jobId: 'J-B5', prUrl: 'https://github.com/ashlrai/phantom/pull/94', outcome: 'CLOSED', closedAt: '2026-11-01T06:30:00+00:00', ts: '2026-11-01T06:31:00+00:00' }),
+        // J-B6 merged pull/95 under the pre-rename hub label — the same
+        // repository, so its culprit key marks it too.
+        JSON.stringify({ event: 'launch', job: 'J-B6', repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T07:00:00+00:00' }),
+        JSON.stringify({ event: 'publish', source: 'metrics-outcomes-reconciler', jobId: 'J-B6', prUrl: 'https://github.com/ashlrai/ashlr-hub/pull/95', outcome: 'MERGED', mergedAt: '2026-11-01T08:00:00+00:00', ts: '2026-11-01T08:01:00+00:00' }),
+      ].join('\n');
+      const keys = new Set(['ashlrai/phantom#91', 'ashlrai/phantom#93', 'ashlrai/phantom#94', 'ashlrai/ashlr-hub#95']);
+      const view = outcomeLearningView(learnFleetOutcomes(null, ledger, undefined, undefined, undefined, keys));
+      expect(view.finished).toBe(6);
+      expect(view.malformed).toBe(0);
+      const cell = view.cells.find((c) => c.resource === 'devin' && c.jobType === 'work');
+      // J-B1 and J-B6 broke main on held merges; J-B2 and the contested
+      // J-B3 merge stay good; J-B4 and J-B5 closed unmerged.
+      expect(cell).toMatchObject({ attempts: 6, merges: 4, goodMerges: 2, breakages: 2, censored: 0 });
+      expect(cell?.breakageRate).toBeCloseTo(2 / 6);
+      // Without the keys the same ledger reads every merge as clean.
+      const plain = outcomeLearningView(learnFleetOutcomes(null, ledger));
+      expect(plain.cells.find((c) => c.resource === 'devin' && c.jobType === 'work'))
+        .toMatchObject({ attempts: 6, merges: 4, goodMerges: 4, breakages: 0 });
+      // An empty key set is the same as no join at all.
+      const empty = outcomeLearningView(learnFleetOutcomes(null, ledger, undefined, undefined, undefined, new Set()));
+      expect(empty.cells.find((c) => c.resource === 'devin' && c.jobType === 'work'))
+        .toMatchObject({ attempts: 6, merges: 4, goodMerges: 4, breakages: 0 });
+    });
+
+    it('surfaces recurring red-master breakage as a breakage improvement job', () => {
+      const ledger = [
+        // Three merges the red-master journal recorded as culprits beside
+        // three clean merges: every attempt still reads merged, so only the
+        // breakage evidence can name the recurring failure.
+        ...[1, 2, 3].flatMap((n) => [
+          JSON.stringify({ event: 'launch', job: `J-C${n}`, repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T00:00:00+00:00' }),
+          JSON.stringify({ event: 'publish', source: 'metrics-outcomes-reconciler', jobId: `J-C${n}`, prUrl: `https://github.com/ashlrai/phantom/pull/${n}`, outcome: 'MERGED', mergedAt: '2026-11-01T01:00:00+00:00', ts: '2026-11-01T01:01:00+00:00' }),
+        ]),
+        ...[1, 2, 3].flatMap((n) => [
+          JSON.stringify({ event: 'launch', job: `J-D${n}`, repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T02:00:00+00:00' }),
+          JSON.stringify({ event: 'publish', source: 'metrics-outcomes-reconciler', jobId: `J-D${n}`, prUrl: `https://github.com/ashlrai/phantom/pull/${10 + n}`, outcome: 'MERGED', mergedAt: '2026-11-01T03:00:00+00:00', ts: '2026-11-01T03:01:00+00:00' }),
+        ]),
+      ].join('\n');
+      const keys = new Set(['ashlrai/phantom#1', 'ashlrai/phantom#2', 'ashlrai/phantom#3']);
+      const view = outcomeLearningView(learnFleetOutcomes(null, ledger, undefined, undefined, undefined, keys));
+      const cell = view.cells.find((c) => c.resource === 'devin' && c.jobType === 'work');
+      expect(cell).toMatchObject({ attempts: 6, merges: 6, goodMerges: 3, breakages: 3 });
+      const job = view.improvementJobs.find((j) => j.pattern === 'breakage');
+      expect(job).toMatchObject({
+        pattern: 'breakage', resource: 'devin', model: 'swe-2-max', jobType: 'work', repo: 'phantom', attempts: 6,
+      });
+      expect(job?.rate).toBeCloseTo(0.5);
+      expect(job?.title).toContain('breakage');
+      expect(job?.task).toContain('broke main');
+    });
+
+    it('folds red-master culprit rows into the view through --red-master', async () => {
+      home = mkdtempSync(join(tmpdir(), 'outcome-redmaster-'));
+      const ledgerPath = join(home, 'jobs.jsonl');
+      writeFileSync(ledgerPath, [
+        JSON.stringify({ event: 'launch', job: 'J-RM1', repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T00:00:00+00:00' }),
+        JSON.stringify({ event: 'publish', source: 'metrics-outcomes-reconciler', jobId: 'J-RM1', prUrl: 'https://github.com/ashlrai/phantom/pull/91', outcome: 'MERGED', mergedAt: '2026-11-01T01:00:00+00:00', ts: '2026-11-01T01:01:00+00:00' }),
+      ].join('\n'));
+      const redPath = join(home, 'red-master.jsonl');
+      // One contract row through the writer's own shape: detected, culprit
+      // attributed, fixed forward — the case the reverted join cannot see.
+      writeFileSync(redPath, [
+        JSON.stringify({
+          detected_et: '2026-11-01 02:00:00 EST', culprit_sha: 'a'.repeat(40), culprit_pr: 91,
+          fix_pr: 95, fixed_et: '2026-11-01 04:00:00 EST', minutes_to_fix: 120,
+        }),
+        // An unattributed incident contributes nothing.
+        JSON.stringify({
+          detected_et: '2026-11-01 05:00:00 EST', culprit_sha: null, culprit_pr: null,
+          fix_pr: null, fixed_et: null, minutes_to_fix: null,
+        }),
+      ].join('\n') + '\n');
+      const res = await run(['--ledger', ledgerPath, '--red-master', redPath, '--json']);
+      expect(res.code).toBe(0);
+      const view = JSON.parse(res.out) as { cells: Array<{ resource?: string; merges?: number; goodMerges?: number; breakages?: number; breakageRate?: number }> };
+      expect(view.cells).toHaveLength(1);
+      expect(view.cells[0]).toMatchObject({ resource: 'devin', merges: 1, goodMerges: 0, breakages: 1 });
+      expect(view.cells[0]!.breakageRate).toBeCloseTo(1);
+    });
+
     it('skips node-pool producer rows instead of counting them malformed or minting attempts', () => {
       const ledger = [
         // fleet.session-pool.v1 lifecycle rows: `job` is the per-attempt id

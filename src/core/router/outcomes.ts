@@ -256,6 +256,18 @@ export const ROUTER_LAUNCH_COST_LEDGER_RELATIVE = join('metrics', 'launch-cost.j
  * runsDir.
  */
 export const ROUTER_CROSS_REVIEW_LEDGER_RELATIVE = join('fleet', 'cross-review.jsonl');
+/**
+ * The Devin review-observation ledger's path relative to the ASHLR home
+ * root — `<ashlr>/devin/review-signals.jsonl`, the bounded append-only
+ * journal src/core/devin/review-signal.ts appends one row per
+ * `fleetDevinReview` gate call to (devinHome() is `<ashlr>/devin`, the
+ * same root the eval passk projection, reward-signals and cross-review
+ * ledgers resolve under, ASHLR_HOME honored). Unlike the runs-dir side
+ * ledgers it is not joined under runsDir. Local copy of the writer's
+ * reviewSignalJournalPath() location — the producer module lives under
+ * src/core/devin and this reader stays dependency-free of it.
+ */
+export const ROUTER_REVIEW_SIGNAL_LEDGER_RELATIVE = join('devin', 'review-signals.jsonl');
 
 export interface RouterOutcome {
   schema: 'router.outcome.v1';
@@ -982,6 +994,38 @@ export interface RouterOutcome {
    * judges.
    */
   cross_review: CrossReviewEvidence | null;
+  /**
+   * The job's standing pull request's newest recorded Devin review-gate
+   * observation — the `v:1` rows of the review-observation ledger
+   * (`<ashlr>/devin/review-signals.jsonl`, the journal
+   * src/core/devin/review-signal.ts appends one row per
+   * `fleetDevinReview` call to), joined by readRouterOutcomes under
+   * `review_signal_state` through the job's standing PR claim
+   * (`owner/repo#n`, shared with the merge-queue and cross-review
+   * joins). `state` is the observation's gate verdict in the journaled
+   * vocabulary — `triggered` (the review gate fired on the observed
+   * head) or `refused` (the gate declined; the row then carries no
+   * findings by contract) — `findings` the recorded devin-bot item
+   * count pinned to that observation's headSha (`null` when the
+   * findings fetch failed — unknown, never 0), `sampled` how many item
+   * bodies the bounded sample carried (≤20, never the bodies
+   * themselves), and `at` the observation's own timestamp, the
+   * staleness signal a consumer judges. The newest dated observation
+   * for the PR stands if it can be placed at or before the standing
+   * merge or close when that verdict is dated; conflicting observations
+   * at the newest time withhold the evidence. Only `v:1` rows under
+   * the writer's contract join — the dedupe `key`, bounded repo/PR/head
+   * shapes, the state vocabulary and the findings count/sample
+   * consistency rules the journal's own validator enforces. Null when
+   * the review-signal ledger was not read, the job never claimed a
+   * canonical github.com pull URL unambiguously, or no observation
+   * named that PR — unknown, never a guessed review load. This is
+   * producer-side load evidence — how much automated review the PR's
+   * head attracted — distinct from `review_findings` (what became of
+   * the findings) and `cross_review` (the independent verdict): it
+   * never feeds routing, ranking, admission or weight math.
+   */
+  review_load: ReviewLoadEvidence | null;
   /**
    * The fleet's recorded first-minute launch resource probe for the
    * job — metrics/launch-cost.jsonl's fleet.launch-cost.v1 rows
@@ -1827,6 +1871,16 @@ export interface RouterOutcomeFoldOptions {
    * stays null.
    */
   crossReviews?: ReadonlyMap<string, CrossReviewEvidence>;
+  /**
+   * `owner/repo#n` (lowercase repo) → the PR's newest recorded Devin
+   * review-gate observation, e.g. a `foldReviewSignals`-style fold over
+   * <ashlr>/devin/review-signals.jsonl. The fold joins each outcome's
+   * standing PR claim (shared with `mergeEvents`/`crossReviews`) to its
+   * summary as `review_load`; a job with no unambiguous claim or no
+   * recorded observation keeps null. Absent means no review-signal join —
+   * every review_load stays null.
+   */
+  reviewLoads?: ReadonlyMap<string, ReviewLoadEvidence>;
 }
 
 /** Folds JSONL text into one outcome per job. Explicit fields only; nothing inferred. */
@@ -1841,6 +1895,7 @@ function foldRouterOutcomesWithCiCoverage(
   throughMs = Infinity,
   spendCosts?: ReadonlyMap<string, number>,
   reviewReceipts?: ReadonlyMap<string, readonly CrossReviewReceipt[]>,
+  reviewLoadReceipts?: ReadonlyMap<string, readonly ReviewSignalReceipt[]>,
 ): RouterOutcomeFold {
   const rewards = rewardJournal?.rewards;
   const rows: Row[] = [];
@@ -2082,7 +2137,7 @@ function foldRouterOutcomesWithCiCoverage(
       provider_wall_trigger: null, provider_wall_pattern: null, provider_wall_lane: null,
       pool_kind: null, pool_mem_free_pct: null, pool_swap_gb: null,
       node_outcome: null, node_id: null, node_pack: null,
-      merge_queue: null, cross_review: null,
+      merge_queue: null, cross_review: null, review_load: null,
       launch_cost_status: null, launch_peak_processes: null, launch_mean_cpu_pct: null, launch_peak_cpu_pct: null,
       passk: null,
     };
@@ -2455,7 +2510,7 @@ function foldRouterOutcomesWithCiCoverage(
       }
     }
   }
-  if (rewards || spendCosts || opts.mergeEvents !== undefined || opts.crossReviews !== undefined || reviewReceipts !== undefined || opts.revertedPrKeys?.size) {
+  if (rewards || spendCosts || opts.mergeEvents !== undefined || opts.crossReviews !== undefined || reviewReceipts !== undefined || opts.reviewLoads !== undefined || reviewLoadReceipts !== undefined || opts.revertedPrKeys?.size) {
     for (const o of outcomes.values()) {
       const latestClaim = jobPrKeys.get(o.job_id);
       const verdictClaim = verdictPrKeys.get(o.job_id);
@@ -2501,6 +2556,17 @@ function foldRouterOutcomesWithCiCoverage(
       if (review !== undefined && (resolvedAt === undefined || !Number.isFinite(resolvedAt) ||
           (review.at !== null && Date.parse(review.at) <= resolvedAt))) {
         o.cross_review = { ...review };
+      }
+      // The review-signal join resolves the same standing PR claim and
+      // the same resolvedAt cutoff: the newest dated Devin review-gate
+      // observation at or before the standing merge or close verdict.
+      // Like cross_review it is advisory load evidence — it never feeds
+      // the merge verdict and never creates outcomes.
+      const load = reviewLoadReceipts === undefined ? opts.reviewLoads?.get(prKey)
+        : latestReviewLoad(reviewLoadReceipts.get(prKey) ?? [], resolvedAt);
+      if (load !== undefined && (resolvedAt === undefined || !Number.isFinite(resolvedAt) ||
+          Date.parse(load.at) <= resolvedAt)) {
+        o.review_load = { ...load };
       }
     }
   }
@@ -3406,6 +3472,140 @@ function latestCrossReview(
   return conflicting ? undefined : latest?.evidence;
 }
 
+/**
+ * One PR's newest recorded Devin review-gate observation — the
+ * review-signals.jsonl `v:1` row shape reduced to the fields the outcome
+ * join carries. `state` is the journaled gate vocabulary, `findings` the
+ * recorded devin-bot item count on the observed head (`null` when the
+ * fetch failed — a 'refused' observation always reads null by contract),
+ * `sampled` the bounded sample's item-body count (≤20 — bodies are
+ * untrusted PR text and never journaled), and `at` the observation's own
+ * timestamp — always a parseable stamp, the staleness signal a consumer
+ * judges since the outcome carries no current-head field.
+ */
+export interface ReviewLoadEvidence {
+  state: 'triggered' | 'refused';
+  findings: number | null;
+  sampled: number;
+  at: string;
+}
+
+/** Folds review-signals.jsonl text into per-PR review-load evidence keyed
+ * `owner/repo#n` (lowercase repo — the same prKey shape pullRequestKey,
+ * foldMergeEvents and foldCrossReviews produce, so the outcome join
+ * needs no second canonicalization). Only `v:1` rows under the writer's
+ * contract count — the bounded repo label, a safe-integer `number`, the
+ * `triggered`/`refused` state vocabulary, a parseable `at` (every
+ * journaled observation is dated; an undated row is off-contract and
+ * skipped), the dedupe `key` exactly the writer's lowercased
+ * `repo#number@headSha` identity, `findingsCount` null or a nonnegative
+ * safe integer consistent with `findingsSampled` (a null count implies a
+ * zero sample; a positive sample sits under a count at least its size; a
+ * 'refused' observation never carries findings), and `headSha` in the
+ * writer's 40-64 hex shape. Conflicting observations or heads at the
+ * newest recorded time withhold the PR's evidence. Rows for PRs no jobs
+ * outcome claims unambiguously join nothing — the map itself never
+ * creates outcomes.
+ */
+export function foldReviewSignals(text: string): Map<string, ReviewLoadEvidence> {
+  const loads = new Map<string, ReviewLoadEvidence>();
+  for (const [key, receipts] of reviewSignalReceipts(text, Infinity)) {
+    const load = latestReviewLoad(receipts);
+    if (load !== undefined) loads.set(key, load);
+  }
+  return loads;
+}
+
+interface ReviewSignalReceipt {
+  evidence: ReviewLoadEvidence;
+  timestamp: number;
+  head: string | null;
+}
+
+/** The review-observation ledger's schema version — a local copy of the writer's `v: 1`. */
+const REVIEW_SIGNAL_SCHEMA = 1;
+/** The journaled gate-state vocabulary — 'planned' is a dry-run prediction, never journaled. */
+const REVIEW_SIGNAL_STATES: ReadonlySet<string> = new Set(['triggered', 'refused']);
+/** The writer's headSha shape (src/core/devin/review-signal.ts HEAD_SHA). */
+const REVIEW_SIGNAL_HEAD_SHA = /^[a-fA-F0-9]{40,64}$/;
+/** readDevinReviewFindings samples at most this many item bodies per observation. */
+const REVIEW_SIGNAL_SAMPLE_MAX = 20;
+
+function reviewSignalReceipts(text: string, asOfMs: number): Map<string, ReviewSignalReceipt[]> {
+  const byPr = new Map<string, ReviewSignalReceipt[]>();
+  for (const line of text.split('\n')) {
+    if (!line.trim()) continue;
+    const row = parseJsonObjectLine(line);
+    if (row === null) continue;
+    if (row['v'] !== REVIEW_SIGNAL_SCHEMA) continue;
+    const repo = row['repo'];
+    const number = row['number'];
+    const state = row['state'];
+    if (typeof repo !== 'string' || !/^[\w.-]+\/[\w.-]+$/.test(repo) ||
+        typeof number !== 'number' || !Number.isSafeInteger(number) || number < 1 ||
+        typeof state !== 'string' || !REVIEW_SIGNAL_STATES.has(state)) continue;
+    const headSha = row['headSha'];
+    if (typeof headSha !== 'string' || !REVIEW_SIGNAL_HEAD_SHA.test(headSha)) continue;
+    // The writer always sets key = the lowercased repo#number@headSha
+    // dedupe identity — a row whose key disagrees is off-contract.
+    if (row['key'] !== `${repo.toLowerCase()}#${number}@${headSha.toLowerCase()}`) continue;
+    const at = row['at'];
+    const parsedAt = typeof at === 'string' ? Date.parse(at) : NaN;
+    if (!Number.isFinite(parsedAt)) continue;
+    const timestamp = parsedAt;
+    if (timestamp > asOfMs) continue;
+    const findingsCount = row['findingsCount'];
+    const findingsSampled = row['findingsSampled'];
+    if (!(findingsCount === null || (typeof findingsCount === 'number' && Number.isSafeInteger(findingsCount) && findingsCount >= 0))) continue;
+    if (typeof findingsSampled !== 'number' || !Number.isSafeInteger(findingsSampled) ||
+        findingsSampled < 0 || findingsSampled > REVIEW_SIGNAL_SAMPLE_MAX) continue;
+    // The writer's consistency contract: a 'refused' observation never
+    // read findings (count always null); a null count implies a zero
+    // sample; a positive sample sits under a count at least its size and
+    // a nonzero count always sampled something.
+    if (state === 'refused' && findingsCount !== null) continue;
+    if (findingsCount === null ? findingsSampled !== 0
+        : findingsSampled > findingsCount || (findingsSampled === 0 && findingsCount !== 0)) continue;
+    const key = `${repo.toLowerCase()}#${number}`;
+    const receipts = byPr.get(key) ?? [];
+    receipts.push({
+      evidence: {
+        state: state as ReviewLoadEvidence['state'],
+        findings: findingsCount as number | null,
+        sampled: findingsSampled,
+        at: at as string,
+      },
+      timestamp,
+      head: headSha,
+    });
+    byPr.set(key, receipts);
+  }
+  return byPr;
+}
+
+function latestReviewLoad(
+  receipts: readonly ReviewSignalReceipt[], resolvedAt?: number,
+): ReviewLoadEvidence | undefined {
+  const datedResolution = resolvedAt !== undefined && Number.isFinite(resolvedAt);
+  let latest: ReviewSignalReceipt | undefined;
+  let conflicting = false;
+  for (const receipt of receipts) {
+    const { timestamp, head, evidence } = receipt;
+    if (datedResolution && timestamp > resolvedAt) continue;
+    if (latest === undefined || timestamp > latest.timestamp) {
+      latest = { ...receipt };
+      conflicting = false;
+    } else if (timestamp === latest.timestamp) {
+      conflicting ||= evidence.state !== latest.evidence.state ||
+        evidence.findings !== latest.evidence.findings ||
+        evidence.sampled !== latest.evidence.sampled ||
+        (head !== null && latest.head !== null && head !== latest.head);
+      latest.head ??= head;
+    }
+  }
+  return conflicting ? undefined : latest?.evidence;
+}
+
 export interface RouterOutcomeRead extends RouterOutcomeFold {
   /** 'read' is the only state with trustworthy outcomes; everything else is an unknown ledger. */
   state: LedgerReadState;
@@ -3506,6 +3706,19 @@ export interface RouterOutcomeRead extends RouterOutcomeFold {
    * unreviewed.
    */
   cross_review_truncated: boolean;
+  /**
+   * Health of the review-signals.jsonl tail under the ASHLR home root
+   * behind review_load joins. Anything but 'read' means no Devin
+   * review-gate observations were joined — outcomes keep review_load
+   * null, never a guessed review load.
+   */
+  review_signal_state: Exclude<LedgerReadState, 'too-large'>;
+  /**
+   * True when the review-signal tail exceeded the retained bound: joined
+   * observations cover only the newest bytes, so older reviews read
+   * unobserved.
+   */
+  review_signal_truncated: boolean;
   /**
    * True when the ledger exceeded the retained tail: the fold, and so every
    * count on this read, covers only the newest ROUTER_OUTCOME_LEDGER_LIMIT
@@ -3682,6 +3895,25 @@ function unionRevertKeys(authority: ReadonlySet<string> | undefined, scan: Reado
  * health and `cross_review_truncated` marks a cut tail; anything but
  * 'read' leaves every `cross_review` null — unknown, never a guessed
  * review.
+ * A ninth ledger joins under the same ASHLR home root —
+ * `<ashlr>/devin/review-signals.jsonl`, the bounded review-observation
+ * journal src/core/devin/review-signal.ts appends one `v:1` row per
+ * `fleetDevinReview` gate call to. `reviewSignalReceipts` validates each
+ * row under the writer's contract — bounded repo/PR/head shapes, the
+ * `triggered`/`refused` state vocabulary, the dedupe `key`, a parseable
+ * `at` and the findings count/sample consistency rules — and collapses
+ * the tail to per-PR `owner/repo#n` receipts. The fold's `review_load`
+ * join resolves each outcome's standing PR claim (shared with
+ * `mergeEvents`/`crossReviews`) to the newest dated observation at or
+ * before the standing merge or close verdict, carrying the gate state,
+ * the recorded findings count (null when the fetch failed — unknown,
+ * never 0), the bounded sample size and the observation's `at`.
+ * Conflicting observations at the newest time withhold the evidence;
+ * observation rows for PRs no outcome claims unambiguously join nothing
+ * and never create outcomes. `review_signal_state` reports the ledger's
+ * health and `review_signal_truncated` marks a cut tail; anything but
+ * 'read' leaves every `review_load` null — unknown, never a guessed
+ * review load.
  */
 export async function readRouterOutcomes(opts: {
   runsDir?: string;
@@ -3737,6 +3969,11 @@ export async function readRouterOutcomes(opts: {
   const crossReviewRead = await readLedgerTail(join(ashlarRoot, ROUTER_CROSS_REVIEW_LEDGER_RELATIVE));
   const crossReviewState = crossReviewRead.state;
   const crossReviewTruncated = tailTruncated(crossReviewRead);
+  // The review-observation ledger lives under the same ASHLR home root —
+  // `<ashlr>/devin/review-signals.jsonl`, devinHome()'s journal.
+  const reviewSignalRead = await readLedgerTail(join(ashlarRoot, ROUTER_REVIEW_SIGNAL_LEDGER_RELATIVE));
+  const reviewSignalState = reviewSignalRead.state;
+  const reviewSignalTruncated = tailTruncated(reviewSignalRead);
   const revertLedger = await liveRevertOutcomeKeys(opts.ashlarDir, reportStartedAt);
   if (read.state !== 'read') {
     return { ...empty, state: read.state, path, eval_state: laneScores.state,
@@ -3747,7 +3984,8 @@ export async function readRouterOutcomes(opts: {
       revert_ledger_state: revertLedger.state,
       reward_state: rewardState, reward_truncated: rewardTruncated,
       launch_cost_state: launchCostState, launch_cost_truncated: launchCostTruncated,
-      cross_review_state: crossReviewState, cross_review_truncated: crossReviewTruncated, truncated: false };
+      cross_review_state: crossReviewState, cross_review_truncated: crossReviewTruncated,
+      review_signal_state: reviewSignalState, review_signal_truncated: reviewSignalTruncated, truncated: false };
   }
   const authorityEvidence = opts.authorityEvidence === undefined
     ? await liveAuthorityEvidence()
@@ -3767,7 +4005,8 @@ export async function readRouterOutcomes(opts: {
     mergeEventsTruncated,
   }, ambiguousCiJobs, mergeEvents?.coverage, rewards, reportStartedAt,
   spendRead.state === 'read' && !spendTruncated ? foldSpendCosts(spendRead.text, reportStartedAt) : undefined,
-  crossReviewRead.state === 'read' ? crossReviewReceipts(crossReviewRead.text, reportStartedAt) : undefined);
+  crossReviewRead.state === 'read' ? crossReviewReceipts(crossReviewRead.text, reportStartedAt) : undefined,
+  reviewSignalRead.state === 'read' ? reviewSignalReceipts(reviewSignalRead.text, reportStartedAt) : undefined);
   if (emptyTagRead.state === 'read') {
     const tags = foldEmptyTags(emptyTagRead.text, reportStartedAt);
     for (const o of folded.outcomes) {
@@ -3847,5 +4086,6 @@ export async function readRouterOutcomes(opts: {
     reward_state: rewardState, reward_truncated: rewardTruncated,
     launch_cost_state: launchCostState, launch_cost_truncated: launchCostTruncated,
     cross_review_state: crossReviewState, cross_review_truncated: crossReviewTruncated,
+    review_signal_state: reviewSignalState, review_signal_truncated: reviewSignalTruncated,
     truncated: read.truncated };
 }

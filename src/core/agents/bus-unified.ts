@@ -21,7 +21,10 @@ import { join } from 'node:path';
 import { appendBusInbox, scanBusInbox, BUS_INBOX_MAX_READ,
   type BusInboxOptions, type BusInboxPost, type BusInboxReceipt, type BusInboxScan } from '../fleet/bus-inbox.js';
 import { BUS_PRIORITIES, isClaimableWork, type BusEnvelope, type BusPriority } from '../fleet/bus-envelope.js';
-import { groupAddress, groupAddressTopicOf, isGroupPresenceBody } from '../fleet/bus-group.js';
+import { GROUP_PRESENCE_TTL_MS, groupAddress, groupAddressTopicOf, groupChannelPresence, isGroupPresenceBody,
+  type GroupChannelPresenceMember, type GroupChannelPresenceTopic } from '../fleet/bus-group.js';
+import { BUS_HOPLOG_TAIL_MAX_ROWS, readBusHoplogTail } from '../fleet/bus-hoplog.js';
+import { summarizeBusHops, type BusHopSummary } from '../fleet/bus-hop-summary.js';
 import { isWorkerHandoffBody } from '../fleet/handoff-body.js';
 import { inspectBusWorkClaims } from '../fleet/bus-work-claims.js';
 import { createBusWakeHook, type BusWakeResult } from '../fleet/bus-wake.js';
@@ -265,6 +268,47 @@ export async function postChannelMessage(input: ChannelPostInput, options: Unifi
     id: base.id, from: `${AGENT_ADDRESS_PREFIX}${sender.handle}`, to, priority: base.priority, ttl: base.ttl,
     body: noteBody(input), ...metadata(sender, 'bus', to),
   }, shouldWake(base.priority, input.wake), options);
+}
+
+export interface ChannelHeartbeatInput extends SendCommon {
+  channel: string;
+  /** Presence topic; default the channel's `general` topic, the same default `postChannelMessage` posts to. */
+  topic?: string;
+  state: 'online' | 'offline';
+}
+
+/**
+ * Publish this agent's `group.presence` heartbeat on a channel — the write
+ * half of the observation read `readAgentChannelPresence` (and the legacy
+ * `comms bus group heartbeat`/`groupPresence` pair) serves. The sender must
+ * be a registered identity and a current channel member, the same gate
+ * `postChannelMessage` applies; the member the observation names is the
+ * sender's own `agent:<handle>` label — never a caller-chosen member, so a
+ * heartbeat can only speak for its author. The body is the fixed
+ * `{kind:'group.presence', state}` shape at P3 with the five-minute
+ * observation TTL; it wakes nobody and goes through the same send gate,
+ * scrub check and id-dedup every bus post passes. Priority and ttl inputs
+ * do not apply — presence rows are always P3 observations.
+ */
+export async function postChannelHeartbeat(input: ChannelHeartbeatInput, options: UnifiedBusOptions = {}): Promise<UnifiedSendResult> {
+  if (input.state !== 'online' && input.state !== 'offline') return refuse('invalid', 'State must be online or offline.');
+  if (!agentChannelNameSchema.safeParse(input.channel).success) return refuse('invalid', 'Invalid channel name.');
+  let to: string;
+  try { to = groupAddress(input.channel, input.topic ?? DEFAULT_CHANNEL_TOPIC); }
+  catch { return refuse('invalid', 'Invalid channel topic.'); }
+  const base = common({ from: input.from, id: input.id }, { priority: 'P3', ttl: GROUP_PRESENCE_TTL_MS });
+  if ('status' in base) return base;
+  const reg = registry(options);
+  if ('status' in reg) return reg;
+  const sender = resolveAgent(reg, input.from);
+  if (!sender) return refuse('unknown-sender', 'Sender is not a registered identity.');
+  const channel = findAgentChannel(reg, input.channel);
+  if (!channel) return refuse('unknown-recipient', 'Channel does not exist.');
+  if (!channel.members.includes(sender.handle)) return refuse('not-member', 'Sender is not a member of this channel.');
+  return post({
+    id: base.id, from: `${AGENT_ADDRESS_PREFIX}${sender.handle}`, to, priority: 'P3', ttl: GROUP_PRESENCE_TTL_MS,
+    body: { kind: 'group.presence', state: input.state }, ...metadata(sender, 'bus', to),
+  }, false, options);
 }
 
 /**
@@ -1789,10 +1833,18 @@ export type AllWakesPage =
       skipped?: number }
   | { status: 'unavailable' | 'invalid'; reason: string };
 
-/** The filter set every wake read shares: one job id, sender include/exclude, one addressee, one exchange peer, one channel, one group topic, one priority band, contains text, one v2 thread label, one reply citation, one body-kind discriminator, one work-result outcome, the exclusive upper time bound and one exact hint id. */
-interface WakeFilter { job?: string; from?: string; excludeFrom?: string; to?: string; with?: string; channel?: string; topic?: string; contains?: string; priority?: BusPriority; before?: number; id?: string; thread?: string; inReplyTo?: string; bodyKind?: string; result?: WorkResultOutcome }
+/** The referent-resolution verdicts a wakes `--referent` filter accepts —
+ * the two states a successful filtered read can return. `unknown` is never
+ * offered: it is the per-row verdict only an unreadable bus store produces,
+ * and that store makes every referent-dependent read `unavailable` rather
+ * than a page, so a filter value for it could never match. */
+export const WAKE_REFERENT_STATES = ['resolved', 'unresolved'] as const;
+export type WakeReferentState = (typeof WAKE_REFERENT_STATES)[number];
 
-type ParsedWakeFilter = { ok: true; job?: string; from?: string; excludeFrom?: string; to?: string; with?: string; channel?: string; topic?: string; containsNeedle?: string; priority?: BusPriority; before?: number; id?: string; thread?: string; inReplyTo?: string; bodyKind?: string; result?: WorkResultOutcome }
+/** The filter set every wake read shares: one job id, sender include/exclude, one recipient, one exchange peer, one channel, one group topic, one priority band, contains text, one v2 thread label, one reply citation, one body-kind discriminator, one work-result outcome, the exclusive upper time bound, one exact hint id and one referent-resolution state. */
+interface WakeFilter { job?: string; from?: string; excludeFrom?: string; to?: string; with?: string; channel?: string; topic?: string; contains?: string; priority?: BusPriority; before?: number; id?: string; thread?: string; inReplyTo?: string; bodyKind?: string; result?: WorkResultOutcome; referent?: WakeReferentState }
+
+type ParsedWakeFilter = { ok: true; job?: string; from?: string; excludeFrom?: string; to?: string; with?: string; channel?: string; topic?: string; containsNeedle?: string; priority?: BusPriority; before?: number; id?: string; thread?: string; inReplyTo?: string; bodyKind?: string; result?: WorkResultOutcome; referent?: WakeReferentState }
   | { ok: false; reason: string };
 
 /** Validate the shared wakes filter set before any store is touched. */
@@ -1821,6 +1873,10 @@ function parseWakeFilter(filter: WakeFilter): ParsedWakeFilter {
   if (result !== undefined && !(WORK_RESULT_OUTCOMES as readonly string[]).includes(result)) {
     return { ok: false, reason: 'Invalid result outcome.' };
   }
+  const referent = filter.referent;
+  if (referent !== undefined && !(WAKE_REFERENT_STATES as readonly string[]).includes(referent)) {
+    return { ok: false, reason: 'Invalid referent state.' };
+  }
   const priority = filter.priority;
   if (priority !== undefined && !BUS_PRIORITIES.includes(priority)) {
     return { ok: false, reason: 'Invalid priority.' };
@@ -1836,7 +1892,7 @@ function parseWakeFilter(filter: WakeFilter): ParsedWakeFilter {
   }
   const to = filter.to;
   if (to !== undefined && (typeof to !== 'string' || to.length === 0 || to.length > 128)) {
-    return { ok: false, reason: 'Invalid addressee filter.' };
+    return { ok: false, reason: 'Invalid recipient filter.' };
   }
   const withPeer = filter.with;
   if (withPeer !== undefined &&
@@ -1870,6 +1926,7 @@ function parseWakeFilter(filter: WakeFilter): ParsedWakeFilter {
     ...(inReplyTo === undefined ? {} : { inReplyTo }),
     ...(bodyKind === undefined ? {} : { bodyKind }),
     ...(result === undefined ? {} : { result }),
+    ...(referent === undefined ? {} : { referent }),
     ...(containsNeedle === undefined ? {} : { containsNeedle }) };
 }
 
@@ -1884,10 +1941,10 @@ type WakeRowsPage = { status: 'ok'; wakes: AgentWakeRow[]; matched: number; trun
  * `match` decides addressee scope inside `readBusWakes`, so `matched`
  * counts only rows the whole filter set accepts; one bounded store scan
  * then resolves each row's `claimHolder`/`message` evidence and the
- * `job`/`contains`/`priority`/`thread`/`inReplyTo`/`bodyKind`/`result`
+ * `job`/`contains`/`priority`/`thread`/`inReplyTo`/`bodyKind`/`result`/`referent`
  * verdicts
  * filter on that resolved text — an unreadable queue is `unavailable`,
- * and a `job`/`contains`/`priority`/`thread`/`inReplyTo`/`bodyKind`/`result`
+ * and a `job`/`contains`/`priority`/`thread`/`inReplyTo`/`bodyKind`/`result`/`referent`
  * read
  * whose bus store cannot be read fails closed the same way, never an
  * empty page passed off as "no wakes".
@@ -1902,19 +1959,21 @@ function readWakeRows(sinceAt: number | undefined, options: UnifiedBusOptions, r
     : scanBusInbox({ root: options.root, now: options.now });
   const job = filter.job, containsNeedle = filter.containsNeedle, priority = filter.priority;
   const thread = filter.thread, inReplyTo = filter.inReplyTo, bodyKind = filter.bodyKind;
-  const result = filter.result;
-  // A job, contains, priority, thread, reply-citation, body-kind or
-  // result-outcome verdict
+  const result = filter.result, referent = filter.referent;
+  // A job, contains, priority, thread, reply-citation, body-kind,
+  // result-outcome or referent-state verdict
   // needs the resolved referent; when the store cannot be read every hint's
-  // citation, summary, band, body fields and outcome are unknown, so the
+  // citation, summary, band, body fields, outcome and resolution state are
+  // unknown, so the
   // filtered
   // read fails closed instead of reporting an empty page as "no wakes for
   // this job", "no wakes mentioning this", "no urgent wakes", "no wakes in
   // this thread", "no wakes answering that message", "no wakes about
-  // this body kind" or "no wakes reporting that result".
+  // this body kind", "no wakes reporting that result" or "no resolved or
+  // unresolved wakes".
   if ((job !== undefined || containsNeedle !== undefined || priority !== undefined ||
        thread !== undefined || inReplyTo !== undefined || bodyKind !== undefined ||
-       result !== undefined) &&
+       result !== undefined || referent !== undefined) &&
       scan !== undefined && scan.source === 'unavailable') {
     return { status: 'unavailable', reason: 'Bus store is not readable.' };
   }
@@ -1955,6 +2014,18 @@ function readWakeRows(sinceAt: number | undefined, options: UnifiedBusOptions, r
         : message?.status === 'resolved' ? message.priority : undefined;
       if (band !== priority) return false;
     }
+    if (referent !== undefined) {
+      // The hint's own resolution verdict: a claim-holder hint resolves when
+      // its citing work.status receipt is live, an ordinary hint when its
+      // triggering envelope is. 'unknown' — only an unreadable store
+      // produces it — names no provable state and matches neither value.
+      const holder = contexts.get(row.id);
+      const message = resolved.contexts.get(row.id);
+      const state = typeof holder === 'object' ? 'resolved'
+        : holder !== undefined ? holder
+        : message?.status ?? 'unknown';
+      if (state !== referent) return false;
+    }
     return true;
   });
   return { status: 'ok',
@@ -1967,7 +2038,7 @@ function readWakeRows(sinceAt: number | undefined, options: UnifiedBusOptions, r
     }),
     matched: job === undefined && containsNeedle === undefined && priority === undefined &&
       thread === undefined && inReplyTo === undefined && bodyKind === undefined &&
-      result === undefined ? wakes.matched ?? 0 : shown.length,
+      result === undefined && referent === undefined ? wakes.matched ?? 0 : shown.length,
     truncated: wakes.truncated ?? false,
     // The queue read already counted the damaged rows its bounded window
     // held; 'unreadable' returned above, so this is always a verified count.
@@ -2114,6 +2185,20 @@ function readWakeRows(sinceAt: number | undefined, options: UnifiedBusOptions, r
  * unreadable bus store answering `unavailable`, `matched` counting the
  * proven matches on the resolved page, and an outcome outside
  * `WORK_RESULT_OUTCOMES` answering `invalid`.
+ * `filter.referent` keeps only hints whose own resolution verdict equals
+ * the value — `resolved` when the hint's referent is live evidence (the
+ * triggering envelope a `bus.send` hint points at, or the citing
+ * `work.status` receipt a claim-holder `wh-…` hint re-derives) and
+ * `unresolved` when the store was read and holds no such evidence
+ * (expired, reclaimed or never posted) — the two states a successful
+ * filtered read can return; `unknown`, the verdict only an unreadable
+ * store produces, is not a value because that store makes the read
+ * `unavailable` first, so "which hints still point at live mail" and
+ * "which hints are dead noise" are each one filtered read. The verdict
+ * needs the resolved referent like every other resolved-referent filter:
+ * an unreadable bus store answers `unavailable`, `matched` counts the
+ * proven matches on the resolved page, and a value outside
+ * `WAKE_REFERENT_STATES` answering `invalid`.
  * `filter.before` keeps only hints recorded strictly before that
  * epoch-ms cutoff — the exclusive upper bound every bus read's `--before`
  * applies on the hint's own queue time, composing with `sinceAt`'s
@@ -2198,8 +2283,13 @@ export function readAgentWakes(ref: string, sinceAt: number | undefined, options
  * carry the same `claimHolder`/`message` resolution `readAgentWakes`
  * annotates, so fleet triage costs the same zero extra reads; the
  * `since`/`job`/`from`/`excludeFrom`/`to`/`channel`/`topic`/`contains`/`priority`/`before`/
- * `thread`/`inReplyTo`/`bodyKind`/`result`
- * filters behave identically — `channel` keeps only hints whose own `to`
+ * `thread`/`inReplyTo`/`bodyKind`/`result`/`referent`
+ * filters behave identically — `to` keeps only hints whose own `to`
+ * recipient label the ref resolves to under the same
+ * `agentRefAddressMatcher` rule `--from`/`--exclude-from` apply (every
+ * registered spelling of one identity, exact-label matching when the ref
+ * resolves to nothing), so the fleet read can narrow to one addressee
+ * without a per-identity pass, `channel` keeps only hints whose own `to`
  * label sits under `group:<name>:*`, the room prefix every other bus read's
  * channel filter matches, and `topic` keeps only hints whose own `to`
  * label parses to that exact topic component of a well-formed
@@ -2212,7 +2302,7 @@ export function readAgentWakes(ref: string, sinceAt: number | undefined, options
  * exclusive upper bound `readAgentWakes`' `filter.before` applies on the
  * hint's queue time — including the fail-closed
  * `unavailable` when a
- * `job`/`contains`/`priority`/`thread`/`inReplyTo`/`bodyKind`/`result`
+ * `job`/`contains`/`priority`/`thread`/`inReplyTo`/`bodyKind`/`result`/`referent`
  * verdict
  * needs a bus store that cannot be read. An unreadable registry or queue is
  * `unavailable`, never an
@@ -2245,9 +2335,9 @@ export function readAllWakes(sinceAt: number | undefined, options: UnifiedBusOpt
   const fromMatch = parsed.from === undefined ? undefined
     : agentRefAddressMatcher(parsed.from, read.registry, identityOf);
   const excludeFromMatch = parsed.excludeFrom === undefined ? undefined
-    : agentRefAddressMatcher(parsed.excludeFrom, read.registry, identityOf);
+    : agentRefAddressMatcher(parsed.excludeFrom, read.registry, labelIdentityOf(read.registry));
   const toMatch = parsed.to === undefined ? undefined
-    : agentRefAddressMatcher(parsed.to, read.registry, identityOf);
+    : agentRefAddressMatcher(parsed.to, read.registry, labelIdentityOf(read.registry));
   const channelPrefix = parsed.channel === undefined ? undefined : `group:${parsed.channel}:`;
   const page = readWakeRows(sinceAt, options, read.registry, wake =>
     (parsed.id === undefined || wake.id === parsed.id) &&
@@ -2718,6 +2808,192 @@ export function readAgentChannel(name: string, page: ChannelReadOptions = {}, op
   annotateLiveEvidence(messages, options);
   return { status: 'ok', channel: name, messages, nextCursor: cursor, skipped: channelScan.skipped,
     ...(countMatched ? { matched, omitted: matched - messages.length } : {}) };
+}
+
+/** Newest hop rows one `agents bus hops` page returns, oldest first — the
+ * same page bound `fleet_bus_hops` applies to the same bounded tail. */
+export const AGENT_BUS_HOPS_MAX_LIMIT = 50;
+/** Default page size when `--limit` is absent; the fleet read's own default. */
+const AGENT_BUS_HOPS_DEFAULT_LIMIT = 20;
+
+/** The printable routing-label rule every bus id and address filter shares. */
+const HOPS_LABEL = /^[\x21-\x7e]{1,128}$/;
+
+export interface AgentBusHopsFilters {
+  /** Sender ref — handle, `agent:<handle>`, stable id or alias — matched against every label of the resolved identity. */
+  from?: string;
+  /** Recipient ref under the same identity-label rule as `from`. */
+  to?: string;
+  /** Sender ref to drop under the same identity-label rule, inverted — it composes with `from` so a sender both included and excluded matches nothing. */
+  excludeFrom?: string;
+  /** Keep only the hop whose message id is strictly equal to this value — never a substring. */
+  id?: string;
+  /** Newest matching hops to return, oldest first; default 20, bounded by AGENT_BUS_HOPS_MAX_LIMIT. */
+  limit?: number;
+}
+
+/**
+ * One validated hop-log row: a recorded send attempt's routing ids and token
+ * subtotals — never a body, delivery verdict or lifecycle claim. `inputTokens`/
+ * `outputTokens` are null when the send recorded no usage: unknown stays
+ * unknown, never an invented zero.
+ */
+export interface AgentBusHop {
+  id: string;
+  from: string;
+  to: string;
+  inputTokens: number | null;
+  outputTokens: number | null;
+}
+
+export type AgentBusHopsResult =
+  | { status: 'ok';
+      /** 'missing' is a verified-absent log — a real empty read, never an error. */
+      source: 'missing' | 'available';
+      /** The newest `limit` filter matches in append order (oldest first). */
+      hops: AgentBusHop[];
+      /** Every hop the bounded tail window matched before the page slice — a
+       * lower bound when `truncated` reports rows beyond the window, never a
+       * fleet-wide total the bounded read cannot prove. */
+      matched: number;
+      returnedHops: number;
+      /** Malformed, torn or unvalidated rows inside the read window — degraded
+       * evidence, never recorded activity; 0 on a verified-missing log. */
+      skippedRows: number | null;
+      /** Older bytes or further hops sit beyond the bounded read or the page;
+       * false only when the bounded read provably saw them all. */
+      truncated: boolean | null;
+      /** Token subtotals over the returned rows only — the same
+       * `summarizeBusHops` projection `fleet_bus_hops` reports; null on a
+       * verified-missing log, where no rows were read to summarize. */
+      usageSummary: BusHopSummary | null;
+      asOf: string }
+  | { status: 'invalid' | 'unavailable'; reason: string };
+
+/**
+ * The hop-log read on the unified surface — the same projection
+ * `fleet_bus_hops` serves, under the same bounded tail
+ * (`readBusHoplogTail` over `BUS_HOPLOG_TAIL_MAX_ROWS`) and the same path the
+ * send path's `hoplogFile` resolves (`options.hoplogFile`, else
+ * `<root>/bus/hops.jsonl`, else `busHoplogPath()`), so `agents bus status`'s
+ * hoplog probe, this read and the MCP tool can never disagree about which
+ * file they describe. A hop is only a recorded send attempt — every
+ * wake-enabled `dm`, `post`, `channel post`, `handoff`, `wake`, work post and
+ * channel-mirror send appends one — carrying message id, sender and
+ * recipient routing labels plus nullable token counts: it is never a body,
+ * a delivery verdict or proof the receiver saw anything. `from`, `to` and
+ * `excludeFrom` resolve through `agentRefAddressMatcher` exactly like
+ * `fleet_bus_hops` — a handle, `agent:<handle>`, stable id or alias matches
+ * every label of that identity, and an unresolvable ref or unreadable
+ * registry keeps exact-label matching, so unknown identity state never
+ * widens the read; the registry is only read when one of those filters is
+ * present. `id` is the strict own-id match on the hop's message id.
+ * Hops carry no timestamp, priority or body fields, so no time, band,
+ * thread, job or text filter can honestly apply — the read is the bounded
+ * newest tail, `matched` the filter hits inside it and `truncated` the
+ * honest cut beyond it. A verified-missing log answers `ok` with
+ * `source:'missing'` and real zeros; an unreadable one is `unavailable`,
+ * never an empty page passed off as "no hops".
+ */
+export function readAgentBusHops(filters: AgentBusHopsFilters = {}, options: UnifiedBusOptions = {}): AgentBusHopsResult {
+  const asOf = new Date((options.now ?? Date.now)()).toISOString();
+  const limit = filters.limit ?? AGENT_BUS_HOPS_DEFAULT_LIMIT;
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > AGENT_BUS_HOPS_MAX_LIMIT) {
+    return { status: 'invalid', reason: `limit must be an integer from 1 to ${AGENT_BUS_HOPS_MAX_LIMIT}.` };
+  }
+  const badLabel = (['from', 'to', 'excludeFrom', 'id'] as const)
+    .find(key => filters[key] !== undefined && (typeof filters[key] !== 'string' || !HOPS_LABEL.test(filters[key]!)));
+  if (badLabel !== undefined) return { status: 'invalid', reason: `Invalid ${badLabel} filter.` };
+  let tail: ReturnType<typeof readBusHoplogTail>;
+  try { tail = readBusHoplogTail(BUS_HOPLOG_TAIL_MAX_ROWS, hoplogFile(options)); }
+  catch { return { status: 'unavailable', reason: 'Bus hop log is unreadable.' }; }
+  if (tail.state === 'unreadable') return { status: 'unavailable', reason: 'Bus hop log is unreadable.' };
+  if (tail.state === 'missing' || tail.hops === null) {
+    return { status: 'ok', source: 'missing', hops: [], matched: 0, returnedHops: 0,
+      skippedRows: 0, truncated: false, usageSummary: null, asOf };
+  }
+  // The identity registry is only consulted when a ref filter needs it; an
+  // unreadable one degrades every ref matcher to exact-label matching rather
+  // than failing the read, the same rule `fleet_bus_hops` keeps.
+  let registry: AgentRegistry | undefined;
+  if (filters.from !== undefined || filters.to !== undefined || filters.excludeFrom !== undefined) {
+    const read = readAgentRegistry(options);
+    registry = read.status === 'ok' ? read.registry : undefined;
+  }
+  const from = filters.from === undefined ? undefined : agentRefAddressMatcher(filters.from, registry);
+  const to = filters.to === undefined ? undefined : agentRefAddressMatcher(filters.to, registry);
+  const excludeFrom = filters.excludeFrom === undefined ? undefined : agentRefAddressMatcher(filters.excludeFrom, registry);
+  const matchedHops = tail.hops.filter(hop =>
+    (from === undefined || from(hop.from)) &&
+    (to === undefined || to(hop.to)) &&
+    (excludeFrom === undefined || !excludeFrom(hop.from)) &&
+    (filters.id === undefined || hop.id === filters.id));
+  const page = matchedHops.slice(-limit);
+  return { status: 'ok', source: 'available',
+    hops: page.map(hop => ({ id: hop.id, from: hop.from, to: hop.to,
+      inputTokens: hop.inputTokens, outputTokens: hop.outputTokens })),
+    matched: matchedHops.length, returnedHops: page.length,
+    skippedRows: tail.skippedRows,
+    truncated: (tail.truncated ?? false) || matchedHops.length > page.length,
+    usageSummary: summarizeBusHops(page), asOf };
+}
+
+export interface ChannelPresenceMember extends GroupChannelPresenceMember {
+  /**
+   * Registered handle the member label resolves to (`agent:<handle>` folds to
+   * its handle); null when the label names no identity or the registry is
+   * unreadable — the raw `member` label is always present either way.
+   */
+  memberAgent: string | null;
+}
+export interface ChannelPresenceTopic extends Omit<GroupChannelPresenceTopic, 'members'> {
+  members: ChannelPresenceMember[];
+}
+export type ChannelPresencePage =
+  | { status: 'ok'; channel: string; topics: ChannelPresenceTopic[] }
+  | { status: 'invalid' | 'unknown-channel' | 'unavailable' | 'retryable'; reason: string };
+
+/**
+ * The channel's live `group.presence` snapshot — the read `channel read`
+ * points at when it excludes heartbeats from the transcript, and the
+ * unified-surface counterpart of `comms bus group presence <room> <topic>`.
+ * `topic` narrows to one `group:<name>:<topic>` address; omitted, every
+ * topic the room carries reports its own online-member list, the same
+ * "default every topic" rule `channel read` applies. The fold is the shared
+ * `groupChannelPresence` one: latest heartbeat per (topic, member) wins,
+ * `offline` removes until a later `online`, observations past the
+ * five-minute TTL, malformed addresses and non-member labels never count,
+ * and only `online` members list — a snapshot, never proof of identity,
+ * membership or authority. The channel must be a registry channel
+ * (`unknown-channel` otherwise, the same verdict `channel read` gives) but
+ * reading needs no identity and no membership: membership gates posting
+ * only. An unreadable registry or store answers `unavailable`, a stalled
+ * scan `retryable` — never an empty snapshot passed off as "nobody is
+ * here".
+ */
+export function readAgentChannelPresence(name: string, page: { topic?: string } = {},
+  options: UnifiedBusOptions = {}): ChannelPresencePage {
+  if (typeof name !== 'string' || !agentChannelNameSchema.safeParse(name).success) {
+    return { status: 'invalid', reason: 'Invalid channel name.' };
+  }
+  if (page.topic !== undefined) {
+    if (typeof page.topic !== 'string') return { status: 'invalid', reason: 'Invalid channel topic.' };
+    try { groupAddress(name, page.topic); }
+    catch { return { status: 'invalid', reason: 'Invalid channel topic.' }; }
+  }
+  const read = readAgentRegistry(options);
+  if (read.status !== 'ok') return { status: 'unavailable', reason: read.reason };
+  if (!findAgentChannel(read.registry, name)) return { status: 'unknown-channel', reason: 'Channel does not exist.' };
+  const presence = groupChannelPresence(name, page.topic, { root: options.root, now: options.now });
+  if (presence.status !== 'ok') {
+    return { status: presence.status === 'invalid' ? 'invalid' : presence.status === 'retryable' ? 'retryable' : 'unavailable',
+      reason: 'Bus store is not readable.' };
+  }
+  return { status: 'ok', channel: name, topics: presence.topics.map(topic => ({
+    topic: topic.topic,
+    members: topic.members.map(member => ({ ...member,
+      memberAgent: resolveAgent(read.registry, member.member)?.handle ?? null })),
+  })) };
 }
 
 export interface BusEnvelopeLookupMessage {

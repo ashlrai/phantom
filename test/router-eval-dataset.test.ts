@@ -49,7 +49,7 @@ function outcome(over: Partial<RouterOutcome> = {}): RouterOutcome {
     provider_wall_trigger: null, provider_wall_pattern: null, provider_wall_lane: null,
     pool_kind: null, pool_mem_free_pct: null, pool_swap_gb: null,
     node_outcome: null, node_id: null, node_pack: null,
-    merge_queue: null, cross_review: null,
+    merge_queue: null, cross_review: null, review_load: null,
     launch_cost_status: null, launch_peak_processes: null, launch_mean_cpu_pct: null, launch_peak_cpu_pct: null,
     passk: null,
     ...over,
@@ -67,6 +67,7 @@ function read(over: Partial<RouterOutcomeRead> = {}): RouterOutcomeRead {
     reward_state: 'missing', reward_truncated: false,
     launch_cost_state: 'missing', launch_cost_truncated: false,
     cross_review_state: 'missing', cross_review_truncated: false,
+    review_signal_state: 'missing', review_signal_truncated: false,
     outcomes: [], malformed_rows: 0, unattached_rows: 0, ambiguous_urls: 0, session_rows: 0, truncated: false,
     ...over,
   };

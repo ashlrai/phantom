@@ -224,6 +224,65 @@ describe('phm comms requests', () => {
     expect(filtered.body.truncated).toBe(false);
   });
 
+  it('omits coverage fields on a clean complete read — absent means the whole ledger was observed', async () => {
+    seed([{ id: 'req-1', status: 'pending' }]);
+    const { body } = await runJson([]);
+    expect(body.status).toBe('available');
+    expect(body).not.toHaveProperty('windowed');
+    expect(body).not.toHaveProperty('skipped');
+    const { out } = await run([]);
+    expect(out.join('\n')).not.toContain('coverage:');
+  });
+
+  it('carries windowed coverage when the bounded tail read left older records unobserved', async () => {
+    const live = { id: 'req-live', kind: 'test-kind', type: 'question', text: 'text req-live', options: ['yes'], status: 'pending', createdAt: iso(NOW) };
+    const dir = join(tmpHome, '.ashlr', 'comms');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'requests.jsonl'), `${' '.repeat(8 * 1024 * 1024)}\n${JSON.stringify(live)}\n`, 'utf8');
+    const { code, body } = await runJson([]);
+    expect(code).toBe(0);
+    expect(body.status).toBe('available');
+    expect(body.windowed).toBe(true);
+    expect(body.matched).toBe(1);
+    expect(body.requests.map((r: CommsRequest) => r.id)).toEqual(['req-live']);
+    const { code: textCode, out } = await run([]);
+    expect(textCode).toBe(0);
+    expect(out.join('\n')).toContain('1 request');
+    expect(out.join('\n')).toContain('coverage:          newest store tail only — older request records unobserved');
+  });
+
+  it('carries skipped coverage when the store parse dropped damaged rows', async () => {
+    const dir = join(tmpHome, '.ashlr', 'comms');
+    mkdirSync(dir, { recursive: true });
+    const live = { id: 'req-live', kind: 'test-kind', type: 'question', text: 'text req-live', options: ['yes'], status: 'pending', createdAt: iso(NOW) };
+    writeFileSync(join(dir, 'requests.jsonl'), `${JSON.stringify(live)}\n{not json\nnull\n42\n`, 'utf8');
+    const { code, body } = await runJson([]);
+    expect(code).toBe(0);
+    expect(body.status).toBe('available');
+    expect(body).not.toHaveProperty('windowed');
+    expect(body.skipped).toBe(3);
+    expect(body.matched).toBe(1);
+    const { code: textCode, out } = await run([]);
+    expect(textCode).toBe(0);
+    expect(out.join('\n')).toContain('coverage:          3 damaged request records skipped — counts are a floor');
+  });
+
+  it('keeps coverage on the empty-match line — a floor of zero is not a verified-empty ledger', async () => {
+    const dir = join(tmpHome, '.ashlr', 'comms');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'requests.jsonl'), '{not json\n', 'utf8');
+    const { code, body } = await runJson(['--status', 'sent']);
+    expect(code).toBe(0);
+    expect(body.status).toBe('available');
+    expect(body.matched).toBe(0);
+    expect(body.skipped).toBe(1);
+    const { code: textCode, out } = await run(['--status', 'sent']);
+    expect(textCode).toBe(0);
+    const text = out.join('\n');
+    expect(text).toContain('No requests matching status=sent.');
+    expect(text).toContain('coverage:          1 damaged request record skipped — counts are a floor');
+  });
+
   it('reports a missing store as a verified-empty ledger', async () => {
     const { code, body } = await runJson([]);
     expect(code).toBe(0);

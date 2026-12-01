@@ -60,6 +60,18 @@ export interface RouterWeightEvidence {
   cross_review_known: number;
   /** Newest recorded cross-review verdict counts across those outcomes; null when none recorded. */
   cross_review: { approve: number; reject: number; failed: number; skipped: number } | null;
+  /** Group outcomes carrying a joined review_load observation. */
+  review_load_known: number;
+  /**
+   * Newest recorded Devin review-gate observation tallies across those
+   * outcomes — `triggered`/`refused` gate-state counts plus the mean
+   * journaled devin-bot findings count over the observations that
+   * recorded one (`findings_mean` null when every joined observation's
+   * fetch failed or refused). Advisory producer-side load context like
+   * cross_review: how much automated review the group's PRs attracted,
+   * never what became of the findings and never the weight.
+   */
+  review_load: { triggered: number; refused: number; findings_mean: number | null } | null;
   /** Group outcomes with a recorded cost_usd. */
   cost_known: number;
   /** Mean cost_usd over cost_known; null when no outcome recorded a cost. */
@@ -622,6 +634,8 @@ interface WeightEvidenceTally {
   ciPass: number; ciKnown: number;
   reviewFixed: number; reviewRejected: number; reviewIgnored: number; reviewKnown: number;
   crossApprove: number; crossReject: number; crossFailed: number; crossSkipped: number; crossReviewKnown: number;
+  reviewLoadTriggered: number; reviewLoadRefused: number; reviewLoadKnown: number;
+  reviewLoadFindingsSum: number; reviewLoadFindingsKnown: number;
   costSum: number; costKnown: number;
   wallSum: number; wallKnown: number;
   ttmSum: number; ttmKnown: number;
@@ -666,6 +680,8 @@ interface WeightEvidenceTally {
 const freshTally = (): WeightEvidenceTally => ({
   ciPass: 0, ciKnown: 0, reviewFixed: 0, reviewRejected: 0, reviewIgnored: 0, reviewKnown: 0,
   crossApprove: 0, crossReject: 0, crossFailed: 0, crossSkipped: 0, crossReviewKnown: 0,
+  reviewLoadTriggered: 0, reviewLoadRefused: 0, reviewLoadKnown: 0,
+  reviewLoadFindingsSum: 0, reviewLoadFindingsKnown: 0,
   costSum: 0, costKnown: 0, wallSum: 0, wallKnown: 0, ttmSum: 0, ttmKnown: 0,
   queueWaitSum: 0, queueWaitKnown: 0, ciWallSum: 0, ciWallKnown: 0,
   publishWaitSum: 0, publishWaitKnown: 0,
@@ -725,6 +741,10 @@ const evidenceOf = (t: WeightEvidenceTally): RouterWeightEvidence => ({
   cross_review_known: t.crossReviewKnown,
   cross_review: t.crossReviewKnown === 0 ? null
     : { approve: t.crossApprove, reject: t.crossReject, failed: t.crossFailed, skipped: t.crossSkipped },
+  review_load_known: t.reviewLoadKnown,
+  review_load: t.reviewLoadKnown === 0 ? null
+    : { triggered: t.reviewLoadTriggered, refused: t.reviewLoadRefused,
+        findings_mean: t.reviewLoadFindingsKnown === 0 ? null : round6(t.reviewLoadFindingsSum / t.reviewLoadFindingsKnown) },
   cost_known: t.costKnown,
   cost_usd_mean: t.costKnown === 0 ? null : round6(t.costSum / t.costKnown),
   wall_known: t.wallKnown,
@@ -1056,6 +1076,22 @@ export function proposeRouterWeights(outcomes: readonly RouterOutcome[], opts: R
       else if (o.cross_review.outcome === 'failed') t.crossFailed++;
       else t.crossSkipped++;
     }
+    // The review-signal join is producer-side load evidence like
+    // cross_review: the standing PR's newest recorded Devin review-gate
+    // observation — how much automated review the head attracted —
+    // tallied as advisory context, never the weight. A 'refused'
+    // observation carries no findings by contract and counts toward the
+    // state tally only; a null findings count (fetch failed) is unknown,
+    // never a zero.
+    if (o.review_load !== null) {
+      t.reviewLoadKnown++;
+      if (o.review_load.state === 'triggered') t.reviewLoadTriggered++;
+      else t.reviewLoadRefused++;
+      if (o.review_load.findings !== null) {
+        t.reviewLoadFindingsKnown++;
+        t.reviewLoadFindingsSum += o.review_load.findings;
+      }
+    }
     if (o.cost_usd !== null) { t.costKnown++; t.costSum += o.cost_usd; }
     if (o.wall_s !== null) { t.wallKnown++; t.wallSum += o.wall_s; }
     if (o.ttm_s !== null) { t.ttmKnown++; t.ttmSum += o.ttm_s; }
@@ -1273,6 +1309,16 @@ export interface RouterWeightProposalReport {
   cross_review_state: RouterOutcomeRead['cross_review_state'];
   /** True when the cross-review tail was cut; joined verdicts cover only the newest bytes. */
   cross_review_truncated: boolean;
+  /**
+   * Health of the review-signals.jsonl tail under the ASHLR home root
+   * behind review_load joins and the per-group review_load tallies.
+   * Anything but 'read' means no Devin review-gate observations joined —
+   * the tallies then read 0/null, never an empty list claiming no
+   * reviews were observed.
+   */
+  review_signal_state: RouterOutcomeRead['review_signal_state'];
+  /** True when the review-signal tail was cut; joined observations cover only the newest bytes. */
+  review_signal_truncated: boolean;
   /** 'unavailable' when the ledger was not read; counts are then null, never zero. */
   status: 'proposed' | 'insufficient-evidence' | 'unavailable';
   bounds: { min_samples: number; max_shift: number };
@@ -1569,6 +1615,7 @@ export function buildRouterWeightProposalReport(read: RouterOutcomeRead, asOf: s
     reward_state: read.reward_state, reward_truncated: read.reward_truncated,
     launch_cost_state: read.launch_cost_state, launch_cost_truncated: read.launch_cost_truncated,
     cross_review_state: read.cross_review_state, cross_review_truncated: read.cross_review_truncated,
+    review_signal_state: read.review_signal_state, review_signal_truncated: read.review_signal_truncated,
     controller_quality_state: (controller?.state ?? 'unreported') as RouterWeightProposalReport['controller_quality_state'],
     controller_quality: controller?.state === 'read' ? controller.receipts : null,
     controller_quality_invalid_rows: controller?.state === 'read' ? controller.invalid_rows : null,

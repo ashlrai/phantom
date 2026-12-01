@@ -811,6 +811,22 @@ function prUrlClaims(lines: readonly string[]): Map<string, string> {
  * Non-required check observations, plain retries, pending checks and every
  * PR no verdict claims unambiguously contribute nothing; absent, empty or
  * unmatched evidence changes nothing.
+ *
+ * A fourth evidence source joins the same way when the caller supplies the
+ * standing `owner/repo#n` keys of PRs a red-master incident recorded as the
+ * culprit (`breakagePrKeys`, resolved from `metrics/red-master.jsonl` by
+ * `redMasterBreakageKeys` in improve/merge-bisect-backlog.ts): a MERGED
+ * verdict whose own PR URL is claimed by exactly that job and whose key
+ * stands in the set resolves with `breakage: 1` — the merge is recorded as
+ * having broken the default branch whether it was later reverted or fixed
+ * forward, the failure mode the reverted join cannot see. The flag is
+ * additive like the friction flags: the attempt keeps its merged/reverted
+ * state, still counts its merge, and lands in the cell's `breakages` total
+ * while a held merge with breakage no longer counts a `goodMerge` — so
+ * `breakageRate`, the `breakage` improvement pattern and every good-merge
+ * posterior finally see fix-forward breakage instead of reading it as a
+ * clean ship. Only MERGED verdicts can carry it — a CLOSED row never
+ * counts a breakage — and absent, empty or unmatched keys change nothing.
  */
 function ledgerAssign(row: Record<string, unknown>): AssignEvent | null {
   const job = ledgerJobId(row);
@@ -850,6 +866,7 @@ function parseJobsLedgerEvents(
   text: string,
   revertedPrKeys?: ReadonlySet<string> | null,
   mergeQueue?: ReadonlyMap<string, MergeQueueEvidence> | null,
+  breakagePrKeys?: ReadonlySet<string> | null,
 ): { events: ParsedEvent[]; malformed: number } {
   const events: ParsedEvent[] = [];
   let malformed = 0;
@@ -868,6 +885,7 @@ function parseJobsLedgerEvents(
   // the fold on its in-ledger evidence alone.
   const urlToJob = (revertedPrKeys !== undefined && revertedPrKeys !== null && revertedPrKeys.size > 0)
     || (mergeQueue !== undefined && mergeQueue !== null && mergeQueue.size > 0)
+    || (breakagePrKeys !== undefined && breakagePrKeys !== null && breakagePrKeys.size > 0)
     ? prUrlClaims(lines)
     : null;
   // Newest ledger line carrying positive revert evidence per job id. Every
@@ -1035,12 +1053,17 @@ function parseJobsLedgerEvents(
     let prReverted = false;
     let mergeDirty = false;
     let mergeFixup = false;
+    let brokeMain = false;
     if (urlToJob !== null) {
       const verdictUrl = rowPrUrl(row);
       if (verdictUrl !== null && urlToJob.get(verdictUrl) === job) {
         const key = pullRequestKey(verdictUrl);
         if (key !== null) {
           prReverted = revertedPrKeys?.has(key) === true;
+          // Breakage is a property of a merge: only a MERGED verdict can
+          // carry it, so a CLOSED row whose URL happens to name a recorded
+          // culprit never counts one.
+          brokeMain = state === 'MERGED' && breakagePrKeys?.has(key) === true;
           const queue = mergeQueue?.get(key);
           if (queue !== undefined) {
             // Only unambiguous merge friction counts: recorded conflicts,
@@ -1059,7 +1082,7 @@ function parseJobsLedgerEvents(
       state: state === 'MERGED' ? (heldMerge ? 'merged' : 'reverted') : 'closed',
       usage: usageByJob.get(job) ?? null,
       usageUnit: 'tokens',
-      minutes, breakage: 0,
+      minutes, breakage: brokeMain ? 1 : 0,
       mergeDirty, mergeFixup,
     });
   }
@@ -1100,6 +1123,18 @@ function parseJobsLedgerEvents(
  * cell's `dirty`/`fixups` counts — the evidence the dirty and fixup
  * improvement patterns read. Absent, empty or unmatched evidence changes
  * nothing.
+ *
+ * `breakagePrKeys` is the optional standing set (`owner/repo#n`) of PRs a
+ * red-master incident recorded as the culprit, resolved from
+ * `metrics/red-master.jsonl` by `redMasterBreakageKeys`
+ * (improve/merge-bisect-backlog.ts). When supplied, a MERGED verdict whose
+ * own PR URL is unambiguously claimed by its job and whose key stands in
+ * the set resolves with `breakage: 1` — the merge broke the default
+ * branch, the failure mode a fix-forward resolution leaves invisible to
+ * the reverted join. The flag is additive like the friction flags: the
+ * attempt keeps its state and merge count while the cell's `breakages`
+ * total and the held-merge `goodMerges` exclusion finally see it. Absent,
+ * empty or unmatched keys change nothing.
  */
 export function learnFleetOutcomes(
   dispatchLog: string | null,
@@ -1107,13 +1142,14 @@ export function learnFleetOutcomes(
   censor?: CensorOptions,
   revertedPrKeys?: ReadonlySet<string> | null,
   mergeQueue?: ReadonlyMap<string, MergeQueueEvidence> | null,
+  breakagePrKeys?: ReadonlySet<string> | null,
 ): OutcomeLearning {
   const dispatch = dispatchLog === null
     ? { events: [] as ParsedEvent[], malformed: 0 }
     : parseEvents(dispatchLog);
   const ledger = jobsLedger === null
     ? { events: [] as ParsedEvent[], malformed: 0 }
-    : parseJobsLedgerEvents(jobsLedger, revertedPrKeys, mergeQueue);
+    : parseJobsLedgerEvents(jobsLedger, revertedPrKeys, mergeQueue, breakagePrKeys);
   return fold([...dispatch.events, ...ledger.events], dispatch.malformed + ledger.malformed, censor);
 }
 

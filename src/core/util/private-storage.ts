@@ -96,8 +96,13 @@ try {
   if (-not $reachedAnchor) { Finish $false 'anchor-not-reached' }
   $stage = 'read-owner'
   $itemAcl = $item.GetAccessControl()
-  if ($request.mode -ne 'secure-created' -and
-    $itemAcl.GetOwner([System.Security.Principal.SecurityIdentifier]).Value -ne $current.Value) { Finish $false 'wrong-owner' }
+  $itemOwner = $itemAcl.GetOwner([System.Security.Principal.SecurityIdentifier]).Value
+  # An elevated token (CI runners, admin shells) creates files owned by the
+  # Administrators group rather than the user. inspect-owned already treats
+  # Administrators as trusted (ancestors, writers), so accept it there only.
+  $ownerOk = ($itemOwner -eq $current.Value) -or
+    ($request.mode -eq 'inspect-owned' -and $itemOwner -eq $administrators.Value)
+  if ($request.mode -ne 'secure-created' -and -not $ownerOk) { Finish $false 'wrong-owner' }
   if ($request.mode -eq 'inspect-owned') {
     $itemRules = @($itemAcl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier]))
     foreach ($itemRule in $itemRules) {

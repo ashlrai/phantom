@@ -220,6 +220,9 @@ export async function cmdCommsOwnerStatus(json: boolean, options = ownerThreadOp
   console.log(`awaiting reply: ${status.awaitingReply ?? 'unknown'}`);
   console.log(`undelivered replies: ${status.undeliveredReplies ?? 'unknown'}`);
   console.log(`pending bus mirrors: ${status.pendingMirrors ?? 'unknown'}`);
+  if (status.receiptsCoverage !== null && (status.receiptsCoverage.truncated || status.receiptsCoverage.skipped > 0)) {
+    console.log('  note: delivery-receipts tail partial — the undelivered count may overstate proven gaps');
+  }
   for (const adapter of status.adapters) {
     console.log(`  ${adapter.id}: ${adapter.enabled ? 'enabled' : 'disabled'} — ${adapter.reason}`);
     if (adapter.nextStep !== null) console.log(`    next: ${adapter.nextStep}`);
@@ -325,6 +328,13 @@ export async function cmdCommsOwner(args: string[], options = ownerThreadOptions
     // thread reports matched: null/omitted: null in --json and names its
     // own unavailable state, never an invented count.
     const footer = 'unavailable' in view ? null : `matched=${view.matched} omitted=${view.omitted}`;
+    // The receipts join and the undelivered mark fold from the same bounded
+    // delivery-receipts tail — when its coverage is partial a 'delivered'
+    // receipt may sit outside the window, so the human read names the gap
+    // the way `phm channels` names its own partial tail.
+    const coverageNote = !('unavailable' in view) && view.receiptsCoverage !== null
+      && (view.receiptsCoverage.truncated || view.receiptsCoverage.skipped > 0)
+      ? 'note: delivery-receipts tail partial — receipt states and undelivered marks cover the retained window only' : null;
     const shown = 'unavailable' in view ? ['(owner thread unavailable)']
       : lines.length > 0 ? lines : ['(empty)'];
     // --frame prints the same rows as one bounded block marked untrusted —
@@ -333,11 +343,11 @@ export async function cmdCommsOwner(args: string[], options = ownerThreadOptions
     // unavailable state, an empty one its '(empty)' line — never a bare
     // marker pair and never an unreadable store passed off as empty.
     if (frame !== undefined) {
-      const framed = frameOwnerThread(frame, [...shown, ...(footer === null ? [] : [footer])]);
+      const framed = frameOwnerThread(frame, [...shown, ...(footer === null ? [] : [footer]), ...(coverageNote === null ? [] : [coverageNote])]);
       emit(json, { ...view, framed }, framed);
       return 'unavailable' in view ? 1 : 0;
     }
-    emit(json, view, [...shown, ...(footer === null ? [] : [footer])].join('\n'));
+    emit(json, view, [...shown, ...(footer === null ? [] : [footer]), ...(coverageNote === null ? [] : [coverageNote])].join('\n'));
     return 'unavailable' in view ? 1 : 0;
   }
   if (verb === 'send-owner') {

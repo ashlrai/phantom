@@ -116,6 +116,17 @@ export interface BusWorkMineOptions {
    * coordination table, identity registry and quota evidence the rest of the
    * digest reads. */
   seats?: SeatOptions;
+  /** When false, `readBusWorkMineWithSeats` leaves `seats` absent — the same
+   * shape the synchronous `readBusWorkMine` returns — and skips the seat
+   * plan read entirely: no roster scan, no coordination join and no quota
+   * evidence, so a caller that does not need seat-handoff work avoids the
+   * plan's custody-subprocess quota reads on every digest. Absent or true
+   * keeps the full digest. Consumed only by the async seats read like
+   * `seats`; the synchronous read never reads seats regardless, so the flag
+   * is a no-op there. Seat handoffs stay reachable through `phm bots
+   * handoffs`, `phm comms inbox --source seats` and an unflagged
+   * `work mine`. */
+  includeSeats?: boolean;
   /** Advisory fleet coordination ledger (`fleet.coordination.v1`) overrides
    * for the `coordination` section. `path` defaults to the ledger's own
    * locator — `PHANTOM_FLEET_LEDGER_PATH`, else `$ASHLR_HOME/fleet/
@@ -3662,6 +3673,15 @@ function mineHolders(list: BusWorkMineJobHold[] | null): string {
     `${new Date(hold.leaseUntil).toISOString()}/${hold.origin}`).join(','), 600);
 }
 
+/** ` skipped=N` display suffix for a section's verified damaged-row count —
+ * absent when the read proved none (0) or could not prove coverage
+ * (undefined): unproven coverage stays unmarked, never an invented clean 0.
+ * Every section that carries `skipped` renders it the same way, so a partial
+ * store read never passes as complete on the human digest either. */
+function mineSkipped(skipped: number | undefined): string {
+  return skipped === undefined || skipped === 0 ? '' : ` skipped=${skipped}`;
+}
+
 /** Human lines for `agents bus work mine`; JSON carries the full projection. */
 export function formatBusWorkMine(result: BusWorkMineResult): string[] {
   if (result.status !== 'ok') return [`${result.status}: ${result.reason}`];
@@ -3690,7 +3710,8 @@ export function formatBusWorkMine(result: BusWorkMineResult): string[] {
     lines.push('claims=unknown');
   } else {
     lines.push(`claims=${claims.claims.length} source=${claims.source} ` +
-      `owner-match=${claims.owner.identity ?? 'label'} registry=${claims.owner.registry}`);
+      `owner-match=${claims.owner.identity ?? 'label'} registry=${claims.owner.registry}` +
+      mineSkipped(claims.skipped));
     for (const row of claims.claims) {
       const blocked = row.jobs === undefined ? 'unknown'
         : row.jobs.length === 0 ? 'none'
@@ -3725,7 +3746,7 @@ export function formatBusWorkMine(result: BusWorkMineResult): string[] {
   } else {
     lines.push(`jobs=${jobs.open} shown=${jobs.jobs.length}${jobs.truncated ? '+truncated' : ''} ` +
       `holds=${jobs.holds} receipts=${jobs.receipts}` +
-      `${jobs.skipped === 0 ? '' : ` skipped=${jobs.skipped}`}`);
+      mineSkipped(jobs.skipped));
     for (const job of jobs.jobs) {
       const title = mineField(job.title, 80);
       const detail = job.detail === undefined ? '' : mineField(job.detail, 120);
@@ -3747,7 +3768,7 @@ export function formatBusWorkMine(result: BusWorkMineResult): string[] {
   } else {
     lines.push(`announced=${announced.matched} shown=${announced.items.length}` +
       `${announced.truncated ? '+truncated' : ''}` +
-      `${announced.skipped === 0 ? '' : ` skipped=${announced.skipped}`}`);
+      mineSkipped(announced.skipped));
     for (const job of announced.items) {
       const title = mineField(job.title, 80);
       const detail = job.detail === undefined ? '' : mineField(job.detail, 120);
@@ -3768,7 +3789,7 @@ export function formatBusWorkMine(result: BusWorkMineResult): string[] {
     lines.push(`next=unknown ${next.status}`);
   } else {
     lines.push(`next=${next.matched} shown=${next.items.length}${next.truncated ? '+truncated' : ''} ` +
-      `holds=${next.holds}`);
+      `holds=${next.holds}` + mineSkipped(next.skipped));
     for (const item of next.items) {
       const from = item.fromAgent ? `agent:${item.fromAgent}` : `label ${item.from}`;
       const held = item.held === null ? 'unknown' : item.held ? 'yes' : 'no';
@@ -3783,7 +3804,7 @@ export function formatBusWorkMine(result: BusWorkMineResult): string[] {
     lines.push(`handoffs=unknown ${handoffs.status}`);
   } else {
     lines.push(`handoffs=${handoffs.matched} shown=${handoffs.items.length}${handoffs.truncated ? '+truncated' : ''} ` +
-      `holds=${handoffs.holds}`);
+      `holds=${handoffs.holds}` + mineSkipped(handoffs.skipped));
     for (const item of handoffs.items) {
       const from = item.fromAgent ? `agent:${item.fromAgent}` : `label ${item.from}`;
       const held = item.held === null ? 'unknown' : item.held ? 'yes' : 'no';
@@ -3797,7 +3818,8 @@ export function formatBusWorkMine(result: BusWorkMineResult): string[] {
   if (deadLetters.status !== 'ok') {
     lines.push(`dead-letters=unknown ${deadLetters.status}`);
   } else {
-    lines.push(`dead-letters=${deadLetters.matched} shown=${deadLetters.items.length}${deadLetters.truncated ? '+truncated' : ''}`);
+    lines.push(`dead-letters=${deadLetters.matched} shown=${deadLetters.items.length}${deadLetters.truncated ? '+truncated' : ''}` +
+      mineSkipped(deadLetters.skipped));
     for (const item of deadLetters.items) {
       const from = item.fromAgent ? `agent:${item.fromAgent}` : `label ${item.from ?? 'unknown'}`;
       lines.push(`  [${item.priority} dead-letter id=${item.id} from ${from} to ${item.to}] ${item.summary} ` +
@@ -3809,7 +3831,8 @@ export function formatBusWorkMine(result: BusWorkMineResult): string[] {
   if (threads.status !== 'ok') {
     lines.push(`threads=unknown ${threads.status}`);
   } else {
-    lines.push(`threads=${threads.matched} shown=${threads.items.length}${threads.truncated ? '+truncated' : ''}`);
+    lines.push(`threads=${threads.matched} shown=${threads.items.length}${threads.truncated ? '+truncated' : ''}` +
+      mineSkipped(threads.skipped));
     for (const item of threads.items) {
       const from = item.fromAgent ? `agent:${item.fromAgent}` : `label ${item.from}`;
       lines.push(`  [${item.kind} id=${item.messageId} thread=${item.id} from ${from} to ${item.waitingOn}] ` +
@@ -3821,7 +3844,8 @@ export function formatBusWorkMine(result: BusWorkMineResult): string[] {
   if (awaiting.status !== 'ok') {
     lines.push(`awaiting=unknown ${awaiting.status}`);
   } else {
-    lines.push(`awaiting=${awaiting.matched} shown=${awaiting.items.length}${awaiting.truncated ? '+truncated' : ''}`);
+    lines.push(`awaiting=${awaiting.matched} shown=${awaiting.items.length}${awaiting.truncated ? '+truncated' : ''}` +
+      mineSkipped(awaiting.skipped));
     for (const item of awaiting.items) {
       const on = item.waitingOnAgent ? `agent:${item.waitingOnAgent}` : `label ${item.waitingOn}`;
       lines.push(`  [${item.kind} id=${item.messageId} thread=${item.id} from ${item.from} to ${on}] ` +
@@ -3833,7 +3857,8 @@ export function formatBusWorkMine(result: BusWorkMineResult): string[] {
   if (blocked.status !== 'ok') {
     lines.push(`blocked=unknown ${blocked.status}`);
   } else {
-    lines.push(`blocked=${blocked.matched} shown=${blocked.items.length}${blocked.truncated ? '+truncated' : ''}`);
+    lines.push(`blocked=${blocked.matched} shown=${blocked.items.length}${blocked.truncated ? '+truncated' : ''}` +
+      mineSkipped(blocked.skipped));
     for (const item of blocked.items) {
       const from = item.fromAgent ? `agent:${item.fromAgent}` : `label ${item.from}`;
       lines.push(`  [${item.kind} id=${item.messageId} thread=${item.id} from ${from} to ${item.to}] ` +
@@ -3846,7 +3871,8 @@ export function formatBusWorkMine(result: BusWorkMineResult): string[] {
     lines.push(`wakes=unknown ${wakes.status}`);
   } else {
     lines.push(`wakes=${wakes.matched} shown=${wakes.wakes.length}` +
-      `${wakes.scope === 'label' ? ' scope=label' : ''}${wakes.truncated ? '+truncated' : ''}`);
+      `${wakes.scope === 'label' ? ' scope=label' : ''}${wakes.truncated ? '+truncated' : ''}` +
+      mineSkipped(wakes.skipped));
     for (const wake of wakes.wakes) {
       lines.push(`  ${new Date(wake.at).toISOString()} ${wake.id} ${wake.from} -> ${wake.to}` +
         agentWakeClaimHolderSuffix(wake) + agentWakeMessageSuffix(wake));
@@ -3858,7 +3884,7 @@ export function formatBusWorkMine(result: BusWorkMineResult): string[] {
     lines.push(`inbox=unknown ${inbox.status}`);
   } else {
     lines.push(`inbox=${inbox.matched} shown=${inbox.messages.length}${inbox.truncated ? '+truncated' : ''} ` +
-      `nextCursor=${inbox.nextCursor}`);
+      `nextCursor=${inbox.nextCursor}` + mineSkipped(inbox.skipped));
     for (const message of inbox.messages) {
       const where = message.kind === 'channel' ? `#${message.channel}` : message.kind;
       const from = message.fromAgent ? `agent:${message.fromAgent}` : `label ${message.from}`;
@@ -3917,7 +3943,7 @@ export function formatBusWorkMine(result: BusWorkMineResult): string[] {
       `${workBoard.truncated ? '+truncated' : ''}` +
       `${workBoard.claims === undefined ? '' : ` claims=${workBoard.claims}`}` +
       `${workBoard.coordination === undefined ? '' : ` coordination=${workBoard.coordination}`}` +
-      `${workBoard.skipped === undefined || workBoard.skipped === 0 ? '' : ` skipped=${workBoard.skipped}`}`);
+      mineSkipped(workBoard.skipped));
     for (const item of workBoard.items) {
       const owner = item.owner ?? 'unowned';
       const blocked = item.blockedOn === null ? '' : ` blocked-on=${mineField(item.blockedOn, 120)}`;

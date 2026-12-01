@@ -1191,6 +1191,37 @@ ranking, admission or weight math. The read degrades independently:
 `cross_review_truncated` marks a cut tail; anything but `read` leaves
 every `cross_review` null — unknown, never a guessed verdict, and an
 empty readable ledger means zero recorded joins rather than missing
+coverage. `review_load` is the standing pull request's newest recorded
+Devin review-gate observation — the `v:1` rows of
+`<ashlr>/devin/review-signals.jsonl`, the journal
+`src/core/devin/review-signal.ts` appends one row per `fleetDevinReview`
+call to. `reviewSignalReceipts` accepts only rows under the writer's
+contract — the bounded repo/PR/head shapes, the `triggered`/`refused`
+state vocabulary, the dedupe `key` exactly the lowercased
+`repo#number@headSha` identity, a parseable `at` (every journaled
+observation is dated; an undated row is off-contract), `findingsCount`
+null or a nonnegative safe integer consistent with `findingsSampled`
+(a null count implies a zero sample; a positive sample sits under a
+count at least its size; a `refused` observation never carries
+findings), and `headSha` in the writer's hex shape — and collapses them
+to per-PR `owner/repo#n` receipts. The fold's `reviewLoads` option (or
+the reader's receipt path) joins each outcome's `review_load` through
+the same PR identity and resolvedAt cutoff as `cross_review`: the
+newest dated observation at or before the standing merge or close
+verdict, carrying `{state, findings, sampled, at}` where `findings` is
+the recorded devin-bot item count (`null` when the fetch failed —
+unknown, never 0), `sampled` the bounded sample size (item bodies are
+untrusted PR text and never journaled), and conflicting observations at
+the newest time withhold the evidence. Observation rows never create
+outcomes. The join is advisory producer-side load context — how much
+automated review the PR's head attracted, distinct from `review_findings`
+(what became of the findings) and `cross_review` (the independent
+verdict) — and it never feeds routing, ranking, admission or weight
+math. The read degrades independently:
+`RouterOutcomeRead.review_signal_state` reports its health and
+`review_signal_truncated` marks a cut tail; anything but `read` leaves
+every `review_load` null — unknown, never a guessed review load, and an
+empty readable ledger means zero recorded joins rather than missing
 coverage. `passk` is the
 lane+model's pass^k (`passPowK`) from the published `eval.lane-scores.v1`
 projection (`~/.ashlr/eval/passk/lane-scores.json`, `ASHLR_HOME` honored);
@@ -4006,8 +4037,8 @@ while reuse on another key cannot relocate it. Claims coordinate only and grant
 no execution authority; the token returns only to its acquirer.
 
 `src/core/agents/bus-work-mine.ts` is the read-side per-agent digest behind
-`phm agents bus work mine [<agent>] [--job <id>] [--contains <text>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--priority P0..P3] [--channel <name>] [--topic <name>] [--from <agent>] [--exclude-from <agent>] [--with <agent>] [--id <id>] [--in-reply-to <id>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--thread <t>]`. `readBusWorkMine(agent, options?)`
-(`BusWorkMineOptions`: `root?`, `runsRoot?`, `mailboxHome?`, `board?`, `seats?`, `coordination?`, `job?`, `contains?`, `since?`, `before?`, `priority?`, `channel?`, `topic?`, `from?`, `excludeFrom?`, `with?`, `id?`, `inReplyTo?`, `bodyKind?`, `result?: WorkResultOutcome`, `thread?: string`, `now?: () => number` frozen once
+`phm agents bus work mine [<agent>] [--job <id>] [--contains <text>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--priority P0..P3] [--channel <name>] [--topic <name>] [--from <agent>] [--exclude-from <agent>] [--with <agent>] [--id <id>] [--in-reply-to <id>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--thread <t>] [--no-seats]`. `readBusWorkMine(agent, options?)`
+(`BusWorkMineOptions`: `root?`, `runsRoot?`, `mailboxHome?`, `board?`, `seats?`, `includeSeats?`, `coordination?`, `job?`, `contains?`, `since?`, `before?`, `priority?`, `channel?`, `topic?`, `from?`, `excludeFrom?`, `with?`, `id?`, `inReplyTo?`, `bodyKind?`, `result?: WorkResultOutcome`, `thread?: string`, `now?: () => number` frozen once
 across all reads) returns `BusWorkMineResult`: `{status:'ok', agent,
 asOf, job?, contains?, since?, before?, priority?, channel?, topic?, from?, excludeFrom?, with?, id?, inReplyTo?, bodyKind?, result?, thread?, claims, claimDrift, jobs, announced, next, handoffs, deadLetters, threads, awaiting, blocked, wakes, inbox, mailbox, board, workBoard, sessions, coordination, channels, seats?}` or `{status:'invalid',
 reason}` for a
@@ -4600,7 +4631,11 @@ is then empty, not unknown.
 the async `readBusWorkMineWithSeats(agent, options?)` read the CLI serves
 (`src/core/agents/bus-work-mine-seats.ts`) — the synchronous
 `readBusWorkMine` leaves it absent rather than reporting a section it never
-read. It reuses the same `planSeatHandoffs` projection `phm bots handoffs`
+read. `options.includeSeats === false` (the CLI's `--no-seats`) makes the
+async read return the synchronous result untouched — `seats` absent and the
+seat plan's roster, coordination and quota-evidence reads never run — for
+callers that do not need seat-handoff work; absent or true keeps the full
+digest. It reuses the same `planSeatHandoffs` projection `phm bots handoffs`
 and `phm comms inbox --source seats` serve, so the surfaces cannot disagree:
 every roster seat the agent denotes — the literal seat id or its
 `participantId` under any label of the resolved identity, exact-label
@@ -5091,14 +5126,21 @@ alias and no label post may claim),
 with a `reason`); they never throw for bad input or storage faults.
 
 `src/core/agents/bus-unified.ts`: `sendDirectMessage`, `postChannelMessage`,
-`postLabelMessage`, `sendHandoff`, `sendWakeRequest`, `announceWork`,
+`postChannelHeartbeat`, `postLabelMessage`, `sendHandoff`, `sendWakeRequest`, `announceWork`,
 `updateWorkStatus` (all `Promise<UnifiedSendResult>`: `posted|duplicate` with `id`,
 `cursor`, `to`, `wake`, or a refusal with `reason`; the posted shape may also
 carry `claimHoldersWoken`, `claimHolders` and `statusRecorded`; the three conversational sends accept `replyTo`,
 stamped as the body's `inReplyTo` citation after the same printable-label
 check `thread` gets, and `kind` — `note` or `context`, the v2 conversational
 body kind `postLabelMessage` already exposed, now shared by all three so a
-DM or channel post can carry reference material too), `readAgentInbox(ref, {after, limit, thread?, from?, excludeFrom?, with?, priority?, kind?, job?, matched?, since?, before?, channel?, topic?, contains?, inReplyTo?, id?, bodyKind?, result?}, options?)`
+DM or channel post can carry reference material too; `postChannelHeartbeat`
+takes `{from, channel, topic?, state, id?}` and posts the fixed
+`{kind:'group.presence', state}` observation at P3 with the five-minute
+presence TTL to `group:<channel>:<topic>` (default `general`) under the
+same registered-sender and channel-membership gate `postChannelMessage`
+applies — the member named is always the sender's own `agent:<handle>`
+label, `state` is `online`|`offline`, and priority/ttl/wake inputs do not
+apply), `readAgentInbox(ref, {after, limit, thread?, from?, excludeFrom?, with?, priority?, kind?, job?, matched?, since?, before?, channel?, topic?, contains?, inReplyTo?, id?, bodyKind?, result?}, options?)`
 (`thread` keeps only `note`/`context` bodies carrying that v2 thread label,
 `from` filters by sender through identity-label matching, an unresolvable ref
 keeping exact-label matching, `excludeFrom` drops mail sent under every
@@ -5315,6 +5357,18 @@ carrying no outcome or one outside the vocabulary never matching,
 `matched` counting the proven matches on the resolved page, an
 unreadable bus store answering `unavailable`, and an outcome outside
 `WORK_RESULT_OUTCOMES` answering `invalid`;
+`filter.referent` keeps only hints whose own resolution verdict equals
+the given state — the same verdict the row's `message` and `claimHolder`
+annotations report — a `bus.send` hint's verdict its `message` status
+(`resolved` while the triggering envelope is retained, `unresolved`
+once the store was read and holds none), a claim-holder `wh-…` hint's
+verdict its citation resolution (`resolved` when a live `work.status`
+receipt reproduces it, `unresolved` when none does); `unknown` — the
+verdict only an unreadable bus store produces — is never a filter value
+because that store makes the read `unavailable` first under the same
+fail-closed rule every resolved-referent filter applies, `matched`
+counting the proven matches on the resolved page, and a value outside
+`resolved|unresolved` answering `invalid`;
 `filter.before` keeps only hints recorded strictly before that
 epoch-ms cutoff — the exclusive upper bound every bus read's `--before`
 applies on the hint's own queue time, composing with `sinceAt`'s
@@ -5336,10 +5390,9 @@ each row's own `to` naming its addressee; the ok page carries
 `scope:'fleet'`, `wakes`, `matched`, `truncated` and `skipped` under the
 same queue-tail semantics `readAgentWakes` documents — `skipped` the
 verified damaged-row count inside the observed window — and the same
-`job`/`from`/`excludeFrom`/`to`/`with`/`channel`/`topic`/`contains`/`priority`/`before`/`thread`/`inReplyTo`/`bodyKind`/`result`/`id` filter set validates
-and resolves referents identically — sender and addressee matchers resolve through
-the registry with exact-label fallback, `to` keeps only hints addressed
-to one ref on the hint's own `to` label, `with` names no addressee on
+`job`/`from`/`excludeFrom`/`to`/`with`/`channel`/`topic`/`contains`/`priority`/`before`/`thread`/`inReplyTo`/`bodyKind`/`result`/`referent`/`id` filter set validates
+and resolves referents identically — sender matchers resolve through
+the registry with exact-label fallback, `with` names no addressee on
 the fleet read so the agent side of the pair can never be proven and
 every hint fails the match — an honest empty page (`matched: 0`),
 never a widened one, the same rule `readAgentConversations`' `with`
@@ -5420,6 +5473,37 @@ the cited job resolved through the same one-read-per-page annotation
 registry answers
 `unknown-channel`, and an unreadable registry or store answers
 `unavailable`/`retryable`, never an empty page passed off as history),
+`readAgentBusHops(filters?, options?)` (the bounded hop-log tail read —
+`{from?, to?, excludeFrom?, id?, limit?}` where the three ref filters
+resolve through `agentRefAddressMatcher` under the same identity-label
+rule `readAgentInbox`'s `from` applies, `id` keeps only the hop whose
+message id is strictly equal, and `limit` pages the newest matches
+oldest-first, default 20 bounded by `AGENT_BUS_HOPS_MAX_LIMIT` = 50;
+answers `{status:'ok', source:'missing'|'available', hops, matched,
+returnedHops, skippedRows, truncated, usageSummary, asOf}` — `hops` rows
+carry `{id, from, to, inputTokens, outputTokens}` with null token counts
+where the send recorded no usage, `matched` the filter hits inside the
+bounded tail before the page slice, `truncated` the honest cut beyond
+the window or page, `skippedRows` malformed-row evidence inside the
+window, and `usageSummary` the `summarizeBusHops` token projection over
+the returned rows only (null on a verified-missing log); a verified-absent
+log answers `ok`/`source:'missing'` with real zeros, an unreadable one
+`unavailable`, and a bad limit or label `invalid` — hop rows are
+send-attempt evidence only, never bodies, delivery verdicts or proof the
+receiver saw anything),
+`readAgentChannelPresence(name, {topic?}, options?)`
+(the channel's live `group.presence` snapshot — the read `channel read`
+points at when it excludes heartbeats — folding every heartbeat under
+`group:<name>:*`, or the one `topic`, with the shared `groupChannelPresence`
+rules: latest heartbeat per (topic, member) wins, `offline` removes until a
+later `online`, observations past the five-minute TTL, malformed addresses
+and non-member labels never count, and only `online` members list grouped
+per topic with `memberAgent` — the resolved handle beside the raw label,
+null when the label names no identity; the channel must be a registry
+channel like `readAgentChannel` (`unknown-channel` otherwise) but reading
+needs no identity and no membership, an unreadable registry or store
+answers `unavailable`/`retryable`, never an empty snapshot passed off as
+"nobody is here"),
 `readBusEnvelopeById(id, options?)` (one retained envelope by its wire id —
 the key wake hints, claim operations and `work mine` items cite — via the
 same bounded page walk; live rows only so an expired or never-posted id
@@ -5697,7 +5781,7 @@ claim owner whose coordination keys overlap the job's claim keys — capped at
 poster's own identity, and suppressed by `--no-wake`; the posted result's
 `claimHoldersWoken` counts hints present afterwards and `claimHolders` the
 full distinct live-holder total before the cap, so a bounded fan-out never
-reads as complete — both `null` when the claim table is unreadable. `updateWorkStatus` also records the job's latest status in the shared coordination `statuses` table (`setWorkStatus`) on a newly-posted envelope — the durable per-job registry `claimBoard` returns and `agents bus status` counts beside live claims, surviving feed retention. `announceWork` does not record: `queued` is already the feed's projection of `work.post`, and a locked coordination write on every announcement is too costly for a state the feed already shows. A duplicate post adds no cursor so it never overwrites a newer feed status with a stale one, and the posted result's `statusRecorded` reports the write (`true` written, `false` on a definitive refusal such as a full store, `null` when the outcome is unknown). A store fault never fails the posted send. `sendWakeRequest(WakeRequestInput)` posts a
+reads as complete — both `null` when the claim table is unreadable. `updateWorkStatus` also records the job's latest status in the shared coordination `statuses` table (`setWorkStatus`) on a newly-posted envelope — the durable per-job registry `claimBoard` returns and `agents bus status` counts beside live claims, surviving feed retention. The registry is bounded inside the shared table — `COORDINATION_STATUS_MAX_ROWS` (512, half the table's row budget) caps its rows and it keeps only the byte share the serialized claims leave of the store's byte cap, newest `updatedAt` surviving and oldest dropping first under either pressure — so status history yields to live leases rather than wedging claim writes behind the table's full budget. `announceWork` does not record: `queued` is already the feed's projection of `work.post`, and a locked coordination write on every announcement is too costly for a state the feed already shows. A duplicate post adds no cursor so it never overwrites a newer feed status with a stale one, and the posted result's `statusRecorded` reports the write (`true` written, `false` on a definitive refusal such as a full store, `null` when the outcome is unknown). A store fault never fails the posted send. `sendWakeRequest(WakeRequestInput)` posts a
 schema-checked v2 `wake` body to `agent:<handle>` for a registered recipient
 and always records the routing-only wake hint for that same address — the
 body's purpose is the hint, so `wake: false` is refused — with `reason` capped

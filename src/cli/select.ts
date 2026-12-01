@@ -7,6 +7,7 @@ import { appendBusInbox, type BusInboxOptions } from '../core/fleet/bus-inbox.js
 import { collectFrictionTop, frictionLedgerPath, type FrictionItem } from '../core/fleet/friction-ledger.js';
 import { syncPickGrades } from '../core/fleet/pick-grade-sync.js';
 import { censorFromConfig, learnFleetOutcomes } from '../core/routing/outcome-learning.js';
+import { MERGE_BISECT_TAIL_BYTES, redMasterBreakageKeys, RED_MASTER_JOURNAL_RELATIVE } from '../core/improve/merge-bisect-backlog.js';
 import { readStandingRevertKeys } from '../core/improve/revert-ledger.js';
 import { readLedgerTail, ROUTER_OUTCOME_LEDGER_RELATIVE } from '../core/router/outcomes.js';
 import {
@@ -126,6 +127,12 @@ export async function cmdSelect(args: string[], deps: SelectDeps = {}): Promise<
   // unreadable one contributes nothing, like a missing dispatch log.
   const ledgerTail = await readLedgerTail(parsed.ledger ?? join(root, ROUTER_OUTCOME_LEDGER_RELATIVE));
   const ledger = ledgerTail.state === 'read' ? ledgerTail.text : null;
+  // The red-master journal's recorded culprit PRs join the same unambiguous-claim
+  // rule `phm fleet outcomes` applies: a merge that broke the default branch stops
+  // reading as a good merge in the cells the selector ranks on. Missing or
+  // unreadable contributes an empty set, never a fabricated breakage.
+  const redMasterTail = await readLedgerTail(join(root, RED_MASTER_JOURNAL_RELATIVE), MERGE_BISECT_TAIL_BYTES);
+  const breakagePrKeys = redMasterTail.state === 'read' ? redMasterBreakageKeys(redMasterTail.text) : new Set<string>();
 
   const { candidates, rejected } = parseCandidates(candidateText);
   // The ledger is a second candidate pool: top open items fund RQ-FRICTION-* lines (noop churn absorbed first; dry run writes nothing).
@@ -134,7 +141,7 @@ export async function cmdSelect(args: string[], deps: SelectDeps = {}): Promise<
   candidates.push(...top.map(frictionCandidate).filter((c) => !candidates.some((f) => f.id === c.id)));
   const now = (deps.now ?? (() => new Date()))();
   const { loadConfigReadOnly } = await import('../core/config.js');
-  const learning = learnFleetOutcomes(events, ledger, censorFromConfig(loadConfigReadOnly().router, now.getTime()), readStandingRevertKeys());
+  const learning = learnFleetOutcomes(events, ledger, censorFromConfig(loadConfigReadOnly().router, now.getTime()), readStandingRevertKeys(), undefined, breakagePrKeys);
   const result: SelectorResult = rankCandidates(candidates, learning, {
     count: parsed.top, rejected, exclude: fundedIds(await readCapped(picksPath) ?? ''),
   });
