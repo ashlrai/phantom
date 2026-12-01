@@ -1415,6 +1415,20 @@
  *     bar, the 7 d/21 d hypothesis bars), and items emit only for the
  *     fleet's own repository since the file describes this install's
  *     harness, never another target's;
+ *   - the harness outcome projection's live-version regressions: the
+ *     per-version 30-day dispatch→merge/cost/wall fold
+ *     learn/harness-outcomes.ts computes over
+ *     fleet/runtime/runs.jsonl, whose only reader was the verse
+ *     learning API — a point-in-time surface nobody folds. The canary
+ *     judges pass rates only inside its 48 h window, so an adopted
+ *     version that degraded after promotion kept accruing outcome
+ *     evidence nobody read (harnessOutcomeBacklogItems below). Items
+ *     emit per version the registry still records as 'adopted' or
+ *     'canary' at the canary's own run floor, its baseline-minus-one-SE
+ *     merge bar and the adoption gate's +20% cost bound; versions the
+ *     state file no longer records as live, an absent or degraded
+ *     projection and another repository all stay quiet, and items emit
+ *     only for the fleet's own repository;
  *   - the spawn-proposal journal's recurring all-duplicate cells: the
  *     {v, at, parent, owner, proposed, applied, duplicates} rows
  *     QueueStore.propose (src/core/queue/store.ts) appends to
@@ -3707,6 +3721,7 @@ import { dispatchdHealthBacklogItems } from './dispatchd-health-backlog.js';
 import { usageLiveAlertsBacklogItems } from './usage-live-alerts-backlog.js';
 import { usageReadingsBacklogItems } from './usage-readings-backlog.js';
 import { harnessBacklogItems } from './harness-backlog.js';
+import { harnessOutcomeBacklogItems } from './harness-outcome-backlog.js';
 import { harnessQueueBacklogItems } from './harness-queue-backlog.js';
 import { spawnProposalsBacklogItems } from './spawn-proposals-backlog.js';
 import { betAuditBacklogItems } from './bet-audit-backlog.js';
@@ -5952,6 +5967,19 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // unvalidatable rows are skipped, and items emit only for the fleet's
   // own repository.
   await feed('harnessQueueBacklogItems', () => harnessQueueBacklogItems({ repo }));
+
+  // Harness production outcomes: the per-version 30-day dispatch→merge
+  // projection (learn/harness-outcomes.ts over fleet/runtime/runs.jsonl)
+  // whose only consumer was the verse learning API — a point-in-time
+  // surface nobody folds. The canary judges pass rates only inside its
+  // 48 h window; an adopted version that degraded after promotion keeps
+  // accruing merges, cost and wall-time evidence nobody reads. A cell
+  // emits per live version (registry status 'adopted' or 'canary') at
+  // the track's own bars — zero merges past the canary's run floor, a
+  // merge rate below baseline minus one baseline standard error, or a
+  // median dispatch cost above the adoption gate's +20% bound — and a
+  // dead baseline row leaves only the absolute zero-merge cell honest.
+  await feed('harnessOutcomeBacklogItems', () => harnessOutcomeBacklogItems({ repo }));
 
   // Spawn-proposal journal: the {v, at, parent, owner, proposed,
   // applied, duplicates} rows QueueStore.propose appends to
