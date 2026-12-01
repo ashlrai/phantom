@@ -39,3 +39,6 @@ class LaunchCostTest(unittest.TestCase):
             self.assertEqual(json.loads(pathlib.Path(ledger).read_text())['status'], 'measured')
             os.unlink(ledger); os.symlink(root + '/target', ledger)
             with self.assertRaises(OSError): m.append(root, self.sample())
+
+
+if __name__ == '__main__': unittest.main()
