@@ -283,7 +283,9 @@ async function startOwnerPairAttempt(deps: PairDeps, input: { handle?: string; a
   for (const handle of targets) {
     const during = readPairState(deps.configDir);
     if (input.auto && during.status !== 'unavailable' && during.state.autoOff) return { status: 'too-soon' };
-    const result = await budget(() => deps.bridge.send(handle, PAIR_TEXT));
+    let result: boolean | typeof timedOut;
+    try { result = await budget(() => deps.bridge.send(handle, PAIR_TEXT)); }
+    catch { /* A failed destination must not discard other deliveries. */ continue; }
     if (result === timedOut) { uncertainSend = true; break; }
     if (result) sent.push(handle);
   }
@@ -312,7 +314,9 @@ export async function checkOwnerPair(deps: PairDeps): Promise<PairCheckResult> {
   const pending = state.pending;
   if (!pending) return { status: 'none' };
   if (pending.expiresAt <= now) { writePairState(deps.configDir, { ...state, pending: null }); return { status: 'expired' }; }
-  const inbound = await bridgeBudget(deps)(() => deps.bridge.replies(pending.afterRowId, pending.handles));
+  let inbound: PairInbound[] | null | typeof timedOut;
+  try { inbound = await bridgeBudget(deps)(() => deps.bridge.replies(pending.afterRowId, pending.handles)); }
+  catch { return { status: 'unreadable' }; }
   const replyTime = clock(deps);
   if (pending.expiresAt <= replyTime) {
     const current = readPairState(deps.configDir);

@@ -372,6 +372,31 @@ export async function runCommsAgent(options: CommsRunOptions): Promise<CommsRunR
   return report;
 }
 
+/**
+ * The standing-approvals trust verdict a read reports — the same projection
+ * `commsStatus` serves and `commsInbox` now carries beside its per-message
+ * `class`, so the two surfaces can never disagree about the owner file.
+ * `accepted`/`reason` are the file's own verdict and the counts are the
+ * verified config entries; recipients and owners are handles and never
+ * leave the file. `accepted` true means the owner set is proven — a parsed
+ * file (`ok`) or a verified-absent one (`missing`, which proves no owner is
+ * configured); false means the file is present but untrusted or malformed,
+ * so the empty owner list a classification used is a degraded answer, not
+ * a proven one.
+ */
+export interface CommsStandingApprovals {
+  accepted: boolean;
+  reason: ApprovalsReason;
+  approvalCount: number;
+  ownerCount: number;
+}
+
+/** Project one `readOwnerApprovals` result to the verdict reads report. */
+function standingApprovalsVerdict(found: OwnerApprovals): CommsStandingApprovals {
+  return { accepted: found.accepted, reason: found.reason,
+    approvalCount: found.approvals.length, ownerCount: found.owners.length };
+}
+
 export async function commsStatus(runsDir: string, deps: {
   /** Standing-approvals reader seam; default reads the fixed owner file. */
   readApprovals?: () => Promise<OwnerApprovals>;
@@ -397,12 +422,7 @@ export async function commsStatus(runsDir: string, deps: {
    * before any send. `approvalCount`/`ownerCount` count config entries only;
    * recipients and owners are handles and never leave the file. Null when the
    * owner file cannot be read at all — the verdict is unknown, never guessed. */
-  standingApprovals: {
-    accepted: boolean;
-    reason: ApprovalsReason;
-    approvalCount: number;
-    ownerCount: number;
-  } | null;
+  standingApprovals: CommsStandingApprovals | null;
   /** The last pass that completed, from the run journal `run` appends to.
    * `source` is 'missing' when no pass ever completed (a verified-empty
    * journal), 'available' when a record was read, and 'unavailable' when the
@@ -443,12 +463,7 @@ export async function commsStatus(runsDir: string, deps: {
     })).catch(() => null),
     readSendLog(runsDir).then(read => ({ count: read.entries.length, skipped: read.skipped })).catch(() => null),
     readOwnerNotices(runsDir).then(read => ({ count: read.notices.length, skipped: read.skipped })).catch(() => null),
-    (deps.readApprovals ?? readOwnerApprovals)().then(found => ({
-      accepted: found.accepted,
-      reason: found.reason,
-      approvalCount: found.approvals.length,
-      ownerCount: found.owners.length,
-    })).catch(() => null),
+    (deps.readApprovals ?? readOwnerApprovals)().then(standingApprovalsVerdict).catch(() => null),
     readRunJournal(runsDir).then(read => {
       const skipped = read.skipped;
       if (read.status === 'missing') return { source: 'missing' as const, run: null, skipped };
@@ -646,6 +661,26 @@ export interface CommsInboxFilter {
   limit?: number;
 }
 
+export interface CommsInboxResult {
+  ok: true;
+  schema: 'comms-agent.inbox.v1';
+  pending: number;
+  matched: number;
+  truncated: boolean;
+  /** The standing-approvals verdict the per-message `class` was computed
+   * under — the same `readOwnerApprovals` read `run`'s triage and `status`
+   * apply, so inbox, run and status can never disagree about the owner
+   * file. `accepted` true means the owner set is proven (a parsed file, or
+   * a verified-absent one which proves no owner is configured); false means
+   * the file is present but untrusted or malformed, so the empty owner list
+   * `class` used is a degraded answer — 'owner' and 'person' cannot be told
+   * apart and `--class owner` matching nothing means "owner set unknown",
+   * never "no owner mail". Null means the owner file could not be read at
+   * all — the verdict is unknown, never guessed. */
+  standingApprovals: CommsStandingApprovals | null;
+  messages: CommsInboxMessage[];
+}
+
 const INBOX_EXCERPT_MAX = 280;
 
 function inboxExcerpt(body: string): string {
@@ -666,14 +701,25 @@ function inboxExcerpt(body: string): string {
  * The page scrubs subject, labels and the excerpt; the stored body is not
  * returned, and `contains` searches only the same scrubbed sender, subject
  * and body text — never the raw record — under the shared
- * whitespace-collapsed `--contains` rule.
+ * whitespace-collapsed `--contains` rule. `standingApprovals` reports the
+ * trust verdict the `class` field was computed under — the same owner-file
+ * read `status` surfaces — so a `person` that could really be `owner`
+ * (untrusted or unreadable owner file) is marked degraded rather than
+ * passed off as a proven classification.
  */
 export async function commsInbox(
   runsDir: string,
   deps: { readApprovals?: () => Promise<OwnerApprovals> } = {},
   filter: CommsInboxFilter = {},
-): Promise<{ ok: true; schema: 'comms-agent.inbox.v1'; pending: number; matched: number; truncated: boolean; messages: CommsInboxMessage[] }> {
-  const owners = (await (deps.readApprovals ?? readOwnerApprovals)()).owners;
+): Promise<CommsInboxResult> {
+  // The owner file grounds only the owner-vs-person split; bulk, bot and
+  // unknown classes never consult it. An unreadable owner file therefore
+  // degrades the verdict to null — the same rule `commsStatus` keeps —
+  // rather than failing the whole mail listing over metadata it cannot
+  // prove, and classification falls back to the empty owner set a pass
+  // would apply, marked unproven.
+  const approvals = await (deps.readApprovals ?? readOwnerApprovals)().catch(() => null);
+  const owners = approvals?.owners ?? [];
   const { messages } = await readInbox(runsDir);
   const needle = commsContainsNeedle(filter.contains);
   const matched = messages
@@ -691,6 +737,7 @@ export async function commsInbox(
     pending: messages.length,
     matched: matched.length,
     truncated: page.length < matched.length,
+    standingApprovals: approvals === null ? null : standingApprovalsVerdict(approvals),
     messages: page.map(({ message, mailClass }) => ({
       id: message.id,
       transport: message.transport,

@@ -5,7 +5,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { scrubSecrets } from '../util/scrub.js';
 import { readPrivateFileTailCapped } from '../verse/preferences.js';
-import { INBOX_CHANNEL_LINE } from './inbox-channel-line.js';
+import { INBOX_CHANNEL_LINE, isOwnPairEcho } from './inbox-channel-line.js';
 import type { RecentInboxEntry } from './cross-channel-dedupe.js';
 import { inboxChannelSlug } from './inbox-channel-slug.js';
 import { INBOX_ATTACH_MAX_CHARS, INBOX_ATTACH_SUMMARY_CHARS, inboxAttachmentRelPath, parseInboxAttachmentPointer, summariseForInbox, writeInboxAttachment } from './inbox-attachment.js';
@@ -255,7 +255,8 @@ export async function readInboxEntries(opts: { runsDir?: string; limit?: number 
     // Parse the whole observed window, then apply the caller's limit the
     // same way parseInbox does — the pre-slice count is the coverage the
     // matched/omitted pair reports when the slice actually drops rows.
-    const parsed = parseInbox(markdown, Number.MAX_SAFE_INTEGER);
+    const parsed = parseInbox(markdown, Number.MAX_SAFE_INTEGER)
+      .filter((entry) => !(entry.channel === 'imessage' && isOwnPairEcho(entry.text)));
     const limit = opts.limit === undefined ? 20 : opts.limit;
     const entries = !Number.isFinite(limit) || limit <= 0 ? [] : parsed.slice(0, Math.floor(limit));
     const omitted = parsed.length - entries.length;
