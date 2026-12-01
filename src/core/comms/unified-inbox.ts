@@ -970,7 +970,7 @@ import { readBusBoardPending, type BusBoardPendingRead } from '../fleet/bus-boar
 import { busBoardDeliveryText } from '../fleet/bus-delivery.js';
 import { BUS_PROTOCOL_KEY, isClaimableWork, type BusPriority } from '../fleet/bus-envelope.js';
 import { busReplyCitations, handoffAnswerScope, isWorkerHandoffBody, workerHandoffAnswered, type BusReplyCitation, type HandoffAnswerScope } from '../fleet/handoff-body.js';
-import { readAgentRegistry, resolveAgent } from '../agents/bus-identity.js';
+import { agentChannelNameSchema, readAgentRegistry, resolveAgent } from '../agents/bus-identity.js';
 import { inspectBusWorkClaims, type BusWorkClaimsInspection } from '../fleet/bus-work-claims.js';
 import { readNeedsMason, type NeedsMasonItem, type NeedsMasonReadResult } from '../fleet/needs-mason-resolve.js';
 import { readNeedsMasonReplyDeliveries, type NeedsMasonReplyDeliveryReport } from '../fleet/needs-mason-relay.js';
@@ -1125,6 +1125,7 @@ export interface UnifiedInboxItem extends AttentionItem {
    * `--job` match rather than being guessed in.
    */
   readonly jobIds?: readonly string[];
+  readonly channels?: readonly string[];
   /** Deep-link commands that act on this item, most direct first. */
   readonly act: readonly string[];
 }
@@ -1205,6 +1206,7 @@ export interface UnifiedInboxFilter {
    * stay out of the match; source/kind labels have their own dimensions.
    * Callers bound the raw value to UNIFIED_INBOX_CONTAINS_MAX. */
   contains?: string;
+  channel?: string;
 }
 
 export interface UnifiedInbox {
@@ -1559,6 +1561,18 @@ const pendingCount = (state: UnifiedInboxSourceState, count: number): number | n
 const jobIdsField = (ids: Iterable<string>): { jobIds?: readonly string[] } => {
   const sorted = [...new Set(ids)].sort();
   return sorted.length === 0 ? {} : { jobIds: sorted };
+};
+const busAddressChannels = (address: string | undefined): string[] => {
+  if (address === undefined || !address.startsWith('group:')) return [];
+  const rest = address.slice('group:'.length);
+  const sep = rest.indexOf(':');
+  if (sep <= 0 || sep === rest.length - 1) return [];
+  const name = rest.slice(0, sep);
+  return agentChannelNameSchema.safeParse(name).success ? [name] : [];
+};
+const channelsField = (names: Iterable<string>): { channels?: readonly string[] } => {
+  const sorted = [...new Set(names)].sort();
+  return sorted.length === 0 ? {} : { channels: sorted };
 };
 
 function needsYouItems(read: NonNullable<UnifiedInboxOptions['readNeeds']>, runsDir: string | undefined): { report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] } {
@@ -2581,6 +2595,7 @@ function busItems(options: UnifiedInboxOptions): { report: UnifiedInboxSourceRep
       // The reader decrements ttl to what remains; expiry is a real deadline.
       expiresAt: iso(now + envelope.ttl),
       ...jobIdsField(busBodyJobIds(body)),
+      ...channelsField(busAddressChannels(envelope.to)),
       act: [`phm fleet bus-claim acquire --id ${envelope.id} --owner <label> --lease-ms ${SUGGESTED_LEASE_MS}`],
     });
   }
@@ -2671,6 +2686,7 @@ function mailboxItems(read: NonNullable<UnifiedInboxOptions['readMailbox']>, opt
       since: isoOrNull(message.acceptedAt),
       expiresAt: isoOrNull(message.acceptedAt + envelope.ttl),
       ...jobIdsField(busBodyJobIds(envelope.body)),
+      ...channelsField(busAddressChannels(envelope.to)),
       act: [`phm bus inbox --to ${envelope.to}`, `phm bus ack ${envelope.id} --to ${envelope.to}`],
     };
   });
@@ -5708,7 +5724,7 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
       requested.blocking !== undefined || requested.id !== undefined ||
       requested.job !== undefined ||
       requested.since !== undefined || requested.before !== undefined ||
-      requested.contains !== undefined)
+      requested.contains !== undefined || requested.channel !== undefined)
     ? requested : undefined;
   // --contains is a case-insensitive substring over the item's scrubbed
   // title/detail — the text the row actually shows, so a match is always
@@ -5734,6 +5750,7 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
     // A job filter keeps only items whose own citation set names the job —
     // an item with no provable job relation stays out of the match.
     (filter.job === undefined || item.jobIds?.includes(filter.job) === true) &&
+    (filter.channel === undefined || item.channels?.includes(filter.channel) === true) &&
     // A since filter keeps only items whose recorded appearance time reaches
     // the cutoff — an undated or unparseable item cannot prove it appeared
     // then and stays out of the match rather than being counted as new.
