@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { appendBusInbox } from '../src/core/fleet/bus-inbox.js';
@@ -50,6 +50,18 @@ it('cancels promptly without a claim and reports store errors', async () => {
   post('work');
   writeFileSync(join(root, 'bus-inbox', 'messages.json'), '{invalid', { mode: 0o600 });
   expect(await waitClaimBusWork(request())).toEqual({ status: 'unavailable' });
+});
+
+it('carries the proven damaged-row count when the claim scan cannot verify the store', async () => {
+  post('work');
+  // One retained row is unreadable: the wait does not retry an unverifiable
+  // store — the first poll's strict scan fails closed and the tolerant probe's
+  // count rides the verdict, naming the damage a bare unavailable would hide.
+  const file = join(root, 'bus-inbox', 'messages.json');
+  const snapshot = JSON.parse(readFileSync(file, 'utf8'));
+  snapshot.rows[0].envelope = {};
+  writeFileSync(file, JSON.stringify(snapshot), { mode: 0o600 });
+  expect(await waitClaimBusWork(request())).toEqual({ status: 'unavailable', skipped: 1 });
 });
 
 it('applies the read filters to each poll of the wait', async () => {

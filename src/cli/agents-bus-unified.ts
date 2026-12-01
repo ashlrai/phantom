@@ -540,7 +540,9 @@ has answered yet, each naming who owes the reply — its
 pending wake hints, the next page of mail addressed
 to it, pending legacy phm bus mailbox mail addressed to any of its
 labels, the shared task board's pending digest (phm bus board pending)
-under the same labels, the coordination work board's requests still
+under the same labels plus the host's default board peer
+(shared.machineId ?? hostname(), the label phm bus board acts under when
+--peer is omitted), the coordination work board's requests still
 needing a decision that involve the agent — addressed to it, sent by it
 or naming it claim owner, each carrying the board's own
 RECEIVED/ASSIGNED/BLOCKED classification, claim receipt and missing
@@ -1138,7 +1140,7 @@ function workNextHuman(result: BusNextResult, owner: string): string {
       `${summary === '' ? '' : `: ${summary}`}`;
   }
   if ('candidates' in result) return `empty candidates=${result.candidates} held=${result.held}`;
-  return result.status;
+  return `${result.status}${claimSkippedSuffix(result.skipped)}`;
 }
 
 /** One human line for the live feed state `show` resolved beside a work envelope. */

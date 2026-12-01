@@ -102,6 +102,21 @@ it('returns empty for missing inbox and unavailable for corrupt inbox', () => {
   expect(claimNextBusWork(request())).toEqual({ status: 'unavailable' });
 });
 
+it('fails closed but names the damaged-row count when the claim scan hits a damaged row', () => {
+  post('work');
+  post('work2');
+  // The first retained row is unreadable: the strict claim scan still refuses
+  // to pick "next" over a store it cannot verify — it never claims the
+  // surviving work2 — but the failure now names the one row a tolerant read
+  // proved damaged instead of a bare unavailable indistinguishable from a
+  // dead store.
+  const file = join(root, 'bus-inbox', 'messages.json');
+  const snapshot = JSON.parse(readFileSync(file, 'utf8'));
+  snapshot.rows[0].envelope = {};
+  writeFileSync(file, JSON.stringify(snapshot), { mode: 0o600 });
+  expect(claimNextBusWork(request())).toEqual({ status: 'unavailable', skipped: 1 });
+});
+
 it('claims work addressed under any label of the named agent identity', () => {
   expect(registerAgentIdentity({ handle: 'worker-a', aliases: ['wa-alias'] }, { root }).status).toBe('created');
   expect(registerAgentIdentity({ handle: 'worker-b', aliases: ['wb-alias'] }, { root }).status).toBe('created');

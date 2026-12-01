@@ -4051,7 +4051,17 @@ describe a moment that has passed, so the wait reports its own end state rather
 than re-serving stale numbers — `skipped` excepted, since the last
 completed poll's proven damaged-row count is still fact about the store
 when the wait ends and rides `timeout`/`cancelled` whenever a poll
-finished a scan that proved one (absent when no poll did).
+finished a scan that proved one (absent when no poll did). The v1
+`claimNextBusWork` `BusNextResult` mirrors that coverage on its failure
+variant only: the strict page scan stays the claim gate — a store it
+cannot verify is never claimed against — but an inbox-read failure
+(`unavailable`/`retryable`) now carries `skipped`, the tolerant
+`scanBusInbox` damaged-row count a probe verified, absent when the store
+itself was unreadable and never an invented 0; `acquired`/`empty` carry
+no `skipped` because their completed strict scan already proved zero
+damaged rows, and claim-store (coordination) failures stay bare since the
+count is inbox-specific. `waitClaimBusWork` carries the last poll's
+proven `skipped` on `timeout`/`cancelled` the same way.
 `phm agents bus claim message acquire|renew|release|complete --id <envelope-id>`
 is the same message-id claim journal `fleet bus-claim`/`comms bus claim` drive:
 `acquire` takes `--lease-ms` and `--owner` (default `PHM_AGENT_ID`), the other
