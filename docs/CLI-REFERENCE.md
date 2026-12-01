@@ -475,6 +475,7 @@ Missing fleet summaries are marked explicitly; flags hidden behind `[opts]` or u
 | <code>phm fleet needs-triage [--apply] [--json] [--frame &lt;cli&gt;] [--runs-dir DIR]</code> | Summary not registered; run phm fleet needs-triage --help for details. | <code>--apply</code>, <code>--frame</code>, <code>--json</code>, <code>--runs-dir</code> | <code>phm fleet needs-triage [--apply] --json [--frame &lt;cli&gt;] [--runs-dir DIR]</code> |
 | <code>phm fleet needs-wait &lt;nm-id&gt; --timeout-ms N [--poll-ms N] [--runs-dir DIR] [--stop-file PATH] [--json]</code> | Summary not registered; run phm fleet needs-wait --help for details. | <code>--json</code>, <code>--poll-ms</code>, <code>--runs-dir</code>, <code>--stop-file</code>, <code>--timeout-ms</code> | <code>phm fleet needs-wait &lt;nm-id&gt; --timeout-ms N [--poll-ms N] [--runs-dir DIR] [--stop-file PATH] --json</code> |
 | <code>phm fleet needs-wait-group &lt;nm-id&gt;... --timeout-ms N [--poll-ms N] [--runs-dir DIR] [--stop-file PATH] [--json]</code> | Summary not registered; run phm fleet needs-wait-group --help for details. | <code>--json</code>, <code>--poll-ms</code>, <code>--runs-dir</code>, <code>--stop-file</code>, <code>--timeout-ms</code> | <code>phm fleet needs-wait-group &lt;nm-id&gt;... --timeout-ms N [--poll-ms N] [--runs-dir DIR] [--stop-file PATH] --json</code> |
+| <code>phm fleet node-dispatch &lt;job-id&gt; --node &lt;name&gt; [--dry-run] [--json]</code> | Summary not registered; run phm fleet node-dispatch --help for details. | <code>--dry-run</code>, <code>--json</code>, <code>--node</code> | <code>phm fleet node-dispatch &lt;job-id&gt; --node &lt;name&gt; [--dry-run] --json</code> |
 | <code>phm fleet nodes [--json] [--now &lt;ISO-8601&gt;]</code> | The phantom.nodes.v1 node inventory: registered nodes with heartbeat freshness, live jobs, caps and gh-auth. | <code>--json</code>, <code>--now</code> | <code>phm fleet nodes --json [--now &lt;ISO-8601&gt;]</code> |
 | <code>phm fleet open-prs --repo owner/name [--root PATH] [--json]</code> | Read open PRs from GitHub and save fleet/open-prs.json locally. | <code>--json</code>, <code>--repo</code>, <code>--root</code> | <code>phm fleet open-prs --repo owner/name [--root PATH] --json</code> |
 | <code>phm fleet orchestrate [--snapshot &lt;path&#124;auto&gt;] [--top &lt;1..8&gt;] [--apply] [--json]</code> | One advisory cycle; preview by default. | <code>--apply</code>, <code>--json</code>, <code>--snapshot</code>, <code>--top</code> | <code>phm fleet orchestrate [--snapshot &lt;path&#124;auto&gt;] [--top &lt;1..8&gt;] [--apply] --json</code> |
@@ -1217,6 +1218,7 @@ These registered verbs have no one-line help in their source yet. Their rows abo
 - <code>phm fleet needs-triage</code>
 - <code>phm fleet needs-wait</code>
 - <code>phm fleet needs-wait-group</code>
+- <code>phm fleet node-dispatch</code>
 - <code>phm fleet order-notices</code>
 - <code>phm fleet order-results</code>
 - <code>phm fleet org-board</code>

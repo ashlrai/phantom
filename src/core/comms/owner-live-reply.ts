@@ -14,6 +14,9 @@ import { ensurePrivateDirectory } from '../verse/preferences.js';
 import type { LeaderReply } from '../fleet/mason-outbox.js';
 import { PHONE_CHANNELS, readOwnerLiveStatus, type PhoneChannel } from './owner-live-status.js';
 import { readOwnerThread, type OwnerThreadOptions } from './owner-thread.js';
+import { fixedOwnerConfigDir, loadOwnerThreadSettings, type OwnerThreadSettings } from './owner-channel.js';
+import { isPaused } from './pause.js';
+import { killSwitchOn } from '../sandbox/policy.js';
 
 export const OWNER_LIVE_REPLY_INTERVAL_MS = 60 * 60 * 1000;
 const KEEP_HASHES = 50;
@@ -90,7 +93,7 @@ function writeState(dir: string, state: ReplyState): void {
 
 export async function sendLeaderReplyToPhone(
   options: OwnerThreadOptions,
-  input: { apply: boolean; replies: readonly LeaderReply[]; halted: boolean; paused: boolean },
+  input: { apply: boolean; replies: readonly LeaderReply[]; halted: boolean; paused: boolean; readCurrentPolicy?: () => { settings: OwnerThreadSettings; halted: boolean; paused: boolean } },
 ): Promise<OwnerLiveReplyReport> {
   const now = (options.now ?? Date.now)();
   const status = readOwnerLiveStatus(options.settings, { halted: input.halted, paused: input.paused });
@@ -139,6 +142,20 @@ export async function sendLeaderReplyToPhone(
       const transport = options.transports?.[channel];
       const ownerId = options.settings.owners[channel];
       if (!transport || !ownerId) continue;
+      try {
+        const current = input.readCurrentPolicy?.() ?? {
+          settings: loadOwnerThreadSettings(fixedOwnerConfigDir()),
+          halted: killSwitchOn(), paused: isPaused(),
+        };
+        const gate = readOwnerLiveStatus(current.settings, { halted: input.halted || options.halted === true || current.halted, paused: input.paused || options.paused === true || current.paused }).channels.find(c => c.channel === channel);
+        if (!gate || gate.state !== 'on' || current.settings.owners[channel] !== ownerId) {
+          skipped.push({ channel, reason: gate?.state !== 'on' ? (gate?.reason ?? 'Current policy unavailable.') : 'Owner destination changed.' });
+          continue;
+        }
+      } catch {
+        skipped.push({ channel, reason: 'Current policy unavailable.' });
+        continue;
+      }
       const ref = [...thread.messages].reverse().find(m =>
         m.direction === 'inbound' && m.channel === channel && m.senderId === ownerId && m.channelRef)?.channelRef;
       try {
