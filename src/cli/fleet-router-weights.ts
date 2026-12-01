@@ -99,6 +99,12 @@ function evidenceSuffix(e: RouterWeightEvidence): string {
       (e.market_rejected_reasons !== null && e.market_rejected_reasons.length > 0
         ? `(${e.market_rejected_reasons.map(r => `${r.reason}:${r.jobs}`).join(',')})` : ''));
   }
+  if (e.market_decisions_known > 0) {
+    parts.push(`market_lane=${e.market_decisions_known}` +
+      `(chosen:${e.market_lane_known},agree:${e.market_lane_agree},diverge:${e.market_lane_diverge},none:${e.market_lane_none}` +
+      (e.market_lanes !== null && e.market_lanes.length > 0
+        ? `,lanes:${e.market_lanes.map(l => `${l.lane}:${l.jobs}`).join(',')}` : '') + ')');
+  }
   if (e.handoff_known > 0) {
     parts.push(`handoff=${e.handoff_known}` +
       (e.handoff_triggers !== null && e.handoff_triggers.length > 0

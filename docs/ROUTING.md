@@ -1465,7 +1465,23 @@ outcomes whose newest `route_decision` recorded a non-empty
 down by recorded rejection code (each job contributes each code once
 however many lanes rejected it for it), so a group whose decisions
 kept bouncing off capacity or rank shows the blocking mix behind its
-routing. The same evidence block also tallies the fleet's recorded
+routing. The same evidence block also tallies the market's recorded
+routing decision against the lane the job actually ran —
+`market_decisions_known` counts the known-cohort outcomes carrying any
+recorded `route_decision` verdict field, `market_lane_known` the subset
+whose decision recorded a chosen lane, `market_lane_agree` those whose
+chosen lane equals the group's run lane and `market_lane_diverge` the
+rest — the market sent the job elsewhere and a later claim, batch move,
+hysteresis release or lane change ran it here — while
+`market_lane_none` counts decisions that chose no lane
+(`no_runnable_lane`, `global_admission`, `invalid_requirements`) yet
+the job still ran, work reaching its merge verdict with no market
+placement at all, and `market_lanes` tallies the recorded chosen lanes
+over the `market_lane_known` cohort (most jobs first) — decision-side
+intent versus the launch record, advisory context like
+`lane_overrides_known`: it shows where the group's merge evidence came
+from and never the weight. The same evidence block also tallies the
+fleet's recorded
 session-handoff advisories — `handoff_known` counts the
 known-cohort outcomes carrying a `handoff_trigger` and
 `handoff_triggers` breaks the count down by recorded trigger

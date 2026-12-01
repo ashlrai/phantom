@@ -201,6 +201,38 @@ export interface RouterWeightEvidence {
   market_rejected_known: number;
   market_rejected_reasons: { reason: string; jobs: number }[] | null;
   /**
+   * Group outcomes (the known cohort) carrying any recorded work-market
+   * route_decision verdict — the market's per-job routing decision
+   * joined as `market_lane`/`market_preferred`/`market_override`/
+   * `market_reasons`/`market_rejected` (all five come from the job's
+   * newest decision row, so any recorded field means a decision named
+   * the job; a decision whose every field failed to parse is
+   * indistinguishable from none and stays uncounted). `market_lane_known`
+   * counts the subset whose decision recorded a chosen lane;
+   * `market_lane_agree` counts those whose chosen lane equals the lane
+   * the job actually ran — the group key, the claim rows' lane a later
+   * hysteresis release, batch move or lane change can legitimately
+   * diverge from the market's pick — and `market_lane_diverge` the
+   * rest, so a lane whose merges rest partly on off-decision arrivals
+   * shows the recorded split. `market_lane_none` counts decisions that
+   * chose no lane (`no_runnable_lane`, `global_admission`,
+   * `invalid_requirements`) yet the job still ran — work that reached
+   * its merge verdict with no market placement at all.
+   * `market_lanes` tallies the recorded chosen lanes over the
+   * `market_lane_known` cohort, most jobs first — the lanes the market
+   * sent work that ended up running here. Advisory context like
+   * `lane_overrides_known`: it shows where the group's merge evidence
+   * came from, never the weight. All stay 0 or null when the market
+   * ledger was not read or no outcome carried a decision — a real
+   * measurement, matching the other `*_known` conventions.
+   */
+  market_decisions_known: number;
+  market_lane_known: number;
+  market_lane_agree: number;
+  market_lane_diverge: number;
+  market_lane_none: number;
+  market_lanes: { lane: string; jobs: number }[] | null;
+  /**
    * Group outcomes (the known cohort) carrying the fleet's recorded
    * session-handoff advisory — dispatchd's `session_handoff_advisory`
    * provider-wall verdicts joined as `handoff_trigger`: a `rate-limit`
@@ -678,6 +710,12 @@ interface WeightEvidenceTally {
   overrideReasons: Map<string, number>;
   marketRejected: number;
   rejectedReasons: Map<string, number>;
+  marketDecisions: number;
+  marketLaneKnown: number;
+  marketLaneAgree: number;
+  marketLaneDiverge: number;
+  marketLaneNone: number;
+  marketLaneLabels: Map<string, number>;
   handoff: number;
   handoffTriggers: Map<string, number>;
   providerWall: number;
@@ -717,6 +755,8 @@ const freshTally = (): WeightEvidenceTally => ({
   diffFilesSum: 0, diffFilesKnown: 0, diffLinesSum: 0, diffLinesKnown: 0, usageMissingKnown: 0,
   laneOverrides: 0, overrideReasons: new Map(),
   marketRejected: 0, rejectedReasons: new Map(),
+  marketDecisions: 0, marketLaneKnown: 0, marketLaneAgree: 0,
+  marketLaneDiverge: 0, marketLaneNone: 0, marketLaneLabels: new Map(),
   handoff: 0, handoffTriggers: new Map(),
   providerWall: 0, providerWallTriggers: new Map(),
   pool: 0, poolKinds: new Map(),
@@ -731,6 +771,8 @@ const freshTally = (): WeightEvidenceTally => ({
 const MAX_BLOCKED_REASONS = 8;
 /** Top recorded market rejection codes kept per group, most jobs first. */
 const MAX_REJECTED_REASONS = 8;
+/** Top recorded market chosen lanes kept per group, most jobs first. */
+const MAX_MARKET_LANES = 8;
 /** Top recorded merge-queue blocker codes kept per group, most jobs first. */
 const MAX_MERGE_QUEUE_REASONS = 8;
 
@@ -807,6 +849,12 @@ const evidenceOf = (t: WeightEvidenceTally): RouterWeightEvidence => ({
   lane_override_reasons: t.laneOverrides === 0 ? null : topJobs(t.overrideReasons, 'reason', MAX_OVERRIDE_REASONS),
   market_rejected_known: t.marketRejected,
   market_rejected_reasons: t.marketRejected === 0 ? null : topJobs(t.rejectedReasons, 'reason', MAX_REJECTED_REASONS),
+  market_decisions_known: t.marketDecisions,
+  market_lane_known: t.marketLaneKnown,
+  market_lane_agree: t.marketLaneAgree,
+  market_lane_diverge: t.marketLaneDiverge,
+  market_lane_none: t.marketLaneNone,
+  market_lanes: t.marketLaneKnown === 0 ? null : topJobs(t.marketLaneLabels, 'lane', MAX_MARKET_LANES),
   handoff_known: t.handoff,
   handoff_triggers: t.handoff === 0 ? null : topJobs(t.handoffTriggers, 'trigger', MAX_HANDOFF_TRIGGERS),
   provider_wall_known: t.providerWall,
@@ -837,7 +885,8 @@ const evidenceOf = (t: WeightEvidenceTally): RouterWeightEvidence => ({
  * also reports the group's other recorded outcome signals (CI verdicts, review findings, cost, wall
  * time, merge latency, queue-admission wait, CI wall, publish-station
  * wait, pass^k, dispatch lane
- * overrides, lane-hint blocking codes, session-handoff advisories,
+ * overrides, lane-hint blocking codes, market decision fidelity,
+ * session-handoff advisories,
  * provider-wall lane holds, slot-throttle detections, node-runner
  * execution verdicts, claude-recovery spawn links, merge-queue
  * friction and the recorded repo mix)
@@ -1160,6 +1209,25 @@ export function proposeRouterWeights(outcomes: readonly RouterOutcome[], opts: R
       }
       for (const code of rejectedCodes) {
         t.rejectedReasons.set(code, (t.rejectedReasons.get(code) ?? 0) + 1);
+      }
+    }
+    // The market's route_decision verdict is decision-side intent, not the
+    // launch record: `market_lane` is the lane the market last chose for
+    // the job while `lane` (the group key) is where it actually ran — a
+    // later hysteresis release, batch move or lane change can legitimately
+    // diverge. Any recorded market_* field means the job's newest decision
+    // row named it; a decision that chose no lane yet still ran is an
+    // off-market arrival. Advisory context like lane_overrides_known: it
+    // shows where the group's merge evidence came from, never the weight.
+    if (o.market_lane !== null || o.market_preferred !== null || o.market_override !== null ||
+        o.market_reasons !== null || o.market_rejected !== null) {
+      t.marketDecisions++;
+      if (o.market_lane === null) t.marketLaneNone++;
+      else {
+        t.marketLaneKnown++;
+        if (o.market_lane === o.lane) t.marketLaneAgree++;
+        else t.marketLaneDiverge++;
+        t.marketLaneLabels.set(o.market_lane, (t.marketLaneLabels.get(o.market_lane) ?? 0) + 1);
       }
     }
     if (o.handoff_trigger !== null) {
