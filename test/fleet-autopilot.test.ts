@@ -612,6 +612,7 @@ describe('readFleetAutopilotState', () => {
         statusText: async () => JSON.stringify({
           last_tick: lastTick,
           admission: {
+            admit: true,
             ts: timestamped ? lastTick : undefined,
             cap: 4, running: 0, load1: 1,
             lanes: { devin: { routine: { admit: false }, critical: { admit: critical } } },
