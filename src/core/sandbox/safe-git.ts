@@ -39,6 +39,7 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { constants as fsConstants, accessSync, lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { delimiter, dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 
 import { STANDING_GRANT_PATTERNS } from '../authority/types.js';
 import { observeGit } from '../fleet/git-observations.js';
@@ -72,7 +73,7 @@ export interface SafeGitOptions extends SafeGitTarget {
   args: readonly string[];
   auth?: SafeGitAuth;
   input?: string | Buffer;
-  /** Default 60 s. */
+  /** Total budget including queueing and retries; default 60 s. */
   timeoutMs?: number;
   /** Per stream; default 16 MiB. */
   maxOutputBytes?: number;
@@ -360,8 +361,66 @@ function collect(max: number): { push(chunk: Buffer): boolean; text(): string } 
   };
 }
 
-/** Run one hardened git call (async). Throws SafeGitError only for refusals before spawning. */
+// Queue by private index, not commonDir: separate worktrees must remain independent.
+const gitTurns = new Map<string, Promise<void>>();
+const INDEX_ATTEMPTS = 5;
+const INDEX_REPLAY_VERBS = new Set(['add', 'commit', 'reset', 'checkout', 'restore', 'read-tree', 'update-index', 'apply']);
+
+function indexContention(opts: SafeGitOptions, result: SafeGitResult, gitDir: string): boolean {
+  // Other commands (notably worktree add and aliases) may have side effects
+  // before failing. Replay only an index acquisition failure on this target.
+  return INDEX_REPLAY_VERBS.has(opts.args[0]!) && result.code === 128 && !result.signal && !result.timedOut
+    && result.stderr.includes(`fatal: Unable to create '${join(gitDir, 'index.lock')}': File exists`);
+}
+
+function contentionFailure(result: SafeGitResult, attempts: number): SafeGitResult {
+  return { ...result, stderr: `${result.stderr}\n[safe-git: index contention after ${attempts} attempts. Inspect the Git process using the lock above, let it finish, then retry. No lock was removed.]` };
+}
+
+function stoppedGit(opts: SafeGitOptions, last?: SafeGitResult): SafeGitResult {
+  return { ok: false, code: null, signal: opts.signal?.aborted ? 'SIGKILL' : null, stdout: '',
+    stderr: `${last?.stderr ?? ''}\n[safe-git: ${opts.signal?.aborted ? 'aborted' : 'deadline exceeded'} waiting for Git in ${opts.workTree}; let the active operation finish, then retry. No lock was removed.]`,
+    timedOut: !opts.signal?.aborted };
+}
+
+/** Hardened async calls take FIFO turns per worktree; external locks get bounded retries. */
 export function runSafeGit(opts: SafeGitOptions): Promise<SafeGitResult> {
+  safeGitCommand(opts); // Preserve synchronous refusals; revalidate again at every spawn.
+  const key = realpathSync(opts.gitDir);
+  const deadline = performance.now() + (opts.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+  const previous = gitTurns.get(key);
+  let release!: () => void;
+  const mine = new Promise<void>((done) => { release = done; });
+  const tail = (previous ?? Promise.resolve()).then(() => mine);
+  gitTurns.set(key, tail);
+  void tail.then(() => { if (gitTurns.get(key) === tail) gitTurns.delete(key); });
+  return (async () => {
+    let last: SafeGitResult | undefined;
+    try {
+      if (previous && !await new Promise<boolean>((done) => {
+        const abort = (): void => finish(false);
+        const timer = setTimeout(abort, Math.max(1, Math.ceil(deadline - performance.now())));
+        function finish(ready: boolean): void { clearTimeout(timer); opts.signal?.removeEventListener('abort', abort); done(ready); }
+        void previous.then(() => finish(true));
+        opts.signal?.addEventListener('abort', abort, { once: true });
+        if (opts.signal?.aborted) abort();
+      })) return stoppedGit(opts);
+      for (let attempt = 1; ; attempt += 1) {
+        if (opts.signal?.aborted || performance.now() >= deadline) return stoppedGit(opts, last);
+        const result = await runSafeGitOnce({ ...opts, timeoutMs: Math.max(1, deadline - performance.now()) });
+        if (result.timedOut || opts.signal?.aborted) return { ...result, ok: false, stderr: `${last?.stderr ?? ''}${result.stderr}` };
+        if (!indexContention(opts, result, key)) return result;
+        last = result;
+        if (performance.now() >= deadline) return stoppedGit(opts, last);
+        if (attempt === INDEX_ATTEMPTS) return contentionFailure(result, attempt);
+        await delay(Math.min(100 * 2 ** (attempt - 1), Math.max(1, deadline - performance.now())), undefined,
+          { signal: opts.signal }).catch(() => {});
+      }
+    } finally { release(); }
+  })();
+}
+
+function runSafeGitOnce(opts: SafeGitOptions): Promise<SafeGitResult> {
   const { file, args, env } = safeGitCommand(opts);
   const observe = observeGit('safe-git', opts.args);
   const max = opts.maxOutputBytes ?? DEFAULT_MAX_OUTPUT;
@@ -424,8 +483,27 @@ export function runSafeGit(opts: SafeGitOptions): Promise<SafeGitResult> {
   });
 }
 
-/** Run one hardened git call synchronously (for callers already on a sync path). */
+/** Sync callers cannot await in-process turns; keep external-lock backoff below 400 ms. */
 export function runSafeGitSync(opts: SafeGitOptions): SafeGitResult {
+  const deadline = performance.now() + (opts.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+  safeGitCommand(opts);
+  const key = realpathSync(opts.gitDir);
+  let last: SafeGitResult | undefined;
+  for (let attempt = 1; ; attempt += 1) {
+    if (opts.signal?.aborted || performance.now() >= deadline) return stoppedGit(opts, last);
+    const result = runSafeGitSyncOnce({ ...opts, timeoutMs: Math.max(1, Math.ceil(deadline - performance.now())) });
+    if (result.timedOut || opts.signal?.aborted) return { ...result, ok: false, stderr: `${last?.stderr ?? ''}${result.stderr}` };
+    if (!indexContention(opts, result, key)) return result;
+    last = result;
+    if (performance.now() >= deadline) return stoppedGit(opts, last);
+    if (attempt === INDEX_ATTEMPTS || gitTurns.has(key)) {
+      return contentionFailure(result, attempt);
+    }
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Math.min(25 * 2 ** (attempt - 1), Math.max(1, deadline - performance.now())));
+  }
+}
+
+function runSafeGitSyncOnce(opts: SafeGitOptions): SafeGitResult {
   const { file, args, env } = safeGitCommand(opts);
   const observe = observeGit('safe-git', opts.args);
   const max = opts.maxOutputBytes ?? DEFAULT_MAX_OUTPUT;
