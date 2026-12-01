@@ -653,6 +653,7 @@
 /test/improve-cli-boundary.test.ts @masonwyatt23
 /test/improve-comms-requests-backlog.test.ts @masonwyatt23
 /test/improve-comms-run-backlog.test.ts @masonwyatt23
+/test/improve-comms-store-backlog.test.ts @masonwyatt23
 /test/improve-compressor-outcomes-backlog.test.ts @masonwyatt23
 /test/improve-concurrency-cap-backlog.test.ts @masonwyatt23
 /test/improve-controller-backlog.test.ts @masonwyatt23
@@ -710,8 +711,10 @@
 /test/improve-idea-verdict-backlog.test.ts @masonwyatt23
 /test/improve-ideation-outcome-backlog.test.ts @masonwyatt23
 /test/improve-ideation-tick-backlog.test.ts @masonwyatt23
+/test/improve-inbox-ack-backlog.test.ts @masonwyatt23
 /test/improve-inbox-acks-backlog.test.ts @masonwyatt23
 /test/improve-incident-gate-backlog.test.ts @masonwyatt23
+/test/improve-incident-lane-backlog.test.ts @masonwyatt23
 /test/improve-incident-ledger-backlog.test.ts @masonwyatt23
 /test/improve-installs-backlog.test.ts @masonwyatt23
 /test/improve-jev-backlog.test.ts @masonwyatt23
@@ -774,6 +777,7 @@
 /test/improve-outside-pr-scan-backlog.test.ts @masonwyatt23
 /test/improve-pick-accuracy-backlog.test.ts @masonwyatt23
 /test/improve-pick-grade-backlog.test.ts @masonwyatt23
+/test/improve-pick-grades-backlog.test.ts @masonwyatt23
 /test/improve-planner-pass-backlog.test.ts @masonwyatt23
 /test/improve-playbook-outcome-backlog.test.ts @masonwyatt23
 /test/improve-pool-detect-backlog.test.ts @masonwyatt23
@@ -818,6 +822,7 @@
 /test/improve-review-blocks-backlog.test.ts @masonwyatt23
 /test/improve-review-findings-backlog.test.ts @masonwyatt23
 /test/improve-reward-backlog.test.ts @masonwyatt23
+/test/improve-route-shadow-starvation-backlog.test.ts @masonwyatt23
 /test/improve-router-queue-backlog.test.ts @masonwyatt23
 /test/improve-router-weights-backlog.test.ts @masonwyatt23
 /test/improve-routine-backlog.test.ts @masonwyatt23
@@ -827,6 +832,8 @@
 /test/improve-scorecard-history-backlog.test.ts @masonwyatt23
 /test/improve-scorecard-source-backlog.test.ts @masonwyatt23
 /test/improve-scorecard-trend-backlog.test.ts @masonwyatt23
+/test/improve-seat-decision-backlog.test.ts @masonwyatt23
+/test/improve-seat-route-backlog.test.ts @masonwyatt23
 /test/improve-seat-shadow-backlog.test.ts @masonwyatt23
 /test/improve-seat-shadow-evidence-backlog.test.ts @masonwyatt23
 /test/improve-selector-picks-backlog.test.ts @masonwyatt23
@@ -834,10 +841,12 @@
 /test/improve-self-aware-work-backlog.test.ts @masonwyatt23
 /test/improve-self-tick-backlog.test.ts @masonwyatt23
 /test/improve-self-tick-log-backlog.test.ts @masonwyatt23
+/test/improve-selfheal-watchdog-backlog.test.ts @masonwyatt23
 /test/improve-selfrun-backlog.test.ts @masonwyatt23
 /test/improve-session-failover-backlog.test.ts @masonwyatt23
 /test/improve-session-guidance-backlog.test.ts @masonwyatt23
 /test/improve-session-handoff-backlog.test.ts @masonwyatt23
+/test/improve-shadow-decisions-backlog.test.ts @masonwyatt23
 /test/improve-shadow-route-backlog.test.ts @masonwyatt23
 /test/improve-skill-evidence-backlog.test.ts @masonwyatt23
 /test/improve-skill-outcome-backlog.test.ts @masonwyatt23
@@ -857,6 +866,7 @@
 /test/improve-tick-health-backlog.test.ts @masonwyatt23
 /test/improve-tick-pass-backlog.test.ts @masonwyatt23
 /test/improve-trajectory-gap-backlog.test.ts @masonwyatt23
+/test/improve-tunables-count-backlog.test.ts @masonwyatt23
 /test/improve-typed-route-backlog.test.ts @masonwyatt23
 /test/improve-unfed-backlog.test.ts @masonwyatt23
 /test/improve-usage-gap-backlog.test.ts @masonwyatt23
