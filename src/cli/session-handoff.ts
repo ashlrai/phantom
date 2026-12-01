@@ -9,13 +9,13 @@ import { rejectUnknownOptions } from './args.js';
 const USAGE = `phm checkpoint handoff save <request.json> <runs-dir> <worktree>
        phm checkpoint handoff plan|failover <request.json>
        phm checkpoint handoff show <runs-dir> <job>
-       phm checkpoint handoff list <runs-dir> [--state open|completed] [--job <id>] [--lane <id>] [--repo <owner/name>] [--signal <kind>] [--pressure] [--capabilities <id>]... [--since <15m|2h|1d|ISO|epoch-ms>] [--before <15m|2h|1d|ISO|epoch-ms>] [--json]
+       phm checkpoint handoff list <runs-dir> [--state open|completed] [--job <id>] [--lane <id>] [--repo <owner/name>] [--signal <kind>] [--pressure] [--capabilities <id>]... [--model <id>] [--tier <fast|mid|work|frontier>] [--needs <id>]... [--since <15m|2h|1d|ISO|epoch-ms>] [--before <15m|2h|1d|ISO|epoch-ms>] [--json]
   --frame <cli> (${BUS_CLIS.join(', ')}) on show, plan or failover prints the
   read as one bounded block marked untrusted under BEGIN/END UNTRUSTED
   SESSION HANDOFF markers — data only, never execution authority — with
   --json carrying it as framed beside the full result; save is a write and
   list projects no authored text, so neither takes a frame.`;
-const LIST_VALUE_FLAGS = ['--state', '--job', '--lane', '--repo', '--signal', '--capabilities', '--since', '--before'] as const;
+const LIST_VALUE_FLAGS = ['--state', '--job', '--lane', '--repo', '--signal', '--capabilities', '--model', '--tier', '--needs', '--since', '--before'] as const;
 const saveSchema = z.object({ draft: z.unknown(), signal: handoffSignalSchema, expectedRevision: z.number().int().nonnegative() }).strict();
 const planSchema = z.object({ runs: z.string(), worktree: z.string(), job: handoffId, attempt: handoffId,
   repo: z.string(), lane: handoffId, model: handoffModel, tier: handoffTier, owner: handoffId, capabilities: z.array(handoffId).max(32) }).strict();
@@ -29,8 +29,9 @@ const failoverSchema = z.object({ options: planSchema, candidates: z.array(z.obj
  * flag before this walk mirrors its consumption — a value flag takes the next
  * token whatever it looks like — so positionals are exactly the non-flag
  * tokens. A repeated scalar flag keeps its first occurrence, the same rule
- * the other filter parsers apply; `--capabilities` is the one repeatable
- * value flag and accumulates every occurrence into the candidate's set.
+ * the other filter parsers apply; `--capabilities` and `--needs` are the
+ * repeatable value flags and accumulate every occurrence into the candidate's
+ * or the checkpoint's declared set.
  */
 function parseListArgs(more: string[]): { runs?: string; args?: Record<string, unknown>; error?: string } {
   const bad = rejectUnknownOptions(more, { flags: ['--pressure'], values: LIST_VALUE_FLAGS });
@@ -41,9 +42,10 @@ function parseListArgs(more: string[]): { runs?: string; args?: Record<string, u
     const token = more[i]!;
     if (token === '--') { positionals.push(...more.slice(i + 1)); break; }
     if (token === '--pressure') { args.pressure ??= true; continue; }
-    if (token === '--capabilities') {
-      const prior = args.capabilities;
-      args.capabilities = [...(Array.isArray(prior) ? prior : []), more[i + 1]];
+    if (token === '--capabilities' || token === '--needs') {
+      const key = token.slice(2);
+      const prior = args[key];
+      args[key] = [...(Array.isArray(prior) ? prior : []), more[i + 1]];
       i++;
       continue;
     }

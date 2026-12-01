@@ -69,12 +69,18 @@ applies: rate-limit, quota-exhausted or a budget under its threshold),
 `--capabilities <id>` (repeatable — the resuming candidate's capability set;
 a checkpoint matches when every need it declares is covered, the same
 admission rule `plan`/`resume` applies, so "which open checkpoints could I
-or this lane take" is one read) and
+or this lane take" is one read), `--model <id>` (the recorded model id —
+provenance for which model wrote the checkpoint), `--tier
+<fast|mid|work|frontier>` (the entry's recorded minimum tier, matched
+exactly), `--needs <id>` (repeatable — keeps only checkpoints that
+declare every listed capability need, the dual of `--capabilities`: that
+filter asks what a candidate could take, this one asks which checkpoints a
+capability is blocking) and
 `--since`/`--before` on the 15m/2h/1d/epoch-ms/ISO grammar composing into one
 [since, before) window on each entry's revision time — so "which sessions await
 failover on this lane or repo" is one read instead of a client-side pass;
-`fleet_session_handoffs` accepts the same arguments (`capabilities` as an id
-or list of ids). Only `--job` narrows
+`fleet_session_handoffs` accepts the same arguments (`capabilities` and
+`needs` as an id or list of ids). Only `--job` narrows
 `unreadable`, since no other field is provable for a journal that cannot be
 read. A never-written store reports `status: "missing"` (verified absent,
 empty lists); a store that cannot be read reports `status: "unavailable"` with
