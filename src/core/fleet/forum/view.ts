@@ -10,7 +10,7 @@ import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { isAgentId } from './canon.js';
 import { readState } from './store.js';
-import { FORUM_CHANNEL_IDS, FORUM_KINDS, FORUM_STEWARD, type ForumKind, type ForumPayload, type ForumReason, type ForumState } from './types.js';
+import { FORUM_CHANNEL_IDS, FORUM_KINDS, FORUM_STEWARD, type ForumKind, type ForumPayload, type ForumPost, type ForumReason, type ForumState } from './types.js';
 
 export const FORUM_VIEW_LIMIT_DEFAULT = 50;
 export const FORUM_VIEW_LIMIT_MAX = 100;
@@ -57,15 +57,24 @@ export function forumRoot(env: NodeJS.ProcessEnv = process.env): string {
   return join(env.ASHLR_HOME ?? join(homedir(), '.ashlr'), 'forum');
 }
 
+/** The one post-selection rule every post-derived section of the view shares:
+ * a post is in the view when it matches every filter the query names. The
+ * `posts` page slices this set to `limit`; the `commitments` rollup lists all
+ * of its commitment-kind members, so a filtered read never shows commitments
+ * from outside the asked scope. */
+function postInView(post: ForumPost, query: ForumQuery): boolean {
+  return (!query.channelId || post.channelId === query.channelId)
+    && (!query.threadId || post.threadId === query.threadId)
+    && (query.mentions === undefined || post.mentions.includes(query.mentions))
+    && (query.kind === undefined || post.kind === query.kind)
+    && (query.author === undefined || post.authorId === query.author);
+}
+
 export function projectForum(state: ForumState, query: ForumQuery, now: string): ForumView {
   const limit = query.limit ?? FORUM_VIEW_LIMIT_DEFAULT;
   const threads = state.threads.filter((thread) => !query.channelId || thread.channelId === query.channelId);
-  const posts = state.posts
-    .filter((post) => (!query.channelId || post.channelId === query.channelId) && (!query.threadId || post.threadId === query.threadId)
-      && (query.mentions === undefined || post.mentions.includes(query.mentions))
-      && (query.kind === undefined || post.kind === query.kind)
-      && (query.author === undefined || post.authorId === query.author))
-    .slice(-limit);
+  const matched = state.posts.filter((post) => postInView(post, query));
+  const posts = matched.slice(-limit);
   const title = new Map(state.threads.map((thread) => [thread.id, thread.title]));
   const postsPerChannel = new Map<string, number>();
   const overduePerChannel = new Map<string, number>();
@@ -96,7 +105,7 @@ export function projectForum(state: ForumState, query: ForumQuery, now: string):
       authorId: post.authorId, authorKind: post.authorKind, kind: post.kind, body: post.body,
       createdAt: post.createdAt, threadTitle: title.get(post.threadId) ?? '', payload: post.payload, mentions: post.mentions,
     })),
-    commitments: state.posts.flatMap((post) => post.payload.kind === 'commitment' ? [{
+    commitments: matched.flatMap((post) => post.payload.kind === 'commitment' ? [{
       id: post.id, owner: post.payload.owner, deadline: post.payload.deadline, status: post.payload.status,
       summary: post.payload.summary, channelId: post.channelId, jobId: post.payload.reassignedJobId ?? post.payload.jobId,
     }] : []),

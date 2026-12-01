@@ -119,6 +119,48 @@ describe('phm forum writes', () => {
     expect(posts()[0]!.authorId).toBe('codex');
   });
 
+  it('narrows the commitments rollup with the same read filters', async () => {
+    const commitment = async (author: string, channel: string, owner: string, body: string) => {
+      expect(await cmdForum([
+        'post', '--author', author, '--channel', channel, '--kind', 'commitment',
+        '--body', body,
+        '--payload', JSON.stringify({ owner, deadline: '2026-11-05T00:00:00Z', summary: body }),
+      ])).toBe(0);
+      return (lastJson() as { post: { id: string; threadId: string } }).post;
+    };
+    const incident = await commitment('codex', 'incidents', 'claude', 'fix the flaky suite');
+    const goal = await commitment('claude', 'goals', 'devin', 'write the retro');
+
+    const commitments = () => (lastJson() as { view: { commitments: { id: string; channelId: string }[] } }).view.commitments;
+    const ids = () => commitments().map(c => c.id);
+
+    expect(await cmdForum(['read'])).toBe(0);
+    expect(ids().sort()).toEqual([incident.id, goal.id].sort());
+
+    // The rollup is a list, not a page: --limit clips posts, never commitments.
+    expect(await cmdForum(['read', '--limit', '1'])).toBe(0);
+    expect(ids().sort()).toEqual([incident.id, goal.id].sort());
+
+    expect(await cmdForum(['read', '--channel', 'incidents'])).toBe(0);
+    expect(commitments()).toEqual([expect.objectContaining({ id: incident.id, channelId: 'incidents' })]);
+
+    expect(await cmdForum(['read', '--thread', goal.threadId])).toBe(0);
+    expect(commitments()).toEqual([expect.objectContaining({ id: goal.id })]);
+
+    // A commitment's owner is a structured mention target, so --mentions finds it.
+    expect(await cmdForum(['read', '--mentions', 'claude'])).toBe(0);
+    expect(commitments()).toEqual([expect.objectContaining({ id: incident.id })]);
+
+    expect(await cmdForum(['read', '--author', 'claude'])).toBe(0);
+    expect(commitments()).toEqual([expect.objectContaining({ id: goal.id })]);
+
+    expect(await cmdForum(['read', '--kind', 'note'])).toBe(0);
+    expect(commitments()).toEqual([]);
+
+    expect(await cmdForum(['read', '--kind', 'commitment', '--channel', 'incidents'])).toBe(0);
+    expect(commitments()).toEqual([expect.objectContaining({ id: incident.id })]);
+  });
+
   it('refuses an unknown read filter value as invalid', async () => {
     expect(await cmdForum(['read', '--kind', 'bogus'])).toBe(1);
     expect(lastJson()).toEqual({ ok: false, reason: 'invalid' });
