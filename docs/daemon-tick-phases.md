@@ -128,6 +128,18 @@ state file plus the ledger tail, first stamp wins per job even when the
 PR head moves, gh reads per pass and per-job misses are capped, and an
 unreadable jobs ledger blocks every append. It is best-effort, never
 throws, and writes only under the runs dir.
+A `learn-propose` off-tick job on the same `selfImprove` cadence runs the
+`phm learn propose` dry-run fold — the last 7 days of `metrics/jobs.jsonl`
+plus the dispatch event log clustered by engine / tier / failure theme —
+and records the surviving bounded harness patch hypotheses as OPEN in the
+harness registry (`src/core/learn/propose-sync.ts`), the same DATA-only
+write the reflection cycle's tuning derivation uses. Hypothesis ids are
+content-stable (`loop-<digest>` over cluster key and patch), so a cadence
+re-deriving the same evidence is refused 'already recorded' rather than
+accumulating daily duplicates; no experiment is started, nothing is
+adopted, and cluster scoring runs without lane health (raw failure
+counts, `laneHealthKnown: false`). It is best-effort, never throws, and
+writes only the harness store when the state actually changed.
 A job that ignores
 cancellation remains single-flight until its work settles; shutdown cancels
 running jobs with bounded waiting. Once ticks keep reflection in-tick;
@@ -208,6 +220,7 @@ and persists the outcome in a `finally`, whatever `tick()` did.
 | `visit-sync`     | 1 min            | `TICK_PHASE_VISIT_SYNC_MS`; resident off-tick queue-visit journal feed |
 | `swapout-sync`   | 1 min            | `TICK_PHASE_SWAPOUT_SYNC_MS`; resident off-tick memstat → swapout-rate ledger feed |
 | `ci-boundary-sync` | 2 min          | `TICK_PHASE_CI_BOUNDARY_SYNC_MS`; resident off-tick gh → jobs.jsonl CI-boundary feed |
+| `learn-propose`   | 1 min            | `TICK_PHASE_LEARN_PROPOSE_MS`; resident off-tick jobs-ledger → harness-hypothesis feed |
 | `ci-rerun`       | 5 min            | `TICK_PHASE_CI_RERUN_MS`; optional resident off-tick flake maintenance |
 | `auto-merge`, `proposal-repair` | 5 min | `TICK_PHASE_MAINTENANCE_MS`                   |
 | `capacity`       | 30 s             | `TICK_PHASE_CAPACITY_MS`; internally probed             |
