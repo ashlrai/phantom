@@ -3333,6 +3333,12 @@ async function main(): Promise<void> {
         break;
       }
 
+      case 'forum': {
+        const { cmdForum } = await import('./forum.js');
+        process.exitCode = await cmdForum(rest);
+        break;
+      }
+
       case 'director': {
         // M257 → 3.14: retired (the Leader handles this); prints a notice and the read-only god-view.
         const cmdDirector = await loadDirectorCmd();

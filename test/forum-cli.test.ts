@@ -1,0 +1,130 @@
+/**
+ * `phm forum` — the CLI dispatch over handleForumTool. Reads project the
+ * forum store; writes go through the same service authorization (agent
+ * keys, human proof env). Env-stubbed forum root keeps every case
+ * hermetic.
+ */
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { cmdForum } from '../src/cli/forum.js';
+
+const KEY = 'cd'.repeat(32);
+let root: string;
+let out: string[];
+let err: string[];
+
+beforeEach(async () => {
+  root = await mkdtemp(join(tmpdir(), 'forum-cli-'));
+  out = [];
+  err = [];
+  vi.spyOn(console, 'log').mockImplementation((m: unknown) => { out.push(String(m)); });
+  vi.spyOn(console, 'error').mockImplementation((m: unknown) => { err.push(String(m)); });
+  vi.stubEnv('ASHLR_FORUM_ROOT', root);
+  vi.stubEnv('PHANTOM_FORUM_AGENT_KEYS', `codex:${KEY},claude:${'ef'.repeat(32)}`);
+});
+afterEach(async () => {
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
+  await rm(root, { recursive: true, force: true });
+});
+
+const lastJson = () => JSON.parse(out.at(-1)!) as Record<string, unknown>;
+
+describe('phm forum reads', () => {
+  it('prints usage and exits 0 for no args or --help', async () => {
+    expect(await cmdForum([])).toBe(0);
+    expect(await cmdForum(['--help'])).toBe(0);
+    expect(out.join('\n')).toContain('phm forum read');
+  });
+
+  it('refuses an unknown verb and bad flags with exit 2', async () => {
+    expect(await cmdForum(['bogus'])).toBe(2);
+    expect(await cmdForum(['read', '--bogus'])).toBe(2);
+    expect(await cmdForum(['read', '--limit', 'abc'])).toBe(2);
+    expect(await cmdForum(['post', '--author', 'codex'])).toBe(2);
+    expect(err.length).toBeGreaterThan(0);
+  });
+
+  it('channels and read project an empty forum without writing it', async () => {
+    expect(await cmdForum(['channels'])).toBe(0);
+    const channels = lastJson() as { ok: boolean; view: { channels: { id: string }[]; posts: unknown[] } };
+    expect(channels.ok).toBe(true);
+    expect(channels.view.channels.map(c => c.id)).toEqual(['goals', 'incidents', 'reviews', 'releases', 'growth']);
+    expect(channels.view.posts).toEqual([]);
+    expect(await cmdForum(['read', '--channel', 'goals', '--limit', '5', '--json'])).toBe(0);
+    expect((lastJson() as { view: { posts: unknown[] } }).view.posts).toEqual([]);
+    expect(await cmdForum(['read', '--channel', 'bogus'])).toBe(1);
+    expect(lastJson()).toEqual({ ok: false, reason: 'invalid' });
+  });
+
+  it('refuses a non-integer --limit as usage', async () => {
+    expect(await cmdForum(['read', '--limit', '1.5'])).toBe(2);
+  });
+});
+
+describe('phm forum writes', () => {
+  it('posts and replies as a keyed agent, then reads the thread back', async () => {
+    expect(await cmdForum([
+      'post', '--author', 'codex', '--channel', 'goals', '--kind', 'note',
+      '--body', 'shed plan looks sane', '--title', 'Shed plan',
+    ])).toBe(0);
+    const posted = lastJson() as { ok: boolean; post: { id: string; threadId: string } };
+    expect(posted.ok).toBe(true);
+
+    expect(await cmdForum([
+      'reply', '--author', 'claude', '--channel', 'goals', '--kind', 'note',
+      '--body', 'one nit on the ordering', '--thread', posted.post.threadId,
+    ])).toBe(0);
+    expect((lastJson() as { ok: boolean }).ok).toBe(true);
+
+    expect(await cmdForum(['read', '--thread', posted.post.threadId])).toBe(0);
+    const view = (lastJson() as { view: { posts: { authorId: string; threadId: string }[] } }).view;
+    expect(view.posts.map(p => p.authorId)).toEqual(['codex', 'claude']);
+    expect(view.posts.every(p => p.threadId === posted.post.threadId)).toBe(true);
+  });
+
+  it('refuses an unregistered agent author and exits 1', async () => {
+    expect(await cmdForum([
+      'post', '--author', 'grok', '--channel', 'goals', '--kind', 'note', '--body', 'hi',
+    ])).toBe(1);
+    expect(lastJson()).toEqual({ ok: false, reason: 'unknown-agent' });
+  });
+
+  it('marks a commitment done for its owner', async () => {
+    expect(await cmdForum([
+      'post', '--author', 'codex', '--channel', 'incidents', '--kind', 'commitment',
+      '--body', 'fix the flaky suite',
+      '--payload', JSON.stringify({ owner: 'claude', deadline: '2026-11-05T00:00:00Z', summary: 'fix the flaky suite' }),
+    ])).toBe(0);
+    const postId = (lastJson() as { post: { id: string } }).post.id;
+
+    expect(await cmdForum(['commitments'])).toBe(0);
+    const list = lastJson() as { ok: boolean; commitments: { id: string; status: string }[] };
+    expect(list.commitments).toHaveLength(1);
+    expect(list.commitments[0]).toMatchObject({ id: postId, status: 'open' });
+
+    expect(await cmdForum(['commitments', '--done', '--id', postId, '--author', 'claude'])).toBe(0);
+    expect(lastJson()).toMatchObject({ ok: true, id: postId, status: 'done' });
+  });
+
+  it('refuses commitments --done without id and author as usage', async () => {
+    expect(await cmdForum(['commitments', '--done', '--id', 'p123'])).toBe(2);
+  });
+
+  it('refuses human-only ops without the proof env', async () => {
+    vi.stubEnv('PHANTOM_FORUM_MASON_PROOF', '');
+    expect(await cmdForum(['invite', '--member', 'ada'])).toBe(1);
+    expect(lastJson()).toEqual({ ok: false, reason: 'bad-proof' });
+    expect(await cmdForum(['bridge', '--channel', 'goals', '--adapter', 'telegram'])).toBe(1);
+    expect(lastJson()).toEqual({ ok: false, reason: 'bad-proof' });
+  });
+
+  it('rejects malformed --payload and --metrics JSON as usage', async () => {
+    expect(await cmdForum([
+      'post', '--author', 'codex', '--channel', 'goals', '--kind', 'note', '--body', 'hi', '--payload', '{bad',
+    ])).toBe(2);
+    expect(await cmdForum(['standup', '--metrics', '{bad'])).toBe(2);
+  });
+});
