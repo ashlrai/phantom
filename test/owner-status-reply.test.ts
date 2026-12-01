@@ -44,6 +44,6 @@ describe('composeOwnerStatusReply', () => {
 
   it('returns the fixed fallback when the brief throws, and never throws itself', async () => {
     await expect(composeOwnerStatusReply('/r', now, { brief: async () => { throw new Error('synthetic read failure'); } })).resolves.toBe(OWNER_STATUS_FALLBACK);
-    expect(OWNER_STATUS_FALLBACK).toBe("Phantom status: the status read failed; your message is in the Leader's inbox and it will answer there.");
+    expect(OWNER_STATUS_FALLBACK).toBe('Phantom status: the status read failed.');
   });
 });

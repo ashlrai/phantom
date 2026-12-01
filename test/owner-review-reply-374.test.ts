@@ -81,7 +81,7 @@ describe('composeOwnerReviewReply', () => {
   it('returns the fixed fallback when the review read throws', async () => {
     const reply = await composeOwnerReviewReply(NOW, { review: async () => { throw new Error('synthetic review failure'); } });
     expect(reply).toBe(OWNER_REVIEW_FALLBACK);
-    expect(OWNER_REVIEW_FALLBACK).toBe("Phantom review pick: the read failed; your message is in the Leader's inbox.");
+    expect(OWNER_REVIEW_FALLBACK).toBe('Phantom review pick: the read failed.');
   });
 });
 
