@@ -63,7 +63,11 @@ turn is marked untrusted data like every other retained-envelope bus read.
 
 Presence is an untrusted, five-minute observation per room/topic and member.
 Heartbeats refresh it; `offline` removes it until a later online heartbeat.
-Expired observations disappear. The result is a snapshot, not a membership list,
+Expired observations disappear, and an observation published under a longer
+TTL than the five-minute window never counts — the fold judges the TTL the
+heartbeat was posted with, not the time left on the envelope, so both
+`group presence` and `agents bus channel presence` reach the same verdict.
+The result is a snapshot, not a membership list,
 security decision, delivery guarantee, or proof that a provider is connected;
 `asOf` stamps the instant the fold read the bus, and every page of the fold
 evaluates expiry against that one frozen clock.

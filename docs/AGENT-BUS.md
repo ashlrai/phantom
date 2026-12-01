@@ -720,7 +720,8 @@ presence <room> <topic>` the transcript's own docs pointed at: it folds
 every live heartbeat under `group:<name>:*` (or the one `--topic`) with
 the same rules `groupPresence` applies — latest heartbeat per (topic,
 member) wins, `offline` removes the member until a later `online`,
-observations past the five-minute TTL, malformed addresses and member
+observations whose published TTL exceeds the five-minute window and ones
+already expired never count, malformed addresses and member
 labels outside the member grammar never count — and reports each topic's
 online members with the resolved handle beside the raw label. The fold
 reads the same tolerant whole-store scan `groupPresence` uses — one frozen
