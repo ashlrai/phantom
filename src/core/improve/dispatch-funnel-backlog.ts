@@ -33,6 +33,10 @@
  *    emits only after DISPATCH_FUNNEL_RECURRING distinct in-window
  *    ticks recorded it — the fleet's RECURRING_FAILURES convention the
  *    sibling feeds apply, so one bad tick never queues a session.
+ *    Ticks stamped dryRun:true — `phm daemon start --dry-run`
+ *    simulations that persist with simulated funnel summaries — are
+ *    excluded before any tally: a manual plan check is not fleet
+ *    cadence evidence.
  *  - Recorded evidence only. A counter emits a cell only when the
  *    writer actually recorded a positive value; absent summary objects
  *    and absent fields are unknown-or-clean, never zero-evidence. The
@@ -194,6 +198,8 @@ export interface DispatchFunnelFold {
   ticks: number;
   /** Ticks dropped for a missing/unparseable/out-of-window timestamp. */
   skippedTicks: number;
+  /** In-window ticks excluded as dry-run simulations (the writer stamps dryRun on them). */
+  dryRunTicks: number;
   /** Ticks carrying a parseable proposalProduction summary. */
   productionObserved: number;
   /** Ticks carrying a parseable drain summary. */
@@ -218,7 +224,7 @@ export function foldDispatchFunnel(rows: readonly unknown[], now: Date = new Dat
   const windowStartMs = nowMs - windowMs;
   const windowEndMs = nowMs + DISPATCH_FUNNEL_FUTURE_SKEW_MS;
   const fold: DispatchFunnelFold = {
-    ticks: 0, skippedTicks: 0, productionObserved: 0, drainObserved: 0, cells: [],
+    ticks: 0, skippedTicks: 0, dryRunTicks: 0, productionObserved: 0, drainObserved: 0, cells: [],
   };
   const byKey = new Map<string, DispatchFunnelCell>();
 
@@ -241,6 +247,9 @@ export function foldDispatchFunnel(rows: readonly unknown[], now: Date = new Dat
     if (!isRecord(raw) || typeof raw['ts'] !== 'string') { fold.skippedTicks += 1; continue; }
     const tsMs = Date.parse(raw['ts']);
     if (!Number.isFinite(tsMs) || tsMs < windowStartMs || tsMs > windowEndMs) { fold.skippedTicks += 1; continue; }
+    // A --dry-run tick persists with dryRun:true and simulated funnel
+    // summaries; a manual plan check is not fleet cadence evidence.
+    if (raw['dryRun'] === true) { fold.dryRunTicks += 1; continue; }
     const ts = raw['ts'];
     fold.ticks += 1;
 
@@ -374,7 +383,7 @@ function cellPrompt(cell: DispatchFunnelCell, fold: DispatchFunnelFold): string 
   return [
     body,
     '',
-    `The ledger is ${DAEMON_STATE_RELATIVE} under ~/.ashlr; ticks[] is capped at 100 entries. \`phm daemon status --json\` and \`phm fleet status\` render only the LAST tick's proposalProduction/drain fields, so recurrence is invisible there. ${REPRO} Find why the recorded funnel keeps producing this verdict and fix the cause in this repository — an unhandled dispatch rejection path, a skip or production reason that should resolve differently, or a drain lane that keeps starving or oversubscribing. ${NO_CHANGE}`,
+    `The ledger is ${DAEMON_STATE_RELATIVE} under ~/.ashlr; ticks[] is capped at 100 entries. \`phm daemon status --json\` and \`phm fleet status\` render only the LAST tick's proposalProduction/drain fields, so recurrence is invisible there. Ticks carrying dryRun:true are --dry-run simulations and are excluded before any tally${fold.dryRunTicks > 0 ? ` — ${fold.dryRunTicks} in-window simulation tick(s) were dropped` : ''}. ${REPRO} Find why the recorded funnel keeps producing this verdict and fix the cause in this repository — an unhandled dispatch rejection path, a skip or production reason that should resolve differently, or a drain lane that keeps starving or oversubscribing. ${NO_CHANGE}`,
   ].join('\n');
 }
 

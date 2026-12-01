@@ -228,6 +228,7 @@ const AGENT_ACTION_OUTCOMES = new Set<AgentActionOutcome>([
 ]);
 
 const AGENT_ACTION_COUNT_KEYS = new Set([
+  'attemptCapBlocked',
   'available',
   'automatic',
   'backlogItems',

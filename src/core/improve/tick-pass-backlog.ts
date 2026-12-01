@@ -90,7 +90,10 @@
  *    inside TICK_PASS_WINDOW_MS of the clock count, and a cell emits
  *    only after TICK_PASS_RECURRING distinct in-window ticks recorded
  *    it — the fleet's RECURRING_FAILURES convention the sibling feeds
- *    apply, so one bad pass never queues a session.
+ *    apply, so one bad pass never queues a session. Ticks stamped
+ *    dryRun:true — `phm daemon start --dry-run` simulations that
+ *    persist with simulated pass summaries — are excluded before any
+ *    tally: a manual plan check is not fleet cadence evidence.
  *  - Recorded evidence only. A counter emits a cell only when the
  *    writer actually recorded a positive value; absent summary objects
  *    and absent fields are unknown-or-clean, never zero-evidence. The
@@ -225,6 +228,8 @@ export interface TickPassFold {
   ticks: number;
   /** Ticks dropped for a missing/unparseable/out-of-window timestamp. */
   skippedTicks: number;
+  /** In-window ticks excluded as dry-run simulations (the writer stamps dryRun on them). */
+  dryRunTicks: number;
   /** Ticks carrying a parseable autoMerge summary (the writer omits it when every counter is zero). */
   autoMergeObserved: number;
   /** Ticks carrying a parseable remoteHandoff summary. */
@@ -251,7 +256,7 @@ export function foldTickPass(rows: readonly unknown[], now: Date = new Date(), w
   const windowStartMs = nowMs - windowMs;
   const windowEndMs = nowMs + TICK_PASS_FUTURE_SKEW_MS;
   const fold: TickPassFold = {
-    ticks: 0, skippedTicks: 0, autoMergeObserved: 0, handoffObserved: 0, directionObserved: 0, cells: [],
+    ticks: 0, skippedTicks: 0, dryRunTicks: 0, autoMergeObserved: 0, handoffObserved: 0, directionObserved: 0, cells: [],
   };
   const byKey = new Map<string, TickPassCell>();
 
@@ -281,6 +286,9 @@ export function foldTickPass(rows: readonly unknown[], now: Date = new Date(), w
     if (!isRecord(raw) || typeof raw['ts'] !== 'string') { fold.skippedTicks += 1; continue; }
     const tsMs = Date.parse(raw['ts']);
     if (!Number.isFinite(tsMs) || tsMs < windowStartMs || tsMs > windowEndMs) { fold.skippedTicks += 1; continue; }
+    // A --dry-run tick persists with dryRun:true and simulated pass
+    // summaries; a manual plan check is not fleet cadence evidence.
+    if (raw['dryRun'] === true) { fold.dryRunTicks += 1; continue; }
     const ts = raw['ts'];
     fold.ticks += 1;
 
@@ -418,7 +426,7 @@ function cellPrompt(cell: TickPassCell, fold: TickPassFold): string {
   return [
     body,
     '',
-    `The ledger is ${DAEMON_STATE_RELATIVE} under ~/.ashlr; ticks[] is capped at 100 entries. \`phm daemon status --json\` shows only the LAST tick's autoMerge/remoteHandoff/direction fields, so recurrence is invisible there. ${REPRO} Find why the recorded pass keeps producing this verdict and fix the cause in this repository — a saturated judge or verify budget, a proposal producer minting work the gates discard, failing gh reads on the handoff path, or a resource strategy that keeps restricting dispatch. ${NO_CHANGE}`,
+    `The ledger is ${DAEMON_STATE_RELATIVE} under ~/.ashlr; ticks[] is capped at 100 entries. \`phm daemon status --json\` shows only the LAST tick's autoMerge/remoteHandoff/direction fields, so recurrence is invisible there. Ticks carrying dryRun:true are --dry-run simulations and are excluded before any tally${fold.dryRunTicks > 0 ? ` — ${fold.dryRunTicks} in-window simulation tick(s) were dropped` : ''}. ${REPRO} Find why the recorded pass keeps producing this verdict and fix the cause in this repository — a saturated judge or verify budget, a proposal producer minting work the gates discard, failing gh reads on the handoff path, or a resource strategy that keeps restricting dispatch. ${NO_CHANGE}`,
   ].join('\n');
 }
 
