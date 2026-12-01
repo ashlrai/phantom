@@ -817,7 +817,6 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
     // this session; a temporary one releases plainly and stays retryable.
     lines.push('',
       `Run: phm node renew ${lease}`,
-      `Keep it alive while you work: phm node renew ${lease} --watch`,
       `Done? Run: phm node complete ${lease} --result <text>`,
       `Cannot run it? Run: phm node release ${lease} (add --decline if this node can never run it)`);
     if (hasWork) lines.push(`Work taking over 30 seconds? Keep the lease and this session alive in a spare terminal: phm node renew ${lease} --watch`);

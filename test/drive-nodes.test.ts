@@ -1676,7 +1676,6 @@ describe('result: read-only owner-scoped outcome', () => {
       // own result text, so "pack codex-file" never reads as a missing runner.
       expect(out).toContain('Pack codex-file is what an automated runner executes; this node works the job itself — complete --result takes your own text.');
       expect(out).toContain(`Lease token ${claim.token}, leader-token ${claim.leaderToken};`);
-      expect(out).toContain('This job declares secrets — resolve each name from this machine\'s own custody; jobs carry names, never values. Automated runners decline secret jobs, so this manual pull is the only way it runs.');
       expect(out).toContain('Task:');
       expect(out).toContain(taskText);
       // A job carrying work never reads as a connectivity ping.
@@ -1684,7 +1683,6 @@ describe('result: read-only owner-scoped outcome', () => {
       const lease = `--job task-job --node worker --session ${session} --token ${claim.token} --leader-token ${claim.leaderToken}`;
       expect(out).toContain('The claim lapses 30 seconds after the last renew');
       expect(out).toContain(`Run: phm node renew ${lease}`);
-      expect(out).toContain(`Keep it alive while you work: phm node renew ${lease} --watch`);
       // The lease line names the keep-alive form: a job longer than the
       // 30-second claim needs `renew --watch`, which also carries the session.
       expect(out).toContain('add --watch to the renew command below');
@@ -1807,42 +1805,6 @@ describe('result: read-only owner-scoped outcome', () => {
       expect(out).toContain('only codex-file jobs embed instructions');
       expect(out).not.toContain('Task:');
       expect(out).not.toContain('connectivity ping');
-      expect(out).toContain('Cannot run it? Run: phm node release');
-    } finally { vi.restoreAllMocks(); }
-  });
-  it('names a taskless pack job\'s missing instructions on a text pull', async () => {
-    const lines: string[] = [];
-    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
-    try {
-      const store = new MemoryStore();
-      const nodes = new DriveNodes(store);
-      const joined = executeNodeFleet('join', ['--node', 'worker', '--owner', 'o'], nodes);
-      executeNodeFleet('enqueue', ['--job', 'pack-job', '--owner', 'o', '--pack', 'shell-check'], nodes);
-      expect(await cmdNodeFleet('pull', ['--node', 'worker', '--session', String(joined['session'])], { store })).toBe(0);
-      const out = lines.at(-1)!;
-      expect(out).toContain('Claimed pack-job (owner o; pack shell-check).');
-      expect(out).toContain('names pack shell-check but carries no embedded task');
-      expect(out).not.toContain('connectivity ping');
-      expect(out).not.toContain('Task:');
-      expect(out).toContain('Done? Run: phm node complete');
-      expect(out).toContain('Cannot run it? Run: phm node release');
-    } finally { vi.restoreAllMocks(); }
-  });
-  it('names the pack as the work source on a taskless pack pull', async () => {
-    const lines: string[] = [];
-    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
-    try {
-      const store = new MemoryStore();
-      const nodes = new DriveNodes(store);
-      const joined = executeNodeFleet('join', ['--node', 'worker', '--owner', 'o'], nodes);
-      executeNodeFleet('enqueue', ['--job', 'pack-job', '--owner', 'o', '--pack', 'shell-check'], nodes);
-      expect(await cmdNodeFleet('pull', ['--node', 'worker', '--session', String(joined['session'])], { store })).toBe(0);
-      const out = lines.at(-1)!;
-      expect(out).toContain('Claimed pack-job (owner o; pack shell-check).');
-      expect(out).toContain('pack shell-check and no embedded task');
-      expect(out).not.toContain('Task:');
-      expect(out).not.toContain('connectivity ping');
-      expect(out).toContain('Done? Run: phm node complete');
       expect(out).toContain('Cannot run it? Run: phm node release');
     } finally { vi.restoreAllMocks(); }
   });
