@@ -87,12 +87,11 @@
  *    manifests and the task_outcome/batch_claim rows in
  *    metrics/jobs.jsonl that carry the same outcomes — and keep
  *    host-level causes named as evidence.
- *  - Dedup is downstream. The item id hashes the lane identity —
+ *  - Dedup is downstream. The item id is the validated lane identity —
  *    never counts, sizes or timestamps — so a refresh re-derives the
  *    same id while the lane stays pinned and adverse, and a recovered
  *    lane simply stops re-adding.
  */
-import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
@@ -401,7 +400,7 @@ export async function batchTuningBacklogItems(opts: BatchTuningItemsOptions): Pr
     const limit = Math.min(Math.max(1, opts.limit ?? BATCH_TUNING_MAX_ITEMS), BATCH_TUNING_ITEM_HARD_MAX);
     const items: CloudBacklogItem[] = [];
     for (const cell of cells.slice(0, limit)) {
-      const id = `fleet-batch-tuning-${createHash('sha256').update(`batch-tuning:${cell.lane}`).digest('hex').slice(0, 16)}`;
+      const id = `fleet-batch-tuning-${cell.lane}`;
       items.push({
         id,
         title: `Batch tuner pinned lane '${cell.lane}' at minimum size on repeated adverse outcomes`.slice(0, MAX_TITLE_CHARS),

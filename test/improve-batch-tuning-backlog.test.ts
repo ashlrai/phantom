@@ -204,7 +204,7 @@ describe('batchTuningBacklogItems', () => {
     expect(items).toHaveLength(1);
     const item = items[0]!;
     expect(item).toMatchObject({ priority: 3, repo: 'ashlrai/phantom', area: 'batch-tuning' });
-    expect(item.id).toMatch(/^fleet-batch-tuning-[0-9a-f]{16}$/);
+    expect(item.id).toBe('fleet-batch-tuning-claude');
     expect(validBacklogItem(item)).not.toBeNull();
     expect(item.title).toContain("'claude'");
     expect(item.prompt).toContain('batch-tuning.json');
