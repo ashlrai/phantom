@@ -804,6 +804,48 @@ always master-observed shared-baseline groups that queue a master
 fix, and like the other non-test identities they can never resolve
 through a vitest pass line.
 
+ci.yml's native-platform lanes get the same step attribution for their
+two repo-script gates. The `Clean disposable native launchd fixture`
+step (`node scripts/cleanup-launchd-test.mjs`, `if: always()` on the
+macos-latest shared-queue shard and the mac-general/mac-isolated jobs)
+refuses with plain `error.message` lines -- a missing `RUNNER_TEMP`, a
+malformed cleanup manifest, a `launchctl print` that fails the
+exact-ownership check or cannot prove the service absent -- and the
+`Test native path and lifecycle authority` step (`node
+scripts/test-native-path-lifecycle.mjs -- <files> -t <selector>` on the
+windows portability 1/3 shard) exits 2 on an invalid manifest, 124 on
+its aggregate hard-runtime cap or 1 on a spawn error. No vitest FAIL,
+TAP `not ok`, typecheck or report shape names these wrapper-level
+failures, so a broken cleanup contract or a drifted manifest on master
+used to mark `masterKnown` false and leave every open PR
+freshness-unknown. The analyzer tracks the same `##[group]Run` step
+boundaries, but the scripts live under `scripts/` rather than
+`.github/scripts/`, so they get their own table: the cleanup step is a
+bare no-argument invocation and anchors exactly, while the lifecycle
+step's file list and `-t` selector vary with the suite so its match
+anchors on the script path; every script line must invoke the same
+gate, and mixed scripts, other commands, `uses:` actions, cancelled
+and passing steps stay unattributed. The lifecycle wrapper propagates
+its inner `test-ci` runs' exits, so a vitest `FAIL`, suite `FAIL`, TAP
+`not ok` or `[test-ci]`/`[test-ci:sharded]` verdict in the step's own
+output suppresses the wrapper group -- the dot reporter still prints
+`FAIL <file> > <name>` summary lines -- while a wrapper verdict with
+no owned shape groups under the script. Failures group under
+`scripts/cleanup-launchd-test.mjs > (launchd-cleanup)` and
+`scripts/test-native-path-lifecycle.mjs > (native-path-lifecycle)`.
+The cleanup script consumes the manifest the m93 launchd integration
+test writes under `RUNNER_TEMP` plus the launchd runtime contract
+`generateServiceDefinition` emits, which its `exactRuntime` check
+verifies against `launchctl print`, so its closed inputs are the
+script, the three ci.yml step definitions, the manifest writer and
+`src/core/daemon/service.ts`; the lifecycle wrapper validates the
+workflow's file list and selector then spawns `scripts/test-ci.mjs`
+per file group, so its inputs are the script, the spawned runner and
+the step definition. Because these jobs never run on `pull_request`
+heads the groups are always master-observed shared-baseline evidence
+that queues a master fix, and like the other non-test identities they
+can never resolve through a vitest pass line.
+
 The weekly release-flow-metrics workflow joins the ci.yml helper gates
 through the same `##[group]Run` step tracking.
 `.github/workflows/release-flow-metrics.yml` runs on the Monday cron

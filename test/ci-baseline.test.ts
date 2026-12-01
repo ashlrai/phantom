@@ -2925,6 +2925,109 @@ describe('CI baseline evidence', () => {
     const singleton = await analyzeCiBaseline('owner/repo', github({ runner: true, count: 1, pass: true, filePass: true }).gh);
     for (const group of singleton.groups) expect(group).toMatchObject({ classification: 'unknown', action: 'unknown' });
   });
+  it('parses native lane script step failures', () => {
+    // ci.yml's native-platform lanes run two repo-script gates whose only
+    // failure output is the script's own error line plus the runner's
+    // step-failure marker: the launchd cleanup fixture step on the macOS
+    // jobs and the native path/lifecycle wrapper on the windows
+    // portability shard.
+    const failures = parseBaselineFailures(fixture('native-lane-shared'), 'owner/repo');
+    expect(failures.map(f => f.testId)).toEqual([
+      'scripts/cleanup-launchd-test.mjs > (launchd-cleanup)',
+      'scripts/test-native-path-lifecycle.mjs > (native-path-lifecycle)',
+    ]);
+    expect(failures[0]).toMatchObject({ file: 'scripts/cleanup-launchd-test.mjs', names: '(launchd-cleanup)' });
+    expect(failures[0]?.excerpt).toContain('refusing cleanup without exact fixture ownership');
+    expect(failures[1]).toMatchObject({ file: 'scripts/test-native-path-lifecycle.mjs', names: '(native-path-lifecycle)' });
+    expect(failures[1]?.excerpt).toContain('aggregate hard-runtime-cap reached after 900000ms');
+    // Timestamped job-log lines parse identically.
+    const stamped = fixture('native-lane-shared').split('\n').map(l => `2026-01-01T00:00:00.0000000Z ${l}`).join('\n');
+    expect(parseBaselineFailures(stamped, 'owner/repo').map(f => f.testId)).toEqual(failures.map(f => f.testId));
+    const step = (script: string[], output: string[], error = '##[error]Process completed with exit code 1.') =>
+      ['##[group]Run ' + script[0], ...script.slice(1), 'shell: /bin/bash -e {0}', '##[endgroup]', ...output, error].join('\n');
+    // Each script's own verdicts group under its identity; env: metadata
+    // inside the block does not disturb attribution, and a step failure
+    // with no script output still groups under the marker.
+    expect(parseBaselineFailures(step(['node scripts/cleanup-launchd-test.mjs'], ['RUNNER_TEMP is required for launchd cleanup'])).map(f => f.testId))
+      .toEqual(['scripts/cleanup-launchd-test.mjs > (launchd-cleanup)']);
+    expect(parseBaselineFailures(step(['node scripts/cleanup-launchd-test.mjs'], ['refusing malformed native launchd cleanup manifest at /tmp/x.json'])).map(f => f.testId))
+      .toEqual(['scripts/cleanup-launchd-test.mjs > (launchd-cleanup)']);
+    expect(parseBaselineFailures(step(['node scripts/test-native-path-lifecycle.mjs -- test/h1.fixture.test.ts -t "relocates homedir"'], ['invalid native path/lifecycle test manifest'], '##[error]Process completed with exit code 2.')).map(f => f.testId))
+      .toEqual(['scripts/test-native-path-lifecycle.mjs > (native-path-lifecycle)']);
+    const env = [
+      '##[group]Run node scripts/cleanup-launchd-test.mjs',
+      'node scripts/cleanup-launchd-test.mjs',
+      'shell: /bin/bash -e {0}',
+      'env:',
+      '  RUNNER_TEMP: /Users/runner/work/_temp',
+      '##[endgroup]',
+      'cleanup could not prove gui/501/ai.ashlr.m93.0123 absent: launchctl print timed out',
+      '##[error]Process completed with exit code 1.',
+    ].join('\n');
+    expect(parseBaselineFailures(env).map(f => f.testId)).toEqual(['scripts/cleanup-launchd-test.mjs > (launchd-cleanup)']);
+    const bare = step(['node scripts/test-native-path-lifecycle.mjs -- test/h1.fixture.test.ts -t "x"'], [], '##[error]Process completed with exit code 124.');
+    expect(parseBaselineFailures(bare).map(f => f.testId)).toEqual(['scripts/test-native-path-lifecycle.mjs > (native-path-lifecycle)']);
+    // A step qualifies only when every script line invokes the same gate
+    // script: trailing commands, the other gate, other scripts, uses:
+    // actions, cancelled and passing steps stay unparsed.
+    for (const bad of [
+      step(['node scripts/cleanup-launchd-test.mjs && npm test'], ['boom']),
+      step(['node scripts/cleanup-launchd-test.mjs extra'], ['boom']),
+      step(['node scripts/cleanup-launchd-test.mjs', 'npm test'], ['boom']),
+      step(['node scripts/cleanup-launchd-test.mjs', 'node scripts/test-native-path-lifecycle.mjs -- test/x.test.ts -t "y"'], ['boom']),
+      step(['node scripts/verify-changed.mjs'], ['boom']),
+      step(['node scripts/other.mjs'], ['boom']),
+      step(['actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'], ['with:', '  persist-credentials: false']),
+      step(['node scripts/cleanup-launchd-test.mjs'], ['RUNNER_TEMP is required for launchd cleanup'], '##[error]The operation was canceled.'),
+      step(['node scripts/cleanup-launchd-test.mjs'], ['cleanup complete'], ''),
+    ]) {
+      expect(parseBaselineFailures(bad), bad.slice(0, 60)).toEqual([]);
+    }
+    // The lifecycle wrapper propagates its inner test-ci exits: a vitest
+    // FAIL, TAP `not ok` or `[test-ci]` verdict in the step's own output
+    // means that parser owns the failure and the wrapper group is
+    // suppressed -- only the owned identity groups.
+    for (const [output, owned] of [
+      [[' FAIL  test/h1.fixture.test.ts > relocates homedir > keeps HOME', 'AssertionError: expected 1 to be 2'], 'test/h1.fixture.test.ts > relocates homedir > keeps HOME'],
+      [['TAP version 13', '# Subtest: relocates homedir keeps HOME', 'not ok 1 - relocates homedir keeps HOME', '  ---', "  type: 'test'", "  location: '/home/runner/work/repo/repo/test/h1.fixture.test.ts:9:1'", "  failureType: 'testCodeFailure'", '  ...', '1..1'], 'test/h1.fixture.test.ts > relocates homedir keeps HOME'],
+      [['[test-ci] idle-timeout after 300000ms without output.'], 'scripts/test-ci.mjs > (test-ci)'],
+      [['[test-ci:sharded] cannot plan balanced shards: empty'], 'scripts/test-ci-sharded.mjs > (test-ci-sharded)'],
+    ] as const) {
+      const log = step(['node scripts/test-native-path-lifecycle.mjs -- test/h1.fixture.test.ts -t "relocates homedir"'], [...output], '##[error]Process completed with exit code 1.');
+      const parsed = parseBaselineFailures(log, 'owner/repo');
+      expect(parsed.map(f => f.testId), output[0]).toContain(owned);
+      expect(parsed.every(f => !f.testId.includes('(native-path-lifecycle)')), output[0]).toBe(true);
+    }
+  });
+  it('groups native lane script failures as master-observed shared-baseline evidence', async () => {
+    // The launchd cleanup and native path/lifecycle steps live in jobs
+    // that exclude pull_request heads, so their failures are always
+    // master-observed groups: a broken cleanup contract or drifted
+    // manifest on master queues a master fix instead of leaving every
+    // open PR unknown.
+    const report = await analyzeCiBaseline('owner/repo', github({ masterFixture: 'native-lane-shared' }).gh);
+    expect(report.freshness.map(p => p.state)).toEqual(['fresh', 'fresh']);
+    expect(report.master.known).toBe(true);
+    const native = report.groups.filter(g => g.file.startsWith('scripts/'));
+    expect(native.map(g => g.testId)).toEqual([
+      'scripts/cleanup-launchd-test.mjs > (launchd-cleanup)',
+      'scripts/test-native-path-lifecycle.mjs > (native-path-lifecycle)',
+    ]);
+    for (const group of native) {
+      expect(group).toMatchObject({ classification: 'shared-baseline', action: 'queue-master-fix', master: 'fail', prs: [], runs: [], unaffectedPrs: [] });
+      expect(group.brief).toContain('master run no open pull request reproduced');
+      expect(group.brief).toContain(group.testId);
+    }
+    // The closed input lists are documentary for master-only evidence:
+    // a PR touching the scripts, the workflow step or the manifest
+    // contract still leaves the group shared-baseline.
+    for (const touched of ['scripts/cleanup-launchd-test.mjs', 'scripts/test-native-path-lifecycle.mjs', '.github/workflows/ci.yml', 'test/m93.daemon-service-launchd-integration.test.ts', 'src/core/daemon/service.ts', 'scripts/test-ci.mjs']) {
+      const caused = await analyzeCiBaseline('owner/repo', github({ masterFixture: 'native-lane-shared', touched }).gh);
+      expect(caused.groups.filter(g => g.file.startsWith('scripts/')).every(g => g.classification === 'shared-baseline' && g.action === 'queue-master-fix'), touched).toBe(true);
+    }
+    // The PR-observed vitest failure keeps its richer evidence group.
+    expect(report.groups.find(g => g.file === 'test/example.test.ts')).toMatchObject({ prs: [1, 2] });
+  });
   it('parses companion-smoke FAIL rows as gate failures', () => {
     // The scheduled companion-smoke workflow prints one
     // `<mark> <check-id>: <detail>` row per companion seam -- ok, warn,
