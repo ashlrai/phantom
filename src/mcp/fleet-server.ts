@@ -142,7 +142,7 @@ import { BUS_WORK_FEED_CONTAINS_MAX } from '../core/agents/bus-work-feed-read.js
 import { PROVIDERS, WORK_RESULT_OUTCOMES, WORK_STATUSES, WORK_TIERS, type WorkResultOutcome } from '../core/agents/bus-v2-schema.js';
 import { COORDINATION_ORIGINS } from '../core/agents/claim-store.js';
 import { BUS_CLAIMS_LIST_LIMIT_MAX } from '../core/agents/bus-claims.js';
-import { HANDOFF_SIGNAL_KINDS } from '../core/agents/session-handoff-schema.js';
+import { HANDOFF_SIGNAL_KINDS, handoffTier } from '../core/agents/session-handoff-schema.js';
 import type { SessionHandoffListFilter } from '../core/agents/session-handoff.js';
 import { UNIFIED_INBOX_CONTAINS_MAX, UNIFIED_INBOX_ID_MAX, UNIFIED_INBOX_KINDS, UNIFIED_INBOX_PRIORITIES, UNIFIED_INBOX_SOURCES } from '../core/comms/unified-inbox.js';
 import { BUS_PRIORITIES, type BusPriority } from '../core/fleet/bus-envelope.js';
@@ -1245,6 +1245,9 @@ export function createFleetServer(readers: FleetReaders = { status: readFleetSta
         signal: { type: 'string', enum: [...HANDOFF_SIGNAL_KINDS], description: 'Keep only checkpoints whose latest signal kind is this — checkpoint, rate-limit, quota-exhausted, budget or completed.' },
         pressure: { type: 'boolean', description: 'Keep only checkpoints whose latest signal asks for failover (true) or does not (false) — the same handoffPressure verdict planSessionFailover applies.' },
         capabilities: { type: 'array', items: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$' }, maxItems: 32, description: 'Keep only checkpoints a candidate holding this capability set could resume — every declared need must be covered, the same admission rule planSessionResume applies; an empty list keeps only checkpoints that declare no needs.' },
+        model: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$', description: 'Keep only checkpoints whose recorded model id strictly equals this — the draft\'s own model field, provenance for which model wrote the checkpoint.' },
+        tier: { type: 'string', enum: [...handoffTier.options], description: 'Keep only checkpoints whose recorded minimum tier strictly equals this — the entry\'s minTier field, the floor planSessionResume enforces on a candidate\'s tier.' },
+        needs: { type: 'array', items: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$' }, maxItems: 32, description: 'Keep only checkpoints that declare every listed capability need — the dual of capabilities: that filter asks what a candidate could take, this one asks which checkpoints a capability is blocking; an empty list narrows nothing.' },
         since: { type: 'string', description: 'Keep only checkpoints whose latest revision time is at or after the cutoff: 15m, 2h, 1d, epoch ms or an ISO time.' },
         before: { type: 'string', description: 'Keep only checkpoints whose latest revision time is strictly before the cutoff: 15m, 2h, 1d, epoch ms or an ISO time — the exclusive upper bound composing with since into one [since, before) window.' },
       }, additionalProperties: false },

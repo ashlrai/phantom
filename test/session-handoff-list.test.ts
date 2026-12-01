@@ -205,6 +205,33 @@ describe('listSessionHandoffs read filters', () => {
     expect(jobs({ capabilities: ['typescript'], state: 'open' })).toEqual(['no-needs', 'ts-only']);
   });
 
+  it('filters by the recorded model, minimum tier and declared needs', () => {
+    const runs = runsDir(tmpdir_());
+    writeJournal(runs, 'model-a-work', [journalRecord('model-a-work')]);
+    writeJournal(runs, 'model-b-fast', [journalRecord('model-b-fast',
+      { model: 'model-b', minTier: 'fast', needs: [] })]);
+    writeJournal(runs, 'model-a-frontier', [journalRecord('model-a-frontier',
+      { minTier: 'frontier', needs: ['typescript', 'rust'] })]);
+    const jobs = (filter: Parameters<typeof listSessionHandoffs>[1]) =>
+      listSessionHandoffs(runs, filter).handoffs!.map(entry => entry.job);
+    // Every entry shares one `at`, so the newest-first order falls to job id.
+    expect(jobs({ model: 'model-a' })).toEqual(['model-a-frontier', 'model-a-work']);
+    expect(jobs({ model: 'model-b' })).toEqual(['model-b-fast']);
+    expect(jobs({ model: 'model-c' })).toEqual([]);
+    expect(jobs({ tier: 'work' })).toEqual(['model-a-work']);
+    expect(jobs({ tier: 'frontier' })).toEqual(['model-a-frontier']);
+    expect(jobs({ tier: 'fast' })).toEqual(['model-b-fast']);
+    // needs keeps checkpoints declaring EVERY listed need — the dual of
+    // capabilities, which keeps checkpoints a candidate's set could cover.
+    expect(jobs({ needs: ['typescript'] })).toEqual(['model-a-frontier', 'model-a-work']);
+    expect(jobs({ needs: ['rust'] })).toEqual(['model-a-frontier']);
+    expect(jobs({ needs: ['typescript', 'rust'] })).toEqual(['model-a-frontier']);
+    expect(jobs({ needs: [] })).toEqual(['model-a-frontier', 'model-a-work', 'model-b-fast']);
+    expect(jobs({ capabilities: ['typescript'] })).toEqual(['model-a-work', 'model-b-fast']);
+    expect(jobs({ model: 'model-a', tier: 'frontier' })).toEqual(['model-a-frontier']);
+    expect(jobs({ needs: ['rust'], state: 'open' })).toEqual(['model-a-frontier']);
+  });
+
   it('narrows unreadable by job only — other fields are unprovable for a journal that cannot be read', () => {
     const runs = filteredRuns();
     expect(listSessionHandoffs(runs, { job: 'bad' })).toMatchObject({ handoffs: [], unreadable: ['bad'] });
@@ -228,10 +255,19 @@ describe('listSessionHandoffs read filters', () => {
       .toEqual({ ok: true, filter: { capabilities: ['a', 'b'] } });
     expect(parseSessionHandoffListArgs({ capabilities: [] }))
       .toEqual({ ok: true, filter: { capabilities: [] } });
+    expect(parseSessionHandoffListArgs({ model: 'model-a', tier: 'work', needs: ['typescript', 'rust'] }))
+      .toEqual({ ok: true, filter: { model: 'model-a', tier: 'work', needs: ['typescript', 'rust'] } });
+    expect(parseSessionHandoffListArgs({ needs: 'typescript' }))
+      .toEqual({ ok: true, filter: { needs: ['typescript'] } });
+    expect(parseSessionHandoffListArgs({ needs: ['a', 'a'] }))
+      .toEqual({ ok: true, filter: { needs: ['a'] } });
     for (const bad of [{ bogus: 1 }, { state: 'x' }, { job: 'a b' }, { lane: 3 }, { repo: 'x' },
       { signal: 'x' }, { pressure: 1 }, { since: 'soon' }, { before: null },
       { capabilities: 3 }, { capabilities: {} }, { capabilities: [3] }, { capabilities: ['bad id!'] },
-      { capabilities: ['x'.repeat(97)] }, { capabilities: Array.from({ length: 33 }, (_, i) => `c${i}`) }]) {
+      { capabilities: ['x'.repeat(97)] }, { capabilities: Array.from({ length: 33 }, (_, i) => `c${i}`) },
+      { model: 3 }, { model: 'bad id!' }, { model: 'x'.repeat(129) }, { tier: 'x' }, { tier: 3 },
+      { needs: 3 }, { needs: {} }, { needs: [3] }, { needs: ['bad id!'] },
+      { needs: Array.from({ length: 33 }, (_, i) => `c${i}`) }]) {
       expect(parseSessionHandoffListArgs(bad).ok).toBe(false);
     }
   });
@@ -263,6 +299,23 @@ it('serves the list filters through the checkpoint handoff CLI', async () => {
   expect(await cmdSessionHandoff(['list', '--state', 'open', runs, '--json'])).toBe(0);
   expect(JSON.parse(printed.at(-1)!).handoffs.map((entry: { job: string }) => entry.job))
     .toEqual(['open-job', 'rust-job']);
+  writeJournal(runs, 'fast-job', [journalRecord('fast-job', { model: 'model-b', minTier: 'fast', needs: [] })]);
+  expect(await cmdSessionHandoff(['list', runs, '--model', 'model-b', '--json'])).toBe(0);
+  expect(JSON.parse(printed.at(-1)!).handoffs.map((entry: { job: string }) => entry.job))
+    .toEqual(['fast-job']);
+  expect(await cmdSessionHandoff(['list', runs, '--tier', 'fast', '--json'])).toBe(0);
+  expect(JSON.parse(printed.at(-1)!).handoffs.map((entry: { job: string }) => entry.job))
+    .toEqual(['fast-job']);
+  expect(await cmdSessionHandoff(['list', runs, '--needs', 'rust', '--json'])).toBe(0);
+  expect(JSON.parse(printed.at(-1)!).handoffs.map((entry: { job: string }) => entry.job))
+    .toEqual(['rust-job']);
+  expect(await cmdSessionHandoff(['list', runs, '--needs', 'typescript', '--needs', 'rust', '--json'])).toBe(0);
+  expect(JSON.parse(printed.at(-1)!).handoffs.map((entry: { job: string }) => entry.job))
+    .toEqual(['rust-job']);
+  expect(await cmdSessionHandoff(['list', runs, '--tier', 'bogus'])).toBe(2);
+  expect(await cmdSessionHandoff(['list', runs, '--model'])).toBe(2);
+  expect(await cmdSessionHandoff(['list', runs, '--needs'])).toBe(2);
+  expect(await cmdSessionHandoff(['list', runs, '--needs', 'bad id!'])).toBe(2);
 });
 
 describe('fleet_session_handoffs MCP tool', () => {
@@ -274,10 +327,17 @@ describe('fleet_session_handoffs MCP tool', () => {
         pressure: true, capabilities: ['typescript'], since: expect.any(Number), before: expect.any(Number) });
     expect(parseFleetSessionHandoffsArgs({ capabilities: 'typescript' }))
       .toEqual({ capabilities: ['typescript'] });
+    expect(parseFleetSessionHandoffsArgs({ model: 'model-a', tier: 'work', needs: ['typescript'] }))
+      .toEqual({ model: 'model-a', tier: 'work', needs: ['typescript'] });
+    expect(parseFleetSessionHandoffsArgs({ needs: 'typescript' }))
+      .toEqual({ needs: ['typescript'] });
     for (const bad of [{ runs: '/x' }, { limit: 1 }, { state: 'bogus' }, { job: 'bad job!' },
       { lane: 'bad lane!' }, { repo: 'no-slash' }, { signal: 'bogus' }, { pressure: 'yes' },
       { since: 'not-a-time' }, { before: 'also-not' }, { capabilities: 3 }, { capabilities: [3] },
-      { capabilities: ['bad id!'] }, { capabilities: Array.from({ length: 33 }, (_, i) => `c${i}`) }]) {
+      { capabilities: ['bad id!'] }, { capabilities: Array.from({ length: 33 }, (_, i) => `c${i}`) },
+      { model: 3 }, { model: 'bad id!' }, { tier: 'bogus' }, { tier: 3 },
+      { needs: 3 }, { needs: [3] }, { needs: ['bad id!'] },
+      { needs: Array.from({ length: 33 }, (_, i) => `c${i}`) }]) {
       expect(parseFleetSessionHandoffsArgs(bad)).toBeNull();
     }
   });

@@ -94,6 +94,18 @@ export interface SessionHandoffListFilter {
    * declared need must be covered, the same admission rule `planSessionResume` applies.
    * An empty set keeps only checkpoints that declare no needs. */
   capabilities?: readonly string[];
+  /** Keep only checkpoints whose recorded model id strictly equals this — the
+   * draft's own `model` field, provenance for which model wrote the checkpoint. */
+  model?: string;
+  /** Keep only checkpoints whose recorded minimum tier strictly equals this —
+   * the entry's `minTier` field, the floor `planSessionResume` enforces on a
+   * candidate's tier. */
+  tier?: HandoffDraft['minTier'];
+  /** Keep only checkpoints that declare every listed capability need — the
+   * dual of `capabilities`: that filter asks what a candidate could take,
+   * this one asks which checkpoints a capability is blocking. An empty set
+   * narrows nothing. */
+  needs?: readonly string[];
   /** Keep only checkpoints whose latest revision `at` is at or after this epoch-ms cutoff. */
   since?: number;
   /** Keep only checkpoints whose latest revision `at` is strictly before this epoch-ms cutoff — the exclusive upper bound composing with `since` into one [since, before) window. */
@@ -102,7 +114,7 @@ export interface SessionHandoffListFilter {
 
 /** Every filter key `parseSessionHandoffListArgs` accepts. */
 export const SESSION_HANDOFF_LIST_FILTER_KEYS = [
-  'state', 'job', 'lane', 'repo', 'signal', 'pressure', 'capabilities', 'since', 'before',
+  'state', 'job', 'lane', 'repo', 'signal', 'pressure', 'capabilities', 'model', 'tier', 'needs', 'since', 'before',
 ] as const;
 
 /** The owner/name slug rule `handoffDraftSchema.repo` enforces, shared by the filter's `repo` value. */
@@ -121,7 +133,10 @@ export type SessionHandoffListArgsResult =
  * `signal` one of the wire union's kinds, `pressure` a boolean,
  * `capabilities` a capability id or list of them (a checkpoint matches when
  * every need it declares is covered — the `planSessionResume` admission rule),
- * and `since`/`before` the shared `parseSince` grammar resolved against
+ * `model` the recorded model id grammar, `tier` one of the wire union's tier
+ * values matched against the entry's recorded `minTier`, `needs` a capability
+ * id or list of them (a checkpoint matches when it declares every listed
+ * need), and `since`/`before` the shared `parseSince` grammar resolved against
  * `options.now` into epoch-ms cutoffs on each entry's `at`. Unknown keys and
  * malformed values are usage errors, never a silently empty index.
  */
@@ -182,6 +197,36 @@ export function parseSessionHandoffListArgs(
     }
     filter.capabilities = [...seen];
   }
+  const model = args.model;
+  if (model !== undefined) {
+    if (typeof model !== 'string' || !handoffModel.safeParse(model).success) {
+      return { ok: false, error: 'model takes a handoff model id.' };
+    }
+    filter.model = model;
+  }
+  const tier = args.tier;
+  if (tier !== undefined) {
+    if (typeof tier !== 'string' || !(handoffTier.options as readonly string[]).includes(tier)) {
+      return { ok: false, error: `tier takes one of ${handoffTier.options.join(', ')}.` };
+    }
+    filter.tier = tier as HandoffDraft['minTier'];
+  }
+  const needs = args.needs;
+  if (needs !== undefined) {
+    const items = typeof needs === 'string' ? [needs]
+      : Array.isArray(needs) ? needs : null;
+    if (items === null || items.length > 32) {
+      return { ok: false, error: 'needs takes up to 32 capability ids.' };
+    }
+    const seenNeeds = new Set<string>();
+    for (const item of items) {
+      if (typeof item !== 'string' || !handoffId.safeParse(item).success) {
+        return { ok: false, error: 'needs takes up to 32 capability ids.' };
+      }
+      seenNeeds.add(item);
+    }
+    filter.needs = [...seenNeeds];
+  }
   for (const key of ['since', 'before'] as const) {
     const value = args[key];
     if (value === undefined) continue;
@@ -206,6 +251,10 @@ function sessionHandoffEntryMatches(entry: SessionHandoffListEntry, filter: Sess
   if (filter.pressure !== undefined && handoffPressure(entry.signal) !== filter.pressure) return false;
   const capabilities = filter.capabilities;
   if (capabilities !== undefined && !entry.needs.every(need => capabilities.includes(need))) return false;
+  if (filter.model !== undefined && entry.model !== filter.model) return false;
+  if (filter.tier !== undefined && entry.minTier !== filter.tier) return false;
+  const needs = filter.needs;
+  if (needs !== undefined && !needs.every(need => entry.needs.includes(need))) return false;
   if (filter.since !== undefined || filter.before !== undefined) {
     const at = Date.parse(entry.at);
     if (!Number.isFinite(at)) return false;
