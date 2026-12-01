@@ -51,11 +51,11 @@ it.each(['posted', 'duplicate'] as const)('reopens a failed ingress and %s retry
   expect(result.rows.map(r => [r.messageTs, r.ingress, r.outcome, r.replyTs])).toEqual([
     [target, 'failed', 'bus-failed', targetReply],
     [target, bus, 'answered', targetReply],
-    ['1700000002.000000', 'unknown', 'unanswered', undefined],
+    ['1700000002.000000', 'unknown', 'uncertain', undefined],
     [sibling, 'posted', 'answered', siblingReply],
-    ['1700000003.000000', 'posted', 'unanswered', undefined],
+    ['1700000003.000000', 'posted', 'uncertain', undefined],
   ]);
-  expect(result.counts).toEqual({ total: 5, answered: 2, uncertain: 0, busFailed: 1, unanswered: 2 });
+  expect(result.counts).toEqual({ total: 5, answered: 2, uncertain: 2, busFailed: 1, unanswered: 0 });
   expect(read()).toEqual(result);
   expect([readFileSync(journalPath), readFileSync(storePath)]).toEqual(before);
   // These fields describe the local evidence snapshot, not live ownership or execution.
@@ -65,7 +65,7 @@ it.each(['posted', 'duplicate'] as const)('reopens a failed ingress and %s retry
   rmSync(storePath);
   const missing = read();
   expect(missing.sources).toEqual({ journal: 'ok', sends: 'missing' });
-  expect(missing.counts).toEqual({ total: 5, answered: 0, uncertain: 0, busFailed: 1, unanswered: 4 });
+  expect(missing.counts).toEqual({ total: 5, answered: 0, uncertain: 2, busFailed: 1, unanswered: 2 });
   expect(missing.rows.every(r => r.replyTs === undefined)).toBe(true);
   expect(read()).toEqual(missing);
   expect(readFileSync(journalPath)).toEqual(before[0]);
