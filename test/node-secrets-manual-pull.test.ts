@@ -63,7 +63,7 @@ describe('plan/status secrets-job manual-pull note', () => {
       expect(await cmdNodeFleet('status', ['--owner', 'acme'],
         { store, phmVersion: version, cliBinaryDeps: none })).toBe(0);
       const status = lines.at(-1)!;
-      expect(status).toContain(`job secy pending (${NOTE})`);
+      expect(status).toContain(`job secy pending secrets=DEPLOY_KEY (${NOTE})`);
       expect(status).toContain('job plain pending');
       expect(status).not.toContain('job plain pending (secrets');
     } finally { vi.restoreAllMocks(); }
@@ -110,7 +110,7 @@ describe('plan/status secrets-job manual-pull note', () => {
       now += 31_000;
       expect(await cmdNodeFleet('status', ['--owner', 'acme'], deps)).toBe(0);
       const lapsed = lines.at(-1)!;
-      expect(lapsed).toContain(`job secy2 running (no live claim) (${NOTE}) — No live node belongs to owner 'acme'`);
+      expect(lapsed).toContain(`job secy2 running (no live claim) secrets=DEPLOY_KEY (${NOTE}) — No live node belongs to owner 'acme'`);
     } finally { vi.restoreAllMocks(); }
   });
 

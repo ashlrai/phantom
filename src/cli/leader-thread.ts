@@ -18,8 +18,8 @@ export function leaderThreadLine(entry: LeaderThreadEntry): string {
 }
 
 /** The same lines the plain read prints: one entry per `leaderThreadLine`
- * call (its own newline inside), the empty-window note or the unreadable
- * source notes. The frame flattens each to one row. */
+ * call (its own newline inside), unreadable-source notes, and coverage
+ * notes only when the read hides something. The frame flattens each to one row. */
 function leaderThreadLines(read: LeaderThreadRead, raw: string | undefined, beforeRaw: string | undefined): string[] {
   const lines: string[] = [];
   if (read.thread.length === 0) {
@@ -30,6 +30,15 @@ function leaderThreadLines(read: LeaderThreadRead, raw: string | undefined, befo
   }
   for (const entry of read.thread) lines.push(leaderThreadLine(entry));
   for (const [name, state] of Object.entries(read.sources)) if (state === 'unknown') lines.push(`(${name} could not be read)`);
+  // Coverage is stated only when it hides something: journal tails the
+  // 256 KiB bound cut, or entries the --limit slice dropped — a fully
+  // shown window adds nothing a reader can act on.
+  if (read.windowed !== undefined && read.windowed.length > 0) {
+    lines.push(`(windowed: ${read.windowed.join(', ')} journal${read.windowed.length === 1 ? '' : 's'} tail-truncated — older entries may be unobserved)`);
+  }
+  if (read.matched !== undefined && read.omitted !== undefined) {
+    lines.push(`matched=${read.matched} omitted=${read.omitted}`);
+  }
   return lines;
 }
 

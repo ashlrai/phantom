@@ -22,7 +22,7 @@ export function NodesPanel() {
   usePollWhileVisible(refetch, 15_000);
   const snap = query.data;
   return (
-    <details className={panel.panel} open data-state-key="fleet-dashboard-nodes">
+    <details className={panel.panel} data-state-key="fleet-dashboard-nodes">
       <summary className={panel.panelHeader}>
         <span className={panel.panelTitle}>Nodes{snap ? ` (${snap.nodes.length})` : ''}</span>
         {snap ? <span className={styles.leaderNote}>{snap.leaderId ? `Leader: ${snap.leaderId}` : 'No live leader lease'}</span> : null}

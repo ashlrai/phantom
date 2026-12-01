@@ -267,6 +267,11 @@ describe('buildSessionThread', () => {
     }
     const partial = buildSessionThread(await liveList(), 'RQ-A', { sessionsRead: true, bus: bus([]), owner: inbox([ask]), orders: trace(served, { prompts: 'degraded' }) }, NOW);
     expect([partial.sources.orders, partial.gaps]).toEqual(['available', ['Routing may be incomplete: not every job prompt could be read.']]);
+    // A tail-truncated inbox read is degraded coverage, not a failed read: the
+    // observed order still routes and the thread names the bound as a gap.
+    const tailTruncated = { ...trace(served, { inbox: 'degraded' }), inboxTailTruncated: true as const };
+    const windowed = buildSessionThread(await liveList(), 'RQ-A', { sessionsRead: true, bus: bus([]), owner: inbox([ask]), orders: tailTruncated }, NOW);
+    expect([windowed.sources.orders, windowed.gaps]).toEqual(['available', ['Routing may be incomplete: the order trace covered only the recent inbox tail.']]);
     const notAsked = buildSessionThread(await liveList(), 'RQ-A', { sessionsRead: true, bus: bus([]), owner: inbox([ask]) }, NOW);
     expect([notAsked.messages, notAsked.sources.orders, notAsked.gaps]).toEqual([[], 'none', []]);
   });

@@ -1,5 +1,5 @@
 /** One-shot local coordination; message labels do not authenticate or authorize execution. */
-import { BUS_INBOX_MAX_MESSAGES, BUS_INBOX_MAX_READ, listBusInboxAfter, type BusInboxReceipt } from './bus-inbox.js';
+import { listBusInboxAfter, listBusInboxLive, type BusInboxReceipt } from './bus-inbox.js';
 import { BUS_PRIORITIES, isClaimableWork, type BusPriority } from './bus-envelope.js';
 import { groupAddressTopicOf } from './bus-group.js';
 import { mutateBusWorkClaim, validBusClaimRequest } from './bus-work-claims.js';
@@ -176,57 +176,53 @@ export function claimNextBusWork(request: BusNextRequest): BusNextResult {
   const matchers = claimAddressMatchers(request);
   const channelPrefix = request.channel === undefined ? undefined : `group:${request.channel}:`;
   const candidates: BusInboxReceipt[] = [];
-  let cursor = 0, scanned = 0, finished = false;
-  // An extra page is needed when a full page ends exactly at the high-water mark.
-  for (let page = 0; page <= Math.ceil(BUS_INBOX_MAX_MESSAGES / BUS_INBOX_MAX_READ); page++) {
-    const result = listBusInboxAfter(cursor, BUS_INBOX_MAX_READ, { root: request.root });
-    if (result.status !== 'ok') return { status: result.status };
-    scanned += result.messages.length;
-    if (scanned > BUS_INBOX_MAX_MESSAGES || result.nextCursor < cursor) return { status: 'retryable' };
-    for (const receipt of result.messages) {
-      // The read filters every bus surface shares apply to the claimable set
-      // the same way: `since` is the inclusive receivedAt cutoff, `before` the
-      // exclusive upper bound composing with it into one [since, before)
-      // window, `priority` the exact band, `channel` the raw group:<name>:
-      // to-prefix, `topic` the exact topic component of a well-formed
-      // group:<room>:<topic> address, `from`/`excludeFrom` the sender
-      // identity-label match, `contains` the scrubbed one-line summary and
-      // `id` the exact wire id, `inReplyTo` the body's own reply citation
-      // and `bodyKind` the body's own kind discriminator, `with` the
-      // pairwise exchange the `--to` ref and one peer name — the same
-      // rule `work mine --with`'s next section and every bus read's
-      // `--with` apply, so a filtered claim can
-      // never pick work the matching read would hide, including work newer
-      // than its window. The remaining body-citation filters stay off:
-      // `job`, `thread` and `result` credit only body kinds claimable work
-      // never carries (work.post/work.status/work.result/wake jobIds,
-      // worker-handoff taskIds, note/context thread labels, work.result
-      // outcomes), and the protocol kind/topic pair is fixed by
-      // `isClaimableWork` itself — a protocol envelope claims only as
-      // `task` and its topic must equal the `to` address `--to`/`--channel`/
-      // `--topic` already scope — so they could only ever narrow to
-      // nothing or restate an existing filter.
-      if (matchers.addressedTo(receipt.envelope.to, receipt.envelope.from) && isClaimableWork(receipt.envelope.body) &&
-          (request.id === undefined || receipt.envelope.id === request.id) &&
-          (request.inReplyTo === undefined || busBodyInReplyToMatch(receipt.envelope.body, request.inReplyTo)) &&
-          (request.bodyKind === undefined || busBodyKind(receipt.envelope.body) === request.bodyKind) &&
-          (request.since === undefined || receipt.receivedAt >= request.since) &&
-          (request.before === undefined || receipt.receivedAt < request.before) &&
-          (request.priority === undefined || receipt.envelope.priority === request.priority) &&
-          (channelPrefix === undefined || receipt.envelope.to.startsWith(channelPrefix)) &&
-          (request.topic === undefined || groupAddressTopicOf(receipt.envelope.to) === request.topic) &&
-          (matchers.from === undefined || matchers.from(receipt.envelope.from)) &&
-          (matchers.excludeFrom === undefined || !matchers.excludeFrom(receipt.envelope.from)) &&
-          (matchers.withExchange === undefined || matchers.withExchange(receipt.envelope.to, receipt.envelope.from)) &&
-          (containsNeedle === undefined || busReadContainsMatch(receipt.envelope.body, containsNeedle))) {
-        candidates.push(receipt);
-      }
+  // One strict whole-store read replaces the page walk: the same live
+  // receipts in the same cursor order the paged scan visited — the
+  // candidate set is identical — with a damaged row failing the whole
+  // read the way the strict page did, so a claim never runs against a
+  // store it cannot verify and concurrent-append churn still answers
+  // retryable.
+  const scan = listBusInboxLive({ root: request.root });
+  if (scan.status !== 'ok') return { status: scan.status };
+  for (const receipt of scan.messages) {
+    // The read filters every bus surface shares apply to the claimable set
+    // the same way: `since` is the inclusive receivedAt cutoff, `before` the
+    // exclusive upper bound composing with it into one [since, before)
+    // window, `priority` the exact band, `channel` the raw group:<name>:
+    // to-prefix, `topic` the exact topic component of a well-formed
+    // group:<room>:<topic> address, `from`/`excludeFrom` the sender
+    // identity-label match, `contains` the scrubbed one-line summary and
+    // `id` the exact wire id, `inReplyTo` the body's own reply citation
+    // and `bodyKind` the body's own kind discriminator, `with` the
+    // pairwise exchange the `--to` ref and one peer name — the same
+    // rule `work mine --with`'s next section and every bus read's
+    // `--with` apply, so a filtered claim can
+    // never pick work the matching read would hide, including work newer
+    // than its window. The remaining body-citation filters stay off:
+    // `job`, `thread` and `result` credit only body kinds claimable work
+    // never carries (work.post/work.status/work.result/wake jobIds,
+    // worker-handoff taskIds, note/context thread labels, work.result
+    // outcomes), and the protocol kind/topic pair is fixed by
+    // `isClaimableWork` itself — a protocol envelope claims only as
+    // `task` and its topic must equal the `to` address `--to`/`--channel`/
+    // `--topic` already scope — so they could only ever narrow to
+    // nothing or restate an existing filter.
+    if (matchers.addressedTo(receipt.envelope.to, receipt.envelope.from) && isClaimableWork(receipt.envelope.body) &&
+        (request.id === undefined || receipt.envelope.id === request.id) &&
+        (request.inReplyTo === undefined || busBodyInReplyToMatch(receipt.envelope.body, request.inReplyTo)) &&
+        (request.bodyKind === undefined || busBodyKind(receipt.envelope.body) === request.bodyKind) &&
+        (request.since === undefined || receipt.receivedAt >= request.since) &&
+        (request.before === undefined || receipt.receivedAt < request.before) &&
+        (request.priority === undefined || receipt.envelope.priority === request.priority) &&
+        (channelPrefix === undefined || receipt.envelope.to.startsWith(channelPrefix)) &&
+        (request.topic === undefined || groupAddressTopicOf(receipt.envelope.to) === request.topic) &&
+        (matchers.from === undefined || matchers.from(receipt.envelope.from)) &&
+        (matchers.excludeFrom === undefined || !matchers.excludeFrom(receipt.envelope.from)) &&
+        (matchers.withExchange === undefined || matchers.withExchange(receipt.envelope.to, receipt.envelope.from)) &&
+        (containsNeedle === undefined || busReadContainsMatch(receipt.envelope.body, containsNeedle))) {
+      candidates.push(receipt);
     }
-    if (result.messages.length < BUS_INBOX_MAX_READ) { finished = true; break; }
-    if (result.nextCursor <= cursor) return { status: 'retryable' };
-    cursor = result.nextCursor;
   }
-  if (!finished) return { status: 'retryable' };
   candidates.sort((a, b) => BUS_PRIORITIES.indexOf(a.envelope.priority) - BUS_PRIORITIES.indexOf(b.envelope.priority) || a.cursor - b.cursor);
   let held = 0;
   for (const candidate of candidates) {

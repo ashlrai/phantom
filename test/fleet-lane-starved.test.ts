@@ -438,7 +438,12 @@ describe('lanes read: starved object', () => {
 });
 
 describe('phm fleet starved', () => {
-  const status = JSON.stringify({ admission: { cap: 48, running: 4, reason: null }, lanes: { claude: { running: 0, target: 8, queued: 0, held: false } } });
+  const status = JSON.stringify({
+    schema: 'dispatchd.status.v1',
+    last_tick: new Date().toISOString(),
+    admission: { cap: 48, running: 4, reason: null },
+    lanes: { claude: { running: 0, target: 8, queued: 0, held: false } },
+  });
   const read = readStarved([input(), input({ lane: 'devin', target: 4, ready: 3, held: true })], { claude: minutesAgo(42) }, NOW);
 
   it('prints the line, the waiting count and the typed JSON with a schema id', async () => {

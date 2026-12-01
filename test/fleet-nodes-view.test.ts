@@ -95,6 +95,26 @@ describe('readNodesView', () => {
     expect(view.nodes.find(row => row.name === 'node-a')).toMatchObject({ auth: 'unknown' });
   });
 
+  it('does not count a gh-advertising computer whose login verdict is not ok for gh work', () => {
+    // The router's jobBlockers refuses gh jobs unless the node's live session
+    // reported auth 'ok', so --can-take gh and the placement advice must apply
+    // the same fence: a computer advertising the cap with a missing or
+    // unverified login can never take the job the query asks about.
+    const view = readNodesView(deps(tailnet([peer('node-b', true), peer('node-c', true), peer('node-d', true)]), registry(
+      [node('node-a'),
+       node('node-b', { caps: ['claude', 'gh'], auth: 'ok' }),
+       node('node-c', { session: 2, caps: ['claude', 'gh'], auth: 'missing' }),
+       node('node-d', { session: 3, caps: ['claude', 'gh'], auth: 'unknown' })],
+    )));
+    expect(view.nodes.map(row => [row.name, row.auth])).toEqual([
+      ['node-a', 'unknown'], ['node-b', 'ok'], ['node-c', 'missing'], ['node-d', 'unknown'],
+    ]);
+    expect(nodesThatCanTake(view, 'gh').map(row => row.name)).toEqual(['node-b']);
+    expect(chooseNodeForLane(view, 'gh')).toMatchObject({ node: 'node-b', target: 'remote', reason: 'remote-ready' });
+    // Other caps are unaffected: the same computers still serve non-gh lanes.
+    expect(nodesThatCanTake(view, 'claude').map(row => row.name)).toEqual(['node-a', 'node-b', 'node-c', 'node-d']);
+  });
+
   it('frees slots for claims no live session can still act on', () => {
     const view = readNodesView(deps(tailnet([peer('node-b', true)]), registry(
       [node('node-a', { slots: 1 }), node('node-b', { session: 2, slots: 1 })],
@@ -185,7 +205,22 @@ describe('readNodesView', () => {
       ['laptop', false, 'unknown', 'reachable; Phantom status unknown'],
     ]);
     expect(view.nodes[0]).toMatchObject({ joined: true, joinCommand: null, lanes: ['build', 'gh'], jobsRunning: [], freeSlots: 'unknown' });
-    expect(view.nodes[1]).toMatchObject({ joined: false, joinCommand: null, reachable: true, lanes: 'unknown' });
+    expect(view.nodes[1]).toMatchObject({ joined: false, joinCommand: null, reachable: true, lanes: 'unknown', jobsRunning: 'unknown' });
+  });
+
+  it('standalone registry: a peer\'s running-job count is unknown, never a claimed zero', () => {
+    // The standalone store is single-host: its job list can only hold claims
+    // this computer's sessions took, so a tailnet peer's running jobs live in
+    // the peer's own registry — invisible here. The row reports unknown, the
+    // same answer its Phantom status, lanes and slots give, instead of "0"
+    // jobs it cannot know. This computer's own count stays a real list.
+    const local: NodesRegistry = { source: 'local', selfNode: null, pool: null, state: {
+      version: 'drive.nodes.v1', sequence: 3, observedAt: NOW - 1_000,
+      nodes: [node('node-a', { caps: ['claude'] })], leader: null,
+      jobs: [{ id: 'job-1', state: 'running', claim: { jobId: 'job-1', nodeId: 'node-a', session: 1, token: 2, leaderToken: 1, expiresAt: NOW + 5_000 } }] } };
+    const view = readNodesView(deps(tailnet([peer('studio-mac', true)]), local));
+    expect(view.nodes.find(row => row.isSelf)).toMatchObject({ jobsRunning: ['job-1'] });
+    expect(view.nodes.find(row => row.name === 'studio-mac')).toMatchObject({ isSelf: false, phantom: 'unknown', jobsRunning: 'unknown' });
   });
 
   it('standalone registry: a peer\'s Phantom status is unknown, never a claimed not-running', () => {

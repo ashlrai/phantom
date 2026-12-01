@@ -22,6 +22,12 @@ const ORDINARY_CAPACITY_SHARE = 0.9;
 export const BUS_INBOX_MAX_READ = 100;
 export interface BusInboxOptions { root?: string; now?: () => number; reservedHeadroom?: boolean }
 export interface BusInboxReadOptions extends BusInboxOptions { includeOriginalEnvelope?: boolean }
+export interface BusInboxInspectOptions extends BusInboxOptions {
+  /** Read-view tolerance: skip and count a damaged retained row instead of
+   * failing the whole inspection — the same rule `scanBusInbox` applies.
+   * Writers, claim lookups and transport polls keep the strict default. */
+  tolerant?: boolean;
+}
 export interface BusInboxReceipt {
   cursor: number;
   receivedAt: number;
@@ -36,6 +42,14 @@ export interface BusInboxInspection {
   maxBytes: number;
   liveCount: number | null;
   expiredCount: number | null;
+  /** Retained rows the read could not verify — the same damaged-row
+   * coverage `scanBusInbox` counts. A strict read proves 0 by never
+   * reporting `available` over damage, a tolerant read reports the real
+   * count, a verified-missing store holds none, and an unreadable store
+   * leaves the count unknown (null). `retainedCount` still names every
+   * retained row entry — verified live, verified expired or damaged — so
+   * `liveCount + expiredCount + skipped` accounts for all of them. */
+  skipped: number | null;
 }
 type Failure = { status: 'invalid' | 'unavailable' | 'retryable' | 'full' | 'conflict' };
 export type BusInboxPost = Failure | { status: 'posted' | 'duplicate'; id: string; cursor: number };
@@ -164,18 +178,22 @@ export function scanBusInbox(options: BusInboxOptions = {}): BusInboxScan {
 }
 
 /** Observe retained capacity without creating or changing the store. Counts are
- * unknown for missing/unavailable stores; an invalid clock only hides TTL counts. */
-export function inspectBusInbox(options: BusInboxOptions = {}): BusInboxInspection {
+ * unknown for missing/unavailable stores; an invalid clock only hides TTL counts.
+ * Strict by default — one damaged row makes the whole store `unavailable`, the
+ * same fail-closed rule writers apply; `tolerant` reads skip and count damaged
+ * rows in `skipped` instead, the read-view rule every sibling bus scan uses. */
+export function inspectBusInbox(options: BusInboxInspectOptions = {}): BusInboxInspection {
   const unknown: BusInboxInspection = {
     source: 'unavailable', retainedCount: null, retainedBytes: null,
     maxMessages: BUS_INBOX_MAX_MESSAGES, maxBytes: BUS_INBOX_MAX_BYTES,
-    liveCount: null, expiredCount: null,
+    liveCount: null, expiredCount: null, skipped: null,
   };
   try {
-    const snapshot = loadSnapshot(rootPath(options));
-    if (snapshot.source === 'missing') return { ...unknown, source: 'missing' };
+    const snapshot = loadSnapshot(rootPath(options), options.tolerant === true);
+    if (snapshot.source === 'missing') return { ...unknown, source: 'missing', skipped: 0 };
     const result: BusInboxInspection = {
-      ...unknown, source: 'available', retainedCount: snapshot.rows.length, retainedBytes: snapshot.bytes,
+      ...unknown, source: 'available', retainedCount: snapshot.rows.length + snapshot.skipped,
+      retainedBytes: snapshot.bytes, skipped: snapshot.skipped,
     };
     let now: number;
     try { now = (options.now ?? Date.now)(); } catch { return result; }
@@ -256,6 +274,43 @@ export function listBusInboxAfter(after = 0, limit = 50, options: BusInboxReadOp
     // pruned or expired tail never makes consumers re-scan dead cursors.
     if (messages.length < limit) nextCursor = Math.max(nextCursor, snapshot.highWater);
     return { status: 'ok', messages, nextCursor };
+  } catch (error) { return { status: error instanceof BusInboxChurnError ? 'retryable' : 'unavailable' }; }
+}
+
+/**
+ * The strict whole-store sibling of {@link listBusInboxAfter}: every live
+ * receipt in cursor order from ONE snapshot read, each envelope's `ttl`
+ * rewritten to what remains exactly as the paged read does, and
+ * `nextCursor` settled on the store high-water mark — the same end-of-history
+ * cursor a drained page walk lands on. Read-only claim and work scans use it
+ * to see the complete live set in a single parse instead of paging
+ * `listBusInboxAfter` once per BUS_INBOX_MAX_READ live rows — the same rows
+ * the page walk visited, in the same order, so a candidate set built from
+ * either read is identical. The read stays strict for the same reason the
+ * paged read is: writers, claim lookups and transport polls never run
+ * against a store they cannot verify, so a damaged row fails the whole read
+ * as `unavailable` rather than skipping it, and concurrent-append churn
+ * still answers `retryable`. `messages` is bounded by the store's own row
+ * cap, not the page limit, so callers must not assume the
+ * BUS_INBOX_MAX_READ page size; `skipped` is absent because a strict read
+ * proves zero damaged rows by never reporting `ok` over damage.
+ */
+export function listBusInboxLive(options: BusInboxReadOptions = {}): BusInboxPage {
+  try {
+    const now = (options.now ?? Date.now)();
+    if (!Number.isSafeInteger(now) || now < 0) return { status: 'invalid' };
+    const snapshot = loadSnapshot(rootPath(options));
+    const messages: BusInboxReceipt[] = [];
+    for (const row of snapshot.rows) {
+      const elapsed = Math.max(0, now - row.receivedAt);
+      if (elapsed < row.envelope.ttl) {
+        const receipt: BusInboxReceipt = { cursor: row.cursor, receivedAt: row.receivedAt,
+          envelope: { ...row.envelope, ttl: row.envelope.ttl - elapsed } };
+        if (options.includeOriginalEnvelope) receipt.originalEnvelope = row.envelope;
+        messages.push(receipt);
+      }
+    }
+    return { status: 'ok', messages, nextCursor: snapshot.highWater };
   } catch (error) { return { status: error instanceof BusInboxChurnError ? 'retryable' : 'unavailable' }; }
 }
 

@@ -109,7 +109,8 @@ export interface LeaderContextView {
   bytes: number;
   truncated: boolean;
   blindSpots: number;
-  working: number;
+  /** Live claim count, or null when the coordination store could not be read. */
+  working: number | null;
 }
 
 export interface LeaderEscalation {
@@ -387,14 +388,14 @@ async function look(deps: LeaderOfficeDeps, now: number): Promise<{ world: Leade
       nowMs: Number.isFinite(Date.parse(model.generatedAt)) ? Date.parse(model.generatedAt) : now,
       lane: 'leader',
       world: model,
-      claims: claims.claims,
+      claims,
       pulls: deps.pulls ?? [],
       bottlenecks: worldBriefBottlenecks(model),
     });
     return {
       model,
       world: blankWorld(null, model),
-      context: { schema: brief.schema, lane: brief.lane, bytes: brief.bytes, truncated: brief.truncated, blindSpots: brief.blindSpots.length, working: brief.working.length },
+      context: { schema: brief.schema, lane: brief.lane, bytes: brief.bytes, truncated: brief.truncated, blindSpots: brief.blindSpots.length, working: brief.claimsSource === 'unavailable' ? null : brief.working.length },
     };
   } catch {
     return { model: null, world: blankWorld('world-unavailable'), context: null };

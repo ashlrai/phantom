@@ -63,6 +63,7 @@ describe('fleet health guide', () => {
         ts, last_admit: ts - 10, settle_s: 5, total_running: 0, max_total_running: 4, why: 'open',
       }));
       writeFileSync(join(home, '.ashlr-runs/queue/status.json'), JSON.stringify({
+        schema: 'dispatchd.status.v1', last_tick: new Date().toISOString(),
         lanes: {}, budget: { 'claude-api': { pools: [] } },
         admission: { load1: 1, ncpu: 4, load_max: 4, procs: 10, worktrees: 1,
           running: 0, cap: 4, daemon_tick_age_s: 10, warnings: [] },

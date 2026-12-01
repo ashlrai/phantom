@@ -73,6 +73,9 @@ when ready. JSON adds `placement` with `lane`, `node` (null when none is ready),
 `target` (`remote`, `local`, `none`), `reason` (`remote-ready`, `local-only`,
 `local-fallback`, `no-ready-node`) and a plain explanation. Unknown reachability
 or slots, stale mirrors and expired lane advertisements cannot qualify a node.
+`--can-take gh` applies the router's own login fence: a computer advertising
+the `gh` cap counts only while a live session reports `gh auth ok` — a missing
+or unverified login can never take gh work, so it is not listed.
 The typed `chooseNodeForLane` API also accepts `{ localOnly: true }` to keep
 explicitly local work here. This is advice; it does not reserve or launch work.
 `phm nodes --discover` also lists Tailscale computers that have not joined, each
@@ -360,7 +363,10 @@ fail JSON parsing or the observation contract — are skipped and counted in
 `journal.skipped`, a verified count absent on clean, missing and unreadable
 reads; a nonzero count means the read is `degraded` and every journal-derived
 count covers verified rows only, so the all-ignored `next` step is not
-claimed over it either. `map` prints the
+claimed over it either. The send-store reader reports `replies.sendsSkipped`
+when it skips damaged receipt rows. The trace calls this field `sendsSkipped`.
+Skipped rows leave reply coverage partial. Structural damage leaves the
+per-row count unknown and reports the store as degraded. `map` prints the
 topic/channel table, resolves one `--topic` to its channel, and evaluates a
 saved `{conversation, members}` snapshot through the audience gates plus the
 shared send policy. Both are read-only: no socket, no Slack API call, no
@@ -442,6 +448,7 @@ are refused. Spending stays with each member; nothing here changes billing.
   largest share any machine committed — they never add up. A red pool gets none, and a
   lane with no telemetry is planned with a conservative 25 points of headroom.
   Leftover work is returned in `unassigned` with a reason naming the blocker:
+  no lanes declared in org.toml when no member contributes a lane at all,
   no opted-in contribution on the job's lane, no implementer agent declared on
   the covering lanes (`phm org init` writes none unless `--agent` names them —
   add `agents` entries to org.toml), or no contributed budget left. Text output also lists each held lane

@@ -117,10 +117,14 @@ export function buildSessionFind(list: LiveSessionsV1, parts: SessionThreadsPart
   if (words.length === 0) gaps.push('Nothing to search for: give at least one word of two characters or more.');
   if (total > searched.length) gaps.push(`${total - searched.length} more session${total - searched.length === 1 ? '' : 's'} not searched: a search reads ${FIND_SESSIONS_MAX}. Narrow it with a lane or repo, or ask for running ones only.`);
   const busDown = parts.bus === null || parts.bus.source === 'unavailable', ownerDown = parts.owner === null || parts.owner?.sourceState === 'degraded';
-  const ordersDown = parts.orders === null || parts.orders?.sources.inbox === 'degraded';
+  // A tail-truncated inbox read is degraded coverage, not a failed read: the
+  // observed orders still route, so routing is searched — the bound is named
+  // as a gap rather than the whole source reported unreadable.
+  const ordersDown = parts.orders === null || (parts.orders?.sources.inbox === 'degraded' && parts.orders?.inboxTailTruncated !== true);
   if (busDown) gaps.push('Bus messages not searched: the agent bus could not be read.');
   if (ownerDown) gaps.push(`Messages from ${ownerDisplayName(parts.ownerName)} not searched: the Leader inbox could not be read.`);
   if (ordersDown) gaps.push('Routing not searched: the order trace could not be read.');
+  else if (parts.orders?.inboxTailTruncated === true) gaps.push('Routing may be incomplete: the order trace covered only the recent inbox tail.');
   if ([...parts.activity.values()].some(activity => activity === null)) gaps.push('Some sessions\' recorded steps not searched: their activity could not be read.');
   const source = (down: boolean, asked: boolean): SessionThreadSource => (down ? 'unavailable' : asked ? 'available' : 'none');
   return { ...base, counts: { sessions: total, searched: read, found: results.length }, results,

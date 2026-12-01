@@ -38,7 +38,7 @@ describe('agent-first-run-330 documented local bus exchange', () => {
     expect(lastJson(log)).toEqual({
       source: 'missing', retainedCount: null, retainedBytes: null,
       maxMessages: BUS_INBOX_MAX_MESSAGES, maxBytes: BUS_INBOX_MAX_BYTES,
-      liveCount: null, expiredCount: null,
+      liveCount: null, expiredCount: null, skipped: 0,
     });
     expect(existsSync(join(root, 'bus-inbox'))).toBe(false);
 

@@ -4,7 +4,7 @@ import { BUILTIN_ENGINE_REGISTRY } from '../src/core/run/engine-registry.js';
 import { APPS_CATALOG } from '../src/core/verse/apps-catalog.js';
 import { CAPACITY_POLICY, computeNodeCapacity, parseNodeCapacityDoc, type NodeSnapshot } from '../src/core/drive/nodes/capacity-model.js';
 import {
-  cpuBusyPercent, measureNode, parseFootprint, parsePgrepList, parsePsRows, parseSwapTotal, parseSwapouts, type MeasureHost,
+  cpuBusyPercent, measureNode, parseFootprint, parsePgrepList, parseProcStatusRss, parsePsRows, parseSwapTotal, parseSwapouts, type MeasureHost,
 } from '../src/core/drive/nodes/node-measure.js';
 import { MEMORY_GUARD } from '../src/core/resources/lane-autopilot.js';
 
@@ -161,6 +161,9 @@ describe('measurement parsers (recorded host output)', () => {
     // Recorded from `footprint --noCategories -f bytes -p 270` on the main MBP.
     expect(parseFootprint('codex [270]: 64-bit    Footprint: 173213064 B (16384 bytes per page)\nAuxiliary data:\n    phys_footprint: 173229448 B\n    phys_footprint_peak: 366249712 B\n')).toBe(173229448);
     expect(parseFootprint('footprint: Must run as root.')).toBeNull();
+    expect(parseProcStatusRss('Name:\tcodex\nUmask:\t0022\nState:\tS (sleeping)\nVmRSS:\t  204800 kB\nVmSize:\t 900000 kB\n')).toBe(204800 * 1024);
+    expect(parseProcStatusRss('Name:\tkernel\nVmSize:\t 0 kB\n')).toBeNull();
+    expect(parseProcStatusRss(null)).toBeNull();
     expect(parseSwapouts(MBP_RECORDED.vmStat)).toBe(1520000);
     expect(parseSwapTotal(MBP_RECORDED.swap)).toBe(8 * GIB);
   });
@@ -195,7 +198,9 @@ describe('measurement parsers (recorded host output)', () => {
       },
     };
     const s = await measureNode({ host });
-    expect(s.node).toBe('MacBook-Pro-2');
+    // The join sanitization keeps `.local`: the capacity document names the
+    // same node id `phm node join` defaults to on this host.
+    expect(s.node).toBe('MacBook-Pro-2.local');
     expect(s.processSource).toBe('pgrep+footprint');
     expect(s.sessions).toEqual([
       { harness: 'codex', rootPid: 270, processes: 2, memBytes: 173229448 + 80 * MIB, cpuPercent: null },
@@ -298,6 +303,21 @@ SwapFree:        1048576 kB
     expect(blind.mem.pressureLevel).toBeNull();
     expect(blind.swap).toEqual({ usedBytes: null, totalBytes: null, swapoutsTotal: null });
     expect(computeNodeCapacity(blind).agents_runnable_now.codex).toBeNull();
+  });
+
+  it('derives the document node id with the join sanitization so route can read it', async () => {
+    // `phm node join` and the beat sample's hostId sanitize the hostname the
+    // same way; the capacity document must name that same node — a bare or
+    // `.local`-stripped hostname named a node the registry never joined, and
+    // characters outside the id alphabet produced a document
+    // `phm node route` refuses as malformed.
+    const host: MeasureHost = {
+      ...linuxHost({ '/proc/meminfo': MEMINFO, '/proc/pressure/memory': PSI_NORMAL, '/proc/vmstat': VMSTAT }),
+      hostname: () => "Mason's MacBook Pro.local",
+    };
+    const s = await measureNode({ host });
+    expect(s.node).toBe('Mason-s-MacBook-Pro.local');
+    expect(parseNodeCapacityDoc(computeNodeCapacity(s))).not.toBeNull();
   });
 });
 
@@ -635,9 +655,35 @@ describe('phm node capacity / route CLI', () => {
       expect(await cmdNodeRoute(['--capacity', malformed, '--costs', costs, '--jobs', jobs, '--json'])).toBe(2);
       expect(await cmdNodeRoute(['--bogus', '--json'])).toBe(2);
     } finally { console.log = log; }
-    expect(JSON.parse(lines[0]!)).toMatchObject({ schema: 'phantom.node-route.v1', plan: [{ jobId: 'j1', nodeId: 'mbp', provider: 'grok' }] });
+    expect(JSON.parse(lines[0]!)).toMatchObject({ schemaVersion: 1, command: 'route',
+      schema: 'phantom.node-route.v1', plan: [{ jobId: 'j1', nodeId: 'mbp', provider: 'grok' }] });
     expect(JSON.parse(lines[1]!).error.message).toMatch(/node-capacity\.v1/);
     expect(JSON.parse(lines[2]!).error.message).toMatch(/node-capacity\.v1/);
+  });
+
+  it('routes from a capacity document captured from capacity --json stdout', async () => {
+    const { mkdtempSync, writeFileSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const { cmdNodeRoute } = await import('../src/cli/node-capacity.js');
+    const dir = mkdtempSync(join(tmpdir(), 'node-route-enveloped-'));
+    const file = (name: string, value: unknown) => { writeFileSync(join(dir, name), JSON.stringify(value)); return join(dir, name); };
+    const doc = computeNodeCapacity(snap({ measuredAtMs: Date.now() }));
+    // `phm node capacity --json` prints the document inside the shared command
+    // envelope; a caller piping stdout into a file hands route exactly this.
+    const enveloped = { schemaVersion: 1, command: 'capacity', ...doc };
+    expect(parseNodeCapacityDoc(enveloped)).not.toBeNull();
+    const cap = file('cap.json', enveloped);
+    const costs = file('costs.json', [{ provider: 'grok', model: 'grok-5', harness: 'grok', tokensPerJob: 1e6, minutesPerJob: 20 }]);
+    const jobs = file('jobs.json', [{ id: 'j1' }]);
+    const lines: string[] = [];
+    const log = console.log;
+    console.log = (line: string) => { lines.push(line); };
+    try {
+      expect(await cmdNodeRoute(['--capacity', cap, '--costs', costs, '--jobs', jobs, '--json'])).toBe(0);
+    } finally { console.log = log; }
+    expect(JSON.parse(lines[0]!)).toMatchObject({ schemaVersion: 1, command: 'route',
+      plan: [{ jobId: 'j1', nodeId: 'mbp', provider: 'grok' }] });
   });
 
   it('trims --exhausted items and refuses a real provider beside an empty entry', async () => {

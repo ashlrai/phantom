@@ -30,7 +30,7 @@ async function connect(trace: OrderTraceV1) {
 
 const trace = (): OrderTraceV1 => ({
   v: 1, generatedAt: AT,
-  sources: { inbox: 'healthy', prompts: 'healthy', publishes: 'healthy' },
+  sources: { inbox: 'healthy', prompts: 'healthy', publishes: 'healthy', queue: 'healthy' },
   orders: [{ at: '2026-11-13 22:29 ET', source: 'mason', key: '11-13 22:29', jobs: [
     { id: 'RQ-UNRELATED', lane: 'claude', state: 'merged', url: 'https://example.test/artifact' },
     { id: 'RQ-VERIFYING', lane: 'devin', state: 'merged', url: PR },
@@ -38,18 +38,40 @@ const trace = (): OrderTraceV1 => ({
 });
 
 describe('C381 artifact preservation through fleet MCP', () => {
-  it('binds owner and PR to the same verifying job despite an earlier non-PR sibling', async () => {
-    const { client } = await connect(trace());
+  it.each([false, true])('does not verify incomplete child proof (reversed: %s)', async reversed => {
+    const incomplete = trace();
+    if (reversed) incomplete.orders[0]!.jobs.reverse();
+    const { client } = await connect(incomplete);
+    const result = await client.callTool({ name: 'fleet_order_state', arguments: {} });
+    expect(result.isError).not.toBe(true);
+    const raw = (result.content as Array<{ text: string }>)[0]!.text;
+    expect(JSON.parse(raw).orders).toEqual([{
+      at: '2026-11-13 22:29 ET', source: 'mason', key: '11-13 22:29',
+      state: 'ASSIGNED', asOf: '2026-11-14T03:29:00.000Z', evidenceSource: 'claim:RQ-UNRELATED', missing: [],
+      blocker: null, pr: null, owner: { job: 'RQ-UNRELATED', lane: 'claude' },
+    }]);
+    expect(raw).not.toContain('RQ-VERIFYING');
+    expect(raw).not.toContain(PR);
+    expect(raw).not.toContain('https://example.test/artifact');
+  });
+
+  it.each([false, true])('binds owner and PR to the same child when all proof is complete (reversed: %s)', async reversed => {
+    const complete = trace();
+    const jobs = complete.orders[0]!.jobs;
+    jobs[0]!.url = 'https://github.com/ashlrai/phantom/pull/3652';
+    if (reversed) jobs.reverse();
+    const first = jobs[0]!;
+    const { client } = await connect(complete);
     const result = await client.callTool({ name: 'fleet_order_state', arguments: {} });
     expect(result.isError).not.toBe(true);
     const raw = (result.content as Array<{ text: string }>)[0]!.text;
     expect(JSON.parse(raw).orders).toEqual([{
       at: '2026-11-13 22:29 ET', source: 'mason', key: '11-13 22:29',
       state: 'VERIFIED', asOf: AT, evidenceSource: 'order-trace', missing: [],
-      blocker: null, pr: PR, owner: { job: 'RQ-VERIFYING', lane: 'devin' },
+      blocker: null, pr: first.url, owner: { job: first.id, lane: first.lane },
     }]);
-    expect(raw).not.toContain('RQ-UNRELATED');
-    expect(raw).not.toContain('https://example.test/artifact');
+    expect(raw).not.toContain(jobs[1]!.id);
+    expect(raw).not.toContain(jobs[1]!.url!);
   });
 
   it('rejects caller paths before reaching the trace reader', async () => {
