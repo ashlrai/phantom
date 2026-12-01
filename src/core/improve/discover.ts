@@ -3775,6 +3775,7 @@ import { boardNotifyBacklogItems } from './board-notify-backlog.js';
 import { producerMaintenanceBacklogItems } from './producer-maintenance-backlog.js';
 import { tickPassBacklogItems } from './tick-pass-backlog.js';
 import { dispatchFunnelBacklogItems } from './dispatch-funnel-backlog.js';
+import { dispatchManifestBacklogItems } from './dispatch-manifest-backlog.js';
 import { sessionHandoffBacklogItems } from './session-handoff-backlog.js';
 import { scorecardTrendBacklogItems } from './scorecard-trend-backlog.js';
 import { scorecardHistoryBacklogItems } from './scorecard-history-backlog.js';
@@ -4058,6 +4059,20 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // stay unknown-or-clean, the success keys never emit, and only the
   // fleet's own repository inherits the items.
   await feed('dispatchFunnelBacklogItems', () => dispatchFunnelBacklogItems({ repo }));
+
+  // Dispatch-manifest ledger: every concurrent-dispatch tick appends a
+  // forensic manifest recording claimedItemIds, per-item assignments and
+  // the items planConcurrentDispatch left 'no-slots' unassigned — and an
+  // unassigned item produces no dispatch trace, no skipReason and no
+  // proposalProduction reason, so every sibling daemon-state feed is
+  // structurally blind to it. Until now only fleet status rendered the
+  // latest summary point-in-time. Same recorded-evidence bar: a cell
+  // emits only while it recurs across in-window manifests and days,
+  // dryRun simulations never count, manifest-id conflicts are excluded,
+  // truncated reads mark counts as lower bounds, item ids stay hashed,
+  // and starved-item cells scope to the item's own recorded repo while
+  // the fleet churn cell stays phantom machinery.
+  await feed('dispatchManifestBacklogItems', () => dispatchManifestBacklogItems({ repo }));
 
   // Cross-review journal: the recurring reject reasons and review failures
   // the cross-model review audit log records become backlog items too —
