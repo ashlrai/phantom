@@ -264,9 +264,13 @@ instead of on a later `status` of the empty scope; `beat` answers one line —
 leader lease, `; auth <state>` when the beat carried `--probe-auth` or
 `--auth`, and, only when it says something, the admission state the heartbeat
 just applied — `this node is held (<reason>)` for a measured capacity hold or
-`this node advertises zero job slots` for a zero bound — so the `beat --watch`
+`this node advertises zero job slots` for a zero bound — plus, only when work
+is waiting, `; <n> open job(s) fit this node — phm node pull`, the same `open`
+count an empty `pull` reports (routable jobs in the node's owner scopes with
+no cap, auth or decline fence; a pool witness's jobs claim through the pool
+worker, so a pooled beat carries no count) — so the `beat --watch`
 keep-alive stays readable yet still tells an alive-but-held node apart from a
-fed one; `status`/`list` name
+fed one and names when fed work is waiting; `status`/`list` name
 the node holding each running claim (`claimed by`, or `no live claim` once the
 claim lapsed or was fenced), show each node's advertised slot bound (`slots=N`,
 or `slots=unbounded` when no bound was ever reported — an absent bound is
@@ -433,7 +437,12 @@ The reply also carries the node's just-applied admission state — `slots` (the
 advertised bound, absent when none was ever reported) and `held` (the last
 measured capacity hold, absent while none is reported) — so a `--watch` pass or
 an agent polling beats can tell a fed node from an alive-but-held one without a
-separate `status`.
+separate `status`. On the standalone registry the reply can also carry `open`,
+the count of routable jobs in the node's owner scopes that fit its caps, auth
+and decline fences — the same `open` an empty `phm node pull` reports, so a
+keep-alive pass learns work is waiting without a separate `plan`; it is absent
+while zero and never appears on a pool witness, whose jobs claim through the
+pool worker rather than `phm node pull`.
 
 `phm node join --watch [--every <seconds>]` is the one-command first run on
 the standalone registry: it performs the ordinary join — same flags, same

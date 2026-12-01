@@ -548,7 +548,12 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
     const slots = typeof out['slots'] === 'number' ? out['slots'] : null;
     const admission = held !== null ? `; this node is held (${PULL_HELD_WORDS[held] ?? held})`
       : slots === 0 ? '; this node advertises zero job slots' : '';
-    return `Heartbeat recorded for ${String(out['nodeId'])}${out['leader'] === true ? ' (leader)' : ''}${auth}${admission}.`;
+    // `open` rides only when it says something — the same count an empty pull
+    // reports — so a keep-alive pass names waiting work instead of reading as
+    // an idle node; "fit" keeps it eligibility, never a slot reservation.
+    const open = typeof out['open'] === 'number' && out['open'] > 0 ? out['open'] : null;
+    const work = open === null ? '' : `; ${open} open job${open === 1 ? '' : 's'} fit this node — phm node pull`;
+    return `Heartbeat recorded for ${String(out['nodeId'])}${out['leader'] === true ? ' (leader)' : ''}${auth}${admission}${work}.`;
   }
   if (verb === 'plan') {
     const routes = out['routes'] as { jobId: string; nodeId: string | null; fix?: string }[];
