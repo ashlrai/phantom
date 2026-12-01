@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { readSkillTrajectoryOutcomes } from '../src/core/fleet/skill-outcomes.js';
-import type { SkillUseEventReadResult } from '../src/core/fleet/skill-records.js';
+import type { ReadSkillRecordsOptions, SkillUseEventReadResult } from '../src/core/fleet/skill-records.js';
 import type { SkillUseEvent } from '../src/core/types.js';
 import type {
   TrajectoryLearningStatus,
@@ -40,14 +40,16 @@ describe('readSkillTrajectoryOutcomes', () => {
     }];
     const listRecords = vi.fn((_opts?: TrajectoryRecordListOptions) => [] as TrajectoryRecord[]);
     const summarize = vi.fn(() => learningStatus(summary));
-    const readEvents = vi.fn(() => skillRead({ events }));
+    const readEvents = vi.fn((_opts?: ReadSkillRecordsOptions) => skillRead({ events }));
     const out = readSkillTrajectoryOutcomes({}, { readSkillUseEvents: readEvents, listRecords, summarize });
     expect(out).toEqual(summary);
     expect(readEvents).toHaveBeenCalledWith(expect.objectContaining({ maxFiles: 3 }));
     const readOpts = readEvents.mock.calls[0]![0]!;
     expect(readOpts.limit).toBe(1600);
     expect(readOpts.sinceMs).toBeGreaterThan(Date.now() - 25 * 60 * 60 * 1000);
-    expect(listRecords).toHaveBeenCalledWith(expect.objectContaining({ windowHours: 24, limit: 200 }));
+    expect(listRecords).toHaveBeenCalledWith(expect.objectContaining({
+      windowHours: 24, limit: 200, asOfMs: readOpts.asOfMs,
+    }));
     // The join sees the same skill-use snapshot the health gate checked.
     const joinDeps = listRecords.mock.calls[0]![0]!.deps!;
     expect(joinDeps.readSkillUseEvents!({})).toEqual(events);

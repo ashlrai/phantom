@@ -237,9 +237,16 @@ export async function startOwnerPair(deps: PairDeps, input: { handle?: string; a
   const targets = explicit !== undefined ? [explicit] : [...new Map((await deps.bridge.ownHandles()).map(h => [h.toLowerCase(), h])).values()].slice(0, PAIR_MAX_HANDLES);
   if (targets.length === 0) return { status: 'none-found' };
   const afterRowId = await deps.bridge.baseline();
-  if (afterRowId === null) return { status: 'messages-unreadable' };
+  if (afterRowId === null || !Number.isSafeInteger(afterRowId) || afterRowId < 0) return { status: 'messages-unreadable' };
   const sent: string[] = [];
-  for (const handle of targets) if (await deps.bridge.send(handle, PAIR_TEXT)) sent.push(handle);
+  for (const handle of targets) {
+    const during = readPairState(deps.configDir);
+    if (input.auto && during.status !== 'unavailable' && during.state.autoOff) return { status: 'too-soon' };
+    if (await deps.bridge.send(handle, PAIR_TEXT)) sent.push(handle);
+  }
+  // An unpair during the last send must win over this attempt’s persistence.
+  const afterSend = readPairState(deps.configDir);
+  if (input.auto && afterSend.status !== 'unavailable' && afterSend.state.autoOff) return { status: 'too-soon' };
   if (sent.length === 0) return { status: 'send-failed' };
   writePairState(deps.configDir, { pending: { handles: sent, startedAt: now, expiresAt: now + PAIR_TTL_MS, afterRowId }, lastStartAt: now, autoOff: false,
     autoUnanswered: input.auto ? state.autoUnanswered : 0 });
@@ -259,6 +266,18 @@ export async function checkOwnerPair(deps: PairDeps): Promise<PairCheckResult> {
   if (!pending) return { status: 'none' };
   if (pending.expiresAt <= now) { writePairState(deps.configDir, { ...state, pending: null }); return { status: 'expired' }; }
   const inbound = await deps.bridge.replies(pending.afterRowId, pending.handles);
+  const replyTime = clock(deps);
+  if (pending.expiresAt <= replyTime) {
+    const current = readPairState(deps.configDir);
+    if (current.status !== 'unavailable') {
+      const p = current.state.pending;
+      if (p && p.startedAt === pending.startedAt && p.expiresAt === pending.expiresAt && p.afterRowId === pending.afterRowId
+        && p.handles.length === pending.handles.length && p.handles.every((h, i) => h === pending.handles[i])) {
+        writePairState(deps.configDir, { ...current.state, pending: null });
+      }
+    }
+    return { status: 'expired' };
+  }
   if (inbound === null) return { status: 'unreadable' };
   const own = new Set(pending.handles.map(h => h.toLowerCase()));
   // Rows at or before the send are older than the pairing; only the chats with pending own handles count.
@@ -270,7 +289,7 @@ export async function checkOwnerPair(deps: PairDeps): Promise<PairCheckResult> {
     return { status: 'waiting' };
   }
   const handle = pending.handles.find(h => h.toLowerCase() === yes.handle.toLowerCase())!;
-  return bindOwnerHandle(deps.configDir, handle, state, () => new Date(now));
+  return bindOwnerHandle(deps.configDir, handle, state, () => new Date(replyTime));
 }
 
 async function bindOwnerHandle(configDir: string, handle: string, state: PairState, at: () => Date): Promise<PairCheckResult> {

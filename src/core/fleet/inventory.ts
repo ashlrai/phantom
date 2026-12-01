@@ -86,7 +86,9 @@ function channelEntries(overview: ChannelsOverview | null): Entry[] {
   if (!overview) return [unread('channel', 'channels', 'Messaging channels')];
   return overview.channels.map((row): Entry => {
     const state = CHANNEL_STATE[row.state] ?? 'unknown';
-    const traffic = row.messages24h === 'unknown' ? 'Message count unknown.' : `${plural(row.messages24h, 'message')} in the last 24 hours.`;
+    const traffic = row.messages24h === 'unknown' ? 'Message count unknown.'
+      : row.messages24hFloor === true ? `At least ${plural(row.messages24h, 'message')} in the last 24 hours.`
+      : `${plural(row.messages24h, 'message')} in the last 24 hours.`;
     const detail = row.reason ?? (state === 'ready' ? `Connected. ${traffic}` : state === 'needs setup' ? 'Not set up yet.' : 'State unknown.');
     const fallback = state === 'needs setup' ? { text: 'Set this channel up.', command: 'phm channels' } : null;
     // Channels carry messages between the owner and the Leader; no worker lane uses one.

@@ -154,6 +154,8 @@ export interface FleetLaneSnapshot {
   schema: 'fleet.lanes.v1';
   generatedAt: string;
   mergeWindowMinutes: number;
+  /** Unique observed merges in the window, including receipts without a lane. */
+  mergesInWindow: number | null;
   holdSource: 'healthy' | 'missing' | 'degraded';
   notes: string[];
   /** Per-source health + counts. Basenames only — absolute paths never leave the host. */
@@ -164,6 +166,7 @@ export interface FleetLaneSnapshot {
       unhinted: number;
     };
     queueState: { state: FleetLaneSourceState; file: string; jobs: number };
+    dispatcher: { state: FleetLaneSourceState; file: string };
     ledger: {
       state: FleetLaneSourceState; file: string; events: number; dropped: number;
       /**
@@ -756,7 +759,8 @@ function budgetCredit(view: PoolBudgetView): FleetLaneCreditView {
 }
 
 function usageCredit(row: UsageJournalRow, nowMs: number): FleetLaneCreditView {
-  const fresh = row.pctUsed !== null && readingIsFresh({
+  const windowActive = row.resetAt === null || Date.parse(row.resetAt) > nowMs;
+  const fresh = windowActive && row.pctUsed !== null && readingIsFresh({
     observedAt: row.observedAt, staleAfter: row.staleAfter, nowMs,
   });
   return {
@@ -766,8 +770,8 @@ function usageCredit(row: UsageJournalRow, nowMs: number): FleetLaneCreditView {
     remainingCredits: null,
     creditsUnit: null,
     resetAt: row.resetAt,
-    burnPerHour: row.burnPerHour,
-    projectedExhaustionAt: row.projectedExhaustionAt,
+    burnPerHour: windowActive ? row.burnPerHour : null,
+    projectedExhaustionAt: windowActive ? row.projectedExhaustionAt : null,
     observedAt: row.observedAt,
     source: fresh ? 'usage-journal' : null,
   };
@@ -846,16 +850,21 @@ export async function getFleetLaneSnapshot(options: FleetLaneConsoleOptions = {}
   const now = options.now?.() ?? new Date();
   const mergeWindowMs = options.mergeWindowMs ?? DEFAULT_MERGE_WINDOW_MS;
   const queueDir = options.queueDir ?? join(process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs'), 'queue');
-  const status = await readTelemetryFile(join(queueDir, 'status.json')).then(text => {
-    try { return text === null ? null : record(JSON.parse(text)); } catch { return null; }
-  });
+  const statusText = await readTelemetryFile(join(queueDir, 'status.json'));
+  const status = (() => {
+    try { return statusText === null ? null : record(JSON.parse(statusText)); } catch { return null; }
+  })();
   const tick = typeof status?.last_tick === 'string' ? Date.parse(status.last_tick) : NaN;
-  const dispatchLanes = new Map(Object.entries(record(status?.lanes) ?? {}).filter(([lane]) => LANE_ID.test(lane)));
+  const dispatchEntries = Object.entries(record(status?.lanes) ?? {});
+  const dispatchLanes = new Map(dispatchEntries.filter(([lane]) => LANE_ID.test(lane)));
   const currentDispatch = now.getTime() >= tick && now.getTime() - tick < 5 * 60_000;
   const count = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
+  const dispatcherHealthy = currentDispatch && dispatchLanes.size > 0 && dispatchLanes.size === dispatchEntries.length &&
+    [...dispatchLanes.values()].every(fields => count(record(fields)?.running) !== null);
   const sources: FleetLaneSnapshot['sources'] = {
     queue: { state: 'missing', file: 'ready.tsv', rows: 0, dropped: 0, unhinted: 0 },
     queueState: { state: 'missing', file: 'queue.v1.json', jobs: 0 },
+    dispatcher: { state: dispatcherHealthy ? 'healthy' : statusText === null ? 'missing' : 'degraded', file: 'status.json' },
     ledger: { state: 'missing', file: 'jobs.jsonl', events: 0, dropped: 0, mergeWindow: 'absent' },
     usage: { state: 'missing', files: [], pools: 0, dropped: 0 },
     budgets: { state: 'healthy' },
@@ -1023,7 +1032,7 @@ export async function getFleetLaneSnapshot(options: FleetLaneConsoleOptions = {}
   }
 
   const mergeCounts = new Map<string, number>();
-  const candidates: Array<{ pool: string; job: string | null; pr: string | null }> = [];
+  const candidates: Array<{ pool: string | null; job: string | null; pr: string | null }> = [];
   // Index explicit merge times before filtering by window. Legacy receipts
   // may arrive much later and must not move the same merge into this window.
   const timedPrs = new Set<string>();
@@ -1049,8 +1058,8 @@ export async function getFleetLaneSnapshot(options: FleetLaneConsoleOptions = {}
     const receiptPool = event.mergedAt === undefined ? undefined :
       (event.pr ? receiptPools.get(`pr:${event.pr}`) : undefined) ?? (event.job ? receiptPools.get(`job:${event.job}`) : undefined);
     const pool = event.pool ?? receiptPool ?? (event.job ? queueState?.jobPool.get(event.job) ?? readyPoolOf(queueRows, event.job) ?? ledgerJobPool.get(event.job) : undefined);
-    if (!pool) continue;
-    candidates.push({ pool, job: event.job, pr: event.pr });
+    if (!pool && !event.job && !event.pr) continue;
+    candidates.push({ pool: pool ?? null, job: event.job, pr: event.pr });
   }
   // ready.tsv LAND rows with their own timestamps count too — some routers
   // export the whole queue, lands included, in one file.
@@ -1062,13 +1071,21 @@ export async function getFleetLaneSnapshot(options: FleetLaneConsoleOptions = {}
   }
   // Prefer PR identity; a legacy job-only observation of that PR is a duplicate.
   const jobsWithPr = new Set(candidates.filter(c => c.pr && c.job).map(c => c.job!));
+  const jobsWithLanePr = new Set(candidates.filter(c => c.pool && c.pr && c.job).map(c => c.job!));
   const seen = new Set<string>();
+  const seenOnLane = new Set<string>();
+  let mergesInWindow = 0;
   for (const candidate of candidates) {
-    if (!candidate.pr && candidate.job && jobsWithPr.has(candidate.job)) continue;
-    const key = candidate.pr ? `pr:${candidate.pr}` : candidate.job ? `job:${candidate.job}` : null;
-    if (key && seen.has(key)) continue;
-    if (key) seen.add(key);
-    mergeCounts.set(candidate.pool, (mergeCounts.get(candidate.pool) ?? 0) + 1);
+    const { pool, job, pr } = candidate;
+    const key = pr ? `pr:${pr}` : job ? `job:${job}` : null;
+    if ((pr || !job || !jobsWithPr.has(job)) && (!key || !seen.has(key))) {
+      if (key) seen.add(key);
+      mergesInWindow++;
+    }
+    // A receipt without a lane cannot replace an attributed observation.
+    if (pool === null || (!pr && job && jobsWithLanePr.has(job)) || (key && seenOnLane.has(key))) continue;
+    if (key) seenOnLane.add(key);
+    mergeCounts.set(pool, (mergeCounts.get(pool) ?? 0) + 1);
   }
 
   // Starts = distinct jobs launched in the window, for the wasteful verdict.
@@ -1217,6 +1234,7 @@ export async function getFleetLaneSnapshot(options: FleetLaneConsoleOptions = {}
     schema: 'fleet.lanes.v1',
     generatedAt: now.toISOString(),
     mergeWindowMinutes: Math.round(mergeWindowMs / 60_000),
+    mergesInWindow: sources.ledger.mergeWindow === 'complete' ? mergesInWindow : null,
     holdSource,
     notes,
     sources,

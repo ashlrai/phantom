@@ -24,8 +24,10 @@ const UNKNOWN_LANE: FleetLaneView = {
 
 const snapshot = (over: Partial<FleetLaneSnapshot> = {}): FleetLaneSnapshot => ({
   holdSource: 'healthy', notes: [], schema: 'fleet.lanes.v1', generatedAt: new Date(Date.now() - 12_000).toISOString(), mergeWindowMinutes: 60,
+  mergesInWindow: null,
   sources: {
     queue: { state: 'healthy', file: 'ready.tsv', rows: 4, dropped: 0, unhinted: 0 }, queueState: { state: 'healthy', file: 'queue.v1.json', jobs: 3 },
+    dispatcher: { state: 'missing', file: 'status.json' },
     ledger: { state: 'healthy', file: 'jobs.jsonl', events: 7, dropped: 0, mergeWindow: 'complete' }, usage: { state: 'healthy', files: ['usage-readings.log'], pools: 2, dropped: 0 },
     budgets: { state: 'healthy' },
   },

@@ -51,21 +51,28 @@ it.each([
   ['empty stores', '', {}, [], 1, 'ok', 'ok', undefined],
   ['ignored only', `${JSON.stringify({ ...request, decision: 'ignored' })}\n`, stored, [], 1, 'ok', 'ok', undefined],
   ['unmatched thread', ingested, stored, ['--thread', '1731002000.000100'], 1, 'ok', 'ok', undefined],
-  ['degraded journal with answered row', ingested + 'invalid\n', stored, [], 1, 'degraded', 'ok', 'answered'],
-  ['degraded sends with answered row', ingested, { ...stored, invalid: {} }, [], 1, 'ok', 'degraded', 'answered'],
+  ['degraded journal with answered row', ingested + 'invalid\n', stored, [], 1, 'degraded', 'ok', 'answered', { journalSkipped: 1 }],
+  ['degraded sends with answered row', ingested, { ...stored, invalid: {} }, [], 1, 'ok', 'degraded', 'answered', { sendsSkipped: 1 }],
   ['unanswered', ingested, {}, [], 1, 'ok', 'ok', 'unanswered'],
   // The degraded probe: a store row under a non-hex key is invalid, so the whole store is degraded.
-  ['invalid store key', ingested, { sent }, [], 1, 'ok', 'degraded', 'unanswered'],
+  ['invalid store key', ingested, { sent }, [], 1, 'ok', 'degraded', 'unanswered', { sendsSkipped: 1 }],
   ['uncertain', ingested, { [key]: { ...sent, state: 'attempted' } }, [], 1, 'ok', 'ok', 'uncertain'],
   ['bus failed', `${JSON.stringify({ ...request, bus: 'failed' })}\n`, {}, [], 1, 'ok', 'ok', 'bus-failed'],
-] as const)('%s requires durable matching evidence', async (_name, journal, messages, args, code, journalState, sendsState, outcome) => {
+] as const)('%s requires durable matching evidence', async (
+  _name, journal, messages, args, code, journalState, sendsState, outcome,
+  coverage: { journalSkipped?: number; sendsSkipped?: number } = {},
+) => {
   const deps = fixture(journal, messages);
   const before = snapshot(deps.root);
   const log = vi.spyOn(console, 'log').mockImplementation(() => {});
   expect(await cmdFleetSlackTrace([...args, '--json'], deps)).toBe(code);
   expect(log).toHaveBeenCalledTimes(1);
   const trace = JSON.parse(String(log.mock.calls[0]![0]));
-  expect(Object.keys(trace).sort()).toEqual(['asOf', 'collectionScope', 'counts', 'rows', 'scope', 'sources']);
+  expect(Object.keys(trace).sort()).toEqual(
+    ['asOf', 'collectionScope', 'counts', 'rows', 'scope', 'sources', ...Object.keys(coverage)].sort(),
+  );
+  expect(trace.journalSkipped).toBe(coverage.journalSkipped);
+  expect(trace.sendsSkipped).toBe(coverage.sendsSkipped);
   expect(trace.asOf).toBe(now().toISOString());
   expect(trace.sources).toEqual({ journal: journalState, sends: sendsState });
   expect(trace.rows.map((row: { outcome: string }) => row.outcome)).toEqual(outcome ? [outcome] : []);

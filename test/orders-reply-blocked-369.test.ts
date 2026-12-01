@@ -91,13 +91,28 @@ describe('formatOrdersReply with lane evidence', () => {
     expect(orderLine).not.toContain('RQ-PHX-FIRST01');
   });
 
-  it('reports VERIFIED with the merged job as owner and PR when a queued sibling exists', () => {
+  it('reports RECEIVED with a missing claim when a merged job has a queued sibling', () => {
     const trace = traceWith([
       {
         at: '2026-11-14 12:00 ET', source: 'slack', key: '11-14 12:00',
         jobs: [
           job('RQ-PHX-MERGED369', 'devin', 'merged', 'https://github.com/ashlrai/phantom/pull/369'),
           job('RQ-PHX-QUEUED370', 'zai', 'queued'),
+        ],
+      },
+    ]);
+    const text = formatOrdersReply({ trace, nowIso: NOW, liveState: 'healthy', lanes: LANES, lanesState: 'healthy' });
+    const orderLine = line(text, '2026-11-14 12:00 ET');
+    expect(orderLine).toBe('2026-11-14 12:00 ET · slack · RECEIVED · owner RQ-PHX-MERGED369 (devin) · PR #369 · missing: durable claim receipt');
+  });
+
+  it('reports VERIFIED with the first owner and PR when every job has a merged artifact', () => {
+    const trace = traceWith([
+      {
+        at: '2026-11-14 12:00 ET', source: 'slack', key: '11-14 12:00',
+        jobs: [
+          job('RQ-PHX-MERGED369', 'devin', 'merged', 'https://github.com/ashlrai/phantom/pull/369'),
+          job('RQ-PHX-MERGED370', 'zai', 'merged', 'https://github.com/ashlrai/phantom/pull/370'),
         ],
       },
     ]);

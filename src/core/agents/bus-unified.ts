@@ -30,7 +30,7 @@ import { isFleetJobId } from '../fleet/runs-job-detail.js';
 import { LEADERS_ADDRESS } from '../fleet/bus-leader-inbox.js';
 import { scrubSecrets } from '../util/scrub.js';
 import { localWriteGate } from './send-gate.js';
-import { coordinationRowBlocks, listCoordination } from './claim-store.js';
+import { coordinationRowBlocks, listCoordination, setWorkStatus } from './claim-store.js';
 import { BUS_V2_TEXT_MAX, WORK_RESULT_OUTCOMES, busBodyKind, busBodyResultOutcome, busBodyThread, contextBodySchema,
   noteBodySchema, wakeBodySchema, workPostBodySchema, workStatusBodySchema,
   type Participant, type WorkJob, type WorkResultOutcome } from './bus-v2-schema.js';
@@ -77,7 +77,19 @@ export type UnifiedSendResult =
        * that could not be written), never a complete one. Absent and null on
        * the same conditions as `claimHoldersWoken`.
        */
-      claimHolders?: number | null }
+      claimHolders?: number | null;
+      /**
+       * `work.status` only, and only on a newly-posted envelope: whether the
+       * job's latest status was recorded in the shared coordination
+       * `statuses` table — true when the row was written, false on a
+       * definitive refusal (store full), null when the store could not be
+       * read or written (unknown). Absent on a duplicate post, which adds no
+       * cursor so the recorded status must not be overwritten stale. The
+       * announce verb does not record: `queued` is already the feed's
+       * projection of `work.post`, and a locked coordination write on every
+       * announcement is too costly for a state the feed already shows.
+       */
+      statusRecorded?: boolean | null }
   | { status: 'invalid' | 'unknown-sender' | 'unknown-recipient' | 'not-member' | 'refused' |
       'unavailable' | 'retryable' | 'full' | 'conflict'; reason: string };
 
@@ -256,6 +268,23 @@ export async function postChannelMessage(input: ChannelPostInput, options: Unifi
 }
 
 /**
+ * The transport dead-letter sink address — the same literal the status
+ * probe, the unified inbox, fleet-edges and `bus-dead-letter` keep; no
+ * import widens the Tier-1 closure just to name it.
+ */
+const BUS_DEAD_LETTER_ADDRESS = 'bus.dead-letter';
+
+/**
+ * `bus.dead-letter` is the one routing label no unified send may address:
+ * the router files delivery-failure letters there through `appendBusInbox`
+ * directly, and agent mail under it would list as a dead letter it never
+ * was — a false "provably never arrived" in every dead-letter read. The
+ * match is case-insensitive like the reserved prefixes: a case variant is
+ * the same system address, never a new label.
+ */
+const isDeadLetterAddress = (label: string): boolean => label.toLowerCase() === BUS_DEAD_LETTER_ADDRESS;
+
+/**
  * Post a v2 `note` (or `context`) to a plain routing label — the address every
  * other send verb refuses by design: `dm` needs two registered identities,
  * `channel post` needs membership, `work post`/`status` need a job, and the
@@ -264,7 +293,10 @@ export async function postChannelMessage(input: ChannelPostInput, options: Unifi
  * (`fleet.mesh`) or any label a subscriber reads through `comms bus read`,
  * `bus-follow` or an identity's alias matching; the sender is still a
  * registered identity and the mail carries the same sender metadata, scrub,
- * wake and append path as a DM. It is untrusted data: addressing a label
+ * wake and append path as a DM. `bus.dead-letter` — the transport sink only
+ * the router files letters under — is refused alongside the reserved
+ * prefixes, so agent mail can never list as a dead letter it is not. It is
+ * untrusted data: addressing a label
  * grants no authority, reaches no inbox unless the label is one of the
  * target's identity labels, and wakes only by the priority rules.
  */
@@ -280,6 +312,9 @@ export async function postLabelMessage(input: LabelPostInput, options: UnifiedBu
   }
   if (RESERVED_PREFIXES.some(prefix => to.toLowerCase().startsWith(prefix))) {
     return refuse('invalid', 'Address prefix is reserved for the dedicated verbs.');
+  }
+  if (isDeadLetterAddress(to)) {
+    return refuse('invalid', 'Address is reserved for the transport dead-letter sink.');
   }
   const reg = registry(options);
   if ('status' in reg) return reg;
@@ -361,7 +396,7 @@ export async function sendWakeRequest(input: WakeRequestInput, options: UnifiedB
 }
 
 export interface WorkAnnouncementInput extends SendCommon {
-  /** Routing label the announcement addresses; default `leaders`. */
+  /** Routing label the announcement addresses; default `leaders`. The transport dead-letter sink is refused. */
   to?: string;
   jobId: string;
   title: string;
@@ -372,7 +407,7 @@ export interface WorkAnnouncementInput extends SendCommon {
   dispatch?: { tier: 'fast' | 'mid' | 'work' | 'frontier'; scope: string; acceptance: string };
 }
 export interface WorkStatusInput extends SendCommon {
-  /** Routing label the status addresses; default `leaders`. */
+  /** Routing label the status addresses; default `leaders`. The transport dead-letter sink is refused. */
   to?: string;
   jobId: string;
   status: WorkJob['status'];
@@ -382,9 +417,13 @@ export interface WorkStatusInput extends SendCommon {
 /** Work bodies address a plain routing label (default the fleet work sink), never an identity. */
 function workRoute(to: string | undefined): string | UnifiedSendResult {
   const address = to ?? DEFAULT_WORK_ADDRESS;
-  return THREAD.test(address) && scrubSecrets(address) === address
-    ? address
-    : refuse('invalid', 'Work address must be a printable routing label.');
+  if (!THREAD.test(address) || scrubSecrets(address) !== address) {
+    return refuse('invalid', 'Work address must be a printable routing label.');
+  }
+  if (isDeadLetterAddress(address)) {
+    return refuse('invalid', 'Work address is reserved for the transport dead-letter sink.');
+  }
+  return address;
 }
 
 /**
@@ -502,6 +541,30 @@ function signalWorkClaimHolders(job: WorkJob, sender: AgentIdentity, registry: A
 }
 
 /**
+ * Record one job's latest status in the shared coordination `statuses`
+ * table — the durable per-job status rows `claimBoard` returns and
+ * `agents bus status` counts beside live claims, the registry that survives
+ * feed retention. Best-effort like the claim-holder fan-out: a store fault
+ * reports null (unknown) and never fails the posted message. Call only for
+ * a newly-posted envelope — a duplicate adds no cursor, so the feed's
+ * newest status may already differ and must not be overwritten with a stale
+ * value. Returns true when the row was written, false on a definitive
+ * refusal (the store is full), null when the outcome is unknown.
+ */
+function recordCoordinationWorkStatus(input: {
+  jobId: string; owner: string; provider: string; repo: string;
+  claimKeys: readonly string[]; status: string;
+}, options: UnifiedBusOptions): boolean | null {
+  try {
+    const result = setWorkStatus({ root: options.root, jobId: input.jobId, owner: input.owner,
+      provider: input.provider, repo: input.repo, claimKeys: [...input.claimKeys], status: input.status,
+      updatedAt: (options.now ?? Date.now)() });
+    if (result.status === 'acquired') return true;
+    return result.status === 'unavailable' ? null : false;
+  } catch { return null; }
+}
+
+/**
  * Post a v2 `work.status` for a job the feed shows. Only the identity that
  * announced the job may move it — the same owner rule the projection enforces —
  * so this verb cannot post the status that would refuse the whole feed.
@@ -532,11 +595,23 @@ export async function updateWorkStatus(input: WorkStatusInput, options: UnifiedB
     priority: base.priority, ttl: base.ttl, body: body.data,
     ...metadata(sender, 'bus', `work:${body.data.jobId}`),
   }, shouldWake(base.priority, input.wake), options);
+  if (sent.status !== 'posted' && sent.status !== 'duplicate') return sent;
+  // Record the job's latest status in the coordination `statuses` table — the
+  // durable per-job registry `claimBoard` and `agents bus status` report —
+  // only for a newly-posted envelope, so a duplicate never overwrites a newer
+  // feed status with a stale one. Best-effort: a store fault reports null and
+  // never fails the posted send.
+  const statusRecorded = sent.status === 'posted'
+    ? recordCoordinationWorkStatus({ jobId: job.id, owner: job.owner, provider: job.provider,
+        repo: job.repo, claimKeys: job.claimKeys, status: body.data.status }, options)
+    : undefined;
+  const recorded = statusRecorded === undefined ? {} : { statusRecorded };
   // A terminal status also hints every live claim holder on the job's keys;
   // --no-wake opts out of that fan-out as well as the message's own hint. A
   // fan-out fault leaves holder state unknown — it never fails the posted send.
-  if ((sent.status !== 'posted' && sent.status !== 'duplicate') ||
-      input.wake === false || !WORK_TERMINAL_STATUSES.has(body.data.status)) return sent;
+  // The fan-out runs for a reposted status too: the deduped hint ids keep it
+  // idempotent, exactly like the envelope dedupe keeps the feed unchanged.
+  if (input.wake === false || !WORK_TERMINAL_STATUSES.has(body.data.status)) return { ...sent, ...recorded };
   let claimHoldersWoken: number | null;
   let claimHolders: number | null;
   try {
@@ -547,7 +622,7 @@ export async function updateWorkStatus(input: WorkStatusInput, options: UnifiedB
     claimHoldersWoken = null;
     claimHolders = null;
   }
-  return { ...sent, claimHoldersWoken, claimHolders };
+  return { ...sent, claimHoldersWoken, claimHolders, ...recorded };
 }
 
 export type InboxKind = 'dm' | 'channel' | 'handoff' | 'legacy';
@@ -1714,10 +1789,10 @@ export type AllWakesPage =
       skipped?: number }
   | { status: 'unavailable' | 'invalid'; reason: string };
 
-/** The filter set every wake read shares: one job id, sender include/exclude, one channel, one group topic, one priority band, contains text, one v2 thread label, one reply citation, one body-kind discriminator, one work-result outcome, the exclusive upper time bound and one exact hint id. */
-interface WakeFilter { job?: string; from?: string; excludeFrom?: string; with?: string; channel?: string; topic?: string; contains?: string; priority?: BusPriority; before?: number; id?: string; thread?: string; inReplyTo?: string; bodyKind?: string; result?: WorkResultOutcome }
+/** The filter set every wake read shares: one job id, sender include/exclude, one addressee, one exchange peer, one channel, one group topic, one priority band, contains text, one v2 thread label, one reply citation, one body-kind discriminator, one work-result outcome, the exclusive upper time bound and one exact hint id. */
+interface WakeFilter { job?: string; from?: string; excludeFrom?: string; to?: string; with?: string; channel?: string; topic?: string; contains?: string; priority?: BusPriority; before?: number; id?: string; thread?: string; inReplyTo?: string; bodyKind?: string; result?: WorkResultOutcome }
 
-type ParsedWakeFilter = { ok: true; job?: string; from?: string; excludeFrom?: string; with?: string; channel?: string; topic?: string; containsNeedle?: string; priority?: BusPriority; before?: number; id?: string; thread?: string; inReplyTo?: string; bodyKind?: string; result?: WorkResultOutcome }
+type ParsedWakeFilter = { ok: true; job?: string; from?: string; excludeFrom?: string; to?: string; with?: string; channel?: string; topic?: string; containsNeedle?: string; priority?: BusPriority; before?: number; id?: string; thread?: string; inReplyTo?: string; bodyKind?: string; result?: WorkResultOutcome }
   | { ok: false; reason: string };
 
 /** Validate the shared wakes filter set before any store is touched. */
@@ -1759,6 +1834,10 @@ function parseWakeFilter(filter: WakeFilter): ParsedWakeFilter {
       (typeof excludeFrom !== 'string' || excludeFrom.length === 0 || excludeFrom.length > 128)) {
     return { ok: false, reason: 'Invalid sender-exclusion filter.' };
   }
+  const to = filter.to;
+  if (to !== undefined && (typeof to !== 'string' || to.length === 0 || to.length > 128)) {
+    return { ok: false, reason: 'Invalid addressee filter.' };
+  }
   const withPeer = filter.with;
   if (withPeer !== undefined &&
       (typeof withPeer !== 'string' || withPeer.length === 0 || withPeer.length > 128)) {
@@ -1780,6 +1859,7 @@ function parseWakeFilter(filter: WakeFilter): ParsedWakeFilter {
   if (containsNeedle === null) return { ok: false, reason: 'Invalid contains filter.' };
   return { ok: true, ...(job === undefined ? {} : { job }),
     ...(from === undefined ? {} : { from }), ...(excludeFrom === undefined ? {} : { excludeFrom }),
+    ...(to === undefined ? {} : { to }),
     ...(withPeer === undefined ? {} : { with: withPeer }),
     ...(channel === undefined ? {} : { channel }),
     ...(topic === undefined ? {} : { topic }),
@@ -1944,7 +2024,17 @@ function readWakeRows(sinceAt: number | undefined, options: UnifiedBusOptions, r
  * included and excluded matches nothing, the same rule
  * `readAgentInbox`/`readAgentChannel`'s `excludeFrom` apply; the drop
  * happens inside the queue-tail match, so `matched` stays the count the
- * whole filter set accepts. `filter.channel` keeps only hints whose own
+ * whole filter set accepts. `filter.to` keeps only hints addressed to one
+ * ref through the same `agentRefAddressMatcher` identity-label rule
+ * `filter.from` applies on the sender side — a handle, `agent:<handle>`,
+ * stable id or alias matching every label of that identity, an
+ * unresolvable ref or unreadable registry keeping exact-label matching —
+ * decided on the hint row's own `to` label inside the same queue-tail
+ * match, so it needs no referent resolution, counts in `matched` with the
+ * rest, composes with the addressee scope (on the addressed read it
+ * intersects the agent's own addressing, so a different addressee is an
+ * honest empty page) and with every other filter, with a malformed
+ * addressee answering `invalid`. `filter.channel` keeps only hints whose own
  * `to` label sits under `group:<name>:*` — the same room prefix
  * `inbox --channel`, `channel read` and `phm messages --channel` match,
  * grammar-validated by the shared channel-name rule and decided on the
@@ -2062,6 +2152,8 @@ export function readAgentWakes(ref: string, sinceAt: number | undefined, options
     : agentRefAddressMatcher(parsed.from, read.registry, identityOf);
   const excludeFromMatch = parsed.excludeFrom === undefined ? undefined
     : agentRefAddressMatcher(parsed.excludeFrom, read.registry, identityOf);
+  const toMatch = parsed.to === undefined ? undefined
+    : agentRefAddressMatcher(parsed.to, read.registry, identityOf);
   const withMatch = parsed.with === undefined ? undefined
     : agentRefAddressMatcher(parsed.with, read.registry, identityOf);
   const channelPrefix = parsed.channel === undefined ? undefined : `group:${parsed.channel}:`;
@@ -2082,6 +2174,7 @@ export function readAgentWakes(ref: string, sinceAt: number | undefined, options
     (parsed.topic === undefined || groupAddressTopicOf(wake.to) === parsed.topic) &&
     (fromMatch === undefined || fromMatch(wake.from)) &&
     (excludeFromMatch === undefined || !excludeFromMatch(wake.from)) &&
+    (toMatch === undefined || toMatch(wake.to)) &&
     (withExchange === undefined || withExchange(wake)) &&
     // The addressee label folds to its identity exactly as the inbox read
     // and every other addressed-to match does; the channel self-exclusion
@@ -2104,7 +2197,7 @@ export function readAgentWakes(ref: string, sinceAt: number | undefined, options
  * claim-holder fan-out writes, which no identity ref can name). Rows
  * carry the same `claimHolder`/`message` resolution `readAgentWakes`
  * annotates, so fleet triage costs the same zero extra reads; the
- * `since`/`job`/`from`/`excludeFrom`/`channel`/`topic`/`contains`/`priority`/`before`/
+ * `since`/`job`/`from`/`excludeFrom`/`to`/`channel`/`topic`/`contains`/`priority`/`before`/
  * `thread`/`inReplyTo`/`bodyKind`/`result`
  * filters behave identically — `channel` keeps only hints whose own `to`
  * label sits under `group:<name>:*`, the room prefix every other bus read's
@@ -2128,7 +2221,14 @@ export function readAgentWakes(ref: string, sinceAt: number | undefined, options
  * wire id on a `bus.send` hint, the `wh-…` claim-holder id on those — the
  * same exact-id match `agents bus inbox`/`channel read`'s `id` apply,
  * decided on the queue row alone inside the queue-tail match so it
- * counts in `matched` and needs no referent resolution. `filter.with`
+ * counts in `matched` and needs no referent resolution. `filter.to` keeps
+ * only hints addressed to one ref under the same `agentRefAddressMatcher`
+ * identity-label rule `filter.from` applies on the sender side — the
+ * literal ref plus every label of the identity it resolves to, exact-label
+ * matching kept on an unresolvable ref or unreadable registry — decided
+ * on the hint's own `to` label inside the same queue-tail match, so the
+ * fleet read answers which hints one agent is being paged with.
+ * `filter.with`
  * is the pairwise exchange filter `readAgentWakes` applies — but the
  * fleet read names no addressee, so the agent side of the pair can never
  * be proven and every hint fails the match: an honest empty page
@@ -2141,10 +2241,13 @@ export function readAllWakes(sinceAt: number | undefined, options: UnifiedBusOpt
   if (!parsed.ok) return { status: 'invalid', reason: parsed.reason };
   const read = readAgentRegistry(options);
   if (read.status !== 'ok') return { status: 'unavailable', reason: read.reason };
+  const identityOf = labelIdentityOf(read.registry);
   const fromMatch = parsed.from === undefined ? undefined
-    : agentRefAddressMatcher(parsed.from, read.registry, labelIdentityOf(read.registry));
+    : agentRefAddressMatcher(parsed.from, read.registry, identityOf);
   const excludeFromMatch = parsed.excludeFrom === undefined ? undefined
-    : agentRefAddressMatcher(parsed.excludeFrom, read.registry, labelIdentityOf(read.registry));
+    : agentRefAddressMatcher(parsed.excludeFrom, read.registry, identityOf);
+  const toMatch = parsed.to === undefined ? undefined
+    : agentRefAddressMatcher(parsed.to, read.registry, identityOf);
   const channelPrefix = parsed.channel === undefined ? undefined : `group:${parsed.channel}:`;
   const page = readWakeRows(sinceAt, options, read.registry, wake =>
     (parsed.id === undefined || wake.id === parsed.id) &&
@@ -2152,6 +2255,7 @@ export function readAllWakes(sinceAt: number | undefined, options: UnifiedBusOpt
     (parsed.topic === undefined || groupAddressTopicOf(wake.to) === parsed.topic) &&
     (fromMatch === undefined || fromMatch(wake.from)) &&
     (excludeFromMatch === undefined || !excludeFromMatch(wake.from)) &&
+    (toMatch === undefined || toMatch(wake.to)) &&
     // The pairwise exchange rule needs the addressee the per-agent read
     // supplies; a fleet-wide read names no agent side, so `with` proves
     // nothing here and matches nothing — the same honest empty

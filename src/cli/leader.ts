@@ -811,7 +811,7 @@ export async function runLeaderCli(argv: string[]): Promise<number> {
       }
       const { syncLeaderReplies } = await import('../core/vision/leader-thread.js');
       const result = await syncLeaderReplies(planLog);
-      console.log(json ? JSON.stringify(result) : `${result.posted.length} replies posted; ${result.skipped.length} skipped. Source: ${result.sourceState}. Uncertain: ${result.unknown.length}.`);
+      console.log(json ? JSON.stringify(result) : `${result.posted.length} replies posted; ${result.skipped.length} skipped. Source: ${result.sourceState}. Uncertain: ${result.unknown.length}.${result.windowed ? ' Plan-log tail truncated — older replies may sit unposted.' : ''}`);
       return result.sourceState === 'unknown' || result.unknown.length ? 1 : 0;
     } catch {
       console.error(json ? JSON.stringify({ error: 'leader-replies-unavailable' }) : 'Leader replies are unavailable.');

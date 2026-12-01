@@ -186,7 +186,7 @@ function seedQueueDir(home: string): string {
   );
   fs.writeFileSync(
     path.join(dir, 'usage-readings.log'),
-    `${JSON.stringify({ pool: 'devin', pctUsed: 36, resetAt: '2026-11-04T00:00:00Z', fetchedAt: new Date().toISOString() })}\n`,
+    `${JSON.stringify({ pool: 'devin', pctUsed: 36, resetAt: new Date(Date.now() + 7 * 86_400_000).toISOString(), fetchedAt: new Date().toISOString() })}\n`,
   );
   return dir;
 }

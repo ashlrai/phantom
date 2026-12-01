@@ -12,6 +12,7 @@
  *   ashlr devin list [--all] [--json]
  *   ashlr devin refresh [--json]
  *   ashlr devin review <pr-url|#n> [--repo owner/name] [--head sha] [--apply] [--dry-run] [--json]
+ *   ashlr devin signals [--json]
  *   ashlr devin message <task-id> "<text>"
  *   ashlr devin budget [--acu N] [--spent N] [--per-session N] [--per-day N] [--reserve N]
  *                      [--pause-at PCT] [--usd-per-acu N] [--max-concurrent N] [--max-per-day N]
@@ -44,6 +45,7 @@ import { isTty } from './ui.js';
 import { rejectUnknownOptions } from './args.js';
 import type { DevinBusRequest } from '../core/fleet/bus-adapters/devin.js';
 import type { DevinLandRequest, DevinLandResult } from '../core/devin/land.js';
+import type { DevinReviewSignalReport } from '../core/improve/devin-review-signal-report.js';
 import type { DevinAutolandRequest, DevinAutolandResult } from '../core/devin/autoland.js';
 
 const USAGE = `ashlr devin — Devin (Cognition) sessions that deliver PRs through the standing gates
@@ -72,6 +74,9 @@ Usage:
       Read each live session's status and ACUs, and ask GitHub for its PR.
   ashlr devin review <pr-url|#n> [--repo owner/name] [--head sha] [--apply] [--dry-run] [--json]
       Plan a Devin Review (default), or request an advisory review with --apply.
+  ashlr devin signals [--json]
+      Aggregate the merge-autopilot's review-observation journal (review-signals.jsonl):
+      per-producer and per-repo Devin review findings load, gate refusals and fetch failures.
   ashlr devin message <task-id> "<text>"
       Reply to a Devin session that is waiting for you.
   ashlr devin land --session <devin-session-id> [--repo phantom] [--base branch] [--job id] [--bundle name] [--apply] [--json]
@@ -115,6 +120,8 @@ export interface DevinCliDeps {
   budgetView: (tasks: readonly DevinTaskV1[], budget: DevinBudgetV1, now: Date, sourceState?: DevinTaskSourceState) => DevinBudgetView;
   /** Hidden terminal input (raw mode, no echo). */
   readSecret: (prompt: string) => Promise<string>;
+  /** Review-signal journal aggregate; tests inject a fixture, production lazy-loads the reader. */
+  reviewSignals?: () => Promise<DevinReviewSignalReport>;
   /** Host platform; the Devin key store (core/devin/secret.ts) is macOS Keychain only. */
   platform?: NodeJS.Platform;
   originRepo: (cwd: string) => string | null;
@@ -461,6 +468,58 @@ async function cmdReview(deps: DevinCliDeps, args: string[]): Promise<number> {
   return result.ok ? 0 : 1;
 }
 
+/** 'unknown' for a null producer/reason field — the record carried no attribution. */
+const signalField = (value: string | null): string => value === null ? 'unknown' : value;
+
+const signalProducerLabel = (p: { engine: string | null; model: string | null; family: string | null; seatId: string | null }): string =>
+  [p.engine, p.model, p.family, p.seatId].map(signalField).join('/');
+
+const SIGNAL_TEXT_GROUPS = 5;
+
+async function cmdSignals(deps: DevinCliDeps, args: string[]): Promise<number> {
+  const asJson = takeFlag(args, '--json');
+  rejectLeftovers(args);
+  const read = deps.reviewSignals ?? (await import('../core/improve/devin-review-signal-report.js')).readDevinReviewSignalReport;
+  const report = await read();
+  if (asJson) {
+    json(deps, report);
+    return 0;
+  }
+  const journal = report.journal;
+  if (journal.state !== 'read' || report.totals === null) {
+    deps.out(`Devin review signals: ${journal.state} — the review-observation journal could not be read.`);
+    return 0;
+  }
+  const t = report.totals;
+  const span = t.firstSeen !== null && t.lastSeen !== null
+    ? t.firstSeen === t.lastSeen ? ` on ${t.firstSeen.slice(0, 10)}` : ` ${t.firstSeen.slice(0, 10)} → ${t.lastSeen.slice(0, 10)}`
+    : '';
+  deps.out(`Devin review signals — ${t.observations} observation(s)${span}: ${t.triggered} triggered, ${t.refused} refused.`);
+  const flags: string[] = [];
+  if (journal.truncated) flags.push('journal truncated — counts are a lower bound over the retained tail');
+  if (journal.invalidRows > 0) flags.push(`${journal.invalidRows} off-contract line(s) skipped`);
+  if (flags.length > 0) deps.out(`  ${flags.join(' · ')}`);
+  deps.out(`  Findings: ${t.findingsRows} head(s) with devin-bot findings (${t.findingsTotal} items recorded) · ${t.clean} clean · ${t.findingsUnknown} findings fetch(es) failed.`);
+  if (report.refusals.length > 0) {
+    deps.out(`  Refusals: ${report.refusals.map((r) => `${signalField(r.reason)} ×${r.rows}`).join(', ')}`);
+  }
+  if (report.producers.length > 0) {
+    deps.out('  Producers (findings evidence first):');
+    for (const p of report.producers.slice(0, SIGNAL_TEXT_GROUPS)) {
+      deps.out(`    ${signalProducerLabel(p)} — ${p.observations} obs · ${p.findingsRows} findings · ${p.findingsTotal} items · ${p.prs} PR(s)${p.findingsUnknown > 0 ? ` · ${p.findingsUnknown} fetch failed` : ''}`);
+    }
+    if (report.producerTotal > SIGNAL_TEXT_GROUPS) deps.out(`    … ${report.producerTotal - SIGNAL_TEXT_GROUPS} more producer(s) in --json`);
+  }
+  if (report.repos.length > 0) {
+    deps.out('  Repos:');
+    for (const r of report.repos.slice(0, SIGNAL_TEXT_GROUPS)) {
+      deps.out(`    ${r.repo} — ${r.observations} obs · ${r.findingsRows} findings · ${r.findingsTotal} items · ${r.prs} PR(s)`);
+    }
+    if (report.repoTotal > SIGNAL_TEXT_GROUPS) deps.out(`    … ${report.repoTotal - SIGNAL_TEXT_GROUPS} more repo(s) in --json`);
+  }
+  return 0;
+}
+
 function cmdList(deps: DevinCliDeps, args: string[]): number {
   const asJson = takeFlag(args, '--json');
   const all = takeFlag(args, '--all');
@@ -648,7 +707,7 @@ export async function runDevinCli(argv: string[], injected?: Partial<DevinCliDep
     (sub ? print : printErr)(USAGE);
     return sub ? 0 : 2;
   }
-  const known = ['connect', 'disconnect', 'seat', 'enable', 'disable', 'fleet', 'status', 'launch', 'list', 'ls', 'refresh', 'message', 'budget', 'bus', 'land', 'autoland', 'review'];
+  const known = ['connect', 'disconnect', 'seat', 'enable', 'disable', 'fleet', 'status', 'launch', 'list', 'ls', 'refresh', 'message', 'budget', 'bus', 'land', 'autoland', 'review', 'signals'];
   if (!known.includes(sub)) {
     printErr(`Unknown devin command "${sub}".\n\n${USAGE}`);
     return 2;
@@ -672,6 +731,7 @@ export async function runDevinCli(argv: string[], injected?: Partial<DevinCliDep
   try {
     switch (sub) {
       case 'review': return await cmdReview(deps, args);
+      case 'signals': return await cmdSignals(deps, args);
       case 'bus': return await cmdBus(deps, args);
       case 'connect': return await cmdConnect(deps, args);
       case 'disconnect': return await cmdDisconnect(deps, args);

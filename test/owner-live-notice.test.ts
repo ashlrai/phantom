@@ -138,7 +138,7 @@ describe('owner-live notice planning', () => {
     expect(report.skipped.find(row => row.channel === 'telegram')?.reason).toBe('already-replied');
   });
 
-  it('an outbound filed under a channel without a fanout is not proof the channel carried one', async () => {
+  it('an outbound fanout without a delivery receipt is unknown history, not proof or failure', async () => {
     const { options } = fixture();
     await inbound(options, 'imessage', 'fake-imsg-inbound1');
     const thread = messages(options);
@@ -151,7 +151,7 @@ describe('owner-live notice planning', () => {
       { channel: 'imessage', replyTo: 'fake-imsg-inbound1', idempotencyKey: 'leader-live-imessage' },
     ]);
     const delivered: OwnerThreadMessage = { ...phantom, fanout: ['imessage'] };
-    expect(planOwnerLiveNotices([...thread, delivered], adapters(options))).toHaveLength(1);
+    expect(planOwnerLiveNotices([...thread, delivered], adapters(options))).toEqual([]);
     expect(planOwnerLiveNotices([...thread, delivered], adapters(options), { [delivered.id]: { imessage: { state: 'delivered' } } })).toEqual([]);
   });
 

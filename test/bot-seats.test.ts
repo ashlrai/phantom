@@ -355,6 +355,50 @@ it('cites a node-job handoff notice under its job thread and leaves claim keys u
   // A bus-claim ref is a coordination claim key, never a job citation.
   expect(bodyOf('bus-claim pr:o/r#9')).not.toHaveProperty('thread');
 });
+it('treats a node claim that lapsed with its session as already-gone work', async () => {
+  const o = await fixture({ ...seat(), nodeId: 'helper-node' });
+  let clock = now;
+  const state = emptyState();
+  const store: NodesStore = { transaction: fn => fn(state) };
+  const router = new DriveNodes(store, { now: () => clock });
+  const node = router.join('helper-node')!;
+  const leader = router.heartbeat(node)!.leader!;
+  router.enqueue('job'); router.claim(leader, node, 'job');
+  // The node goes silent: claim, node session and leader lease all lapse
+  // while the job stays 'running' — re-routable, not held by the seat.
+  clock = now + 120_000;
+  const opts: SeatOptions = { ...o, now: () => clock, nodesStore: store,
+    readQuota: async () => exhausted, ownerNotice: async () => undefined, busPost: async () => undefined };
+  expect((await planSeatHandoff('helper', opts)).handoffs).toEqual([]);
+  const applied = await applySeatHandoff('helper', opts);
+  expect(applied.handoffs).toEqual([]);
+  expect(applied.state).toBe('idle');
+  // The job itself is untouched: it stays running until the router re-dispatches.
+  expect(state.jobs[0]).toMatchObject({ id: 'job', state: 'running' });
+});
+it('does not count a lapsed claim on a still-live node as held seat work', async () => {
+  const o = await fixture({ ...seat(), nodeId: 'helper-node' });
+  let clock = now;
+  const state = emptyState();
+  const store: NodesStore = { transaction: fn => fn(state) };
+  const router = new DriveNodes(store, { now: () => clock });
+  const node = router.join('helper-node')!;
+  const leader = router.heartbeat(node)!.leader!;
+  router.enqueue('job'); router.claim(leader, node, 'job');
+  // The node keeps beating — its session and the leader lease renew — but the
+  // claim itself is never renewed, so at now+35s it has lapsed (now+30s)
+  // while the node session still lives (now+50s).
+  clock = now + 20_000;
+  router.heartbeat(node);
+  clock = now + 35_000;
+  const opts: SeatOptions = { ...o, now: () => clock, nodesStore: store,
+    readQuota: async () => exhausted, ownerNotice: async () => undefined, busPost: async () => undefined };
+  expect((await planSeatHandoff('helper', opts)).handoffs).toEqual([]);
+  const applied = await applySeatHandoff('helper', opts);
+  expect(applied.handoffs).toEqual([]);
+  expect(applied.state).toBe('idle');
+  expect(state.jobs[0]).toMatchObject({ id: 'job', state: 'running' });
+});
 it('routes seat-to-seat messages through the seat fleet root and clock', async () => {
   const reviewer = { id: 'reviewer', kind: 'local', displayName: 'Reviewer', participantId: 'reviewer', capabilities: ['review'], quota: { source: 'none' } };
   const o = await fixture([seat(), reviewer]);
