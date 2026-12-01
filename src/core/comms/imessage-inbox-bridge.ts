@@ -323,6 +323,7 @@ export async function ingestIMessages(cfg: AshlrConfig, deps: IMessageIngestDeps
       if (isPhantomOwnText(msg.text)) {
         // Phantom's own text echoed in a self-chat: handled, not owner input.
         result.selfEcho++;
+        if (isPhantomOutboundEcho(msg.text)) result.echo = (result.echo ?? 0) + 1;
         cursor = msg.rowid;
         continue;
       }
