@@ -2950,8 +2950,8 @@ export interface ChannelPresenceTopic extends Omit<GroupChannelPresenceTopic, 'm
   members: ChannelPresenceMember[];
 }
 export type ChannelPresencePage =
-  | { status: 'ok'; channel: string; topics: ChannelPresenceTopic[] }
-  | { status: 'invalid' | 'unknown-channel' | 'unavailable' | 'retryable'; reason: string };
+  | { status: 'ok'; channel: string; asOf: string; skipped: number; topics: ChannelPresenceTopic[] }
+  | { status: 'invalid' | 'unknown-channel' | 'unavailable'; reason: string };
 
 /**
  * The channel's live `group.presence` snapshot — the read `channel read`
@@ -2967,9 +2967,11 @@ export type ChannelPresencePage =
  * membership or authority. The channel must be a registry channel
  * (`unknown-channel` otherwise, the same verdict `channel read` gives) but
  * reading needs no identity and no membership: membership gates posting
- * only. An unreadable registry or store answers `unavailable`, a stalled
- * scan `retryable` — never an empty snapshot passed off as "nobody is
- * here".
+ * only. The fold's tolerant store scan skips and counts damaged retained
+ * rows in `skipped` and stamps the frozen read clock as `asOf`, so a
+ * partial snapshot never passes as complete coverage. An unreadable
+ * registry or store answers `unavailable` — never an empty snapshot passed
+ * off as "nobody is here".
  */
 export function readAgentChannelPresence(name: string, page: { topic?: string } = {},
   options: UnifiedBusOptions = {}): ChannelPresencePage {
@@ -2986,14 +2988,15 @@ export function readAgentChannelPresence(name: string, page: { topic?: string } 
   if (!findAgentChannel(read.registry, name)) return { status: 'unknown-channel', reason: 'Channel does not exist.' };
   const presence = groupChannelPresence(name, page.topic, { root: options.root, now: options.now });
   if (presence.status !== 'ok') {
-    return { status: presence.status === 'invalid' ? 'invalid' : presence.status === 'retryable' ? 'retryable' : 'unavailable',
+    return { status: presence.status === 'invalid' ? 'invalid' : 'unavailable',
       reason: 'Bus store is not readable.' };
   }
-  return { status: 'ok', channel: name, topics: presence.topics.map(topic => ({
-    topic: topic.topic,
-    members: topic.members.map(member => ({ ...member,
-      memberAgent: resolveAgent(read.registry, member.member)?.handle ?? null })),
-  })) };
+  return { status: 'ok', channel: name, asOf: presence.asOf, skipped: presence.skipped,
+    topics: presence.topics.map(topic => ({
+      topic: topic.topic,
+      members: topic.members.map(member => ({ ...member,
+        memberAgent: resolveAgent(read.registry, member.member)?.handle ?? null })),
+    })) };
 }
 
 export interface BusEnvelopeLookupMessage {
