@@ -147,6 +147,33 @@ function firstJoinFix(job: QueueJobV1, requires: string[]): string {
   return `No live node belongs to owner '${job.owner}'.${versionCapNote(requires.filter(isVersionCap))} Run: phm node join --owner ${job.owner}${capsArg}`;
 }
 
+/** The fix when no routing-live node belongs to the job's owner scope but a
+ * node there holds a live session whose heartbeat aged past the router's
+ * freshness window — the `renew --watch`-only shape: claim renewals re-arm
+ * `expiresAt` without touching `heartbeatAt`, so the session stays live while
+ * `nodeCanAcceptWork` goes false and `liveNodes` drops the record entirely.
+ * `inScope` then reads empty and firstJoinFix names a `phm node join` that
+ * fails `node-live` — the session is still held — when the runnable fix is
+ * the beat that refreshes the heartbeat, the same command status, list and an
+ * empty pull already print. The candidate must clear every fence a beat
+ * cannot fix — owner scope, caps, gh auth and a session decline — and have a
+ * free advertised slot, so the named beat is the one that actually routes the
+ * job rather than only waking the node. Standalone only: a pool node's
+ * session lives on the primary's witness, so no local beat reaches it and the
+ * generic first-join fix stands, the same rule authFix's runnable command
+ * follows. Undefined when no such node exists, leaving firstJoinFix. */
+function staleBeatFix(job: QueueJobV1, state: NodesState, now: number): string | undefined {
+  if (state.pool !== undefined) return undefined;
+  const stale = state.nodes
+    .filter(n => n.owners?.includes(job.owner!) === true && n.expiresAt > now &&
+      !nodeCanAcceptWork(n, now) && jobBlockers(n, job).length === 0 &&
+      (n.slots === undefined || activeClaims(state, n, now) < n.slots))
+    .sort((a, b) => (a.nodeId < b.nodeId ? -1 : a.nodeId > b.nodeId ? 1 : 0));
+  const node = stale[0];
+  if (node === undefined) return undefined;
+  return `Node '${node.nodeId}' has a live session but a stale heartbeat, so the router offers it no work. Run: phm node beat --node ${node.nodeId} --session ${node.session} --watch`;
+}
+
 /** An observation timestamp is evidence only inside two heartbeat intervals:
  * a missing, future-dated or older sample is unknown, never a measured zero. */
 const fresh = (at: number, now: number, interval: number): boolean => at > 0 && at <= now && now - at <= 2 * interval;
@@ -425,7 +452,7 @@ export function planRoutes(state: NodesState, now: number, owner?: string): Rout
     // capacity-blocked nodes passed every fence and stay the fallback once a
     // slot frees, so naming auth first loses nothing and hides no real wait.
     const fix = inScope.length === 0
-      ? firstJoinFix(job, requires)
+      ? staleBeatFix(job, state, now) ?? firstJoinFix(job, requires)
       : reasons.has('auth')
         ? authFix(job, nodes, state, authStates)
         : reasons.has('capacity')

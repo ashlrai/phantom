@@ -135,7 +135,10 @@ requiring them would route here and could not run; a miss warns, it never
 refuses the join. A job with no live node prints a `phm node join --owner` fix that names the
 caps it needs and, on the standalone registry, ends in `--watch` so the suggested join also
 keeps the session live (a pool store's fix stays the plain join — `join
---watch` is refused there).
+--watch` is refused there) — unless a node in the scope holds a live session
+whose heartbeat went stale and could take the job once it beats, when the fix
+is the `phm node beat --watch` that restores routing instead, since a join
+there fails `node-live` while the session lives.
 
 To send real work instead of an empty claim, embed the task text in the job:
 
@@ -448,7 +451,10 @@ session and claim stay live — an empty `pull` then reports `heartbeatStale`
 and names the beat that restores it. A node that should keep taking work
 runs `phm node beat --watch` alongside `renew --watch` (or `join --watch`,
 which already beats); the renew watch alone is for working one claim at a
-time.
+time. `phm node plan`, `status` and `result` name the same recovery: when a
+queued job has no routing-live node but a live-session one could take it
+once it beats, their fix prints `phm node beat --node <id> --session <n>
+--watch` rather than a join that would fail `node-live`.
 
 ## When something is refused
 
