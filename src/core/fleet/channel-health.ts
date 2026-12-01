@@ -334,33 +334,15 @@ async function readOne(channel: ChannelName, src: ChannelSource, now: Date, host
   let outboundFailure: { at: string } | null = null;
   let invalidInboundTime = false, invalidReplyTime = false;
   try {
-<<<<<<< HEAD
     const inboundTimes = src.inboundEvidence
-      ? (evidence = await src.inboundEvidence()).rows.map((r) => ms(r.at))
-      : (await src.inbound()).map(ms);
+      ? (evidence = await src.inboundEvidence(now)).rows.map((r) => ms(r.at))
+      : (await src.inbound(now)).map(ms);
     invalidInboundTime = inboundTimes.some((t) => !Number.isFinite(t));
     inbound = inboundTimes.filter(Number.isFinite).sort((a, b) => a - b);
     const replyTimes = (await src.replies()).map(ms);
     invalidReplyTime = replyTimes.some((t) => !Number.isFinite(t));
     replies = replyTimes.filter(Number.isFinite).sort((a, b) => a - b);
     outboundFailure = await src.outboundFailure?.() ?? null;
-||||||| parent of 1c4f9725b (bridge(RQ-PHX-IMESSAGEREPLAYHEALTH937S): iMessage replay health)
-    if (src.inboundEvidence) {
-      evidence = await src.inboundEvidence();
-      inbound = evidence.rows.map((r) => ms(r.at)).filter(Number.isFinite).sort((a, b) => a - b);
-    } else {
-      inbound = (await src.inbound()).map(ms).filter(Number.isFinite).sort((a, b) => a - b);
-    }
-    replies = (await src.replies()).map(ms).filter(Number.isFinite).sort((a, b) => a - b);
-=======
-    if (src.inboundEvidence) {
-      evidence = await src.inboundEvidence(now);
-      inbound = evidence.rows.map((r) => ms(r.at)).filter(Number.isFinite).sort((a, b) => a - b);
-    } else {
-      inbound = (await src.inbound(now)).map(ms).filter(Number.isFinite).sort((a, b) => a - b);
-    }
-    replies = (await src.replies()).map(ms).filter(Number.isFinite).sort((a, b) => a - b);
->>>>>>> 1c4f9725b (bridge(RQ-PHX-IMESSAGEREPLAYHEALTH937S): iMessage replay health)
   } catch {
     return { ...base, state: 'UNKNOWN', missing: [`${channel} receipt source unreadable`] };
   }
