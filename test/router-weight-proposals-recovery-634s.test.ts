@@ -451,6 +451,12 @@ describe('outcome-quality evidence', () => {
       lane_override_reasons: null,
       market_rejected_known: 0,
       market_rejected_reasons: null,
+      market_decisions_known: 0,
+      market_lane_known: 0,
+      market_lane_agree: 0,
+      market_lane_diverge: 0,
+      market_lane_none: 0,
+      market_lanes: null,
       handoff_known: 0,
       handoff_triggers: null,
       provider_wall_known: 0,
@@ -797,6 +803,8 @@ describe('outcome-quality evidence', () => {
       usage_missing_known: 0,
       lane_overrides_known: 0, lane_override_reasons: null,
       market_rejected_known: 0, market_rejected_reasons: null,
+      market_decisions_known: 0, market_lane_known: 0, market_lane_agree: 0,
+      market_lane_diverge: 0, market_lane_none: 0, market_lanes: null,
       handoff_known: 0, handoff_triggers: null,
       provider_wall_known: 0, provider_wall_triggers: null,
       pool_known: 0, pool_kinds: null,
@@ -1525,6 +1533,45 @@ describe('unknown-outcome resolution', () => {
     const { out } = await run(['--runs-dir', runs]);
     expect(out).not.toContain('market_reasons=');
     expect(out).not.toContain('market_rejected=');
+  });
+
+  it('tallies the market\'s chosen lane against the lane each known job actually ran', async () => {
+    // market_lane is decision-side intent; the group's lane is the launch
+    // record — a hysteresis release, batch move or lane change can
+    // legitimately diverge. The per-group evidence splits recorded
+    // decisions into agree/diverge/none so a lane whose merges rest on
+    // off-decision arrivals shows it: advisory context, never the weight.
+    const decision = (job: string, chosen: string | null, codes: string[], ts: number): object => ({
+      schema: 'work-market.v1', event: 'route_decision', job,
+      chosen_lane: chosen, preferred_lane: chosen, work_class: 'code',
+      override: null, rejected_lanes: [], reason_codes: codes, ts,
+    });
+    const jobs = Array.from({ length: 20 }, (_, i) => `synthetic-ml-${i}`);
+    writeLedger(jobs.map((job) => event(job, 'alpha', 'code', 'MERGED')));
+    writeMarket([
+      // 8 ran where the market sent them; 4 the market sent to beta but
+      // ran on alpha; 4 decisions chose no lane yet the jobs still ran;
+      // jobs 16-19 carry no decision row at all.
+      ...jobs.slice(0, 8).map((job, i) => decision(job, 'alpha', ['preferred_lane'], 3_000 + i)),
+      ...jobs.slice(8, 12).map((job, i) => decision(job, 'beta', ['preferred_lane'], 3_000 + i)),
+      ...jobs.slice(12, 16).map((job, i) => decision(job, null, ['no_runnable_lane'], 3_000 + i)),
+    ]);
+    const { code, report } = await runJson();
+    expect(code).toBe(0);
+    expect(report.proposals[0]).toMatchObject({ status: 'proposed', proposed_weight: 0.6 });
+    expect(report.proposals[0].evidence).toMatchObject({
+      market_decisions_known: 16,
+      market_lane_known: 12,
+      market_lane_agree: 8,
+      market_lane_diverge: 4,
+      market_lane_none: 4,
+      market_lanes: [
+        { lane: 'alpha', jobs: 8 },
+        { lane: 'beta', jobs: 4 },
+      ],
+    });
+    const { out } = await run(['--runs-dir', runs]);
+    expect(out).toContain('market_lane=16(chosen:12,agree:8,diverge:4,none:4,lanes:alpha:8,beta:4)');
   });
 
   it('tallies joined cross-review verdicts inside the unknown cohort without resolving them', async () => {
