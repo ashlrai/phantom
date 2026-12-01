@@ -785,6 +785,12 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
         : `${expiry} Renew before expiry; pass the token to every effect.`,
     ];
     const packName = job?.pack;
+    // A pack is the format an automated runner executes; the standalone pull is
+    // the manual path, so the operator does the work and completes with its own
+    // result text — the same reading NODE-ROUTER.md gives the pack field.
+    if (typeof packName === 'string' && packName.length) {
+      lines.push(`Pack ${packName} is what an automated runner executes; this node works the job itself — complete --result takes your own text.`);
+    }
     if (typeof job?.task?.text === 'string' && job.task.text.length) lines.push('', 'Task:', job.task.text);
     // A job with neither embedded task text nor a pack carries no work at
     // all: the bare enqueue is the documented connectivity ping, so the pull

@@ -25,7 +25,7 @@ function fixture() {
   const b = new DriveNodes(store, options);
   const alice = a.join('alice')!;
   const bob = b.join('bob')!;
-  return { a, b, store, alice, bob, advance: (ms: number) => { now += ms; } };
+  return { a, b, store, alice, bob, clock: options.now, advance: (ms: number) => { now += ms; } };
 }
 
 describe('owner-scoped routing preview', () => {
@@ -65,6 +65,27 @@ describe('owner-scoped routing preview', () => {
 });
 
 describe('drive node leases', () => {
+  it('preserves live lease deadlines when renewed by an instance with shorter TTLs', () => {
+    const f = fixture();
+    const leader = f.a.heartbeat(f.alice)!.leader!;
+    f.a.enqueue('job');
+    const claim = f.a.claim(leader, f.alice, 'job')!;
+    const nodeExpiry = f.a.snapshot().nodes.find(n => n.nodeId === 'alice')!.expiresAt;
+    const short = new DriveNodes(f.store, { now: f.clock, nodeTtlMs: 5, leaderTtlMs: 5, claimTtlMs: 5 });
+
+    f.advance(1);
+    expect(short.heartbeat(f.alice)!.leader).toEqual(leader);
+    expect(short.renewClaim(claim)).toEqual(claim);
+    expect(short.snapshot().nodes.find(n => n.nodeId === 'alice')).toMatchObject({
+      heartbeatAt: 1001, expiresAt: nodeExpiry,
+    });
+
+    f.advance(19);
+    const next = f.b.heartbeat(f.bob)!.leader!;
+    expect(next.nodeId).toBe('bob');
+    expect(short.renewClaim(claim)).toBeNull();
+  });
+
   it.each([10_000, 25_000])('preserves a running claim across %i ms watch intervals with scheduling delay', interval => {
     let now = 1_000;
     const nodes = new DriveNodes(new MemoryStore(), { now: () => now });
@@ -80,7 +101,6 @@ describe('drive node leases', () => {
     }
     expect(nodes.complete(claim, 'done')).toBe(true);
   });
-
   it('acquires one leader and renews without changing its fencing token', () => {
     const f = fixture();
     const leader = f.a.heartbeat(f.alice)!.leader!;
@@ -1651,6 +1671,10 @@ describe('result: read-only owner-scoped outcome', () => {
       const out = lines.at(-1)!;
       const claim = store.state.jobs[0]!.claim!;
       expect(out).toContain('Claimed task-job (owner o; requires build; pack codex-file; secrets DEPLOY_KEY).');
+      // A pack is jargon a first-time node has not met: the pull names what an
+      // automated runner executes and that this manual node completes with its
+      // own result text, so "pack codex-file" never reads as a missing runner.
+      expect(out).toContain('Pack codex-file is what an automated runner executes; this node works the job itself — complete --result takes your own text.');
       expect(out).toContain(`Lease token ${claim.token}, leader-token ${claim.leaderToken};`);
       expect(out).toContain('Task:');
       expect(out).toContain(taskText);
