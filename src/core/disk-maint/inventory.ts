@@ -35,11 +35,12 @@ import { ledgerLane } from '../fleet/empty-cause.js';
 import { ledgerJobId } from '../fleet/jobs-ledger-dialect.js';
 import { readSource, type Source } from '../fleet/runs-parked-queue.js';
 import { isKeptWorktree, readKeptWorktrees, type KeptWorktrees } from '../worktree-retention.js';
-import { classifyWorktree, DISK_MAX_JOBS_BYTES, parseJobLedger, type WorktreeState } from '../../cli/disk.js';
+import { classifyWorktree, parseJobLedger, type WorktreeState } from '../../cli/disk.js';
 import {
-  artifactJobName, DEFAULT_POLICY, JOB_SIDECAR, planDiskMaint, protectedReason, protectedRoots,
-  resolveMaintRoots, type MaintAction, type MaintClassId, type MaintDeps, type MaintRoots,
+  artifactJobName, DEFAULT_POLICY, DISK_MAX_JOBS_BYTES, JOB_SIDECAR, planDiskMaint,
+  type MaintAction, type MaintClassId, type MaintDeps,
 } from './plan.js';
+import { protectedReason, protectedRoots, resolveMaintRoots, type MaintRoots } from './protect.js';
 
 export const DISK_INVENTORY_SCHEMA = 'disk-inventory.v1';
 /** Human view: the largest items and owners shown; --json prints every one. */
