@@ -1,9 +1,14 @@
-import { applySeatHandoff, applySeatHandoffs, listSeats, planSeatHandoff, planSeatHandoffs, sendSeatMessage } from '../core/bots/seats.js';
+import { applySeatHandoff, applySeatHandoffs, listSeats, planSeatHandoff, readSeatHandoffsPlan, sendSeatMessage, type SeatState } from '../core/bots/seats.js';
 import { explainPhantomBot, listPhantomBots, planPhantomBot, readPhantomBot } from '../core/agents/phantom-bot.js';
 import { BUS_CLIS, type BusCli } from '../core/agents/bus-identity.js';
 import { frameBotSeats, framePhantomBot, framePhantomBotExplain, framePhantomBots, frameSeatHandoffPlan, frameSeatHandoffsApply, frameSeatHandoffsPlan } from '../core/agents/bus-cli-adapters.js';
 
 const VALUE_FLAGS = ['--seat', '--id', '--outcome', '--profile', '--needs', '--min-tier', '--max-tier', '--max-cost-class', '--from', '--to', '--text', '--frame'];
+// `handoffs` alone takes the fleet-plan filters; `--seat` is already a shared
+// value flag, the rest join it only for this verb so no other verb accepts them.
+const HANDOFFS_VALUE_FLAGS = [...VALUE_FLAGS, '--state', '--contains', '--job'];
+const BASE_FLAGS = ['--json', '--dry-run', '--apply'];
+const HANDOFFS_FLAGS = [...BASE_FLAGS, '--pending'];
 // `message` alone takes the shared v2 note fields; the wider set keeps -h
 // detection honest for them without letting the other verbs accept them.
 const MESSAGE_VALUE_FLAGS = [...VALUE_FLAGS, '--kind', '--thread', '--ref', '--reply-to'];
@@ -41,7 +46,7 @@ export async function runBotsCli(argv: string[], out = console.log, home?: strin
   try {
     const [verb, ...args] = argv;
     if (!verb || ['help', '--help', '-h'].includes(verb) || wantsHelp(args)) {
-      out('phm bots list|seats|handoffs [--apply]|handoff --seat <id> [--apply]|show <id>|explain <id>|create --dry-run --id <id> --outcome <text> --profile <id>|message --from <seat> --to <seat|owner> --text <text> [--kind note|context] [--thread <t>] [--ref <r>]... [--reply-to <id>] [--json] [--frame <cli>]'); return 0;
+      out('phm bots list|seats|handoffs [--seat <id>] [--state <active|draining|idle>] [--pending] [--job <id>] [--contains <text>] [--apply]|handoff --seat <id> [--apply]|show <id>|explain <id>|create --dry-run --id <id> --outcome <text> --profile <id>|message --from <seat> --to <seat|owner> --text <text> [--kind note|context] [--thread <t>] [--ref <r>]... [--reply-to <id>] [--json] [--frame <cli>]'); return 0;
     }
     const name = ['show', 'explain'].includes(verb) ? args.shift()! : '';
     // --ref is the one repeatable message flag: collect every occurrence
@@ -57,7 +62,9 @@ export async function runBotsCli(argv: string[], out = console.log, home?: strin
         }
       }
     }
-    const opts = options(args, ['--json', '--dry-run', '--apply'], verb === 'message' ? MESSAGE_VALUE_FLAGS : VALUE_FLAGS);
+    const opts = options(args,
+      verb === 'handoffs' ? HANDOFFS_FLAGS : BASE_FLAGS,
+      verb === 'message' ? MESSAGE_VALUE_FLAGS : verb === 'handoffs' ? HANDOFFS_VALUE_FLAGS : VALUE_FLAGS);
     const frameValue = opts['--frame'];
     if (frameValue !== undefined && !(BUS_CLIS as readonly string[]).includes(frameValue)) {
       throw new Error(`Invalid --frame cli: ${frameValue} (expected one of ${BUS_CLIS.join(', ')}).`);
@@ -74,12 +81,26 @@ export async function runBotsCli(argv: string[], out = console.log, home?: strin
       result = view;
       framed = cli === undefined ? undefined : frameBotSeats(cli, view);
     } else if (verb === 'handoffs') {
+      const filtered = opts['--seat'] !== undefined || opts['--state'] !== undefined ||
+        opts['--pending'] !== undefined || opts['--job'] !== undefined || opts['--contains'] !== undefined;
       if (opts['--apply']) {
+        // A filtered apply would silently skip seats the filter hid — refuse
+        // instead of draining a subset the caller may not have meant.
+        if (filtered) throw new Error('Seat handoff filters apply only to the dry-run read, not --apply.');
         const applied = await applySeatHandoffs({ home });
         result = applied;
         framed = cli === undefined ? undefined : frameSeatHandoffsApply(cli, applied);
       } else {
-        const plan = await planSeatHandoffs({ home });
+        if (opts['--state'] !== undefined && !['active', 'draining', 'idle'].includes(opts['--state'])) {
+          throw new Error('Invalid --state (expected active, draining or idle).');
+        }
+        const plan = await readSeatHandoffsPlan({
+          ...(opts['--seat'] === undefined ? {} : { seat: opts['--seat'] }),
+          ...(opts['--state'] === undefined ? {} : { state: opts['--state'] as SeatState['state'] }),
+          ...(opts['--pending'] === undefined ? {} : { pending: true }),
+          ...(opts['--job'] === undefined ? {} : { job: opts['--job'] }),
+          ...(opts['--contains'] === undefined ? {} : { contains: opts['--contains'] }),
+        }, { home });
         result = plan;
         framed = cli === undefined ? undefined : frameSeatHandoffsPlan(cli, plan);
       }

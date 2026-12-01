@@ -2,7 +2,7 @@ import { mkdtemp, mkdir, writeFile, readFile, readdir, rm, stat } from 'node:fs/
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
-import { applySeatHandoff, applySeatHandoffs, listSeats, nextSeatState, planSeatHandoff, planSeatHandoffs, readBotSeats, seatMayClaim, seatParticipants, sendSeatMessage, transitionSeatState, type QuotaEvidence, type SeatOptions, type SeatState } from '../src/core/bots/seats.js';
+import { applySeatHandoff, applySeatHandoffs, filterSeatHandoffsPlan, listSeats, nextSeatState, planSeatHandoff, planSeatHandoffs, readBotSeats, readSeatHandoffsPlan, seatMayClaim, seatParticipants, sendSeatMessage, transitionSeatState, type QuotaEvidence, type SeatOptions, type SeatState } from '../src/core/bots/seats.js';
 import { acquireLocalStoreLock, releaseLocalStoreLock } from '../src/core/fleet/local-store-lock.js';
 import { createDevinBotAdapter } from '../src/core/bots/devin-bot-adapter.js';
 import { participantSchema } from '../src/core/agents/bus-v2-schema.js';
@@ -135,6 +135,84 @@ it('plans every seat handoff in one read with per-seat eligibility', async () =>
   // Read-only: no state or journal writes.
   expect(await readFile(join(o.root, 'seat-state.json'), 'utf8')).toBe(stateBefore);
   expect((await readFile(join(o.root, 'handoffs.jsonl'), 'utf8')).trim().split('\n')).toHaveLength(1);
+});
+it('filters the fleet handoff plan by seat, state, pending, job and contains', async () => {
+  const reviewer = { id: 'reviewer', kind: 'local', displayName: 'Reviewer', participantId: 'reviewer', capabilities: ['review'], quota: { source: 'none' } };
+  const idler = { id: 'idler', kind: 'local', displayName: 'Idler', participantId: 'idler', capabilities: ['review'], quota: { source: 'none' } };
+  const o = await fixture([seat(), reviewer, idler]);
+  const fleetRoot = join(o.home, '.ashlr', 'fleet');
+  acquireCoordination({ root: fleetRoot, origin: 'resource', key: 'pr:o/r#30', owner: 'helper', sourceId: 'filter-claim', leaseMs: 3600000, leaseUntil: now + 3600000, now });
+  await writeFile(join(o.root, 'seat-state.json'), JSON.stringify({
+    helper: { state: 'draining', since: iso(), exhaustedReset: null },
+    reviewer: { state: 'active', since: iso(), exhaustedReset: null },
+    idler: { state: 'idle', since: iso(), exhaustedReset: null },
+  }));
+  // idler stays eligible through handoff history but holds no pending records.
+  await writeFile(join(o.root, 'handoffs.jsonl'), JSON.stringify({ schema: 'phantom-bot-handoff.v1', handoffId: 'old-handoff', seatId: 'idler', work: { kind: 'bus-claim', ref: 'pr:o/r#9' }, done: 'unknown', left: 'unknown', branch: null, pr: null, createdAt: iso() }) + '\n');
+  const opts: SeatOptions = { ...o, readQuota: async () => unknown };
+  const plan = await planSeatHandoffs(opts);
+  expect(plan.seats.map(s => s.seatId)).toEqual(['helper', 'reviewer', 'idler']);
+
+  // Seat-level filters keep the entry's honest fields, records untouched.
+  expect((await readSeatHandoffsPlan({ seat: 'helper' }, opts)).seats.map(s => s.seatId)).toEqual(['helper']);
+  expect((await readSeatHandoffsPlan({ seat: 'missing' }, opts)).seats).toEqual([]);
+  const active = await readSeatHandoffsPlan({ state: 'active' }, opts);
+  expect(active.seats).toHaveLength(1);
+  expect(active.seats[0]).toMatchObject({ seatId: 'reviewer', eligible: false, handoffs: [] });
+  expect((await readSeatHandoffsPlan({ pending: true }, opts)).seats.map(s => s.seatId)).toEqual(['helper']);
+
+  // Record-level filters narrow pending records and drop emptied seats.
+  const byText = await readSeatHandoffsPlan({ contains: 'O/R#30' }, opts);
+  expect(byText.seats.map(s => s.seatId)).toEqual(['helper']);
+  expect(byText.seats[0]!.handoffs.map(h => h.work.ref)).toEqual(['pr:o/r#30']);
+  expect((await readSeatHandoffsPlan({ contains: 'no-such-work' }, opts)).seats).toEqual([]);
+  expect((await readSeatHandoffsPlan({ pending: true, contains: 'o/r#30' }, opts)).seats).toHaveLength(1);
+
+  // --job: a bus-claim ref is a claim key, never a job id — it cites feed
+  // jobs only through blockedJobIds. The fixture feed is empty, so the read
+  // leaves the claim unmatched; the pure filter takes the citation directly.
+  expect((await readSeatHandoffsPlan({ job: 'job-1' }, opts)).seats).toEqual([]);
+  const cited = filterSeatHandoffsPlan(plan, { job: 'job-1' }, key => key === 'pr:o/r#30' ? ['job-1'] : []);
+  expect(cited.seats.map(s => s.seatId)).toEqual(['helper']);
+  expect(filterSeatHandoffsPlan(plan, { job: 'job-1' }, () => []).seats).toEqual([]);
+});
+it('matches --job against node-job handoff refs in the fleet plan', async () => {
+  const o = await fixture({ ...seat(), nodeId: 'helper-node' });
+  const state = emptyState();
+  const store: NodesStore = { transaction: fn => fn(state) };
+  const router = new DriveNodes(store, { now: o.now });
+  const node = router.join('helper-node')!;
+  const leader = router.heartbeat(node)!.leader!;
+  router.enqueue('job-one'); router.claim(leader, node, 'job-one');
+  await writeFile(join(o.root, 'seat-state.json'), JSON.stringify({
+    helper: { state: 'draining', since: iso(), exhaustedReset: null },
+  }));
+  const opts: SeatOptions = { ...o, nodesStore: store, readQuota: async () => unknown };
+  const plan = await readSeatHandoffsPlan({ job: 'job-one' }, opts);
+  expect(plan.seats).toHaveLength(1);
+  expect(plan.seats[0]!.handoffs.map(h => h.work.ref)).toEqual(['job-one']);
+  expect((await readSeatHandoffsPlan({ job: 'job-two' }, opts)).seats).toEqual([]);
+});
+it('CLI handoffs filters the dry-run plan and refuses filters on apply', async () => {
+  const o = await fixture();
+  const fleetRoot = join(o.home, '.ashlr', 'fleet');
+  // The CLI reads on the real clock, so the claim lease must outlive it.
+  acquireCoordination({ root: fleetRoot, origin: 'resource', key: 'pr:o/r#40', owner: 'helper', sourceId: 'cli-claim', leaseMs: 3600000, leaseUntil: Date.now() + 3600000, now: Date.now() });
+  await writeFile(join(o.root, 'seat-state.json'), JSON.stringify({
+    helper: { state: 'draining', since: iso(), exhaustedReset: null },
+  }));
+  const out: string[] = [], emit = (text: string) => out.push(text);
+  expect(await runBotsCli(['handoffs', '--pending', '--json'], emit, o.home)).toBe(0);
+  const pending = JSON.parse(out.pop()!);
+  expect(pending.seats.map((s: { seatId: string }) => s.seatId)).toEqual(['helper']);
+  expect(pending.seats[0].handoffs.map((h: { work: { ref: string } }) => h.work.ref)).toEqual(['pr:o/r#40']);
+  expect(await runBotsCli(['handoffs', '--state', 'idle', '--json'], emit, o.home)).toBe(0);
+  expect(JSON.parse(out.pop()!).seats).toEqual([]);
+  // A filtered apply would silently skip hidden seats — it refuses instead.
+  expect(await runBotsCli(['handoffs', '--apply', '--pending'], emit, o.home)).toBe(1);
+  expect(JSON.parse(out.pop()!)).toMatchObject({ ok: false });
+  expect(await readdir(o.root)).not.toContain('handoffs.jsonl');
+  expect(await runBotsCli(['handoffs', '--state', 'bogus'], emit, o.home)).toBe(1);
 });
 it('CLI handoffs plans the whole roster read-only and reports an empty roster', async () => {
   const o = await fixture();

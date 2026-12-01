@@ -105,7 +105,21 @@ the same deterministic ids a later per-seat apply dedupes on. Ineligible seats
 (active seats, and idle seats with no open work or handoff history) report
 `eligible: false` with no records instead of erroring, so the whole roster's
 handoff posture reads in one call. It writes nothing: no state transitions,
-releases, journals or notices. `phm comms inbox` lists each eligible seat
+releases, journals or notices. The dry-run read takes optional filters —
+`--seat <id>` keeps one roster entry, `--state <active|draining|idle>` keeps
+seats in one projected lifecycle state (a selected entry still reports its
+honest `eligible`/`handoffs`, so an active seat apply would refuse still
+shows), `--pending` keeps only seats still carrying pending handoff
+records, `--job <id>` keeps only records whose held work is that job — a
+`node-job` ref equal to the id, or a `bus-claim` key the work feed proves
+blocks it, the same overlap verdict `phm agents bus work mine --job`
+applies — and `--contains <text>` keeps only records whose scrubbed
+ref/branch/pr text carries the substring, case-insensitive. `job` and
+`contains` narrow each entry's records and drop seats left with none;
+filters never fabricate rows and `apply:false` stays. The filters belong to
+the dry-run read only: `phm bots handoffs --apply` refuses them, since a
+filtered apply would silently skip seats the filter hid — drain the whole
+roster or use `phm bots handoff --seat <id> --apply` for one seat. `phm comms inbox` lists each eligible seat
 with pending handoff records as a `seat-handoff` item — the same plan read —
 so pending seat work surfaces in the unified pending view without a second
 lookup. `phm agents bus work mine`'s `seats` section reads the same plan
