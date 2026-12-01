@@ -37,7 +37,7 @@ export interface ChannelStatusRow {
   credential: ChannelCredential;
   /** Verified-sender pairing state; 'unknown' when the pairing store cannot be read; null when the channel has no pairing step. */
   paired: boolean | 'unknown' | null;
-  /** Inbox entries attributed to the channel (bounded tail — same read as `phm comms inbox read`). */
+  /** Inbox entries attributed to the channel (bounded tail — same read as `phm comms inbox read`); a proven floor of the observed window while the status's `inboxTailTruncated` is set, never a complete total. */
   received: CountOrUnknown;
   /** `at` string of the newest attributed entry; null when none; 'unknown' when unreadable. */
   lastSeenAt: string | null | 'unknown';
@@ -56,6 +56,14 @@ export interface ChannelsStatus {
   at: string;
   /** Health of the shared inbox read every row's counts come from. */
   inbox: 'healthy' | 'missing' | 'degraded';
+  /** Present (true) only when MASON-INBOX.md exceeded the bounded tail read
+   * and older entries were never observed — the same `tailTruncated` signal
+   * `readInboxEntries` reports. Every row's `received` is then a proven
+   * floor of the observed window, not a complete count; `lastSeenAt` stays
+   * exact because the tail always holds the newest entries. Absent means
+   * the whole file fit the window, or the read failed — `inbox` already
+   * reports that. */
+  inboxTailTruncated?: true;
   channels: ChannelStatusRow[];
 }
 
@@ -340,7 +348,11 @@ export async function buildChannelsStatus(opts: ChannelsStatusOptions = {}): Pro
 
   // Keep the documented INBOUND_CHANNELS order.
   rows.sort((a, b) => INBOUND_CHANNELS.indexOf(a.kind) - INBOUND_CHANNELS.indexOf(b.kind));
-  return { v: 1, at: now().toISOString(), inbox: inbox.sourceState, channels: rows };
+  return {
+    v: 1, at: now().toISOString(), inbox: inbox.sourceState,
+    ...(inbox.tailTruncated === true ? { inboxTailTruncated: true as const } : {}),
+    channels: rows,
+  };
 }
 
 // ---------------------------------------------------------------------------

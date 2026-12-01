@@ -330,7 +330,13 @@ export interface BusClaimsJobMatch {
  * feed read serves both, so `feed` reports its state whenever either was
  * requested, and a feed that cannot complete while claims remain listed
  * answers `unavailable` — the job's declared scope, and so the filtered
- * list, stays unknown rather than guessed. With `limit`, the list keeps
+ * list, stays unknown rather than guessed. Whenever that feed read ran far
+ * enough to prove its scan coverage the result also carries `feedSkipped`,
+ * the tolerant scan's verified damaged-row count (0 on a clean or
+ * verified-missing store) — a `job`/`jobs` resolution decided on partial
+ * coverage, where a skipped `work.post`/`work.status` could have changed
+ * the answer, says how complete its verdict was; a feed that never scanned
+ * leaves it absent, never an invented zero. With `limit`, the list keeps
  * the first claims of the filtered order in the store's own sequence and
  * reports `matched` (the filtered total before the slice) and `omitted`
  * (the claims beyond the shown page) — the same honest-truncation pair
@@ -340,13 +346,15 @@ export interface BusClaimsJobMatch {
 export type BusClaimsListResult =
   | { status: 'ok'; source: 'missing' | 'available'; claims: BusClaimsListClaim[]; asOf: string;
       owner?: BusClaimsOwnerMatch; excludeOwner?: BusClaimsOwnerMatch; feed?: BusClaimsFeedState;
+      /** The work-feed scan's verified damaged-row count behind the `feed`/`job`/`jobs` resolution — present whenever the feed read ran far enough to prove one (an ok or refused scan, 0 on a clean or verified-missing store); absent when no feed read ran or the scan could not finish, so a scope resolved on partial coverage never passes as complete. */
+      feedSkipped?: number;
       /** Claims the filters kept before a `limit` page — present only when `limit` was given. */
       matched?: number;
       /** Matched claims beyond the shown page — present only when `limit` was given. */
       omitted?: number;
       /** Present when `job` was given and the feed read completed: how the named job resolved. */
       job?: BusClaimsJobMatch }
-  | { status: 'invalid' | 'unavailable'; asOf: string; feed?: BusClaimsFeedState };
+  | { status: 'invalid' | 'unavailable'; asOf: string; feed?: BusClaimsFeedState; feedSkipped?: number };
 
 const OWNER_LABEL = /^[\x21-\x7e]{1,256}$/;
 /** The printable routing-label bound job ids share — the feed `--job` grammar: 1-128 chars. */
@@ -449,6 +457,7 @@ export function listBusClaims(options: BusClaimsListOptions = {}): BusClaimsList
   }
   const claims = key === undefined ? live : live.filter(row => coordinationRowBlocks(row, key));
   let feed: BusClaimsFeedState | undefined;
+  let feedSkipped: number | undefined;
   let jobMatch: BusClaimsJobMatch | undefined;
   let filtered = claims;
   let feedJobs: BusWorkFeedJob[] | undefined;
@@ -457,12 +466,18 @@ export function listBusClaims(options: BusClaimsListOptions = {}): BusClaimsList
     try { result = readBusWorkFeed({ root: options.root, now: () => now }); }
     catch { result = { status: 'unavailable', asOf }; }
     feed = result.status;
+    // The feed scan's verified damaged-row count rides every outcome the
+    // scan reached — ok and refused both carry it; a feed that never scanned
+    // (unavailable, retryable, invalid) proves no count and leaves it absent,
+    // so a job-scope resolution decided on partial coverage says so.
+    if (result.status === 'ok' || result.status === 'refused') feedSkipped = result.skipped;
     if (result.status === 'ok') feedJobs = result.jobs;
     if (job !== undefined) {
       if (result.status !== 'ok') {
         // The job's declared scope is unknown, so the job-scoped list is too —
         // unless the claim table already proved empty under the other filters.
-        if (claims.length > 0) return { status: 'unavailable', asOf, feed };
+        if (claims.length > 0) return { status: 'unavailable', asOf, feed,
+          ...(feedSkipped === undefined ? {} : { feedSkipped }) };
       } else {
         const announced = result.jobs.find(entry => entry.id === job);
         jobMatch = { id: job, announced: announced !== undefined,
@@ -489,6 +504,7 @@ export function listBusClaims(options: BusClaimsListOptions = {}): BusClaimsList
     { claims: annotated.slice(0, limit), matched: annotated.length, omitted: annotated.length - Math.min(limit, annotated.length) };
   return { status: 'ok', source: listed.source, claims: page.claims, asOf,
     ...(page.matched === undefined ? {} : { matched: page.matched, omitted: page.omitted }),
+    ...(feedSkipped === undefined ? {} : { feedSkipped }),
     ...(ownerMatch === undefined ? {} : { owner: ownerMatch }),
     ...(excludeOwnerMatch === undefined ? {} : { excludeOwner: excludeOwnerMatch }),
     ...(feed === undefined ? {} : { feed }),
@@ -774,6 +790,20 @@ export interface BusWorkJobNextOptions extends BusClaimOptions, BusWorkJobNextFi
 }
 
 /**
+ * The largest number of key-level acquire attempts one `claimNextBusWorkJob`
+ * walk makes before answering `capped`. Every attempt runs the full
+ * `claimBusWorkJob` path — a fresh work-feed scan, a coordination-table
+ * read and a writer-locked acquire that persists even on conflict — so an
+ * unbounded walk over a large contended backlog could block the caller for
+ * minutes and overshoot any `--wait-ms` deadline by more than one poll.
+ * The bound keeps one walk to a few seconds of store reads; a backlog
+ * deeper than the budget answers `capped` — an honest "looked at the
+ * newest slice, found nothing claimable in it" — rather than silently
+ * passing a truncated walk off as the proven-dry `empty`.
+ */
+export const BUS_WORK_JOB_NEXT_MAX_ATTEMPTS = 32;
+
+/**
  * The outcome of `claimNextBusWorkJob`. `acquired` is the `claimBusWorkJob`
  * acquired shape plus `attempted` — the number of key-level acquire calls
  * made across all candidates before the successful one. `empty` means no
@@ -785,25 +815,29 @@ export interface BusWorkJobNextOptions extends BusClaimOptions, BusWorkJobNextFi
  * requester's own — and `attempted` the total key attempts, so
  * `candidates - held` names candidates that failed for other reasons: a
  * job that went non-open or vanished mid-claim, or a store-level refusal.
- * All counts are observed over the filtered scan, never estimated. Every
- * other status is an honest failure: `invalid` rejects malformed arguments
- * before any read, and `refused`/`unavailable`/`retryable`/`full` pass
- * through the feed or coordination store's own state — a feed that cannot
- * be read never produces a guessed claim. `skipped` is the claims-joined
- * candidate scan's verified damaged-row count — required on `acquired` and
- * `empty`, which only exist after an ok scan that always proves it, and
- * optional on the failure variant: present whenever a scan proved a count
- * (ok or refused reads ran before either verdict) and absent when coverage
- * is unknown — malformed arguments rejected before any read, or a feed
- * that could not be scanned — so an `empty` well or a picked "next" job
- * says how complete the candidate set was: a skipped `work.post` could
- * have announced work the scan never saw.
+ * All counts are observed over the filtered scan, never estimated. `capped`
+ * shares the `empty` shape but is the honest early stop, not the proven dry
+ * well: the walk spent `BUS_WORK_JOB_NEXT_MAX_ATTEMPTS` key attempts
+ * without acquiring, so candidates beyond the tried prefix are untried —
+ * `candidates`, `held` and `attempted` still report only what was observed.
+ * Every other status is an honest failure: `invalid` rejects malformed
+ * arguments before any read, and `refused`/`unavailable`/`retryable`/`full`
+ * pass through the feed or coordination store's own state — a feed that
+ * cannot be read never produces a guessed claim. `skipped` is the
+ * claims-joined candidate scan's verified damaged-row count — required on
+ * `acquired`, `empty` and `capped`, which only exist after an ok scan that
+ * always proves it, and optional on the failure variant: present whenever a
+ * scan proved a count (ok or refused reads ran before either verdict) and
+ * absent when coverage is unknown — malformed arguments rejected before any
+ * read, or a feed that could not be scanned — so an `empty` well or a
+ * picked "next" job says how complete the candidate set was: a skipped
+ * `work.post` could have announced work the scan never saw.
  */
 export type BusWorkJobNextResult =
   | { status: 'acquired'; job: BusWorkJobClaimRef; scope: BusWorkJobClaimScope;
       claim: { claimKey: string; owner: string; leaseMs: number; token: string; leaseUntil: number };
       attempted: number; skipped: number }
-  | { status: 'empty'; candidates: number; held: number; attempted: number; skipped: number }
+  | { status: 'empty' | 'capped'; candidates: number; held: number; attempted: number; skipped: number }
   | { status: 'invalid' | 'refused' | 'unavailable' | 'retryable' | 'full'; reason: string; attempted: number;
       skipped?: number };
 
@@ -836,8 +870,13 @@ function nextJobClaimKeys(job: BusWorkFeedJob): string[] {
  * whose every tried key conflicts counts as `held`. `refused`/`invalid`
  * per-attempt outcomes (job-not-open, unknown-job, …) mark the candidate
  * stale and move to the next job; `unavailable`/`retryable`/`full` stop
- * the walk and return their own status. Claims coordinate scope only; they
- * grant no execution authority.
+ * the walk and return their own status. The walk itself is bounded:
+ * `BUS_WORK_JOB_NEXT_MAX_ATTEMPTS` key attempts per call, after which the
+ * result is `capped` — the same observed totals as `empty` but an honest
+ * early stop, since candidates beyond the tried prefix were never
+ * attempted — so a deep contended backlog cannot stall the caller or
+ * overshoot a wait's deadline by more than one bounded pass. Claims
+ * coordinate scope only; they grant no execution authority.
  */
 export function claimNextBusWorkJob(options: BusWorkJobNextOptions): BusWorkJobNextResult {
   const invalid = (reason: string): BusWorkJobNextResult => ({ status: 'invalid', reason, attempted: 0 });
@@ -910,6 +949,12 @@ export function claimNextBusWorkJob(options: BusWorkJobNextOptions): BusWorkJobN
     if (job.claimable === false) { held += 1; continue; }
     let conflicted = false, stale = false;
     for (const key of nextJobClaimKeys(job)) {
+      // The attempt budget bounds the whole walk: each try re-reads the
+      // feed and coordination stores, so a backlog deeper than the budget
+      // answers capped — never a proven-dry empty over untried candidates.
+      if (attempted >= BUS_WORK_JOB_NEXT_MAX_ATTEMPTS) {
+        return { status: 'capped', candidates: candidates.length, held, attempted, skipped };
+      }
       attempted += 1;
       const result = claimBusWorkJob({ job: job.id, owner: options.owner, leaseMs: options.leaseMs,
         key, root: options.root, now, id: opId });
@@ -967,12 +1012,15 @@ export function validBusWorkJobNextWaitOptions(options: BusWorkJobNextWaitOption
  * claim for `fleet bus-wait-claim`. Each poll runs the full
  * `claimNextBusWorkJob` scan, so every filter dim applies identically on
  * every pass and a job announced mid-wait becomes claimable the moment it
- * lands. `empty` and `retryable` are the only retryable outcomes: a dry
- * well or a momentary store hiccup keeps polling until the deadline, while
- * `acquired`, `invalid`, `refused`, `unavailable` and `full` return on the
- * spot — an unreadable feed or hold table never becomes a guessed claim no
- * matter how long the wait runs. Claims coordinate scope only; they grant
- * no execution authority.
+ * lands. `empty`, `capped` and `retryable` are the only retryable
+ * outcomes: a dry well, an attempt-budget early stop or a momentary store
+ * hiccup keeps polling until the deadline — a `capped` poll re-walks the
+ * same bounded prefix each pass, so it costs one bounded scan, never the
+ * unbounded walk the budget exists to prevent — while `acquired`,
+ * `invalid`, `refused`, `unavailable` and `full` return on the spot — an
+ * unreadable feed or hold table never becomes a guessed claim no matter
+ * how long the wait runs. Claims coordinate scope only; they grant no
+ * execution authority.
  */
 export async function waitClaimNextBusWorkJob(
   request: BusWorkJobNextWaitOptions, signal?: AbortSignal): Promise<BusWorkJobNextWaitResult> {
@@ -990,7 +1038,7 @@ export async function waitClaimNextBusWorkJob(
     if (signal?.aborted) return end('cancelled');
     const result = claimNextBusWorkJob(request);
     // A successful claim always wins, even if cancellation arrived during the call.
-    if (result.status !== 'empty' && result.status !== 'retryable') return result;
+    if (result.status !== 'empty' && result.status !== 'capped' && result.status !== 'retryable') return result;
     if (result.skipped !== undefined) lastSkipped = result.skipped;
     if (signal?.aborted) return end('cancelled');
     const remaining = deadline - performance.now();

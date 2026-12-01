@@ -92,6 +92,39 @@ describe('channels status', () => {
     expect(telegram.lastSeenAt).toBe('unknown');
   });
 
+  it('marks received counts as floors when the bounded inbox tail is truncated', async () => {
+    const root = useHome();
+    const inbox = {
+      sourceState: 'healthy' as const,
+      entries: [
+        { at: '2026-11-17 12:00', source: 'telegram', priority: null, text: 'one' },
+        { at: '2026-11-17 11:00', source: 'telegram', priority: null, text: 'two' },
+        { at: '2026-11-17 10:30', source: 'cli', priority: null, text: 'three' },
+      ],
+      tailTruncated: true as const,
+    };
+    const status = await buildChannelsStatus({ homeDir: root, runsDir: join(root, '.ashlr-runs'), inbox });
+    expect(status.inbox).toBe('healthy');
+    expect(status.inboxTailTruncated).toBe(true);
+    const by = Object.fromEntries(status.channels.map((c) => [c.kind, c]));
+    // The observed counts stay — they are proven floors, never fabricated totals.
+    expect(by['telegram']!.received).toBe(2);
+    expect(by['cli']!.received).toBe(1);
+    expect(by['email']!.received).toBe(0);
+    // The newest entry is always inside the tail window, so lastSeenAt stays exact.
+    expect(by['telegram']!.lastSeenAt).toBe('2026-11-17 12:00');
+  });
+
+  it('leaves inboxTailTruncated absent when the whole inbox file fit the tail', async () => {
+    const root = useHome();
+    const status = await buildChannelsStatus({
+      homeDir: root, runsDir: join(root, '.ashlr-runs'),
+      inbox: { sourceState: 'missing', entries: [] },
+    });
+    expect(status.inbox).toBe('missing');
+    expect(status.inboxTailTruncated).toBeUndefined();
+  });
+
   it('reads credential custody without exposing the value', async () => {
     const root = useHome();
     process.env['TELEGRAM_BOT_TOKEN'] = 'test-token-value-not-real';

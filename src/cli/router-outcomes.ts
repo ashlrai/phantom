@@ -13,7 +13,9 @@
  * ACU spend and usage provenance labels), the finish row's recorded diff
  * size (diff_files/diff_lines), the batch member's recorded
  * task_outcome word, the dispatch claim's recorded lane override
- * (lane_hint/lane_override), the work market's recorded routing verdict
+ * (lane_hint/lane_override), the dispatch-stamped job labels
+ * (sublane/ab/arm — the fleet's recorded sublane word and the router
+ * line's A/B experiment tag and arm), the work market's recorded routing verdict
  * (market_lane/market_preferred/market_override/market_reasons/
  * market_rejected, joined
  * from the same route_decision rows as work_class), the skip gate's
@@ -221,6 +223,7 @@ function outcomeLine(o: RouterOutcome): string {
     o.job_id,
     `lane=${text(o.lane)}`, `model=${text(o.model)}`, `tier=${text(o.tier)}`, `work_class=${text(o.work_class)}`, `repo=${text(o.repo)}`,
     `lane_hint=${text(o.lane_hint)}`, `lane_override=${text(o.lane_override)}`,
+    `sublane=${text(o.sublane)}`, `ab=${text(o.ab)}`, `arm=${text(o.arm)}`,
     `merged=${text(o.merged)}`, `reverted=${text(o.reverted)}`, `ci_first_pass=${text(o.ci_first_pass)}`, `review=${review}`,
     `cost_usd=${text(o.cost_usd)}`, `pool_pct_used=${text(o.pool_pct_used)}`, `acus=${text(o.acus)}`, `wall_s=${text(o.wall_s)}`, `ttm_s=${text(o.ttm_s)}`, `queue_wait_s=${text(o.queue_wait_s)}`, `ci_wall_s=${text(o.ci_wall_s)}`, `publish_wait_s=${text(o.publish_wait_s)}`, `tokens_total=${text(o.tokens_total)}`, `passk=${text(o.passk)}`,
     `empty=${text(o.empty)}`, `exit_code=${text(o.exit_code)}`, `failure_class=${text(o.failure_class)}`,

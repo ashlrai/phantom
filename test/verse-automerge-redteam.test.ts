@@ -7,7 +7,9 @@ import { execFileSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { coalescedGitFetch } from '../src/core/git-fetch.js';
+import type { GitRunResult, GitRunner } from '../src/core/verse/git-ops.js';
 import { autoMergeVerdict, diffRefusalOf, failingCiReport, githubRepositoryOf, isSelfRepo, readPrDiff, type MergeVerdictInput } from '../src/core/verse/agents/checks.js';
 import { classifyCommand } from '../src/core/verse/verse-mcp-destructive.js';
 import { withOutwardMutationFence } from '../src/core/verse/agents/supervisor.js';
@@ -41,10 +43,83 @@ function fixture(): { clone: string; base: string } {
 }
 const commitAll = (repo: string, msg: string) => { git(repo, 'add', '-A'); git(repo, 'commit', '-q', '-m', msg); return git(repo, 'rev-parse', 'HEAD'); };
 
-const pr: VerseGitPr = { number: 9, title: 't', url: 'https://github.com/o/r/pull/9', state: 'open', checks: 'passing', mergeable: true, headSha: 'a'.repeat(40), baseRef: 'main', headRef: 'verse/x' };
+const pr = { number: 9, title: 't', url: 'https://github.com/o/r/pull/9', state: 'open', checks: 'passing', mergeable: true, headSha: 'a'.repeat(40), baseRef: 'main', headRef: 'verse/x' } satisfies VerseGitPr;
 const verdict = (over: Partial<MergeVerdictInput>) => autoMergeVerdict({
   autoMerge: true, killOn: false, paused: false, diffRefusal: null, pr, branch: 'verse/x', files: ['src/a.ts'], selfRepo: false, selfRepoMode: null,
   protectedHit: null, requiredChecks: ['CI'], checks: [{ name: 'CI', state: 'passing', url: null }], ...over,
+});
+
+describe('concurrent exact-diff fetches', () => {
+  const ok = (stdout = ''): GitRunResult => ({ code: 0, stdout, stderr: '', timedOut: false, truncated: false, missing: false });
+  function deferred() {
+    let resolve!: (result: GitRunResult) => void;
+    let reject!: (reason: Error) => void;
+    const promise = new Promise<GitRunResult>((yes, no) => { resolve = yes; reject = no; });
+    return { promise, resolve, reject };
+  }
+  function reader(fetch: () => Promise<GitRunResult>) {
+    return vi.fn<GitRunner>(async (_bin, args) => {
+      if (args.includes('fetch')) return fetch();
+      if (args.includes('merge-base')) return ok('b'.repeat(40));
+      return ok(args.includes('--name-only') ? 'src.ts\0' : 'patch');
+    });
+  }
+
+  it('shares one fetch across concurrent callers but reads each exact head separately', async () => {
+    const gate = deferred(), run = reader(() => gate.promise);
+    const reads = Array.from({ length: 12 }, (_, i) => readPrDiff(dir, { ...pr, headSha: i.toString(16).repeat(40) }, run));
+    await Promise.resolve();
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(run.mock.calls[0]?.[1]).toEqual(['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', '-c', 'diff.external=',
+      'fetch', '--no-tags', 'origin', '+refs/heads/main:refs/remotes/origin/main']);
+    gate.resolve(ok());
+    expect(await Promise.all(reads)).toEqual(Array.from({ length: 12 }, () => ({ paths: ['src.ts'], patch: 'patch' })));
+    expect(run.mock.calls.filter(([, args]) => args.includes('fetch'))).toHaveLength(1);
+    expect(run.mock.calls.filter(([, args]) => args.includes('cat-file'))).toHaveLength(12);
+    await readPrDiff(dir, pr, run);
+    expect(run.mock.calls.filter(([, args]) => args.includes('fetch'))).toHaveLength(2);
+  });
+
+  it.each(['exit', 'timeout', 'rejection'] as const)('propagates shared %s failure and retries later', async kind => {
+    const gate = deferred(), fetch = vi.fn(() => gate.promise), run = reader(fetch);
+    const outcomes = Promise.allSettled([readPrDiff(dir, pr, run), readPrDiff(dir, pr, run)]);
+    await Promise.resolve();
+    expect(fetch).toHaveBeenCalledTimes(1);
+    if (kind === 'rejection') gate.reject(new Error('fetch rejected'));
+    else gate.resolve({ ...ok(), code: kind === 'exit' ? 1 : null, timedOut: kind === 'timeout' });
+    const results = await outcomes;
+    expect(results.map(result => result.status)).toEqual(['rejected', 'rejected']);
+    for (const result of results) if (result.status === 'rejected') expect(result.reason.message).toMatch(/fetch.*(failed|rejected)/);
+    expect(run).toHaveBeenCalledTimes(1); // No diff evidence after a failed refresh.
+    fetch.mockResolvedValue(ok());
+    await expect(readPrDiff(dir, pr, run)).resolves.toMatchObject({ paths: ['src.ts'] });
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(['repository', 'remote', 'refspec', 'flags', 'timeout', 'output limit', 'runner'])('isolates a different %s', async field => {
+    const gate = deferred(), run = vi.fn<GitRunner>(() => gate.promise);
+    const args = ['fetch', '--no-tags', 'origin', 'main'], opts = { cwd: dir, timeoutMs: 1000, maxStdoutBytes: 1024 };
+    const first = coalescedGitFetch(run, args, opts);
+    expect(coalescedGitFetch(run, args, { ...opts, cwd: `${dir}/.` })).toBe(first);
+    const otherArgs = field === 'remote' ? ['fetch', '--no-tags', 'upstream', 'main']
+      : field === 'refspec' ? ['fetch', '--no-tags', 'origin', 'other'] : field === 'flags' ? [...args, '--prune'] : args;
+    const otherOpts = { ...opts, ...(field === 'repository' ? { cwd: join(dir, 'other') }
+      : field === 'timeout' ? { timeoutMs: 2000 } : field === 'output limit' ? { maxStdoutBytes: 2048 } : {}) };
+    const second = coalescedGitFetch(field === 'runner' ? (...call) => run(...call) : run, otherArgs, otherOpts);
+    expect(second).not.toBe(first);
+    await Promise.resolve();
+    expect(run).toHaveBeenCalledTimes(2);
+    gate.resolve(ok());
+    await Promise.all([first, second]);
+  });
+
+  it('releases a synchronously throwing runner for retry', async () => {
+    const run = vi.fn<GitRunner>(() => { throw new Error('spawn failed'); });
+    await expect(coalescedGitFetch(run, ['fetch', 'origin'], { cwd: dir })).rejects.toThrow('spawn failed');
+    run.mockResolvedValue(ok('fresh'));
+    await expect(coalescedGitFetch(run, ['fetch', 'origin'], { cwd: dir })).resolves.toMatchObject({ stdout: 'fresh' });
+    expect(run).toHaveBeenCalledTimes(2);
+  });
 });
 
 describe('red team: Phantom not recognised as itself', () => {
@@ -74,6 +149,19 @@ describe('red team: Phantom not recognised as itself', () => {
 });
 
 describe('red team: hiding a protected file or a weakened test from the gate (real git)', () => {
+  it('fetches a moved remote base after an earlier successful diff read', async () => {
+    const { clone } = fixture();
+    fs.writeFileSync(join(clone, 'src.ts'), 'export const x = 1;\n');
+    const head = commitAll(clone, 'feature');
+    expect((await readPrDiff(clone, { headSha: head, baseRef: 'main' })).paths).toEqual(['src.ts']);
+    const seed = join(dir, 'seed');
+    git(seed, 'fetch', '-q', clone, head);
+    git(seed, 'merge', '--ff-only', 'FETCH_HEAD');
+    git(seed, 'push', '-q', 'origin', 'main');
+    expect((await readPrDiff(clone, { headSha: head, baseRef: 'main' })).paths).toEqual([]);
+    expect(git(clone, 'rev-parse', 'origin/main')).toBe(head);
+  });
+
   it('a protected file behind 150 harmless files is still seen (GitHub\'s file list pages at 100)', async () => {
     const { clone } = fixture();
     for (let i = 0; i < 150; i++) fs.writeFileSync(join(clone, `a${String(i).padStart(3, '0')}.txt`), `${i}\n`);

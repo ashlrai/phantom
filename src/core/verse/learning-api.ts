@@ -37,6 +37,7 @@ import type { VerseApiContext } from './verse-api.js';
 import { passesMutationGate, readBody, sendJson } from '../web/api.js';
 import { VERSE_LEARNING_PATH } from '../learn/harness-types.js';
 import { adoptHarness, buildLearningState, rollbackHarness } from '../learn/harness-registry.js';
+import { readHarnessOutcomes } from '../learn/harness-outcomes.js';
 import { cancelExperiment, startExperiment } from '../learn/experiments.js';
 import {
   VERSE_LESSONS_AGENTS_MD_PATH,
@@ -228,7 +229,7 @@ export const handleLearningApi: ApiModule = async (ctx, req, res, path, method) 
         return true;
       }
       if (!hasNoQuery(req, res)) return true;
-      sendJson(res, 200, buildLearningState());
+      sendJson(res, 200, { ...buildLearningState(), outcomes: await readHarnessOutcomes() });
       return true;
     }
     const allowed = POST_ROUTES[path];

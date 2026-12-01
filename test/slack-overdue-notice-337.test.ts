@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { fakeRequestId, replyKey } from './helpers/slack-causal.js';
 import { recordSlackObservation, slackJournalPath } from '../src/core/agents/slack-journal.js';
@@ -117,10 +117,24 @@ describe('slack overdue notice (337)', () => {
     expect(thread()).toHaveLength(0);
   });
 
+  it('fails closed when the bounded journal projection omits older observations', async () => {
+    // More valid observations than the 4096-entry projection keeps sets
+    // `journal.projectionOmitted`: the oldest rows — exactly the ones the
+    // oldest-first overdue scan needs — were never bound, so the candidate
+    // set is a floor. The notice must report unavailable, not act on it.
+    // Minimal observation lines keep the file under the 256 KiB journal cap
+    // so the read stays 'ok' with projectionOmitted rather than degraded.
+    mkdirSync(dirname(slackJournalPath(runsDir)), { recursive: true, mode: 0o700 });
+    const line = '{"at":"2023-01-01","decision":"ignored"}';
+    writeFileSync(slackJournalPath(runsDir), `${Array.from({ length: 4100 }, () => line).join('\n')}\n`, { mode: 0o600 });
+    expect(await noticeOverdueSlackRequests(opts())).toEqual({ state: 'unavailable', raised: 0, skipped: 0 });
+    expect(thread()).toHaveLength(0);
+  });
+
   it('self-tick default teammate-overdue runner reports a slack key', async () => {
     mkdirSync(runsDir, { recursive: true, mode: 0o700 });
     const ok = async () => ({ exitCode: 0, output: '{}' });
-    const steps = Object.fromEntries(SELF_TICK_STEP_ORDER.filter(n => n !== 'teammate-overdue').map(n => [n, ok])) as SelfTickSteps;
+    const steps = Object.fromEntries(SELF_TICK_STEP_ORDER.filter(n => n !== 'teammate-overdue').map(n => [n, ok])) as unknown as SelfTickSteps;
     const { report } = await runSelfTick({ runsDir, steps, now: () => NOW });
     const step = report.steps.find(s => s.step === 'teammate-overdue');
     expect(step?.state).toBe('ok');

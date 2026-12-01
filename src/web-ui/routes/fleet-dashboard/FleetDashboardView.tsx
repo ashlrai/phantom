@@ -44,6 +44,9 @@ export function FleetDashboardView() {
         </div>
       </header>
 
+      {/* Critical first: per-lane health (held / low credit) leads, then the summary tiles. */}
+      <FleetHealthStrip />
+
       {snapshotQuery.status === 'loading' ? (
         <StatGridSkeleton />
       ) : snapshotQuery.status === 'error' ? (
@@ -51,8 +54,6 @@ export function FleetDashboardView() {
       ) : snapshotQuery.data ? (
         <StatGrid snapshot={snapshotQuery.data} />
       ) : null}
-
-      <FleetHealthStrip />
 
       <ResourcePanel />
 

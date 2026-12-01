@@ -4129,6 +4129,7 @@ export async function buildFleetStatus(
     try {
       const trajectoryRecords = listTrajectoryRecords({
         windowHours,
+        asOfMs: Date.parse(generatedAt),
         limit: 500,
         deps: {
           readDispatchProductionEvents: () => learningDispatchEvents,

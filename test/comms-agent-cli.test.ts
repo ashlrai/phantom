@@ -10,6 +10,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cmdCommsAgent } from '../src/cli/comms-agent.js';
 import { callNativeTool } from '../src/core/mcp-native.js';
 import { COMMS_DRAFTS_FRAME_BEGIN, COMMS_DRAFTS_FRAME_END } from '../src/core/agents/bus-cli-adapters.js';
+import { commsInbox } from '../src/core/comms-agent/run.js';
 import { appendArchive, appendDraft, appendRunRecord, readRunJournal, writeInbox, type CommsDraft, type CommsRunRecord } from '../src/core/comms-agent/store.js';
 import type { CommsTransport } from '../src/core/comms-agent/policy.js';
 
@@ -613,7 +614,176 @@ describe('phm comms-agent', () => {
     expect(report).toMatchObject({ accepted: 1, archiveSkipped: 1 });
   });
 
-  it('exposes status, drafts and run as native MCP tools', async () => {
+  it('inbox lists pending mail with its triage class and excerpt', async () => {
+    const runsDir = temp();
+    await writeInbox(runsDir, [
+      { id: 'person-1', transport: 'email', from: 'ada@example.com', subject: 'Question', body: 'Line one.\n\nLine two with details.' },
+      { id: 'bulk-1', transport: 'email', from: 'news@example.com', subject: 'News', body: 'Read more', labels: ['bulk'] },
+      { id: 'bot-1', transport: 'imessage', from: '+15550001111', subject: '', body: 'automated notice', labels: ['bot'] },
+      { id: 'unknown-1', transport: 'linkedin', from: '', subject: 'Hello', body: 'no sender' },
+    ]);
+
+    const out = capture();
+    expect(await cmdCommsAgent(['inbox', '--dir', runsDir, '--json'])).toBe(0);
+    const listed = JSON.parse(out.lines.at(-1) ?? '{}') as {
+      ok: boolean; schema: string; pending: number;
+      messages: Array<{ id: string; transport: string; from: string; subject: string; class: string; labels: string[]; excerpt: string; body?: string }>;
+    };
+    out.restore();
+    expect(listed.ok).toBe(true);
+    expect(listed.schema).toBe('comms-agent.inbox.v1');
+    expect(listed.pending).toBe(4);
+    expect(listed.messages).toHaveLength(4);
+    const byId = new Map(listed.messages.map(row => [row.id, row]));
+    expect(byId.get('person-1')).toMatchObject({ class: 'person', transport: 'email', from: 'ada@example.com' });
+    expect(byId.get('bulk-1')).toMatchObject({ class: 'bulk', labels: ['bulk'] });
+    expect(byId.get('bot-1')).toMatchObject({ class: 'bot', transport: 'imessage' });
+    expect(byId.get('unknown-1')).toMatchObject({ class: 'unknown' });
+    expect(byId.get('person-1')!.excerpt).toBe('Line one. Line two with details.');
+    expect(byId.get('person-1')!.body).toBeUndefined();
+  });
+
+  it('inbox filters by transport, class, contains and limit while pending keeps the depth', async () => {
+    const runsDir = temp();
+    await writeInbox(runsDir, [
+      { id: 'm-1', transport: 'email', from: 'ada@example.com', subject: 'First', body: 'alpha body' },
+      { id: 'm-2', transport: 'imessage', from: '+15550001111', subject: 'Second', body: 'beta body', labels: ['bulk'] },
+      { id: 'm-3', transport: 'email', from: 'bob@example.com', subject: 'Third', body: 'gamma body' },
+    ]);
+    const ids = async (args: string[]): Promise<{ pending: number; matched: number; truncated: boolean; ids: string[] }> => {
+      const out = capture();
+      expect(await cmdCommsAgent([...args, '--dir', runsDir, '--json'])).toBe(0);
+      const parsed = JSON.parse(out.lines.at(-1) ?? '{}') as {
+        pending: number; matched: number; truncated: boolean; messages: Array<{ id: string }>;
+      };
+      out.restore();
+      return { pending: parsed.pending, matched: parsed.matched, truncated: parsed.truncated, ids: parsed.messages.map(row => row.id) };
+    };
+    expect(await ids(['inbox'])).toEqual({ pending: 3, matched: 3, truncated: false, ids: ['m-1', 'm-2', 'm-3'] });
+    expect(await ids(['inbox', '--transport', 'imessage'])).toEqual({ pending: 3, matched: 1, truncated: false, ids: ['m-2'] });
+    expect(await ids(['inbox', '--class', 'bulk'])).toEqual({ pending: 3, matched: 1, truncated: false, ids: ['m-2'] });
+    expect(await ids(['inbox', '--contains', 'GAMMA'])).toEqual({ pending: 3, matched: 1, truncated: false, ids: ['m-3'] });
+    expect(await ids(['inbox', '--contains', 'bob@example.com'])).toEqual({ pending: 3, matched: 1, truncated: false, ids: ['m-3'] });
+    // matched is the filtered total before the cap and truncated marks the
+    // clipped page — a --limit slice never passes off as the whole view.
+    expect(await ids(['inbox', '--limit', '2'])).toEqual({ pending: 3, matched: 3, truncated: true, ids: ['m-1', 'm-2'] });
+    expect(await ids(['inbox', '--transport', 'email', '--limit', '1'])).toEqual({ pending: 3, matched: 2, truncated: true, ids: ['m-1'] });
+    expect(await ids(['inbox', '--contains', 'nomatch'])).toEqual({ pending: 3, matched: 0, truncated: false, ids: [] });
+  });
+
+  it('inbox --contains searches scrubbed, whitespace-collapsed text like drafts', async () => {
+    const runsDir = temp();
+    const secret = `sk-${'a'.repeat(24)}`;
+    await writeInbox(runsDir, [
+      { id: 'wrap-1', transport: 'email', from: 'ada@example.com', subject: 'Quarterly', body: 'Line one.\n\nLine two with details.' },
+      { id: 'secret-1', transport: 'email', from: 'ops@example.com', subject: 'Rotate', body: `deploy key ${secret} now` },
+    ]);
+    const ids = async (needle: string): Promise<string[]> => {
+      const out = capture();
+      expect(await cmdCommsAgent(['inbox', '--contains', needle, '--dir', runsDir, '--json'])).toBe(0);
+      const parsed = JSON.parse(out.lines.at(-1) ?? '{}') as { messages: Array<{ id: string }> };
+      out.restore();
+      return parsed.messages.map(row => row.id);
+    };
+    // Whitespace collapses on both sides, so a phrase typed across the body's
+    // line break still finds its message — the same rule drafts --contains keeps.
+    expect(await ids('line one.   line two')).toEqual(['wrap-1']);
+    // Irregular needle whitespace normalizes the same way.
+    expect(await ids('  QUARTERLY   body-less  ')).toEqual([]);
+    expect(await ids('  quarterly   ')).toEqual(['wrap-1']);
+    // The stored body is never returned, so contains never probes it raw: a
+    // secret-shaped value sitting in the record stays unfindable, exactly
+    // like the drafts read's scrubbed haystack.
+    expect(await ids(secret)).toEqual([]);
+    expect(await ids('sk-')).toEqual([]);
+    // The redacted span is what the haystack carries, so the scrubbed form
+    // is what a needle can find — and the sender still searches.
+    expect(await ids('ops@example.com')).toEqual(['secret-1']);
+    expect(await ids('deploy key')).toEqual(['secret-1']);
+  });
+
+  it('commsInbox classifies owner mail from the approvals read a pass applies', async () => {
+    const runsDir = temp();
+    await writeInbox(runsDir, [
+      { id: 'owner-1', transport: 'email', from: 'boss@example.com', subject: 'Directive', body: 'Ship it' },
+    ]);
+    const approvals = (owners: string[]) => async () => ({ approvals: [], owners, accepted: true as const, reason: 'ok' as const });
+    const withOwner = await commsInbox(runsDir, { readApprovals: approvals(['boss@example.com']) });
+    expect(withOwner.messages[0]).toMatchObject({ id: 'owner-1', class: 'owner' });
+    const without = await commsInbox(runsDir, { readApprovals: approvals([]) });
+    expect(without.messages[0]).toMatchObject({ id: 'owner-1', class: 'person' });
+  });
+
+  it('inbox reports an unreadable store as an error and an absent one as empty', async () => {
+    const runsDir = temp();
+    const empty = capture();
+    expect(await cmdCommsAgent(['inbox', '--dir', runsDir, '--json'])).toBe(0);
+    expect(JSON.parse(empty.lines.at(-1) ?? '{}')).toMatchObject({ ok: true, pending: 0, messages: [] });
+    empty.restore();
+
+    mkdirSync(join(runsDir, 'comms-agent'), { recursive: true });
+    writeFileSync(join(runsDir, 'comms-agent', 'inbox.json'), '{ not json', { mode: 0o600 });
+    const bad = capture();
+    expect(await cmdCommsAgent(['inbox', '--dir', runsDir, '--json'])).toBe(1);
+    const parsed = JSON.parse(bad.lines.at(-1) ?? '{}') as { ok: boolean; error: string };
+    bad.restore();
+    expect(parsed.ok).toBe(false);
+    expect(parsed.error).toContain('Inbox file');
+  });
+
+  it('inbox rejects filter flags on the wrong verb and bad values', async () => {
+    const runsDir = temp();
+    expect(await cmdCommsAgent(['status', '--class', 'person', '--dir', runsDir, '--json'])).toBe(2);
+    expect(await cmdCommsAgent(['run', '--contains', 'x', '--dir', runsDir, '--json'])).toBe(2);
+    expect(await cmdCommsAgent(['drafts', '--class', 'bulk', '--dir', runsDir, '--json'])).toBe(2);
+    expect(await cmdCommsAgent(['inbox', '--status', 'sent', '--dir', runsDir, '--json'])).toBe(2);
+    expect(await cmdCommsAgent(['inbox', '--class', 'bogus', '--dir', runsDir, '--json'])).toBe(2);
+    expect(await cmdCommsAgent(['inbox', '--transport', 'bogus', '--dir', runsDir, '--json'])).toBe(2);
+    expect(await cmdCommsAgent(['inbox', '--limit', '0', '--dir', runsDir, '--json'])).toBe(2);
+    expect(await cmdCommsAgent(['inbox', '--limit', '2.5', '--dir', runsDir, '--json'])).toBe(2);
+    expect(await cmdCommsAgent(['inbox', '--to', 'ada@example.com', '--dir', runsDir, '--json'])).toBe(2);
+  });
+
+  it('ashlr_comms_agent_inbox serves the same read and refuses bad filters', async () => {
+    const runsDir = temp();
+    await writeInbox(runsDir, [
+      { id: 'i-person', transport: 'email', from: 'ada@example.com', subject: 'Hi', body: 'hello there' },
+      { id: 'i-bulk', transport: 'email', from: 'news@example.com', subject: 'News', body: 'read more', labels: ['bulk'] },
+    ]);
+    const previous = process.env.ASHLR_RUNS_DIR;
+    process.env.ASHLR_RUNS_DIR = runsDir;
+    try {
+      const text = (result: { content: Array<{ type: string; text?: string }> }): string =>
+        result.content.map(part => part.type === 'text' ? part.text ?? '' : '').join('');
+      const all = await callNativeTool('ashlr_comms_agent_inbox', {});
+      expect(all.isError).toBeUndefined();
+      const parsed = JSON.parse(text(all)) as { pending: number; matched: number; truncated: boolean; messages: Array<{ id: string; class: string }> };
+      expect(parsed.pending).toBe(2);
+      expect(parsed.matched).toBe(2);
+      expect(parsed.truncated).toBe(false);
+      expect(parsed.messages.map(row => row.id).sort()).toEqual(['i-bulk', 'i-person']);
+
+      const bulk = await callNativeTool('ashlr_comms_agent_inbox', { class: 'bulk', contains: 'news', limit: 5 });
+      expect(bulk.isError).toBeUndefined();
+      const bulkParsed = JSON.parse(text(bulk)) as { matched: number; truncated: boolean; messages: Array<{ id: string }> };
+      expect(bulkParsed.matched).toBe(1);
+      expect(bulkParsed.truncated).toBe(false);
+      expect(bulkParsed.messages.map(row => row.id)).toEqual(['i-bulk']);
+
+      const imessage = await callNativeTool('ashlr_comms_agent_inbox', { transport: 'imessage' });
+      expect(imessage.isError).toBeUndefined();
+      expect((JSON.parse(text(imessage)) as { messages: Array<{ id: string }> }).messages).toEqual([]);
+
+      expect((await callNativeTool('ashlr_comms_agent_inbox', { class: 'bogus' })).isError).toBe(true);
+      expect((await callNativeTool('ashlr_comms_agent_inbox', { limit: 0 })).isError).toBe(true);
+      expect((await callNativeTool('ashlr_comms_agent_inbox', { transport: 'bogus' })).isError).toBe(true);
+    } finally {
+      if (previous === undefined) delete process.env.ASHLR_RUNS_DIR;
+      else process.env.ASHLR_RUNS_DIR = previous;
+    }
+  });
+
+  it('exposes status, drafts, inbox and run as native MCP tools', async () => {
     const runsDir = temp();
     const previous = process.env.ASHLR_RUNS_DIR;
     process.env.ASHLR_RUNS_DIR = runsDir;
@@ -624,6 +794,8 @@ describe('phm comms-agent', () => {
       expect(JSON.parse(text)).toMatchObject({ role: { id: 'comms', lane: null, grokRequired: false } });
       const drafts = await callNativeTool('ashlr_comms_agent_drafts', {});
       expect(drafts.isError).toBeUndefined();
+      const inbox = await callNativeTool('ashlr_comms_agent_inbox', {});
+      expect(inbox.isError).toBeUndefined();
       const ran = await callNativeTool('ashlr_comms_agent_run', { lanes: 'local' });
       expect(ran.isError).toBeUndefined();
     } finally {

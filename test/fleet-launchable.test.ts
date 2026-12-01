@@ -23,8 +23,8 @@ afterEach(() => {
   vi.restoreAllMocks();
   rmSync(root, { recursive: true, force: true });
 });
-const status = (lanes: unknown) => writeFileSync(join(queue, 'status.json'), JSON.stringify({
-  schema: 'dispatchd.status.v1', last_tick: new Date().toISOString(), lanes,
+const status = (lanes: unknown, tick: Record<string, unknown> = {}) => writeFileSync(join(queue, 'status.json'), JSON.stringify({
+  schema: 'dispatchd.status.v1', last_tick: new Date().toISOString(), ...tick, lanes,
 }));
 // Dispatcher dialect: job, repo, lane, tier, prompt[, requirements].
 const row = (id: string, lane: string, prompt: string) => [id, 'repo', lane, 'work', prompt].join('\t');
@@ -243,6 +243,32 @@ describe('fleet launchable', () => {
       { lane: 'shed', running: 3, target: 3, free: 0, launchable: 0, blocked: null, scored: null, openSupply: null },
     ]);
   });
+  it.each([
+    { paused: 'operator pause' },
+    { admission: { admit: false } },
+    { admission: { cap: 3, running: 3 } },
+  ])('keeps ready supply visible when dispatcher admission is closed (%j)', async tick => {
+    const prompt = join(root, 'prompt.md');
+    writeFileSync(prompt, 'task');
+    writeFileSync(join(queue, 'ready.tsv'), [row('RQ-HINT', 'alpha', prompt), row('RQ-OPEN', '', prompt)].join('\n'));
+    status({ alpha: { target: 4, running: 1, effective_target: 3 } }, tick);
+
+    expect(await cmdFleetLaunchable(['--json'])).toBe(0);
+    expect(report()).toMatchObject({ openRows: 1, lanes: [
+      { lane: 'alpha', running: 1, target: 3, free: 0, launchable: 1 },
+    ] });
+  });
+  it('bounds each lane by shared headroom only when admission belongs to the same tick', async () => {
+    const lastTick = new Date().toISOString();
+    const lanes = { alpha: { target: 4, running: 1 }, beta: { target: 2, running: 1 } };
+    status(lanes, { last_tick: lastTick, admission: { ts: lastTick, cap: 4, running: 2 } });
+    expect(await cmdFleetLaunchable(['--json'])).toBe(1);
+    expect(report().lanes).toMatchObject([{ lane: 'alpha', free: 2 }, { lane: 'beta', free: 1 }]);
+
+    status(lanes, { last_tick: lastTick, admission: { ts: '2026-11-26T11:59:30Z', admit: false } });
+    expect(await cmdFleetLaunchable(['--json'])).toBe(1);
+    expect(report().lanes).toMatchObject([{ lane: 'alpha', free: 3 }, { lane: 'beta', free: 1 }]);
+  });
   it('reports zero free slots for held lanes and resumes counting them when released', async () => {
     status({ alpha: { target: 4, running: 1, effective_target: 3, held: true } });
     expect(await cmdFleetLaunchable(['--json'])).toBe(0);
@@ -253,6 +279,30 @@ describe('fleet launchable', () => {
     status({ alpha: { target: 4, running: 1, effective_target: 3, held: false } });
     expect(await cmdFleetLaunchable(['--json'])).toBe(1);
     expect(report().lanes[0].free).toBe(2);
+  });
+  it.each([
+    { evidence: { paused: 'operator pause', admission: { cap: 5, running: 2 } }, free: 0, code: 0 },
+    { evidence: { admission: { admit: false } }, free: 0, code: 0 },
+    { evidence: { admission: { cap: 5, running: 5 } }, free: 0, code: 0 },
+    { evidence: { admission: { cap: 5, running: 4 } }, free: 1, code: 0 },
+    { evidence: { admission: { cap: 5, running: 5, ts: '2026-11-26T11:59:30Z' } }, free: 3, code: 1 },
+  ])('bounds free slots by admission from the dispatcher tick (%j)', async ({ evidence, free, code }) => {
+    const prompt = join(root, 'prompt.md');
+    writeFileSync(prompt, 'task');
+    writeFileSync(join(queue, 'ready.tsv'), row('RQ-READY', 'alpha', prompt));
+    const lastTick = new Date().toISOString();
+    writeFileSync(join(queue, 'status.json'), JSON.stringify({
+      schema: 'dispatchd.status.v1',
+      last_tick: lastTick,
+      paused: evidence.paused,
+      admission: evidence.admission && { ts: lastTick, ...evidence.admission },
+      lanes: { alpha: { target: 5, running: 1, effective_target: 4 } },
+    }));
+    expect(await cmdFleetLaunchable(['--json'])).toBe(code);
+    expect(report().lanes).toEqual([{
+      lane: 'alpha', running: 1, target: 4, free, launchable: 1,
+      blocked: null, scored: null, openSupply: null,
+    }]);
   });
   it('handles absent optional files and clamps negative free slots', async () => {
     status({ idle: { target: 2, running: 0 }, full: { target: 1, running: 2 } });

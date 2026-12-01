@@ -156,7 +156,10 @@ export async function cmdModels(args: string[]): Promise<number>;
   behind `--fetch`. Without `--propose`, exit 0 only when `ok`.
   `--propose` requires a live fetch and uses the existing inbox to file
   evidence and an unapplied patch as pending notes, deduplicated by candidate.
-  It returns `proposals: { filed, existing, failed }` and exits 1 only on a run
+  Notes cover every finding class: patch additions, retirements and renames
+  (each quoting its fetched page), and configured lanes whose model the
+  provider-docs check flags or release notes mention retiring. It returns
+  `proposals: { filed, existing, failed }` and exits 1 only on a run
   or write failure. `ashlr models radar schedule [--install] [--hour <hour>]`
   previews daily user units unless explicitly installed.
 - `ashlr models verify <id> --source <url>`: `markModelVerified`; see
@@ -171,11 +174,17 @@ lane model map. `executionForSeat` and the resident `TickRouteDecision`
 can include an additive `autoModel` receipt (`route.lane-auto.v1`), also
 written on the resident dispatch journal row. The receipt records lane,
 tier, matching key, concrete model (or null on hold), minimum samples,
-candidate outcomes, and chosen reason. It is historical evidence, not
-permission to launch; `seatAllows` rechecks the selected model and
+candidate outcomes, and chosen reason. The chooser ranks by held-merge
+rate, then uses first-pass CI and USD per held merge as tie-breakers only
+when every candidate still tied has the corresponding rate. For launch,
+`seatAllows` rechecks the selected model and
 current account billing boundary. The optional `onRecordedWorkClasses`
 callback on `readRouterOutcomes` receives the work-market class by exact
 job ID without changing the outcome report.
+Lane auto compares metrics across the remaining candidates as a group.
+First-pass CI and USD per held merge each break ties when every candidate
+still tied has a measured value. The receipt preserves null for unknown
+rates or costs.
 
 ## `src/core/run/orchestrator.ts` (EDIT — orchestrator agent)
 

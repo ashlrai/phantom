@@ -19,7 +19,7 @@ const receipt = (cursor: number, to = 'fake-agent'): BusInboxReceipt =>
 const inspection = (source: BusInboxInspection['source']): BusInboxInspection => ({
   source, retainedCount: null, retainedBytes: null,
   maxMessages: BUS_INBOX_MAX_MESSAGES, maxBytes: BUS_INBOX_MAX_BYTES,
-  liveCount: null, expiredCount: null,
+  liveCount: null, expiredCount: null, skipped: source === 'unavailable' ? null : 0,
 });
 const available = () => vi.fn<typeof inspectBusInbox>(() => inspection('available'));
 
@@ -149,8 +149,10 @@ it('bounds the scan at the retained maximum and reports the cap', () => {
     ({ status: 'ok', messages: [], nextCursor: after + BUS_INBOX_MAX_READ }));
   const { code, result } = run({ inspect: available(), read }, ['--to', 'fake-agent', '--after', '40']);
   expect(code).toBe(0);
-  expect(read).toHaveBeenCalledTimes(Math.ceil(BUS_INBOX_MAX_MESSAGES / BUS_INBOX_MAX_READ));
-  expect(result).toEqual({ status: 'complete', to: 'fake-agent', messages: [], scanned: 1100, nextCursor: 1140, scanCapReached: true });
+  const pages = Math.ceil(BUS_INBOX_MAX_MESSAGES / BUS_INBOX_MAX_READ);
+  expect(read).toHaveBeenCalledTimes(pages);
+  expect(result).toEqual({ status: 'complete', to: 'fake-agent', messages: [],
+    scanned: pages * BUS_INBOX_MAX_READ, nextCursor: 40 + pages * BUS_INBOX_MAX_READ, scanCapReached: true });
 });
 
 it('resumes scanning at --after', () => {

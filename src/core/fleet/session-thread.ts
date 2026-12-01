@@ -392,9 +392,14 @@ export function buildSessionThread(list: LiveSessionsV1, id: string, parts: Sess
   let orders: SessionThreadSource = 'none';
   const routedAfter = new Map<SessionThreadMessage, SessionThreadMessage>(), origin: SessionThreadMessage[] = [], routed: string[] = [];
   const trace = parts.orders;
-  if (trace === null || trace?.sources.inbox === 'degraded') { orders = 'unavailable'; gaps.push('Routing unknown: the order trace could not be read.'); }
+  // A tail-truncated inbox read is degraded coverage, not a failed read: the
+  // orders it did observe still route, so the thread keeps them and names the
+  // bound rather than reporting routing unknown outright.
+  const inboxTail = trace?.inboxTailTruncated === true;
+  if (trace === null || (trace?.sources.inbox === 'degraded' && !inboxTail)) { orders = 'unavailable'; gaps.push('Routing unknown: the order trace could not be read.'); }
   else if (trace) {
     if (trace.sources.prompts === 'degraded') gaps.push('Routing may be incomplete: not every job prompt could be read.');
+    if (inboxTail) gaps.push('Routing may be incomplete: the order trace covered only the recent inbox tail.');
     if (leader) {
       const jobs = new Map<string, OrderTraceJob>();
       aimed.slice(-limits.owner).forEach((entry, index) => {
