@@ -409,23 +409,7 @@ Nothing in this flow weakens a test, bypasses a ruleset or uses an admin
 override; changes that try are refused. See the
 [safety invariants](https://github.com/ashlrai/phantom/blob/master/CONTRIBUTING.md#safety-invariants-contributors-must-never-weaken).
 
-## 8. Offer this computer's compute
-
-A pull request is not the only way to contribute. The same Phantom install
-can also make this computer a node: `phm node join` advertises the agent
-CLIs and local models it finds on the machine — file presence and exit-code
-sign-in checks only, no credential value is read or sent — and the node
-pulls queued jobs for the owner scopes it declares. Jobs name the secrets
-they need; each node resolves those names from its own sign-ins, so
-credentials never pool or travel. [Add a computer in 60
-seconds](https://github.com/ashlrai/phantom/blob/master/docs/add-a-computer.md)
-walks the join, heartbeat and pull loop end to end, and the
-[node router guide](https://github.com/ashlrai/phantom/blob/master/docs/NODE-ROUTER.md)
-explains capabilities, leases and owner scopes. Joining under your own
-`--owner` scope works standalone; membership in a shared fleet's scopes is
-arranged by that fleet's owner.
-
-## 9. The other ecosystem repositories
+## 8. The other ecosystem repositories
 
 Phantom is one of seven repositories the fleet works on. Each of the other six
 is a separate repository with its own `CONTRIBUTING.md` (setup, tests, checks)
@@ -471,17 +455,20 @@ its own files; they win if this table is older. The fleet publisher and
 
 ## 9. Offer this computer's compute
 
-You can also contribute compute by joining the node router. Run
-`phm node join --owner <scope>` on the computer you want to add. Use your own
-owner scope for a standalone node. For a shared fleet, get the scope and
-enrollment setup from the fleet owner. A node can pull jobs for its declared
-scopes.
+A pull request is not the only way to contribute. You can also offer this
+computer's compute by joining the node router: run
+`phm node join --owner <scope>` on the computer you want to add. The same
+Phantom install then advertises the agent CLIs and local models it finds on
+the machine — file presence and exit-code sign-in checks only, no credential
+value is read or sent — and the node pulls queued jobs for the owner scopes
+it declares. Use your own owner scope for a standalone node; for a shared
+fleet, get the scope and enrollment setup from the fleet owner.
 
 If you omit `--caps`, Phantom uses exit-code checks for supported local
 sign-ins and lists other installed agent CLIs as capability candidates. It
-also advertises enabled local model capabilities. Jobs that name secrets
-require a manual pull. The operator resolves those names using credentials
-held on the node.
+also advertises enabled local model capabilities. Jobs name the secrets
+they need and require a manual pull; each node resolves those names from
+its own sign-ins, so credentials never pool or travel.
 
 [Add a computer in 60 seconds](https://github.com/ashlrai/phantom/blob/master/docs/add-a-computer.md)
 walks through joining, keeping the node live and pulling a job. The
