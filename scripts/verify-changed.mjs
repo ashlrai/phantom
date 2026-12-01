@@ -213,12 +213,15 @@ const BINARY_ASSET_FILE = /\.(?:png|jpe?g|webp|ico|cur|icns|ttf|otf|ttc|woff2?|g
 /**
  * scripts/check-realio-lane-membership.mjs reads every .test.ts file under
  * test/ (contents decide the spawn-marker verdict) plus its lane manifests,
- * the known-fast-spawn allowlist, the inventory helpers and itself. A diff
- * that touches none of those cannot move the verdict — a src/ or docs/ edit
- * adds no spawn marker — so the ~60 MB scan is skipped unless an input
- * changed. Deletions count: removing a member file stales the manifest.
+ * the known-fast-spawn allowlist, the inventory helpers and itself, and
+ * scans every test-pattern path for files no lane collects (*.test.tsx,
+ * *.spec.*, ...). A diff that touches none of those cannot move the verdict
+ * — a src/ or docs/ edit adds no spawn marker and no test file — so the
+ * ~60 MB scan is skipped unless an input changed. Deletions count:
+ * removing a member file stales the manifest, and adding or renaming a
+ * test-pattern file can orphan it.
  */
-const REALIO_LANE_TEST_FILE = /^test\/.*\.test\.ts$/;
+const REALIO_LANE_TEST_FILE = /^test\/.*\.(?:test|spec)\.[cm]?[jt]sx?$/;
 const REALIO_LANE_INPUTS = new Set([
   'test/config/realio-lane-membership.mjs',
   'test/config/serial-cpu-lane-membership.mjs',
@@ -3965,7 +3968,7 @@ export function runRealioCheck(root, changed, spawn = spawnSync) {
   let failingSection = false;
   for (const line of (result.stderr || '').split('\n')) {
     if (line.startsWith('[check-realio-lane-membership]')) {
-      failingSection = /(?:The following test files|stale KNOWN_FAST_SPAWN_FILES|stale REAL_IO_TEST_FILES)/.test(line);
+      failingSection = /(?:The following test files|stale KNOWN_FAST_SPAWN_FILES|stale REAL_IO_TEST_FILES|no vitest or node:test lane collects)/.test(line);
     }
     if (failingSection && /^ {2}test\//.test(line)) files.push(line.slice(2));
   }

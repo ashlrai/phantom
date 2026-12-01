@@ -2437,13 +2437,15 @@ const LINT_GUARD_INPUTS: Record<string, readonly string[]> = {
 // probable-flake.
 const REALIO_LANE_NAMES = '(realio-lane)';
 const REALIO_LANE_MAX = 64;
-const REALIO_LANE_PATH = /^(?:test|src\/web-ui)\/\S+\.test\.[cm]?[jt]sx?$/;
+// The orphan section can name *.spec.* files too; the marker/stale/overlap
+// sections only ever list *.test.* manifest paths, so widening is safe.
+const REALIO_LANE_PATH = /^(?:test|src\/web-ui)\/\S+\.(?:test|spec)\.[cm]?[jt]sx?$/;
 const realioLanePath = (line: string) => REALIO_LANE_PATH.test(line)
   && posix.normalize(line) === line && !line.includes('..') && !posix.isAbsolute(line);
 
 function parseRealioLaneFailures(log: string): Failure[] {
   const byFile = new Map<string, { header: string[]; reason: string | null }>();
-  let section: 'missing' | 'stale' | 'overlap' | null = null;
+  let section: 'missing' | 'stale' | 'overlap' | 'orphan' | null = null;
   let header: string[] = [];
   let seenFile = false;
   let pendingFile: string | null = null;
@@ -2456,6 +2458,7 @@ function parseRealioLaneFailures(log: string): Failure[] {
       if (line.includes('use a real-io marker')) { section = 'missing'; header = [line]; }
       else if (line.includes('stale KNOWN_FAST_SPAWN_FILES entries') || line.includes('stale real-I/O or serial-CPU entries')) { section = 'stale'; header = [line]; }
       else if (line.includes('cannot belong to both real-I/O and serial-CPU lanes')) { section = 'overlap'; header = [line]; }
+      else if (line.includes('no vitest or node:test lane collects')) { section = 'orphan'; header = [line]; }
       continue;
     }
     if (section === null) continue;
