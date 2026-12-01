@@ -2707,7 +2707,8 @@ describe('CI baseline evidence', () => {
       const stamped = fixture(name).split('\n').map(l => `2026-01-01T00:00:00.0000000Z ${l}`).join('\n');
       expect(parseBaselineFailures(stamped, 'owner/repo').map(f => f.testId)).toEqual(expected.map(f => f.testId));
     }
-    // The stale-entries and lane-overlap sections group the same way.
+    // The stale-entries, lane-overlap and uncollected-file sections group
+    // the same way; the orphan section can name *.spec.* paths too.
     const stale = parseBaselineFailures([
       '[check-realio-lane-membership] stale KNOWN_FAST_SPAWN_FILES entries (no longer',
       'matched, or file no longer exists) — remove from scripts/realio-lane-known-fast-spawns.mjs:',
@@ -2715,14 +2716,25 @@ describe('CI baseline evidence', () => {
       '',
       '[check-realio-lane-membership] files cannot belong to both real-I/O and serial-CPU lanes:',
       '  test/both.test.ts',
+      '[check-realio-lane-membership] test files no vitest or node:test lane collects:',
+      'under test/, only *.test.ts (vitest lanes and manifests) and *.test.mjs',
+      'run. These match a test pattern but are collected by nothing:',
+      '',
+      '  test/orphan.test.tsx',
+      '  test/orphan.spec.ts',
+      '',
+      'Move web-UI suites under src/web-ui/ or desktop/ instead.',
       '##[error]Process completed with exit code 1.',
     ].join('\n'), 'owner/repo');
     expect(stale.map(f => f.testId)).toEqual([
       'test/gone.test.ts > (realio-lane)',
       'test/both.test.ts > (realio-lane)',
+      'test/orphan.test.tsx > (realio-lane)',
+      'test/orphan.spec.ts > (realio-lane)',
     ]);
     expect(stale[0]?.excerpt).toContain('stale KNOWN_FAST_SPAWN_FILES entries');
     expect(stale[1]?.excerpt).toContain('cannot belong to both');
+    expect(stale[2]?.excerpt).toContain('no vitest or node:test lane collects');
   });
   it('keeps unrecognized lint-guard output unparsed', () => {
     // The soft-signal section prints bare test paths but never fails.

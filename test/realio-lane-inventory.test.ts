@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { realIoLaneInventory } from '../scripts/realio-lane-inventory.mjs';
+import { realIoLaneInventory, uncollectedTestFiles } from '../scripts/realio-lane-inventory.mjs';
 import configuration from '../vitest.config.js';
 import { SERIAL_CPU_TEST_FILES } from './config/serial-cpu-lane-membership.mjs';
 import { REAL_IO_TEST_FILES } from './config/realio-lane-membership.mjs';
@@ -53,5 +53,42 @@ describe('serial CPU collection partition', () => {
       fileParallelism: false, testTimeout: 5000, hookTimeout: 5000, sequence: { groupOrder: 3 } });
     expect(project('unit').sequence).toEqual({ groupOrder: 1 });
     expect(project('real-io').sequence).toEqual({ groupOrder: 2 });
+  });
+});
+
+describe('uncollected test files', () => {
+  it('flags test-pattern files under test/ that no lane collects', () => {
+    expect(uncollectedTestFiles([
+      'test/order-execution-join-390.test.tsx',
+      'test/nested/deep.test.jsx',
+      'test/helper.test.mts',
+      'test/legacy.test.js',
+      'test/legacy.test.cjs',
+      'test/widget.spec.ts',
+      'test/node-suite.test.mjs',
+      'test/backend.test.ts',
+      'test/config/realio-lane-membership.mjs',
+      'src/web-ui/routes/x.test.tsx',
+      'desktop/src/x.test.tsx',
+    ])).toEqual([
+      'test/order-execution-join-390.test.tsx',
+      'test/nested/deep.test.jsx',
+      'test/helper.test.mts',
+      'test/legacy.test.js',
+      'test/legacy.test.cjs',
+      'test/widget.spec.ts',
+    ]);
+  });
+
+  it('accepts the extensions the vitest and node:test lanes do collect', () => {
+    expect(uncollectedTestFiles([
+      'test/unit.test.ts',
+      'test/io.test.ts',
+      'test/memory-evaluation-performance.test.ts',
+      'test/release-prep-retry.test.mjs',
+      'test/contracts/phantom-secrets-cli.test.mjs',
+      'test/pr-tree-triage.test.py',
+      'test/__snapshots__/cli-status-json.test.ts.snap',
+    ])).toEqual([]);
   });
 });

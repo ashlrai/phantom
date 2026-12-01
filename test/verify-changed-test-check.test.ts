@@ -14,7 +14,7 @@ describe('selectChangedFiles test coverage', () => {
   it('collects every existing .ts-family file under test/', () => {
     for (const path of [
       'test/foo.test.ts', 'test/helpers/h1-fixture.ts', 'test/setup/home.ts',
-      'test/fixtures/eval/routing.ts', 'test/order-execution-join-390.test.tsx',
+      'test/fixtures/eval/routing.ts', 'test/foo.test.tsx',
       'test/perf/server-bench.mts', 'test/untyped-js-imports.d.ts',
     ]) {
       expect(selectChangedFiles([path], [path]).testTypecheckFiles).toEqual([path]);
