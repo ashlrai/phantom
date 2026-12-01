@@ -11,8 +11,15 @@ export interface RunningJob {
 }
 export interface RunningReport {
   schema: 'fleet.running.v1';
+  /**
+   * Where the jobs-ledger read landed — 'healthy' means the ledger was read;
+   * 'missing' means no jobs.jsonl exists (a first run); 'degraded' means it
+   * was there but unreadable. On a degraded report `total` is null and the
+   * lane breakdown and job list are empty: unknown stays unknown, never 0.
+   */
+  sourceState: 'healthy' | 'missing' | 'degraded';
   by_lane: Record<string, number>;
-  total: number;
+  total: number | null;
   jobs: RunningJob[];
 }
 /** Returns the raw text of the jobs ledger. Injected so tests never touch the real home. */
@@ -63,10 +70,18 @@ export function runningJobs(ledger: string, now: number): RunningReport {
   jobs.sort((a, b) => a.lane.localeCompare(b.lane) || b.minutes - a.minutes || a.job.localeCompare(b.job));
   const by_lane: Record<string, number> = {};
   for (const j of jobs) by_lane[j.lane] = (by_lane[j.lane] ?? 0) + 1;
-  return { schema: 'fleet.running.v1', by_lane, total: jobs.length, jobs };
+  return { schema: 'fleet.running.v1', sourceState: 'healthy', by_lane, total: jobs.length, jobs };
+}
+
+/** The report for an absent or unreadable ledger: unknown counts stay null, never 0. */
+export function degradedRunning(sourceState: 'missing' | 'degraded'): RunningReport {
+  return { schema: 'fleet.running.v1', sourceState, by_lane: {}, total: null, jobs: [] };
 }
 
 export function formatRunning(report: RunningReport): string {
+  if (report.total === null) {
+    return `Running now: unknown (jobs ledger ${report.sourceState === 'missing' ? 'missing' : 'unreadable'})`;
+  }
   const counts = Object.entries(report.by_lane).map(([lane, n]) => `${lane}=${n}`).join(' ');
   const head = `Running now: ${report.total}${counts ? ` (${counts})` : ''}`;
   return [head, ...report.jobs.map(j => `${j.job}  ${j.lane}  ${j.model}  ${j.repo}  ${j.tier}  ${j.minutes}m`)].join('\n');
@@ -75,9 +90,16 @@ export function formatRunning(report: RunningReport): string {
 export async function cmdFleetRunning(args: string[], read: JobsReader = readJobsLedger, now: () => number = Date.now): Promise<number> {
   if (args.length === 1 && ['--help', '-h'].includes(args[0]!)) { console.log(usage); return 0; }
   if (args.some(a => a !== '--json') || args.length > 1) { console.error(usage); return 2; }
-  let ledger: string;
-  try { ledger = await read(); } catch { console.error('error: unable to read jobs ledger'); return 1; }
-  const report = runningJobs(ledger, now());
-  console.log(args[0] === '--json' ? JSON.stringify(report) : formatRunning(report));
+  const json = args[0] === '--json';
+  let report: RunningReport;
+  try { report = runningJobs(await read(), now()); }
+  catch (error) {
+    const missing = (error as NodeJS.ErrnoException).code === 'ENOENT';
+    report = degradedRunning(missing ? 'missing' : 'degraded');
+    console.log(json ? JSON.stringify(report) : formatRunning(report));
+    console.error('error: unable to read jobs ledger');
+    return 1;
+  }
+  console.log(json ? JSON.stringify(report) : formatRunning(report));
   return 0;
 }

@@ -2,7 +2,7 @@ import { open } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { redactHomePaths, scrubSecrets } from '../util/scrub.js';
-import { readFleetBusFeed, type BusFeedEvent } from './bus-feed.js';
+import { readFleetBusFeed, type BusFeedEvent, type FleetBusFeedV1 } from './bus-feed.js';
 import { dispatchEventsCandidates } from './dispatch-events-path.js';
 import { readEmptyJobs } from './empty-jobs.js';
 import { readPlanLogReplies, replyTime } from './mason-outbox.js';
@@ -245,6 +245,26 @@ function worklogOf(ledger: ParsedLedger, since: number, now: number, extra: Work
   return { schema: 'worklog.v3', hours: extra.hours ?? null, rows: feed, sources: { jobs: ok, events: ok, leader: ok, ...extra.sources }, entries: unique, malformedLines };
 }
 
+/**
+ * The dispatch-events tail is bounded (256 KB, 500 events). When its retained
+ * window does not reach back to the report's start, older in-window events may
+ * be unobserved — carry the feed's proven coverage onto the source instead of
+ * passing a partial read as whole. Events are append-ordered, so the oldest
+ * shown row's time bounds every omitted or unobserved older one; a boundary
+ * at or after `since` proves nothing. The report's lower bound is inclusive
+ * (`at >= since`), so the boundary must predate it strictly.
+ */
+function eventsCoverage(feed: FleetBusFeedV1, since: number): WorklogSource | null {
+  const windowed = feed.eventsWindowed === true;
+  const omitted = feed.eventsOmitted !== null && feed.eventsOmitted > 0 ? feed.eventsOmitted : 0;
+  if (!windowed && omitted === 0) return null;
+  const oldest = feed.events[0];
+  const stamp = oldest?.atIso ?? oldest?.at;
+  const ms = stamp === undefined ? NaN : Date.parse(stamp.includes('T') ? stamp : stamp.replace(' ', 'T'));
+  if (Number.isFinite(ms) && ms < since) return null;
+  return { state: 'ok', ...(windowed ? { windowed: true as const } : {}), ...(omitted > 0 ? { omitted } : {}) };
+}
+
 export interface ReadWorklogOptions { runsDir?: string; worktreesDir?: string; now?: number }
 /** Read every source once. A source that fails is reported as unknown with a reason; the others still show. */
 export async function readWorklog(hours = WORKLOG_DEFAULT_HOURS, opts: ReadWorklogOptions = {}): Promise<WorklogReport> {
@@ -255,17 +275,24 @@ export async function readWorklog(hours = WORKLOG_DEFAULT_HOURS, opts: ReadWorkl
   let ledger: ParsedLedger = emptyLedger();
   try { ledger = await readLedger(join(runsDir, 'metrics', 'jobs.jsonl')); }
   catch (error) { sources.jobs = unknown((error as NodeJS.ErrnoException).code === 'ENOENT' ? 'No jobs ledger has been written yet.' : 'The jobs ledger could not be read.'); }
+  const since = now - hours * 3600000;
   try {
     let state = 'missing';
+    let feed: FleetBusFeedV1 | null = null;
     // Queue log first, runs-root log second: the first one present wins and the two are never merged.
     for (const eventsFile of dispatchEventsCandidates(runsDir)) {
-      const feed = await readFleetBusFeed({ runsDir, eventsFile, limit: 500 });
-      state = feed.sources.events;
+      const page = await readFleetBusFeed({ runsDir, eventsFile, limit: 500 });
+      state = page.sources.events;
       if (state === 'missing') continue;
-      rows.push(...eventRows(feed.events));
+      rows.push(...eventRows(page.events));
+      feed = page;
       break;
     }
     if (state !== 'healthy') sources.events = unknown(state === 'missing' ? 'No dispatch events log has been written yet.' : 'The dispatch events log could not be read in full.');
+    else {
+      const partial = feed === null ? null : eventsCoverage(feed, since);
+      if (partial !== null) sources.events = partial;
+    }
   } catch { sources.events = unknown('The dispatch events log could not be read.'); }
   try {
     const replies = await readPlanLogReplies({ limit: 1000, ...(opts.runsDir ? { file: join(runsDir, 'leader', 'PLAN-LOG.md') } : {}) });
@@ -278,7 +305,7 @@ export async function readWorklog(hours = WORKLOG_DEFAULT_HOURS, opts: ReadWorkl
     const empties = await readEmptyJobs(hours, runsDir, opts.worktreesDir, now).catch(() => null);
     for (const job of empties?.jobs ?? []) if (job.class !== 'other') emptyReasons.set(job.id, job.reason.charAt(0).toLowerCase() + job.reason.slice(1).replace(/\.$/, ''));
   }
-  return worklogOf(ledger, now - hours * 3600000, now, { rows, sources, emptyReasons, hours });
+  return worklogOf(ledger, since, now, { rows, sources, emptyReasons, hours });
 }
 
 /** One filter for rows and ledger entries, shared by the CLI and the API. */

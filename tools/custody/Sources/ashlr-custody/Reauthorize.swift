@@ -94,9 +94,13 @@ enum ExistingSecretReauthorization {
     guard SecCodeCopySelf([], &running) == errSecSuccess, let running else {
       throw refuse("invalid-helper-signature")
     }
+    var staticCode: SecStaticCode?
+    guard SecCodeCopyStaticCode(running, [], &staticCode) == errSecSuccess, let staticCode else {
+      throw refuse("invalid-helper-signature")
+    }
     var information: CFDictionary?
     guard SecCodeCopySigningInformation(
-      running, SecCSFlags(rawValue: kSecCSSigningInformation), &information
+      staticCode, SecCSFlags(rawValue: kSecCSSigningInformation), &information
     ) == errSecSuccess,
           let information,
           let hash = (information as NSDictionary)[kSecCodeInfoUnique] as? Data,
@@ -127,6 +131,19 @@ enum ExistingSecretReauthorization {
     return try CustodyLegacyAccess.prepare(access, trusted: trusted, helperCDHash: currentHelperCDHash())
   }
 
+  /// SecKeychainItemSetAccessWithPassword is exported by Security but has no
+  /// public header, so it is resolved at runtime. A missing symbol fails closed
+  /// (refused, nothing changed) instead of breaking the build.
+  private typealias SetAccessWithPassword = @convention(c) (
+    SecKeychainItem, SecAccess, UInt32, UnsafeRawPointer
+  ) -> OSStatus
+  private static let setAccessWithPassword: SetAccessWithPassword? = {
+    guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "SecKeychainItemSetAccessWithPassword") else {
+      return nil
+    }
+    return unsafeBitCast(symbol, to: SetAccessWithPassword.self)
+  }()
+
   static func applyAccess(_ item: SecKeychainItem, prepared: CustodyLegacyAccess.PreparedAccess) throws {
     guard SecKeychainSetUserInteractionAllowed(false) == errSecSuccess else { throw refuse() }
 
@@ -134,12 +151,13 @@ enum ExistingSecretReauthorization {
     defer {
       password.withUnsafeMutableBufferPointer { buffer in
         if let base = buffer.baseAddress {
-          explicit_bzero(UnsafeMutableRawPointer(base), buffer.count)
+          // memset_s is specified not to be optimized away; Darwin has no explicit_bzero.
+          _ = memset_s(UnsafeMutableRawPointer(base), buffer.count, 0, buffer.count)
         }
       }
     }
     let entered = "Login keychain password: ".withCString { prompt in
-      password.withUnsafeMutableBufferPointer { buffer in
+      password.withUnsafeMutableBufferPointer { buffer -> UnsafeMutablePointer<CChar>? in
         guard let base = buffer.baseAddress else { return nil }
         return readpassphrase(prompt, base, buffer.count, RPP_REQUIRE_TTY)
       }
@@ -147,12 +165,11 @@ enum ExistingSecretReauthorization {
     guard entered != nil else {
       throw CustodyFailure("keychain-password-unavailable", "the login keychain password could not be read; no Keychain item was changed", exit: .auth)
     }
+    guard let setAccessWithPassword = Self.setAccessWithPassword else { throw refuse() }
     let status = password.withUnsafeBufferPointer { buffer -> OSStatus in
       guard let base = buffer.baseAddress else { return errSecParam }
       let length = strnlen(base, buffer.count)
-      return SecKeychainItemSetAccessWithPassword(
-        item, prepared.updated, UnsafeRawPointer(base), UInt32(length)
-      )
+      return setAccessWithPassword(item, prepared.updated, UInt32(length), UnsafeRawPointer(base))
     }
     guard status == errSecSuccess else {
       throw CustodyFailure("keychain-authorization-failed", "the OS did not authorize this item's access change", exit: .keystore)

@@ -15,6 +15,7 @@ import {
   leaderOrg,
   leaderStatus,
   loadLeaderOrg,
+  readLeaderOfficeInbox,
   readLeaderOutbox,
   type LeaderOfficeDeps,
 } from '../src/core/agents/leader-office.js';
@@ -168,6 +169,23 @@ describe('leader office decisions', () => {
       expect(busTo('engineering'), phrase).toHaveLength(0);
       expect(busTo('owner').length, phrase).toBeGreaterThan(0);
     }
+  });
+
+  it('reports the office store state on the inbox and outbox reads', async () => {
+    root = mkdtempSync(join(tmpdir(), 'leader-office-'));
+    // A verified-absent office file is a real empty inbox and outbox.
+    expect(readLeaderOfficeInbox({ root })).toMatchObject({ source: 'missing', entries: [] });
+    expect(readLeaderOutbox({ root })).toMatchObject({ source: 'missing', entries: [] });
+    await leaderAsk({ text: 'fix the flaky test' }, deps());
+    expect(readLeaderOfficeInbox({ root }).source).toBe('available');
+    expect(readLeaderOutbox({ root }).source).toBe('available');
+    // An existing but unreadable office file is unknown, never an empty list.
+    writeFileSync(join(root, 'office.json'), '{', { mode: 0o600 });
+    expect(readLeaderOfficeInbox({ root })).toMatchObject({ source: 'unavailable', entries: [] });
+    expect(readLeaderOutbox({ root })).toMatchObject({ source: 'unavailable', entries: [] });
+    writeFileSync(join(root, 'office.json'), '{"schema":"other"}', { mode: 0o600 });
+    expect(readLeaderOfficeInbox({ root }).source).toBe('unavailable');
+    expect(readLeaderOutbox({ root }).source).toBe('unavailable');
   });
 
   it('stops ask and assign when KILL is on, without writing or posting', async () => {

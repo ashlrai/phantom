@@ -88,6 +88,41 @@ describe('work log feed', () => {
     expect(report.sources.events).toEqual({ state: 'ok' });
     expect(report.rows).toHaveLength(3);
   });
+  it('marks the events source partial when parsed events sit beyond the shown page inside the window', async () => {
+    // 600 parseable events inside the report window: the feed shows the newest
+    // 500, so 100 in-window events went unshown — the source must say so.
+    const lines = Array.from({ length: 600 }, (_, i) =>
+      `${stamp(new Date(now - 3600000 + i * 1000).toISOString())} INCIDENT stall ${i}`).join('\n') + '\n';
+    await writeFile(join(runsDir, 'queue', 'dispatch-events.log'), lines);
+    const report = await read();
+    expect(report.sources.events).toEqual({ state: 'ok', omitted: 100 });
+    expect(report.rows.filter(row => row.kind === 'incident')).toHaveLength(500);
+    expect(worklogText(report, false).some(line => line.startsWith('Partial: dispatch events.'))).toBe(true);
+  });
+  it('marks the events source windowed when the log exceeds the read window inside the report span', async () => {
+    // Non-event filler inflates the file past the 256 KB tail window; the 400
+    // real events all sit inside the report window and fit the shown page.
+    const pad = `${'x'.repeat(90)}\n`.repeat(3000);
+    const lines = Array.from({ length: 400 }, (_, i) =>
+      `${stamp(new Date(now - 1800000 + i * 1000).toISOString())} INCIDENT window ${i}`).join('\n') + '\n';
+    await writeFile(join(runsDir, 'queue', 'dispatch-events.log'), pad + lines);
+    const report = await read();
+    expect(report.sources.events).toEqual({ state: 'ok', windowed: true });
+  });
+  it('keeps the events source ok when the retained window still reaches the report start', async () => {
+    // Same oversized log, but the shown page's oldest event predates `since`:
+    // every omitted or unobserved event is older still, so nothing in-window
+    // can be missing and no coverage flag is owed.
+    const pad = `${'x'.repeat(90)}\n`.repeat(3000);
+    const oldLines = Array.from({ length: 200 }, (_, i) =>
+      `${stamp(new Date(now - 8 * 3600000 + i * 30000).toISOString())} INCIDENT old ${i}`).join('\n');
+    const recentLines = Array.from({ length: 400 }, (_, i) =>
+      `${stamp(new Date(now - 1800000 + i * 1000).toISOString())} INCIDENT recent ${i}`).join('\n');
+    await writeFile(join(runsDir, 'queue', 'dispatch-events.log'), `${pad}${oldLines}\n${recentLines}\n`);
+    const report = await read();
+    expect(report.sources.events).toEqual({ state: 'ok' });
+    expect(report.rows.filter(row => row.text.includes('recent'))).toHaveLength(400);
+  });
   it('serializes the same events in the same order whatever order the sources arrive in', async () => {
     const at = '2026-11-09T10:00:00.000Z';
     const extra: WorklogRow[] = [

@@ -36,7 +36,15 @@ export async function cmdFleetQueueShape(args: string[]): Promise<number> {
       if (router.isFile() && router.size <= ROUTER_QUEUE_MAX_BYTES) routerQueue = await readFile(join(dir, 'router-queue.md'), 'utf8');
     } catch { /* absent or unreadable envelopes leave the lane column */ }
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') { console.log('queue: missing (ready.tsv)'); return 0; }
+    const missing = (error as NodeJS.ErrnoException).code === 'ENOENT';
+    if (json) {
+      // --json always answers with the report shape: an absent ready.tsv is a
+      // missing source (exit 0), anything else unreadable is degraded (exit 1).
+      console.log(JSON.stringify(queueShape([], [], { sourceState: missing ? 'missing' : 'degraded' })));
+      if (!missing) console.error('queue: unreadable (ready.tsv)');
+      return missing ? 0 : 1;
+    }
+    if (missing) { console.log('queue: missing (ready.tsv)'); return 0; }
     console.error('queue: unreadable (ready.tsv)');
     return 1;
   }

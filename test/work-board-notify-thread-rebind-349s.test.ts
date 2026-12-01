@@ -16,7 +16,7 @@ import {
   boardNotifyLedgerKey, boardNotifyLedgerPath, diffBoard, planNotifications,
   readBoardNotifySent, readBoardNotifySnapshot, sendNotifications, snapshotAfterSend,
   writeBoardNotifySnapshot,
-  type BoardNotice, type BoardNotifyLedgerRow, type BoardNotifySenders,
+  type BoardNotice, type BoardNotifyLedgerRow, type BoardNotifySender, type BoardNotifySenders,
   type BoardSnapshotItem, type BoardTransition,
 } from '../src/core/fleet/work-board-notify.js';
 
@@ -126,7 +126,8 @@ describe('board-notify source-thread rebind', { timeout: 60_000 }, () => {
     });
     expect(noticeB.delta).toMatch(/^[0-9a-f]{24}$/);
     expect(noticeB.delta).not.toBe(deltaA);
-    expect(noticeB.text).toBe(`BLOCKED ${ID} as of ${AT_BLOCKED_B} — ${DEP} (source: ${SOURCE})`);
+    expect(noticeB.text).toBe(`BLOCKED ${ID} as of ${AT_BLOCKED_B} — ${DEP} `
+      + `(evidence date: ${AT_BLOCKED_B}; evidence source: ${SOURCE}) (source: ${SOURCE})`);
 
     const deltaB = noticeB.delta;
     const rowsAfterB = ledgerRows();
@@ -188,8 +189,8 @@ describe('board-notify source-thread rebind', { timeout: 60_000 }, () => {
 
     // Thread B refuses the first attempt. The result is not a receipt, so
     // the ledger stays at the A row and snapshotAfterSend keeps A pending.
-    const refusedSender = vi.fn(async () => ({
-      status: 'refused' as const, reason: 'fake-thread-refused',
+    const refusedSender = vi.fn<BoardNotifySender>(async () => ({
+      status: 'refused', reason: 'fake-thread-refused',
     }));
     const refusedPass = await runPass([blockedB()], { slack: refusedSender });
     expect(refusedPass.transitions).toHaveLength(1);
@@ -207,7 +208,7 @@ describe('board-notify source-thread rebind', { timeout: 60_000 }, () => {
     // Restart with fresh caller dependencies: the same B transition is
     // still pending, the retry is addressed to B only, and its receipt is
     // what finally advances the snapshot and ledger.
-    const retrySender = vi.fn(async () => ({ status: 'sent' as const, receipt: 'fake-receipt-349-b-retry' }));
+    const retrySender = vi.fn<BoardNotifySender>(async () => ({ status: 'sent', receipt: 'fake-receipt-349-b-retry' }));
     const retryPass = await runPass([blockedB()], { slack: retrySender });
     expect(retryPass.transitions).toHaveLength(1);
     expect(retryPass.plan.notices).toHaveLength(1);
@@ -231,8 +232,8 @@ describe('board-notify source-thread rebind', { timeout: 60_000 }, () => {
     // notice for B's update: every post-rebind sender call carried TS_B,
     // and the only A ledger row is the original A receipt.
     for (const sender of [refusedSender, retrySender]) {
-      for (const call of sender.mock.calls) {
-        expect((call[0] as BoardNotice).sourceThread).toBe(TS_B);
+      for (const [notice] of sender.mock.calls) {
+        expect(notice.sourceThread).toBe(TS_B);
       }
     }
     expect(ledgerRows().filter(row => row.thread === TS_A)).toHaveLength(1);
