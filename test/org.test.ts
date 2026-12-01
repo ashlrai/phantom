@@ -370,6 +370,42 @@ describe('cmdOrg', () => {
     } finally { vi.unstubAllEnvs(); }
   });
 
+  it('join and show code a missing org.toml not-configured, not rejected', async () => {
+    const home = tmp();
+    vi.stubEnv('ASHLR_HOME', home);
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const orgToml = join(home, 'org.toml');
+      const guidance = `No org file at ${orgToml}. org.toml holds org ids and lane shares only, never credentials: get a copy from your org leader, or start a new org with phm org init --member <id> --machine <id>.`;
+      // A first run's entry points fail the same way plan skips: nothing was
+      // refused — there is no org.toml to validate the request against — so
+      // the code names the missing setup and `file` the probed path, the
+      // fields plan's not-configured answer already carries. Exit stays 1:
+      // join and show cannot proceed without the file.
+      for (const args of [['join', '--member', 'm', '--machine', 'x', '--json'],
+        ['show', '--json']] as const) {
+        expect(await cmdOrg([...args])).toBe(1);
+        expect(JSON.parse(log.mock.lastCall![0])).toEqual({ schema: 'org.error.v1',
+          command: args[0], error: { code: 'not-configured', message: guidance, file: orgToml } });
+      }
+      // --file names the override actually probed, the same path plan reports.
+      const override = join(home, 'elsewhere', 'org.toml');
+      expect(await cmdOrg(['join', '--file', override, '--member', 'm', '--machine', 'x', '--json'])).toBe(1);
+      expect(JSON.parse(log.mock.lastCall![0])).toMatchObject({ error: { code: 'not-configured',
+        file: override, message: expect.stringContaining(`No org file at ${override}`) } });
+      // Text mode keeps the same remediation on stderr; only the JSON code
+      // distinguishes missing setup from a refusal.
+      expect(await cmdOrg(['show'])).toBe(1);
+      expect(err).toHaveBeenLastCalledWith(`phm org: ${guidance}`);
+      // A present-but-invalid file is still a refusal, not a missing setup.
+      const invalid = join(home, 'bad.toml'); writeFileSync(invalid, 'version = [');
+      expect(await cmdOrg(['show', '--file', invalid, '--json'])).toBe(1);
+      expect(JSON.parse(log.mock.lastCall![0])).toMatchObject({ schema: 'org.error.v1',
+        error: { code: 'rejected', message: expect.stringContaining('not valid TOML') } });
+    } finally { vi.unstubAllEnvs(); }
+  });
+
   it('rejects an invalid or unreadable org file rather than skipping the plan', async () => {
     const dir = tmp(), invalid = join(dir, 'org.toml');
     writeFileSync(invalid, 'version = [');
@@ -907,11 +943,13 @@ describe('cmdOrg', () => {
     expect(popped()).toMatchObject({ schema: 'org.error.v1', command: 'org', error: { code: 'usage' } });
     expect(await cmdOrg(['--bogus', '--json'])).toBe(2);
     expect(popped()).toMatchObject({ schema: 'org.error.v1', command: 'org', error: { code: 'usage' } });
-    // A missing org file is the org model refusing the request (exit 1, rejected).
+    // A missing org file is missing setup, not a refused request (exit 1,
+    // not-configured) — the code plan's skip state already carries, with
+    // `file` naming the probed path.
     const missing = join(home, 'missing.toml');
     expect(await cmdOrg(['show', '--file', missing, '--json'])).toBe(1);
     expect(popped()).toMatchObject({ schema: 'org.error.v1', command: 'show',
-      error: { code: 'rejected', message: expect.stringContaining('No org file') } });
+      error: { code: 'not-configured', file: missing, message: expect.stringContaining('No org file') } });
     // An unreadable queue file is operational, not a refusal (exit 1, error) —
     // and the message names the flag the operator passed, never the raw fs
     // error text. A missing path and a directory fail the same way.
