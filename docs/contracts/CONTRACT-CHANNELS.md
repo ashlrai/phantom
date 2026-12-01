@@ -22,7 +22,11 @@ mobile, desktop, page, cli.
   comes from the channel's pairing record (`queue/telegram-pair.json`,
   `queue/email-paired.json`, or the `comms.imessageAllow`/`imessageHandle`
   allowlist); a missing store is a measured unpaired/zero, and a source that
-  cannot be read reports `unknown`, never a fabricated number. The `imessage`
+  cannot be read reports `unknown`, never a fabricated number. When the inbox
+  file exceeds the bounded tail, the report carries `inboxTailTruncated: true`
+  and every `received` is a proven floor of the observed window — the CLI
+  table marks it `≥n` — while `lastSeenAt` stays exact because the tail always
+  holds the newest entries. The `imessage`
   row's `ready` additionally requires a readable chat.db at
   `~/Library/Messages/chat.db` under the reported home. The email row's
   `ready` is also false while the saved `queue/email-drop.json` sets

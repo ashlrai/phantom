@@ -42,7 +42,7 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, mkdirSync, appendFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -161,18 +161,20 @@ function cfgEnabled(): AshlrConfig {
 
 function zeroMetrics(): QualityMetrics {
   return {
+    window: '7d',
     proposalsCreated: 5,
     merged: 3,
     rejected: 1,
     pending: 1,
+    withDiff: 5,
     emptyRate: 0.0,
     trivialRatio: 0.1,
     acceptRate: 0.6,
+    rejectRate: 0.2,
+    verifyPassRate: 1.0,
     avgDiffLines: 10,
     byEngine: {},
     byRepo: {},
-    trends: [],
-    windowLabel: '7d',
   };
 }
 
@@ -324,6 +326,39 @@ describe('postShipProposalsForApproval', () => {
     // Only the original outstanding request exists
     expect(listRequests({ kind: 'manager-approval' })).toHaveLength(1);
   });
+
+  it('[17] posts nothing when the request store is unreadable (coverage unproven)', async () => {
+    const p = makePendingProposal('Unreadable store');
+    mockRunManager.mockResolvedValue(makeReport([makeVerdict(p.id, 'ship', 5)]));
+
+    // A directory where the store file belongs makes every read 'unavailable';
+    // listRequests' silent degrade would have read that as "no outstanding"
+    // and posted a duplicate. The dedupe must fail closed before runManager.
+    const storeFile = join(_tmpHome, '.ashlr', 'comms', 'requests.jsonl');
+    mkdirSync(storeFile, { recursive: true });
+
+    const result = await postShipProposalsForApproval(cfgEnabled());
+    expect(result.posted).toBe(0);
+    expect(mockRunManager).not.toHaveBeenCalled();
+    expect(listRequests({ kind: 'manager-approval' })).toHaveLength(0);
+  });
+
+  it('[18] posts nothing when the store read skipped damaged rows', async () => {
+    const p = makePendingProposal('Damaged store');
+    mockRunManager.mockResolvedValue(makeReport([makeVerdict(p.id, 'ship', 5)]));
+
+    // A well-formed request plus one torn line: the parse counts the damaged
+    // row, so window coverage is unproven — a skipped row could be the
+    // outstanding approval — and the dedupe fails closed.
+    postRequest({ kind: 'other', type: 'report', text: 'r', options: [] });
+    appendFileSync(join(_tmpHome, '.ashlr', 'comms', 'requests.jsonl'), 'this is not json\n');
+
+    const result = await postShipProposalsForApproval(cfgEnabled());
+    expect(result.posted).toBe(0);
+    expect(mockRunManager).not.toHaveBeenCalled();
+    // Only the seeded non-approval request exists — no duplicate was posted.
+    expect(listRequests({ kind: 'manager-approval' })).toHaveLength(0);
+  });
 });
 
 // ===========================================================================
@@ -340,9 +375,9 @@ describe('handleManagerApproval', () => {
     let capturedFn: ((req: unknown) => void | Promise<void>) | undefined;
 
     const spy = vi.spyOn(dispatchModule, 'registerResolutionHandler').mockImplementation(
-      (kind: string, fn: (req: unknown) => void | Promise<void>) => {
+      ((kind: string, fn: (req: unknown) => void | Promise<void>) => {
         if (kind === 'manager-approval') capturedFn = fn;
-      },
+      }) as typeof dispatchModule.registerResolutionHandler,
     );
 
     registerCommsHandlers(cfg);

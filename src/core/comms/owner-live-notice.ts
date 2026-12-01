@@ -35,6 +35,14 @@ export interface OwnerLiveNoticePlan {
   idempotencyKey: string;
 }
 
+function deliveryHistory(messages: readonly OwnerThreadMessage[], receipts: OwnerThreadReceipts, channel: OwnerChannel): 'delivered' | 'unknown' | 'failed' | 'none' {
+  const candidates = messages.filter(message => message.direction === 'outbound' &&
+    (message.fanout?.includes(channel) || receipts[message.id]?.[channel] !== undefined));
+  if (candidates.some(message => receipts[message.id]?.[channel]?.state === 'delivered')) return 'delivered';
+  if (candidates.some(message => receipts[message.id]?.[channel]?.state !== 'failed')) return 'unknown';
+  return candidates.length ? 'failed' : 'none';
+}
+
 /**
  * Pure plan over the recorded thread and adapter status. A channel earns one
  * notice when its adapter is enabled, the owner has written at least once on
@@ -52,7 +60,8 @@ export function planOwnerLiveNotices(
     if (channel === 'desktop' || adapter.enabled !== true) continue;
     const inbound = messages.find(message => message.direction === 'inbound' && message.channel === channel);
     if (!inbound) continue;
-    if (messages.some(message => message.direction === 'outbound' && receipts[message.id]?.[channel]?.state === 'delivered')) continue;
+    const history = deliveryHistory(messages, receipts, channel);
+    if (history === 'delivered' || history === 'unknown') continue;
     plans.push({ channel, replyTo: inbound.idempotencyKey, idempotencyKey: `leader-live-${channel}` });
   }
   return plans;
@@ -128,11 +137,12 @@ export async function sendOwnerLiveNotices(
     const why = live.get(channel as PhoneChannel);
     skipped.push({
       channel,
-      ...(adapter?.enabled !== true && why ? { detail: why.nextStep ? `${why.reason} Next: ${why.nextStep}` : why.reason } : {}),
+      ...(adapter?.enabled !== true && why ? { detail: why.nextStep ? `${why.reason} Next: ${why.nextStep}` : why.reason }
+        : deliveryHistory(messages, thread.receipts, channel) === 'unknown' ? { detail: 'Prior outbound delivery history is unknown; automatic notice withheld.' } : {}),
       reason: 'unavailable' in thread ? 'unavailable' : adapter?.enabled !== true
         ? (held ? 'halted' : 'disabled')
         : messages.some(message => message.direction === 'inbound' && message.channel === channel)
-          ? 'already-replied'
+          ? (deliveryHistory(messages, thread.receipts, channel) === 'unknown' ? 'unavailable' : 'already-replied')
           : 'no-inbound',
     });
   }

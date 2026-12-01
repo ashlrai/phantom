@@ -44,6 +44,7 @@ import {
   censorFromConfig,
   learnFleetOutcomes,
   learnedFleetSeatPenalty,
+  learnedRepoSeatPenalty,
   type CensorOptions,
   type OutcomeLearning,
 } from './outcome-learning.js';
@@ -58,6 +59,16 @@ export interface LearnedSeatRouteEvidence {
   learnedPenalty: Record<string, number>;
   /** One-line provenance note appended to the decision's why/summary; absent with no evidence. */
   learningNote?: string;
+  /**
+   * Repo-scoped refinement of `learnedPenalty` for callers that know which
+   * repo an item targets (fleet dispatch): given the repo in any identity
+   * form, returns the per-resource penalty pooled over that repo's own
+   * cells, restricted to resources with enough recorded attempts on it —
+   * merge it over `learnedPenalty` so covered resources take their repo
+   * record and everything else keeps the fleet-wide prior. Returns
+   * undefined when the repo has no usable evidence.
+   */
+  penaltyForRepo?: (repo: string) => Record<string, number> | undefined;
 }
 
 export interface LearnedSeatEvidenceOptions {
@@ -174,6 +185,11 @@ function readJobsLedger(opts: LearnedSeatEvidenceOptions): string | null {
 export function computeLearnedSeatEvidence(opts: LearnedSeatEvidenceOptions = {}): LearnedSeatRouteEvidence {
   try {
     const nowMs = opts.nowMs ?? Date.now();
+    // mergeQueue stays unread on this path: it only feeds the cells'
+    // dirty/fixup rates (the improvement-pattern view `phm fleet outcomes`
+    // prints), which learnedFleetSeatPenalty never consumes — the pooled
+    // score reads attempts, good merges and allowance readings alone.
+    // Folding merge-events.jsonl here would be ledger I/O for zero signal.
     const learning = opts.learning ?? learnFleetOutcomes(
       readDispatchEvents(opts),
       readJobsLedger(opts),
@@ -188,6 +204,10 @@ export function computeLearnedSeatEvidence(opts: LearnedSeatEvidenceOptions = {}
     return {
       learnedPenalty,
       learningNote: 'Fleet outcome learning ranked seats using their recorded merge outcomes and comparable allowance readings where available.',
+      penaltyForRepo: (repo) => {
+        const scoped = learnedRepoSeatPenalty(learning, repo);
+        return Object.keys(scoped).length > 0 ? scoped : undefined;
+      },
     };
   } catch {
     return { learnedPenalty: {} };

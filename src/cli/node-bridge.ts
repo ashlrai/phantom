@@ -1,5 +1,5 @@
 /** `phm node bridge [--owner <scope>] [--apply] [--json]`: thin handler over the ready.tsv -> node bridge. */
-import { nodeBridgeInertFix, type NodeBridgeReport } from '../core/drive/nodes/ready-bridge.js';
+import { nodeBridgeHeldFix, nodeBridgeInertFix, type NodeBridgeReport } from '../core/drive/nodes/ready-bridge.js';
 
 const USAGE = 'Usage: phm node bridge [--owner <scope>] [--apply] [--json]';
 
@@ -63,8 +63,10 @@ export async function cmdNodeBridge(args: string[]): Promise<number> {
     return 1;
   }
   // An inert report names its reason code; the fix line says what clears it,
-  // spelled with the same config path the help and error text use.
-  const fix = report.inert ? nodeBridgeInertFix(report.inert, await bridgeConfigLabel()) : null;
+  // spelled with the same config path the help and error text use. A held
+  // pass never carries inert (it returns before the apply path), so the same
+  // fix slot covers whichever blocker the pass hit.
+  const fix = report.inert ? nodeBridgeInertFix(report.inert, await bridgeConfigLabel()) : nodeBridgeHeldFix(report.held);
   console.log(json ? JSON.stringify({ schemaVersion: 1, command: 'bridge', ...report, ...(fix ? { fix } : {}) }) : text(report, fix));
   return 0;
 }

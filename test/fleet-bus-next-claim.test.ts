@@ -69,6 +69,20 @@ it('passes the first page, follows sparse high-water cursors and ignores expired
   expect(claimNextBusWork(request())).toEqual({ status: 'empty', candidates: 0, held: 0 });
 }, 120_000);
 
+it('scans the whole live store in one pass, past the first read page', () => {
+  // BUS_INBOX_MAX_READ live non-claimable rows fill the first page; the one
+  // claimable receipt sits beyond it, so a scan that stopped at the page
+  // bound would report an empty well.
+  for (let i = 0; i < BUS_INBOX_MAX_READ; i++) post(`chat-${i}`, { body: { kind: 'chat' } });
+  post('tail-work');
+  const result = acquired();
+  expect(result.receipt.envelope.id).toBe('tail-work');
+  expect(result.receipt.cursor).toBeGreaterThan(BUS_INBOX_MAX_READ);
+  // The same whole-store scan reports the one claimable receipt it saw.
+  expect(claimNextBusWork({ ...request(), owner: 'worker-b' }))
+    .toEqual({ status: 'empty', candidates: 1, held: 1 });
+});
+
 it('reports actual lock contention and claim storage errors without returning a body or token', () => {
   post('work');
   const first = acquired();

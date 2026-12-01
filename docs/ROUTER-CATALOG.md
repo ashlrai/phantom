@@ -49,16 +49,21 @@ never change during refresh.
 When all owning sources succeed but omit a catalog model, its first missed
 timestamp is retained as unseen-since. Unknown owning sources (or no owning
 pattern) do not create unseen marks. Reappearing models clear their marks.
-After 30 days a missing entry is reported as deprecated; after 90 days its
-removal is proposed. Refresh never removes models, including with --apply.
+A refresh reports deprecation after 30 days and proposes removal after 90 days
+only when all owning sources succeed and still omit the model in that refresh.
+When ownership or source availability is unknown, the historical unseen mark
+is preserved and both recommendations are withheld, so a later confirmed miss
+still uses the first recorded timestamp. Refresh never removes models, including
+with `--apply`.
 
 `phm router catalog schedule --hour 3` prints weekly Monday launchd or systemd
 user units. Add `--install` to install them as a regular user with a built CLI.
 
 For official provider documentation (rather than installed CLI discovery),
-`phm models radar --fetch --propose --json` reports fresh model candidates and
-configured lane retirements, and files unapplied registry patches as pending
-inbox notes. `phm models radar schedule` previews the daily job; it runs only
+`phm models radar --fetch --propose --json` reports fresh model candidates,
+retirements, renames and configured lane retirements, and files each finding
+class as a pending inbox note with its evidence and unapplied registry patch
+where one applies. `phm models radar schedule` previews the daily job; it runs only
 after explicit installation. See [official-source model radar](RADAR.md#official-source-model-radar).
 The scheduled command is `phm router catalog refresh --json`: it only writes
 report and patch artifacts, never applies catalog changes. Installation does
@@ -85,8 +90,10 @@ the lane is held rather than switching providers or using metered capacity.
 Ranking requires five resolved jobs per model in the same lane, tier and
 recorded work class. Without a class recorded for the exact job, the
 daemon uses the default instead of guessing a class. Ranking uses held
-merges (reverts do not count), first-pass CI,
-then lower observed USD per held merge when all tied costs are known.
+merges (reverts do not count). First-pass CI breaks a tie when every tied
+model has a recorded CI rate. Lower observed USD per held merge breaks
+the remaining ties when all those costs are known. If a tie remains,
+the tier default wins when eligible, followed by model ID order.
 Unknown evidence stays unknown. The resident dispatch journal
 (`~/.ashlr/fleet/runtime/runs.jsonl`) records an `autoModel` receipt with
 the candidates, scores, sample counts, and `scored`, `threshold-fallback`,

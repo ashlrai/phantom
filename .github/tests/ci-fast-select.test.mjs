@@ -256,6 +256,60 @@ test('scripts edits select every scripts/*.test.mjs node suite', (t) => {
   assert.deepEqual(outside.node, []);
 });
 
+test('script edits select .github/tests suites that import them beyond the stem rule', (t) => {
+  const { dir, commit } = repo(t, {
+    '.github/scripts/ci-fast-run.mjs': 'export {};\n',
+    '.github/scripts/ci-fast-attribute.mjs': 'export {};\n',
+    'scripts/build-sea.mjs': 'export {};\n',
+    '.github/tests/ci-os-gates.test.mjs': "import '../scripts/ci-fast-run.mjs';\nimport '../scripts/ci-fast-attribute.mjs';\n",
+    '.github/tests/release-train.test.mjs': "import '../../scripts/build-sea.mjs';\n",
+    '.github/tests/unrelated.test.mjs': 'export {};\n',
+  });
+  commit('seed');
+  // ci-fast-run has no <stem>.test.mjs — only the grab-bag suite's import
+  // edge selects it, the same dependents rule verify-changed applies.
+  const run = planned(dir, ['.github/scripts/ci-fast-run.mjs']);
+  assert.deepEqual(run.node, ['.github/tests/ci-os-gates.test.mjs']);
+  // A repo scripts/ file reaches .github/tests suites the same way; the
+  // repo-suite catch-all never covers .github/tests, so the import edge is
+  // the only selection.
+  const sea = planned(dir, ['scripts/build-sea.mjs']);
+  assert.deepEqual(sea.node, ['.github/tests/release-train.test.mjs']);
+  assert.ok(!run.node.includes('.github/tests/unrelated.test.mjs'));
+  assert.ok(!run.node.includes('.github/tests/release-train.test.mjs'));
+});
+
+test('.github file edits select the contract suites that read them', (t) => {
+  const { dir, commit } = repo(t, {
+    '.github/workflows/ci.yml': 'on: push\n',
+    '.github/workflows/unrelated-pr-recover.yml': 'on: push\n',
+    '.github/path-filters/phantom.yml': 'paths: []\n',
+    '.github/tests/ci-os-gates.test.mjs': "import { readFileSync } from 'node:fs';\nreadFileSync(new URL('../path-filters/phantom.yml', import.meta.url));\n",
+    '.github/tests/ci-unrelated-recover.test.mjs': "import { readFileSync } from 'node:fs';\nreadFileSync(new URL('../workflows/unrelated-pr-recover.yml', import.meta.url));\n",
+    '.github/tests/release-train.test.mjs': "import { readdirSync } from 'node:fs';\nreaddirSync(new URL('../workflows/', import.meta.url));\n",
+    '.github/tests/unrelated.test.mjs': 'export {};\n',
+  });
+  commit('seed');
+  // A workflow or path-filter change has no stem mapping and no scripts/
+  // specifier, but suites read those files through '../<dir>/' refs — the
+  // same dependents edge verify-changed applies locally.
+  const recover = planned(dir, ['.github/workflows/unrelated-pr-recover.yml']);
+  assert.deepEqual([...recover.node].sort(), [
+    '.github/tests/ci-unrelated-recover.test.mjs',
+    '.github/tests/release-train.test.mjs',
+  ]);
+  // The directory scan ('../workflows/') selects its suite for every
+  // workflow, named or not; a named read adds only its own suite.
+  const filters = planned(dir, ['.github/path-filters/phantom.yml']);
+  assert.deepEqual(filters.node, ['.github/tests/ci-os-gates.test.mjs']);
+  const ci = planned(dir, ['.github/workflows/ci.yml']);
+  assert.deepEqual(ci.node, ['.github/tests/release-train.test.mjs']);
+  // Repo-root trees stay out of the index: '../../src/' and '../../test/'
+  // strings in suites are mostly fixture payloads.
+  const codeowners = planned(dir, ['.github/CODEOWNERS']);
+  assert.deepEqual(codeowners.node, []);
+});
+
 test('script-tree and repo suite edits select every repo node:test suite', (t) => {
   const { dir, commit } = repo(t, {
     'scripts/foo.mjs': 'export {};\n',

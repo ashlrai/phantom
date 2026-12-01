@@ -10,6 +10,8 @@ import { CHART_SEQUENTIAL } from '../../../components/charts/colors.js';
 import { formatCompact, formatUsd } from '../../../components/charts/format.js';
 import { Sparkline } from '../../../components/charts/Sparkline.js';
 import { RefreshIndicator } from '../../../components/primitives/RefreshIndicator.js';
+import { Tooltip } from '../../../components/primitives/Tooltip.js';
+import { arrowNavKeyDown } from '../../../hooks/arrow-nav.js';
 import { useQuery, useRefetch } from '../../../data/hooks.js';
 import {
   GROWTH_RANGES,
@@ -81,19 +83,21 @@ export function GrowthChartView({ report, loading, refreshing, failed, range, fo
     : [];
   return (
     <div className={styles.panel} data-testid="growth-charts">
-      <div className={styles.ranges} role="group" aria-label="Range">
-        {refreshing ? <RefreshIndicator /> : null}
+      <div className={styles.ranges} role="group" aria-label="Range" onKeyDown={arrowNavKeyDown}>
         {GROWTH_RANGES.map((item) => (
-          <button
-            key={item}
-            type="button"
-            className={styles.range}
-            aria-pressed={item === range}
-            onClick={() => onRange(item)}
-          >
-            {item}
-          </button>
+          <Tooltip key={item} label={RANGE_LABEL[item]}>
+            <button
+              type="button"
+              className={styles.range}
+              data-nav-item
+              aria-pressed={item === range}
+              onClick={() => onRange(item)}
+            >
+              {item}
+            </button>
+          </Tooltip>
         ))}
+        {refreshing ? <RefreshIndicator /> : null}
       </div>
       <AreaTrend
         title={active?.label ?? 'Fleet growth'}
@@ -109,22 +113,31 @@ export function GrowthChartView({ report, loading, refreshing, failed, range, fo
         formatY={(value) => active ? formatUnit(active.unit, value) : formatCompact(value)}
       />
       {report ? (
-        <div className={styles.tiles} role="group" aria-label="Growth series">
+        <div className={styles.tiles} role="group" aria-label="Growth series" onKeyDown={arrowNavKeyDown}>
           {report.series.map((series) => {
             const value = latest(series);
             const selected = series.id === (focus ?? report.primaryId);
+            const stale = series.status === 'ready' && series.freshness === 'stale';
+            const hint = series.status === 'ready'
+              ? `${series.label}: ${series.source ?? 'measured'}${stale ? ' · stale' : ''} — select to chart`
+              : `${series.label}: ${series.need ?? 'no data source'}`;
             return (
+              <Tooltip key={series.id} label={hint} placement="bottom">
               <button
-                key={series.id}
                 type="button"
                 className={styles.tile}
+                data-nav-item
+                data-selected={selected || undefined}
                 aria-pressed={selected}
                 aria-label={series.label}
                 onClick={() => onFocus(series.id)}
               >
                 <span className={styles.label}>{series.label}</span>
                 {series.status === 'ready' ? (
-                  <span className={styles.value}>{value === null ? '—' : formatUnit(series.unit, value)}{series.freshness === 'stale' ? ' stale' : ''}</span>
+                  <span className={styles.value}>
+                    {value === null ? '—' : formatUnit(series.unit, value)}
+                    {stale ? <em className={styles.stale}> stale</em> : null}
+                  </span>
                 ) : (
                   <span className={styles.missing}>no data source</span>
                 )}
@@ -141,6 +154,7 @@ export function GrowthChartView({ report, loading, refreshing, failed, range, fo
                   </span>
                 ) : null}
               </button>
+              </Tooltip>
             );
           })}
         </div>

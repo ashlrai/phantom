@@ -80,7 +80,7 @@ Open [http://127.0.0.1:7777/verse/](http://127.0.0.1:7777/verse/) and paste the 
 
 Provider installation and sign-in may take longer. [Full first-session guide](docs/QUICKSTART.md#make-your-first-useful-turn) · [Troubleshooting](docs/QUICKSTART.md#troubleshoot-account-setup-and-return-to-the-tour).
 
-This source tree targets version 3.30.104; check canonical release availability and exact matching assets before installation.
+This source tree targets version 3.30.105; check canonical release availability and exact matching assets before installation.
 The npm badge reads the registry; source version and published release can differ. [Qualified releases](https://github.com/ashlrai/phantom/releases/latest).
 
 ### Connect your coding agent
@@ -257,6 +257,10 @@ AshlrAI is an engineering firm. We build tools like Phantom to make our own work
 Contributors: start with [CONTRIBUTING.md](https://github.com/ashlrai/phantom/blob/master/CONTRIBUTING.md), or follow [Contribute with an agent](https://github.com/ashlrai/phantom/blob/master/docs/CONTRIBUTE-WITH-AN-AGENT.md) from clone to auto-merge. Coding agents also follow [AGENTS.md](https://github.com/ashlrai/phantom/blob/master/AGENTS.md) and the [agent toolchain](https://github.com/ashlrai/phantom/blob/master/docs/AGENT-TOOLCHAIN.md).
 
 If Phantom helps you coordinate your agents, [star the repository](https://github.com/ashlrai/phantom) so others can find it.
+
+## Telemetry
+
+`phm` sends an anonymous install ping on first run and at most one active ping a week: tool, version, OS, arch, CI or not, and a random ID. No paths, repos, IPs or personal data. Opt out with `ASHLR_TELEMETRY=0` or `DO_NOT_TRACK=1`. Details: [docs/TELEMETRY.md](https://github.com/ashlrai/phantom/blob/master/docs/TELEMETRY.md).
 
 ## License
 
