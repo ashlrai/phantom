@@ -384,6 +384,12 @@ adds the workers that fit in free memory to the dispatcher’s running count
 before applying that bound to the lane target. If either count is unknown,
 autopilot uses the available dispatcher and configuration evidence alone.
 
+When the fresh tick's timestamped admission record explicitly defers both
+routine and critical work for a lane, autopilot excludes that lane from
+starvation and restock recommendations. Its running, ready and headroom
+counts remain visible. Either class admitting work, or an incomplete
+verdict, leaves the usual gap checks in place.
+
 Autopilot reports empty ready queues against lane-local headroom. A restock
 proposal is limited to the smaller of that headroom and the remaining shared
 fleet slots. A full fleet cap or closed admission gate yields a no-op while

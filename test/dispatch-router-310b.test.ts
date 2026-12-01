@@ -276,6 +276,18 @@ describe('resident lane auto', () => {
         { model: prior, firstPassCiRate: priorCi === null ? null : 1 }] } });
   });
 
+  it('uses first-pass CI for tied models only when both samples have complete CI coverage', () => {
+    const priorRows = Array.from({ length: 5 }, () => ({ ...row(prior), ci_first_pass: false }));
+    const alternativeRows = Array.from({ length: 5 }, () => row(alternative));
+    const partialRows = priorRows.map((entry, index) => ({ ...entry, ci_first_pass: index === 0 ? false : null }));
+    expect(pick(evidence([...partialRows, ...alternativeRows]))).toMatchObject({ model: prior, autoModel: { reason: 'scored',
+      candidates: [{ model: alternative, firstPassCiRate: 1 }, { model: prior, firstPassCiRate: null }] } });
+    expect(pick(evidence([...priorRows, ...alternativeRows])))
+      .toMatchObject({ model: alternative, autoModel: { reason: 'scored' } });
+    expect(pick(evidence([...partialRows, ...alternativeRows.map(entry => ({ ...entry, cost_usd: 0.5 }))])))
+      .toMatchObject({ model: alternative, autoModel: { reason: 'scored' } });
+  });
+
   it.each([
     paidSeat, { ...included, costBasis: 'per-token' as const }, { ...included, costBasis: 'credits' as const },
     { ...included, onDemandEnabled: true },
