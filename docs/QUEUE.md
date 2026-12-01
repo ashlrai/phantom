@@ -495,6 +495,11 @@ still supplies current hint counts.
 Published lane demand and blockers also use that fallback when the lane
 record disagrees with the same tick's running count, launch target, headroom
 or hold state. Older lane records may omit these cross-check fields.
+The dispatcher counts waiting work only for lanes that were unheld with
+headroom in that tick, and sets `unfed` only when that count is positive. A
+record that breaks either rule is rejected. For a lane held or full in the
+tick, that leaves zero waiting rows and no blockers, so its codes cannot
+supply a fleet stop.
 Actual placement depends on eligibility
 and admission. The command then folds the unfed ticks of the last `--window` hours (default 24, at
 most 168): ticks unfed and slot-ticks lost per lane, with the leading reasons.
@@ -512,7 +517,10 @@ The live report applies the operator's `HOLD` file to both published and
 derived summaries, so a newly held lane stops contributing to unfed capacity
 before the next dispatcher tick. A hold recorded in the dispatcher tick
 still applies until a later tick clears it. The derived report also honors
-holds in `queue/slots.json`. Held lanes can show physical headroom, and the
+holds in `queue/slots.json`. A lane missing from `queue/slots.json` gets the
+dispatcher's defaults. A lane entry that is present but is not an object has
+unknown derived eligibility reasons. Its holds, waiting counts and a recorded
+fleet stop still apply. Held lanes can show physical headroom, and the
 published waiting counts and blocker reasons still describe the observed tick.
 An embedded admission record with a `ts` must match the status `last_tick`
 to supply the fleet stop verdict. When supplied, `admit` must be a boolean and
@@ -687,7 +695,10 @@ reasons, the joined admission reason, or the cap/launch-budget comparison;
 it stays null when the stop kept no readable detail. The verdict comes from
 status.json's `paused`
 and `admission` fields even when no lanes have blocked rows. Published
-`blocked` codes provide fallback evidence. Derived per-lane reasons use
+`blocked` codes provide fallback evidence. An `admission_stopped` code from
+either source outranks `global_admission` from the other. When the published
+codes raise the status verdict this way, `fleetStopWhy` is null, because
+status.json recorded the reason for a different stop. Derived per-lane reasons use
 the fleet-wide stop when one is recorded. Each resource's `feedable` counts
 the waiting-elsewhere rows the lane does not reject — its
 `deferred_after_selection` blocked count — and `feedableLanes`/`feedableSlots`
