@@ -11,7 +11,7 @@ import type { spawnSync } from 'node:child_process';
 import { DriveNodes } from '../src/core/drive/nodes/index.js';
 import { emptyState, parseState, type NodesState, type NodesStore } from '../src/core/drive/nodes/state.js';
 import {
-  initLocalLaneConfig, localLaneConfigPath, localLaneInitCommand, localLaneInitHint, localLanePlan, OMLX_ENDPOINT_URL,
+  initLocalLaneConfig, localLaneCaps, localLaneConfigPath, localLaneInitCommand, localLaneInitHint, localLaneNodeState, localLanePlan, OMLX_ENDPOINT_URL,
   probeLocalModelCaps, probeOmlxEndpoint, readLocalLaneConfig,
   type LocalLaneProbeDeps,
 } from '../src/core/drive/nodes/local-model-caps.js';
@@ -592,5 +592,148 @@ describe('phm node lanes reports the oMLX endpoint verdict', () => {
       expect(out.endpoint).toBeUndefined();
       expect(fetchMock).not.toHaveBeenCalled();
     } finally { vi.restoreAllMocks(); }
+  });
+});
+
+describe('localLaneNodeState compares advertised caps to the plan', () => {
+  const plan = (caps: string[], backoff: 'disabled' | 'memory-pressure' | 'telemetry-unavailable' | null = null) =>
+    ({ caps, backoff });
+
+  it('localLaneCaps keeps only the local-model family, sorted', () => {
+    expect(localLaneCaps(['build', 'omlx-work', 'gh', 'omlx', 'phm-1.2.3'])).toEqual(['omlx', 'omlx-work']);
+    expect(localLaneCaps(undefined)).toEqual([]);
+    expect(localLaneCaps(['codex', 'aider'])).toEqual([]);
+  });
+
+  it('matching sets are current; a missing or different planned set differs', () => {
+    expect(localLaneNodeState(['omlx', 'omlx-work'], plan(['omlx-work', 'omlx']))).toBe('current');
+    expect(localLaneNodeState([], plan(['omlx', 'omlx-work']))).toBe('differs');
+    expect(localLaneNodeState(['omlx'], plan(['omlx', 'omlx-work']))).toBe('differs');
+    expect(localLaneNodeState(['omlx', 'omlx-frontier'], plan(['omlx', 'omlx-work']))).toBe('differs');
+    expect(localLaneNodeState([], plan([]))).toBe('none');
+  });
+
+  it('advertised caps with an empty plan are stale only for stable backoffs', () => {
+    expect(localLaneNodeState(['omlx'], plan([], 'disabled'))).toBe('stale');
+    expect(localLaneNodeState(['omlx'], plan([], null))).toBe('stale');
+    // A passing hold keeps the record's caps by design — never a stale report.
+    expect(localLaneNodeState(['omlx'], plan([], 'memory-pressure'))).toBe('transient');
+    expect(localLaneNodeState(['omlx'], plan([], 'telemetry-unavailable'))).toBe('transient');
+  });
+});
+
+describe('phm node lanes reports joined nodes whose lane caps are stale', () => {
+  const joinNode = (store: MemoryStore, nodeId: string, caps: string[], owners = ['mason'], slots?: number) => {
+    const session = new DriveNodes(store).join(nodeId, { owners, caps,
+      ...(slots === undefined ? {} : { slots }) });
+    expect(session).not.toBeNull();
+    return session!;
+  };
+  const lanesJson = async (store: MemoryStore, laneDeps: LocalLaneProbeDeps) => {
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      const code = await cmdNode(['lanes', '--json'], { localLanes: laneDeps, store });
+      return { code, out: JSON.parse(lines.at(-1)!) as Record<string, unknown> };
+    } finally { vi.restoreAllMocks(); }
+  };
+
+  it('names the leave+join refresh for a live node missing the planned caps', async () => {
+    writeFileSync(configPath, JSON.stringify(enable));
+    const store = new MemoryStore();
+    const session = joinNode(store, 'mini-16gb', ['build'], ['mason'], 2);
+    const laneDeps = deps({ headroom: headroom(), endpoint: { fetch: refusedFetch() } });
+    const { code, out } = await lanesJson(store, laneDeps);
+    expect(code).toBe(0);
+    const nodes = out['nodes'] as Record<string, unknown>[];
+    expect(nodes).toHaveLength(1);
+    expect(nodes[0]).toMatchObject({
+      nodeId: 'mini-16gb', session: session.session, state: 'differs',
+      advertised: [], planned: ['omlx', 'omlx-work'], reason: null,
+    });
+    // The refresh keeps the non-local caps and slots, drops nothing else:
+    // join re-derives the version cap and merges the plan's lane caps.
+    expect(nodes[0]!['leave']).toBe(`phm node leave --node mini-16gb --session ${session.session}`);
+    expect(nodes[0]!['join']).toBe('phm node join --node mini-16gb --owner mason --caps build --slots 2 --watch');
+    expect(String(nodes[0]!['join'])).not.toContain('omlx');
+  });
+
+  it('stays silent when the live node already advertises the planned caps', async () => {
+    writeFileSync(configPath, JSON.stringify(enable));
+    const store = new MemoryStore();
+    joinNode(store, 'mini-16gb', ['build', 'omlx', 'omlx-work']);
+    const laneDeps = deps({ headroom: headroom(), endpoint: { fetch: refusedFetch() } });
+    const { out } = await lanesJson(store, laneDeps);
+    expect(out['nodes']).toBeUndefined();
+  });
+
+  it('reports a stale advertisement the stable plan no longer produces', async () => {
+    // No local-lanes.json: the plan is disabled, so a node still advertising
+    // omlx caps holds a lane nothing can serve — a re-join drops it.
+    const store = new MemoryStore();
+    joinNode(store, 'mini-16gb', ['build', 'omlx']);
+    const laneDeps = deps({ headroom: headroom(), endpoint: { fetch: refusedFetch() } });
+    const { out } = await lanesJson(store, laneDeps);
+    const nodes = out['nodes'] as Record<string, unknown>[];
+    expect(nodes).toHaveLength(1);
+    expect(nodes[0]).toMatchObject({ nodeId: 'mini-16gb', state: 'stale',
+      advertised: ['omlx'], planned: [] });
+    expect(String(nodes[0]!['reason'])).toContain('local-lanes.json');
+    expect(nodes[0]!['join']).toBe('phm node join --node mini-16gb --owner mason --caps build --watch');
+  });
+
+  it('does not report a passing memory-pressure hold or an expired node', async () => {
+    // Pressure is transient: the record keeping its caps is the design, not
+    // staleness — and an expired session re-derives caps at its next join.
+    writeFileSync(configPath, JSON.stringify(enable));
+    const store = new MemoryStore();
+    joinNode(store, 'pressured', ['omlx']);
+    joinNode(store, 'expired', ['build']);
+    store.state.nodes.find(n => n.nodeId === 'expired')!.expiresAt = 1;
+    const laneDeps = deps({ headroom: headroom(60, 0, 4), endpoint: { fetch: refusedFetch() } });
+    const { out } = await lanesJson(store, laneDeps);
+    expect(out['nodes']).toBeUndefined();
+  });
+
+  it('prints the refresh pair in text mode', async () => {
+    writeFileSync(configPath, JSON.stringify(enable));
+    const store = new MemoryStore();
+    const session = joinNode(store, 'mini-16gb', ['build']);
+    const laneDeps = deps({ headroom: headroom(), endpoint: { fetch: refusedFetch() } });
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      expect(await cmdNode(['lanes'], { localLanes: laneDeps, store })).toBe(0);
+    } finally { vi.restoreAllMocks(); }
+    const body = lines.join('\n');
+    expect(body).toContain('node mini-16gb: advertises no local-model caps; the plan now produces omlx, omlx-work');
+    expect(body).toContain(`phm node leave --node mini-16gb --session ${session.session}`);
+    expect(body).toContain('phm node join --node mini-16gb --owner mason --caps build --watch');
+  });
+
+  it('creates no store on a never-joined machine and skips pool configs', async () => {
+    const prior = process.env['ASHLR_HOME'];
+    process.env['ASHLR_HOME'] = join(dir, 'fresh-home');
+    const laneDeps = deps({ headroom: headroom(), endpoint: { fetch: refusedFetch() } });
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      // No deps.store and no nodes.json: the check must not create the store.
+      expect(await cmdNode(['lanes', '--json'], { localLanes: laneDeps })).toBe(0);
+      expect(JSON.parse(lines.at(-1)!)['nodes']).toBeUndefined();
+      expect(existsSync(join(dir, 'fresh-home', 'nodes', 'nodes.json'))).toBe(false);
+      // A pool config means the nodes live on the primary's witness.
+      mkdirSync(join(dir, 'fresh-home', 'node-pool'), { recursive: true });
+      writeFileSync(join(dir, 'fresh-home', 'node-pool', 'config.json'), '{}');
+      lines.length = 0;
+      const store = new MemoryStore();
+      joinNode(store, 'mini-16gb', ['build']);
+      writeFileSync(configPath, JSON.stringify(enable));
+      expect(await cmdNode(['lanes', '--json'], { localLanes: laneDeps, store })).toBe(0);
+      expect(JSON.parse(lines.at(-1)!)['nodes']).toBeUndefined();
+    } finally {
+      vi.restoreAllMocks();
+      if (prior === undefined) delete process.env['ASHLR_HOME']; else process.env['ASHLR_HOME'] = prior;
+    }
   });
 });
