@@ -88,6 +88,7 @@ phm comms-agent status --json
 phm comms-agent run --lanes claude,local --json
 phm comms-agent inbox --json
 phm comms-agent inbox --class bulk --transport email --limit 20 --json
+phm comms-agent inbox --from known@example.com --json
 phm comms-agent inbox --since 2h --json
 phm comms-agent drafts --json
 phm comms-agent drafts --status sent --transport email --json
@@ -139,7 +140,11 @@ lists the mail still awaiting triage — the depth `status` counts as `inbox` �
 with each message's id, transport, sender, subject, the class a pass would
 file it under (`owner`, `person`, `bulk`, `bot` or `unknown`), labels and a
 scrubbed body excerpt, never the stored body. `--transport` narrows drafts
-and inbox to one channel, `--class` is inbox-only, `--message-id` is
+and inbox to one channel, `--class` and `--from` are inbox-only — `--from`
+keeps only messages whose sender strictly equals the value, matched on the
+same trimmed sender identity classification consults and under the same
+exact-match rule `drafts --to` applies to a recipient, never a case-folded
+or substring match — `--message-id` is
 drafts-only — it keeps only drafts answering that exact inbox message id —
 and `--id`, `--contains` and `--limit` narrow both reads: on `drafts` `--id`
 is the draft id, on `inbox` the message id, each read's own record under
