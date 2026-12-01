@@ -28,6 +28,8 @@ import {
 } from '../src/core/router/outcomes.js';
 import { recordRevertOutcomes, revertOutcomesLedgerPath } from '../src/core/improve/revert-ledger.js';
 import type { RevertOutcomeRecord } from '../src/core/improve/reverted.js';
+import { appendLedger, ledgerPath as authorityLedgerPath, resetLedgerCachesForTest } from '../src/core/authority/ledger.js';
+import { withTempHome } from './helpers/authority-310b.js';
 
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
@@ -4060,6 +4062,42 @@ describe('router outcome authority revert join', () => {
     // null skips the join entirely: same ledger, no authority mark.
     const skipped = await readRouterOutcomes({ runsDir: root, authorityEvidence: null });
     expect(skipped.outcomes.find(o => o.job_id === 'J1')?.reverted).toBeNull();
+  });
+
+  it('reports authority_state for each join path', async () => {
+    const root = runsDir('{"job":"J1","phase":"MERGED","pr_url":"https://github.com/ashlrai/phantom/pull/42"}\n');
+    const evidence = [ev('merge:landed', MERGE), ev('revert:landed', REVERT, MERGE)];
+    // Supplied rows are caller-asserted complete evidence — read either way.
+    expect((await readRouterOutcomes({ runsDir: root, authorityEvidence: evidence })).authority_state).toBe('read');
+    expect((await readRouterOutcomes({ runsDir: root, authorityEvidence: [] })).authority_state).toBe('read');
+    // null opts the join out: the state names the skip, never a ledger fault.
+    expect((await readRouterOutcomes({ runsDir: root, authorityEvidence: null })).authority_state).toBe('skipped');
+  });
+
+  it('reports the live authority chain health as authority_state', async () => {
+    const root = runsDir('{"job":"J1","phase":"MERGED"}\n');
+    const tmp = withTempHome('authority-state-');
+    try {
+      resetLedgerCachesForTest();
+      // An empty chain has no entries to join — reported missing, not read.
+      expect((await readRouterOutcomes({ runsDir: root })).authority_state).toBe('missing');
+      // A verified entry makes the chain ok: the index joined completely.
+      // (A note row carries no evidence kinds, but the chain reads whole.)
+      expect(appendLedger({
+        kind: 'note', actor: 'daemon', grantId: null, repo: null,
+        data: { topic: 't', detail: 'd' },
+      }).ok).toBe(true);
+      resetLedgerCachesForTest();
+      expect((await readRouterOutcomes({ runsDir: root })).authority_state).toBe('read');
+      // Corrupting the tail breaks the chain: the verified prefix still
+      // contributes, so coverage is partial — reported, never silent.
+      appendFileSync(authorityLedgerPath(), '{"corrupt":\n');
+      resetLedgerCachesForTest();
+      expect((await readRouterOutcomes({ runsDir: root })).authority_state).toBe('broken');
+    } finally {
+      resetLedgerCachesForTest();
+      tmp.restore();
+    }
   });
 });
 

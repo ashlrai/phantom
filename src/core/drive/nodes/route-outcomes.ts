@@ -34,6 +34,13 @@ export interface RouteLaneOutcomes {
   state: RouterOutcomeRead['state'];
   /** True when the ledger exceeded the retained tail; tallies are a lower bound. */
   truncated: boolean;
+  /**
+   * Health of the authority ledger's verified index behind the `reverted`
+   * join the merge-rate tallies consume. Anything but 'read' means
+   * authority-recorded reverts joined partially ('broken' — verified prefix
+   * only) or not at all, so held-merge rates may read optimistic.
+   */
+  authority_state: RouterOutcomeRead['authority_state'];
   path: string;
   /** Per-lane {attempts, merged}; empty unless state === 'read'. Keys sorted. */
   outcomes: Record<string, LaneOutcomes>;
@@ -67,6 +74,7 @@ export async function readRouteLaneOutcomes(opts: { runsDir?: string } = {}): Pr
     schema: ROUTE_OUTCOMES_SCHEMA,
     state: read.state,
     truncated: read.truncated,
+    authority_state: read.authority_state,
     path: read.path,
     outcomes: read.state === 'read' ? foldRouteLaneOutcomes(read.outcomes) : {},
   };

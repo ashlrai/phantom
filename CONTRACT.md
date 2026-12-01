@@ -1253,7 +1253,14 @@ decides — a later detection whose `relandedBy` is set clears the key —
 and `RouterOutcomeRead.revert_ledger_state` reports the ledger's health
 (`read`/`missing`/`unreadable`/`too-large`); anything but `read`
 contributes no keys, so corrupt evidence never marks a merge reverted.
-Revert evidence is sticky-true like
+`RouterOutcomeRead.authority_state` reports the authority join's own
+health (`read`/`missing`/`broken`/`unreadable`/`skipped`): `read` is a
+complete verified index — a live chain `ok` snapshot or supplied rows —
+`missing` an empty chain, `broken` a broken chain whose verified prefix
+still contributed keys (post-break reverts stay invisible), `unreadable`
+a failed live read and `skipped` the explicit `authorityEvidence: null`
+opt-out, so partial or blind revert coverage is never mistaken for a
+ledger that records no reverts. Revert evidence is sticky-true like
 metrics-ingest, so a recorded revert is never contradicted by a later
 `reverted:false`; it is `null` when neither source records anything
 either way. Jobs rows also fold four productivity verdicts, newest
@@ -3031,7 +3038,11 @@ reverted (`reverted: true`) counts as an attempt but not as a held merge,
 matching `proposeRouterWeights`. `readRouteLaneOutcomes`
 wraps the bounded `readRouterOutcomes` ledger read: 'read' carries the tallies,
 'missing' is an absent journal with empty tallies, and 'unreadable'/'not-file'
-report unusable evidence. `phm node route --outcomes-ledger [--runs-dir <dir>]`
+report unusable evidence. The report's `authority_state` mirrors the
+underlying read's authority-join health (`read`/`missing`/`broken`/
+`unreadable`/`skipped`): anything but 'read' means authority-recorded
+reverts — which the held-merge tallies exclude — joined partially or not
+at all, so merge rates may read optimistic. `phm node route --outcomes-ledger [--runs-dir <dir>]`
 passes ledger tallies as `RouterInput.outcomes` and explicit file entries as
 the optional `RouterInput.outcomeOverrides` map. A provider override needs a
 positive safe integer attempt count and a safe integer merge count from zero

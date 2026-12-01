@@ -149,6 +149,8 @@ export interface RouterOutcomesReport {
   merge_events_truncated: boolean;
   /** Health of the revert-outcomes.jsonl ledger behind scan-detected revert joins. */
   revert_ledger_state: RouterOutcomeRead['revert_ledger_state'];
+  /** Health of the authority ledger's verified index behind authority-recorded revert joins. */
+  authority_state: RouterOutcomeRead['authority_state'];
   /** Health of the reward-signals.jsonl tail behind the reward-signal joins. */
   reward_state: RouterOutcomeRead['reward_state'];
   /** True when the reward tail was cut; joined evidence covers only the newest bytes. */
@@ -197,6 +199,7 @@ export function buildRouterOutcomesReport(read: RouterOutcomeRead, limit: number
     merge_events_state: read.merge_events_state,
     merge_events_truncated: read.merge_events_truncated,
     revert_ledger_state: read.revert_ledger_state,
+    authority_state: read.authority_state,
     reward_state: read.reward_state,
     reward_truncated: read.reward_truncated,
     launch_cost_state: read.launch_cost_state,
@@ -264,13 +267,18 @@ function outcomeLine(o: RouterOutcome): string {
 
 export function routerOutcomeLines(report: RouterOutcomesReport): string[] {
   return [
-    `router outcomes state=${report.state} eval=${report.eval_state} spend=${report.spend_state} market=${report.market_state} empty_tags=${report.empty_tag_state} merge_events=${report.merge_events_state} revert_ledger=${report.revert_ledger_state} reward=${report.reward_state} launch_cost=${report.launch_cost_state} cross_review=${report.cross_review_state} review_signal=${report.review_signal_state} jobs=${report.total} shown=${report.returned} truncated=${report.truncated} malformed=${report.malformed_rows} unattached=${report.unattached_rows} ambiguous_urls=${report.ambiguous_urls} session_rows=${report.session_rows}`,
+    `router outcomes state=${report.state} eval=${report.eval_state} spend=${report.spend_state} market=${report.market_state} empty_tags=${report.empty_tag_state} merge_events=${report.merge_events_state} revert_ledger=${report.revert_ledger_state} authority=${report.authority_state} reward=${report.reward_state} launch_cost=${report.launch_cost_state} cross_review=${report.cross_review_state} review_signal=${report.review_signal_state} jobs=${report.total} shown=${report.returned} truncated=${report.truncated} malformed=${report.malformed_rows} unattached=${report.unattached_rows} ambiguous_urls=${report.ambiguous_urls} session_rows=${report.session_rows}`,
     `ledger ${report.path}`,
     ...(report.truncated ? ['coverage: retained tail only; older ledger rows were not read'] : []),
     ...(report.spend_truncated ? ['spend coverage: truncated ledger, spend-derived job costs withheld'] : []),
     ...(report.market_truncated ? ['market coverage: retained tail only; work_class joins cover the newest bytes'] : []),
     ...(report.empty_tag_truncated ? ['empty-tag coverage: retained tail only; empty_tag joins cover the newest bytes'] : []),
     ...(report.merge_events_truncated ? ['merge-event coverage: retained tail only; merge_queue joins cover the newest bytes'] : []),
+    ...(report.authority_state === 'broken'
+      ? ['authority coverage: ledger chain broken; authority-recorded revert joins cover only the verified prefix']
+      : report.authority_state === 'unreadable'
+        ? ['authority coverage: authority ledger unreadable; no authority-recorded reverts joined']
+        : []),
     ...(report.reward_truncated ? ['reward coverage: retained tail only; reward-signal joins cover the newest bytes'] : []),
     ...(report.launch_cost_truncated ? ['launch-cost coverage: retained tail only; launch_cost joins cover the newest bytes'] : []),
     ...(report.cross_review_truncated ? ['cross-review coverage: retained tail only; cross_review joins cover the newest bytes'] : []),

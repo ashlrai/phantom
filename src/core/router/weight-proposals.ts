@@ -1406,6 +1406,15 @@ export interface RouterWeightProposalReport {
    */
   revert_ledger_state: RouterOutcomeRead['revert_ledger_state'];
   /**
+   * Health of the authority ledger's verified evidence index behind the
+   * authority revert join — the other `reverted` source beside
+   * revert_ledger_state. Anything but 'read' means held-merge tallies see
+   * partial or no authority-recorded reverts: 'broken' still counts the
+   * hash-verified prefix (post-break reverts stay invisible), while
+   * 'missing', 'unreadable' and 'skipped' contribute no authority keys.
+   */
+  authority_state: RouterOutcomeRead['authority_state'];
+  /**
    * Health of the reward-signals.jsonl tail behind the reward-signal
    * joins — resolved merge verdicts recovered for jobs the bounded
    * jobs tail dropped plus pool_pct_used evidence. Anything but
@@ -1739,6 +1748,7 @@ export function buildRouterWeightProposalReport(read: RouterOutcomeRead, asOf: s
     empty_tag_state: read.empty_tag_state, empty_tag_truncated: read.empty_tag_truncated,
     merge_events_state: read.merge_events_state, merge_events_truncated: read.merge_events_truncated,
     revert_ledger_state: read.revert_ledger_state,
+    authority_state: read.authority_state,
     reward_state: read.reward_state, reward_truncated: read.reward_truncated,
     launch_cost_state: read.launch_cost_state, launch_cost_truncated: read.launch_cost_truncated,
     cross_review_state: read.cross_review_state, cross_review_truncated: read.cross_review_truncated,
