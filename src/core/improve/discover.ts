@@ -3774,6 +3774,7 @@ import { visionPlaybookBacklogItems } from './vision-playbook-backlog.js';
 import { boardNotifyBacklogItems } from './board-notify-backlog.js';
 import { producerMaintenanceBacklogItems } from './producer-maintenance-backlog.js';
 import { tickPassBacklogItems } from './tick-pass-backlog.js';
+import { dispatchFunnelBacklogItems } from './dispatch-funnel-backlog.js';
 import { sessionHandoffBacklogItems } from './session-handoff-backlog.js';
 import { scorecardTrendBacklogItems } from './scorecard-trend-backlog.js';
 import { scorecardHistoryBacklogItems } from './scorecard-history-backlog.js';
@@ -4041,6 +4042,22 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // recurs across in-window ticks, absent summaries stay unknown-or-
   // clean, and only the fleet's own repository inherits the items.
   await feed('tickPassBacklogItems', () => tickPassBacklogItems({ repo }));
+
+  // Dispatch-funnel accounting: the proposalProduction summary (errors
+  // counter plus the top bounded routing/skip/production reasons each
+  // tick records) and the targeted drain summary (stalled/capped flags
+  // with visible-work and lane-cap context) each live tick persists on
+  // daemon.json's ticks[] — the sibling fields tick-pass folds beside
+  // it. Until now only `phm daemon status`/`phm fleet status` rendered
+  // them, and only the LAST tick's values, so dispatch tasks erroring
+  // outside per-item handling, a skip or production reason recurring
+  // tick after tick, and a drain lane that keeps stalling or hitting
+  // its cap with visible work were invisible as patterns. Same bounded
+  // no-follow state read and the same recorded-evidence bar: a cell
+  // emits only while it recurs across in-window ticks, absent summaries
+  // stay unknown-or-clean, the success keys never emit, and only the
+  // fleet's own repository inherits the items.
+  await feed('dispatchFunnelBacklogItems', () => dispatchFunnelBacklogItems({ repo }));
 
   // Cross-review journal: the recurring reject reasons and review failures
   // the cross-model review audit log records become backlog items too —
