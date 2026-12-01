@@ -22,7 +22,7 @@ import { appendBusInbox } from '../core/fleet/bus-inbox.js';
 import { postBusReply } from '../core/fleet/bus-reply-post.js';
 import { CHANNEL_BUS_TTL_MS } from '../core/fleet/channel-bus-publish.js';
 import { appendBoardNotifyAttempts, boardNotifyAttemptRows, boardNotifyDir, boardNotifyLedgerPath,
-  diffBoard, planNotifications, readBoardNotifySent, readBoardNotifySnapshot, sendNotifications,
+  diffBoard, missingNoticeEvidence, planNotifications, readBoardNotifySent, readBoardNotifySnapshot, sendNotifications,
   snapshotAfterSend, snapshotBoard, writeBoardNotifySnapshot,
   type BoardNotice, type BoardNotifySender, type BoardNotifySenders } from '../core/fleet/work-board-notify.js';
 import { killSwitchOn } from '../core/sandbox/policy.js';
@@ -116,8 +116,15 @@ function deliveryFor(channel: string, injected: boolean, duplicate: boolean): No
     : { evidence: 'bus-reply-posted', transport: 'bus-durable', duplicate };
 }
 
+function reportField(value: string, length: number): string {
+  return scrubSecrets(value).replace(/[\p{Cc}\p{Zl}\p{Zp}]+/gu, ' ').slice(0, length);
+}
+
 function describeResult(status: string, d: NoticeDelivery | undefined): string {
   if (!d) return status;
+  if (status !== 'sent' && status !== 'duplicate') {
+    return `${status}: sender evidence ${d.evidence}, transport ${d.transport}; notification receipt unrecorded, pending retry`;
+  }
   const dup = d.duplicate ? ' (already recorded)' : '';
   if (d.evidence === 'bus-reply-posted') return `posted to bus${dup}`;
   if (d.evidence === 'slack-bus-note-enqueued') return `queued for slack drain, transport delivery unconfirmed${dup}`;
@@ -187,21 +194,35 @@ export async function cmdFleetBoardNotify(args: string[], deps: BoardNotifyDeps 
   if (sent === null) return emit({ status: 'ledger-unavailable', lines: ['board-notify: sent ledger unreadable; refusing to risk a second post'] }, 1);
   const killed = deps.killed ?? killSwitchOn();
   const transitions = diffBoard(prev ?? [], next);
-  const plan = planNotifications(transitions, sent, line => { if (!json) console.error(line); });
+  const plan = planNotifications(transitions, sent);
+  const dropped = plan.dropped.map(({ itemId, state, reason, channel, thread }) => ({
+    itemId: reportField(itemId, 128), state, reason: reportField(reason, 512),
+    channel: reportField(channel, 64), thread: thread === null ? null : reportField(thread, 256),
+  }));
+  const transitionsById = new Map(transitions.map(transition => [transition.itemId, transition]));
+  const evidenceIndexes = new Set<number>();
+  const evidencePending = plan.dropped.flatMap((drop, i) => {
+    const transition = transitionsById.get(drop.itemId);
+    // RUNNING/RECEIVED never post, so they are never evidence drops; this also narrows the type.
+    if (drop.state === 'RUNNING' || drop.state === 'RECEIVED') return [];
+    if (transition?.to !== drop.state || missingNoticeEvidence(transition, drop.state) !== drop.reason) return [];
+    evidenceIndexes.add(i);
+    return [{ itemId: dropped[i]!.itemId, state: drop.state, reason: dropped[i]!.reason }];
+  });
 
   if (dryRun) {
     return emit({
       status: 'dry-run', baselined: prev === null, killed, inbox: board.inbox,
-      transitions: transitions.length, planned: plan.notices.length, dropped: plan.dropped,
+      transitions: transitions.length, planned: plan.notices.length, dropped, evidencePending,
       notices: plan.notices.map(n => ({
-        itemId: scrubSecrets(n.itemId), state: n.state, sourceChannel: scrubSecrets(n.sourceChannel),
-        sourceThread: n.sourceThread === null ? null : scrubSecrets(n.sourceThread),
+        itemId: scrubSecrets(n.itemId), state: n.state, sourceChannel: reportField(n.sourceChannel, 64),
+        sourceThread: n.sourceThread === null ? null : reportField(n.sourceThread, 256),
         asOf: scrubSecrets(n.asOf), source: scrubSecrets(n.source), detail: scrubSecrets(n.detail), text: n.text,
       })),
       lines: [
         `board-notify dry-run: transitions=${transitions.length} planned=${plan.notices.length} dropped=${plan.dropped.length}${prev === null ? ' (first pass would baseline)' : ''}${killed ? ' (KILL armed)' : ''}`,
-        ...plan.notices.map(n => `would-post [${n.sourceChannel}${n.sourceThread ? ` ${n.sourceThread}` : ''}] ${n.text}`),
-        ...plan.dropped.map(d => `dropped ${d.itemId}: ${d.reason}`),
+        ...plan.notices.map(n => `would-post [${reportField(n.sourceChannel, 64)}${n.sourceThread ? ` ${reportField(n.sourceThread, 256)}` : ''}] ${reportField(n.text, 1024)}`),
+        ...dropped.map(d => `dropped ${d.itemId}: ${d.reason}`),
       ],
     });
   }
@@ -245,10 +266,19 @@ export async function cmdFleetBoardNotify(args: string[], deps: BoardNotifyDeps 
   const attempts = appendBoardNotifyAttempts(dir, boardNotifyAttemptRows(plan, results, new Date(now).toISOString()));
   const delivered = results.filter(r => r.status === 'sent' || r.status === 'duplicate');
   const resultEvidence = (r: typeof results[number]): NoticeDelivery | undefined =>
-    r.status === 'sent' || r.status === 'duplicate' ? evidence.get(r.notice) : undefined;
-  const deliveries = results.map(r => ({ itemId: r.notice.itemId, state: r.notice.state, status: r.status,
-    ...(resultEvidence(r) ?? { evidence: 'none', transport: 'none' }) }));
-  const count = (e: NoticeDelivery['evidence']): number => deliveries.filter(d => d.evidence === e).length;
+    r.status === 'sent' || r.status === 'duplicate' || (r.status === 'unavailable' && r.reason === 'ledger-append-failed')
+      ? evidence.get(r.notice) : undefined;
+  const deliveries = results.map(r => ({
+    itemId: reportField(r.notice.itemId, 128), state: r.notice.state, status: r.status,
+    sourceChannel: reportField(r.notice.sourceChannel, 64),
+    sourceThread: r.notice.sourceThread === null ? null : reportField(r.notice.sourceThread, 256),
+    ...(r.reason ? { reason: reportField(r.reason, 512) } : {}),
+    ...(r.status === 'unavailable' ? { receiptRecorded: false } : {}),
+    ...(resultEvidence(r) ?? { evidence: 'none', transport: r.reason === 'missing-sender-receipt' ? 'unconfirmed' : 'none' }),
+  }));
+  // Counters still require the notifier's durable receipt even when a
+  // separate sender-side effect is visible on a failed attempt.
+  const count = (e: NoticeDelivery['evidence']): number => delivered.filter(r => resultEvidence(r)?.evidence === e).length;
   const queued = count('slack-bus-note-enqueued');
   const busPosted = count('bus-reply-posted');
   const pending = new Set(results.filter(r => r.status !== 'sent' && r.status !== 'duplicate').map(r => r.notice.itemId));
@@ -264,13 +294,13 @@ export async function cmdFleetBoardNotify(args: string[], deps: BoardNotifyDeps 
     ...(!saved ? { reason: 'snapshot-write-failed' } : {}), transitions: transitions.length, planned: plan.notices.length,
     // `sent` is the legacy count of durable sender receipts (incl. dedupes). It
     // is NOT a count of Slack deliveries: see `queued`, `busPosted`, `deliveries`.
-    sent: delivered.length, queued, busPosted, pending: pending.size, dropped: plan.dropped,
+    sent: delivered.length, queued, busPosted, pending: pending.size, dropped, evidencePending,
     deliveries, attemptJournal: attempts.ok ? 'ok' : 'failed',
     lines: [
       ...(!saved ? ['board-notify: snapshot could not be saved; retry after restoring state storage'] : []),
       `board-notify: transitions=${transitions.length} planned=${plan.notices.length} receipts=${delivered.length} queued=${queued} bus-posted=${busPosted} pending=${pending.size} dropped=${plan.dropped.length}`,
-      ...results.map(r => `${describeResult(r.status, resultEvidence(r))} [${r.notice.sourceChannel}${r.notice.sourceThread ? ` ${r.notice.sourceThread}` : ''}] ${r.notice.text}${r.reason ? ` (${r.reason})` : ''}`),
-      ...plan.dropped.map(d => `dropped ${d.itemId}: ${d.reason}`),
+      ...results.map(r => `${describeResult(r.status, resultEvidence(r))} [${reportField(r.notice.sourceChannel, 64)}${r.notice.sourceThread ? ` ${reportField(r.notice.sourceThread, 256)}` : ''}] ${reportField(r.notice.text, 1024)}${r.reason ? ` (${reportField(r.reason, 512)})` : ''}`),
+      ...dropped.map((d, i) => `${evidenceIndexes.has(i) ? 'evidence pending' : 'dropped'} ${d.itemId}: ${d.reason}`),
     ],
   }, saved && pending.size === 0 ? 0 : 1);
 }
