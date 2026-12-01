@@ -535,6 +535,20 @@ const affectsDocFacts = (path) =>
   path === DOC_FACTS_SUITE ||
   DOC_FACTS_SRC_FILE.test(path);
 
+/**
+ * tools/custody is a SwiftPM package — the Secure Enclave custody helper
+ * whose every signing/grant rule lives in CustodyCore and whose contract
+ * tests CustodyCoreTests compiles. Its only hosted check, custody.yml,
+ * deliberately never runs per-PR (it fires on master pushes and a weekly
+ * cron), so until the package compile check below a custody diff got
+ * `swiftc -parse` alone: syntax, no typecheck, and the contract tests
+ * never even compiled. The inputs are the manifest plus the Sources/ and
+ * Tests/ trees; deletions count because removing a source or test file
+ * is exactly what the compile catches. Package.swift itself is also a
+ * .swift file, so it still gets the per-file parse check on top.
+ */
+const CUSTODY_PACKAGE_INPUT = /^tools\/custody\/(?:Package\.swift|(?:Sources|Tests)\/)/;
+
 /** Pure selection: keep deleted paths for the web decision, but never lint them. */
 export function selectChangedFiles(changedPaths, existingPaths) {
   const changed = [...new Set(changedPaths)].filter(Boolean).sort();
@@ -567,6 +581,11 @@ export function selectChangedFiles(changedPaths, existingPaths) {
     mdcFiles: changed.filter((path) => existing.has(path) && /\.mdc$/i.test(path)),
     binaryFiles: changed.filter((path) => existing.has(path) && BINARY_ASSET_FILE.test(path) && !path.startsWith('test/fixtures/')),
     detachedScriptFiles: changed.filter((path) => existing.has(path) && DETACHED_SCRIPT_TREE.test(path) && DETACHED_SCRIPT_FILE.test(path)),
+    // The custody package's compile-check inputs — see
+    // CUSTODY_PACKAGE_INPUT. Unlike the per-file lists above this keeps
+    // deleted paths: removing a Sources/ or Tests/ file is exactly what
+    // the package build catches.
+    custodyPackageFiles: changed.filter((path) => CUSTODY_PACKAGE_INPUT.test(path)),
     contribTypecheck: changed.some((path) =>
       (path.startsWith(`${CONTRIB_DIR}/`) && TS_FAMILY_FILE.test(path)) ||
       path === ROUTER_SRC_BOUNDARY || SHARED_MANIFEST_FILE.test(path)),
@@ -1957,6 +1976,66 @@ export function runSwiftSyntaxCheck(root, files, spawn = spawnSync) {
     }
   }
   console.log('PASS swift syntax check');
+  return true;
+}
+
+/**
+ * Preflight for the custody package compile check. Three honest gates,
+ * each a SKIP rather than a FAIL because none is the diff's fault:
+ * the package links Security, LocalAuthentication, CryptoKit and IOKit
+ * and declares `platforms: [.macOS(.v13)]`, so it can only build on
+ * macOS; `tools/custody/Package.swift` must exist (a diff that removed
+ * the manifest leaves no package to check); and the `swift` driver —
+ * not just swiftc — must run, since `swift build` is the command.
+ */
+export function custodyPackagePreflight(root, spawn = spawnSync, platform = process.platform, exists = existsSync) {
+  if (platform !== 'darwin') {
+    return { ok: false, reason: 'the custody package links macOS-only frameworks (Security, LocalAuthentication, CryptoKit, IOKit) and builds only on macOS' };
+  }
+  if (!exists(join(root, 'tools/custody/Package.swift'))) {
+    return { ok: false, reason: 'tools/custody/Package.swift is absent; there is no package to compile-check' };
+  }
+  const probe = spawn('swift', ['--version'], { encoding: 'utf8', timeout: 15000 });
+  if (probe.error || probe.signal || probe.status !== 0) {
+    return { ok: false, reason: 'the swift toolchain is unavailable or did not run; the custody package cannot be compile-checked locally' };
+  }
+  return { ok: true };
+}
+
+// The whole package plus its test bundle: CustodyCore (every rule that
+// decides what may be signed or handed out), CustodySecurity (the
+// metadata-only ACL adapter), the ashlr-custody executable and
+// CustodyCoreTests — the same compile custody.yml's `swift test` lane
+// performs before it runs the tests. Executing the tests stays with
+// that lane: the suite asserts live Keychain/Security framework
+// behavior whose verdict differs by host OS and SDK
+// (ReauthorizationPlatformTests check real ACL semantics), so a local
+// `swift test` would fail diffs for pre-existing environmental drift —
+// while this compile is deterministic for a given toolchain.
+const CUSTODY_PACKAGE_BUILD_ARGS = ['build', '--package-path', 'tools/custody', '--build-tests'];
+const CUSTODY_PACKAGE_TIMEOUT_MS = 10 * 60 * 1000;
+
+/**
+ * Compile the custody package and its test bundle; returns false on any
+ * build failure. Output stays buffered — a pass prints only the PASS
+ * line like every other check, and a failure surfaces SwiftPM's own
+ * diagnostics so the `error:` lines name the file and line.
+ */
+export function runCustodyPackageCheck(root, spawn = spawnSync) {
+  const result = spawn('swift', CUSTODY_PACKAGE_BUILD_ARGS, {
+    cwd: root, encoding: 'utf8', timeout: CUSTODY_PACKAGE_TIMEOUT_MS, killSignal: 'SIGKILL',
+  });
+  if (result.error || result.signal || result.status !== 0) {
+    if (result.error?.code === 'ETIMEDOUT') {
+      console.log(`FAIL custody package compile check timed out after ${CUSTODY_PACKAGE_TIMEOUT_MS / 1000}s`);
+    } else {
+      if (result.stderr) console.error(String(result.stderr).trimEnd());
+      if (result.error) console.error(result.error.message);
+      console.log('FAIL custody package compile check');
+    }
+    return false;
+  }
+  console.log('PASS custody package compile check');
   return true;
 }
 
@@ -4086,6 +4165,12 @@ const SYNTAX_SPAWN_CHECKS = [
     () => rustPreflight(), ({ root, files }) => runRustSyntaxCheck(root, files)),
   spawnSyntaxSpec('swift', 'swift', 'swift syntax check', 'no swift change', true,
     () => swiftPreflight(), ({ root, files }) => runSwiftSyntaxCheck(root, files)),
+  // Not a per-file grammar check: one package-level `swift build
+  // --build-tests` of the whole custody package plus its test bundle,
+  // selected by CUSTODY_PACKAGE_INPUT paths (deletions included).
+  // Non-shardable — there is a single package.
+  spawnSyntaxSpec('custodyPackage', 'custodyPackage', 'custody package compile check', 'no tools/custody package input change', false,
+    ({ root }) => custodyPackagePreflight(root), ({ root }) => runCustodyPackageCheck(root)),
   spawnSyntaxSpec('yaml', 'yaml', 'yaml syntax check', 'no yaml or cff change', false,
     ({ root }) => parserPackagePreflight(root, 'yaml'), ({ root, files }) => runYamlSyntaxCheck(root, files)),
   spawnSyntaxSpec('toml', 'toml', 'toml syntax check', 'no toml or Cargo.lock change', false,
@@ -4386,14 +4471,16 @@ async function main() {
       }
     }
   }
-  // The spawn-based syntax checks below are independent read-only probes.
-  // When two or more have files to check, run them as parallel child
-  // processes — shardable per-file checks (swiftc, pwsh, perl -c, node
-  // --check, rustfmt, git apply --stat, bats) fan out per file chunk —
-  // started here so their interpreter startups overlap the docs, lint and
-  // inline-check work ahead of the typecheck phase. With zero or one
-  // applicable check the sequential path below runs byte-identically to
-  // before, and empty checks always keep their inline skip lines.
+  // The spawn-based syntax checks below are independent probes — read-only
+  // except the custody package compile, whose `swift build` writes only the
+  // package's gitignored .build directory. When two or more have files to
+  // check, run them as parallel child processes — shardable per-file checks
+  // (swiftc, pwsh, perl -c, node --check, rustfmt, git apply --stat, bats)
+  // fan out per file chunk — started here so their interpreter startups
+  // overlap the docs, lint and inline-check work ahead of the typecheck
+  // phase. With zero or one applicable check the sequential path below runs
+  // byte-identically to before, and empty checks always keep their inline
+  // skip lines.
   const syntaxFiles = {
     python: pythonFiles,
     shell: shellFiles,
@@ -4405,6 +4492,7 @@ async function main() {
     xml: selection.xmlFiles,
     rust: selection.rustFiles,
     swift: selection.swiftFiles,
+    custodyPackage: selection.custodyPackageFiles,
     yaml: selection.yamlFiles,
     toml: selection.tomlFiles,
     css: selection.cssFiles,
@@ -4602,6 +4690,7 @@ async function main() {
   spawnSyntaxStep(SYNTAX_SPAWN_CHECKS_BY_ID.xml);
   spawnSyntaxStep(SYNTAX_SPAWN_CHECKS_BY_ID.rust);
   spawnSyntaxStep(SYNTAX_SPAWN_CHECKS_BY_ID.swift);
+  spawnSyntaxStep(SYNTAX_SPAWN_CHECKS_BY_ID.custodyPackage);
   spawnSyntaxStep(SYNTAX_SPAWN_CHECKS_BY_ID.yaml);
   spawnSyntaxStep(SYNTAX_SPAWN_CHECKS_BY_ID.toml);
   spawnSyntaxStep(SYNTAX_SPAWN_CHECKS_BY_ID.css);
