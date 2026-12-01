@@ -97,16 +97,24 @@ export async function readMasonThread(opts: MasonThreadOptions): Promise<MasonTh
   }
 
   // Inbox entries: precise times and every channel from one read, jobs from the trace.
-  const entries = readRecentChannelEntries(opts.runsDir, opts.now, Math.max(1, opts.now - opts.sinceMs), opts.beforeMs);
+  const recent = readRecentChannelEntries(opts.runsDir, opts.now, Math.max(1, opts.now - opts.sinceMs), opts.beforeMs);
+  const entries = recent.entries;
   const inbox = await readInboxEntries({ runsDir: opts.runsDir, limit: Number.MAX_SAFE_INTEGER });
-  if (inbox.sourceState === 'degraded') gaps.push('The shared inbox could not be read: some messages may be missing.');
+  if (inbox.sourceState === 'degraded' || recent.sourceState === 'degraded') {
+    gaps.push('The shared inbox could not be read: some messages may be missing.');
+  }
   // The same bounded tail feeds both inbox reads above; when the file
   // exceeds it, entries older than the window were never observed, so the
   // thread covers only the recent slice — named, never silently partial.
-  if (inbox.tailTruncated === true) gaps.push('The shared inbox file exceeds the bounded tail read: older entries may be missing from this thread.');
+  if (inbox.tailTruncated === true || recent.tailTruncated === true) {
+    gaps.push('The shared inbox file exceeds the bounded tail read: older entries may be missing from this thread.');
+  }
   let trace: OrderTraceV1 | null = null;
   try { trace = await (opts.trace ?? ((dir, now) => readOrderTrace({ runsDir: dir, now: () => now })))(opts.runsDir, opts.now); } catch { /* named below */ }
-  if (trace === null || trace.sources.inbox === 'degraded') gaps.push('Jobs for inbox messages are unknown: the order trace could not be read.');
+  // A tail-truncated trace is degraded coverage, not a failed read: the gap
+  // above already names the bounded tail, and the orders it did observe still
+  // attach their jobs — only a genuinely unreadable inbox means "unknown".
+  if (trace === null || (trace.sources.inbox === 'degraded' && trace.inboxTailTruncated !== true)) gaps.push('Jobs for inbox messages are unknown: the order trace could not be read.');
   for (const e of entries) {
     const entry = inbox.entries.find(x => x.id === e.id);
     const order = trace?.orders.find(o => entry !== undefined && o.at === entry.at && o.source === entry.source && o.requestId === entry.requestId);

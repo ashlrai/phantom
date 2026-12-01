@@ -10,10 +10,9 @@ with:
 ##[group]Run actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809
 with:
   path: recover-state.json
-  key: unrelated-pr-recover-29000000001
+  key: unrelated-pr-recover-44894033637
   restore-keys: unrelated-pr-recover-
 ##[endgroup]
-Cache restored from key: unrelated-pr-recover-29000000000
 ##[group]Run set -euo pipefail
 set -euo pipefail
 node --test .github/tests/ci-unrelated-recover.test.mjs
@@ -24,17 +23,11 @@ env:
   GITHUB_REPOSITORY: ashlrai/phantom
   RECOVER_STATE: recover-state.json
 ##[endgroup]
-TAP version 13
-# tests 12
-# suites 0
-# pass 12
-# fail 0
-# cancelled 0
-# skipped 0
-# todo 0
-# duration_ms 418.7
-recover skip pr=4412 reason=protected-check
-recover rerun pr=5199 sha=0123456 run=88123456 attempt=1 check=Merge Gate
-recover result rerun pr=5199 ok=false status=500
-recover done actions=1
+✔ required checks come from rulesets and enforced classic protection
+✔ protected jobs stay outside recovery
+ℹ tests 18
+ℹ pass 18
+ℹ fail 0
+ℹ duration_ms 88.694722
+recover abort reason=pulls-truncated
 ##[error]Process completed with exit code 1.

@@ -55,8 +55,16 @@ export interface ChannelFacts {
   now: Date;
   /** `phm channels status` rows (email, telegram, mobile, desktop, page, cli). */
   status: ChannelsStatus;
-  /** Inbox rows (`at`, `source`) used for 24 h counts; null when the inbox could not be read. */
+  /** Inbox rows (`at`, `source`) used for 24 h counts, newest-first as
+   * `readInboxEntries` returns — the last row is the oldest entry the
+   * bounded tail retained; null when the inbox could not be read. */
   inbox: { at: string; source: string }[] | null;
+  /** Present (true) only when MASON-INBOX.md exceeded the bounded tail read
+   * and older entries were never observed — the same `tailTruncated` signal
+   * the status's `inboxTailTruncated` reports for `received`. Inbox-derived
+   * `messages24h` counts are then proven floors unless the oldest retained
+   * row already predates the whole 24 h window. */
+  inboxTailTruncated?: true;
   /** Slack/iMessage health; null when the read itself failed. */
   health: ChannelHealthReport | null;
   /** Slack/iMessage inbound and reply times (ISO); 'unknown' when the receipt store was unreadable. */
@@ -138,6 +146,21 @@ function within24h(times: Unknowable<string[]>, nowMs: number, parse: (t: string
   return times.filter((t) => { const ms = parse(t); return Number.isFinite(ms) && ms <= nowMs && nowMs - ms < DAY_MS; }).length;
 }
 
+/**
+ * Whether the observed inbox window provably covers the whole 24 h count
+ * window despite the bounded tail being truncated. Entries are
+ * append-ordered, so the last retained row's `at` bounds every unobserved
+ * older entry: once it already predates the window, no cut entry can land
+ * inside it and the count is exact. An absent or unparseable boundary
+ * proves nothing — the count stays a floor.
+ */
+function inbox24hWindowCovered(inbox: readonly { at: string }[], nowMs: number): boolean {
+  const oldest = inbox[inbox.length - 1];
+  if (oldest === undefined) return false;
+  const ms = parseInboxAt(oldest.at);
+  return Number.isFinite(ms) && ms <= nowMs - DAY_MS;
+}
+
 function maskAddress(values: string[] | undefined): string | null {
   const list = (values ?? []).map((v) => v.trim()).filter(Boolean);
   if (list.length === 0) return null;
@@ -213,6 +236,10 @@ export function buildChannelsOverview(facts: ChannelFacts): ChannelsOverview {
     list.push(entry.at);
     inboxBy.set(kind, list);
   }
+  // A tail-truncated inbox read leaves older entries unobserved; the 24 h
+  // counts are exact only when the retained window still reaches back past
+  // the whole day — otherwise each is a proven floor, marked per row.
+  const inbox24hFloor = facts.inbox !== null && facts.inboxTailTruncated === true && !inbox24hWindowCovered(facts.inbox, nowMs);
 
   const rows: ChannelOverviewRow[] = [];
   for (const channel of RECEIVER_CHANNELS) {
@@ -261,6 +288,7 @@ export function buildChannelsOverview(facts: ChannelFacts): ChannelsOverview {
       // page and cli have no owner-channel receipts, so they stay unknown.
       lastOutboundAt: provenOutboundAt(facts, channel) ?? 'unknown',
       messages24h: facts.inbox === null ? 'unknown' : within24h(inboxBy.get(channel) ?? [], nowMs, parseInboxAt),
+      ...(inbox24hFloor ? { messages24hFloor: true as const } : {}),
       verifiedSenders,
       address: maskAddress(facts.addresses[channel]),
       next: state === 'connected' ? null : plain(nextStep ?? row.next ?? null),
@@ -365,6 +393,7 @@ export function createDefaultChannelsReader(opts: DefaultChannelsReaderOptions =
       now,
       status,
       inbox: inboxRead.sourceState === 'degraded' ? null : inboxRead.entries.map((e) => ({ at: e.at, source: e.source })),
+      ...(inboxRead.tailTruncated === true ? { inboxTailTruncated: true as const } : {}),
       health,
       relay,
       outboundAt: readLatestDeliveredAt(runsDir),

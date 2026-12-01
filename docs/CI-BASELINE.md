@@ -1,5 +1,11 @@
 # CI baseline analyzer
 
+Use `phm fleet ci-nightly --repo owner/repo --json` to inspect scheduled
+workflow timing by run attempt, job and step. Step durations require a
+completed, non-skipped step with ordered timestamps inside its measured
+job's execution window. Steps without that evidence report a null duration
+and sort behind measured steps.
+
 Run `phm ci baseline --json` to inspect open PRs in ashlrai/phantom. Use
 `--repo owner/repo` for another repository with a master branch. Analysis is
 read-only: it does not rerun jobs, change tests, merge PRs, or update branches.
@@ -21,8 +27,10 @@ so a newer run on another branch at the same commit cannot replace a master run.
 Runs of workflows that automate releases and operations rather than check the
 ref's code (`release-please`, `release-prep`, `auto-tag`, `release-train`,
 `full-suite-fixforward`, `ecosystem-stats`, `attest-ci-build`,
-`publish-canonical-npm` and `preflight-fixer`, matched by workflow file
-basename) are not master check evidence. The release-automation set lands
+`publish-canonical-npm`, `preflight-fixer` and `pr-topology`, matched by workflow file
+basename) are not master check evidence. `pr-topology` is shadow telemetry:
+its dispatch runs check out the default branch by name, which resolves at
+step time and can never prove the analyzed head. The release-automation set lands
 on nearly every tip through push, schedule and workflow_run triggers,
 checks out unpinned refs that can never satisfy the head-proof rule, and
 prints no failure shape the parsers recognize — a red run there is
@@ -32,11 +40,32 @@ reason: it checks out `ref: master`, which resolves at step time and can
 land on a different commit than the run's head, so its checkout can never
 prove the analyzed head — counted as evidence its runs (four crons a day
 plus every auto-tag dispatch) could only mark masterKnown false, never
-group. Leaving them in would mark every open PR unknown on every tip and
+group. `pr-topology` shares that unverifiable-checkout reason: its
+`workflow_dispatch` runs land on the default branch but check out
+`ref: <default branch>` — a branch name, never the head SHA — into a
+trusted-auditor directory, and the workflow is explicitly
+non-authoritative shadow telemetry. Leaving them in would mark every open PR unknown on every tip and
 leave probable-flake and update-branch readiness unreachable. The exclusion is deliberately narrow: a workflow that can
 print a recognized failure on a provable checkout — or one the list has
 never seen — still counts, so an unrecognized automation workflow fails
 toward unknown, never toward clean.
+The PR side applies the same idea one level down: runs of workflows whose
+`pull_request` checkout can never prove the analyzed head are not
+head-check evidence at all. `perf-budget.yml` and `install-smoke.yml`
+check out `actions/checkout` with no `ref:` key, so on `pull_request` the
+runner's default is the event merge commit — never the head — and every
+their PR run reads unverifiable (`unknown`, or `stale` while the
+advisory workflow's frozen `head_sha` trails the current head, since
+perf-budget fires only on open, reopen and ready_for_review, never on
+synchronize). Both are advisory, non-required checks whose merge-commit
+smoke was never head evidence; their runs are dropped before the
+per-workflow dedup and head comparison, and a branch left with no check
+runs reads the same `missing-or-capped-runs` unknown as an unreadable
+list. Their schedule, dispatch and master-push runs still count as
+master evidence, where an unpinned checkout does resolve to the head.
+Like the master set the exclusion is deliberately narrow: a workflow
+that could prove the head — or one the list has never seen — still
+counts, so an unrecognized advisory workflow fails toward unknown.
 A job proves its checkout one of three ways: echoing `git log -1
 --format=%H` followed by the head SHA; printing the `Bound candidate <sha>
 to event tree|merge ...` receipt `.github/scripts/ci-source-binding.mjs`
@@ -47,7 +76,10 @@ dependency-audit job), recording `actions/checkout` steps whose resolved
 `with: ref:` input is the analyzed head in every checkout group of the log.
 Every Git SHA echo and source-binding receipt in the same job log must
 identify the analyzed head, even when both forms of proof appear together.
-A later conflicting receipt invalidates earlier matching proof. For jobs
+A later conflicting receipt invalidates earlier matching proof. A checkout
+step after a matching direct receipt requires fresh proof of the revision,
+either a subsequent direct receipt or checkout ref echoes that pin every
+checkout step to the analyzed head. For jobs
 using checkout ref echoes as proof, the ref must equal the analyzed head exactly. An
 unpinned checkout (which falls back to the event's merge commit on pull
 requests), a non-SHA ref or a second checkout of anything else leaves the
@@ -63,7 +95,17 @@ context, and on a missing or unrecognized event nothing is provable, so
 those keep requiring an explicit `ref:` echo or binding receipt. A `ref:`
 key of any value still counts as pinned -- `ref: master` resolves at step
 time and can land on a different commit than head_sha, so it never
-verifies. A log with a checkout step and no valid head proof keeps
+verifies. One further exception: a `git log -1` receipt naming a different
+SHA is excused when the same log shows the checkout resolved to the event
+merge ref (`refs/remotes/pull/<n>/merge` or the merge queue's
+`gh-readonly-queue` branch) -- actions/checkout's pull_request default.
+ci.yml's OS aggregate gates are the only always-on jobs that take that
+default; they run `ci-os-gate.mjs`, a pure needs-context reducer that
+never reads the workspace, so their merge-tree logs drop from evidence
+like the checkout-free aggregators, whether they passed or report a
+derivative need failure. A binding receipt, a git-log echo of any other
+ref, or consumable output (a recognizable failure or per-test pass) in a
+merge-tree log keeps the run unknown. A log with a checkout step and no valid head proof keeps
 freshness unknown even when it contains no recognizable failure or test pass.
 Jobs that never check out the workspace (aggregators such
 as Merge Gate) cannot emit any proof; their logs are dropped from evidence
@@ -86,7 +128,21 @@ that conclude `success` can supply pass evidence and are excluded from
 failure parsing because their logs can include failed attempts before the
 final pass. A missing log for a job that reached a verdict still makes the
 run's logs unusable. `skipped` and `neutral` conclusions are
-deliberate non-verdicts. A workflow whose conclusion is `failure` is also
+deliberate non-verdicts; their logs are not read, so a missing log or
+failure text in a neutral job neither hides sibling evidence nor becomes
+a master failure. A run record that includes `run_attempt` is read at
+`.../attempts/<n>/jobs` so a newer attempt cannot replace the observed
+one; a missing attempt keeps the run-level job list, and an invalid
+attempt reads unknown. A workflow whose conclusion is `failure` is also
+a verdict. Verified master failures still contribute evidence. A missing log for a job that
+reached a verdict still makes the run's logs unusable. `skipped` and `neutral` conclusions are
+deliberate non-verdicts. Jobs with either conclusion are omitted before
+checkout verification and log retrieval, so their output cannot supply a
+test verdict and missing logs do not invalidate sibling evidence.
+A workflow whose conclusion is `failure` is also
+deliberate non-verdicts. The analyzer skips their job logs, so neither log
+output nor log availability affects failure evidence or freshness. A workflow
+whose conclusion is `failure` is also
 incomplete when it lists no failed job, including when it lists no jobs
 at all. A passing job in such a workflow cannot supply master pass
 evidence for a flake rerun.
@@ -325,7 +381,7 @@ these groups can never resolve through a vitest pass line and classify
 `shared-baseline`, `pr-caused` or `unknown` -- never `probable-flake`.
 Invalid reports (non-v2 schema, malformed severity counts), reports with
 no preceding step echo, clean reports (`total: 0`) and unrelated JSON
-stay unparsed, as does cargo-audit output.
+stay unparsed.
 
 When npm's transport fails all three bounded attempts the gate script
 falls back to the pinned OSV-Scanner (`scan source --lockfile
@@ -349,6 +405,26 @@ Near-miss headers, other table shapes (license, deprecated, OS-package
 summaries), wrong-arity rows, invalid package names and sources naming
 another file stay unparsed, as do clean scans (the table only renders
 when vulnerabilities exist).
+
+The same job's last step audits `desktop/src-tauri/Cargo.lock` with the
+pinned cargo-audit binary (`cargo-audit audit --file <lockfile>
+--ignore <id>`, also spelled `cargo audit`). There is no machine report:
+the tool prints human advisory blocks and ends with its own verdict
+lines -- `error: N vulnerability found!` or `error: N vulnerabilities
+found!` on exit 1, `warning: N allowed warnings found` for non-denied
+advisories on exit 0. The `--ignore` list is applied inside the tool, so
+every counted vulnerability is unexcepted and needs no exception
+fixpoint -- the OSV leg's convention. Each failing run groups once as
+`<lockfile> > (dependency-audit) cargo-audit`, with the verdict line and
+the printed `ID: RUSTSEC-...` advisories as the excerpt. The lockfile,
+its `Cargo.toml` manifest and the workflow carrying the pinned auditor
+version and ignore list are the closed input set a master fix restores,
+and the vitest harness ambient set does not apply. Advisory-fetch,
+lockfile-parse and other `error:` diagnostics carry no vulnerability
+verdict and stay unparsed, as do the pinned-archive `: FAILED` download
+checks, warning summaries, verdicts with no preceding audit invocation,
+unsafe `--file` values and verdicts echoed after the step's group
+boundary.
 
 The `ci` job's "Memory benchmark regression gate" step on the ubuntu
 authority 3/3 shard runs `npm run --silent bench:memory -- --check >
@@ -498,16 +574,24 @@ script's `console.error` line plus the runner's
 `##[error]Process completed with exit code` step marker -- no vitest,
 TAP, typecheck or report shape names them. GitHub wraps each `run:`
 step in a `##[group]Run <script>` block, so the analyzer attributes the
-marker to the step's script when every script line is a `node --test`
-invocation or one whitelisted gate script, all gate lines naming the
+marker to the step's script when every script line is a `set` option
+preamble, a `node --test` invocation or one whitelisted gate script,
+all gate lines naming the
 same file: `ci-fetch-range`, `ci-source-binding`, `ci-site-lane`,
 `ci-mac-rotation`, `ci-dep-graph`, `ci-fast-select`, `ci-fast-inputs`,
-`ci-green-reuse`, `ci-mcp-selection` and `ci-fast-run` and `ci-os-paths` group under
+`ci-green-reuse`, `ci-mcp-selection`, `ci-fast-run`, `ci-os-paths` and
+`ci-os-typecheck` group under
 `.github/scripts/<script> > (<gate>)`, and the weekly
 release-flow-metrics schedule's pure
 `node .github/scripts/ci-release-metrics.mjs --write ...` step groups
 under `.github/scripts/ci-release-metrics.mjs > (release-metrics)`.
-Mixed bash, `uses:` actions,
+`ci-os-gate` is not listed: it only
+runs in the OS aggregate gate jobs, whose pull_request logs drop as
+merge-tree aggregators and whose verified failures always derive from a
+`needs` result the upstream job's own log already reports. A `tsc`
+diagnostic inside a gate step's output suppresses the gate group the same
+way a vitest `FAIL` or TAP `not ok` does, because the per-file
+`(typecheck)` groups own it. Mixed bash, `uses:` actions,
 non-whitelisted scripts and ambiguous multi-script steps stay
 unattributed, and a `not ok` or vitest `FAIL` line in the step's own
 output means the companion test runner owns the failure -- the gate
@@ -675,6 +759,51 @@ always master-observed shared-baseline evidence that queues a master
 fix, and like the other non-test identities they can never resolve
 through a vitest pass line.
 
+ci.yml's own native broker gate gets per-step-kind attribution. The
+`native-macos-broker-foundation` job runs the desktop broker's Rust
+checks on macos-latest only off `pull_request`, `push` and
+`merge_group` heads -- the six-hourly master cron, non-release-gate
+dispatch and the release verify's `workflow_call` -- with checkout
+pinned to `ref: ${{ github.sha }}` plus the ci-source-binding receipt,
+so its logs are verifiable master evidence. Its script steps print
+only their own tool's diagnostics -- rustc `error[EXXXX]:` blocks with
+`--> file:line:col` spans, clippy's `-D warnings` promotions,
+rustfmt's `Diff in <file>:<line>:` hunks, cargo test's
+`test result: FAILED` tallies, the fingerprint and cache-identity
+heredocs' thrown
+`Error:` lines, the fixture's `refusing unexpected` guards and the
+cleanup's `test ! -e` probes -- plus the runner's step-failure marker:
+no vitest FAIL, TAP `not ok`, typecheck or report shape names them, so
+a broken broker crate or a drifted rustfmt file on master used to mark
+`masterKnown` false and leave every open PR freshness-unknown. These
+steps are multi-line bash and node-heredoc scripts, so a
+`##[group]Run` block qualifies when its collected script lines hit
+exactly one step signature -- the `cargo test|clippy|check
+--manifest-path desktop/src-tauri/Cargo.toml` invocations, the rustfmt
+file list, the fingerprint's `nativeInput` predicate, the cache
+check's `EXPECTED_CARGO_CACHE_KEY` destructure, the fixture's
+resources `mkdir -p` and the cleanup's `rmdir`; mixed or unrecognized
+scripts, `uses:` actions (checkout, rust-toolchain, cache
+restore/save), other cargo invocations, cancelled and passing steps
+stay unattributed. Failures group per step kind under
+`desktop/src-tauri/Cargo.toml > (native-test)`, `> (native-clippy)`
+and `> (native-check)`, `desktop/src-tauri/src/lib.rs > (native-fmt)`,
+`desktop/src-tauri/Cargo.toml > (native-fingerprint)`,
+`.github/workflows/ci.yml > (native-cache-identity)`,
+`desktop/src-tauri/tauri.conf.json > (native-sidecar-fixture)` and
+`.github/workflows/ci.yml > (native-cleanup)`. Rust has no import
+closure the analyzer can walk, so the cargo and fingerprint
+identities share one closed input list -- the fingerprint step's own
+`nativeInput` predicate: its explicit manifest/toolchain candidates
+plus every tracked file under `src/`, `capabilities/` and `icons/` --
+while the rustfmt gate lists its four named files and the env-only
+cache check, fixture guard and cleanup list just the workflow step
+definition (the fixture also reads `tauri.conf.json`'s resources
+config). Because the job never runs on `pull_request` heads these are
+always master-observed shared-baseline groups that queue a master
+fix, and like the other non-test identities they can never resolve
+through a vitest pass line.
+
 The weekly release-flow-metrics workflow joins the ci.yml helper gates
 through the same `##[group]Run` step tracking.
 `.github/workflows/release-flow-metrics.yml` runs on the Monday cron
@@ -818,15 +947,62 @@ Like the other non-test identities these groups can never resolve
 through a vitest pass line: `shared-baseline`, `pr-caused` or `unknown`
 -- never `probable-flake`.
 
-
+The unrelated-pr-recover workflow joins the helper gates through the
+same `##[group]Run` step tracking.
+`.github/workflows/unrelated-pr-recover.yml` runs on the */20 schedule
+and dispatch on master tips (never `pull_request`); its "Test and
+recover" step leads with `set -euo pipefail`, then pairs a `node
+--test .github/tests/ci-unrelated-recover.test.mjs` companion with `node
+.github/scripts/ci-unrelated-recover.mjs`. The script's abort paths
+print a single `recover abort reason=<reason>` line and exit 1, and a
+companion-test failure prints spec-reporter output (`✖`/`ℹ`, no TAP
+`not ok` line) no failure shape owns, so without the group every failed
+recovery pass marked `masterKnown` false and left every open PR
+freshness-unknown until the next cron tick. Whitelisting
+`ci-unrelated-recover.mjs` as `(unrelated-recover)` lets the
+helper-gate parser attribute the marker: `uses:` steps (checkout,
+cache), mixed commands, cancelled and passing steps stay
+unattributed, a vitest `FAIL` line in the step's output still
+suppresses the group, and the `set` preamble qualifies because it
+invokes no command. The group's dependency set is the workflow step
+definition plus the script's import closure (node builtins only); because
+the workflow never runs on `pull_request` heads these are always
+master-observed shared-baseline groups that queue a master fix, and
+like the other non-test identities they can never resolve through a
+vitest pass line.
 Two unaffected fresh PRs at distinct head commits sharing a failure produce
-`queue-master-fix` and a ready brief. PRs at the same commit remain visible in
-the group but contribute only one head toward that threshold. Test/import
+`queue-master-fix` and a ready brief. Head SHAs compare case-insensitively.
+PRs at the same commit remain visible in
+the group but contribute only one head toward that threshold. One unaffected
+PR is the same shared baseline when a checkout-verified master job concluded
+`failure` for that test; a cancelled or other non-failure master log does not
+corroborate it. Test/import
 changes produce `pr-caused`. A singleton unaffected failure with an explicit
 test pass on master's current run produces
-`rerun-failed`. A green Vitest module summary with skipped or todo cases
+`rerun-failed`. The same singleton is `shared-baseline` when a master job
+whose conclusion is `failure` reports that test, including a qualification
+retry-flake verdict from that failed job. Matching text in a successful,
+timed-out, or neutral master job does not corroborate it. A suite-load
+failure for the same file on master leaves a named case unresolved even
+when another master job printed a green module line, and a named case
+failure blocks the green-module summary from proving the other cases in
+that file. A partial PR file list (`changedFiles` larger than the paths
+returned, or duplicate or blank paths) still counts a positive path match
+and withholds the negative match. `install-smoke.yml` and `perf-budget.yml`
+runs are not PR head evidence on events where an unpinned checkout cannot
+resolve to the head (`pull_request` and anything outside `push`, `schedule`
+and `workflow_dispatch`); a missing event stays in the set and fails toward
+unknown. `pr-topology.yml` is excluded from PR evidence on every event. A
+branch left with only those runs reads unknown (`no-head-verifiable-runs`).
+The same workflows' push, schedule and dispatch runs still count, including
+on master. Per-OS gate jobs that only check out unpinned and run
+`ci-os-gate.mjs` drop from evidence; a binding receipt, another step, or
+parseable output keeps the run unknown. A failed job whose log was dropped
+and that no sibling failure explains makes the run unknown, never fresh. A green Vitest module summary with skipped or todo cases
 proves the suite loaded but leaves individual case outcomes unknown without
-an explicit pass line for the case. Relative imports are followed
+an explicit pass line for the case. A PR that adds a nearer `tsconfig.json`
+or `jsconfig.json` along a suite's ancestor chain is `pr-caused` for that
+suite even when master has no file at that path. Relative imports are followed
 transitively from master (100-file cap) with bundler resolution: `.js`/`.jsx`
 specifiers map to `.ts`/`.tsx` sources, extensionless specifiers try file then
 directory `index`, `?raw`/`?url`/`?inline` queries and non-code files (`.css`,
@@ -836,8 +1012,15 @@ harness a test's own imports never see: each `vitest.config.*`/`vitest.workspace
 file whose literal `include` globs cover the suite (a config with none governs
 every suite), that config's import closure, its `setupFiles`/`globalSetup`
 entries and their closures, the nearest `tsconfig.json`/`jsconfig.json`
-walking up from the test file, and the dependency manifests (which also cover
-suites running without bare imports). A changed root Vitest config absent
+walking up from the test file (including paths absent on master, so a PR
+that adds a closer toolchain config is a harness change), and the dependency manifests (which also cover
+suites running without bare imports). CommonJS `require()` of a literal
+follows the same closure, preferring the literal path and then `.js`,
+`.json` and `.node`; a computed or unresolvable `require` withholds
+independence. A candidate that 404s before a lower-priority file resolves
+stays in the closure, so a PR that adds that higher-priority path counts
+as touching the failure. A later checkout in the same log clears earlier
+direct proof until a new receipt names the head. A changed root Vitest config absent
 from master has unknown collection scope. Any failure without another
 observed dependency change stays unattributed for that PR, withholding its
 evidence from flake reruns and shared-baseline corroboration. An unreadable governing config, an
@@ -849,17 +1032,19 @@ verbose per-test line (`✓ file > suite > test`) resolves only the named
 test, while the default reporter's green-module line (`✓ file (N tests)`)
 resolves any failure identity in that file because every test the module
 contains passed on that run. Other pass output does not establish a test
-pass. The scan caps open PRs, runs, and jobs
-at 100 each. A run or job listing supplies evidence only when its item count
-matches `total_count` and each item has a distinct, valid ID. Incomplete or
-capped listings leave that evidence unknown. Master reproduction remains an
-explicit step in the fix brief.
+pass. The scan caps open PRs and jobs at 100 each and pages workflow-run
+listings up to 500 runs (five 100-run pages), since scheduled ops runs can
+put hundreds on one quiet tip. A run or job listing supplies evidence only
+when its item count matches `total_count` and each item has a distinct,
+valid ID. Incomplete or capped listings leave that evidence unknown.
+Master reproduction remains an explicit step in the fix brief.
 
 Groups also come from master evidence alone. The observation groups
 above require an open PR to reproduce a failure, but master runs at
 the tip also carry scheduled and master-push workflows that never run
 on PR heads -- the companion smoke, custody, the daily perf-budget
-drift run, the weekly release-flow-metrics record -- plus suite breaks
+drift run, the six-hourly native broker gate, the weekly
+release-flow-metrics record -- plus suite breaks
 no open PR happens to hit. Each parsed master failure no open PR
 reproduced still emits a group: empty
 `prs`/`runs`/`unaffectedPrs`, `shared-baseline`, `queue-master-fix`,

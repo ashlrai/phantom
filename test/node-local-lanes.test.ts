@@ -3,7 +3,7 @@
  * caps merged into the node join advertisement, and the router only sending
  * omlx-work jobs to nodes whose measured pick reaches that tier.
  */
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -11,11 +11,13 @@ import type { spawnSync } from 'node:child_process';
 import { DriveNodes } from '../src/core/drive/nodes/index.js';
 import { emptyState, parseState, type NodesState, type NodesStore } from '../src/core/drive/nodes/state.js';
 import {
-  localLanePlan, probeLocalModelCaps, readLocalLaneConfig,
+  initLocalLaneConfig, localLaneConfigPath, localLaneInitHint, localLanePlan, OMLX_ENDPOINT_URL,
+  probeLocalModelCaps, probeOmlxEndpoint, readLocalLaneConfig,
   type LocalLaneProbeDeps,
 } from '../src/core/drive/nodes/local-model-caps.js';
 import { probeNodeLanes } from '../src/core/drive/nodes/worker.js';
 import { cmdNodeFleet } from '../src/cli/node-fleet.js';
+import { cmdNode } from '../src/cli/node.js';
 
 const GiB = 1024 ** 3;
 class MemoryStore implements NodesStore {
@@ -36,6 +38,12 @@ afterEach(() => rmSync(dir, { recursive: true, force: true }));
 const enable = { schemaVersion: 1, enabled: true };
 const headroom = (freePercent = 60, swapGb = 0, pressureLevel: 1 | 2 | 4 = 1) => () => ({ freePercent, swapGb, pressureLevel });
 const deps = (over = {}) => ({ configPath, totalBytes: () => 16 * GiB, platform: 'darwin', ...over });
+/** A fetch stub that rejects the way undici does when nothing listens on the
+ * port: TypeError('fetch failed') with the system error under .cause. */
+const refusedFetch = () => vi.fn(async () => {
+  throw Object.assign(new TypeError('fetch failed'),
+    { cause: Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:8000'), { code: 'ECONNREFUSED' }) });
+});
 const providerBinaryProbe = (available: readonly ('codex' | 'claude')[] = []) => {
   const home = join(dir, 'provider-home');
   const binaries = {
@@ -281,5 +289,213 @@ describe('standalone join advertises the planned local lane caps', () => {
     r = await joinOnce('n-clean-throw', deps({ headroom: () => { throw new Error('sysctl unavailable'); } }), 'build');
     expect(r.out['localLanes']).toBeUndefined();
     expect(r.store.state.nodes[0]!.caps).toEqual(['build']);
+  });
+});
+
+describe('localLaneInitHint names --init only when the file is absent', () => {
+  it('absent local-lanes.json gets the --init pointer; every other held case keeps the hand-edit reason', () => {
+    // Absent: --init writes the starter file outright, so the held line names it.
+    const absent = localLanePlan(deps({ configPath: join(dir, 'absent', 'local-lanes.json') }));
+    expect(absent.config).toBeNull();
+    expect(absent.configError).toBeNull();
+    expect(absent.plan.backoff).toBe('disabled');
+    expect(localLaneInitHint(absent)).toContain('phm node lanes --init');
+    // Present but disabled: --init reports exists and never flips the choice,
+    // so the reason's write-the-file instruction stays the only fix.
+    writeFileSync(configPath, JSON.stringify({ schemaVersion: 1, enabled: false }));
+    const disabled = localLanePlan(deps());
+    expect(disabled.config).toEqual({ enabled: false });
+    expect(disabled.plan.backoff).toBe('disabled');
+    expect(localLaneInitHint(disabled)).toBe('');
+    // Malformed: --init refuses to overwrite a file the user may be mid-edit on.
+    writeFileSync(configPath, 'not json');
+    const invalid = localLanePlan(deps());
+    expect(invalid.config).toBeNull();
+    expect(invalid.configError).not.toBeNull();
+    expect(invalid.plan.backoff).toBe('disabled');
+    expect(localLaneInitHint(invalid)).toBe('');
+    // Enabled and unheld: nothing to fix, no hint.
+    writeFileSync(configPath, JSON.stringify(enable));
+    const live = localLanePlan(deps({ headroom: headroom() }));
+    expect(live.plan.backoff).toBeNull();
+    expect(localLaneInitHint(live)).toBe('');
+  });
+
+  it('cmdNode lanes text appends the --init pointer exactly when --init could fix the hold', async () => {
+    const prior = process.env['ASHLR_HOME'];
+    process.env['ASHLR_HOME'] = join(dir, 'empty-home');
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    const capsLine = () => lines.filter(l => l.startsWith('caps:')).at(-1)!;
+    try {
+      expect(await cmdNode(['lanes'])).toBe(0);
+      expect(capsLine()).toContain('held:');
+      // Absent config on a platform oMLX can run on → 'disabled' → --init writes
+      // the starter file, so the held line names it. Off macOS the platform
+      // backoff wins instead and --init could not help, so no pointer.
+      expect(capsLine().includes('phm node lanes --init')).toBe(process.platform === 'darwin');
+      // A present-but-disabled file keeps the hand-edit reason with no --init
+      // on every platform (--init reports exists and never flips the choice).
+      mkdirSync(join(dir, 'empty-home'), { recursive: true });
+      writeFileSync(join(dir, 'empty-home', 'local-lanes.json'), JSON.stringify({ schemaVersion: 1, enabled: false }));
+      lines.length = 0;
+      expect(await cmdNode(['lanes'])).toBe(0);
+      expect(capsLine()).toContain('held:');
+      expect(capsLine()).not.toContain('--init');
+    } finally {
+      vi.restoreAllMocks();
+      if (prior === undefined) delete process.env['ASHLR_HOME']; else process.env['ASHLR_HOME'] = prior;
+    }
+  });
+});
+
+describe('phm node lanes --init writes the starter local-lanes.json', () => {
+  it('initLocalLaneConfig writes the minimal enable config and never clobbers', () => {
+    const target = join(dir, 'nested', 'local-lanes.json');
+    expect(initLocalLaneConfig({ configPath: target })).toEqual({ path: target, status: 'written', error: null });
+    // The written file is exactly the documented starter: enable, planner picks
+    // model and slots — and it parses clean through the same strict reader.
+    expect(JSON.parse(readFileSync(target, 'utf8'))).toEqual(enable);
+    expect(readLocalLaneConfig(target)).toEqual({ config: { enabled: true }, error: null });
+    // A second init reports exists and leaves the file byte-identical.
+    const before = readFileSync(target, 'utf8');
+    expect(initLocalLaneConfig({ configPath: target })).toEqual({ path: target, status: 'exists', error: null });
+    expect(readFileSync(target, 'utf8')).toBe(before);
+    // Even a malformed existing file is never overwritten — the user may be
+    // mid-edit; the plan surfaces its parse error instead.
+    const bad = join(dir, 'bad.json');
+    writeFileSync(bad, 'not json');
+    expect(initLocalLaneConfig({ configPath: bad }).status).toBe('exists');
+    expect(readFileSync(bad, 'utf8')).toBe('not json');
+  });
+
+  it('cmdNode lanes --init --json creates the config under ASHLR_HOME then plans it', async () => {
+    const prior = process.env['ASHLR_HOME'];
+    process.env['ASHLR_HOME'] = dir;
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      // The endpoint seam keeps the advertised-caps probe off the real
+      // loopback: an enabled plan would otherwise fetch 127.0.0.1:8000.
+      expect(await cmdNode(['lanes', '--init', '--json'], { localLanes: { endpoint: { fetch: refusedFetch() } } })).toBe(0);
+      const out = JSON.parse(lines.at(-1)!);
+      expect(out.command).toBe('lanes');
+      expect(out.configPath).toBe(localLaneConfigPath(dir));
+      expect(out.init).toEqual({ path: localLaneConfigPath(dir), status: 'written', error: null });
+      expect(out.config).toEqual({ enabled: true });
+      expect(existsSync(localLaneConfigPath(dir))).toBe(true);
+      // The plan now reads the written config (enabled) rather than absent.
+      expect(out.plan.enabled).toBe(true);
+    } finally {
+      vi.restoreAllMocks();
+      if (prior === undefined) delete process.env['ASHLR_HOME']; else process.env['ASHLR_HOME'] = prior;
+    }
+  });
+
+  it('cmdNode lanes --init on an existing config reports exists and still exits 0', async () => {
+    const prior = process.env['ASHLR_HOME'];
+    process.env['ASHLR_HOME'] = dir;
+    writeFileSync(localLaneConfigPath(dir), JSON.stringify({ schemaVersion: 1, enabled: false }));
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      expect(await cmdNode(['lanes', '--init', '--json'], { localLanes: { endpoint: { fetch: refusedFetch() } } })).toBe(0);
+      const out = JSON.parse(lines.at(-1)!);
+      expect(out.init.status).toBe('exists');
+      // The user's enabled:false survives — init never flips their choice.
+      expect(out.config).toEqual({ enabled: false });
+      expect(JSON.parse(readFileSync(localLaneConfigPath(dir), 'utf8'))).toEqual({ schemaVersion: 1, enabled: false });
+    } finally {
+      vi.restoreAllMocks();
+      if (prior === undefined) delete process.env['ASHLR_HOME']; else process.env['ASHLR_HOME'] = prior;
+    }
+  });
+
+  it('cmdNode lanes rejects unknown flags and a repeated --init as usage', async () => {
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      expect(await cmdNode(['lanes', '--bogus'])).toBe(2);
+      expect(await cmdNode(['lanes', '--init', '--init', '--json'])).toBe(2);
+      const usage = JSON.parse(lines.at(-1)!);
+      expect(usage.error.code).toBe('usage');
+      expect(usage.error.message).toContain('--init');
+    } finally { vi.restoreAllMocks(); }
+  });
+});
+
+describe('phm node lanes reports the oMLX endpoint verdict', () => {
+  const modelsFetch = (body: unknown, ok = true) => vi.fn(async () => ({ ok, json: async () => body }));
+
+  it('probeOmlxEndpoint: up only on an OpenAI models list; refused is down; the rest unknown', async () => {
+    const up = modelsFetch({ object: 'list', data: [{ id: 'qwen3-4b-instruct-2507-4bit' }] });
+    await expect(probeOmlxEndpoint({ fetch: up as unknown as typeof fetch })).resolves.toBe('up');
+    expect(up).toHaveBeenCalledWith(OMLX_ENDPOINT_URL, expect.objectContaining({ method: 'GET' }));
+    // A 200 that is not a models list is not an oMLX catalog answer.
+    await expect(probeOmlxEndpoint({ fetch: modelsFetch({ nope: true }) as unknown as typeof fetch })).resolves.toBe('unknown');
+    await expect(probeOmlxEndpoint({ fetch: modelsFetch({}, false) as unknown as typeof fetch })).resolves.toBe('unknown');
+    await expect(probeOmlxEndpoint({ fetch: refusedFetch() as unknown as typeof fetch })).resolves.toBe('down');
+    // A timeout or reset proves nothing either way — never a guessed verdict.
+    const timedOut = vi.fn(async () => { throw new Error('The operation timed out'); });
+    await expect(probeOmlxEndpoint({ fetch: timedOut as unknown as typeof fetch })).resolves.toBe('unknown');
+    const reset = vi.fn(async () => { throw Object.assign(new TypeError('fetch failed'), { cause: Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' }) }); });
+    await expect(probeOmlxEndpoint({ fetch: reset as unknown as typeof fetch })).resolves.toBe('unknown');
+  });
+
+  it('cmdNode lanes --json carries endpoint only when the plan advertises caps', async () => {
+    writeFileSync(configPath, JSON.stringify(enable));
+    const fetchMock = refusedFetch();
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      const laneDeps = deps({ headroom: headroom(), endpoint: { fetch: fetchMock as unknown as typeof fetch } });
+      expect(await cmdNode(['lanes', '--json'], { localLanes: laneDeps })).toBe(0);
+      const out = JSON.parse(lines.at(-1)!);
+      expect(out.plan.caps).toContain('omlx');
+      expect(out.endpoint).toBe('down');
+      expect(fetchMock).toHaveBeenCalledWith(OMLX_ENDPOINT_URL, expect.anything());
+    } finally { vi.restoreAllMocks(); }
+  });
+
+  it('cmdNode lanes text names a down endpoint and its fix next to the caps line', async () => {
+    writeFileSync(configPath, JSON.stringify(enable));
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      const laneDeps = deps({ headroom: headroom(), endpoint: { fetch: refusedFetch() as unknown as typeof fetch } });
+      expect(await cmdNode(['lanes'], { localLanes: laneDeps })).toBe(0);
+      const text = lines.join('\n');
+      expect(text).toContain('caps: omlx');
+      expect(text).toContain('endpoint: no oMLX server answered on 127.0.0.1:8000');
+      expect(text).toContain('omlx serve');
+    } finally { vi.restoreAllMocks(); }
+  });
+
+  it('cmdNode lanes reports endpoint up when the catalog answers', async () => {
+    writeFileSync(configPath, JSON.stringify(enable));
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      const laneDeps = deps({ headroom: headroom(), endpoint: { fetch: modelsFetch({ data: [] }) as unknown as typeof fetch } });
+      expect(await cmdNode(['lanes', '--json'], { localLanes: laneDeps })).toBe(0);
+      expect(JSON.parse(lines.at(-1)!).endpoint).toBe('up');
+    } finally { vi.restoreAllMocks(); }
+  });
+
+  it('cmdNode lanes skips the endpoint probe entirely when the plan advertises nothing', async () => {
+    // Absent config: the lane is held, so no caps and no endpoint field —
+    // and the fetch stub proves no loopback call was even attempted.
+    const fetchMock = vi.fn();
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      const laneDeps = deps({ headroom: headroom(), endpoint: { fetch: fetchMock as unknown as typeof fetch } });
+      expect(await cmdNode(['lanes', '--json'], { localLanes: laneDeps })).toBe(0);
+      const out = JSON.parse(lines.at(-1)!);
+      expect(out.plan.caps).toEqual([]);
+      expect(out.endpoint).toBeUndefined();
+      expect(fetchMock).not.toHaveBeenCalled();
+    } finally { vi.restoreAllMocks(); }
   });
 });

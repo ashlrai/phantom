@@ -55,6 +55,21 @@ test('repo depth counts each queued job once when ready.tsv repeats a READY row'
   expect(result.repos.find(row => row.repo === 'ashlrai/phantom')?.queueDepth).toBe(2);
 });
 
+test('managed repo queue depth counts lane-open and envelope-resolved ready rows', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'repos-depth-'));
+  try {
+    mkdirSync(join(dir, 'queue'), { recursive: true });
+    writeFileSync(join(dir, 'queue', 'ready.tsv'),
+      'RQ-OPEN\tphantom\t\twork\tprompts/open.md\n' +
+      'RQ-ENV\tphantom\tNOT-A-LANE\twork\tprompts/env.md\n');
+    writeFileSync(join(dir, 'queue', 'router-queue.md'),
+      '- READY RQ-ENV (preferred_lane=devin): spec\n');
+    const run: GitRunner = async () => ({ code: 0, stdout: '{"data":{}}', stderr: '', timedOut: false, truncated: false, missing: false });
+    const report = await listManagedRepos({ runsDir: dir, now: +now, run });
+    expect(report.repos.find(row => row.repo === 'ashlrai/phantom')?.queueDepth).toBe(2);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('the manager includes the effective stage for repos beyond the ecosystem seed list', () => {
   const enrolled = new Set(['ashlrai/local-only']);
   const active = Array.from({ length: 28 }, (_, i) => ({

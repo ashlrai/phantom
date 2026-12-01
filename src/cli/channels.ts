@@ -64,14 +64,15 @@ function cell(value: string | number | boolean | null | 'unknown'): string {
   return String(value);
 }
 
-function printStatusTable(rows: ChannelStatusRow[]): void {
+function printStatusTable(rows: ChannelStatusRow[], inboxTailTruncated = false): void {
   const head = ['channel', 'ready', 'credential', 'paired', 'received', 'pending', 'last seen'];
   const body = rows.map((row) => [
     row.kind,
     cell(row.ready),
     row.credential,
     cell(row.paired),
-    cell(row.received),
+    // A floor count reads "≥n" — never a complete total passed off as fact.
+    row.received !== 'unknown' && inboxTailTruncated ? `≥${row.received}` : cell(row.received),
     cell(row.pendingOutbound),
     cell(row.lastSeenAt),
   ]);
@@ -116,7 +117,8 @@ export async function cmdChannelsOverview(args: string[], reader?: ChannelsReade
     row.state === 'unknown' && row.reason ? `unknown: ${row.reason}` : STATE_WORDS[row.state],
     when(row.lastInboundAt, now),
     when(row.lastOutboundAt, now),
-    cell(row.messages24h),
+    // A floor count reads "≥n" — never a complete total passed off as fact.
+    row.messages24hFloor === true && typeof row.messages24h === 'number' ? `≥${row.messages24h}` : cell(row.messages24h),
     row.verifiedSenders === null ? '-' : cell(row.verifiedSenders),
     row.address ?? '-',
   ]);
@@ -139,8 +141,8 @@ async function cmdStatus(args: string[]): Promise<number> {
     console.log(JSON.stringify(status, null, 2));
     return 0;
   }
-  console.log(`inbox: ${status.inbox}  (counts from the bounded inbox tail)`);
-  printStatusTable(status.channels);
+  console.log(`inbox: ${status.inbox}  (${status.inboxTailTruncated === true ? 'bounded tail truncated — received counts are floors' : 'counts from the bounded inbox tail'})`);
+  printStatusTable(status.channels, status.inboxTailTruncated === true);
   return 0;
 }
 

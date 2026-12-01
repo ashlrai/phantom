@@ -1,13 +1,20 @@
 import { resolve } from 'node:path';
 import { runPrConflictResolution, type ConflictRunOptions } from '../core/fleet/pr-conflict-run.js';
+import { cmdFleetRecutCheck } from './fleet-recut-check.js';
+import type { PrRecutCheckDeps } from '../core/fleet/pr-recut-check.js';
 import { scrubSecrets } from '../core/util/scrub.js';
 
-const USAGE = 'Usage: phm pr resolve-conflicts [--repo owner/name] [--pr N] [--limit N] [--root dir] [--out dir] [--allowlist file] [--apply] [--json]';
+const RECUT_USAGE = 'Usage: phm pr recut-check <n> [--repo owner/name] [--json]';
+const USAGE = 'Usage: phm pr resolve-conflicts [--repo owner/name] [--pr N] [--limit N] [--root dir] [--out dir] [--allowlist file] [--apply] [--json]\n' + RECUT_USAGE;
 
 export async function cmdPr(args: string[], deps: {
-  run?: (options: ConflictRunOptions) => Promise<unknown>; stdout?: (text: string) => void;
+  run?: (options: ConflictRunOptions) => Promise<unknown>; stdout?: (text: string) => void; recut?: PrRecutCheckDeps;
 } = {}): Promise<number> {
   const out = deps.stdout ?? ((text: string) => { process.stdout.write(text); });
+  if (args[0] === 'recut-check') {
+    const emit = (text: string) => out(text + '\n');
+    return cmdFleetRecutCheck(args.slice(1), deps.recut, { usage: RECUT_USAGE, out: emit, err: emit });
+  }
   if (args.includes('--help') || args.includes('-h')) { out(USAGE + '\n'); return 0; }
   if (args[0] !== 'resolve-conflicts') { out(USAGE + '\n'); return 2; }
   const options: ConflictRunOptions = { apply: false, repo: 'ashlrai/phantom', limit: 500 };

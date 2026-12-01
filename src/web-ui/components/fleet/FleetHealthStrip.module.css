@@ -45,10 +45,24 @@
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
   background: var(--bg-surface);
+  transition:
+    background var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard);
+}
+
+.chip:hover {
+  background: var(--bg-hover);
+  border-color: var(--border-strong);
+}
+
+/* Attention states outrank hover: a held or low-credit lane keeps its tone. */
+.chip[data-low] {
+  border-color: var(--status-danger-solid, var(--status-danger-fg));
 }
 
 .chip[data-held] {
   border-color: var(--status-warning-solid);
+  background: var(--status-warning-bg);
 }
 
 .lane {
@@ -102,6 +116,7 @@
 .fill {
   display: block;
   height: 100%;
+  transition: width var(--duration-slow) var(--ease-decelerate);
   background: var(--status-success-fg);
 }
 

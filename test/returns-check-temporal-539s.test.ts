@@ -14,7 +14,7 @@ it('requires current ledger receipts despite merged-at-head GitHub evidence', as
     const path = join(root, 'coordination.jsonl');
     vi.stubEnv('PHANTOM_FLEET_LEDGER_PATH', path);
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
-    const gh = vi.fn(async () => JSON.stringify({ merged: true, head: { sha: 'abc1234abcdef' } }));
+    const gh = vi.fn(async () => JSON.stringify({ merged: true, head: { sha: 'abc1234abcdef000000000000000000000000000' } }));
     const seed = (at: number, pr: number) => {
       const options = { path, now: at };
       const claim = claimFleetWork({ repo: 'fake/repo', task: `task ${pr}`, agent: 'fake-agent' }, options);

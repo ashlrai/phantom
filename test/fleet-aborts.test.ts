@@ -9,7 +9,7 @@ import {
   summarizeFleetAborts,
 } from '../src/cli/fleet-aborts.js';
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); });
 
 const NOW = Date.parse('2026-11-04T09:50:00Z'); // 04:50 at -0500
 const row = (ts: string, cls: string, lane = 'codex') => JSON.stringify({ ts, class: cls, lane, secret: 'do-not-print' });
@@ -110,6 +110,15 @@ describe('ashlr fleet aborts', () => {
     const { code, lines } = await run(jsonl(row('2026-11-04T04:49:00-0500', 'pr')), []);
     expect(code).toBe(0);
     expect(lines).toEqual(['No aborts in the last 2 hours.']);
+  });
+
+  it('reads the jobs ledger under ASHLR_RUNS_DIR when it names an absolute runs root', async () => {
+    const override = join(homedir(), 'runs-override');
+    vi.stubEnv('ASHLR_RUNS_DIR', override);
+    const reader = vi.fn(async (_path: string) => FIXTURE);
+    vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    expect(await cmdFleetAborts(['--json'], reader, () => NOW)).toBe(1);
+    expect(reader).toHaveBeenCalledExactlyOnceWith(join(override, 'metrics', 'jobs.jsonl'));
   });
 
   it('exits 2 without echoing the error when the ledger cannot be read, and rejects bad args', async () => {
