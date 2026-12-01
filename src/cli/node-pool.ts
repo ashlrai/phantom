@@ -8,7 +8,7 @@ import { callPool, configurePool, readPoolConfig, serveNodeRpc, type NodeRpcRequ
 import { callNodeSsh, sshApprovalStep, validSshHost } from '../core/drive/nodes/ssh.js';
 import { probeNodeLanes, runNodeWorker } from '../core/drive/nodes/worker.js';
 import { installedAgentClis } from '../core/drive/nodes/provider-binary.js';
-import { poolJoinReadinessNote } from '../core/drive/nodes/pool-readiness.js';
+import { poolJoinCapsHint, poolJoinCapsNote, poolJoinReadinessNote } from '../core/drive/nodes/pool-readiness.js';
 
 export function hasNodePool(): boolean { return existsSync(join(ashlrHome(), 'node-pool', 'config.json')); }
 
@@ -192,9 +192,17 @@ export async function cmdNodePool(verb: string, args: string[], deps: { installe
         // the probe-release warning uses, so first-run operators are not left
         // reading bare `ready: false` with empty lanes or a held capacity.
         const readiness = poolJoinReadinessNote(lanes, capacity, { installedClis: installed, nodeId: config.node });
+        // The capsHint/capsNote pair is the standalone join's installedClis
+        // story on the pool path: a join that advertised lanes still leaves
+        // installed community CLIs unadvertised, and the explicit re-join
+        // that keeps the probed lanes while adding them is the only way to
+        // claim them — --caps replaces the whole advertisement pool-side.
+        const capsHint = poolJoinCapsHint(lanes, installed);
+        const capsNote = poolJoinCapsNote(lanes, installed, { nodeId: config.node, slots: capacity.slots });
         const notes = [
           ...(released ? [] : ['the probe session was not released; it expires within about 30 seconds — a worker started now may report node-already-live once']),
           ...(readiness === undefined ? [] : [readiness]),
+          ...(capsNote === undefined ? [] : [capsNote]),
           // First enrollment is the moment the runner question exists: `next`
           // prints a placeholder path, so name where the reviewed wrapper
           // comes from instead of leaving the command unrunnable.
@@ -205,6 +213,11 @@ export async function cmdNodePool(verb: string, args: string[], deps: { installe
           // Same field name and meaning as the standalone join's reply:
           // installed agent CLIs --caps can advertise, never advertised lanes.
           ...(installed.length ? { installedClis: installed } : {}),
+          // Same field name as the standalone join's capsHint — here the
+          // value is the full probed lane set plus the installed CLIs,
+          // because the pool-side join takes --caps verbatim and re-derives
+          // no local-model or version caps the way the standalone join does.
+          ...(capsHint === null ? {} : { capsHint }),
           ...(notes.length ? { note: notes.join(' ') } : {}),
           next: 'phm node worker --runner /absolute/host-owned-runner --json', ...result.result });
         return 0;
