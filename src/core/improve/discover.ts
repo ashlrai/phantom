@@ -3723,6 +3723,7 @@ import { landingsBacklogItems } from './landings-backlog.js';
 import { gitContentionBacklogItems } from './git-contention-backlog.js';
 import { guardianRepairBacklogItems } from './guardian-repair-backlog.js';
 import { jobLatencyBacklogItems } from './job-latency-backlog.js';
+import { sessionLeaseBacklogItems } from './session-lease-backlog.js';
 import { jobReissueBacklogItems } from './job-reissue-backlog.js';
 import { shadowRouteBacklogItems } from './shadow-route-backlog.js';
 import { feedbackSubmissionsBacklogItems } from './feedback-submissions-backlog.js';
@@ -6213,6 +6214,26 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // items since the phases describe this install's dispatch, checkout,
   // model, publish, CI and merge path and carry no repo column.
   await feed('jobLatencyBacklogItems', () => jobLatencyBacklogItems({ repo }));
+
+  // Session-pool lease loss: the fleet.session-pool.v1 rows
+  // `phm fleet session run --runner` appends to metrics/jobs.jsonl —
+  // session lifecycle events whose finish outcome is 'completed' or
+  // 'lease-expiry', the latter recorded only when the pool ends with a
+  // task still in flight (abort or held stop, lost claim lease, task
+  // timeout, refused completion, executor error) and the claim
+  // requeues at expiry. The router outcome fold excludes these rows
+  // from outcome attribution and slot-yield/lane-adapt/outcome-metrics
+  // read them for their own metrics, but no fold turned recurring
+  // mid-task lease loss into work — requeue churn and duplicated-work
+  // risk stayed telemetry in a file nobody opened. The fleet cell
+  // emits only at the recurring bars of expiry finishes across
+  // distinct UTC days holding a material share of recorded finishes,
+  // a per-job cell emits when one logical job (`ready:<job>:<attempt>`
+  // normalized) lease-expired at its own recurrence bars, truncated
+  // tails are stated as lower bounds, and only the fleet's own
+  // repository inherits the items since the rows describe this
+  // install's node-pool session machinery and carry no repo column.
+  await feed('sessionLeaseBacklogItems', () => sessionLeaseBacklogItems({ repo }));
 
   // Job-reissue audit ledger: the {at, from, to, lane, tier, file} rows
   // reissueJob appends to queue/job-reissues.jsonl under the fleet runs

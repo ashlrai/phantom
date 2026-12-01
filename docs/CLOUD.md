@@ -1771,7 +1771,7 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   recut-loop, judge-verdicts, disk-pressure, devin-autoland, host-load,
   audit-trail, desktop-console, fleet-self-tick, repair-handoff,
   catalog-refresh, mcp-gateway, routines, rate-limit, queue-visit,
-  devin-review, custody, launch-cost, knowledge-outcome, knowledge-serve, playbook-outcome, landed-close, live-config, delivery-receipts, postrun, git-contention, job-latency, job-reissue, route-shadow, producer-maintenance, session-handoff, disk-maintenance, self-tick-log and batch-tuning items carry priority 3;
+  devin-review, custody, launch-cost, knowledge-outcome, knowledge-serve, playbook-outcome, landed-close, live-config, delivery-receipts, postrun, git-contention, job-latency, job-reissue, route-shadow, producer-maintenance, session-handoff, session-lease, disk-maintenance, self-tick-log and batch-tuning items carry priority 3;
   fleet items name the fleet repo label in the prompt, nightly items keep the
   proposal's advisory framing and name the evidence record ids to
   inspect, policy items keep the suggestion's advisory framing and name
@@ -2135,6 +2135,29 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   and mean wait, with the same owner-side no-change escape, and emit
   only for the fleet's own repository since the phases describe this
   install's job lifecycle and carry no repository column —
+  and the session-pool lease-loss cells, the fleet.session-pool.v1
+  lifecycle rows `phm fleet session run --runner` appends to
+  metrics/jobs.jsonl whose finish outcome 'lease-expiry' records a
+  pool ending with a task still in flight — abort or held stop, lost
+  claim lease, task timeout, refused completion or executor error —
+  after which the claim requeues at expiry and the work can run twice
+  (the rows the router outcome fold excludes from attribution and
+  slot-yield, lane-adapt and outcome-metrics read only for their own
+  metrics — recurring mid-task lease loss never became work). A pool
+  cell becomes an item at the recurring bars of expiry finishes
+  across distinct UTC days holding a material share of recorded
+  finishes, a per-job cell at the same job's own recurrence bars
+  (`ready:<job>:<attempt>` normalized to the logical job — a poison
+  pill whose attempts keep dying unresolved), quoting recorded
+  sessions, launches, finishes and expiry counts with truncated
+  tails stated as lower bounds, keeping the find-which-pool-path-
+  ended-the-task-unresolved framing — session-pool policy and
+  fencing, host rpc verbs, node claim leases or the session runner
+  this repository owns versus host sleep, pinned contrib/mac
+  machinery or node hardware only the owner can fix — with the same
+  owner-side no-change escape, and emitting only for the fleet's own
+  repository since the rows describe this install's node-pool
+  session machinery and carry no repository column —
   and the fleet scorecard history journal's sustained week-over-week
   regressions, the ScorecardSnapshotRecord lines appendScorecardSnapshot
   writes to ~/.ashlr/scorecard-history/<YYYY-MM>.jsonl — one '7d' and
