@@ -300,6 +300,26 @@ export interface RouterWeightEvidence {
    */
   node_outcomes_known: number;
   node_verdicts: { verdict: string; jobs: number }[] | null;
+  /**
+   * Group outcomes (the known cohort) carrying the fleet's recorded
+   * claude-recovery spawn link — jobs.jsonl `claude_recovery` rows
+   * joined as `recovery_parent`/`recovery_reason` on the spawned
+   * `-CR1` child and `spawned_recovery`/`spawned_recovery_child` on
+   * the parent: the dispatcher's measured exit-1/empty respawn
+   * verdict. `recovery_children_known` counts the cohort's recovery
+   * children — retries whose merge evidence rests on a second
+   * attempt, so a group's held-merge rate built partly on respawns
+   * reads differently than one built on first attempts —
+   * `recovery_reasons` tallies the recorded spawn causes over the
+   * same children, most jobs first, and `spawned_recovery_known`
+   * counts the cohort's parents that provably earned a respawn.
+   * Advisory provenance like every other evidence field, never
+   * weight input. All stay 0 or null when no outcome recorded a
+   * spawn link — never zero-filled.
+   */
+  recovery_children_known: number;
+  recovery_reasons: { reason: string; jobs: number }[] | null;
+  spawned_recovery_known: number;
 }
 
 export interface RouterWeightProposalOptions {
@@ -675,6 +695,9 @@ interface WeightEvidenceTally {
   repoLabels: Map<string, number>;
   nodeOutcomes: number;
   nodeVerdicts: Map<string, number>;
+  recoveryChildren: number;
+  recoveryReasons: Map<string, number>;
+  spawnedRecoveries: number;
 }
 
 const freshTally = (): WeightEvidenceTally => ({
@@ -701,6 +724,7 @@ const freshTally = (): WeightEvidenceTally => ({
   mergeQueueCheckFailures: 0, mergeQueueConflicts: 0, mergeQueueRetries: 0,
   mergeQueueRecuts: 0, repos: 0, repoLabels: new Map(),
   nodeOutcomes: 0, nodeVerdicts: new Map(),
+  recoveryChildren: 0, recoveryReasons: new Map(), spawnedRecoveries: 0,
 });
 
 /** Top recorded lane-hint blocking codes kept per group, most jobs first. */
@@ -729,6 +753,8 @@ const MAX_POOL_KINDS = 8;
 const MAX_REPOS = 8;
 /** Top recorded node-runner verdict words kept per group and in the unknown cohort, most jobs first. */
 const MAX_NODE_VERDICTS = 8;
+/** Top recorded claude-recovery spawn reasons kept per group, most jobs first. */
+const MAX_RECOVERY_REASONS = 8;
 /** Top recorded cross-review verdict words kept in the unknown cohort, most jobs first. */
 const MAX_CROSS_REVIEW_VERDICTS = 8;
 
@@ -798,6 +824,9 @@ const evidenceOf = (t: WeightEvidenceTally): RouterWeightEvidence => ({
   repos: t.repos === 0 ? null : topJobs(t.repoLabels, 'repo', MAX_REPOS),
   node_outcomes_known: t.nodeOutcomes,
   node_verdicts: t.nodeOutcomes === 0 ? null : topJobs(t.nodeVerdicts, 'verdict', MAX_NODE_VERDICTS),
+  recovery_children_known: t.recoveryChildren,
+  recovery_reasons: t.recoveryChildren === 0 ? null : topJobs(t.recoveryReasons, 'reason', MAX_RECOVERY_REASONS),
+  spawned_recovery_known: t.spawnedRecoveries,
 });
 
 /**
@@ -810,7 +839,7 @@ const evidenceOf = (t: WeightEvidenceTally): RouterWeightEvidence => ({
  * wait, pass^k, dispatch lane
  * overrides, lane-hint blocking codes, session-handoff advisories,
  * provider-wall lane holds, slot-throttle detections, node-runner
- * execution verdicts, merge-queue
+ * execution verdicts, claude-recovery spawn links, merge-queue
  * friction and the recorded repo mix)
  * as advisory evidence over
  * the same known cohort. Recorded lane-hint blocking codes
@@ -1151,6 +1180,18 @@ export function proposeRouterWeights(outcomes: readonly RouterOutcome[], opts: R
       t.nodeOutcomes++;
       t.nodeVerdicts.set(o.node_outcome, (t.nodeVerdicts.get(o.node_outcome) ?? 0) + 1);
     }
+    // The claude-recovery join is attempt provenance like the other
+    // evidence fields: the spawned child's recovery_parent/reason
+    // tallies the respawn mix, and the parent's spawned_recovery
+    // marker counts jobs that provably earned a respawn — advisory
+    // context, never the weight.
+    if (o.recovery_parent !== null) {
+      t.recoveryChildren++;
+      if (o.recovery_reason !== null) {
+        t.recoveryReasons.set(o.recovery_reason, (t.recoveryReasons.get(o.recovery_reason) ?? 0) + 1);
+      }
+    }
+    if (o.spawned_recovery === true) t.spawnedRecoveries++;
     if (o.merge_queue !== null) {
       t.mergeQueue++;
       if (o.merge_queue.blocked_reasons.length > 0) {

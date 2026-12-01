@@ -119,6 +119,12 @@ function evidenceSuffix(e: RouterWeightEvidence): string {
       (e.node_verdicts !== null && e.node_verdicts.length > 0
         ? `(${e.node_verdicts.map(r => `${r.verdict}:${r.jobs}`).join(',')})` : ''));
   }
+  if (e.recovery_children_known > 0) {
+    parts.push(`recovery_children=${e.recovery_children_known}` +
+      (e.recovery_reasons !== null && e.recovery_reasons.length > 0
+        ? `(${e.recovery_reasons.map(r => `${r.reason}:${r.jobs}`).join(',')})` : ''));
+  }
+  if (e.spawned_recovery_known > 0) parts.push(`spawned_recovery=${e.spawned_recovery_known}`);
   if (e.merge_queue_known > 0) {
     parts.push(`merge_queue=${e.merge_queue_known}` +
       (e.merge_queue_blocked_reasons !== null && e.merge_queue_blocked_reasons.length > 0

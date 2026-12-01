@@ -153,7 +153,25 @@ import { parseLedgerTs } from '../metrics/loop.js';
 // class, and a `kind` outside the vocabulary skips the row entirely,
 // never recorded raw. All three stay null when no pool row named the
 // job: the retained window recorded no throttle detection, which is
-// unknown, not "no throttle ever".
+// unknown, not "no throttle ever". jobs.jsonl `claude_recovery` rows —
+// dispatchd's exit-1-empty respawn receipts, appended through the
+// same `metric()` path when `claude_recoveries()` finds two fresh
+// exit-1/empty claude finishes on distinct attempts of one parent job
+// and the dispatcher spawns the `-CR1` recovery child — fold as
+// recovery_parent/recovery_reason on the spawned child and
+// spawned_recovery/spawned_recovery_child on the parent: the fleet's
+// recorded verdict that a job's claude-lane attempts produced the
+// measured failure pattern twice and earned a respawn. Like the
+// market and pool evidence it is attempt-family evidence, not a
+// launch or terminal verdict: it competes with nothing, the newest
+// recognized row replaces the pair wholesale, and every other event
+// leaves it alone. The row's `job` field names the child, so the
+// link joins the child's outcome while the parent side marks only
+// parents the retained window already resolved — a recovery row
+// never mints an outcome for a job the window dropped. The receipt's
+// `line`/`source` payloads (the raw queue line and prompt path),
+// its `done` spawn flag and its `evidence` finish receipts never
+// join outcome evidence.
 // `merge_queue` joins a fifth bounded ledger, <runs>/metrics/merge-events.jsonl:
 // the fleet merge-latency observation journal (repo+pr keyed rows the
 // host merge observer and `phm fleet merge-retry` append — opened,
@@ -958,6 +976,53 @@ export interface RouterOutcome {
   node_id: string | null;
   node_pack: string | null;
   /**
+   * The fleet's recorded claude-recovery spawn link for the job — a
+   * jobs.jsonl `claude_recovery` row (the contrib/mac/dispatchd.py
+   * producer's exit-1-empty respawn receipt, appended through
+   * `metric()` when `claude_recoveries()` finds two fresh
+   * exit-1/empty claude finishes on distinct attempts of one parent
+   * job and the dispatcher spawns the `-CR1` recovery child). The
+   * row's `job` field names the recovery CHILD, so
+   * `recovery_parent` joins the row's `parent_job` — the job this
+   * outcome retries — in the bounded job-id shape
+   * `defer_repeat_of`/`noop_repeat_of` use, and `recovery_reason`
+   * its `reason` label in the bounded identifier-label shape
+   * failure_class and skip_reason keep (a malformed value drops to
+   * null without discarding the recorded link, never recorded raw).
+   * The row counts only on the `claude_recovery` event name across
+   * the `event`/`type`/`kind` alias set, case-folded like the
+   * sibling verdict folds; a `parent_job` outside the id shape or
+   * equal to the row's own job skips the row entirely. The receipt
+   * is spawn-time evidence, not a launch or terminal verdict: it
+   * competes with nothing, the newest recognized row replaces the
+   * pair wholesale, and every other event leaves it alone. The
+   * row's `line` and `source` payloads (the raw queue line and
+   * prompt path), its `done` flag and its `evidence` finish
+   * receipts never join — unknown stays unknown. Both stay null
+   * when no recovery row named the job as a child: the retained
+   * window recorded no respawn of it, which is unknown, not "never
+   * retried".
+   */
+  recovery_parent: string | null;
+  recovery_reason: string | null;
+  /**
+   * The parent side of the same claude_recovery join:
+   * `spawned_recovery === true` when a recognized spawn receipt
+   * named this job's `parent_job` — the fleet's recorded verdict
+   * that the job's claude-lane attempts produced the measured
+   * exit-1/empty pattern twice and earned a respawn — and
+   * `spawned_recovery_child` joins the spawned child's job id in
+   * the same bounded shape, so the retry pair reads both ways from
+   * the outcome set alone. The marker lands only on parents the
+   * retained window already resolved — a recovery row never mints
+   * an outcome for a job the window dropped, the same side-ledger
+   * rule every observation join keeps. Both stay null when no
+   * spawn receipt named the job: the retained window recorded no
+   * respawn of it, which is unknown, not "no recovery ever needed".
+   */
+  spawned_recovery: boolean | null;
+  spawned_recovery_child: string | null;
+  /**
    * The job's recorded merge-queue evidence — the merge-events.jsonl
    * observations for the job's standing PR claim
    * (`owner/repo#n`, the same prKey the authority revert join uses),
@@ -1714,6 +1779,21 @@ const memFreePct = (v: unknown): number | null => {
   return n !== null && n <= 100 ? n : null;
 };
 
+/**
+ * The claude-recovery spawn receipt's event name — dispatchd's
+ * `metric(dict(event='claude_recovery', parent_job=…, job=child, …))`
+ * row. The row's `job` field names the spawned `-CR1` child and
+ * `parent_job` the job it retries; `reason` is the producer's
+ * recorded spawn cause (`claude_exit_1_empty_repeated` today),
+ * joined only in the bounded identifier-label shape so a producer
+ * vocabulary addition degrades to bounded evidence, never a guessed
+ * family. `line`, `source`, `done` and `evidence` are spawn payload
+ * and measurement detail the outcome fold never reads.
+ */
+const CLAUDE_RECOVERY_EVENT = 'claude_recovery';
+/** Bounded job-id shape for the recovery link fields — the same alphabet defer_repeat_of/noop_repeat_of accept. */
+const RECOVERY_JOB_ID = DEFER_REPEAT_OF;
+
 // Revert evidence uses the same field vocabulary the fleet ledger readers
 // already honor: event names (event/type/kind), terminal state fields
 // (phase/state/outcome/status/result/conclusion) and the reverted_at /
@@ -2106,6 +2186,9 @@ function foldRouterOutcomesWithCiCoverage(
   }[] = [];
   let unattached = 0;
   let sessionRows = 0;
+  // claude_recovery spawn links awaiting their parent side: parent job
+  // id -> spawned child job id, newest recognized row per parent.
+  const recoverySpawns = new Map<string, string>();
   for (const r of rows) {
     const u = prUrl(r);
     const claimant = claimantFor(r, u);
@@ -2137,6 +2220,8 @@ function foldRouterOutcomesWithCiCoverage(
       provider_wall_trigger: null, provider_wall_pattern: null, provider_wall_lane: null,
       pool_kind: null, pool_mem_free_pct: null, pool_swap_gb: null,
       node_outcome: null, node_id: null, node_pack: null,
+      recovery_parent: null, recovery_reason: null,
+      spawned_recovery: null, spawned_recovery_child: null,
       merge_queue: null, cross_review: null, review_load: null,
       launch_cost_status: null, launch_peak_processes: null, launch_mean_cpu_pct: null, launch_peak_cpu_pct: null,
       passk: null,
@@ -2436,7 +2521,44 @@ function foldRouterOutcomesWithCiCoverage(
         o.node_pack = pack !== null && NODE_RUNNER_ID.test(pack) ? pack : null;
       }
     }
+    // The claude-recovery spawn receipt is the fleet's recorded
+    // exit-1-empty respawn link — attempt-family evidence like the
+    // market and pool joins, not a launch or merge decision, so it
+    // competes with nothing: the newest recognized row replaces the
+    // pair wholesale and every other event leaves it alone. The row
+    // counts only on the claude_recovery event name (the
+    // event|type|kind alias set, case-folded like the sibling
+    // verdict folds) with a parent_job inside the bounded job-id
+    // shape and distinct from the row's own job — the row's `job`
+    // field names the recovery child the producer spawned, so the
+    // pair joins the child's outcome while the parent side collects
+    // into recoverySpawns for the post-loop pass, which marks only
+    // parents the retained window already resolved. The reason
+    // joins independently in the bounded identifier-label shape — a
+    // malformed value drops to null rather than skipping the
+    // recorded link, the same tolerance failure_class and
+    // skip_reason keep — and the row's `line`/`source`/`done`/
+    // `evidence` payloads never join, the ledger's own rule that
+    // receipt bodies stay out of outcome evidence.
+    if (str(r, ...EVENT_NAME_KEYS)?.toLowerCase() === CLAUDE_RECOVERY_EVENT) {
+      const parent = str(r, 'parent_job');
+      if (parent !== null && parent !== j && RECOVERY_JOB_ID.test(parent)) {
+        const reason = str(r, 'reason');
+        o.recovery_parent = parent;
+        o.recovery_reason = reason !== null && LEDGER_LABEL.test(reason) ? reason : null;
+        recoverySpawns.set(parent, j);
+      }
+    }
     outcomes.set(j, o);
+  }
+  // The parent side of each recorded claude_recovery spawn: mark only
+  // parents the retained window already holds an outcome for — a
+  // recovery row never mints an outcome for a job the window dropped.
+  for (const [parent, child] of recoverySpawns) {
+    const outcome = outcomes.get(parent);
+    if (outcome === undefined) continue;
+    outcome.spawned_recovery = true;
+    outcome.spawned_recovery_child = child;
   }
   const matchesStandingPr = (job: string, pr: string | null): boolean => {
     const verdictPr = verdictPrKeys.get(job);
