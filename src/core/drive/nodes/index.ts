@@ -81,6 +81,13 @@ export interface WithdrawOutcome {
   state: 'withdrawn' | 'held' | 'completed' | 'absent';
   /** Accepted node result reference, only for `completed`. */
   result?: string;
+  /** Node whose live claim still owns a `held` job — the same `claimedBy`
+   * `jobOutcome` reports for a running claim. Present only for `held`. */
+  claimedBy?: string;
+  /** That claim's lease expiry (witness-clock ms): the moment `held` becomes
+   * withdrawable, matching the `expiresAt` `heldClaims` and `leave`'s fenced
+   * list carry. Present only for `held`. */
+  expiresAt?: number;
 }
 
 /** Read-only per-job outcome inside one owner scope. `absent` covers both an
@@ -611,7 +618,12 @@ export class DriveNodes implements QueueV1 {
       // would still honor; fencing it would strand the holder's in-flight
       // work and lose its completion.
       if (job.state === 'running' && stored && stored.expiresAt > now && this.liveNode(state, stored, now) &&
-          this.claimAuthority(state, now, stored.leaderToken) !== null) return { state: 'held' as const };
+          this.claimAuthority(state, now, stored.leaderToken) !== null) {
+        // held names the claim it refused to fence: the node holding it and the
+        // lease expiry that makes a later withdraw succeed, so the owner reads
+        // "retry after T" instead of a bare held that never says when.
+        return { state: 'held' as const, claimedBy: stored.nodeId, expiresAt: stored.expiresAt };
+      }
       const token = nextToken(state);
       job.claim = { nodeId: WITHDRAWN_RESULT, session: token, jobId, token, leaderToken: token, expiresAt: now };
       job.state = 'completed';
