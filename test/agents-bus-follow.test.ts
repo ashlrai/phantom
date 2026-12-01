@@ -215,6 +215,58 @@ it('maps injected page statuses honestly: retryable pauses, unavailable and inva
   expect(calls).toBeGreaterThanOrEqual(2);
 });
 
+it('ends replied on the first page that emits the awaited reply', async () => {
+  const options = setup();
+  register(options, 'atlas', 'nova');
+  // Mail that does not cite the awaited id stays filtered out of the wait.
+  await sendDirectMessage({ from: 'atlas', to: 'nova', text: 'unrelated', id: 'dm-other' }, options);
+  // The reply cites req-1 through its own inReplyTo — the citation the
+  // untilReply wait is bounded on.
+  await sendDirectMessage({ from: 'atlas', to: 'nova', text: 'the answer', id: 'reply-1', replyTo: 'req-1' }, options);
+  const { records, pending } = follow({ agent: 'nova', untilReply: true, inReplyTo: 'req-1' }, {}, options);
+  const result = await pending;
+  expect(result.status).toBe('replied');
+  expect(result.delivered).toBe(1);
+  expect(messages(records).map(row => row.envelope.id)).toEqual(['reply-1']);
+  // A replied stream still ends on a checkpoint so the resume cursor is on the wire.
+  expect(records.at(-1)).toMatchObject({ type: 'checkpoint' });
+});
+
+it('ends replied when the awaited reply lands after the stream starts', async () => {
+  const options = setup();
+  register(options, 'atlas', 'nova');
+  const { records, pending } = follow({ agent: 'nova', untilReply: true, inReplyTo: 'req-1' }, {}, options);
+  // The reply arrives on a later poll; the frozen deadline clock never
+  // expires, so only the untilReply early-exit can end this stream.
+  await sendDirectMessage({ from: 'atlas', to: 'nova', text: 'late answer', id: 'reply-late', replyTo: 'req-1' }, options);
+  const result = await pending;
+  expect(result.status).toBe('replied');
+  expect(messages(records).map(row => row.envelope.id)).toEqual(['reply-late']);
+});
+
+it('expires the untilReply wait when no reply arrives in the window', async () => {
+  const options = setup();
+  register(options, 'atlas', 'nova');
+  await sendDirectMessage({ from: 'atlas', to: 'nova', text: 'no citation', id: 'dm-1' }, options);
+  const { records, pending, expire } = follow({ agent: 'nova', untilReply: true, inReplyTo: 'req-9' }, {}, options);
+  expire();
+  const result = await pending;
+  expect(result.status).toBe('expired');
+  expect(result.delivered).toBe(0);
+  expect(messages(records)).toHaveLength(0);
+});
+
+it('refuses untilReply without inReplyTo as invalid', async () => {
+  const options = setup();
+  register(options, 'nova');
+  const bad = follow({ agent: 'nova', untilReply: true }, {}, options);
+  bad.expire();
+  expect((await bad.pending).status).toBe('invalid');
+  expect(validAgentBusFollowRequest({ agent: 'nova', durationMs: 1000, untilReply: true })).toBe(false);
+  expect(validAgentBusFollowRequest({ agent: 'nova', durationMs: 1000, untilReply: true, inReplyTo: 'req-1' })).toBe(true);
+  expect(validAgentBusFollowRequest({ agent: 'nova', durationMs: 1000, untilReply: false })).toBe(true);
+});
+
 /** Bulk-seeds a valid private store; per-row appends are too slow for >100 rows. */
 function seedInbox(root: string, rows: BusInboxReceipt[]): void {
   mkdirSync(join(root, 'bus-inbox'), { recursive: true, mode: 0o700 });
@@ -308,6 +360,30 @@ describe('agents bus follow CLI', () => {
   it('reports unknown-agent with exit 1', async () => {
     const options = cliSetup();
     const { code } = await cli(['follow', 'ghost', '--json', '--duration-ms', '100', '--root', options.root!]);
+    expect(code).toBe(1);
+  });
+
+  it('--until-reply requires --in-reply-to and exits 0 on the awaited reply', async () => {
+    const options = cliSetup();
+    register(options, 'atlas', 'nova');
+    await sendDirectMessage({ from: 'atlas', to: 'nova', text: 'the answer', id: 'reply-cli', replyTo: 'req-cli' }, options);
+    // untilReply without inReplyTo is a meaningless wait — invalid, exit 2.
+    expect((await cli(['follow', 'nova', '--json', '--duration-ms', '5000', '--until-reply',
+      '--root', options.root!])).code).toBe(2);
+    // The reply is already retained, so the bounded wait ends on it — exit 0.
+    const { code, out } = await cli(['follow', 'nova', '--json', '--duration-ms', '30000', '--interval-ms', '100',
+      '--until-reply', '--in-reply-to', 'req-cli', '--root', options.root!]);
+    expect(code).toBe(0);
+    const lines = out.join('\n').trim().split('\n').filter(Boolean).map(line => JSON.parse(line));
+    expect(lines.find(record => record.type === 'message')?.envelope.id).toBe('reply-cli');
+    expect(lines.at(-1)).toMatchObject({ type: 'checkpoint' });
+  });
+
+  it('--until-reply exits 1 when no reply arrives inside the window', async () => {
+    const options = cliSetup();
+    register(options, 'nova');
+    const { code } = await cli(['follow', 'nova', '--json', '--duration-ms', '300', '--interval-ms', '100',
+      '--until-reply', '--in-reply-to', 'req-none', '--root', options.root!]);
     expect(code).toBe(1);
   });
 });
