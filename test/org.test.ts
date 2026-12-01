@@ -910,9 +910,16 @@ describe('cmdOrg', () => {
     expect(await cmdOrg(['show', '--file', missing, '--json'])).toBe(1);
     expect(popped()).toMatchObject({ schema: 'org.error.v1', command: 'show',
       error: { code: 'rejected', message: expect.stringContaining('No org file') } });
-    // An unreadable queue file is operational, not a refusal (exit 1, error).
-    expect(await cmdOrg(['plan', '--file', 'docs/examples/org.toml', '--queue', join(home, 'nope.json'), '--json'])).toBe(1);
-    expect(popped()).toMatchObject({ schema: 'org.error.v1', command: 'plan', error: { code: 'error' } });
+    // An unreadable queue file is operational, not a refusal (exit 1, error) —
+    // and the message names the flag the operator passed, never the raw fs
+    // error text. A missing path and a directory fail the same way.
+    for (const queue of [join(home, 'nope.json'), home]) {
+      expect(await cmdOrg(['plan', '--file', 'docs/examples/org.toml', '--queue', queue, '--json'])).toBe(1);
+      expect(popped()).toMatchObject({ schema: 'org.error.v1', command: 'plan',
+        error: { code: 'error', message: 'Could not read the --queue file.' } });
+    }
+    expect(await cmdOrg(['plan', '--file', 'docs/examples/org.toml', '--queue', join(home, 'nope.json')])).toBe(1);
+    expect(errs.join('\n')).toContain('phm org: Could not read the --queue file.');
     // Text mode is unchanged: the same failure is stderr text, stdout stays clean.
     expect(await cmdOrg(['show', '--file', missing])).toBe(1);
     expect(errs.join('\n')).toContain(`phm org: No org file at ${missing}`);
