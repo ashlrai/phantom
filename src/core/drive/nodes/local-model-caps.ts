@@ -154,6 +154,34 @@ export function localLaneInitHint(probe: Pick<LocalLaneProbe, 'config' | 'config
   return command === null ? '' : ` — or run: ${command}`;
 }
 
+/** What a join reply reports about this machine's local-model lanes once
+ * local-lanes.json exists: 'advertised' the plan merged caps into the join —
+ * the picked model and slot count named so the caps line never reads as an
+ * unexplained `omlx` entry; 'held' the file enables lanes but the plan backs
+ * off, carrying the plan's own operator-facing reason. Null when there is
+ * nothing to say: no config on a supported machine is localLaneInit's hint
+ * instead, an absent or disabled config on an unsupported one stays silent,
+ * and a malformed file's configError already rides the reply as the
+ * localLanes 'invalid' state (a parse failure leaves config null, so it can
+ * never reach this report). */
+export type LocalLaneJoinReport =
+  | { state: 'advertised'; model: string | null; slots: number; caps: string[] }
+  | { state: 'held'; reason: string };
+
+export function localLaneJoinReport(probe: LocalLaneProbe | null): LocalLaneJoinReport | null {
+  if (probe === null || probe.configError !== null) return null;
+  if (probe.plan.caps.length > 0) {
+    return { state: 'advertised', model: probe.plan.model?.id ?? null, slots: probe.plan.slots, caps: [...probe.plan.caps] };
+  }
+  // 'disabled' means the config does not enable lanes (absent or enabled:
+  // false) — the planner never emits it for an enabled config, so a held
+  // report always carries a real backoff reason, never the enable hint.
+  if (probe.config?.enabled === true && probe.plan.backoff !== null && probe.plan.backoff !== 'disabled') {
+    return { state: 'held', reason: probe.plan.backoffReason ?? probe.plan.backoff };
+  }
+  return null;
+}
+
 /** The oMLX server's OpenAI-compatible catalog endpoint — the same origin and
  * path family the node runner's omlx-chat pack posts completions to
  * (drive/nodes/runner.ts OMLX_URL) and the commissioning doc verifies with

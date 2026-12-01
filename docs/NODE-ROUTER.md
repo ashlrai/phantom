@@ -120,7 +120,12 @@ lanes. The same bare join reports `localLaneInit` — the `phm node lanes
 `local-lanes.json` yet: local-model caps are the compute path no sign-in
 probe or `--caps` name reaches, so the first-run reply points at the one
 command that enables them (absent once the file exists — enabled, disabled
-or malformed — and on platforms oMLX cannot run on). The mirror check runs on an explicit `--caps`: every advertised cap
+or malformed — and on platforms oMLX cannot run on). With the file present
+the join reply reports the lane's outcome under `localLanes`: `invalid` for
+a malformed file, `advertised` (model, slots, caps and the oMLX endpoint
+verdict — `down` means the caps cannot serve jobs until `omlx serve` runs)
+when the plan merges caps, and `held` with the plan's reason when an enabled
+config backs off. The mirror check runs on an explicit `--caps`: every advertised cap
 that names a known agent CLI (`codex`, `claude` or a community harness) — or
 a provider-suffixed pack cap such as `pack:codex-file`, which runs that
 provider's CLI — is

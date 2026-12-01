@@ -37,13 +37,17 @@ afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 const enable = { schemaVersion: 1, enabled: true };
 const headroom = (freePercent = 60, swapGb = 0, pressureLevel: 1 | 2 | 4 = 1) => () => ({ freePercent, swapGb, pressureLevel });
-const deps = (over = {}) => ({ configPath, totalBytes: () => 16 * GiB, platform: 'darwin', ...over });
 /** A fetch stub that rejects the way undici does when nothing listens on the
  * port: TypeError('fetch failed') with the system error under .cause. */
 const refusedFetch = () => vi.fn(async () => {
   throw Object.assign(new TypeError('fetch failed'),
     { cause: Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:8000'), { code: 'ECONNREFUSED' }) });
 });
+/** deps() stubs the oMLX endpoint probe refused by default so a join that
+ * advertises lane caps never touches the real loopback port in a test; pass
+ * `endpoint` in `over` for the up/unknown verdicts. */
+const deps = (over = {}) => ({ configPath, totalBytes: () => 16 * GiB, platform: 'darwin',
+  endpoint: { fetch: refusedFetch() }, ...over });
 const providerBinaryProbe = (available: readonly ('codex' | 'claude')[] = []) => {
   const home = join(dir, 'provider-home');
   const binaries = {
@@ -210,14 +214,15 @@ describe('unified pool routing over omlx caps', () => {
 });
 
 describe('standalone join advertises the planned local lane caps', () => {
-  const joinOnce = async (nodeId: string, localLanes: LocalLaneProbeDeps, capsArg?: string, phmVersion: () => string | null = () => null) => {
+  const joinOnce = async (nodeId: string, localLanes: LocalLaneProbeDeps, capsArg?: string,
+    phmVersion: () => string | null = () => null, fleetDeps: Record<string, unknown> = {}) => {
     const lines: string[] = [];
     vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
     try {
       const store = new MemoryStore();
       const code = await cmdNodeFleet('join',
         ['--node', nodeId, '--owner', 'mason', '--json', ...(capsArg === undefined ? [] : ['--caps', capsArg])],
-        { store, phmVersion, localLanes });
+        { store, phmVersion, localLanes, ...fleetDeps });
       return { code, store, out: JSON.parse(lines.at(-1)!) as Record<string, unknown> };
     } finally { vi.restoreAllMocks(); }
   };
@@ -274,21 +279,57 @@ describe('standalone join advertises the planned local lane caps', () => {
     } finally { vi.restoreAllMocks(); }
   });
 
-  it('adds no localLanes field when the config is absent, disabled, valid or the probe fails', async () => {
+  it('adds no localLanes field when the config is absent, disabled or the probe fails', async () => {
     let r = await joinOnce('n-clean-absent', deps({ headroom: headroom() }), 'build');
     expect(r.out['localLanes']).toBeUndefined();
     writeFileSync(configPath, JSON.stringify({ schemaVersion: 1, enabled: false }));
     r = await joinOnce('n-clean-disabled', deps({ headroom: headroom() }), 'build');
     expect(r.out['localLanes']).toBeUndefined();
-    writeFileSync(configPath, JSON.stringify(enable));
-    r = await joinOnce('n-clean-valid', deps({ headroom: headroom() }), 'build');
-    expect(r.out['localLanes']).toBeUndefined();
-    expect(r.out['caps']).toContain('omlx');
     // A probe that throws (here: the headroom reader) advertises nothing and
     // reports no config error — same never-throw contract as before.
     r = await joinOnce('n-clean-throw', deps({ headroom: () => { throw new Error('sysctl unavailable'); } }), 'build');
     expect(r.out['localLanes']).toBeUndefined();
     expect(r.store.state.nodes[0]!.caps).toEqual(['build']);
+  });
+
+  it('names the advertised local lane — model, slots and endpoint verdict — in the join reply', async () => {
+    writeFileSync(configPath, JSON.stringify(enable));
+    const { code, out } = await joinOnce('n-advertised', deps({ headroom: headroom() }), 'build');
+    expect(code).toBe(0);
+    expect(out['caps']).toEqual(['build', 'omlx', 'omlx-work']);
+    // The deps() endpoint stub refuses the way an absent oMLX server does:
+    // advertised caps that cannot serve jobs yet read 'down', never 'up'.
+    expect(out['localLanes']).toEqual({
+      state: 'advertised',
+      model: 'qwen2.5-coder-7b-instruct-4bit',
+      slots: 2,
+      caps: ['omlx', 'omlx-work'],
+      endpoint: 'down',
+    });
+  });
+
+  it('reports the endpoint verdict the probe proves — up and unknown included', async () => {
+    writeFileSync(configPath, JSON.stringify(enable));
+    const upFetch = vi.fn(async () => new Response(JSON.stringify({ data: [{ id: 'm' }] }), { status: 200 }));
+    let r = await joinOnce('n-endpoint-up', deps({ headroom: headroom(), endpoint: { fetch: upFetch } }), 'build');
+    expect((r.out['localLanes'] as { endpoint?: string }).endpoint).toBe('up');
+    const unknownFetch = vi.fn(async () => new Response('nope', { status: 503 }));
+    r = await joinOnce('n-endpoint-unknown', deps({ headroom: headroom(), endpoint: { fetch: unknownFetch } }), 'build');
+    expect((r.out['localLanes'] as { endpoint?: string }).endpoint).toBe('unknown');
+  });
+
+  it('names the held reason when an enabled config backs off, on any join form', async () => {
+    writeFileSync(configPath, JSON.stringify(enable));
+    // Kernel memory pressure holds the lane: the node joins without omlx
+    // caps and the reply says why instead of looking never-configured.
+    let r = await joinOnce('n-held-explicit', deps({ headroom: headroom(60, 0, 4) }), 'build');
+    expect(r.out['caps']).toEqual(['build']);
+    expect(r.out['localLanes']).toEqual({ state: 'held', reason: expect.stringContaining('memory') });
+    // oMLX cannot run off macOS at all — same held report on a bare join
+    // (providerLanes stubbed empty so the sign-in probe stays hermetic).
+    r = await joinOnce('n-held-linux', deps({ headroom: headroom(), platform: 'linux' }), undefined, () => null,
+      { providerLanes: () => [] });
+    expect(r.out['localLanes']).toEqual({ state: 'held', reason: 'oMLX lanes run on Apple Silicon macOS only' });
   });
 
   it('names the sign-in-free local-lane path on a bare join only when --init is the fix', async () => {
