@@ -1248,10 +1248,15 @@ the fleet App, joins each `owner/name#N` against the standing revert ledger
 merged counts split by revert verdict — `reverted`, `kept` (a 'no'
 standing verdict) and `unknown` (the ledger could not support a verdict,
 never counted as kept; `reverted + kept + unknown === prs`). `agent` is
-convention attribution only — the
+recorded attribution — the
 head branch's first path segment against known agent branch namespaces
 (`devin/…`, `cursor/…`, `claude/…`, `copilot/…`, …) or a known agent-bot
-author login; unmatched stays null (an honest unknown, never a guess), and
+author login first, and when neither convention matches, the PR body's
+own `Agent used:` declaration (the template's optional line, read
+through the same bounded per-PR `gh pr view` pass that fetches the
+check rollup — bodies stay out of the light `pr list` read) matched
+against a curated product table; nothing recorded matched stays null
+(an honest unknown, never a guess), and
 `model` is always null since gh records none. Each PR row also carries the
 merge's own evidence — `createdAt` (the PR's open timestamp, so open→merge
 latency is computable) and `reviews` (gh's `latestReviews` count plus its
@@ -1326,7 +1331,8 @@ landed leaves no merge, no revert and no fleet-ledger row. gh records
 no who-or-why on a close, so the rows are honest "closed without
 merging" evidence — author-withdrawn, duplicate, superseded and
 maintainer-closed all read the same — and carry the same open/close
-timestamps, review evidence, bounded CI verdict and diff-size triple as
+timestamps, review evidence, bounded CI verdict, diff-size triple and
+recorded agent attribution as
 the merged rows (no `mergedAt`, no `reverted`). The closures pass is
 best-effort beside the merged rows: a failed or `missing` closures read
 appends nothing and never costs merged evidence, and an unchanged

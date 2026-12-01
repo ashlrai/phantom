@@ -63,9 +63,10 @@
  *    the prompt when they are not fully healthy, and a truncated tail
  *    or ignored lines make every count a recorded floor ("at least"),
  *    matching the sibling feeds' lower-bound rule.
- *  - Agent is convention-attributed. Journal rows carry the agent
- *    product the sync's recorded branch/login convention matched, or
- *    null for the unattributed bucket; prompts quote that tally over
+ *  - Agent is recorded-attributed. Journal rows carry the agent
+ *    product the sync's recorded evidence matched — branch/login
+ *    convention first, else the body's declared "Agent used:" line —
+ *    or null for the unattributed bucket; prompts quote that tally over
  *    the unreviewed rows and never claim a model — gh records none.
  *  - Reverts are context, not the signal. An unreviewed row's standing
  *    revert verdict is quoted per example and tallied, since a merge
@@ -322,7 +323,7 @@ function authorsText(cell: OutsidePrReviewBacklogCell): string {
 function agentsText(cell: OutsidePrReviewBacklogCell): string {
   if (cell.agents.length === 0) return '';
   const parts = cell.agents.map((a) => `${a.agent ?? 'unattributed'} (${a.unreviewed})`);
-  return ` Unreviewed merges by attributed agent (the journal's recorded branch/login convention — 'unattributed' means no known convention matched, and the model is never recorded): ${parts.join(', ')}.`;
+  return ` Unreviewed merges by attributed agent (the journal's recorded attribution — branch/login convention or the body's declared "Agent used:" line; 'unattributed' means nothing recorded matched, and the model is never recorded): ${parts.join(', ')}.`;
 }
 
 const DECISION_LABELS: Record<OutsidePrReviewDecision, string> = {

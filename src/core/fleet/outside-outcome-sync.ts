@@ -28,10 +28,13 @@
  *   - VERDICT CHANGE APPENDS. A PR gets a new outcome row when it is
  *     first seen or its recorded evidence changes — the revert verdict
  *     flipping ('unknown' -> 'yes' when the revert ledger recovers
- *     counts), or the merge's open timestamp / review evidence / CI
- *     verdict / recorded diff size changing as gh reports them (a
- *     review landing after merge, a bounded CI read arriving late, or
- *     a row journaled before the fields existed being rewritten once).
+ *     counts), the recorded agent attribution upgrading (a row
+ *     journaled before the declared "Agent used:" fill existed reads
+ *     agent:null until the next pass's body read attributes it), or
+ *     the merge's open timestamp / review evidence / CI verdict /
+ *     recorded diff size changing as gh reports them (a review landing
+ *     after merge, a bounded evidence read arriving late, or a row
+ *     journaled before the fields existed being rewritten once).
  *     An unchanged evidence tuple appends nothing, so steady state
  *     costs one scan row per pass.
  *   - SCAN ROW IS THE RECEIPT. Every pass that got a real gh read
@@ -119,23 +122,26 @@ function skipped(
 
 /**
  * The mutable evidence one outcome row records, as the dedup compares it:
- * the revert verdict plus the merge's open timestamp, review evidence, CI
- * verdict and recorded diff size. gh's fields are frozen at merge except
- * reviews (a review can land after merge), ci (the bounded per-PR rollup
- * read can fail or arrive after the row was first journaled) and diff
- * (a row journaled before the fields existed gets its first recorded
- * triple once), so any change here is a real evidence change worth a new
- * row — last-line-wins keeps the newest.
+ * the revert verdict plus the recorded agent attribution, the merge's
+ * open timestamp, review evidence, CI verdict and recorded diff size.
+ * gh's fields are frozen at merge except reviews (a review can land
+ * after merge), ci and agent (the bounded per-PR evidence read can fail,
+ * arrive after the row was first journaled, or newly fill the declared
+ * "Agent used:" line on a row journaled before that read existed) and
+ * diff (a row journaled before the fields existed gets its first
+ * recorded triple once), so any change here is a real evidence change
+ * worth a new row — last-line-wins keeps the newest.
  */
 function outcomeEvidence(row: {
   reverted: OutsidePrOutcomeJournalRow['reverted'];
+  agent: OutsidePrOutcomeJournalRow['agent'];
   createdAt: string | null;
   reviews: OutsidePrReviewEvidence | null;
   ci: OutsidePrOutcomeJournalRow['ci'];
   diff: OutsidePrOutcomeJournalRow['diff'];
 }): string {
   return JSON.stringify([
-    row.reverted, row.createdAt, row.reviews?.decision ?? null, row.reviews?.latest ?? null, row.ci ?? null,
+    row.reverted, row.agent ?? null, row.createdAt, row.reviews?.decision ?? null, row.reviews?.latest ?? null, row.ci ?? null,
     row.diff === null ? null : [row.diff.additions, row.diff.deletions, row.diff.changedFiles],
   ]);
 }
@@ -149,9 +155,10 @@ function outcomeJournalRow(at: string, repo: string, pr: OutsidePrOutcomeV1): Ou
     number: pr.number,
     title: pr.title,
     author: pr.author,
-    // The outcomes read attributes agent by recorded branch/login
-    // convention (outsidePrAgentAttribution); null stays the honest
-    // unattributed bucket. model is never recorded — always null.
+    // The outcomes read attributes agent by recorded evidence —
+    // branch/login convention first, else the body's declared
+    // "Agent used:" product (outside-pr-outcomes.ts); null stays the
+    // honest unattributed bucket. model is never recorded — always null.
     agent: pr.agent,
     model: null,
     mergedAt: pr.mergedAt,
@@ -167,10 +174,12 @@ function outcomeJournalRow(at: string, repo: string, pr: OutsidePrOutcomeV1): Ou
  * The mutable evidence one closed row records, as the dedup compares it —
  * the outcome tuple minus `reverted` (a PR that never landed has nothing
  * to revert) and minus the close stamp itself (gh freezes closedAt once
- * the PR closes). A review or CI read arriving after the row was first
- * journaled, or a pre-fields row being rewritten, appends once.
+ * the PR closes). A review, CI or declared-agent read arriving after the
+ * row was first journaled, or a pre-fields row being rewritten, appends
+ * once.
  */
 function closedEvidence(row: {
+  agent: OutsidePrClosedJournalRow['agent'];
   closedAt: string;
   createdAt: string | null;
   reviews: OutsidePrReviewEvidence | null;
@@ -178,7 +187,7 @@ function closedEvidence(row: {
   diff: OutsidePrClosedJournalRow['diff'];
 }): string {
   return JSON.stringify([
-    row.closedAt, row.createdAt, row.reviews?.decision ?? null, row.reviews?.latest ?? null, row.ci ?? null,
+    row.agent ?? null, row.closedAt, row.createdAt, row.reviews?.decision ?? null, row.reviews?.latest ?? null, row.ci ?? null,
     row.diff === null ? null : [row.diff.additions, row.diff.deletions, row.diff.changedFiles],
   ]);
 }
@@ -259,9 +268,10 @@ export async function syncOutsidePrOutcomes(
     const lines: string[] = [];
     let appended = 0;
     // Newest journaled row per PR: the dedup compares the full recorded
-    // evidence (verdict + open stamp + review/CI/diff evidence), so a
-    // review landing after merge, a late CI read or a pre-fields row
-    // being rewritten appends once, then goes quiet.
+    // evidence (verdict + agent attribution + open stamp + review/CI/diff
+    // evidence), so a review landing after merge, a late CI or declared-
+    // agent read or a pre-fields row being rewritten appends once, then
+    // goes quiet.
     const latestByKey = new Map(parsed.outcomes.map((row) => [outsidePrJournalKey(row.repo, row.number), row]));
     for (const repo of outcomes.repos) {
       for (const pr of repo.prs) {
