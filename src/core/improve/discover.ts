@@ -3511,6 +3511,25 @@
  *     emits the unreadable cell, and items emit only for the fleet's
  *     own repository since the document describes this install's
  *     production brakes;
+ *   - the model usage-cap ledger: the
+ *     <runs>/metrics/model-caps.json model-caps.v1 record
+ *     writeModelCaps rewrites on each recorded worker-log
+ *     model-limit mark — the live lane × model caps pickModel and
+ *     readLiveCaps honor at selection time, the marks with no
+ *     parseable reset_at that can only clear through a later
+ *     success, the lane × tier chains whose every model is capped,
+ *     and the document's own contract damage
+ *     (modelCapsBacklogItems below). Until now the file's only
+ *     consumers were point-in-time surfaces — the pools view's
+ *     readLiveCaps render and the router's cap check — so an
+ *     unreadable ledger (which fails cap enforcement OPEN and
+ *     refuses producer overwrite), an indefinite bench or an
+ *     exhausted lane chain never became work; an exhausted chain
+ *     emits a per-tier cell, a stale no-reset or far-future mark
+ *     emits a per-seat cell, off-contract content emits the
+ *     unreadable cell, and items emit only for the fleet's own
+ *     repository since the ledger describes this install's model
+ *     seats;
  *
  * Items land in the operator backlog (`appendUserBacklogItems`), which dedupes
  * by id and title: running discovery again adds only what is new and
@@ -3788,6 +3807,7 @@ import { resourceLiveBacklogItems } from './resource-live-backlog.js';
 import { draftsBacklogItems } from './drafts-backlog.js';
 import { effectJournalBacklogItems } from './effect-journal-backlog.js';
 import { backpressureBacklogItems } from './backpressure-backlog.js';
+import { modelCapsBacklogItems } from './model-caps-backlog.js';
 
 export interface DiscoverDeps {
   gh?: AutomationGh;
@@ -8218,6 +8238,28 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // repository inherits the items since the document describes this
   // install's production brakes.
   await feed('backpressureBacklogItems', () => backpressureBacklogItems({ repo }));
+
+  // Model usage-cap ledger (<runs>/metrics/model-caps.json under the
+  // runs root): writeModelCaps rewrites the model-caps.v1 document on
+  // each recorded worker-log model-limit mark — one mark per lane ×
+  // model that ends at its reset_at or the first later success — and
+  // readLiveCaps/pickModel honor the live marks at selection time.
+  // Until now the file's only consumers were point-in-time surfaces —
+  // the pools view's cappedModels render and the router's cap check —
+  // so an unreadable ledger (readModelCaps returns null, every
+  // consumer renders the empty set so cap enforcement fails OPEN, and
+  // recordCapFromLog refuses to overwrite the damage), a live mark
+  // with no parseable reset_at older than the freshness bound (a seat
+  // the fleet may have benched permanently), and a LANE_MODEL_CHAINS
+  // lane × tier whose every model is capped (pickModel has no model
+  // left for the tier) never became work. modelCapsBacklogItems emits
+  // one unreadable cell for a failed document contract or dropped
+  // entries, one chain-exhausted cell per fully capped tier, one
+  // indefinite cell per stale no-reset mark and one extended cell per
+  // mark resetting beyond the extended bound; a missing file is
+  // measured absence and only the fleet's own repository inherits the
+  // items since the ledger describes this install's model seats.
+  await feed('modelCapsBacklogItems', () => modelCapsBacklogItems({ repo }));
   return { items, errors };
 }
 
