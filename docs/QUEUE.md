@@ -1556,12 +1556,15 @@ Add `--json` for `{ v, failed, groups: [{ error, count, samples, jobs }] }`, or
 # Lane queue counts
 
 Run `phm fleet queue-counts --json` for ready, parked and running counts and
-the oldest wait per lane. The fleet-wide `totals.ready` includes lane-open
-(open-hint) READY jobs from the shared work market. Those jobs can go to any
-eligible lane and have no per-lane count. Each job counts once, and its first
-valid READY row determines whether it also counts toward a lane. Per-lane
-ready counts include only jobs with a lane hint. `oldestWaitSeconds` covers
-ready and parked jobs and
+the oldest wait per lane. A dispatcher snapshot with valid running counts for
+every published lane can supply the fleet total even when the queue files are
+absent. Its tick must be at or before report time and less than five minutes
+old. A partial snapshot can still supply individual measured lane counts. The
+fleet-wide `totals.ready` includes lane-open (open-hint) READY jobs from the
+shared work market. Those jobs can go to any eligible lane and have no per-lane
+count. Each job counts once, and its first valid READY row determines whether
+it also counts toward a lane. Per-lane ready counts include only jobs with a
+lane hint. `oldestWaitSeconds` covers ready and parked jobs and
 measures each job's current queue dwell in `~/.ashlr-runs/metrics/jobs.jsonl`:
 `enqueue`/`queued` rows, `launch_failed` retries and retried `task_outcome`
 rows are arrivals, while `claim`, `batch_claim` and `launch` end a dwell, so a
@@ -1595,7 +1598,9 @@ When a timed merge borrows a lane from another merge receipt, that receipt
 must have a readable merge or event timestamp at or before report time.
 When the merge ledger is missing or degraded, a lane with no observed merges
 reports `null`. Observed counts remain visible and may be incomplete. The
-fleet-wide total, including the Leader board total, requires a healthy ledger.
+fleet-wide total, including the Leader board total, requires a healthy ledger
+and includes unique PR or job receipts whose lane cannot be resolved. These
+merges do not appear in any lane's count, so the total can exceed their sum.
 
 Blocked jobs are the parked ones. Each lane has `blockedReasons`
 (`[{ reason, count }]`, biggest first, e.g. `DEP` or `HOLD`) and `stale`, the
