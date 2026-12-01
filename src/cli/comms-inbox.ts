@@ -4,7 +4,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { readUnifiedInbox, isUnifiedInboxItemId, isUnifiedInboxKind, isUnifiedInboxPriority, isUnifiedInboxSeverity, isUnifiedInboxSource, UNIFIED_INBOX_CONTAINS_MAX, UNIFIED_INBOX_MAX_ITEMS,
   type UnifiedInbox, type UnifiedInboxFilter, type UnifiedInboxKind, type UnifiedInboxSeverity, type UnifiedInboxSource } from '../core/comms/unified-inbox.js';
 import type { NeedsYouPriority } from '../core/decide/needs-you.js';
-import { BUS_CLIS, type BusCli } from '../core/agents/bus-identity.js';
+import { agentChannelNameSchema, BUS_CLIS, type BusCli } from '../core/agents/bus-identity.js';
 import { frameMasonInboxRead, frameUnifiedInbox } from '../core/agents/bus-cli-adapters.js';
 import { createChannelReceiver } from '../core/fleet/channel-envelope.js';
 import { parseSince } from '../core/fleet/agent-messages.js';
@@ -12,7 +12,7 @@ import { INBOX_MAX_CHARS, readInboxEntries } from '../core/fleet/mason-inbox.js'
 import { readStableRegularFile } from '../core/util/stable-file-read.js';
 import { entryInstant, parseInboxReadQuery, projectInboxRead } from '../core/verse/fleet-inbox-read.js';
 
-const HELP = `phm comms inbox [--source <name>] [--kind <name>] [--severity <info|warn|high>] [--priority <now|today|this-week|whenever>] [--blocking|--non-blocking] [--id <item-id>] [--job <id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--limit <1..200>] [--watch [--new-only] [--interval-ms <1000..60000>] [--max-samples <1..10000>]] [--frame <cli>] [--json]
+const HELP = `phm comms inbox [--source <name>] [--kind <name>] [--severity <info|warn|high>] [--priority <now|today|this-week|whenever>] [--blocking|--non-blocking] [--id <item-id>] [--job <id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--channel <name>] [--limit <1..200>] [--watch [--new-only] [--interval-ms <1000..60000>] [--max-samples <1..10000>]] [--frame <cli>] [--json]
 phm comms inbox read [--source <label>] [--contains <text>] [--priority <P0|P1|P2|P3>] [--after <RFC3339-with-zone>] [--before <RFC3339-with-zone>] [--limit <1..200>] [--frame <cli>] [--watch [--new-only] [--interval-ms <1000..60000>] [--max-samples <1..10000>]] [--json]
 phm comms inbox post --file <text-file|-> [--receipt-only] [--json]
 With no verb, lists every pending comms item — unresolved needs-you lines
@@ -59,7 +59,12 @@ items whose recorded appearance time is strictly before its cutoff — the
 two compose into one [since, before) window and an item exactly on either
 boundary stays out of the excluded side; --contains keeps only items whose scrubbed title or
 detail carries the text as a case-insensitive substring — the same text
-the row shows, never the deep-link commands — and the
+the row shows, never the deep-link commands — --channel <name> keeps only
+items whose recorded bus address names that group:<name>:* room — the
+bus-work, bus-handoff, forum-mention, bus-dead-letter (by its original
+recipient), bus-feed, mailbox, peer-mail and work-board items a room
+carried, while an
+item no room address proves never matches, so unknown stays out — and the
 dimensions AND together, and the
 per-source counts still report every
 store's real pending total — null when a source could not be read, never a
@@ -166,6 +171,7 @@ function describeUnifiedFilter(filter: UnifiedInboxFilter): string {
     ...(filter.since === undefined ? [] : [`since=${new Date(filter.since).toISOString()}`]),
     ...(filter.before === undefined ? [] : [`before=${new Date(filter.before).toISOString()}`]),
     ...(filter.contains === undefined ? [] : [`contains=${filter.contains}`]),
+    ...(filter.channel === undefined ? [] : [`channel=${filter.channel}`]),
   ].join(' ');
 }
 
@@ -249,7 +255,8 @@ export function createCommsInboxCommand(options: CommandOptions = {}): (args: st
       let source: UnifiedInboxSource | undefined, kind: UnifiedInboxKind | undefined,
         severity: UnifiedInboxSeverity | undefined, priority: NeedsYouPriority | undefined,
         itemId: string | undefined,
-        job: string | undefined, contains: string | undefined, frame: string | undefined;
+        job: string | undefined, contains: string | undefined, channel: string | undefined,
+        frame: string | undefined;
       let sinceMs: number | undefined, beforeMs: number | undefined, limit: number | undefined;
       let intervalMs: number | undefined, maxSamples: number | undefined;
       const seen = new Set<string>();
@@ -349,6 +356,15 @@ export function createCommsInboxCommand(options: CommandOptions = {}): (args: st
             value.length > UNIFIED_INBOX_CONTAINS_MAX) return invalid();
           seen.add(arg); contains = value; continue;
         }
+        if (arg === '--channel' && !seen.has(arg)) {
+          const value = args[++i];
+          // The same --channel rule every bus read applies: a bus channel
+          // name under the shared grammar — a flag-looking, blank or
+          // malformed value is a missing channel, not a room.
+          if (value === undefined || value.startsWith('--') ||
+            !agentChannelNameSchema.safeParse(value).success) return invalid();
+          seen.add(arg); channel = value; continue;
+        }
         if (arg === '--limit' && !seen.has(arg)) {
           const value = args[++i];
           // The same --limit bound the API query and fleet_comms_inbox apply:
@@ -371,7 +387,8 @@ export function createCommsInboxCommand(options: CommandOptions = {}): (args: st
       const filter: UnifiedInboxFilter | undefined =
         source === undefined && kind === undefined && severity === undefined && priority === undefined && blocking === undefined &&
           itemId === undefined &&
-          job === undefined && sinceMs === undefined && beforeMs === undefined && contains === undefined ? undefined
+          job === undefined && sinceMs === undefined && beforeMs === undefined && contains === undefined &&
+          channel === undefined ? undefined
           : { ...(source === undefined ? {} : { source }),
               ...(kind === undefined ? {} : { kind }),
               ...(severity === undefined ? {} : { severity }),
@@ -381,7 +398,8 @@ export function createCommsInboxCommand(options: CommandOptions = {}): (args: st
               ...(job === undefined ? {} : { job }),
               ...(sinceMs === undefined ? {} : { since: sinceMs }),
               ...(beforeMs === undefined ? {} : { before: beforeMs }),
-              ...(contains === undefined ? {} : { contains }) };
+              ...(contains === undefined ? {} : { contains }),
+              ...(channel === undefined ? {} : { channel }) };
       // One sample of the view: the filtered read with --limit's edge slice —
       // the same slice GET /api/verse/comms/inbox and fleet_comms_inbox apply;
       // total stays the true matched count and omitted covers the unshown

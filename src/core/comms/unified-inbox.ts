@@ -1130,6 +1130,14 @@ export interface UnifiedInboxItem extends AttentionItem {
    * `--job` match rather than being guessed in.
    */
   readonly jobIds?: readonly string[];
+  /** Bus channel names a `group:<name>:*` room carried this item under —
+   * set only from the item's own recorded bus or work-feed address
+   * (`envelope.to`, a dead letter's original recipient, a feed job's
+   * announcement address, a peer-mail `to`, a work-board item's `to`),
+   * sorted and unique. Absent
+   * when no recorded address names a room — the field carries only what a
+   * store proved, so an item whose channel is unknown stays out of a
+   * `--channel` match rather than being counted as matching nothing. */
   readonly channels?: readonly string[];
   /** Deep-link commands that act on this item, most direct first. */
   readonly act: readonly string[];
@@ -1211,6 +1219,11 @@ export interface UnifiedInboxFilter {
    * stay out of the match; source/kind labels have their own dimensions.
    * Callers bound the raw value to UNIFIED_INBOX_CONTAINS_MAX. */
   contains?: string;
+  /** Keep only items a `group:<channel>:*` bus room carried — strict
+   * membership in the item's own recorded `channels`, the same
+   * recorded-fact rule `--job` applies. An item whose address names no
+   * room (or whose store keeps no address at all) cannot prove the match
+   * and stays out rather than being counted as matching nothing. */
   channel?: string;
 }
 
@@ -2229,6 +2242,7 @@ function busFeedJobItems(options: UnifiedInboxOptions, now: number,
         since: iso(job.updatedAt),
         expiresAt: post ? iso(post.expiresAt) : null,
         jobIds: [job.id],
+        ...channelsField(busAddressChannels(job.to)),
         act: [
           ...(report === undefined ? [] : [`phm agents bus show ${report.id}`]),
           `phm agents bus work feed --job ${job.id} --claims`,
@@ -2274,6 +2288,7 @@ function busFeedJobItems(options: UnifiedInboxOptions, now: number,
           since: iso(job.updatedAt),
           expiresAt: post ? iso(post.expiresAt) : null,
           jobIds: [job.id],
+          ...channelsField(busAddressChannels(job.to)),
           act: [
             ...(jobResult === undefined ? [] : [`phm agents bus show ${jobResult.id}`]),
             ...(report === undefined ? [] : [`phm agents bus show ${report.id}`]),
@@ -2302,6 +2317,7 @@ function busFeedJobItems(options: UnifiedInboxOptions, now: number,
         since: iso(post?.receivedAt ?? job.updatedAt),
         expiresAt: post ? iso(post.expiresAt) : null,
         jobIds: [job.id],
+        ...channelsField(busAddressChannels(job.to)),
         act: [`phm agents bus show ${job.postId}`, `phm agents bus work feed --job ${job.id} --claims`],
       });
       continue;
@@ -2329,6 +2345,7 @@ function busFeedJobItems(options: UnifiedInboxOptions, now: number,
       since: iso(post?.receivedAt ?? job.updatedAt),
       expiresAt: post ? iso(post.expiresAt) : null,
       jobIds: [job.id],
+      ...channelsField(busAddressChannels(job.to)),
       act: [
         `phm agents bus claim acquire --key ${claimKey} --owner <label> --lease-ms ${SUGGESTED_LEASE_MS}`,
         'phm agents bus work feed --claims',
@@ -2505,6 +2522,9 @@ function busItems(options: UnifiedInboxOptions): { report: UnifiedInboxSourceRep
         detail: oneLine(detailParts.join(' · '), DETAIL_MAX) || null,
         since: iso(receipt.receivedAt),
         expiresAt: iso(now + envelope.ttl),
+        // The letter's own address is the sink; the room the failed mail
+        // was addressed to is the original recipient the report recorded.
+        ...channelsField(busAddressChannels(facts?.to ?? undefined)),
         act: [
           `phm agents bus show ${envelope.id}`,
           'phm agents bus dead-letters',
@@ -2554,6 +2574,7 @@ function busItems(options: UnifiedInboxOptions): { report: UnifiedInboxSourceRep
         since: iso(receipt.receivedAt),
         expiresAt: iso(now + envelope.ttl),
         ...jobIdsField(busBodyJobIds(envelope.body)),
+        ...channelsField(busAddressChannels(envelope.to)),
         act: [
           ...(threadId !== null && FORUM_ACT_ID.test(threadId) ? [`phm forum read --thread ${threadId}`] : []),
           `phm agents bus show ${envelope.id}`,
@@ -2581,6 +2602,7 @@ function busItems(options: UnifiedInboxOptions): { report: UnifiedInboxSourceRep
           since: iso(receipt.receivedAt),
           expiresAt: iso(now + envelope.ttl),
           ...jobIdsField(busBodyJobIds(envelope.body)),
+          ...channelsField(busAddressChannels(envelope.to)),
           act: [
             `phm fleet handoff-receive --id ${envelope.id} --to ${envelope.to} --snapshot <abs-json> -- <program> [args...]`,
             `phm agents bus show ${envelope.id}`,
@@ -2863,6 +2885,7 @@ function workBoardItems(read: NonNullable<UnifiedInboxOptions['readWorkBoard']>,
       detail: detail || null,
       since: item.receivedAt,
       expiresAt: null,
+      ...channelsField(busAddressChannels(item.to)),
       act: [`phm fleet work-board --state ${item.state}`, `phm fleet work-trace --id ${item.id}`],
     });
   }
@@ -3459,6 +3482,7 @@ function peerInboxItems(read: NonNullable<UnifiedInboxOptions['readPeerInbox']>,
         since: iso(message.receivedAt),
         expiresAt,
         ...jobIdsField(busBodyJobIds(message.body)),
+        ...channelsField(busAddressChannels(message.to)),
         act: [
           `phm agentnet peers read --id ${message.id}`,
           `phm agents bus show ${message.id}`,
@@ -5761,6 +5785,9 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
     // A job filter keeps only items whose own citation set names the job —
     // an item with no provable job relation stays out of the match.
     (filter.job === undefined || item.jobIds?.includes(filter.job) === true) &&
+    // A channel filter keeps only items whose recorded address proves a
+    // `group:<channel>:*` room carried them — an item with no channel
+    // evidence stays out of the match rather than being counted.
     (filter.channel === undefined || item.channels?.includes(filter.channel) === true) &&
     // A since filter keeps only items whose recorded appearance time reaches
     // the cutoff — an undated or unparseable item cannot prove it appeared

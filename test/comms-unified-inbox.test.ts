@@ -4483,6 +4483,94 @@ describe('readUnifiedInbox contains filter', () => {
   });
 });
 
+describe('readUnifiedInbox channel filter', () => {
+  it('tags each item with the room its recorded bus or feed address names', async () => {
+    const roomWork = postV2Body({ kind: 'work', text: 'fake room work' }, { to: 'group:eng:general' });
+    postWork('plain-work');
+    // Room spellings that fail the shared channel grammar or lack the topic
+    // component prove no room — channels stays absent on every one.
+    const bareGroup = postV2Body({ kind: 'work', text: 'fake bare group' }, { to: 'group:eng' });
+    const emptyName = postV2Body({ kind: 'work', text: 'fake empty name' }, { to: 'group::general' });
+    const badName = postV2Body({ kind: 'work', text: 'fake bad name' }, { to: 'group:BAD:general' });
+    postJob('RQ-CH-1', { to: 'group:ops:alerts' });
+    const handoffId = postV2Body({ kind: 'worker-handoff', taskId: 'RQ-CH-H', prompt: 'fake handoff' },
+      { to: 'group:eng:general' });
+    const mentionId = postV2Body({ type: 'forum.mention', channelId: 'general', threadId: 't-ch', postId: 'p-ch' },
+      { from: 'forum', to: 'group:eng:general', ttl: 600_000 });
+    // The letter's own address is the sink; channels names the room the
+    // failed mail was originally addressed to.
+    const letterId = postV2Body({
+      protocol: { version: 1, kind: 'status' },
+      payload: { deadLetter: { id: 'orig-ch-1', from: 'agent:a', to: 'group:eng:general', kind: 'task', reason: 'exhausted' } },
+    } as BusJsonValue, { from: 'bus-router', to: 'bus.dead-letter' });
+    // Mailbox, peer-mail and work-board items tag the same way off their own
+    // recorded addresses.
+    const mb = createBusMailbox(root, () => now);
+    expect(mb.send({ id: 'mb-room', from: 'codex-cmp', to: 'group:eng:general', priority: 'P2', ttl: 60_000,
+      body: { kind: 'work', text: 'fake room mail' } }).replayed).toBe(false);
+    const inbox = await read({
+      readPeerInbox: () => ({ state: 'available', truncated: false, messages: [{
+        id: 'pm-room', from: 'agent:a', to: 'group:eng:general', priority: 'P2',
+        receivedAt: now, ttl: 60_000, body: { kind: 'note', text: 'fake peer mail' }, admittedFor: ['agent1'],
+      }] }),
+      readWorkBoard: () => ({ items: [{
+        id: 'wb-1', channel: 'bus', channelRef: null, receivedAt: new Date(now).toISOString(),
+        state: 'RECEIVED', asOf: new Date(now).toISOString(), source: 'bus', missing: [],
+        owner: null, claimReceipt: null, to: 'group:eng:general',
+      }], inbox: 'ok', truncated: false, claims: 'available', coordination: 'available' }),
+    });
+    const byId = (id: string) => inbox.items.find(i => i.id === id);
+    expect(byId(`bus:${roomWork}`)?.channels).toEqual(['eng']);
+    expect(byId('bus-feed:RQ-CH-1')?.channels).toEqual(['ops']);
+    expect(byId(`bus-handoff:${handoffId}`)?.channels).toEqual(['eng']);
+    expect(byId(`bus-mention:${mentionId}`)?.channels).toEqual(['eng']);
+    expect(byId(`bus-dead-letter:${letterId}`)?.channels).toEqual(['eng']);
+    expect(byId('mailbox:mb-room')?.channels).toEqual(['eng']);
+    expect(byId('peer-inbox:pm-room')?.channels).toEqual(['eng']);
+    expect(byId('work-board:wb-1')?.channels).toEqual(['eng']);
+    // A bare label, a bare `group:<name>` address, an empty room name and a
+    // malformed one prove no channel — the field stays absent, never guessed.
+    for (const id of [bareGroup, emptyName, badName]) {
+      expect(byId(`bus:${id}`)).toBeDefined();
+      expect(byId(`bus:${id}`)).not.toHaveProperty('channels');
+    }
+    expect(byId('bus:plain-work')).toBeDefined();
+    expect(byId('bus:plain-work')).not.toHaveProperty('channels');
+  });
+
+  it('keeps only items whose recorded channels name the room, exact and ANDed', async () => {
+    const roomWork = postV2Body({ kind: 'work', text: 'fake room work' }, { to: 'group:eng:general' });
+    postWork('plain-work');
+    postJob('RQ-CH-2', { to: 'group:ops:alerts' });
+    writeFileSync(join(runsDir, 'NEEDS-MASON.md'), '- fake needs-you line\n');
+
+    const eng = await read({ filter: { channel: 'eng' } });
+    expect(eng.filter).toEqual({ channel: 'eng' });
+    expect(eng.items.map(i => i.id)).toEqual([`bus:${roomWork}`]);
+    expect(eng.total).toBe(1);
+    // The per-source reports stay the unfiltered store truth.
+    expect(eng.sources.bus.pending).toBe(3);
+    expect(eng.sources['needs-you'].pending).toBe(1);
+
+    const ops = await read({ filter: { channel: 'ops' } });
+    expect(ops.items.map(i => i.id)).toEqual(['bus-feed:RQ-CH-2']);
+
+    // An item whose address names no room — or no address at all — can never
+    // match: unknown stays out rather than counting as every channel.
+    const missing = await read({ filter: { channel: 'missing' } });
+    expect(missing.total).toBe(0);
+    expect(missing.items).toEqual([]);
+
+    // channel ANDs with the other view dimensions like every filter.
+    const engBus = await read({ filter: { channel: 'eng', source: 'bus' } });
+    expect(engBus.items.map(i => i.id)).toEqual([`bus:${roomWork}`]);
+    const engNeeds = await read({ filter: { channel: 'eng', source: 'needs-you' } });
+    expect(engNeeds.total).toBe(0);
+    const engHandoff = await read({ filter: { channel: 'eng', kind: 'bus-handoff' } });
+    expect(engHandoff.total).toBe(0);
+  });
+});
+
 describe('phm comms inbox cli', () => {
   const setupCli = () => {
     const command = createCommsInboxCommand({ runsDir, busRoot });
@@ -4519,8 +4607,10 @@ describe('phm comms inbox cli', () => {
   it('keeps read/post and help while refusing malformed unified invocations', async () => {
     const { command, lines } = setupCli();
     expect(await command(['--help'])).toBe(0);
-    expect(lines().join('\n')).toContain('phm comms inbox [--source <name>] [--kind <name>] [--severity <info|warn|high>] [--priority <now|today|this-week|whenever>] [--blocking|--non-blocking] [--id <item-id>] [--job <id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--limit <1..200>] [--watch [--new-only] [--interval-ms <1000..60000>] [--max-samples <1..10000>]] [--frame <cli>] [--json]');
-    for (const args of [['--json', '--json'], ['unified'], ['--limit', '0'], ['bogus', '--json']]) {
+    expect(lines().join('\n')).toContain('phm comms inbox [--source <name>] [--kind <name>] [--severity <info|warn|high>] [--priority <now|today|this-week|whenever>] [--blocking|--non-blocking] [--id <item-id>] [--job <id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--channel <name>] [--limit <1..200>] [--watch [--new-only] [--interval-ms <1000..60000>] [--max-samples <1..10000>]] [--frame <cli>] [--json]');
+    for (const args of [['--json', '--json'], ['unified'], ['--limit', '0'], ['bogus', '--json'],
+      ['--channel'], ['--channel', '--json'], ['--channel', 'Bad Name'], ['--channel', 'eng', '--channel', 'ops'],
+      ['--channel', 'group:eng:general']]) {
       expect(await command(args)).toBe(2);
       expect(JSON.parse(lines().at(-1)!)).toEqual({ status: 'invalid' });
     }
@@ -4809,6 +4899,47 @@ describe('phm comms inbox cli', () => {
     expect(await command(['--kind', 'needs-you', '--json'])).toBe(0);
     report = json();
     expect(report.items.map(i => i.kind)).toEqual(['needs-you']);
+  });
+
+  it('filters the unified JSON view by --channel', async () => {
+    const { command, json, lines } = setupCli();
+    const roomWork = postV2Body({ kind: 'work', text: 'fake room work' }, { to: 'group:eng:general' });
+    postWork('cli-plain');
+    postJob('RQ-CLI-CH', { to: 'group:ops:alerts' });
+    writeFileSync(join(runsDir, 'NEEDS-MASON.md'), '- fake needs-you line\n');
+
+    expect(await command(['--channel', 'eng', '--json'])).toBe(0);
+    let report = json();
+    expect(report.filter).toEqual({ channel: 'eng' });
+    expect(report.items.map(i => i.id)).toEqual([`bus:${roomWork}`]);
+    expect(report.items[0]!.channels).toEqual(['eng']);
+    // The per-source counts stay the unfiltered store truth.
+    expect(report.sources.bus.pending).toBe(3);
+    expect(report.sources['needs-you'].pending).toBe(1);
+
+    expect(await command(['--channel', 'ops', '--json'])).toBe(0);
+    report = json();
+    expect(report.filter).toEqual({ channel: 'ops' });
+    expect(report.items.map(i => i.id)).toEqual(['bus-feed:RQ-CLI-CH']);
+
+    // --channel ANDs with the other view filters; an item whose address
+    // names no room never matches.
+    expect(await command(['--channel', 'eng', '--source', 'bus', '--json'])).toBe(0);
+    report = json();
+    expect(report.filter).toEqual({ channel: 'eng', source: 'bus' });
+    expect(report.items.map(i => i.id)).toEqual([`bus:${roomWork}`]);
+    expect(await command(['--channel', 'eng', '--source', 'needs-you', '--json'])).toBe(0);
+    report = json();
+    expect(report.total).toBe(0);
+    expect(report.items).toEqual([]);
+    expect(await command(['--channel', 'missing', '--json'])).toBe(0);
+    report = json();
+    expect(report.total).toBe(0);
+
+    // The human view names the applied channel the same way the JSON
+    // filter echo does.
+    expect(await command(['--channel', 'eng'])).toBe(0);
+    expect(lines().join('\n')).toContain('1 pending matching channel=eng');
   });
 
   it('pages the unified view with --limit', async () => {

@@ -1669,7 +1669,7 @@ export function createFleetServer(readers: FleetReaders = { status: readFleetSta
     },
     {
       name: 'fleet_comms_inbox',
-      description: 'Read the ranked unified comms inbox — the same readUnifiedInbox projection `phm comms inbox` serves. Optional source, kind, severity, priority, blocking, id, job, since, before and contains narrow the item list with the same rules as the CLI flags; the per-source pending reports stay the unfiltered store truth and an applied filter is echoed on the result. limit caps returned items (1–200, default 50). Read-only; items quote private text.',
+      description: 'Read the ranked unified comms inbox — the same readUnifiedInbox projection `phm comms inbox` serves. Optional source, kind, severity, priority, blocking, id, job, since, before, contains and channel narrow the item list with the same rules as the CLI flags; the per-source pending reports stay the unfiltered store truth and an applied filter is echoed on the result. limit caps returned items (1–200, default 50). Read-only; items quote private text.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -1684,7 +1684,7 @@ export function createFleetServer(readers: FleetReaders = { status: readFleetSta
           since: { type: 'string', description: 'Keep items whose recorded appearance time reaches the cutoff: a duration (15m, 2h, 1d), epoch ms or an ISO time — the same grammar `phm comms inbox --since` takes.' },
           before: { type: 'string', description: 'Keep items whose recorded appearance time is strictly before the cutoff: a duration (15m, 2h, 1d), epoch ms or an ISO time — the exclusive upper bound composing with since into one [since, before) window, the same grammar `phm comms inbox --before` takes.' },
           contains: { type: 'string', minLength: 1, maxLength: UNIFIED_INBOX_CONTAINS_MAX, description: 'Case-insensitive substring over each item\'s scrubbed title and detail.' },
-          channel: { type: 'string', pattern: '^[a-z0-9][a-z0-9_-]{0,31}$', description: 'Keep only items whose citation set names this bus channel (group:<channel>:* room namespace).' },
+          channel: { type: 'string', pattern: '^[a-z0-9][a-z0-9_-]{0,31}$', description: 'Keep only items whose recorded channels name this bus channel — strict membership in the item\'s own group:<channel>:* room list, the same recorded-fact rule job applies to jobIds; an item whose address names no room never matches.' },
         },
         additionalProperties: false,
       },

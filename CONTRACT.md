@@ -5702,7 +5702,15 @@ rows by their own job id plus the gate ids they name, stuck-fix
 rows by their own FIXUP-MAIN job id, stranded-work rows by their own job
 id and dispatch-stuck rows by their own job id) for `comms
 inbox --job` to match against,
-absent when no job relation is provable; `busReadContains(value)` and
+absent when no job relation is provable; each item's `channels`
+(`UnifiedInboxItem.channels`) carries the sorted bus channel names its own
+recorded bus or work-feed address proves — `busAddressChannels` over the
+`to` a bus-work, bus-handoff, forum-mention, mailbox, peer-mail or
+work-board item, a dead letter's original-recipient fact or a feed job's
+announcement address names, keeping only a well-formed
+`group:<name>:<topic>` room's `<name>` — for `comms inbox --channel`,
+`?channel=` and `fleet_comms_inbox`'s `channel` to match against, absent
+when no recorded address names a room; `busReadContains(value)` and
 `busReadContainsMatch(body, needle)` — bounded by `BUS_READ_CONTAINS_MAX` —
 are the shared `--contains` validation and match every bus read applies:
 `readAgentInbox`, `readAgentChannel`, `comms bus read`/`watch --contains`
@@ -5883,8 +5891,8 @@ shared validation `GET /api/verse/comms/inbox`
 item's computed attention priority, the `[priority]` tag and rank-order
 value, never a bus envelope's `P0..P3` band), `blocking` (`true`/`false`),
 `id`, `job`, `since`,
-`before`
-and `contains`, each at most once — `id` (`UnifiedInboxFilter.id`,
+`before`, `contains`
+and `channel`, each at most once — `id` (`UnifiedInboxFilter.id`,
 `comms inbox --id`, `isUnifiedInboxItemId` bounded by
 `UNIFIED_INBOX_ID_MAX`) keeps only the item whose stable `<source>:<ref>`
 id strictly equals the value — the same exact-id match every bus read's
@@ -5895,7 +5903,13 @@ lower bound, `before` (`UnifiedInboxFilter.before`, `comms inbox --before`)
 the exclusive `<` upper bound composing with it into one
 `[since, before)` window under the same `parseSince` grammar every bus
 read applies, an item exactly on a boundary or unable to prove its time
-staying out of the match — so the HTTP read narrows by exactly the
+staying out of the match — `channel` (`UnifiedInboxFilter.channel`,
+`comms inbox --channel`, the shared `agentChannelNameSchema` grammar every
+bus read's `--channel` validates) keeps only items whose recorded
+`channels` names the room — strict membership the same recorded-fact rule
+`--job` applies to `jobIds`, an item whose address names no room staying
+out rather than counting as matching nothing — so the HTTP read narrows
+by exactly the
 rules `phm comms inbox` and `fleet_comms_inbox` apply and passes the
 resulting `filter` to `readUnifiedInbox`, echoing the report's applied
 `filter` on the response; an unknown, repeated or malformed parameter or
