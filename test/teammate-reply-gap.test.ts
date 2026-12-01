@@ -60,4 +60,18 @@ describe('teammateReplyGapFromInbox', () => {
     appendFileSync(join(imessageStateDir(dir), 'teammates.jsonl'), 'this is not json\n');
     expect(teammateReplyGapFromInbox(NOW, dir).map(gap => gap.state)).toEqual(['unknown']);
   });
+  it('reports unknown on a tail-windowed store — rows beyond the 8 MiB cap are unobserved', () => {
+    const dir = runsDir();
+    expect(recordTeammateText({ rowid: 1, handle: 'teammate@example.invalid', text: 'ping?' }, dir, new Date(min(60)))).toBe(true);
+    // Enough unanswered filler to push the earliest rows beyond the bounded
+    // tail read: the windowed store still reports 'healthy', yet a surviving
+    // 'ok' or 'late' would be computed on partial coverage.
+    const pad = 'x'.repeat(75_000);
+    const lines: string[] = [];
+    for (let rowid = 2; rowid <= 130; rowid++) {
+      lines.push(JSON.stringify({ v: 1, at: new Date(min(30)).toISOString(), rowid, senderId: 'imessage:cccc', text: `${pad}${rowid}` }));
+    }
+    appendFileSync(join(imessageStateDir(dir), 'teammates.jsonl'), `${lines.join('\n')}\n`);
+    expect(teammateReplyGapFromInbox(NOW, dir).map(gap => gap.state)).toEqual(['unknown']);
+  });
 });
