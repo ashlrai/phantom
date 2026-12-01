@@ -1546,6 +1546,36 @@ receipt competes with nothing, so rows of every other event leave
 it standing. All three stay `null` when no pool row named the job:
 the retained window recorded no throttle detection, which is
 unknown, not "no throttle ever".
+`recovery_parent`/`recovery_reason` and
+`spawned_recovery`/`spawned_recovery_child` are the fleet's recorded
+claude-recovery spawn link — dispatchd's `claude_recovery` receipts
+(jobs.jsonl rows appended through `metric()` when
+`claude_recoveries()` finds two fresh exit-1/empty claude finishes
+on distinct attempts of one parent job and the dispatcher spawns the
+`-CR1` recovery child; the contrib/mac/dispatchd.py producer
+mirrored in the fold). The row's `job` field names the recovery
+CHILD, so `recovery_parent` joins the row's `parent_job` — the job
+the child retries — in the bounded job-id shape
+`defer_repeat_of`/`noop_repeat_of` accept, and `recovery_reason` its
+`reason` label in the bounded identifier-label shape
+`failure_class`/`skip_reason` keep (`claude_exit_1_empty_repeated`
+today; a malformed value drops to `null` without discarding the
+recorded link, never recorded raw). The row counts only on the
+`claude_recovery` event name (the `event`/`type`/`kind` alias set,
+case-folded like the sibling verdict folds) with a `parent_job`
+inside the id shape and distinct from the row's own job. The
+receipt is spawn-time evidence, not a launch or terminal verdict:
+it competes with nothing, the newest recognized row replaces the
+pair wholesale, and rows of every other event leave it alone. The
+parent side marks only parents the retained window already
+resolved — `spawned_recovery === true` plus
+`spawned_recovery_child` naming the spawned child — so a recovery
+row never mints an outcome for a job the window dropped. The
+receipt's `line`/`source` payloads (the raw queue line and prompt
+path), its `done` flag and its `evidence` finish receipts never
+join. All four stay `null` when no recovery row named the job on
+either side: the retained window recorded no respawn, which is
+unknown, not "never retried".
 `merged` reads the jobs-ledger outcome dialect the sibling fleet readers
 share: a terminal phase across
 `phase`/`state`/`outcome`/`status`/`result`/`conclusion`, or a `merged` /

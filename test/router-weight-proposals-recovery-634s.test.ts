@@ -468,6 +468,9 @@ describe('outcome-quality evidence', () => {
       repos: null,
       node_outcomes_known: 0,
       node_verdicts: null,
+      recovery_children_known: 0,
+      recovery_reasons: null,
+      spawned_recovery_known: 0,
     });
     const { out } = await run(['--runs-dir', runs]);
     expect(out).toContain('evidence ci_first_pass=0.8(10)');
@@ -802,6 +805,7 @@ describe('outcome-quality evidence', () => {
       merge_queue_retries_known: 0, merge_queue_recuts_known: 0,
       repos_known: 0, repos: null,
       node_outcomes_known: 0, node_verdicts: null,
+      recovery_children_known: 0, recovery_reasons: null, spawned_recovery_known: 0,
     });
     const { out } = await run(['--runs-dir', runs]);
     expect(out).not.toContain('ci_first_pass=');
@@ -1976,6 +1980,140 @@ describe('node-runner verdict evidence', () => {
       unknown_node_outcomes: 0, unknown_node_verdicts: [],
       unknown_unresolved: 4,
     });
+  });
+});
+
+describe('claude-recovery spawn link evidence', () => {
+  /** A jobs.jsonl claude_recovery row in dispatchd's own shape
+   *  (contrib/mac/dispatchd.py metric()): `job` is the spawned -CR1
+   *  child, `parent_job` the job it retries; `line`/`source`/`done`/
+   *  `evidence` are spawn payload the outcome fold never reads. */
+  const recoveryRow = (child: string, parent: string, extra: Record<string, unknown> = {}): object => ({
+    event: 'claude_recovery', job: child, parent_job: parent,
+    reason: 'claude_exit_1_empty_repeated', done: false,
+    line: `${child}\tclaude\twork\tsrc\tprompt-${child}.md`, source: `/prompts/${parent}.md`,
+    evidence: [
+      { ts: '2026-11-20T00:00:00Z', lane: 'claude', exit_code: 1, empty: true, repo: 'ashlrai/phantom' },
+      { ts: '2026-11-20T01:00:00Z', lane: 'claude', exit_code: 1, empty: true, repo: 'ashlrai/phantom' },
+    ],
+    ...extra,
+  });
+
+  it('joins the spawn link on both sides of the retry pair and never reads the spawn payload', () => {
+    const fold = foldRouterOutcomes([
+      JSON.stringify(event('synthetic-rec-parent', 'claude', 'code', 'CLOSED', { exit_code: 1, empty: true })),
+      JSON.stringify(recoveryRow('synthetic-rec-parent-CR1', 'synthetic-rec-parent')),
+      JSON.stringify(event('synthetic-rec-parent-CR1', 'claude', 'code', 'MERGED')),
+      JSON.stringify(event('synthetic-rec-plain', 'claude', 'code', 'MERGED')),
+    ].join('\n'));
+    const byId = new Map(fold.outcomes.map(o => [o.job_id, o]));
+    // The row's `job` names the child: the link joins the child's
+    // outcome while the parent side marks only the resolved parent.
+    expect(byId.get('synthetic-rec-parent-CR1')).toMatchObject({
+      recovery_parent: 'synthetic-rec-parent',
+      recovery_reason: 'claude_exit_1_empty_repeated',
+      spawned_recovery: null, spawned_recovery_child: null,
+      merged: true,
+    });
+    expect(byId.get('synthetic-rec-parent')).toMatchObject({
+      spawned_recovery: true,
+      spawned_recovery_child: 'synthetic-rec-parent-CR1',
+      recovery_parent: null, recovery_reason: null,
+      merged: false,
+    });
+    expect(byId.get('synthetic-rec-plain')).toMatchObject({
+      recovery_parent: null, recovery_reason: null,
+      spawned_recovery: null, spawned_recovery_child: null,
+    });
+  });
+
+  it('skips malformed links, self-parents and foreign events without minting evidence', () => {
+    const fold = foldRouterOutcomes([
+      // A parent_job outside the bounded job-id shape skips the row entirely.
+      JSON.stringify(recoveryRow('synthetic-rec-bad-1', 'bad parent!')),
+      // A self-parent link is meaningless and never joins.
+      JSON.stringify(recoveryRow('synthetic-rec-bad-2', 'synthetic-rec-bad-2')),
+      // A reason outside the bounded label shape still records the link
+      // with reason null — the spawn fact stands, the label drops.
+      JSON.stringify(recoveryRow('synthetic-rec-bad-3', 'synthetic-rec-parent-x', { reason: 'NOT A LABEL!!' })),
+      // A lookalike event name never joins.
+      JSON.stringify({ event: 'claude_recovery_v2', job: 'synthetic-rec-bad-4', parent_job: 'synthetic-rec-parent-x', reason: 'x' }),
+      // A recovery row naming a parent the window never resolved marks
+      // nothing on the parent side — side rows never mint outcomes.
+      JSON.stringify(recoveryRow('synthetic-rec-orphan-CR1', 'synthetic-rec-ghost')),
+      JSON.stringify(event('synthetic-rec-bad-3', 'claude', 'code', 'MERGED')),
+      JSON.stringify(event('synthetic-rec-orphan-CR1', 'claude', 'code', 'MERGED')),
+    ].join('\n'));
+    const byId = new Map(fold.outcomes.map(o => [o.job_id, o]));
+    expect(byId.has('synthetic-rec-ghost')).toBe(false);
+    expect(byId.get('synthetic-rec-bad-1')).toMatchObject({ recovery_parent: null, recovery_reason: null });
+    expect(byId.get('synthetic-rec-bad-2')).toMatchObject({ recovery_parent: null, recovery_reason: null });
+    expect(byId.get('synthetic-rec-bad-3')).toMatchObject({
+      recovery_parent: 'synthetic-rec-parent-x', recovery_reason: null,
+    });
+    expect(byId.get('synthetic-rec-bad-4')).toMatchObject({ recovery_parent: null, recovery_reason: null });
+    expect(byId.get('synthetic-rec-orphan-CR1')).toMatchObject({
+      recovery_parent: 'synthetic-rec-ghost',
+      recovery_reason: 'claude_exit_1_empty_repeated',
+    });
+  });
+
+  it('lets the newest recognized recovery row stand for the child', () => {
+    const fold = foldRouterOutcomes([
+      JSON.stringify(recoveryRow('synthetic-rec-new-CR1', 'synthetic-rec-old')),
+      JSON.stringify(recoveryRow('synthetic-rec-new-CR1', 'synthetic-rec-new')),
+      JSON.stringify(event('synthetic-rec-new-CR1', 'claude', 'code', 'MERGED')),
+      JSON.stringify(event('synthetic-rec-old', 'claude', 'code', 'CLOSED')),
+      JSON.stringify(event('synthetic-rec-new', 'claude', 'code', 'CLOSED')),
+    ].join('\n'));
+    const byId = new Map(fold.outcomes.map(o => [o.job_id, o]));
+    expect(byId.get('synthetic-rec-new-CR1')).toMatchObject({
+      recovery_parent: 'synthetic-rec-new', recovery_reason: 'claude_exit_1_empty_repeated',
+    });
+    // Both parents keep their own recorded spawn receipts — each row
+    // named its parent — while the child's standing link is the newest.
+    expect(byId.get('synthetic-rec-old')?.spawned_recovery).toBe(true);
+    expect(byId.get('synthetic-rec-new')?.spawned_recovery).toBe(true);
+  });
+
+  it('tallies recovery children and spawned parents per known group as advisory evidence', async () => {
+    // Two of the group's twenty known outcomes are -CR1 recovery
+    // children; two other known outcomes provably spawned one. The
+    // tallies are attempt provenance — the held-merge weight math
+    // still moves on held-merge rate alone.
+    writeLedger([
+      event('synthetic-rec-k-parent-a', 'claude', 'code', 'CLOSED', { exit_code: 1, empty: true }),
+      recoveryRow('synthetic-rec-k-child-a-CR1', 'synthetic-rec-k-parent-a'),
+      event('synthetic-rec-k-child-a-CR1', 'claude', 'code', 'MERGED'),
+      event('synthetic-rec-k-parent-b', 'claude', 'code', 'CLOSED', { exit_code: 1, empty: true }),
+      recoveryRow('synthetic-rec-k-child-b-CR1', 'synthetic-rec-k-parent-b'),
+      event('synthetic-rec-k-child-b-CR1', 'claude', 'code', 'CLOSED'),
+      ...merged(16).map((r, i) => event(`synthetic-rec-k-f-${i}`, 'claude', 'code', 'MERGED')),
+    ]);
+    const { code, report } = await runJson();
+    expect(code).toBe(0);
+    expect(report).toMatchObject({ known_outcomes: 20, unknown_outcomes: 0 });
+    const p = report.proposals[0];
+    expect(p).toMatchObject({ status: 'proposed', proposed_weight: 0.6, known_n: 20 });
+    expect(p.evidence).toMatchObject({
+      recovery_children_known: 2,
+      recovery_reasons: [{ reason: 'claude_exit_1_empty_repeated', jobs: 2 }],
+      spawned_recovery_known: 2,
+    });
+    const { out } = await run(['--runs-dir', runs]);
+    expect(out).toContain('recovery_children=2(claude_exit_1_empty_repeated:2)');
+    expect(out).toContain('spawned_recovery=2');
+  });
+
+  it('keeps recovery tallies at real zero coverage when no spawn row stands', async () => {
+    writeLedger(merged(20));
+    const { report } = await runJson();
+    expect(report.proposals[0].evidence).toMatchObject({
+      recovery_children_known: 0, recovery_reasons: null, spawned_recovery_known: 0,
+    });
+    const { out } = await run(['--runs-dir', runs]);
+    expect(out).not.toContain('recovery_children=');
+    expect(out).not.toContain('spawned_recovery=');
   });
 });
 

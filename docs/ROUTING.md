@@ -696,6 +696,32 @@ are machinery and never join. All three stay `null` when no
 recognized runner row named the job — the retained window recorded
 no node execution verdict, which is unknown, not "never ran on a
 node".
+`recovery_parent`/`recovery_reason` and
+`spawned_recovery`/`spawned_recovery_child` carry the fleet's
+recorded claude-recovery spawn link — dispatchd's
+`claude_recovery` receipts (jobs.jsonl rows appended when
+`claude_recoveries()` finds two fresh exit-1/empty claude finishes
+on distinct attempts of one parent job and the dispatcher spawns
+the `-CR1` recovery child). The row's `job` field names the
+recovery CHILD, so `recovery_parent` joins the row's `parent_job`
+in the bounded job-id shape and `recovery_reason` its `reason`
+label in the bounded identifier-label shape (a malformed value
+drops to `null` without discarding the recorded link, never
+recorded raw). The row counts only on the `claude_recovery` event
+name (the `event`/`type`/`kind` alias set) with a `parent_job`
+inside the id shape and distinct from the row's own job. The
+receipt is spawn-time evidence, not a launch or terminal verdict:
+it competes with nothing, the newest recognized row replaces the
+pair wholesale, and rows of every other event leave it standing.
+The parent side marks only parents the retained window already
+resolved — `spawned_recovery === true` plus
+`spawned_recovery_child` naming the spawned child — so a recovery
+row never mints an outcome for a job the window dropped. The
+receipt's `line`/`source` payloads (the raw queue line and prompt
+path), its `done` flag and its `evidence` finish receipts never
+join. All four stay `null` when no recovery row named the job on
+either side — the retained window recorded no respawn, which is
+unknown, not "never retried".
 `empty_tag` is the fleet's recorded WHY for a job that
 ended empty — the `job.empty-tag.v1` rows the daemon's
 `empty-tag-sync` off-tick job and `phm jobs empty --record`
@@ -1464,6 +1490,15 @@ verdict word (`succeeded`/`fenced`/`failed` — the
 reached its merge verdict through another path after a node attempt,
 so the tally shows how much of the group's held-merge evidence
 survived node-pool execution). The same evidence
+block also tallies the fleet's recorded claude-recovery spawn links —
+`recovery_children_known` counts the known-cohort outcomes that are
+recorded `-CR1` recovery children and `recovery_reasons` breaks the
+count down by recorded spawn cause, while `spawned_recovery_known`
+counts the cohort's parents that provably earned a respawn — a
+group's held-merge rate built partly on respawned retries reads
+differently than one built on first attempts (the
+`claude_recovery` receipts — the dispatcher's measured
+exit-1/empty respawn verdict). The same evidence
 block also tallies the merge queue's recorded per-PR history —
 `merge_queue_known` counts the known-cohort outcomes whose standing PR
 carried merge-events observations and `merge_queue_blocked_known`/

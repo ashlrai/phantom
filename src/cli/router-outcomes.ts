@@ -254,6 +254,8 @@ function outcomeLine(o: RouterOutcome): string {
     `provider_wall_trigger=${text(o.provider_wall_trigger)}`, `provider_wall_pattern=${text(o.provider_wall_pattern)}`, `provider_wall_lane=${text(o.provider_wall_lane)}`,
     `pool_kind=${text(o.pool_kind)}`, `pool_mem_free_pct=${text(o.pool_mem_free_pct)}`, `pool_swap_gb=${text(o.pool_swap_gb)}`,
     `node_outcome=${text(o.node_outcome)}`, `node_id=${text(o.node_id)}`, `node_pack=${text(o.node_pack)}`,
+    `recovery_parent=${text(o.recovery_parent)}`, `recovery_reason=${text(o.recovery_reason)}`,
+    `spawned_recovery=${text(o.spawned_recovery)}`, `spawned_recovery_child=${text(o.spawned_recovery_child)}`,
     `launch_cost_status=${text(o.launch_cost_status)}`, `launch_peak_processes=${text(o.launch_peak_processes)}`,
     `launch_mean_cpu_pct=${text(o.launch_mean_cpu_pct)}`, `launch_peak_cpu_pct=${text(o.launch_peak_cpu_pct)}`,
     `merge_queue=${mergeQueue}`, `cross_review=${crossReview}`, `review_load=${reviewLoad}`,
