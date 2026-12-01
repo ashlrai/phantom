@@ -296,7 +296,7 @@ describe('fleet resource plan', () => {
       await write('queue/status.json', { ...queuedDispatch, admission: { admit: false, decision: 'stop' } });
       const stopped = await readFleetResourcePlan(dir, now);
       expect(stopped.lanes.find(lane => lane.lane === 'codex-personal')).toMatchObject({
-        running: 1, queued_jobs: null, target_concurrency: null, additional_slots: null,
+        running: 1, queued_jobs: null, target_concurrency: 1, additional_slots: 0,
       });
 
       await write('queue/status.json', queuedDispatch);
