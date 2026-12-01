@@ -3773,6 +3773,7 @@ import { genomeHubBacklogItems } from './genome-hub-backlog.js';
 import { visionPlaybookBacklogItems } from './vision-playbook-backlog.js';
 import { boardNotifyBacklogItems } from './board-notify-backlog.js';
 import { producerMaintenanceBacklogItems } from './producer-maintenance-backlog.js';
+import { tickPassBacklogItems } from './tick-pass-backlog.js';
 import { sessionHandoffBacklogItems } from './session-handoff-backlog.js';
 import { scorecardTrendBacklogItems } from './scorecard-trend-backlog.js';
 import { scorecardHistoryBacklogItems } from './scorecard-history-backlog.js';
@@ -4024,6 +4025,22 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // emit, postMergeCredit* stays with the credit-release feed, and only
   // the fleet's own repository inherits the items.
   await feed('producerMaintenanceBacklogItems', () => producerMaintenanceBacklogItems({ repo }));
+
+  // Daemon tick pass outcomes: the autoMerge, remoteHandoff and
+  // directionMode/directionReason summaries each tick records on
+  // daemon.json's ticks[] — the pass tallies tick-health (phases,
+  // reasons) and producer-maintenance (producerMaintenance.*) leave
+  // unread — become backlog items too. Until now only `phm daemon
+  // status` and the web control render read them, and only the LAST
+  // tick's fields, so a judge or verify-before-judge cap that keeps
+  // saturating, proposals that keep dying on the TTL or invalid gates,
+  // handoff reconciliations that keep reading unknown, and a resource
+  // strategy that keeps directing pause/verify-only/local-only were
+  // invisible as patterns. Same bounded no-follow state read as the
+  // sibling daemon-state feeds; an item emits only while its cell
+  // recurs across in-window ticks, absent summaries stay unknown-or-
+  // clean, and only the fleet's own repository inherits the items.
+  await feed('tickPassBacklogItems', () => tickPassBacklogItems({ repo }));
 
   // Cross-review journal: the recurring reject reasons and review failures
   // the cross-model review audit log records become backlog items too —
