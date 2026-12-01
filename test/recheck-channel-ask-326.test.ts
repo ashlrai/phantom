@@ -105,7 +105,7 @@ describe('ownerStatusReply recheck branch', () => {
     const brief = vi.fn(async () => DIGEST);
     const reply = ownerStatusReply({ recheck: async () => { throw new Error('synthetic recheck failure'); }, brief });
     expect(await reply.compose(runsDir, now, 'Recheck?')).toBe(OWNER_RECHECK_FALLBACK);
-    expect(OWNER_RECHECK_FALLBACK).toBe("Phantom recheck: the recheck read failed; your message is in the Leader's inbox.");
+    expect(OWNER_RECHECK_FALLBACK).toBe('Phantom recheck: the recheck read failed.');
     expect(brief).not.toHaveBeenCalled();
   });
 });

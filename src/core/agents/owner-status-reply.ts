@@ -40,13 +40,13 @@ import type { SlackStatusReply } from './slack-leader.js';
 const digestBrief = async (runsDir: string, now: Date): Promise<string> =>
   ['Morning leader brief', ...buildStatusDigest(await gatherStatusDigestInput(runsDir, now), await readOwnerDisplayName())].join('\n');
 const MAX_REPLY_CHARS = 1500;
-export const OWNER_STATUS_FALLBACK = "Phantom status: the status read failed; your message is in the Leader's inbox and it will answer there.";
-export const OWNER_RECHECK_FALLBACK = "Phantom recheck: the recheck read failed; your message is in the Leader's inbox.";
-export const OWNER_ORDERS_FALLBACK = "Phantom orders: the orders read failed; your message is in the Leader's inbox.";
-export const OWNER_REVIEW_FALLBACK = "Phantom review pick: the read failed; your message is in the Leader's inbox.";
-export const OWNER_BRIDGE_FALLBACK = "Phantom bridge: the bridge check failed; your message is in the Leader's inbox.";
-export const OWNER_EVIDENCE_FALLBACK = "Phantom evidence: the evidence read failed; your message is in the Leader's inbox.";
-export const OWNER_OWNERS_FALLBACK = "Phantom owners: the ownership read failed; your message is in the Leader's inbox.";
+export const OWNER_STATUS_FALLBACK = "Phantom status: the status read failed.";
+export const OWNER_RECHECK_FALLBACK = "Phantom recheck: the recheck read failed.";
+export const OWNER_ORDERS_FALLBACK = "Phantom orders: the orders read failed.";
+export const OWNER_REVIEW_FALLBACK = "Phantom review pick: the read failed.";
+export const OWNER_BRIDGE_FALLBACK = "Phantom bridge: the bridge check failed.";
+export const OWNER_EVIDENCE_FALLBACK = "Phantom evidence: the evidence read failed.";
+export const OWNER_OWNERS_FALLBACK = "Phantom owners: the ownership read failed.";
 
 /** Exact short asks only; "status of the release pr #12" is a request for the Leader. */
 export function isOwnerStatusRequest(text: string): boolean {
@@ -251,7 +251,7 @@ async function snapshotLines(now: Date, deps: OwnerStatusDeps): Promise<string[]
   } catch { return ['Runtime: UNKNOWN (snapshot unavailable)']; }
 }
 
-/** Never throws: a failed read still tells the owner where the ask went.
+/** Never throws: a failed read reports that status is unavailable.
  * The digest has priority: the runtime line sits directly under the heading;
  * work-board lines are dropped last-first, then the runtime line, never the
  * digest. */
