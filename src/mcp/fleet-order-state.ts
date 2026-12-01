@@ -125,12 +125,12 @@ export async function readFleetOrderState(deps: FleetOrderStateDeps = {}): Promi
     liveState = 'unavailable';
   }
   // Lane holds are read once per invocation, after the trace and live reads,
-  // under the same per-reader bound. A throw or a non-'healthy' sourceState
-  // yields no blocker evidence, so BLOCKED is simply not claimed.
+  // under the same per-reader bound. A throw, a non-'healthy' sourceState, or
+  // skipped malformed lane rows yield no blocker evidence, so BLOCKED is not claimed.
   let lanes: LaneTargetsV1 | undefined;
   try {
     const targets = await bounded(lanesRead, timeoutMs);
-    if (targets.sourceState === 'healthy') lanes = targets;
+    if (targets.sourceState === 'healthy' && !(targets.skipped && targets.skipped.length > 0)) lanes = targets;
   } catch { /* lanes stays undefined: no blocker evidence */ }
   const lanesState: 'healthy' | 'unavailable' = lanes === undefined ? 'unavailable' : 'healthy';
   let orders = [...trace.orders].sort((a, b) => b.at.localeCompare(a.at));

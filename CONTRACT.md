@@ -5499,10 +5499,13 @@ rules: latest heartbeat per (topic, member) wins, `offline` removes until a
 later `online`, observations past the five-minute TTL, malformed addresses
 and non-member labels never count, and only `online` members list grouped
 per topic with `memberAgent` — the resolved handle beside the raw label,
-null when the label names no identity; the channel must be a registry
+null when the label names no identity; the fold scans the tolerant
+whole-store snapshot under one frozen clock, so the ok page carries `asOf`
+and `skipped` — the damaged retained rows the scan bypassed — and a
+partial snapshot never passes as complete; the channel must be a registry
 channel like `readAgentChannel` (`unknown-channel` otherwise) but reading
 needs no identity and no membership, an unreadable registry or store
-answers `unavailable`/`retryable`, never an empty snapshot passed off as
+answers `unavailable`, never an empty snapshot passed off as
 "nobody is here"),
 `readBusEnvelopeById(id, options?)` (one retained envelope by its wire id —
 the key wake hints, claim operations and `work mine` items cite — via the
