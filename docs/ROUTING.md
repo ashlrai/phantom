@@ -1309,7 +1309,13 @@ journal's, `revert_ledger_state` the scan-detected revert ledger's,
 `cross_review_state`/`cross_review_truncated` the cross-review
 journal's and `review_signal_state`/`review_signal_truncated` the
 Devin review-observation journal's
-the same way. The report also carries the fleet controller's own recorded
+the same way. `eval_state` reports the eval lane-scores projection's
+health (`healthy`/`missing`/`degraded`) behind the per-group `passk`
+evidence — anything but `healthy` means no passk scores joined, so
+every `passk_known` reads 0 and `passk_mean` stays null — and
+`spend_state`/`spend_truncated` report the api-spend journal's health
+behind spend-derived `cost_usd` joins, the same passthrough
+`phm router outcomes` already prints. The report also carries the fleet controller's own recorded
 lane-quality verdicts: `controller_quality_state` reports the health of
 `<runs-dir>/queue/fleet-controller.json` (`'unreported'` when the caller
 supplied no read — distinct from `missing`, and `invalid` when the state

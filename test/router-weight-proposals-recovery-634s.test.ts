@@ -2379,6 +2379,77 @@ describe('launch-cost evidence', () => {
   });
 });
 
+describe('eval and spend coverage', () => {
+  const spendPath = (): string => join(runs, 'metrics', 'api-spend.jsonl');
+  const writeSpend = (rows: object[]): void => writeFileSync(spendPath(), rows.map(r => JSON.stringify(r)).join('\n') + '\n');
+  const writeLaneScoresDoc = (doc: object | string): void => {
+    const dir = join(root, 'ashlr', 'eval', 'passk');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'lane-scores.json'), typeof doc === 'string' ? doc : `${JSON.stringify(doc)}\n`);
+  };
+  /** An eval.lane-scores.v1 projection in the shape passk.ts publishes. */
+  const laneScores = (passPowK: number | null): object => ({
+    schema: 'eval.lane-scores.v1', generatedAt: '2026-11-19T00:00:00.000Z', reportId: 'synthetic-report', k: 3, trials: 60,
+    lanes: [{ lane: 'alpha', model: 'synthetic-model', tasks: 20, trials: 60, passes: 45, pass1: 0.75, passPowK }],
+  });
+
+  it('reports eval_state and spend_state passthrough with spend_truncated on every report', async () => {
+    writeLedger(merged(20));
+    const { code, report } = await runJson();
+    expect(code).toBe(0);
+    // No lane-scores projection and no api-spend ledger exist under the
+    // temp homes — both read as missing, never as a zeroed measurement.
+    expect(report).toMatchObject({ eval_state: 'missing', spend_state: 'missing', spend_truncated: false });
+    const { out } = await run(['--runs-dir', runs]);
+    expect(out).toContain('eval=missing spend=missing');
+    expect(out).toContain('eval coverage: lane-scores.json missing');
+    expect(out).toContain('spend coverage: api-spend.jsonl missing');
+  });
+
+  it('joins spend-derived cost_usd into group evidence when api-spend.jsonl reads', async () => {
+    writeLedger(merged(20));
+    writeSpend([
+      { ts: '2026-01-02T08:00:00Z', job: 'synthetic-MERGED-alpha-code-0', cost_usd: 1.5 },
+      { ts: '2026-01-02T09:00:00Z', job: 'synthetic-MERGED-alpha-code-1', cost_usd: 2.5 },
+      // A call naming no job is skipped; one for a job outside the window joins nothing.
+      { ts: '2026-01-02T10:00:00Z', model: 'synthetic-model', cost_usd: 9 },
+      { ts: '2026-01-02T11:00:00Z', job: 'synthetic-elsewhere', cost_usd: 7 },
+    ]);
+    const { code, report } = await runJson();
+    expect(code).toBe(0);
+    expect(report).toMatchObject({ spend_state: 'read', spend_truncated: false, known_outcomes: 20 });
+    expect(report.proposals[0].evidence).toMatchObject({ cost_known: 2, cost_usd_mean: 2 });
+    const { out } = await run(['--runs-dir', runs]);
+    expect(out).toContain('spend=read');
+    expect(out).not.toContain('spend coverage:');
+  });
+
+  it('joins the eval passk score into group evidence when lane-scores.json is healthy', async () => {
+    writeLedger(merged(20));
+    writeLaneScoresDoc(laneScores(0.75));
+    const { code, report } = await runJson();
+    expect(code).toBe(0);
+    expect(report).toMatchObject({ eval_state: 'healthy' });
+    expect(report.proposals[0].evidence).toMatchObject({ passk_known: 20, passk_mean: 0.75 });
+    const { out } = await run(['--runs-dir', runs]);
+    expect(out).toContain('eval=healthy');
+    expect(out).toContain('passk=0.75(20)');
+    expect(out).not.toContain('eval coverage:');
+  });
+
+  it('reports a malformed lane-scores projection as degraded with passk evidence empty', async () => {
+    writeLedger(merged(20));
+    writeLaneScoresDoc('{"schema":"eval.lane-scores.v1","lanes":"not-an-array"}');
+    const { code, report } = await runJson();
+    expect(code).toBe(0);
+    expect(report).toMatchObject({ eval_state: 'degraded' });
+    expect(report.proposals[0].evidence).toMatchObject({ passk_known: 0, passk_mean: null });
+    const { out } = await run(['--runs-dir', runs]);
+    expect(out).toContain('eval=degraded');
+    expect(out).toContain('eval coverage: lane-scores.json degraded');
+  });
+});
+
 describe('missing, unreadable and oversized input', () => {
   it('reports a missing ledger as unavailable, never as an empty measurement', async () => {
     const { code, report } = await runJson();
