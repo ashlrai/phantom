@@ -5596,6 +5596,14 @@ rather than failing the whole page — `nextCursor` still lands on the
 limit-th live receipt's cursor or the store high-water mark, so a resume
 never replays or skips a valid receipt across the holes a damaged row
 leaves, and `skipped` stays absent when the store itself is unreadable.
+The claim scan's whole-store sibling is `listBusInboxLive`
+(`src/core/fleet/bus-inbox.ts`): the same strict read over ONE snapshot —
+every live receipt in cursor order with the same TTL rewrite, the store
+high-water mark as `nextCursor`, a damaged row failing the whole read as
+`unavailable` and concurrent-append churn answering `retryable` — so
+`claimNextBusWork` sees the complete live set in a single parse instead of
+paging `listBusInboxAfter` once per BUS_INBOX_MAX_READ live rows, the same
+candidate set the page walk visited.
 The two bounded follow streams poll the same tolerant coverage:
 `followBusStream` (`fleet bus-follow`) pages through `scanBusInboxPage`
 and `followAgentBus` (`agents bus follow`) through `readAgentInbox`, and
