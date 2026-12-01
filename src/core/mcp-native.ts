@@ -1692,7 +1692,7 @@ const TOOLS: NativeToolImpl[] = [
   },
   {
     name: 'ashlr_comms_agent_drafts',
-    description: 'List Comms reply drafts. Defaults to pending owner approvals; status=sent|all and transport narrow the read to delivered replies or one channel. to keeps only drafts addressed to that exact recipient — the same exact transport+recipient pairing standing approvals apply; contains keeps drafts whose scrubbed subject or body carries the needle as a case-insensitive substring; since/before keep drafts whose createdAt stamp falls inside one [since, before) window (15m, 2h, 1d, epoch ms or an ISO time — never resolvedAt, which only a sent record carries, and a record whose createdAt does not parse drops out rather than guessing); id keeps only the draft whose id strictly equals the value; limit caps the page oldest-first while matched still reports the true filtered total; skipped counts the damaged drafts.jsonl rows the read could not use, so matched and the page cover verified rows only. Read-only. Approval is not a send.',
+    description: 'List Comms reply drafts. Defaults to pending owner approvals; status=sent|all and transport narrow the read to delivered replies or one channel. to keeps only drafts addressed to that exact recipient — the same exact transport+recipient pairing standing approvals apply; contains keeps drafts whose scrubbed subject or body carries the needle as a case-insensitive substring; since/before keep drafts whose createdAt stamp falls inside one [since, before) window (15m, 2h, 1d, epoch ms or an ISO time — never resolvedAt, which only a sent record carries, and a record whose createdAt does not parse drops out rather than guessing); id keeps only the draft whose id strictly equals the value; messageId keeps only drafts answering that exact inbox message id — the messageId citation every draft records for its source mail; limit caps the page oldest-first while matched still reports the true filtered total; skipped counts the damaged drafts.jsonl rows the read could not use, so matched and the page cover verified rows only. Read-only. Approval is not a send.',
     inputSchema: { type: 'object', properties: {
       status: { type: 'string', enum: ['pending', 'sent', 'all'] },
       transport: { type: 'string' },
@@ -1701,6 +1701,7 @@ const TOOLS: NativeToolImpl[] = [
       since: { type: 'string', description: 'Keep drafts created at or after the cutoff: 15m, 2h, 1d, epoch ms or an ISO time — the same grammar `phm comms-agent drafts --since` takes.' },
       before: { type: 'string', description: 'Keep drafts created strictly before the cutoff: 15m, 2h, 1d, epoch ms or an ISO time — the exclusive upper bound composing with `since` into one [since, before) window on createdAt.' },
       id: { type: 'string', description: 'Keep only the draft whose id strictly equals this value.' },
+      messageId: { type: 'string', description: 'Keep only drafts answering this exact inbox message id — the messageId citation every draft records for its source mail.' },
       limit: { type: 'integer', minimum: 1, maximum: 200, description: 'Cap the returned page, oldest first; matched still reports the true filtered total.' },
     }, additionalProperties: false },
     safety: 'read',
@@ -1725,6 +1726,10 @@ const TOOLS: NativeToolImpl[] = [
       if (id !== undefined && (typeof id !== 'string' || id.trim() === '' || id.length > 128)) {
         throw new Error('id must be a non-empty draft id of at most 128 characters.');
       }
+      const messageId = args.messageId;
+      if (messageId !== undefined && (typeof messageId !== 'string' || messageId.trim() === '' || messageId.length > 128)) {
+        throw new Error('messageId must be a non-empty inbox message id of at most 128 characters.');
+      }
       const limit = args.limit;
       if (limit !== undefined && (typeof limit !== 'number' || !Number.isSafeInteger(limit) || limit < 1 || limit > COMMS_DRAFTS_LIMIT_MAX)) {
         throw new Error(`limit must be an integer between 1 and ${COMMS_DRAFTS_LIMIT_MAX}.`);
@@ -1735,6 +1740,7 @@ const TOOLS: NativeToolImpl[] = [
       if (to !== undefined) filter.to = to.trim();
       if (contains !== undefined) filter.contains = contains;
       if (id !== undefined) filter.id = id.trim();
+      if (messageId !== undefined) filter.messageId = messageId.trim();
       if (limit !== undefined) filter.limit = limit;
       for (const key of ['since', 'before'] as const) {
         const raw = args[key];
@@ -1749,10 +1755,11 @@ const TOOLS: NativeToolImpl[] = [
   },
   {
     name: 'ashlr_comms_agent_inbox',
-    description: 'List pending Comms inbox messages awaiting triage — the `phm comms-agent inbox` read; status counts them, run mutates the store. Rows carry id, transport, sender, subject, triage class, labels and a scrubbed excerpt. transport, class, contains and limit narrow the page; pending keeps store depth, matched the filtered total, truncated marks a clipped page. standingApprovals reports the owner-file trust verdict the class field was computed under — accepted false or null means owner-vs-person is unproven, never "no owner mail". Read-only: writes nothing, sends nothing, drafts nothing.',
+    description: 'List pending Comms inbox messages awaiting triage — the `phm comms-agent inbox` read; status counts them, run mutates the store. Rows carry id, transport, sender, subject, triage class, labels and a scrubbed excerpt. transport, class, id, contains and limit narrow the page — id keeps only the message whose id strictly equals the value, so a cited message id re-resolves in one read; pending keeps store depth, matched the filtered total, truncated marks a clipped page. standingApprovals reports the owner-file trust verdict the class field was computed under — accepted false or null means owner-vs-person is unproven, never "no owner mail". Read-only: writes nothing, sends nothing, drafts nothing.',
     inputSchema: { type: 'object', properties: {
       transport: { type: 'string' },
       class: { type: 'string', enum: ['owner', 'person', 'bulk', 'bot', 'unknown'] },
+      id: { type: 'string', description: 'Keep only the message whose id strictly equals this value.' },
       contains: { type: 'string' },
       limit: { type: 'integer', minimum: 1, maximum: 200 },
     }, additionalProperties: false },
@@ -1770,6 +1777,10 @@ const TOOLS: NativeToolImpl[] = [
       if (mailClass !== undefined && (typeof mailClass !== 'string' || !(MAIL_CLASSES as readonly string[]).includes(mailClass))) {
         throw new Error(`class must be one of: ${MAIL_CLASSES.join(', ')}.`);
       }
+      const id = args.id;
+      if (id !== undefined && (typeof id !== 'string' || id.trim() === '' || id.length > 128)) {
+        throw new Error('id must be a non-empty message id of at most 128 characters.');
+      }
       const contains = args.contains;
       if (contains !== undefined && (typeof contains !== 'string' || contains.trim() === '' || contains.length > COMMS_DRAFTS_CONTAINS_MAX)) {
         throw new Error('contains must be a non-empty string.');
@@ -1781,6 +1792,7 @@ const TOOLS: NativeToolImpl[] = [
       const filter: CommsInboxFilter = {};
       if (transport !== undefined) filter.transport = transport as CommsTransport;
       if (mailClass !== undefined) filter.class = mailClass as MailClass;
+      if (id !== undefined) filter.id = id.trim();
       if (contains !== undefined) filter.contains = contains;
       if (limit !== undefined) filter.limit = limit;
       return commsInbox(commsRunsRoot(), {}, filter);

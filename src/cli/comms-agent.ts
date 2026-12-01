@@ -1,6 +1,6 @@
 /**
- * `phm comms-agent status|run|drafts [--status pending|sent|all] [--transport <transport>] [--to <recipient>] [--contains <text>] [--since <15m|2h|1d|ISO|epoch>] [--before <when>] [--id <draft-id>] [--limit <1..200>] [--json]`.
- * `phm comms-agent inbox [--transport <transport>] [--class <class>] [--contains <text>] [--limit <n>] [--json]`.
+ * `phm comms-agent status|run|drafts [--status pending|sent|all] [--transport <transport>] [--to <recipient>] [--contains <text>] [--since <15m|2h|1d|ISO|epoch>] [--before <when>] [--id <draft-id>] [--message-id <inbox-message-id>] [--limit <1..200>] [--json]`.
+ * `phm comms-agent inbox [--transport <transport>] [--class <class>] [--id <message-id>] [--contains <text>] [--limit <n>] [--json]`.
  * `phm comms-agent intake --file <path|-> [--dir <runs>] [--json]`.
  * Thin handler. The role, triage, intake and send policy live in src/core/comms-agent/.
  */
@@ -22,8 +22,8 @@ import { frameCommsDrafts } from '../core/agents/bus-cli-adapters.js';
 
 const USAGE = `phm comms-agent status [--dir <runs>] [--json]
 phm comms-agent run [--lanes <lane,lane>] [--dir <runs>] [--json]
-phm comms-agent drafts [--status pending|sent|all] [--transport <transport>] [--to <recipient>] [--contains <text>] [--since <15m|2h|1d|ISO|epoch>] [--before <when>] [--id <draft-id>] [--limit <1..${COMMS_DRAFTS_LIMIT_MAX}>] [--frame <cli>] [--dir <runs>] [--json]
-phm comms-agent inbox [--transport <transport>] [--class <class>] [--contains <text>] [--limit <1..${COMMS_DRAFTS_LIMIT_MAX}>] [--dir <runs>] [--json]
+phm comms-agent drafts [--status pending|sent|all] [--transport <transport>] [--to <recipient>] [--contains <text>] [--since <15m|2h|1d|ISO|epoch>] [--before <when>] [--id <draft-id>] [--message-id <inbox-message-id>] [--limit <1..${COMMS_DRAFTS_LIMIT_MAX}>] [--frame <cli>] [--dir <runs>] [--json]
+phm comms-agent inbox [--transport <transport>] [--class <class>] [--id <message-id>] [--contains <text>] [--limit <1..${COMMS_DRAFTS_LIMIT_MAX}>] [--dir <runs>] [--json]
 phm comms-agent intake --file <path|-> [--dir <runs>] [--json]
 The Comms role is under the Leader. The router picks the lane; none is hard-coded.
 Sends require an owner standing approval. See docs/COMMS-AGENT.md.
@@ -81,6 +81,7 @@ export async function cmdCommsAgent(args: string[], options: { stdin?: Readable 
   const sinceFlag = valueOf('--since');
   const beforeFlag = valueOf('--before');
   const idFlag = valueOf('--id');
+  const messageIdFlag = valueOf('--message-id');
   const limitFlag = valueOf('--limit');
   const frameFlag = valueOf('--frame');
   const classFlag = valueOf('--class');
@@ -91,12 +92,12 @@ export async function cmdCommsAgent(args: string[], options: { stdin?: Readable 
   const fileValue = fileIndex >= 0 ? args[fileIndex + 1] : undefined;
   const intakeFile = fileValue === '-' ? '-' : fileValue !== undefined && fileValue !== '' && !fileValue.startsWith('-') ? fileValue : undefined;
   if (!dir.ok || !lanesFlag.ok || !statusFlag.ok || !transportFlag.ok
-      || !toFlag.ok || !containsFlag.ok || !sinceFlag.ok || !beforeFlag.ok || !idFlag.ok || !limitFlag.ok || !frameFlag.ok || !classFlag.ok) {
+      || !toFlag.ok || !containsFlag.ok || !sinceFlag.ok || !beforeFlag.ok || !idFlag.ok || !messageIdFlag.ok || !limitFlag.ok || !frameFlag.ok || !classFlag.ok) {
     emit(json, { ok: false, error: 'Missing value for flag. See phm comms-agent --help.' });
     return 2;
   }
   const consumed = new Set<number>();
-  for (const flag of ['--dir', '--lanes', '--status', '--transport', '--to', '--contains', '--since', '--before', '--id', '--limit', '--file', '--frame', '--class']) {
+  for (const flag of ['--dir', '--lanes', '--status', '--transport', '--to', '--contains', '--since', '--before', '--id', '--message-id', '--limit', '--file', '--frame', '--class']) {
     const index = args.indexOf(flag);
     if (index >= 0) { consumed.add(index); consumed.add(index + 1); }
   }
@@ -120,10 +121,12 @@ export async function cmdCommsAgent(args: string[], options: { stdin?: Readable 
   if (extra.length > 0 || !VERBS.includes(verb as typeof VERBS[number]) || rest.some(arg => arg.startsWith('-'))) {
     return usageFail();
   }
-  // Drafts-only filters stay off every other verb. transport, contains and
-  // limit also narrow inbox. --class narrows inbox only.
-  const draftsOnlyFlags = [statusFlag, toFlag, sinceFlag, beforeFlag, idFlag, frameFlag];
-  const sharedReadFlags = [transportFlag, containsFlag, limitFlag];
+  // Drafts-only filters stay off every other verb. transport, contains,
+  // limit and id also narrow inbox — on inbox --id is the message id, on
+  // drafts the draft id, each read's own record. --class and --message-id
+  // narrow one verb only.
+  const draftsOnlyFlags = [statusFlag, toFlag, sinceFlag, beforeFlag, messageIdFlag, frameFlag];
+  const sharedReadFlags = [transportFlag, containsFlag, limitFlag, idFlag];
   const draftsFilter: CommsDraftsFilter = {};
   const inboxFilter: CommsInboxFilter = {};
   if ((verb === 'status' || verb === 'run' || verb === 'intake')
@@ -169,6 +172,11 @@ export async function cmdCommsAgent(args: string[], options: { stdin?: Readable 
       if (id === '' || id.length > 128) return usageFail();
       draftsFilter.id = id;
     }
+    if (messageIdFlag.value !== undefined) {
+      const messageId = messageIdFlag.value.trim();
+      if (messageId === '' || messageId.length > 128) return usageFail();
+      draftsFilter.messageId = messageId;
+    }
     if (limitFlag.value !== undefined) {
       if (!/^[0-9]+$/.test(limitFlag.value)) return usageFail();
       const limit = Number(limitFlag.value);
@@ -187,6 +195,11 @@ export async function cmdCommsAgent(args: string[], options: { stdin?: Readable 
     if (classFlag.value !== undefined) {
       if (!(MAIL_CLASSES as readonly string[]).includes(classFlag.value)) return usageFail();
       inboxFilter.class = classFlag.value as MailClass;
+    }
+    if (idFlag.value !== undefined) {
+      const id = idFlag.value.trim();
+      if (id === '' || id.length > 128) return usageFail();
+      inboxFilter.id = id;
     }
     if (containsFlag.value !== undefined) {
       if (containsFlag.value.trim() === '' || containsFlag.value.length > COMMS_DRAFTS_CONTAINS_MAX) return usageFail();

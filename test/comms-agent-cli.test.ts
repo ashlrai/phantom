@@ -426,6 +426,14 @@ describe('phm comms-agent', () => {
       const byId = await callNativeTool('ashlr_comms_agent_drafts', { status: 'all', id: 'm-sent-imessage' });
       expect(byId.isError).toBeUndefined();
       expect((JSON.parse(text(byId)) as { drafts: Array<{ id: string }> }).drafts.map(row => row.id)).toEqual(['m-sent-imessage']);
+      // messageId is the source-mail citation: it keeps only drafts
+      // answering that one inbox message, composing with status like --id.
+      const byMessage = await callNativeTool('ashlr_comms_agent_drafts', { status: 'all', messageId: 'msg-m-sent-imessage' });
+      expect(byMessage.isError).toBeUndefined();
+      expect((JSON.parse(text(byMessage)) as { drafts: Array<{ id: string }> }).drafts.map(row => row.id)).toEqual(['m-sent-imessage']);
+      const noMessage = await callNativeTool('ashlr_comms_agent_drafts', { messageId: 'msg-unknown' });
+      expect(noMessage.isError).toBeUndefined();
+      expect((JSON.parse(text(noMessage)) as { matched: number }).matched).toBe(0);
       const limited = await callNativeTool('ashlr_comms_agent_drafts', { status: 'all', limit: 1 });
       expect(limited.isError).toBeUndefined();
       expect(JSON.parse(text(limited))).toMatchObject({ matched: 2, truncated: true });
@@ -438,6 +446,8 @@ describe('phm comms-agent', () => {
       expect(badTransport.isError).toBe(true);
       const badSince = await callNativeTool('ashlr_comms_agent_drafts', { since: 'bogus' });
       expect(badSince.isError).toBe(true);
+      const badMessageId = await callNativeTool('ashlr_comms_agent_drafts', { messageId: '' });
+      expect(badMessageId.isError).toBe(true);
       const badLimit = await callNativeTool('ashlr_comms_agent_drafts', { limit: 0 });
       expect(badLimit.isError).toBe(true);
     } finally {
@@ -699,6 +709,69 @@ describe('phm comms-agent', () => {
     expect(await ids(['inbox', '--contains', 'nomatch'])).toEqual({ pending: 3, matched: 0, truncated: false, ids: [] });
   });
 
+  it('drafts --message-id and inbox --id resolve the message-draft correlation', async () => {
+    const runsDir = temp();
+    await writeInbox(runsDir, [
+      { id: 'mail-1', transport: 'email', from: 'ada@example.com', subject: 'Question', body: 'Can you look?' },
+      { id: 'mail-2', transport: 'email', from: 'bob@example.com', subject: 'Other', body: 'Thanks' },
+    ]);
+    const draft = (id: string, messageId: string): CommsDraft => ({
+      id, status: 'pending', transport: 'email',
+      recipient: `${id}@example.com`, subject: `Re: ${id}`, body: 'Draft reply.',
+      messageId, createdAt: '2026-01-01T00:00:00.000Z',
+    });
+    await appendDraft(runsDir, draft('d-1', 'mail-1'));
+    await appendDraft(runsDir, draft('d-2', 'mail-2'));
+
+    const draftsIds = async (args: string[]): Promise<{ matched: number; truncated: boolean; ids: string[] }> => {
+      const out = capture();
+      expect(await cmdCommsAgent([...args, '--dir', runsDir, '--json'])).toBe(0);
+      const parsed = JSON.parse(out.lines.at(-1) ?? '{}') as {
+        matched: number; truncated: boolean; drafts: Array<{ id: string }>;
+      };
+      out.restore();
+      return { matched: parsed.matched, truncated: parsed.truncated, ids: parsed.drafts.map(row => row.id) };
+    };
+    // --message-id keeps only drafts answering that one inbox message — the
+    // "is this pending mail already drafted" question in one read.
+    expect(await draftsIds(['drafts', '--message-id', 'mail-1'])).toEqual({ matched: 1, truncated: false, ids: ['d-1'] });
+    expect(await draftsIds(['drafts', '--status', 'all', '--message-id', 'mail-2'])).toEqual({ matched: 1, truncated: false, ids: ['d-2'] });
+    expect(await draftsIds(['drafts', '--message-id', 'mail-x'])).toEqual({ matched: 0, truncated: false, ids: [] });
+    // Strict equality on the stored citation, never a substring.
+    expect(await draftsIds(['drafts', '--message-id', 'mail'])).toEqual({ matched: 0, truncated: false, ids: [] });
+    // It composes with the other drafts filters like every other dimension.
+    expect(await draftsIds(['drafts', '--message-id', 'mail-1', '--transport', 'imessage'])).toEqual({ matched: 0, truncated: false, ids: [] });
+    expect(await draftsIds(['drafts', '--status', 'sent', '--message-id', 'mail-1'])).toEqual({ matched: 0, truncated: false, ids: [] });
+
+    const inboxIds = async (args: string[]): Promise<{ pending: number; matched: number; truncated: boolean; ids: string[] }> => {
+      const out = capture();
+      expect(await cmdCommsAgent([...args, '--dir', runsDir, '--json'])).toBe(0);
+      const parsed = JSON.parse(out.lines.at(-1) ?? '{}') as {
+        pending: number; matched: number; truncated: boolean; messages: Array<{ id: string }>;
+      };
+      out.restore();
+      return { pending: parsed.pending, matched: parsed.matched, truncated: parsed.truncated, ids: parsed.messages.map(row => row.id) };
+    };
+    // --id re-resolves exactly the message a draft's messageId cites — the
+    // reverse direction of the same correlation, pending depth unfiltered.
+    expect(await inboxIds(['inbox', '--id', 'mail-1'])).toEqual({ pending: 2, matched: 1, truncated: false, ids: ['mail-1'] });
+    expect(await inboxIds(['inbox', '--id', 'mail-x'])).toEqual({ pending: 2, matched: 0, truncated: false, ids: [] });
+    expect(await inboxIds(['inbox', '--id', 'mail'])).toEqual({ pending: 2, matched: 0, truncated: false, ids: [] });
+    expect(await inboxIds(['inbox', '--transport', 'email', '--id', 'mail-2'])).toEqual({ pending: 2, matched: 1, truncated: false, ids: ['mail-2'] });
+
+    // --message-id is drafts-only and --id stays a bounded non-empty value
+    // on both reads; status/run/intake still refuse every read filter.
+    expect(await cmdCommsAgent(['inbox', '--message-id', 'mail-1', '--dir', runsDir, '--json'])).toBe(2);
+    expect(await cmdCommsAgent(['status', '--message-id', 'mail-1', '--dir', runsDir, '--json'])).toBe(2);
+    expect(await cmdCommsAgent(['run', '--message-id', 'mail-1', '--dir', runsDir, '--json'])).toBe(2);
+    expect(await cmdCommsAgent(['drafts', '--message-id', '   ', '--dir', runsDir, '--json'])).toBe(2);
+    expect(await cmdCommsAgent(['drafts', '--message-id', 'x'.repeat(129), '--dir', runsDir, '--json'])).toBe(2);
+    expect(await cmdCommsAgent(['inbox', '--id', 'x'.repeat(129), '--dir', runsDir, '--json'])).toBe(2);
+    expect(await cmdCommsAgent(['inbox', '--id', '', '--dir', runsDir, '--json'])).toBe(2);
+    expect(await cmdCommsAgent(['status', '--id', 'mail-1', '--dir', runsDir, '--json'])).toBe(2);
+    expect(await cmdCommsAgent(['run', '--id', 'mail-1', '--dir', runsDir, '--json'])).toBe(2);
+  });
+
   it('inbox --contains searches scrubbed, whitespace-collapsed text like drafts', async () => {
     const runsDir = temp();
     const secret = `sk-${'a'.repeat(24)}`;
@@ -863,7 +936,17 @@ describe('phm comms-agent', () => {
       expect(imessage.isError).toBeUndefined();
       expect((JSON.parse(text(imessage)) as { messages: Array<{ id: string }> }).messages).toEqual([]);
 
+      // id keeps only the message whose id strictly equals the value — the
+      // same exact-id rule the CLI's --id applies, pending depth unfiltered.
+      const byId = await callNativeTool('ashlr_comms_agent_inbox', { id: 'i-person' });
+      expect(byId.isError).toBeUndefined();
+      const byIdParsed = JSON.parse(text(byId)) as { pending: number; matched: number; messages: Array<{ id: string }> };
+      expect(byIdParsed.pending).toBe(2);
+      expect(byIdParsed.matched).toBe(1);
+      expect(byIdParsed.messages.map(row => row.id)).toEqual(['i-person']);
+
       expect((await callNativeTool('ashlr_comms_agent_inbox', { class: 'bogus' })).isError).toBe(true);
+      expect((await callNativeTool('ashlr_comms_agent_inbox', { id: '' })).isError).toBe(true);
       expect((await callNativeTool('ashlr_comms_agent_inbox', { limit: 0 })).isError).toBe(true);
       expect((await callNativeTool('ashlr_comms_agent_inbox', { transport: 'bogus' })).isError).toBe(true);
     } finally {
