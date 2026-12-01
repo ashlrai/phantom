@@ -83,8 +83,24 @@ export async function readMasonThread(opts: MasonThreadOptions): Promise<MasonTh
   const gaps: string[] = [];
   const drafts: Draft[] = [];
 
-  const owner = readOwnerThread(opts.owner);
-  if ('unavailable' in owner) gaps.push('Owner thread could not be read: messages from every channel may be missing.');
+  // The owner read's own slice dims — the same [since, before) window,
+  // direction and contains needle the merged items filter on — apply
+  // inside its newest-200 page cap, so in-window matches are not crowded
+  // out by newer rows the slice would drop anyway. --channel stays a
+  // post-merge filter: a reply's recorded channel is not the fanout set
+  // the item match reads, so pushing it down would hide replies sent to
+  // the asked channel under another record.
+  const owner = readOwnerThread(opts.owner, 200, {
+    ...(opts.direction === undefined ? {} : { direction: opts.direction }),
+    since: opts.sinceMs,
+    ...(opts.beforeMs === undefined ? {} : { beforeAt: opts.beforeMs }),
+    ...(opts.contains === undefined ? {} : { contains: opts.contains }),
+  });
+  if ('unavailable' in owner) {
+    gaps.push('Owner thread could not be read: messages from every channel may be missing.');
+  } else if (owner.omitted > 0) {
+    gaps.push(`The owner-thread read caps at the newest ${owner.messages.length} of ${owner.matched} matching messages: older matches may be missing from this thread.`);
+  }
   for (const m of owner.messages) {
     const at = Date.parse(m.at);
     if (!Number.isFinite(at) || at < opts.sinceMs || (opts.beforeMs !== undefined && at >= opts.beforeMs)) continue;

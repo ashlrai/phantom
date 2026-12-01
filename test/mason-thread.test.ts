@@ -194,6 +194,39 @@ it('slices the merged thread by contains over the printed text', async () => {
   expect((await readMasonThread({ ...base, contains: 'nothing matches this' })).items).toEqual([]);
 });
 
+it('applies the owner slice inside the read cap and names the omitted tail', async () => {
+  const f = fixture();
+  const dir = join(f.runsDir, 'leader'); mkdirSync(dir, { recursive: true });
+  // 205 live inbound rows — past the owner read's newest-200 page — in the
+  // on-disk shape acceptOwnerInbound produces (readState validates each).
+  const messages = Array.from({ length: 205 }, (_, i) => ({
+    seq: i + 1,
+    id: `m${i + 1}`,
+    idempotencyKey: `cap-key-${String(i + 1).padStart(5, '0')}`,
+    channel: 'imessage',
+    senderId: 'mason',
+    direction: 'inbound',
+    at: new Date(NOW - (205 - i) * 60_000).toISOString(),
+    text: i < 5 ? `needle-alpha request ${i + 1}` : `bulk note ${i + 1}`,
+  }));
+  writeFileSync(join(dir, 'owner-thread.json'),
+    JSON.stringify({ v: 1, threadId: 'owner', messages, deliveries: {} }), { mode: 0o600 });
+  const base = { runsDir: f.runsDir, busRoot: join(f.runsDir, 'bus'), owner: f.owner, sinceMs: NOW - 86_400_000, now: NOW, trace: noTrace };
+  // Unfiltered, the newest-200 page hides the five oldest rows and says so.
+  const all = await readMasonThread(base);
+  expect(all.items).toHaveLength(200);
+  expect(all.items[0]!.text).toBe('bulk note 6');
+  expect(all.gaps.join(' ')).toContain('older matches may be missing');
+  // The contains slice applies inside the cap: the five needle rows are the
+  // whole filtered match set, so every one shows with no omitted tail.
+  const found = await readMasonThread({ ...base, contains: 'needle-alpha' });
+  expect(found.items.map(i => i.text)).toEqual([
+    'needle-alpha request 1', 'needle-alpha request 2', 'needle-alpha request 3',
+    'needle-alpha request 4', 'needle-alpha request 5',
+  ]);
+  expect(found.gaps.join(' ')).not.toContain('older matches');
+});
+
 it('parses --before on the thread command and refuses a bad value', async () => {
   const f = fixture();
   await f.inbound('imessage', 'key-cli-old', 'cli older note', NOW - 300_000);
