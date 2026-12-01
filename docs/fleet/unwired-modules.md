@@ -19,7 +19,6 @@ deleting it, and keep its tests green either way.
 | `bus-transport-external.ts` | Adapter shape that turns an `ExternalAgentClient` into a `BusTransport` with boundary `external`, for agent services off this machine. |
 | `bus-transport-file.ts` | The local bus inbox (`<root>/bus-inbox`) as a `BusTransport`: sends are inbox posts, polls are cursor pages, dead letters post back to the same inbox. Local only; bodies are untrusted. |
 | `conflict-resolve.ts` | Mechanical merge-conflict resolution: classifies each conflicted path and resolves only the provably-mechanical ones (union for append-only files, regenerate for lockfiles and generated docs); anything else stays a real conflict for a resolution lane. |
-| `forum/mcp.ts` | One MCP call for the fleet forum (`forumToolIsRead`, `handleForumTool`): read ops stay available when the kill switch is on, writes are refused by the native-tool gate. |
 | `goal-drift-ideas.ts` | Pure: turns a goal that is falling off track into one Idea from caller-supplied bound metrics and the ideas still open; unknown data never produces an idea. |
 | `kept-landed.ts` | Read-only `fleet.kept-landed.v1` report: which kept worktrees already landed, with evidence (`post-image`, `patch-id`, `none`, `unknown`), change sizes and byte totals. |
 | `merge-bisect.ts` | Pure, probe-injected bisect planners for the merge pipeline: decides which revisions or subsets to probe; the caller runs the probes. |
