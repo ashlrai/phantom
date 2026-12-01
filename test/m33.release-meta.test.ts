@@ -307,6 +307,7 @@ describe('release workflow', () => {
       '.github/tests/ci-history-source.test.mjs',
       '.github/tests/ci-test-feedback.test.mjs',
       '.github/tests/ci-impact-map.test.mjs',
+      '.github/tests/tag-github-release.test.mjs',
     ].join(' '));
     expect(releaseScripts['check:release:fast']).toBe('npm run check:pack-contracts && npm run check:release');
     expect(snapshot?.run).toContain('npm run check:pack-contracts');
