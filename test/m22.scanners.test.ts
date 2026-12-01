@@ -1091,7 +1091,9 @@ describe('M22 scanners — scanners accept any path (enrollment enforced by buil
 // Scanner observations — additive metadata, never lifecycle authority
 // ===========================================================================
 
-describe('scanner observation foundation', () => {
+// On Windows, creating the provenance key runs PowerShell DACL checks; the
+// first cold start alone can pass Vitest's 5 s default on a hosted runner.
+describe('scanner observation foundation', { timeout: process.platform === 'win32' ? 30_000 : undefined }, () => {
   const legacyDescriptor: ScannerDescriptor = {
     id: 'test-legacy',
     domain: 'test-domain',

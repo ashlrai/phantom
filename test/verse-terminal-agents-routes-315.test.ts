@@ -279,7 +279,7 @@ describe('terminal 3.15 agents, fixes and launch configurations through the real
     const pty = fake.spawned[0]!;
     const nonce = pty.opts.env['ASHLR_SHELL_NONCE']!;
     pty.emit(PROMPT);
-    pty.emit(`${osc(`633;E;npm test;${nonce}`)}${osc('133;C')}Error: cannot find module 'x' (key sk-ant-api03-ABCDEFGHIJKLMNOPQRSTUVWXYZ012345)\r\n${osc('133;D;1')}${PROMPT}`);
+    pty.emit(`${osc(`633;E;npm test;${nonce}`)}${osc('133;C')}Error: cannot find module 'x' (key sk-ant-api03-FAKEFAKEFAKEFAKEFAKEFAKE0123)\r\n${osc('133;D;1')}${PROMPT}`);
     pty.emit(`${osc(`633;E;true;${nonce}`)}${osc('133;C')}${osc('133;D;0')}${PROMPT}`);
     await tick(10);
     const fix = (block: string, headers: Record<string, string> = mutate) => request(port, 'POST', `/api/verse/terminal/${tabId}/blocks/${block}/fix`, headers, '{}');

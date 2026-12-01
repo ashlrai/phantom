@@ -37,7 +37,9 @@ import {
   fsyncSync,
   lstatSync,
   mkdirSync,
+  mkdtempSync,
   openSync,
+  readFileSync,
   readSync,
   renameSync,
   rmSync,
@@ -45,7 +47,7 @@ import {
 } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { homedir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve as resolvePath } from 'node:path';
 
 import { assurePrivateStoragePath } from '../util/private-storage.js';
@@ -198,8 +200,12 @@ export function parseWhoamiUserSid(output: string): string | null {
 
 /**
  * The private ACL `secure-created` writes, applied with icacls: inheritance
- * removed, then full control (inherited by children) for this user and SYSTEM
- * only. For a directory this process just created, nothing else is on it.
+ * removed, then full control (inherited by children) for this user and SYSTEM.
+ * `/grant:r` only replaces the entries it names, so an explicit entry already
+ * on the new directory (an elevated token's default DACL adds Administrators,
+ * for one) would survive. The result is read back and accepted only when it is
+ * exactly the private DACL; anything else falls through to the PowerShell
+ * repair, which rebuilds the list from nothing.
  */
 function lockDownFreshWindowsDirectory(path: string): boolean {
   const sid = currentWindowsUserSid();
@@ -207,7 +213,30 @@ function lockDownFreshWindowsDirectory(path: string): boolean {
   if (!sid || !icacls) return false;
   const run = spawnSync(icacls, [path, '/inheritance:r', '/grant:r', `*${sid}:(OI)(CI)F`, '*S-1-5-18:(OI)(CI)F', '/q'],
     { encoding: 'utf8', windowsHide: true, timeout: 10_000 });
-  return run.status === 0;
+  if (run.status !== 0) return false;
+  const scratch = mkdtempSync(join(tmpdir(), 'ashlr-acl-'));
+  try {
+    const saved = join(scratch, 'acl');
+    const save = spawnSync(icacls, [path, '/save', saved, '/q'], { encoding: 'utf8', windowsHide: true, timeout: 10_000 });
+    return save.status === 0 && isExactPrivateDirectorySddl(readFileSync(saved, 'utf16le'), sid);
+  } catch {
+    return false;
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
+/**
+ * PURE: whether `icacls /save` output holds exactly the private directory DACL:
+ * protected, with full control inherited by children for this user and SYSTEM
+ * and no other entry.
+ */
+export function isExactPrivateDirectorySddl(saved: string, userSid: string): boolean {
+  const dacl = /^D:([A-Z]*)((?:\([^)]*\))*)\s*$/m.exec(saved);
+  if (!dacl || !dacl[1]!.includes('P')) return false;
+  const aces = dacl[2]!.match(/\([^)]*\)/g) ?? [];
+  const expected = new Set([`(A;OICI;FA;;;${userSid})`, '(A;OICI;FA;;;SY)']);
+  return aces.length === expected.size && aces.every((ace) => expected.delete(ace));
 }
 
 /**
