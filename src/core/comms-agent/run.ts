@@ -546,6 +546,12 @@ export interface CommsDraftsFilter {
   before?: number;
   /** Keep only the draft whose id strictly equals this value. */
   id?: string;
+  /** Keep only drafts answering this exact inbox message id — the
+   * `messageId` citation every draft records for its source mail, so "is
+   * this pending message already drafted" is one filtered read rather
+   * than a full-store match on the citation. Strict equality on the
+   * stored value, never a substring or a case-folded match. */
+  messageId?: string;
   /** Cap the returned page, oldest first; `matched` still reports the true
    * filtered total. */
   limit?: number;
@@ -611,6 +617,7 @@ export async function commsDrafts(runsDir: string, filter: CommsDraftsFilter = {
     if (to !== undefined && to !== '' && draft.recipient !== to) return false;
     if (needle !== undefined && !commsDraftContainsMatch(draft, needle)) return false;
     if (filter.id !== undefined && draft.id !== filter.id) return false;
+    if (filter.messageId !== undefined && draft.messageId !== filter.messageId) return false;
     if (hasWindow) {
       const created = Date.parse(draft.createdAt);
       if (!Number.isFinite(created)
@@ -648,6 +655,13 @@ export interface CommsInboxFilter {
   transport?: CommsTransport;
   /** Keep only messages triage files under this class. */
   class?: MailClass;
+  /** Keep only the message whose id strictly equals this value — the same
+   * exact-id match `drafts --id` and every bus read's `--id` apply, so an
+   * agent holding a cited message id (a run's `summaries`, an owner
+   * notice, a draft's `messageId`) re-resolves exactly that message in one
+   * read rather than dumping the whole pending store. Strict equality on
+   * the canonical trimmed id, never a substring or a case-folded match. */
+  id?: string;
   /** Keep only messages whose scrubbed sender, subject and body carry the
    * needle as a case-insensitive substring — the same rule `drafts
    * --contains` applies: whitespace collapses on both sides so a phrase
@@ -727,6 +741,7 @@ export async function commsInbox(
     .filter(({ message, mailClass }) =>
       (filter.transport === undefined || message.transport === filter.transport)
       && (filter.class === undefined || mailClass === filter.class)
+      && (filter.id === undefined || message.id === filter.id)
       && (needle === undefined || commsInboxContainsMatch(message, needle)));
   const page = filter.limit !== undefined && Number.isInteger(filter.limit) && filter.limit > 0
     ? matched.slice(0, filter.limit)

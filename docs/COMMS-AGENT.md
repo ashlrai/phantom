@@ -47,7 +47,10 @@ The policy is code, not prompt text. A prompt cannot approve a recipient.
   `createdAt` stamp falls inside one [since, before) window on the shared
   `15m|2h|1d|ISO|epoch` grammar (never `resolvedAt`, and a record whose
   `createdAt` does not parse drops out rather than guessing a time),
-  `--id` keeps only the draft whose id strictly equals the value, and
+  `--id` keeps only the draft whose id strictly equals the value,
+  `--message-id` keeps only drafts answering one exact inbox message id —
+  the `messageId` citation every draft records for its source mail, so
+  "is this pending message already drafted" is one filtered read — and
   `--limit` caps the page oldest-first while `matched` still reports the
   true filtered total; every filter applies to the `drafts` verb only.
   `matched` and the page cover verified records only: `skipped` counts the
@@ -88,6 +91,8 @@ phm comms-agent inbox --class bulk --transport email --limit 20 --json
 phm comms-agent drafts --json
 phm comms-agent drafts --status sent --transport email --json
 phm comms-agent drafts --to known@example.com --contains "invoice" --since 2h --json
+phm comms-agent drafts --message-id mail-1 --json
+phm comms-agent inbox --id mail-1 --json
 phm comms-agent drafts --status pending --frame claude
 phm comms-agent intake --file drop.json --json
 cat drop.json | phm comms-agent intake --file - --json
@@ -129,8 +134,12 @@ lists the mail still awaiting triage — the depth `status` counts as `inbox` �
 with each message's id, transport, sender, subject, the class a pass would
 file it under (`owner`, `person`, `bulk`, `bot` or `unknown`), labels and a
 scrubbed body excerpt, never the stored body. `--transport` narrows drafts
-and inbox to one channel, `--class` is inbox-only, and `--contains` and
-`--limit` narrow both reads — inbox's `--contains` keeps messages whose
+and inbox to one channel, `--class` is inbox-only, `--message-id` is
+drafts-only — it keeps only drafts answering that exact inbox message id —
+and `--id`, `--contains` and `--limit` narrow both reads: on `drafts` `--id`
+is the draft id, on `inbox` the message id, each read's own record under
+the same strict-equality rule, so a cited id re-resolves in one read.
+Inbox's `--contains` keeps messages whose
 scrubbed sender, subject or body carries the needle under the same rule
 drafts keeps, so whitespace collapses on both sides and a secret-shaped
 value stays unfindable even though it sits in the stored record. `pending`
