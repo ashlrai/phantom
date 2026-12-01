@@ -15,7 +15,8 @@ import { bindSlackReplies } from '../agents/slack-reply-binding.js';
 import { readSlackSendReceipts } from '../agents/slack-send-receipts.js';
 import { loadConfigReadOnlyStrict } from '../config.js';
 import { readImessageAckEvidence } from '../comms/imessage-ack-evidence.js';
-import { commsEnabled, readLastSend } from '../integrations/imessage.js';
+import { commsEnabled } from '../integrations/imessage.js';
+import { readImessageLastSendEvidence } from '../comms/imessage-last-send-evidence.js';
 
 export type ChannelName = 'slack' | 'imessage';
 export type ChannelState = 'LIVE' | 'DEGRADED' | 'BLOCKED' | 'UNKNOWN';
@@ -225,11 +226,11 @@ export function defaultChannelSources(runsDir?: string): Record<ChannelName, Cha
     journal: readSlackJournal({ ...(runsDir ? { runsDir } : {}), limit: 4096 }),
     sends: readSlackSendReceipts(),
   };
-  let sendCaptured = false;
-  let lastSend: ReturnType<typeof readLastSend>;
+  let lastSend: ReturnType<typeof readImessageLastSendEvidence> | undefined;
   const sendSnapshot = () => {
-    if (!sendCaptured) { lastSend = readLastSend(runsDir); sendCaptured = true; }
-    return lastSend;
+    const evidence = lastSend ??= readImessageLastSendEvidence(runsDir);
+    if (evidence.sourceState === 'unreadable') throw new Error('imessage-last-send-unreadable');
+    return evidence;
   };
   // Share the pending read too, so both inbound projections use one generation.
   let inboundCaptured: ReturnType<typeof readImessageAckEvidence> | undefined;
@@ -245,6 +246,7 @@ export function defaultChannelSources(runsDir?: string): Record<ChannelName, Cha
           if (config.slack.botTokenRef === undefined) missing.push('slack bot token reference');
           if (config.slack.appTokenRef === undefined) missing.push('slack app token reference');
           if (config.slack.map.length === 0) missing.push('slack channel mapping');
+          if (!config.teamIdentities.some((identity) => identity.channel === 'slack')) missing.push('slack team identity');
         }
         return missing;
       },
@@ -275,11 +277,11 @@ export function defaultChannelSources(runsDir?: string): Record<ChannelName, Cha
       },
       replies: () => {
         const last = sendSnapshot();
-        return last?.ok && last.at ? [last.at] : [];
+        return last.sourceState === 'ok' && last.ok ? [last.at] : [];
       },
       outboundFailure: () => {
         const last = sendSnapshot();
-        return last && !last.ok ? { at: last.at ?? '' } : null;
+        return last.sourceState === 'ok' && !last.ok ? { at: last.at } : null;
       },
     },
   };
@@ -365,7 +367,7 @@ async function readOne(channel: ChannelName, src: ChannelSource, now: Date, host
   const futureDated = inbound.filter((t) => t > nowMs).length + replies.filter((t) => t > nowMs).length;
   base.unansweredCount = pending.length;
   const proof: ChannelProof = {
-    requestCoverage: evidence?.projectionOmitted || pending.length ? 'unproven'
+    requestCoverage: invalidInboundTime || evidence?.projectionOmitted || pending.length ? 'unproven'
       : binding && answeredCount > 0 ? 'verified'
         : windowInbound.length ? 'unproven' : 'idle',
     futureDatedCount: futureDated,

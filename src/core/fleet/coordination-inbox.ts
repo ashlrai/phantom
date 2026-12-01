@@ -19,6 +19,8 @@ export interface CoordinationInboxFilters {
   excludeFrom?: string;
   /** Exact record id; messages and proposals each carry one. */
   id?: string;
+  /** Keep only one record class. `message` drops proposals; `proposal` drops messages. */
+  kind?: 'message' | 'proposal';
   /** One owner/name repo, compared case-insensitively; messages carry no repo and never match it. */
   repo?: string;
   /** Inclusive lower bound on the record's `at` stamp, epoch ms. */
@@ -33,6 +35,7 @@ export interface CoordinationInboxFilterInput {
   from?: string;
   excludeFrom?: string;
   id?: string;
+  kind?: string;
   repo?: string;
   /** `15m`, `2h`, `1d`, epoch ms or an ISO time — the shared parseSince grammar. */
   since?: string;
@@ -56,6 +59,10 @@ export function parseCoordinationInboxFilters(input: CoordinationInboxFilterInpu
     if (value === undefined) continue;
     if (!IDENT.test(value)) return { ok: false };
     filters[key] = value;
+  }
+  if (input.kind !== undefined) {
+    if (input.kind !== 'message' && input.kind !== 'proposal') return { ok: false };
+    filters.kind = input.kind;
   }
   if (input.repo !== undefined) {
     // The same owner/name grammar the claims and board reads validate,
@@ -134,7 +141,7 @@ export function projectCoordinationInbox(board: FleetBoard, agent: string, filte
     (filters.since === undefined || at >= filters.since) &&
     (filters.before === undefined || at < filters.before);
   const needle = filters.contains;
-  const messages = board.messages.filter(message =>
+  const messages = filters.kind === 'proposal' ? [] : board.messages.filter(message =>
     (message.to === agent || message.to === 'all') &&
     filters.repo === undefined &&
     (filters.id === undefined || message.id === filters.id) &&
@@ -142,7 +149,7 @@ export function projectCoordinationInbox(board: FleetBoard, agent: string, filte
     (filters.excludeFrom === undefined || message.from !== filters.excludeFrom) &&
     windowed(message.at) &&
     (needle === undefined || fold(message.body).includes(needle)));
-  const proposals = filters.from !== undefined ? [] : board.proposals.filter(proposal =>
+  const proposals = filters.from !== undefined || filters.kind === 'message' ? [] : board.proposals.filter(proposal =>
     proposal.to === agent &&
     (filters.id === undefined || proposal.id === filters.id) &&
     (filters.repo === undefined || proposal.repo.toLowerCase() === filters.repo) &&

@@ -174,7 +174,12 @@ describe('embedded node task transport (#6822 slice)', () => {
       return JSON.parse(r.stdout) as { packError?: string };
     };
     expect(run({ text: TEXT, sha256: 'f'.repeat(64) }).packError).toBe('invalid-request');
-    // Past request validation: the fake host has no codex, so it stops later with a different code.
+    // Past request validation the run reaches execution setup. A host with a
+    // codex binary in the runner's allowlisted dirs would spawn it for the
+    // 25-minute recipe, so pre-create the job's scratch dir: execution stops
+    // at 'scratch-unavailable' there ('binary-unavailable' where no codex
+    // exists) — a later refusal than 'invalid-request' on every host.
+    mkdirSync(join(home, '.ashlr-runs', 'node-work', 'RQ-REVIEW-TASK.1'), { recursive: true, mode: 0o700 });
     expect(run(task()).packError).not.toBe('invalid-request');
     expect(existsSync(join(home, 'node-tasks'))).toBe(false);
   });

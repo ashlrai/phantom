@@ -69,7 +69,7 @@ import { jobLatency } from '../fleet/job-latency.js';
 import { readLedgerTail, ROUTER_OUTCOME_LEDGER_LIMIT, ROUTER_OUTCOME_LEDGER_RELATIVE } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
 
-/** Items one call may emit; the phase vocabulary is seven names, so the cap bounds nothing real. */
+/** Items one call may emit; the phase vocabulary is eight names, so the cap bounds nothing real. */
 export const JOB_LATENCY_MAX_ITEMS = 8;
 const JOB_LATENCY_ITEM_HARD_MAX = 25;
 /** Job attempts a phase must be measured on before its total counts as recurring evidence. */
@@ -165,6 +165,7 @@ const PHASE_OWNS: Record<string, string> = {
   model: 'model execution: the checkout_complete→finish span where the agent session actually runs — prompt assembly, context size, tool-call round-trips and the model itself. A long model phase is the worker\'s core cost — find whether prompts carry repeated or oversized context, whether the lane\'s prompt template or model assignment is wrong for the job shape, or whether tool work is being duplicated.',
   worker: 'the whole worker slot: launch→finish, the sum of checkout, model and whatever the boundaries do not isolate. Its fix line already notes checkout and model refine it when their boundaries exist — treat this as the umbrella signal and the other phases as the decomposition. A long worker slot with no dominant component points at orchestration overhead between the recorded boundaries.',
   publish_wait: 'post-finish publish delay: the finish→publish span where a completed worker waits for its PR to be opened — the publish station, publisher capacity and PR-creation path. A long publish_wait is finished work sitting unpublished — find whether the publisher is saturated, serialized or missing, and whether publish claims are being recorded late.',
+  check_wait: 'post-publish check admission: the publish→ci_start span where an open PR waits for its checks to be admitted — runner availability, workflow concurrency limits, merge-queue batching or a delayed check trigger. A long check_wait is published work sitting before CI even starts — find whether check admission is serialized behind a concurrency group, whether runners are saturated, or whether the trigger itself is delayed. The .github/workflows files and the runner pool are pinned ops machinery: if the cause lives there, report no-change and name the evidence.',
   ci: 'the CI critical path: ci_start→ci_complete, the checks a pull request must pass. A long ci phase is verification dominating wall time — find whether suites run serially where they could shard, whether the changed-file selection runs more than the diff needs, whether duplicate or retry work inflates the run, or whether a single slow suite gates everything. The .github/workflows files are pinned ops machinery: if the cause lives there, report no-change and name the evidence.',
   merge: 'post-CI merge dwell: ci_complete→merged, the wait from green checks to landing — the merge queue, auto-merge admission and required-check evaluation. A long merge phase is verified work waiting to land — find whether the merge queue is serialized behind unrelated PRs, whether auto-merge is armed late, or whether a required check re-runs after green.',
 };
@@ -172,7 +173,7 @@ const PHASE_OWNS: Record<string, string> = {
 function phaseTitle(cell: JobLatencyPhaseCell): string {
   const names: Record<string, string> = {
     queue_wait: 'queue admission', checkout: 'checkout preparation', model: 'model execution',
-    worker: 'worker slot', publish_wait: 'publish wait', ci: 'CI', merge: 'merge queue dwell',
+    worker: 'worker slot', publish_wait: 'publish wait', check_wait: 'check admission wait', ci: 'CI', merge: 'merge queue dwell',
   };
   return `Fleet job ${names[cell.phase] ?? cell.phase} is a recorded latency bottleneck`;
 }

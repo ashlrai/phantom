@@ -1526,6 +1526,56 @@ export function learnedFleetSeatPenalty(learning: OutcomeLearning): Record<strin
   return normalizedPenalties(scores);
 }
 
+/**
+ * Minimum recorded attempts a resource needs on one repo before its
+ * repo-scoped pooled score is trusted over the fleet-wide prior — the same
+ * "a few measured attempts" bar the improvement-pattern view uses before it
+ * calls a cell recurring.
+ */
+export const REPO_SEAT_MIN_ATTEMPTS = 3;
+
+/**
+ * The pooled seat penalty restricted to one repo's cells. The fleet
+ * dispatch router knows which repo an item targets, so it can rank seats
+ * by that repo's own record instead of only the whole-fleet prior — a seat
+ * that keeps breaking builds on one repo stops looking fleet-average.
+ *
+ * Cells key repos by the bare ledger name (`phantom`, `locus`); callers
+ * pass whatever identity form they hold and both sides normalize to the
+ * last path segment, lowercased. That is the same granularity the ledger
+ * itself can distinguish: a nameWithOwner and its bare form join, while
+ * two same-named repos under different owners share the one record the
+ * ledger actually kept.
+ *
+ * A resource earns a repo-scoped score only when its repo cells carry at
+ * least REPO_SEAT_MIN_ATTEMPTS recorded attempts; thinner resources keep
+ * the pooled prior rather than a one-job verdict. Returns {} when no
+ * resource clears the floor, so the caller falls back to the pooled map.
+ */
+export function learnedRepoSeatPenalty(learning: OutcomeLearning, repo: string): Record<string, number> {
+  const want = repoKey(repo);
+  if (want === '') return {};
+  const cells: OutcomeCellView[] = [];
+  const attempts = new Map<string, number>();
+  for (const cell of learning.cells) {
+    if (cell.attempts < 1 || repoKey(cell.repo) !== want) continue;
+    cells.push(cell);
+    attempts.set(cell.resource, (attempts.get(cell.resource) ?? 0) + cell.attempts);
+  }
+  const covered = new Set<string>();
+  for (const [resource, n] of attempts) {
+    if (n >= REPO_SEAT_MIN_ATTEMPTS) covered.add(resource);
+  }
+  if (covered.size === 0) return {};
+  return learnedFleetSeatPenalty({ ...learning, cells: cells.filter((c) => covered.has(c.resource)) });
+}
+
+function repoKey(repo: string): string {
+  const trimmed = repo.trim().toLowerCase();
+  const slash = trimmed.lastIndexOf('/');
+  return slash < 0 ? trimmed : trimmed.slice(slash + 1);
+}
+
 function normalizedPenalties(scores: ReadonlyMap<string, number>): Record<string, number> {
   let best = 0;
   for (const score of scores.values()) if (score > best) best = score;

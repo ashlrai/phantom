@@ -113,7 +113,26 @@ describe('standalone join installed-CLI candidates', () => {
       expect(code).toBe(0);
       const out = JSON.parse(lines.at(-1)!);
       expect(out).toMatchObject({ command: 'join', autoCaps: [], installedClis: ['aider', 'gemini'], caps: ['phm-9.9.9'] });
+      // capsHint is the --caps value that advertises the installed CLIs; with
+      // no sign-in lanes it is just the installed set, sorted.
+      expect(out['capsHint']).toBe('aider,gemini');
       expect(store.state.nodes.find(n => n.nodeId === 'laptop')!.caps).toEqual(['phm-9.9.9']);
+    } finally { vi.restoreAllMocks(); }
+  });
+
+  it('names the union of sign-in lanes and installed CLIs as capsHint in --json', async () => {
+    const lines = capture();
+    try {
+      const store = new MemoryStore();
+      // A member signed in to codex who also has aider installed: the hint
+      // keeps the sign-in lane so a re-join does not silently drop it — the
+      // same union the text renderer prints as the suggested --caps.
+      const code = await cmdNodeFleet('join', ['--node', 'laptop', '--owner', 'acme', '--json'],
+        { store, phmVersion: () => '9.9.9', providerLanes: () => ['codex'], installedClis: () => ['aider'] });
+      expect(code).toBe(0);
+      const out = JSON.parse(lines.at(-1)!);
+      expect(out).toMatchObject({ autoCaps: ['codex'], installedClis: ['aider'] });
+      expect(out['capsHint']).toBe('aider,codex');
     } finally { vi.restoreAllMocks(); }
   });
 
@@ -130,6 +149,21 @@ describe('standalone join installed-CLI candidates', () => {
       // --caps replaces the whole advertisement, so the suggested command keeps
       // the sign-in lane the bare join already found.
       expect(text).toContain('--caps aider,codex');
+    } finally { vi.restoreAllMocks(); }
+  });
+
+  it('prints a paste-ready re-join that keeps the node, owners, caps, slots and --watch', async () => {
+    const lines = capture();
+    try {
+      const store = new MemoryStore();
+      // --slots 4 proves the hint carries the advertised bound through, the
+      // same profile-restore rule dropped.restore's command follows; --watch
+      // is the standalone keep-alive every join fix on this path names.
+      const code = await cmdNodeFleet('join', ['--node', 'laptop', '--owner', 'acme', '--slots', '4'],
+        { store, phmVersion: () => null, providerLanes: () => [], installedClis: () => ['aider'] });
+      expect(code).toBe(0);
+      const text = lines.at(-1)!;
+      expect(text).toContain('phm node join --node laptop --owner acme --caps aider --slots 4 --watch');
     } finally { vi.restoreAllMocks(); }
   });
 

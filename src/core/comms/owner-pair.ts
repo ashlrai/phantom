@@ -277,14 +277,19 @@ async function startOwnerPairAttempt(deps: PairDeps, input: { handle?: string; a
   const targets = [...new Map(discovered.map(h => [h.toLowerCase(), h])).values()].slice(0, PAIR_MAX_HANDLES);
   if (targets.length === 0) return { status: 'none-found' };
   const afterRowId = await budget(() => deps.bridge.baseline());
-  if (afterRowId === null || afterRowId === timedOut) return { status: 'messages-unreadable' };
+  if (afterRowId === null || afterRowId === timedOut || !Number.isSafeInteger(afterRowId) || afterRowId < 0) return { status: 'messages-unreadable' };
   const sent: string[] = [];
   let uncertainSend = false;
   for (const handle of targets) {
+    const during = readPairState(deps.configDir);
+    if (input.auto && during.status !== 'unavailable' && during.state.autoOff) return { status: 'too-soon' };
     const result = await budget(() => deps.bridge.send(handle, PAIR_TEXT));
     if (result === timedOut) { uncertainSend = true; break; }
     if (result) sent.push(handle);
   }
+  // An unpair during the last send must win over this attempt’s persistence.
+  const afterSend = readPairState(deps.configDir);
+  if (input.auto && afterSend.status !== 'unavailable' && afterSend.state.autoOff) return { status: 'too-soon' };
   if (sent.length === 0) {
     // Delivery may still happen after the deadline. Suppress automatic retries.
     if (uncertainSend) writePairState(deps.configDir, { ...state, lastStartAt: now });
@@ -308,6 +313,18 @@ export async function checkOwnerPair(deps: PairDeps): Promise<PairCheckResult> {
   if (!pending) return { status: 'none' };
   if (pending.expiresAt <= now) { writePairState(deps.configDir, { ...state, pending: null }); return { status: 'expired' }; }
   const inbound = await bridgeBudget(deps)(() => deps.bridge.replies(pending.afterRowId, pending.handles));
+  const replyTime = clock(deps);
+  if (pending.expiresAt <= replyTime) {
+    const current = readPairState(deps.configDir);
+    if (current.status !== 'unavailable') {
+      const p = current.state.pending;
+      if (p && p.startedAt === pending.startedAt && p.expiresAt === pending.expiresAt && p.afterRowId === pending.afterRowId
+        && p.handles.length === pending.handles.length && p.handles.every((h, i) => h === pending.handles[i])) {
+        writePairState(deps.configDir, { ...current.state, pending: null });
+      }
+    }
+    return { status: 'expired' };
+  }
   if (inbound === null || inbound === timedOut) return { status: 'unreadable' };
   // Another poll, unpair, or explicit pairing may have changed this operation while
   // Messages was being read. Never consume a reply or write a cursor for that state.
@@ -329,7 +346,7 @@ export async function checkOwnerPair(deps: PairDeps): Promise<PairCheckResult> {
     return { status: 'waiting' };
   }
   const handle = active.handles.find(h => h.toLowerCase() === yes.handle.toLowerCase())!;
-  return bindOwnerHandle(deps.configDir, handle, current.state, () => new Date(now));
+  return bindOwnerHandle(deps.configDir, handle, current.state, () => new Date(replyTime));
 }
 
 async function bindOwnerHandle(configDir: string, handle: string, state: PairState, at: () => Date): Promise<PairCheckResult> {

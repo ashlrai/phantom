@@ -17,8 +17,9 @@ describe('PR #10963 contribution guidance', () => {
     expect(section).toContain('/docs/NODE-ROUTER.md)');
 
     for (const index of indexes) {
-      const entry = read(index).split('\n').find((line) => line.includes('](CONTRIBUTE-WITH-AN-AGENT.md)'));
-      expect(entry, index).toContain('`phm node join`');
+      const entries = read(index).split('\n').filter((line) => line.includes('](CONTRIBUTE-WITH-AN-AGENT.md)'));
+      expect(entries, index).toHaveLength(1);
+      expect(entries[0], index).toContain('`phm node join`');
     }
   });
 

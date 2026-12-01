@@ -4,8 +4,8 @@ import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const ports = vi.hoisted(() => ({ spawn: vi.fn(), call: vi.fn(), stat: vi.fn(), check: vi.fn(), capacity: vi.fn(), hostStats: vi.fn(), acquire: vi.fn(), release: vi.fn() }));
-vi.mock('node:child_process', () => ({ spawn: ports.spawn, spawnSync: () => ({ status: 0 }) }));
+const ports = vi.hoisted(() => ({ spawn: vi.fn(), spawnSync: vi.fn(), call: vi.fn(), stat: vi.fn(), check: vi.fn(), capacity: vi.fn(), hostStats: vi.fn(), acquire: vi.fn(), release: vi.fn() }));
+vi.mock('node:child_process', () => ({ spawn: ports.spawn, spawnSync: ports.spawnSync }));
 vi.mock('node:fs', async original => ({ ...await original<typeof import('node:fs')>(), lstatSync: ports.stat }));
 vi.mock('../src/core/drive/script-bridge.js', () => ({ checkDriveExecutable: ports.check }));
 vi.mock('../src/core/drive/nodes/pool-host.js', () => ({ callPool: ports.call }));
@@ -27,6 +27,8 @@ let child: Child;
 beforeEach(() => {
   vi.useFakeTimers();
   vi.clearAllMocks();
+  ports.spawnSync.mockReset();
+  ports.spawnSync.mockReturnValue({ status: 0 });
   ports.capacity.mockReturnValue({ slots: 1, ramBytes: 16 * 1024 ** 3, held: null });
   ports.acquire.mockImplementation(() => ({ release: ports.release }));
   ports.hostStats.mockImplementation(() => ({ sampledAtMs: Date.now(), uptimeSeconds: 1, load: [0, 0, 0], ramTotal: 16, ramUsed: 8, diskFree: 4, cores: [] }));
@@ -193,6 +195,35 @@ describe('multi-Mac worker lifecycle', () => {
     expect(release).toEqual(expect.arrayContaining(['--job', 'j', '--token', '4', '--leader-token', '3', '--decline']));
     expect(ports.spawn).not.toHaveBeenCalled();
     expect(ports.call.mock.calls.some(c => c[1] === 'complete')).toBe(false);
+  });
+  it('declines a pulled pack the runner provably does not serve, without spawning it', async () => {
+    // The runner's own `packs` reply is authoritative: pack-1 is not in it, so
+    // the claim is a permanent inability — release with --decline at once
+    // instead of spawning a runner that can only answer pack-error.
+    ports.spawnSync.mockImplementation((_command: unknown, argv: unknown) =>
+      Array.isArray(argv) && argv[0] === 'packs'
+        ? { status: 0, stdout: JSON.stringify({ protocol: 'phm-node-worker/v1', packs: ['shell-check'] }) }
+        : { status: 0 });
+    const route = ports.call.getMockImplementation()!;
+    ports.call.mockImplementation((...args) => {
+      if (args[1] === 'release') return { demoted: false, result: { released: true } };
+      return route(...args);
+    });
+    expect(await runNodeWorker(config, '/reviewed/runner')).toEqual({ held: 'unsupported-job', released: true });
+    const release = ports.call.mock.calls.find(c => c[1] === 'release')![2] as string[];
+    expect(release).toEqual(expect.arrayContaining(['--job', 'j', '--token', '4', '--leader-token', '3', '--decline']));
+    expect(ports.spawn).not.toHaveBeenCalled();
+    expect(ports.call.mock.calls.some(c => c[1] === 'complete')).toBe(false);
+  });
+  it('still runs a pulled pack the runner advertises in its packs reply', async () => {
+    ports.spawnSync.mockImplementation((_command: unknown, argv: unknown) =>
+      Array.isArray(argv) && argv[0] === 'packs'
+        ? { status: 0, stdout: JSON.stringify({ protocol: 'phm-node-worker/v1', packs: ['pack-1'] }) }
+        : { status: 0 });
+    const { result } = await start();
+    child.stdout.write('{"resultRef":"branch:job-j"}'); child.emit('close', 0);
+    expect(await result).toEqual({ jobId: 'j', completed: true });
+    expect(ports.spawn).toHaveBeenCalledWith('/reviewed/runner', ['run'], expect.objectContaining({ detached: true, shell: false }));
   });
   it('releases a pack-capacity hold for retry: no decline, capacity payload kept, host slot freed', async () => {
     ports.capacity.mockImplementation((_light, options) => options?.pack

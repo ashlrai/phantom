@@ -591,6 +591,33 @@ describe('cmdFleetLaneStarve', () => {
     expect(code).toBe(0);
     expect(lines).toEqual(['No starved lanes.']);
   });
+  it('withholds lane verdicts when the operator HOLD file cannot be read', async () => {
+    writeFileSync(join(dir, 'queue', 'status.json'), STATUS);
+    mkdirSync(join(dir, 'HOLD'));
+    const { code, lines } = await run();
+    expect(code).toBe(2);
+    const report = JSON.parse(lines[0]!);
+    expect(report.error).toContain('HOLD');
+    expect(report).not.toHaveProperty('lanes');
+  });
+
+  it.each([
+    { hold: 'other\tclaude-api\n', lanes: ['devin'], code: 1 },
+    { hold: 'claude-api\tdevin\n', lanes: [], code: 0 },
+  ])('honors operator holds between dispatcher ticks (%j)', async ({ hold, lanes, code }) => {
+    const status = JSON.parse(STATUS);
+    status.lanes.devin.queued = 2;
+    writeFileSync(join(dir, 'queue', 'status.json'), JSON.stringify(status));
+    writeFileSync(join(dir, 'queue', 'ready.tsv'), 'RQ-OPEN\tphantom\t\twork\t/prompt');
+    writeFileSync(join(dir, 'HOLD'), hold);
+
+    const result = await run();
+    expect(result.code).toBe(code);
+    const report = JSON.parse(result.lines[0]!);
+    expect(report.lanes.map((lane: { lane: string }) => lane.lane)).toEqual(lanes);
+    expect(report).toMatchObject({ filler_hold: false, open_rows: 1 });
+  });
+
   it('excludes held lanes with queued work from starvation alerts', async () => {
     writeFileSync(join(dir, 'queue', 'status.json'), JSON.stringify({
       last_tick: new Date(NOW).toISOString(),
@@ -631,6 +658,29 @@ describe('cmdFleetLaneStarve', () => {
     const report = JSON.parse(lines[0]!);
     expect(report.lanes[0]).toMatchObject({ lane: 'claude-api', ready: null, filler: null, real: null });
     expect(report.open_rows).toBeNull();
+  });
+  it('honors a new operator hold before the dispatcher updates, while keeping other lane alerts', async () => {
+    const status = JSON.parse(STATUS);
+    status.lanes['claude-api'].held = false;
+    status.lanes.devin.queued = 1;
+    writeFileSync(join(dir, 'queue', 'status.json'), JSON.stringify(status));
+    writeFileSync(join(dir, 'queue', 'ready.tsv'), 'RQ-OPEN-1\tphantom\tclaude-api\twork\t/prompt\t{"preferred_lane":null}');
+    writeFileSync(join(dir, 'HOLD'), '  claude-api\tcodex\n devin-other\n');
+    const { code, lines } = await run();
+    expect(code).toBe(1);
+    expect(JSON.parse(lines[0]!)).toMatchObject({
+      lanes: [{ lane: 'devin' }],
+      open_rows: 1,
+    });
+  });
+  it('exits 2 without a verdict when operator holds cannot be read', async () => {
+    writeFileSync(join(dir, 'queue', 'status.json'), STATUS);
+    mkdirSync(join(dir, 'HOLD'));
+    const { code, lines } = await run();
+    expect(code).toBe(2);
+    expect(JSON.parse(lines[0]!)).toEqual({
+      schema: 'fleet.lane-starve.v1', readOnly: true, error: 'Cannot read the runs directory HOLD file.',
+    });
   });
   it('exits 2 naming FILLER_HOLD when the hold file cannot be read', async () => {
     writeFileSync(join(dir, 'queue', 'status.json'), STATUS);

@@ -103,4 +103,20 @@ describe('Growth charts', () => {
     expect(await screen.findByRole('figure', { name: 'Merges per hour' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Releases' })).toHaveTextContent('no data source');
   });
+
+  it('moves between ranges and tiles with arrow keys and explains a tile in a tooltip', async () => {
+    const user = userEvent.setup();
+    render(
+      <GrowthChartView report={report()} loading={false} refreshing={false} failed={false} range="1D" focus={null} onRange={vi.fn()} onFocus={vi.fn()} />,
+    );
+    screen.getByRole('button', { name: '1H' }).focus();
+    await user.keyboard('{ArrowRight}');
+    expect(screen.getByRole('button', { name: '1D' })).toHaveFocus();
+    await user.keyboard('{End}');
+    expect(screen.getByRole('button', { name: '1M' })).toHaveFocus();
+    screen.getByRole('button', { name: 'Merges per hour' }).focus();
+    expect(await screen.findByText('Merges per hour: metrics/jobs.jsonl — select to chart')).toBeInTheDocument();
+    await user.keyboard('{ArrowRight}');
+    expect(screen.getByRole('button', { name: 'Releases' })).toHaveFocus();
+  });
 });

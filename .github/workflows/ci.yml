@@ -2005,6 +2005,37 @@ jobs:
           fi
           exit "$code"
 
+  security-gate:
+    # Separate status context for the security floor, so Merge Gate can later
+    # be lowered without dropping it. It does not re-run the scans or the
+    # Tier-1 tests: Secret-shape scan, Secret scan (diff), and Check authority
+    # drift (hermetic) already run those, and Merge Gate still requires the
+    # two scans. This job only fails closed unless all three succeeded. No
+    # path filter. Pull requests and the merge queue only.
+    name: Security Gate
+    needs: [secret-shape, secret-scan, authority-drift]
+    if: ${{ always() && (github.event_name == 'pull_request' || github.event_name == 'merge_group') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require Secret-shape scan, Secret scan (diff), and Tier-1 tests
+        env:
+          GATE_NEEDS: ${{ toJSON(needs) }}
+        run: |
+          node <<'NODE'
+          const jobs = JSON.parse(process.env.GATE_NEEDS || 'null');
+          const expected = ['secret-shape', 'secret-scan', 'authority-drift'];
+          if (!jobs || typeof jobs !== 'object' || Array.isArray(jobs) ||
+              expected.some((name) => !Object.hasOwn(jobs, name)) || Object.keys(jobs).length !== expected.length) {
+            throw new Error('Security Gate dependency inventory is incomplete');
+          }
+          const outcome = (name) => jobs[name]?.result;
+          if (outcome('secret-shape') !== 'success') throw new Error(`Secret-shape scan concluded ${outcome('secret-shape') ?? 'missing'}`);
+          if (outcome('secret-scan') !== 'success') throw new Error(`Secret scan (diff) concluded ${outcome('secret-scan') ?? 'missing'}`);
+          if (outcome('authority-drift') !== 'success') throw new Error(`Tier-1 security tests concluded ${outcome('authority-drift') ?? 'missing'}`);
+          console.log('Security Gate passed: Secret-shape scan, Secret scan (diff), and Tier-1 tests');
+          NODE
+
   merge-gate:
     # One stable required check. PR and merge_group: Secret-shape scan, Secret
     # scan, Classify, Check generated files (clean-tree) and Fast gate must

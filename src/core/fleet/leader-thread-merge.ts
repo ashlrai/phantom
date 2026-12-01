@@ -109,8 +109,17 @@ function inboxEntries(markdown: string): LeaderThreadEntry[] {
 
 const norm = (text: string): string => text.replace(/^["“]|["”]$/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
 
-/** Pure: the three journal texts as one thread, oldest first, newest last; unknown times last. */
-export function mergeLeaderThread(texts: LeaderThreadTexts, opts: LeaderThreadOptions = {}): LeaderThreadEntry[] {
+/** The merge result plus the count before the `limit` slice. `matched` =
+ * `entries.length` + the entries the slice left out. */
+export interface LeaderThreadView {
+  entries: LeaderThreadEntry[];
+  matched: number;
+}
+
+/** The merged, filtered and time-sorted entries before any `limit` slice —
+ * the whole observed window, kept whole so a bounded read can count what
+ * the slice dropped. `mergeLeaderThread` and `readLeaderThread` share it. */
+function mergeLeaderThreadWindow(texts: LeaderThreadTexts, opts: LeaderThreadOptions): LeaderThreadEntry[] {
   const replies: LeaderThreadEntry[] = [];
   const seen = new Map<string, number>();
   const add = (source: ThreadSource, at: string, text: string): void => {
@@ -138,11 +147,27 @@ export function mergeLeaderThread(texts: LeaderThreadTexts, opts: LeaderThreadOp
   const beforeByHours = opts.beforeHours !== undefined && Number.isFinite(opts.beforeHours) ? (opts.nowMs ?? Date.now()) - opts.beforeHours * 3_600_000 : null;
   const beforeByTime = opts.beforeAt !== undefined && Number.isFinite(Date.parse(opts.beforeAt)) ? Date.parse(opts.beforeAt) : null;
   const beforeMs = beforeByHours === null ? beforeByTime : beforeByTime === null ? beforeByHours : Math.min(beforeByHours, beforeByTime);
-  const sorted = all
+  return all
     .filter(row => (sinceMs === null || row.ms === null || row.ms >= sinceMs) && (beforeMs === null || row.ms === null || row.ms < beforeMs))
     .sort((a, b) => (a.ms === null ? 1 : 0) - (b.ms === null ? 1 : 0) || (a.ms ?? 0) - (b.ms ?? 0) || a.order - b.order)
     .map(row => row.entry);
-  return opts.limit !== undefined && opts.limit >= 0 && Number.isFinite(opts.limit) ? sorted.slice(Math.max(0, sorted.length - Math.floor(opts.limit))) : sorted;
+}
+
+/** Keep the newest `limit` entries (newest last); no usable limit keeps the whole window. */
+function applyLeaderThreadLimit(sorted: LeaderThreadEntry[], limit: number | undefined): LeaderThreadEntry[] {
+  return limit !== undefined && limit >= 0 && Number.isFinite(limit)
+    ? sorted.slice(Math.max(0, sorted.length - Math.floor(limit))) : sorted;
+}
+
+/** Pure: filtered thread plus the pre-slice count. */
+export function mergeLeaderThreadView(texts: LeaderThreadTexts, opts: LeaderThreadOptions = {}): LeaderThreadView {
+  const sorted = mergeLeaderThreadWindow(texts, opts);
+  return { entries: applyLeaderThreadLimit(sorted, opts.limit), matched: sorted.length };
+}
+
+/** Pure: the three journal texts as one thread, oldest first, newest last; unknown times last. */
+export function mergeLeaderThread(texts: LeaderThreadTexts, opts: LeaderThreadOptions = {}): LeaderThreadEntry[] {
+  return mergeLeaderThreadView(texts, opts).entries;
 }
 
 /** One `--since`/`--before` value: hours above 0 (at most a year) or a time Date can read; null = unusable. */
@@ -184,19 +209,39 @@ export interface LeaderThreadRead {
   generatedAt: string;
   /** Each journal: read, absent, or unreadable (unknown, never silently empty). */
   sources: Record<'inbox' | 'outbox' | 'planLog', 'healthy' | 'missing' | 'unknown'>;
+  /** Journals whose file exceeded the bounded 256 KiB tail read — older
+   * entries in the named journals were never observed, so `thread` and
+   * `matched` cover only the recent window of those journals, never the
+   * whole conversation. Absent when no journal provably exceeded the
+   * window; an unreadable journal's truncation state stays unknown under
+   * `sources`, never an invented claim. */
+  windowed?: ('inbox' | 'outbox' | 'planLog')[];
   thread: LeaderThreadEntry[];
+  /** Present together with `omitted` only when the `limit` slice dropped
+   * entries: the merged entries the observed window produced before the
+   * slice — a floor while `windowed` names a truncated journal, since
+   * older entries were never parsed. Absent means the shown page is the
+   * whole observed window. */
+  matched?: number;
+  /** Merged entries the `limit` slice left out: `matched - thread.length`. */
+  omitted?: number;
 }
 
 const TAIL_BYTES = 256 * 1024;
 
-async function readJournal(path: string): Promise<{ text: string; state: 'healthy' | 'missing' | 'unknown' }> {
+async function readJournal(path: string): Promise<{ text: string; state: 'healthy' | 'missing' | 'unknown'; truncated: boolean }> {
   try {
     const buffer = await readFile(path);
+    // `truncated` is proven only on a healthy read: the file fit `readFile`
+    // but exceeded the tail window, so older entries were never observed.
+    // A missing or unreadable journal carries no claim — `sources` already
+    // reports that state and the unseen count stays unknown, never a 0.
+    const truncated = buffer.length > TAIL_BYTES;
     const text = buffer.subarray(Math.max(0, buffer.length - TAIL_BYTES)).toString('utf8');
     // A cut tail must not start mid-line.
-    return { text: buffer.length > TAIL_BYTES ? text.slice(text.indexOf('\n') + 1) : text, state: 'healthy' };
+    return { text: truncated ? text.slice(text.indexOf('\n') + 1) : text, state: 'healthy', truncated };
   } catch (error) {
-    return { text: '', state: (error as NodeJS.ErrnoException).code === 'ENOENT' ? 'missing' : 'unknown' };
+    return { text: '', state: (error as NodeJS.ErrnoException).code === 'ENOENT' ? 'missing' : 'unknown', truncated: false };
   }
 }
 
@@ -209,9 +254,17 @@ export async function readLeaderThread(opts: LeaderThreadOptions & { runsDir?: s
     readJournal(opts.runsDir ? join(dir, 'PLAN-LOG.md') : planLogPath()),
   ]);
   const nowMs = opts.nowMs ?? Date.now();
+  const windowed = (['inbox', 'outbox', 'planLog'] as const)
+    .filter(name => ({ inbox, outbox, planLog } as const)[name].truncated);
+  const sorted = mergeLeaderThreadWindow(
+    { inbox: inbox.text, outbox: outbox.text, planLog: planLog.text }, { ...opts, nowMs });
+  const thread = applyLeaderThreadLimit(sorted, opts.limit);
+  const omitted = sorted.length - thread.length;
   return {
     schema: 'leader.thread.v1', generatedAt: new Date(nowMs).toISOString(),
     sources: { inbox: inbox.state, outbox: outbox.state, planLog: planLog.state },
-    thread: mergeLeaderThread({ inbox: inbox.text, outbox: outbox.text, planLog: planLog.text }, { ...opts, nowMs }),
+    ...(windowed.length > 0 ? { windowed } : {}),
+    thread,
+    ...(omitted > 0 ? { matched: sorted.length, omitted } : {}),
   };
 }

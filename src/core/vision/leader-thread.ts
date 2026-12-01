@@ -1304,12 +1304,15 @@ export async function approveLeaderAction(
 
 export { OPERATOR_DIRECTIVE_KINDS };
 
-/** Typed API shared by the CLI. Receipts survive rotation; uncertain writes never replay. */
-export async function syncLeaderReplies(planLog?: string, file?: string): Promise<{ sourceState: 'healthy' | 'missing' | 'unknown'; posted: string[]; skipped: string[]; unknown: string[] }> {
+/** Typed API shared by the CLI. Receipts survive rotation; uncertain writes never replay.
+ * `windowed` reports the plan log exceeding its tail bound — replies above
+ * the window were never seen, so `posted`/`skipped` cover the newest slice
+ * only, never claimed complete. */
+export async function syncLeaderReplies(planLog?: string, file?: string): Promise<{ sourceState: 'healthy' | 'missing' | 'unknown'; posted: string[]; skipped: string[]; unknown: string[]; windowed?: true }> {
   const { readPlanLogReplies, replyTextHash } = await import('../fleet/mason-outbox.js');
   // `planLog` is the comms.leaderPlanLogPath config value; PHANTOM_PLAN_LOG still wins.
   const source = await readPlanLogReplies({ planLog, ...(file ? { file } : {}) });
-  const result = { sourceState: source.sourceState, posted: [] as string[], skipped: [] as string[], unknown: [] as string[] };
+  const result = { sourceState: source.sourceState, posted: [] as string[], skipped: [] as string[], unknown: [] as string[], ...(source.windowed ? { windowed: true as const } : {}) };
   withThreadLock(() => {
     const index = readIndex();
     index.planReplies ??= {};
