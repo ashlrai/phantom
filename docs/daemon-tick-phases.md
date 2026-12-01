@@ -128,6 +128,22 @@ state file plus the ledger tail, first stamp wins per job even when the
 PR head moves, gh reads per pass and per-job misses are capped, and an
 unreadable jobs ledger blocks every append. It is best-effort, never
 throws, and writes only under the runs dir.
+A `judge-playbook-sync` off-tick job on the same `selfImprove` cadence —
+launched only while `foundry.acePlaybook === true`, the same flag the
+render side reads — folds the judge-trace ledger's qualified
+verdict→outcome record into 'judge'-section ACE playbook lessons
+(`src/core/fleet/judge-playbook.ts`) so the `=== ACCUMULATED JUDGE
+LESSONS ===` block `judgeProposal` renders is fed by real evidence
+rather than staying empty. A discordant cell (ship→reverted/
+followed-up/rejected, or a non-ship verdict that merged) becomes a
+lesson only when it is material: enough qualified outcomes inside the
+window, spanning distinct UTC days, and holding a real share of that
+verdict's outcomes. Degraded or incomplete trace reads write nothing,
+lesson texts are stable constants so `addDelta` dedupe accumulates
+hits, and `curate('judge')` runs the store's own compaction. It is
+best-effort, never throws, and writes only the playbook journal
+(`~/.ashlr/vision/playbook.jsonl`) through the playbook module's own
+API.
 A job that ignores
 cancellation remains single-flight until its work settles; shutdown cancels
 running jobs with bounded waiting. Once ticks keep reflection in-tick;
@@ -208,6 +224,7 @@ and persists the outcome in a `finally`, whatever `tick()` did.
 | `visit-sync`     | 1 min            | `TICK_PHASE_VISIT_SYNC_MS`; resident off-tick queue-visit journal feed |
 | `swapout-sync`   | 1 min            | `TICK_PHASE_SWAPOUT_SYNC_MS`; resident off-tick memstat → swapout-rate ledger feed |
 | `ci-boundary-sync` | 2 min          | `TICK_PHASE_CI_BOUNDARY_SYNC_MS`; resident off-tick gh → jobs.jsonl CI-boundary feed |
+| `judge-playbook-sync` | 1 min      | `TICK_PHASE_JUDGE_PLAYBOOK_SYNC_MS`; resident off-tick judge-trace → ACE judge-playbook lesson feed, acePlaybook-gated |
 | `ci-rerun`       | 5 min            | `TICK_PHASE_CI_RERUN_MS`; optional resident off-tick flake maintenance |
 | `auto-merge`, `proposal-repair` | 5 min | `TICK_PHASE_MAINTENANCE_MS`                   |
 | `capacity`       | 30 s             | `TICK_PHASE_CAPACITY_MS`; internally probed             |

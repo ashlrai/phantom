@@ -10,6 +10,7 @@ import {
   VISION_PLAYBOOK_TAIL_BYTES,
   type VisionPlaybookRow,
 } from '../src/core/improve/vision-playbook-backlog.js';
+import type { JudgeTrace, JudgeTracesReadResult } from '../src/core/fleet/judge-trace.js';
 import { discoverBacklog } from '../src/core/improve/discover.js';
 import { appendUserBacklogItems, readUserBacklogItems, validBacklogItem } from '../src/core/cloud/backlog.js';
 
@@ -26,6 +27,55 @@ const entry = (over: Partial<VisionPlaybookRow> = {}): VisionPlaybookRow => ({
 });
 
 const line = (r: VisionPlaybookRow): string => JSON.stringify(r);
+
+const DAY = 86_400_000;
+const HOUR = 3_600_000;
+const NOW_MS = Date.parse('2026-12-10T12:00:00.000Z');
+const iso = (ms: number): string => new Date(ms).toISOString();
+
+/** Material discordant judge-outcome evidence: 3 ship→rejected across 2 UTC days inside the lesson window. */
+function materialJudgeTraces(nowMs: number = NOW_MS): JudgeTrace[] {
+  const rows: JudgeTrace[] = [];
+  for (let d = 0; d < 2; d++) {
+    for (let i = 0; i < (d === 0 ? 2 : 1); i++) {
+      const at = nowMs - d * DAY - i * HOUR;
+      rows.push({
+        schemaVersion: 2,
+        traceId: `jt-starved-${d}-${i}`,
+        proposalId: `p-starved-${d}-${i}`,
+        judgeEngine: 'engine-a',
+        verdict: 'ship',
+        scores: { value: 4, correctness: 4, scope: 4, alignment: 4 },
+        fullReasoning: '',
+        promptContext: '',
+        reasoningState: 'not-persisted',
+        promptContextState: 'not-persisted',
+        ts: iso(at - HOUR),
+        outcome: 'rejected',
+        outcomeAt: iso(at),
+      });
+    }
+  }
+  return rows;
+}
+
+function judgeTraceRead(traces: JudgeTrace[], overrides: Partial<JudgeTracesReadResult> = {}): JudgeTracesReadResult {
+  return {
+    sourceState: 'healthy',
+    sourcePresent: true,
+    complete: true,
+    stopReasons: [],
+    filesRead: 1,
+    bytesRead: 4096,
+    rowsScanned: traces.length,
+    invalidRows: 0,
+    unreadableFiles: 0,
+    traces,
+    ...overrides,
+  };
+}
+
+const materialRead = () => judgeTraceRead(materialJudgeTraces());
 
 describe('parseVisionPlaybookLine', () => {
   it('accepts the writer-contract shape and reads retired by reader truthiness', () => {
@@ -52,15 +102,15 @@ describe('parseVisionPlaybookLine', () => {
 });
 
 describe('foldVisionPlaybookCells', () => {
-  const base = { skipped: 0, truncated: false, fileBytes: 1024, acePlaybook: true };
+  const base = { skipped: 0, truncated: false, fileBytes: 1024, acePlaybook: true, judgeLessonPatterns: 2 };
 
-  it('emits judge-starved only when the flag is on, the read is whole, and no active judge row exists', () => {
+  it('emits judge-starved only when the flag is on, the read is whole, no active judge row exists, and material lesson evidence does', () => {
     const cells = foldVisionPlaybookCells({
       ...base,
       rows: [entry({ section: 'strategy' }), entry({ section: 'strategy' })],
     });
     expect(cells.map((c) => c.key)).toEqual(['judge-starved']);
-    expect(cells[0]).toMatchObject({ judgeActive: 0, strategyActive: 2, lowerBound: false });
+    expect(cells[0]).toMatchObject({ judgeActive: 0, strategyActive: 2, lowerBound: false, judgeLessonPatterns: 2 });
 
     // An active judge row ends the starvation — even one retired judge row still starves.
     expect(foldVisionPlaybookCells({
@@ -81,6 +131,24 @@ describe('foldVisionPlaybookCells', () => {
     // Flag off: no rendered channel, so no starvation — the store cell owns the verdict instead.
     expect(foldVisionPlaybookCells({
       ...base, acePlaybook: false,
+      rows: [entry({ section: 'strategy' })],
+    }).map((c) => c.key)).toEqual(['unread-store']);
+  });
+
+  it('suppresses judge-starved when no material verdict→outcome pattern qualifies', () => {
+    // The producer exists now: an empty judge section is the correct state
+    // for a well-calibrated judge — flag on, whole-file zero, zero evidence.
+    expect(foldVisionPlaybookCells({
+      ...base, judgeLessonPatterns: 0,
+      rows: [entry({ section: 'strategy' })],
+    })).toEqual([]);
+    expect(foldVisionPlaybookCells({
+      ...base, judgeLessonPatterns: undefined,
+      rows: [entry({ section: 'strategy' })],
+    })).toEqual([]);
+    // Evidence without the flag still cannot fire — the channel is not rendered.
+    expect(foldVisionPlaybookCells({
+      ...base, acePlaybook: false, judgeLessonPatterns: 5,
       rows: [entry({ section: 'strategy' })],
     }).map((c) => c.key)).toEqual(['unread-store']);
   });
@@ -180,7 +248,7 @@ describe('visionPlaybookBacklogItems', () => {
     await writeFile(playbookPath(), `${lines.join('\n')}\n`);
   };
 
-  it('emits judge-starved for a flag-on store with no active judge rows', async () => {
+  it('emits judge-starved for a flag-on store with no active judge rows and material outcome evidence', async () => {
     await enableAce();
     await writePlaybook([
       entry({ section: 'strategy', text: 'Mason vetoed the Leader merge proposal' }),
@@ -188,7 +256,9 @@ describe('visionPlaybookBacklogItems', () => {
       'not json at all',
       JSON.stringify({ id: 'partial' }),
     ]);
-    const items = await visionPlaybookBacklogItems({ repo: 'ashlrai/phantom' });
+    const items = await visionPlaybookBacklogItems({
+      repo: 'ashlrai/phantom', nowMs: NOW_MS, readTraces: materialRead,
+    });
     expect(items).toHaveLength(1);
     const item = items[0]!;
     expect(item.id).toMatch(/^vision-playbook-[0-9a-f]{16}$/);
@@ -205,6 +275,48 @@ describe('visionPlaybookBacklogItems', () => {
     expect(item.prompt).toContain('2 valid row(s)');
     expect(item.prompt).toContain('2 malformed line(s) skipped');
     expect(item.prompt).toContain('no-change');
+    expect(item.prompt).toContain('syncJudgePlaybookLessons');
+    expect(item.prompt).toContain('judge-playbook-sync');
+    expect(item.prompt).toContain('material discordant verdict');
+  });
+
+  it('suppresses judge-starved when the trace evidence is absent, quiet or degraded', async () => {
+    await enableAce();
+    await writePlaybook([entry({ section: 'strategy' })]);
+    const opts = { repo: 'ashlrai/phantom', nowMs: NOW_MS };
+    // A healthy read with no material discordant pattern: the empty judge
+    // section is the correct state for a well-calibrated judge.
+    expect(await visionPlaybookBacklogItems({
+      ...opts,
+      readTraces: () => judgeTraceRead([]),
+    })).toEqual([]);
+    // Agreement-only outcomes (review→rejected teaches nothing) — same verdict.
+    const agreementOnly = Array.from({ length: 4 }, (_, i) => ({
+      ...materialJudgeTraces(NOW_MS)[0]!,
+      proposalId: `agree-${i}`,
+      verdict: 'review' as const,
+      ts: iso(NOW_MS - DAY - i * HOUR),
+      outcomeAt: iso(NOW_MS - DAY - i * HOUR),
+    }));
+    expect(await visionPlaybookBacklogItems({
+      ...opts,
+      readTraces: () => judgeTraceRead(agreementOnly),
+    })).toEqual([]);
+    // A degraded read can only suppress, never invent evidence.
+    expect(await visionPlaybookBacklogItems({
+      ...opts,
+      readTraces: () => judgeTraceRead(materialJudgeTraces(), { sourceState: 'degraded', complete: false }),
+    })).toEqual([]);
+    // A missing ledger resolves the same way.
+    expect(await visionPlaybookBacklogItems({
+      ...opts,
+      readTraces: () => judgeTraceRead([], { sourceState: 'missing', sourcePresent: false }),
+    })).toEqual([]);
+    // And a throwing reader degrades to zero evidence rather than failing discovery.
+    expect(await visionPlaybookBacklogItems({
+      ...opts,
+      readTraces: () => { throw new Error('ledger exploded'); },
+    })).toEqual([]);
   });
 
   it('emits unread-store for a flag-off store holding entries, and nothing for a missing journal', async () => {
@@ -221,11 +333,16 @@ describe('visionPlaybookBacklogItems', () => {
     expect(await visionPlaybookBacklogItems({ repo: 'ashlrai/phantom' })).toEqual([]);
 
     // Flag on and no journal: judge-starved still fires — the rendered
-    // channel has no producer whether or not the file exists yet.
+    // channel has no producer whether or not the file exists yet, and the
+    // material judge-outcome evidence is what proves lessons should exist.
     await enableAce();
-    const starved = await visionPlaybookBacklogItems({ repo: 'ashlrai/phantom' });
+    const starved = await visionPlaybookBacklogItems({
+      repo: 'ashlrai/phantom', nowMs: NOW_MS, readTraces: materialRead,
+    });
     expect(starved.map((i) => i.id)).toHaveLength(1);
     expect(starved[0]!.prompt).toContain('0 active judge-section');
+    // Without that evidence the same empty store is correctly quiet.
+    expect(await visionPlaybookBacklogItems({ repo: 'ashlrai/phantom' })).toEqual([]);
   });
 
   it('stays quiet when an active judge row exists under the flag', async () => {
@@ -244,10 +361,12 @@ describe('visionPlaybookBacklogItems', () => {
       entry({ section: 'strategy' }),
     ];
     await writePlaybook(rows);
-    const items = await visionPlaybookBacklogItems({ repo: 'ashlrai/phantom' });
+    const items = await visionPlaybookBacklogItems({
+      repo: 'ashlrai/phantom', nowMs: NOW_MS, readTraces: materialRead,
+    });
     expect(items).toHaveLength(2);
     const dead = items.find((i) => i.prompt.includes('mostly dead rows'))!;
-    const starved = items.find((i) => i.prompt.includes('no producer'))!;
+    const starved = items.find((i) => i.prompt.includes('material discordant verdict'))!;
     expect(dead).toBeDefined();
     expect(starved).toBeDefined();
     expect(dead.prompt).toContain(`${VISION_PLAYBOOK_DEAD_FLOOR} retired`);
@@ -259,9 +378,10 @@ describe('visionPlaybookBacklogItems', () => {
   it('gates on the fleet repository and flips verdicts with the flag', async () => {
     await enableAce();
     await writePlaybook([entry({ section: 'strategy' })]);
+    const opts = { nowMs: NOW_MS, readTraces: materialRead };
     // Another repository inherits nothing — the playbook carries no repo coordinate.
-    expect(await visionPlaybookBacklogItems({ repo: 'ashlrai/other' })).toEqual([]);
-    expect(await visionPlaybookBacklogItems({ repo: 'AshlrAI/Phantom' })).toHaveLength(1);
+    expect(await visionPlaybookBacklogItems({ repo: 'ashlrai/other', ...opts })).toEqual([]);
+    expect(await visionPlaybookBacklogItems({ repo: 'AshlrAI/Phantom', ...opts })).toHaveLength(1);
 
     // Flag off, same file: the starvation verdict clears and the honest
     // write-only verdict takes its place — the cells track recorded state.
@@ -277,7 +397,7 @@ describe('visionPlaybookBacklogItems', () => {
       entry({ section: 'strategy' }),
       entry({ section: 'judge', retired: true }),
     ]);
-    const opts = { repo: 'ashlrai/phantom' };
+    const opts = { repo: 'ashlrai/phantom', nowMs: NOW_MS, readTraces: materialRead };
     const first = await visionPlaybookBacklogItems(opts);
     const second = await visionPlaybookBacklogItems(opts);
     expect(first.map((i) => i.id)).toEqual(second.map((i) => i.id));
@@ -288,6 +408,36 @@ describe('visionPlaybookBacklogItems', () => {
   it('appends the vision-playbook items through discovery and dedupes on refresh', async () => {
     await enableAce();
     await writePlaybook([entry({ section: 'strategy', text: 'Mason vetoed the Leader merge proposal' })]);
+    // judge-starved's evidence bar reads the real judge-trace ledger:
+    // three qualified ship→rejected outcomes across two UTC days, written
+    // as schemaVersion-2 rows under <home>/.ashlr/judge-traces/ exactly
+    // the way linkOutcome persists them (outcome inline, no basis).
+    const tracesDir = join(home, '.ashlr', 'judge-traces');
+    await mkdir(tracesDir, { recursive: true });
+    const realNow = Date.now();
+    const outcomeTimes = [realNow - HOUR, realNow - DAY - HOUR, realNow - 2 * DAY - HOUR];
+    const byFile = new Map<string, string[]>();
+    outcomeTimes.forEach((outcomeAt, i) => {
+      const ts = new Date(outcomeAt - HOUR).toISOString();
+      const fileDate = ts.slice(0, 10);
+      const row = JSON.stringify({
+        schemaVersion: 2,
+        traceId: `jt-discover-${i}`,
+        proposalId: `p-discover-${i}`,
+        judgeEngine: 'engine-a',
+        verdict: 'ship',
+        scores: { value: 4, correctness: 4, scope: 4, alignment: 4 },
+        reasoningState: 'not-persisted',
+        promptContextState: 'not-persisted',
+        ts,
+        outcome: 'rejected',
+        outcomeAt: new Date(outcomeAt).toISOString(),
+      });
+      byFile.set(fileDate, [...(byFile.get(fileDate) ?? []), row]);
+    });
+    for (const [fileDate, rows] of byFile) {
+      await writeFile(join(tracesDir, `${fileDate}.jsonl`), `${rows.join('\n')}\n`);
+    }
     const greenGh = async (args: string[]) => {
       const p = args[4] ?? '';
       if (p === 'repos/ashlrai/phantom') return { ok: true, stdout: 'HTTP/2.0 200 OK\n\n{"default_branch":"master"}', stderr: '' };
