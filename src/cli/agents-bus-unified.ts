@@ -1068,15 +1068,15 @@ function workJobClaimExitCode(result: BusWorkJobClaimResult): number {
   return result.status === 'acquired' ? 0 : result.status === 'invalid' ? 2 : 1;
 }
 
-/** `work claim-next` human lines: the acquired claim reads like `work claim`'s, then the attempt count; empty and failures report the observed totals, a wait's own end states print bare — `skipped` still qualifies the last proven scan coverage on every line that carries one. */
+/** `work claim-next` human lines: the acquired claim reads like `work claim`'s, then the attempt count; empty and capped report the observed totals — capped marks the attempt-budget early stop, never the proven dry well — and failures report the reason, every line's `skipped` qualifying the last proven scan coverage. */
 function workJobNextHuman(result: BusWorkJobNextWaitResult): string {
   if (result.status === 'acquired') {
     return `acquired ${result.claim.claimKey} for ${claimJobLabel(result.job)} owner=${result.claim.owner} ` +
       `leaseUntil=${new Date(result.claim.leaseUntil).toISOString()} token=${result.claim.token}` +
       `${claimScopeSuffix(result.scope)} attempted=${result.attempted}${claimSkippedSuffix(result.skipped)}`;
   }
-  if (result.status === 'empty') {
-    return `empty candidates=${result.candidates} held=${result.held} attempted=${result.attempted}` +
+  if ('candidates' in result) {
+    return `${result.status} candidates=${result.candidates} held=${result.held} attempted=${result.attempted}` +
       `${claimSkippedSuffix(result.skipped)}`;
   }
   if (!('attempted' in result)) return `${result.status}${claimSkippedSuffix(result.skipped)}`;

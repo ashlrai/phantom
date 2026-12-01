@@ -790,6 +790,20 @@ export interface BusWorkJobNextOptions extends BusClaimOptions, BusWorkJobNextFi
 }
 
 /**
+ * The largest number of key-level acquire attempts one `claimNextBusWorkJob`
+ * walk makes before answering `capped`. Every attempt runs the full
+ * `claimBusWorkJob` path — a fresh work-feed scan, a coordination-table
+ * read and a writer-locked acquire that persists even on conflict — so an
+ * unbounded walk over a large contended backlog could block the caller for
+ * minutes and overshoot any `--wait-ms` deadline by more than one poll.
+ * The bound keeps one walk to a few seconds of store reads; a backlog
+ * deeper than the budget answers `capped` — an honest "looked at the
+ * newest slice, found nothing claimable in it" — rather than silently
+ * passing a truncated walk off as the proven-dry `empty`.
+ */
+export const BUS_WORK_JOB_NEXT_MAX_ATTEMPTS = 32;
+
+/**
  * The outcome of `claimNextBusWorkJob`. `acquired` is the `claimBusWorkJob`
  * acquired shape plus `attempted` — the number of key-level acquire calls
  * made across all candidates before the successful one. `empty` means no
@@ -801,25 +815,29 @@ export interface BusWorkJobNextOptions extends BusClaimOptions, BusWorkJobNextFi
  * requester's own — and `attempted` the total key attempts, so
  * `candidates - held` names candidates that failed for other reasons: a
  * job that went non-open or vanished mid-claim, or a store-level refusal.
- * All counts are observed over the filtered scan, never estimated. Every
- * other status is an honest failure: `invalid` rejects malformed arguments
- * before any read, and `refused`/`unavailable`/`retryable`/`full` pass
- * through the feed or coordination store's own state — a feed that cannot
- * be read never produces a guessed claim. `skipped` is the claims-joined
- * candidate scan's verified damaged-row count — required on `acquired` and
- * `empty`, which only exist after an ok scan that always proves it, and
- * optional on the failure variant: present whenever a scan proved a count
- * (ok or refused reads ran before either verdict) and absent when coverage
- * is unknown — malformed arguments rejected before any read, or a feed
- * that could not be scanned — so an `empty` well or a picked "next" job
- * says how complete the candidate set was: a skipped `work.post` could
- * have announced work the scan never saw.
+ * All counts are observed over the filtered scan, never estimated. `capped`
+ * shares the `empty` shape but is the honest early stop, not the proven dry
+ * well: the walk spent `BUS_WORK_JOB_NEXT_MAX_ATTEMPTS` key attempts
+ * without acquiring, so candidates beyond the tried prefix are untried —
+ * `candidates`, `held` and `attempted` still report only what was observed.
+ * Every other status is an honest failure: `invalid` rejects malformed
+ * arguments before any read, and `refused`/`unavailable`/`retryable`/`full`
+ * pass through the feed or coordination store's own state — a feed that
+ * cannot be read never produces a guessed claim. `skipped` is the
+ * claims-joined candidate scan's verified damaged-row count — required on
+ * `acquired`, `empty` and `capped`, which only exist after an ok scan that
+ * always proves it, and optional on the failure variant: present whenever a
+ * scan proved a count (ok or refused reads ran before either verdict) and
+ * absent when coverage is unknown — malformed arguments rejected before any
+ * read, or a feed that could not be scanned — so an `empty` well or a
+ * picked "next" job says how complete the candidate set was: a skipped
+ * `work.post` could have announced work the scan never saw.
  */
 export type BusWorkJobNextResult =
   | { status: 'acquired'; job: BusWorkJobClaimRef; scope: BusWorkJobClaimScope;
       claim: { claimKey: string; owner: string; leaseMs: number; token: string; leaseUntil: number };
       attempted: number; skipped: number }
-  | { status: 'empty'; candidates: number; held: number; attempted: number; skipped: number }
+  | { status: 'empty' | 'capped'; candidates: number; held: number; attempted: number; skipped: number }
   | { status: 'invalid' | 'refused' | 'unavailable' | 'retryable' | 'full'; reason: string; attempted: number;
       skipped?: number };
 
@@ -852,8 +870,13 @@ function nextJobClaimKeys(job: BusWorkFeedJob): string[] {
  * whose every tried key conflicts counts as `held`. `refused`/`invalid`
  * per-attempt outcomes (job-not-open, unknown-job, …) mark the candidate
  * stale and move to the next job; `unavailable`/`retryable`/`full` stop
- * the walk and return their own status. Claims coordinate scope only; they
- * grant no execution authority.
+ * the walk and return their own status. The walk itself is bounded:
+ * `BUS_WORK_JOB_NEXT_MAX_ATTEMPTS` key attempts per call, after which the
+ * result is `capped` — the same observed totals as `empty` but an honest
+ * early stop, since candidates beyond the tried prefix were never
+ * attempted — so a deep contended backlog cannot stall the caller or
+ * overshoot a wait's deadline by more than one bounded pass. Claims
+ * coordinate scope only; they grant no execution authority.
  */
 export function claimNextBusWorkJob(options: BusWorkJobNextOptions): BusWorkJobNextResult {
   const invalid = (reason: string): BusWorkJobNextResult => ({ status: 'invalid', reason, attempted: 0 });
@@ -926,6 +949,12 @@ export function claimNextBusWorkJob(options: BusWorkJobNextOptions): BusWorkJobN
     if (job.claimable === false) { held += 1; continue; }
     let conflicted = false, stale = false;
     for (const key of nextJobClaimKeys(job)) {
+      // The attempt budget bounds the whole walk: each try re-reads the
+      // feed and coordination stores, so a backlog deeper than the budget
+      // answers capped — never a proven-dry empty over untried candidates.
+      if (attempted >= BUS_WORK_JOB_NEXT_MAX_ATTEMPTS) {
+        return { status: 'capped', candidates: candidates.length, held, attempted, skipped };
+      }
       attempted += 1;
       const result = claimBusWorkJob({ job: job.id, owner: options.owner, leaseMs: options.leaseMs,
         key, root: options.root, now, id: opId });
@@ -983,12 +1012,15 @@ export function validBusWorkJobNextWaitOptions(options: BusWorkJobNextWaitOption
  * claim for `fleet bus-wait-claim`. Each poll runs the full
  * `claimNextBusWorkJob` scan, so every filter dim applies identically on
  * every pass and a job announced mid-wait becomes claimable the moment it
- * lands. `empty` and `retryable` are the only retryable outcomes: a dry
- * well or a momentary store hiccup keeps polling until the deadline, while
- * `acquired`, `invalid`, `refused`, `unavailable` and `full` return on the
- * spot — an unreadable feed or hold table never becomes a guessed claim no
- * matter how long the wait runs. Claims coordinate scope only; they grant
- * no execution authority.
+ * lands. `empty`, `capped` and `retryable` are the only retryable
+ * outcomes: a dry well, an attempt-budget early stop or a momentary store
+ * hiccup keeps polling until the deadline — a `capped` poll re-walks the
+ * same bounded prefix each pass, so it costs one bounded scan, never the
+ * unbounded walk the budget exists to prevent — while `acquired`,
+ * `invalid`, `refused`, `unavailable` and `full` return on the spot — an
+ * unreadable feed or hold table never becomes a guessed claim no matter
+ * how long the wait runs. Claims coordinate scope only; they grant no
+ * execution authority.
  */
 export async function waitClaimNextBusWorkJob(
   request: BusWorkJobNextWaitOptions, signal?: AbortSignal): Promise<BusWorkJobNextWaitResult> {
@@ -1006,7 +1038,7 @@ export async function waitClaimNextBusWorkJob(
     if (signal?.aborted) return end('cancelled');
     const result = claimNextBusWorkJob(request);
     // A successful claim always wins, even if cancellation arrived during the call.
-    if (result.status !== 'empty' && result.status !== 'retryable') return result;
+    if (result.status !== 'empty' && result.status !== 'capped' && result.status !== 'retryable') return result;
     if (result.skipped !== undefined) lastSkipped = result.skipped;
     if (signal?.aborted) return end('cancelled');
     const remaining = deadline - performance.now();
