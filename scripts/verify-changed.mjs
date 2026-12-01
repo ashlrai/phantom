@@ -262,17 +262,21 @@ const WEB_TEST_FILE = /^(?:src\/web-ui|desktop)\/(?:[^/]+\/)*[^/]+\.test\.(?:ts|
 const MAX_CHANGED_WEB_TESTS = 25;
 
 /**
- * Contrib test suites no lane discovers. vitest projects collect only
+ * Test suites no lane discovers. vitest projects collect only
  * test/, src/web-ui/ and desktop/; the *.test.mjs node:test selection
  * covers scripts/, tests/ and test/; and mac-python.yml's unittest
  * discover starts inside contrib/mac/tests/ — so the suites below sat
  * orphaned: written and passing, run by nothing, locally or on the
  * gate. A contrib change got the contrib tsc verdict at best and no
- * test ever executed. Each entry names the suite file verify-changed
- * runs and the changed paths that can break it — the suite file itself
- * always counts as an input, a deleted suite file selects nothing
- * (there is no file left to run), and a deleted input still selects it
- * because the suite is exactly the check that catches the breakage.
+ * test ever executed; fleet/tests/test_sync.py — the deploy plane's
+ * own regression suite for sync.py and the real manifest — had no
+ * verdict anywhere either (test_profile.py is the exception: the
+ * vitest wrapper test/fleet-profile.test.ts already runs it). Each
+ * entry names the suite file verify-changed runs and the changed
+ * paths that can break it — the suite file itself always counts as
+ * an input, a deleted suite file selects nothing (there is no file
+ * left to run), and a deleted input still selects it because the
+ * suite is exactly the check that catches the breakage.
  * Every suite is hermetic — temp HOMEs, stubbed gh/git, fixture
  * payloads — except contrib/mac/sandbox/test-sb17-osa.sh, which stays
  * out on purpose: it is a live-environment Seatbelt acceptance probe
@@ -287,7 +291,7 @@ const MAX_CHANGED_WEB_TESTS = 25;
  * `requiresTsx` marks the one suite whose runner needs the tsx loader
  * installed.
  */
-const CONTRIB_TEST_SUITES = Object.freeze([
+const ORPHANED_TEST_SUITES = Object.freeze([
   {
     id: 'contrib-router-supervisor',
     name: 'contrib router supervisor tests',
@@ -388,6 +392,31 @@ const CONTRIB_TEST_SUITES = Object.freeze([
     args: ['-B', 'contrib/cruise/tests/test_cruise.py'],
     timeout: 120,
     inputs: [/^contrib\/cruise\//],
+  },
+  {
+    id: 'fleet-sync',
+    name: 'fleet sync tests',
+    file: 'fleet/tests/test_sync.py',
+    exe: 'python3',
+    args: ['-B', 'fleet/tests/test_sync.py'],
+    timeout: 120,
+    // The suite subprocesses fleet/sync.py against scratch manifests,
+    // then validates the real fleet/manifest.json: every src exists,
+    // managed .py local imports keep managed siblings, install.sh's
+    // FILES list stays a subset of the managed set and the pinned
+    // class assignments hold. Every manifest src today is a
+    // contrib/mac machinery file, so the contrib/mac namespace —
+    // minus the subtrees that hold no bin sources (the unittest
+    // lane's own tests/, the Seatbelt sandbox profiles, the TS
+    // memguard satellite, the staged/ and staged-pin/ workspaces) —
+    // is the honest input surface. A manifest src added under an
+    // excluded subtree, or outside contrib/mac entirely, is still
+    // caught by the manifest.json input on the edit that adds it;
+    // a later deletion of that file alone is the accepted edge.
+    inputs: [
+      /^fleet\/(?:sync\.py|manifest\.json|tests\/test_sync\.py)$/,
+      /^contrib\/mac\/(?!tests\/|sandbox\/|memguard\/|staged\/|staged-pin\/)/,
+    ],
   },
 ]);
 
@@ -574,12 +603,12 @@ export function selectChangedFiles(changedPaths, existingPaths) {
     // `--config`. Deletions carry no file to run.
     changedWebTestFiles: changed.filter((path) =>
       existing.has(path) && WEB_TEST_FILE.test(path)),
-    // The contrib orphan suites — see CONTRIB_TEST_SUITES. A suite is
+    // The orphaned suites — see ORPHANED_TEST_SUITES. A suite is
     // selected when a changed path matches one of its inputs; deleting
     // the suite file itself selects nothing (there is no file left to
     // run), while a deleted input still selects it because the suite is
     // exactly the check that catches the breakage.
-    contribSuites: CONTRIB_TEST_SUITES.filter((suite) => {
+    orphanSuites: ORPHANED_TEST_SUITES.filter((suite) => {
       if (changed.includes(suite.file) && !existing.has(suite.file)) return false;
       return changed.some((path) => suite.inputs.some((pattern) => pattern.test(path)));
     }),
@@ -4482,17 +4511,17 @@ async function main() {
       }
     }
   }
-  if (selection.contribSuites.length === 0) {
-    console.log('PASS contrib suites skipped: no contrib suite input changed');
+  if (selection.orphanSuites.length === 0) {
+    console.log('PASS orphan suites skipped: no orphaned-suite input changed');
   } else {
-    // The contrib orphan suites — CONTRIB_TEST_SUITES. No lane runs
+    // The orphaned suites — ORPHANED_TEST_SUITES. No lane runs
     // them, so this is their only verdict anywhere; each is hermetic
     // but gets a scratch HOME/TMPDIR/ASHLR_HOME anyway — the same
     // isolation test-ci.mjs gives its lanes — so an ambient fleet env
     // can never leak a real ~/.ashlr-runs path into a suite. The
     // ASHLR_ROUTER_RUN_INSTALL opt-in stays off: the install section
     // is a manual rehearsal, not part of the standard verdict.
-    const suiteHome = mkdtempSync(join(tmpdir(), 'verify-changed-contrib-'));
+    const suiteHome = mkdtempSync(join(tmpdir(), 'verify-changed-orphan-'));
     const suiteEnv = {
       ...process.env,
       HOME: suiteHome,
@@ -4504,9 +4533,9 @@ async function main() {
     // python3 or bash skips its suites — FAIL would blame the diff for
     // an environment gap, and no hosted lane covers these suites anyway.
     const interpreterProbe = { python3: pythonPreflight(spawnSync), bash: shellPreflight(spawnSync) };
-    let contribSuiteFailed = false;
+    let orphanSuiteFailed = false;
     try {
-      for (const suite of selection.contribSuites) {
+      for (const suite of selection.orphanSuites) {
         const probe = suite.exe === 'node' ? null : interpreterProbe[suite.exe];
         if (probe && !probe.ok) {
           console.log(`SKIP ${suite.name}: ${suite.exe} is unavailable or did not run; no hosted lane runs this suite`);
@@ -4529,14 +4558,14 @@ async function main() {
         if (result.error && result.error.code !== 'ETIMEDOUT') console.error(result.error.message);
         if (!passed) {
           process.exitCode = 1;
-          contribSuiteFailed = true;
+          orphanSuiteFailed = true;
         }
       }
     } finally {
       rmSync(suiteHome, { recursive: true, force: true });
     }
-    if (contribSuiteFailed) {
-      console.error('A contrib test suite failed — no hosted lane runs these suites, so this local verdict is the only one.');
+    if (orphanSuiteFailed) {
+      console.error('An orphaned test suite failed — no hosted lane runs these suites, so this local verdict is the only one.');
     }
   }
   const preflight = eslintPreflight(root);
