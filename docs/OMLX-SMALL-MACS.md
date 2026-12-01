@@ -88,6 +88,19 @@ the node's advertisement automatically — a `--requires omlx-work` job then onl
 routes to a node whose measured pick reaches that tier, and `phm node status`
 shows the caps as lanes.
 
+Because caps are join-time state — a beat never rewrites them and a
+watch-held session never re-derives them — `phm node lanes` also compares the
+plan against this machine's live standalone nodes: each node whose advertised
+local caps differ gets a `nodes` entry (`--json`) and a text block naming the
+`phm node leave` + `phm node join` pair that refreshes the advertisement (the
+re-join keeps the node's non-local caps and slots and lets the plan re-derive
+the local ones). A node still advertising local caps while the plan produces
+none under a stable hold (disabled config, unsupported platform, no fitting
+model) reports `state:"stale"`; a passing hold such as memory pressure keeps
+the record's caps by design and is not reported. Pool machines skip the check
+— their nodes live on the primary's witness and the worker re-derives caps at
+its own join.
+
 When the plan advertises caps, `phm node lanes` also checks the server behind
 them: one loopback `GET http://127.0.0.1:8000/v1/models` (2 s timeout — the
 same check the commissioning curl below runs) and an `endpoint` verdict —
@@ -125,7 +138,8 @@ numbers exist in `benchmarks/omlx-model-candidates.json`, per-node stays.
 - `src/core/local-runtime/omlx/models.ts` — catalog, evidence tiers, `planOmlxLocalLanes`.
 - `src/core/drive/nodes/local-model-caps.ts` — `local-lanes.json` + headroom → caps.
 - `src/core/drive/nodes/worker.ts` — `probeNodeLanes` merges the caps into join/worker advertisement.
-- `phm node lanes [--json]` — the node's current plan and held reasons.
+- `phm node lanes [--json]` — the node's current plan and held reasons, plus
+  the leave+join refresh for joined nodes whose advertised caps went stale.
 - `src/core/local-runtime/model-roots.ts` + `runSteward` — protected caches.
 
 ## Commission muse (8 GB, RQ-MUSE-OMLX-1)

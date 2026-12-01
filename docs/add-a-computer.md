@@ -151,7 +151,11 @@ so advertised caps with nothing listening read `down` at join rather than as
 verified capacity; and an enabled file whose plan backs off (memory pressure,
 no fitting model, non-Mac) is `state:"held"` carrying the plan's reason.
 `phm node lanes` prints the same parse error and held reasons, and `--init`
-never overwrites an existing file. See
+never overwrites an existing file. It also reports this machine's joined
+nodes whose advertised local caps no longer match the plan — caps are set at
+join time, so enabling `local-lanes.json` after joining (or disabling it
+after) needs a `phm node leave` + `phm node join` refresh, which the command
+names as copy-paste commands. See
 [OMLX-SMALL-MACS.md](OMLX-SMALL-MACS.md).
 
 ## Verify and stay live

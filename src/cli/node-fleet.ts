@@ -10,6 +10,7 @@ import { validId, type NodeAuth, type NodesState } from '../core/drive/nodes/sta
 import { NODE_RUNTIME_MIN, nodeRuntimeSupported } from '../core/util/node-runtime.js';
 import { isVersionCap, type SelfUpdatePlan } from '../core/drive/nodes/phm-version.js';
 import type { LocalLaneJoinReport, LocalLaneProbeDeps } from '../core/drive/nodes/local-model-caps.js';
+import type { OmlxLanePlan } from '../core/local-runtime/omlx/models.js';
 import { parseNodeWatchFlags, type NodeWatchFlags } from './node-watch.js';
 import { beatMeasurementFlags, type NodeBeatWatchDeps } from './node-beat-watch.js';
 
@@ -969,6 +970,77 @@ export async function rejoinStandaloneSession(nodeId: string, deps: NodeFleetDep
       ...(prior.slots === undefined ? {} : { slots: prior.slots }),
       ...(prior.auth === undefined ? {} : { auth: prior.auth }) });
   } catch { return null; }
+}
+
+/** One live node's lane-cap advertisement verdict for `phm node lanes`. */
+export interface LocalLaneNodeReport {
+  nodeId: string;
+  session: number;
+  /** Local-model caps the node's record advertises, sorted. */
+  advertised: string[];
+  /** The caps the lane plan produces now. */
+  planned: string[];
+  /** 'differs' the plan produces caps the record lacks or a different set;
+   * 'stale' the record still advertises local caps a stable plan state no
+   * longer produces. */
+  state: 'differs' | 'stale';
+  /** The plan's backoff reason, carried on 'stale' rows only. */
+  reason: string | null;
+  /** The two commands that refresh the advertisement: caps are join-time
+   * state, so a live node must leave before it can re-join. */
+  leave: string;
+  join: string;
+}
+
+/** `phm node lanes` registry check: advertised caps are join-time state — a
+ * beat never rewrites them and a watch-held session never re-derives them —
+ * so a node that joined before local-lanes.json changed keeps stale lane
+ * caps until it re-joins, and nothing else says so. Report each live
+ * standalone node whose advertised local caps differ from the plan's, with
+ * the leave+join that refreshes them. Pool machines skip the check: their
+ * nodes live on the primary's witness and the worker re-derives caps at its
+ * own join. A missing store file means no node ever joined here; a failed
+ * read reports nothing rather than failing the plan. */
+export async function localLaneNodeReports(plan: Pick<OmlxLanePlan, 'caps' | 'backoff' | 'backoffReason'>,
+  deps: NodeFleetDeps = {}): Promise<LocalLaneNodeReport[]> {
+  try {
+    const { hasNodePool } = await import('./node-pool.js');
+    if (hasNodePool()) return [];
+    const [{ DriveNodes }, { localLaneCaps, localLaneNodeState }, { isLocalModelCap }] = await Promise.all([
+      import('../core/drive/nodes/index.js'), import('../core/drive/nodes/local-model-caps.js'),
+      import('../core/local-runtime/omlx/models.js')]);
+    // The existsSync pre-check keeps a lanes probe on a never-joined machine
+    // from creating the store: every store transaction writes nodes.json back.
+    if (deps.store === undefined) {
+      const [{ ashlrHome }, { join: joinPath }, { existsSync }] = await Promise.all([
+        import('../core/cloud/store.js'), import('node:path'), import('node:fs')]);
+      if (!existsSync(joinPath(ashlrHome(), 'nodes', 'nodes.json'))) return [];
+    }
+    const drive = new DriveNodes(await standaloneNodesStore(deps), deps.now ? { now: deps.now } : {});
+    const state = drive.snapshot();
+    // A pool witness store's nodes are remote workers whose caps their own
+    // joins manage — a local leave+join hint would be wrong for them.
+    if (state.pool !== undefined) return [];
+    const out: LocalLaneNodeReport[] = [];
+    for (const rec of state.nodes) {
+      if (rec.expiresAt <= state.observedAt) continue;
+      const advertised = localLaneCaps(rec.caps);
+      const verdict = localLaneNodeState(advertised, plan);
+      if (verdict !== 'differs' && verdict !== 'stale') continue;
+      // The re-join keeps every non-local cap the record advertised and
+      // drops the local ones: join re-derives the version cap and merges
+      // the plan's current lane caps, so the refreshed advertisement
+      // carries exactly the plan's local set — never a stale tier the
+      // earlier join happened to advertise.
+      const refreshCaps = (rec.caps ?? []).filter(c => !isLocalModelCap(c));
+      out.push({ nodeId: rec.nodeId, session: rec.session, advertised, planned: [...plan.caps],
+        state: verdict, reason: verdict === 'stale' ? plan.backoffReason : null,
+        leave: `phm node leave --node ${rec.nodeId} --session ${rec.session}`,
+        join: joinHintCommand(rec.nodeId, { owners: rec.owners, caps: refreshCaps,
+          ...(rec.slotsBound === undefined ? {} : { slots: rec.slotsBound }) }, { watch: true }) });
+    }
+    return out.sort((a, b) => a.nodeId < b.nodeId ? -1 : a.nodeId > b.nodeId ? 1 : 0);
+  } catch { return []; }
 }
 
 export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleetDeps = {}): Promise<number> {
