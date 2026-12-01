@@ -78,6 +78,16 @@ dropped), `partial` (a zero merge count is unknown, not zero) or `absent`.
 `mergesPerHour` is null exactly when no merge was observed and the window is
 not `complete`.
 
+`getFleetLaneSnapshot` exposes `mergesInWindow` on `FleetLaneSnapshot`.
+It counts observed merges across lanes, including receipts with a PR or job
+identity and no resolvable lane. Duplicate receipts fold by PR, then job.
+The count is `null` unless the retained ledger provably covers the merge window.
+`FleetLaneSnapshot.sources.dispatcher` reports the state of the dispatcher
+running counts in `status.json`. `healthy` requires a tick at or before report
+time and less than five minutes old, plus a nonempty lane map whose running
+counts are all nonnegative safe integers. `missing` means the reader obtained
+no file contents. Other snapshots are `degraded`.
+
 `parseReadyTsv` returns `unhintedRows` entries with `id`, `repo` and `tier`
 for validated lane-open dispatcher jobs. Its optional `routerQueue` argument
 carries `queue/router-queue.md` text so a spec-less (five-column) dispatcher

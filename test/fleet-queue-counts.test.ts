@@ -204,6 +204,41 @@ it('attributes timed merges only from duplicate receipts with usable timestamps'
   expect(report.totals.merges).toBe(1);
 });
 
+it('counts unique unattributed merges in the fleet total', async () => {
+  const prUrl = 'https://github.com/example/phantom/pull/11';
+  const receipts = [
+    { job: 'unplaced', state: 'MERGED', prUrl, mergedAt: minutesAgo(10) },
+    { job: 'unplaced', state: 'MERGED', prUrl, mergedAt: minutesAgo(10) },
+    { job: 'unplaced', state: 'MERGED', ts: minutesAgo(9) },
+    { job: 'legacy', state: 'MERGED', ts: minutesAgo(8) },
+    { job: 'legacy', state: 'MERGED', ts: minutesAgo(7) },
+    { job: 'old', state: 'MERGED', mergedAt: minutesAgo(61) },
+    { job: 'labeled', state: 'MERGED', ts: minutesAgo(5) },
+    { job: 'labeled', lane: 'devin', state: 'MERGED', ts: minutesAgo(5) },
+  ];
+  await writeFile(join(queueDir, 'jobs.jsonl'), receipts.map(receipt => JSON.stringify(receipt)).join('\n'));
+  const report = await getLaneQueueCounts({ runsDir: root, now });
+  expect(report.lanes.map(({ lane, merges }) => ({ lane, merges }))).toEqual([{ lane: 'devin', merges: 1 }]);
+  expect(report.totals.merges).toBe(3);
+});
+
+it.each([
+  { label: 'fresh', tick: minutesAgo(1), otherRunning: 0, source: 'healthy', running: 2, total: 2 },
+  { label: 'partial', tick: minutesAgo(1), otherRunning: null, source: 'degraded', running: 2, total: null },
+  { label: 'stale', tick: minutesAgo(5), otherRunning: 0, source: 'degraded', running: null, total: null },
+  { label: 'future', tick: minutesAgo(-1), otherRunning: 0, source: 'degraded', running: null, total: null },
+])('reports dispatcher-only running counts with a $label snapshot', async ({ tick, otherRunning, source, running, total }) => {
+  await writeFile(join(queueDir, 'status.json'), JSON.stringify({
+    last_tick: tick,
+    lanes: { devin: { running: 2 }, codex: { running: otherRunning } },
+  }));
+  const report = await getLaneQueueCounts({ runsDir: root, now });
+  expect(report.sources.running).toBe(source);
+  expect(report.totals.running).toBe(total);
+  if (running === null) expect(report.lanes).toEqual([]);
+  else expect(report.lanes).toMatchObject([{ lane: 'devin', running }]);
+});
+
 it('reports unknown (null), not zero, when sources are absent', async () => {
   const report = await getLaneQueueCounts({ runsDir: root, now });
   expect(report.lanes).toEqual([]);
