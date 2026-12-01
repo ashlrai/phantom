@@ -195,7 +195,6 @@ export function deriveBusWorkItemEvidence(
   for (const row of receipts) {
     if (!request || row.cursor <= request.cursor || row.cursor <= resultCursor
       || row.receivedAt < request.receivedAt) continue;
-    if ((row.envelope.channel ?? 'bus') !== (request.envelope.channel ?? 'bus')) continue;
     if (isGroupPresenceBody(row.envelope.body)) continue;
     // Match the classifier's private five-minute future-skew boundary; it has
     // no historical TTL. Check Date validity before reply conversion to ISO.
