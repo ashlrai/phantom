@@ -535,7 +535,16 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
           ...(bound === undefined ? {} : { slots: bound }),
         }, { watch: opts.rejoinWatch === true });
       }
-      return { nodeId: joined.nodeId, session: joined.session, owners: [...new Set(owners)].sort(), caps: [...new Set(caps)].sort(),
+      const advertisedCaps = [...new Set(caps)].sort();
+      return { nodeId: joined.nodeId, session: joined.session, owners: [...new Set(owners)].sort(), caps: advertisedCaps,
+        // `lanes` is the same work-lane projection `phm node status` reports:
+        // every advertised cap but the join-managed `phm-<version>` build
+        // stamp, which is observation metadata no job can require. `lanes: []`
+        // is the honest "this node cannot take lane work yet" signal a --json
+        // consumer would otherwise have to re-derive by knowing the
+        // version-cap convention — a bare join on a machine with no sign-ins
+        // and no local lanes lands exactly there.
+        lanes: advertisedCaps.filter(c => !isVersionCap(c)),
         ...(slots === undefined ? {} : { slots }),
         ...(dropped === undefined ? {} : { dropped: { ...dropped, restore } }) };
     }

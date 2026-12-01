@@ -120,6 +120,10 @@ is simply not advertised — the reply names that skipped verdict under
 fix, so an installed-but-logged-out gh never reads as "no sign-in detected".
 An explicit `--caps` join runs no sign-in probe, so `ghSignIn` never appears
 there — `ghAuth` still reports when the advertised caps include `gh`.
+The reply also reports `lanes` in `--json` — the advertised caps minus the
+`phm-<version>` build stamp, the same lane list `phm node status` shows — so
+`lanes: []` means the node took no work lanes at all and only jobs with no
+`--requires` can route to it; text mode says so as the reply's last line.
 
 A computer serving a local model through oMLX needs no `--caps` entry: opt in
 with `local-lanes.json` in the Phantom home — `~/.ashlr/local-lanes.json`, or
