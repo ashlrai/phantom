@@ -6709,7 +6709,6 @@ after the cutoff are excluded from the fold and from PR claim attribution.
 Receipts at the cutoff are included. Exact replays of dated terminal
 receipts preserve the first occurrence's position and evidence snapshot.
 Undated receipts retain ledger order.
-
 ## Launch vitals reader
 
 `readLaunchVitals(runs?, now?)` accepts optional report time in epoch
@@ -6717,3 +6716,10 @@ milliseconds, defaulting to the current time. It projects the validated
 launch guard's public reason and exposes `nextWindowSeconds` only for
 open or settling guard states. Missing or invalid guard evidence leaves
 both fields null. Queue counts use independent dispatcher evidence.
+
+## Fleet lane slot observations
+
+`buildFleetLiveSnapshot()` returns `laneSlotsObserved` alongside `snapshot`.
+It is true when the projected lane slots come from a standing tick at most
+ten minutes old and at or before snapshot time. Consumers reporting measured
+capacity use this flag even when the snapshot provides a fleet-state reason.
