@@ -9,7 +9,7 @@ import { planOnlyAdapter, type NodeDispatchDeps, type NodeProbe } from '../src/c
 import type { NodesPlan } from '../src/core/fleet/nodes-plan.js';
 
 let root: string;
-const plan: NodesPlan = { schema: 'phantom.nodes-plan.v1', as_of: '', nodes: [{ name: 'remote', online: true, free_mem_pct: 'unknown', load: 'unknown', lanes: ['codex'], suggested_slots: 1, why: '' }], assignable: [{ job: 'job', node: 'remote', lane: 'codex', why: '' }], unassigned: 0, reasons: [] };
+const plan: NodesPlan = { schema: 'phantom.nodes-plan.v1', as_of: '', nodes: [{ name: 'remote', online: true, free_mem_pct: 'unknown', load: 'unknown', lanes: ['codex'], suggested_slots: 1, why: '' }], assignable: [{ job: 'job', node: 'remote', lane: 'codex', why: '' }], unassigned: 0, unassigned_reasons: [], reasons: [] };
 const ready: NodeProbe = { reachable: true, cliInstalled: true, signedIn: true };
 function fixture(probe: NodeProbe = ready): NodeDispatchDeps {
   return { runsDir: root, self: 'local', readPlan: vi.fn(async () => plan), adapter: { probe: vi.fn(async () => probe), start: vi.fn(async () => ({ started: true, why: '' })) } };
