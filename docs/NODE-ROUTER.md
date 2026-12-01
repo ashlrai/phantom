@@ -115,7 +115,12 @@ binaries present on this computer (`aider`, `gemini`, `copilot`, `goose`,
 `droid` and the other measured harnesses), found by file presence at
 allowlisted install paths only: no CLI is executed, no sign-in is checked
 and no credential is read. The names are `--caps` candidates, not advertised
-lanes. The mirror check runs on an explicit `--caps`: every advertised cap
+lanes. The same bare join reports `localLaneInit` — the `phm node lanes
+--init` command — when this machine could serve local-model lanes but has no
+`local-lanes.json` yet: local-model caps are the compute path no sign-in
+probe or `--caps` name reaches, so the first-run reply points at the one
+command that enables them (absent once the file exists — enabled, disabled
+or malformed — and on platforms oMLX cannot run on). The mirror check runs on an explicit `--caps`: every advertised cap
 that names a known agent CLI (`codex`, `claude` or a community harness) — or
 a provider-suffixed pack cap such as `pack:codex-file`, which runs that
 provider's CLI — is

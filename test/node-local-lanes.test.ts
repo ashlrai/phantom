@@ -11,7 +11,7 @@ import type { spawnSync } from 'node:child_process';
 import { DriveNodes } from '../src/core/drive/nodes/index.js';
 import { emptyState, parseState, type NodesState, type NodesStore } from '../src/core/drive/nodes/state.js';
 import {
-  initLocalLaneConfig, localLaneConfigPath, localLaneInitHint, localLanePlan, OMLX_ENDPOINT_URL,
+  initLocalLaneConfig, localLaneConfigPath, localLaneInitCommand, localLaneInitHint, localLanePlan, OMLX_ENDPOINT_URL,
   probeLocalModelCaps, probeOmlxEndpoint, readLocalLaneConfig,
   type LocalLaneProbeDeps,
 } from '../src/core/drive/nodes/local-model-caps.js';
@@ -290,6 +290,58 @@ describe('standalone join advertises the planned local lane caps', () => {
     expect(r.out['localLanes']).toBeUndefined();
     expect(r.store.state.nodes[0]!.caps).toEqual(['build']);
   });
+
+  it('names the sign-in-free local-lane path on a bare join only when --init is the fix', async () => {
+    // A bare join runs the sign-in lane probe; stub it empty so the reply is
+    // the first-run dead end this hint exists for, hermetically.
+    const run = async (nodeId: string, localLanesDeps: LocalLaneProbeDeps, extra: string[] = []) => {
+      const lines: string[] = [];
+      vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+      try {
+        const store = new MemoryStore();
+        const code = await cmdNodeFleet('join', ['--node', nodeId, '--owner', 'mason', '--json', ...extra],
+          { store, phmVersion: () => null, localLanes: localLanesDeps, providerLanes: () => [] });
+        return { code, out: JSON.parse(lines.at(-1)!) as Record<string, unknown> };
+      } finally { vi.restoreAllMocks(); }
+    };
+    // Absent local-lanes.json on a supported machine: --init writes the
+    // starter config, so the reply names it — the compute path neither the
+    // sign-in probes nor --caps can reach.
+    const absent = await run('n-init', deps({ headroom: headroom() }));
+    expect(absent.code).toBe(0);
+    expect(absent.out['autoCaps']).toEqual([]);
+    expect(absent.out['localLaneInit']).toBe('phm node lanes --init');
+    // An explicit --caps is the complete advertisement choice: no hint even
+    // though --init would apply — the same bare-join-only rule autoCaps and
+    // installedClis follow.
+    const explicit = await run('n-explicit', deps({ headroom: headroom() }), ['--caps', 'build']);
+    expect(explicit.code).toBe(0);
+    expect(explicit.out['localLaneInit']).toBeUndefined();
+    // A present-but-disabled config is never overwritten by --init, a
+    // malformed one needs the hand edit its error names, and a non-Mac plan
+    // cannot serve oMLX lanes at all — none of them get the hint.
+    writeFileSync(configPath, JSON.stringify({ schemaVersion: 1, enabled: false }));
+    expect((await run('n-disabled', deps({ headroom: headroom() }))).out['localLaneInit']).toBeUndefined();
+    writeFileSync(configPath, 'not json');
+    expect((await run('n-malformed', deps({ headroom: headroom() }))).out['localLaneInit']).toBeUndefined();
+    rmSync(configPath);
+    expect((await run('n-linux', deps({ headroom: headroom(), platform: 'linux' }))).out['localLaneInit']).toBeUndefined();
+  });
+
+  it('prints the local-lane init pointer in text mode on a bare join', async () => {
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      const store = new MemoryStore();
+      const code = await cmdNodeFleet('join', ['--node', 'n-init-text', '--owner', 'mason'],
+        { store, phmVersion: () => null, localLanes: deps({ headroom: headroom() }), providerLanes: () => [] });
+      expect(code).toBe(0);
+      const text = lines.join('\n');
+      expect(text).toContain('local model lanes with no provider sign-in');
+      expect(text).toContain('phm node lanes --init');
+      expect(text).toContain('docs/OMLX-SMALL-MACS.md');
+    } finally { vi.restoreAllMocks(); }
+  });
 });
 
 describe('localLaneInitHint names --init only when the file is absent', () => {
@@ -300,6 +352,7 @@ describe('localLaneInitHint names --init only when the file is absent', () => {
     expect(absent.configError).toBeNull();
     expect(absent.plan.backoff).toBe('disabled');
     expect(localLaneInitHint(absent)).toContain('phm node lanes --init');
+    expect(localLaneInitCommand(absent)).toBe('phm node lanes --init');
     // Present but disabled: --init reports exists and never flips the choice,
     // so the reason's write-the-file instruction stays the only fix.
     writeFileSync(configPath, JSON.stringify({ schemaVersion: 1, enabled: false }));
@@ -307,6 +360,7 @@ describe('localLaneInitHint names --init only when the file is absent', () => {
     expect(disabled.config).toEqual({ enabled: false });
     expect(disabled.plan.backoff).toBe('disabled');
     expect(localLaneInitHint(disabled)).toBe('');
+    expect(localLaneInitCommand(disabled)).toBeNull();
     // Malformed: --init refuses to overwrite a file the user may be mid-edit on.
     writeFileSync(configPath, 'not json');
     const invalid = localLanePlan(deps());
