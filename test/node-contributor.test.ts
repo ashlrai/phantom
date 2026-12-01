@@ -101,30 +101,37 @@ describe('node contributor verbs while the broker is absent', () => {
     expect(error.mock.calls.map(([line]) => line).join('\n')).toContain('not deployed');
   });
 
-  it('status truthfully reports no enrollment and names the plan', async () => {
+  it('status truthfully reports no enrollment and names the plan and working paths', async () => {
     const { log } = capture();
     expect(await cmdNode(['contributor', 'status', '--json'])).toBe(0);
-    expect(JSON.parse(log.mock.calls[0]![0] as string)).toMatchObject({
+    const out = JSON.parse(log.mock.calls[0]![0] as string);
+    expect(out).toMatchObject({
       schemaVersion: 1, command: 'contributor', verb: 'status', enrolled: false, broker: 'not-deployed',
-      plan: CONTRIBUTOR_PLAN_COMMAND,
+      plan: CONTRIBUTOR_PLAN_COMMAND, today: contributorPlan().today,
     });
   });
 
-  it('leave truthfully reports there is nothing to revoke and names the plan', async () => {
+  it('leave truthfully reports there is nothing to revoke and names the plan and working paths', async () => {
     const { log } = capture();
     expect(await cmdNode(['contributor', 'leave', '--json'])).toBe(0);
-    expect(JSON.parse(log.mock.calls[0]![0] as string)).toMatchObject({
+    const out = JSON.parse(log.mock.calls[0]![0] as string);
+    expect(out).toMatchObject({
       schemaVersion: 1, command: 'contributor', verb: 'leave', left: false,
       reason: 'no-contributor-session', broker: 'not-deployed',
-      plan: CONTRIBUTOR_PLAN_COMMAND,
+      plan: CONTRIBUTOR_PLAN_COMMAND, today: contributorPlan().today,
     });
   });
 
-  it('every verb answer names the plan command so no --json reply dead-ends', () => {
+  it('every verb answer names the plan command and the working-today paths so no --json reply dead-ends', () => {
+    const today = contributorPlan().today;
     for (const v of ['join', 'status', 'leave'] as const) {
-      expect(contributorVerbAnswer(v)).toMatchObject({ verb: v, plan: CONTRIBUTOR_PLAN_COMMAND });
+      expect(contributorVerbAnswer(v)).toMatchObject({ verb: v, plan: CONTRIBUTOR_PLAN_COMMAND, today });
     }
     expect(CONTRIBUTOR_PLAN_COMMAND).toBe('phm node contributor --json');
+    // status/leave carry the same paths join's fix names: a --json caller that
+    // tries a read verb first still lands on what works today without a
+    // second call to the plan command.
+    expect(today.map((p: { path: string }) => p.path)).toContain('docs/add-a-computer.md');
   });
 
   it('status and leave name the working-today paths, not a dead end', async () => {

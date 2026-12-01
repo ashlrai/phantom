@@ -360,7 +360,7 @@ export const AGENT_COMMANDS: AgentCommandDoc[] = [
     usage: 'phm node contributor [join|status|leave] [--json]',
     description: 'Planned open contributor fleet: the enrollment plan (broker not deployed), plus join/status/leave answers that stay truthful until the public broker ships. join exits 1 (cannot enroll), status and leave report enrolled:false/left:false. Exit 0 plan or reads, 1 join, 2 bad usage.',
     safety: 'read',
-    jsonShape: '{schemaVersion:1, command:"contributor", dryRun:true, executable:false, broker.status:"not-deployed", tiers, verbs, today, steps} | verb answers {verb, registered|enrolled|left:false, broker:"not-deployed"}',
+    jsonShape: '{schemaVersion:1, command:"contributor", dryRun:true, executable:false, broker.status:"not-deployed", tiers, verbs, today, steps} | verb answers {verb, registered|enrolled|left:false, broker:"not-deployed", plan, today}',
   },
   {
     usage: 'phm node join|beat|enqueue|plan|pull|renew|complete|release|withdraw|result|list|status|leave [flags] [--json]',
