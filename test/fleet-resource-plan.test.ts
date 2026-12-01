@@ -328,7 +328,6 @@ describe('fleet resource plan', () => {
       await writeFile(join(dir, 'PAUSE'), '');
       expect(await routeExpiringCapacity(dir, plan, () => now, quiet)).toEqual([]);
       await rm(join(dir, 'PAUSE'));
-
       for (const ts of [iso(now - 1000), iso(now + 1000), null]) {
         await write('queue/status.json', { ...dispatch, admission: { ...dispatch.admission, ts } });
         const mismatched = await readFleetResourcePlan(dir, now);
@@ -341,9 +340,16 @@ describe('fleet resource plan', () => {
       }
 
       await write('queue/status.json', { ...dispatch, admission: { ...dispatch.admission, ts: dispatch.last_tick } });
+      const setTargets = (target: number) => write('queue/slots.json', Object.fromEntries(
+        Object.entries(slots).map(([lane, slot]) => [lane, { ...slot, target }]),
+      ));
+      await setTargets(0);
+      expect(await routeExpiringCapacity(dir, plan, () => now, quiet)).toEqual([]);
+      expect(await readFile(join(dir, 'queue/ready.tsv'), 'utf8')).toBe(ready);
+      await setTargets(10);
       const receipts = await routeExpiringCapacity(dir, plan, () => now, quiet);
       expect(receipts.map(r => [r.job, r.target_lane])).toEqual([['first', 'agy'], ['second', 'codex-personal']]);
-      expect(receipts[0]).toMatchObject({ schema: 'work-market.v1', event: 'queue_reroute',
+      expect(receipts[0]).toMatchObject({ schema: 'work-market.v1', event: 'queue_reroute', target: 2,
         reason_codes: ['resource_plan_under_target', 'expiring_included_quota'], deadline_at: iso(now + hr) });
       expect(await readFile(join(dir, 'metrics/work-market.jsonl'), 'utf8')).toBe(receipts.map(r => JSON.stringify(r) + '\n').join(''));
       expect(await readFile(join(dir, 'queue/ready.tsv.bak'), 'utf8')).toBe(ready);
