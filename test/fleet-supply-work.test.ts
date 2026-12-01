@@ -297,13 +297,17 @@ describe('fleet supply work', () => {
     const lines = planSupply([
       {
         title: 'Fix the public bug', source: 'GitHub issue #7', dataClass: 'public',
-        guidance: 'See docs/CONTRIBUTE-WITH-AN-AGENT.md for the contribution flow.',
+        guidance: 'Reference "Fixes #7" in the PR body so the issue closes on merge. See docs/CONTRIBUTE-WITH-AN-AGENT.md for the contribution flow.',
       },
       { title: 'Fix the local bug', source: 'src/f.ts:6' },
     ], '', 'claude-api', 5);
     expect(lines).toHaveLength(2);
     expect(lines[0]).toMatch(/\(P1, pool=claude-api, tier=work, repo=phantom, data_class=public, size<=200\): /);
     expect(lines[0]).toContain('docs/CONTRIBUTE-WITH-AN-AGENT.md');
+    // The issue's own closing reference rides the Acceptance clause, so a
+    // merged pull request shuts the issue instead of leaving finished work
+    // listed as open supply for the next contributor.
+    expect(lines[0]).toContain('Reference "Fixes #7" in the PR body');
     expect(lines[1]).not.toContain('data_class=');
     expect(lines[1]).not.toContain('CONTRIBUTE-WITH-AN-AGENT');
     const report = lintRestockDocument(lines.join('\n'), { isDir: () => true });
@@ -358,7 +362,7 @@ describe('fleet supply work', () => {
       });
       expect(issues).toEqual([{
         title: 'Starter 7', source: 'GitHub issue #7', dataClass: 'public',
-        guidance: 'See docs/CONTRIBUTE-WITH-AN-AGENT.md for the contribution flow.',
+        guidance: 'Reference "Fixes #7" in the PR body so the issue closes on merge. See docs/CONTRIBUTE-WITH-AN-AGENT.md for the contribution flow.',
       }]);
       expect(ghCalls).toHaveLength(1);
       expect(ghCalls[0]).toBe(GH_PAGE_1);
@@ -372,7 +376,7 @@ describe('fleet supply work', () => {
       });
       expect(issues).toEqual([{
         title: 'Starter 3', source: 'GitHub issue #3', dataClass: 'public',
-        guidance: 'See docs/CONTRIBUTE-WITH-AN-AGENT.md for the contribution flow.',
+        guidance: 'Reference "Fixes #3" in the PR body so the issue closes on merge. See docs/CONTRIBUTE-WITH-AN-AGENT.md for the contribution flow.',
       }]);
       expect(ghApi).not.toHaveBeenCalled();
     });
@@ -430,7 +434,7 @@ describe('fleet supply work', () => {
       });
       expect(issues).toEqual([{
         title: 'Starter 9', source: 'GitHub issue #9', dataClass: 'public',
-        guidance: 'See docs/CONTRIBUTE-WITH-AN-AGENT.md for the contribution flow.',
+        guidance: 'Reference "Fixes #9" in the PR body so the issue closes on merge. See docs/CONTRIBUTE-WITH-AN-AGENT.md for the contribution flow.',
       }]);
     });
   });

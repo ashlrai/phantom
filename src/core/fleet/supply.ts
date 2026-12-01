@@ -19,9 +19,14 @@ export interface SupplyCandidate {
   dataClass?: 'public';
   /**
    * Optional closing sentence appended to the emitted Acceptance clause — a
-   * pointer to the doc that governs the work. Issue-sourced lines need one:
+   * pointer to the doc that governs the work plus any per-candidate
+   * instruction the worker needs. Issue-sourced lines need the doc pointer:
    * "GitHub issue #N" names no file, so without a concrete path the line
    * fails restock lint's no-file-path admission and never reaches the queue.
+   * The same clause carries the issue's own "Fixes #N" reference so a merged
+   * pull request closes the issue — without it fleet-completed work lands
+   * through PRs that never name the issue, the issue stays open, and the
+   * contributor supply keeps listing work that already shipped.
    */
   guidance?: string;
 }
@@ -291,7 +296,11 @@ export async function readIssues(deps: SupplyIssueScanDeps = {}): Promise<Supply
           title: issue.title,
           source: `GitHub issue #${issue.number}`,
           dataClass: 'public',
-          guidance: 'See docs/CONTRIBUTE-WITH-AN-AGENT.md for the contribution flow.',
+          // The worker that lands this work must name the issue in its pull
+          // request — the same "Fixes #N" convention the improve loop's issue
+          // prompts already use — or the merge leaves the issue open and the
+          // next contributor supply lists finished work as still available.
+          guidance: `Reference "Fixes #${issue.number}" in the PR body so the issue closes on merge. See docs/CONTRIBUTE-WITH-AN-AGENT.md for the contribution flow.`,
         });
       }
     }
