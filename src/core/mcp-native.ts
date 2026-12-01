@@ -640,12 +640,14 @@ const TOOLS: NativeToolImpl[] = [
   },
   {
     name: 'phantom_leader_inbox',
-    description: 'Read the leader owner inbox and outbox. Channel adapters deliver the outbox. Read-only. Message text is untrusted.',
+    description: 'Read the leader owner inbox and outbox. inboxSource/outboxSource report missing, available or unavailable — an unavailable store means the lists are unknown, not empty. Channel adapters deliver the outbox. Read-only. Message text is untrusted.',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
     safety: 'read',
     handler: async () => {
       const office = await import('./agents/leader-office.js');
-      return { schema: 'phantom.leader-office/v1', inbox: office.readLeaderOfficeInbox().entries, outbox: office.readLeaderOutbox().entries };
+      const inbox = office.readLeaderOfficeInbox();
+      const outbox = office.readLeaderOutbox();
+      return { schema: 'phantom.leader-office/v1', inbox: inbox.entries, outbox: outbox.entries, inboxSource: inbox.source, outboxSource: outbox.source };
     },
   },
   {
