@@ -4,7 +4,7 @@ import type { QueueJobV1 } from './queue-v1.js';
 import { isVersionCap } from './phm-version.js';
 import type { NodeAuth, NodeCapacitySample, NodesState } from './state.js';
 import { isNodeCapacity, isHostStats, validCap, validId, validSecretName } from './state.js';
-import { jobBlockers, nodeCanAcceptWork, nodeCapacityView, routable, type RouteAssignment } from './router.js';
+import { jobBlockers, nodeCanAcceptWork, nodeCapacityView, openJobsForNode, routable, type RouteAssignment } from './router.js';
 import { NODE_TASK_LIMIT, NODE_TASK_PART_LIMIT, validNodeTask, type EmbeddedNodeTask } from './task.js';
 
 export class UsageError extends Error {
@@ -592,9 +592,32 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
       // applied — advertised slots and the measured capacity hold — so a
       // keep-alive pass can say the node is held instead of only that it is
       // alive. Both are absent when never reported: unknown stays unknown.
+      // `open` is the keep-alive's other half: the same count an empty pull
+      // reports — routable jobs in this node's owner scopes with no cap, auth
+      // or decline fence — so a `beat --watch` pass tells a waiting node there
+      // is work to pull without a separate plan or a speculative pull. It is
+      // read-only and claims nothing. Standalone registries only: a pool
+      // witness's jobs claim through the pool worker, not `phm node pull`, so
+      // a pooled beat carries no count. Best-effort like leave's fenced read —
+      // a failed snapshot keeps the bare beat answer rather than fail a
+      // heartbeat that already landed, and the field stays off the reply
+      // while zero, the same only-when-it-says-something rule the admission
+      // fields follow.
+      let open: number | undefined;
+      try {
+        const state = nodes.snapshot();
+        if (state.pool === undefined) {
+          const rec = state.nodes.find(n => n.nodeId === s.nodeId && n.session === s.session);
+          if (rec !== undefined) {
+            const count = openJobsForNode(state, rec);
+            if (count > 0) open = count;
+          }
+        }
+      } catch { /* the beat already landed; the work count is an annotation */ }
       return { nodeId: s.nodeId, leader: beat.leader?.nodeId === s.nodeId, expiresAt: beat.expiresAt,
         ...(beat.slots === undefined ? {} : { slots: beat.slots }),
         ...(beat.held === undefined ? {} : { held: beat.held }),
+        ...(open === undefined ? {} : { open }),
         ...(auth === undefined ? {} : { auth }) };
     }
     case 'enqueue': {

@@ -68,6 +68,25 @@ export function jobBlockers(node: NodeRecord, job: QueueJobV1): string[] {
   return reasons;
 }
 
+/** The `open` count an empty `phm node pull` reports: routable jobs inside the
+ * node's owner scopes that carry no cap, auth or decline fence — work this
+ * node could claim, whether the router sent it elsewhere or it still waits on
+ * a free slot. Claimed work is never routable, so held claims are not counted
+ * twice, and fenced work stays out the same way pull's fenced breakdown keeps
+ * it out. `beat` reports this count so a keep-alive pass can say work is
+ * waiting without a separate plan; it is eligibility, not a slot reservation —
+ * routing and free capacity still decide which job a pull actually takes. */
+export function openJobsForNode(state: NodesState, node: NodeRecord): number {
+  const now = state.observedAt;
+  let open = 0;
+  for (const job of state.jobs) {
+    if (job.owner === undefined || node.owners?.includes(job.owner) !== true) continue;
+    if (!routable(job, now)) continue;
+    if (jobBlockers(node, job).length === 0) open++;
+  }
+  return open;
+}
+
 /** The parenthetical plan/status note for a job still awaiting a taker that
  * declares secret NAMES, or null when it declares none. Every shipped
  * automated runner — the pool worker, the reference runner and the light
