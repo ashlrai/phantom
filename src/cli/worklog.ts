@@ -23,7 +23,13 @@ export function worklogText(report: WorklogReport, filtered: boolean): string[] 
   });
   if (!lines.length) lines.push(filtered ? 'No work events match these filters.' : `No work recorded in the last ${report.hours ?? WORKLOG_DEFAULT_HOURS} hours.`);
   for (const [name, source] of Object.entries(report.sources)) {
-    if (source.state === 'unknown') lines.push(`Unknown: ${SOURCE_NAMES[name as keyof WorklogReport['sources']]}. ${source.reason}`);
+    const label = SOURCE_NAMES[name as keyof WorklogReport['sources']];
+    if (source.state === 'unknown') { lines.push(`Unknown: ${label}. ${source.reason}`); continue; }
+    const omitted = source.omitted ?? 0;
+    const cuts = [source.windowed === true ? 'The log exceeded the read window' : null,
+      omitted > 0 ? `${omitted} parsed event${omitted === 1 ? ' was' : 's were'} beyond the shown page` : null]
+      .filter((part): part is string => part !== null);
+    if (cuts.length) lines.push(`Partial: ${label}. ${cuts.join(' and ')}, so events inside the window may be missing.`);
   }
   if (report.malformedLines > 0) lines.push(`${report.malformedLines} unreadable ledger lines skipped.`);
   return lines;

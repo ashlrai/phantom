@@ -141,8 +141,10 @@ describe('the rendered completion through cmdFleetBoardNotify', { timeout: 60_00
     expect(slack).toHaveBeenCalledTimes(1);
     const notice = slack.mock.calls[0]![0] as BoardNotice;
     expect(notice).toMatchObject({ itemId: ID, state: 'VERIFIED', sourceChannel: 'slack', sourceThread: TS_A });
-    expect(notice.text).toBe(`VERIFIED ${ID} as of ${new Date(now).toISOString()} — `
-      + 'PR #351 head fakehead351 tests fake suite green 351 (source: bus-reply:fake-reply-351)');
+    const recordedAt = new Date(now).toISOString();
+    expect(notice.text).toBe(`VERIFIED ${ID} as of ${recordedAt} — `
+      + 'PR #351 head fakehead351 tests fake suite green 351 '
+      + `(evidence date: ${recordedAt}; evidence source: bus-reply:fake-reply-351) (source: bus-reply:fake-reply-351)`);
 
     // An unchanged second pass plans and sends nothing again.
     expect(await run()).toBe(0);

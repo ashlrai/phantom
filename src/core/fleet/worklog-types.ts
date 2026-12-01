@@ -7,8 +7,14 @@ export interface WorklogRow {
   at: string; kind: WorklogKind; job: string | null; lane: string | null; repo: string | null;
   text: string; url: string | null; count: number;
 }
-/** A source that could not be read is `unknown` with a fixed reason; its rows are absent, not zero. */
-export type WorklogSource = { state: 'ok' } | { state: 'unknown'; reason: string };
+/**
+ * A source that could not be read is `unknown` with a fixed reason; its rows
+ * are absent, not zero. On an `ok` events source, `windowed` marks a dispatch
+ * log whose tail exceeded the read window and `omitted` counts parsed events
+ * beyond the shown page — set only when the retained tail cannot reach back
+ * to the start of the report window, so older in-window events may be missing.
+ */
+export type WorklogSource = { state: 'ok'; windowed?: true; omitted?: number } | { state: 'unknown'; reason: string };
 export type WorklogSources = Record<'jobs' | 'events' | 'leader', WorklogSource>;
 export interface WorklogEntry {
   job: string | null; repo: string | null; lane: string | null; model: string | null;

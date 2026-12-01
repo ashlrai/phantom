@@ -66,6 +66,10 @@ job collapse into one row. Rows come from the existing `metrics/jobs.jsonl`
 reader, the dispatch events reader (incidents, lane holds, parked jobs) and
 the leader plan log reply reader. `sources` reports each of the three as `ok`
 or `unknown` with a reason; rows from an unknown source are absent, not zero.
+An `ok` events source may also carry `windowed` (the dispatch log exceeded
+the read window) and `omitted` (parsed events beyond the shown page) when the
+retained tail cannot reach back to the start of the report window, so older
+in-window events may be missing.
 `entries` keeps the per-event ledger records with model and merge timing.
 PR opened requires recorded PR evidence; a finish alone stays Finished.
 

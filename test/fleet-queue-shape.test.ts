@@ -144,3 +144,11 @@ it('honours topRepos for the open repo mix and reports zero open supply by defau
   const plain = queueShape(rows('devin', 2), [target('devin', 2)]);
   expect(plain).toMatchObject({ openReady: 0, openRepos: [], totalReady: 2 });
 });
+
+it('carries the source state the CLI supplies; healthy is the default', () => {
+  expect(queueShape([], []).sourceState).toBe('healthy');
+  expect(queueShape([], [], { sourceState: 'missing' })).toMatchObject({ sourceState: 'missing', totalReady: 0 });
+  expect(queueShape([], [], { sourceState: 'degraded' }).sourceState).toBe('degraded');
+  // An unrecognized spelling never masquerades as a degraded source.
+  expect(queueShape([], [], { sourceState: 'bogus' as unknown as 'missing' }).sourceState).toBe('healthy');
+});

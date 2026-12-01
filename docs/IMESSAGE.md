@@ -75,6 +75,12 @@ TTL — posting one would stamp a fresh TTL and revive an expired finding) are
 counted `refused` and skipped permanently; transient store states stop the
 pass and leave them `pending` for the next one. A batch is capped and
 serialized under `findings-bridge.lock`; a contended pass reports `busy`.
+The inbox read is the store's bounded 8 MiB tail: rows older than the cap are
+unobserved, and a row still past the watermark but beyond the window can never
+become a candidate — the watermark advances past it — so the pass reports
+`degraded` whenever the oldest observed row is newer than the watermark, the
+same coverage honesty the unified inbox's `imessage` source applies, while
+still bridging every observed candidate.
 
 Findings are untrusted data, never `kind: 'work'` — the work loop cannot claim
 them, select argv or execute them. A fleet agent reads the topic with

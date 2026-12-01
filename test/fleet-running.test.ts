@@ -43,6 +43,27 @@ it('prints the count line first, supports --json, errors and is registered', asy
   expect(typeof (await FLEET_SUBCOMMAND_LOADERS['running']!()).cmdFleetRunning).toBe('function');
 });
 
+it('answers ledger failures with a degraded report — unknown stays null, never 0', async () => {
+  const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+  const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const boom = async () => { throw new Error('x'); };
+  const enoent = Object.assign(new Error('missing'), { code: 'ENOENT' });
+  const missing = async () => { throw enoent; };
+  // --json: a parseable degraded report on stdout, the error on stderr, exit 1.
+  expect(await cmdFleetRunning(['--json'], boom, () => now)).toBe(1);
+  expect(JSON.parse(log.mock.calls.at(-1)![0] as string)).toEqual({
+    schema: 'fleet.running.v1', sourceState: 'degraded', by_lane: {}, total: null, jobs: [],
+  });
+  expect(await cmdFleetRunning(['--json'], missing, () => now)).toBe(1);
+  expect(JSON.parse(log.mock.calls.at(-1)![0] as string)).toMatchObject({ sourceState: 'missing', total: null });
+  // Text mode names the unknown instead of printing nothing.
+  expect(await cmdFleetRunning([], boom, () => now)).toBe(1);
+  expect(log).toHaveBeenCalledWith('Running now: unknown (jobs ledger unreadable)');
+  expect(await cmdFleetRunning([], missing, () => now)).toBe(1);
+  expect(log).toHaveBeenCalledWith('Running now: unknown (jobs ledger missing)');
+  expect(err).toHaveBeenCalledWith('error: unable to read jobs ledger');
+});
+
 it('uses event timestamps, ignores future events, and does not reuse stale launch metadata', () => {
   const ledger = [
     { job: 'a', event: 'finish', ts: '2026-11-03T11:45:00Z' },

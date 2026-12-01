@@ -113,4 +113,15 @@ describe('queue dead heads', () => {
     expect(await cmdFleetDeadHeads(['--root', fileURLToPath(new URL('./fixtures/queue-dead-heads/absent', import.meta.url))])).toBe(1);
     expect(error).toHaveBeenCalledWith('fleet dead-heads: queue evidence unavailable');
   });
+  it('answers --json evidence failures with the error envelope, exit 1', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const absent = fileURLToPath(new URL('./fixtures/queue-dead-heads/absent', import.meta.url));
+    expect(await cmdFleetDeadHeads(['--root', absent, '--json', '--cap', '7'])).toBe(1);
+    // No lanes key — the report never claims an empty dead-head list it did not read.
+    expect(JSON.parse(String(log.mock.calls.at(-1)![0]))).toEqual({
+      schema: 'fleet.dead-heads.v1', readOnly: true, error: 'queue evidence unavailable',
+    });
+    expect(error).toHaveBeenCalledWith('fleet dead-heads: queue evidence unavailable');
+  });
 });

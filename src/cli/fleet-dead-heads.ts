@@ -59,6 +59,9 @@ export async function cmdFleetDeadHeads(args: string[]): Promise<number> {
       lane.deadLines.map(line => `  ${line.position}. ${line.job}: ${line.reason}`).join('\n')).join('\n'));
     return 0;
   } catch {
+    // --json still answers with the report envelope: no lanes key, an error
+    // reason, exit 1 — the same shape the unfed/lane-starve family uses.
+    if (json) console.log(JSON.stringify({ schema: 'fleet.dead-heads.v1', readOnly: true, error: 'queue evidence unavailable' }));
     console.error('fleet dead-heads: queue evidence unavailable');
     return 1;
   }
