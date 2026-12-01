@@ -40,13 +40,22 @@ function parseArgs(args: string[]): Parsed | null {
   const parsed: Parsed = { json: false, help: false };
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!;
-    if (arg === '--help' || arg === '-h') parsed.help = true;
-    else if (arg === '--json' && !parsed.json) parsed.json = true;
-    else if (arg === '--days' && parsed.days === undefined) {
-      const value = Number(args[++i]);
+    // --days=<n> spells the same flag as --days <n> — the form the supply,
+    // unfed, idle-lanes, node, org, nodes and pool parsers already take. A
+    // valued flag keeps its space form too, so mixed spellings in one
+    // invocation parse identically; the boolean flags stay bare, so
+    // --json=1 is not --json and --daysx=5 is not --days.
+    const eq = arg.indexOf('=');
+    const name = eq === -1 ? arg : arg.slice(0, eq);
+    const inline = eq === -1 ? undefined : arg.slice(eq + 1);
+    if (name === '--days' && parsed.days === undefined) {
+      const raw = inline ?? args[++i];
+      const value = raw === undefined ? NaN : Number(raw);
       if (!Number.isSafeInteger(value) || value < 1 || value > 365) return null;
       parsed.days = value;
-    } else return null;
+    } else if (inline === undefined && name === '--json' && !parsed.json) parsed.json = true;
+    else if (inline === undefined && (name === '--help' || name === '-h')) parsed.help = true;
+    else return null;
   }
   return parsed;
 }
