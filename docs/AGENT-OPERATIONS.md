@@ -433,7 +433,11 @@ AND one topic), `--since`/`--before` bound the store acceptance time as one
 `[since, before)` window, `--contains`
 keeps envelopes whose scrubbed one-line summary carries the needle, and
 `--in-reply-to`/`--thread` keep bodies citing that envelope id or carrying
-that conversation label. `--result` keeps only `work.result` bodies
+that conversation label. `--kind` keeps only mail whose body carries that
+protocol-v1 kind — task, result, review, status or question — the same
+`protocolOf` kind match `comms bus read --kind` and the shared bus page
+filter apply, so a body with no protocol object never matches and a value
+outside the vocabulary is invalid. `--result` keeps only `work.result` bodies
 reporting that outcome — the same `WORK_RESULT_OUTCOMES` vocabulary the
 work feed's `--result` filter validates. `hasMore` reports truncation of
 the filtered set. `--matched` adds `matched`, the true pending total across

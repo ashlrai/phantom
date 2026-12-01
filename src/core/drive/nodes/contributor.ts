@@ -99,12 +99,17 @@ export const CONTRIBUTOR_PLAN_COMMAND = 'phm node contributor --json';
 
 /** Per-verb answer while the broker is absent. `join` is the only mutating verb, so it is the only refusal. */
 export function contributorVerbAnswer(verb: ContributorVerb): Record<string, unknown> {
+  // `today` rides every verb answer, not only the plan command's own reply: a
+  // --json caller that tries `status` or `leave` first gets the same
+  // working-paths list `join`'s fix names in prose, without a second call to
+  // `phm node contributor --json` to reach the plan's `today`.
+  const today = contributorPlan().today;
   switch (verb) {
     case 'join':
-      return { verb, registered: false, broker: 'not-deployed', plan: CONTRIBUTOR_PLAN_COMMAND };
+      return { verb, registered: false, broker: 'not-deployed', plan: CONTRIBUTOR_PLAN_COMMAND, today };
     case 'status':
-      return { verb, enrolled: false, broker: 'not-deployed', plan: CONTRIBUTOR_PLAN_COMMAND };
+      return { verb, enrolled: false, broker: 'not-deployed', plan: CONTRIBUTOR_PLAN_COMMAND, today };
     case 'leave':
-      return { verb, left: false, reason: 'no-contributor-session', broker: 'not-deployed', plan: CONTRIBUTOR_PLAN_COMMAND };
+      return { verb, left: false, reason: 'no-contributor-session', broker: 'not-deployed', plan: CONTRIBUTOR_PLAN_COMMAND, today };
   }
 }

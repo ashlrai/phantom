@@ -341,6 +341,30 @@ describe('phm bus inbox read filters', () => {
     expect(ids((await json(['inbox', '--to', 'fleet', '--body-kind', 'missing'])).value)).toEqual([]);
   });
 
+  it('keeps only mail whose body carries the protocol-v1 kind', async () => {
+    bus.send(envelope({ id: 'proto-task', body: { protocol: { version: 1, kind: 'task' }, text: 'wrapped' } }));
+    bus.send(envelope({ id: 'proto-result', priority: 'P0', body: { protocol: { version: 1, kind: 'result' } } }));
+    bus.send(envelope({ id: 'proto-question', body: { protocol: { version: 1, kind: 'question' } } }));
+    bus.send(envelope({ id: 'v2-task', body: { kind: 'task', text: 'v2 kind field' } }));
+    bus.send(envelope({ id: 'typed-task', body: { type: 'task', text: 'typed notice' } }));
+    bus.send(envelope({ id: 'both', priority: 'P0', body: { kind: 'note', protocol: { version: 1, kind: 'task' } } }));
+    // --kind reads the protocol object's own kind only: a top-level v2 kind
+    // field, a type/schema discriminator and a kindless body never match, and
+    // a body carrying both a v2 kind and a protocol still reports its protocol
+    // kind — the strict protocol filter --body-kind cannot express.
+    expect(ids((await json(['inbox', '--to', 'fleet', '--kind', 'task'])).value).sort()).toEqual(['both', 'proto-task']);
+    expect(ids((await json(['inbox', '--to', 'fleet', '--kind', 'result'])).value)).toEqual(['proto-result']);
+    expect(ids((await json(['inbox', '--to', 'fleet', '--kind', 'question'])).value)).toEqual(['proto-question']);
+    expect(ids((await json(['inbox', '--to', 'fleet', '--kind', 'review'])).value)).toEqual([]);
+    // The same set under --body-kind proves the reads differ: 'both' reports
+    // 'note' there while 'v2-task' and 'typed-task' match 'task'.
+    expect(ids((await json(['inbox', '--to', 'fleet', '--body-kind', 'task'])).value).sort()).toEqual(['proto-task', 'typed-task', 'v2-task']);
+    // --kind ANDs with the other filters like every bus read: only 'both' is
+    // a P0 protocol task, only 'proto-task' a P2 one.
+    expect(ids((await json(['inbox', '--to', 'fleet', '--kind', 'task', '--priority', 'P0'])).value)).toEqual(['both']);
+    expect(ids((await json(['inbox', '--to', 'fleet', '--kind', 'task', '--priority', 'P2'])).value)).toEqual(['proto-task']);
+  });
+
   it('keeps only work.result mail reporting the requested outcome', async () => {
     bus.send(envelope({ id: 'result-failed', body: { kind: 'work.result', outcome: 'failed' } }));
     bus.send(envelope({ id: 'result-complete', body: { kind: 'work.result', outcome: 'complete' } }));
@@ -440,6 +464,10 @@ describe('phm bus inbox read filters', () => {
       ['inbox', '--to', 'fleet', '--id', 'has space'],
       ['inbox', '--to', 'fleet', '--id='],
       ['inbox', '--to', 'fleet', '--body-kind', 'two words'],
+      ['inbox', '--to', 'fleet', '--kind', 'bogus'],
+      ['inbox', '--to', 'fleet', '--kind', 'Task'],
+      ['inbox', '--to', 'fleet', '--kind', 'two words'],
+      ['inbox', '--to', 'fleet', '--kind='],
       ['inbox', '--to', 'fleet', '--result', 'bogus'],
       ['inbox', '--to', 'fleet', '--result', 'Failed'],
       ['inbox', '--to', 'fleet', '--frame', 'bogus'],
@@ -452,6 +480,8 @@ describe('phm bus inbox read filters', () => {
       ['ack', 'a', '--to', 'fleet', '--matched'],
       ['send', '--from', 'a', '--to', 'b', '--body', '{}', '--priority', 'P0', '--contains', 'x'],
       ['send', '--from', 'a', '--to', 'b', '--body', '{}', '--body-kind', 'note'],
+      ['send', '--from', 'a', '--to', 'b', '--body', '{}', '--kind', 'task'],
+      ['ack', 'a', '--to', 'fleet', '--kind', 'task'],
       ['ack', 'a', '--to', 'fleet', '--since', '1h'],
       ['ack', 'a', '--to', 'fleet', '--id', 'x'],
     ]) {

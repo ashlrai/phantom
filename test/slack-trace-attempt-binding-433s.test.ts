@@ -41,15 +41,15 @@ describe('Slack attempt temporal evidence', () => {
     for (const receipt of [{ ...attempt, channel: 'C0FAKE0002' }, { ...attempt, thread: '1731000001.000100' }]) {
       expect(trace([entry()], [receipt]).rows[0]?.outcome).toBe('uncertain');
     }
-    // Malformed evidence is rejected even under the right key (counted, never promoted).
-    expect(trace([entry()], [{ ...attempt, ts: 'bad' }]).rows[0]?.outcome).toBe('unanswered');
+    // Malformed evidence under the right key is rejected but keeps the request uncertain (930S), never answered.
+    expect(trace([entry()], [{ ...attempt, ts: 'bad' }]).rows[0]?.outcome).toBe('uncertain');
     // Unusable evidence without the request's key (bad key, bad channel) leaves it unanswered.
     for (const receipt of [{ ...attempt, key: undefined }, { ...attempt, key: 'f'.repeat(64) }, { ...attempt, channel: 'bad', key: 'f'.repeat(64) }]) {
       expect(trace([entry()], [receipt]).rows[0]?.outcome).toBe('unanswered');
     }
-    // Rows with unusable ingress time are rejected and future-dated rows are dropped, so neither can be marked.
+    // Rows with unusable ingress time are rejected and future-dated rows are dropped, leaving them uncertain/unverified.
     expect(trace([entry('invalid'), entry('2025-11-07T19:00:00.000Z')], [attempt]).rows.map(r => r.outcome))
-      .toEqual(['unanswered', 'unanswered']);
+      .toEqual(['uncertain', 'uncertain']);
   });
 
   it('preserves bus failure and sent-receipt precedence', () => {
