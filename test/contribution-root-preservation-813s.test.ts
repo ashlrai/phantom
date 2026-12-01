@@ -31,8 +31,8 @@ describe('root contribution navigation', () => {
   it('detects removed links and incorrect fragments', () => {
     for (const [path, fragment] of links) {
       const target = `${path}${fragment ? `#${fragment}` : ''}`;
-      expect(hasLink(index.replace(`](${target})`, '](missing.md)'), path, fragment)).toBe(false);
-      if (fragment) expect(hasLink(index.replace(target, `${path}#wrong`), path, fragment)).toBe(false);
+      expect(hasLink(index.replaceAll(`](${target})`, '](missing.md)'), path, fragment)).toBe(false);
+      if (fragment) expect(hasLink(index.replaceAll(target, `${path}#wrong`), path, fragment)).toBe(false);
     }
   });
 

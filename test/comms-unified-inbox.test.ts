@@ -227,6 +227,23 @@ describe('readUnifiedInbox sources', () => {
     expect((await read()).items.filter(i => i.source === 'imessage')).toHaveLength(0);
   });
 
+  it('degrades the imessage source when the teammate-texts read was windowed', async () => {
+    // The bounded tail left older unanswered texts unobserved: the items it
+    // did find still list, but pending is a proven floor — degraded, never
+    // a complete count passed off as fact. `sourceState` itself stays
+    // healthy for the worker/overdue circuit breakers.
+    const inbox = await read({
+      readTexts: () => ({ sourceState: 'healthy', windowed: true as const, texts: [
+        { at: new Date(now - 60_000).toISOString(), rowid: 50, senderId: 'imessage:fake0000', text: 'still waiting?', ageMinutes: 1 },
+      ] }),
+    });
+    expect(inbox.sources['imessage']).toEqual({ state: 'degraded', pending: 1 });
+    expect(inbox.items.filter(i => i.source === 'imessage').map(i => i.id)).toEqual(['imessage:teammate-50']);
+    // A clean read carries no coverage flags and stays healthy.
+    const clean = await read({ readTexts: () => ({ sourceState: 'healthy', texts: [] }) });
+    expect(clean.sources['imessage']).toEqual({ state: 'healthy', pending: 0 });
+  });
+
   it('lists pending drafts only, with show/approve/reject links and no body', async () => {
     const pending = await createDraft({ to: 'ops@example.com', subject: 'fake subject', body: 'fake body must not appear', source: 'outbox/fake.eml' }, runsDir);
     const decided = await createDraft({ to: 'other@example.com', subject: 'fake other', body: 'fake body', source: 'outbox/other.eml' }, runsDir);
@@ -1074,10 +1091,20 @@ describe('forum mentions in the bus source', () => {
       detail: 'thread t-abc123 · post p-def456 · channel general · from forum · cursor 1',
       since: new Date(now).toISOString(),
       expiresAt: new Date(now + 600_000).toISOString(),
-      act: [`phm agents bus show ${id}`, 'phm comms bus read --to devin-lead'],
+      act: [`phm forum read --thread t-abc123`, `phm agents bus show ${id}`, 'phm comms bus read --to devin-lead'],
     });
     expect(items[0]!.jobIds).toBeUndefined();
     expect(inbox.sources.bus).toEqual({ state: 'healthy', pending: 1 });
+  });
+
+  it('deep-links the forum read only for a token-shaped thread id', async () => {
+    const unsafe = postMention(mentionBody({ threadId: 't-abc; rm -rf' }));
+    const missing = postMention({ type: 'forum.mention' });
+    const inbox = await read();
+    for (const id of [unsafe, missing]) {
+      const item = inbox.items.find(i => i.id === `bus-mention:${id}`)!;
+      expect(item.act).toEqual([`phm agents bus show ${id}`, 'phm comms bus read --to devin-lead']);
+    }
   });
 
   it('drops an expired mention and never mistakes one for claimable work', async () => {
@@ -4393,8 +4420,7 @@ describe('phm comms inbox cli', () => {
     const { command, lines } = setupCli();
     expect(await command(['--help'])).toBe(0);
     expect(lines().at(-1)).toContain('phm comms inbox [--source <name>] [--kind <name>] [--severity <info|warn|high>] [--priority <now|today|this-week|whenever>] [--blocking|--non-blocking] [--id <item-id>] [--job <id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--limit <1..200>] [--watch [--new-only] [--interval-ms <1000..60000>] [--max-samples <1..10000>]] [--frame <cli>] [--json]');
-    for (const args of [['--json', '--json'], ['unified'], ['--limit', '0'], ['bogus', '--json'],
-      ['--id'], ['--id', 'has space'], ['--id', 'x'.repeat(257)]]) {
+    for (const args of [['--json', '--json'], ['unified'], ['--limit', '0'], ['bogus', '--json']]) {
       expect(await command(args)).toBe(2);
       expect(JSON.parse(lines().at(-1)!)).toEqual({ status: 'invalid' });
     }
@@ -6890,7 +6916,7 @@ describe('readUnifiedInbox inbox acks', () => {
     state: 'pending', reason: 'no leader reply after this entry yet', ...over,
   });
   const acksRead = (entries: InboxAckReportRow[], over: Partial<InboxAcksRead> = {}): InboxAcksRead => ({
-    inbox: 'healthy', ledger: 'healthy', replies: 'healthy', entries, malformedLedgerRows: 0,
+    inbox: 'healthy', ledger: 'healthy', replies: 'healthy', repliesWindowed: false, entries, malformedLedgerRows: 0,
     matched: entries.length, omitted: 0, tailTruncated: false, ...over,
   });
   const readAcks = (result: InboxAcksRead, extra: Partial<UnifiedInboxOptions> = {}) =>

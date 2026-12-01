@@ -1,6 +1,6 @@
 import { scrubSecrets } from '../../util/scrub.js';
 import { isVersionCap } from './phm-version.js';
-import { isNodeCapacity, NODE_HEARTBEAT_MS, type NodeRecord, type NodesState } from './state.js';
+import { isNodeCapacity, NODE_HEARTBEAT_MS, type NodeAuth, type NodeRecord, type NodesState } from './state.js';
 import type { QueueJobV1 } from './queue-v1.js';
 
 /** Load added per claim a node already holds or is planned to receive (permille). */
@@ -32,19 +32,27 @@ export function liveNodes(state: NodesState, now: number): NodeRecord[] {
 }
 
 /** True while a running job's claim can still be acted on: the claim is
- * unexpired and an unexpired node record carries the same id and session.
- * A lapsed claim is re-routable, and a claim fenced by a rejoin or departure
- * frees the node's capacity at once even though the job stays fenced until
- * the claim expires. */
+ * unexpired, an unexpired node record carries the same id and session, and
+ * the claim's leader epoch is still the authority. A lapsed leader lease
+ * whose recorded session still lives is pending renewal, not a fence. A
+ * lapsed claim is re-routable, and a claim fenced by a rejoin, departure,
+ * or a new leader epoch frees the node's capacity at once even though the
+ * job stays fenced until the claim expires. */
 export function actionableClaim(state: NodesState, job: QueueJobV1, now: number): boolean {
   const claim = job.claim;
+  const leader = state.leader;
   return job.state === 'running' && claim !== undefined && claim.expiresAt > now &&
+    leader !== null && leader.token === claim.leaderToken &&
+    state.nodes.some(n => n.expiresAt > now && n.nodeId === leader.nodeId && n.session === leader.session) &&
     state.nodes.some(n => n.expiresAt > now && n.nodeId === claim.nodeId && n.session === claim.session);
 }
 
 function activeClaims(state: NodesState, node: NodeRecord, now: number): number {
-  return state.jobs.filter(j => j.state === 'running' && j.claim && j.claim.expiresAt > now &&
-    j.claim.nodeId === node.nodeId && j.claim.session === node.session).length;
+  return state.jobs.filter(j => {
+    const claim = j.claim;
+    return claim !== undefined && claim.nodeId === node.nodeId && claim.session === node.session &&
+      actionableClaim(state, j, now);
+  }).length;
 }
 
 /** Capability fences every assignment path honors: a session that released the
@@ -105,8 +113,14 @@ function versionCapNote(versioned: string[]): string {
  * for the owner fix. */
 function capsRejoinFix(job: QueueJobV1, candidates: NodeRecord[]): string {
   const requires = job.requires ?? [];
+  const needsGh = requires.includes('gh');
   const missing = (n: NodeRecord) => requires.filter(c => !(n.caps ?? []).includes(c)).length;
-  const best = candidates.reduce((a, b) => (missing(b) < missing(a) ? b : a));
+  // A rejoin adds caps; it does not fix gh auth. A node that would still refuse
+  // on auth after the rejoin ranks behind one the rejoin actually unblocks.
+  // Candidates arrive id-sorted and the comparison is strict, so equal scores
+  // keep the lowest id.
+  const score = (n: NodeRecord) => missing(n) + (needsGh && n.auth !== 'ok' ? 1000 : 0);
+  const best = candidates.reduce((a, b) => (score(b) < score(a) ? b : a));
   const versioned = requires.filter(isVersionCap);
   const caps = [...new Set([...(best.caps ?? []).filter(c => !isVersionCap(c)),
     ...requires.filter(c => !isVersionCap(c))])];
@@ -150,9 +164,16 @@ export function nodeCapacityView(state: NodesState | null, now: number) {
     !j.executionHostId && !state.nodes.some(n => n.nodeId === j.claim!.nodeId && isNodeCapacity(n.capacity)));
   const hosts = [...groups].filter(([id, nodes]) => safe(id) && nodes.every(n => safe(n.nodeId))).map(([hostId, nodes]) => {
     const nodeIds = nodes.map(n => n.nodeId).sort();
-    const onHost = (j: NodesState['jobs'][number]) => j.executionHostId ? j.executionHostId === hostId : !!j.claim && nodeIds.includes(j.claim.nodeId);
+    const onHost = (j: NodesState['jobs'][number]) => {
+      if (j.executionHostId) return j.executionHostId === hostId;
+      const claim = j.claim;
+      return claim !== undefined && nodes.some(n => n.nodeId === claim.nodeId && n.session === claim.session);
+    };
     const live = nodes.filter(n => n.expiresAt > now && fresh(n.heartbeatAt, now, NODE_HEARTBEAT_MS));
-    const measured = live.filter(n => isNodeCapacity(n.capacity) && fresh(n.capacity.sampledAtMs, now, NODE_HEARTBEAT_MS));
+    // A slots-only zero heartbeat can carry a hold the sample format cannot
+    // express. Keep its host identity, but withhold the old positive budget.
+    const measured = live.filter(n => isNodeCapacity(n.capacity) && fresh(n.capacity.sampledAtMs, now, NODE_HEARTBEAT_MS) &&
+      (n.slots !== 0 || n.capacity.slots === 0));
     const held = measured.map(n => n.capacity!.held).find(Boolean) ?? null;
     // Stale workers' old grants are not capacity. Live claims still occupy the physical host.
     const known = !unplacedClaims && measured.length > 0 && measured.length === live.length;
@@ -199,7 +220,7 @@ const HELD_WORDS: Record<string, string> = {
  * instead of claiming the slots are gone. */
 function capacityFix(owner: string, blocks: ReadonlySet<CapacityBlock>, held: ReadonlySet<string>): string {
   if (!blocks.has('held') && !blocks.has('unknown') && !blocks.has('zero')) {
-    return `Nodes owned by '${owner}' have no free job slots. Wait for work to finish or memory headroom to recover.`;
+    return `Nodes owned by '${owner}' have no free job slots. Wait for work to finish or capacity to recover.`;
   }
   const heldList = [...held].sort().map(h => HELD_WORDS[h] ?? h).join(', ') || 'a measured hold';
   const clauses: string[] = [];
@@ -221,10 +242,20 @@ function capacityFix(owner: string, blocks: ReadonlySet<CapacityBlock>, held: Re
  * when they carry it). A pool worker's auth is self-reported on its own beats,
  * and --probe-auth run from any other machine would read that machine's gh
  * login, not the node's, so the pool fix stays guidance without a command. */
-function authFix(job: QueueJobV1, nodes: NodeRecord[], state: NodesState): string {
+function authFix(job: QueueJobV1, nodes: NodeRecord[], state: NodesState, authStates: ReadonlySet<NodeAuth | undefined>): string {
   const blocked = state.pool === undefined ? nodes.find(n =>
     n.owners?.includes(job.owner!) === true &&
     jobBlockers(n, job).length === 1 && jobBlockers(n, job)[0] === 'auth') : undefined;
+  // 'unknown' is the only state that proves the probe found no usable gh.
+  // 'missing' (signed out) and a node that never reported auth keep the login
+  // plus the runnable --probe-auth beat; a mix that includes either of those
+  // stays on that path, because login or the probe is the nearer unblock.
+  const ghMissing = authStates.size > 0 && [...authStates].every(s => s === 'unknown');
+  if (ghMissing) {
+    return blocked === undefined
+      ? `Nodes owned by '${job.owner}' could not confirm a gh login — the GitHub CLI may be missing on them. Install gh and run 'gh auth login' on a machine running a node in that scope; its own beats report the login.`
+      : `Nodes owned by '${job.owner}' could not confirm a gh login — the GitHub CLI may be missing on them. Install gh and run 'gh auth login' on this computer, then: phm node beat --node ${blocked.nodeId} --session ${blocked.session} --probe-auth`;
+  }
   return blocked === undefined
     ? `Nodes owned by '${job.owner}' lack local gh auth. Run 'gh auth login' on a machine running a node in that scope; its own beats report the login.`
     : `Nodes owned by '${job.owner}' lack local gh auth. Run 'gh auth login' on this computer, then: phm node beat --node ${blocked.nodeId} --session ${blocked.session} --probe-auth`;
@@ -232,26 +263,19 @@ function authFix(job: QueueJobV1, nodes: NodeRecord[], state: NodesState): strin
 
 /** Deterministic plan: pools rank measured free host slots per observed execution millisecond;
  * a flexible job leaves room on a host that later jobs can use only there.
- * Equal scores prefer the worker with lower load, including held claims and
- * planned assignments. Missing latency is the start-of-plan mean of
- * one-millisecond-floored medians from hosts that were free then and can run
- * the job. Standalone legacy queues rank by load alone. Remaining ties break
- * by node ID.
+ * Missing latency uses the mean of positive medians from distinct hosts that can
+ * take that job, counting each host once. Equal pool scores prefer lower load
+ * (including active and planned claims), then node ID. Standalone legacy queues
+ * retain their load policy.
  * Pure: the same state and clock always produce the same plan. Jobs without an
  * owner scope are never routed, so a legacy job cannot leak across scopes.
+ * An owner filter limits the returned assignments after every owner has
+ * competed for shared slots and host capacity in queue order, matching pull.
+ * A standalone queue tallies claims without building the pool host view.
  */
 export function planRoutes(state: NodesState, now: number, owner?: string): RouteAssignment[] {
-  const capacity = nodeCapacityView(state, now);
+  const capacity = state.pool ? nodeCapacityView(state, now) : [];
   const hosts = new Map(capacity.flatMap(h => h.nodeIds.map(id => [id, h] as const)));
-  // Ranking snapshot taken before any assignment. A measured median of zero is
-  // a real sample and still counts as one millisecond. Hosts with no free slots
-  // at the start do not enter the fallback mean.
-  const rankAtStart = new Map<string, number | null>();
-  for (const host of capacity) {
-    if ((host.freeSlots ?? 0) > 0) {
-      rankAtStart.set(host.hostId, host.latency.medianMs === null ? null : Math.max(1, host.latency.medianMs));
-    }
-  }
   const reserved = new Map<string, number>();
   const nodes = liveNodes(state, now).sort((a, b) => (a.nodeId < b.nodeId ? -1 : 1));
   const load = new Map(nodes.map(n => [n.nodeId, (n.usage ?? 0) + CLAIM_LOAD * activeClaims(state, n, now)]));
@@ -268,7 +292,7 @@ export function planRoutes(state: NodesState, now: number, owner?: string): Rout
         host?.eligibleNodeIds.includes(node.nodeId) === true && (host.freeSlots ?? 0) > 0;
     });
     for (const job of state.jobs) {
-      if (!job.owner || (owner !== undefined && job.owner !== owner) || !routable(job, now)) continue;
+      if (!job.owner || !routable(job, now)) continue;
       let onlyHost: string | undefined;
       for (const node of available) {
         if (shortfall(node, job)) continue;
@@ -283,16 +307,17 @@ export function planRoutes(state: NodesState, now: number, owner?: string): Rout
   }
   const plan: RouteAssignment[] = [];
   for (const job of state.jobs) {
-    if (!job.owner || (owner !== undefined && job.owner !== owner) || !routable(job, now)) continue;
+    if (!job.owner || !routable(job, now)) continue;
     const reservedFor = soleHost.get(job.id);
     if (reservedFor !== undefined) demand.set(reservedFor, demand.get(reservedFor)! - 1);
     const reasons = new Map<string, number>();
+    const authStates = new Set<NodeAuth | undefined>();
     const capacityBlocks = new Set<CapacityBlock>();
     const heldWhys = new Set<string>();
     const candidates: NodeRecord[] = [];
     for (const node of nodes) {
       const why = shortfall(node, job);
-      if (why) { reasons.set(why.split(':')[0]!, 1); continue; }
+      if (why) { reasons.set(why.split(':')[0]!, 1); if (why === 'auth') authStates.add(node.auth); continue; }
       if (node.slots !== undefined && claims.get(node.nodeId)! >= node.slots) {
         reasons.set('capacity', 1);
         // A zero bound a fresh measured hold produced is a hold, not an
@@ -328,24 +353,16 @@ export function planRoutes(state: NodesState, now: number, owner?: string): Rout
       }
       candidates.push(node);
     }
-    // Missing latency stays the start-of-plan mean, so assigning a fast host
-    // does not drop its median for the jobs that follow. The mean includes a
-    // host only when it had free slots then and still has a worker eligible for
-    // this job: a held host was never free, and an incompatible host is not
-    // eligible. Each host contributes once.
-    const eligible = new Set<string>();
+    const measuredLatency: number[] = [];
     if (state.pool) {
-      for (const node of nodes) {
-        if (shortfall(node, job)) continue;
-        const host = hosts.get(node.nodeId);
-        if (!host || !host.eligibleNodeIds.includes(node.nodeId) || !rankAtStart.has(host.hostId)) continue;
-        eligible.add(host.hostId);
+      const seen = new Set<string>();
+      for (const node of candidates) {
+        const host = hosts.get(node.nodeId)!;
+        if (seen.has(host.hostId)) continue;
+        seen.add(host.hostId);
+        if (host.latency.medianMs !== null) measuredLatency.push(Math.max(1, host.latency.medianMs));
       }
     }
-    const measuredLatency = [...eligible].flatMap(id => {
-      const rank = rankAtStart.get(id);
-      return rank === undefined || rank === null ? [] : [rank];
-    });
     const neutralLatency = measuredLatency.length ? measuredLatency.reduce((a, b) => a + b, 0) / measuredLatency.length : 1;
     let best: NodeRecord | null = null;
     let bestScore = Number.NEGATIVE_INFINITY;
@@ -372,9 +389,12 @@ export function planRoutes(state: NodesState, now: number, owner?: string): Rout
       if (host) reserved.set(host.hostId, (reserved.get(host.hostId) ?? 0) + 1);
       load.set(best.nodeId, load.get(best.nodeId)! + CLAIM_LOAD);
       claims.set(best.nodeId, claims.get(best.nodeId)! + 1);
-      plan.push({ jobId: job.id, owner: job.owner, nodeId: best.nodeId });
+      if (owner === undefined || job.owner === owner) {
+        plan.push({ jobId: job.id, owner: job.owner, nodeId: best.nodeId });
+      }
       continue;
     }
+    if (owner !== undefined && job.owner !== owner) continue;
     const requires = job.requires ?? [];
     const inScope = nodes.filter(n => n.owners?.includes(job.owner!));
     // The "no node advertises" claim needs the literal check: a node blocked on
@@ -390,15 +410,16 @@ export function planRoutes(state: NodesState, now: number, owner?: string): Rout
     const fix = inScope.length === 0
       ? firstJoinFix(job, requires)
       : reasons.has('auth')
-        ? authFix(job, nodes, state)
+        ? authFix(job, nodes, state, authStates)
         : reasons.has('capacity')
           ? capacityFix(job.owner, capacityBlocks, heldWhys)
           : capsReady.length === 0
             ? capsRejoinFix(job, inScope)
             : reasons.has('declined')
               ? `Every eligible node released '${job.id}' unrun (it cannot execute the job). Enqueue a new job id with --requires naming a cap an eligible node advertises.`
-              : authFix(job, nodes, state);
+              : authFix(job, nodes, state, authStates);
     plan.push({ jobId: job.id, owner: job.owner, nodeId: null, fix });
   }
-  return plan;
+  // Scope the preview after every owner's jobs have reserved shared slots, matching pull and status.
+  return owner === undefined ? plan : plan.filter(assignment => assignment.owner === owner);
 }

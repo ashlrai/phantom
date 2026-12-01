@@ -309,6 +309,7 @@ describe('router outcome ledger (612S preservation)', () => {
     expect(fold.outcomes).toEqual([{
       schema: 'router.outcome.v1', job_id: 'U1', lane: null, model: null, tier: null, work_class: null, repo: null,
       lane_hint: null, lane_override: null,
+      sublane: null, ab: null, arm: null,
       merged: null, reverted: null, ci_first_pass: null, review_findings: null, cost_usd: null, wall_s: null,
       tokens_total: null, acus: null, tokens_in: null, tokens_out: null,
       tokens_cache_read: null, tokens_cache_write: null,
@@ -636,6 +637,21 @@ describe('router outcome ledger (612S preservation)', () => {
     expect(fold.unattached_rows).toBe(2);
   });
 
+  it.each([
+    ['superseded PR', { event: 'revert', pr_url: 'https://github.com/o/r/pull/1' }, null],
+    ['ambiguous job-only receipt', { event: 'revert' }, null],
+    ['standing PR', { event: 'revert', pr_url: 'https://github.com/O/R/pull/2/' }, true],
+    ['explicit negative verdict', { reverted: false, pr_url: 'https://github.com/o/r/pull/2' }, false],
+  ] as const)('attributes revert evidence from %s to the standing PR', (_label, receipt, reverted) => {
+    const rows = [
+      { job: 'J', phase: 'MERGED', mergedAt: '2026-11-01T00:00:00Z', pr_url: 'https://github.com/o/r/pull/1' },
+      { job: 'J', phase: 'MERGED', mergedAt: '2026-11-03T00:00:00Z', pr_url: 'https://github.com/o/r/pull/2' },
+      { job: 'J', ts: '2026-11-04T00:00:00Z', ...receipt },
+    ];
+    const [outcome] = foldRouterOutcomes(rows.map(row => JSON.stringify(row)).join('\n')).outcomes;
+    expect(outcome).toMatchObject({ merged: true, reverted });
+  });
+
   it('preserves measured zero and false instead of coercing them to null', () => {
     const text = [
       '{"job":"Z1","merged":false,"ci_first_pass":false,"cost_usd":0,"wall_s":0,"review_findings":{"fixed":0,"rejected":0,"ignored":0}}',
@@ -951,6 +967,34 @@ describe('router outcome ledger (612S preservation)', () => {
     expect(byId.get('R2')?.repo).toBe('ashlrai/phantom');
     expect(byId.get('R3')?.repo).toBe('EXAMPLE/PHANTOM');
     expect(byId.get('R4')?.repo).toBeNull();
+  });
+
+  it('folds the dispatch-stamped job labels, arm only when it is not the lane alias', () => {
+    const fold = foldRouterOutcomes([
+      // dispatchd's metric() stamps sublane/ab/arm on every row it writes
+      // for the job; the newest recognized value wins like model/tier.
+      '{"job":"G1","event":"launch","lane":"claude","sublane":"fable","ab":"TERRA-AB-1","arm":"treatment","model":"m1"}',
+      '{"job":"G1","event":"finish","lane":"claude","sublane":"fable","ab":"TERRA-AB-1","arm":"control","phase":"MERGED"}',
+      // A later row without the fields leaves the standing record alone.
+      '{"job":"G1","event":"outcome","lane":"claude"}',
+      // Values outside the bounded identifier shape are skipped, never
+      // recorded raw — the earlier bounded value stands.
+      '{"job":"G2","event":"launch","lane":"alpha","sublane":"not a label!!","ab":"has space","arm":"bad arm!"}',
+      '{"job":"G2","event":"outcome","sublane":"fable"}',
+      // `arm` with no lane or pool served as the lane alias: the lane
+      // field carries it and the arm label stays null.
+      '{"job":"G3","event":"launch","arm":"beta"}',
+      // `arm` alongside an explicit pool still joins as the label.
+      '{"job":"G4","event":"launch","pool":"gamma","arm":"control"}',
+      // A job whose rows never recorded the labels stays null — unknown.
+      '{"job":"G5","event":"claim","lane":"delta"}',
+    ].join('\n'));
+    const byId = new Map(fold.outcomes.map(o => [o.job_id, o]));
+    expect(byId.get('G1')).toMatchObject({ lane: 'claude', sublane: 'fable', ab: 'TERRA-AB-1', arm: 'control', merged: true });
+    expect(byId.get('G2')).toMatchObject({ lane: 'alpha', sublane: 'fable', ab: null, arm: null });
+    expect(byId.get('G3')).toMatchObject({ lane: 'beta', arm: null });
+    expect(byId.get('G4')).toMatchObject({ lane: 'gamma', arm: 'control' });
+    expect(byId.get('G5')).toMatchObject({ lane: 'delta', sublane: null, ab: null, arm: null });
   });
 
   it('skips RQ-BATCH-* session rows and folds member task_outcome words', () => {

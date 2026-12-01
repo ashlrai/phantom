@@ -96,6 +96,8 @@ export interface SlackBridgeStatus {
     unansweredSample: { channelId: string; threadTs: string; messageTs: string; at: string }[];
     busFailed: number;
     busFailedSample: { channelId: string; threadTs: string; messageTs: string; at: string }[];
+    /** Verified count of damaged send-store rows skipped while binding replies. */
+    sendsSkipped?: number;
   };
   work: SlackWorkStatus;
   ready: boolean;
@@ -319,6 +321,7 @@ export function buildSlackBridgeStatus(options: SlackBridgeStatusOptions = {}): 
       busFailedSample: failedRows.slice(0, 5).map((r) => ({
         channelId: r.channelId, threadTs: r.threadTs, messageTs: r.messageTs, at: r.at,
       })),
+      ...(sends.skipped !== undefined ? { sendsSkipped: sends.skipped } : {}),
     },
     work: readSlackWorkStatus(options),
     ready,

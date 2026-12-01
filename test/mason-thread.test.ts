@@ -67,6 +67,25 @@ it('links jobs from the inbox order trace and reports their state', async () => 
   expect(thread.items[0]).toMatchObject({ channel: 'telegram', also_on: ['slack'], state: 'RUNNING', job_ids: ['RQ-ONE'] });
 });
 
+it('keeps jobs and skips the unknown gap when the trace inbox read was only tail-truncated', async () => {
+  const f = fixture();
+  const dir = join(f.runsDir, 'leader'); mkdirSync(dir, { recursive: true });
+  const iso = new Date(NOW - 300_000).toISOString();
+  writeFileSync(join(dir, 'MASON-INBOX.md'), `${iso} [src:telegram id:abc123] Fix the login page\n`);
+  const [entry] = (await import('../src/core/fleet/mason-inbox.js')).parseInbox(`${iso} [src:telegram id:abc123] Fix the login page\n`);
+  // degraded + inboxTailTruncated is bounded coverage, not a failed read: the
+  // observed order still attaches its job and no "could not be read" gap fires.
+  const trace = async (): Promise<OrderTraceV1> => ({
+    ...(await noTrace()),
+    sources: { inbox: 'degraded', prompts: 'healthy', publishes: 'healthy', queue: 'healthy' },
+    inboxTailTruncated: true,
+    orders: [{ at: entry!.at, source: entry!.source, key: 'k', jobs: [{ id: 'RQ-ONE', lane: null, state: 'launched', url: null }] }],
+  });
+  const thread = await readMasonThread({ runsDir: f.runsDir, busRoot: join(f.runsDir, 'bus'), owner: f.owner, sinceMs: NOW - 86_400_000, now: NOW, trace });
+  expect(thread.items[0]).toMatchObject({ job_ids: ['RQ-ONE'] });
+  expect(thread.gaps.join(' ')).not.toContain('could not be read');
+});
+
 it('says unknown when the stores cannot be read', async () => {
   const f = fixture();
   const dir = join(f.runsDir, 'leader'); mkdirSync(dir, { recursive: true });

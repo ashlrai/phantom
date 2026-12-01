@@ -77,7 +77,7 @@ it('distinguishes missing inbox evidence, stdin post, and usage errors', async (
   expect(output()).toMatchObject({ ok: true, ack: { channel: 'cli', status: 'accepted' } });
   const ack = output().ack;
   expect(ack.dedupeKey).toMatch(/^[0-9a-f]{64}$/);
-  const [entry] = readRecentChannelEntries(join(root, 'runs'), Date.now(), 60_000);
+  const [entry] = readRecentChannelEntries(join(root, 'runs'), Date.now(), 60_000).entries;
   expect(entry).toMatchObject({ text: 'Fake handoff.', channels: ['cli'] });
   const id = `cli-${createHash('sha256').update(new Date(entry!.receivedAt).toISOString() + 'Fake handoff.').digest('hex').slice(0, 16)}`;
   expect(entry!.id).toBe(id);

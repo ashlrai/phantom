@@ -557,33 +557,35 @@ describe('getFleetLaneSnapshot (fixture)', () => {
     expect(snapshot.lanes.find(l => l.lane === 'devin')!.mergesPerHour).toBe(1); // observed merge still reports
   });
 
-  it('uses only quota observations through report time for credit and starvation', async () => {
+  it.each([
+    { resetOffsetMs: 1, remainingPct: 0, state: 'drained' },
+    { resetOffsetMs: 0, remainingPct: null, state: 'starved' },
+    { resetOffsetMs: -1, remainingPct: null, state: 'starved' },
+  ])('expires usage-journal credit at its reset ($resetOffsetMs ms from report time)', async ({ resetOffsetMs, remainingPct, state }) => {
     const dir = join(scratch, 'queue');
     await mkdir(dir, { recursive: true });
+    const usagePath = join(dir, 'usage-readings.log');
+    const resetAt = new Date(ANCHOR.getTime() + resetOffsetMs).toISOString();
+    await writeFile(usagePath, JSON.stringify({
+      pool: 'grok-ultra', pctUsed: 100, resetAt, burnRatePctPerHour: 5, projected100At: resetAt,
+      observedAt: new Date(ANCHOR.getTime() - 60_000).toISOString(),
+      staleAfter: new Date(ANCHOR.getTime() + 60_000).toISOString(),
+    }));
     await writeFile(join(dir, 'ready.tsv'), '');
     await writeFile(join(dir, 'status.json'), JSON.stringify({
-      last_tick: ANCHOR.toISOString(),
-      lanes: { claude: { running: 0, target: 4 }, codex: { running: 0, target: 4 } },
+      last_tick: ANCHOR.toISOString(), lanes: { 'grok-ultra': { running: 0, target: 2 } },
     }));
-    const usagePath = join(dir, 'usage-readings.jsonl');
-    const future = new Date(ANCHOR.getTime() + 1).toISOString();
-    await writeFile(usagePath, [
-      { pool: 'claude', observedAt: future, pctUsed: 10 },
-      { pool: 'claude', observedAt: ANCHOR.toISOString(), pctUsed: 100 },
-      { pool: 'codex', observedAt: future, pctUsed: 100 },
-    ].map(row => JSON.stringify(row)).join('\n'));
     const snapshot = await getFleetLaneSnapshot({
-      queueDir: dir, budgetsDir: join(scratch, 'budgets'), usageLogPaths: [usagePath], now: () => ANCHOR,
+      queueDir: dir, budgetsDir: join(scratch, 'budgets'), usageLogPaths: [usagePath], now: () => ANCHOR, starvedStateDir: scratch,
     });
-    expect(snapshot.lanes.find(lane => lane.lane === 'claude')).toMatchObject({
-      credit: { state: 'observed', remainingPct: 0, observedAt: ANCHOR.toISOString() },
-      health: { state: 'drained' },
+    expect(snapshot.lanes.find(lane => lane.lane === 'grok-ultra')).toMatchObject({
+      credit: {
+        remainingPct, resetAt, state: remainingPct === null ? 'unknown' : 'observed',
+        burnPerHour: resetOffsetMs > 0 ? 5 : null,
+        projectedExhaustionAt: resetOffsetMs > 0 ? resetAt : null,
+      },
+      health: { state },
     });
-    expect(snapshot.starved.lanes.claude?.starved).toBe(false);
-    expect(snapshot.lanes.find(lane => lane.lane === 'codex')?.credit).toMatchObject({
-      state: 'unknown', remainingPct: null, observedAt: null,
-    });
-    expect(snapshot.sources.usage.dropped).toBe(0);
   });
 
   it('projects credit, queue depth, live jobs and merges per lane', async () => {
@@ -647,6 +649,38 @@ describe('getFleetLaneSnapshot (fixture)', () => {
     expect(snapshot.sources.budgets.state).toBe('healthy');
     expect(JSON.stringify(snapshot)).not.toContain(FIXTURE_QUEUE);
     expect(JSON.stringify(snapshot)).not.toContain(scratch);
+  });
+
+  it.each([
+    { resetOffset: 1, remaining: 0, starved: false },
+    { resetOffset: 0, remaining: null, starved: true },
+    { resetOffset: -1, remaining: null, starved: true },
+    { resetOffset: null, remaining: 0, starved: false },
+  ])('expires usage-journal quota at its recorded reset (%j)', async ({ resetOffset, remaining, starved }) => {
+    const queueDir = join(scratch, 'queue');
+    await mkdir(queueDir);
+    const usagePath = join(queueDir, 'usage-readings.jsonl');
+    const nowMs = ANCHOR.getTime();
+    const resetAt = resetOffset === null ? null : new Date(nowMs + resetOffset).toISOString();
+    await writeFile(usagePath, JSON.stringify({
+      pool: 'claude', pctUsed: 100, resetAt, observedAt: new Date(nowMs - 60_000).toISOString(),
+      staleAfter: new Date(nowMs + 60_000).toISOString(),
+    }));
+    await writeFile(join(queueDir, 'ready.tsv'), '');
+    await writeFile(join(queueDir, 'status.json'), JSON.stringify({
+      last_tick: ANCHOR.toISOString(),
+      lanes: { claude: { running: 0, target: 2, queued: 0, held: false } },
+    }));
+
+    const snapshot = await getFleetLaneSnapshot({
+      queueDir, budgetsDir: join(scratch, 'budgets'), usageLogPaths: [usagePath],
+      now: () => ANCHOR, starvedStateDir: scratch,
+    });
+    expect(snapshot.lanes.find(lane => lane.lane === 'claude')).toMatchObject({
+      credit: { remainingPct: remaining, resetAt, state: remaining === null ? 'unknown' : 'observed' },
+      health: { state: starved ? 'starved' : 'drained' },
+    });
+    expect(snapshot.starved.lanes.claude?.starved).toBe(starved);
   });
 
   it('attaches injected emptyNotes to lane health tooltips', async () => {

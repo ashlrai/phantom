@@ -1,4 +1,5 @@
 import { join } from 'node:path';
+import { laneLaunchTarget, validDispatcherAdmissionDecision } from './lane-launch-target.js';
 import { readSource } from './runs-parked-queue.js';
 import { derivedRowCodes, marketContext, marketLaneView, parseReadyMarketRows, readySpecCell, type ReadyMarketRow } from './unfed-market.js';
 
@@ -12,9 +13,17 @@ const count = (value: unknown): number | null => typeof value === 'number' && Nu
 export async function readResourceQueue(runsDir: string, now: number, status: unknown) {
   const snapshot = object(status), admission = object(snapshot.admission);
   const tick = Date.parse(String(snapshot.last_tick ?? ''));
+  // Only an affirmative admit verdict unlocks the queue: `admit: true` or an
+  // explicit `decision: 'admit'` with no contradicting `admit`. Routing the
+  // pair through the shared validator rejects records the old hand-rolled
+  // check let through — `admit: true` beside an unknown decision — while a
+  // legacy record omitting both verdict fields still degrades this read:
+  // rerouting writes, so ambiguous stays closed.
   if (snapshot.schema !== 'dispatchd.status.v1' || !(tick <= now && now - tick <= FRESH_MS) ||
-      (snapshot.paused !== null && snapshot.paused !== false) || admission.admit !== true ||
-      admission.decision === 'stop' || admission.gate_reason) return null;
+      (admission.ts !== undefined && admission.ts !== snapshot.last_tick) ||
+      (snapshot.paused !== null && snapshot.paused !== false) ||
+      !validDispatcherAdmissionDecision(admission.admit, admission.decision) ||
+      (admission.admit !== true && admission.decision !== 'admit') || admission.gate_reason) return null;
   const read = (name: string, max = MAX_BYTES) => readSource(join(runsDir, name), max, false);
   const [ready, slots, models, budget, adaptive, hold, retired, router, pause, orchOff] = await Promise.all([
     read('queue/ready.tsv'), read('queue/slots.json'), read('models.json'), read('queue/budget-overrides.json'),
@@ -30,26 +39,24 @@ export async function readResourceQueue(runsDir: string, now: number, status: un
     for (const token of match[1]!.trim().split(/\s+/)) blockedIds.add(token);
   }
   const lines = ready.text.split('\n');
-  const ids = new Map<string, number>();
-  for (const line of lines) {
-    const id = line.split('\t', 1)[0]!;
-    ids.set(id, (ids.get(id) ?? 0) + 1);
-  }
-  const parkedIds = new Set(lines.flatMap(line => {
-    const [first, second] = line.split('\t', 2);
-    return first?.startsWith('PARKED-') && second ? [second] : [];
-  }));
   const lanes = new Map(Object.entries(object(snapshot.lanes)).flatMap(([lane, raw]) => {
-    const row = object(raw), running = count(row.running), target = count(row.effective_target ?? row.target);
-    if (running === null || target === null || typeof row.held !== 'boolean' || !Object.hasOwn(ctx.slots, lane)) return [];
+    const row = object(raw), running = count(row.running), tickTarget = count(row.target);
+    if (running === null || tickTarget === null || typeof row.held !== 'boolean' || !Object.hasOwn(ctx.slots, lane)) return [];
+    const target = laneLaunchTarget(laneLaunchTarget(tickTarget, count(row.effective_target)), count(object(ctx.slots[lane]).target));
     return [[lane, marketLaneView(lane, running, target, row.held, ctx,
       typeof row.healthy === 'boolean' ? row.healthy : null)] as const];
   }));
+  // Each job contributes once, using its first market-valid row — the same
+  // rule readyHints and stoppedReadyHints apply. A duplicate READY row or a
+  // READY row beside a parked shadow must not hide the job from rerouting or
+  // demand accounting; parked rows never parse as market rows.
+  const seen = new Set<string>();
   const rows = lines.flatMap((line, index) => {
     const cells = line.replace(/\r$/, '').split('\t');
-    if (cells.length < 5 || !cells[4] || ids.get(cells[0]!) !== 1 || parkedIds.has(cells[0]!) || blockedIds.has(cells[0]!)) return [];
+    if (cells.length < 5 || !cells[4] || blockedIds.has(cells[0]!)) return [];
     const row = parseReadyMarketRows(cells.join('\t'), router.text).rows[0];
-    if (!row) return [];
+    if (!row || seen.has(row.id)) return [];
+    seen.add(row.id);
     const spec = readySpecCell(cells[5]);
     const source = row.hint === null ? null : lanes.get(row.hint);
     const canReroute = cells.length === 6 && spec !== null && spec !== 'invalid' && spec.exclusive !== true &&

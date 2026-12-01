@@ -59,7 +59,7 @@ export function QueueStationGraph({ windowSec = 3600, refreshMs = 15_000, enable
   if (!on) return null;
 
   return (
-    <details className={panel.panel} open data-state-key="fleet-dashboard-queue">
+    <details className={panel.panel} data-state-key="fleet-dashboard-queue">
       <summary className={panel.panelHeader}>
         <span className={panel.panelTitle}>Queue stations</span>
         <span className={styles.meta}>

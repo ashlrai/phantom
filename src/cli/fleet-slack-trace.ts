@@ -184,6 +184,9 @@ export async function cmdFleetSlackTrace(
     if (journalSkipped > 0) {
       console.log(`journal skipped ${journalSkipped} damaged stored row${journalSkipped === 1 ? '' : 's'}; rows and counts cover verified rows only.`);
     }
+    if (trace.sendsSkipped !== undefined) {
+      console.log(`send store skipped ${trace.sendsSkipped} damaged row(s); reply binding covers verified receipts only.`);
+    }
     if (claimSources) console.log(`ownership sources: board=${claimSources.board} bindings=${claimSources.bindings}`);
     if (trace.rows.length === 0) console.log('No matching request evidence; verification unsuccessful.');
     for (const row of trace.rows) {

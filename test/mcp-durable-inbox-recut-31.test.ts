@@ -436,7 +436,7 @@ describe('RQ-PHX-MCPDURABLEINBOXRECUT31 fleet_bus_inbox MCP tool', () => {
     const retryable = await readFleetBusInbox({ after: 0, limit: 50 }, {
       inspect: () => ({
         source: 'available', retainedCount: 1, retainedBytes: 10,
-        maxMessages: 1024, maxBytes: 1048576, liveCount: 1, expiredCount: 0,
+        maxMessages: 1024, maxBytes: 1048576, liveCount: 1, expiredCount: 0, skipped: 0,
       }),
       list: () => ({ status: 'retryable' }),
     });

@@ -101,7 +101,7 @@ it('resumes a saved cursor in a fresh invocation and reads only the live remaind
   expect(Array.isArray(stored) ? stored : stored.rows).toEqual(envelopes.map((envelope, index) => receipt(index + 1, envelope)));
   expect(await after(['status'], RESUMED_AT)).toEqual({
     source: 'available', retainedCount: 5, retainedBytes: statSync(file).size,
-    maxMessages: BUS_INBOX_MAX_MESSAGES, maxBytes: 1024 * 1024, liveCount: 4, expiredCount: 1,
+    maxMessages: BUS_INBOX_MAX_MESSAGES, maxBytes: 1024 * 1024, liveCount: 4, expiredCount: 1, skipped: 0,
   });
 }, 60_000);
 

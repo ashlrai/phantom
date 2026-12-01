@@ -10,6 +10,9 @@ export interface AgentBusPage { v: 1; status: 'ok'; messages: AgentBusReceipt[];
 export interface AgentBusStatus {
   v: 1; source: 'available' | 'missing' | 'unavailable';
   retainedCount: number | null; retainedBytes: number | null; liveCount: number | null; expiredCount: number | null;
+  /** Damaged retained rows the status read skipped — absent on servers that
+   * predate the field, null when the store state is unknown. */
+  skipped?: number | null;
   maxMessages: number; maxBytes: number;
 }
 const record = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null && !Array.isArray(x);
@@ -31,7 +34,8 @@ export function narrowAgentBusPage(x: unknown): AgentBusPage | null {
 export function narrowAgentBusStatus(x: unknown): AgentBusStatus | null {
   if (!record(x) || x.v !== 1 || !['available', 'missing', 'unavailable'].includes(String(x.source))
     || !nullableCount(x.retainedCount) || !nullableCount(x.retainedBytes) || !nullableCount(x.liveCount)
-    || !nullableCount(x.expiredCount) || !count(x.maxMessages) || !count(x.maxBytes)) return null;
+    || !nullableCount(x.expiredCount) || !count(x.maxMessages) || !count(x.maxBytes)
+    || (x.skipped !== undefined && !nullableCount(x.skipped))) return null;
   return x as unknown as AgentBusStatus;
 }
 

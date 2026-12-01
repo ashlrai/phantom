@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { runsRoot } from '../core/metrics/loop-collect.js';
 
 export const FLEET_ABORTS_SCHEMA = 'fleet.aborts.v1';
 export const FLEET_ABORTS_TAIL_LINES = 3000;
@@ -27,7 +27,8 @@ export interface FleetAbortsReport {
 export type FleetAbortsReader = (path: string) => Promise<string>;
 
 const USAGE = `Usage: ashlr fleet aborts [--json]
-Count abort_* jobs from the last 2 hours in ~/.ashlr-runs/metrics/jobs.jsonl by class, lane and 15 minute bucket. Read-only.
+Count abort_* jobs from the last 2 hours in <runs root>/metrics/jobs.jsonl by class, lane and 15 minute bucket. Read-only.
+The runs root is ASHLR_RUNS_DIR when set to an absolute path, else ~/.ashlr-runs.
 Prints GITHUB_PUSH_FAILING and exits 1 when abort_push has ${FLEET_ABORTS_PUSH_RED} or more rows in the newest 15 minutes.`;
 
 const UNREADABLE = 'Jobs ledger is unreadable.';
@@ -114,7 +115,7 @@ export async function cmdFleetAborts(
   const json = args[0] === '--json';
   let report: FleetAbortsReport;
   try {
-    report = summarizeFleetAborts(await reader(join(homedir(), '.ashlr-runs', 'metrics', 'jobs.jsonl')), now());
+    report = summarizeFleetAborts(await reader(join(runsRoot(), 'metrics', 'jobs.jsonl')), now());
   } catch {
     console.log(json ? JSON.stringify({ schema: FLEET_ABORTS_SCHEMA, readOnly: true, error: UNREADABLE }) : UNREADABLE);
     return 2;
