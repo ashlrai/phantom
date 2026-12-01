@@ -6417,7 +6417,13 @@ field optional and absent rather than guessed; `busDeadLetterReason(report)`
 classifies it into the closed `exhausted`/`expired`/`no-route`/`other` set
 `agents bus status` tallies; `busDeadLetterSummary`/`busDeadLetterContainsText`
 compose the scrubbed one-line display text and the `--contains` haystack —
-descriptive facts only, never routing labels or wire ids. `work mine`'s
+descriptive facts only, never routing labels or wire ids;
+`busDeadLetterBodySummary(body)` answers the same fact line for a raw
+letter body or null when the body carries no report, and `busBodySummary`
+calls it ahead of the protocol-kind fallback so every shared bus read —
+`comms bus read`, `fleet bus-follow`, `agents bus show`/`thread` — renders
+a letter's recorded facts instead of the generic `protocol status` its
+envelope kind lends. `work mine`'s
 deadLetters section and `agents bus dead-letters` both read through it.
 
 `src/core/agents/bus-dead-letters.ts`: `readBusDeadLetters(options?)` is the

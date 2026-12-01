@@ -3046,7 +3046,16 @@ exchange pairwise, `channel`/`topic` on the
 original recipient's room address, `bodyKind`, `priority`, `since`/`before`,
 `contains` and `limit` — under server-owned roots, where `fleet_bus_status`
 reports only the pending count by reason and `fleet_comms_inbox` keeps
-letters inside its capped mixed page. The read filters on the letter envelope and the report's kept
+letters inside its capped mixed page. On every shared bus read that lists
+or follows the raw store — `phm comms bus read`, `fleet bus-follow`,
+`agents bus show`/`thread` — a letter's body summarizes its own recorded
+facts (`dead letter <reason> · N attempts · kind <original kind> ·
+payload dropped` when recorded, `dead letter` when the report fields are
+all absent) instead of the generic `protocol status` its envelope kind
+lends, and those reads' `--contains` matches the same fact line — never
+the original parties or envelope id, which keep their own fields and
+filters, so a contains hit always agrees with what `--from`/`--to`/`--id`
+decide. The read filters on the letter envelope and the report's kept
 evidence — `--since`/`--before`, `--contains`, `--priority`, `--id`,
 `--reason`, the `--from`/`--exclude-from`/`--to` sender and recipient
 matchers, `--with` keeping only the two-way exchange the `--to` agent and

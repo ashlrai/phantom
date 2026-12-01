@@ -7,7 +7,7 @@ import {
   registerAgentIdentity, resolveAgent, stableAgentId,
 } from '../src/core/agents/bus-identity.js';
 import {
-  agentWakeClaimHolderSuffix, agentWakeMessageSuffix, announceWork, busBodySummary, busPageResumeCursor, listBusChannels, postChannelHeartbeat, postChannelMessage, postLabelMessage,
+  agentWakeClaimHolderSuffix, agentWakeMessageSuffix, announceWork, busBodySummary, busPageResumeCursor, busReadContainsMatch, listBusChannels, postChannelHeartbeat, postChannelMessage, postLabelMessage,
   readAgentBusHops, readAgentChannel, readAgentChannelPresence, readAgentInbox, readAgentWakes, readAllWakes, readBusEnvelopeById, sendDirectMessage, sendHandoff,
   sendWakeRequest, shouldWake, updateWorkStatus, type AgentWakeRow, type UnifiedBusOptions,
 } from '../src/core/agents/bus-unified.js';
@@ -4829,6 +4829,34 @@ describe('CLI session adapters', () => {
     expect(busBodySummary({ kind: 'work', text: 'claimable job' })).toBe('work: claimable job');
     expect(busBodySummary({ protocol: { version: 1, kind: 'task', topic: 'fleet.deploy', payload_ref: 'ref-1' }, correlation_id: 'c', payload: { big: 'x'.repeat(5000) } }))
       .toBe('protocol task fleet.deploy: ref-1');
+    // A transport dead-letter letter summarizes its own recorded facts —
+    // never the generic 'protocol status' its kind lends, and never the
+    // original parties or envelope id, which keep their own fields and
+    // filters like every bus read's contains haystack.
+    const deadLetterBody = (payload: Record<string, unknown>) => ({
+      protocol: { version: 1, kind: 'status' }, correlation_id: 'corr-1', payload });
+    expect(busBodySummary(deadLetterBody({
+      deadLetter: { id: 'orig-env-1', from: 'agent:nova', to: 'agent:atlas', kind: 'task',
+        priority: 'P1', correlationId: 'corr-1', reason: 'exhausted', deadLetteredAt: 1_000,
+        attempts: [{ attempt: 1 }, { attempt: 2 }] },
+      payloadDropped: false, envelope: null })))
+      .toBe('dead letter exhausted · 2 attempts · kind task');
+    expect(busBodySummary(deadLetterBody({
+      deadLetter: { id: 'orig-env-2', from: 'agent:nova', to: 'group:eng:alerts', kind: 'review',
+        reason: 'no-route' },
+      payloadDropped: true, envelope: null })))
+      .toBe('dead letter no-route · kind review · payload dropped');
+    expect(busBodySummary(deadLetterBody({ deadLetter: {}, payloadDropped: false, envelope: null })))
+      .toBe('dead letter');
+    const letter = deadLetterBody({
+      deadLetter: { id: 'orig-env-3', from: 'agent:nova', to: 'agent:atlas', kind: 'task', reason: 'expired' },
+      payloadDropped: false, envelope: null });
+    expect(busBodySummary(letter)).not.toContain('agent:nova');
+    expect(busBodySummary(letter)).not.toContain('orig-env-3');
+    expect(busReadContainsMatch(letter, 'dead letter')).toBe(true);
+    expect(busReadContainsMatch(letter, 'expired')).toBe(true);
+    expect(busReadContainsMatch(letter, 'agent:nova')).toBe(false);
+    expect(busReadContainsMatch(letter, 'orig-env-3')).toBe(false);
     // Secret-bearing fields still never appear, and nested rooms cannot recurse forever.
     expect(busBodySummary({ kind: 'interjection', channel: 'telegram', text: `token ghp_${'b'.repeat(36)}` })).not.toContain('ghp_');
     let deep: Record<string, unknown> = { kind: 'note', text: 'bottom' };
