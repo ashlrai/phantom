@@ -10,7 +10,7 @@ const base: WorkItemEvidence = { id: 'fixture', receivedAt: receipt, owner: 'wor
 const verified = (at: string) => ({ tests: 'passed', source: 'tests', at });
 const blocker = (at: string) => ({ dependency: 'dependency', source: 'ledger', at });
 const running = (at: string) => ({ source: 'heartbeat', at });
-const result = (state: string, asOf: string, source: string, missing: string[] = []) => ({ state, asOf, source, missing });
+const result = (state: string, asOf: string, source: string, missing: string[] = []) => ({ state, ...(state === 'RECEIVED' ? {} : { owner: 'worker' }), asOf, source, missing });
 
 describe('work item evidence relative to the request', () => {
   it('rejects each kind of pre-request evidence', () => {

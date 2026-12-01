@@ -119,7 +119,7 @@ describe('collectBusWorkItemEvidence on real durable stores', { timeout: 60_000 
     expect(evidence.verified).toEqual({ pr: 1, head: 'abc1234', tests: undefined, artifact: undefined,
       source: 'bus-reply:fake-reply-verified', at: iso(now) });
     const r = classifyWorkItem(evidence, iso(now));
-    expect(r).toEqual({ state: 'VERIFIED', asOf: iso(now), source: 'bus-reply:fake-reply-verified', missing: [] });
+    expect(r).toEqual({ state: 'VERIFIED', owner: 'fake-owner', asOf: iso(now), source: 'bus-reply:fake-reply-verified', missing: [] });
   });
 
   it('an unknown id reports inbox missing and stays RECEIVED', () => {
