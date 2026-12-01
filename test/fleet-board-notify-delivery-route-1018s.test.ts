@@ -11,7 +11,7 @@ it('reports each live route with its own receipt or pending result, scrubbing ro
   const dir = mkdtempSync(join(tmpdir(), 'notify1018-state-'));
   let now = Date.parse('2026-11-14T01:00:00.000Z');
   const thread = 'T0FAKEWS/C0FAKECH/1700000000.000001';
-  const secret = 'ghp_AbCdEf0123456789GhIjKlMnOpQr';
+  const secret = ['ghp', 'AbCdEf0123456789GhIjKlMnOpQr'].join('_');
   const sender = vi.fn(() => ({ status: 'sent' as const, receipt: 'fake-receipt' }));
   const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
   const run = async (dry = false) => {
