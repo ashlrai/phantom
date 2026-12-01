@@ -2733,9 +2733,10 @@ export function readAgentChannel(name: string, page: ChannelReadOptions = {}, op
     withMatch = agentRefAddressMatcher(page.with, read.registry, labelIdentityOf(read.registry));
   }
   // The ids of every envelope the exchange peer authored across the retained
-  // scan — collected ahead of each row so a reply's own `inReplyTo` citation
-  // resolves against the peer's earlier posts even when they sit outside the
-  // shown slice or another topic. Only populated when `with` is set.
+  // scan — collected ahead of each row in cursor order so a reply's own
+  // `inReplyTo` citation resolves against the peer's earlier posts even when
+  // they sit outside the shown slice or another topic, and a forward
+  // citation never does. Only populated when `with` is set.
   const peerAuthoredIds = new Set<string>();
   const messages: ChannelReadMessage[] = [];
   let matched = 0;
@@ -2762,6 +2763,12 @@ export function readAgentChannel(name: string, page: ChannelReadOptions = {}, op
   }
   let completed = true;
   scan: for (const row of channelScan.rows) {
+    // Collect the peer's authored-envelope ids ahead of each row across the
+    // whole retained scan — including rows `after` already paginated past —
+    // so a reply on a later page still resolves a citation to a peer post an
+    // earlier page consumed, while a forward citation still never matches.
+    // `from`/`id` are unaffected by the remaining-ttl rewrite below.
+    if (withMatch !== undefined && withMatch(row.envelope.from)) peerAuthoredIds.add(row.envelope.id);
     if (row.cursor <= after) continue;
     // The paged read rewrote ttl to what remains; the tolerant scan keeps the
     // stored value, so the same remaining-ttl rule is applied per row.
@@ -2769,11 +2776,6 @@ export function readAgentChannel(name: string, page: ChannelReadOptions = {}, op
     const elapsed = Math.max(0, nowMs - row.receivedAt);
     const envelope: BusEnvelope = { ...stored, ttl: stored.ttl - elapsed };
     const body = envelope.body;
-    // Collect the peer's authored-envelope ids ahead of each row, over every
-    // scanned envelope regardless of address or the row filters, so a later
-    // reply's own `inReplyTo` citation resolves against the peer's earlier
-    // posts even outside the shown slice or another topic.
-    if (withMatch !== undefined && withMatch(envelope.from)) peerAuthoredIds.add(envelope.id);
     const replyCitation = withMatch === undefined ? undefined : busBodyInReplyTo(body);
     const accepted = !isGroupPresenceBody(body) && envelope.to.startsWith(prefix) &&
       (exact === undefined || envelope.to === exact) &&

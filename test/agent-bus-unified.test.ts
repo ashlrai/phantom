@@ -298,6 +298,38 @@ describe('channel reads', () => {
     expect(readAgentChannel('release', { with: 'x'.repeat(129) }, options)).toMatchObject({ status: 'invalid' });
   });
 
+  it('resolves a --with citation to a peer post an earlier page consumed', async () => {
+    const options = setup();
+    register(options, 'atlas', 'nova', 'relay');
+    createAgentChannel({ name: 'release', createdBy: 'atlas', members: ['nova', 'relay'] }, options);
+    // nova's seed post lands on page 1; filler and relay's reply citing it
+    // land beyond the first page's cursor.
+    await postChannelMessage({ from: 'nova', channel: 'release', text: 'nova seed', id: 'p-nova-seed' }, options);
+    await postChannelMessage({ from: 'atlas', channel: 'release', text: 'filler one', id: 'p-fill-1' }, options);
+    await postChannelMessage({ from: 'atlas', channel: 'release', text: 'filler two', id: 'p-fill-2' }, options);
+    await postChannelMessage({ from: 'relay', channel: 'release', text: 'answer to nova', id: 'p-relay-reply', replyTo: 'p-nova-seed' }, options);
+
+    // Page 1 shows only nova's own post so far.
+    const first = readAgentChannel('release', { with: 'nova', limit: 1 }, options);
+    if (first.status !== 'ok') throw new Error(`unexpected ${first.status}`);
+    expect(first.messages.map(m => m.envelope.id)).toEqual(['p-nova-seed']);
+
+    // Resuming past the page cursor must still resolve the reply's citation
+    // to nova's earlier post — the peer-authored id set spans the whole
+    // retained scan, not just the rows this page re-scans, so the reply is
+    // nova's exchange even though the cited post sat on page 1.
+    const rest = readAgentChannel('release', { with: 'nova', after: first.nextCursor }, options);
+    if (rest.status !== 'ok') throw new Error(`unexpected ${rest.status}`);
+    expect(rest.messages.map(m => m.envelope.id)).toEqual(['p-relay-reply']);
+
+    // A matched count on the resumed page agrees: the reply is the one
+    // post-after-cursor row the exchange keeps.
+    const counted = readAgentChannel('release', { with: 'nova', after: first.nextCursor, matched: true }, options);
+    if (counted.status !== 'ok') throw new Error(`unexpected ${counted.status}`);
+    expect(counted.matched).toBe(1);
+    expect(counted.messages.map(m => m.envelope.id)).toEqual(['p-relay-reply']);
+  });
+
   it('reports unknown channels and unreadable state instead of empty history', () => {
     const options = setup();
     // A missing registry means no channel exists — verified empty is not a page.
