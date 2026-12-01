@@ -1,0 +1,486 @@
+/**
+ * Route shadow-policy journal evidence starvation → self-improvement
+ * backlog item.
+ *
+ * `phm route shadow eval --record` (src/cli/route.ts) is the ONLY writer
+ * of <runsDir>/metrics/route.shadow.jsonl: one advisory route.shadow.v1
+ * record per evaluation through recordShadowPolicyDecision
+ * (src/core/router/shadow-policy.ts) carrying the request's
+ * repo/task_class/tier_hint, the eligible lane set, the live router's
+ * pick, the class-failure-avoidance policy's pick, the support verdict
+ * and the per-lane outcome stats it ranked on — always
+ * dispatched:false, never touching live routing. The journal exists to
+ * accumulate the prospective matched evidence buildShadowPolicyReport's
+ * promotion_gate requires before any live routing change
+ * (requires_prospective_matched_evidence: true, automatic_escalation:
+ * false — the gate is a statement of principle, not a threshold).
+ *
+ * Every sibling routing journal has an automatic producer: dispatchd's
+ * per-tick observe_typed_route appends route.explain.v1 rows to
+ * metrics/route.explain.jsonl whenever a ready queue row exists, and the
+ * daemon's beside-dispatch shadows fill ~/.ashlr/routing/decisions.jsonl.
+ * route.shadow.jsonl has none — the eval only lands when someone runs
+ * the CLI by hand AND remembers --record. shadow-route-backlog folds
+ * the journal's recurring adverse divergence, but divergence needs
+ * records first: a journal that starves yields no cells, so the dry
+ * evidence channel itself never became work.
+ *
+ * routeShadowStarvationBacklogItems carries the supply side into
+ * discoverBacklog: when the typed-route journal proves the fleet is
+ * actively routing (observed decisions accumulating across a sustained
+ * span, the newest inside the window) while the shadow journal's
+ * supported records join to fewer than the recurring bar of resolved
+ * outcomes — or never existed at all — the designed evidence channel
+ * is starving relative to fleet routing pace and emits ONE fleet-level
+ * item.
+ *
+ * Honesty rules, same as every other backlog source:
+ *  - Read-only. Both journals are read through bounded tails (the same
+ *    8 MiB bound the shadow report itself uses for route.shadow.jsonl;
+ *    readTypedDecisions' own bound for route.explain.jsonl). A missing
+ *    shadow journal is evidence — the producer has never recorded —
+ *    while an unreadable or non-file journal is unknown and yields no
+ *    item, same as the sibling folds.
+ *  - The witness must prove activity, not assume it: the typed digest
+ *    counts only status:'observed' rows (unavailable rows are the
+ *    typed-route-backlog's evidence, not proof of routing), requires a
+ *    minimum count across a minimum time span, and requires the newest
+ *    observed row inside the window — a fleet that routed last month
+ *    and went quiet is not starving anything today.
+ *  - Rows count only under the writer's contract: schema
+ *    'route.shadow.v1', advisory true, dispatched false, a known
+ *    shadow policy name, routeId-shaped repo/lanes/job, a support_status
+ *    inside the writer's vocabulary and a parseable `at` inside the
+ *    window plus the sibling folds' five-minute future skew.
+ *  - Only 'supported' records are prospective shadow-policy evidence:
+ *    insufficient_support echoes the live pick and no_candidates has
+ *    no shadow pick, so neither can feed the promotion gate. Matched
+ *    evidence counts a supported record whose job joins the canonical
+ *    readRouterOutcomes projection under the report's own repo-match
+ *    guard and resolves good or failure — unknown stays unknown, and
+ *    when the outcome ledger itself is unreadable the join is
+ *    unverifiable so no item emits rather than fabricating a zero.
+ *    Supported records with job:null are structurally unjoinable and
+ *    are counted separately — evals on synthetic requests can never
+ *    produce matched evidence.
+ *  - Fleet machinery only: the journals describe this install's
+ *    routing, so the item emits only when the backlog target's
+ *    repository name is 'phantom', the same last-segment rule the
+ *    sibling fleet-evidence sources apply.
+ *  - Truncation is stated, never hidden: when either bounded tail cuts
+ *    older rows the prompt says the counts are lower bounds.
+ *  - Dedup is downstream: the item id hashes a constant fleet-level
+ *    identity — never the counts — so a refresh re-derives the same id
+ *    and appendUserBacklogItems adds only what is new; a channel that
+ *    recovers simply stops re-adding.
+ */
+import { createHash } from 'node:crypto';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+
+import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import type { CloudBacklogItem } from '../cloud/types.js';
+import { routeIdSchema } from '../routing/decision-schema.js';
+import { readLedgerTail, readRouterOutcomes } from '../router/outcomes.js';
+import { readTypedDecisions } from '../router/typed-decisions.js';
+import {
+  isShadowPolicyName,
+  SHADOW_POLICY_LEDGER_LIMIT,
+  SHADOW_POLICY_LEDGER_RELATIVE,
+  SHADOW_POLICY_RECORD_SCHEMA,
+} from '../router/shadow-policy.js';
+
+/** Evidence window: the sibling fleet-evidence convention, in milliseconds because the shadow journal stamps ISO `at`. */
+export const ROUTE_SHADOW_STARVATION_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+/** Bounded tail of the append-only journal — the same 8 MiB bound the shadow report reads. */
+export const ROUTE_SHADOW_STARVATION_TAIL_BYTES = SHADOW_POLICY_LEDGER_LIMIT;
+/** Future-skew allowance on shadow row timestamps, the sibling folds' convention. */
+const ROUTE_SHADOW_STARVATION_FUTURE_SKEW_MS = 300_000;
+/**
+ * Resolved supported record↔outcome pairs the window must reach before
+ * the evidence channel reads as supplied — the sibling fold's own
+ * recurring bar, so "starved" means below recurring scale.
+ */
+export const ROUTE_SHADOW_MIN_MATCHED_EVIDENCE = 3;
+/**
+ * Witness bars on the typed-route journal: this many observed decisions
+ * spanning at least this many seconds, the newest inside the window —
+ * proof the fleet routes at pace while shadow evidence starves.
+ */
+export const ROUTE_SHADOW_WITNESS_MIN_OBSERVED = 10;
+export const ROUTE_SHADOW_WITNESS_MIN_SPAN_S = 12 * 3_600;
+/** The fleet's own repository label: journal evidence is this install's machinery, never another target's. */
+const FLEET_REPO_NAME = 'phantom';
+/** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
+const MAX_TITLE_CHARS = 200;
+
+export interface RouteShadowStarvationItemsOptions {
+  /** Backlog target in owner/name form; the item emits only for the fleet's own repository. */
+  repo: string;
+  /** Runs dir holding metrics/route.shadow.jsonl and metrics/route.explain.jsonl; $ASHLR_RUNS_DIR wins when set. */
+  runsDir?: string;
+  /** Home for the default runs dir (default: os.homedir()). */
+  homeDir?: string;
+  /** Evidence window in milliseconds (default ROUTE_SHADOW_STARVATION_WINDOW_MS). */
+  windowMs?: number;
+  /** Shadow journal override (default: <runsDir>/metrics/route.shadow.jsonl). */
+  journalPath?: string;
+  /** Clock anchoring the window and the witness freshness check (default: now). */
+  now?: Date;
+}
+
+/** The repository name both vocabularies record: the last path segment, lowercased. */
+function fleetRepoName(repo: string): string {
+  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
+}
+
+const sha = (value: string): string => createHash('sha256').update(value).digest('hex').slice(0, 16);
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const SUPPORT_STATUSES: ReadonlySet<string> = new Set(['supported', 'insufficient_support', 'no_candidates']);
+
+const dayOf = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
+
+// ---------------------------------------------------------------------------
+// Fold — one pass over the shadow journal tail, supply side
+// ---------------------------------------------------------------------------
+
+/** One supported record awaiting its outcome join. */
+interface ShadowSupplyPending {
+  /** The job id the record carries, or null — job-less evals can never join. */
+  job: string | null;
+  /** The record's repo — the report's repo-match guard applies per record. */
+  repo: string;
+}
+
+export interface ShadowSupplyFold {
+  /** Valid in-window shadow records (rows that passed the producer contract). */
+  records: number;
+  /** Retained-tail lines that failed JSON parse or the producer contract. */
+  invalidRows: number;
+  /** support_status 'supported' — the only status carrying a real shadow pick. */
+  supported: number;
+  /** support_status 'insufficient_support' — echoes the live pick, never evidence. */
+  insufficientSupport: number;
+  /** support_status 'no_candidates' — no shadow pick exists. */
+  noCandidates: number;
+  /** Supported records whose recomputed live_lane !== shadow_lane. */
+  disagreedSupported: number;
+  /** Supported records carrying a job id — joinable against the outcome projection. */
+  supportedWithJob: number;
+  /** Supported records with job === null — structurally unjoinable. */
+  supportedNoJob: number;
+  /** Every supported record's join key, in journal order. */
+  pending: ShadowSupplyPending[];
+  days: Set<string>;
+  firstMs: number | null;
+  lastMs: number | null;
+}
+
+const emptySupplyFold = (): ShadowSupplyFold => ({
+  records: 0, invalidRows: 0, supported: 0, insufficientSupport: 0, noCandidates: 0,
+  disagreedSupported: 0, supportedWithJob: 0, supportedNoJob: 0, pending: [],
+  days: new Set(), firstMs: null, lastMs: null,
+});
+
+const isLane = (value: unknown): value is string => typeof value === 'string' && routeIdSchema.safeParse(value).success;
+
+/**
+ * Pure: fold one journal tail into supply metrics — how much
+ * prospective shadow-policy evidence the window actually holds. Rows
+ * outside the window, malformed JSON, wrong schema/advisory/dispatched
+ * envelope, unknown policy names, bad routeId shapes, unsupported
+ * support_status values and unparseable `at` stamps are skipped;
+ * disagreement is recomputed as live_lane !== shadow_lane exactly like
+ * parseShadowRecord — the stored disagreed flag is never trusted.
+ * Every valid record's support_status is counted; only 'supported'
+ * records join `pending` because only they carry a pick the promotion
+ * gate could score.
+ */
+export function foldShadowSupplyJournal(text: string, nowMs: number, windowMs: number): ShadowSupplyFold {
+  const fold = emptySupplyFold();
+  const since = nowMs - windowMs;
+  const until = nowMs + ROUTE_SHADOW_STARVATION_FUTURE_SKEW_MS;
+  for (const line of text.split('\n')) {
+    const trimmed = line.trim();
+    if (trimmed === '') continue;
+    // Cheap prefilter: shadow records are a minority of rows and the
+    // pinned writer emits compact JSON, so '"schema":"route.shadow.v1"'
+    // is verbatim.
+    if (!trimmed.includes(`"schema":"${SHADOW_POLICY_RECORD_SCHEMA}"`)) continue;
+    let row: unknown;
+    try { row = JSON.parse(trimmed); } catch { fold.invalidRows += 1; continue; }
+    if (!isRecord(row) || row['schema'] !== SHADOW_POLICY_RECORD_SCHEMA ||
+        row['advisory'] !== true || row['dispatched'] !== false) {
+      fold.invalidRows += 1;
+      continue;
+    }
+    const policy = row['policy'];
+    const repo = row['repo'];
+    const taskClass = row['task_class'];
+    const support = row['support_status'];
+    const live = row['live_lane'];
+    const shadow = row['shadow_lane'];
+    const job = row['job'];
+    const at = row['at'];
+    const lanes = row['eligible_lanes'];
+    if (typeof policy !== 'string' || !isShadowPolicyName(policy) ||
+        typeof repo !== 'string' || !routeIdSchema.safeParse(repo).success ||
+        typeof taskClass !== 'string' || taskClass === '' ||
+        typeof support !== 'string' || !SUPPORT_STATUSES.has(support) ||
+        (live !== null && !isLane(live)) || (shadow !== null && !isLane(shadow)) ||
+        (job !== null && !isLane(job)) ||
+        !Array.isArray(lanes) || !lanes.every(isLane) ||
+        typeof at !== 'string') {
+      fold.invalidRows += 1;
+      continue;
+    }
+    const atMs = Date.parse(at);
+    if (!Number.isFinite(atMs) || atMs < 0) {
+      fold.invalidRows += 1;
+      continue;
+    }
+    if (atMs < since || atMs > until) continue;
+    fold.records += 1;
+    if (support === 'supported') {
+      fold.supported += 1;
+      if (live !== shadow) fold.disagreedSupported += 1;
+      if (job === null) fold.supportedNoJob += 1; else fold.supportedWithJob += 1;
+      fold.pending.push({ job: typeof job === 'string' ? job : null, repo });
+    } else if (support === 'insufficient_support') {
+      fold.insufficientSupport += 1;
+    } else {
+      fold.noCandidates += 1;
+    }
+    const day = dayOf(atMs);
+    fold.days.add(day);
+    fold.firstMs = fold.firstMs === null ? atMs : Math.min(fold.firstMs, atMs);
+    fold.lastMs = fold.lastMs === null ? atMs : Math.max(fold.lastMs, atMs);
+  }
+  return fold;
+}
+
+// ---------------------------------------------------------------------------
+// Verdict — supported records joined to resolved outcomes
+// ---------------------------------------------------------------------------
+
+/** The outcome fields the join needs — a structural subset of RouterOutcome. */
+export interface ShadowSupplyOutcomeRef {
+  merged: boolean | null;
+  reverted: boolean | null;
+  repo: string | null;
+}
+
+export interface ShadowSupplyVerdict {
+  /** Supported records joined to a resolved outcome — the promotion gate's prospective matched evidence. */
+  matched: number;
+  /** Resolved outcomes classified good — merged:true, the report's own rule. */
+  good: number;
+  /** Resolved outcomes classified failure — reverted:true or merged:false. */
+  failures: number;
+  /** Supported records with a job id that stayed unresolved — no outcome, repo-guard drop, or still open. */
+  unresolvedJoinable: number;
+  /** Supported records with job === null — structurally unjoinable, counted for the prompt. */
+  noJob: number;
+}
+
+/** The report's own outcome rule: a recorded revert or an explicit unmerged close is failure; merged is good; else unknown. */
+const classifyOutcome = (o: ShadowSupplyOutcomeRef): 'good' | 'failure' | null => {
+  if (o.reverted === true || o.merged === false) return 'failure';
+  if (o.merged === true) return 'good';
+  return null;
+};
+
+/**
+ * Pure: count the fold's prospective matched evidence. `outcomes` is the
+ * job-id → outcome map readRouterOutcomes produces; the repo-match guard
+ * mirrors buildShadowPolicyReport (a joined outcome with a different
+ * recorded repo never counts). Supported records with job:null land in
+ * noJob and can never match; every other supported record is joinable —
+ * unresolved stays unresolved, never guessed.
+ */
+export function shadowSupplyVerdict(
+  fold: ShadowSupplyFold,
+  outcomes?: ReadonlyMap<string, ShadowSupplyOutcomeRef>,
+): ShadowSupplyVerdict {
+  const verdict: ShadowSupplyVerdict = { matched: 0, good: 0, failures: 0, unresolvedJoinable: 0, noJob: fold.supportedNoJob };
+  for (const pending of fold.pending) {
+    if (pending.job === null) continue;
+    const joined = outcomes?.get(pending.job);
+    const matched = joined !== undefined && (joined.repo === null || joined.repo === pending.repo) ? joined : undefined;
+    const outcome = matched === undefined ? null : classifyOutcome(matched);
+    if (outcome === 'good') { verdict.matched += 1; verdict.good += 1; }
+    else if (outcome === 'failure') { verdict.matched += 1; verdict.failures += 1; }
+    else verdict.unresolvedJoinable += 1;
+  }
+  return verdict;
+}
+
+// ---------------------------------------------------------------------------
+// Witness — the typed-route journal proves the fleet is actively routing
+// ---------------------------------------------------------------------------
+
+export interface RouteShadowWitness {
+  /** Rows whose typed decision service returned a validated decision — the only rows that prove routing happened. */
+  observed: number;
+  /** Epoch seconds the retained observed rows span; null when none recorded. */
+  oldestTs: number | null;
+  newestTs: number | null;
+  /** True when the bounded tail cut older rows — observed is then a lower bound. */
+  truncated: boolean;
+}
+
+/**
+ * Pure: decide whether the typed-route digest proves sustained routing
+ * activity inside the window. The witness demands observed (not merely
+ * recorded) decisions at the minimum count, a minimum span so a single
+ * burst cannot qualify, and a newest row inside the window plus skew —
+ * an idle fleet starves nothing.
+ */
+export function routeShadowWitnessActive(
+  digest: { state: string; observed: number; oldest_ts: number | null; newest_ts: number | null; truncated: boolean },
+  nowMs: number,
+  windowMs: number,
+): RouteShadowWitness | null {
+  if (digest.state !== 'read' || digest.observed < ROUTE_SHADOW_WITNESS_MIN_OBSERVED ||
+      digest.oldest_ts === null || digest.newest_ts === null) return null;
+  const spanS = digest.newest_ts - digest.oldest_ts;
+  if (spanS < ROUTE_SHADOW_WITNESS_MIN_SPAN_S) return null;
+  const newestAgeMs = nowMs - digest.newest_ts * 1000;
+  if (newestAgeMs < -ROUTE_SHADOW_STARVATION_FUTURE_SKEW_MS || newestAgeMs > windowMs + ROUTE_SHADOW_STARVATION_FUTURE_SKEW_MS) return null;
+  return {
+    observed: digest.observed,
+    oldestTs: digest.oldest_ts, newestTs: digest.newest_ts, truncated: digest.truncated,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Item builder
+// ---------------------------------------------------------------------------
+
+const EVIDENCE = 'The evidence is metrics/route.shadow.jsonl under the fleet runs directory (~/.ashlr-runs or $ASHLR_RUNS_DIR): `phm route shadow eval --record` appends one advisory route.shadow.v1 record per evaluation through recordShadowPolicyDecision (src/core/router/shadow-policy.ts) — the request\'s repo/task_class/tier_hint, the eligible lane set, the live router\'s pick, the class-failure-avoidance policy\'s pick, the support verdict and the per-lane outcome stats it ranked on — always dispatched:false, never touching live routing. Its only writer is that manual CLI verb: dispatchd\'s per-tick observe_typed_route auto-appends route.explain.v1 rows to metrics/route.explain.jsonl but records no shadow evaluation, and the daemon\'s beside-dispatch shadows fill ~/.ashlr/routing/decisions.jsonl instead. Until this feed the supply side had no reader at all — shadow-route-backlog folds the journal\'s recurring adverse divergence, which needs records first, so a starving channel never became work.';
+
+const NO_CHANGE = 'If the window has rolled forward, shadow evals are deliberately manual and the promotion gate\'s evidence requirement is expected to be met by hand, the fleet\'s routing activity has moved off the typed path this witness measures, or this checkout is not the fleet repository the journals describe — report no-change and name the evidence.';
+
+const hoursText = (seconds: number): string =>
+  seconds >= 7_200 ? `${(seconds / 3_600).toFixed(1)} hours` : `${Math.max(1, Math.round(seconds / 60))} minutes`;
+
+const ageText = (nowMs: number, tsSec: number | null): string => {
+  if (tsSec === null) return 'unknown';
+  const ageMs = nowMs - tsSec * 1000;
+  if (ageMs < 0) return 'in the future (clock skew)';
+  if (ageMs < 3_600_000) return `${Math.max(1, Math.round(ageMs / 60_000))} minute(s) ago`;
+  if (ageMs < 172_800_000) return `${(ageMs / 3_600_000).toFixed(1)} hour(s) ago`;
+  return `${(ageMs / 86_400_000).toFixed(1)} day(s) ago`;
+};
+
+function starvationPrompt(
+  kind: 'missing' | 'no-in-window-records' | 'no-matched-evidence' | 'thin-evidence',
+  fold: ShadowSupplyFold,
+  verdict: ShadowSupplyVerdict,
+  witness: RouteShadowWitness,
+  nowMs: number,
+  lowerBound: boolean,
+): string {
+  const spanS = witness.newestTs !== null && witness.oldestTs !== null ? witness.newestTs - witness.oldestTs : 0;
+  const lead = kind === 'missing'
+    ? 'Phantom\'s route shadow journal does not exist — `phm route shadow eval --record` has never recorded on this install — while the typed router keeps recording observed routing decisions.'
+    : kind === 'no-in-window-records'
+      ? `Phantom's route shadow journal holds no valid route.shadow.v1 records inside the 7-day window${fold.invalidRows > 0 ? ` (${fold.invalidRows} retained line(s) failed the producer contract)` : ''} — every retained row is stale or malformed — while the typed router keeps recording observed routing decisions.`
+      : kind === 'no-matched-evidence'
+        ? `Phantom's route shadow journal records shadow-policy evaluations but none of them produced prospective matched evidence — supported records joined to zero resolved outcomes inside the 7-day window — while the typed router keeps recording observed routing decisions.`
+        : `Phantom's route shadow journal produces prospective matched evidence at a trickle — ${verdict.matched} resolved supported record↔outcome pair(s) inside the 7-day window, below the recurring bar of ${ROUTE_SHADOW_MIN_MATCHED_EVIDENCE} — while the typed router keeps recording observed routing decisions.`;
+  return [
+    lead,
+    '',
+    `The witness: metrics/route.explain.jsonl holds ${witness.observed} observed typed-route decision(s) spanning ${hoursText(spanS)}, the newest ${ageText(nowMs, witness.newestTs)}${witness.truncated ? ' (retained-tail lower bound)' : ''}. The supply: ${fold.records} valid route.shadow.v1 record(s) inside the window${fold.invalidRows > 0 ? `, ${fold.invalidRows} retained line(s) failed the producer contract` : ''} across ${fold.days.size} UTC day(s) — ${fold.supported} supported pick(s) (${fold.disagreedSupported} disagreeing with the live lane), ${fold.insufficientSupport} insufficient_support echo(es), ${fold.noCandidates} no_candidates row(s). Of the supported records ${fold.supportedWithJob} carried a job id and ${fold.supportedNoJob} carried none — job-less evals can never join an outcome. The join resolved ${verdict.matched} pair(s) (${verdict.good} good, ${verdict.failures} failure) with ${verdict.unresolvedJoinable} joinable record(s) still unknown.`,
+    '',
+    `buildShadowPolicyReport's promotion_gate requires prospective matched evidence before any live routing change (requires_prospective_matched_evidence: true, automatic_escalation: false). At this supply rate the gate's evidence never arrives: the journal's only writer is the manual \`phm route shadow eval --record\` verb, so matched pairs accumulate only when someone remembers to run the eval by hand — fleet pace versus human pace.`,
+    '',
+    `First recorded ${fold.firstMs === null ? 'unknown' : new Date(fold.firstMs).toISOString()}, last ${fold.lastMs === null ? 'unknown' : new Date(fold.lastMs).toISOString()}.${lowerBound ? ' The shadow journal tail was truncated at the bounded read, so these counts cover only the retained window — a lower bound, not the full window.' : ''}`,
+    '',
+    EVIDENCE,
+    '',
+    `Investigate wiring an automatic shadow-policy recording path beside the typed-route observation — for example dispatchd evaluating \`phm route shadow eval --record\` on the same sampled ready row it already sends to \`phm route decide\` each tick, or a daemon-side beside-dispatch hook — so prospective matched evidence accrues at fleet pace. Recording stays advisory-only (dispatched:false) under the same row contract; the eval already owns schema checks, loopback transport and the outcomes join. If the manual cadence is intentional, document why the promotion gate's evidence requirement is expected to be met by hand and report no-change. ${NO_CHANGE}`,
+  ].join('\n');
+}
+
+function starvationItem(prompt: string, repo: string): CloudBacklogItem {
+  return {
+    // Constant fleet-level identity: the starvation condition is one
+    // channel, so a refresh re-derives the same id however the
+    // underlying kind or counts move.
+    id: `route-shadow-starvation-${sha('fleet:route-shadow-evidence')}`,
+    title: 'Route shadow policy starved of prospective matched evidence'.slice(0, MAX_TITLE_CHARS),
+    prompt,
+    area: 'route-shadow',
+    priority: 3,
+    ...(CLOUD_REPO_PATTERN.test(repo) ? { repo } : {}),
+  };
+}
+
+/**
+ * The fleet-level starvation item. Total: a missing witness journal, a
+ * quiet fleet (no sustained observed typed decisions inside the
+ * window), another repository, a shadow journal that cannot be
+ * characterized (unreadable/non-file), an unverifiable outcome join
+ * (the outcome ledger itself unreadable while joinable records exist),
+ * or supply at or above the matched-evidence bar all yield no items
+ * rather than throwing into discovery.
+ */
+export async function routeShadowStarvationBacklogItems(
+  opts: RouteShadowStarvationItemsOptions,
+): Promise<CloudBacklogItem[]> {
+  try {
+    const repo = opts.repo.trim();
+    if (repo === '' || fleetRepoName(repo) !== FLEET_REPO_NAME) return [];
+    const home = opts.homeDir ?? homedir();
+    // Same precedence runsRoot() applies: an absolute ASHLR_RUNS_DIR wins,
+    // then ~/.ashlr-runs.
+    const envRuns = process.env['ASHLR_RUNS_DIR'];
+    const runsDir = opts.runsDir ?? (envRuns !== undefined && envRuns.startsWith('/') ? envRuns : join(home, '.ashlr-runs'));
+    const nowMs = (opts.now ?? new Date()).getTime();
+    const windowMs = opts.windowMs ?? ROUTE_SHADOW_STARVATION_WINDOW_MS;
+
+    // Witness first — cheap gate before touching the shadow journal or
+    // the outcome projection: no proven routing activity, no claim.
+    const typed = await readTypedDecisions({ runsDir });
+    const witness = routeShadowWitnessActive(typed, nowMs, windowMs);
+    if (witness === null) return [];
+
+    const path = opts.journalPath ?? join(runsDir, SHADOW_POLICY_LEDGER_RELATIVE);
+    const tail = await readLedgerTail(path, ROUTE_SHADOW_STARVATION_TAIL_BYTES);
+    if (tail.state === 'unreadable' || tail.state === 'not-file') return [];
+    const fold = tail.state === 'read' ? foldShadowSupplyJournal(tail.text, nowMs, windowMs) : emptySupplyFold();
+
+    // The outcome join runs only when joinable supported records exist —
+    // a journal of job-less evals or non-supported rows can never match
+    // and never pays for the heavy read.
+    let verdict: ShadowSupplyVerdict;
+    if (fold.supportedWithJob === 0) {
+      verdict = shadowSupplyVerdict(fold);
+    } else {
+      const outcomesRead = await readRouterOutcomes({ runsDir });
+      // 'read' is the only trustworthy state; 'missing' means no outcome
+      // was ever recorded so matched is truly zero. Anything else leaves
+      // the join unverifiable — unknown stays unknown, no item.
+      if (outcomesRead.state !== 'read' && outcomesRead.state !== 'missing') return [];
+      const outcomeMap = new Map<string, ShadowSupplyOutcomeRef>(
+        outcomesRead.outcomes.map((o) => [o.job_id, { merged: o.merged, reverted: o.reverted, repo: o.repo }]),
+      );
+      verdict = shadowSupplyVerdict(fold, outcomeMap);
+    }
+
+    if (verdict.matched >= ROUTE_SHADOW_MIN_MATCHED_EVIDENCE) return [];
+    const kind = tail.state === 'missing' ? 'missing'
+      : fold.records === 0 ? 'no-in-window-records'
+      : verdict.matched === 0 ? 'no-matched-evidence'
+      : 'thin-evidence';
+    const prompt = starvationPrompt(kind, fold, verdict, witness, nowMs, tail.state === 'read' && tail.truncated);
+    return [starvationItem(prompt, repo)];
+  } catch {
+    return [];
+  }
+}
