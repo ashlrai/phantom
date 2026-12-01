@@ -76,7 +76,10 @@ only. No CLI is executed, no sign-in is checked and no credential is read,
 so the list is `--caps` candidates, not advertised lanes: pass the names to
 keep (plus the sign-in lanes, since `--caps` replaces the whole set) to
 advertise them — the text reply prints that re-join as a ready `phm node
-join` command naming this node, its owners, the caps and `--watch`. An
+join` command naming this node, its owners, the caps and `--watch`, and the
+`--json` reply carries the same caps value under `capsHint`: the
+comma-separated union of the detected sign-in lanes and the installed CLIs,
+sorted, so a script need not recompute it before re-joining. An
 explicit `--caps` that names an agent CLI — `codex`,
 `claude` or a community harness such as `aider` or `gemini` — or a
 provider-suffixed pack cap such as `pack:codex-file` (the pack runs that
