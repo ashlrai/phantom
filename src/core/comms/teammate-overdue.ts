@@ -18,7 +18,12 @@ export async function noticeOverdueTeammateTexts(opts: { runsDir: string; now?: 
   try {
     const now = (opts.now ?? Date.now)();
     const inbox = readTeammateTexts({ runsDir: opts.runsDir, now: () => now });
-    if (inbox.sourceState !== 'healthy') return { state: 'unavailable', raised, skipped };
+    // A tail-truncated (`windowed`) read leaves older records unobserved, so
+    // `texts` is a proven floor, not the whole pending set — marking its
+    // overdue rows seen while older ones stay invisible would silently drop
+    // their notices. Fail closed on partial coverage exactly as on a
+    // degraded or missing store.
+    if (inbox.sourceState !== 'healthy' || inbox.windowed === true) return { state: 'unavailable', raised, skipped };
     const path = join(opts.runsDir, 'queue', 'teammate-overdue-seen.json');
     let ids: number[] = [];
     try {
@@ -51,8 +56,14 @@ export async function noticeOverdueSlackRequests(opts: { runsDir: string; now?: 
   let raised = 0, skipped = 0;
   try {
     const now = (opts.now ?? Date.now)();
-    const { replies } = buildSlackBridgeStatus({ runsDir: opts.runsDir, ...(opts.stateRoot ? { stateRoot: opts.stateRoot } : {}), now: () => new Date(now) });
-    if (replies.state !== 'ok') return { state: 'unavailable', raised, skipped };
+    const status = buildSlackBridgeStatus({ runsDir: opts.runsDir, ...(opts.stateRoot ? { stateRoot: opts.stateRoot } : {}), now: () => new Date(now) });
+    const { replies } = status;
+    // `journal.projectionOmitted` means the bounded journal projection left
+    // valid older observations unobserved — the very rows the oldest-first
+    // overdue scan needs — so the candidate set is a floor, not the whole
+    // journal. `buildSlackBridgeStatus` already treats that flag as degraded
+    // for its `next` step; the notice fails closed on it the same way.
+    if (replies.state !== 'ok' || status.journal.projectionOmitted === true) return { state: 'unavailable', raised, skipped };
     const path = join(opts.runsDir, 'queue', 'slack-overdue-seen.json');
     let keys: string[] = [];
     try {

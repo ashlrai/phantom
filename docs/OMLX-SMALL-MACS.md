@@ -60,13 +60,21 @@ nothing in the pick needs a weight file committed.
 
 ## Per-node lane config
 
-On each small Mac, opt in and check the plan:
+On each small Mac, opt in and check the plan — `phm node lanes --init` writes
+the starter `{"schemaVersion":1,"enabled":true}` and prints the plan it
+produces (it never overwrites an existing file):
+
+```sh
+phm node lanes --init
+phm node lanes --json
+```
+
+To pin a model or slot count instead, write the file by hand:
 
 ```sh
 cat > ~/.ashlr/local-lanes.json <<'EOF'
 {"schemaVersion":1,"enabled":true}
 EOF
-phm node lanes --json
 ```
 
 Optional keys: `"model": "<catalog id>"` pins a candidate (must exist in the
@@ -79,6 +87,16 @@ oMLX memguard posture of `plan-omlx`), the pick, the slots and the suggested
 the node's advertisement automatically — a `--requires omlx-work` job then only
 routes to a node whose measured pick reaches that tier, and `phm node status`
 shows the caps as lanes.
+
+When the plan advertises caps, `phm node lanes` also checks the server behind
+them: one loopback `GET http://127.0.0.1:8000/v1/models` (2 s timeout — the
+same check the commissioning curl below runs) and an `endpoint` verdict —
+`up` when an OpenAI models list comes back, `down` only on a refused
+connection, `unknown` for anything else (a timeout or a non-catalog 200 proves
+nothing either way). `down` means the advertised caps cannot serve a job until
+`omlx serve` is running; it changes nothing join advertises, it just stops the
+plan from reading as verified capacity. `--json` carries the same verdict as
+`endpoint`.
 
 ## Swap backoff
 
@@ -201,7 +219,8 @@ JSON
 phm node lanes --json
 ```
 
-Require `configError: null`, `slots: 1`, `caps: ["omlx"]`, and the exact model
+Require `configError: null`, `slots: 1`, `caps: ["omlx"]`, `endpoint: "up"`
+(the server is still running from the checks above), and the exact model
 and 16384 served context in `plan`. Warning/critical pressure or unavailable
 telemetry must produce empty caps; wait for normal pressure instead of disabling
 admission. From a trusted source checkout on muse, verify the worker's own probe:
@@ -215,8 +234,9 @@ JS
 
 `probeNodeLanes` is the same function `phm node worker` uses before joining.
 It must include `omlx` at normal pressure even when Codex/Claude are unavailable.
-It plans caps without probing the server, so keep the endpoint/completion evidence
-alongside its output. Use `phm node worker --runner /absolute/existing-reviewed-runner --json`
+It plans caps without probing the server — the `endpoint` verdict `phm node
+lanes` reports is a separate CLI-layer check — so keep the endpoint/completion
+evidence alongside its output. Use `phm node worker --runner /absolute/existing-reviewed-runner --json`
 only with the host's already reviewed runner; it can claim real queued work.
 Do not install a repository dispatcher or create a substitute runner to pass
 acceptance. Record the pool's actual advertisement separately when that worker

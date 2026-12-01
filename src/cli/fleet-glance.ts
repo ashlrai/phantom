@@ -7,7 +7,7 @@ import { formatOperatorGlance } from '../core/fleet/operator-glance.js';
 const usage = 'Usage: ashlr fleet glance [--json] [--root <dir>]';
 
 export async function cmdFleetGlance(args: string[], opts: { runsDir?: string; now?: () => Date } = {}): Promise<number> {
-  if (args.length === 1 && args[0] === '--help') { console.log(usage); return 0; }
+  if (args.length === 1 && (args[0] === '--help' || args[0] === '-h')) { console.log(usage); return 0; }
   let json = false;
   let root: string | undefined;
   for (let i = 0; i < args.length; i++) {

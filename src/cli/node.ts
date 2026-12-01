@@ -1,4 +1,5 @@
 import { NODE_FLEET_USAGE, NODE_FLEET_VERBS, nodeFleetVerbUsage, nodeReplicaUsage } from './node-fleet-usage.js';
+import type { NodeFleetDeps } from './node-fleet.js';
 
 /** `bootstrap` is planning only: no provisioning, host inspection, credentials, or registry I/O.
  * The other verbs (see node-fleet.ts) are the local node registry, router and job leases.
@@ -42,13 +43,14 @@ phm node light restock [--apply] --json (bounded muse slice; preview by default)
 phm node light status --json (observed completions)
 phm node light run (fixed recipe runner stdin protocol)
 phm node rpc --json (SSH stdin endpoint)
-phm node lanes [--json] (local oMLX lane plan: model pick, caps, backoff)
+phm node lanes [--init] [--json] (local oMLX lane plan: model pick, caps, backoff; --init writes the starter local-lanes.json)
 phm node capacity [--node <id>] [--out <file>] [--previous <file>] [--json] (measured agents runnable now per harness)
 phm node measure [--json] (print the measured --capacity sample for phm node beat)
 phm node task-digest --task-part <text> [--task-part <text>...] [--json] (print the --task-sha256 digest for embedded task text)
 phm node route --capacity <file>... --costs <file> --jobs <file> [--outcomes <file>] [--outcomes-ledger] [--runs-dir <dir>] [--nodes <file>] [--exhausted <p,p>] [--json] (node, provider, model scoring; --outcomes-ledger derives lane merge tallies from metrics/jobs.jsonl)
 phm node self-update [--owner <scope>] [--target <x.y.z>] [--json] (plan only: per-node phm version drift)
-phm node bridge [--owner <scope>] [--apply] [--json] (ready.tsv rows that would offload to nodes and why; dry run by default)`;
+phm node bridge [--owner <scope>] [--apply] [--json] (ready.tsv rows that would offload to nodes and why; dry run by default)
+phm node contributor [join|status|leave] [--json] (planned public compute enrollment; broker not deployed — prints the plan and today's real paths)`;
 
 /** Usage lines for the given extra verbs, in command-list order. */
 function extraUsageLines(...verbs: string[]): string {
@@ -122,7 +124,7 @@ async function scopedNodeHelp(
   }
 }
 
-export async function cmdNode(args: string[]): Promise<number> {
+export async function cmdNode(args: string[], deps: NodeFleetDeps = {}): Promise<number> {
   if (args[0] === 'run-once' && !args.includes('--help') && !args.includes('-h')) {
     return (await import('./node-run-once.js')).cmdNodeRunOnce(args.slice(1));
   }
@@ -155,27 +157,61 @@ export async function cmdNode(args: string[]): Promise<number> {
     return (await import('./node-self-update.js')).cmdNodeSelfUpdate(args.slice(1));
   }
   if (args[0] === 'lanes' && !args.includes('--help') && !args.includes('-h')) {
-    const extra = args.slice(1).filter(a => a !== '--json');
-    if (extra.length || args.slice(1).filter(a => a === '--json').length > 1) {
-      const lanesUsage = 'Usage: phm node lanes [--json]';
+    const flags = args.slice(1);
+    const count = (flag: string) => flags.filter(a => a === flag).length;
+    if (flags.some(a => a !== '--json' && a !== '--init') || count('--json') > 1 || count('--init') > 1) {
+      const lanesUsage = 'Usage: phm node lanes [--init] [--json]';
       if (args.includes('--json')) console.log(JSON.stringify({ schemaVersion: 1, command: 'lanes',
         error: { code: 'usage', message: lanesUsage, fix: 'Run: phm node --help' } }));
       else console.error(lanesUsage);
       return 2;
     }
-    const { localLanePlan, localLaneConfigPath } = await import('../core/drive/nodes/local-model-caps.js');
-    const probe = localLanePlan();
-    const out = { schemaVersion: 1, command: 'lanes', configPath: localLaneConfigPath(), ...probe };
-    if (args.includes('--json')) console.log(JSON.stringify(out));
-    else {
-      const p = probe.plan;
-      console.log(`config: ${probe.config ? `enabled=${probe.config.enabled}` : probe.configError ? `invalid (${probe.configError})` : `absent (${out.configPath})`}`);
-      console.log(`ram: ${(p.ramBytes / 1024 ** 3).toFixed(0)} GB, envelope ${(p.budgetBytes / 1024 ** 3).toFixed(1)} GB`);
-      if (p.model) console.log(`model: ${p.model.id} (${p.model.repo}) ctx=${p.model.servedContext} tiers=${p.model.tiers.join('+') || 'none'} slots=${p.slots}`);
-      console.log(`caps: ${p.suggestedCaps || 'none'}${p.backoff ? ` — held: ${p.backoffReason}` : ''}`);
-      for (const r of p.rejected) console.log(`  rejected ${r.id}: ${r.reason}`);
+    const doInit = count('--init') === 1;
+    const { initLocalLaneConfig, localLaneInitHint, localLanePlan, localLaneConfigPath, probeOmlxEndpoint, OMLX_ENDPOINT_URL } = await import('../core/drive/nodes/local-model-caps.js');
+    const laneDeps = deps.localLanes;
+    // --init writes the starter config first, then the same probe reports the
+    // plan it produces — one command takes a local-model machine from "no
+    // config" to "here is the model and caps you now advertise".
+    const init = doInit ? initLocalLaneConfig({ configPath: laneDeps?.configPath }) : null;
+    const probe = localLanePlan(laneDeps);
+    const configPath = laneDeps?.configPath ?? localLaneConfigPath();
+    // The plan is deliberately ambient-free, so a config written before the
+    // server runs — `--init` included — still advertises caps. When it would,
+    // check the endpoint the omlx-chat pack actually calls and report what it
+    // could prove: the advertised caps are unbacked capacity until `omlx
+    // serve` answers, and this command is where that gap becomes visible.
+    const endpoint = probe.plan.caps.length > 0 ? await probeOmlxEndpoint(laneDeps?.endpoint) : null;
+    const out = { schemaVersion: 1, command: 'lanes', configPath, ...(init ? { init } : {}),
+      ...(endpoint === null ? {} : { endpoint }), ...probe };
+    if (args.includes('--json')) { console.log(JSON.stringify(out)); return init?.status === 'error' ? 1 : 0; }
+    if (init) {
+      console.log(init.status === 'written'
+        ? `init: wrote ${init.path} — local lanes enabled; the planner picks model and slots from this machine.`
+        : init.status === 'exists'
+          ? `init: ${init.path} already exists — left unchanged.`
+          : `init: could not write ${init.path}: ${init.error}`);
     }
-    return 0;
+    const p = probe.plan;
+    console.log(`config: ${probe.config ? `enabled=${probe.config.enabled}` : probe.configError ? `invalid (${probe.configError})` : `absent (${configPath})`}`);
+    console.log(`ram: ${(p.ramBytes / 1024 ** 3).toFixed(0)} GB, envelope ${(p.budgetBytes / 1024 ** 3).toFixed(1)} GB`);
+    if (p.model) console.log(`model: ${p.model.id} (${p.model.repo}) ctx=${p.model.servedContext} tiers=${p.model.tiers.join('+') || 'none'} slots=${p.slots}`);
+    console.log(`caps: ${p.suggestedCaps || 'none'}${p.backoff ? ` — held: ${p.backoffReason}${localLaneInitHint(probe)}` : ''}`);
+    if (endpoint !== null) {
+      const host = new URL(OMLX_ENDPOINT_URL).host;
+      console.log(endpoint === 'up'
+        ? `endpoint: oMLX answered on ${host}`
+        : endpoint === 'down'
+          ? `endpoint: no oMLX server answered on ${host} — the advertised omlx caps cannot serve jobs until \`omlx serve\` runs (docs/OMLX-SMALL-MACS.md)`
+          : `endpoint: unknown — the ${host} check did not complete; the advertised omlx caps stay unverified until \`omlx serve\` answers (docs/OMLX-SMALL-MACS.md)`);
+    }
+    for (const r of p.rejected) console.log(`  rejected ${r.id}: ${r.reason}`);
+    return init?.status === 'error' ? 1 : 0;
+  }
+  // `contributor` is the planned public compute enrollment surface (a plan,
+  // not a registry verb): it answers before the fleet parser and before the
+  // dispatcher --help, so `contributor --help` prints its own usage.
+  if (args[0] === 'contributor') {
+    return (await import('./node-contributor.js')).cmdNodeContributor(args.slice(1));
   }
   const fleetVerb = NODE_FLEET_VERBS.find(verb => verb === args[0]);
   if (args.includes('--help') || args.includes('-h')) {
@@ -197,7 +233,7 @@ export async function cmdNode(args: string[]): Promise<number> {
     return (await import('./node-renew-watch.js')).cmdNodeRenewWatch(args.slice(1));
   }
   if (args[0] === 'bridge') return (await import('./node-bridge.js')).cmdNodeBridge(args.slice(1));
-  if (fleetVerb) return (await import('./node-fleet.js')).cmdNodeFleet(fleetVerb, args.slice(1));
+  if (fleetVerb) return (await import('./node-fleet.js')).cmdNodeFleet(fleetVerb, args.slice(1), deps);
   const json = args.includes('--json');
   const flags = args.slice(1);
   const bootstrap = args[0] === 'bootstrap';

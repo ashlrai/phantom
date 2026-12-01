@@ -78,6 +78,36 @@ it('keeps a bounded conflict trend, then reports unknown when ready.tsv disappea
   expect(read.board?.conflictingPrs.count).toBeNull();
 });
 
+it.each([0, 1])('ignores a prior tick dated %i minute(s) at or after report time', async (offset) => {
+  await seed();
+  expect((await recordLeaderBoard({ runsDir: root, nowMs: NOW_MS - 60_000 })).wrote).toBe(true);
+  await writeFile(join(queueDir, 'ready.tsv'), '');
+  expect((await recordLeaderBoard({ runsDir: root, nowMs: NOW_MS + offset * 60_000 })).wrote).toBe(true);
+  await writeFile(join(queueDir, 'ready.tsv'), row('READY', 'RQ-REBASE-PHANTOM-1234-abc1234', 'devin', 'work'));
+  const result = await recordLeaderBoard({ runsDir: root, nowMs: NOW_MS });
+  expect(result.wrote && result.board.conflictingPrs).toEqual({
+    count: 1, delta: -1, trend: 'falling',
+    history: [{ at: minutesAgo(1), count: 2 }, { at: minutesAgo(0), count: 1 }],
+  });
+});
+
+it('uses distinct conflict observation times when a tick is retried or the clock moves back', async () => {
+  await seed();
+  await recordLeaderBoard({ runsDir: root, nowMs: NOW_MS - 60_000 });
+  await recordLeaderBoard({ runsDir: root, nowMs: NOW_MS });
+  await writeFile(join(queueDir, 'ready.tsv'), '');
+  const retry = await recordLeaderBoard({ runsDir: root, nowMs: NOW_MS });
+  expect(retry.wrote && retry.board.conflictingPrs).toEqual({
+    count: 0, delta: -2, trend: 'falling',
+    history: [{ at: minutesAgo(1), count: 2 }, { at: minutesAgo(0), count: 0 }],
+  });
+  const earlier = await recordLeaderBoard({ runsDir: root, nowMs: NOW_MS - 60_000 });
+  expect(earlier.wrote && earlier.board.conflictingPrs).toEqual({
+    count: 0, delta: null, trend: 'unknown',
+    history: [{ at: minutesAgo(1), count: 0 }],
+  });
+});
+
 it('counts lane-open work by tier without attributing it to a lane', async () => {
   await writeFile(join(queueDir, 'ready.tsv'), [
     'RQ-OPEN\tphantom\t\tfrontier\tprompts/open.md',
@@ -133,6 +163,31 @@ it('uses distinct earlier observations for the conflict trend after retries and 
   });
 });
 
+it('groups unsupported READY tier labels under unknown on the board', async () => {
+  await writeFile(join(queueDir, 'ready.tsv'), [
+    row('READY', 'RQ-VALID', 'codex', 'MID'),
+    row('READY', 'RQ-ALIAS', 'codex', 'standard'),
+    row('READY', 'RQ-UNSUPPORTED', 'codex', 'custom'),
+    row('READY', 'RQ-PROPERTY-NAME', 'codex', 'constructor'),
+  ].join('\n'));
+
+  expect((await recordLeaderBoard({ runsDir: root, nowMs: NOW_MS })).wrote).toBe(true);
+  const { board } = await readFleetBoard({ runsDir: root });
+  expect(board?.queueDepthByTier).toEqual({ mid: 1, unknown: 3 });
+});
+
+it('keeps recognized tier depth when unknown tier rows precede it', async () => {
+  const unknownTiers = ['constructor', '', 'bet:mid', ...Array.from({ length: 17 }, (_, i) => `typo-${i}`)];
+  await writeFile(join(queueDir, 'ready.tsv'), [
+    ...unknownTiers.map((tier, i) => row('READY', `RQ-UNKNOWN-${i}`, 'codex', tier)),
+    row('READY', 'RQ-FRONTIER', 'codex', 'frontier'),
+    row('READY', 'RQ-LEGACY-LOW', 'codex', 'low'),
+  ].join('\n'));
+
+  expect((await recordLeaderBoard({ runsDir: root, nowMs: NOW_MS })).wrote).toBe(true);
+  const { board } = await readFleetBoard({ runsDir: root });
+  expect(board?.queueDepthByTier).toEqual({ unknown: unknownTiers.length, frontier: 1, low: 1 });
+});
 it('reports honest failures for hostile paths and the reader stays truthful', async () => {
   expect(await recordLeaderBoard({ runsDir: 'relative/path', nowMs: NOW_MS })).toMatchObject({ wrote: false });
   expect(await recordLeaderBoard({ runsDir: '/dev/null/impossible', nowMs: NOW_MS })).toMatchObject({ wrote: false });
@@ -144,4 +199,22 @@ it('reports honest failures for hostile paths and the reader stays truthful', as
   await writeFile(join(root, 'coordination', 'leader-board.json'), 'not json');
   expect((await readFleetBoard({ runsDir: root })).status).toBe('unavailable');
   expect(fleetBoardResponse({ status: 'unavailable', board: null }, NOW_MS).ageSeconds).toBeNull();
+});
+
+it('uses distinct, earlier ticks for conflict trends after retries and clock rollback', async () => {
+  await seed();
+  await recordLeaderBoard({ runsDir: root, nowMs: NOW_MS + 60_000 });
+  const retryAt = NOW_MS;
+  const first = await recordLeaderBoard({ runsDir: root, nowMs: retryAt });
+  expect(first.wrote && first.board.conflictingPrs).toMatchObject({ count: 2, delta: null, trend: 'unknown' });
+
+  await writeFile(join(queueDir, 'ready.tsv'), row('READY', 'RQ-REBASE-PHANTOM-1234-abc1234', 'devin', 'work'));
+  const retry = await recordLeaderBoard({ runsDir: root, nowMs: retryAt });
+  expect(retry.wrote && retry.board.conflictingPrs).toEqual({
+    count: 1, delta: null, trend: 'unknown', history: [{ at: minutesAgo(0), count: 1 }],
+  });
+
+  await seed();
+  const next = await recordLeaderBoard({ runsDir: root, nowMs: NOW_MS + 120_000 });
+  expect(next.wrote && next.board.conflictingPrs).toMatchObject({ count: 2, delta: 1, trend: 'rising' });
 });

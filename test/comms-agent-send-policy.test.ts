@@ -446,6 +446,61 @@ describe('Comms role and triage', () => {
     expect((await readInbox(runsDir)).messages).toEqual([]);
     expect(report.triage).toMatchObject({ kept: 0, archived: 2, deleted: 0 });
   });
+
+  it('refuses fresh deliveries while the drafts journal has unreadable rows', async () => {
+    const runsDir = temp();
+    const first = { id: 'person-1', transport: 'email' as const, from: 'ada@example.com', subject: 'Question', body: 'Can you look?' };
+    const second = { id: 'person-2', transport: 'email' as const, from: 'grace@example.com', subject: 'Update', body: 'Status?' };
+    await writeInbox(runsDir, [first, second]);
+    const calls: string[] = [];
+    const options = {
+      runsDir,
+      lanes: [],
+      teamIdentities: [],
+      approvalsSource: 'injected' as const,
+      approvals: [
+        { transport: 'email' as const, recipient: 'ada@example.com' },
+        { transport: 'email' as const, recipient: 'grace@example.com' },
+      ],
+      kill: () => 'inactive' as const,
+      paused: () => false,
+      deliver: async () => { calls.push('sent'); return { status: 'sent' as const, reason: 'accepted by adapter' }; },
+    };
+    // Pass 1 delivers both replies; each 'sent' mark is the only per-reply
+    // delivery evidence the next pass dedupes on.
+    const first_pass = await runCommsAgent(options);
+    expect(first_pass.sends.map(send => send.status)).toEqual(['sent', 'sent']);
+    expect(calls).toHaveLength(2);
+    expect((await readInbox(runsDir)).messages).toEqual([]);
+
+    // Damage only the second reply's 'sent' line: coverage is now partial,
+    // so the first reply's verified mark still resolves without resending
+    // while the second can never be proven unsent — the torn row could be
+    // its mark — and must not be attempted.
+    const draftsFile = join(runsDir, 'comms-agent', 'drafts.jsonl');
+    const lines = readFileSync(draftsFile, 'utf8').split('\n').filter(line => line.trim() !== '');
+    writeFileSync(draftsFile, `${lines.map(line => line.includes('grace@example.com') ? '{ torn' : line).join('\n')}\n`, { mode: 0o600 });
+    expect((await listDrafts(runsDir)).skipped).toBe(1);
+
+    await writeInbox(runsDir, [first, second]);
+    const second_pass = await runCommsAgent(options);
+    expect(calls).toHaveLength(2);
+    expect(second_pass.sends).toEqual([
+      expect.objectContaining({ status: 'sent', reason: expect.stringContaining('already delivered') }),
+      expect.objectContaining({
+        transport: 'email',
+        recipient: 'grace@example.com',
+        status: 'refused',
+        reason: 'Drafts journal has unreadable rows; reply delivery state is unproven.',
+      }),
+    ]);
+    // The verified reply resolved into the archive; the unproven one stayed
+    // pending — never archived on a guess, never sent on unproven evidence.
+    expect((await readInbox(runsDir)).messages.map(message => message.id)).toEqual(['person-2']);
+    const status = await commsStatus(runsDir);
+    expect(status.skipped.drafts).toBe(1);
+    expect(status.lastRun.run?.sendOutcomes).toEqual({ sent: 1, drafted: 0, refused: 1 });
+  });
 });
 
 describe('owner approvals file', () => {

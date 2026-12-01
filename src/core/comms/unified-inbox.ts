@@ -26,7 +26,11 @@
  *               `phm fleet needs-resolve`, `phm fleet needs`.
  *   imessage    unanswered allowlisted teammate texts in teammates.jsonl
  *               (`phm fleet teammate-texts`), act: mark answered or claim the
- *               mirrored bus envelope `imessage-teammate-<rowid>`.
+ *               mirrored bus envelope `imessage-teammate-<rowid>`. The store
+ *               read covers only the newest STORE_READ_BYTES tail, so a
+ *               `windowed` read reports 'degraded' with the texts it did
+ *               find — pending stays the observed floor, never a complete
+ *               count passed off as fact.
  *   teammate-tasks  unsettled Dot/Instinct teammate tasks in the
  *               `imessage.teammate-tasks.v1` ledger (`phm fleet
  *               imessage-tasks list`) — queued, sending, pending, replied
@@ -1649,7 +1653,13 @@ function teammateItems(read: typeof readTeammateTexts, runsDir: string | undefin
     act: [`phm fleet teammate-texts --answered ${text.rowid}`,
       `phm fleet bus-claim acquire --id imessage-teammate-${text.rowid} --owner <label> --lease-ms ${SUGGESTED_LEASE_MS}`],
   }));
-  return { report: { state: result.sourceState, pending: items.length }, items };
+  // A tail-windowed store leaves older unanswered texts unobserved, so the
+  // pending count is a proven floor, never a complete total — the same rule
+  // the requests source applies to its own bounded read. `sourceState`
+  // itself stays 'healthy' for the worker/overdue circuit breakers, which
+  // need the newest rows the window always holds; only this report degrades.
+  const state = result.sourceState === 'healthy' && result.windowed === true ? 'degraded' : result.sourceState;
+  return { report: { state, pending: items.length }, items };
 }
 
 type TeammateTaskView = ReturnType<typeof listTeammateTasks>['tasks'][number];
@@ -2305,6 +2315,11 @@ interface BusItemCoverage {
  * fleet-edges makes). */
 const BUS_DEAD_LETTER_ADDRESS = 'bus.dead-letter';
 
+/** A forum thread/post id is `t`/`p` plus hex, but a `forum.mention` body is
+ * untrusted bus data — the act command only ever carries a token-shaped id,
+ * never whitespace or shell metacharacters a stored body could smuggle. */
+const FORUM_ACT_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
+
 /** The delivery-failure summary a dead-letter letter carries under
  * `body.payload.deadLetter` (the sink's wire shape in bus-transport-file),
  * read defensively: stored envelopes are untrusted data, so every field is
@@ -2500,6 +2515,7 @@ function busItems(options: UnifiedInboxOptions): { report: UnifiedInboxSourceRep
         expiresAt: iso(now + envelope.ttl),
         ...jobIdsField(busBodyJobIds(envelope.body)),
         act: [
+          ...(threadId !== null && FORUM_ACT_ID.test(threadId) ? [`phm forum read --thread ${threadId}`] : []),
           `phm agents bus show ${envelope.id}`,
           `phm comms bus read --to ${envelope.to}`,
         ],

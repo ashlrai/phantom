@@ -18,6 +18,21 @@
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md, 8px);
   cursor: pointer;
+  /* Motion tokens collapse to ~0 under reduced motion (tokens.css). */
+  transition:
+    background var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard),
+    transform var(--duration-fast) var(--ease-standard);
+}
+
+.range:hover,
+.tile:hover {
+  background: var(--bg-hover);
+  border-color: var(--border-strong);
+}
+
+.tile:active {
+  transform: translateY(1px);
 }
 
 .range {
@@ -28,7 +43,12 @@
 
 .range[aria-pressed='true'],
 .tile[aria-pressed='true'] {
-  border-color: var(--text-primary);
+  border-color: var(--accent-500);
+  background: var(--bg-surface-raised);
+}
+
+.range[aria-pressed='true'] {
+  font-weight: var(--font-weight-semibold);
 }
 
 .tiles {
@@ -56,9 +76,16 @@
 }
 
 .value {
-  font-size: var(--text-lg-size);
+  font-size: var(--text-xl-size, var(--text-lg-size));
   font-variant-numeric: tabular-nums;
   font-weight: var(--font-weight-semibold);
+}
+
+.stale {
+  font-style: normal;
+  font-size: var(--text-xs-size);
+  font-weight: var(--font-weight-normal);
+  color: var(--status-warning-fg);
 }
 
 .missing {

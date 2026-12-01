@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DriveNodes, LocalNodesStore, type NodesState, type NodesStore } from '../src/core/drive/nodes/index.js';
+import { initializePool } from '../src/core/drive/nodes/pool.js';
 import { probeLocalAuth } from '../src/core/drive/nodes/auth-probe.js';
 import { emptyState, parseState } from '../src/core/drive/nodes/state.js';
 import { localPhmVersion, versionCap } from '../src/core/drive/nodes/phm-version.js';
@@ -18,6 +19,19 @@ class MemoryStore implements NodesStore {
     return structuredClone(result);
   }
 }
+
+// A bare `phm node beat` now measures this machine's capacity and host stats
+// the way `beat --watch` does each pass. These suites assert routing and
+// envelopes, not the measured sample, so the beatSample seam returns one fixed
+// honest sample — deterministic, and it keeps the real sysctl/vm_stat/df
+// probes out of the suite.
+const BEAT_SAMPLE = {
+  measure: () => ({ ramBytes: 16 * 1024 ** 3, slots: 4, held: null }),
+  hostStats: () => ({ sampledAtMs: 1_000, uptimeSeconds: 1, load: [1, 1, 1],
+    ramTotal: 16 * 1024 ** 3, ramUsed: 8 * 1024 ** 3, diskFree: 100 * 1024 ** 3, cores: [] }),
+  now: () => 1_000_000,
+  host: () => 'test-host',
+};
 
 function fixture() {
   let now = 1_000;
@@ -319,6 +333,39 @@ describe('job leases: no job runs twice', () => {
 });
 
 describe('owner scope isolation', () => {
+  it('accounts for other owners competing for a shared slot in scoped plans', () => {
+    const f = fixture();
+    const shared = f.box.join('shared', { owners: ['A', 'B'], slots: 1 })!;
+    f.box.enqueue('job-b', { owner: 'B' });
+    f.box.enqueue('job-a', { owner: 'A' });
+
+    const scoped = f.box.plan('A');
+    expect(scoped).toEqual([{ jobId: 'job-a', owner: 'A', nodeId: null,
+      fix: expect.stringContaining('no free job slots') }]);
+    expect(f.box.view(['A']).routes).toEqual(scoped);
+    const first = f.box.pull(shared)!;
+    expect(first.job.id).toBe('job-b');
+    expect(f.box.complete(first.claim, 'done')).toBe(true);
+    expect(f.box.plan('A')).toEqual([{ jobId: 'job-a', owner: 'A', nodeId: 'shared' }]);
+    expect(f.box.pull(shared)?.job.id).toBe('job-a');
+  });
+
+  it('preserves shared slot reservations in an owner-scoped plan', () => {
+    const f = fixture();
+    const shared = f.box.join('a-shared', { owners: ['acme', 'other'], slots: 1 })!;
+    const dedicated = f.mac.join('b-dedicated', { owners: ['acme'], slots: 1 })!;
+    f.box.enqueue('other-first', { owner: 'other' });
+    f.box.enqueue('acme-next', { owner: 'acme' });
+    f.box.enqueue('acme-waiting', { owner: 'acme' });
+
+    expect(f.box.plan('acme')).toEqual([
+      { jobId: 'acme-next', owner: 'acme', nodeId: dedicated.nodeId },
+      { jobId: 'acme-waiting', owner: 'acme', nodeId: null, fix: expect.stringContaining('no free job slots') },
+    ]);
+    expect(f.mac.pull(dedicated)?.job.id).toBe('acme-next');
+    expect(f.box.pull(shared)?.job.id).toBe('other-first');
+  });
+
   function two() {
     const f = fixture();
     const a = f.box.join('node-a', { owners: ['A'], caps: ['gh'] })!;
@@ -376,7 +423,7 @@ describe('phm node CLI', () => {
   async function cli(...args: string[]) {
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const code = await cmdNode(args);
+    const code = await cmdNode(args, { beatSample: BEAT_SAMPLE });
     const out = log.mock.calls.map(c => String(c[0])).join('\n');
     const err = error.mock.calls.map(c => String(c[0])).join('\n');
     log.mockRestore(); error.mockRestore();
@@ -414,7 +461,7 @@ describe('phm node CLI', () => {
     let now = 1_000_000;
     const fleet = async (verb: string, args: string[]) => {
       const log = vi.spyOn(console, 'log').mockImplementation(() => {});
-      const code = await cmdNodeFleet(verb, args, { store, now: () => now });
+      const code = await cmdNodeFleet(verb, args, { store, now: () => now, beatSample: BEAT_SAMPLE });
       const out = log.mock.calls.map(c => String(c[0])).join('\n');
       log.mockRestore();
       return { code, out };
@@ -499,6 +546,11 @@ describe('phm node CLI', () => {
     // The shared-queue pointer names the doc that carries the join commands,
     // not only the design doc — a first-run node must see how to enroll.
     expect(text.out).toContain('docs/AGENT-NETWORK.md');
+    // The standalone path also points at the guided first-run walkthrough —
+    // add-a-computer.md is the doc this join output was written from and the
+    // one a new contributor needs next; it is the only guide the reply did
+    // not already name.
+    expect(text.out).toContain('docs/add-a-computer.md');
     // The beat keep-alive hint is unchanged; the boundary line follows it.
     expect(text.out.indexOf('phm node beat --node desktop')).toBeLessThan(text.out.indexOf('local to this machine'));
   });
@@ -753,7 +805,7 @@ describe('phm node CLI', () => {
     expect(light.out).not.toContain('phm node pool --role');
 
     const lanes = await cli('lanes', '--help');
-    expect(lanes.out).toContain('phm node lanes [--json]');
+    expect(lanes.out).toContain('phm node lanes [--init] [--json]');
 
     // `replica` rides the pool dispatch but needs no pool enrollment, so its
     // help is its own two usage lines — not the pool cluster or the full list.
@@ -785,6 +837,27 @@ describe('phm node CLI', () => {
     expect(bootstrapHelp.code).toBe(0);
     expect(bootstrapHelp.out).toContain('Usage: phm node bootstrap --dry-run');
     expect(bootstrapHelp.out).not.toContain('phm node bridge [--owner');
+  });
+
+  it('replica sync with no configured leader names the missing precondition', async () => {
+    // `replica` needs no pool enrollment, so a machine that never ran join or
+    // pool can reach sync. With nothing configured every status field stays
+    // null; the reply must say why it failed and how to fix it like every
+    // other node refusal, not exit 1 on a silent all-null object.
+    dir = realpathSync(mkdtempSync(join(tmpdir(), 'node-cli-')));
+    vi.stubEnv('ASHLR_HOME', dir);
+    const synced = await cli('replica', 'sync', '--json');
+    expect(synced.code).toBe(1);
+    const out = JSON.parse(synced.out);
+    expect(out).toMatchObject({ schema: 'fleet.replica.status.v1', leader: null, lastAttemptAt: null });
+    expect(out.error).toMatchObject({ code: 'no-leader', fix: expect.stringContaining('--leader') });
+
+    // `status` stays a plain read: the same all-null view, exit 0, no error.
+    const status = await cli('replica', 'status', '--json');
+    expect(status.code).toBe(0);
+    const view = JSON.parse(status.out);
+    expect(view).toMatchObject({ leader: null });
+    expect(view.error).toBeUndefined();
   });
 
   it('help advertises the embedded-task enqueue flags a producer needs', async () => {
@@ -819,4 +892,514 @@ describe('local auth probe', () => {
     expect(probeLocalAuth(run as never, deps)).toBe('ok');
     expect(run).toHaveBeenCalledWith('/opt/homebrew/bin/gh', ['auth', 'status'], expect.objectContaining({ stdio: 'ignore' }));
   });
+});
+
+describe('carried G02 plan behavior', () => {
+  it('keeps shared slot reservations in an owner-scoped plan', () => {
+      const f = fixture();
+      const worker = f.box.join('shared', { owners: ['A', 'B'], slots: 1 })!;
+      f.box.enqueue('job-b', { owner: 'B' });
+      f.box.enqueue('job-a', { owner: 'A' });
+
+      const scoped = f.box.plan('A');
+      expect(scoped).toEqual([{
+        jobId: 'job-a', owner: 'A', nodeId: null, fix: expect.stringContaining('no free job slots'),
+      }]);
+      expect(f.box.view(['A']).routes).toEqual(scoped);
+      expect(f.box.pull(worker)?.job.id).toBe('job-b');
+    });
+  it('scopes the preview after reserving shared slots in pull order', () => {
+      const f = fixture();
+      const shared = f.box.join('shared', { owners: ['A', 'B'], slots: 1 })!;
+      const other = f.mac.join('z-b-only', { owners: ['B'] })!;
+      f.box.enqueue('job-a', { owner: 'A' });
+      f.box.enqueue('job-b', { owner: 'B' });
+
+      const expected = [{ jobId: 'job-b', owner: 'B', nodeId: 'z-b-only' }];
+      expect(f.box.plan('B')).toEqual(expected);
+      expect(f.box.view(['B']).routes).toEqual(expected);
+      expect(f.box.pull(shared)?.job.id).toBe('job-a');
+      expect(f.mac.pull(other)?.job.id).toBe('job-b');
+    });
+  it('reserves slots for earlier work in an owner-scoped preview', () => {
+      const f = fixture();
+      const worker = f.box.join('shared', { owners: ['A', 'B'], slots: 1 })!;
+      f.box.enqueue('job-a', { owner: 'A' });
+      f.box.enqueue('job-b', { owner: 'B' });
+
+      expect(f.box.plan('B')).toEqual([
+        { jobId: 'job-b', owner: 'B', nodeId: null, fix: expect.stringContaining('no free job slots') },
+      ]);
+      const first = f.box.pull(worker)!;
+      expect(first.job.id).toBe('job-a');
+      expect(f.box.plan('B')[0]!.nodeId).toBeNull();
+      expect(f.box.pull(worker)).toBeNull();
+    });
+  it('keeps a scoped preview consistent with pull when owners share a worker slot', () => {
+      const f = fixture();
+      const worker = f.box.join('shared', { owners: ['A', 'B'], slots: 1 })!;
+      f.box.enqueue('first', { owner: 'B' });
+      f.box.enqueue('second', { owner: 'A' });
+
+      const scoped = f.box.plan('A');
+      expect(scoped).toEqual([
+        { jobId: 'second', owner: 'A', nodeId: null, fix: expect.stringContaining('no free job slots') },
+      ]);
+      expect(f.box.view(['A']).routes).toEqual(scoped);
+      const pulled = f.box.pull(worker)!;
+      expect(pulled.job.id).toBe('first');
+      expect(f.box.plan('A')).toEqual(scoped);
+
+      expect(f.box.complete(pulled.claim, 'done')).toBe(true);
+      expect(f.box.plan('A')).toEqual([{ jobId: 'second', owner: 'A', nodeId: 'shared' }]);
+      expect(f.box.pull(worker)?.job.id).toBe('second');
+    });
+  it('accounts for earlier work from other owners in a scoped plan', () => {
+      const f = fixture();
+      const shared = f.box.join('shared', { owners: ['first', 'second'], slots: 1 })!;
+      f.box.enqueue('first-job', { owner: 'first' });
+      f.box.enqueue('second-job', { owner: 'second' });
+
+      const scoped = f.box.plan('second');
+      expect(scoped).toEqual([{ jobId: 'second-job', owner: 'second', nodeId: null,
+        fix: expect.stringContaining('no free job slots') }]);
+      expect(f.box.view(['second']).routes).toEqual(scoped);
+      expect(f.box.pull(shared)?.job.id).toBe('first-job');
+    });
+  it('keeps a scoped preview consistent with pulls on a shared worker', () => {
+      const f = fixture();
+      const worker = f.box.join('shared', { owners: ['A', 'B'], slots: 1 })!;
+      f.box.enqueue('job-b', { owner: 'B' });
+      f.box.enqueue('job-a', { owner: 'A' });
+
+      expect(f.box.plan('A')).toEqual(f.box.view(['A']).routes);
+      expect(f.box.plan('A')).toEqual([
+        { jobId: 'job-a', owner: 'A', nodeId: null, fix: expect.stringContaining('no free job slots') },
+      ]);
+      const first = f.box.pull(worker)!;
+      expect(first.job.id).toBe('job-b');
+      expect(f.box.plan('A')[0]?.nodeId).toBeNull();
+      expect(f.box.complete(first.claim, 'ok')).toBe(true);
+      expect(f.box.plan('A')[0]?.nodeId).toBe('shared');
+      expect(f.box.pull(worker)?.job.id).toBe('job-a');
+    });
+  it('scopes plan output after reserving shared slots in queue order', () => {
+      const f = fixture();
+      const worker = f.box.join('shared', { owners: ['A', 'B'], slots: 1 })!;
+      f.box.enqueue('job-b', { owner: 'B' });
+      f.box.enqueue('job-a', { owner: 'A' });
+
+      const preview = f.box.plan('A');
+      expect(preview).toEqual([{
+        jobId: 'job-a', owner: 'A', nodeId: null, fix: expect.stringContaining('no free job slots'),
+      }]);
+      expect(preview).toEqual(f.box.view(['A']).routes);
+      expect(f.box.pull(worker)?.job.id).toBe('job-b');
+      expect(f.box.plan('A')).toEqual(preview);
+      expect(f.box.pull(worker)).toBeNull();
+    });
+  it('accounts for earlier jobs from other owners when previewing a shared slot', () => {
+      const f = fixture();
+      const shared = f.box.join('shared', { owners: ['A', 'B'], slots: 1 })!;
+      f.box.enqueue('job-b', { owner: 'B' });
+      f.box.enqueue('job-a', { owner: 'A' });
+
+      const scoped = f.box.plan('A');
+      expect(scoped).toEqual([{
+        jobId: 'job-a', owner: 'A', nodeId: null, fix: expect.stringContaining('no free job slots'),
+      }]);
+      expect(scoped).toEqual(f.box.view(['A']).routes);
+      const pulled = f.box.pull(shared)!;
+      expect(pulled.job.id).toBe('job-b');
+      expect(f.box.complete(pulled.claim, 'done')).toBe(true);
+      expect(f.box.plan('A')).toEqual([{ jobId: 'job-a', owner: 'A', nodeId: 'shared' }]);
+    });
+  it('scopes the preview without skipping earlier reservations on a shared node', () => {
+      const f = fixture();
+      const shared = f.box.join('shared', { owners: ['a', 'b'], slots: 1 })!;
+      f.box.enqueue('first', { owner: 'a' });
+      f.box.enqueue('second', { owner: 'b' });
+
+      const scoped = f.box.plan('b');
+      expect(scoped).toEqual([expect.objectContaining({ jobId: 'second', owner: 'b', nodeId: null })]);
+      expect(scoped).toEqual(f.box.view(['b']).routes);
+      const pulled = f.box.pull(shared)!;
+      expect(pulled.job.id).toBe('first');
+      expect(f.box.complete(pulled.claim, 'done')).toBe(true);
+      expect(f.box.plan('b')).toEqual([{ jobId: 'second', owner: 'b', nodeId: 'shared' }]);
+      expect(f.box.pull(shared)?.job.id).toBe('second');
+    });
+  it('previews shared slot reservations in the owner-scoped plan without exposing other jobs', () => {
+      const f = fixture();
+      const worker = f.box.join('shared', { owners: ['A', 'B'], slots: 1 })!;
+      f.box.enqueue('job-b', { owner: 'B' });
+      f.box.enqueue('job-a', { owner: 'A' });
+
+      expect(f.box.plan('A')).toEqual([
+        { jobId: 'job-a', owner: 'A', nodeId: null, fix: expect.stringContaining('no free job slots') },
+      ]);
+      expect(f.box.plan('A')).toEqual(f.box.view(['A']).routes);
+      const pulled = f.box.pull(worker)!;
+      expect(pulled.job.id).toBe('job-b');
+      expect(f.box.complete(pulled.claim, 'ok')).toBe(true);
+      expect(f.box.plan('A')).toEqual([{ jobId: 'job-a', owner: 'A', nodeId: 'shared' }]);
+      expect(f.box.pull(worker)?.job.id).toBe('job-a');
+    });
+  it('previews the same shared-slot assignments as pull without exposing other jobs', () => {
+      const f = fixture();
+      const shared = f.box.join('shared', { owners: ['A', 'B'], slots: 1 })!;
+      f.box.enqueue('first', { owner: 'B' });
+      f.box.enqueue('second', { owner: 'A' });
+
+      const scoped = f.box.plan('A');
+      expect(scoped).toEqual([{ jobId: 'second', owner: 'A', nodeId: null, fix: expect.stringContaining('no free job slots') }]);
+      expect(scoped).toEqual(f.box.view(['A']).routes);
+      const pulled = f.box.pull(shared)!;
+      expect(pulled.job.id).toBe('first');
+      expect(f.box.pull(shared)).toBeNull();
+
+      expect(f.box.complete(pulled.claim, 'done')).toBe(true);
+      expect(f.box.plan('A')).toEqual([{ jobId: 'second', owner: 'A', nodeId: 'shared' }]);
+      expect(f.box.pull(shared)?.job.id).toBe('second');
+    });
+  it('previews the same shared-slot reservations as pull without showing other owners’ jobs', () => {
+      const f = fixture();
+      const worker = f.box.join('shared', { owners: ['A', 'B'], slots: 1 })!;
+      f.box.enqueue('job-b', { owner: 'B' });
+      f.box.enqueue('job-a', { owner: 'A' });
+
+      const scoped = f.box.plan('A');
+      expect(scoped).toEqual(f.box.view(['A']).routes);
+      expect(scoped).toEqual([{ jobId: 'job-a', owner: 'A', nodeId: null,
+        fix: expect.stringContaining('no free job slots') }]);
+
+      const first = f.box.pull(worker)!;
+      expect(first.job.id).toBe('job-b');
+      expect(f.box.complete(first.claim, 'done')).toBe(true);
+      expect(f.box.plan('A')).toEqual([{ jobId: 'job-a', owner: 'A', nodeId: 'shared' }]);
+      expect(f.box.pull(worker)?.job.id).toBe('job-a');
+    });
+  it('counts claims from other owners against a slot only for the live session', () => {
+      const f = fixture();
+      const a = f.box.join('a', { owners: ['alpha', 'beta'], slots: 1 })!;
+      f.mac.join('b', { owners: ['beta'] });
+      f.box.enqueue('alpha-job', { owner: 'alpha' });
+      expect(f.box.pull(a)?.job.id).toBe('alpha-job');
+      f.box.enqueue('beta-job', { owner: 'beta' });
+      expect(f.box.plan('beta')).toMatchObject([{ jobId: 'beta-job', nodeId: 'b' }]);
+
+      expect(f.box.leave(a)).toBe(true);
+      const replacement = f.box.join('a', { owners: ['alpha', 'beta'], slots: 1 })!;
+      expect(f.box.plan('beta')).toMatchObject([{ jobId: 'beta-job', nodeId: 'a' }]);
+      expect(f.box.pull(replacement)?.job.id).toBe('beta-job');
+    });
+  it('scopes the preview after allocating shared slots across owners', () => {
+      const f = fixture();
+      const shared = f.box.join('shared', { owners: ['A', 'B'], slots: 1 })!;
+      f.box.enqueue('first', { owner: 'B' });
+      f.box.enqueue('second', { owner: 'A' });
+
+      const scoped = f.box.plan('A');
+      expect(scoped).toEqual(f.box.view(['A']).routes);
+      expect(scoped).toEqual([{
+        jobId: 'second', owner: 'A', nodeId: null, fix: expect.stringContaining('no free job slots'),
+      }]);
+      expect(f.box.pull(shared)?.job.id).toBe('first');
+      expect(f.box.pull(shared)).toBeNull();
+    });
+  it('reserves shared slots across owners before filtering the plan', () => {
+      const f = fixture();
+      const shared = f.box.join('shared', { owners: ['A', 'B'], slots: 1 })!;
+      f.box.enqueue('job-b', { owner: 'B' });
+      f.box.enqueue('job-a', { owner: 'A' });
+
+      expect(f.box.plan('A')).toEqual([{
+        jobId: 'job-a', owner: 'A', nodeId: null,
+        fix: expect.stringContaining('no free job slots'),
+      }]);
+      const backup = f.mac.join('z-backup', { owners: ['A'], slots: 1 })!;
+      expect(f.box.plan('A')).toEqual([{ jobId: 'job-a', owner: 'A', nodeId: 'z-backup' }]);
+      expect(f.mac.pull(backup)?.job.id).toBe('job-a');
+      expect(f.box.pull(shared)?.job.id).toBe('job-b');
+    });
+  it('keeps shared slot reservations in the owner-scoped plan', () => {
+      const f = fixture();
+      const shared = f.box.join('shared', { owners: ['A', 'B'], slots: 1 })!;
+      f.box.enqueue('job-b', { owner: 'B' });
+      f.box.enqueue('job-a', { owner: 'A' });
+
+      const scoped = f.box.plan('A');
+      expect(scoped).toEqual([
+        { jobId: 'job-a', owner: 'A', nodeId: null, fix: expect.stringContaining('no free job slots') },
+      ]);
+      expect(scoped).toEqual(f.box.view(['A']).routes);
+      const first = f.box.pull(shared)!;
+      expect(first.job.id).toBe('job-b');
+      expect(f.box.complete(first.claim, 'ok')).toBe(true);
+
+      expect(f.box.plan('A')).toEqual([{ jobId: 'job-a', owner: 'A', nodeId: 'shared' }]);
+      expect(f.box.pull(shared)?.job.id).toBe('job-a');
+    });
+  it('scopes plan output while honoring earlier reservations from another owner', () => {
+      const f = fixture();
+      const shared = f.box.join('shared', { owners: ['A', 'B'], slots: 1 })!;
+      f.box.enqueue('job-b', { owner: 'B' });
+      f.box.enqueue('job-a', { owner: 'A' });
+
+      const scoped = f.box.plan('A');
+      expect(scoped).toEqual([{ jobId: 'job-a', owner: 'A', nodeId: null, fix: expect.stringContaining('no free job slots') }]);
+      expect(scoped).toEqual(f.box.view(['A']).routes);
+
+      const first = f.box.pull(shared)!;
+      expect(first.job.id).toBe('job-b');
+      expect(f.box.complete(first.claim, 'done')).toBe(true);
+      expect(f.box.plan('A')).toEqual([{ jobId: 'job-a', owner: 'A', nodeId: 'shared' }]);
+      expect(f.box.pull(shared)?.job.id).toBe('job-a');
+    });
+  it('keeps scoped plans consistent with pull when owners share a slot', () => {
+      const f = fixture();
+      const worker = f.box.join('shared', { owners: ['A', 'B'], slots: 1 })!;
+      f.box.enqueue('first', { owner: 'A' });
+      f.box.enqueue('second', { owner: 'B' });
+
+      const scoped = f.box.plan('B');
+      expect(scoped).toEqual([{ jobId: 'second', owner: 'B', nodeId: null,
+        fix: expect.stringContaining('no free job slots') }]);
+      expect(scoped).toEqual(f.box.view(['B']).routes);
+      expect(f.box.pull(worker)?.job.id).toBe('first');
+    });
+  it('reserves shared slots in queue order before filtering a plan by owner', () => {
+      const f = fixture();
+      const shared = f.box.join('shared', { owners: ['A', 'B'], slots: 1 })!;
+      f.box.enqueue('job-b', { owner: 'B' });
+      f.box.enqueue('job-a', { owner: 'A' });
+
+      const scoped = f.box.plan('A');
+      expect(scoped).toEqual([{
+        jobId: 'job-a', owner: 'A', nodeId: null,
+        fix: expect.stringContaining('no free job slots'),
+      }]);
+      expect(scoped).toEqual(f.box.plan().filter(route => route.owner === 'A'));
+      expect(f.box.pull(shared)?.job.id).toBe('job-b');
+    });
+  it('accounts for other owners competing for a shared slot in scoped plans', () => {
+      const f = fixture();
+      const shared = f.box.join('shared', { owners: ['A', 'B'], slots: 1 })!;
+      f.box.enqueue('job-b', { owner: 'B' });
+      f.box.enqueue('job-a', { owner: 'A' });
+
+      const scoped = f.box.plan('A');
+      expect(scoped).toEqual([{ jobId: 'job-a', owner: 'A', nodeId: null,
+        fix: expect.stringContaining('no free job slots') }]);
+      expect(f.box.view(['A']).routes).toEqual(scoped);
+      const first = f.box.pull(shared)!;
+      expect(first.job.id).toBe('job-b');
+      expect(f.box.complete(first.claim, 'done')).toBe(true);
+      expect(f.box.plan('A')).toEqual([{ jobId: 'job-a', owner: 'A', nodeId: 'shared' }]);
+      expect(f.box.pull(shared)?.job.id).toBe('job-a');
+    });
+  it('the gh fix follows the auth state the blocked nodes actually reported', () => {
+      // 'missing' proves gh is installed but signed out: login is the step.
+      let f = fixture();
+      const signedOut = f.box.join('signed-out', { owners: ['o'], caps: ['gh'] })!;
+      f.box.heartbeat(signedOut, { auth: 'missing' });
+      f.box.enqueue('j', { owner: 'o', requires: ['gh'] });
+      expect(f.box.plan()[0]!.fix).toContain('gh auth login');
+
+      // Never reported: the node's own --probe-auth beat is the discovery step —
+      // it may already be signed in, so login is only the follow-up.
+      f = fixture();
+      f.box.join('unprobed', { owners: ['o'], caps: ['gh'] });
+      f.box.enqueue('j', { owner: 'o', requires: ['gh'] });
+      const unprobed = f.box.plan()[0]!.fix;
+      expect(unprobed).toContain('--probe-auth');
+      expect(unprobed).toContain('gh auth login');
+
+      // 'unknown' means the probe found no usable gh: install the CLI first —
+      // 'gh auth login' alone cannot fix a machine without gh.
+      f = fixture();
+      const noGh = f.box.join('no-gh', { owners: ['o'], caps: ['gh'] })!;
+      f.box.heartbeat(noGh, { auth: 'unknown' });
+      f.box.enqueue('j', { owner: 'o', requires: ['gh'] });
+      const unknown = f.box.plan()[0]!.fix;
+      expect(unknown).toContain('Install gh');
+      expect(unknown).not.toBe(unprobed);
+    });
+  it('keeps shared slot reservations in owner-scoped previews', () => {
+      const f = fixture();
+      const worker = f.box.join('shared', { owners: ['a', 'b'], slots: 1 })!;
+      f.box.enqueue('first', { owner: 'a' });
+      f.mac.enqueue('second', { owner: 'b' });
+
+      const scoped = f.mac.plan('b');
+      expect(scoped).toEqual([
+        { jobId: 'second', owner: 'b', nodeId: null, fix: expect.stringContaining('no free job slots') },
+      ]);
+      expect(scoped).toEqual(f.mac.view(['b']).routes);
+      expect(f.box.pull(worker)?.job.id).toBe('first');
+    });
+  it('previews the same shared slot reservations as status and pull', () => {
+      const f = fixture();
+      const worker = f.box.join('shared', { owners: ['A', 'B'], slots: 1 })!;
+      f.box.enqueue('first', { owner: 'B' });
+      f.box.enqueue('second', { owner: 'A' });
+
+      const scoped = f.box.plan('A');
+      expect(scoped).toEqual(f.box.view(['A']).routes);
+      expect(scoped).toEqual([{ jobId: 'second', owner: 'A', nodeId: null,
+        fix: expect.stringContaining('no free job slots') }]);
+
+      const first = f.box.pull(worker)!;
+      expect(first.job.id).toBe('first');
+      expect(f.box.complete(first.claim, 'done')).toBe(true);
+      expect(f.box.plan('A')).toEqual([{ jobId: 'second', owner: 'A', nodeId: 'shared' }]);
+      expect(f.box.pull(worker)?.job.id).toBe('second');
+    });
+  it('names gh auth, not missing caps, when one node advertises them and another lacks them', () => {
+      const f = fixture();
+      // node-a advertises gh but its local gh login is missing; node-b lacks the
+      // cap entirely. "No node advertises gh" would be false — node-a does, and
+      // `gh auth login` plus --probe-auth is the nearer unblock.
+      const a = f.box.join('node-a', { owners: ['o'], caps: ['gh'] })!;
+      f.box.join('node-b', { owners: ['o'], caps: ['build'] });
+      f.box.heartbeat(a, { auth: 'missing' });
+      f.box.enqueue('j', { owner: 'o', requires: ['gh'] });
+      expect(f.box.plan()[0]).toMatchObject({ nodeId: null, fix: expect.stringContaining('gh auth login') });
+      expect(f.box.plan()[0]!.fix).not.toContain('No node owned by');
+    });
+
+    it('keeps the all-declined fix when a declined node still advertises the caps another node lacks', () => {
+      const f = fixture();
+      const a = f.box.join('node-a', { owners: ['o'], caps: ['gh'] })!;
+      f.box.join('node-b', { owners: ['o'], caps: ['build'] });
+      f.box.heartbeat(a, { auth: 'ok' });
+      f.box.enqueue('j', { owner: 'o', requires: ['gh'] });
+      const claim = f.box.pull(a)!;
+      f.box.release(claim.claim, true);
+      // node-a declined (it had every cap when it pulled); node-b lacks gh. The
+      // caps fix's "no node advertises" claim is false, so the declined fix —
+      // whose advice also unblocks node-b — is the honest one.
+      const plan = f.box.plan()[0]!;
+      expect(plan.nodeId).toBeNull();
+      expect(plan.fix).toContain('unrun');
+      expect(plan.fix).not.toContain('No node owned by');
+    });
+  it('accounts for shared slots before filtering the routing preview by owner', () => {
+      const f = fixture();
+      const shared = f.box.join('shared', { owners: ['A', 'B'], slots: 1 })!;
+      f.box.enqueue('first', { owner: 'A' });
+      f.box.enqueue('second', { owner: 'B' });
+
+      expect(f.box.plan('B')).toEqual([
+        { jobId: 'second', owner: 'B', nodeId: null, fix: expect.stringContaining('no free job slots') },
+      ]);
+      expect(f.box.plan('B')).toEqual(f.box.view(['B']).routes);
+      const first = f.box.pull(shared)!;
+      expect(first.job.id).toBe('first');
+      expect(f.box.complete(first.claim, 'done')).toBe(true);
+
+      expect(f.box.plan('B')).toEqual([{ jobId: 'second', owner: 'B', nodeId: 'shared' }]);
+      expect(f.box.pull(shared)?.job.id).toBe('second');
+    });
+  it('keeps reservations from hidden jobs in an owner-scoped plan', () => {
+      const f = fixture();
+      const shared = f.box.join('shared', { owners: ['A', 'B'], slots: 1 })!;
+      f.box.enqueue('job-b', { owner: 'B' });
+      f.box.enqueue('job-a', { owner: 'A' });
+
+      const preview = f.box.plan('A');
+      expect(preview).toEqual([
+        { jobId: 'job-a', owner: 'A', nodeId: null, fix: expect.stringContaining('no free job slots') },
+      ]);
+      expect(preview).toEqual(f.box.view(['A']).routes);
+      const pulled = f.box.pull(shared)!;
+      expect(pulled.job.id).toBe('job-b');
+      expect(f.box.plan('A')).toEqual(preview);
+      expect(f.box.complete(pulled.claim, 'done')).toBe(true);
+      expect(f.box.plan('A')).toEqual([{ jobId: 'job-a', owner: 'A', nodeId: 'shared' }]);
+    });
+  it('preserves queue competition for a shared slot in an owner-scoped plan', () => {
+      const f = fixture();
+      const shared = f.box.join('shared', { owners: ['A', 'B'], slots: 1 })!;
+      f.box.enqueue('job-b', { owner: 'B' });
+      f.box.enqueue('job-a', { owner: 'A' });
+
+      const scoped = f.box.plan('A');
+      expect(scoped).toEqual(f.box.view(['A']).routes);
+      expect(scoped).toEqual([{
+        jobId: 'job-a', owner: 'A', nodeId: null, fix: expect.stringContaining('no free job slots'),
+      }]);
+      const first = f.box.pull(shared)!;
+      expect(first.job.id).toBe('job-b');
+      expect(f.box.complete(first.claim, 'ok')).toBe(true);
+      expect(f.box.plan('A')).toEqual([{ jobId: 'job-a', owner: 'A', nodeId: 'shared' }]);
+      expect(f.box.pull(shared)?.job.id).toBe('job-a');
+    });
+    it('the caps fix names a live node and prints its rejoin command', () => {
+      const f = fixture();
+      f.box.join('mac-1', { owners: ['o', 'ops'], caps: ['build'], slots: 2 });
+      f.box.enqueue('j', { owner: 'o', requires: ['gh', 'build'] });
+      const route = f.box.plan('o')[0]!;
+      expect(route.nodeId).toBeNull();
+      // The rejoin names the live node and keeps every advertised owner, cap and
+      // slot. The command stays a single join so the standalone path can append
+      // --watch; a leave chained in front of it would break that tail.
+      expect(route.fix).toContain('On mac-1, rejoin with: phm node join --node mac-1 --owner o,ops --caps build,gh --slots 2');
+    });
+
+    it('the caps fix prefers a caps-only node over one that would still refuse on auth', () => {
+      const f = fixture();
+      const blocked = f.box.join('auth-blocked', { owners: ['o'], caps: ['build'] })!;
+      f.box.heartbeat(blocked, { auth: 'missing' });
+      const clean = f.box.join('caps-only', { owners: ['o'], caps: ['build', 'gh'], slots: 1 })!;
+      f.box.heartbeat(clean, { auth: 'ok' });
+      f.box.enqueue('j', { owner: 'o', requires: ['gh', 'build', 'codex'] });
+      const route = f.box.plan('o')[0]!;
+      // caps-only misses codex alone and its gh auth is ok; auth-blocked misses
+      // gh and codex and would still refuse on auth after a rejoin.
+      expect(route.fix).toContain('On caps-only, rejoin with:');
+      expect(route.fix).not.toContain('auth-blocked');
+
+      // Equal missing-cap counts: id order would name auth-blocked, but the
+      // rejoin would leave that node refused on auth.
+      const g = fixture();
+      const still = g.box.join('auth-blocked', { owners: ['o'], caps: ['build'] })!;
+      g.box.heartbeat(still, { auth: 'missing' });
+      const ready = g.box.join('caps-only', { owners: ['o'], caps: ['other'] })!;
+      g.box.heartbeat(ready, { auth: 'ok' });
+      g.box.enqueue('j', { owner: 'o', requires: ['gh'] });
+      const tie = g.box.plan('o')[0]!;
+      expect(tie.fix).toContain('On caps-only, rejoin with:');
+      expect(tie.fix).not.toContain('auth-blocked');
+    });
+
+    it('the auth fix names the node and prints a runnable probe beat', () => {
+      const f = fixture();
+      const s = f.box.join('gh-box', { owners: ['o'], caps: ['gh'] })!;
+      f.box.heartbeat(s, { auth: 'missing' });
+      f.box.enqueue('j', { owner: 'o', requires: ['gh'] });
+      const route = f.box.plan('o')[0]!;
+      expect(route.nodeId).toBeNull();
+      expect(route.fix).toContain('gh auth login');
+      expect(route.fix).toContain(`phm node beat --node gh-box --session ${s.session} --probe-auth`);
+    });
+
+    it('a pool witness does not print a probe beat for another machine', () => {
+      const f = fixture();
+      initializePool(f.store, 'primary-mac', 'backup-mac', 1_000);
+      f.box.join('mac-1', { owners: ['o1'], caps: ['build'] });
+      const gh = f.box.join('gh-box', { owners: ['o2'], caps: ['gh'] })!;
+      f.box.heartbeat(gh, { auth: 'missing' });
+      f.box.enqueue('j-caps', { owner: 'o1', requires: ['gh'] });
+      f.box.enqueue('j-auth', { owner: 'o2', requires: ['gh'] });
+      const plan = f.box.plan();
+      const caps = plan.find(r => r.jobId === 'j-caps')!;
+      const auth = plan.find(r => r.jobId === 'j-auth')!;
+      expect(caps.nodeId).toBeNull();
+      expect(caps.fix).toContain('On mac-1, rejoin with: phm node join --node mac-1');
+      expect(auth.nodeId).toBeNull();
+      expect(auth.fix).toContain('gh auth login');
+      // A witness must not probe auth: that beat would read this machine, not the node's.
+      expect(auth.fix).not.toContain('phm node beat');
+    });
 });

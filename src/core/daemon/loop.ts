@@ -174,6 +174,10 @@ import { fleetLaneOf, routingRequestFor } from '../fleet/dispatch-router.js';
 import { routeSeat } from '../routing/router.js';
 import { readCapacitySnapshot } from '../routing/budget-store.js';
 import { engineOfSeatId } from '../routing/policy.js';
+// Type-only: erased at compile time. The value import stays lazy inside
+// shadowSeatRouteBeside so the evidence module loads only when a shadow
+// actually fires (same pattern as the budget-store import there).
+import type { LearnedSeatRouteEvidence } from '../routing/learned-seat-evidence.js';
 // Type-only: erased at compile time, so this does NOT eagerly load
 // self-improve.js/post-merge-credit.js at module init (those are still
 // reached only via the lazy `await import(...)` calls in
@@ -220,6 +224,7 @@ import {
   TICK_PHASE_EMPTY_TAG_SYNC_MS,
   TICK_PHASE_VISIT_SYNC_MS,
   TICK_PHASE_SWAPOUT_SYNC_MS,
+  TICK_PHASE_CI_BOUNDARY_SYNC_MS,
   TICK_BUDGET_MS,
 } from './tick-phases.js';
 import { launchOffTickJob, cancelOffTickJobs, offTickJobsSnapshot } from './off-tick-jobs.js';
@@ -306,6 +311,7 @@ import {
 } from '../run/best-of-n-policy.js';
 import { runSelfHealCycle, runSelfHealCycleForRepos, type SelfHealCycleResult } from '../fleet/self-heal.js';
 import { startTickLoopWatchdog, writeTickLoopBeacon, type TickLoopBeaconV1, type TickLoopStage, type TickLoopWatchdog } from './tick-loop.js';
+import { IDLE_BACKOFF_BASE_MS, IDLE_BACKOFF_MAX_MS, OWNERSHIP_POLL_MS, idleParkMs } from './idle-park.js';
 import { runInventCycle } from '../generative/invent-cycle.js'; // M186
 import { resolvePlanningClient } from '../generative/invent.js';
 import { runCounterfactualReplay } from '../fleet/counterfactual.js'; // M187
@@ -367,6 +373,7 @@ import { productionAttemptLearningLabelFromSignals } from '../learning/attempt-s
 import { mintRoutingAssignmentReceipt } from '../learning/routing-assignment-receipt.js';
 import { readSkillCards } from '../fleet/skill-records.js';
 import { observeShadowSkills } from '../fleet/skill-shadow-observer.js';
+import { withVerifiedSkillGuidance } from '../fleet/skill-inject.js';
 // worked-ledger is used transitively via LocalWorkQueueCoordinator (selectWorkQueueCoordinator).
 import { selectWorkQueueCoordinator } from '../seams/work-queue-coordinator.js';
 import type { QueueClaimCooldownPolicy } from '../fleet/shared-store.js';
@@ -1441,7 +1448,22 @@ function shadowSeatRouteBeside(cfg: AshlrConfig, item: WorkItem, backend: string
       const snapshot = store.readCapacitySnapshot();
       if (!snapshot) return;
       const request = routingRequestFor(item);
-      const decision = routeSeat(request, snapshot.seats, store.loadBudgetPolicy(), { nowMs: Date.now() });
+      const nowMs = Date.now();
+      // The seat router's evidence-bearing surfaces — the Leader route and
+      // the budget preview/shadow calls — already rank with the fleet's
+      // pooled outcome penalty. This shadow must score the same
+      // configuration: weights alone would record every learned reordering
+      // as a router-vs-actual disagreement that never happened. The
+      // evidence is cached upstream and fail-closed; a failure degrades to
+      // the weights-alone ranking rather than skipping the shadow.
+      let seatEvidence: LearnedSeatRouteEvidence | undefined;
+      try {
+        const { learnedSeatRouteEvidence } = await import('../routing/learned-seat-evidence.js');
+        seatEvidence = learnedSeatRouteEvidence(nowMs);
+      } catch {
+        seatEvidence = undefined;
+      }
+      const decision = routeSeat(request, snapshot.seats, store.loadBudgetPolicy(), { nowMs, ...(seatEvidence ?? {}) });
       store.recordShadowDecision({ source: 'daemon', request, decision, actual: { engine: backend, seatId: null } });
     } catch {
       // observation only
@@ -3758,7 +3780,9 @@ function resolveCfg(cfg: AshlrConfig): DaemonConfig & ReturnType<typeof resolveD
     maxConcurrent: counts.maxConcurrent,
     concurrency: counts.concurrency,
     idleBackoffMs: typeof o.idleBackoffMs === 'number' && o.idleBackoffMs > 0
-      ? o.idleBackoffMs : 5_000,
+      ? o.idleBackoffMs : IDLE_BACKOFF_BASE_MS,
+    idleBackoffMaxMs: typeof o.idleBackoffMaxMs === 'number' && o.idleBackoffMaxMs > 0
+      ? o.idleBackoffMaxMs : IDLE_BACKOFF_MAX_MS,
   };
 }
 
@@ -4863,6 +4887,14 @@ export async function tick(
         const { syncQueueVisits } = await import('../queue/visit-sync.js');
         await syncQueueVisits({ signal });
       }, { deadlineMs: TICK_PHASE_VISIT_SYNC_MS, parentSignal: opts.signal, log: phaseLog });
+      // CI boundary producer: poll each published job's PR check suite via
+      // gh and append the real ci_start/ci_complete rows job-latency,
+      // visit-sync and reward-feed already read. Best-effort, deduplicated
+      // by state file plus ledger tail; launchOffTickJob keeps it single-flight.
+      launchOffTickJob('ci-boundary-sync', async signal => {
+        const { syncCiBoundaries } = await import('../fleet/ci-boundary-sync.js');
+        await syncCiBoundaries({ signal });
+      }, { deadlineMs: TICK_PHASE_CI_BOUNDARY_SYNC_MS, parentSignal: opts.signal, log: phaseLog });
     } else {
       await runPhase('reflection', TICK_PHASE_REFLECTION_MS, run);
     }
@@ -5152,13 +5184,23 @@ export async function tick(
     return resolveNativeSeatLaunch({ accountsRoot: resolveAccountsRoot(routingCfg), provider, seatId: route.seatId,
       ...(provider === 'claude' ? { requireClaudeBrokerSafety: true } : {}) }).ok;
   };
+  // Verified skill cards for prompt injection, loaded once per tick below in
+  // the dispatch section (same gate as shadow observation). Declared here so
+  // producerGoalWithGuidance can consult it; stays empty when the block below
+  // does not run or the skillLibrary gate is off.
+  let shadowSkillCards: readonly SkillCard[] = [];
   const producerGoalWithGuidance = (prompt: string, item: WorkItem, runId: string, preview = false): string => {
     const harnessGoal = standingTick ? withHarnessProducerPrompt(prompt, hooks) : prompt;
     const baseGoal = withFleetPlaybook(harnessGoal, item, runId, { recordUse: !preview });
-    return withApprovedKnowledge(baseGoal,
+    const guided = withApprovedKnowledge(baseGoal,
       { repo: item.repo, paths: [], kind: null, text: `${item.title}\n${item.detail}` },
       { fromLeader: item.tags.includes('fleet-source:leader'), recordHits: !preview,
         trajectoryId: `run:${runId}`, revertedPrKeys: revertedKeys });
+    // Verified learned skills ride only real launches: manager candidates keep
+    // their prepared prompt byte-identical (no block, no events) so the
+    // admission digest check still holds, and read-only previews record nothing.
+    return preview ? guided : withVerifiedSkillGuidance(guided, item, shadowSkillCards, runId,
+      { trajectoryId: `run:${runId}` });
   };
   // Per-tick private prompt bytes, never persisted in the backlog, tags or trace.
   // A context tag carries only the existing conservative routing forecast.
@@ -6550,7 +6592,7 @@ export async function tick(
   }
 
   const shadowSkillSelectedAt = new Date().toISOString();
-  let shadowSkillCards: readonly SkillCard[] = [];
+  shadowSkillCards = [];
   if (routingCfg.foundry?.skillLibrary !== false) {
     try {
       shadowSkillCards = Object.freeze([...readSkillCards({ complete: true })]);
@@ -10599,9 +10641,12 @@ async function runDaemonInEnrollmentScope(
   );
   process.once('SIGINT', requestSigint);
   process.once('SIGTERM', requestSigterm);
+  // KILL is one lstat every 50 ms; the lock read + parse runs once a second.
+  const ownershipEvery = Math.max(1, Math.round(OWNERSHIP_POLL_MS / KILL_SWITCH_POLL_MS));
+  let killPolls = 0;
   const killSwitchPoll = setInterval(() => {
     if (killSwitchOn()) requestShutdown();
-    else if (!daemonLockOwned(daemonLock)) requestOwnershipLoss();
+    else if (++killPolls % ownershipEvery === 0 && !daemonLockOwned(daemonLock)) requestOwnershipLoss();
   }, KILL_SWITCH_POLL_MS);
   killSwitchPoll.unref?.();
 
@@ -10865,6 +10910,7 @@ async function runDaemonInEnrollmentScope(
       let loopRecoveries = 0;
       let loopBeacon: TickLoopBeaconV1 | null = null;
       let loopWake = new AbortController();
+      let consecutiveIdleTicks = 0;
       const noteLoop = (stage: TickLoopStage, reason: string | null, expectedInMs: number): void => {
         const nowMs = Date.now();
         loopBeacon = {
@@ -11463,7 +11509,11 @@ async function runDaemonInEnrollmentScope(
         };
         if (afterLoopCfg.mode === 'continuous') {
           if (noWorkDispatched) {
-            if (!(await parkWithinWindow(resetParkDelay(afterLoopCfg.idleBackoffMs ?? 5_000)))) break;
+            consecutiveIdleTicks++;
+            const idleMs = idleParkMs(afterLoopCfg.idleBackoffMs, consecutiveIdleTicks, afterLoopCfg.idleBackoffMaxMs);
+            if (!(await parkWithinWindow(resetParkDelay(idleMs)))) break;
+          } else {
+            consecutiveIdleTicks = 0;
           }
         } else {
           if (!(await parkWithinWindow(resetParkDelay(afterLoopCfg.intervalMs)))) break;

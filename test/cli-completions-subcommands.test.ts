@@ -59,7 +59,8 @@ describe('completions offer every dispatched verb', () => {
     inbox: ['submit'],
     authority: ['resident'],
     daemon: ['pause', 'resume', 'doctor'],
-    fleet: ['bus-hops', 'stray-slots', 'stray-stop', 'stranded', 'kept-worktrees', 'pace', 'lane-truth', 'queue-parked'],
+    fleet: ['bus-hops', 'stray-slots', 'stray-stop', 'stranded', 'kept-worktrees', 'pace', 'lane-truth', 'queue-parked', 'guardian-compact', 'guardian-retry', 'main-repair-time', 'intent-sweep', 'guidance'],
+    graph: ['node', 'neighbors', 'export', 'cycles', 'path'],
     nodes: ['offload', '--discover'],
     universe: [
       'controller', 'console', 'resources', 'firm', 'preparation-measurement',
@@ -69,6 +70,10 @@ describe('completions offer every dispatched verb', () => {
     mcp: ['ecosystem', 'run'],
     models: ['list'],
     notify: ['session'],
+    org: ['show', 'join', 'plan', 'init'],
+    team: ['list', 'add', 'show', 'view', 'join', 'invite', 'remove', 'role', 'link', 'approve', 'deny', 'claim', 'release', 'say'],
+    onboard: ['--ecosystem', '--rollback', '--yes', '--json', '--locus-firm'],
+    map: ['edges', 'replay'],
   };
 
   it.each(Object.entries(expected))('bash completes `phm %s` verbs', async (cmd, verbs) => {

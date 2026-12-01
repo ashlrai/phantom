@@ -5,7 +5,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { appendFileSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { cmdFleetTeammateTexts } from '../src/cli/fleet-teammate-texts.js';
@@ -100,7 +100,32 @@ describe('fleet teammate-texts', () => {
     expect(await run(['--json'])).toBe(0);
     const json = JSON.parse(out[0]!);
     expect(json.sourceState).toBe('degraded');
+    expect(json.skipped).toBe(1);
     expect(json.texts).toHaveLength(1);
+    out.length = 0;
+    // The frame tail names the same coverage inside the untrusted block.
+    expect(await run(['--frame', 'claude'])).toBe(0);
+    expect(out[0]).toContain('sourceState=degraded skipped=1');
+  });
+
+  it('reports windowed coverage when the ledger outgrows the tail read', async () => {
+    // Rows past the 8 MiB tail cap: the newest still list, but older records
+    // were never observed — the frame tail and --json name windowed, never
+    // a complete inbox.
+    mkdirSync(join(runs, 'imessage'), { recursive: true });
+    const row = `{"v":1,"at":"${NOW.toISOString()}","rowid":9,"senderId":"${senderIdFor(HANDLE)}","text":"${'y'.repeat(60000)}"}\n`;
+    appendFileSync(file(), row.repeat(140));
+    seed(10, 'live tail row');
+    expect(await run(['--json'])).toBe(0);
+    const json = JSON.parse(out[0]!);
+    expect(json.sourceState).toBe('healthy');
+    expect(json.windowed).toBe(true);
+    expect(json.skipped).toBeUndefined();
+    expect(json.texts.some((t: { rowid: number }) => t.rowid === 10)).toBe(true);
+    out.length = 0;
+    expect(await run(['--frame', 'devin'])).toBe(0);
+    expect(out[0]).toContain('sourceState=healthy windowed=1');
+    expect(out[0]).toContain('live tail row');
   });
 });
 

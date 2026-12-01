@@ -332,6 +332,15 @@ export function openJoinLanes(org: Org, record: JoinRecord): { lane: string; sha
 }
 
 export interface QueueJob { id: string; title?: string; priority?: number; lane?: string; costPct?: number }
+/** `phm org plan --queue <file>`: the jobs file the leader hands the planner.
+ * A file that cannot be read stays an operational failure, not an org-model
+ * refusal — but the operator named the flag, so the message names it instead
+ * of surfacing the raw fs error. */
+export function loadQueue(file: string): QueueJob[] {
+  let text: string;
+  try { text = readFileSync(file, 'utf8'); } catch { throw new Error('Could not read the --queue file.'); }
+  return parseQueue(text);
+}
 export function parseQueue(text: string): QueueJob[] {
   assertMetadata(text);
   let v: unknown;
@@ -390,6 +399,11 @@ export function planOrg(org: Org, joins: readonly JoinRecord[], view: ResourceVi
       budgetPct: Math.round((headroomPct ?? UNKNOWN_HEADROOM_PCT) * share) / 100, usage: known ? 'known' : 'unknown',
     });
   }
+  // Every declared contribution lands in budgets or held, so both empty means
+  // no member declared a lane at all (`phm org init` without --lane writes
+  // exactly that). Unassigned work must not blame opt-ins or budget for lanes
+  // the org never offered — name the missing declarations instead.
+  const noLanesDeclared = budgets.length === 0 && held.length === 0;
   const remaining = new Map(budgets.map((b) => [memberLaneKey(b.member, b.lane), b.budgetPct]));
   const roles: OrgPlan['roles'] = [];
   const implementers = new Map<string, string[]>();
@@ -418,12 +432,14 @@ export function planOrg(org: Org, joins: readonly JoinRecord[], view: ResourceVi
     const funded = budgets.filter((b) => covers(b) && staffed(b) && remaining.get(memberLaneKey(b.member, b.lane))! >= cost(job));
     const fits = funded.filter(b => slots.get(b.lane) !== 0);
     if (fits.length === 0) {
-      // The reason names the real blocker: a pinned lane nobody opted into,
-      // opted-in lanes with no declared implementer (`phm org init` writes
-      // none), or staffed lanes whose contributed budget is already spent.
+      // The reason names the real blocker: an org that declares no lanes at
+      // all, a pinned lane nobody opted into, opted-in lanes with no declared
+      // implementer (`phm org init` writes none), or staffed lanes whose
+      // contributed budget is already spent.
       const covering = budgets.filter(covers);
       unassigned.push({ job: job.id, reason: funded.length ? 'no resource-plan slots left' : covering.length === 0
-        ? (job.lane ? `no opted-in contribution on ${job.lane}` : 'no contributed budget left')
+        ? (noLanesDeclared ? 'no lanes declared in org.toml'
+          : job.lane ? `no opted-in contribution on ${job.lane}` : 'no contributed budget left')
         : covering.every((b) => !staffed(b))
           ? `no implementer agent declared on ${[...new Set(covering.map((b) => memberLaneKey(b.member, b.lane)))].join(', ')}`
           : 'no contributed budget left' });

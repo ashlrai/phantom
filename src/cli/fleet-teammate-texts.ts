@@ -29,6 +29,20 @@ function waitingSummary(texts: readonly TeammateText[]): string {
   return oldest ? `${texts.length} waiting, oldest ${oldest.ageMinutes}m` : '0 waiting';
 }
 
+/** Coverage flags appended beside `sourceState=` on the frame tail and in
+ * --json: `windowed` when the bounded tail left older rows unobserved,
+ * `skipped` the damaged rows it dropped — a partial read never passes as
+ * a complete inbox. Absent on a clean, complete read. */
+function coverageFields(read: { skipped?: number; windowed?: true }): { skipped?: number; windowed?: true } {
+  return {
+    ...(read.skipped !== undefined ? { skipped: read.skipped } : {}),
+    ...(read.windowed !== undefined ? { windowed: read.windowed } : {}),
+  };
+}
+function coverageSuffix(coverage: { skipped?: number; windowed?: true }): string {
+  return `${coverage.windowed === true ? ' windowed=1' : ''}${coverage.skipped !== undefined ? ` skipped=${coverage.skipped}` : ''}`;
+}
+
 export async function cmdFleetTeammateTexts(args: string[], deps: FleetTeammateTextsDeps = {}): Promise<number> {
   const output = deps.output ?? console.log;
   const error = deps.error ?? console.error;
@@ -85,23 +99,25 @@ export async function cmdFleetTeammateTexts(args: string[], deps: FleetTeammateT
     return 0;
   }
 
-  const { sourceState, texts } = readTeammateTexts({ runsDir, sinceMs, now });
+  const read = readTeammateTexts({ runsDir, sinceMs, now });
+  const { sourceState, texts } = read;
+  const coverage = coverageFields(read);
   // --frame prints the same rows as one bounded block marked untrusted —
-  // every preview is channel-relayed text — with the honest sourceState on
-  // the tail so a missing or degraded ledger names its state inside the
-  // block, never an invented empty inbox; --json carries it as `framed`
-  // beside the full read.
+  // every preview is channel-relayed text — with the honest sourceState and
+  // coverage flags on the tail so a missing, degraded or windowed ledger
+  // names its state inside the block, never an invented empty inbox;
+  // --json carries it as `framed` beside the full read.
   if (frame !== undefined) {
     const framed = frameTeammateTexts(frame, [
       ...texts.map(textRow),
-      `${waitingSummary(texts)} sourceState=${sourceState}`,
+      `${waitingSummary(texts)} sourceState=${sourceState}${coverageSuffix(coverage)}`,
     ]);
-    if (json) output(JSON.stringify({ v: 1, sourceState, texts, framed }));
+    if (json) output(JSON.stringify({ v: 1, sourceState, texts, ...coverage, framed }));
     else output(framed);
     return 0;
   }
   if (json) {
-    output(JSON.stringify({ v: 1, sourceState, texts }));
+    output(JSON.stringify({ v: 1, sourceState, texts, ...coverage }));
     return 0;
   }
   for (const t of texts) output(textRow(t));

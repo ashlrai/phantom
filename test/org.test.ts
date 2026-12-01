@@ -304,6 +304,22 @@ describe('plan', () => {
       expect(u.reason).not.toMatch(/budget/);
     }
   });
+  it('names undeclared lanes instead of blaming opt-ins when the org contributes nothing', () => {
+    // `phm org init` without --lane writes a member with no contributions; the
+    // member is invisible to the plan (no budget, no held row) and every job
+    // failed with "no contributed budget left" or "no opted-in contribution" —
+    // blaming opt-ins and budget for lanes nobody declared. The reason must
+    // name the missing declarations, for lane-less and pinned jobs alike.
+    const { org: bare } = initOrg({ member: 'ada', machine: 'ada-mac', lanes: [] }, join(tmp(), 'org.toml'));
+    const p = planOrg(bare, [], null, [{ id: 'any' }, { id: 'pinned', lane: 'claude' }], now);
+    expect(p.budgets).toEqual([]);
+    expect(p.held).toEqual([]);
+    expect(p.assignments).toEqual([]);
+    expect(p.unassigned).toEqual([
+      { job: 'any', reason: 'no lanes declared in org.toml' },
+      { job: 'pinned', reason: 'no lanes declared in org.toml' },
+    ]);
+  });
   it('a lane-less job names every opted-in member/lane that lacks an implementer', () => {
     const { org: fresh } = initOrg({ member: 'ada', machine: 'ada-mac',
       lanes: [{ lane: 'claude', share: 100 }, { lane: 'codex', share: 50 }] }, join(tmp(), 'org.toml'));
@@ -465,6 +481,25 @@ describe('cmdOrg', () => {
     vi.unstubAllEnvs();
   });
 
+  it('join names a dropped lane once, not again under the open-lane note', async () => {
+    const home = tmp(); vi.stubEnv('ASHLR_HOME', home); vi.stubEnv('HOME', home);
+    const logs: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((s) => { logs.push(String(s)); });
+    const file = 'docs/examples/org.toml';
+    const base = ['join', '--file', file, '--member', 'mason-wyatt', '--machine', 'mason-mac'];
+    // Opt into both declared lanes, then re-join naming only claude: the record
+    // drops codex-personal, which is still declared, so it is both "dropped"
+    // and "open". Text mode must announce it once — under the dropped note —
+    // while the re-join command still names it so the opt-in can be restored.
+    expect(await cmdOrg([...base, '--lane', 'claude=50', '--lane', 'codex-personal=10'])).toBe(0);
+    expect(await cmdOrg([...base, '--lane', 'claude=50'])).toBe(0);
+    const text = logs.pop()!;
+    expect(text).toContain('no longer opts in: codex-personal (was 10%)');
+    expect(text).not.toContain('Not opted in on this machine: codex-personal');
+    expect(text).toContain('phm org join --member mason-wyatt --machine mason-mac --lane claude=50 --lane codex-personal');
+    vi.unstubAllEnvs();
+  });
+
   it('join names the declared lanes the record has not opted into', async () => {
     const home = tmp(); vi.stubEnv('ASHLR_HOME', home); vi.stubEnv('HOME', home);
     const logs: string[] = [];
@@ -550,13 +585,71 @@ describe('cmdOrg', () => {
     ].join('\n'));
     expect(await cmdOrg(['join', '--file', empty, '--member', 'ada', '--json'])).toBe(1);
     expect(JSON.parse(logs.pop()!).error.message).toContain('ada declares no machines in org.toml');
-    // Unknown member and missing --member keep naming what is actually missing.
+    // Unknown member keeps naming what is actually missing; the member-missing
+    // cases live in the next test, which checks the declared member→machine
+    // pairs and the unambiguous runnable fix they can print.
     expect(await cmdOrg(['join', '--file', file, '--member', 'ghost', '--json'])).toBe(1);
     expect(JSON.parse(logs.pop()!).error.message).toContain('Unknown member ghost');
-    expect(await cmdOrg(['join', '--file', file, '--machine', 'evan-mac', '--json'])).toBe(1);
-    expect(JSON.parse(logs.pop()!).error.message).toContain('join needs --member.');
+    vi.unstubAllEnvs();
+  });
+
+  it('join without --member names the declared member→machine pairs or hands back the runnable fix', async () => {
+    const home = tmp(); vi.stubEnv('ASHLR_HOME', home); vi.stubEnv('HOME', home);
+    const logs: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((s) => { logs.push(String(s)); });
+    const file = 'docs/examples/org.toml';
+    // The example declares three members, one machine each, and `phm org show`
+    // does not list machine ids — so the refusal prints every member→machine
+    // pair org.toml holds, the only CLI surface that reveals them.
     expect(await cmdOrg(['join', '--file', file, '--json'])).toBe(1);
-    expect(JSON.parse(logs.pop()!).error.message).toContain('join needs --member and --machine.');
+    const both = JSON.parse(logs.pop()!).error.message;
+    expect(both).toContain('join needs --member and --machine.');
+    expect(both).toContain('mason-wyatt (mason-mac)');
+    expect(both).toContain('evan-deloria (evan-mac)');
+    expect(both).toContain('mason-scofield (sco-mac)');
+    expect(both).toContain('Pass --member <id> and --machine <id>.');
+    // --machine given but --member missing: a machine id declared under exactly
+    // one member makes the command unambiguous — print it, lanes included.
+    expect(await cmdOrg(['join', '--file', file, '--machine', 'evan-mac', '--lane', 'claude=20', '--json'])).toBe(1);
+    const inferred = JSON.parse(logs.pop()!).error.message;
+    expect(inferred).toContain('join needs --member — \'evan-mac\' is declared under evan-deloria');
+    expect(inferred).toContain('run: phm org join --member evan-deloria --machine evan-mac --lane claude=20');
+    // A machine id no member declares says so instead of guessing a member.
+    expect(await cmdOrg(['join', '--file', file, '--machine', 'ghost-mac', '--json'])).toBe(1);
+    const undeclared = JSON.parse(logs.pop()!).error.message;
+    expect(undeclared).toContain('join needs --member.');
+    expect(undeclared).toContain('Machine \'ghost-mac\' is not declared under any member.');
+    expect(undeclared).toContain('mason-wyatt (mason-mac)');
+    // A machine id two members declare is ambiguous — name the pairs, no guess.
+    const shared = join(home, 'shared.toml');
+    writeFileSync(shared, [
+      'version = 1', 'leader = "ada"', '',
+      '[[members]]', 'id = "ada"', 'name = "Ada"', 'role = "founder"',
+      'machines = [{ id = "shared-mac" }]', '',
+      '[[members]]', 'id = "bea"', 'name = "Bea"', 'role = "member"',
+      'machines = [{ id = "shared-mac" }]', '',
+    ].join('\n'));
+    expect(await cmdOrg(['join', '--file', shared, '--machine', 'shared-mac', '--json'])).toBe(1);
+    const ambiguous = JSON.parse(logs.pop()!).error.message;
+    expect(ambiguous).toContain('join needs --member.');
+    expect(ambiguous).toContain('ada (shared-mac)');
+    expect(ambiguous).toContain('bea (shared-mac)');
+    expect(ambiguous).not.toContain('run: phm org join');
+    // One member on one machine makes even the bare join runnable — the same
+    // fix org.init's next field already prints.
+    const single = join(home, 'single.toml');
+    writeFileSync(single, [
+      'version = 1', 'leader = "ada"', '',
+      '[[members]]', 'id = "ada"', 'name = "Ada"', 'role = "founder"',
+      'machines = [{ id = "ada-mac" }]',
+      'contributions = [{ lane = "claude", share = 50 }]', '',
+    ].join('\n'));
+    expect(await cmdOrg(['join', '--file', single, '--lane', 'claude', '--json'])).toBe(1);
+    const only = JSON.parse(logs.pop()!).error.message;
+    expect(only).toContain('join needs --member and --machine — this org.toml declares one member on one machine');
+    expect(only).toContain('run: phm org join --member ada --machine ada-mac --lane claude');
+    // The refused joins recorded nothing.
+    expect(readJoins()).toEqual([]);
     vi.unstubAllEnvs();
   });
 
@@ -817,9 +910,16 @@ describe('cmdOrg', () => {
     expect(await cmdOrg(['show', '--file', missing, '--json'])).toBe(1);
     expect(popped()).toMatchObject({ schema: 'org.error.v1', command: 'show',
       error: { code: 'rejected', message: expect.stringContaining('No org file') } });
-    // An unreadable queue file is operational, not a refusal (exit 1, error).
-    expect(await cmdOrg(['plan', '--file', 'docs/examples/org.toml', '--queue', join(home, 'nope.json'), '--json'])).toBe(1);
-    expect(popped()).toMatchObject({ schema: 'org.error.v1', command: 'plan', error: { code: 'error' } });
+    // An unreadable queue file is operational, not a refusal (exit 1, error) —
+    // and the message names the flag the operator passed, never the raw fs
+    // error text. A missing path and a directory fail the same way.
+    for (const queue of [join(home, 'nope.json'), home]) {
+      expect(await cmdOrg(['plan', '--file', 'docs/examples/org.toml', '--queue', queue, '--json'])).toBe(1);
+      expect(popped()).toMatchObject({ schema: 'org.error.v1', command: 'plan',
+        error: { code: 'error', message: 'Could not read the --queue file.' } });
+    }
+    expect(await cmdOrg(['plan', '--file', 'docs/examples/org.toml', '--queue', join(home, 'nope.json')])).toBe(1);
+    expect(errs.join('\n')).toContain('phm org: Could not read the --queue file.');
     // Text mode is unchanged: the same failure is stderr text, stdout stays clean.
     expect(await cmdOrg(['show', '--file', missing])).toBe(1);
     expect(errs.join('\n')).toContain(`phm org: No org file at ${missing}`);

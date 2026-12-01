@@ -35,6 +35,7 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
+import { coalescedGitFetch } from '../../git-fetch.js';
 import { scrubSecrets } from '../../util/scrub.js';
 import { summarizeCheckRollup } from '../github-repo.js';
 import {
@@ -229,7 +230,11 @@ export interface PrDiffEvidence { paths: string[]; patch: string }
 export async function readPrDiff(root: string, pr: { headSha: string; baseRef: string }, run: GitRunner = defaultGitRunner): Promise<PrDiffEvidence> {
   if (!/^[0-9a-f]{40}$/.test(pr.headSha) || !/^[A-Za-z0-9._/-]{1,255}$/.test(pr.baseRef) || pr.baseRef.startsWith('-')) throw new Error('no exact head or base');
   const git = async (args: string[], maxStdoutBytes = 1024 * 1024) => {
-    const res = await run('git', [...SAFE_GIT, ...args], { cwd: root, maxStdoutBytes, timeoutMs: 120_000 });
+    const opts = { cwd: root, maxStdoutBytes, timeoutMs: 120_000 };
+    // The Checks API and supervisor can refresh this same base concurrently.
+    const res = args[0] === 'fetch'
+      ? await coalescedGitFetch(run, [...SAFE_GIT, ...args], opts)
+      : await run('git', [...SAFE_GIT, ...args], opts);
     if (res.code !== 0) throw new Error(`git ${args[0]} failed`);
     return res.stdout;
   };

@@ -21,11 +21,27 @@ const HELD_WORDS: Record<string, string> = {
   'host-slots-exhausted': 'host job slots exhausted',
 };
 
-/** The note for a registered-but-not-ready join, or undefined when ready. */
-export function poolJoinReadinessNote(lanes: readonly string[], capacity: NodeCapacity): string | undefined {
+/** The note for a registered-but-not-ready join, or undefined when ready.
+ * `options.installedClis` names the community agent CLIs file-presence found
+ * on this machine (the same probe the standalone join's `installedClis`
+ * reply runs): a member whose only agent tools are aider, gemini or the
+ * other measured harnesses still has a way onto the pool — an explicit join
+ * advertises exactly the caps it names — so the empty-lanes note names them
+ * and prints that command instead of leaving "sign in to codex or claude"
+ * as the only offered fix. `options.nodeId` fills the command's required
+ * --node; without it the command keeps the <id> placeholder. */
+export function poolJoinReadinessNote(lanes: readonly string[], capacity: NodeCapacity,
+  options?: { installedClis?: readonly string[]; nodeId?: string }): string | undefined {
   const notes: string[] = [];
   if (lanes.length === 0) {
-    notes.push('No codex or claude sign-in and no enabled local model lane was detected on this machine, so the join advertised no capabilities. Sign in to a provider CLI or configure a local model lane, then re-run: phm node join --json');
+    const clis = options?.installedClis ?? [];
+    const installed = clis.length === 0 ? ''
+      : ` Agent CLIs installed on this machine that --caps can advertise: ${clis.join(', ')} — installed is not signed in, so each CLI still needs its own login.`;
+    const node = options?.nodeId ?? '<id>';
+    const caps = clis.length === 0 ? '<cap[,cap]>' : clis.join(',');
+    notes.push(`No codex or claude sign-in and no enabled local model lane was detected on this machine, so the join advertised no capabilities.${installed} ` +
+      `An explicit join can advertise any capability name instead: phm node join --node ${node} --caps ${caps} --slots ${capacity.slots} --json. ` +
+      'Sign in to a provider CLI or configure a local model lane, then re-run: phm node join --json');
   }
   if (capacity.held !== null) {
     notes.push(`This machine's capacity is held (${HELD_WORDS[capacity.held] ?? capacity.held}), so it takes no work until the hold clears. Re-check with: phm node measure`);

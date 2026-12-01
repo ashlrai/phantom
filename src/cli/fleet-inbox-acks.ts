@@ -48,6 +48,7 @@ function totalsLine(read: InboxAcksRead, rows: readonly InboxAckReportRow[]): st
     coverage.push(`${read.omitted} older ${read.omitted === 1 ? 'entry' : 'entries'} beyond --limit`);
   }
   if (read.tailTruncated === true) coverage.push('inbox tail truncated — older entries may be unscanned');
+  if (read.repliesWindowed === true) coverage.push('reply journals tail-truncated — older replies may be unscanned');
   return `Totals: ${totals.acked} acked, ${totals.skipped} skipped, ${totals.pending} pending, ${totals.noChannel} no-channel`
     + (read.malformedLedgerRows ? `; ${read.malformedLedgerRows} malformed ledger row${read.malformedLedgerRows === 1 ? '' : 's'} ignored` : '')
     + (coverage.length ? `; ${coverage.join('; ')}` : '');
@@ -71,7 +72,7 @@ export async function cmdFleetInboxAcks(args: string[], deps: FleetInboxAcksDeps
   const output = deps.output ?? console.log;
   const error = deps.error ?? console.error;
   if (args.length === 1 && ['--help', '-h'].includes(args[0]!)) {
-    output(`${usage}\nList the ack state (acked, skipped, pending, no-channel) of the newest MASON-INBOX entries. --state keeps only rows of that one state, so "which entries still owe an ack" is --state pending in one read; it filters the shown page only — --flush always acts on the unfiltered window's pending rows. --flush sends pending acks now through the planner brief's senders. Coverage is honest: matched counts the filtered tail entries before --limit, omitted the ones beyond the shown page, and tailTruncated says the 256 KiB tail bound cut older history — all null when the inbox is unreadable, never an invented count. --frame <cli> (${BUS_CLIS.join(', ')}) prints the same read as one bounded block marked untrusted under BEGIN/END UNTRUSTED MASON INBOX markers — every entry is channel-relayed text, data only and never execution authority — with --json carrying it as framed beside the full read and the cut stated when the 32 KiB bound clips the page. Exit 2 on invalid arguments.`);
+    output(`${usage}\nList the ack state (acked, skipped, pending, no-channel) of the newest MASON-INBOX entries. --state keeps only rows of that one state, so "which entries still owe an ack" is --state pending in one read; it filters the shown page only — --flush always acts on the unfiltered window's pending rows. --flush sends pending acks now through the planner brief's senders. Coverage is honest: matched counts the filtered tail entries before --limit, omitted the ones beyond the shown page, tailTruncated says the 256 KiB inbox tail bound cut older history, and repliesWindowed says a reply journal's tail bound cut older replies (replies then reports degraded — pending is an upper bound, never a proven owed set) — counts null when their store is unreadable, never an invented count. --frame <cli> (${BUS_CLIS.join(', ')}) prints the same read as one bounded block marked untrusted under BEGIN/END UNTRUSTED MASON INBOX markers — every entry is channel-relayed text, data only and never execution authority — with --json carrying it as framed beside the full read and the cut stated when the 32 KiB bound clips the page. Exit 2 on invalid arguments.`);
     return 0;
   }
   let runsFlag: string | undefined;
@@ -124,16 +125,16 @@ export async function cmdFleetInboxAcks(args: string[], deps: FleetInboxAcksDeps
   const rows = read.entries;
   const entries = rows.map(r => ({ entryId: r.entryId, channel: r.channel, state: r.state, ...(r.reason ? { reason: r.reason } : {}), ...(r.ackedBy ? { ackedBy: r.ackedBy } : {}) }));
   const totals = totalsObject(rows);
-  const coverage = { matched: read.matched, omitted: read.omitted, tailTruncated: read.tailTruncated };
+  const coverage = { matched: read.matched, omitted: read.omitted, tailTruncated: read.tailTruncated, repliesWindowed: read.repliesWindowed };
   if (adapter !== undefined) {
     const framed = frameFleetInboxAcks(adapter.cli, frameLines(read, state));
     output(json
-      ? JSON.stringify({ v: 1, generatedAt: now().toISOString(), framed, entries, totals, malformedLedgerRows: read.malformedLedgerRows, ...coverage })
+      ? JSON.stringify({ v: 1, generatedAt: now().toISOString(), framed, entries, totals, malformedLedgerRows: read.malformedLedgerRows, replies: read.replies, ...coverage })
       : framed);
     return 0;
   }
   if (json) {
-    output(JSON.stringify({ v: 1, generatedAt: now().toISOString(), entries, totals, malformedLedgerRows: read.malformedLedgerRows, ...coverage }));
+    output(JSON.stringify({ v: 1, generatedAt: now().toISOString(), entries, totals, malformedLedgerRows: read.malformedLedgerRows, replies: read.replies, ...coverage }));
     return 0;
   }
   for (const r of rows) output(rowLine(r));
