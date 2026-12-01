@@ -5402,12 +5402,50 @@ describe('workBoard section', () => {
     expect(board({ ...options, job: 'J-1' })).toMatchObject({ matched: 0, items: [] });
     expect(board({ ...options, inReplyTo: 'w-one' })).toMatchObject({ matched: 0, items: [] });
 
-    // priority/bodyKind/result/thread leave the section whole.
-    expect(board({ ...options, priority: 'P0' }).matched).toBe(4);
-    expect(board({ ...options, bodyKind: 'note' }).matched).toBe(4);
-    expect(board({ ...options, result: 'complete' }).matched).toBe(4);
+    // priority/bodyKind/result narrow through the board read's own
+    // envelope filters — every fixture is a P2 kind:'work' request with
+    // no work.result outcome — while thread still leaves the section
+    // whole (the board read exposes no v2 thread-label filter).
+    expect(board({ ...options, priority: 'P0' }).matched).toBe(0);
+    expect(board({ ...options, priority: 'P2' }).matched).toBe(4);
+    expect(board({ ...options, bodyKind: 'note' }).matched).toBe(0);
+    expect(board({ ...options, bodyKind: 'work' }).matched).toBe(4);
+    expect(board({ ...options, result: 'complete' }).matched).toBe(0);
+    expect(board({ ...options, result: 'failed' }).matched).toBe(0);
     expect(board({ ...options, thread: 't-1' }).matched).toBe(4);
   });
+
+  it('filters inside the board read so a match beyond the unfiltered window still lists', () => {
+    const options = setup();
+    register(options, 'atlas', 'nova');
+    // One P0 request addressed to atlas, then enough newer P2 requests to
+    // push it past the board read's newest-100 window — under the old
+    // unfiltered read it could never list; the filtered read keeps it.
+    postClaimable(options, 'w-p0', { priority: 'P0' });
+    for (let i = 0; i < 100; i += 1) postClaimable(options, `w-fill-${i}`);
+
+    // The unfiltered section lists only the newest-100 window — all P2 —
+    // so w-p0 is provably outside it before any filter applies.
+    const whole = board(options);
+    expect(whole.matched).toBe(100);
+    expect(whole.items.some(item => item.id === 'w-p0')).toBe(false);
+
+    // The band filter reaches the board read itself: w-p0 is the only P0
+    // request on the bus, so it lists even though the unfiltered window
+    // never reached it — the same filtered read `phm fleet work-board
+    // --priority` serves.
+    const urgent = board({ ...options, priority: 'P0' });
+    expect(urgent.matched).toBe(1);
+    expect(urgent.items.map(item => item.id)).toEqual(['w-p0']);
+    expect(urgent.items[0]).toMatchObject({ state: 'RECEIVED', roles: ['addressed'] });
+
+    // The same holds for the other envelope filters the read owns: every
+    // fixture is a kind:'work' request reporting no work.result outcome,
+    // so composing either with the P0 band empties the match — proof the
+    // read applied them, since no client-side check remains.
+    expect(board({ ...options, priority: 'P0', bodyKind: 'note' }).matched).toBe(0);
+    expect(board({ ...options, priority: 'P0', result: 'failed' }).matched).toBe(0);
+  }, 20_000);
 
   it('renders the work-board section in the human digest', () => {
     const options = setup();

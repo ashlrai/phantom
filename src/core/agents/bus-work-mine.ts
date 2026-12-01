@@ -222,11 +222,13 @@ export interface BusWorkMineOptions {
    * a claim with no resolved message (a scope-key claim, an unresolvable or
    * unreadable-message lease) names no provable band and never lists, the
    * same "unknown stays out" rule the job filter applies. `jobs`,
-   * `announced`, the three thread sections, `board`, `workBoard`,
-   * `channels`,
+   * `announced`, the three thread sections, `board`, `channels`,
    * `sessions`, `seats` and `coordination`
    * carry no per-item band in their projections and stay unfiltered, like
-   * `channels` does under every filter. Every section's count stays the
+   * `channels` does under every filter, while `workBoard` keeps requests
+   * whose envelope reports that band — the same `envelope.priority`
+   * equality the board read's own `--priority` applies inside its bounded
+   * scan. Every section's count stays the
    * filtered total, never the unfiltered one. */
   priority?: BusPriority;
   /** Keep only pending items provably addressed to `group:<name>:*` of one
@@ -456,7 +458,10 @@ export interface BusWorkMineOptions {
    * `work.post` announcement so `work.post` keeps them all,
    * `work.status` keeps jobs a status receipt has moved, `work.result`
    * keeps jobs a result receipt cites, and any other kind is an honest
-   * empty match — and `board`, `workBoard`, `channels`, `sessions`,
+   * empty match — `workBoard` keeps requests whose body the
+   * `busBodyKind` rule accepts — the same own-field match the board
+   * read's `--body-kind` applies inside its bounded scan — and `board`,
+   * `channels`, `sessions`,
    * `seats` and
    * `coordination` carry no
    * per-item
@@ -494,14 +499,18 @@ export interface BusWorkMineOptions {
    * receipt reporting that outcome, the same whole-thread member match
    * `agents conversations --result` applies — `deadLetters` comes back
    * honestly empty, a transport envelope's protocol-v1 bus body never
-   * being a `work.result`. `board`, `workBoard`, `channels`, `sessions`,
+   * being a `work.result`. `workBoard` keeps requests whose body is a
+   * `work.result` reporting it — the same `busBodyResultOutcome`
+   * own-field match the board read's `--result` applies inside its
+   * bounded scan, decided on the request envelope's body (the item's
+   * own `result` field stays the classifier's verified-proof or
+   * blocked-dependency evidence, never a wire outcome citation) — while
+   * `board`, `channels`, `sessions`,
    * `seats` and `coordination`
    * carry no per-item
    * result
    * evidence the digest can prove — board post bodies are
-   * `{threadId, text}` records, work-board `result` fields are the
-   * classifier's verified-proof or blocked-dependency evidence, never a
-   * wire `work.result` outcome citation, session checkpoints keep no
+   * `{threadId, text}` records, session checkpoints keep no
    * retained
    * envelope body, seat handoff records keep no
    * per-record body and coordination ledger records keep no bus-envelope
@@ -3497,9 +3506,10 @@ function workBoardContainsText(item: WorkBoardItem): string {
  * receipt denotes the agent under the same scope. An item matching no
  * role never lists, so the section answers "which board requests involve
  * me" without a fleet-wide read. The board read is one bounded
- * newest-`WORK_BOARD_MAX_LIMIT` request scan — `matched` counts
- * involving pending items inside that read before the display cap and
- * `truncated` marks the board's own cap or the display cap cutting more.
+ * newest-`WORK_BOARD_MAX_LIMIT` scan of the filtered request set —
+ * `matched` counts involving pending items inside that read before the
+ * display cap and `truncated` marks the board's own cap or the display
+ * cap cutting more.
  * `job`/`inReplyTo` come back honestly empty (a request envelope carries
  * no provable job citation the board exposes and, by the board's own
  * request rule, no in-reply-to citation); `contains` matches the
@@ -3510,9 +3520,18 @@ function workBoardContainsText(item: WorkBoardItem): string {
  * `groupAddressTopicOf` verdict every other section applies — a board
  * item naming no provable `to` never lists; `from`/`excludeFrom` match
  * the request's `from` label with an unprovable `from` never listing;
- * `id` keeps the request whose envelope id equals the value;
- * `priority`/`bodyKind`/`result`/`thread` leave the section whole. An
- * unreadable inbox scan reports `unavailable`, never an empty board.
+ * `id` keeps the request whose envelope id equals the value; `with`
+ * keeps the exchange the agent and one peer name; and `priority`/
+ * `bodyKind`/`result` keep requests whose envelope reports that band,
+ * body discriminator or `work.result` outcome — the same own-field
+ * rules `phm fleet work-board --priority`/`--body-kind`/`--result`
+ * apply. Every one of those filters reaches the board read itself, so
+ * its window is drawn from the filtered set — a matching request
+ * crowded out of the unfiltered top-100 by newer non-matching rows
+ * still lists, the same filtered read the fleet board's own flags
+ * serve. `thread` leaves the section whole — the board read exposes no
+ * v2 thread-label filter. An unreadable inbox scan reports
+ * `unavailable`, never an empty board.
  */
 function workBoardSection(agent: string, identity: AgentIdentity | undefined,
   options: BusWorkMineOptions, nowMs: number, contains: string | undefined,
@@ -3521,7 +3540,31 @@ function workBoardSection(agent: string, identity: AgentIdentity | undefined,
   const unavailable: BusWorkMineWorkBoard = { status: 'unavailable', reason: 'work-board-unreadable' };
   let board: WorkBoardResult;
   try {
-    board = listWorkBoard({ root: options.root ?? join(ashlrHome(), 'fleet'), now: nowMs, limit: WORK_BOARD_MAX_LIMIT });
+    // Every filter the board read itself supports goes in before its
+    // newest-`WORK_BOARD_MAX_LIMIT` window closes: a matching request
+    // crowded out of the unfiltered top-100 by newer non-matching rows
+    // would be invisible to every client-side check below, while `phm
+    // fleet work-board --priority` — which filters before the cap — still
+    // shows it, so the digest and the board read must agree on the
+    // filtered set, not just on each item's verdict. `with` pairs with
+    // `to: agent` exactly as the fleet board's own --with/--to exchange
+    // read does; `contains` stays client-side (its haystack is the
+    // item's projected text, not the envelope body the read's own
+    // contains matches), `job`/`inReplyTo` stay honestly empty below,
+    // `thread` has no board-read counterpart, and the pending-state and
+    // role checks remain the section's own.
+    board = listWorkBoard({ root: options.root ?? join(ashlrHome(), 'fleet'), now: nowMs, limit: WORK_BOARD_MAX_LIMIT,
+      ...(sinceMs === undefined ? {} : { since: sinceMs }),
+      ...(beforeMs === undefined ? {} : { before: beforeMs }),
+      ...(options.channel === undefined ? {} : { channel: options.channel }),
+      ...(options.topic === undefined ? {} : { topic: options.topic }),
+      ...(options.id === undefined ? {} : { id: options.id }),
+      ...(options.from === undefined ? {} : { from: options.from }),
+      ...(options.excludeFrom === undefined ? {} : { excludeFrom: options.excludeFrom }),
+      ...(options.priority === undefined ? {} : { priority: options.priority }),
+      ...(options.bodyKind === undefined ? {} : { bodyKind: options.bodyKind }),
+      ...(options.result === undefined ? {} : { result: options.result }),
+      ...(options.with === undefined ? {} : { to: agent, with: options.with }) });
   } catch { return unavailable; }
   if (board.inbox !== 'ok') return unavailable;
   const honesty = {
