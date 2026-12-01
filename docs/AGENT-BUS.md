@@ -1211,7 +1211,8 @@ still reach a CLI's next turn as untrusted data. It is a CLI-only
 rendering, so `fleet_agent_wakes` takes no `frame` argument.
 
 `phm agents bus hops [--from <agent>] [--to <agent>] [--exclude-from
-<agent>] [--id <id>] [--limit <1-50>]` reads the bus hop log — the
+<agent>] [--with <agent>] [--id <id>] [--channel <name>] [--topic
+<topic>] [--limit <1-50>]` reads the bus hop log — the
 bounded tail of send-attempt rows every wake-enabled `dm`, `post`,
 `channel post`, `handoff`, `wake`, work post and channel-mirror send
 appends — the same projection `fleet_bus_hops` serves through the same
@@ -1221,13 +1222,24 @@ reports the message `id`, the `from`/`to` routing labels and the
 nullable `inputTokens`/`outputTokens` subtotals the send recorded — a
 hop is a recorded send attempt, never a body, a delivery verdict or
 proof the receiver saw anything, and a send that recorded no usage
-reports `null`, never an invented zero. `--from`, `--to` and
-`--exclude-from` resolve through the same `agentRefAddressMatcher`
-identity-label rule `inbox --from` applies — a handle, `agent:<handle>`,
-stable id or alias matches every label of that identity, an unresolvable
-ref keeps exact-label matching, and the registry is only read when one
-of those filters is present — while `--id` keeps only the hop whose
-message id is strictly equal, never a substring. `matched` counts every
+reports `null`, never an invented zero. `--from`, `--to`,
+`--exclude-from` and `--with` resolve through the same
+`agentRefAddressMatcher` identity-label rule `inbox --from` applies — a
+handle, `agent:<handle>`, stable id or alias matches every label of that
+identity, an unresolvable ref keeps exact-label matching, and the
+registry is only read when one of those filters is present — while
+`--with` keeps only the peer→`to` leg of the named exchange (the hop's
+`from` must satisfy the peer's labels while `--to` keeps its own
+predicate, composing with `--from`/`--exclude-from` like every other
+sender filter) and requires `--to`, the same refusal
+`fleet bus-hops --with` applies: with no addressed recipient there is no
+exchange for the pairwise rule to bind. `--channel` keeps only hops
+addressed to `group:<name>:*` and `--topic` only hops whose `to` parses
+to that exact topic component — the same raw-label room/topic match
+`fleet bus-hops` and every bus read's channel/topic filters apply,
+decided on the routing label with no registry dependence and validated
+by the strict channel-name grammar — while `--id` keeps only the hop
+whose message id is strictly equal, never a substring. `matched` counts every
 hop the bounded tail accepted before the page slice and `truncated`
 reports the honest cut — older bytes or further matches beyond the
 window or the `--limit` page — so a capped list is never passed off as

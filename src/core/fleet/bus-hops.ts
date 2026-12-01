@@ -30,11 +30,10 @@
  * a truncated slice off as the whole match set.
  */
 import { join } from 'node:path';
-import { BUS_HOPLOG_TAIL_MAX_ROWS, readBusHoplogTail } from './bus-hoplog.js';
+import { BUS_HOPLOG_TAIL_MAX_ROWS, busHopsFilter, busHopsFiltersNeedRegistry, readBusHoplogTail } from './bus-hoplog.js';
 import { summarizeBusHops } from './bus-hop-summary.js';
 import { validateBusEnvelope } from './bus-envelope.js';
-import { groupAddressTopicOf } from './bus-group.js';
-import { agentChannelNameSchema, agentRefAddressMatcher, readAgentRegistry } from '../agents/bus-identity.js';
+import { agentChannelNameSchema, readAgentRegistry } from '../agents/bus-identity.js';
 
 export const BUS_HOPS_LIMIT_MAX = 50;
 
@@ -170,32 +169,11 @@ export function readBusHops(input: BusHopsArgs = {}, options: BusHopsReadOptions
       returnedHops: null, skippedRows: null, truncated: null,
     };
   }
-  const registryRead = input.from === undefined && input.to === undefined && input.excludeFrom === undefined && input.with === undefined
-    ? undefined : readAgentRegistry(options.root === undefined ? {} : { root: options.root });
+  const registryRead = busHopsFiltersNeedRegistry(input)
+    ? readAgentRegistry(options.root === undefined ? {} : { root: options.root })
+    : undefined;
   const registry = registryRead?.status === 'ok' ? registryRead.registry : undefined;
-  const from = input.from === undefined ? undefined : agentRefAddressMatcher(input.from, registry);
-  const to = input.to === undefined ? undefined : agentRefAddressMatcher(input.to, registry);
-  const excludeFrom = input.excludeFrom === undefined ? undefined : agentRefAddressMatcher(input.excludeFrom, registry);
-  // `with` keeps only the peer→`to` leg of the named exchange — the same
-  // pairwise rule `fleet bus-follow --with` and `phm fleet edges --with`
-  // apply: the hop's `to` must satisfy the `to` ref's labels (the `to`
-  // conjunct below, guaranteed defined whenever `with` is by the guard
-  // above) and its `from` the `with` peer's registered labels.
-  const withPeer = input.with === undefined ? undefined : agentRefAddressMatcher(input.with, registry);
-  // The room and topic filters decide on the hop's own `to` routing label —
-  // the same raw-prefix and groupAddressTopicOf matches every bus read's
-  // channel/topic filters apply — so they need no registry and never widen
-  // on unknown identity state: an agent address, a bare `group:<room>` or a
-  // malformed group label simply never matches.
-  const channelPrefix = input.channel === undefined ? undefined : `group:${input.channel}:`;
-  const matchedHops = tail.hops.filter(hop =>
-    (from === undefined || from(hop.from)) &&
-    (to === undefined || to(hop.to)) &&
-    (excludeFrom === undefined || !excludeFrom(hop.from)) &&
-    (withPeer === undefined || withPeer(hop.from)) &&
-    (input.id === undefined || hop.id === input.id) &&
-    (channelPrefix === undefined || hop.to.startsWith(channelPrefix)) &&
-    (input.topic === undefined || groupAddressTopicOf(hop.to) === input.topic));
+  const matchedHops = tail.hops.filter(busHopsFilter(input, registry));
   const page = matchedHops.slice(-limit);
   const hops = page.map(hop => ({
     id: hop.id, from: hop.from, to: hop.to,

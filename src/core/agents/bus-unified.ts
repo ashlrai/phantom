@@ -23,7 +23,7 @@ import { appendBusInbox, scanBusInbox, BUS_INBOX_MAX_READ,
 import { BUS_PRIORITIES, isClaimableWork, type BusEnvelope, type BusPriority } from '../fleet/bus-envelope.js';
 import { GROUP_PRESENCE_TTL_MS, groupAddress, groupAddressTopicOf, groupChannelPresence, isGroupPresenceBody,
   type GroupChannelPresenceMember, type GroupChannelPresenceTopic } from '../fleet/bus-group.js';
-import { BUS_HOPLOG_TAIL_MAX_ROWS, readBusHoplogTail } from '../fleet/bus-hoplog.js';
+import { BUS_HOPLOG_TAIL_MAX_ROWS, busHopsFilter, busHopsFiltersNeedRegistry, readBusHoplogTail } from '../fleet/bus-hoplog.js';
 import { summarizeBusHops, type BusHopSummary } from '../fleet/bus-hop-summary.js';
 import { isWorkerHandoffBody } from '../fleet/handoff-body.js';
 import { inspectBusWorkClaims } from '../fleet/bus-work-claims.js';
@@ -2828,10 +2828,16 @@ export interface AgentBusHopsFilters {
   to?: string;
   /** Sender ref to drop under the same identity-label rule, inverted — it composes with `from` so a sender both included and excluded matches nothing. */
   excludeFrom?: string;
+  /** Peer ref in the `to`↔peer exchange — requires `to`; keeps only the peer→`to` leg, the hop's `from` matching the peer's labels, composing with `from`/`excludeFrom` like every other sender filter — the same `fleet bus-hops --with` rule. */
+  with?: string;
   /** Keep only the hop whose message id is strictly equal to this value — never a substring. */
   id?: string;
   /** Newest matching hops to return, oldest first; default 20, bounded by AGENT_BUS_HOPS_MAX_LIMIT. */
   limit?: number;
+  /** Keep only hops addressed to `group:<name>:*` — the room's whole traffic under every topic, the same raw `to`-prefix rule every bus read's `channel` filter applies; decided on the routing label with no registry dependence. */
+  channel?: string;
+  /** Keep only hops addressed to a well-formed `group:<room>:<topic>` label carrying this exact topic component — the same `groupAddressTopicOf` match every bus read's `topic` filter applies, composing with `channel` into one room AND one topic. */
+  topic?: string;
 }
 
 /**
@@ -2883,17 +2889,27 @@ export type AgentBusHopsResult =
  * wake-enabled `dm`, `post`, `channel post`, `handoff`, `wake`, work post and
  * channel-mirror send appends one — carrying message id, sender and
  * recipient routing labels plus nullable token counts: it is never a body,
- * a delivery verdict or proof the receiver saw anything. `from`, `to` and
- * `excludeFrom` resolve through `agentRefAddressMatcher` exactly like
- * `fleet_bus_hops` — a handle, `agent:<handle>`, stable id or alias matches
- * every label of that identity, and an unresolvable ref or unreadable
- * registry keeps exact-label matching, so unknown identity state never
- * widens the read; the registry is only read when one of those filters is
- * present. `id` is the strict own-id match on the hop's message id.
- * Hops carry no timestamp, priority or body fields, so no time, band,
- * thread, job or text filter can honestly apply — the read is the bounded
- * newest tail, `matched` the filter hits inside it and `truncated` the
- * honest cut beyond it. A verified-missing log answers `ok` with
+ * a delivery verdict or proof the receiver saw anything. `from`, `to`,
+ * `excludeFrom` and `with` resolve through `agentRefAddressMatcher` exactly
+ * like `fleet_bus_hops` — a handle, `agent:<handle>`, stable id or alias
+ * matches every label of that identity, and an unresolvable ref or
+ * unreadable registry keeps exact-label matching, so unknown identity state
+ * never widens the read; the registry is only read when one of those
+ * filters is present. `with` keeps only the peer→`to` leg of the named
+ * exchange — the hop's `from` must satisfy the peer's labels while `to`
+ * keeps its own predicate, composing with `from`/`excludeFrom` like every
+ * other sender filter — and requires `to`, the same refusal
+ * `fleet bus-hops --with` applies, since with no addressed recipient there
+ * is no exchange for the pairwise rule to bind. `channel` keeps only hops
+ * addressed to `group:<name>:*` and `topic` only hops whose `to` parses to
+ * that exact topic component — the same raw-label room/topic match every
+ * bus read's `channel`/`topic` filters apply, decided with no registry
+ * dependence and validated by the strict channel-name grammar. `id` is
+ * the strict own-id match on the hop's message id. Hops carry no
+ * timestamp, priority or body fields, so no time, band, thread, job or
+ * text filter can honestly apply — the read is the bounded newest tail,
+ * `matched` the filter hits inside it and `truncated` the honest cut
+ * beyond it. A verified-missing log answers `ok` with
  * `source:'missing'` and real zeros; an unreadable one is `unavailable`,
  * never an empty page passed off as "no hops".
  */
@@ -2903,9 +2919,26 @@ export function readAgentBusHops(filters: AgentBusHopsFilters = {}, options: Uni
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > AGENT_BUS_HOPS_MAX_LIMIT) {
     return { status: 'invalid', reason: `limit must be an integer from 1 to ${AGENT_BUS_HOPS_MAX_LIMIT}.` };
   }
-  const badLabel = (['from', 'to', 'excludeFrom', 'id'] as const)
+  const badLabel = (['from', 'to', 'excludeFrom', 'with', 'id'] as const)
     .find(key => filters[key] !== undefined && (typeof filters[key] !== 'string' || !HOPS_LABEL.test(filters[key]!)));
   if (badLabel !== undefined) return { status: 'invalid', reason: `Invalid ${badLabel} filter.` };
+  // `with` names the peer half of the `to`↔peer exchange; with no `to`
+  // there is no addressed recipient for the pairwise rule to bind — the
+  // same refusal `fleet bus-hops --with` and every other bus `--with`
+  // surface applies before any store read.
+  if (filters.with !== undefined && filters.to === undefined) {
+    return { status: 'invalid', reason: 'with requires to.' };
+  }
+  // The same strict channel-name grammar every bus read's `--channel` and
+  // `--topic` validates; matching itself is the shared `busHopsFilter`
+  // room/topic rule, so a malformed value is a usage error, never a
+  // guessed match.
+  for (const key of ['channel', 'topic'] as const) {
+    const value = filters[key];
+    if (value !== undefined && (typeof value !== 'string' || !agentChannelNameSchema.safeParse(value).success)) {
+      return { status: 'invalid', reason: `Invalid ${key} filter.` };
+    }
+  }
   let tail: ReturnType<typeof readBusHoplogTail>;
   try { tail = readBusHoplogTail(BUS_HOPLOG_TAIL_MAX_ROWS, hoplogFile(options)); }
   catch { return { status: 'unavailable', reason: 'Bus hop log is unreadable.' }; }
@@ -2918,18 +2951,11 @@ export function readAgentBusHops(filters: AgentBusHopsFilters = {}, options: Uni
   // unreadable one degrades every ref matcher to exact-label matching rather
   // than failing the read, the same rule `fleet_bus_hops` keeps.
   let registry: AgentRegistry | undefined;
-  if (filters.from !== undefined || filters.to !== undefined || filters.excludeFrom !== undefined) {
+  if (busHopsFiltersNeedRegistry(filters)) {
     const read = readAgentRegistry(options);
     registry = read.status === 'ok' ? read.registry : undefined;
   }
-  const from = filters.from === undefined ? undefined : agentRefAddressMatcher(filters.from, registry);
-  const to = filters.to === undefined ? undefined : agentRefAddressMatcher(filters.to, registry);
-  const excludeFrom = filters.excludeFrom === undefined ? undefined : agentRefAddressMatcher(filters.excludeFrom, registry);
-  const matchedHops = tail.hops.filter(hop =>
-    (from === undefined || from(hop.from)) &&
-    (to === undefined || to(hop.to)) &&
-    (excludeFrom === undefined || !excludeFrom(hop.from)) &&
-    (filters.id === undefined || hop.id === filters.id));
+  const matchedHops = tail.hops.filter(busHopsFilter(filters, registry));
   const page = matchedHops.slice(-limit);
   return { status: 'ok', source: 'available',
     hops: page.map(hop => ({ id: hop.id, from: hop.from, to: hop.to,

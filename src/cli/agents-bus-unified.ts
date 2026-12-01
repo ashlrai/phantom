@@ -55,7 +55,7 @@ ashlr agents bus wake --to <agent> --reason <text> [--job <id>] [--from <agent>]
 ashlr agents bus inbox [<agent>] [--after <cursor>] [--limit <1..100>] [--thread <t>] [--from <agent>] [--exclude-from <agent>] [--with <agent>] [--priority P0..P3] [--kind dm|channel|handoff|legacy] [--job <id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--channel <name>] [--topic <topic>] [--contains <text>] [--in-reply-to <id>] [--id <id>] [--body-kind <kind>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--matched] [--frame <cli>]
 ashlr agents bus follow [<agent>] [--after <cursor>] --duration-ms <1..3600000> [--interval-ms <100..60000>] [--thread <t>] [--from <agent>] [--exclude-from <agent>] [--with <agent>] [--priority P0..P3] [--kind dm|channel|handoff|legacy] [--job <id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--channel <name>] [--topic <topic>] [--contains <text>] [--in-reply-to <id>] [--id <id>] [--body-kind <kind>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] --json
 ashlr agents bus wakes [<agent>] [--all] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--job <id>] [--from <agent>] [--exclude-from <agent>] [--to <ref>] [--with <agent>] [--priority P0..P3] [--channel <name>] [--topic <topic>] [--contains <text>] [--thread <t>] [--in-reply-to <id>] [--id <id>] [--body-kind <kind>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--referent <resolved|unresolved>] [--frame <cli>]
-ashlr agents bus hops [--from <agent>] [--to <agent>] [--exclude-from <agent>] [--id <id>] [--limit <1-${AGENT_BUS_HOPS_MAX_LIMIT}>]
+ashlr agents bus hops [--from <agent>] [--to <agent>] [--exclude-from <agent>] [--with <agent>] [--id <id>] [--channel <name>] [--topic <topic>] [--limit <1-${AGENT_BUS_HOPS_MAX_LIMIT}>]
 ashlr agents bus dead-letters [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--priority P0..P3] [--id <id>] [--reason <${BUS_DEAD_LETTER_REASONS.join('|')}>] [--from <agent>] [--exclude-from <agent>] [--to <agent>] [--with <agent>] [--channel <name>] [--topic <topic>] [--body-kind <kind>] [--limit <1-100>] [--frame <cli>]
 ashlr agents bus show <id> [--frame <cli>]
 ashlr agents bus thread <id> [--to <ref>] [--from <ref>] [--exclude-from <ref>] [--with <ref>] [--channel <name>] [--topic <topic>] [--job <id>] [--priority P0..P3] [--thread <t>] [--in-reply-to <id>] [--body-kind <kind>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--limit <1-${BUS_THREAD_READ_LIMIT_MAX}>] [--frame <cli>]
@@ -943,10 +943,12 @@ CLI on the self view; an unresolvable ref reports unknown, a malformed one
 invalid, an unreadable registry unavailable and a missing PHM_AGENT_ID
 unset — never a guessed identity. hops reads the bounded hop log tail
 every wake-enabled send appends — the same projection fleet_bus_hops
-serves — newest matches oldest-first under --from/--to/--exclude-from
-identity-label filters, --id's exact message-id match and --limit paging;
-a hop carries routing ids and token subtotals only, never a body, so no
-time, thread, job or text filter can honestly apply. --frame <cli> on the registry reads —
+serves — newest matches oldest-first under --from/--to/--exclude-from/--with
+identity-label filters (with requires --to and keeps only the peer→to
+leg), --id's exact message-id match, --channel/--topic's raw routing-label
+room/topic match and --limit paging; a hop carries routing ids and token
+subtotals only, never a body, so no time, thread, job or text filter can
+honestly apply. --frame <cli> on the registry reads —
 id list, id show and channel list — prints the same lines as one bounded
 block marked untrusted: id list and id show under BEGIN/END UNTRUSTED
 AGENT BUS IDENTITIES markers, channel list under BEGIN/END UNTRUSTED
@@ -1701,7 +1703,8 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
     if (verb === 'hops') {
       noExtra(1);
       const result = readAgentBusHops({ from: one('--from'), to: one('--to'),
-        excludeFrom: one('--exclude-from'), id: one('--id'),
+        excludeFrom: one('--exclude-from'), with: one('--with'), id: one('--id'),
+        channel: one('--channel'), topic: one('--topic'),
         limit: integer(one('--limit'), '--limit') }, options);
       if (result.status !== 'ok') {
         out(json ? JSON.stringify(result) : `${result.status}: ${result.reason}`);
