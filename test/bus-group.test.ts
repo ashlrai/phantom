@@ -219,6 +219,12 @@ describe('group bus', () => {
     expect(presence).toMatchObject({ status: 'ok', skipped: 1 });
     if (presence.status !== 'ok') throw new Error('presence read failed');
     expect(presence.members).toEqual([{ member: 'devin', state: 'online', receivedAt: 100 }]);
+    // The whole-room fold takes the same tolerant snapshot: the damaged row
+    // is counted, never a wholesale unavailable the strict page walk gave.
+    const channel = groupChannelPresence('team', undefined, { root, now: () => 101 });
+    expect(channel).toEqual({ status: 'ok', asOf: new Date(101).toISOString(), skipped: 1, topics: [
+      { topic: 'work', members: [{ member: 'devin', receivedAt: 100 }] },
+    ] });
   });
   it('folds every topic of a room into one sorted presence snapshot', () => {
     const root = setup();
@@ -232,23 +238,23 @@ describe('group bus', () => {
     expect(presence('5', 'orion', 'online', 104, 'work', 'other').status).toBe('posted');
     expect(publishGroupMessage({ id: 'm1', room: 'team', topic: 'work', from: 'devin', ttl: 60000, body: { text: 'hi' } }, { root, now: () => 105 }).status).toBe('posted');
     const all = groupChannelPresence('team', undefined, { root, now: () => 106 });
-    expect(all).toEqual({ status: 'ok', topics: [
+    expect(all).toEqual({ status: 'ok', asOf: new Date(106).toISOString(), skipped: 0, topics: [
       { topic: 'deploy', members: [{ member: 'codex', receivedAt: 101 }] },
       { topic: 'work', members: [{ member: 'claude', receivedAt: 102 }] },
     ] });
     // One topic narrows to that pair's members; offline removed devin and the
     // later online on another topic never leaks across.
-    expect(groupChannelPresence('team', 'work', { root, now: () => 106 })).toEqual({ status: 'ok', topics: [
+    expect(groupChannelPresence('team', 'work', { root, now: () => 106 })).toEqual({ status: 'ok', asOf: new Date(106).toISOString(), skipped: 0, topics: [
       { topic: 'work', members: [{ member: 'claude', receivedAt: 102 }] },
     ] });
     // A fresh online after the offline brings the member back on that topic.
     expect(presence('6', 'devin', 'online', 107).status).toBe('posted');
-    expect(groupChannelPresence('team', 'work', { root, now: () => 108 })).toEqual({ status: 'ok', topics: [
+    expect(groupChannelPresence('team', 'work', { root, now: () => 108 })).toEqual({ status: 'ok', asOf: new Date(108).toISOString(), skipped: 0, topics: [
       { topic: 'work', members: [{ member: 'claude', receivedAt: 102 }, { member: 'devin', receivedAt: 107 }] },
     ] });
     // Expired observations and bad grammar answer honestly.
     expect(groupChannelPresence('team', 'work', { root, now: () => 108 + GROUP_PRESENCE_TTL_MS }))
-      .toEqual({ status: 'ok', topics: [] });
+      .toEqual({ status: 'ok', asOf: new Date(108 + GROUP_PRESENCE_TTL_MS).toISOString(), skipped: 0, topics: [] });
     expect(groupChannelPresence('../team', undefined, { root })).toEqual({ status: 'invalid' });
     expect(groupChannelPresence('team', 'bad topic', { root })).toEqual({ status: 'invalid' });
   });
@@ -261,9 +267,24 @@ describe('group bus', () => {
     expect(presence('x1', 'bc', 'online', 100, 'a').status).toBe('posted');
     expect(presence('x2', 'c', 'online', 101, 'ab').status).toBe('posted');
     expect(presence('x3', 'bc', 'offline', 102, 'a').status).toBe('posted');
-    expect(groupChannelPresence('team', undefined, { root, now: () => 103 })).toEqual({ status: 'ok', topics: [
+    expect(groupChannelPresence('team', undefined, { root, now: () => 103 })).toEqual({ status: 'ok', asOf: new Date(103).toISOString(), skipped: 0, topics: [
       { topic: 'ab', members: [{ member: 'c', receivedAt: 101 }] },
     ] });
+  });
+  it('freezes the channel-presence read clock across the whole-store fold', () => {
+    const root = setup();
+    // The same advancing clock the single-topic fold test uses: one frozen
+    // read instant judges every retained row and stamps asOf, so a heartbeat
+    // cannot expire between the scan's liveness verdict and the snapshot.
+    let tick = 100;
+    const now = () => (tick += GROUP_PRESENCE_TTL_MS + 1000);
+    expect(publishGroupPresence({ id: 'p1', room: 'team', topic: 'work', member: 'devin', state: 'online' }, { root, now: () => 100 }).status).toBe('posted');
+    const folded = groupChannelPresence('team', undefined, { root, now });
+    expect(folded.status).toBe('ok');
+    if (folded.status !== 'ok') throw new Error('presence read failed');
+    expect(folded.topics).toEqual([]);
+    expect(folded.asOf).toBe(new Date(100 + GROUP_PRESENCE_TTL_MS + 1000).toISOString());
+    expect(folded.skipped).toBe(0);
   });
 });
 

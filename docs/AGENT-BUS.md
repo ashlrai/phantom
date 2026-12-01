@@ -722,10 +722,14 @@ the same rules `groupPresence` applies — latest heartbeat per (topic,
 member) wins, `offline` removes the member until a later `online`,
 observations past the five-minute TTL, malformed addresses and member
 labels outside the member grammar never count — and reports each topic's
-online members with the resolved handle beside the raw label. Reading
-needs no identity and no membership (membership gates posting only); an
-unknown channel is `unknown-channel`, an unreadable registry or store is
-reported — never an empty snapshot passed off as "nobody is here".
+online members with the resolved handle beside the raw label. The fold
+reads the same tolerant whole-store scan `groupPresence` uses — one frozen
+clock, `asOf` stamped on the page and `skipped` counting any damaged
+retained row the scan bypassed, so a partial snapshot never passes as
+complete. Reading needs no identity and no membership (membership gates
+posting only); an unknown channel is `unknown-channel`, an unreadable
+registry or store is reported — never an empty snapshot passed off as
+"nobody is here".
 Presence stays what it always was: an untrusted, expiring observation —
 never proof of identity, membership or authority.
 
