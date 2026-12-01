@@ -156,7 +156,11 @@ the office file is written and before each bus post.
 
 Channel adapters do not live here. After they authenticate the owner they call
 `acceptOwnerMessage` and drain `readLeaderOutbox`. A raw channel payload is not
-a caller. The desktop Leader pane
+a caller. `readLeaderOfficeInbox` and `readLeaderOutbox` each report a `source`:
+`missing` when no office file exists yet (the empty list is fact), `available`
+when the store was read, and `unavailable` when the file exists but cannot be
+read or parsed — the entries are then empty because the contents are unknown,
+never because the inbox or outbox is verified empty. The desktop Leader pane
 shows the conversation, the open assignments and the org.
 
 When the Leader has asked you something and the conversation holds no answer

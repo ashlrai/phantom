@@ -326,16 +326,20 @@ function storePath(deps: LeaderOfficeDeps): string {
   return join(officeRoot(deps), 'office.json');
 }
 
-function readStore(deps: LeaderOfficeDeps): Store | null {
+function readStoreEntry(deps: LeaderOfficeDeps): { store: Store | null; present: boolean } {
   const path = storePath(deps);
-  if (!existsSync(path)) return emptyStore();
+  if (!existsSync(path)) return { store: emptyStore(), present: false };
   try {
     const parsed = JSON.parse(readFileSync(path, 'utf8')) as Store;
-    if (!parsed || parsed.schema !== LEADER_OFFICE_SCHEMA || !Array.isArray(parsed.assignments) || !Array.isArray(parsed.messages)) return null;
-    return parsed;
+    if (!parsed || parsed.schema !== LEADER_OFFICE_SCHEMA || !Array.isArray(parsed.assignments) || !Array.isArray(parsed.messages)) return { store: null, present: true };
+    return { store: parsed, present: true };
   } catch {
-    return null;
+    return { store: null, present: true };
   }
+}
+
+function readStore(deps: LeaderOfficeDeps): Store | null {
+  return readStoreEntry(deps).store;
 }
 
 function killedNow(deps: LeaderOfficeDeps): boolean {
@@ -662,12 +666,32 @@ export async function acceptOwnerMessage(message: { text: string; receivedAt?: s
   return leaderAsk({ text: message.text }, deps);
 }
 
-export function readLeaderOutbox(deps: LeaderOfficeDeps = {}): { schema: typeof LEADER_OFFICE_SCHEMA; entries: LeaderOfficeMessage[] } {
-  const store = readStore(deps);
-  return { schema: LEADER_OFFICE_SCHEMA, entries: store ? store.messages.filter((row) => row.direction === 'out') : [] };
+/** Where the office store read stands: 'missing' is a verified-absent
+ * office file (the empty entry list is fact), 'available' a parsed store,
+ * and 'unavailable' an existing file that cannot be read or parsed — the
+ * entries then stay empty and the source says unknown, never an empty
+ * inbox or outbox passed off as fact. */
+export type LeaderOfficeSource = 'missing' | 'available' | 'unavailable';
+
+export interface LeaderOfficeRead {
+  schema: typeof LEADER_OFFICE_SCHEMA;
+  source: LeaderOfficeSource;
+  entries: LeaderOfficeMessage[];
 }
 
-export function readLeaderOfficeInbox(deps: LeaderOfficeDeps = {}): { schema: typeof LEADER_OFFICE_SCHEMA; entries: LeaderOfficeMessage[] } {
-  const store = readStore(deps);
-  return { schema: LEADER_OFFICE_SCHEMA, entries: store ? store.messages.filter((row) => row.direction === 'in') : [] };
+function readOfficeEntries(deps: LeaderOfficeDeps, direction: LeaderOfficeMessage['direction']): LeaderOfficeRead {
+  const { store, present } = readStoreEntry(deps);
+  return {
+    schema: LEADER_OFFICE_SCHEMA,
+    source: store === null ? 'unavailable' : present ? 'available' : 'missing',
+    entries: store ? store.messages.filter((row) => row.direction === direction) : [],
+  };
+}
+
+export function readLeaderOutbox(deps: LeaderOfficeDeps = {}): LeaderOfficeRead {
+  return readOfficeEntries(deps, 'out');
+}
+
+export function readLeaderOfficeInbox(deps: LeaderOfficeDeps = {}): LeaderOfficeRead {
+  return readOfficeEntries(deps, 'in');
 }
