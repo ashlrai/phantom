@@ -77,6 +77,12 @@ function poolFixture() {
   for (const name of ['test-ci.mjs', 'check-realio-lane-membership.mjs', 'check-verse-sync-io.mjs', 'check-quarantine-ledger.mjs']) {
     writeFileSync(join(dir, 'scripts', name), '');
   }
+  // verify-changed.mjs imports the lane membership sets from test/config/;
+  // a real checkout has them, so the fixture carries the same two files.
+  mkdirSync(join(dir, 'test/config'), { recursive: true });
+  for (const name of ['realio-lane-membership.mjs', 'serial-cpu-lane-membership.mjs']) {
+    writeFileSync(join(dir, 'test/config', name), readFileSync(fileURLToPath(new URL(`../test/config/${name}`, import.meta.url))));
+  }
   writeFileSync(join(dir, '.gitignore'), '.ashlr-gate/\nnode_modules/\n');
   writeFileSync(join(dir, 'package-lock.json'), '{"lockfileVersion":3}');
   const git = (...args: string[]) => execFileSync('git', args, { cwd: dir, stdio: 'ignore' });

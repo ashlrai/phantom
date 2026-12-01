@@ -150,6 +150,42 @@ describe('phm node beat --watch', () => {
     }
   });
 
+  it('treats an empty --capacity/--host-stats paste as unpinned and self-measures each pass', async () => {
+    // `phm node measure` exits 1 without printing on a hold the sample cannot
+    // express, so `--capacity "$(phm node measure)"` arrives empty. Empty pins
+    // nothing: the watch drops it before measuring, so the pass reports the
+    // fresh sample a bare beat would — never a valueless flag that suppresses
+    // measurement or trips the parser's duplicate-flag refusal.
+    const ac = new AbortController();
+    const { seen, run } = recorder(2, ac);
+    capture();
+    await cmdNodeBeatWatch(['--node', 'n1', '--session', '1', '--watch',
+      '--capacity', '', '--host-stats='],
+      baseDeps(ac, { run }));
+    for (const args of seen) {
+      expect(args.filter(a => a === '--capacity')).toHaveLength(1);
+      const sample = JSON.parse(args[args.indexOf('--capacity') + 1]!) as Record<string, unknown>;
+      expect(isNodeCapacity(sample)).toBe(true);
+      expect(sample).toMatchObject({ hostId: 'watch-node', slots: 11, held: null });
+      expect(args.filter(a => a === '--host-stats')).toHaveLength(1);
+      expect(JSON.parse(args[args.indexOf('--host-stats') + 1]!)).toEqual(stats);
+      expect(args).not.toContain('');
+      expect(args.some(a => a.startsWith('--capacity='))).toBe(false);
+    }
+  });
+
+  it('an empty --capacity paste on an unreportable hold still advertises --slots 0', async () => {
+    const ac = new AbortController();
+    const { seen, run } = recorder(1, ac);
+    capture();
+    await cmdNodeBeatWatch(['--node', 'n1', '--session', '1', '--watch', '--capacity', ''],
+      baseDeps(ac, { run, measure: () => ({ ramBytes: GIB, slots: 0, held: 'cpu-pressure' }) }));
+    const args = seen[0]!;
+    expect(args.some(a => a === '--capacity' || a.startsWith('--capacity='))).toBe(false);
+    expect(args.filter(a => a === '--slots')).toHaveLength(1);
+    expect(args[args.indexOf('--slots') + 1]).toBe('0');
+  });
+
   it('keeps a caller-supplied --slots over the held-node zero and a ready sample over both', async () => {
     const ac = new AbortController();
     const { seen, run } = recorder(1, ac);

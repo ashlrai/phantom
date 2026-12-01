@@ -50,19 +50,24 @@ the way a pool worker does (exit codes only; no credential is read or sent),
 then advertises those lanes plus any local-model caps. The join reply names
 the detected set under `autoCaps` in `--json` and in a plain-words line in
 text mode; a probe that finds no sign-ins reports `autoCaps: []` and says so,
-since the node then advertises no sign-in lanes. A sign-in lane that is
+since the node then advertises no sign-in lanes. A provider CLI that is
 installed but not signed in never reaches `autoCaps`, so the reply names it
 under `providerSignIn` in `--json` (`signed-out` when the CLI's own status
 check refuses, `unknown` when the check could not complete) and in a
 plain-words line with the lane's login command — the most common
-first-run gap is a CLI installed but never logged in. `gh` is named there
-too when its login check reports no login (`gh auth login` is the fix);
-its `unknown` verdict stays unreported because it cannot tell an absent
-`gh` from a failed check. Sign in to a provider CLI
+first-run gap is a CLI installed but never logged in. `gh` is not a
+provider lane, so it never appears under `providerSignIn`: its skipped
+verdict is named separately under `ghSignIn` below. Sign in to a provider CLI
 or `gh` and join again, or pass `--caps` to choose the advertisement
-yourself — an explicit list replaces the sign-in detection entirely
+yourself — an explicit list replaces the sign-in detection
 (local-model and version caps still merge in), and a `--caps` that names no
 capability is refused: omit the flag to auto-detect or name at least one.
+One check still runs on an explicit list: when it names a provider lane —
+`codex`, `claude` or a provider pack cap such as `pack:codex-file`, which
+executes that provider's CLI — the join pays the same per-provider sign-in
+probe once and reports a failed or unverifiable check under `providerSignIn`
+exactly as a bare join does, since the cap would otherwise advertise a lane
+whose CLI cannot serve. A `--caps` naming no provider lane pays nothing.
 The bare join also reports `installedClis` in `--json` (and names them in
 text mode): the community agent CLIs whose binaries are installed on this
 computer — `aider`, `gemini`, `copilot`, `goose`, `droid` and the other
@@ -70,19 +75,15 @@ measured harnesses — found by file presence at the usual install locations
 only. No CLI is executed, no sign-in is checked and no credential is read,
 so the list is `--caps` candidates, not advertised lanes: pass the names to
 keep (plus the sign-in lanes, since `--caps` replaces the whole set) to
-advertise them. An explicit `--caps` that names an agent CLI — `codex`,
+advertise them — the text reply prints that re-join as a ready `phm node
+join` command naming this node, its owners, the caps and `--watch`. An
+explicit `--caps` that names an agent CLI — `codex`,
 `claude` or a community harness such as `aider` or `gemini` — or a
 provider-suffixed pack cap such as `pack:codex-file` (the pack runs that
 provider's CLI) is checked for the CLI's binary at the usual install
 locations (file presence only; nothing is executed and no sign-in is
-checked). The reply names any cap it cannot
-advertise them — the text reply prints that re-join as a ready `phm node
-join` command naming this node, its owners, the caps and `--watch`. An
-explicit `--caps` that names an agent CLI — `codex`,
-`claude` or a community harness such as `aider` or `gemini` — is checked for
-the CLI's binary at the usual install locations (file presence only; nothing
-is executed and no sign-in is checked). The reply names any cap it cannot
-find under `unverifiedCaps` in `--json` and in a plain-words line in text
+checked). The reply names any cap it cannot find under `unverifiedCaps` in
+`--json` and in a plain-words line in text
 mode: jobs requiring those caps will route here and cannot run until the CLI
 is installed, so install it or rejoin without the cap. `phm node status` and
 `phm node list` re-run the same file-presence check on every read and tag the
@@ -121,7 +122,10 @@ setup above reads the latter). `phm node lanes --init` writes the starter
 `{"schemaVersion":1,"enabled":true}` for you and prints the plan it produces;
 write the file by hand instead if you want to pin `model` or `maxSlots`. Check
 the plan any time with `phm node lanes`; when the lane is held its reason
-names the exact file to write. `phm node
+names the exact file to write. When the plan advertises caps the command also
+probes the oMLX endpoint on `127.0.0.1:8000` and reports `endpoint` — `up`,
+`down` or `unknown`: `down` means nothing is listening, so the advertised caps
+cannot serve jobs until `omlx serve` runs. `phm node
 join` advertises the resulting `omlx` caps automatically — the same merge a
 pool join or worker performs. A malformed `local-lanes.json` is named in the
 standalone join reply (`localLanes` under `--json`) instead of being skipped
@@ -144,22 +148,14 @@ are overrides for pinning a specific sample (`--capacity "$(phm node measure)"`
 prints the same measurement the beat already runs). When the measured hold is
 one the sample cannot express, the beat advertises `--slots 0` itself — the same
 zero bound the worker sends — so the node holds admission rather than reading
-unbounded. See the [node router guide](NODE-ROUTER.md). Memory headroom is
-measured on macOS and Linux; on a platform with no reader the sample reports
-`memory-unmeasured`, so the router keeps work away from that node until one
-exists.
-To report measured capacity, generate the sample on this computer and pass it to
-each beat: `--capacity "$(phm node measure)"`. When `phm node measure` exits 1
-the node is held; omit `--capacity` on that beat. See the
-[node router guide](NODE-ROUTER.md). Memory headroom is measured on macOS,
-Linux and Windows (one inbox PowerShell CIM snapshot per read); on a platform
-with no reader the sample reports `memory-unmeasured`, so
-the node is held; omit `--capacity` on that beat — the paste is still safe to
-keep, since an empty `--capacity` value reads as no sample, exactly like
-omitting the flag. See the
-[node router guide](NODE-ROUTER.md). Memory headroom is measured on macOS and
-Linux; on a platform with no reader the sample reports `memory-unmeasured`, so
-the router keeps work away from that node until one exists.
+unbounded. Memory headroom is measured on macOS, Linux and Windows (one inbox
+PowerShell CIM snapshot per read); on a platform with no reader the sample
+reports `memory-unmeasured`, so the router keeps work away from that node until
+one exists. The manual `--capacity "$(phm node measure)"` paste stays safe on a
+held machine too: `phm node measure` exits 1 with empty stdout when the hold
+has no sample form, the empty value pins no sample, and the beat then measures
+fresh — reporting the hold (or `--slots 0`) exactly as if the flag were
+omitted. See the [node router guide](NODE-ROUTER.md).
 
 Check that `<nodeId>` appears live with the intended caps and, for GitHub jobs,
 that its auth is `ok` — `phm nodes` prints the verdict on the computer's row
@@ -247,11 +243,6 @@ included) — or
 still live — the node is busy, not idle, so keep working the held leases
 (`renew`, `complete` or `release` with the printed lease flags) rather than
 waiting for more work. Read the outcome back with:
-session — alive on its own (see
-[NODE-ROUTER.md](NODE-ROUTER.md)). A `complete` reply names the `pull` that
-asks for the next job on the same live session — run it to keep the loop
-going while work remains. If `plan` routed the job to a different
-node, pull on that node instead. Read the outcome back with:
 
 ```sh
 phm node result --job hello-1 --owner acme --json
@@ -362,7 +353,8 @@ replaced session cannot leave a newer one; a refused leave answers
 command that leaves it. When the node has no live session but its last record
 expired, the reply names that session as `expiredSession` with the `next` leave
 command that clears it — leave matches the record without a liveness check —
-while a node that never joined or already left keeps the bare `"left":false`.
+while a node that never joined or already left answers `"left":false` with
+`"noRecord":true`, the same no-record distinction `beat` and `pull` print.
 
 The current router uses a private local state directory shared by processes on
 one host; joining does not connect separate computers over a network. The

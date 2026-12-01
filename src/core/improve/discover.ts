@@ -129,6 +129,28 @@
  *     dead or stalled watch pass — merges that went red after landing
  *     silently losing their verify, revert and repair evidence —
  *     becomes work instead of rendering "unknown" on the Fleet API;
+ *   - the ci-boundary-sync state file's own machinery health: the
+ *     metrics/ci-boundaries.json dedup map the daemon's
+ *     ci-boundary-sync off-tick job writes under the runs dir — a file
+ *     the writer's tolerant reader empties (unreadable, oversized,
+ *     malformed or off-schema, so every pass loses durable dedup),
+ *     jobs retired dead on twelve consecutive gh read misses, jobs
+ *     retired dead on merged/closed PRs whose check rollups never went
+ *     all-terminal, and live gh-miss streaks approaching that limit
+ *     (ciBoundarySyncBacklogItems below), so CI-boundary evidence
+ *     silently going dark — job-latency's ci/merge phases, visit-sync's
+ *     pr-ci and merge-queue stations and reward-feed's ciWallMs staying
+ *     unknown — becomes work instead of sitting in a state file only
+ *     the sync itself reads;
+ *   - the cutoff-observation capture's own machinery health: the
+ *     scheduler state and authenticated checkpoint ledger the daemon's
+ *     daily enrollment-cutoff forensics capture keeps under the
+ *     ASHLR_HOME fleet directory — damaged durable state that silently
+ *     stops reserves, failure spans crossing a full success cadence and
+ *     UTC day boundary, and elapsed capture-free days inside the
+ *     evidence window (cutoffCaptureBacklogItems below), so cutoff
+ *     forensics going dark never becomes work instead of sitting in a
+ *     point-in-time status block only `phm fleet status` prints;
  *   - the resident ci-rerun journal's recurring fail verdicts and failed
  *     rerun calls: the probable-flake classifications whose reruns keep
  *     concluding failure and the `gh run rerun` calls that keep erroring,
@@ -1884,6 +1906,29 @@
  *     emit, an empty healthy corpus records no dormancy, and only the
  *     fleet's own repository inherits the items since the ledgers
  *     describe this install's learned memory;
+ *   - the learned-routing policy-assignment receipt store's own
+ *     verdicts: the complete bounded read's sourceState
+ *     (readPolicyAssignmentReceipts over
+ *     ~/.ashlr/fleet/policy-assignment-receipts — the same read
+ *     inspectRoutingLearningAuthority applies with requireComplete on
+ *     every route evaluation), the armed-but-missing capture outage
+ *     (foundry.intelligence configured and in-window
+ *     dispatch-production events proving dispatches ran, yet the
+ *     receipt root never appeared because every best-effort mint
+ *     failed silently), and the healthy-store V1 dormancy verdict
+ *     (every receipt declares causalIdentifiability
+ *     'not-identifiable', so the admission gate's 'identified' check
+ *     can never pass and operationalSteering stays inactive by
+ *     construction) (learnedRoutingBacklogItems below). Until now the
+ *     verdict reached only `phm fleet status`, a report someone had
+ *     to run and read — a degraded store, a silently failing mint
+ *     path and a structurally closed causal channel all stayed
+ *     invisible to the improvement loop. Cells are the readers' own
+ *     recorded verdicts; 'missing' additionally requires the armed
+ *     config and dispatch evidence so a fresh install never emits,
+ *     an empty healthy store records no dormancy, and only the
+ *     fleet's own repository inherits the items since the store
+ *     describes this install's learned-routing memory;
  *   - the needs-you auto-resolve audit's recurring failed attempts:
  *     the {item, action, at, reason, result?, error?} records
  *     resolveAutoNeedsYou appends to needs-you-auto.jsonl directly
@@ -2289,6 +2334,30 @@
  *     bounds, and items emit only for the fleet's own repository
  *     since the journal describes this install's host and carries no
  *     repo column;
+ *   - the ops-side cruise watchdog's enforcement-action journal: the
+ *     same cruise package's third output, metrics/cruise-actions.jsonl
+ *     — one record per enforcement step the runner takes while
+ *     CRUISE_RSS_APPLY is on and no KILL file exists: rss_kill_term,
+ *     rss_kill_kill and rss_kill_eperm from kill_group (SIGTERM to an
+ *     over-cap job's process group, SIGKILL after the grace window,
+ *     PermissionError denial) and zombie_sigchld for each zombie
+ *     reaped inside a live fleet job group — until now read by
+ *     nothing at all, so hosts whose enforcement kept firing — jobs
+ *     blown through learned RSS caps, kills needing SIGKILL, denied
+ *     kills, accumulating zombies — never became work even though
+ *     every row is measured evidence about this install's memory
+ *     posture and process hygiene (cruiseActionsBacklogItems below).
+ *     Records count only under the producer's contract — the closed
+ *     four-event vocabulary, the JID-shaped job id on rss_kill_*
+ *     rows, sane process ids on zombie_sigchld rows, an in-window
+ *     epoch-seconds timestamp — an event-kind cell emits only at the
+ *     recurring bars of three action records across two UTC days
+ *     inside the 7-day window, rss_kill_term and rss_kill_kill count
+ *     as the phases of one enforcement they are, job ids are quoted
+ *     bounded while pgids and pids are counted never listed,
+ *     truncated tails are stated as lower bounds, and items emit only
+ *     for the fleet's own repository since the journal describes
+ *     this install's host and carries no repo column;
  *   - the Engineering Ops growth export series' recurring adverse
  *     cells: the growth-pulls-hourly.jsonl, growth-cost-hourly.jsonl
  *     and growth-releases.jsonl files plus the
@@ -2397,6 +2466,21 @@
  *     same-digest rows dedupe as replays, truncated tails are stated
  *     as lower bounds, and items emit only for the fleet's own
  *     repository since the ledger describes this install's scanners;
+ *   - the resolution observer's own durable state: the pending-
+ *     observation checkpoint and latest run summary the per-tick
+ *     observer keeps at ~/.ashlr/fleet/resolution-observer.json and
+ *     resolution-observer-run.json — until now read only by
+ *     readResolutionObserverStatus behind `phm fleet status`, so
+ *     damaged durable files (every later run returns 'write-failed'
+ *     and witness recording silently stops) and a latest run whose
+ *     outcome sits in the status reader's failure vocabulary never
+ *     became work (resolutionObserverBacklogItems below). The
+ *     damaged cell emits the moment either file reads degraded; the
+ *     failing cell emits on a fresh in-window failure outcome since
+ *     the observer runs after every durable tick; missing files are
+ *     a clean never-ran state, both files are read once through the
+ *     writers' own bounded readers, and items emit only for the
+ *     fleet's own repository;
  *   - the incident pipeline ledger's recurring re-opened incidents,
  *     aged un-receipted criticals and contract-drifted rows: the
  *     { schema: 'incident.v1', entries, admissions } document
@@ -3065,6 +3149,24 @@
  *     reader anywhere in src/; items emit only for the fleet's own
  *     repository since the snapshot describes this install's
  *     dispatcher;
+ *   - the local fleet's own observation snapshot: the
+ *     ~/.ashlr/local-fleet/snapshot.json LocalFleetSnapshotV1 document
+ *     LocalFleetMonitor.publish rewrites every daemon tick while
+ *     daemon.localFleet.enabled is on — the serving runtime's capacity
+ *     verdict, slot utilisation, in-flight and queued agents, the
+ *     bounded recent-completion tail, the monitor's health verdict and
+ *     since-start totals (localFleetBacklogItems below). Until now the
+ *     file's only readers were the web cockpit's control API and
+ *     LocalRuntimePanel — a current-state render, never work — and the
+ *     local fleet writes no jobs.jsonl rows, so its per-turn outcomes
+ *     lived nowhere the improvement loop could see; a runtime-down
+ *     health verdict, an unreadable snapshot, and an intermittent
+ *     failed/timeout rate over the bounded recent tail that never
+ *     trips the consecutive-failure streak never became items. Missing
+ *     and stale reads are measured absence (never enabled, or
+ *     daemon-liveness evidence owned elsewhere), and items emit only
+ *     for the fleet's own repository since the snapshot describes this
+ *     install's local dispatch runtime;
  *   - the node-capacity sampler ledger's recurring host and dispatch
  *     verdicts: the `ashlr.node-capacity/v1` rows the pinned
  *     ai.ashlr.node-capacity-sampler launchd job appends to
@@ -3372,6 +3474,62 @@
  *     stated as a lower bound, and items only for the fleet's
  *     own repository since the journal describes this install's
  *     operator surface and carries no repo column;
+ *   - the fleet mirrors' per-repo state records: the
+ *     ~/.ashlr/fleet/mirror-state/<owner>__<name>.json MirrorStateV1
+ *     documents writeMirrorState rewrites at the end of every
+ *     ensureMirror attempt the daemon tick's mirror-prep phase
+ *     reaches — lastSyncAt/lastSyncOk, the scrubbed lastError, the
+ *     last successful headSha, lastAuth and the deps install
+ *     verdict (mirrorStateBacklogItems below). Until now the
+ *     directory's only readers were point-in-time surfaces —
+ *     listMirrors behind `phm mirror`, readMirrorState inside
+ *     ensureMirror and the pin checks, cloud-intake's per-tick gate
+ *     — a current-state render, never work and no trend, so a
+ *     mirror stuck failing sync (its repo paused every tick on
+ *     stale or missing code) or a torn/off-contract record never
+ *     became items; a fresh lastSyncOk:false verdict emits a
+ *     per-mirror cell and any record failing the contract emits the
+ *     unreadable cell, stale records are measured absence (prep no
+ *     longer reaches the mirror — owned by the liveness folds), and
+ *     items emit only for the fleet's own repository since the
+ *     records describe this install's autonomous-lane clones;
+ *   - the fleet backpressure state document: the
+ *     ~/.ashlr/fleet/backpressure.json BackpressureStateV1 record
+ *     saveBackpressureState rewrites on every resident fleet tick —
+ *     the live route demotions (engine × repo × kind benched for 6h
+ *     after 3 consecutive work-judging rejects or reverts), the
+ *     lastCooldownAt/lastDemotedAt watermarks that survive each
+ *     brake's expiry, and the document's own contract damage
+ *     (backpressureBacklogItems below). Until now the file's only
+ *     consumers were point-in-time surfaces — the tick's own
+ *     lenient loadBackpressureState read, the dispatch router's
+ *     activeDemotion check, fleet-doctor's paused-repo line — so a
+ *     route that keeps tripping the failure brake or a document the
+ *     sanctioned reader silently empties never became work; a live
+ *     demotion emits a per-route cell, a watermark inside the
+ *     freshness window emits a mark cell, off-contract content
+ *     emits the unreadable cell, and items emit only for the fleet's
+ *     own repository since the document describes this install's
+ *     production brakes;
+ *   - the model usage-cap ledger: the
+ *     <runs>/metrics/model-caps.json model-caps.v1 record
+ *     writeModelCaps rewrites on each recorded worker-log
+ *     model-limit mark — the live lane × model caps pickModel and
+ *     readLiveCaps honor at selection time, the marks with no
+ *     parseable reset_at that can only clear through a later
+ *     success, the lane × tier chains whose every model is capped,
+ *     and the document's own contract damage
+ *     (modelCapsBacklogItems below). Until now the file's only
+ *     consumers were point-in-time surfaces — the pools view's
+ *     readLiveCaps render and the router's cap check — so an
+ *     unreadable ledger (which fails cap enforcement OPEN and
+ *     refuses producer overwrite), an indefinite bench or an
+ *     exhausted lane chain never became work; an exhausted chain
+ *     emits a per-tier cell, a stale no-reset or far-future mark
+ *     emits a per-seat cell, off-contract content emits the
+ *     unreadable cell, and items emit only for the fleet's own
+ *     repository since the ledger describes this install's model
+ *     seats;
  *
  * Items land in the operator backlog (`appendUserBacklogItems`), which dedupes
  * by id and title: running discovery again adds only what is new and
@@ -3407,6 +3565,8 @@ import type { Proposal } from './loop.js';
 import { nightlyLearningBacklogItems } from './nightly-backlog.js';
 import { fleetPolicyBacklogItems } from './policy-backlog.js';
 import { localGateBacklogItems } from './gate-backlog.js';
+import { localFleetBacklogItems } from './local-fleet-backlog.js';
+import { mirrorStateBacklogItems } from './mirror-state-backlog.js';
 import { cosReconcileBacklogItems } from './cos-reconcile-backlog.js';
 import { passkAlertBacklogItems } from './passk-backlog.js';
 import { evalPasskBacklogItems } from './eval-passk-backlog.js';
@@ -3422,6 +3582,8 @@ import { scannerCoverageBacklogItems } from './scanner-coverage-backlog.js';
 import { compressorOutcomesBacklogItems } from './compressor-outcomes-backlog.js';
 import { postMergeBacklogItems } from './postmerge-backlog.js';
 import { postMergeWatchBacklogItems } from './post-merge-watch-backlog.js';
+import { ciBoundarySyncBacklogItems } from './ci-boundary-sync-backlog.js';
+import { cutoffCaptureBacklogItems } from './cutoff-capture-backlog.js';
 import { ideationOutcomeBacklogItems } from './ideation-outcome-backlog.js';
 import { ideationTickBacklogItems } from './ideation-tick-backlog.js';
 import { ciRerunBacklogItems } from './ci-rerun-backlog.js';
@@ -3433,6 +3595,7 @@ import { controllerBacklogItems } from './controller-backlog.js';
 import { skillOutcomeBacklogItems } from './skill-outcome-backlog.js';
 import { trajectoryGapBacklogItems } from './trajectory-gap-backlog.js';
 import { skillEvidenceBacklogItems } from './skill-evidence-backlog.js';
+import { learnedRoutingBacklogItems } from './learned-routing-backlog.js';
 import { precheckSkipBacklogItems } from './precheck-skip-backlog.js';
 import { precheckParkBacklogItems } from './precheck-park-backlog.js';
 import { emptyGateBacklogItems } from './empty-gate-backlog.js';
@@ -3569,6 +3732,7 @@ import { commsRunBacklogItems } from './comms-run-backlog.js';
 import { banditOutcomeBacklogItems } from './bandit-outcome-backlog.js';
 import { cruiseShadowBacklogItems } from './cruise-shadow-backlog.js';
 import { cruiseAlertsBacklogItems } from './cruise-alerts-backlog.js';
+import { cruiseActionsBacklogItems } from './cruise-actions-backlog.js';
 import { growthBacklogItems } from './growth-backlog.js';
 import { northstarBacklogItems } from './northstar-backlog.js';
 import { readStandingRevertKeys } from './revert-ledger.js';
@@ -3582,6 +3746,7 @@ import { botHandoffBacklogItems } from './bot-handoff-backlog.js';
 import { installsBacklogItems } from './installs-backlog.js';
 import { runsHistoryBacklogItems } from './runs-history-backlog.js';
 import { resolutionWitnessBacklogItems } from './resolution-witness-backlog.js';
+import { resolutionObserverBacklogItems } from './resolution-observer-backlog.js';
 import { incidentLedgerBacklogItems } from './incident-ledger-backlog.js';
 import { jobCostBacklogItems } from './job-cost-backlog.js';
 import { workedLedgerBacklogItems } from './worked-ledger-backlog.js';
@@ -3595,6 +3760,7 @@ import { modelRadarBacklogItems } from './model-radar-backlog.js';
 import { racingOutcomeBacklogItems } from './racing-outcome-backlog.js';
 import { counterfactualCalibrationBacklogItems } from './counterfactual-calibration-backlog.js';
 import { busHopBacklogItems } from './bus-hop-backlog.js';
+import { busWakeBacklogItems } from './bus-wake-backlog.js';
 import { ideaVerdictBacklogItems } from './idea-verdict-backlog.js';
 import { loopHintsBacklogItems } from './loop-hints-backlog.js';
 import { frictionItemBacklogItems } from './friction-item-backlog.js';
@@ -3607,6 +3773,7 @@ import { genomeHubBacklogItems } from './genome-hub-backlog.js';
 import { visionPlaybookBacklogItems } from './vision-playbook-backlog.js';
 import { boardNotifyBacklogItems } from './board-notify-backlog.js';
 import { producerMaintenanceBacklogItems } from './producer-maintenance-backlog.js';
+import { tickPassBacklogItems } from './tick-pass-backlog.js';
 import { sessionHandoffBacklogItems } from './session-handoff-backlog.js';
 import { scorecardTrendBacklogItems } from './scorecard-trend-backlog.js';
 import { scorecardHistoryBacklogItems } from './scorecard-history-backlog.js';
@@ -3639,6 +3806,9 @@ import { routerQueueBacklogItems } from './router-queue-backlog.js';
 import { actionIntentsBacklogItems } from './action-intents-backlog.js';
 import { resourceLiveBacklogItems } from './resource-live-backlog.js';
 import { draftsBacklogItems } from './drafts-backlog.js';
+import { effectJournalBacklogItems } from './effect-journal-backlog.js';
+import { backpressureBacklogItems } from './backpressure-backlog.js';
+import { modelCapsBacklogItems } from './model-caps-backlog.js';
 
 export interface DiscoverDeps {
   gh?: AutomationGh;
@@ -3856,6 +4026,22 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // the fleet's own repository inherits the items.
   await feed('producerMaintenanceBacklogItems', () => producerMaintenanceBacklogItems({ repo }));
 
+  // Daemon tick pass outcomes: the autoMerge, remoteHandoff and
+  // directionMode/directionReason summaries each tick records on
+  // daemon.json's ticks[] — the pass tallies tick-health (phases,
+  // reasons) and producer-maintenance (producerMaintenance.*) leave
+  // unread — become backlog items too. Until now only `phm daemon
+  // status` and the web control render read them, and only the LAST
+  // tick's fields, so a judge or verify-before-judge cap that keeps
+  // saturating, proposals that keep dying on the TTL or invalid gates,
+  // handoff reconciliations that keep reading unknown, and a resource
+  // strategy that keeps directing pause/verify-only/local-only were
+  // invisible as patterns. Same bounded no-follow state read as the
+  // sibling daemon-state feeds; an item emits only while its cell
+  // recurs across in-window ticks, absent summaries stay unknown-or-
+  // clean, and only the fleet's own repository inherits the items.
+  await feed('tickPassBacklogItems', () => tickPassBacklogItems({ repo }));
+
   // Cross-review journal: the recurring reject reasons and review failures
   // the cross-model review audit log records become backlog items too —
   // until now they only surfaced in `phm router outcomes`/`router-weights`
@@ -3925,6 +4111,35 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // writer's own store bound; a missing store is a clean empty source,
   // and every cell emits only for the fleet's own repository.
   await feed('postMergeWatchBacklogItems', () => postMergeWatchBacklogItems({ repo }));
+
+  // CI-boundary sync state: the metrics/ci-boundaries.json dedup map the
+  // ci-boundary-sync off-tick job writes under the runs dir — a file the
+  // writer's tolerant reader empties on any read or schema failure
+  // (every pass then loses durable dedup), jobs retired dead on
+  // CI_BOUNDARY_GH_MISS_LIMIT consecutive gh misses, jobs retired dead
+  // on merged/closed PRs whose rollups never went all-terminal, and live
+  // miss streaks at the cluster or half-limit depth — becomes backlog
+  // items too. Until now the file's only reader was the sync itself and
+  // its per-pass result is discarded by the off-tick launcher, so gh
+  // auth/rate-limit failures and permanently unstampable boundaries
+  // never became work. Same bounded no-follow read at the writer's own
+  // state bound; a missing file is a clean empty source, and every cell
+  // emits only for the fleet's own repository.
+  await feed('ciBoundarySyncBacklogItems', () => ciBoundarySyncBacklogItems({ repo }));
+
+  // Cutoff-observation capture health: the daemon's daily enrollment-cutoff
+  // forensics capture keeps two durable files under the ASHLR_HOME fleet
+  // directory — the scheduler state the reserve path reads and the
+  // authenticated checkpoint ledger merges and enrollment audits cite.
+  // Until now the only reader was readFleetCutoffCheckpointStatus behind
+  // `phm fleet status`, a point-in-time block nobody folds into work, so
+  // damaged durable state (captures silently stop), failure spans crossing
+  // a full success cadence and UTC day boundary, and whole elapsed days
+  // with no released checkpoint never became backlog items. Both files
+  // are read once through the writers' own readers; missing state is a
+  // clean never-ran source, and every cell emits only for the fleet's own
+  // repository.
+  await feed('cutoffCaptureBacklogItems', () => cutoffCaptureBacklogItems({ repo }));
 
   // CI rerun journal: the resident ci-rerun pass's recorded fail verdicts
   // — probable-flake classifications whose reruns keep concluding failure —
@@ -4046,6 +4261,22 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // repository inherits the items since the ledgers describe this
   // install's learned memory.
   await feed('skillEvidenceBacklogItems', () => skillEvidenceBacklogItems({ repo }));
+
+  // Learned-routing assignment receipts: the causal admission channel's
+  // own store verdict — degraded bounded reads, the armed-but-missing
+  // capture outage (foundry.intelligence configured, dispatches provably
+  // ran, yet the receipt root never appeared because every best-effort
+  // mint failed silently), and the healthy-store V1 dormancy verdict
+  // (every receipt declares causalIdentifiability 'not-identifiable',
+  // so inspectRoutingLearningAuthority's 'identified' check can never
+  // pass and operationalSteering stays inactive by construction).
+  // Until now the verdict reached only `phm fleet status`, a report
+  // someone had to run and read. Cells are the readers' own recorded
+  // verdicts — 'missing' additionally requires the armed config and
+  // in-window dispatch-production events so a fresh install never
+  // emits — and only the fleet's own repository inherits the items
+  // since the store describes this install's learned-routing memory.
+  await feed('learnedRoutingBacklogItems', () => learnedRoutingBacklogItems({ repo }));
 
   // Precheck-skip ledger: the dispatcher's own DONE-NOOP record —
   // recurring (code, reason) skip groups across distinct jobs and job
@@ -6658,6 +6889,27 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // carries no repo column.
   await feed('cruiseAlertsBacklogItems', () => cruiseAlertsBacklogItems({ repo }));
 
+  // Cruise watchdog enforcement-action journal (metrics/cruise-actions.jsonl
+  // under the runs root): the same ops-side cruise package's third
+  // journal — one record per enforcement step the runner takes while
+  // CRUISE_RSS_APPLY is on and no KILL file exists: rss_kill_term /
+  // rss_kill_kill / rss_kill_eperm from kill_group (SIGTERM, SIGKILL
+  // after the grace window, PermissionError denial) and
+  // zombie_sigchld for each zombie reaped inside a live fleet job
+  // group (cruiseActionsBacklogItems below). Until now the journal
+  // had no reader at all: the shadow fold sees what the controller
+  // would do and the alerts fold sees runaway daemons outside job
+  // groups, but what enforcement actually did to fleet jobs — kills,
+  // denied kills, zombie leaks — never became work. Same bounded tail
+  // read; an event-kind cell emits only at the recurring bars of
+  // three action records across two UTC days inside the 7-day window,
+  // rss_kill_term and rss_kill_kill count as the phases they are,
+  // job ids are quoted bounded while pgids and pids are counted never
+  // listed, truncated tails are stated as lower bounds, and only the
+  // fleet's own repository inherits the items since the journal
+  // describes this install's host and carries no repo column.
+  await feed('cruiseActionsBacklogItems', () => cruiseActionsBacklogItems({ repo }));
+
   // Engineering Ops growth export series: the growth-pulls-hourly,
   // growth-cost-hourly and growth-releases files plus the
   // growth-exports-status.json freshness clock under <runs>/metrics/
@@ -6783,6 +7035,25 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // since the ledger describes this install's scanners and carries no
   // repo column of its own.
   await feed('resolutionWitnessBacklogItems', () => resolutionWitnessBacklogItems({ repo }));
+
+  // Resolution observer state (~/.ashlr/fleet/resolution-observer.json
+  // and resolution-observer-run.json): the per-tick machinery that
+  // turns scanner-flagged 'present' objectives into verified
+  // self-resolution witnesses keeps a pending-observation checkpoint
+  // and a latest-run summary — until now read only by
+  // readResolutionObserverStatus behind `phm fleet status`, a
+  // point-in-time block nobody folds into work, so damaged durable
+  // state (every later run returns 'write-failed' and witness
+  // recording silently stops) and a latest run whose outcome sits in
+  // the status reader's own failure vocabulary never became backlog
+  // items (resolutionObserverBacklogItems below). The damaged cell
+  // emits the moment either file reads degraded; the failing cell
+  // emits on a fresh in-window failure outcome — the observer runs
+  // after every durable tick, so the newest run is the current verdict
+  // — while missing files are a clean never-ran state. Both files are
+  // read once through the writers' own bounded readers; items emit
+  // only for the fleet's own repository.
+  await feed('resolutionObserverBacklogItems', () => resolutionObserverBacklogItems({ repo }));
 
   // Incident pipeline ledger (<runs>/incidents/incidents.v1.json): the
   // incident.v1 state document ingestSignal and sendReceipts rewrite
@@ -7030,6 +7301,20 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // and an unreadable one yields the degraded item. Read-only and
   // bounded; items emit only for the fleet's own repository.
   await feed('busHopBacklogItems', () => busHopBacklogItems({ repo }));
+
+  // Agent bus wake queue (<runs root>/bus/wake-queue.jsonl): the durable
+  // routing-only hints every wake-enabled send enqueues, read back only
+  // through point-in-time surfaces (the `agents bus status` wake probe,
+  // `agents bus unified` hint pages, `agents bus group read`, `work
+  // mine`) until now — so a custody break that blinds every consumer at
+  // once, and damaged rows the tolerant tail read skips (torn appends,
+  // off-contract writers, corruption — each a wake hint silently
+  // dropped from every consumer's evidence), never became work. An
+  // unreadable queue yields the degraded item; the damaged cell emits
+  // at the corrupt-row bar inside the retained window. Read-only and
+  // bounded; a verified-missing queue is clean and items emit only for
+  // the fleet's own repository.
+  await feed('busWakeBacklogItems', () => busWakeBacklogItems({ repo }));
 
   // Owner idea verdicts: every "not now"/"never" answer on the Ideas
   // surface appends one line to ~/.ashlr/idea-verdicts.jsonl, and the
@@ -7556,6 +7841,45 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // describes this install's dispatcher.
   await feed('processSnapshotBacklogItems', () => processSnapshotBacklogItems({ repo }));
 
+  // Local fleet observation snapshot (~/.ashlr/local-fleet/snapshot.json
+  // under the OS home): while daemon.localFleet.enabled is on, every
+  // daemon tick projects the local fleet's own record — the serving
+  // runtime's capacity verdict, slot utilisation, in-flight and queued
+  // agents, the bounded recent-completion tail, the monitor's health
+  // verdict and since-start totals — through LocalFleetMonitor.publish.
+  // Until now the file's only readers were the web cockpit's control API
+  // and LocalRuntimePanel — a current-state render, never work — and the
+  // local fleet writes no jobs.jsonl rows, so its per-turn outcomes lived
+  // nowhere the improvement loop could see. A runtime-down health verdict
+  // (the monitor's own ≥2-consecutive-failure park), an unreadable
+  // snapshot, and an intermittent failed/timeout rate over the bounded
+  // recent tail that never trips the consecutive streak never became
+  // items. localFleetBacklogItems emits on a fresh enabled snapshot's
+  // runtime-down verdict or ≥50% adverse rate over ≥8 dispatched turns,
+  // plus the unreadable freshness state; missing and stale are measured
+  // absence (never enabled, or daemon-liveness evidence owned elsewhere),
+  // and only the fleet's own repository inherits the items since the
+  // snapshot describes this install's local dispatch runtime.
+  await feed('localFleetBacklogItems', () => localFleetBacklogItems({ repo }));
+
+  // Fleet mirror state records (~/.ashlr/fleet/mirror-state/*.json
+  // under the OS home): writeMirrorState rewrites each mirror's
+  // MirrorStateV1 verdict at the end of every ensureMirror attempt
+  // the tick's mirror-prep phase reaches — lastSyncAt/lastSyncOk, the
+  // scrubbed lastError, the last good headSha, lastAuth and the deps
+  // install verdict. Until now the directory's only readers were
+  // point-in-time surfaces — `phm mirror`, ensureMirror's own
+  // previous-state read, the sibling-pin checks, cloud-intake's gate
+  // — a current-state render, never work, so a mirror stuck failing
+  // sync (its repo paused every tick on stale or missing code) or an
+  // off-contract record never became items. mirrorStateBacklogItems
+  // emits a per-mirror cell on a fresh lastSyncOk:false verdict plus
+  // one unreadable cell for contract-failing files; stale records
+  // are measured absence owned by the liveness folds, and only the
+  // fleet's own repository inherits the items since the records
+  // describe this install's autonomous-lane clones.
+  await feed('mirrorStateBacklogItems', () => mirrorStateBacklogItems({ repo }));
+
   // Node-capacity sampler ledger (<runs>/ledger/node-capacity.jsonl):
   // the pinned ai.ashlr.node-capacity-sampler launchd job appends one
   // ashlr.node-capacity/v1 row per 60-second sample — the dispatchd
@@ -7884,6 +8208,75 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // since the ledger describes this install's drafts machinery and
   // carries no repository column.
   await feed('draftsBacklogItems', () => draftsBacklogItems({ repo }));
+
+  // Tool-effect journal (~/.ashlr/effect-journal/): the attested
+  // ledger every effectful tool call in a `run` writes — 'prepared'
+  // before the tool executes, 'committed' with the outcome digest
+  // after, 'resolved' only through `phm recovery`'s interactive
+  // disposition. Every consumer is point-in-time: the orchestrator's
+  // hasUnresolvedToolEffects answers one scope's finalization,
+  // `phm recovery list` waits for an operator who already suspects a
+  // problem, and prepareToolEffect refuses new effects on a degraded
+  // scope read — so stranded prepared records, accumulating operator
+  // dispositions, per-record attestation failures and an over-bound
+  // journal degraded every one of them with no surface that trends
+  // the evidence. effectJournalBacklogItems folds one bounded
+  // readEffectJournal read into up to four cells — stale prepared
+  // records, non-committed resolutions, invalid records and
+  // limitExceeded — each priority-3, emitting only for the fleet's
+  // own repository since the journal describes this install's run
+  // machinery and carries no repository column; a missing journal or
+  // a degraded read without proven damage stays silent.
+  await feed('effectJournalBacklogItems', () => effectJournalBacklogItems({ repo }));
+
+  // Fleet backpressure state (~/.ashlr/fleet/backpressure.json under
+  // the OS home): saveBackpressureState rewrites the
+  // BackpressureStateV1 document on every resident fleet tick after
+  // evaluateBackpressure folds the authority ledger's outcome events
+  // into the production brakes — live route demotions (engine × repo
+  // × kind benched 6h at 3 consecutive work-judging rejects or
+  // reverts), the lastCooldownAt/lastDemotedAt watermarks that
+  // survive each brake's expiry, and the per-tick holds never
+  // persisted. Until now the file's only consumers were
+  // point-in-time surfaces — the tick's own lenient
+  // loadBackpressureState read (missing or mangled reads as the
+  // empty state, dropping every demotion and watermark), the
+  // dispatch router's activeDemotion check at selection time and
+  // fleet-doctor's paused-repo line — so the fleet's own recorded
+  // verdicts that a producer route or repo keeps failing never
+  // became work, and off-contract content (which fails demotion
+  // OPEN and lets brakes re-fire on stale evidence) was invisible.
+  // backpressureBacklogItems emits a per-route cell per live
+  // demotion (the router's own until > now liveness rule), a
+  // cooldown and demotion-mark cell per watermark inside the 24h
+  // freshness window, and one unreadable cell for contract-failing
+  // files or dropped/capped entries; stale updatedAt is measured
+  // absence owned by the liveness folds, and only the fleet's own
+  // repository inherits the items since the document describes this
+  // install's production brakes.
+  await feed('backpressureBacklogItems', () => backpressureBacklogItems({ repo }));
+
+  // Model usage-cap ledger (<runs>/metrics/model-caps.json under the
+  // runs root): writeModelCaps rewrites the model-caps.v1 document on
+  // each recorded worker-log model-limit mark — one mark per lane ×
+  // model that ends at its reset_at or the first later success — and
+  // readLiveCaps/pickModel honor the live marks at selection time.
+  // Until now the file's only consumers were point-in-time surfaces —
+  // the pools view's cappedModels render and the router's cap check —
+  // so an unreadable ledger (readModelCaps returns null, every
+  // consumer renders the empty set so cap enforcement fails OPEN, and
+  // recordCapFromLog refuses to overwrite the damage), a live mark
+  // with no parseable reset_at older than the freshness bound (a seat
+  // the fleet may have benched permanently), and a LANE_MODEL_CHAINS
+  // lane × tier whose every model is capped (pickModel has no model
+  // left for the tier) never became work. modelCapsBacklogItems emits
+  // one unreadable cell for a failed document contract or dropped
+  // entries, one chain-exhausted cell per fully capped tier, one
+  // indefinite cell per stale no-reset mark and one extended cell per
+  // mark resetting beyond the extended bound; a missing file is
+  // measured absence and only the fleet's own repository inherits the
+  // items since the ledger describes this install's model seats.
+  await feed('modelCapsBacklogItems', () => modelCapsBacklogItems({ repo }));
   return { items, errors };
 }
 

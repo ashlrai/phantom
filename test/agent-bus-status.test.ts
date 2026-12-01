@@ -11,7 +11,7 @@ import { readBusDeadLetters } from '../src/core/agents/bus-dead-letters.js';
 import { announceWork, sendDirectMessage, sendWakeRequest, type UnifiedBusOptions } from '../src/core/agents/bus-unified.js';
 import { writeOwnerChatReceipts, type OwnerChatReceipt } from '../src/core/agents/chat-owner-receipts.js';
 import { acquireCoordination, releaseLiveClaimByOwner } from '../src/core/agents/claim-store.js';
-import { appendBusInbox, listBusInboxAfter, BUS_INBOX_MAX_MESSAGES } from '../src/core/fleet/bus-inbox.js';
+import { appendBusInbox, inspectBusInbox, listBusInboxAfter, BUS_INBOX_MAX_MESSAGES } from '../src/core/fleet/bus-inbox.js';
 import { BusBoard } from '../src/core/fleet/bus-board.js';
 import { createBusMailbox } from '../src/core/fleet/bus-mailbox.js';
 import { SharedStore } from '../src/core/fleet/shared-store.js';
@@ -56,8 +56,9 @@ describe('readUnifiedBusStatus', () => {
     // Two verified-empty stores agree trivially: VERIFIED with real zeros.
     expect(status.claimDrift).toEqual({ state: 'VERIFIED', matched: 0, busOnly: 0,
       coordOnly: 0, ownerMismatch: 0 });
-    // A missing store is an empty feed, matching `work feed` semantics.
-    expect(status.feed).toEqual({ status: 'ok', jobs: 0 });
+    // A missing store is an empty feed, matching `work feed` semantics —
+    // and a verified-missing store proves 0 skipped rows, never unknown.
+    expect(status.feed).toEqual({ status: 'ok', jobs: 0, skipped: 0 });
     // A verifiably absent mailbox holds no pending mail: 0 is proven.
     expect(status.mailbox).toEqual({ source: 'missing', pending: 0 });
     // A verifiably absent receipts ledger holds no rows: 0 is proven.
@@ -135,9 +136,44 @@ describe('readUnifiedBusStatus', () => {
     expect(status.hoplog.bytes).toBeGreaterThan(0);
     expect(status.coordination.source).toBe('available');
     expect(status.coordination.liveClaims).toBe(1);
-    expect(status.feed).toEqual({ status: 'ok', jobs: 1 });
+    expect(status.feed).toEqual({ status: 'ok', jobs: 1, skipped: 0 });
     expect(status.mailbox).toEqual({ source: 'missing', pending: 0 });
     expect(status.ownerChat).toEqual({ source: 'missing', receipts: 0 });
+  });
+
+  it('keeps the store section readable with skipped coverage on one damaged row, matching its siblings', () => {
+    const options = setup();
+    const envelope = (id: string): BusEnvelope => ({ id, from: 'agent:nova', to: 'agent:atlas',
+      priority: 'P2', ttl: 120_000, body: { kind: 'note', text: `fake ${id}` } });
+    for (const id of ['s-1', 's-2', 's-3']) {
+      expect(appendBusInbox(envelope(id), { root: options.root, now: options.now }).status).toBe('posted');
+    }
+    // Damage one retained row the way bus-inbox-oct31c does: the strict
+    // inspection every writer runs still fails closed on this store.
+    const file = join(options.root!, 'bus-inbox', 'messages.json');
+    const snapshot = JSON.parse(readFileSync(file, 'utf8'));
+    snapshot.rows[1].envelope = {};
+    writeFileSync(file, JSON.stringify(snapshot));
+    expect(inspectBusInbox({ root: options.root, now: options.now }))
+      .toMatchObject({ source: 'unavailable', skipped: null });
+
+    const status = readUnifiedBusStatus(options);
+    // The probe's tolerant read verifies the two surviving rows, keeps the
+    // real retained total and counts the skip — the same coverage the
+    // deadLetters sibling reports over the same store, never a contradictory
+    // unavailable-with-null-counts beside ok-with-skipped sections.
+    expect(status.store).toMatchObject({ source: 'available', retainedCount: 3,
+      liveCount: 2, expiredCount: 0, skipped: 1 });
+    expect(status.store.retainedBytes).toBeGreaterThan(0);
+    expect(status.deadLetters).toMatchObject({ source: 'available', skipped: 1 });
+    // Channel health still tracks the strict write-path verdict: appends
+    // genuinely fail closed on the damaged store, so bus/handoff stay down.
+    expect(status.channels.adapters!.find(row => row.id === 'bus'))
+      .toEqual({ id: 'bus', adapterRegistered: true, healthy: false });
+    // A damaged file header — not a damaged row — still blanks the section.
+    writeFileSync(file, '{not json', { mode: 0o600 });
+    expect(readUnifiedBusStatus(options).store)
+      .toMatchObject({ source: 'unavailable', retainedCount: null, skipped: null });
   });
 
   it('keeps an unreadable registry unknown while the rest of the bus stays readable', () => {
@@ -166,11 +202,44 @@ describe('readUnifiedBusStatus', () => {
     expect(status.feed.status).toBe('refused');
     expect(status.feed.jobs).toBeNull();
     expect(status.feed.reason).toContain('missing-provider');
+    // The scan ran before the projection refused, so the damaged-row count
+    // is proven — 0 on this clean store, never unknown.
+    expect(status.feed.skipped).toBe(0);
     // The probe names the retained receipt the projection blamed.
     expect(status.feed.receipt).toBe('poison-1');
     // The store itself is still readable and counted.
     expect(status.store.source).toBe('available');
     expect(status.store.retainedCount).toBe(1);
+  });
+
+  it('reports the tolerant scan\'s damaged-row count on the feed job total', async () => {
+    const options = setup();
+    const bus: UnifiedBusOptions = options;
+    expect(registerAgentIdentity({ handle: 'atlas',
+      runtime: { cli: 'claude', provider: 'claude', model: null } }, options).status).toBe('created');
+    // One announced job plus ordinary mail, then one damaged retained row:
+    // the tolerant scan skips and counts it, so `jobs` stays a verified
+    // floor — the same coverage `work feed` itself reports as `skipped`.
+    expect(await announceWork({ from: 'atlas', jobId: 'RQ-F-1', title: 'Feed coverage',
+      repo: 'a/b', claimKeys: ['repo:a/b'], provider: 'claude', id: 'w-1' }, bus))
+      .toMatchObject({ status: 'posted' });
+    expect(appendBusInbox({ id: 'note-1', from: 'agent:atlas', to: 'agent:atlas', priority: 'P2',
+      ttl: 60_000, body: { kind: 'note', text: 'unrelated mail' } }, bus).status).toBe('posted');
+    const file = join(options.root!, 'bus-inbox', 'messages.json');
+    const snapshot = JSON.parse(readFileSync(file, 'utf8'));
+    snapshot.rows[snapshot.rows.length - 1].envelope = {};
+    writeFileSync(file, JSON.stringify(snapshot));
+    const status = readUnifiedBusStatus(options);
+    expect(status.feed).toEqual({ status: 'ok', jobs: 1, skipped: 1 });
+    // The status store section is tolerant (#11705): it stays available and
+    // reports the verified counts plus the one skipped damaged row, agreeing
+    // with the feed and dead-letter siblings.
+    expect(status.store).toMatchObject({ source: 'available', retainedCount: 2, liveCount: 1,
+      expiredCount: 0, skipped: 1 });
+    expect(status.deadLetters.skipped).toBe(1);
+    // The strict inspection used by writers and channels still fails closed
+    // on the same damaged row — the tolerant view hides no strict fault.
+    expect(inspectBusInbox({ root: options.root, now: options.now })).toMatchObject({ source: 'unavailable' });
   });
 
   it('counts retained message-id claim records and degrades only that section when the journal is unreadable', () => {
@@ -1045,8 +1114,8 @@ describe('channels section', () => {
       { id: 'handoff', adapterRegistered: true, healthy: false },
     ]);
     // The feed projects the same sick store, so it degrades with it — never
-    // an empty job list. A gate read on a different path stays its own verdict.
-    expect(status.feed).toEqual({ status: 'unavailable', jobs: null });
+    // an empty job list, and skipped stays null because no scan proved a count.
+    expect(status.feed).toEqual({ status: 'unavailable', jobs: null, skipped: null });
     expect(status.sendGate.state).toBe('open');
   });
 });
@@ -1449,7 +1518,7 @@ describe('phm agents bus status', () => {
     expect(lines[0]).toMatch(/^store missing /);
     expect(lines.join('\n')).toContain('workClaims missing claims=unknown');
     expect(lines.join('\n')).toContain('claimDrift VERIFIED matched=0 busOnly=0 coordOnly=0 ownerMismatch=0');
-    expect(lines.join('\n')).toContain('feed ok jobs=0');
+    expect(lines.join('\n')).toContain('feed ok jobs=0 skipped=0');
     expect(lines.join('\n')).toContain('mailbox missing pending=0');
     expect(lines.join('\n')).toContain('ownerChat missing receipts=0');
     expect(lines.join('\n')).toContain('board missing threads=0 tasks=0 pending=0 claims=readable');

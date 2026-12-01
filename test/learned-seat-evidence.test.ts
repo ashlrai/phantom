@@ -18,6 +18,7 @@ import {
 import {
   learnFleetOutcomes,
   learnedFleetSeatPenalty,
+  learnedRepoSeatPenalty,
   learnedSeatPenalty,
 } from '../src/core/routing/outcome-learning.js';
 import type { MergeQueueEvidence } from '../src/core/router/outcomes.js';
@@ -65,6 +66,41 @@ const LEDGER = [
   launch('J-G1', 'grok-build', 'grok', '2026-11-01T00:00:00+00:00', 'review', 'elsewhere'),
   finish('J-G1', 'grok-build', 800),
   closed('J-G1', 5, '2026-11-01T01:00:00+00:00'),
+].join('\n');
+
+/**
+ * Three measured attempts per resource on phantom make the repo-scoped
+ * pool trustworthy; grok-build's record lives on `elsewhere`, so phantom's
+ * map never sees it.
+ */
+const REPO_LEDGER = [
+  launch('J-D1', 'devin', 'swe-2-max', '2026-11-01T00:00:00+00:00'),
+  finish('J-D1', 'devin', 500),
+  merged('J-D1', 1, '2026-11-01T01:00:00+00:00'),
+  launch('J-D2', 'devin', 'swe-2-max', '2026-11-01T02:00:00+00:00'),
+  finish('J-D2', 'devin', 500),
+  merged('J-D2', 2, '2026-11-01T03:00:00+00:00'),
+  launch('J-D3', 'devin', 'swe-2-max', '2026-11-01T04:00:00+00:00'),
+  finish('J-D3', 'devin', 500),
+  merged('J-D3', 3, '2026-11-01T05:00:00+00:00'),
+  launch('J-C1', 'codex-cmp', 'gpt-5.4', '2026-11-01T00:00:00+00:00'),
+  finish('J-C1', 'codex-cmp', 500),
+  closed('J-C1', 4, '2026-11-01T01:00:00+00:00'),
+  launch('J-C2', 'codex-cmp', 'gpt-5.4', '2026-11-01T02:00:00+00:00'),
+  finish('J-C2', 'codex-cmp', 500),
+  closed('J-C2', 5, '2026-11-01T03:00:00+00:00'),
+  launch('J-C3', 'codex-cmp', 'gpt-5.4', '2026-11-01T04:00:00+00:00'),
+  finish('J-C3', 'codex-cmp', 500),
+  closed('J-C3', 6, '2026-11-01T05:00:00+00:00'),
+  launch('J-G1', 'grok-build', 'grok', '2026-11-01T00:00:00+00:00', 'work', 'elsewhere'),
+  finish('J-G1', 'grok-build', 500),
+  merged('J-G1', 7, '2026-11-01T01:00:00+00:00'),
+  launch('J-G2', 'grok-build', 'grok', '2026-11-01T02:00:00+00:00', 'work', 'elsewhere'),
+  finish('J-G2', 'grok-build', 500),
+  merged('J-G2', 8, '2026-11-01T03:00:00+00:00'),
+  launch('J-G3', 'grok-build', 'grok', '2026-11-01T04:00:00+00:00', 'work', 'elsewhere'),
+  finish('J-G3', 'grok-build', 500),
+  merged('J-G3', 9, '2026-11-01T05:00:00+00:00'),
 ].join('\n');
 
 function localSeat(seatId: string): SeatCapacity {
@@ -167,6 +203,29 @@ describe('learnedFleetSeatPenalty', () => {
   });
 });
 
+describe('learnedRepoSeatPenalty', () => {
+  it('pools only the queried repo\'s cells and keeps resources under the attempt floor out', () => {
+    const learning = learnFleetOutcomes(null, REPO_LEDGER);
+    // nameWithOwner and bare forms join on the ledger's own granularity.
+    for (const repo of ['ashlrai/phantom', 'phantom', 'ASHLRAI/Phantom']) {
+      const penalty = learnedRepoSeatPenalty(learning, repo);
+      expect(penalty['devin']).toBe(0);
+      expect(penalty['codex-cmp']).toBeCloseTo(0.75);
+      // grok-build's record lives on `elsewhere`; phantom's map never sees it.
+      expect(penalty).not.toHaveProperty('grok-build');
+    }
+    expect(learnedRepoSeatPenalty(learning, 'elsewhere')).toEqual({ 'grok-build': 0 });
+    expect(learnedRepoSeatPenalty(learning, 'missing-repo')).toEqual({});
+  });
+
+  it('stays empty while every resource is under the attempt floor', () => {
+    // LEDGER gives each resource at most two attempts on any one repo.
+    const learning = learnFleetOutcomes(null, LEDGER);
+    expect(learnedRepoSeatPenalty(learning, 'phantom')).toEqual({});
+    expect(learnedRepoSeatPenalty(learning, 'elsewhere')).toEqual({});
+  });
+});
+
 describe('computeLearnedSeatEvidence', () => {
   it('turns the jobs-ledger tail into a penalty and a provenance note', () => {
     const dir = scratch();
@@ -261,6 +320,23 @@ describe('computeLearnedSeatEvidence', () => {
     expect(learned.candidates).toEqual(['devin', 'codex-cmp']);
     expect(learned.why.endsWith(evidence.learningNote!)).toBe(true);
     expect(plain.why).not.toContain('Fleet outcome learning');
+  });
+
+  it('exposes a repo-scoped penalty that is undefined without repo evidence', () => {
+    const evidence = computeLearnedSeatEvidence({
+      learning: learnFleetOutcomes(null, REPO_LEDGER),
+      censor: null,
+      revertedPrKeys: new Set(),
+    });
+    expect(evidence.penaltyForRepo).toBeDefined();
+    const phantom = evidence.penaltyForRepo!('ashlrai/phantom') ?? {};
+    expect(phantom['devin']).toBe(0);
+    expect(phantom['codex-cmp']).toBeCloseTo(0.75);
+    expect(phantom).not.toHaveProperty('grok-build');
+    expect(evidence.penaltyForRepo!('elsewhere')).toEqual({ 'grok-build': 0 });
+    expect(evidence.penaltyForRepo!('missing-repo')).toBeUndefined();
+    const empty = computeLearnedSeatEvidence({ learning: learnFleetOutcomes(null, null), censor: null });
+    expect(empty.penaltyForRepo).toBeUndefined();
   });
 });
 

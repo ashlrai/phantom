@@ -259,14 +259,20 @@ describe('drive node leases', () => {
     f.advance(20); // old worker still believes it leads, and its claim has not expired
     const newLeader = f.b.heartbeat(f.bob)!.leader!;
     expect(f.a.complete(oldClaim, 'before replacement claim')).toBe(false);
-    const newClaim = f.b.claim(newLeader, f.bob, 'job')!;
+    // The new epoch fences the old claim at once, but the job itself stays
+    // fenced until the claim lease lapses — claim waits it out, like pull.
+    expect(f.b.claim(newLeader, f.bob, 'job')).toBeNull();
+    f.advance(19);
+    const renewedLeader = f.b.heartbeat(f.bob)!.leader!;
+    f.advance(1);
+    const newClaim = f.b.claim(renewedLeader, f.bob, 'job')!;
     expect(newClaim.token).toBeGreaterThan(oldClaim.token);
     expect(f.a.renewClaim(oldClaim)).toBeNull();
     expect(f.a.complete(oldClaim, 'stale')).toBe(false);
     expect(f.b.complete(newClaim, 'winner')).toBe(true);
     expect(f.a.complete(oldClaim, 'overwrite')).toBe(false);
     expect(f.b.complete(newClaim, 'duplicate')).toBe(false);
-    expect(f.b.claim(newLeader, f.bob, 'job')).toBeNull();
+    expect(f.b.claim(renewedLeader, f.bob, 'job')).toBeNull();
     expect(f.b.enqueue('job')).toBe(false);
     expect(f.a.snapshot().jobs[0].result).toBe('winner');
   });
@@ -291,7 +297,12 @@ describe('drive node leases', () => {
     const old = f.a.claim(leader, f.bob, 'job')!;
     f.b.leave(f.bob);
     expect(f.a.complete(old, 'stale')).toBe(false);
-    const next = f.a.claim(leader, f.alice, 'job')!;
+    // Departure fences the claim at once, but the job stays fenced until the
+    // claim lease lapses — reassignment waits it out like a lapsed claim.
+    expect(f.a.claim(leader, f.alice, 'job')).toBeNull();
+    f.advance(40);
+    const renewed = f.a.heartbeat(f.alice)!.leader!;
+    const next = f.a.claim(renewed, f.alice, 'job')!;
     expect(next.token).toBeGreaterThan(old.token);
   });
 
@@ -867,9 +878,13 @@ describe('live-session recovery hints', () => {
       next: `phm node leave --node laptop --session ${live}` });
     expect(executeNodeFleet('leave', args('laptop', live), f.a)).toMatchObject({ left: true });
   });
-  it('leave of an unknown node stays a bare false', () => {
+  it('leave of an unknown node marks the reply noRecord', () => {
     const f = fixture();
-    expect(executeNodeFleet('leave', args('ghost', 1), f.a)).toEqual({ nodeId: 'ghost', left: false });
+    // The store holds no record for the id — it never joined or already left —
+    // the same distinction beat and pull draw, so the reply never implies a
+    // session the store cannot prove.
+    expect(executeNodeFleet('leave', args('ghost', 1), f.a))
+      .toEqual({ nodeId: 'ghost', left: false, noRecord: true });
   });
   it('leave under a wrong session on an expired record names the dead session and its leave', () => {
     const f = fixture();
@@ -887,13 +902,14 @@ describe('live-session recovery hints', () => {
     // The named session is the one leave actually matches.
     expect(executeNodeFleet('leave', args('laptop', dead), f.a)).toMatchObject({ left: true });
   });
-  it('leave of a node that already left stays a bare false', () => {
+  it('leave of a node that already left marks the reply noRecord', () => {
     const f = fixture();
     const worker = executeNodeFleet('join', joinArgs('laptop'), f.a);
     expect(executeNodeFleet('leave', args('laptop', sessionOf(worker)), f.a)).toMatchObject({ left: true });
-    // The record is gone entirely: no live session and nothing expired to name.
+    // The record is gone entirely: no live session, nothing expired to name,
+    // and noRecord says the store holds nothing for the id.
     expect(executeNodeFleet('leave', args('laptop', sessionOf(worker) + 1000), f.a))
-      .toEqual({ nodeId: 'laptop', left: false });
+      .toEqual({ nodeId: 'laptop', left: false, noRecord: true });
   });
   it('leave names the running claims it fences, and only the still-leased ones', () => {
     const f = fixture();
@@ -1849,6 +1865,23 @@ describe('text output names outcomes in plain words', () => {
       expect(last(lines)).toBe('Node box left the registry.');
     } finally { vi.restoreAllMocks(); }
   });
+  it('leave on an id the store never held marks the reply noRecord, text and json', async () => {
+    const { deps, nodes, lines } = harness();
+    try {
+      // A real leave removes the record, so the next leave for that id lands
+      // in the same no-record case as an id that never joined — both must say
+      // so rather than implying a session the store cannot prove.
+      const session = String(executeNodeFleet('join', ['--node', 'box', '--owner', 'acme'], nodes())['session']);
+      expect(await cmdNodeFleet('leave', ['--node', 'box', '--session', session], deps)).toBe(0);
+      expect(last(lines)).toBe('Node box left the registry.');
+      for (const id of ['box', 'never-joined']) {
+        expect(await cmdNodeFleet('leave', ['--node', id, '--session', '1'], deps)).toBe(0);
+        expect(last(lines)).toBe(`Node ${id} was not left; this store holds no record for it (it never joined here, or it left and its record was removed).`);
+        expect(await cmdNodeFleet('leave', ['--node', id, '--session', '1', '--json'], deps)).toBe(0);
+        expect(JSON.parse(last(lines))).toMatchObject({ command: 'leave', nodeId: id, left: false, noRecord: true });
+      }
+    } finally { vi.restoreAllMocks(); }
+  });
   it('status and result name how long a pending job has waited', async () => {
     const { deps, nodes, lines, advance } = harness();
     try {
@@ -2447,6 +2480,50 @@ describe('bare beat self-measurement', () => {
       expect(await cmdNodeFleet('beat', ['--node', 'box', '--session', session, '--json'], deps)).toBe(0);
       expect(node().capacity).toBeUndefined();
       expect(node().slots).toBe(0);
+    } finally { vi.restoreAllMocks(); }
+  });
+
+  it('an empty --capacity/--host-stats pins no sample — the beat self-measures like a bare beat', async () => {
+    // `phm node measure` exits 1 without printing on a hold the sample cannot
+    // express, so `--capacity "$(phm node measure)"` arrives empty. Empty pins
+    // nothing: counting it as supplied would suppress the fresh measurement
+    // and leave the node reporting no capacity where a bare beat reports one.
+    for (const args of [
+      ['--capacity', ''],
+      ['--capacity='],
+      ['--host-stats', ''],
+      ['--capacity', '', '--host-stats='],
+    ]) {
+      const { deps, session, node, quiet } = rig();
+      quiet();
+      try {
+        expect(await cmdNodeFleet('beat', ['--node', 'box', '--session', session, ...args, '--json'], deps)).toBe(0);
+        expect(node().capacity).toEqual(sample);
+        expect(node().hostStats).toEqual(stats);
+      } finally { vi.restoreAllMocks(); }
+    }
+  });
+
+  it('an empty --capacity on an unreportable hold still advertises --slots 0', async () => {
+    const { deps, session, node, quiet } = rig({
+      measure: () => ({ ramBytes: 16 * GIB, slots: 0, held: 'cpu-pressure' }) });
+    quiet();
+    try {
+      expect(await cmdNodeFleet('beat', ['--node', 'box', '--session', session, '--capacity', '', '--json'], deps)).toBe(0);
+      expect(node().capacity).toBeUndefined();
+      expect(node().slots).toBe(0);
+    } finally { vi.restoreAllMocks(); }
+  });
+
+  it('a caller --slots still wins over the held-node zero when --capacity is the empty paste', async () => {
+    const { deps, session, node, quiet } = rig({
+      measure: () => ({ ramBytes: 16 * GIB, slots: 0, held: 'cpu-pressure' }) });
+    quiet();
+    try {
+      expect(await cmdNodeFleet('beat', ['--node', 'box', '--session', session,
+        '--capacity', '', '--slots', '4', '--json'], deps)).toBe(0);
+      expect(node().capacity).toBeUndefined();
+      expect(node().slots).toBe(4);
     } finally { vi.restoreAllMocks(); }
   });
 });

@@ -957,7 +957,26 @@ without `repo` or with a value outside the shape leaves the standing
 record, so absolute paths, whitespace and deeper paths are skipped,
 never recorded raw, and the field is never guessed from the job id
 or PR URL. It stays `null` when no retained row recorded a bounded
-repo — unknown, not "no repo". `empty_tag` joins the same bound of
+repo — unknown, not "no repo". `sublane`, `ab` and `arm` are the
+job's recorded dispatch-side labels: contrib/mac/dispatchd.py's
+`metric()` stamps them on every jobs.jsonl row it writes for the job —
+`sublane` the fleet's recorded sublane word (`fable` when the job's
+`.base.meta` declares `SUBLANE claude:fable`, the claude pool's
+recorded fable share) and `ab`/`arm` the
+router-queue line's `ab=`/`arm=` attributes, the A/B experiment tag
+and arm name. Each joins only in a bounded identifier shape that
+admits the producers' mixed-case vocabulary (experiment ids like
+`TERRA-AB-1` are uppercase, unlike the lowercase ledger-label shape),
+with the newest recognized value winning like `model`/`tier`; a row
+without the field or with a value outside the shape leaves the
+standing record, never recorded raw. `arm` doubles as a lane alias in
+this dialect — the lane read tries `lane|pool|arm` — so it joins as
+the experiment-arm label only on rows that also record an explicit
+`lane` or `pool`, where it cannot have served as the lane stand-in;
+on rows where `arm` was the lane fallback the label stays untouched
+and `lane` already carries the value. All three stay `null` when no
+retained row recorded a bounded value — unknown, never "no
+experiment". `empty_tag` joins the same bound of
 `metrics/empty-tags.jsonl`: `foldEmptyTags` collapses `job.empty-tag.v1`
 rows — the `{schema, job, lane, tag, ts?}` records the daemon's
 `empty-tag-sync` off-tick job and `phm jobs empty --record`
@@ -2862,7 +2881,11 @@ deps?) => string[]`, the explicit `--caps` honesty check naming advertised
 caps whose agent CLI — or provider-suffixed pack cap (`pack:codex-file`,
 `pack:claude-worktree`, the `-file`/`-worktree` packs the bridge generates for
 codex/claude lanes) — has no binary at the allowlist; other `pack:*` names are
-runner-declared and unchecked. The allowlist covers macOS and
+runner-declared and unchecked. `providerLaneCap(cap) => NodeProvider | null`
+maps a cap to the provider CLI it executes — the lane itself or a provider
+pack — or null; the standalone `phm node join --caps` pays the per-provider
+sign-in probe (`providerSignIn` in the reply) only when an advertised cap
+maps to one. The allowlist covers macOS and
 user-level locations first, then version-manager shims and Linux system
 locations (`/usr/bin`, `/bin`, `/snap/bin`); appended locations only resolve
 when nothing earlier exists. `provider-binary.ts` also exports
@@ -5863,7 +5886,15 @@ log. The flag is available only on inbox reads.
 
 `src/core/agents/bus-status.ts`: `readUnifiedBusStatus(options?)` composes one
 read-only probe over the twenty-one dependencies the unified verbs touch — the
-message store (`inspectBusInbox` pass-through), the identity registry (counts,
+message store (the tolerant `inspectBusInbox` read every sibling probe
+shares — one damaged retained row is skipped and counted in `skipped`
+rather than failing the whole section `unavailable` while `deadLetters`,
+`peerInbox`, `feed` and the work-mine sections report their own skipped
+coverage over the same store; `retainedCount` names every retained row
+entry so `liveCount + expiredCount + skipped` accounts for all of them,
+and a damaged file header or unsafe path still reads `unavailable` with
+null counts; writers and the channel-health probe keep the strict read),
+the identity registry (counts,
 null when unreadable), the wake queue (`state`, the observed hint count
 before the row cap — 0 on a verified-missing queue, null when unreadable —
 plus `truncated` for queue-tail or cap cuts and `skipped` for the damaged
@@ -5878,8 +5909,12 @@ when unreadable, never message ids, agent labels or bodies), the shared
 coordination table (`listCoordination` — live claims and
 status rows),
 the message-id claim journal (`inspectBusWorkClaims` retained-record count),
-the work-feed projection (job count, or the refusal `reason` plus the blamed
-receipt's wire id as `receipt` when the projection named one), the legacy
+the work-feed projection (job count plus the tolerant scan's `skipped`
+damaged-row coverage — 0 on a clean or verified-missing store on an ok or
+refused read since the scan ran before either verdict, null when the feed
+could not be scanned so the job count's coverage is unknown — or the
+refusal `reason` plus the blamed receipt's wire id as `receipt` when the
+projection named one), the legacy
 `phm bus` mailbox store (`createBusMailbox(...).inspect()` under the fleet
 root's parent — `source` plus a store-wide `pending` count of unacked,
 unexpired messages across every recipient label, 0 on a verified-missing

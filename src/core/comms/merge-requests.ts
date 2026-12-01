@@ -10,7 +10,7 @@
  */
 
 import type { AshlrConfig } from '../types.js';
-import { postRequest, listRequests } from './requests.js';
+import { postRequest, readCommsRequests } from './requests.js';
 import { listProposals } from '../inbox/store.js';
 
 // ---------------------------------------------------------------------------
@@ -35,8 +35,23 @@ export async function postShipProposalsForApproval(
   cfg: AshlrConfig,
 ): Promise<PostShipResult> {
   try {
-    // Skip if there's already an outstanding manager-approval request.
-    const existing = listRequests({ kind: 'manager-approval', status: ['pending', 'sent'] });
+    // Skip if there's already an outstanding manager-approval request. The
+    // honest store read keeps an unreadable queue unknown and counts the
+    // damaged rows a partial parse dropped — listRequests' silent degrade
+    // would pass either off as "no outstanding" and post a duplicate Mason
+    // then answers twice, a miss that never self-heals. Fail closed on
+    // unproven coverage: only a verified clean read (or a verified-absent
+    // store) can prove none is outstanding. `windowed` does not block —
+    // records older than the retained tail are unreachable by the store's
+    // own load/save cycle, so an approval that aged out can no longer be
+    // answered and is not truly outstanding.
+    const read = readCommsRequests();
+    if (read.status === 'unavailable' || (read.skipped ?? 0) > 0) {
+      return { posted: 0 };
+    }
+    const existing = read.requests.filter(
+      (r) => r.kind === 'manager-approval' && (r.status === 'pending' || r.status === 'sent'),
+    );
     if (existing.length > 0) {
       return { posted: 0 };
     }

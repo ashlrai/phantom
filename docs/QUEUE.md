@@ -724,9 +724,13 @@ tick's configured target, its effective launch target when valid, and any
 valid lower target in the current `queue/slots.json`. A target increase takes
 effect only after the dispatcher reports it.
 Both the planning read of eligible READY rows and the locked re-hint pass
-require an admitting dispatcher snapshot. If the embedded admission record
-includes `ts`, it must match the snapshot's `last_tick`. On a mismatch the
-advisory plan falls back to dispatcher queue counts and the Leader leaves the
+require an admitting dispatcher snapshot: the embedded admission record's
+`admit`/`decision` pair must be consistent, and only an explicit admit —
+`admit: true` or `decision: "admit"` — unlocks the read. If the record
+includes `ts`, it must match the snapshot's `last_tick`. On a mismatch, a
+contradictory verdict or a missing admit verdict the advisory plan supplies
+no queue-demand evidence — `queued_jobs` stays unknown rather than trusting
+dispatcher counts that can include parked work — and the Leader leaves the
 ready file untouched. Older snapshots may omit `admission.ts`.
 The Leader only edits the existing `queue/ready.tsv` under the dispatcher
 and ready-file locks; it leaves held, parked, retired, exclusive and legacy
@@ -1392,7 +1396,11 @@ all measure "under target", "full" and "starved" against it. `fleet trim`'s
 report time from the bounded tails of `metrics/jobs.jsonl` and the legacy
 `queue/jobs.jsonl` under the runs directory. Events need a lane or pool and a
 timestamp with a timezone offset. A lane without a matching event has unknown
-age and cannot be marked stuck.
+age and cannot be marked stuck. The lane verdict needs a fresh `status.json`:
+`last_tick` must parse, not be in the future, and be within two minutes of now —
+the same freshness rule `fleet unfed` applies. `--json` carries `statusAsOf` and
+`statusFresh`; a stale or untimestamped snapshot is still listed as the last
+published state, flagged never live, and exits 2.
 
 `ashlr fleet lane-share [--json]` reads the same file and prints each lane's share
 of the fleet: one line per lane with running of launch target and queued, marked `starved`

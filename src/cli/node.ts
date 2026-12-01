@@ -167,14 +167,22 @@ export async function cmdNode(args: string[], deps: NodeFleetDeps = {}): Promise
       return 2;
     }
     const doInit = count('--init') === 1;
-    const { initLocalLaneConfig, localLanePlan, localLaneConfigPath } = await import('../core/drive/nodes/local-model-caps.js');
+    const { initLocalLaneConfig, localLaneInitHint, localLanePlan, localLaneConfigPath, probeOmlxEndpoint, OMLX_ENDPOINT_URL } = await import('../core/drive/nodes/local-model-caps.js');
+    const laneDeps = deps.localLanes;
     // --init writes the starter config first, then the same probe reports the
     // plan it produces — one command takes a local-model machine from "no
     // config" to "here is the model and caps you now advertise".
-    const init = doInit ? initLocalLaneConfig() : null;
-    const probe = localLanePlan();
-    const configPath = localLaneConfigPath();
-    const out = { schemaVersion: 1, command: 'lanes', configPath, ...(init ? { init } : {}), ...probe };
+    const init = doInit ? initLocalLaneConfig({ configPath: laneDeps?.configPath }) : null;
+    const probe = localLanePlan(laneDeps);
+    const configPath = laneDeps?.configPath ?? localLaneConfigPath();
+    // The plan is deliberately ambient-free, so a config written before the
+    // server runs — `--init` included — still advertises caps. When it would,
+    // check the endpoint the omlx-chat pack actually calls and report what it
+    // could prove: the advertised caps are unbacked capacity until `omlx
+    // serve` answers, and this command is where that gap becomes visible.
+    const endpoint = probe.plan.caps.length > 0 ? await probeOmlxEndpoint(laneDeps?.endpoint) : null;
+    const out = { schemaVersion: 1, command: 'lanes', configPath, ...(init ? { init } : {}),
+      ...(endpoint === null ? {} : { endpoint }), ...probe };
     if (args.includes('--json')) { console.log(JSON.stringify(out)); return init?.status === 'error' ? 1 : 0; }
     if (init) {
       console.log(init.status === 'written'
@@ -187,7 +195,15 @@ export async function cmdNode(args: string[], deps: NodeFleetDeps = {}): Promise
     console.log(`config: ${probe.config ? `enabled=${probe.config.enabled}` : probe.configError ? `invalid (${probe.configError})` : `absent (${configPath})`}`);
     console.log(`ram: ${(p.ramBytes / 1024 ** 3).toFixed(0)} GB, envelope ${(p.budgetBytes / 1024 ** 3).toFixed(1)} GB`);
     if (p.model) console.log(`model: ${p.model.id} (${p.model.repo}) ctx=${p.model.servedContext} tiers=${p.model.tiers.join('+') || 'none'} slots=${p.slots}`);
-    console.log(`caps: ${p.suggestedCaps || 'none'}${p.backoff ? ` — held: ${p.backoffReason}` : ''}`);
+    console.log(`caps: ${p.suggestedCaps || 'none'}${p.backoff ? ` — held: ${p.backoffReason}${localLaneInitHint(probe)}` : ''}`);
+    if (endpoint !== null) {
+      const host = new URL(OMLX_ENDPOINT_URL).host;
+      console.log(endpoint === 'up'
+        ? `endpoint: oMLX answered on ${host}`
+        : endpoint === 'down'
+          ? `endpoint: no oMLX server answered on ${host} — the advertised omlx caps cannot serve jobs until \`omlx serve\` runs (docs/OMLX-SMALL-MACS.md)`
+          : `endpoint: unknown — the ${host} check did not complete; the advertised omlx caps stay unverified until \`omlx serve\` answers (docs/OMLX-SMALL-MACS.md)`);
+    }
     for (const r of p.rejected) console.log(`  rejected ${r.id}: ${r.reason}`);
     return init?.status === 'error' ? 1 : 0;
   }

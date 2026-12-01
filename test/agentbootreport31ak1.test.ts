@@ -15,7 +15,7 @@ const shapes = {
   'fleet runs': {v: 1, generatedAt: '2026-01-01T00:00:00Z', runsDirPresent: false, sourceState: 'missing', sources: {status: 'missing'}, lastTick: null, paused: null, memFreePct: null, diskFreeGb: null, lanes: [], switches: [], claudeLane: null, publishesLastHour: [], events: [], claimed: [], drop: {pending: [], done: 0}, future: {unknown: true}},
   'fleet workers': {v: 1, generatedAt: '2026-01-01T00:00:00Z', sourceState: 'healthy', workers: [], leaders: [], orchestratorAgents: 0},
   'resources ledger': {v: 1, generatedAt: '2026-01-01T00:00:00Z', sources: {status: 'missing', apiSpend: 'missing', jobs: 'missing'}, asOf: null, lanes: [], apiSpend: null, jobsMalformedRows: null},
-  'comms bus': {source: 'missing', retainedCount: null, retainedBytes: null, maxMessages: 1024, maxBytes: 1048576, liveCount: null, expiredCount: null}
+  'comms bus': {source: 'missing', retainedCount: null, retainedBytes: null, maxMessages: 1024, maxBytes: 1048576, liveCount: null, expiredCount: null, skipped: 0}
 };
 if (process.env.FAKE_MODE === 'hang' && key !== 'fleet runs') setInterval(() => {}, 1000);
 else if (process.env.FAKE_MODE === 'fail' && key === 'fleet workers') {

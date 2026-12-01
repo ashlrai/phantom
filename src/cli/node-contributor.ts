@@ -58,9 +58,14 @@ function planText(): string {
   ].join('\n');
 }
 
-const JOIN_FIX = 'Contribute code via a fork pull request (docs/CONTRIBUTE-WITH-AN-AGENT.md), '
-  + 'run this machine as a local node (docs/add-a-computer.md), or join the team pool by invitation (docs/NODES.md). '
-  + 'The full plan: phm node contributor --json';
+/** The contribution paths that work today while the public broker is absent.
+ *  join's refusal names them, and status/leave name them too, so whichever
+ *  verb a first-time contributor tries first lands on the same real next step
+ *  instead of dead-ending on "broker not deployed". */
+const TODAY_PATHS = 'Contribute code via a fork pull request (docs/CONTRIBUTE-WITH-AN-AGENT.md), '
+  + 'run this machine as a local node (docs/add-a-computer.md), or join the team pool by invitation (docs/NODES.md).';
+const PLAN_POINTER = 'The full plan: phm node contributor --json';
+const JOIN_FIX = `${TODAY_PATHS} ${PLAN_POINTER}`;
 
 export function cmdNodeContributor(args: string[]): number {
   // Help never acts; cmdNode's dispatcher-level --help normally answers first.
@@ -85,7 +90,7 @@ export function cmdNodeContributor(args: string[]): number {
     return 1;
   }
   if (json) console.log(JSON.stringify({ schemaVersion: 1, command: 'contributor', ...answer }));
-  else if (v === 'status') console.log('No contributor enrollment: the public broker is not deployed (enrolled:false). `phm node contributor` prints the plan.');
-  else console.log('Nothing to revoke: no contributor session exists and the public broker is not deployed.');
+  else if (v === 'status') console.log(`No contributor enrollment: the public broker is not deployed (enrolled:false). ${JOIN_FIX}`);
+  else console.log(`Nothing to revoke: no contributor session exists and the public broker is not deployed. ${JOIN_FIX}`);
   return 0;
 }

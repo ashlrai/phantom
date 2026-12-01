@@ -171,6 +171,10 @@ limits do not create a model mark. The router accepts `RoutingContext.cappedMode
 is excluded from Claude candidates, and the quality frontier route uses Opus with the reason
 "Fable skipped: observed model cap". `phm pools --text` shows the model cap timestamp and the independent
 plan percentage, leaving an unmeasured plan reading unknown.
+The self-improvement backlog folds the ledger's degraded records into work (`src/core/improve/model-caps-backlog.ts`):
+an unreadable or off-contract document (which fails cap enforcement open and blocks producer overwrite), a live mark
+with no parseable `reset_at` older than a day, a mark resetting more than three days out, and a `LANE_MODEL_CHAINS`
+lane × tier whose every model is capped each become an item; a missing file is measured absence.
 Not wired yet: the dispatcher calling `recordCapFromLog` and `recordModelSuccess` at finish and passing
 active model names to the router at launch (the dispatcher lives outside this repo), and a lane-wide hold
 for limits that name no model; those stay unknown.

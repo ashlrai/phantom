@@ -28,7 +28,7 @@ it.each([NaN, Infinity, -Infinity, 1.5, -1, Number.MAX_SAFE_INTEGER + 1])('rejec
   writeFileSync(s.file, prior);
   expect(await startOwnerPair(s.deps)).toEqual({ status: 'messages-unreadable' });
   expect(readFileSync(s.file, 'utf8')).toBe(prior);
-  expect(readPairState(s.deps.configDir).pending).toBeNull();
+  expect(readPairState(s.deps.configDir)).toEqual({ status: 'ok', state: { pending: null, lastStartAt: 123, autoOff: true, autoUnanswered: 0 } });
   expect(s.bridge.send).not.toHaveBeenCalled();
 });
 
@@ -42,6 +42,6 @@ it('reports an invalid baseline honestly from the automatic tick', async () => {
 it.each([0, 42, Number.MAX_SAFE_INTEGER])('persists valid baseline %s as a usable cursor', async baseline => {
   const s = setup(baseline);
   expect((await startOwnerPair(s.deps)).status).toBe('pending');
-  expect(readPairState(s.deps.configDir).pending?.afterRowId).toBe(baseline);
+  expect(readPairState(s.deps.configDir)).toMatchObject({ status: 'ok', state: { pending: { afterRowId: baseline } } });
   expect(s.bridge.send).toHaveBeenCalledOnce();
 });

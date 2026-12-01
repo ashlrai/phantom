@@ -1,9 +1,9 @@
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { callNativeTool, listNativeTools } from '../src/core/mcp-native.js';
-import { acquireWorkClaim, BRIEF_MAX_BYTES, buildContextBrief, pullTouchesKey, releaseWorkClaim, worldBriefBottlenecks } from '../src/core/agents/work-visibility.js';
+import { acquireWorkClaim, BRIEF_MAX_BYTES, buildContextBrief, pullTouchesKey, readOpenWorkPullsFile, releaseWorkClaim, worldBriefBottlenecks } from '../src/core/agents/work-visibility.js';
 import { acquireCoordination, listCoordination, teamClaimKey } from '../src/core/agents/claim-store.js';
 import { projectWorldModel } from '../src/core/world/project.js';
 import { writeWorldExport, worldExportPath } from '../src/core/world/export.js';
@@ -18,6 +18,7 @@ vi.mock('../src/core/world/read.js', async (importOriginal) => {
 
 const NOW = Date.parse('2026-11-09T12:00:00.000Z');
 const roots: string[] = [];
+const noCoordination = () => ({ source: 'available' as const, claims: [], statuses: [] });
 afterEach(() => { roots.splice(0).forEach((root) => rmSync(root, { recursive: true, force: true })); });
 
 function world() {
@@ -44,12 +45,13 @@ describe('shared visibility', () => {
       repo: 'ashlrai/phantom', number: index + 1, state: 'open' as const, createdAt: new Date(NOW).toISOString(),
     }));
     const brief = buildContextBrief({
-      nowMs: NOW, lane: 'claude', world: world(), claims, pulls,
+      nowMs: NOW, lane: 'claude', world: world(), claims: { source: 'available', claims }, pulls,
       bottlenecks: [{ id: 'ci', metric: 'daily_ttg_s', value: 90 }],
     });
     const json = JSON.stringify(brief);
     expect(Buffer.byteLength(json)).toBeLessThanOrEqual(BRIEF_MAX_BYTES);
     expect(brief.bytes).toBe(Buffer.byteLength(json));
+    expect(brief.claimsSource).toBe('available');
     expect(brief.pacing).toMatchObject({ lane: 'claude-max', pacePerHour: 2, requiredPacePerHour: 3, runwayHours: 8 });
     expect(brief.working.length).toBeGreaterThan(0);
     expect(brief.openPrs.length).toBeGreaterThan(0);
@@ -58,6 +60,31 @@ describe('shared visibility', () => {
     expect(brief.bottlenecks).toEqual([{ id: 'ci', metric: 'daily_ttg_s', value: 90 }]);
     expect(brief.blindSpots.length).toBeGreaterThan(0);
     expect(json).not.toContain('token');
+  });
+
+  it('reports an unreadable coordination store as unknown claims coverage, never verified-empty', async () => {
+    // 'unavailable' means the claims table could not be proven: the brief must
+    // carry that verdict instead of letting working: [] read as "nobody holds
+    // anything".
+    const brief = buildContextBrief({
+      nowMs: NOW, lane: 'claude', world: world(), pulls: [],
+      claims: { source: 'unavailable', claims: [] },
+    });
+    expect(brief.claimsSource).toBe('unavailable');
+    expect(brief.working).toEqual([]);
+
+    const lines: string[] = [];
+    const log = console.log;
+    console.log = (line?: unknown) => { lines.push(String(line)); };
+    try {
+      expect(await cmdAgentContext(['--for-agent', 'claude', '--json'], {
+        readWorld: async () => world(),
+        claims: () => ({ source: 'unavailable', claims: [], statuses: [] }),
+      })).toBe(0);
+    } finally { console.log = log; }
+    const cliBrief = JSON.parse(lines[0]!) as { claimsSource: string; working: unknown[] };
+    expect(cliBrief.claimsSource).toBe('unavailable');
+    expect(cliBrief.working).toEqual([]);
   });
 
   it('refuses a second claim and an open pull, then releases on merge', () => {
@@ -126,6 +153,36 @@ describe('shared visibility', () => {
     expect(blocked).toMatchObject({ status: 'conflict', reason: 'open-pr', holder: { pr: 21, repo: 'ashlrai/phantom' } });
   });
 
+  it('conflicts on a pull whose declared work key overlaps the claim, files or not', () => {
+    const createdAt = new Date(NOW).toISOString();
+    // The pull export's workKey is the PR's own statement of the work it
+    // implements. When it parses as a claim key the same overlap rule
+    // claim-vs-claim uses decides — a files list that is absent or
+    // truncated cannot prove the pull is disjoint from the requested claim.
+    const declared = { repo: 'ashlrai/phantom', number: 31, state: 'open' as const, createdAt, workKey: 'path:ashlrai/phantom:src/**' };
+    expect(pullTouchesKey(declared, 'path:ashlrai/phantom:src/core/x.ts')).toBe(true);
+    expect(pullTouchesKey(declared, 'path:ashlrai/phantom:src/**')).toBe(true);
+    // A narrower declared scope still intersects a wider requested claim.
+    expect(pullTouchesKey({ ...declared, workKey: 'path:ashlrai/phantom:src/core/**' }, 'path:ashlrai/phantom:src/**')).toBe(true);
+    // A repo-scoped declaration covers every path claim in that repo.
+    expect(pullTouchesKey({ ...declared, workKey: 'repo:ashlrai/phantom' }, 'path:ashlrai/phantom:src/**')).toBe(true);
+    // Disjoint declared scopes and non-claim work keys stay non-conflicts.
+    expect(pullTouchesKey({ ...declared, workKey: 'path:ashlrai/phantom:docs/**' }, 'path:ashlrai/phantom:src/**')).toBe(false);
+    expect(pullTouchesKey({ ...declared, workKey: 'path:other/repo:src/**' }, 'path:ashlrai/phantom:src/**')).toBe(false);
+    expect(pullTouchesKey({ ...declared, workKey: 'RQ-PLAIN-LABEL' }, 'path:ashlrai/phantom:src/**')).toBe(false);
+    // A merged or closed pull's declaration no longer blocks.
+    expect(pullTouchesKey({ ...declared, state: 'merged' as const }, 'path:ashlrai/phantom:src/**')).toBe(false);
+    const root = mkdtempSync(join(tmpdir(), 'work-claim-declared-'));
+    roots.push(root);
+    const blocked = acquireWorkClaim({
+      workKey: 'path:ashlrai/phantom:src/core/x.ts', lane: 'claude', pulls: [declared], root, now: NOW,
+    });
+    expect(blocked).toMatchObject({ status: 'conflict', reason: 'open-pr', holder: { pr: 31, repo: 'ashlrai/phantom' } });
+    // The same declaration does not block an unrelated queue claim.
+    const free = acquireWorkClaim({ workKey: 'queue:unrelated-job', lane: 'claude', pulls: [declared], root, now: NOW });
+    expect(free.status).toBe('acquired');
+  });
+
   it('reports the stored holder scope on a conflict the claim-key pre-check cannot see', () => {
     const root = mkdtempSync(join(tmpdir(), 'work-claim-holder-'));
     roots.push(root);
@@ -172,6 +229,70 @@ describe('shared visibility', () => {
     });
   });
 
+  it('refuses claim acquire and the context brief on unproven --pulls coverage', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'work-pulls-read-'));
+    roots.push(dir);
+    const store = join(dir, 'store');
+    const pullsFile = join(dir, 'pulls.json');
+    const emptyFile = join(dir, 'empty.json');
+    const badJson = join(dir, 'bad.json');
+    const wrongShape = join(dir, 'wrong.json');
+    const truncated = join(dir, 'truncated.json');
+    const missing = join(dir, 'missing.json');
+    writeFileSync(pullsFile, JSON.stringify({ pulls: [{
+      repo: 'ashlrai/phantom', number: 12, state: 'open',
+      createdAt: new Date(NOW).toISOString(), files: ['src/cli/x.ts'],
+    }] }));
+    writeFileSync(emptyFile, '[]');
+    writeFileSync(badJson, '{not json');
+    writeFileSync(wrongShape, JSON.stringify({ hello: 'world' }));
+    writeFileSync(truncated, JSON.stringify({ pulls: [], truncated: true }));
+
+    // The file read itself reports the honest verdict per failure mode.
+    expect(await readOpenWorkPullsFile(missing)).toEqual({ status: 'unavailable', reason: 'unreadable' });
+    expect(await readOpenWorkPullsFile(badJson)).toEqual({ status: 'unavailable', reason: 'invalid' });
+    expect(await readOpenWorkPullsFile(wrongShape)).toEqual({ status: 'unavailable', reason: 'invalid' });
+    expect(await readOpenWorkPullsFile(truncated)).toEqual({ status: 'unavailable', reason: 'incomplete' });
+    expect(await readOpenWorkPullsFile(pullsFile)).toMatchObject({ status: 'ok' });
+    expect(await readOpenWorkPullsFile(emptyFile)).toEqual({ status: 'ok', pulls: [] });
+
+    const lines: string[] = [];
+    const log = console.log;
+    console.log = (line?: unknown) => { lines.push(String(line)); };
+    try {
+      // Every unproven read refuses the acquire before the claim store is touched.
+      for (const file of [missing, badJson, wrongShape, truncated]) {
+        expect(await cmdWorkClaim(['acquire', 'queue:pulls-job', '--lane', 'claude', '--pulls', file, '--root', store, '--json'])).toBe(1);
+      }
+      // A relative --pulls path is a usage error, not a silent empty set.
+      expect(await cmdWorkClaim(['acquire', 'queue:pulls-job', '--lane', 'claude', '--pulls', 'pulls.json', '--root', store, '--json'])).toBe(2);
+      // Proven coverage still decides: the open pull conflicts, verified-empty acquires.
+      expect(await cmdWorkClaim(['acquire', 'path:ashlrai/phantom:src/**', '--lane', 'claude', '--pulls', pullsFile, '--root', store, '--json'])).toBe(1);
+      expect(await cmdWorkClaim(['acquire', 'queue:pulls-job', '--lane', 'claude', '--pulls', emptyFile, '--root', store, '--json'])).toBe(0);
+      // The brief fails the same way rather than reporting openPrs: [] on unproven coverage.
+      expect(await cmdAgentContext(['--for-agent', 'claude', '--pulls', missing, '--json'], {
+        readWorld: async () => world(), claims: noCoordination,
+      })).toBe(1);
+      expect(await cmdAgentContext(['--for-agent', 'claude', '--pulls', pullsFile, '--json'], {
+        readWorld: async () => world(), claims: noCoordination,
+      })).toBe(0);
+    } finally { console.log = log; }
+
+    const results = lines.map((line) => JSON.parse(line) as Record<string, unknown>);
+    expect(results.slice(0, 4)).toEqual(Array.from({ length: 4 }, () => ({ schema: 'ashlr.work-claim/v1', status: 'unavailable' })));
+    expect(results[4]).toMatchObject({ error: 'invalid-argument' });
+    expect(results[5]).toMatchObject({ status: 'conflict', reason: 'open-pr', holder: { pr: 12 } });
+    expect(results[6]).toMatchObject({ status: 'acquired', key: 'queue:pulls-job' });
+    expect(results[7]).toEqual({ error: 'pulls-unavailable', reason: 'unreadable' });
+    const brief = results[8] as { schema: string; openPrs: unknown[] };
+    expect(brief.schema).toBe('ashlr.context-brief/v1');
+    expect(brief.openPrs).toEqual([{ repo: 'ashlrai/phantom', number: 12, createdAt: new Date(NOW).toISOString() }]);
+    // The refused acquires wrote nothing: only the verified-empty claim is live.
+    const live = listCoordination(store, NOW).claims.filter((row) => row.live);
+    expect(live).toHaveLength(1);
+    expect(live[0]).toMatchObject({ key: 'queue:pulls-job', owner: 'claude' });
+  });
+
   it('exports the world snapshot and live claims without tokens', () => {
     const root = mkdtempSync(join(tmpdir(), 'world-export-'));
     roots.push(root);
@@ -193,7 +314,7 @@ describe('shared visibility', () => {
     console.log = (line?: unknown) => { lines.push(String(line)); };
     try {
       expect(await cmdWorkClaim(['acquire', 'queue:mcp-job', '--lane', 'cursor', '--json'])).toBe(0);
-      expect(await cmdAgentContext(['--for-agent', 'cursor', '--json'], { readWorld: async () => world(), claims: () => listCoordination().claims })).toBe(0);
+      expect(await cmdAgentContext(['--for-agent', 'cursor', '--json'], { readWorld: async () => world(), claims: () => listCoordination() })).toBe(0);
     } finally { console.log = log; }
     const claim = JSON.parse(lines[0]!) as { status: string };
     const brief = JSON.parse(lines[1]!) as { schema: string; lane: string; bytes: number };
@@ -222,7 +343,7 @@ describe('shared visibility', () => {
     try {
       expect(await cmdAgentContext(['--for-agent', 'claude', '--json'], {
         readWorld: async () => ({ ...world(), views: { observe: { bottlenecks: { top: [row] } } } }),
-        claims: () => [],
+        claims: noCoordination,
       })).toBe(0);
     } finally { console.log = log; }
     const cliBrief = JSON.parse(lines[0]!) as { bottlenecks: unknown[] };
