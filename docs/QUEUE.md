@@ -780,6 +780,12 @@ after trimming whitespace and folding case, and also keeps the legacy `low`
 bucket the ready-queue reader still counts. READY rows with missing or
 unsupported tier labels are counted under `unknown`.
 
+The Leader board's conflict trend compares distinct observations in timestamp
+order. A retry at the same timestamp replaces the earlier observation for that
+tick. After a clock rollback, samples dated after the current tick are dropped.
+The delta and trend are unknown until the current count has an earlier
+observation to compare against.
+
 `phm queue` owns the separate `queue.v1` coordination snapshot at
 `~/.ashlr-runs/queue/queue.v1.json`. `--dir <directory>` selects an isolated store.
 The CLI accepts and round-trips the same requirements. Adding to this snapshot
