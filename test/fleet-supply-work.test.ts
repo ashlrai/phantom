@@ -7,6 +7,7 @@ import { cmdFleetSupplyWork } from '../src/core/fleet/supply-command.js';
 import { isSupplyIssue, phantomCheckoutRoot, planSupply, readIssues, readRoadmap, readTodos, supplyContributorItems } from '../src/core/fleet/supply.js';
 import { readyEnvelopeSpec } from '../src/core/fleet/unfed-market.js';
 import { FLEET_SUBCOMMAND_LOADERS } from '../src/cli/fleet-subcommand-registry.js';
+import { cmdFleet } from '../src/cli/fleet-entry.js';
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); });
 
@@ -573,6 +574,19 @@ describe('fleet supply work', () => {
         expect(await cmdFleetSupplyWork(args)).toBe(2);
       }
       for (const call of err.mock.calls) expect(call[0]).toContain('phm fleet supply');
+    });
+
+    it('lists the --contributor form in the fleet command index', async () => {
+      // `phm fleet --help` is the command list a first-time contributor scans;
+      // the --lane form was listed but --contributor was not, so the work-
+      // discovery verb stayed invisible outside its own --help.
+      const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+      try {
+        expect(await cmdFleet(['--help'])).toBe(0);
+        const output = log.mock.calls.flat().join('\n');
+        expect(output).toContain('phm fleet supply --contributor');
+        expect(output).toContain('phm fleet supply --lane');
+      } finally { log.mockRestore(); }
     });
 
     it('supplyContributorItems dedupes by title, bounds by n and classifies each kind', () => {
