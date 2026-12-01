@@ -72,6 +72,12 @@ gh pr list --repo ashlrai/phantom --state open --search "<keyword or path>"
 gh issue list --repo ashlrai/phantom --state open --search "<keyword>"
 ```
 
+Have no area in mind yet? From inside your clone,
+`phm fleet supply --contributor` lists the open starter work as pickable
+items — `good first issue` and `help wanted` issues with their URLs,
+unchecked `ROADMAP.md` items and `TODO` comments — read-only, writing
+nothing. `--json` prints the same list typed for an agent.
+
 For a bug fix or a small docs change, go straight to a pull request. For a new
 feature or a larger change, open an issue first with the feature request or bug
 report template so the direction is agreed before the work. Report security

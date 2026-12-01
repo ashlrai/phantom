@@ -1759,6 +1759,19 @@ evidence: their privacy depends on which checkout they were read from.
 Without `--lane` and `--n`, `fleet supply` retains its batch activity report,
 which reads `metrics/jobs.jsonl` under the same resolved runs dir.
 
+`--contributor` is the same scan aimed at an outside contributor's agent
+instead of an idle lane: `phm fleet supply --contributor [--n <n>] [--json]`
+lists the deduplicated candidates as items — `kind` (`issue`, `roadmap` or
+`todo`), `ref` (the issue number, `ROADMAP.md` line or `file:line`), `title`
+and, for issues only, the issue's URL — under schema
+`fleet.supply-contributor.v1`. It takes no `--lane` (there is no fleet lane to
+hint) and never reads `queue/router-queue.md`, so a missing or oversized queue
+file cannot degrade it; `--n` bounds the page and defaults to 20. Text mode
+prints one `ref — title` line per item with the issue URL beneath it, then the
+requested/found/gap counts and each source's status. It writes nothing: the
+contributor picks an item and works it on a fork per
+[Contribute with an agent](CONTRIBUTE-WITH-AN-AGENT.md).
+
 ### Generator yield
 
 Run `phm queue yield --since 24h --json` to compare generators from the local
