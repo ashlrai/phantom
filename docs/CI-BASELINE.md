@@ -759,6 +759,34 @@ always master-observed shared-baseline evidence that queues a master
 fix, and like the other non-test identities they can never resolve
 through a vitest pass line.
 
+The mac-python workflow's pool-bridge gate gets the same treatment.
+`.github/workflows/mac-python.yml` runs
+`contrib/mac/host-integration/verify-pool-bridge.sh`, which exercises
+the Seatbelt profiles and process-group cancellation offline and
+prints one compact JSON verdict --
+`{"schema":"mac-pool-bridge-verify.v1","mode":"macos","ok":false,
+"profileSha256s":{...},"checks":{"zaiInside":true,...}}` -- exiting
+nonzero when any check fails, or the schema-less
+`{"ok":false,"checks":{"scratch":false},"profileSha256s":{}}` when its
+mktemp fails before the harness runs. Each false check groups under
+its own `contrib/mac/host-integration/verify-pool-bridge.sh >
+(pool-bridge) <check>` identity so a master fix names the seam it
+restores. A verdict counts only as the producer's closed contract --
+the schema literal or the scratch-only variant, `ok` strictly false, a
+non-empty checks map of bounded identifier names carrying booleans
+with at least one false, and exactly one candidate verdict per log --
+so passing verdicts, malformed or foreign JSON, a second verdict and
+unrelated output stay unparsed. The dependency set is a closed input
+list (the verify script, the two sandbox profiles it derives and
+probes, the reservation-supervisor and evidence modules it imports,
+and the workflow step that invokes it), so the vitest harness ambient
+set cannot reach it. Like the other non-test identities these groups
+classify `shared-baseline`, `pr-caused` or `unknown` -- never
+`probable-flake`. The workflow's pull_request checkout is unpinned, so
+PR runs resolve to the event merge commit and can never prove head
+evidence; the parser's reach is master evidence, where a red
+pool-bridge verdict used to mark `masterKnown` false and queue no fix.
+
 ci.yml's own native broker gate gets per-step-kind attribution. The
 `native-macos-broker-foundation` job runs the desktop broker's Rust
 checks on macos-latest only off `pull_request`, `push` and
