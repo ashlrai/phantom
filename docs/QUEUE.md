@@ -719,8 +719,12 @@ It exits 1 when fresh status shows at least one unfed lane and 0 when fresh
 status establishes that none are unfed. Exit 2 means the current verdict is
 unknown because status is unreadable or stale, or because the report has
 unknown lane verdicts and no confirmed unfed lane. The report is read-only.
-The resource plan uses the same
-bounded local host and Tailnet evidence as the resource planning command. The isolated fleet
+The resource plan uses the same bounded local host and Tailnet evidence as
+the resource planning command. A fresh dispatcher lane hold or fleet pause
+sets `additional_slots` to zero for the affected reported lane, even when
+queue depth or concurrency limits are unknown. `target_concurrency` follows
+the observed running count and stays unknown when that count is missing.
+The isolated fleet
 MCP server's `fleet_unfed` tool serves the same `fleet.unfed.v1` assembly —
 the same `readUnfedReport` read this command and the tool share — with
 `windowHours` taking the `--window` bound; see
@@ -1900,17 +1904,32 @@ slots, dispatcher lane caps and ready counts, and recent finishes in
 `metrics/jobs.jsonl`. It models **additional** work: already-running jobs
 occupy slots but are not credited with future quota spend. Headroom must be
 observed and positive for a machine to offer extra slots; a shared slot can
-only be allocated once. Unhinted work and future arrivals are not counted.
-When the dispatcher publishes an effective target below a lane's configured
-target, the plan caps additional work at that reduced limit and leaves unused
-slots available to other lanes.
+only be allocated once. When the dispatcher publishes an effective target below
+a lane's configured target, the plan caps additional work at that reduced limit
+and leaves unused slots available to other lanes. A dispatcher pause or
+admission stop leaves no additional slots. When the dispatcher reports fleet
+cap and running counts, the plan shares the remaining fleet slots across lanes
+in deadline order. Admission evidence explicitly dated to another tick is
+ignored. When the planner can evaluate the ready file, it counts eligible rows
+for included lanes, including explicitly routable open rows. A checked lane
+with no eligible work has zero demand. A lane omitted from that evaluation has
+unknown demand and cannot support extra-slot advice or a banked reset proposal
+using its raw dispatcher count. Dispatcher counts remain the fallback when the
+ready-file evaluation is unavailable. Future arrivals are outside the projection.
 
 Waste is in the allowance's own units. Where there is a quota change and
 matching finishes inside the observation interval, the estimate uses the
 observed quota per token times measured tokens per job, or observed quota per
 finish when token coverage is incomplete. It is a projection, not billing
-attribution: shared accounts can have usage outside Phantom. Missing data stays
+attribution: shared accounts can have usage outside Phantom. Throughput samples
+exclude bundle finishes and their member receipts. If a quota observation
+interval contains either kind of receipt for the allowance's lane, the
+per-job estimate is unknown because the quota change includes bundled work.
+Missing data stays
 `null`. A fresh snapshot does not guarantee the same resource headroom later.
+If the usage counter decreases within the sampled window or observations at
+the same instant disagree, the quota-per-job estimate and its measured job
+count stay unknown. That allowance supplies no evidence for adding slots.
 The quota sample count is zero only when a covered interval contains no
 matching finishes. It stays `null` without two distinct observation times,
 when the interval starts outside the seven-day finish window, or when the

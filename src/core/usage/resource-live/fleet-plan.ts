@@ -22,7 +22,7 @@ const count = (value: unknown): number | null => Number.isSafeInteger(value) ? n
 const time = (value: unknown): number => typeof value === 'string' ? Date.parse(value) : NaN;
 const round = (n: number): number => Number(n.toFixed(3));
 
-interface Finish { lane: string; at: number; minutes: number; tokens: number | null; fable: boolean }
+interface Finish { lane: string; at: number; minutes: number | null; tokens: number | null; fable: boolean; bundled: boolean }
 function finishes(ledger: JobsTailRead, now: number): Finish[] {
   const out: Finish[] = [];
   for (const line of ledger.text?.split('\n') ?? []) {
@@ -31,8 +31,12 @@ function finishes(ledger: JobsTailRead, now: number): Finish[] {
     try { row = object(JSON.parse(line)); } catch { continue; }
     const at = time(row['ts']), seconds = number(row['wall_s']);
     if (row['event'] !== 'finish' || typeof row['lane'] !== 'string' || !Number.isFinite(at) ||
-      at > now || at < now - FINISH_WINDOW_MS || seconds === null || seconds === 0) continue;
-    out.push({ lane: row['lane'], at, minutes: seconds / 60, tokens: number(row['tokens_total']), fable: row['sublane'] === 'fable' });
+      at > now || at < now - FINISH_WINDOW_MS) continue;
+    const bundled = Boolean(row['bundle']) || (count(row['batch_size']) ?? 0) > 0;
+    const minutes = seconds === null || seconds === 0 ? null : seconds / 60;
+    if (bundled || minutes !== null) {
+      out.push({ lane: row['lane'], at, minutes, tokens: number(row['tokens_total']), fable: row['sublane'] === 'fable', bundled });
+    }
   }
   return out;
 }
@@ -62,6 +66,13 @@ export function buildFleetResourcePlan(raw: unknown, nodes: NodeRow[], status: u
   const dispatch = object(status);
   const age = now - time(dispatch['last_tick']);
   const statusLanes = dispatch['schema'] === 'dispatchd.status.v1' && age >= 0 && age < 5 * MINUTE ? object(dispatch['lanes']) : {};
+  const recordedAdmission = object(dispatch['admission']);
+  const admission = recordedAdmission.ts === undefined || recordedAdmission.ts === dispatch['last_tick'] ? recordedAdmission : {};
+  const admissionStopped = Boolean(dispatch['paused']) || admission.admit === false || admission.decision === 'stop' ||
+    (typeof admission.gate_reason === 'string' && admission.gate_reason.trim().length > 0);
+  const fleetCap = count(admission.cap), fleetRunning = count(admission.running);
+  let fleetSlots = admissionStopped ? 0 : fleetCap === null || fleetRunning === null ? null : Math.max(0, fleetCap - fleetRunning);
+  const paused = dispatch['paused'] === true || (typeof dispatch['paused'] === 'string' && dispatch['paused'].trim().length > 0);
   const antigravity = antigravityQuota(measured.get('antigravity'), now);
   const queuedJobs = (lane: string, fallback: number | null) => demand === undefined
     ? fallback : demand.get(lane)?.length ?? null;
@@ -74,15 +85,15 @@ export function buildFleetResourcePlan(raw: unknown, nodes: NodeRow[], status: u
     // controller reduction is a bound on what the lane can launch now.
     const shed = target !== null && effective !== null && effective < target;
     const cap = ceiling === null || hard === null ? null : Math.min(ceiling, hard, shed ? effective : Infinity);
-    const held = typeof row['held'] === 'boolean' ? row['held'] || Boolean(dispatch['paused']) : null;
+    const held = (paused && Object.hasOwn(statusLanes, lane)) || (typeof row['held'] === 'boolean' ? row['held'] : null);
     const queued = queuedJobs(lane, count(row['queued']));
-    const recent = jobs.filter(job => job.lane === lane);
+    const recent = jobs.filter(job => job.lane === lane && !job.bundled && job.minutes !== null);
     const tokenJobs = recent.filter(job => job.tokens !== null);
     const exhaustedUntil = (lane === 'agy' || lane === 'agy-neon') ? antigravity.reset_at : null;
     return { lane, running, held, max_concurrency: cap, queued_jobs: queued,
       jobs_sampled: ledger.text === null ? null : recent.length,
       token_jobs_sampled: ledger.text === null ? null : tokenJobs.length,
-      minutes_per_job: recent.length ? recent.reduce((sum, job) => sum + job.minutes, 0) / recent.length : null,
+      minutes_per_job: recent.length ? recent.reduce((sum, job) => sum + job.minutes!, 0) / recent.length : null,
       tokens_per_job: tokenJobs.length ? tokenJobs.reduce((sum, job) => sum + job.tokens!, 0) / tokenJobs.length : null,
       target_concurrency: exhaustedUntil ? 0 : null as number | null, additional_slots: exhaustedUntil ? 0 : null as number | null,
       ...(exhaustedUntil ? { reason: ANTIGRAVITY_EXHAUSTION, reset_at: exhaustedUntil } : {}) };
@@ -96,15 +107,21 @@ export function buildFleetResourcePlan(raw: unknown, nodes: NodeRow[], status: u
     const points = (sidecar.history[row.id] ?? []).filter(point => point.reset_at === reading.reset_at &&
       time(point.observed_at) <= now).sort((a, b) => time(a.observed_at) - time(b.observed_at));
     const first = points[0], last = points.at(-1);
+    const inconsistent = points.some((point, index) => {
+      const previous = points[index - 1];
+      return previous !== undefined && (point.used < previous.used ||
+        (time(point.observed_at) === time(previous.observed_at) && point.used !== previous.used));
+    });
     const start = time(first?.observed_at);
-    const measured = ledger.text !== null && last && start < time(last.observed_at) &&
+    const interval = !inconsistent && ledger.text !== null && last && start < time(last.observed_at) &&
       start >= now - FINISH_WINDOW_MS && (!ledger.truncated || jobs.some(job => job.at <= start))
       ? jobs.filter(job => job.lane === row.lane && (row.id !== 'claude-fable' || job.fable) &&
         job.at > start && job.at <= time(last.observed_at)) : null;
+    const measured = interval?.filter(job => !job.bundled) ?? null;
     const spent = first && last ? last.used - first.used : null;
     const tokens = measured?.every(job => job.tokens !== null) ? measured.reduce((sum, job) => sum + job.tokens!, 0) : 0;
     const tokenFit = tokens > 0 && lane?.tokens_per_job != null && lane.tokens_per_job > 0;
-    const perJob = measured?.length && spent !== null && spent > 0 && reading.unit !== 'models'
+    const perJob = measured?.length && !interval?.some(job => job.bundled) && spent !== null && spent > 0 && reading.unit !== 'models'
       ? tokenFit ? spent / tokens * lane!.tokens_per_job! : spent / measured.length : null;
     const jobsPerSlot = minutes === null || lane?.minutes_per_job == null ? null : Math.floor(minutes / lane.minutes_per_job);
     return { id: row.id, label: reading.label, class: reading.class, lane: row.lane, unit: row.unit, remaining: row.remaining, deadline_at: row.deadline_at,
@@ -128,6 +145,11 @@ export function buildFleetResourcePlan(raw: unknown, nodes: NodeRow[], status: u
   for (const name of ordered) {
     const lane = laneByName.get(name)!;
     if (lane.reason === ANTIGRAVITY_EXHAUSTION) continue;
+    if (lane.held === true) {
+      lane.target_concurrency = lane.running;
+      lane.additional_slots = 0;
+      continue;
+    }
     const candidates = allowances.filter(row => row.lane === name);
     const active = candidates.filter(row => row.action === 'burn' && row.remaining !== null && row.jobs_per_slot !== null &&
       row.jobs_per_slot > 0 && row.estimated_quota_per_job !== null);
@@ -142,11 +164,16 @@ export function buildFleetResourcePlan(raw: unknown, nodes: NodeRow[], status: u
         : nodes[index]?.isSelf === true && (row.lanes?.some(cap => capServesLane(cap, name)) ?? false);
       return serves ? [index] : [];
     });
+    if (fleetSlots === 0 && lane.running !== null) {
+      lane.target_concurrency = lane.running;
+      lane.additional_slots = 0;
+      continue;
+    }
     // When queue eligibility was evaluated, an omitted lane has no verified
     // demand. Its raw dispatcher count must not reserve shared slots.
     const laneDemand = demand?.get(name);
     if (lane.running === null || lane.max_concurrency === null || lane.queued_jobs === null || lane.held === null) continue;
-    if (lane.held || lane.queued_jobs === 0 || lane.running >= lane.max_concurrency || candidates.some(row => row.action === 'hold')) {
+    if (lane.queued_jobs === 0 || lane.running >= lane.max_concurrency || candidates.some(row => row.action === 'hold')) {
       lane.target_concurrency = lane.running;
       lane.additional_slots = 0;
       continue;
@@ -156,7 +183,9 @@ export function buildFleetResourcePlan(raw: unknown, nodes: NodeRow[], status: u
     const need = Math.max(...active.map(row => Math.ceil(row.remaining! / row.estimated_quota_per_job! / row.jobs_per_slot!)));
     const total = eligible.reduce((sum, index) => sum + slots[index]!, 0);
     const available = laneDemand?.filter(job => !reserved.has(job));
-    const additional = Math.min(need, total, available?.length ?? lane.queued_jobs, Math.max(0, lane.max_concurrency - lane.running));
+    const additional = Math.min(need, total, available?.length ?? lane.queued_jobs,
+      Math.max(0, lane.max_concurrency - lane.running), fleetSlots ?? Infinity);
+    if (fleetSlots !== null) fleetSlots -= additional;
     if (available) {
       for (const job of available.slice(0, additional)) reserved.add(job);
       plannedJobs.set(name, additional);
