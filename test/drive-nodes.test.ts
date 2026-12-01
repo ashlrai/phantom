@@ -1681,6 +1681,7 @@ describe('result: read-only owner-scoped outcome', () => {
       // A job carrying work never reads as a connectivity ping.
       expect(out).not.toContain('connectivity ping');
       const lease = `--job task-job --node worker --session ${session} --token ${claim.token} --leader-token ${claim.leaderToken}`;
+      expect(out).toContain('The claim lapses 30 seconds after the last renew');
       expect(out).toContain(`Run: phm node renew ${lease}`);
       // The lease line names the keep-alive form: a job longer than the
       // 30-second claim needs `renew --watch`, which also carries the session.
@@ -1718,6 +1719,7 @@ describe('result: read-only owner-scoped outcome', () => {
       const out = lines.at(-1)!;
       expect(out).toContain('Claimed ping (owner o).');
       expect(out).toContain('connectivity ping');
+      expect(out).not.toContain('declares secrets');
       expect(out).not.toContain('Task:');
       // The ping still completes through the same lease verbs as real work.
       expect(out).toContain('Done? Run: phm node complete');
@@ -1767,6 +1769,43 @@ describe('result: read-only owner-scoped outcome', () => {
       expect(out).toContain('runner contract outside the job record');
       expect(out).not.toContain('connectivity ping');
       expect(out).not.toContain('Task:');
+    } finally { vi.restoreAllMocks(); }
+  });
+  it('a json pull names the renew --watch keep-alive as next, and an empty pull does not', async () => {
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      const store = new MemoryStore();
+      const nodes = new DriveNodes(store);
+      const joined = executeNodeFleet('join', ['--node', 'worker', '--owner', 'o'], nodes);
+      const session = String(joined['session']);
+      executeNodeFleet('enqueue', ['--job', 'job', '--owner', 'o'], nodes);
+      expect(await cmdNodeFleet('pull', ['--node', 'worker', '--session', session, '--json'], { store })).toBe(0);
+      const pulled = JSON.parse(lines.at(-1)!) as { pulled: boolean; claim: { jobId: string; token: number; leaderToken: number }; next?: string };
+      expect(pulled.pulled).toBe(true);
+      expect(pulled.next).toBe(`phm node renew --job job --node worker --session ${session}`
+        + ` --token ${pulled.claim.token} --leader-token ${pulled.claim.leaderToken} --watch`);
+      lines.length = 0;
+      expect(await cmdNodeFleet('pull', ['--node', 'worker', '--session', session, '--json'], { store })).toBe(0);
+      expect(JSON.parse(lines.at(-1)!).next).toBeUndefined();
+    } finally { vi.restoreAllMocks(); }
+  });
+  it('names a pack job without task text on a text pull', async () => {
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      const store = new MemoryStore();
+      const nodes = new DriveNodes(store);
+      const joined = executeNodeFleet('join', ['--node', 'worker', '--owner', 'o'], nodes);
+      executeNodeFleet('enqueue', ['--job', 'pack-job', '--owner', 'o', '--pack', 'shell-check'], nodes);
+      expect(await cmdNodeFleet('pull', ['--node', 'worker', '--session', String(joined['session'])], { store })).toBe(0);
+      const out = lines.at(-1)!;
+      expect(out).toContain('Claimed pack-job (owner o; pack shell-check).');
+      expect(out).toContain('carries no task text');
+      expect(out).toContain('only codex-file jobs embed instructions');
+      expect(out).not.toContain('Task:');
+      expect(out).not.toContain('connectivity ping');
+      expect(out).toContain('Cannot run it? Run: phm node release');
     } finally { vi.restoreAllMocks(); }
   });
 });
