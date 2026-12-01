@@ -130,7 +130,12 @@ probes the oMLX endpoint on `127.0.0.1:8000` and reports `endpoint` — `up`,
 `down` or `unknown`: `down` means nothing is listening, so the advertised caps
 cannot serve jobs until `omlx serve` runs. `phm node
 join` advertises the resulting `omlx` caps automatically — the same merge a
-pool join or worker performs. A malformed `local-lanes.json` is named in the
+pool join or worker performs. Before the file exists, a bare join names the
+enable command itself — `localLaneInit` under `--json`, a plain-words line in
+text mode — since local-model lanes are the compute path no sign-in probe or
+`--caps` entry can name; the hint appears only when `--init` is the actual
+fix (no file yet, on a platform oMLX can run on). A malformed
+`local-lanes.json` is named in the
 standalone join reply (`localLanes` under `--json`) instead of being skipped
 silently; `phm node lanes` prints the same parse error, and `--init` never
 overwrites an existing file. See
