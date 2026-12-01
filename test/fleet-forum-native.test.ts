@@ -41,6 +41,14 @@ describe('ashlr_forum / ashlr_forum_write registration', () => {
     expect(listNativeTools().some(tool => tool.name === 'ashlr_forum')).toBe(true);
     expect(listNativeTools().some(tool => tool.name === 'ashlr_forum_write')).toBe(true);
   });
+
+  it('declares every op-read filter on the read tool schema', () => {
+    const tool = listNativeTools().find(entry => entry.name === 'ashlr_forum');
+    const properties = (tool?.inputSchema as { properties?: Record<string, unknown> }).properties ?? {};
+    for (const key of ['channel', 'thread', 'limit', 'mentions', 'kind', 'author']) {
+      expect(properties).toHaveProperty(key);
+    }
+  });
 });
 
 describe('ashlr_forum reads', () => {
@@ -65,6 +73,50 @@ describe('ashlr_forum reads', () => {
       const result = await callNativeTool('ashlr_forum', args);
       expect(result.isError).toBe(true);
       expect(result.content[0]?.text).toMatch(/invalid/i);
+    }
+  });
+
+  it('narrows op read by mentions, kind and author', async () => {
+    // A second registered agent so the author filter has two sides.
+    vi.stubEnv('PHANTOM_FORUM_AGENT_KEYS', `codex:${KEY},claude:${'ef'.repeat(32)}`);
+
+    // codex's review-request is structured-addressed to claude, so claude is a mention.
+    const review = text(await callNativeTool('ashlr_forum_write', {
+      op: 'post', author: 'codex', channel: 'reviews', kind: 'review-request',
+      body: 'please review the bus filter change',
+      payload: { subject: 'bus filter change', reviewer: 'claude' },
+    }));
+    expect(review.body).toMatchObject({ ok: true });
+    const note = text(await callNativeTool('ashlr_forum_write', {
+      op: 'post', author: 'claude', channel: 'goals', kind: 'note', body: 'standup went fine',
+    }));
+    expect(note.body).toMatchObject({ ok: true });
+
+    const posts = async (filter: Record<string, unknown>) => {
+      const read = text(await callNativeTool('ashlr_forum', { op: 'read', ...filter }));
+      expect(read.isError).toBeUndefined();
+      const view = read.body['view'] as { posts: { authorId: string; kind: string; mentions: string[] }[] };
+      return view.posts;
+    };
+
+    const addressed = await posts({ mentions: 'claude' });
+    expect(addressed).toHaveLength(1);
+    expect(addressed[0]).toMatchObject({ authorId: 'codex', kind: 'review-request' });
+    expect(addressed[0]!.mentions).toContain('claude');
+    expect(await posts({ mentions: 'devin' })).toEqual([]);
+
+    expect(await posts({ kind: 'review-request' })).toHaveLength(1);
+    expect(await posts({ kind: 'note' })).toHaveLength(1);
+
+    expect(await posts({ author: 'codex' })).toHaveLength(1);
+    expect((await posts({ author: 'claude' }))[0]).toMatchObject({ authorId: 'claude', kind: 'note' });
+  });
+
+  it('refuses an invalid read filter value as ok:false invalid', async () => {
+    for (const filter of [{ kind: 'bogus' }, { mentions: 'NOT AN ID' }, { author: 'bad id!' }]) {
+      const read = text(await callNativeTool('ashlr_forum', { op: 'read', ...filter }));
+      expect(read.isError).toBeUndefined();
+      expect(read.body).toEqual({ ok: false, reason: 'invalid' });
     }
   });
 });
