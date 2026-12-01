@@ -109,7 +109,16 @@ auth login` runs here and a `--probe-auth` beat reports ok; text mode warns
 when it is not `ok`. The same bare-join probe reports a gh verdict that kept
 the lane out of the advertisement under `ghSignIn` (`missing` or `unknown`),
 with the `gh auth login` + rejoin fix — an installed-but-logged-out gh never
-reads as "no sign-in detected". The
+reads as "no sign-in detected". A provider CLI the same probe found installed
+whose sign-in check did not pass is named under `providerSignIn` in `--json`
+— `signed-out` when the CLI's own status check refuses, `unknown` when the
+check could not complete — so an installed-but-logged-out `codex` or `claude`
+never reads as "no sign-ins detected" either (`gh` is never listed there; its
+verdicts are `ghAuth` and `ghSignIn`). An explicit `--caps` that names a
+provider lane — `codex`, `claude` or a provider pack cap such as
+`pack:codex-file`, which runs that provider's CLI — pays the same
+per-provider sign-in check once at join and reports the same map; a `--caps`
+naming no provider lane pays nothing. The
 same bare join reports `installedClis` in `--json` — the community agent CLI
 binaries present on this computer (`aider`, `gemini`, `copilot`, `goose`,
 `droid` and the other measured harnesses), found by file presence at
