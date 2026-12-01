@@ -2,7 +2,8 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { appendBusInbox, type BusEnvelope } from '../src/core/fleet/bus-inbox.js';
+import { appendBusInbox } from '../src/core/fleet/bus-inbox.js';
+import type { BusEnvelope } from '../src/core/fleet/bus-envelope.js';
 import { postBusReply } from '../src/core/fleet/bus-reply-post.js';
 import { readBusInboxEvidence } from '../src/core/comms/work-item-bus-evidence.js';
 import { readSlackStatusReceipt } from '../src/core/comms/slack-status-receipt.js';
