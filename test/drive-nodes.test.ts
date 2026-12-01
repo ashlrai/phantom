@@ -1437,6 +1437,31 @@ describe('standalone join node id default', () => {
   });
 });
 
+describe('standalone join guide pointer', () => {
+  it('the --json join reply names the first-run walkthrough text mode prints', async () => {
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      const store = new MemoryStore();
+      expect(await cmdNodeFleet('join', ['--node', 'laptop', '--owner', 'acme', '--caps', 'build', '--json'],
+        { store, phmVersion: () => null })).toBe(0);
+      // `guide` carries the same docs/add-a-computer.md pointer the text
+      // answer's closing line prints — a --json consumer, the audience that
+      // doc addresses, previously had no field naming it.
+      expect(JSON.parse(lines.at(-1)!)).toMatchObject({ command: 'join',
+        registry: 'local', guide: 'docs/add-a-computer.md' });
+    } finally { vi.restoreAllMocks(); }
+  });
+  it('the SSH endpoint join carries no standalone guide — its worker follows the pool docs', () => {
+    const f = fixture();
+    const joined = executeNodeFleet('join', ['--node', 'worker', '--owner', 'o', '--caps', 'build'], f.a);
+    // `guide` is a cmdNodeFleet reply field like `next`/`registry`: the
+    // endpoint's join reply goes to a pool worker following AGENT-NETWORK.md,
+    // not the standalone add-a-computer.md walkthrough.
+    expect(joined).not.toHaveProperty('guide');
+  });
+});
+
 describe('join dropped-profile report', () => {
   it('names the owners, caps and slot bound a re-join stops advertising', async () => {
     const lines: string[] = [];

@@ -28,7 +28,9 @@ mistyped scope is worth catching here. Save the `nodeId` and
 `<nodeId>` and `1`). The output's `next` field prints the keep-alive
 `beat --watch` command — the only beat form that keeps this session live —
 and adds `--probe-auth` when `gh` was advertised, so GitHub jobs can actually
-route to this node once `gh auth login` has run here.
+route to this node once `gh auth login` has run here. Its `guide` field
+names this walkthrough (`docs/add-a-computer.md`), the same pointer text
+mode prints, so a scripted `--json` join lands back on this page.
 
 To join and stay live in one step, add `--watch` to the join itself:
 `phm node join --owner acme --caps build,gh --watch` prints the join answer —
