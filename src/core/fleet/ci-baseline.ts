@@ -102,6 +102,10 @@ function completeActionsPage<T extends { id: number }>(rows: T[] | undefined, to
     new Set(rows.map(row => row.id)).size === rows.length;
 }
 
+/** Pages of 100 the workflow-runs list may span before the read counts as capped.
+ *  Scheduled ops runs can put hundreds of rows on one quiet tip. */
+const RUNS_LIST_MAX_PAGES = 5;
+
 const clean = (s: string) => scrubSecrets(stripVTControlCharacters(s)).slice(0, 2000);
 const lines = (s: string) => stripVTControlCharacters(s).split('\n').map(l => l.replace(/^\d{4}-\d\d-\d\dT\S+\s+/, '').trim());
 
@@ -687,6 +691,8 @@ const STATIC_FAILURE_INPUTS: Record<string, readonly string[]> = {
   '.github/scripts/ci-fast-inputs.mjs': ['.github/workflows/ci.yml'],
   '.github/scripts/ci-green-reuse.mjs': ['.github/workflows/ci.yml'],
   '.github/scripts/ci-mcp-selection.mjs': ['.github/workflows/ci.yml'],
+  '.github/scripts/ci-os-paths.mjs': ['.github/workflows/ci.yml'],
+  '.github/scripts/ci-os-typecheck.mjs': ['.github/workflows/ci.yml'],
   // release-flow-metrics.yml's weekly "Record the window" step runs the
   // metrics script outside ci.yml; its step definition is likewise a
   // direct input alongside the script's import closure.
@@ -1520,6 +1526,17 @@ const CI_SCRIPT_GATES: Record<string, string> = {
   'ci-fast-inputs.mjs': '(fast-inputs)',
   'ci-green-reuse.mjs': '(green-reuse)',
   'ci-mcp-selection.mjs': '(mcp-selection)',
+  // The OS-sensitive path gate runs inside the bound classify job on every
+  // event, and ci-os-typecheck runs inside the ref-pinned fast-windows and
+  // fast-macos lanes on os-sensitive revisions: both are analyzer-visible,
+  // so a crash with no vitest/TAP/tsc shape would leave every open PR
+  // unknown. ci-os-gate.mjs is deliberately absent: it only runs in the
+  // OS aggregate gate jobs, whose pull_request logs resolve to the event
+  // merge commit and drop as merge-tree aggregators before parsing, and
+  // whose verified master-run failures are always derivative of a `needs`
+  // result the upstream job's own log already reports.
+  'ci-os-paths.mjs': '(os-paths)',
+  'ci-os-typecheck.mjs': '(os-typecheck)',
   // release-flow-metrics.yml's weekly "Record the window" step is a
   // single `node .github/scripts/ci-release-metrics.mjs --write ...`
   // invocation on master schedule/dispatch runs: its assert and gh-api
@@ -1643,7 +1660,11 @@ function parseCiScriptGateFailures(log: string): Failure[] {
         phase = 'idle'; gate = null; suppressed = false; recent = [];
         continue;
       }
-      if (FAIL_LINE.test(line) || SUITE_FAIL_LINE.test(line) || /^not ok\b/.test(line)) suppressed = true;
+      // tsc diagnostics are owned the same way: ci-os-typecheck's whole
+      // job is running the compiler, so its real type errors already
+      // group per file under '(typecheck)' and the coarse gate group
+      // would only duplicate them.
+      if (FAIL_LINE.test(line) || SUITE_FAIL_LINE.test(line) || /^not ok\b/.test(line) || TSC_ERROR_LINE.test(line)) suppressed = true;
       if (line !== '') { recent.push(line); if (recent.length > 4) recent.shift(); }
     }
   }
@@ -2842,11 +2863,31 @@ export async function analyzeCiBaseline(repo: string, gh: CloudGh = defaultCiGh)
       return r.ok ? JSON.parse(r.stdout) as T : null;
     } catch { return null; }
   }
-  async function masterRunsAt(ref: string): Promise<Run[] | null> {
-    const data = await json<{ workflow_runs: Run[]; total_count: number }>(`repos/${repo}/actions/runs?head_sha=${encodeURIComponent(ref)}&branch=master&per_page=100`);
-    if (!data || !completeActionsPage(data.workflow_runs, data.total_count)) return null;
+  // Every page of a workflow-runs list, or null when the API cannot prove the
+  // list complete inside the page cap — the same unknown a truncated single
+  // page produced, never a partial read. Rows must carry unique positive ids
+  // across pages.
+  async function listWorkflowRuns(endpoint: string): Promise<Run[] | null> {
+    const all: Run[] = [];
     const seen = new Set<number>();
-    return data.workflow_runs
+    for (let page = 1; page <= RUNS_LIST_MAX_PAGES; page += 1) {
+      const data = await json<{ workflow_runs: Run[]; total_count: number }>(`${endpoint}&page=${page}`);
+      if (!data || !Array.isArray(data.workflow_runs) || !Number.isSafeInteger(data.total_count) || data.total_count < 0) return null;
+      for (const row of data.workflow_runs) {
+        if (row === null || typeof row !== 'object' || !Number.isSafeInteger(row.id) || row.id <= 0 || seen.has(row.id)) return null;
+        seen.add(row.id);
+        all.push(row);
+      }
+      if (all.length === data.total_count) return all;
+      if (all.length > data.total_count || data.workflow_runs.length < 100) return null;
+    }
+    return null;
+  }
+  async function masterRunsAt(ref: string): Promise<Run[] | null> {
+    const runs = await listWorkflowRuns(`repos/${repo}/actions/runs?head_sha=${encodeURIComponent(ref)}&branch=master&per_page=100`);
+    if (runs === null) return null;
+    const seen = new Set<number>();
+    return runs
       .filter(r => !NON_CHECK_MASTER_WORKFLOWS.has(workflowBaseName(r.path)))
       .filter(r => { if (seen.has(r.workflow_id)) return false; seen.add(r.workflow_id); return true; });
   }
@@ -2877,7 +2918,13 @@ export async function analyzeCiBaseline(repo: string, gh: CloudGh = defaultCiGh)
     const result: { conclusion: string; text: string }[] = [];
     for (const job of data.jobs) {
       if (job.conclusion === 'skipped' || job.conclusion === 'neutral') continue;
-      if (job.head_sha !== head) return null;
+      // An incomplete job can carry a mismatched head without discarding the
+      // run's other verified logs. A job that reached a verdict still poisons
+      // the run when its head does not match.
+      if (job.head_sha !== head) {
+        if (INCOMPLETE_CONCLUSIONS.has(job.conclusion)) continue;
+        return null;
+      }
       let r = null;
       try { r = await gh(['api', `repos/${repo}/actions/jobs/${job.id}/logs`]); } catch { /* Log unavailable. */ }
       if (!r?.ok) {
@@ -2898,9 +2945,15 @@ export async function analyzeCiBaseline(repo: string, gh: CloudGh = defaultCiGh)
         parseBaselineFailures(r.stdout, repo).length === 0;
       // Every direct checkout receipt must identify the analyzed head,
       // including when a log reports both forms of proof. A later checkout
-      // starts a new workspace whose revision needs its own proof.
+      // starts a new workspace whose revision needs its own proof. The one
+      // excused mismatch is an inert os-gate log's git-log receipt of the
+      // merge commit its unpinned pull_request checkout resolved to. A
+      // binding receipt or any other non-head proof is still fatal. An
+      // incomplete job isolates that mismatch instead of discarding
+      // sibling logs.
       let directProof = false;
       let excusedMergeReceipt = false;
+      let isolated = false;
       for (const [index, line] of output.entries()) {
         if (CHECKOUT_GROUP.test(line)) directProof = false;
         const bound = BOUND_LINE.exec(line);
@@ -2915,8 +2968,10 @@ export async function analyzeCiBaseline(repo: string, gh: CloudGh = defaultCiGh)
           excusedMergeReceipt = true;
           continue;
         }
+        if (INCOMPLETE_CONCLUSIONS.has(job.conclusion)) { isolated = true; break; }
         return null;
       }
+      if (isolated) continue;
       if (excusedMergeReceipt && directProof) return null;
       if (directProof) {
         result.push({ conclusion: job.conclusion, text: r.stdout });
@@ -2939,11 +2994,15 @@ export async function analyzeCiBaseline(repo: string, gh: CloudGh = defaultCiGh)
       // unattributed evidence pass as head-verified.
       if (!gateInert() &&
           (output.some(line => CHECKOUT_GROUP.test(line) || PASS_LINE.test(line)) ||
-           parseBaselineFailures(r.stdout, repo).length > 0)) return null;
+           parseBaselineFailures(r.stdout, repo).length > 0)) {
+        if (INCOMPLETE_CONCLUSIONS.has(job.conclusion)) continue;
+        return null;
+      }
     }
     // A failed workflow or job whose log was dropped (unbound aggregator,
     // unverifiable checkout with no consumable output) is unexplained.
-    // Unknown, never fresh, and never a master pass.
+    // Unknown, never fresh, and never a master pass. An incomplete job
+    // does not take this path: its siblings stay.
     const failed = run.conclusion === 'failure' || data.jobs.some(job => job.conclusion === 'failure');
     if (!incomplete && failed && !result.some(job => job.conclusion === 'failure')) return null;
     return { entries: result, incomplete };
@@ -2998,6 +3057,9 @@ export async function analyzeCiBaseline(repo: string, gh: CloudGh = defaultCiGh)
   // be flakes even when their file happens to be a test path a green-module
   // line could otherwise match.
   const filePassable = (names: string) => names === SUITE_NAMES || !names.startsWith('(');
+  // A named case failure blocks the module summary from proving the other
+  // cases in that file. A suite-load failure is matched separately below.
+  const masterCaseFailureFiles = new Set(masterFailures.filter(f => !f.names.startsWith('(')).map(f => f.file));
   // A suite failure has no per-test pass line to match: the file loading and
   // running at all is what resolves it. The default reporter's green-module
   // line (`✓ file (N tests)`) proves the module loaded. For a named test,
@@ -3010,7 +3072,9 @@ export async function analyzeCiBaseline(repo: string, gh: CloudGh = defaultCiGh)
     const m = PASS_LINE.exec(line);
     if (m) return m[1] === f.file && (f.names === SUITE_NAMES || m[2] === f.names);
     const modulePass = FILE_PASS_LINE.exec(line);
-    return modulePass?.[1] === f.file && (f.names === SUITE_NAMES || modulePass[2] === undefined);
+    if (modulePass?.[1] !== f.file) return false;
+    if (f.names === SUITE_NAMES) return true;
+    return modulePass[2] === undefined && !masterCaseFailureFiles.has(f.file);
   }));
   // Bundler-resolution candidates for one normalized repo-relative spec base.
   // Explicit extensions keep TypeScript precedence (.js -> .ts before .tsx,
@@ -3308,25 +3372,17 @@ export async function analyzeCiBaseline(repo: string, gh: CloudGh = defaultCiGh)
   const freshness: { pr: number; head: string; state: string; reason?: string }[] = [];
   const observations: Observation[] = [];
   for (const pr of prs) {
-    const data = await json<{ workflow_runs: Run[]; total_count: number }>(`repos/${repo}/actions/runs?branch=${encodeURIComponent(pr.headRefName)}&per_page=100`);
-    if (!data || !completeActionsPage(data.workflow_runs, data.total_count)) {
-      freshness.push({ pr: pr.number, head: pr.headRefOid, state: 'unknown', reason: 'missing-or-capped-runs' });
-      continue;
-    }
-    // Advisory workflows whose pull_request checkout can never prove the
-    // head are not head-check evidence: their unverifiable logs could only
-    // read unknown and their frozen head_sha could only read stale, so
-    // they are dropped before dedup and the head comparison. A branch
-    // left with no check runs reads the same unknown as a missing list.
-    const namedRuns = data.workflow_runs.filter(r => !NON_CHECK_PR_WORKFLOWS.has(workflowBaseName(r.path)));
-    if (namedRuns.length === 0) {
+    const runs = await listWorkflowRuns(`repos/${repo}/actions/runs?branch=${encodeURIComponent(pr.headRefName)}&per_page=100`);
+    if (runs === null || runs.length === 0) {
       freshness.push({ pr: pr.number, head: pr.headRefOid, state: 'unknown', reason: 'missing-or-capped-runs' });
       continue;
     }
     // Advisory and shadow workflows that cannot prove the head are not
-    // check evidence: they neither verify nor stale the PR. A branch left
-    // with only those runs has no head-verifiable check.
-    const checkRuns = namedRuns.filter(run => prRunIsHeadEvidence(run));
+    // check evidence: they neither verify nor stale the PR. perf-budget
+    // and install-smoke are excluded on every event; their schedule and
+    // dispatch runs still count as master evidence. A branch left with
+    // only those runs has no head-verifiable check.
+    const checkRuns = runs.filter(run => prRunIsHeadEvidence(run) && !NON_CHECK_PR_WORKFLOWS.has(workflowBaseName(run.path)));
     if (checkRuns.length === 0) {
       freshness.push({ pr: pr.number, head: pr.headRefOid, state: 'unknown', reason: 'no-head-verifiable-runs' });
       continue;
@@ -3415,7 +3471,8 @@ export async function analyzeCiBaseline(repo: string, gh: CloudGh = defaultCiGh)
     const prNumbers = [...new Set(rows.map(o => o.pr.number))];
     // Two unaffected PRs corroborate a baseline only on distinct heads
     // (hex SHAs compared case-insensitively). One unaffected PR does too
-    // when a checkout-verified master job concluded failure for the same test.
+    // when a checkout-verified master job concluded failure for the same test,
+    // including a qualification retry-flake parsed from that failed job.
     const sharedBaseline = (unaffected.length >= 2 && unaffectedHeads.size >= 2) ||
       (unaffected.length === 1 && confirmedMasterFailureIds.has(testId));
     const singleUnaffected = prNumbers.length === 1 && unaffected.length === 1 && rows.every(o => o.touched === false);
