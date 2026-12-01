@@ -109,24 +109,35 @@ export async function getLaneQueueCounts(
     const time = typeof raw === 'string' ? Date.parse(raw) : NaN;
     if (typeof id !== 'string' || time > at.getTime()) continue;
     const recordedAt = Number.isFinite(time) ? time : null;
-    // A departure or retry invalidates the previous dwell even when its own
-    // time is unknown. An ordinary enqueue without a timestamp adds no evidence.
-    if (recordedAt === null && mark.entry && !mark.restart) continue;
     const list = marks.get(id) ?? [];
     list.push({ at: recordedAt, ...mark });
     marks.set(id, list);
   }
   /** Current queue-dwell start for one job: the first entry mark after its last departure. */
   const arrivalOf = (id: string): number | null => {
-    let arrival: number | null = null;
-    // A late receipt can describe an older dwell. Stable sorting keeps ledger
-    // order for transitions recorded at the same timestamp.
-    const ordered = marks.get(id)?.sort((a, b) => (a.at ?? Number.MAX_SAFE_INTEGER) - (b.at ?? Number.MAX_SAFE_INTEGER)) ?? [];
-    for (const mark of ordered) {
-      if (!mark.entry) arrival = null;
-      else if (mark.restart || arrival === null) arrival = mark.at;
+    type Mark = { at: number | null; entry: boolean; restart: boolean };
+    // undefined means no current dwell, null an open dwell with no dated start.
+    let arrival: number | null | undefined;
+    const apply = (mark: Mark): void => {
+      if (!mark.entry) arrival = undefined;
+      else if (mark.restart || arrival === undefined) arrival = mark.at;
+    };
+    let dated: Array<Mark & { at: number }> = [];
+    const flush = (): void => {
+      // Stable event-time order handles late receipts and preserves ledger ties.
+      for (const mark of dated.sort((a, b) => a.at - b.at)) apply(mark);
+      dated = [];
+    };
+    for (const mark of marks.get(id) ?? []) {
+      if (mark.at !== null) dated.push({ ...mark, at: mark.at });
+      else {
+        // An undated transition cannot be moved past a later receipt.
+        flush();
+        apply(mark);
+      }
     }
-    return arrival;
+    flush();
+    return arrival ?? null;
   };
   const byLane = new Map(queue.byLane.map(row => [row.lane, row]));
   // The queue health projection distinguishes an unreadable file from a
