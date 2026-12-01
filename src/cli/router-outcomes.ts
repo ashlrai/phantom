@@ -55,7 +55,12 @@
  * standing pull request's newest recorded cross-model review verdict
  * (cross_review, joined from <ashlr>/fleet/cross-review.jsonl through
  * the job's unambiguous canonical PR claim — the review record's
- * approve/reject/failed/skipped outcome and its `at` timestamp).
+ * approve/reject/failed/skipped outcome and its `at` timestamp) and
+ * the standing pull request's newest recorded Devin review-gate
+ * observation (review_load, joined from <ashlr>/devin/review-signals.jsonl
+ * through the same claim — the gate's triggered/refused state, the
+ * recorded devin-bot findings count or null when the fetch failed, the
+ * bounded sample size and the observation's `at`).
  * RQ-BATCH-* session rows are infrastructure evidence counted in
  * session_rows, never outcomes. Never writes; a missing ledger reports
  * `missing`, an unreadable or non-file one exits 1. Each read retains the
@@ -64,8 +69,9 @@
  * `market_truncated: true` (market), `empty_tag_truncated: true`
  * (empty tags), `merge_events_truncated: true` (merge events),
  * `reward_truncated: true` (reward signals),
- * `launch_cost_truncated: true` (launch cost) or
- * `cross_review_truncated: true` (cross-review) —
+ * `launch_cost_truncated: true` (launch cost),
+ * `cross_review_truncated: true` (cross-review) or
+ * `review_signal_truncated: true` (review signals) —
  * coverage of the retained window, not a refusal.
  */
 import { isAbsolute } from 'node:path';
@@ -78,7 +84,7 @@ import {
 
 export const ROUTER_OUTCOMES_USAGE =
   'Usage: ashlr router outcomes [--json] [--runs-dir <dir>] [--lane <lane>] [--limit <1..1000>]\n' +
-  'Reads the newest bounded tail of <runs-dir>/metrics/jobs.jsonl (default ASHLR_RUNS_DIR, then ~/.ashlr-runs) joined with metrics/api-spend.jsonl for cost_usd, metrics/merge-events.jsonl for merge_queue, metrics/launch-cost.jsonl for the recorded launch resource probe, plus <ashlr>/metrics/reward-signals.jsonl fills unresolved merged/ttm_s/ci_wall_s/cost_usd/repo and supplies pool_pct_used, <ashlr>/fleet/cross-review.jsonl supplies the standing PR\'s newest cross-model review verdict (cross_review); one router.outcome.v1 row per job in the retained window, newest first, truncated=true when older rows were not read. passk is advisory eval evidence, null when unknown. Exit 0 report (a missing ledger reports state=missing, not an error), 1 unreadable/non-file ledger, 2 usage.';
+  'Reads the newest bounded tail of <runs-dir>/metrics/jobs.jsonl (default ASHLR_RUNS_DIR, then ~/.ashlr-runs) joined with metrics/api-spend.jsonl for cost_usd, metrics/merge-events.jsonl for merge_queue, metrics/launch-cost.jsonl for the recorded launch resource probe, plus <ashlr>/metrics/reward-signals.jsonl fills unresolved merged/ttm_s/ci_wall_s/cost_usd/repo and supplies pool_pct_used, <ashlr>/fleet/cross-review.jsonl supplies the standing PR\'s newest cross-model review verdict (cross_review), <ashlr>/devin/review-signals.jsonl supplies the standing PR\'s newest Devin review-gate observation (review_load); one router.outcome.v1 row per job in the retained window, newest first, truncated=true when older rows were not read. passk is advisory eval evidence, null when unknown. Exit 0 report (a missing ledger reports state=missing, not an error), 1 unreadable/non-file ledger, 2 usage.';
 
 const DEFAULT_LIMIT = 100;
 const MAX_LIMIT = 1000;
@@ -155,6 +161,10 @@ export interface RouterOutcomesReport {
   cross_review_state: RouterOutcomeRead['cross_review_state'];
   /** True when the cross-review tail was cut; joined verdicts cover only the newest bytes. */
   cross_review_truncated: boolean;
+  /** Health of the review-signals.jsonl tail behind review_load joins. */
+  review_signal_state: RouterOutcomeRead['review_signal_state'];
+  /** True when the review-signal tail was cut; joined observations cover only the newest bytes. */
+  review_signal_truncated: boolean;
   /** Jobs with at least one folded outcome row, after --lane filtering. */
   total: number;
   /** Rows actually returned (newest first, capped by --limit). */
@@ -193,6 +203,8 @@ export function buildRouterOutcomesReport(read: RouterOutcomeRead, limit: number
     launch_cost_truncated: read.launch_cost_truncated,
     cross_review_state: read.cross_review_state,
     cross_review_truncated: read.cross_review_truncated,
+    review_signal_state: read.review_signal_state,
+    review_signal_truncated: read.review_signal_truncated,
     total: read.outcomes.length,
     returned: page.length,
     limit,
@@ -219,6 +231,9 @@ function outcomeLine(o: RouterOutcome): string {
       `auto_merge:${mq.auto_merge ?? 'unknown'}`;
   const cr = o.cross_review;
   const crossReview = cr === null ? 'unknown' : `${cr.outcome}@${cr.at ?? 'unknown'}`;
+  const rl = o.review_load;
+  const reviewLoad = rl === null ? 'unknown'
+    : `${rl.state},findings:${rl.findings === null ? 'unknown' : rl.findings},sampled:${rl.sampled}@${rl.at}`;
   return [
     o.job_id,
     `lane=${text(o.lane)}`, `model=${text(o.model)}`, `tier=${text(o.tier)}`, `work_class=${text(o.work_class)}`, `repo=${text(o.repo)}`,
@@ -241,13 +256,13 @@ function outcomeLine(o: RouterOutcome): string {
     `node_outcome=${text(o.node_outcome)}`, `node_id=${text(o.node_id)}`, `node_pack=${text(o.node_pack)}`,
     `launch_cost_status=${text(o.launch_cost_status)}`, `launch_peak_processes=${text(o.launch_peak_processes)}`,
     `launch_mean_cpu_pct=${text(o.launch_mean_cpu_pct)}`, `launch_peak_cpu_pct=${text(o.launch_peak_cpu_pct)}`,
-    `merge_queue=${mergeQueue}`, `cross_review=${crossReview}`,
+    `merge_queue=${mergeQueue}`, `cross_review=${crossReview}`, `review_load=${reviewLoad}`,
   ].join(' ');
 }
 
 export function routerOutcomeLines(report: RouterOutcomesReport): string[] {
   return [
-    `router outcomes state=${report.state} eval=${report.eval_state} spend=${report.spend_state} market=${report.market_state} empty_tags=${report.empty_tag_state} merge_events=${report.merge_events_state} revert_ledger=${report.revert_ledger_state} reward=${report.reward_state} launch_cost=${report.launch_cost_state} cross_review=${report.cross_review_state} jobs=${report.total} shown=${report.returned} truncated=${report.truncated} malformed=${report.malformed_rows} unattached=${report.unattached_rows} ambiguous_urls=${report.ambiguous_urls} session_rows=${report.session_rows}`,
+    `router outcomes state=${report.state} eval=${report.eval_state} spend=${report.spend_state} market=${report.market_state} empty_tags=${report.empty_tag_state} merge_events=${report.merge_events_state} revert_ledger=${report.revert_ledger_state} reward=${report.reward_state} launch_cost=${report.launch_cost_state} cross_review=${report.cross_review_state} review_signal=${report.review_signal_state} jobs=${report.total} shown=${report.returned} truncated=${report.truncated} malformed=${report.malformed_rows} unattached=${report.unattached_rows} ambiguous_urls=${report.ambiguous_urls} session_rows=${report.session_rows}`,
     `ledger ${report.path}`,
     ...(report.truncated ? ['coverage: retained tail only; older ledger rows were not read'] : []),
     ...(report.spend_truncated ? ['spend coverage: truncated ledger, spend-derived job costs withheld'] : []),
@@ -257,6 +272,7 @@ export function routerOutcomeLines(report: RouterOutcomesReport): string[] {
     ...(report.reward_truncated ? ['reward coverage: retained tail only; reward-signal joins cover the newest bytes'] : []),
     ...(report.launch_cost_truncated ? ['launch-cost coverage: retained tail only; launch_cost joins cover the newest bytes'] : []),
     ...(report.cross_review_truncated ? ['cross-review coverage: retained tail only; cross_review joins cover the newest bytes'] : []),
+    ...(report.review_signal_truncated ? ['review-signal coverage: retained tail only; review_load joins cover the newest bytes'] : []),
     ...report.outcomes.map(outcomeLine),
   ];
 }

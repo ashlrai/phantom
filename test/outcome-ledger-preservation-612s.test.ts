@@ -12,6 +12,7 @@ import {
   foldMarketHandoffAdvisories,
   foldMergeEvents,
   foldRewardSignals,
+  foldReviewSignals,
   foldRouteDecisionWorkClasses,
   foldRouteDecisions,
   foldRouterOutcomes,
@@ -22,6 +23,7 @@ import {
   ROUTER_OUTCOME_LEDGER_LIMIT,
   type CrossReviewEvidence,
   type MergeQueueEvidence,
+  type ReviewLoadEvidence,
   type RouterOutcomeEvidenceRow,
 } from '../src/core/router/outcomes.js';
 import { recordRevertOutcomes, revertOutcomesLedgerPath } from '../src/core/improve/revert-ledger.js';
@@ -148,6 +150,35 @@ const crossReview = (pr: number, outcome: string, extra: Record<string, unknown>
   reviewerPool: 'mac-b', reviewerFamily: 'claude',
   outcome, reasons: [], failure: null, skippedFor: [], ...extra,
 });
+
+const reviewSignalLedgerPath = (root: string) => join(root, 'devin', 'review-signals.jsonl');
+
+/** An ASHLR-home temp root carrying devin/review-signals.jsonl rows (the review-observation journal shape). */
+function reviewSignalLedger(rows: (object | string)[]): string {
+  const root = mkdtempSync(join(tmpdir(), 'ledger-612s-rsig-'));
+  roots.push(root);
+  mkdirSync(join(root, 'devin'), { recursive: true });
+  writeFileSync(reviewSignalLedgerPath(root), rows.map(r => typeof r === 'string' ? r : JSON.stringify(r)).join('\n') + '\n');
+  return root;
+}
+
+/** A review-signals.jsonl v:1 row in the shape recordDevinReviewSignal appends (src/core/devin/review-signal.ts). */
+const reviewSignal = (pr: number, extra: Record<string, unknown> = {}): object => {
+  const row: Record<string, unknown> = {
+    v: 1, at: '2026-11-21T00:00:00.000Z',
+    repo: 'ashlrai/phantom', number: pr, headSha: 'a'.repeat(40),
+    state: 'triggered', findingsCount: 3, findingsSampled: 3,
+    engine: 'devin', model: 'swe-2', family: 'cognition', seatId: 'seat-1',
+    ...extra,
+  };
+  // The writer always sets key = the lowercased repo#number@headSha
+  // dedupe identity — recompute it from the final fields unless the
+  // caller pinned one (off-contract rows test the mismatch path).
+  if (row['key'] === undefined) {
+    row['key'] = `${String(row['repo']).toLowerCase()}#${String(row['number'])}@${String(row['headSha']).toLowerCase()}`;
+  }
+  return row;
+};
 
 /** A reward-signals.jsonl v1 row in the shape the reward-sync feed appends (src/core/metrics/reward-signal.ts). */
 const rewardRow = (jobId: string, merged: boolean, extra: Record<string, unknown> = {}): object => ({
@@ -326,7 +357,7 @@ describe('router outcome ledger (612S preservation)', () => {
       provider_wall_trigger: null, provider_wall_pattern: null, provider_wall_lane: null,
       pool_kind: null, pool_mem_free_pct: null, pool_swap_gb: null, pool_pct_used: null,
       node_outcome: null, node_id: null, node_pack: null,
-      merge_queue: null, cross_review: null,
+      merge_queue: null, cross_review: null, review_load: null,
       launch_cost_status: null, launch_peak_processes: null, launch_mean_cpu_pct: null, launch_peak_cpu_pct: null,
       passk: null,
     }]);
@@ -3124,6 +3155,139 @@ describe('router outcome cross-review join', () => {
     const linked = await readRouterOutcomes({ runsDir: root, ashlarDir: ashlar });
     expect(linked).toMatchObject({ state: 'read', cross_review_state: 'unreadable' });
     expect(linked.outcomes[0]?.cross_review).toBeNull();
+  });
+});
+
+describe('router outcome review-load join', () => {
+  it('folds review-signals rows to per-PR evidence under the writer contract only', () => {
+    const loads = foldReviewSignals([
+      // Newest dated observation wins.
+      reviewSignal(7, { at: '2026-11-21T01:00:00Z', findingsCount: 2, findingsSampled: 2 }),
+      reviewSignal(7, { at: '2026-11-21T02:00:00Z', findingsCount: 5, findingsSampled: 5 }),
+      // A refused observation carries no findings by contract.
+      reviewSignal(8, { state: 'refused', reason: 'quota-exhausted', findingsCount: null, findingsSampled: 0 }),
+      // A null findings count is unknown, never zero — still an observation.
+      reviewSignal(9, { findingsCount: null, findingsSampled: 0 }),
+      // Conflicting observations at the newest time withhold the PR.
+      reviewSignal(10, { at: '2026-11-21T03:00:00Z', findingsCount: 1, findingsSampled: 1 }),
+      reviewSignal(10, { at: '2026-11-21T03:00:00Z', findingsCount: 4, findingsSampled: 4, headSha: 'b'.repeat(40) }),
+      // Off-contract rows are skipped, never guessed.
+      reviewSignal(11, { key: 'bogus#11@' + 'a'.repeat(40) }),
+      reviewSignal(12, { state: 'planned' }),
+      reviewSignal(13, { findingsCount: 4, findingsSampled: 0 }),
+      reviewSignal(14, { state: 'refused', findingsCount: 2, findingsSampled: 2 }),
+      reviewSignal(15, { at: 'not a date' }),
+      reviewSignal(16, { v: 2 }),
+      'not json',
+      // A row for a PR no outcome claims joins nothing downstream.
+      reviewSignal(99),
+    ].map(row => typeof row === 'string' ? row : JSON.stringify(row)).join('\n'));
+    expect(loads.get('ashlrai/phantom#7')).toEqual({ state: 'triggered', findings: 5, sampled: 5, at: '2026-11-21T02:00:00Z' });
+    expect(loads.get('ashlrai/phantom#8')).toEqual({ state: 'refused', findings: null, sampled: 0, at: '2026-11-21T00:00:00.000Z' });
+    expect(loads.get('ashlrai/phantom#9')).toEqual({ state: 'triggered', findings: null, sampled: 0, at: '2026-11-21T00:00:00.000Z' });
+    expect(loads.has('ashlrai/phantom#10')).toBe(false);
+    for (const pr of [11, 12, 13, 14, 15, 16]) expect(loads.has(`ashlrai/phantom#${pr}`)).toBe(false);
+  });
+
+  it('joins review_load through each job\'s unambiguous canonical PR claim only', () => {
+    const loads = new Map<string, ReviewLoadEvidence>([
+      ['ashlrai/phantom#42', { state: 'triggered', findings: 4, sampled: 4, at: '2026-11-21T00:00:00Z' }],
+      ['ashlrai/phantom#77', { state: 'refused', findings: null, sampled: 0, at: '2026-11-22T00:00:00Z' }],
+    ]);
+    const fold = foldRouterOutcomes([
+      // J1 claims PR 42 unambiguously -> joins.
+      '{"job":"J1","lane":"alpha","phase":"MERGED","pr_url":"https://github.com/ashlrai/phantom/pull/42","ts":"2026-11-23T00:00:00Z"}',
+      // J2 and J3 contest PR 43 -> ambiguous, never joins.
+      '{"job":"J2","phase":"MERGED","pr_url":"https://github.com/ashlrai/phantom/pull/43"}',
+      '{"job":"J3","phase":"MERGED","pr_url":"https://github.com/ashlrai/phantom/pull/43"}',
+      // J4's claim is not the canonical github.com pull shape -> never joins.
+      '{"job":"J4","phase":"MERGED","pr_url":"https://github.com/ashlrai/phantom/pull/42/files"}',
+      // J5 claims PR 88 first, then PR 77 — the newest standing claim joins.
+      '{"job":"J5","phase":"MERGED","pr_url":"https://github.com/ashlrai/phantom/pull/88"}',
+      '{"job":"J5","phase":"MERGED","pr_url":"https://github.com/ashlrai/phantom/pull/77","ts":"2026-11-23T00:00:00Z"}',
+      // J6 claims a PR with no recorded observation -> review_load stays null.
+      '{"job":"J6","phase":"MERGED","pr_url":"https://github.com/ashlrai/phantom/pull/99"}',
+    ].join('\n'), { reviewLoads: loads });
+    const byId = new Map(fold.outcomes.map(o => [o.job_id, o]));
+    expect(byId.get('J1')?.review_load).toEqual({ state: 'triggered', findings: 4, sampled: 4, at: '2026-11-21T00:00:00Z' });
+    expect(byId.get('J5')?.review_load).toEqual({ state: 'refused', findings: null, sampled: 0, at: '2026-11-22T00:00:00Z' });
+    for (const id of ['J2', 'J3', 'J4', 'J6']) {
+      expect(byId.get(id)?.review_load).toBeNull();
+    }
+    // Absent option: no join at all.
+    const bare = foldRouterOutcomes('{"job":"J1","phase":"MERGED","pr_url":"https://github.com/ashlrai/phantom/pull/42"}');
+    expect(bare.outcomes[0]?.review_load).toBeNull();
+  });
+
+  it('joins recorded review-load observations onto outcomes and reports review_signal_state', async () => {
+    const root = runsDir([
+      '{"job":"J1","lane":"alpha","phase":"MERGED","pr_url":"https://github.com/ashlrai/phantom/pull/42","ts":"2026-11-23T00:00:00Z"}',
+      '{"job":"J2","lane":"alpha","phase":"CLOSED","pr_url":"https://github.com/ashlrai/phantom/pull/43","ts":"2026-11-23T00:00:00Z"}',
+      '{"job":"J3","lane":"beta","phase":"VERIFIED","ts":"2026-11-23T00:00:00Z"}',
+    ].join('\n'));
+    const ashlar = reviewSignalLedger([
+      reviewSignal(42),
+      reviewSignal(43, { state: 'refused', reason: 'quota-exhausted', findingsCount: null, findingsSampled: 0 }),
+      // PR 44 has an observation but no jobs outcome claims it: joins nothing.
+      reviewSignal(44),
+      'not json',
+    ]);
+    const result = await readRouterOutcomes({ runsDir: root, ashlarDir: ashlar, authorityEvidence: null });
+    expect(result).toMatchObject({ state: 'read', review_signal_state: 'read', review_signal_truncated: false });
+    const byId = new Map(result.outcomes.map(o => [o.job_id, o]));
+    expect(byId.get('J1')?.review_load).toEqual({ state: 'triggered', findings: 3, sampled: 3, at: '2026-11-21T00:00:00.000Z' });
+    expect(byId.get('J2')?.review_load).toEqual({ state: 'refused', findings: null, sampled: 0, at: '2026-11-21T00:00:00.000Z' });
+    // No claim, no join — unknown stays null, never a guessed review load.
+    expect(byId.get('J3')?.review_load).toBeNull();
+    expect(result.outcomes.map(o => o.job_id)).toEqual(['J1', 'J2', 'J3']);
+  });
+
+  it('bounds review-load observations by the standing merge or close verdict', async () => {
+    const resolvedAt = '2026-11-22T00:00:00Z';
+    const root = runsDir([
+      { pr: 42, phase: 'MERGED', mergedAt: resolvedAt },
+      { pr: 43, phase: 'CLOSED', closedAt: resolvedAt },
+      { pr: 44, phase: 'MERGED', mergedAt: resolvedAt },
+    ].map(({ pr, ...verdict }) => JSON.stringify({
+      job: `J${pr}`, pr_url: `https://github.com/ashlrai/phantom/pull/${pr}`,
+      ts: '2026-11-20T00:00:00Z', ...verdict,
+    })).join('\n'));
+    const ashlar = reviewSignalLedger([
+      // J42: newest observation before the merge stands; the post-merge one is excluded.
+      reviewSignal(42, { at: '2026-11-21T00:00:00Z', findingsCount: 1, findingsSampled: 1 }),
+      reviewSignal(42, { at: '2026-11-23T00:00:00Z', findingsCount: 9, findingsSampled: 9 }),
+      // J43: only a post-close observation exists -> stays unknown.
+      reviewSignal(43, { at: '2026-11-23T00:00:00Z' }),
+      // J44: an at-or-before observation joins.
+      reviewSignal(44, { at: resolvedAt, findingsCount: 2, findingsSampled: 2 }),
+    ]);
+    const result = await readRouterOutcomes({ runsDir: root, ashlarDir: ashlar, authorityEvidence: null });
+    const byId = new Map(result.outcomes.map(o => [o.job_id, o]));
+    expect(byId.get('J42')?.review_load).toEqual({ state: 'triggered', findings: 1, sampled: 1, at: '2026-11-21T00:00:00Z' });
+    expect(byId.get('J43')?.review_load).toBeNull();
+    expect(byId.get('J44')?.review_load).toEqual({ state: 'triggered', findings: 2, sampled: 2, at: resolvedAt });
+  });
+
+  it('keeps review_load null and reports review_signal_state when the ledger is absent or refused', async () => {
+    const emptyAshlar = mkdtempSync(join(tmpdir(), 'ledger-612s-rsig-empty-'));
+    roots.push(emptyAshlar);
+    const missing = await readRouterOutcomes({
+      runsDir: runsDir('{"job":"J1","phase":"MERGED","pr_url":"https://github.com/ashlrai/phantom/pull/42"}\n'),
+      ashlarDir: emptyAshlar,
+    });
+    expect(missing).toMatchObject({ state: 'read', review_signal_state: 'missing', review_signal_truncated: false });
+    expect(missing.outcomes[0]?.review_load).toBeNull();
+
+    const root = runsDir('{"job":"J1","phase":"MERGED","pr_url":"https://github.com/ashlrai/phantom/pull/42"}\n');
+    const target = join(root, 'real-review-signals.jsonl');
+    writeFileSync(target, JSON.stringify(reviewSignal(42)) + '\n');
+    const ashlar = mkdtempSync(join(tmpdir(), 'ledger-612s-rsig-link-'));
+    roots.push(ashlar);
+    mkdirSync(join(ashlar, 'devin'), { recursive: true });
+    symlinkSync(target, reviewSignalLedgerPath(ashlar));
+    const linked = await readRouterOutcomes({ runsDir: root, ashlarDir: ashlar });
+    expect(linked).toMatchObject({ state: 'read', review_signal_state: 'unreadable' });
+    expect(linked.outcomes[0]?.review_load).toBeNull();
   });
 });
 
