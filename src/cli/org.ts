@@ -43,10 +43,11 @@ const ORG_USAGE = `Usage: phm org [--json] [--text] [--minutes N]
                                 Write a starter org.toml (default ~/.ashlr/org.toml, or --file)
                                 declaring <member> as leader (founder) of a new org on <machine>.
                                 A bare --lane declares share 100; =<share> sets 0-100. Each --agent
-                                declares an implementer agent on <machine> for that lane, reporting
-                                to the founder; without one phm org plan can assign nothing. Refuses
-                                to overwrite an existing file. Add members, agents and lanes by editing
-                                the file; nothing is sent and no auth is read.
+                                declares an implementer agent on <machine> for one of the --lane
+                                contributions, reporting to the founder; without one phm org plan
+                                can assign nothing. Refuses to overwrite an existing file. Add
+                                members, agents and lanes by editing the file; nothing is sent
+                                and no auth is read.
 Default file: ~/.ashlr/org.toml (create one with init, or use a copy of the leader's file). Guide: docs/AGENT-NETWORK.md#team-org
 
   With --json every failure prints {"schema":"org.error.v1","command","error":{"code","message"}}

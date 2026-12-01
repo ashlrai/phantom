@@ -90,11 +90,13 @@ describe('init', () => {
     ]);
     // The file round-trips: loadOrg accepts what init wrote.
     expect(loadOrg(file).members[0]!.agents).toHaveLength(2);
-    // An agent on a lane the member never declared, a repeated agent id and an
-    // agent id colliding with the member id are all refused before anything is written.
+    // An agent on a lane the member never declared is refused with the flag
+    // that fixes it — --agent points at a --lane contribution, it declares
+    // none. A repeated agent id and an agent id colliding with the member id
+    // are refused the same way, all before anything is written.
     const dir = tmp();
     expect(() => initOrg({ member: 'ok', machine: 'm', lanes: [{ lane: 'claude', share: 100 }],
-      agents: [{ id: 'a1', lane: 'devin' }] }, join(dir, 'a.toml'))).toThrow(/not a contribution/);
+      agents: [{ id: 'a1', lane: 'devin' }] }, join(dir, 'a.toml'))).toThrow(/no --lane declared — pass --lane devin/);
     expect(() => initOrg({ member: 'ok', machine: 'm', lanes: [{ lane: 'claude', share: 100 }],
       agents: [{ id: 'a1', lane: 'claude' }, { id: 'a1', lane: 'claude' }] }, join(dir, 'b.toml'))).toThrow(/Duplicate id/);
     expect(() => initOrg({ member: 'ok', machine: 'm', lanes: [{ lane: 'claude', share: 100 }],
@@ -847,7 +849,7 @@ describe('cmdOrg', () => {
       [[...base, '--agent', ':claude', '--json'], '--agent takes <id>:<lane>'],    // empty id
       [[...base, '--agent', 'ada-claude:', '--json'], '--agent takes <id>:<lane>'],// empty lane
       [[...base, '--agent', 'a:b:c', '--json'], '--agent takes <id>:<lane>'],      // extra colon
-      [[...base, '--agent', 'x:devin', '--json'], 'not a contribution'],           // lane never declared
+      [[...base, '--agent', 'x:devin', '--json'], 'no --lane declared'],           // lane never declared
       [[...base, '--agent', 'ada:claude', '--json'], 'Duplicate id'],              // agent id is the member id
       [[...base, '--agent', 'a1:claude', '--agent', 'a1:claude', '--json'], 'more than once'],
       [[...base, '--agent', '--json'], '--agent needs a value'],

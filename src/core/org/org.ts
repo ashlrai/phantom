@@ -226,6 +226,25 @@ export function initOrg(req: { member: string; machine: string; name?: string; l
         roles: ['implementer' as const], reports_to: req.member })) } : {}),
     }],
   };
+  // --agent points an implementer at a lane --lane declared; it does not declare
+  // one itself. Refuse here rather than in validateOrg so the message can name
+  // the flag that fixes it — validateOrg's "not a contribution" wording fits a
+  // hand-edited org.toml, where the repair is an edit, not another flag.
+  // assertMetadata runs first for the same reason validateOrg runs it before
+  // schema errors: diagnostics never echo rejected (secret-shaped) values.
+  const agents = req.agents ?? [];
+  if (agents.length) {
+    assertMetadata(JSON.stringify(agents));
+    const declared = new Set(req.lanes.map((l) => l.lane));
+    for (const a of agents) {
+      if (declared.has(a.lane)) continue;
+      // Only name a --lane fix for ids org.toml could actually declare: an id
+      // that fails orgIdSchema can never appear in the file, so the schema
+      // refusal — which never echoes values — is the right diagnosis instead.
+      if (!declarableOrgId(a.id) || !declarableOrgId(a.lane)) continue;
+      fail(`--agent ${a.id}:${a.lane} uses lane ${a.lane}, which no --lane declared — pass --lane ${a.lane} so the agent's lane is a contribution, or drop --agent ${a.id}:${a.lane}.`);
+    }
+  }
   const org = validateOrg(doc);
   if (existsSync(file)) fail(`org.toml already exists at ${file}. Edit it or remove it first.`);
   writePrivateAtomic(file, INIT_HEADER + stringify(doc));

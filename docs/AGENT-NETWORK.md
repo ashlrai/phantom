@@ -412,9 +412,11 @@ are refused. Spending stays with each member; nothing here changes billing.
   writes a starter `org.toml` (default `~/.ashlr/org.toml`, or `--file`) declaring the
   member as leader (founder) of a new org on that machine. A bare `--lane` declares
   share 100; `=<share>` sets 0-100. Each `--agent` declares an implementer agent on
-  that machine for the named lane, reporting to the founder — declare at least one
-  per contributed lane or `phm org plan` can assign nothing ("no implementer agent
-  declared"). It refuses to overwrite an existing file — add the
+  that machine for the named lane — which must be one of the `--lane` contributions;
+  init refuses an agent on an undeclared lane and names the `--lane` to add —
+  reporting to the founder. Declare at least one agent per contributed lane or
+  `phm org plan` can assign nothing ("no implementer agent declared"). It refuses
+  to overwrite an existing file — add the
   other members, their machines, agents and lanes by editing it, then share a copy with
   each member (ids and shares only, never credentials). Init declares the lanes but
   joins nothing: the reply's `next` (and the text output) carries the
