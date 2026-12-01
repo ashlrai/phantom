@@ -2541,9 +2541,13 @@ unreadable, never message ids, agent labels or bodies), the shared
 coordination table
 (live claims and status rows), the message-id claim journal behind `fleet
 bus-next`/`bus-claim` and the `work mine` hold state (retained claim records),
-the work-feed projection (job count, or the refusal reason plus the blamed
-receipt's wire id — `receipt=<id>` on the human line, `feed.receipt` in JSON —
-when the projection named one), the legacy `phm bus` mailbox store `work mine` still reads
+the work-feed projection (job count plus `skipped` — the tolerant scan's
+verified damaged-row count, 0 on a clean or verified-missing store on an ok
+or refused read, null when the feed could not be scanned so the job count's
+coverage stays unknown, a nonzero count meaning `jobs` is a floor — or the
+refusal reason plus the blamed receipt's wire id — `receipt=<id>` on the
+human line, `feed.receipt` in JSON — when the projection named one), the
+legacy `phm bus` mailbox store `work mine` still reads
 (`source` plus a store-wide `pending` count of unacked, unexpired messages
 across every recipient label — totals only, never labels; 0 on a
 verified-missing store, null when unreadable), the owner-chat share
