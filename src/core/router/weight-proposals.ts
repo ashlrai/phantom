@@ -1287,6 +1287,23 @@ export interface RouterWeightProposalReport {
   /** True when the ledger exceeded the retained tail; outcome counts cover only the newest bytes. */
   truncated: boolean;
   /**
+   * Health of the eval.lane-scores.v1 projection behind the per-group
+   * passk evidence — the same read `phm router outcomes` reports as
+   * eval_state. Anything but 'healthy' means no passk scores joined:
+   * every group's passk_known reads 0 and passk_mean stays null, never
+   * a zeroed or guessed eval figure.
+   */
+  eval_state: RouterOutcomeRead['eval_state'];
+  /**
+   * Health of the api-spend.jsonl tail behind spend-derived cost_usd —
+   * the cost source for lanes whose jobs rows record no explicit cost
+   * fields. Anything but 'read' means no spend costs joined; cost_known
+   * then counts only explicit ledger cost evidence.
+   */
+  spend_state: RouterOutcomeRead['spend_state'];
+  /** True when the spend tail was cut; spend-derived costs were withheld. */
+  spend_truncated: boolean;
+  /**
    * Health of the work-market.jsonl tail behind work_class joins. Anything
    * but 'read' means no market classes joined; groups reflect only
    * jobs-ledger-recorded classes (production ledgers record none).
@@ -1649,6 +1666,7 @@ export function buildRouterWeightProposalReport(read: RouterOutcomeRead, asOf: s
   const seats = opts.communitySeats ?? null;
   const head = { schema: 'router.weight-proposals.v1' as const, advisory_only: true as const, as_of: asOf,
     source: ROUTER_WEIGHT_PROPOSAL_SOURCE, ledger: { state: read.state, path: read.path }, truncated: read.truncated,
+    eval_state: read.eval_state, spend_state: read.spend_state, spend_truncated: read.spend_truncated,
     market_state: read.market_state, market_truncated: read.market_truncated,
     empty_tag_state: read.empty_tag_state, empty_tag_truncated: read.empty_tag_truncated,
     merge_events_state: read.merge_events_state, merge_events_truncated: read.merge_events_truncated,

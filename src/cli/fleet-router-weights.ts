@@ -216,7 +216,7 @@ function communitySeatLines(report: RouterWeightProposalReport): string[] {
 }
 
 function proposalLines(report: RouterWeightProposalReport): string[] {
-  const header = `router weight proposals status=${report.status} ledger=${report.ledger.state} market=${report.market_state} empty_tags=${report.empty_tag_state} merge_events=${report.merge_events_state} reward=${report.reward_state} launch_cost=${report.launch_cost_state} cross_review=${report.cross_review_state} review_signal=${report.review_signal_state} controller_quality=${report.controller_quality_state} community_seats=${report.community_seats_state} truncated=${report.truncated} as_of=${report.as_of} ` +
+  const header = `router weight proposals status=${report.status} ledger=${report.ledger.state} eval=${report.eval_state} spend=${report.spend_state} market=${report.market_state} empty_tags=${report.empty_tag_state} merge_events=${report.merge_events_state} reward=${report.reward_state} launch_cost=${report.launch_cost_state} cross_review=${report.cross_review_state} review_signal=${report.review_signal_state} controller_quality=${report.controller_quality_state} community_seats=${report.community_seats_state} truncated=${report.truncated} as_of=${report.as_of} ` +
     'advisory-only: not applied to routing or weights.json';
   if (report.status === 'unavailable') {
     return [header, `unavailable: ledger state=${report.ledger.state}; no proposals were computed`, `ledger ${report.ledger.path}`, ...communitySeatLines(report)];
@@ -304,6 +304,14 @@ function proposalLines(report: RouterWeightProposalReport): string[] {
     : [];
   const coverage = [
     ...(report.truncated ? ['coverage: retained tail only; older ledger rows were not read'] : []),
+    ...(report.eval_state !== 'healthy'
+      ? [`eval coverage: lane-scores.json ${report.eval_state}; no passk evidence joined`]
+      : []),
+    ...(report.spend_state !== 'read'
+      ? [`spend coverage: api-spend.jsonl ${report.spend_state}; no spend-derived costs joined`]
+      : report.spend_truncated
+        ? ['spend coverage: retained tail only; spend-derived costs withheld because earlier calls may be missing']
+        : []),
     ...(report.market_state !== 'read'
       ? [`market coverage: work-market.jsonl ${report.market_state}; work_class groups reflect jobs-ledger fields only`]
       : report.market_truncated
