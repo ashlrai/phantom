@@ -5,9 +5,9 @@ import {
   type BusCli, type BusProvider,
 } from '../core/agents/bus-identity.js';
 import {
-  agentWakeClaimHolderSuffix, agentWakeMessageSuffix, announceWork, busBodyFallbackSummary, busBodySummary, busInboxJobMarker, busPageResumeCursor, listBusChannels, postChannelMessage, postLabelMessage,
-  readAgentChannel, readAgentInbox, readAgentWakes, readAllWakes, readBusEnvelopeById, sendDirectMessage, sendHandoff, sendWakeRequest,
-  updateWorkStatus, INBOX_KINDS, type AllWakesPage, type BusEnvelopeLookupJob, type InboxKind, type UnifiedBusOptions, type WakePage, type WorkStatusInput,
+  agentWakeClaimHolderSuffix, agentWakeMessageSuffix, announceWork, busBodyFallbackSummary, busBodySummary, busInboxJobMarker, busPageResumeCursor, listBusChannels, postChannelHeartbeat, postChannelMessage, postLabelMessage,
+  readAgentBusHops, readAgentChannel, readAgentChannelPresence, readAgentInbox, readAgentWakes, readAllWakes, readBusEnvelopeById, sendDirectMessage, sendHandoff, sendWakeRequest,
+  updateWorkStatus, AGENT_BUS_HOPS_MAX_LIMIT, INBOX_KINDS, WAKE_REFERENT_STATES, type AllWakesPage, type BusEnvelopeLookupJob, type InboxKind, type UnifiedBusOptions, type WakePage, type WakeReferentState, type WorkStatusInput,
 } from '../core/agents/bus-unified.js';
 import { PROVIDERS, providerSchema, WORK_RESULT_OUTCOMES, WORK_STATUSES, WORK_TIERS, parseClaimKey, type WorkDispatch, type WorkJob, type WorkResultOutcome } from '../core/agents/bus-v2-schema.js';
 import { busWorkFeedExchangeMatcher, busWorkFeedOwnerMatcher, busWorkFeedPendingToMatcher, busWorkFeedRepoKey, busWorkJobDispatch, BUS_WORK_FEED_CONTAINS_MAX, BUS_WORK_FEED_LIMIT_MAX, formatBusWorkFeed, formatBusWorkFeedJob, projectBusWorkFeedView, readBusWorkFeed, sliceBusWorkFeedView } from '../core/agents/bus-work-feed-read.js';
@@ -36,7 +36,7 @@ import { BUS_PRIORITIES, type BusPriority } from '../core/fleet/bus-envelope.js'
 import { parseSince } from '../core/fleet/agent-messages.js';
 import { seatParticipants } from '../core/bots/seats.js';
 
-export const AGENTS_BUS_UNIFIED_VERBS = new Set(['id', 'dm', 'post', 'channel', 'handoff', 'wake', 'inbox', 'follow', 'wakes', 'show', 'thread', 'adapters', 'claim', 'work', 'status', 'dead-letters']);
+export const AGENTS_BUS_UNIFIED_VERBS = new Set(['id', 'dm', 'post', 'channel', 'handoff', 'wake', 'inbox', 'follow', 'wakes', 'hops', 'show', 'thread', 'adapters', 'claim', 'work', 'status', 'dead-letters']);
 
 export const AGENTS_BUS_UNIFIED_HELP = `ashlr agents bus id register [<handle>] [--cli <cli>] [--provider <p>] [--model <m>] [--alias <label>]... [--display <name>]
 ashlr agents bus id list [--frame <cli>]
@@ -48,11 +48,14 @@ ashlr agents bus channel join|leave <name> [--agent <agent>]
 ashlr agents bus channel post <name> --text <text> [--kind note|context] [--from <agent>] [--topic <t>] [--thread <t>] [--ref <ref>]... [--reply-to <id>] [--priority ..] [--id <id>] [--ttl <ms>] [--wake|--no-wake]
 ashlr agents bus channel list [--agent <agent>] [--frame <cli>]
 ashlr agents bus channel read <name> [--topic <t>] [--from <agent>] [--exclude-from <agent>] [--with <agent>] [--thread <t>] [--priority P0..P3] [--job <id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--in-reply-to <id>] [--id <id>] [--body-kind <kind>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--matched] [--after <cursor>] [--limit <1..100>] [--frame <cli>]
+ashlr agents bus channel heartbeat <name> --state online|offline [--topic <t>] [--from <agent>] [--id <id>]
+ashlr agents bus channel presence <name> [--topic <t>]
 ashlr agents bus handoff --to <agent> --task <job id> --prompt <text> [--from <agent>] [--priority ..] [--id <id>] [--ttl <ms>] [--wake|--no-wake]
 ashlr agents bus wake --to <agent> --reason <text> [--job <id>] [--from <agent>] [--priority P0..P3] [--id <id>] [--ttl <ms>]
 ashlr agents bus inbox [<agent>] [--after <cursor>] [--limit <1..100>] [--thread <t>] [--from <agent>] [--exclude-from <agent>] [--with <agent>] [--priority P0..P3] [--kind dm|channel|handoff|legacy] [--job <id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--channel <name>] [--topic <topic>] [--contains <text>] [--in-reply-to <id>] [--id <id>] [--body-kind <kind>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--matched] [--frame <cli>]
 ashlr agents bus follow [<agent>] [--after <cursor>] --duration-ms <1..3600000> [--interval-ms <100..60000>] [--thread <t>] [--from <agent>] [--exclude-from <agent>] [--with <agent>] [--priority P0..P3] [--kind dm|channel|handoff|legacy] [--job <id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--channel <name>] [--topic <topic>] [--contains <text>] [--in-reply-to <id>] [--id <id>] [--body-kind <kind>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] --json
-ashlr agents bus wakes [<agent>] [--all] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--job <id>] [--from <agent>] [--exclude-from <agent>] [--to <agent>] [--with <agent>] [--priority P0..P3] [--channel <name>] [--topic <topic>] [--contains <text>] [--thread <t>] [--in-reply-to <id>] [--id <id>] [--body-kind <kind>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--frame <cli>]
+ashlr agents bus wakes [<agent>] [--all] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--job <id>] [--from <agent>] [--exclude-from <agent>] [--to <ref>] [--with <agent>] [--priority P0..P3] [--channel <name>] [--topic <topic>] [--contains <text>] [--thread <t>] [--in-reply-to <id>] [--id <id>] [--body-kind <kind>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--referent <resolved|unresolved>] [--frame <cli>]
+ashlr agents bus hops [--from <agent>] [--to <agent>] [--exclude-from <agent>] [--id <id>] [--limit <1-${AGENT_BUS_HOPS_MAX_LIMIT}>]
 ashlr agents bus dead-letters [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--priority P0..P3] [--id <id>] [--reason <${BUS_DEAD_LETTER_REASONS.join('|')}>] [--from <agent>] [--exclude-from <agent>] [--to <agent>] [--with <agent>] [--channel <name>] [--topic <topic>] [--body-kind <kind>] [--limit <1-100>] [--frame <cli>]
 ashlr agents bus show <id> [--frame <cli>]
 ashlr agents bus thread <id> [--to <ref>] [--from <ref>] [--exclude-from <ref>] [--with <ref>] [--channel <name>] [--topic <topic>] [--job <id>] [--priority P0..P3] [--thread <t>] [--in-reply-to <id>] [--body-kind <kind>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--limit <1-${BUS_THREAD_READ_LIMIT_MAX}>] [--frame <cli>]
@@ -279,6 +282,18 @@ receipt is a work.status body, which provably reports no result
 outcome, so those hints never match, and an unresolved or unknown
 referent names no provable outcome and never matches either. It
 composes with every other filter and counts in matched like the rest.
+--referent on wakes keeps only hints whose own resolution verdict equals
+the value — resolved when the hint's referent is live evidence (the
+triggering envelope a bus.send hint points at, or the citing
+work.status receipt a claim-holder wh-… hint re-derives) and unresolved
+when the store was read and holds no such evidence (expired, reclaimed
+or never posted) — so "which hints still point at live mail" and "which
+hints are dead noise" are each one filtered read; unknown, the verdict
+only an unreadable store produces, is not a value because that store
+makes the read unavailable first. The verdict needs the resolved
+referent like every other resolved-referent filter: an unreadable bus
+store answers unavailable, matched counts the proven matches on the
+resolved page, and a value outside resolved|unresolved is a usage error.
 --matched
 on inbox and channel read reports matched, the true pending total across the
 whole retained store the same filters accept; messages still caps at --limit
@@ -291,6 +306,20 @@ coordination hold already covers the receipt — and bodies naming a job
 worker-handoff taskIds) report job, the live feed state of the job they
 name (the same annotation show resolves, read once per page), so an agent
 sees hold and job state without a lookup per message.
+channel heartbeat publishes the sender's own group.presence observation —
+the P3, five-minute heartbeat channel read excludes from the transcript —
+on one topic (default general, the same default channel post uses); the
+sender must be a registered member like a post, --state is online or
+offline, and the member named is always the sender's own agent:<handle>
+label, never a caller-chosen one. channel presence is the matching read:
+the live snapshot of who is online per topic — --topic narrows to one
+topic, omitted every topic the room carries reports its own member list —
+with each member's resolved handle beside the raw label. Presence is an
+untrusted, expiring observation — never proof of identity, membership or
+authority — and reading needs no identity and no membership, the same
+rule channel read applies; a channel no registry entry carries answers
+unknown-channel, an unreadable store unavailable, never an empty
+snapshot passed off as "nobody is here".
 follow streams that same addressed-inbox projection as JSONL — one
 {"type":"message",...} record per matching row carrying the inbox row's
 kind, priority, sender handle, channel, held/holder and job annotations
@@ -904,7 +933,12 @@ ref is omitted — to its registered identity: the agt_ id, agent:<handle>
 address, aliases, runtimes and member channels, plus the detected session
 CLI on the self view; an unresolvable ref reports unknown, a malformed one
 invalid, an unreadable registry unavailable and a missing PHM_AGENT_ID
-unset — never a guessed identity. --frame <cli> on the registry reads —
+unset — never a guessed identity. hops reads the bounded hop log tail
+every wake-enabled send appends — the same projection fleet_bus_hops
+serves — newest matches oldest-first under --from/--to/--exclude-from
+identity-label filters, --id's exact message-id match and --limit paging;
+a hop carries routing ids and token subtotals only, never a body, so no
+time, thread, job or text filter can honestly apply. --frame <cli> on the registry reads —
 id list, id show and channel list — prints the same lines as one bounded
 block marked untrusted: id list and id show under BEGIN/END UNTRUSTED
 AGENT BUS IDENTITIES markers, channel list under BEGIN/END UNTRUSTED
@@ -963,9 +997,9 @@ const VALUE_FLAGS = new Set(['--from', '--to', '--text', '--priority', '--thread
   '--model', '--alias', '--display', '--member', '--agent', '--topic', '--task', '--prompt', '--after', '--limit',
   '--frame', '--since', '--before', '--root', '--key', '--owner', '--origin', '--lease-ms', '--token', '--outcome', '--reason',
   '--job', '--title', '--repo', '--claim', '--tier', '--scope', '--acceptance', '--status', '--detail', '--ref',
-  '--result', '--with', '--duration-ms', '--interval-ms',
+  '--result', '--with', '--duration-ms', '--interval-ms', '--referent',
   '--kind', '--channel', '--contains', '--exclude-from', '--exclude-owner', '--reply-to', '--in-reply-to', '--body-kind',
-  '--announcer', '--exclude-announcer', '--wait-ms']);
+  '--announcer', '--exclude-announcer', '--wait-ms', '--state']);
 const MULTI = new Set(['--alias', '--member', '--claim', '--ref']);
 const BOOL_FLAGS = new Set(['--json', '--wake', '--no-wake', '--claims', '--open', '--claimable', '--jobs', '--matched', '--all']);
 const MESSAGE_CLAIM_ACTIONS = ['acquire', 'renew', 'release', 'complete'] as const;
@@ -1229,6 +1263,16 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
       }
       return value as BusDeadLetterReason | undefined;
     };
+    // Read-side --referent on wakes is the referent-resolution enum the core
+    // read validates: a bad value is a usage error here and an 'invalid'
+    // result inside the core read.
+    const referentArg = (): WakeReferentState | undefined => {
+      const value = one('--referent');
+      if (value !== undefined && !(WAKE_REFERENT_STATES as readonly string[]).includes(value)) {
+        throw new UsageError(`--referent must be one of ${WAKE_REFERENT_STATES.join(', ')}.`);
+      }
+      return value as WakeReferentState | undefined;
+    };
     // Read-side --since takes the phm messages grammar — 15m, 2h, 1d, epoch
     // ms or an ISO time — resolved to epoch ms; anything else is a usage
     // error here and an 'invalid' result inside the core read.
@@ -1464,6 +1508,24 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
         ].join('\n'));
         return 0;
       }
+      if (sub === 'heartbeat') {
+        const state = one('--state');
+        if (state !== 'online' && state !== 'offline') {
+          throw new UsageError('--state must be online or offline.');
+        }
+        const result = await postChannelHeartbeat({ from: actor('--from'), channel: arg, topic: one('--topic'),
+          state, id: one('--id') }, options);
+        return finish(result, 'id' in result ? `${result.status}: ${result.id} -> ${result.to} (wake ${result.wake})` : '');
+      }
+      if (sub === 'presence') {
+        const result = readAgentChannelPresence(arg, { topic: one('--topic') }, options);
+        if (result.status !== 'ok') return finish(result, '');
+        out(json ? JSON.stringify(result) : [
+          ...result.topics.map(t => `#${result.channel}:${t.topic}  online=${t.members.map(m => `${m.member}${m.memberAgent === null ? '' : `(${m.memberAgent})`}`).join(',') || '-'}`),
+          `topics=${result.topics.length}`,
+        ].join('\n'));
+        return 0;
+      }
     }
     if (verb === 'handoff') {
       noExtra(1);
@@ -1598,10 +1660,10 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
     }
     if (verb === 'wakes') {
       noExtra(2);
-      const filter = { job: one('--job'), from: one('--from'), excludeFrom: one('--exclude-from'),
-        to: one('--to'), with: one('--with'),
+      const filter = { job: one('--job'), from: one('--from'), excludeFrom: one('--exclude-from'), to: one('--to'), with: one('--with'),
         channel: one('--channel'), topic: one('--topic'), contains: one('--contains'), priority: priorityArg(), before: beforeArg(), id: one('--id'),
-        thread: one('--thread'), inReplyTo: one('--in-reply-to'), bodyKind: one('--body-kind'), result: resultArg() };
+        thread: one('--thread'), inReplyTo: one('--in-reply-to'), bodyKind: one('--body-kind'), result: resultArg(),
+        referent: referentArg() };
       const since = sinceArg();
       let page: WakePage | AllWakesPage;
       if (p.bools.has('--all')) {
@@ -1625,6 +1687,25 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
         ...page.wakes.map(w => `${w.at} ${w.id} ${w.from} -> ${w.to}` + agentWakeClaimHolderSuffix(w) + agentWakeMessageSuffix(w)),
         ...((page.skipped ?? 0) > 0 ? [`Skipped ${page.skipped} damaged wake-queue row${page.skipped === 1 ? '' : 's'}.`] : []),
       ].join('\n') || 'No wakes.');
+      return 0;
+    }
+    if (verb === 'hops') {
+      noExtra(1);
+      const result = readAgentBusHops({ from: one('--from'), to: one('--to'),
+        excludeFrom: one('--exclude-from'), id: one('--id'),
+        limit: integer(one('--limit'), '--limit') }, options);
+      if (result.status !== 'ok') {
+        out(json ? JSON.stringify(result) : `${result.status}: ${result.reason}`);
+        return result.status === 'invalid' ? 2 : 1;
+      }
+      out(json ? JSON.stringify(result) : [
+        ...result.hops.map(h => `${h.id} ${h.from} -> ${h.to}` +
+          (h.inputTokens === null && h.outputTokens === null ? '' :
+            ` tokens=in:${h.inputTokens ?? 'unknown'} out:${h.outputTokens ?? 'unknown'}`)),
+        ...(result.hops.length === 0 ? ['No hops recorded.'] : []),
+        `hops=${result.returnedHops} matched=${result.matched} source=${result.source} ` +
+          `skipped=${result.skippedRows ?? 'unknown'} truncated=${result.truncated ?? 'unknown'} as-of=${result.asOf}`,
+      ].join('\n'));
       return 0;
     }
     if (verb === 'dead-letters') {

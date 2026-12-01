@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -7,8 +7,8 @@ import {
   registerAgentIdentity, resolveAgent, stableAgentId,
 } from '../src/core/agents/bus-identity.js';
 import {
-  agentWakeClaimHolderSuffix, agentWakeMessageSuffix, announceWork, busBodySummary, busPageResumeCursor, listBusChannels, postChannelMessage, postLabelMessage,
-  readAgentChannel, readAgentInbox, readAgentWakes, readAllWakes, readBusEnvelopeById, sendDirectMessage, sendHandoff,
+  agentWakeClaimHolderSuffix, agentWakeMessageSuffix, announceWork, busBodySummary, busPageResumeCursor, listBusChannels, postChannelHeartbeat, postChannelMessage, postLabelMessage,
+  readAgentBusHops, readAgentChannel, readAgentChannelPresence, readAgentInbox, readAgentWakes, readAllWakes, readBusEnvelopeById, sendDirectMessage, sendHandoff,
   sendWakeRequest, shouldWake, updateWorkStatus, type AgentWakeRow, type UnifiedBusOptions,
 } from '../src/core/agents/bus-unified.js';
 import { readBusWorkFeed } from '../src/core/agents/bus-work-feed-read.js';
@@ -25,6 +25,7 @@ import { appendBusInbox, listBusInboxAfter } from '../src/core/fleet/bus-inbox.j
 import { enqueueBusWake } from '../src/core/fleet/bus-wake-queue.js';
 import { publishGroupPresence, subscribeGroup } from '../src/core/fleet/bus-group.js';
 import { busBodyKind, busBodySchema, busV2ContractSummary } from '../src/core/agents/bus-v2-schema.js';
+import { appendBusHop } from '../src/core/fleet/bus-hoplog.js';
 
 const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
@@ -358,6 +359,69 @@ describe('channel reads', () => {
     expect(resumed.matched).toBe(0);
     expect(resumed.omitted).toBe(0);
     expect(resumed.messages).toEqual([]);
+  });
+});
+
+describe('channel presence', () => {
+  it('publishes the sender\'s own heartbeat and reads the live snapshot per topic', async () => {
+    const options = setup();
+    register(options, 'atlas', 'nova', 'orion');
+    createAgentChannel({ name: 'release', createdBy: 'atlas', members: ['nova'] }, options);
+    // Heartbeats need a registered member sender and a known channel.
+    expect(await postChannelHeartbeat({ from: 'ghost', channel: 'release', state: 'online' }, options))
+      .toMatchObject({ status: 'unknown-sender' });
+    expect(await postChannelHeartbeat({ from: 'orion', channel: 'release', state: 'online' }, options))
+      .toMatchObject({ status: 'not-member' });
+    expect(await postChannelHeartbeat({ from: 'atlas', channel: 'missing', state: 'online' }, options))
+      .toMatchObject({ status: 'unknown-recipient' });
+    expect(await postChannelHeartbeat({ from: 'atlas', channel: 'release', state: 'away' as never }, options))
+      .toMatchObject({ status: 'invalid' });
+    expect(await postChannelHeartbeat({ from: 'atlas', channel: 'release', topic: 'bad topic', state: 'online' }, options))
+      .toMatchObject({ status: 'invalid' });
+
+    const beat = await postChannelHeartbeat({ from: 'atlas', channel: 'release', state: 'online', id: 'hb-1' }, options);
+    expect(beat).toMatchObject({ status: 'posted', to: 'group:release:general' });
+    // The same id deduplicates like every bus post.
+    expect(await postChannelHeartbeat({ from: 'atlas', channel: 'release', state: 'online', id: 'hb-1' }, options))
+      .toMatchObject({ status: 'duplicate' });
+    await postChannelHeartbeat({ from: 'nova', channel: 'release', topic: 'deploy', state: 'online', id: 'hb-2' }, options);
+    // Legacy comms-bus heartbeats on the same room fold in too — raw member labels.
+    expect(publishGroupPresence({ room: 'release', topic: 'deploy', id: 'hb-3', member: 'codex', state: 'online' }, options).status)
+      .toBe('posted');
+
+    // The heartbeat is an observation, never a transcript row.
+    const transcript = readAgentChannel('release', {}, options);
+    if (transcript.status !== 'ok') throw new Error(`unexpected ${transcript.status}`);
+    expect(transcript.messages).toEqual([]);
+
+    // No identity or membership needed to read presence.
+    const all = readAgentChannelPresence('release', {}, options);
+    expect(all).toEqual({ status: 'ok', channel: 'release', topics: [
+      { topic: 'deploy', members: [
+        { member: 'agent:nova', receivedAt: expect.any(Number), memberAgent: 'nova' },
+        { member: 'codex', receivedAt: expect.any(Number), memberAgent: null },
+      ] },
+      { topic: 'general', members: [
+        { member: 'agent:atlas', receivedAt: expect.any(Number), memberAgent: 'atlas' },
+      ] },
+    ] });
+    const one = readAgentChannelPresence('release', { topic: 'deploy' }, options);
+    expect(one.status).toBe('ok');
+    if (one.status !== 'ok') throw new Error('unreadable');
+    expect(one.topics.map(t => t.topic)).toEqual(['deploy']);
+    expect(one.topics[0]!.members.map(m => m.member)).toEqual(['agent:nova', 'codex']);
+
+    // Offline removes the member until a later online; unknown channels and
+    // bad grammar answer honestly.
+    await postChannelHeartbeat({ from: 'atlas', channel: 'release', state: 'offline', id: 'hb-4' }, options);
+    const after = readAgentChannelPresence('release', { topic: 'general' }, options);
+    expect(after).toEqual({ status: 'ok', channel: 'release', topics: [] });
+    expect(readAgentChannelPresence('missing', {}, options)).toMatchObject({ status: 'unknown-channel' });
+    expect(readAgentChannelPresence('bad name', {}, options)).toMatchObject({ status: 'invalid' });
+    expect(readAgentChannelPresence('release', { topic: 'bad topic' }, options)).toMatchObject({ status: 'invalid' });
+    // An unreadable registry is unavailable, never an empty snapshot.
+    writeFileSync(join(options.root!, 'agent-identities', 'registry.json'), '{broken');
+    expect(readAgentChannelPresence('release', {}, options).status).toBe('unavailable');
   });
 });
 
@@ -3410,7 +3474,71 @@ describe('wake hint exchange-peer filter', () => {
       .toMatchObject({ status: 'invalid' });
   });
 });
+describe('wake hint recipient filter', () => {
+  it('keeps only hints whose to label resolves to one addressee', async () => {
+    const options = setup();
+    register(options, 'atlas', 'orion');
+    expect(registerAgentIdentity({ handle: 'nova', aliases: ['lane-nova'] }, options).status).toBe('created');
+    // Wakes addressed to nova under two of her labels, plus bare labels no
+    // identity claims and one other identity's address.
+    expect(await sendDirectMessage({ from: 'atlas', to: 'nova', text: 'a', id: 'w-atlas', priority: 'P0' }, options))
+      .toMatchObject({ status: 'posted' });
+    expect(await sendDirectMessage({ from: 'orion', to: 'nova', text: 'b', id: 'w-orion', priority: 'P0' }, options))
+      .toMatchObject({ status: 'posted' });
+    enqueueBusWake({ kind: 'bus.send', id: 'w-bare', from: 'agent:atlas', to: 'nova' }, { root: options.runsRoot });
+    enqueueBusWake({ kind: 'bus.send', id: 'w-alias', from: 'agent:atlas', to: 'lane-nova' }, { root: options.runsRoot });
+    enqueueBusWake({ kind: 'bus.send', id: 'w-leaders', from: 'agent:atlas', to: 'leaders' }, { root: options.runsRoot });
+    enqueueBusWake({ kind: 'bus.send', id: 'w-room', from: 'agent:atlas', to: 'group:ops:deploy' }, { root: options.runsRoot });
+    enqueueBusWake({ kind: 'bus.send', id: 'w-orion-addr', from: 'agent:atlas', to: 'agent:orion' }, { root: options.runsRoot });
 
+    // The two DMs wake under agent:nova; the bare, alias and agent: spellings
+    // are all labels of nova's identity, so every nova ref keeps the same four.
+    const novaWakes = ['w-atlas', 'w-orion', 'w-bare', 'w-alias'].sort();
+    for (const to of ['nova', 'agent:nova', stableAgentId('nova'), 'lane-nova']) {
+      const page = readAllWakes(undefined, options, { to });
+      expect(page).toMatchObject({ status: 'ok', matched: 4, truncated: false });
+      if (page.status !== 'ok') throw new Error('unreachable');
+      expect(page.wakes.map(row => row.id).sort()).toEqual(novaWakes);
+    }
+    // An unresolvable recipient keeps exact-label matching: the bare
+    // coordination label and the room topic each isolate their own row.
+    expect(readAllWakes(undefined, options, { to: 'leaders' }))
+      .toMatchObject({ status: 'ok', matched: 1 });
+    const leaders = readAllWakes(undefined, options, { to: 'leaders' });
+    if (leaders.status !== 'ok') throw new Error('unreachable');
+    expect(leaders.wakes.map(row => row.id)).toEqual(['w-leaders']);
+    const room = readAllWakes(undefined, options, { to: 'group:ops:deploy' });
+    expect(room).toMatchObject({ status: 'ok', matched: 1 });
+    if (room.status !== 'ok') throw new Error('unreachable');
+    expect(room.wakes.map(row => row.id)).toEqual(['w-room']);
+    expect(readAllWakes(undefined, options, { to: 'orion' }))
+      .toMatchObject({ status: 'ok', matched: 1 });
+    expect(readAllWakes(undefined, options, { to: 'ghost' }))
+      .toMatchObject({ status: 'ok', matched: 0, wakes: [] });
+    // The recipient filter composes with the sender and channel filters and
+    // still applies on the per-agent read — there it narrows the
+    // already addressee-scoped page to the matching address form.
+    expect(readAllWakes(undefined, options, { to: 'nova', from: 'orion' }))
+      .toMatchObject({ status: 'ok', matched: 1 });
+    expect(readAllWakes(undefined, options, { to: 'nova', channel: 'ops' }))
+      .toMatchObject({ status: 'ok', matched: 0, wakes: [] });
+    const scoped = readAgentWakes('nova', undefined, options);
+    expect(scoped).toMatchObject({ status: 'ok', matched: 4 });
+    expect(readAgentWakes('nova', undefined, options, { to: 'agent:nova' }))
+      .toMatchObject({ status: 'ok', matched: 4 });
+    expect(readAgentWakes('nova', undefined, options, { to: 'orion' }))
+      .toMatchObject({ status: 'ok', matched: 0, wakes: [] });
+    expect(readAgentWakes('nova', undefined, options, { to: 'leaders' }))
+      .toMatchObject({ status: 'ok', matched: 0, wakes: [] });
+    // The same validation the sender filter applies.
+    expect(readAllWakes(undefined, options, { to: '' }))
+      .toMatchObject({ status: 'invalid' });
+    expect(readAllWakes(undefined, options, { to: 'x'.repeat(129) }))
+      .toMatchObject({ status: 'invalid' });
+    expect(readAgentWakes('nova', undefined, options, { to: '' }))
+      .toMatchObject({ status: 'invalid' });
+  });
+});
 describe('wake hint priority filter', () => {
   it('keeps only hints whose resolved referent carries the band', async () => {
     const options = setup();
@@ -3836,6 +3964,95 @@ describe('wake hint result-outcome filter', () => {
     expect(readAgentWakes('nova', undefined, options, { result: 'failed' }))
       .toMatchObject({ status: 'unavailable' });
     expect(readAllWakes(undefined, options, { result: 'complete' }))
+      .toMatchObject({ status: 'unavailable' });
+    // The unfiltered read still answers with per-row unknown referents.
+    expect(readAgentWakes('nova', undefined, options)).toMatchObject({ status: 'ok' });
+  });
+});
+
+describe('wake hint referent-resolution filter', () => {
+  it('keeps only hints whose own resolution verdict equals the state', async () => {
+    const options = setup();
+    register(options, 'atlas', 'nova');
+    const post = (id: string, body: unknown) =>
+      expect(appendBusInbox({ id, from: 'atlas', to: 'agent:nova', priority: 'P3', ttl: 60_000, body }, options).status).toBe('posted');
+    const hint = (id: string) =>
+      enqueueBusWake({ kind: 'bus.send', id, from: 'agent:atlas', to: 'agent:nova' }, { root: options.runsRoot });
+    // A live envelope plus its hint resolves; a hand-enqueued hint with no
+    // live envelope resolves unresolved.
+    post('ref-wk-live', { kind: 'note', text: 'still here' }); hint('ref-wk-live');
+    hint('ref-wk-ghost');
+    // A resolved claim-holder wh-… hint re-deriving its citing receipt.
+    registerAgentIdentity({ handle: 'atlas', runtime: { cli: 'claude', provider: 'claude', model: null } }, options);
+    expect(await announceWork({ from: 'atlas', jobId: 'RQ-REF-HO', title: 'ho', repo: 'ashlrai/phantom',
+      claimKeys: ['queue:RQ-REF-HO'] }, options)).toMatchObject({ status: 'posted' });
+    expect(acquireCoordination({ root: options.root, origin: 'resource', key: 'queue:RQ-REF-HO',
+      owner: 'agent:nova', leaseMs: 60_000, leaseUntil: options.clock.now + 60_000, sourceId: 'ho-src',
+      now: options.clock.now, started: new Date(options.clock.now).toISOString() }).status).toBe('acquired');
+    expect(await updateWorkStatus({ from: 'atlas', jobId: 'RQ-REF-HO', status: 'done', id: 'w-ho-ref' }, options))
+      .toMatchObject({ status: 'posted', claimHoldersWoken: 1 });
+    // A wh-… shaped hint no live receipt reproduces resolves unresolved.
+    enqueueBusWake({ kind: 'bus.send', id: `wh-${'a'.repeat(32)}`, from: 'agent:atlas', to: 'agent:nova' },
+      { root: options.runsRoot });
+
+    const ids = (referent: 'resolved' | 'unresolved') => {
+      const page = readAgentWakes('nova', undefined, options, { referent });
+      if (page.status !== 'ok') throw new Error(`unexpected ${page.status}`);
+      return page.wakes.map(row => row.id);
+    };
+    const resolvedIds = ids('resolved');
+    expect(resolvedIds).toContain('ref-wk-live');
+    expect(resolvedIds.some(id => id.startsWith('wh-'))).toBe(true);
+    expect(resolvedIds).not.toContain('ref-wk-ghost');
+    expect(resolvedIds).not.toContain(`wh-${'a'.repeat(32)}`);
+    expect(ids('unresolved')).toEqual(['ref-wk-ghost', `wh-${'a'.repeat(32)}`]);
+    // matched counts the proven matches on the resolved page.
+    expect(readAgentWakes('nova', undefined, options, { referent: 'resolved' }))
+      .toMatchObject({ status: 'ok', matched: resolvedIds.length });
+    // The verdict composes with the queue-tail filters like every other
+    // referent-resolution filter.
+    expect(readAgentWakes('nova', undefined, options, { referent: 'resolved', from: 'ghost' }))
+      .toMatchObject({ status: 'ok', matched: 0, wakes: [] });
+    expect(readAgentWakes('nova', undefined, options, { referent: 'unresolved', id: 'ref-wk-ghost' }))
+      .toMatchObject({ status: 'ok', matched: 1 });
+    // The unfiltered read still sees every hint the filter skipped.
+    expect(readAgentWakes('nova', undefined, options)).toMatchObject({ status: 'ok', matched: 4 });
+    // The same verdict scopes the fleet-wide read identically.
+    const fleet = readAllWakes(undefined, options, { referent: 'unresolved' });
+    expect(fleet).toMatchObject({ status: 'ok', scope: 'fleet', matched: 2 });
+    if (fleet.status !== 'ok') throw new Error('unreachable');
+    expect(fleet.wakes.map(row => row.id)).toEqual(['ref-wk-ghost', `wh-${'a'.repeat(32)}`]);
+    // 'unknown' is never a value — an unreadable store makes the read
+    // unavailable first — and anything outside the enum refuses closed.
+    for (const bad of ['unknown', 'bogus', '', 'RESOLVED'] as const) {
+      expect(readAgentWakes('nova', undefined, options, { referent: bad as never }))
+        .toMatchObject({ status: 'invalid' });
+      expect(readAllWakes(undefined, options, { referent: bad as never }))
+        .toMatchObject({ status: 'invalid' });
+    }
+  });
+
+  it('fails closed on an unreadable store and never matches unknown verdicts', async () => {
+    const options = setup();
+    register(options, 'atlas', 'nova');
+    expect(appendBusInbox({ id: 'ref2-wk-live', from: 'atlas', to: 'agent:nova', priority: 'P3', ttl: 60_000,
+      body: { kind: 'note', text: 'still here' } }, options).status).toBe('posted');
+    enqueueBusWake({ kind: 'bus.send', id: 'ref2-wk-live', from: 'agent:atlas', to: 'agent:nova' },
+      { root: options.runsRoot });
+    enqueueBusWake({ kind: 'bus.send', id: 'ref2-wk-ghost', from: 'agent:atlas', to: 'agent:nova' },
+      { root: options.runsRoot });
+    expect(readAgentWakes('nova', undefined, options, { referent: 'resolved' }))
+      .toMatchObject({ status: 'ok', matched: 1 });
+    // An unreadable bus store makes every referent's verdict unknown, so
+    // the filtered reads are unavailable — never an empty page passed off
+    // as "no resolved wakes".
+    mkdirSync(join(options.root!, 'bus-inbox'), { recursive: true });
+    writeFileSync(join(options.root!, 'bus-inbox', 'messages.json'), 'not json', { mode: 0o600 });
+    expect(readAgentWakes('nova', undefined, options, { referent: 'resolved' }))
+      .toMatchObject({ status: 'unavailable' });
+    expect(readAgentWakes('nova', undefined, options, { referent: 'unresolved' }))
+      .toMatchObject({ status: 'unavailable' });
+    expect(readAllWakes(undefined, options, { referent: 'resolved' }))
       .toMatchObject({ status: 'unavailable' });
     // The unfiltered read still answers with per-row unknown referents.
     expect(readAgentWakes('nova', undefined, options)).toMatchObject({ status: 'ok' });
@@ -4698,5 +4915,93 @@ describe('CLI session adapters', () => {
     expect(framed).not.toContain(token);
     expect(framed).not.toContain('"claimKeys"');
     expect(framed).not.toContain('"queueId"');
+  });
+});
+
+describe('hops read', () => {
+  const hoplogFile = (options: UnifiedBusOptions) => join(options.root!, 'bus', 'hops.jsonl');
+  const hop = (options: UnifiedBusOptions, id: string, from: string, to: string,
+    tokens: { inputTokens?: number; outputTokens?: number } = {}) =>
+    appendBusHop({ id, from, to, ...tokens }, hoplogFile(options));
+
+  it('reports a verified-missing log as an honest empty read', () => {
+    const options = setup();
+    expect(readAgentBusHops({}, options)).toMatchObject({ status: 'ok', source: 'missing',
+      hops: [], matched: 0, returnedHops: 0, skippedRows: 0, truncated: false, usageSummary: null });
+  });
+
+  it('reads the tail oldest-first and filters by identity labels, exact id and page', () => {
+    const options = setup();
+    expect(registerAgentIdentity({ handle: 'atlas', aliases: ['pico'] }, options).status).toBe('created');
+    register(options, 'nova');
+    expect(hop(options, 'h-1', 'agent:atlas', 'agent:nova', { inputTokens: 3, outputTokens: 4 })).toBe(true);
+    expect(hop(options, 'h-2', 'agent:nova', 'agent:atlas')).toBe(true);
+    expect(hop(options, 'h-3', 'leader', 'agent:nova')).toBe(true);
+    expect(hop(options, 'h-4', 'pico', 'agent:nova', { outputTokens: 9 })).toBe(true);
+    expect(hop(options, 'h-5', 'agent:nova', 'fleet.mesh')).toBe(true);
+
+    const all = readAgentBusHops({}, options);
+    if (all.status !== 'ok') throw new Error('unreadable');
+    expect(all.source).toBe('available');
+    expect(all.matched).toBe(5);
+    expect(all.returnedHops).toBe(5);
+    expect(all.hops.map(h => h.id)).toEqual(['h-1', 'h-2', 'h-3', 'h-4', 'h-5']);
+    expect(all.hops[0]).toEqual({ id: 'h-1', from: 'agent:atlas', to: 'agent:nova',
+      inputTokens: 3, outputTokens: 4 });
+    expect(all.hops[1]!.inputTokens).toBeNull();
+    expect(all.usageSummary?.hopCount).toBe(5);
+    expect(all.usageSummary?.input).toMatchObject({ total: 3, knownSamples: 1, unknownSamples: 4 });
+    expect(all.usageSummary?.output.total).toBe(13);
+    expect(all.truncated).toBe(false);
+
+    // --from resolves every registered spelling of one identity.
+    expect(readAgentBusHops({ from: 'atlas' }, options)).toMatchObject({ matched: 2, returnedHops: 2 });
+    const atlasHops = readAgentBusHops({ from: 'atlas' }, options);
+    if (atlasHops.status === 'ok') expect(atlasHops.hops.map(h => h.id)).toEqual(['h-1', 'h-4']);
+    expect(readAgentBusHops({ from: 'agent:nova' }, options)).toMatchObject({ matched: 2 });
+    expect(readAgentBusHops({ to: 'nova' }, options)).toMatchObject({ matched: 3 });
+    expect(readAgentBusHops({ excludeFrom: 'atlas' }, options)).toMatchObject({ matched: 3 });
+    // An unresolvable ref keeps exact-label matching.
+    expect(readAgentBusHops({ from: 'leader' }, options)).toMatchObject({ matched: 1 });
+    expect(readAgentBusHops({ id: 'h-2' }, options)).toMatchObject({ matched: 1 });
+    expect(readAgentBusHops({ id: 'h-' }, options)).toMatchObject({ matched: 0 });
+    // Composed filters intersect.
+    expect(readAgentBusHops({ from: 'nova', to: 'agent:atlas' }, options)).toMatchObject({ matched: 1 });
+  });
+
+  it('returns the newest page and reports the honest cut', () => {
+    const options = setup();
+    for (let i = 1; i <= 5; i += 1) hop(options, `h-${i}`, 'a', 'b');
+    const page = readAgentBusHops({ limit: 2 }, options);
+    if (page.status !== 'ok') throw new Error('unreadable');
+    expect(page.matched).toBe(5);
+    expect(page.returnedHops).toBe(2);
+    expect(page.hops.map(h => h.id)).toEqual(['h-4', 'h-5']);
+    expect(page.truncated).toBe(true);
+    expect(page.usageSummary?.hopCount).toBe(2);
+    // A page covering every match is not truncated.
+    expect(readAgentBusHops({ limit: 5 }, options)).toMatchObject({ truncated: false });
+  });
+
+  it('counts malformed rows as skipped evidence, never activity', () => {
+    const options = setup();
+    hop(options, 'h-1', 'a', 'b');
+    appendFileSync(hoplogFile(options), 'not json\n');
+    const result = readAgentBusHops({}, options);
+    expect(result).toMatchObject({ status: 'ok', matched: 1, skippedRows: 1 });
+  });
+
+  it('reports unavailable when the log fails custody and invalid on bad args', () => {
+    const options = setup();
+    hop(options, 'h-1', 'a', 'b');
+    chmodSync(hoplogFile(options), 0o644);
+    try {
+      expect(readAgentBusHops({}, options)).toEqual({ status: 'unavailable',
+        reason: 'Bus hop log is unreadable.' });
+    } finally { chmodSync(hoplogFile(options), 0o600); }
+    expect(readAgentBusHops({ limit: 0 }, options).status).toBe('invalid');
+    expect(readAgentBusHops({ limit: 51 }, options).status).toBe('invalid');
+    expect(readAgentBusHops({ from: 'bad label' }, options).status).toBe('invalid');
+    expect(readAgentBusHops({ id: '' }, options).status).toBe('invalid');
   });
 });

@@ -5091,14 +5091,21 @@ alias and no label post may claim),
 with a `reason`); they never throw for bad input or storage faults.
 
 `src/core/agents/bus-unified.ts`: `sendDirectMessage`, `postChannelMessage`,
-`postLabelMessage`, `sendHandoff`, `sendWakeRequest`, `announceWork`,
+`postChannelHeartbeat`, `postLabelMessage`, `sendHandoff`, `sendWakeRequest`, `announceWork`,
 `updateWorkStatus` (all `Promise<UnifiedSendResult>`: `posted|duplicate` with `id`,
 `cursor`, `to`, `wake`, or a refusal with `reason`; the posted shape may also
 carry `claimHoldersWoken`, `claimHolders` and `statusRecorded`; the three conversational sends accept `replyTo`,
 stamped as the body's `inReplyTo` citation after the same printable-label
 check `thread` gets, and `kind` — `note` or `context`, the v2 conversational
 body kind `postLabelMessage` already exposed, now shared by all three so a
-DM or channel post can carry reference material too), `readAgentInbox(ref, {after, limit, thread?, from?, excludeFrom?, with?, priority?, kind?, job?, matched?, since?, before?, channel?, topic?, contains?, inReplyTo?, id?, bodyKind?, result?}, options?)`
+DM or channel post can carry reference material too; `postChannelHeartbeat`
+takes `{from, channel, topic?, state, id?}` and posts the fixed
+`{kind:'group.presence', state}` observation at P3 with the five-minute
+presence TTL to `group:<channel>:<topic>` (default `general`) under the
+same registered-sender and channel-membership gate `postChannelMessage`
+applies — the member named is always the sender's own `agent:<handle>`
+label, `state` is `online`|`offline`, and priority/ttl/wake inputs do not
+apply), `readAgentInbox(ref, {after, limit, thread?, from?, excludeFrom?, with?, priority?, kind?, job?, matched?, since?, before?, channel?, topic?, contains?, inReplyTo?, id?, bodyKind?, result?}, options?)`
 (`thread` keeps only `note`/`context` bodies carrying that v2 thread label,
 `from` filters by sender through identity-label matching, an unresolvable ref
 keeping exact-label matching, `excludeFrom` drops mail sent under every
@@ -5315,6 +5322,18 @@ carrying no outcome or one outside the vocabulary never matching,
 `matched` counting the proven matches on the resolved page, an
 unreadable bus store answering `unavailable`, and an outcome outside
 `WORK_RESULT_OUTCOMES` answering `invalid`;
+`filter.referent` keeps only hints whose own resolution verdict equals
+the given state — the same verdict the row's `message` and `claimHolder`
+annotations report — a `bus.send` hint's verdict its `message` status
+(`resolved` while the triggering envelope is retained, `unresolved`
+once the store was read and holds none), a claim-holder `wh-…` hint's
+verdict its citation resolution (`resolved` when a live `work.status`
+receipt reproduces it, `unresolved` when none does); `unknown` — the
+verdict only an unreadable bus store produces — is never a filter value
+because that store makes the read `unavailable` first under the same
+fail-closed rule every resolved-referent filter applies, `matched`
+counting the proven matches on the resolved page, and a value outside
+`resolved|unresolved` answering `invalid`;
 `filter.before` keeps only hints recorded strictly before that
 epoch-ms cutoff — the exclusive upper bound every bus read's `--before`
 applies on the hint's own queue time, composing with `sinceAt`'s
@@ -5336,10 +5355,9 @@ each row's own `to` naming its addressee; the ok page carries
 `scope:'fleet'`, `wakes`, `matched`, `truncated` and `skipped` under the
 same queue-tail semantics `readAgentWakes` documents — `skipped` the
 verified damaged-row count inside the observed window — and the same
-`job`/`from`/`excludeFrom`/`to`/`with`/`channel`/`topic`/`contains`/`priority`/`before`/`thread`/`inReplyTo`/`bodyKind`/`result`/`id` filter set validates
-and resolves referents identically — sender and addressee matchers resolve through
-the registry with exact-label fallback, `to` keeps only hints addressed
-to one ref on the hint's own `to` label, `with` names no addressee on
+`job`/`from`/`excludeFrom`/`to`/`with`/`channel`/`topic`/`contains`/`priority`/`before`/`thread`/`inReplyTo`/`bodyKind`/`result`/`referent`/`id` filter set validates
+and resolves referents identically — sender matchers resolve through
+the registry with exact-label fallback, `with` names no addressee on
 the fleet read so the agent side of the pair can never be proven and
 every hint fails the match — an honest empty page (`matched: 0`),
 never a widened one, the same rule `readAgentConversations`' `with`
@@ -5420,6 +5438,37 @@ the cited job resolved through the same one-read-per-page annotation
 registry answers
 `unknown-channel`, and an unreadable registry or store answers
 `unavailable`/`retryable`, never an empty page passed off as history),
+`readAgentBusHops(filters?, options?)` (the bounded hop-log tail read —
+`{from?, to?, excludeFrom?, id?, limit?}` where the three ref filters
+resolve through `agentRefAddressMatcher` under the same identity-label
+rule `readAgentInbox`'s `from` applies, `id` keeps only the hop whose
+message id is strictly equal, and `limit` pages the newest matches
+oldest-first, default 20 bounded by `AGENT_BUS_HOPS_MAX_LIMIT` = 50;
+answers `{status:'ok', source:'missing'|'available', hops, matched,
+returnedHops, skippedRows, truncated, usageSummary, asOf}` — `hops` rows
+carry `{id, from, to, inputTokens, outputTokens}` with null token counts
+where the send recorded no usage, `matched` the filter hits inside the
+bounded tail before the page slice, `truncated` the honest cut beyond
+the window or page, `skippedRows` malformed-row evidence inside the
+window, and `usageSummary` the `summarizeBusHops` token projection over
+the returned rows only (null on a verified-missing log); a verified-absent
+log answers `ok`/`source:'missing'` with real zeros, an unreadable one
+`unavailable`, and a bad limit or label `invalid` — hop rows are
+send-attempt evidence only, never bodies, delivery verdicts or proof the
+receiver saw anything),
+`readAgentChannelPresence(name, {topic?}, options?)`
+(the channel's live `group.presence` snapshot — the read `channel read`
+points at when it excludes heartbeats — folding every heartbeat under
+`group:<name>:*`, or the one `topic`, with the shared `groupChannelPresence`
+rules: latest heartbeat per (topic, member) wins, `offline` removes until a
+later `online`, observations past the five-minute TTL, malformed addresses
+and non-member labels never count, and only `online` members list grouped
+per topic with `memberAgent` — the resolved handle beside the raw label,
+null when the label names no identity; the channel must be a registry
+channel like `readAgentChannel` (`unknown-channel` otherwise) but reading
+needs no identity and no membership, an unreadable registry or store
+answers `unavailable`/`retryable`, never an empty snapshot passed off as
+"nobody is here"),
 `readBusEnvelopeById(id, options?)` (one retained envelope by its wire id —
 the key wake hints, claim operations and `work mine` items cite — via the
 same bounded page walk; live rows only so an expired or never-posted id
