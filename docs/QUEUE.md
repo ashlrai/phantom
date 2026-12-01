@@ -1753,9 +1753,13 @@ for the public contributor path, which fails closed on unclassified work.
 the stamp changes eligibility for nobody today. Their acceptance also points
 at `docs/CONTRIBUTE-WITH-AN-AGENT.md`: "GitHub issue #N" names no file, and
 restock lint's `no-file-path` admission would otherwise drop the line before
-it ever reached the queue. Checkout-local suggestions (ROADMAP items, TODO
-comments) stay unclassified and keep their `file:line` source as the path
-evidence: their privacy depends on which checkout they were read from.
+it ever reached the queue. The same clause carries the issue's own
+`Reference "Fixes #N" in the PR body` instruction — the convention the
+improve loop's issue prompts already use — so a merged pull request closes
+the issue on merge instead of leaving completed work listed as open supply.
+Checkout-local suggestions (ROADMAP items, TODO comments) stay unclassified
+and keep their `file:line` source as the path evidence: their privacy
+depends on which checkout they were read from.
 Without `--lane` and `--n`, `fleet supply` retains its batch activity report,
 which reads `metrics/jobs.jsonl` under the same resolved runs dir.
 
