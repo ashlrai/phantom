@@ -458,18 +458,10 @@ export function planFleetAutopilot(state: FleetAutopilotState): AutopilotReport 
   // the market rejects (quota, capability, tier, cost class) is blocked, not
   // starved, and earns no gap. Unmeasured markets keep the ready count.
   for (const lane of lanes) {
-<<<<<<< HEAD
+    if (state.quotaDeferredLanes?.has(lane.lane)) continue;
     const waiting = lane.launchable ?? lane.ready;
     if (lane.held || lane.running === null || lane.target === null || lane.running >= lane.target
         || waiting === null || waiting <= 0) continue;
-||||||| parent of a342fae66 (bridge(RQ-DEVINCLOUD-RQ-DVL-CXFLEET-1795750984-N17):)
-    const waiting = lane.ready;
-    if (lane.held || lane.running === null || lane.target === null || lane.running >= lane.target || !waiting || waiting <= 0) continue;
-=======
-    if (state.quotaDeferredLanes?.has(lane.lane)) continue;
-    const waiting = lane.ready;
-    if (lane.held || lane.running === null || lane.target === null || lane.running >= lane.target || !waiting || waiting <= 0) continue;
->>>>>>> a342fae66 (bridge(RQ-DEVINCLOUD-RQ-DVL-CXFLEET-1795750984-N17):)
     gaps.push({
       kind: 'starved-lane', lane: lane.lane,
       severity: 80 + Math.min(waiting, 15) + (lane.running === 0 ? 5 : 0),
@@ -495,17 +487,9 @@ export function planFleetAutopilot(state: FleetAutopilotState): AutopilotReport 
   // The shared market requires an explicit hint for local executors.
   const openSupply = state.queue?.unhinted ?? 0;
   for (const lane of lanes) {
-<<<<<<< HEAD
+    if (state.quotaDeferredLanes?.has(lane.lane)) continue;
     if (lane.held || lane.freeSlots === null || lane.freeSlots <= 0 || lane.ready !== 0) continue;
     if (openSupply > 0 && !LOCAL_LANES.has(lane.lane)) continue;
-||||||| parent of a342fae66 (bridge(RQ-DEVINCLOUD-RQ-DVL-CXFLEET-1795750984-N17):)
-    const waiting = lane.ready;
-    if (lane.held || lane.freeSlots === null || lane.freeSlots <= 0 || waiting !== 0 || openSupply > 0) continue;
-=======
-    if (state.quotaDeferredLanes?.has(lane.lane)) continue;
-    const waiting = lane.ready;
-    if (lane.held || lane.freeSlots === null || lane.freeSlots <= 0 || waiting !== 0 || openSupply > 0) continue;
->>>>>>> a342fae66 (bridge(RQ-DEVINCLOUD-RQ-DVL-CXFLEET-1795750984-N17):)
     gaps.push({
       kind: 'missing-restock', lane: lane.lane,
       severity: 50 + Math.min(lane.freeSlots * 2, 20),
