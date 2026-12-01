@@ -144,7 +144,11 @@ provider's CLI — is
 looked up at the same allowlisted install paths — file presence only — and
 the reply names the ones it cannot find under `unverifiedCaps`, since jobs
 requiring them would route here and could not run; a miss warns, it never
-refuses the join. A job with no live node prints a `phm node join --owner` fix that names the
+refuses the join. Every join reply also reports `lanes` — the advertised caps
+minus the `phm-<version>` build stamp, the same lane list `phm node status`
+shows — so `lanes: []` reads as "no work lanes" without re-deriving the
+version-cap filter, and text mode then closes by saying only jobs with no
+`--requires` can route to the node. A job with no live node prints a `phm node join --owner` fix that names the
 caps it needs and, on the standalone registry, ends in `--watch` so the suggested join also
 keeps the session live (a pool store's fix stays the plain join — `join
 --watch` is refused there) — unless a node in the scope holds a live session

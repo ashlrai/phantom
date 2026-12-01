@@ -8,7 +8,7 @@ import { nodeSampleHostId } from '../core/drive/nodes/capacity-sample.js';
 import { manualSecretsNote } from '../core/drive/nodes/router.js';
 import { validId, type NodeAuth, type NodesState } from '../core/drive/nodes/state.js';
 import { NODE_RUNTIME_MIN, nodeRuntimeSupported } from '../core/util/node-runtime.js';
-import type { SelfUpdatePlan } from '../core/drive/nodes/phm-version.js';
+import { isVersionCap, type SelfUpdatePlan } from '../core/drive/nodes/phm-version.js';
 import type { LocalLaneJoinReport, LocalLaneProbeDeps } from '../core/drive/nodes/local-model-caps.js';
 import { parseNodeWatchFlags, type NodeWatchFlags } from './node-watch.js';
 import { beatMeasurementFlags, type NodeBeatWatchDeps } from './node-beat-watch.js';
@@ -518,6 +518,18 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
     const known = out['knownScopes'] as string[] | undefined;
     if (known !== undefined && known.length > 0) {
       lines.push(`This store also knows owner scopes: ${known.join(', ')} — jobs under them will not route to this node.`);
+    }
+    // A join that advertises no work lanes — caps carrying only the
+    // phm-<version> build stamp, or none at all — produces a node no
+    // capability job can ever route to: only jobs with no --requires match
+    // it. The sign-in, installed-CLI and local-lane notes above each explain
+    // one piece of that first-run dead end; this closing line names the
+    // bottom line once so the reply never reads as a working advertisement.
+    // `lanes` is the reply's own work-lane projection; the caps filter is the
+    // same rule for a reply that predates the field.
+    const workLanes = Array.isArray(out['lanes']) ? out['lanes'] as string[] : caps.filter(c => !isVersionCap(c));
+    if (workLanes.length === 0) {
+      lines.push('This node advertises no work lanes, so only jobs with no --requires can route to it — re-join with --caps naming capabilities this machine can run, or sign in to a provider CLI and join again.');
     }
     return lines.join('\n');
   }
