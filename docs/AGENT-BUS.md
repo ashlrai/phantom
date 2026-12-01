@@ -42,7 +42,10 @@ count's own page walk proved, a separate scan from the shown page's so it
 can differ under churn; `matched` is `null` when the count cannot be
 proven, never an invented 0.  GET `/api/verse/agent-bus/status` returns
 `{ v: 1, source, retainedCount, retainedBytes, maxMessages, maxBytes,
-liveCount, expiredCount }`.  Read endpoints need a current read session and
+liveCount, expiredCount, skipped }` — `skipped` the verified count of
+damaged retained rows the strict inspection proves (0 on a clean or
+verified-missing store, null when the store cannot be read).  Read
+endpoints need a current read session and
 return 401 if absent or expired; `source` is `missing` when the store has
 not yet been created, and `unavailable` when the store is unhealthy (503).
 
@@ -2514,7 +2517,16 @@ spending, and the claimed body is still untrusted data, never executed.
 **Status.** `phm agents bus status [--json]` is a read-only probe of the
 twenty-one dependencies every verb above touches plus the outbound send
 gate every write verb passes through: the message store (retained/live/expired
-counts against its caps), the identity registry (identity and channel counts),
+counts against its caps through the same tolerant inspection every sibling
+bus read runs — one damaged retained row is skipped and counted in
+`skipped` rather than failing the whole section `unavailable` while
+`deadLetters`, `peerInbox`, `feed` and the work-mine sections report
+their own skipped coverage over the same store; `retainedCount` names
+every retained row entry so `liveCount + expiredCount + skipped` accounts
+for all of them, and a damaged file header or unsafe path still reads
+`unavailable` with null counts; writers and the channel-health probe keep
+the strict read, so `channels` still marks bus and handoff down while
+appends genuinely fail closed), the identity registry (identity and channel counts),
 the wake queue (state, observed hint count before the row cap, whether
 the bounded tail or cap truncated older hints, and `skipped` — the
 verified count of damaged rows the observed tail window held, the same
