@@ -115,7 +115,10 @@ binaries present on this computer (`aider`, `gemini`, `copilot`, `goose`,
 `droid` and the other measured harnesses), found by file presence at
 allowlisted install paths only: no CLI is executed, no sign-in is checked
 and no credential is read. The names are `--caps` candidates, not advertised
-lanes. The same bare join reports `localLaneInit` — the `phm node lanes
+lanes; when the probe finds any, the reply also reports `capsHint` — the
+comma-separated `--caps` value (the detected sign-in lanes plus the installed
+CLIs, sorted) the text reply's re-join command uses, so a `--json` consumer
+can re-join without recomputing it. The same bare join reports `localLaneInit` — the `phm node lanes
 --init` command — when this machine could serve local-model lanes but has no
 `local-lanes.json` yet: local-model caps are the compute path no sign-in
 probe or `--caps` name reaches, so the first-run reply points at the one
