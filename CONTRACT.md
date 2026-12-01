@@ -3067,7 +3067,10 @@ passes ledger tallies as `RouterInput.outcomes` and explicit file entries as
 the optional `RouterInput.outcomeOverrides` map. A provider override needs a
 positive safe integer attempt count and a safe integer merge count from zero
 through attempts. Otherwise the planner uses that provider's ledger tally.
-The command reports `outcomes_ledger` state in its JSON plan.
+The command reports `outcomes_ledger` state, truncation, the authority
+join's `authority_state` and provider count in its JSON plan, and names a
+non-'read' authority join in text so a partial revert fold never passes as
+complete merge-rate evidence.
 For a placed job, the `phantom.node-route.v1` fields `mergeRate`,
 `mergesPerMTok` and `mergesPerHour` require at least one recorded attempt
 with valid outcome counts. Otherwise they are `null`, and the placement

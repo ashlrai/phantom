@@ -172,7 +172,24 @@ describe('phm node route --outcomes-ledger', () => {
     const out = JSON.parse(lines[0]!);
     expect(out.schema).toBe('phantom.node-route.v1');
     expect(out.plan[0]).toMatchObject({ jobId: 'j1', provider: 'good' });
-    expect(out.outcomes_ledger).toMatchObject({ state: 'read', truncated: false, providers: 2 });
+    // The isolated test HOME holds an empty authority chain, so the revert
+    // join behind the merge-rate tallies reports 'missing' — the command must
+    // carry that health, not drop it and let the rates read as fully joined.
+    expect(out.outcomes_ledger).toMatchObject({ state: 'read', truncated: false, authority_state: 'missing', providers: 2 });
+  });
+
+  it('names the authority join health and its coverage note in text', async () => {
+    const { cmdNodeRoute } = await import('../src/cli/node-capacity.js');
+    const rows = [
+      ...Array.from({ length: 4 }, (_, i) => ({ job: `g${i}`, lane: 'good', ts: '2026-11-16T05:00:00Z', state: 'MERGED' })),
+    ];
+    const { cap, costs, jobs, runsDir } = setup(rows);
+    const { code, lines } = await capture(() => cmdNodeRoute(
+      ['--capacity', cap, '--costs', costs, '--jobs', jobs, '--outcomes-ledger', '--runs-dir', runsDir]));
+    expect(code).toBe(0);
+    expect(lines[0]).toContain('state=read');
+    expect(lines[0]).toContain('authority=missing');
+    expect(lines.some(line => line.includes('authority coverage: authority ledger missing') && line.includes('merge rates may read optimistic'))).toBe(true);
   });
 
   it('shows unknown rates when the ledger has no outcomes', async () => {
@@ -186,7 +203,11 @@ describe('phm node route --outcomes-ledger', () => {
     });
     const plain = await capture(() => cmdNodeRoute(args));
     expect(plain.code).toBe(0);
-    expect(plain.lines[2]).toContain('(merge unknown, unknown/Mtok, unknown/h)');
+    // The placement line sits after the ledger, coverage and runnable lines;
+    // find it by its job id rather than a fixed index so added report lines
+    // never shift the assertion.
+    const placed = plain.lines.find(line => line.startsWith('j1 ->'));
+    expect(placed).toContain('(merge unknown, unknown/Mtok, unknown/h)');
   });
 
   it('lets an explicit --outcomes file win per provider over the ledger', async () => {
