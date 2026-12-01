@@ -63,9 +63,10 @@
  *    lower-bound rule. The scan receipt describes the merged read; no
  *    separate closures receipt exists, so closure coverage is never
  *    implied beyond what the shared source recorded.
- *  - Agent is convention-attributed. Journal rows carry the agent
- *    product the sync's recorded branch/login convention matched
- *    (outsidePrAgentAttribution), or null for the unattributed bucket;
+ *  - Agent is recorded-attributed. Journal rows carry the agent
+ *    product the sync's recorded evidence matched — branch/login
+ *    convention first, else the body's declared "Agent used:" line —
+ *    or null for the unattributed bucket;
  *    prompts quote that tally and never claim a model — gh records
  *    none.
  *  - Review, CI and size evidence is evidence, not blame. Closures'
@@ -375,7 +376,7 @@ function authorsText(cell: OutsidePrClosedBacklogCell): string {
 function agentsText(cell: OutsidePrClosedBacklogCell): string {
   if (cell.agents.length === 0) return '';
   const parts = cell.agents.map((a) => `${a.agent ?? 'unattributed'} (${a.closed})`);
-  return ` Closures by attributed agent (the journal's recorded branch/login convention — 'unattributed' means no known convention matched, and the model is never recorded): ${parts.join(', ')}.`;
+  return ` Closures by attributed agent (the journal's recorded attribution — branch/login convention or the body's declared "Agent used:" line; 'unattributed' means nothing recorded matched, and the model is never recorded): ${parts.join(', ')}.`;
 }
 
 /**

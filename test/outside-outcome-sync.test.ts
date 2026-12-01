@@ -196,6 +196,33 @@ describe('syncOutsidePrOutcomes', () => {
     expect(third.appended).toBe(0);
   });
 
+  it('re-journals a PR when its recorded agent attribution changes', async () => {
+    const first = await syncOutsidePrOutcomes({
+      runsDir, now: () => NOW,
+      list: async () => outcomes([pr(7, 'no')]),
+    });
+    expect(first.appended).toBe(1);
+
+    // The declared "Agent used:" fill lands on a later pass: same revert
+    // verdict, new agent evidence → one new row, then quiet.
+    const second = await syncOutsidePrOutcomes({
+      runsDir, now: () => NOW,
+      list: async () => outcomes([pr(7, 'no', { agent: 'devin' })]),
+    });
+    expect(second.appended).toBe(1);
+    const rows = readJournal(runsDir).filter((r) => r['kind'] === OUTSIDE_PR_OUTCOME_SCHEMA && r['number'] === 7);
+    expect(rows).toHaveLength(2);
+    expect(rows[1]).toMatchObject({ reverted: 'no', agent: 'devin' });
+    const parsed = parseOutsidePrOutcomeJournal(readFileSync(join(runsDir, JOURNAL), 'utf8'));
+    expect(parsed.outcomes.at(-1)).toMatchObject({ number: 7, reverted: 'no', agent: 'devin' });
+
+    const third = await syncOutsidePrOutcomes({
+      runsDir, now: () => NOW,
+      list: async () => outcomes([pr(7, 'no', { agent: 'devin' })]),
+    });
+    expect(third.appended).toBe(0);
+  });
+
   it('re-journals a PR when its recorded diff size arrives or changes', async () => {
     const diff = { additions: 40, deletions: 10, changedFiles: 4 };
     const first = await syncOutsidePrOutcomes({
@@ -317,6 +344,27 @@ describe('syncOutsidePrOutcomes', () => {
     const parsed = parseOutsidePrOutcomeJournal(readFileSync(join(runsDir, JOURNAL), 'utf8'));
     expect(parsed.closures).toHaveLength(1);
     expect(parsed.closures[0]).toMatchObject({ number: 40, closedAt: '2026-11-18T00:00:00.000Z' });
+  });
+
+  it('re-journals a closure when its recorded agent attribution changes', async () => {
+    const first = await syncOutsidePrOutcomes({
+      runsDir, now: () => NOW,
+      list: async () => outcomes([]),
+      listClosures: async () => closures([closedPr(40)]),
+    });
+    expect(first.closuresAppended).toBe(1);
+
+    const second = await syncOutsidePrOutcomes({
+      runsDir, now: () => NOW,
+      list: async () => outcomes([]),
+      listClosures: async () => closures([closedPr(40, { agent: 'claude' })]),
+    });
+    expect(second.closuresAppended).toBe(1);
+    const rows = readJournal(runsDir).filter((r) => r['kind'] === OUTSIDE_PR_CLOSED_SCHEMA && r['number'] === 40);
+    expect(rows).toHaveLength(2);
+    expect(rows[1]).toMatchObject({ agent: 'claude' });
+    const parsed = parseOutsidePrOutcomeJournal(readFileSync(join(runsDir, JOURNAL), 'utf8'));
+    expect(parsed.closures.at(-1)).toMatchObject({ number: 40, agent: 'claude' });
   });
 
   it('keeps merged evidence when the closures read throws or reports missing', async () => {

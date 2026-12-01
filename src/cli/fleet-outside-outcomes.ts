@@ -12,9 +12,10 @@
  * the read returned one.
  * Read-only: it runs `gh pr
  * list` and reads the local revert ledger; it never merges, records or
- * dispatches. Agent is convention attribution (recorded branch/login
- * convention, null when unmatched); model is always null — gh never
- * records which model produced a change.
+ * dispatches. Agent is recorded attribution (branch/login convention
+ * first, else the body's declared "Agent used:" line, null when
+ * nothing recorded matched); model is always null — gh never records
+ * which model produced a change.
  */
 import { listOutsidePrOutcomes, type OutsidePrOutcomesV1 } from '../core/fleet/outside-pr-outcomes.js';
 
@@ -27,9 +28,10 @@ never "not reverted") plus its recorded open→merge minutes, review
 evidence, diff size and check-rollup CI verdict when gh returned them.
 Per author and per agent: merged counts split by revert verdict —
 reverted/kept/unknown ('unknown' is missing ledger evidence, never a
-kept merge). The agent rollup is attributed by recorded branch/login
-convention (unmatched → unattributed, never guessed); model is always
-null — gh records none.
+kept merge). The agent rollup is attributed by recorded evidence —
+branch/login convention first, else the body's declared "Agent used:"
+line (nothing recorded matched → unattributed, never guessed); model is
+always null — gh records none.
 gh absent → sourceState "missing". Read-only.`;
 
 interface Parsed { json: boolean; days?: number; help: boolean }
@@ -78,7 +80,7 @@ function renderText(r: OutsidePrOutcomesV1): string {
     for (const a of r.authors) lines.push(`  ${a.author ?? 'unknown'}: ${a.prs} merged, ${a.reverted} reverted, ${a.kept} kept, ${a.unknown} unknown.`);
   }
   if (r.agents.length > 0) {
-    lines.push('Agents (branch/login convention attribution; model never recorded):');
+    lines.push('Agents (recorded attribution — branch/login convention or declared "Agent used:" line; model never recorded):');
     for (const a of r.agents) lines.push(`  ${a.agent ?? 'unattributed'}: ${a.prs} merged, ${a.reverted} reverted, ${a.kept} kept, ${a.unknown} unknown.`);
   }
   return lines.join('\n');

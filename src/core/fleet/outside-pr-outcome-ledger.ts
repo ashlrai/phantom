@@ -33,9 +33,11 @@
  *    so the fold can say when evidence may be partial instead of
  *    implying silence means health.
  *
- * Honesty rules carried in the rows themselves: `agent` is the product a
- * recorded branch/login convention attributes the change to (see
- * outside-pr-outcomes.ts outsidePrAgentAttribution) — a well-formed
+ * Honesty rules carried in the rows themselves: `agent` is the product
+ * recorded evidence attributes the change to — the branch/login
+ * convention first, else the PR body's declared "Agent used:" product
+ * when the convention is silent (see outside-pr-outcomes.ts
+ * outsidePrAgentAttribution / declaredOutsidePrAgent) — a well-formed
  * lowercase slug or null, never a model/runtime claim — and `model` is
  * always null because gh records none. `reverted: 'unknown'` marks a
  * verdict the revert ledger could not support, never a guess at 'no'.
@@ -94,9 +96,10 @@ export interface OutsidePrOutcomeJournalRow {
   /** gh author login, or null for a ghost author. */
   author: string | null;
   /**
-   * Agent product the recorded branch/login convention attributes the
-   * change to — a lowercase slug or null (no known convention matched).
-   * Convention attribution only, never a model/runtime claim.
+   * Agent product recorded evidence attributes the change to — the
+   * branch/login convention first, else the body's declared "Agent
+   * used:" product when the convention is silent — a lowercase slug or
+   * null (nothing recorded matched). Never a model/runtime claim.
    */
   agent: string | null;
   /** gh never records which model produced the change — always null. */
@@ -118,7 +121,7 @@ export interface OutsidePrOutcomeJournalRow {
  * the outcome row carries minus the merge-only ones: `closedAt` is gh's
  * close stamp (the evidence clock), `createdAt` the open stamp for
  * open→close latency, `reviews`/`ci`/`diff` the same honest-null
- * evidence triple, `agent` the same convention attribution and `model`
+ * evidence triple, `agent` the same recorded attribution and `model`
  * always null. No `reverted`: a PR that never landed cannot be
  * reverted, and gh records no who-or-why on the close.
  */
@@ -132,7 +135,7 @@ export interface OutsidePrClosedJournalRow {
   title: string;
   /** gh author login, or null for a ghost author. */
   author: string | null;
-  /** Agent product the recorded branch/login convention attributes; null = unattributed. */
+  /** Agent product recorded evidence attributes; null = unattributed. */
   agent: string | null;
   /** gh never records which model produced the change — always null. */
   model: null;

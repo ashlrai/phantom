@@ -1351,8 +1351,9 @@ is visible here too):
 keyed on each event's stamp — a merged PR's `mergedAt`, a closed
 PR's `closedAt` — with the same one-minute
 future-skew bound the outcomes fold uses), `community_seats` lists the
-per-agent tallies — each recorded `agent` attribution (the
-branch/login convention the sync records, `null` rendered as
+per-agent tallies — each recorded `agent` attribution (branch/login
+convention first, else the body's declared "Agent used:" line; `null`
+rendered as
 `unattributed`, `model` always `null` because the journal never
 records one) with its PR count, `reverted`/`kept`/`unknown` revert
 verdict counts, its `closed` count of outside PRs closed without

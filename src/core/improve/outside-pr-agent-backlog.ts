@@ -5,8 +5,10 @@
  * metrics/outside-pr-outcomes.jsonl per repository, so a repo needs
  * OUTSIDE_PR_REVERTED_RECURRING reverted outside merges on itself before
  * it becomes work. The journal's rows also carry `agent` — the product
- * the recorded branch/login convention attributes the change to
- * (outsidePrAgentAttribution in src/core/fleet/outside-pr-outcomes.ts) —
+ * recorded evidence attributes the change to (branch/login convention
+ * first, else the body's declared "Agent used:" line — see
+ * outsidePrAgentAttribution / declaredOutsidePrAgent in
+ * src/core/fleet/outside-pr-outcomes.ts) —
  * and an agent product's merges can recurently revert while spread thin
  * enough across repos that no single repo cell ever reaches the bar:
  * two reverts on acme/a and two on acme/b is an agent-level pattern no
@@ -29,8 +31,8 @@
  *    no network is touched. A missing journal folds as empty — no sync
  *    has recorded outcomes yet, a clean empty source, not a guess; an
  *    unreadable or non-file journal yields no items.
- *  - Attributed only. Rows whose agent is null — no known branch/login
- *    convention matched — belong to no agent cell: 'unattributed' names
+ *  - Attributed only. Rows whose agent is null — no recorded evidence
+ *    matched — belong to no agent cell: 'unattributed' names
  *    no product to investigate, and the per-repo sibling already owns
  *    those rows' actionable signal. The unattributed share stays
  *    context inside the sibling's prompts, never evidence here.
@@ -54,7 +56,7 @@
  *    the prompt when they are not fully healthy, and a truncated tail
  *    or ignored lines make every count a recorded floor ("at least"),
  *    matching the sibling feeds' lower-bound rule.
- *  - Agent is convention-attributed, never a model claim. The cell key
+ *  - Agent is recorded-attributed, never a model claim. The cell key
  *    is the journaled product slug; prompts say so and never claim a
  *    model — gh records none.
  *  - Repo spread is evidence, not blame. The per-repo tally shows
@@ -197,7 +199,7 @@ const mergedMs = (row: OutsidePrOutcomeJournalRow): number => Date.parse(row.mer
  * corrupt evidence that never reaches a cell; cells below the
  * recurring bar are dropped here so callers see only emittable
  * evidence. `unknown` verdicts tally as context and never toward the
- * bar, and rows the attribution convention left null form no cell.
+ * bar, and rows the recorded attribution left null form no cell.
  */
 export function foldOutsidePrAgentCells(
   rows: readonly OutsidePrOutcomeJournalRow[],
@@ -409,9 +411,9 @@ function outsidePrAgentPrompt(
   const lead = partial
     ? `Outside contributors' pull requests attributed to agent product '${agent}' keep being merged and then reverted — at least ${cell.reverted} of the recorded ${cell.merged} outside merges inside the ${windowHours}-hour window carry a standing revert verdict (a truncated journal read or ignored rows can only hide merges, so the true count may be higher), the self-improvement work this backlog exists for.`
     : `Outside contributors' pull requests attributed to agent product '${agent}' keep being merged and then reverted — ${cell.reverted} of the recorded ${cell.merged} outside merges inside the ${windowHours}-hour window carry a standing revert verdict, the self-improvement work this backlog exists for.`;
-  const scope = `The reverts themselves are evidence, not the defect — what is in scope is the fleet-side question an agent-level pattern raises: whether this repository's outside-contributor guidance (CONTRIBUTING.md, docs/CONTRIBUTE-WITH-AN-AGENT.md) names the conventions '${agent}'-produced PRs keep violating, whether the recorded branch/login attribution convention in outsidePrAgentAttribution mislabels this product's work, whether the fleet's intake or merge machinery treats this agent's PR shape differently than human or fleet work, and whether the per-repository causes the sibling per-repo backlog items already own explain the pattern instead. Per-repo gate fixes belong to those items — this item owns the cross-repo, agent-attributed signal. Run the affected suite. ` + NO_CHANGE;
+  const scope = `The reverts themselves are evidence, not the defect — what is in scope is the fleet-side question an agent-level pattern raises: whether this repository's outside-contributor guidance (CONTRIBUTING.md, docs/CONTRIBUTE-WITH-AN-AGENT.md) names the conventions '${agent}'-produced PRs keep violating, whether the recorded attribution in outside-pr-outcomes.ts (branch/login convention, then the body's declared "Agent used:" line) mislabels this product's work, whether the fleet's intake or merge machinery treats this agent's PR shape differently than human or fleet work, and whether the per-repository causes the sibling per-repo backlog items already own explain the pattern instead. Per-repo gate fixes belong to those items — this item owns the cross-repo, agent-attributed signal. Run the affected suite. ` + NO_CHANGE;
   const lines = [lead, '',
-    `An "outside" PR is a merged pull request whose head is not a fleet 'codex-bridge/*' branch and whose author is not the fleet App — community work the fleet's own ledgers never record. Each journaled row is one such merge joined to the standing revert set: 'yes' means a revert of that PR is standing, 'no' means none is, 'unknown' means the revert ledger could not be read when the sync ran. The 'agent' field is convention attribution only — the product whose recorded branch namespace or agent-bot login the sync matched (outsidePrAgentAttribution); rows no convention matched stay unattributed and form no agent cell, and the model is never recorded because gh records none. ${tallyText(cell)}${seenText(cell)}${reposText(cell)}${authorsText(cell)}${reviewText(cell)}${diffText(cell)}${examplesText(cell)}`,
+    `An "outside" PR is a merged pull request whose head is not a fleet 'codex-bridge/*' branch and whose author is not the fleet App — community work the fleet's own ledgers never record. Each journaled row is one such merge joined to the standing revert set: 'yes' means a revert of that PR is standing, 'no' means none is, 'unknown' means the revert ledger could not be read when the sync ran. The 'agent' field is recorded attribution — the product whose branch namespace, agent-bot login or declared "Agent used:" line the sync matched (outsidePrAgentAttribution / declaredOutsidePrAgent); rows nothing recorded matched stay unattributed and form no agent cell, and the model is never recorded because gh records none. ${tallyText(cell)}${seenText(cell)}${reposText(cell)}${authorsText(cell)}${reviewText(cell)}${diffText(cell)}${examplesText(cell)}`,
     '', EVIDENCE, '', scope];
   const coverage = coverageText(scan);
   if (coverage.length > 0) lines.push('', ...coverage);

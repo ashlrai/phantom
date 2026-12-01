@@ -195,7 +195,7 @@ function communitySeatLines(report: RouterWeightProposalReport): string[] {
     return [`community-seat coverage: outside-pr-outcomes.jsonl ${report.community_seats_state}; no community-seat evidence joined`];
   }
   const lines = [
-    `community seats (outside-pr-outcomes.jsonl, ${report.community_seats_window_days}d window; advisory context — outside PRs carry no lane/work_class and never enter the (work_class, lane) proposals; agent is recorded branch/login convention attribution, model is never recorded):`,
+    `community seats (outside-pr-outcomes.jsonl, ${report.community_seats_window_days}d window; advisory context — outside PRs carry no lane/work_class and never enter the (work_class, lane) proposals; agent is recorded attribution — branch/login convention or the body's declared "Agent used:" line — model is never recorded):`,
     ...(report.community_seats !== null && report.community_seats.length === 0
       ? ['  no outside merges or closures journaled inside the window']
       : (report.community_seats ?? []).map(seatLine)),

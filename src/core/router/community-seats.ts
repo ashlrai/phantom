@@ -32,11 +32,11 @@
  *     nothing is written and no network or gh call is made. A missing
  *     journal is state 'missing' — no sync has recorded outcomes yet, a
  *     clean empty source, not a guess.
- *   - Agent is convention attribution only. Journal rows carry the
- *     product the sync's recorded branch/login convention matched
- *     (outsidePrAgentAttribution), or null for the unattributed bucket —
- *     an honest unknown, never a guess. `model` is always null: gh
- *     records none.
+ *   - Agent is recorded attribution only. Journal rows carry the
+ *     product the sync's recorded evidence matched — branch/login
+ *     convention first, else the body's declared "Agent used:" line —
+ *     or null for the unattributed bucket — an honest unknown, never a
+ *     guess. `model` is always null: gh records none.
  *   - 'unknown' never counts as held or reverted. A revert verdict is
  *     'yes' only when the standing revert ledger positively matched the
  *     PR; 'unknown' tallies separately and never moves a rate.
@@ -122,8 +122,9 @@ export type CommunitySeatsState = LedgerTailState;
 /** One attributed agent's in-window outside-PR tallies. */
 export interface CommunitySeatOutcome {
   /**
-   * Agent product the recorded branch/login convention attributes the
-   * merges to; null is the unattributed bucket — no known convention
+   * Agent product recorded evidence attributes the merges to —
+   * branch/login convention first, else the body's declared "Agent
+   * used:" line; null is the unattributed bucket — nothing recorded
    * matched, an honest unknown rather than a guess.
    */
   agent: string | null;
