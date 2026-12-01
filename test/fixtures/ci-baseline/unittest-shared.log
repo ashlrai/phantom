@@ -1,0 +1,63 @@
+##[group]Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+with:
+  persist-credentials: false
+##[endgroup]
+##[group]Run env -i HOME="$scratch/home" TMPDIR="$scratch/tmp" PATH="$PATH" LC_ALL=C python3 -B -m unittest discover -v
+env -i HOME="$scratch/home" TMPDIR="$scratch/tmp" PATH="$PATH" LC_ALL=C python3 -B -m unittest discover -v
+shell: /bin/bash -e {0}
+##[endgroup]
+test_leveraged (test_restock.LeverageTests.test_leveraged) ... ERROR
+test_missing_mod (unittest.loader._FailedTest.test_missing_mod) ... ERROR
+test_ok (test_dispatchd.DispatchTests.test_ok) ... ok
+test_priority (test_dispatchd.DispatchTests.test_priority) ... FAIL
+test_slots (test_dispatchd.DispatchTests.test_slots) ... ok
+
+======================================================================
+ERROR: test_leveraged (test_restock.LeverageTests.test_leveraged)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/runner/work/phantom/phantom/contrib/mac/tests/test_restock.py", line 118, in test_leveraged
+    manifest = json.loads((SCRIPT.parents[2] / 'fleet' / 'manifest.json').read_text())
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/homebrew/Cellar/python@3.12/3.12.11/Frameworks/Python.framework/Versions/3.12/lib/python3.12/pathlib.py", line 1027, in read_text
+    with self.open(mode='r', encoding=encoding, errors=errors) as f:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/homebrew/Cellar/python@3.12/3.12.11/Frameworks/Python.framework/Versions/3.12/lib/python3.12/pathlib.py", line 1013, in open
+    return io.open(self, mode, buffering, encoding, errors, newline)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: '/Users/runner/work/phantom/phantom/fleet/manifest.json'
+
+======================================================================
+ERROR: test_missing_mod (unittest.loader._FailedTest.test_missing_mod)
+----------------------------------------------------------------------
+ImportError: Failed to import test module: test_missing_mod
+Traceback (most recent call last):
+  File "/opt/homebrew/Cellar/python@3.12/3.12.11/Frameworks/Python.framework/Versions/3.12/lib/python3.12/unittest/loader.py", line 396, in _find_test_path
+    module = self._get_module_from_name(name)
+  File "/opt/homebrew/Cellar/python@3.12/3.12.11/Frameworks/Python.framework/Versions/3.12/lib/python3.12/unittest/loader.py", line 339, in _get_module_from_name
+    __import__(name)
+  File "/Users/runner/work/phantom/phantom/contrib/mac/tests/test_missing_mod.py", line 3, in <module>
+    import dispatchd_missing
+ModuleNotFoundError: No module named 'dispatchd_missing'
+
+
+======================================================================
+FAIL: test_priority (test_dispatchd.DispatchTests.test_priority)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/runner/work/phantom/phantom/contrib/mac/tests/test_dispatchd.py", line 204, in test_priority
+    self.assertEqual(order, ['RQ-A', 'RQ-B'])
+AssertionError: Lists differ: ['RQ-B', 'RQ-A'] != ['RQ-A', 'RQ-B']
+
+First differing element 0:
+'RQ-B'
+'RQ-A'
+
+- ['RQ-B', 'RQ-A']
++ ['RQ-A', 'RQ-B']
+
+----------------------------------------------------------------------
+Ran 57 tests in 12.345s
+
+FAILED (failures=1, errors=2)
+##[error]Process completed with exit code 1.

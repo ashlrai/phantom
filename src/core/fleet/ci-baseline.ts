@@ -3837,6 +3837,112 @@ function parseSiteJsFailures(log: string, repo: string | undefined): Failure[] {
   return out;
 }
 
+// The mac-python workflow (.github/workflows/mac-python.yml) runs
+// `python3 -B -m unittest discover -v` in contrib/mac/tests on
+// pull_request (contrib/mac paths) and on master pushes touching the
+// same paths. unittest -v prints one `test (module.Class.test) ...
+// ok|FAIL|ERROR|skipped` line per case, then an errors section: a
+// `=`*70 separator, a `FAIL:`/`ERROR:`/`UNEXPECTED SUCCESS:` header
+// carrying the same dotted id, a `-`*70 separator and the traceback
+// body, closing with `Ran N tests` and a
+// `FAILED (failures=…, errors=…, unexpected successes=…)` tally. A
+// contrib/mac break prints no vitest, tsc, TAP or gate line, so
+// without this shape a red master marks every open PR unknown and
+// queues no fix. Each block groups under the discovered test module as
+// `contrib/mac/tests/<module path>.py > (unittest) <Class> > <method>`,
+// or `> (unittest) <Class>` for a class-level setUpClass/tearDownClass
+// error whose id carries no method: the dotted module path maps onto
+// its file under the discovery directory, and
+// `unittest.loader._FailedTest.<module>` import failures group under
+// `(unittest)` alone. The tally's failure, error and
+// unexpected-success counts must equal the parsed blocks -- a
+// truncated or interleaved log is not one verdict and parses nothing,
+// the same integrity rule the companion-smoke tally applies. unittest
+// emits no pass-line shape this analyzer reads, so these groups
+// classify shared-baseline, pr-caused or unknown -- never
+// probable-flake.
+const UNITTEST_NAMES = '(unittest)';
+const UNITTEST_OPEN = /^={10,}\s*$/;
+const UNITTEST_MID = /^-{10,}\s*$/;
+const UNITTEST_HEADER = /^(?:FAIL|ERROR|UNEXPECTED SUCCESS):.*\(([^)\s]+)\)\s*$/;
+const UNITTEST_SUMMARY = /^(FAILED|OK)(?:\s+\((.*)\))?\s*$/;
+const UNITTEST_RAN = /^Ran \d+ tests/;
+const UNITTEST_MAX = 1000;
+const UNITTEST_FAILED_TEST = 'unittest.loader._FailedTest.';
+const UNITTEST_MODULE_PART = /^[A-Za-z_]\w*$/;
+const UNITTEST_SUITE_FILE = /^contrib\/mac\/tests\/(?:[A-Za-z_]\w*\/)*test\w*\.py$/;
+// Repo files the suite reads outside contrib/mac, seeded into every
+// unittest failure's dependency set: the workflow that defines the
+// run, the fleet manifest and queue fixture test_restock.py reads,
+// the lane-capability prompts fixture test_work_market.py reads, and
+// the CLI entry its phm stub execs through tsx. Deeper repo inputs
+// stay unattributed, the same convention the perf gate uses.
+const PYTHON_SUITE_STATIC_INPUTS = [
+  '.github/workflows/mac-python.yml',
+  'fleet/manifest.json',
+  'test/fixtures/queue-semantic-nov16.md',
+  'test/fixtures/lane-capabilities/prompts.json',
+  'src/cli/index.ts',
+] as const;
+
+function unittestSummaryCount(inner: string, key: string): number {
+  const match = new RegExp(`(?:^|,\\s*)${key}=(\\d+)`).exec(inner);
+  return match === null ? 0 : Number(match[1]);
+}
+
+function parseUnittestFailures(log: string): Failure[] {
+  const raw = stripVTControlCharacters(log).split('\n')
+    .map(l => l.replace(/^\d{4}-\d\d-\d\dT\S+\s+/, ''));
+  // The verdict is the suite's own tally: exactly one `Ran N tests`
+  // line and one `FAILED (...)` or `OK` summary may appear, and a
+  // FAILED tally's failure, error and unexpected-success counts must
+  // equal the parsed error blocks.
+  const summaries = raw.filter(line => UNITTEST_SUMMARY.test(line.trim()));
+  if (summaries.length !== 1 || raw.filter(line => UNITTEST_RAN.test(line)).length !== 1) return [];
+  const summary = UNITTEST_SUMMARY.exec(summaries[0]!.trim())!;
+  if (summary[1] !== 'FAILED') return [];
+  const inner = summary[2] ?? '';
+  const expected = unittestSummaryCount(inner, 'failures') +
+    unittestSummaryCount(inner, 'errors') +
+    unittestSummaryCount(inner, 'unexpected successes');
+  const out: Failure[] = [];
+  for (let i = 0; i < raw.length && out.length < UNITTEST_MAX; i++) {
+    if (!UNITTEST_OPEN.test(raw[i]!)) continue;
+    const header = i + 2 < raw.length && UNITTEST_MID.test(raw[i + 2]!)
+      ? UNITTEST_HEADER.exec(raw[i + 1]!) : null;
+    if (header === null) continue;
+    const dotted = header[1]!;
+    let file: string;
+    let names: string;
+    if (dotted.startsWith(UNITTEST_FAILED_TEST)) {
+      const parts = dotted.slice(UNITTEST_FAILED_TEST.length).split('.');
+      if (parts.some(part => !UNITTEST_MODULE_PART.test(part))) continue;
+      file = `contrib/mac/tests/${parts.join('/')}.py`;
+      names = UNITTEST_NAMES;
+    } else {
+      const parts = dotted.split('.');
+      // `module.Class.method` is a case failure; `module.Class` is a
+      // class-level error (setUpClass/tearDownClass) with no method.
+      if (parts.length < 2 || parts.some(part => !UNITTEST_MODULE_PART.test(part))) continue;
+      const classLevel = parts.length === 2;
+      file = `contrib/mac/tests/${parts.slice(0, classLevel ? -1 : -2).join('/')}.py`;
+      names = classLevel
+        ? `${UNITTEST_NAMES} ${parts[1]!}`
+        : `${UNITTEST_NAMES} ${parts[parts.length - 2]!} > ${parts[parts.length - 1]!}`;
+    }
+    if (posix.normalize(file) !== file || file.includes('..')) continue;
+    const body = [raw[i + 1]!.trim()];
+    let j = i + 3;
+    while (j < raw.length &&
+      !(UNITTEST_OPEN.test(raw[j]!) || UNITTEST_MID.test(raw[j]!) ||
+        UNITTEST_RAN.test(raw[j]!) || UNITTEST_SUMMARY.test(raw[j]!.trim()))) j++;
+    for (let k = i + 3; k < j && body.length < 40; k++) body.push(raw[k]!.trimEnd());
+    out.push({ file, names, testId: `${file} > ${names}`, excerpt: clean(body.join('\n')) });
+    i = j - 1;
+  }
+  return out.length === expected ? out : [];
+}
+
 export function parseBaselineFailures(log: string, repo?: string, auditExceptions: readonly DependencyAuditException[] | null = []): Failure[] {
   const result: Failure[] = [];
   const typecheck = new Map<string, Failure>();
@@ -3995,6 +4101,10 @@ export function parseBaselineFailures(log: string, repo?: string, auditException
     result.push(failure);
   }
   for (const failure of parseSiteJsFailures(log, repo)) {
+    if (result.length >= 100) break;
+    result.push(failure);
+  }
+  for (const failure of parseUnittestFailures(log)) {
     if (result.length >= 100) break;
     result.push(failure);
   }
@@ -4291,6 +4401,16 @@ export async function analyzeCiBaseline(repo: string, gh: CloudGh = defaultCiGh)
       // docs/llms.txt) every public docs page on master.
       if (!isCode(file)) {
         visited.add(file);
+        // A unittest failure names a test module, not an importable
+        // source: its inputs are the contrib/mac machinery tree the
+        // suite exercises, minus what cannot alter a Python outcome.
+        if (UNITTEST_SUITE_FILE.test(file)) {
+          const suiteInputs = await pythonSuiteInputs();
+          if (suiteInputs === null) return null;
+          for (const input of suiteInputs) visited.add(input);
+          for (const input of PYTHON_SUITE_STATIC_INPUTS) visited.add(input);
+          return visited;
+        }
         const inputs = GENERATED_FILE_INPUTS[file];
         if (inputs === undefined) return visited;
         for (const input of inputs) visited.add(input);
@@ -4538,6 +4658,31 @@ export async function analyzeCiBaseline(repo: string, gh: CloudGh = defaultCiGh)
     return nativeInputsListing;
   }
 
+  // The unittest suite's dependency set is the contrib/mac machinery
+  // tree the suite exercises, minus what cannot alter a Python
+  // outcome: markdown docs and sibling test modules (each test_*.py is
+  // an independent unittest module -- a change to one cannot fail
+  // another). fixtures/, shell launchers, plist templates, JSON
+  // configs and host-integration files all stay: the suite builds
+  // synthetic homes and invokes them by path. An unreadable or
+  // truncated tree fails the set closed.
+  let contribMacSuite: Promise<Set<string> | null> | null = null;
+  function pythonSuiteInputs(): Promise<Set<string> | null> {
+    contribMacSuite ??= (async () => {
+      const tree = await masterTree();
+      if (tree === null) return null;
+      const inputs = new Set<string>();
+      for (const entry of tree) {
+        if (entry?.type !== 'blob' || (entry.mode !== '100644' && entry.mode !== '100755')) continue;
+        const path = entry.path;
+        if (typeof path !== 'string' || !path.startsWith('contrib/mac/')) continue;
+        if (/\.md$/i.test(path) || UNITTEST_SUITE_FILE.test(path)) continue;
+        inputs.add(path);
+      }
+      return inputs;
+    })();
+    return contribMacSuite;
+  }
   const harnessFileCache = new Map<string, Promise<Set<string> | null>>();
   function harnessAmbient(file: string): Promise<Set<string> | null> {
     let pending = harnessFileCache.get(file);
@@ -4648,10 +4793,12 @@ export async function analyzeCiBaseline(repo: string, gh: CloudGh = defaultCiGh)
       // benchmark gate a tsx script plus its import closure and seeded
       // toolchain inputs, the eslint/realio-lane/verse-sync-io lint guards
       // and the first-paint budget arms read closed input lists outside
-      // the harness, and the secret-shape/
+      // the harness, the secret-shape/
       // secret-scan/version-provenance trust gates have no vitest harness
-      // at all, so the ambient set cannot reach any of them.
-      const usesHarness = !(failure.names === GENERATED_NAMES || failure.names === VERSION_SYNC_NAMES || failure.names === PACK_SMOKE_NAMES || failure.names === HOSTED_ARTIFACT_NAMES || failure.names === SECRET_SHAPE_NAMES || failure.names === SECRET_SCAN_NAMES || failure.names === VERSION_PROVENANCE_NAMES || failure.names === MEMORY_BENCHMARK_NAMES || failure.names === BUILD_STEP_NAMES || failure.names === RUST_NAMES || failure.names === RUST_TEST_NAMES || failure.names === RUSTFMT_NAMES || failure.names.startsWith('(rust-test) ') || flatInputs !== undefined || failure.names.startsWith(`${DEPENDENCY_AUDIT_NAMES} `) || CI_SCRIPT_GATE_FILES.has(failure.file));
+      // at all, and a contrib/mac unittest module reads the machinery
+      // tree rather than the vitest harness, so the ambient set cannot
+      // reach any of them.
+      const usesHarness = !(failure.names === GENERATED_NAMES || failure.names === VERSION_SYNC_NAMES || failure.names === PACK_SMOKE_NAMES || failure.names === HOSTED_ARTIFACT_NAMES || failure.names === SECRET_SHAPE_NAMES || failure.names === SECRET_SCAN_NAMES || failure.names === VERSION_PROVENANCE_NAMES || failure.names === MEMORY_BENCHMARK_NAMES || failure.names === BUILD_STEP_NAMES || failure.names === RUST_NAMES || failure.names === RUST_TEST_NAMES || failure.names === RUSTFMT_NAMES || failure.names.startsWith('(rust-test) ') || flatInputs !== undefined || failure.names.startsWith(`${DEPENDENCY_AUDIT_NAMES} `) || CI_SCRIPT_GATE_FILES.has(failure.file) || UNITTEST_SUITE_FILE.test(failure.file));
       const ambient = usesHarness ? await harnessAmbient(failure.file) : new Set<string>();
       const entries = Array.isArray(pr.files) ? pr.files : [];
       const changedPaths = new Set(entries.flatMap(entry =>
