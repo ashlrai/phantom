@@ -3963,7 +3963,7 @@ no execution authority; the token returns only to its acquirer.
 `phm agents bus work mine [<agent>] [--job <id>] [--contains <text>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--priority P0..P3] [--channel <name>] [--topic <name>] [--from <agent>] [--exclude-from <agent>] [--with <agent>] [--id <id>] [--in-reply-to <id>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--thread <t>]`. `readBusWorkMine(agent, options?)`
 (`BusWorkMineOptions`: `root?`, `runsRoot?`, `mailboxHome?`, `board?`, `seats?`, `coordination?`, `job?`, `contains?`, `since?`, `before?`, `priority?`, `channel?`, `topic?`, `from?`, `excludeFrom?`, `with?`, `id?`, `inReplyTo?`, `bodyKind?`, `result?: WorkResultOutcome`, `thread?: string`, `now?: () => number` frozen once
 across all reads) returns `BusWorkMineResult`: `{status:'ok', agent,
-asOf, job?, contains?, since?, before?, priority?, channel?, topic?, from?, excludeFrom?, with?, id?, inReplyTo?, bodyKind?, result?, thread?, claims, jobs, announced, next, handoffs, deadLetters, threads, awaiting, blocked, wakes, inbox, mailbox, board, workBoard, sessions, coordination, channels, seats?}` or `{status:'invalid',
+asOf, job?, contains?, since?, before?, priority?, channel?, topic?, from?, excludeFrom?, with?, id?, inReplyTo?, bodyKind?, result?, thread?, claims, claimDrift, jobs, announced, next, handoffs, deadLetters, threads, awaiting, blocked, wakes, inbox, mailbox, board, workBoard, sessions, coordination, channels, seats?}` or `{status:'invalid',
 reason}` for a
 ref outside the printable-label rule, a `job` outside the same rule
 (`invalid-job`), a `contains` outside the shared bounded free-text
@@ -4021,7 +4021,39 @@ claims filter matches against. A journal-pinned triple no live receipt reproduce
 and a bus store the shared scan cannot read reports
 `{status:'unavailable'}` on the claim's `message` while the claim row
 itself still lists. Every other
-origin covers a scope key, not mail, and carries no `message`. `jobs` reports the open feed jobs
+origin covers a scope key, not mail, and carries no `message`. `claimDrift`
+is the agent's slice of the `fleet.claim-drift.v1` verdict
+`readClaimStoreDrift` computes over the bus claims journal and the
+coordination table — the same read `agents bus status`'s `claimDrift`
+probe, `phm fleet claim-drift` and the unified inbox's `claim-drift`
+source serve, run at the digest's frozen instant — as
+`{status:'ok', asOf, bus, coordination, state, missing, total, items,
+truncated}` or `{status:'unavailable'}`: `claims` lists only the
+coordination table's rows, so this is the one place a bus-only lease the
+agent holds — or a coordination-only or owner-mismatch lease naming it —
+becomes visible before the lease lapses. `state` is the agent-slice
+verdict: UNKNOWN while either claim store is unreadable (`missing` names
+the sources and `total` is null — the row arrays are empty by
+construction then, so a 0 would claim verified-empty coverage never
+proven), DRIFT when a drift row names the agent under any of its labels,
+VERIFIED when none does — it says nothing about leases other agents
+hold; the fleet-wide verdict stays `phm fleet claim-drift`'s. Owner
+matching is the `listBusClaims({owner})` rule — a resolved ref matches
+every label of that identity, an unresolvable ref or unreadable registry
+keeps exact-label matching — and an owner-mismatch row counts when
+EITHER recorded owner denotes the agent. Each `BusWorkMineClaimDriftItem`
+is a `ClaimDriftRow` plus `kind` (`'bus-only'`|`'coordination-only'`|
+`'owner-mismatch'`); `total` counts every naming row before the
+`WORK_MINE_CLAIM_DRIFT_MAX` display cap and `truncated` is definitive.
+`--id` keeps only rows whose envelope id matches — the same exact-id
+rule every bus `--id` read applies, `state`/`total` re-derived over the
+filtered slice; every other filter leaves the section whole — `--job`
+included, since a drift row is a claim-store coordinate carrying no job
+citation the projection exposes (the unified inbox's `claim-drift`
+source applies the same rule, where `--job` never matches) and its
+`state` verdict describes the agent's whole claim surface, so a job
+filter cannot narrow the items without reporting a job-scoped VERIFIED
+the stores never proved. `jobs` reports the open feed jobs
 (`BUS_FEED_OPEN_STATUSES`, at least one claim key, newest 50 of `open`) as
 `BusWorkMineJob` (`BusWorkFeedJob` — so it carries the feed's `postId`/`statusId`
 envelope citations and any `work.result` report — plus `addressed`, `announced`, `freeKeys`,

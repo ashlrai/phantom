@@ -49,7 +49,7 @@ it.each(['delivered', 'missing', 'failed', 'other-channel'] as const)(
       const applied = await sendOwnerLiveNotices(options, { apply: true });
       expect(applied.sent).toEqual([]);
       expect(calls).toEqual([]);
-    } else {
+    } else if (evidence === 'failed') {
       expect(dry.planned).toEqual(['slack']);
       expect(dry.skipped.some(row => row.channel === 'slack')).toBe(false);
       const applied = await sendOwnerLiveNotices(options, { apply: true });
@@ -58,6 +58,19 @@ it.each(['delivered', 'missing', 'failed', 'other-channel'] as const)(
       expect(applied.failed).toMatchObject([{ channel: 'slack', reason: 'refused' }]);
       expect(applied.skipped.some(row => row.channel === 'slack')).toBe(false);
       expect(calls).toContain('slack');
+    } else {
+      // Missing or wrong-channel receipt: delivery history is unknown, so the
+      // notice is withheld (fail closed) on both dry and apply runs.
+      const skip = { channel: 'slack', reason: 'unavailable', detail: 'Prior outbound delivery history is unknown; automatic notice withheld.' };
+      expect(dry.planned).toEqual([]);
+      expect(dry.skipped.find(row => row.channel === 'slack')).toEqual(skip);
+      const applied = await sendOwnerLiveNotices(options, { apply: true });
+      expect(applied.planned).toEqual([]);
+      expect(applied.sent).toEqual([]);
+      expect(applied.failed).toEqual([]);
+      expect(applied.skipped.find(row => row.channel === 'slack')).toEqual(skip);
+      expect(calls).toEqual([]);
+      expect(readOwnerThread(options)).toEqual(before);
     }
   },
 );

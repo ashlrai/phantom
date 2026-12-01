@@ -332,6 +332,15 @@ export function openJoinLanes(org: Org, record: JoinRecord): { lane: string; sha
 }
 
 export interface QueueJob { id: string; title?: string; priority?: number; lane?: string; costPct?: number }
+/** `phm org plan --queue <file>`: the jobs file the leader hands the planner.
+ * A file that cannot be read stays an operational failure, not an org-model
+ * refusal — but the operator named the flag, so the message names it instead
+ * of surfacing the raw fs error. */
+export function loadQueue(file: string): QueueJob[] {
+  let text: string;
+  try { text = readFileSync(file, 'utf8'); } catch { throw new Error('Could not read the --queue file.'); }
+  return parseQueue(text);
+}
 export function parseQueue(text: string): QueueJob[] {
   assertMetadata(text);
   let v: unknown;

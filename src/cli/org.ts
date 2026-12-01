@@ -1,5 +1,4 @@
 /** `phm org` - declarative co-founder org model. Thin: logic lives in src/core/org/org.ts. */
-import { readFileSync } from 'node:fs';
 import type { FleetOrgTree } from '../core/fleet/org-tree.js';
 import {
   droppedJoinLanes,
@@ -9,11 +8,11 @@ import {
   joinRecordPath,
   joinsDir,
   loadOrg,
+  loadQueue,
   openJoinLanes,
   orgFile,
   parseOrgAgentSpecs,
   parseOrgLaneSpecs,
-  parseQueue,
   planOrg,
   readJoins,
   OrgError,
@@ -321,7 +320,7 @@ export async function cmdOrg(argv: string[]): Promise<number> {
       const next = `Copy ${recordFile} into the leader's joins directory to count this machine.`;
       return print({ schema: 'org.join.v1', record: r, dir: joinsDir(), recordFile, droppedLanes: dropped, availableLanes: open, next }, `${r.member} joined on ${r.machine} with ${r.lanes.length ? r.lanes.map((l) => `${l.lane} ${l.share}%`).join(', ') : 'no lanes (nothing contributed)'}.\n${droppedNote}${openNote}Record: ${recordFile}\nSign in to your own provider CLIs on this machine; nothing was sent and no auth was read. ${next}`);
     }
-    const queue = queueFile ? parseQueue(readFileSync(queueFile, 'utf8')) : [];
+    const queue = queueFile ? loadQueue(queueFile) : [];
     let view = null;
     try { view = await (await import('../core/fabric/resource-view-store.js')).readResourceView(); } catch { /* unknown usage is planned conservatively */ }
     const [{ readFleetResourcePlan }, { runsRoot }] = await Promise.all([
