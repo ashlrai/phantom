@@ -4,7 +4,27 @@ import { readdir, readFile } from 'node:fs/promises';
 import { dirname, join, relative, resolve } from 'node:path';
 import { promisify } from 'node:util';
 
-export interface SupplyCandidate { title: string; source: string }
+export interface SupplyCandidate {
+  title: string;
+  source: string;
+  /**
+   * The data class the work provably carries, stamped onto the emitted READY
+   * line's attrs. Only the public issue scan sets it: issue text comes from
+   * the public tracker, so the suggestion is public-class work — the
+   * classification the public contributor path requires (unclassified work
+   * fails closed there). Checkout-local sources stay unclassified: their
+   * privacy depends on which checkout they were read from, and
+   * phantomCheckoutRoot cannot prove that is the public remote.
+   */
+  dataClass?: 'public';
+  /**
+   * Optional closing sentence appended to the emitted Acceptance clause — a
+   * pointer to the doc that governs the work. Issue-sourced lines need one:
+   * "GitHub issue #N" names no file, so without a concrete path the line
+   * fails restock lint's no-file-path admission and never reaches the queue.
+   */
+  guidance?: string;
+}
 export type SupplySource = { status: 'ok' | 'unknown'; count: number | null };
 
 /** The published package name that identifies a phantom checkout. */
@@ -65,7 +85,9 @@ export function planSupply(candidates: SupplyCandidate[], queue: string, lane: s
     const hash = titleHash(title);
     if (seen.has(hash)) continue;
     seen.add(hash);
-    lines.push(`- READY RQ-SUPPLY-${hash} (P1, ${laneAttrs}, tier=work, repo=phantom, size<=200): ${title} Acceptance: Complete the work described in ${clean(candidate.source)} and add or update relevant tests.`);
+    const dataClass = candidate.dataClass === 'public' ? ', data_class=public' : '';
+    const guidance = candidate.guidance ? ` ${clean(candidate.guidance)}` : '';
+    lines.push(`- READY RQ-SUPPLY-${hash} (P1, ${laneAttrs}, tier=work, repo=phantom${dataClass}, size<=200): ${title} Acceptance: Complete the work described in ${clean(candidate.source)} and add or update relevant tests.${guidance}`);
     if (lines.length === n) break;
   }
   return lines;
@@ -217,7 +239,12 @@ export async function readIssues(deps: SupplyIssueScanDeps = {}): Promise<Supply
     const data = await issuePage(page, deps, anonymousDown);
     for (const issue of data) {
       if (isSupplyIssue(issue)) {
-        results.push({ title: issue.title, source: `GitHub issue #${issue.number}` });
+        results.push({
+          title: issue.title,
+          source: `GitHub issue #${issue.number}`,
+          dataClass: 'public',
+          guidance: 'See docs/CONTRIBUTE-WITH-AN-AGENT.md for the contribution flow.',
+        });
       }
     }
     if (data.length < 100) return results;
