@@ -1,0 +1,10 @@
+{
+  "name": "first-verified-change",
+  "private": true,
+  "type": "module",
+  "description": "One failing test, one small fix, and evidence another person can check.",
+  "scripts": {
+    "test": "node --test",
+    "verify": "node scripts/check-evidence.mjs"
+  }
+}

@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { ledgerLine, planOrSkip, safeReportToken, scrubText, securityReportsDir, skipIfRecorded } from './guard.js';
 import type { FixContext } from './launchd.js';
 import {
-  AUDIT_REPO, AUDIT_WORKFLOW, LANE_RE, LOAD_PER_CPU, NICE_BATCH, NICE_NORMAL, PINNED_NAMES, RELEASE_LABEL, SHA_RE,
+  AUDIT_REPO, AUDIT_WORKFLOW, DEFAULT_STUCK_MIN, LANE_RE, LOAD_PER_CPU, NICE_BATCH, NICE_NORMAL, PINNED_NAMES, RELEASE_LABEL, SHA_RE,
   isAutofixRecord, type FixerId, type LaneLease, type LaneView, type LedgerLine, type PinnedFile, type Proc,
   type ReleaseDraft,
 } from './types.js';
@@ -122,16 +122,40 @@ export function fixReleaseStuckDraft(release: ReleaseDraft, log: string, ctx: Fi
   const target = `${release.tag}#${release.id}`;
   const before = { id: release.id, tag: release.tag, sha: release.sha, assetCount: release.assetCount };
   const kick = `gui/${ctx.host.uid()}/${RELEASE_LABEL}`;
-  const lines: LedgerLine[] = [
-    runGuardedExec(ctx, ts, 'release-stuck-draft', target, 'kickstart-release-autorun', before, { kicked: kick }, ['launchctl', 'kickstart', kick]),
-  ];
+  // A draft still empty a full stuck window after the last nudge was not helped by it: nudge again.
+  const retry = { nowMs: ctx.host.now().getTime(), afterMs: DEFAULT_STUCK_MIN * 60_000 };
+  const kickLine = ledgerLine(ts, 'release-stuck-draft', target, 'kickstart-release-autorun', before, { kicked: kick }, ctx.dryRun ? 'dry-run' : 'applied');
+  const lines: LedgerLine[] = [];
+  if (ctx.dryRun) lines.push(kickLine);
+  else {
+    const skipped = skipIfRecorded(ctx.ledger, kickLine, retry);
+    if (skipped) lines.push(skipped);
+    else {
+      const result = ctx.host.exec(['launchctl', 'kickstart', kick]);
+      lines.push(result.code === 0
+        ? kickLine
+        : ledgerLine(ts, 'release-stuck-draft', target, 'kickstart-release-autorun', before, { code: result.code }, 'failed'));
+    }
+  }
   if (!auditAbsentForSha(log, release.sha)) return lines;
-  lines.push(runGuardedExec(
-    ctx, ts, 'release-stuck-draft', release.tag, 'dispatch-dependency-audit',
-    { tag: release.tag, sha: release.sha },
-    { workflow: AUDIT_WORKFLOW, ref: release.tag },
-    ['gh', 'workflow', 'run', AUDIT_WORKFLOW, '--repo', AUDIT_REPO, '--ref', release.tag],
-  ));
+  const auditBefore = { tag: release.tag, sha: release.sha };
+  const auditLine = ledgerLine(ts, 'release-stuck-draft', release.tag, 'dispatch-dependency-audit', auditBefore, {
+    workflow: AUDIT_WORKFLOW, ref: release.tag,
+  }, ctx.dryRun ? 'dry-run' : 'applied');
+  if (ctx.dryRun) {
+    lines.push(auditLine);
+    return lines;
+  }
+  const auditSkipped = skipIfRecorded(ctx.ledger, auditLine, retry);
+  if (auditSkipped) {
+    lines.push(auditSkipped);
+    return lines;
+  }
+  const argv = ['gh', 'workflow', 'run', AUDIT_WORKFLOW, '--repo', AUDIT_REPO, '--ref', release.tag] as const;
+  const dispatched = ctx.host.exec(argv);
+  lines.push(dispatched.code === 0
+    ? auditLine
+    : ledgerLine(ts, 'release-stuck-draft', release.tag, 'dispatch-dependency-audit', auditBefore, { code: dispatched.code }, 'failed'));
   return lines;
 }
 
