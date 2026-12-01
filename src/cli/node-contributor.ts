@@ -1,5 +1,5 @@
 /** `phm node contributor [join|status|leave] [--json]`: planned public compute enrollment. Thin: core/drive/nodes/contributor.ts holds the plan. */
-import { CONTRIBUTOR_SPEC, CONTRIBUTOR_VERBS, contributorPlan, contributorVerbAnswer, type ContributorVerb } from '../core/drive/nodes/contributor.js';
+import { CONTRIBUTOR_PLAN_COMMAND, CONTRIBUTOR_SPEC, CONTRIBUTOR_VERBS, contributorPlan, contributorVerbAnswer, type ContributorVerb } from '../core/drive/nodes/contributor.js';
 
 export const CONTRIBUTOR_USAGE = `Usage: phm node contributor [join|status|leave] [--json]
 
@@ -64,7 +64,7 @@ function planText(): string {
  *  instead of dead-ending on "broker not deployed". */
 const TODAY_PATHS = 'Contribute code via a fork pull request (docs/CONTRIBUTE-WITH-AN-AGENT.md), '
   + 'run this machine as a local node (docs/add-a-computer.md), or join the team pool by invitation (docs/NODES.md).';
-const PLAN_POINTER = 'The full plan: phm node contributor --json';
+const PLAN_POINTER = `The full plan: ${CONTRIBUTOR_PLAN_COMMAND}`;
 const JOIN_FIX = `${TODAY_PATHS} ${PLAN_POINTER}`;
 
 export function cmdNodeContributor(args: string[]): number {
