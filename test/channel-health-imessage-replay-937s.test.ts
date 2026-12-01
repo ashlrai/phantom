@@ -26,7 +26,7 @@ async function setup(content?: string) {
   await mkdir(join(dir, 'imessage'));
   if (content !== undefined) await writeFile(join(dir, 'imessage', 'acks.jsonl'), content);
   const source = defaultChannelSources(dir).imessage;
-  const report = async () => (await readChannelHealth({ now: () => now, host: 'fake', runsDir: dir, sources: { slack, imessage: source } })).channels[1]!;
+  const report = async () => (await readChannelHealth({ now: () => now, host: 'fake', runsDir: dir, sources: { slack, imessage: defaultChannelSources(dir).imessage } })).channels[1]!;
   return { dir, source, report };
 }
 const journal = (...rows: object[]) => rows.map((r) => JSON.stringify(r)).join('\n') + '\n';
