@@ -3813,6 +3813,16 @@ import { draftsBacklogItems } from './drafts-backlog.js';
 import { effectJournalBacklogItems } from './effect-journal-backlog.js';
 import { backpressureBacklogItems } from './backpressure-backlog.js';
 import { modelCapsBacklogItems } from './model-caps-backlog.js';
+import { shadowDecisionsBacklogItems } from './shadow-decisions-backlog.js';
+import { seatDecisionBacklogItems } from './seat-decision-backlog.js';
+import { seatRouteBacklogItems } from './seat-route-backlog.js';
+import { pickGradesBacklogItems } from './pick-grades-backlog.js';
+import { incidentLaneBacklogItems } from './incident-lane-backlog.js';
+import { selfhealWatchdogBacklogItems } from './selfheal-watchdog-backlog.js';
+import { tunablesCountBacklogItems } from './tunables-count-backlog.js';
+import { inboxAckBacklogItems } from './inbox-ack-backlog.js';
+import { commsStoreBacklogItems } from './comms-store-backlog.js';
+import { routeShadowStarvationBacklogItems } from './route-shadow-starvation-backlog.js';
 
 export interface DiscoverDeps {
   gh?: AutomationGh;
@@ -8327,6 +8337,16 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // measured absence and only the fleet's own repository inherits the
   // items since the ledger describes this install's model seats.
   await feed('modelCapsBacklogItems', () => modelCapsBacklogItems({ repo }));
+  await feed('shadowDecisionsBacklogItems', () => shadowDecisionsBacklogItems({ repo }));
+  await feed('seatDecisionBacklogItems', () => seatDecisionBacklogItems({ repo }));
+  await feed('seatRouteBacklogItems', () => seatRouteBacklogItems({ repo }));
+  await feed('pickGradesBacklogItems', () => pickGradesBacklogItems({ repo }));
+  await feed('incidentLaneBacklogItems', () => incidentLaneBacklogItems({ repo }));
+  await feed('selfhealWatchdogBacklogItems', () => selfhealWatchdogBacklogItems({ repo }));
+  await feed('tunablesCountBacklogItems', () => tunablesCountBacklogItems({ repo }));
+  await feed('inboxAckBacklogItems', () => inboxAckBacklogItems({ repo }));
+  await feed('commsStoreBacklogItems', () => commsStoreBacklogItems({ repo }));
+  await feed('routeShadowStarvationBacklogItems', () => routeShadowStarvationBacklogItems({ repo }));
   return { items, errors };
 }
 
