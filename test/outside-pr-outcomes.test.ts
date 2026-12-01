@@ -21,7 +21,7 @@
  *     real "unreviewed" signal — never a guessed zero.
  *   - No path, URL, token or hostname is ever emitted.
  */
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -33,7 +33,9 @@ import {
   outsidePrAgentAttribution,
   type ListOutsidePrClosuresOptions,
   type ListOutsidePrOutcomesOptions,
+  type OutsidePrOutcomesV1,
 } from '../src/core/fleet/outside-pr-outcomes.js';
+import { cmdFleetOutsideOutcomes } from '../src/cli/fleet-outside-outcomes.js';
 import { recordRevertOutcomes } from '../src/core/improve/revert-ledger.js';
 import type { RevertOutcomeRecord } from '../src/core/improve/reverted.js';
 
@@ -645,5 +647,56 @@ describe('declaredOutsidePrAgent', () => {
     expect(declaredOutsidePrAgent('Agent used: Devin\nAgent used: devin ai')).toBe('devin');
     // An unparseable aside does not veto the one recorded product.
     expect(declaredOutsidePrAgent('Agent used: Devin\nAgent used: my tooling')).toBe('devin');
+  });
+});
+
+describe('cmdFleetOutsideOutcomes argument parsing', () => {
+  const report: OutsidePrOutcomesV1 = {
+    v: 1, generatedAt: '2026-11-20T12:00:00.000Z', sourceState: 'healthy',
+    windowDays: 30, since: '2026-10-21T12:00:00.000Z', revertLedger: 'read',
+    repos: [], authors: [], agents: [],
+  };
+
+  beforeEach(() => {
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+  });
+  afterEach(() => { vi.restoreAllMocks(); });
+
+  function stubList(calls: ListOutsidePrOutcomesOptions[]) {
+    return vi.fn(async (opts: ListOutsidePrOutcomesOptions = {}) => {
+      calls.push(opts);
+      return { ...report, windowDays: opts.days ?? report.windowDays };
+    });
+  }
+
+  it('accepts --days <n> and --days=<n> spellings identically', async () => {
+    const space: ListOutsidePrOutcomesOptions[] = [];
+    expect(await cmdFleetOutsideOutcomes(['--days', '7', '--json'], { list: stubList(space) })).toBe(0);
+    expect(space).toEqual([{ days: 7 }]);
+    const inline: ListOutsidePrOutcomesOptions[] = [];
+    expect(await cmdFleetOutsideOutcomes(['--days=45', '--json'], { list: stubList(inline) })).toBe(0);
+    expect(inline).toEqual([{ days: 45 }]);
+  });
+
+  it('rejects out-of-range, non-numeric and duplicate --days without calling gh', async () => {
+    for (const args of [['--days=0'], ['--days=366'], ['--days=abc'], ['--days='], ['--days=1.5'], ['--days=30', '--days=40'], ['--daysx=5'], ['--days', '--json']]) {
+      const calls: ListOutsidePrOutcomesOptions[] = [];
+      expect(await cmdFleetOutsideOutcomes([...args, '--json'], { list: stubList(calls) })).toBe(2);
+      expect(calls).toEqual([]);
+    }
+  });
+
+  it('keeps boolean flags bare: --json=1 and --help=x are usage errors', async () => {
+    const calls: ListOutsidePrOutcomesOptions[] = [];
+    expect(await cmdFleetOutsideOutcomes(['--json=1'], { list: stubList(calls) })).toBe(2);
+    expect(await cmdFleetOutsideOutcomes(['--help=x'], { list: stubList(calls) })).toBe(2);
+    expect(calls).toEqual([]);
+  });
+
+  it('still answers --help without touching gh', async () => {
+    const calls: ListOutsidePrOutcomesOptions[] = [];
+    expect(await cmdFleetOutsideOutcomes(['--help'], { list: stubList(calls) })).toBe(0);
+    expect(calls).toEqual([]);
   });
 });
