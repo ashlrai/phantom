@@ -1755,12 +1755,14 @@ const TOOLS: NativeToolImpl[] = [
   },
   {
     name: 'ashlr_comms_agent_inbox',
-    description: 'List pending Comms inbox messages awaiting triage — the `phm comms-agent inbox` read; status counts them, run mutates the store. Rows carry id, transport, sender, subject, triage class, labels and a scrubbed excerpt. transport, class, id, contains and limit narrow the page — id keeps only the message whose id strictly equals the value, so a cited message id re-resolves in one read; pending keeps store depth, matched the filtered total, truncated marks a clipped page. standingApprovals reports the owner-file trust verdict the class field was computed under — accepted false or null means owner-vs-person is unproven, never "no owner mail". Read-only: writes nothing, sends nothing, drafts nothing.',
+    description: 'List pending Comms inbox messages awaiting triage — the `phm comms-agent inbox` read; status counts them, run mutates the store. Rows carry id, transport, sender, subject, triage class, labels, the feeder\'s receivedAt stamp (null when absent or unparseable — unknown, never invented) and a scrubbed excerpt. transport, class, id, contains, since, before and limit narrow the page — id keeps only the message whose id strictly equals the value, so a cited message id re-resolves in one read; since/before window the receivedAt stamp in one [since, before) window and a message with no parseable stamp proves no membership, staying out rather than being guessed in; pending keeps store depth, matched the filtered total, truncated marks a clipped page. standingApprovals reports the owner-file trust verdict the class field was computed under — accepted false or null means owner-vs-person is unproven, never "no owner mail". Read-only: writes nothing, sends nothing, drafts nothing.',
     inputSchema: { type: 'object', properties: {
       transport: { type: 'string' },
       class: { type: 'string', enum: ['owner', 'person', 'bulk', 'bot', 'unknown'] },
       id: { type: 'string', description: 'Keep only the message whose id strictly equals this value.' },
       contains: { type: 'string' },
+      since: { type: 'string', description: 'Keep messages whose feeder-recorded receivedAt stamp parses at or after the cutoff: 15m, 2h, 1d, epoch ms or an ISO time — the same grammar `phm comms-agent inbox --since` takes; a message with no parseable stamp never matches.' },
+      before: { type: 'string', description: 'Keep messages whose receivedAt stamp parses strictly before the cutoff: 15m, 2h, 1d, epoch ms or an ISO time — the exclusive upper bound composing with `since` into one [since, before) window.' },
       limit: { type: 'integer', minimum: 1, maximum: 200 },
     }, additionalProperties: false },
     safety: 'read',
@@ -1769,6 +1771,7 @@ const TOOLS: NativeToolImpl[] = [
       const { commsRunsRoot } = await import('./comms-agent/store.js');
       const { isCommsTransport } = await import('./comms-agent/policy.js');
       const { MAIL_CLASSES } = await import('./comms-agent/triage.js');
+      const { parseSince } = await import('./fleet/agent-messages.js');
       const transport = args.transport;
       if (transport !== undefined && (typeof transport !== 'string' || !isCommsTransport(transport))) {
         throw new Error('transport must be a Comms transport.');
@@ -1795,6 +1798,14 @@ const TOOLS: NativeToolImpl[] = [
       if (id !== undefined) filter.id = id.trim();
       if (contains !== undefined) filter.contains = contains;
       if (limit !== undefined) filter.limit = limit;
+      for (const key of ['since', 'before'] as const) {
+        const raw = args[key];
+        if (raw === undefined) continue;
+        if (typeof raw !== 'string') throw new Error(`${key} must be 15m, 2h, 1d, epoch ms or an ISO time.`);
+        const resolved = parseSince(raw);
+        if (resolved === null) throw new Error(`${key} must be 15m, 2h, 1d, epoch ms or an ISO time.`);
+        filter[key] = resolved;
+      }
       return commsInbox(commsRunsRoot(), {}, filter);
     },
   },

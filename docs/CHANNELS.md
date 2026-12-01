@@ -351,8 +351,12 @@ the transport and the scrubbed subject only — never `from`, which is a
 handle, body or labels; a Comms draft — pending (already listed under
 `drafts`) or sent (the reply was delivered; archiving the row is the next
 pass's bookkeeping) — covers its `messageId`, so one pending reply stays
-one item. The schema keeps no timestamp, so `since`/`expiresAt` stay
-null; an unreadable or malformed inbox is `unavailable` — the pending set
+one item. `since` is the feeder's optional `receivedAt` stamp when it
+parses as a date — the same stamp `phm comms-agent inbox --since`/
+`--before` and this read's own time filters window on — and stays null
+when the message carries none or one that cannot be read as a time;
+`expiresAt` stays null either way — pending mail carries no deadline —
+and an unreadable or malformed inbox is `unavailable` — the pending set
 is unknown, never an empty inbox — and an unreadable or partially readable
 drafts store (damaged rows skipped) degrades the read, coverage then
 unproven so every message lists rather than suppressing on a guess; deep
