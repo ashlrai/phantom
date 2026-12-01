@@ -97,13 +97,18 @@ export async function readMasonThread(opts: MasonThreadOptions): Promise<MasonTh
   }
 
   // Inbox entries: precise times and every channel from one read, jobs from the trace.
-  const entries = readRecentChannelEntries(opts.runsDir, opts.now, Math.max(1, opts.now - opts.sinceMs), opts.beforeMs);
+  const recent = readRecentChannelEntries(opts.runsDir, opts.now, Math.max(1, opts.now - opts.sinceMs), opts.beforeMs);
+  const entries = recent.entries;
   const inbox = await readInboxEntries({ runsDir: opts.runsDir, limit: Number.MAX_SAFE_INTEGER });
-  if (inbox.sourceState === 'degraded') gaps.push('The shared inbox could not be read: some messages may be missing.');
+  if (inbox.sourceState === 'degraded' || recent.sourceState === 'degraded') {
+    gaps.push('The shared inbox could not be read: some messages may be missing.');
+  }
   // The same bounded tail feeds both inbox reads above; when the file
   // exceeds it, entries older than the window were never observed, so the
   // thread covers only the recent slice — named, never silently partial.
-  if (inbox.tailTruncated === true) gaps.push('The shared inbox file exceeds the bounded tail read: older entries may be missing from this thread.');
+  if (inbox.tailTruncated === true || recent.tailTruncated === true) {
+    gaps.push('The shared inbox file exceeds the bounded tail read: older entries may be missing from this thread.');
+  }
   let trace: OrderTraceV1 | null = null;
   try { trace = await (opts.trace ?? ((dir, now) => readOrderTrace({ runsDir: dir, now: () => now })))(opts.runsDir, opts.now); } catch { /* named below */ }
   // A tail-truncated trace is degraded coverage, not a failed read: the gap

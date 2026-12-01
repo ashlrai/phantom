@@ -177,7 +177,7 @@ describe('claim-to-verified cross-channel trace (acceptance item 4)', () => {
     if (!replay.ok) throw new Error('iMessage replay refused');
     expect(typeof replay.ack.entryId).toBe('string');
 
-    const entries = readRecentChannelEntries(runsDir, now, CROSS_CHANNEL_WINDOW_MS);
+    const { entries } = readRecentChannelEntries(runsDir, now, CROSS_CHANNEL_WINDOW_MS);
     expect(entries).toHaveLength(1);
     expect(entries[0]!.id).toBe(replay.ack.entryId);
     expect(entries[0]!.channels).toEqual(['slack', 'imessage']);
