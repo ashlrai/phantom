@@ -405,7 +405,10 @@ export class DriveNodes implements QueueV1 {
 
   /** The last advertised join profile for a node id, live or expired; null when the
    * id never joined or its record was removed by leave. Read-only: session and
-   * fencing tokens never leave the store through it. */
+   * fencing tokens never leave the store through it. `auth` is the node's latest
+   * reported login verdict — join's probe or a beat's --probe-auth/--auth — so a
+   * watch's session-expired rejoin can carry it forward instead of resetting gh
+   * routing to unreported until the next probing beat. */
   nodeProfile(nodeId: string): NodeProfile | null {
     if (!validId(nodeId)) return null;
     return this.transaction(state => {
@@ -415,7 +418,8 @@ export class DriveNodes implements QueueV1 {
       // `slots` is the measured-capped effective bound and would restore a
       // sample's number as if the operator had chosen it.
       return { owners: [...(node.owners ?? [])], caps: [...(node.caps ?? [])],
-        ...(node.slotsBound === undefined ? {} : { slots: node.slotsBound }) };
+        ...(node.slotsBound === undefined ? {} : { slots: node.slotsBound }),
+        ...(node.auth === undefined ? {} : { auth: node.auth }) };
     });
   }
 

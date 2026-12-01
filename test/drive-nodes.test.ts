@@ -993,6 +993,15 @@ describe('rejoin: session-expired watch recovery', () => {
     expect(f.a.nodeProfile('laptop')).toBeNull();
     expect(f.a.rejoin('ghost', profile)).toBeNull();
   });
+  it('nodeProfile reports the stored auth verdict — from join probe and beats alike', () => {
+    const f = fixture();
+    const worker = f.a.join('laptop', { owners: ['acme'], caps: ['gh'], auth: 'ok' })!;
+    expect(f.a.nodeProfile('laptop')).toMatchObject({ auth: 'ok' });
+    // A beat's --auth/--probe-auth refresh lands on the same field the profile
+    // read returns, so a session-expired rejoin carries the freshest verdict.
+    f.a.heartbeat(worker, { auth: 'missing' });
+    expect(f.a.nodeProfile('laptop')).toMatchObject({ auth: 'missing' });
+  });
   it('refuses an invalid profile or node id like join does', () => {
     const f = fixture();
     f.a.join('laptop', profile);

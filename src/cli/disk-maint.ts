@@ -27,11 +27,13 @@ import { resolveMaintRoots, type MaintRoots } from '../core/disk-maint/protect.j
 import { bytesToGb } from '../core/disk-maint/removal-plan.js';
 import { diskMaintSchedule } from '../core/disk-maint/schedule.js';
 import { isWorktreeJobId } from '../core/disk-maint/worktrees.js';
+import { buildDiskInventory, formatDiskInventory } from '../core/disk-maint/inventory.js';
 import { installScheduleUnits } from './steward.js';
 
 const USAGE =
-  'usage: phm disk-maint [--apply] [--json] [--only <class>]... [--allow <class>]... ' +
+  'usage: phm disk-maint [--apply] [--json] [--inventory] [--only <class>]... [--allow <class>]... ' +
   '[--compress-days N] [--prune-days N] [--worktree <job-id>] [--worktree-failed-hours N]\n' +
+  '       phm disk-maint --inventory [--json] [--only <class>]... [--allow <class>]...\n' +
   '       phm disk-maint schedule [--install] [--apply] [--hour 0-23 | --worktrees]\n' +
   `classes: ${ALL_CLASSES.join(', ')}  (gated: ${[...GATED_CLASSES].join(', ')})`;
 
@@ -140,7 +142,11 @@ export async function cmdDiskMaint(args: string[], deps: DiskMaintCliDeps = {}):
       'staging and recovery dirs, and removes merged worktrees via git.\n' +
       'Never touches ~/.codex*, model weights, Docker, client trees,\n' +
       '~/Documents, git internals, auth or secrets - no flag unprotects them.\n' +
-      '`schedule` prints or installs the daily launchd/systemd timer.');
+      '`schedule` prints or installs the daily launchd/systemd timer.\n' +
+      '--inventory is the read-only view: every reclaimable artifact with its\n' +
+      'age, its owner (job, lane, project or fleet) and its size, plus the\n' +
+      'active worktrees and protected paths that were excluded. It deletes\n' +
+      'nothing and refuses --apply.');
     return 0;
   }
   const [sub, ...rest] = args;
@@ -149,6 +155,7 @@ export async function cmdDiskMaint(args: string[], deps: DiskMaintCliDeps = {}):
   let apply = false;
   let json = false;
   let worktree: string | undefined;
+  let inventory = false;
   const only = new Set<MaintClassId>();
   const allow = new Set<string>();
   const policy: Partial<MaintPolicy> = {};
@@ -163,6 +170,7 @@ export async function cmdDiskMaint(args: string[], deps: DiskMaintCliDeps = {}):
     if (seen.has(arg)) { out.error(`error: duplicate option: ${arg}\n${USAGE}`); return 2; }
     seen.add(arg);
     if (arg === '--apply') apply = true;
+    else if (arg === '--inventory') inventory = true;
     else if (arg === '--json') json = true;
     else if (arg === '--worktree') {
       worktree = argv[++i];
@@ -208,13 +216,24 @@ export async function cmdDiskMaint(args: string[], deps: DiskMaintCliDeps = {}):
     out.error('error: --worktree may only select worktree classes');
     return 2;
   }
+  if (inventory && apply) {
+    out.error('error: --inventory is read-only; drop --apply\n' + USAGE);
+    return 2;
+  }
   const roots = deps.roots ?? resolveMaintRoots(rootOverrides);
-  const plan = await planDiskMaint({
+  const maintDeps = {
     readJobs: deps.readJobs, readWorktreeProcesses: deps.readWorktreeProcesses, worktreeHasUnpushed: deps.worktreeHasUnpushed,
     lookupWorktreePulls: deps.lookupWorktreePulls, readWorktreeBridgeCommits: deps.readWorktreeBridgeCommits,
     ...deps.plan, roots, only: only.size ? only : undefined, worktree, allow, policy, now: deps.now,
     deadlineMs: deps.deadlineMs,
-  });
+  };
+  if (inventory) {
+    const report = await buildDiskInventory(maintDeps);
+    if (json) out.log(JSON.stringify(sanitizePublicJson(report), null, 2));
+    else for (const line of formatDiskInventory(report)) out.log(line);
+    return 0;
+  }
+  const plan = await planDiskMaint(maintDeps);
   const applied = apply ? await applyDiskMaint(plan, {
     ...deps, roots, worktreeFailedAgeHours: policy.worktreeFailedAgeHours, readWorktreeBridgeCommits: deps.readWorktreeBridgeCommits ?? deps.plan?.readWorktreeBridgeCommits,
   }) : undefined;

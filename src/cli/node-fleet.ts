@@ -943,8 +943,13 @@ export async function rejoinStandaloneSession(nodeId: string, deps: NodeFleetDep
     const prior = nodes.nodeProfile(nodeId);
     if (prior === null) return null;
     const { caps } = await standaloneJoinCaps(prior.caps ?? [], deps);
+    // auth rides the rejoin like owners/caps/slots: rejoin replaces the whole
+    // record, so dropping it would reset a reported gh verdict to unreported —
+    // gh jobs fenced 'auth' — until a --probe-auth beat lands, and forever when
+    // the beater never probes (a plain `beat --watch` does not invent auth).
     return nodes.rejoin(nodeId, { owners: prior.owners, caps,
-      ...(prior.slots === undefined ? {} : { slots: prior.slots }) });
+      ...(prior.slots === undefined ? {} : { slots: prior.slots }),
+      ...(prior.auth === undefined ? {} : { auth: prior.auth }) });
   } catch { return null; }
 }
 
