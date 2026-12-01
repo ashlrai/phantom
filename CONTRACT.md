@@ -4006,8 +4006,8 @@ while reuse on another key cannot relocate it. Claims coordinate only and grant
 no execution authority; the token returns only to its acquirer.
 
 `src/core/agents/bus-work-mine.ts` is the read-side per-agent digest behind
-`phm agents bus work mine [<agent>] [--job <id>] [--contains <text>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--priority P0..P3] [--channel <name>] [--topic <name>] [--from <agent>] [--exclude-from <agent>] [--with <agent>] [--id <id>] [--in-reply-to <id>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--thread <t>]`. `readBusWorkMine(agent, options?)`
-(`BusWorkMineOptions`: `root?`, `runsRoot?`, `mailboxHome?`, `board?`, `seats?`, `coordination?`, `job?`, `contains?`, `since?`, `before?`, `priority?`, `channel?`, `topic?`, `from?`, `excludeFrom?`, `with?`, `id?`, `inReplyTo?`, `bodyKind?`, `result?: WorkResultOutcome`, `thread?: string`, `now?: () => number` frozen once
+`phm agents bus work mine [<agent>] [--job <id>] [--contains <text>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--priority P0..P3] [--channel <name>] [--topic <name>] [--from <agent>] [--exclude-from <agent>] [--with <agent>] [--id <id>] [--in-reply-to <id>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--thread <t>] [--no-seats]`. `readBusWorkMine(agent, options?)`
+(`BusWorkMineOptions`: `root?`, `runsRoot?`, `mailboxHome?`, `board?`, `seats?`, `includeSeats?`, `coordination?`, `job?`, `contains?`, `since?`, `before?`, `priority?`, `channel?`, `topic?`, `from?`, `excludeFrom?`, `with?`, `id?`, `inReplyTo?`, `bodyKind?`, `result?: WorkResultOutcome`, `thread?: string`, `now?: () => number` frozen once
 across all reads) returns `BusWorkMineResult`: `{status:'ok', agent,
 asOf, job?, contains?, since?, before?, priority?, channel?, topic?, from?, excludeFrom?, with?, id?, inReplyTo?, bodyKind?, result?, thread?, claims, claimDrift, jobs, announced, next, handoffs, deadLetters, threads, awaiting, blocked, wakes, inbox, mailbox, board, workBoard, sessions, coordination, channels, seats?}` or `{status:'invalid',
 reason}` for a
@@ -4600,7 +4600,11 @@ is then empty, not unknown.
 the async `readBusWorkMineWithSeats(agent, options?)` read the CLI serves
 (`src/core/agents/bus-work-mine-seats.ts`) — the synchronous
 `readBusWorkMine` leaves it absent rather than reporting a section it never
-read. It reuses the same `planSeatHandoffs` projection `phm bots handoffs`
+read. `options.includeSeats === false` (the CLI's `--no-seats`) makes the
+async read return the synchronous result untouched — `seats` absent and the
+seat plan's roster, coordination and quota-evidence reads never run — for
+callers that do not need seat-handoff work; absent or true keeps the full
+digest. It reuses the same `planSeatHandoffs` projection `phm bots handoffs`
 and `phm comms inbox --source seats` serve, so the surfaces cannot disagree:
 every roster seat the agent denotes — the literal seat id or its
 `participantId` under any label of the resolved identity, exact-label
@@ -5746,7 +5750,7 @@ claim owner whose coordination keys overlap the job's claim keys — capped at
 poster's own identity, and suppressed by `--no-wake`; the posted result's
 `claimHoldersWoken` counts hints present afterwards and `claimHolders` the
 full distinct live-holder total before the cap, so a bounded fan-out never
-reads as complete — both `null` when the claim table is unreadable. `updateWorkStatus` also records the job's latest status in the shared coordination `statuses` table (`setWorkStatus`) on a newly-posted envelope — the durable per-job registry `claimBoard` returns and `agents bus status` counts beside live claims, surviving feed retention. `announceWork` does not record: `queued` is already the feed's projection of `work.post`, and a locked coordination write on every announcement is too costly for a state the feed already shows. A duplicate post adds no cursor so it never overwrites a newer feed status with a stale one, and the posted result's `statusRecorded` reports the write (`true` written, `false` on a definitive refusal such as a full store, `null` when the outcome is unknown). A store fault never fails the posted send. `sendWakeRequest(WakeRequestInput)` posts a
+reads as complete — both `null` when the claim table is unreadable. `updateWorkStatus` also records the job's latest status in the shared coordination `statuses` table (`setWorkStatus`) on a newly-posted envelope — the durable per-job registry `claimBoard` returns and `agents bus status` counts beside live claims, surviving feed retention. The registry is bounded inside the shared table — `COORDINATION_STATUS_MAX_ROWS` (512, half the table's row budget) caps its rows and it keeps only the byte share the serialized claims leave of the store's byte cap, newest `updatedAt` surviving and oldest dropping first under either pressure — so status history yields to live leases rather than wedging claim writes behind the table's full budget. `announceWork` does not record: `queued` is already the feed's projection of `work.post`, and a locked coordination write on every announcement is too costly for a state the feed already shows. A duplicate post adds no cursor so it never overwrites a newer feed status with a stale one, and the posted result's `statusRecorded` reports the write (`true` written, `false` on a definitive refusal such as a full store, `null` when the outcome is unknown). A store fault never fails the posted send. `sendWakeRequest(WakeRequestInput)` posts a
 schema-checked v2 `wake` body to `agent:<handle>` for a registered recipient
 and always records the routing-only wake hint for that same address — the
 body's purpose is the hint, so `wake: false` is refused — with `reason` capped

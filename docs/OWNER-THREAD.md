@@ -79,8 +79,8 @@ iMessage bodies are redacted on the bus mirror, so this private read is the
 one place they can be found. The receipt join and the `awaitingReply` /
 `undeliveredReplies` marks follow the same slice, so a filtered view never
 reports marks for rows it hid; an unreadable thread still answers
-`unavailable` with `awaitingReply: null` and `undeliveredReplies: null`
-whatever the filter. `matched` reports the filtered total before the
+`unavailable` with `awaitingReply: null`, `undeliveredReplies: null` and
+`receiptsCoverage: null` whatever the filter. `matched` reports the filtered total before the
 `--limit` cap and `omitted` the matched messages the cap left out —
 `matched` minus the shown page, the same honest-truncation pair
 `--matched` on the bus reads and `matched`/`omitted` on the work feed
@@ -88,7 +88,13 @@ apply — so a capped page
 never passes a truncated slice off as the whole view; the human output and
 the framed block print it as a `matched=<n> omitted=<n>` footer, and an
 unreadable
-thread reports `matched: null` and `omitted: null` — unknown stays unknown. The desktop
+thread reports `matched: null` and `omitted: null` — unknown stays unknown. When the
+bounded delivery-receipts tail behind the receipt join and the
+`undeliveredReplies` mark was truncated or held damaged rows, the view's
+`receiptsCoverage` says so (`{ truncated, skipped }`) and the human output
+adds a `note: delivery-receipts tail partial` line — a 'delivered'
+receipt the window never saw can leave a mark or a receipt state resting
+on partial evidence. The desktop
 owner-thread API accepts the same
 `channel`, `direction`, `since`, `beforeAt`, `contains`, `replyTo`,
 `awaiting` and `undelivered` (`true`/`false`) query parameters.
@@ -145,7 +151,11 @@ The thread read joins the per-channel delivery receipts written at send time:
 with `delivered`, `pending` or `failed`. A channel with no record is unknown —
 never reported as delivered — and the human `phm comms thread` output appends
 `[channel:state ...]` to outbound lines that have receipts. The receipt journal
-is bounded, so older messages simply have no entry.
+is bounded, so older messages simply have no entry — and the view says when
+that bound bit: `receiptsCoverage` reports `{ truncated, skipped }` for the
+tail read behind the join, so a receipt the window never reached or a damaged
+row never parsed leaves the join on partial evidence rather than passing a
+bounded read off as the whole ledger.
 
 Every recorded message also mirrors onto the local agent bus as a redacted
 `owner-thread` envelope (`ot-<idempotency key>`; iMessage text never leaves the
@@ -188,12 +198,19 @@ inbound's key (`--reply-to <key> --idempotency-key <reply-key>`) reproduces the
 reply identity whether the key was explicit or derived, and retries only the
 unconfirmed destinations, so an item clears once every fanout destination is
 confirmed. `phm comms inbox` lists each as an `owner-delivery` item (kind
-`owner-reply-undelivered`) deep-linking `phm comms thread` and that resend.
-The thread read itself carries the same set: `--undelivered` keeps only the
+`owner-reply-undelivered`) deep-linking `phm comms thread` and that resend;
+when the receipt tail the fold reads is partial the source reports
+`degraded` — the proven gaps still list, but a 'delivered' receipt outside
+the window can leave an item decided on partial evidence. The thread read
+itself carries the same set: `--undelivered` keeps only the
 live replies the `undeliveredReplies` mark names, composing with every other
 filter — the delivery-side counterpart to `--awaiting`, disjoint with it
 (asking for both is an honest empty slice), and live-window only, so an
-archived page answers it honestly empty.
+archived page answers it honestly empty. Both reads carry the same
+`receiptsCoverage`: `readOwnerUndeliveredReplies` returns it beside `items`
+and `phm comms status` reports it as `receiptsCoverage` (`null` when the
+thread is unreadable), so a count or list folded from a truncated or
+damaged receipt tail never passes as the whole journal's verdict.
 
 ## Rotation, history and pulling
 

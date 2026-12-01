@@ -1,4 +1,4 @@
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir, userInfo } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -220,6 +220,7 @@ describe('owner thread', () => {
     const read = readOwnerUndeliveredReplies({ runsDir: options.runsDir });
     expect(read).toEqual({
       status: 'ok',
+      receiptsCoverage: { truncated: false, skipped: 0 },
       items: [{
         id: 'm2', idempotencyKey: 'reply-owner-01', replyTo: 'telegram-msg-1',
         at: '2023-11-14T22:13:20.000Z', text: 'answer',
@@ -227,6 +228,32 @@ describe('owner thread', () => {
       }],
     });
     expect(readOwnerCommsStatus(options).undeliveredReplies).toBe(1);
+  });
+
+  it('carries the receipt tail coverage on the undelivered read, thread view and status', async () => {
+    const { options } = fixture();
+    options.transports!.telegram = {
+      async pull() { return []; },
+      async deliver() { return { status: 'refused' as const, reason: 'fixture refusal' }; },
+    };
+    await acceptOwnerInbound({ channel: 'telegram', senderId: 'telegram:100', text: 'hello', idempotencyKey: 'telegram-msg-1', at: 1_700_000_000_000 }, options);
+    await sendOwnerReply({ text: 'answer', idempotencyKey: 'reply-owner-01' }, options);
+    // A torn row inside the retained window: the 'delivered' receipt it may
+    // have held reads as missing, so every fold over the journal reports
+    // the partial coverage rather than passing the window off as the whole.
+    appendFileSync(join(options.runsDir, 'leader', 'delivery-receipts.jsonl'), 'torn row\n');
+    const read = readOwnerUndeliveredReplies({ runsDir: options.runsDir });
+    expect(read.status === 'ok' && read.receiptsCoverage).toEqual({ truncated: false, skipped: 1 });
+    const view = readOwnerThread(options);
+    expect('unavailable' in view).toBe(false);
+    if (!('unavailable' in view)) expect(view.receiptsCoverage).toEqual({ truncated: false, skipped: 1 });
+    expect(readOwnerCommsStatus(options).receiptsCoverage).toEqual({ truncated: false, skipped: 1 });
+    // And the human status read names the partial tail.
+    const lines: string[] = [];
+    const write = console.log;
+    console.log = (line?: unknown) => { lines.push(String(line)); };
+    try { await cmdCommsOwnerStatus(false, options); } finally { console.log = write; }
+    expect(lines.join('\n')).toContain('delivery-receipts tail partial');
   });
 
   it('clears the undelivered mark when a resend confirms the destination', async () => {
@@ -244,7 +271,7 @@ describe('owner thread', () => {
     refuse = false;
     // Same reply identity retries only the unconfirmed destination.
     expect((await sendOwnerReply({ text: 'answer', idempotencyKey: 'reply-owner-01' }, options)).status).toBe('sent');
-    expect(readOwnerUndeliveredReplies({ runsDir: options.runsDir })).toEqual({ status: 'ok', items: [] });
+    expect(readOwnerUndeliveredReplies({ runsDir: options.runsDir })).toEqual({ status: 'ok', items: [], receiptsCoverage: { truncated: false, skipped: 0 } });
     expect(readOwnerCommsStatus(options).undeliveredReplies).toBe(0);
   });
 
@@ -264,6 +291,7 @@ describe('owner thread', () => {
     const read = readOwnerUndeliveredReplies({ runsDir: options.runsDir });
     expect(read).toEqual({
       status: 'ok',
+      receiptsCoverage: { truncated: false, skipped: 0 },
       items: [{
         id: 'm2', idempotencyKey: 'reply-owner-01', replyTo: 'telegram-msg-1',
         at: '2023-11-14T22:14:00.000Z', text: 'answer',
@@ -276,13 +304,13 @@ describe('owner thread', () => {
     const { options } = fixture();
     await postOwnerNotice({ text: 'leader line', idempotencyKey: 'notice-owner-01' }, options);
     await sendOwnerHello(options);
-    expect(readOwnerUndeliveredReplies({ runsDir: options.runsDir })).toEqual({ status: 'ok', items: [] });
+    expect(readOwnerUndeliveredReplies({ runsDir: options.runsDir })).toEqual({ status: 'ok', items: [], receiptsCoverage: { truncated: false, skipped: 0 } });
     expect(readOwnerCommsStatus(options).undeliveredReplies).toBe(0);
   });
 
   it('reads an absent thread as an honest empty list and a corrupt one as unavailable', () => {
     const { options } = fixture();
-    expect(readOwnerUndeliveredReplies({ runsDir: options.runsDir })).toEqual({ status: 'ok', items: [] });
+    expect(readOwnerUndeliveredReplies({ runsDir: options.runsDir })).toEqual({ status: 'ok', items: [], receiptsCoverage: { truncated: false, skipped: 0 } });
     mkdirSync(join(options.runsDir, 'leader'), { recursive: true });
     writeFileSync(join(options.runsDir, 'leader', 'owner-thread.json'), 'not json', { mode: 0o600 });
     expect(readOwnerUndeliveredReplies({ runsDir: options.runsDir })).toEqual({ status: 'unavailable' });

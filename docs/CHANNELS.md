@@ -121,7 +121,14 @@ same JSON as one card per channel. A value no source can prove reads
 `unknown`, never a guessed zero; last outbound is the newest proven send —
 the channel's own reply records merged with the owner-thread delivery
 receipts `phm comms thread` joins — and stays `unknown` only where no
-receipt source exists (mobile, the Phantom page, the terminal). A
+receipt source exists (mobile, the Phantom page, the terminal). The
+receipt journal is a bounded tail like the inbox's: when it is larger than
+the retained window or holds a damaged row, a channel the fold does not
+name may still have a newer proven outbound the read never saw, so the row
+then carries `lastOutboundReceiptsPartial: true` in `--json` (the table
+prints a `note: delivery-receipts tail partial` line) — the shown time is
+the newest proven send, not a verified latest, and channels with no
+owner-channel receipts never carry the flag. A
 `~/.ashlr/config.json` that
 exists but cannot be read makes the facts it feeds — Telegram's setup state
 and the iMessage verified-sender count — read `unknown` as well, never a
@@ -134,7 +141,11 @@ window may not reach back the whole day, and the row then carries
 `≥n`) — a proven floor, never a complete total passed off as fact. When the
 oldest retained entry already predates the window the count stays exact and
 the flag stays absent; Slack and iMessage count their own relay stores and
-are never floored by the inbox tail.
+are never floored by the inbox tail. Their bounded inbound projections can
+still omit observations of their own — a Slack journal or iMessage ack read
+that dropped rows the retained window cannot prove outside the 24 h span
+marks the row `messages24hFloor: true` the same way, while a retained
+observation that already predates the window keeps the count exact.
 
 ## Setup and status from the CLI
 

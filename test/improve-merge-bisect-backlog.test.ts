@@ -18,6 +18,7 @@ import {
   parseGateTimesText,
   parseMergeBisectEtStamp,
   parseRedMasterText,
+  redMasterBreakageKeys,
   type GateTimeRow,
   type RedMasterRow,
 } from '../src/core/improve/merge-bisect-backlog.js';
@@ -158,6 +159,37 @@ describe('parseRedMasterText', () => {
     ]));
     expect(rows).toHaveLength(0);
     expect(invalidRows).toBe(8);
+  });
+});
+
+describe('redMasterBreakageKeys', () => {
+  it('resolves every contract-valid culprit PR under both hub repository labels', () => {
+    const detected = NOW_MS - 2 * DAY_MS;
+    const keys = redMasterBreakageKeys(journal([
+      // Resolved incident — the merge still broke main, so the culprit keys.
+      redLine(detected, { culpritPr: 100, fixPr: 200, fixedMs: detected + 2 * HOUR_MS }),
+      // Unresolved incident — same breakage evidence, fix still in flight.
+      redLine(detected - HOUR_MS, { culpritPr: 101, culpritSha: 'b'.repeat(40) }),
+      // Unattributed incident contributes nothing.
+      redLine(detected - 2 * HOUR_MS, { culpritSha: null, culpritPr: null, fixPr: 201, fixedMs: detected - HOUR_MS }),
+      // Off-contract lines never mint keys.
+      'not json',
+      `{"detected_et":"garbage","culprit_sha":null,"culprit_pr":77,"fix_pr":null,"fixed_et":null,"minutes_to_fix":null}`,
+    ]));
+    expect([...keys].sort()).toEqual([
+      'ashlrai/ashlr-hub#100', 'ashlrai/ashlr-hub#101',
+      'ashlrai/phantom#100', 'ashlrai/phantom#101',
+    ]);
+  });
+
+  it('returns an empty set for missing evidence shapes', () => {
+    expect(redMasterBreakageKeys('').size).toBe(0);
+    expect(redMasterBreakageKeys('not json\n').size).toBe(0);
+    // A journal with rows but no culprit attribution yields no keys.
+    const detected = NOW_MS - DAY_MS;
+    expect(redMasterBreakageKeys(journal([
+      redLine(detected, { culpritSha: null, culpritPr: null }),
+    ])).size).toBe(0);
   });
 });
 

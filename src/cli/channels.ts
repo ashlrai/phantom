@@ -130,6 +130,9 @@ export async function cmdChannelsOverview(args: string[], reader?: ChannelsReade
     if (row.state === 'failing' && row.reason) console.log(`  ${row.label}: ${row.reason}`);
     if (row.next) console.log(`  ${row.label} next: ${row.next}`);
   }
+  if (overview.channels.some((row) => row.lastOutboundReceiptsPartial === true)) {
+    console.log('  note: delivery-receipts tail partial — last-out may understate the newest proven send');
+  }
   return 0;
 }
 

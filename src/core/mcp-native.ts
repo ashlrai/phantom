@@ -1679,7 +1679,7 @@ const TOOLS: NativeToolImpl[] = [
   },
   {
     name: 'ashlr_comms_agent_status',
-    description: 'Comms role status: parent Leader role, unset lane, KILL, pause, pending inbox depth, draft count, registered channel adapters, the standing-approvals file verdict (accepted/reason plus entry counts, never the approval or owner lists) and the last completed pass — its lane, triage depth, send outcome counts and per-message triage decisions (summaries is null on passes recorded before the field existed). skipped counts the damaged records each tolerant store dropped while reading (drafts, sendLog, runJournal; null when that store could not be read, so a partial store never passes as complete). Read-only. No send.',
+    description: 'Comms role status: parent Leader role, unset lane, KILL, pause, pending inbox depth, draft count, completed-send count, owner-thread draft-notice count, registered channel adapters, the standing-approvals file verdict (accepted/reason plus entry counts, never the approval or owner lists) and the last completed pass — its lane, triage depth, send outcome counts and per-message triage decisions (summaries is null on passes recorded before the field existed). skipped counts the damaged records each tolerant store dropped while reading (drafts, sendLog, runJournal, ownerNotices; null when that store could not be read, so a partial store never passes as complete). Read-only. No send.',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
     safety: 'read',
     handler: async () => {

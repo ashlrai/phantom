@@ -51,7 +51,13 @@
  *               lists as failed, pending or unknown — never delivered — and
  *               resending the same text under the reply's own key and the
  *               answered inbound's key (`--reply-to`, `--idempotency-key`)
- *               retries only the unconfirmed destinations. Act:
+ *               retries only the unconfirmed destinations. The receipt
+ *               journal read behind the fold is a bounded tail, so its
+ *               `receiptsCoverage` rides along: on a truncated window or
+ *               skipped damaged rows a listed destination's 'delivered'
+ *               receipt may sit outside the window — the item set rests on
+ *               partial evidence and the source reports 'degraded', never
+ *               a complete verdict. Act:
  *               `phm comms thread`, `phm comms send-owner --reply-to`.
  *   owner-pair  a live iMessage owner-pairing wait — the one pairing text
  *               `phm owner pair imessage` or the owner-live self-tick sent
@@ -1790,13 +1796,20 @@ const OWNER_REPLY_KEY = /^[A-Za-z0-9._:-]{8,80}$/;
  * unconfirmed destinations. An unreadable thread reports 'unavailable'; it
  * never passes an empty list off as fact. `since` is the reply's recorded
  * time — the receipt journal keeps no attempt timestamp, so a later retry's
- * age stays unknown; `expiresAt` stays null.
+ * age stays unknown; `expiresAt` stays null. The items are folded from the
+ * bounded delivery-receipts tail, whose `receiptsCoverage` the read
+ * carries: on a truncated window or skipped damaged rows a listed
+ * destination's 'delivered' receipt may sit outside the window, so the set
+ * is decided on partial evidence and the source reports 'degraded' — the
+ * proven gaps still list, the state just never passes the fold off as the
+ * whole journal's verdict.
  */
 function ownerDeliveryItems(read: NonNullable<UnifiedInboxOptions['readOwnerUndelivered']>, runsDir: string | undefined): { report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] } {
   const dir = runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
   let result: OwnerUndeliveredReplies;
   try { result = read({ runsDir: dir }); } catch { result = { status: 'unavailable' }; }
   if (result.status !== 'ok') return { report: { state: 'unavailable', pending: null }, items: [] };
+  const partialCoverage = result.receiptsCoverage.truncated || result.receiptsCoverage.skipped > 0;
   const items = result.items.map((reply): Omit<UnifiedInboxItem, 'priority'> => {
     const act = ['phm comms thread'];
     // The resend must reuse the recorded text, the reply's own key and the
@@ -1823,7 +1836,7 @@ function ownerDeliveryItems(read: NonNullable<UnifiedInboxOptions['readOwnerUnde
       act,
     };
   });
-  return { report: { state: 'healthy', pending: items.length }, items };
+  return { report: { state: partialCoverage ? 'degraded' : 'healthy', pending: items.length }, items };
 }
 
 /** Epoch-ms → ISO only inside the range `Date` can represent; anything else

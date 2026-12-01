@@ -1392,7 +1392,14 @@ per-job registry `claimBoard` returns and `agents bus status` counts beside
 live claims; a duplicate post adds no cursor so it never overwrites a newer
 feed status with a stale one, and the send result's `statusRecorded` reports
 the write (`true`/`false`/`null` for written/refused/unknown), a store fault
-never failing the posted send. The announce verb does not record — `queued`
+never failing the posted send. The registry is itself bounded inside the
+shared table — it keeps at most half the table's row budget and only the
+bytes the serialized live claims leave of the store's byte cap, so when
+either bound is reached the newest `updatedAt` rows survive and the oldest
+drop first; best-effort status history yields to leases rather than letting
+a chatty job log wedge every coordination write — claim acquire/renew/
+release, board and team leases, message claims — behind the table's full
+budget. The announce verb does not record — `queued`
 is already the feed's projection of `work.post`, and a locked coordination
 write per announcement is too costly for a state the feed already shows.
 
@@ -1650,9 +1657,12 @@ newest-first `updatedAt` order — the `--open` rule minus its
 complete-coverage exclusion, so a job whose every key is provably held
 still counts as a held candidate the way `work next`'s drained `empty`
 reports held work rather than a dry well. Each candidate then runs the
-same `claimBusWorkJob` path per key — `queue:<jobId>` preferred, then the
-provably-free set the claims join computed, else every declared key under
-unknown coverage — with a fresh feed and coordination read per attempt, so
+same `claimBusWorkJob` path per key — `queue:<jobId>` preferred within each
+group, over the provably-free set the claims join computed under complete
+coverage, else under truncated coverage keys with no shown hold before
+provably-held ones (a shown hold is real but can be stale by claim time, so
+it is retried last rather than dropped), and under unknown coverage every
+declared key — with a fresh feed and coordination read per attempt, so
 a job that moved between the scan and its turn refuses rather than
 claiming stale state; a conflict on one key still lets a sibling free key
 take the lease. The walk spends at most `BUS_WORK_JOB_NEXT_MAX_ATTEMPTS`
@@ -1698,7 +1708,7 @@ otherwise — `capped` included, since the budget stop is not the proven dry
 well. Claims still coordinate scope only — holding one never permits
 a merge, a push, or spending.
 
-**Per-agent work view.** `phm agents bus work mine [<agent>] [--job <id>] [--contains <text>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--priority P0..P3] [--channel <name>] [--topic <name>] [--from <agent>] [--exclude-from <agent>] [--with <agent>] [--id <id>] [--in-reply-to <id>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--thread <t>] [--frame <cli>]` is the read-only
+**Per-agent work view.** `phm agents bus work mine [<agent>] [--job <id>] [--contains <text>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--priority P0..P3] [--channel <name>] [--topic <name>] [--from <agent>] [--exclude-from <agent>] [--with <agent>] [--id <id>] [--in-reply-to <id>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--thread <t>] [--no-seats] [--frame <cli>]` is the read-only
 digest that answers "what is pending for this agent" in one call: the live
 coordination claims it holds under any of its labels (with the
 announced jobs each claim's keys block — the reverse of `work feed --claims`,
@@ -1905,7 +1915,13 @@ deterministic `handoffId` the apply journal dedupes on plus the claim's
 owner-blocking, and the read never releases or applies — the act stays
 `phm bots handoff --seat <id> --apply`. An unreadable seat store,
 coordination table or node store reports `unavailable`, never an empty
-plan passed off as fact. The section rides the async digest read
+plan passed off as fact. Passing `--no-seats` skips the seat plan read
+entirely and leaves `seats` absent — the same shape a read that never ran
+the section returns — for callers that do not need seat-handoff work and
+want to avoid the plan's quota-evidence reads (the custody subprocess a
+devin-acu seat's quota consults); the section stays reachable through `phm
+bots handoffs`, `phm comms inbox --source seats` and an unflagged `work
+mine`. The section rides the async digest read
 (`readBusWorkMineWithSeats`, what the CLI serves); the synchronous
 `readBusWorkMine` leaves `seats` absent rather than reporting a section
 it never read.
@@ -3342,7 +3358,13 @@ lifecycle for one named receipt — `acquire` takes `--lease-ms` and an
 `--owner` defaulting to `PHM_AGENT_ID`, the other verbs take `--token`, and
 the result echoes the id with exit 0 on acquired/renewed/released/completed,
 2 on invalid, 1 otherwise) keeps working for
-single-message work. Resource claims
+single-message work. When the strict inbox receipt read behind a verb
+fails, the `unavailable`/`retryable` result carries `skipped` — the
+verified count of damaged retained rows the tolerant scan skipped past,
+absent when the store cannot be read at all so coverage stays unknown
+rather than an invented clean refusal; failures from the claims journal,
+coordination store or filesystem carry no `skipped`, since the count is
+inbox-specific. Resource claims
 are the v2 layer above it. `bus next`/`bus-next --to` — and `agents bus
 work next [<agent>]`, which defaults the address to the agent itself —
 matches work addressed to

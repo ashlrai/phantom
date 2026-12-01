@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync, mkdirSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
@@ -8,7 +8,7 @@ import { createBusChannelAdapter, deliverLocalEnvelope, probeBusChannel, readCha
 import { probeHandoffChannel } from '../src/core/agents/adapters/handoff.js';
 import { listChannelRegistry, probeRegisteredChannel, resetChannelRegistryForTests } from '../src/core/agents/channel-registry.js';
 import {
-  acquireCoordination, claimBoard, listCoordination, setWorkStatus,
+  acquireCoordination, claimBoard, COORDINATION_STATUS_MAX_ROWS, listCoordination, setWorkStatus,
 } from '../src/core/agents/claim-store.js';
 import { sendProviderBridge } from '../src/core/agents/bridges/dispatch.js';
 import { codexQueueArgs } from '../src/core/agents/bridges/codex.js';
@@ -128,6 +128,43 @@ describe('channel adapter registry', () => {
     expect(measured).toBeLessThan(2_000);
   });
 
+  it('drains every retained live envelope instead of stopping at a page cap', async () => {
+    const root = temp();
+    // 1300 handoff receipts fill the first pages; five bus receipts sit at the
+    // tail beyond the old twelve-page bound. Channel filtering happens after
+    // the page read, so a capped drain reports an empty channel while live
+    // bus mail waits unread — the bound must cover the store's own row ceiling.
+    const now = 1_800_000_000_000;
+    const handoff = (n: number) => ({
+      id: `handoff-${n}`, from: 'agent-a', to: 'agent-b', priority: 'P2' as const,
+      ttl: 86_400_000, body: { kind: 'note', text: 'filler' },
+      channel: 'handoff' as const, channel_ref: 'handoff-ref',
+      sender: { agent_id: 'agent-a', vendor: 'phantom', human: false, team: true },
+      external: false,
+    });
+    const bus = (n: number) => ({
+      id: `bus-tail-${n}`, from: 'agent-a', to: 'agent-b', priority: 'P2' as const,
+      ttl: 86_400_000, body: { kind: 'note', text: 'tail' },
+    });
+    const rows = [
+      ...Array.from({ length: 1300 }, (_, n) => ({ cursor: n + 1, receivedAt: now, envelope: handoff(n) })),
+      ...Array.from({ length: 5 }, (_, n) => ({ cursor: 1301 + n, receivedAt: now, envelope: bus(n) })),
+    ];
+    mkdirSync(join(root, 'bus-inbox'), { recursive: true, mode: 0o700 });
+    writeFileSync(join(root, 'bus-inbox', 'messages.json'),
+      JSON.stringify({ version: 2, highWater: rows.length, rows }), { mode: 0o600 });
+
+    const busSeen: string[] = [];
+    for await (const message of readChannel('bus', { root, now: () => now })) busSeen.push(message.id);
+    expect(busSeen).toEqual([0, 1, 2, 3, 4].map(n => `bus-tail-${n}`));
+
+    const handoffSeen: string[] = [];
+    for await (const message of readChannel('handoff', { root, now: () => now })) handoffSeen.push(message.id);
+    expect(handoffSeen).toHaveLength(1300);
+    expect(handoffSeen[0]).toBe('handoff-0');
+    expect(handoffSeen[1299]).toBe('handoff-1299');
+  });
+
   it('refuses a probe while the kill switch or communications pause is on', async () => {
     const root = temp();
     mkdirSync(join(killSwitchPath(), '..'), { recursive: true });
@@ -238,4 +275,72 @@ describe('coordination claim store', () => {
     expect(board.observations.map(row => row.key)).toEqual(['path:example/adapters:src/a.ts']);
     expect(board.claims.map(row => row.origin)).not.toContain('queue');
   });
+
+  it('bounds the statuses registry so a chatty job history cannot wedge claim writes', () => {
+    const root = temp();
+    // Seed the accumulated state a busy fleet reaches: more status rows than
+    // the registry's own share of the table, each stamped so the eviction
+    // order is deterministic (seed-i was last written at i).
+    const directory = join(root, 'coordination');
+    mkdirSync(directory, { mode: 0o700 });
+    const seeded = Array.from({ length: COORDINATION_STATUS_MAX_ROWS + 88 }, (_, i) => ({
+      jobId: `seed-${i}`, owner: 'worker', provider: 'devin', repo: 'example/adapters',
+      claimKeys: [], status: 'running', updatedAt: i,
+    }));
+    writeFileSync(join(directory, 'claims.json'), JSON.stringify({ version: 1, claims: [], statuses: seeded }));
+    // The next status write persists through boundStatuses: the registry
+    // trims to its own cap instead of pushing the shared table over budget.
+    expect(setWorkStatus({
+      root, jobId: 'probe-1', owner: 'worker', provider: 'devin', repo: 'example/adapters',
+      claimKeys: ['repo:example/adapters'], status: 'running',
+    }).status).toBe('acquired');
+    const listed = listCoordination(root);
+    expect(listed.statuses).toHaveLength(COORDINATION_STATUS_MAX_ROWS);
+    const ids = listed.statuses.map(row => row.jobId);
+    expect(ids).toContain('probe-1');
+    expect(ids).toContain(`seed-${COORDINATION_STATUS_MAX_ROWS + 87}`);
+    expect(ids).not.toContain('seed-0');
+    // The registry yields, never the leases: claim writes still succeed where
+    // the shared row budget used to answer 'full' forever.
+    expect(acquireCoordination({
+      root, origin: 'resource', key: 'repo:example/adapters', owner: 'other-worker',
+      leaseMs: 60_000, leaseUntil: Date.now() + 60_000, sourceId: 'lease-1',
+    }).status).toBe('acquired');
+    // A status move on a surviving job still upserts in place.
+    const survivor = `seed-${COORDINATION_STATUS_MAX_ROWS + 87}`;
+    expect(setWorkStatus({
+      root, jobId: survivor, owner: 'worker', provider: 'devin', repo: 'example/adapters',
+      claimKeys: ['repo:example/adapters'], status: 'done',
+    }).status).toBe('acquired');
+    expect(listCoordination(root).statuses.find(row => row.jobId === survivor)).toMatchObject({ status: 'done' });
+    expect(listCoordination(root).statuses).toHaveLength(COORDINATION_STATUS_MAX_ROWS);
+  });
+
+  it('lets statuses yield the byte budget to live claims', () => {
+    const root = temp();
+    // Fat but schema-valid rows: max-size labels plus sixteen near-maximum
+    // path globs put each status over 5 KB, so ~120 rows overflow the
+    // store's 512 KB byte budget long before the row caps engage.
+    const claimKeys = Array.from({ length: 16 },
+      (_, i) => `path:example/adapters:${String(i).padStart(3, '0')}/${'g'.repeat(240)}`);
+    const fat = {
+      owner: 'w'.repeat(256), provider: 'p'.repeat(256), repo: `${'a'.repeat(190)}/${'b'.repeat(190)}`,
+      claimKeys, status: 'running' as const,
+    };
+    for (let i = 0; i < 120; i += 1) {
+      expect(setWorkStatus({ ...fat, root, jobId: `fat-${String(i).padStart(3, '0')}` }).status).toBe('acquired');
+    }
+    const listed = listCoordination(root);
+    // Byte pressure evicted the oldest rows well under both row caps — the
+    // file stayed inside its budget instead of refusing every write 'full'.
+    expect(listed.statuses.length).toBeLessThan(120);
+    expect(listed.statuses.length).toBeGreaterThan(0);
+    expect(listed.statuses.map(row => row.jobId)).toContain('fat-119');
+    expect(listed.statuses.map(row => row.jobId)).not.toContain('fat-000');
+    expect(statSync(join(root, 'coordination', 'claims.json')).size).toBeLessThanOrEqual(512 * 1024);
+    expect(acquireCoordination({
+      root, origin: 'resource', key: 'repo:example/adapters', owner: 'other-worker',
+      leaseMs: 60_000, leaseUntil: Date.now() + 60_000, sourceId: 'lease-1',
+    }).status).toBe('acquired');
+  }, 60_000);
 });

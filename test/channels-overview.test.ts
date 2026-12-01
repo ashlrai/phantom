@@ -272,6 +272,33 @@ describe('buildChannelsOverview', () => {
     expect(by['telegram']!.messages24hFloor).toBeUndefined();
   });
 
+  it('marks slack/iMessage 24 h counts as floors when the bounded inbound projection omitted rows the window cannot cover', () => {
+    const facts = connectedFacts();
+    // Every retained inbound time sits inside 24 h, so observations the
+    // bounded projection dropped could too — each count is a proven floor.
+    facts.relay.slack.inbound = [hoursAgo(1), hoursAgo(5)];
+    facts.relay.slack.inboundOmitted = true;
+    facts.relay.imessage.inbound = [hoursAgo(2)];
+    facts.relay.imessage.inboundOmitted = true;
+    const by = byChannel(buildChannelsOverview(facts).channels);
+    expect(by['slack']).toMatchObject({ messages24h: 2, messages24hFloor: true });
+    expect(by['imessage']).toMatchObject({ messages24h: 1, messages24hFloor: true });
+  });
+
+  it('keeps relay 24 h counts exact when the retained inbound still spans the window or nothing was omitted', () => {
+    const facts = connectedFacts();
+    // The oldest retained observation already predates the 24 h window, so no
+    // dropped row can land inside it — the count stays exact despite omission.
+    facts.relay.slack.inbound = [hoursAgo(1), hoursAgo(30)];
+    facts.relay.slack.inboundOmitted = true;
+    const by = byChannel(buildChannelsOverview(facts).channels);
+    expect(by['slack']).toMatchObject({ messages24h: 1 });
+    expect(by['slack']!.messages24hFloor).toBeUndefined();
+    // iMessage reports no omission — its count is exact as before.
+    expect(by['imessage']).toMatchObject({ messages24h: 1 });
+    expect(by['imessage']!.messages24hFloor).toBeUndefined();
+  });
+
   it('merges owner-thread delivery receipts into last outbound: newest proven wins, receipt-less channels stay unknown', () => {
     const facts = connectedFacts();
     facts.outboundAt = {
@@ -290,6 +317,28 @@ describe('buildChannelsOverview', () => {
     for (const channel of ['mobile', 'page', 'cli'] as const) {
       expect(by[channel]!.lastOutboundAt).toBe('unknown');
     }
+  });
+
+  it('flags last-outbound rows only on receipt-capable channels when the tail coverage is partial', () => {
+    const facts = connectedFacts();
+    facts.outboundReceiptsPartial = true;
+    facts.outboundAt = { telegram: hoursAgo(2), desktop: hoursAgo(5) };
+    const by = byChannel(buildChannelsOverview(facts).channels);
+    // Every channel inside the receipts vocabulary can have an outbound the
+    // bounded tail failed to observe.
+    for (const channel of ['email', 'telegram', 'imessage', 'desktop', 'slack'] as const) {
+      expect(by[channel]!.lastOutboundReceiptsPartial).toBe(true);
+    }
+    // mobile, page and cli have no owner-channel receipts — the flag would
+    // claim a gap that cannot exist for them.
+    for (const channel of ['mobile', 'page', 'cli'] as const) {
+      expect(by[channel]!.lastOutboundReceiptsPartial).toBeUndefined();
+    }
+    // A complete receipt read never flags.
+    const clean = connectedFacts();
+    clean.outboundAt = { telegram: hoursAgo(2) };
+    const cleanBy = byChannel(buildChannelsOverview(clean).channels);
+    expect(cleanBy['telegram']!.lastOutboundReceiptsPartial).toBeUndefined();
   });
 
   it('a proven receipt fills an unreadable or empty dedicated reply store', () => {
@@ -333,6 +382,20 @@ describe('phm channels (overview CLI)', () => {
     expect(out[1]).toMatch(/^iMessage\s+failing\s+4h ago\s+3h ago\s+1\s+1\s+\*+4567$/);
     expect(out.join('\n')).toContain('iMessage next: a text is waiting for a reply');
     expect(out.join('\n')).not.toContain('15551234567');
+  });
+
+  it('prints the partial-receipts note when a row carries the flag', async () => {
+    const facts = connectedFacts();
+    facts.outboundReceiptsPartial = true;
+    facts.outboundAt = { telegram: hoursAgo(2) };
+    const out: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { out.push(String(line)); });
+    expect(await cmdChannelsOverview([], async () => facts)).toBe(0);
+    expect(out.join('\n')).toContain('note: delivery-receipts tail partial');
+    const clean: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { clean.push(String(line)); });
+    expect(await cmdChannelsOverview([], async () => connectedFacts())).toBe(0);
+    expect(clean.join('\n')).not.toContain('delivery-receipts tail partial');
   });
 
   it('rejects unknown flags with exit 2', async () => {
@@ -417,6 +480,41 @@ describe('default reader', () => {
     for (const channel of ['mobile', 'page', 'cli'] as const) {
       expect(by[channel]!.lastOutboundAt).toBe('unknown');
     }
+  });
+
+  it('flags receipt-capable last-outbound rows when the journal tail is partial', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'channels-overview-'));
+    roots.push(root);
+    const runsDir = join(root, '.ashlr-runs');
+    mkdirSync(join(runsDir, 'leader'), { recursive: true });
+    // A torn row inside the retained window: a 'delivered' receipt it may
+    // have held reads as missing, so last-out rests on partial coverage.
+    writeFileSync(join(runsDir, 'leader', 'delivery-receipts.jsonl'), [
+      { messageId: 'm1', channel: 'telegram', state: 'delivered', at: hoursAgo(2) },
+      'torn row',
+    ].map((r) => (typeof r === 'string' ? r : JSON.stringify(r))).join('\n') + '\n');
+    const source = (name: string): ChannelSource => ({
+      configMissing: () => [`${name} config`],
+      processAlive: () => false,
+      inbound: () => [],
+      replies: () => [],
+    });
+    const reader = createDefaultChannelsReader({
+      cfg: {} as never, homeDir: root, runsDir, env: {}, now: () => NOW,
+      sources: { slack: source('slack'), imessage: source('imessage') },
+      mobileDevices: () => 0,
+    });
+    const facts = await reader();
+    expect(facts.outboundReceiptsPartial).toBe(true);
+    const by = byChannel(buildChannelsOverview(facts).channels);
+    for (const channel of ['email', 'telegram', 'imessage', 'desktop', 'slack'] as const) {
+      expect(by[channel]!.lastOutboundReceiptsPartial).toBe(true);
+    }
+    for (const channel of ['mobile', 'page', 'cli'] as const) {
+      expect(by[channel]!.lastOutboundReceiptsPartial).toBeUndefined();
+    }
+    // The proven send still shows — the flag qualifies it, it never hides it.
+    expect(by['telegram']!.lastOutboundAt).toBe(hoursAgo(2));
   });
 
   it('propagates an unreadable pairing store as unknown verified senders', async () => {
