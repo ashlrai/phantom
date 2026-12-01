@@ -580,9 +580,10 @@ honest empties — a ledger record carries no job citation the digest
 could prove — the work-board section reporting honest empties — a board
 item is a request envelope carrying no job citation the projection
 exposes — and
-the seats section by node-job handoff refs; claimDrift stays whole — a
-drift row is a claim-store coordinate carrying no job citation the
-projection exposes (the unified inbox's claim-drift source applies the
+the seats section by node-job handoff refs and bus-claim refs whose key
+provably overlaps an announced job's declared claim keys; claimDrift stays
+whole — a drift row is a claim-store coordinate carrying no job citation
+the projection exposes (the unified inbox's claim-drift source applies the
 same rule, where --job never matches), and its state verdict describes
 the agent's whole claim surface at the frozen instant, so a job filter
 cannot narrow the items without reporting a job-scoped VERIFIED the

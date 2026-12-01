@@ -17,6 +17,7 @@
  * bare synchronous result rather than reporting a section it never read.
  */
 import { agentLabels, readAgentRegistry, resolveAgent } from './bus-identity.js';
+import { busWorkFeedJobIdsBlockedByKey, readBusWorkFeed, type BusWorkFeedJob } from './bus-work-feed-read.js';
 import { planSeatHandoffs, type SeatHandoff, type SeatHandoffsPlan, type SeatOptions } from '../bots/seats.js';
 import { scrubSecrets } from '../util/scrub.js';
 import { readBusWorkMine, type BusWorkMineOptions, type BusWorkMineResult, type BusWorkMineSeat, type BusWorkMineSeats } from './bus-work-mine.js';
@@ -41,9 +42,11 @@ function seatHandoffContainsMatch(handoff: SeatHandoff, needle: string): boolean
 /**
  * Shape one seat-handoff plan into the digest section. `denotes` is the
  * caller's seat-membership predicate over `{seatId, participantId}`; under a
- * `job` filter only `node-job` records whose ref is the job id survive — a
- * `bus-claim` ref is a coordination claim key, not a job id, matching the
- * unified inbox's job-citation rule — and under a `contains` filter only
+ * `job` filter a `node-job` record survives when its ref is the job id and a
+ * `bus-claim` record survives when `blockedJobIds` — the caller's claim-key
+ * to announced-feed-job citation — names the job, the same overlap verdict
+ * `claim list --job` applies; a claim key that cites nothing provable stays
+ * out of the match — and under a `contains` filter only
  * records whose held-work text carries the needle survive. Seats left with
  * no records drop out and `matched` recounts, so every count stays the
  * filtered total. The section takes no `since`, `priority`, `channel`,
@@ -59,13 +62,16 @@ export function busWorkMineSeatsFromPlan(
   denotes: (seat: { seatId: string; participantId: string }) => boolean,
   job?: string,
   contains?: string,
+  blockedJobIds?: (claimKey: string) => readonly string[],
 ): BusWorkMineSeats {
   const needle = contains?.toLowerCase().replace(/\s+/g, ' ').trim();
   const matched: BusWorkMineSeat[] = [];
   for (const entry of plan.seats) {
     if (!entry.eligible || entry.handoffs.length === 0 || !denotes(entry)) continue;
     const handoffs = entry.handoffs
-      .filter(h => job === undefined || (h.work.kind === 'node-job' && h.work.ref === job))
+      .filter(h => job === undefined
+        || (h.work.kind === 'node-job' && h.work.ref === job)
+        || (h.work.kind === 'bus-claim' && blockedJobIds?.(h.work.ref).includes(job) === true))
       .filter(h => needle === undefined || needle === '' || seatHandoffContainsMatch(h, needle));
     if (handoffs.length === 0) continue;
     matched.push({ seatId: entry.seatId, participantId: entry.participantId, state: entry.state,
@@ -100,8 +106,26 @@ export async function readBusWorkMineSeats(agent: string, options: BusWorkMineOp
   const registry = read.status === 'ok' ? read.registry : undefined;
   const identity = registry === undefined ? undefined : resolveAgent(registry, agent);
   const labels = identity === undefined ? [agent] : agentLabels(identity);
+  // Under `--job` a `bus-claim` handoff also cites the announced feed jobs
+  // its claim key provably blocks — the same overlap verdict `claim list
+  // --job` applies, decided on the key text the record carries (a `team:` or
+  // `board:` key parses to no claim kind and cites nothing). The feed read
+  // is lazy: it runs once, on the first bus-claim ref the filter meets, and
+  // a feed that cannot complete leaves those citations absent — the same
+  // "unproven stays out" rule every other `--job` section follows. Without
+  // `--job` no citation is needed and no extra store scan runs.
+  let feedJobs: readonly BusWorkFeedJob[] | undefined;
+  const blockedJobIds = options.job === undefined ? undefined : (claimKey: string): readonly string[] => {
+    if (feedJobs === undefined) {
+      try {
+        const feed = readBusWorkFeed({ root: options.root, now: () => nowMs });
+        feedJobs = feed.status === 'ok' ? feed.jobs : [];
+      } catch { feedJobs = []; }
+    }
+    return busWorkFeedJobIdsBlockedByKey(feedJobs, claimKey);
+  };
   return busWorkMineSeatsFromPlan(plan,
-    seat => seat.seatId === agent || labels.includes(seat.participantId), options.job, options.contains);
+    seat => seat.seatId === agent || labels.includes(seat.participantId), options.job, options.contains, blockedJobIds);
 }
 
 /**
