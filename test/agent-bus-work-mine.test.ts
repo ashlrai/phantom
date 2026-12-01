@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createAgentChannel, registerAgentIdentity, stableAgentId } from '../src/core/agents/bus-identity.js';
-import { acquireCoordination } from '../src/core/agents/claim-store.js';
+import { acquireCoordination, releaseLiveClaimByOwner } from '../src/core/agents/claim-store.js';
 import { announceWork, readAgentInbox, sendDirectMessage, sendHandoff, sendWakeRequest,
   updateWorkStatus } from '../src/core/agents/bus-unified.js';
 import { busWorkMineAnnouncedAnnotation, busWorkMineJobAnnotation, formatBusWorkMine, readBusWorkMine,
@@ -13,7 +13,7 @@ import { planSeatHandoffs, type SeatHandoffsPlan, type SeatOptions } from '../sr
 import { emptyState } from '../src/core/drive/nodes/state.js';
 import { DriveNodes, type NodesStore } from '../src/core/drive/nodes/index.js';
 import type { BusWorkFeedHold, BusWorkFeedJob } from '../src/core/agents/bus-work-feed-read.js';
-import { appendBusInbox } from '../src/core/fleet/bus-inbox.js';
+import { appendBusInbox, findBusInboxReceipt } from '../src/core/fleet/bus-inbox.js';
 import { claimFleetWork, concludeFleetClaim, postFleetMessage, proposeFleetAssignment } from '../src/core/fleet/coordination.js';
 import { BusBoard } from '../src/core/fleet/bus-board.js';
 import { enqueueBusWake, readBusWakes } from '../src/core/fleet/bus-wake-queue.js';
@@ -5402,12 +5402,50 @@ describe('workBoard section', () => {
     expect(board({ ...options, job: 'J-1' })).toMatchObject({ matched: 0, items: [] });
     expect(board({ ...options, inReplyTo: 'w-one' })).toMatchObject({ matched: 0, items: [] });
 
-    // priority/bodyKind/result/thread leave the section whole.
-    expect(board({ ...options, priority: 'P0' }).matched).toBe(4);
-    expect(board({ ...options, bodyKind: 'note' }).matched).toBe(4);
-    expect(board({ ...options, result: 'complete' }).matched).toBe(4);
+    // priority/bodyKind/result narrow through the board read's own
+    // envelope filters — every fixture is a P2 kind:'work' request with
+    // no work.result outcome — while thread still leaves the section
+    // whole (the board read exposes no v2 thread-label filter).
+    expect(board({ ...options, priority: 'P0' }).matched).toBe(0);
+    expect(board({ ...options, priority: 'P2' }).matched).toBe(4);
+    expect(board({ ...options, bodyKind: 'note' }).matched).toBe(0);
+    expect(board({ ...options, bodyKind: 'work' }).matched).toBe(4);
+    expect(board({ ...options, result: 'complete' }).matched).toBe(0);
+    expect(board({ ...options, result: 'failed' }).matched).toBe(0);
     expect(board({ ...options, thread: 't-1' }).matched).toBe(4);
   });
+
+  it('filters inside the board read so a match beyond the unfiltered window still lists', () => {
+    const options = setup();
+    register(options, 'atlas', 'nova');
+    // One P0 request addressed to atlas, then enough newer P2 requests to
+    // push it past the board read's newest-100 window — under the old
+    // unfiltered read it could never list; the filtered read keeps it.
+    postClaimable(options, 'w-p0', { priority: 'P0' });
+    for (let i = 0; i < 100; i += 1) postClaimable(options, `w-fill-${i}`);
+
+    // The unfiltered section lists only the newest-100 window — all P2 —
+    // so w-p0 is provably outside it before any filter applies.
+    const whole = board(options);
+    expect(whole.matched).toBe(100);
+    expect(whole.items.some(item => item.id === 'w-p0')).toBe(false);
+
+    // The band filter reaches the board read itself: w-p0 is the only P0
+    // request on the bus, so it lists even though the unfiltered window
+    // never reached it — the same filtered read `phm fleet work-board
+    // --priority` serves.
+    const urgent = board({ ...options, priority: 'P0' });
+    expect(urgent.matched).toBe(1);
+    expect(urgent.items.map(item => item.id)).toEqual(['w-p0']);
+    expect(urgent.items[0]).toMatchObject({ state: 'RECEIVED', roles: ['addressed'] });
+
+    // The same holds for the other envelope filters the read owns: every
+    // fixture is a kind:'work' request reporting no work.result outcome,
+    // so composing either with the P0 band empties the match — proof the
+    // read applied them, since no client-side check remains.
+    expect(board({ ...options, priority: 'P0', bodyKind: 'note' }).matched).toBe(0);
+    expect(board({ ...options, priority: 'P0', result: 'failed' }).matched).toBe(0);
+  }, 20_000);
 
   it('renders the work-board section in the human digest', () => {
     const options = setup();
@@ -5726,6 +5764,188 @@ describe('coordination section', () => {
     expect(lines.some(line => line.includes('[proposal id=') && line.includes('ashlrai/phantom migrate the queue'))).toBe(true);
     expect(lines.some(line => line.includes('[return claim=') && line.includes('agent=atlas') &&
       line.includes('RESULT VERIFIED'))).toBe(true);
+  });
+});
+
+describe('claimDrift section', () => {
+  it('verifies a matched pair and keeps another agent\'s drift out of the slice', () => {
+    const options = setup(Date.now());
+    register(options, 'atlas', 'nova');
+    // atlas's claim is dual-written and the two stores agree on it.
+    postClaimable(options, 'drift-ok');
+    takeWork(options, 'drift-ok', 'atlas');
+    // nova's lease lost its coordination partner — a bus-only row the
+    // claims section (coordination reads only) can never show.
+    postClaimable(options, 'drift-nova-bus');
+    takeWork(options, 'drift-nova-bus', 'nova');
+    expect(releaseLiveClaimByOwner({ root: options.root, origin: 'message',
+      key: 'queue:drift-nova-bus', owner: 'nova', now: options.clock.now }).status).toBe('released');
+
+    const atlasView = readBusWorkMine('atlas', options);
+    expect(atlasView.status).toBe('ok');
+    if (atlasView.status !== 'ok') throw new Error('unreachable');
+    expect(atlasView.claimDrift).toMatchObject({ status: 'ok', state: 'VERIFIED',
+      bus: 'available', coordination: 'available', missing: [], total: 0,
+      items: [], truncated: false });
+
+    const novaView = readBusWorkMine('nova', options);
+    expect(novaView.status).toBe('ok');
+    if (novaView.status !== 'ok') throw new Error('unreachable');
+    const novaDrift = novaView.claimDrift;
+    expect(novaDrift).toMatchObject({ status: 'ok', state: 'DRIFT', total: 1,
+      truncated: false, bus: 'available', coordination: 'available' });
+    if (novaDrift.status !== 'ok') throw new Error('unreachable');
+    expect(novaDrift.items).toEqual([expect.objectContaining({ kind: 'bus-only',
+      id: 'drift-nova-bus', owner: 'nova' })]);
+  });
+
+  it('itemizes bus-only, coordination-only and owner-mismatch rows under any of the agent\'s labels', () => {
+    const options = setup(Date.now());
+    register(options, 'atlas', 'nova', 'orion');
+    // bus-only: atlas's journal row lost its coordination partner.
+    postClaimable(options, 'drift-bus');
+    takeWork(options, 'drift-bus', 'atlas');
+    expect(releaseLiveClaimByOwner({ root: options.root, origin: 'message',
+      key: 'queue:drift-bus', owner: 'atlas', now: options.clock.now }).status).toBe('released');
+    // coordination-only: a live queue lease the bus journal never recorded,
+    // owned under another of atlas's labels — 'agent:atlas' resolves to the
+    // same identity, so it is still atlas's slice.
+    expect(acquireCoordination({ root: options.root, origin: 'message', key: 'queue:drift-coord',
+      owner: 'agent:atlas', leaseMs: 60_000, leaseUntil: options.clock.now + 60_000,
+      sourceId: 'drift-coord:1:1000', now: options.clock.now }).status).toBe('acquired');
+    // owner-mismatch: the same lease coordinates the bus journal records
+    // under atlas are held under nova in the coordination table.
+    postClaimable(options, 'drift-pair');
+    takeWork(options, 'drift-pair', 'atlas');
+    const receipt = findBusInboxReceipt('drift-pair', { root: options.root });
+    if (receipt === undefined) throw new Error('fixture receipt missing');
+    expect(releaseLiveClaimByOwner({ root: options.root, origin: 'message',
+      key: 'queue:drift-pair', owner: 'atlas', now: options.clock.now }).status).toBe('released');
+    expect(acquireCoordination({ root: options.root, origin: 'message', key: 'queue:drift-pair',
+      owner: 'nova', leaseMs: 60_000, leaseUntil: options.clock.now + 60_000,
+      sourceId: `drift-pair:${receipt.cursor}:${receipt.receivedAt}`,
+      now: options.clock.now }).status).toBe('acquired');
+
+    const result = readBusWorkMine('atlas', options);
+    expect(result.status).toBe('ok');
+    if (result.status !== 'ok') throw new Error('unreachable');
+    const drift = result.claimDrift;
+    expect(drift).toMatchObject({ status: 'ok', state: 'DRIFT', total: 3,
+      truncated: false, bus: 'available', coordination: 'available', missing: [] });
+    if (drift.status !== 'ok') throw new Error('unreachable');
+    // Verdict order: bus-only rows, then coordination-only, then owner-mismatch.
+    expect(drift.items.map(item => item.kind)).toEqual(
+      ['bus-only', 'coordination-only', 'owner-mismatch']);
+    expect(drift.items[0]).toMatchObject({ id: 'drift-bus', owner: 'atlas' });
+    expect(drift.items[1]).toMatchObject({ id: 'drift-coord', owner: 'agent:atlas' });
+    expect(drift.items[2]).toMatchObject({ id: 'drift-pair', owner: 'atlas',
+      busOwner: 'atlas', coordOwner: 'nova' });
+
+    // The mismatch touches nova's lease too — its coordination side names
+    // nova — while orion, party to none of it, verifies clean.
+    const novaView = readBusWorkMine('nova', options);
+    expect(novaView.status).toBe('ok');
+    if (novaView.status !== 'ok') throw new Error('unreachable');
+    const novaDrift = novaView.claimDrift;
+    expect(novaDrift).toMatchObject({ status: 'ok', state: 'DRIFT', total: 1 });
+    if (novaDrift.status !== 'ok') throw new Error('unreachable');
+    expect(novaDrift.items).toEqual([expect.objectContaining({ kind: 'owner-mismatch',
+      id: 'drift-pair', busOwner: 'atlas', coordOwner: 'nova' })]);
+    const orionView = readBusWorkMine('orion', options);
+    expect(orionView.status).toBe('ok');
+    if (orionView.status !== 'ok') throw new Error('unreachable');
+    expect(orionView.claimDrift).toMatchObject({ status: 'ok', state: 'VERIFIED',
+      total: 0, items: [] });
+  });
+
+  it('narrows the slice under --id and re-derives the verdict', () => {
+    const options = setup();
+    register(options, 'atlas');
+    for (const [id, cursor] of [['drift-a', 1], ['drift-b', 2]] as const) {
+      expect(acquireCoordination({ root: options.root, origin: 'message', key: `queue:${id}`,
+        owner: 'atlas', leaseMs: 60_000, leaseUntil: options.clock.now + 60_000,
+        sourceId: `${id}:${cursor}:1000`, now: options.clock.now }).status).toBe('acquired');
+    }
+
+    const filtered = readBusWorkMine('atlas', { ...options, id: 'drift-b' });
+    expect(filtered.status).toBe('ok');
+    if (filtered.status !== 'ok') throw new Error('unreachable');
+    const drift = filtered.claimDrift;
+    expect(drift).toMatchObject({ status: 'ok', state: 'DRIFT', total: 1, truncated: false });
+    if (drift.status !== 'ok') throw new Error('unreachable');
+    expect(drift.items).toEqual([expect.objectContaining({ kind: 'coordination-only', id: 'drift-b' })]);
+
+    // An id no drift row names proves nothing — VERIFIED over the empty slice.
+    const none = readBusWorkMine('atlas', { ...options, id: 'drift-none' });
+    expect(none.status).toBe('ok');
+    if (none.status !== 'ok') throw new Error('unreachable');
+    expect(none.claimDrift).toMatchObject({ status: 'ok', state: 'VERIFIED',
+      total: 0, items: [] });
+  });
+
+  it('reports UNKNOWN with a null total when the coordination table cannot be read', () => {
+    const options = setup();
+    register(options, 'atlas');
+    claim(options, 'repo:a/b', 'atlas', 'test:atlas-1', options.clock.now);
+    // Poison the coordination table after the lease lands: the comparison
+    // cannot run, so the slice reports unknown — never a verified zero.
+    writeFileSync(join(options.root, 'coordination', 'claims.json'), 'invalid JSON');
+    const result = readBusWorkMine('atlas', options);
+    expect(result.status).toBe('ok');
+    if (result.status !== 'ok') throw new Error('unreachable');
+    expect(result.claimDrift).toMatchObject({ status: 'ok', state: 'UNKNOWN',
+      bus: 'missing', coordination: 'unavailable', missing: ['coordination'],
+      total: null, items: [], truncated: false });
+  });
+
+  it('reports UNKNOWN naming the bus store when the claims journal cannot be read', () => {
+    const options = setup(Date.now());
+    register(options, 'atlas');
+    postClaimable(options, 'drift-journal');
+    takeWork(options, 'drift-journal', 'atlas');
+    writeFileSync(join(options.root, 'bus-work-claims', 'claims.json'), 'invalid JSON');
+    const result = readBusWorkMine('atlas', options);
+    expect(result.status).toBe('ok');
+    if (result.status !== 'ok') throw new Error('unreachable');
+    expect(result.claimDrift).toMatchObject({ status: 'ok', state: 'UNKNOWN',
+      bus: 'unavailable', coordination: 'available', missing: ['bus'],
+      total: null, items: [], truncated: false });
+  });
+
+  it('caps the shown drift rows while total keeps the true count', () => {
+    const options = setup();
+    register(options, 'atlas');
+    for (let i = 1; i <= 21; i++) {
+      expect(acquireCoordination({ root: options.root, origin: 'message',
+        key: `queue:drift-cap-${i}`, owner: 'atlas', leaseMs: 60_000,
+        leaseUntil: options.clock.now + 60_000,
+        sourceId: `drift-cap-${i}:1:1000`, now: options.clock.now }).status).toBe('acquired');
+    }
+    const result = readBusWorkMine('atlas', options);
+    expect(result.status).toBe('ok');
+    if (result.status !== 'ok') throw new Error('unreachable');
+    const drift = result.claimDrift;
+    expect(drift).toMatchObject({ status: 'ok', state: 'DRIFT', total: 21, truncated: true });
+    if (drift.status !== 'ok') throw new Error('unreachable');
+    expect(drift.items).toHaveLength(20);
+    expect(drift.items[0]).toMatchObject({ kind: 'coordination-only', id: 'drift-cap-1' });
+    expect(drift.items[19]).toMatchObject({ id: 'drift-cap-20' });
+  });
+
+  it('renders the claim-drift verdict and rows in the human digest', () => {
+    const options = setup();
+    register(options, 'atlas');
+    // Verified-empty first: both claim stores absent.
+    const clean = formatBusWorkMine(readBusWorkMine('atlas', options));
+    expect(clean).toContain('claim-drift=VERIFIED total=0 shown=0 bus=missing coordination=missing');
+    // Then a coordination-only lease naming atlas.
+    expect(acquireCoordination({ root: options.root, origin: 'message', key: 'queue:drift-fmt',
+      owner: 'atlas', leaseMs: 60_000, leaseUntil: options.clock.now + 60_000,
+      sourceId: 'drift-fmt:1:1000', now: options.clock.now }).status).toBe('acquired');
+    const lines = formatBusWorkMine(readBusWorkMine('atlas', options));
+    expect(lines).toContain('claim-drift=DRIFT total=1 shown=1 bus=missing coordination=available');
+    expect(lines.some(line => line.includes('coordination-only id=drift-fmt') &&
+      line.includes('owner=atlas'))).toBe(true);
   });
 });
 

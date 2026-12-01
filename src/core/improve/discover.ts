@@ -3636,6 +3636,8 @@ import { autolandBacklogItems } from './autoland-backlog.js';
 import { loadBacklogItems } from './load-backlog.js';
 import { autopilotBacklogItems } from './autopilot-backlog.js';
 import { selfTickBacklogItems } from './self-tick-backlog.js';
+import { selfTickLogBacklogItems } from './self-tick-log-backlog.js';
+import { batchTuningBacklogItems } from './batch-tuning-backlog.js';
 import { emptyStopBacklogItems } from './empty-stop-backlog.js';
 import { selfrunBacklogItems } from './selfrun-backlog.js';
 import { leaderTickBacklogItems } from './leader-tick-backlog.js';
@@ -3774,6 +3776,8 @@ import { visionPlaybookBacklogItems } from './vision-playbook-backlog.js';
 import { boardNotifyBacklogItems } from './board-notify-backlog.js';
 import { producerMaintenanceBacklogItems } from './producer-maintenance-backlog.js';
 import { tickPassBacklogItems } from './tick-pass-backlog.js';
+import { dispatchFunnelBacklogItems } from './dispatch-funnel-backlog.js';
+import { dispatchManifestBacklogItems } from './dispatch-manifest-backlog.js';
 import { sessionHandoffBacklogItems } from './session-handoff-backlog.js';
 import { scorecardTrendBacklogItems } from './scorecard-trend-backlog.js';
 import { scorecardHistoryBacklogItems } from './scorecard-history-backlog.js';
@@ -4041,6 +4045,36 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // recurs across in-window ticks, absent summaries stay unknown-or-
   // clean, and only the fleet's own repository inherits the items.
   await feed('tickPassBacklogItems', () => tickPassBacklogItems({ repo }));
+
+  // Dispatch-funnel accounting: the proposalProduction summary (errors
+  // counter plus the top bounded routing/skip/production reasons each
+  // tick records) and the targeted drain summary (stalled/capped flags
+  // with visible-work and lane-cap context) each live tick persists on
+  // daemon.json's ticks[] — the sibling fields tick-pass folds beside
+  // it. Until now only `phm daemon status`/`phm fleet status` rendered
+  // them, and only the LAST tick's values, so dispatch tasks erroring
+  // outside per-item handling, a skip or production reason recurring
+  // tick after tick, and a drain lane that keeps stalling or hitting
+  // its cap with visible work were invisible as patterns. Same bounded
+  // no-follow state read and the same recorded-evidence bar: a cell
+  // emits only while it recurs across in-window ticks, absent summaries
+  // stay unknown-or-clean, the success keys never emit, and only the
+  // fleet's own repository inherits the items.
+  await feed('dispatchFunnelBacklogItems', () => dispatchFunnelBacklogItems({ repo }));
+
+  // Dispatch-manifest ledger: every concurrent-dispatch tick appends a
+  // forensic manifest recording claimedItemIds, per-item assignments and
+  // the items planConcurrentDispatch left 'no-slots' unassigned — and an
+  // unassigned item produces no dispatch trace, no skipReason and no
+  // proposalProduction reason, so every sibling daemon-state feed is
+  // structurally blind to it. Until now only fleet status rendered the
+  // latest summary point-in-time. Same recorded-evidence bar: a cell
+  // emits only while it recurs across in-window manifests and days,
+  // dryRun simulations never count, manifest-id conflicts are excluded,
+  // truncated reads mark counts as lower bounds, item ids stay hashed,
+  // and starved-item cells scope to the item's own recorded repo while
+  // the fleet churn cell stays phantom machinery.
+  await feed('dispatchManifestBacklogItems', () => dispatchManifestBacklogItems({ repo }));
 
   // Cross-review journal: the recurring reject reasons and review failures
   // the cross-model review audit log records become backlog items too —
@@ -4968,6 +5002,22 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // repository inherits the items since the journal describes this
   // install's machinery and carries no repository column.
   await feed('selfTickBacklogItems', () => selfTickBacklogItems({ repo }));
+
+  // Scheduled self-tick stdout/stderr journal: the shared launchd/systemd
+  // sink records invocations that die or are argv-refused before
+  // runSelfTick can append the queue/self-tick.jsonl record the sibling
+  // feed folds. Only exact process-death and CLI-refusal markers count,
+  // stderr text never reaches a prompt, and counts stay bounded-tail
+  // lower bounds rather than invented timelines.
+  await feed('selfTickLogBacklogItems', () => selfTickLogBacklogItems({ repo }));
+
+  // Batch tuning state: dispatchd's batcher can only move batch size.
+  // A lane pinned at MIN_SIZE whose retained receipts still record
+  // timeouts, low completion or worse-than-single throughput across
+  // days is the tuner's exhausted lever, not an ordinary outcome row.
+  // Recovery moves silence the lane and malformed receipts are counted
+  // as uncertainty instead of evidence.
+  await feed('batchTuningBacklogItems', () => batchTuningBacklogItems({ repo }));
 
   // Empty-stop apply stage: the empty-stop stage inside the planner-tick
   // step commits queue/empty-family-actions.json (jobs.empty.actions.v1)

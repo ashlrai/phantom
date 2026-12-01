@@ -1705,6 +1705,16 @@ push real issues past the scan bound — and may be unavailable or incomplete.
 When the anonymous read fails — most often the shared per-IP search quota —
 the scan retries each page through `gh api` under the machine's own GitHub
 login, and reports `unknown` only when both transports fail.
+Lines suggested from open issues carry `data_class=public` in their attrs:
+the issue text is public tracker data, so the suggestion arrives classified
+for the public contributor path, which fails closed on unclassified work.
+`public` is the market's floor data class — it can never exclude a lane — so
+the stamp changes eligibility for nobody today. Their acceptance also points
+at `docs/CONTRIBUTE-WITH-AN-AGENT.md`: "GitHub issue #N" names no file, and
+restock lint's `no-file-path` admission would otherwise drop the line before
+it ever reached the queue. Checkout-local suggestions (ROADMAP items, TODO
+comments) stay unclassified and keep their `file:line` source as the path
+evidence: their privacy depends on which checkout they were read from.
 Without `--lane` and `--n`, `fleet supply` retains its batch activity report,
 which reads `metrics/jobs.jsonl` under the same resolved runs dir.
 

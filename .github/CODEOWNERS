@@ -402,6 +402,8 @@
 /test/devin-review-signal-report.test.ts @masonwyatt23
 /test/devin-usage-reader.test.ts @masonwyatt23
 /test/disk-gate.test.ts @masonwyatt23
+/test/dispatch-funnel-backlog.test.ts @masonwyatt23
+/test/dispatch-manifest-backlog.test.ts @masonwyatt23
 /test/dispatch-router-310b.test.ts @masonwyatt23
 /test/doctor-dedupe.test.ts @masonwyatt23
 /test/doctor-merge-path-cli.test.ts @masonwyatt23
@@ -627,6 +629,7 @@
 /test/improve-backoff-skip-backlog.test.ts @masonwyatt23
 /test/improve-backpressure-backlog.test.ts @masonwyatt23
 /test/improve-bandit-outcome-backlog.test.ts @masonwyatt23
+/test/improve-batch-tuning-backlog.test.ts @masonwyatt23
 /test/improve-bet-audit-backlog.test.ts @masonwyatt23
 /test/improve-bet-outcome-backlog.test.ts @masonwyatt23
 /test/improve-board-notify-backlog.test.ts @masonwyatt23
@@ -830,6 +833,7 @@
 /test/improve-self-aware-backlog.test.ts @masonwyatt23
 /test/improve-self-aware-work-backlog.test.ts @masonwyatt23
 /test/improve-self-tick-backlog.test.ts @masonwyatt23
+/test/improve-self-tick-log-backlog.test.ts @masonwyatt23
 /test/improve-selfrun-backlog.test.ts @masonwyatt23
 /test/improve-session-failover-backlog.test.ts @masonwyatt23
 /test/improve-session-guidance-backlog.test.ts @masonwyatt23

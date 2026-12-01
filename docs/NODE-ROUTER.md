@@ -236,7 +236,12 @@ session-live node whose heartbeat aged past the router's freshness window as
 `live (heartbeat stale)` — claim renewals keep the session live without
 beating, so the router offers it no new work — and name the
 `phm node beat --node <id> --session <n> --watch` that restores routing (the
-same `heartbeatStale` verdict an empty `pull` prints), annotate each node whose advertised
+same `heartbeatStale` verdict an empty `pull` prints), and, on a live node
+advertising `gh` whose recorded login verdict is `missing` or `unknown`, name
+the `phm node beat --node <id> --session <n> --probe-auth` that re-reports it
+(`missing` says `gh auth login` runs first — the same fix join's reply, plan's
+auth fix and `phm nodes doctor` print; an expired node's rejoin re-probes
+through join itself, so only live nodes carry the clause), annotate each node whose advertised
 `phm-<version>` cap is not this build (`phm=behind`, `phm=ahead`,
 `phm=unreported`, or `phm=unknown` when this machine's own version cannot be
 determined and no `--target` applies — beats never re-stamp caps, so a node
@@ -985,7 +990,10 @@ No public broker is deployed, so the command is a plan, not a service:
   contribution paths that work now.
 - `status` and `leave` answer truthfully — `enrolled:false` and
   `left:false`/`no-contributor-session` — so scripts never mistake the stub
-  for a live enrollment.
+  for a live enrollment. Every verb's `--json` answer carries `plan`
+  (`phm node contributor --json`), the command whose `today` list names the
+  contribution paths that work now, so a scripted first run never dead-ends
+  on "not deployed".
 
 What works today for an outside machine: code through a fork pull request
 ([contribute with an agent](CONTRIBUTE-WITH-AN-AGENT.md)), this machine as a
