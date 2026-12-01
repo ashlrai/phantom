@@ -12,17 +12,21 @@ runs on two nodes.
 - **Live usage.** Each node reports load with every heartbeat (`--usage 0-1000`,
   permille). The router sends the job to the least-loaded eligible live node,
   counting jobs the node already holds, and breaks ties by node ID. The same
-  state always produces the same plan. A node that has not reported load reads
+  state always produces the same plan. Running claims count against a slot for
+  every owner, and only while the claim's session is the node's live session.
+  A standalone plan tallies that load without building the pool's host
+  capacity view. A node that has not reported load reads
   `usage:null` in `--json` and `usage=unknown` in text — never a fabricated 0.
   Placement is unchanged: an unreported node still counts as no observed load.
 - **Owner scope.** Every job carries an owner. A node declares the owners it
   belongs to (`--owner acme`) and only ever sees, routes or pulls jobs of those
   owners. Another owner's jobs, packs, secret names and nodes never appear in
   its output. A job without an owner is never routed.
-  `phm node plan --owner <scope>` accounts for earlier assignments competing
-  for shared slots, just as `pull` does, and displays only routes for that scope.
-  An owner-scoped plan accounts for earlier jobs competing for the same node
-  slots across owners, and returns only assignments for the requested owner.
+  `phm node plan --owner <scope>` shows only that owner's assignments. It
+  uses the same queue order and shared slot and host reservations as `pull`,
+  including earlier jobs from other owners, so a scoped preview can leave a
+  job waiting or send it to another node while those other jobs stay out of
+  the output.
 - **Leases and fencing.** Pulling a job takes a lease (30 seconds by default)
   and a fencing token that only ever increases. Renew before it expires. If a
   node stalls, the lease lapses and another node can pull the job with a higher
@@ -431,7 +435,14 @@ leaving a bare `--probe-auth` that fails as missing-flag). When nodes in the
 scope block for different reasons the plan prefers the runnable fix: a node
 stopped at the `gh` auth fence was never measured for room, so the auth fix is
 printed ahead of a capacity wait that only the already-eligible nodes could
-satisfy. A capacity block names what actually refuses the job: a
+satisfy, and ahead of a caps rejoin when another node already advertises
+every required cap. The caps sentence is printed only when no live in-scope
+node advertises them all; a node that already had the caps and released the
+job unrun keeps the all-declined fix. The auth fix follows what those nodes
+reported: `gh auth login` plus the runnable `--probe-auth` beat when gh is
+installed but signed out or was never probed, and installing the GitHub CLI
+first when the probe reported that gh is missing. The caps rejoin prefers a
+node that would not still refuse on `gh` auth after the rejoin. A capacity block names what actually refuses the job: a
 measured-full host says it has no free job slots; a measured hold names the
 hold (memory or disk pressure, unmeasured); a node whose advertised bound is
 zero while nothing runs on it says it advertises zero job slots and points at
