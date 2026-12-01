@@ -1216,6 +1216,29 @@
  *     bounded no-follow tails with truncation stated as lower bounds,
  *     and items emit only for the fleet's own repository since the
  *     journal describes this install's machinery;
+ *   - the same journal's queue-selection blocker tallies: the daemon
+ *     loop's recordQueueSelectionAgentAction writes one
+ *     kind:'selection' action:'daemon:selection' row per tick that
+ *     reaches the claim stage with a non-empty backlog, carrying the
+ *     selection gates' per-tick counts — backlogItems, eligibleItems,
+ *     pendingBlocked, cooldownBlocked, attemptCapBlocked,
+ *     routeBlocked, fastRepairCooldown, rawSelectCount, selectCount,
+ *     selected, claimed — plus the claim verdict as outcome ('ok'
+ *     claimed work, 'blocked' eligible work the atomic claim refused,
+ *     'skipped' every visible item gated) and the drain lane as a
+ *     'drain:<mode>' tag. agentActionsBacklogItems reads only the
+ *     failed/unknown outcomes, so a backlog that stays gated, a claim
+ *     stage that keeps refusing eligible work or an attempt-cap-
+ *     parked set that keeps growing was invisible as a pattern —
+ *     each tick's row looked like one more normal selection
+ *     (selectionBlockersBacklogItems below). Cells keyed on lane and
+ *     signal emit only at the sibling recurring bars — three
+ *     in-window records across two distinct UTC days inside the same
+ *     14-day window — outcome cells on that bar alone while each
+ *     blocker gate additionally requires its summed blocked count to
+ *     reach the summed eligibleItems count across the same rows,
+ *     dry-run simulation rows are excluded before any tally, and
+ *     items emit only for the fleet's own repository;
  *   - the owner-thread delivery ledger's recurring failed deliveries:
  *     the {messageId, channel, state, reason?, at} rows recordDelivery
  *     (src/core/leader/delivery-receipts.ts) appends per fanout
@@ -3676,6 +3699,7 @@ import { liveConfigBacklogItems } from './live-config-backlog.js';
 import { leaderRepliesBacklogItems } from './leader-replies-backlog.js';
 import { agentDiagnosticsBacklogItems } from './agent-diagnostics-backlog.js';
 import { agentActionsBacklogItems } from './agent-actions-backlog.js';
+import { selectionBlockersBacklogItems } from './selection-blockers-backlog.js';
 import { deliveryReceiptsBacklogItems } from './delivery-receipts-backlog.js';
 import { wbActionAuditBacklogItems } from './wb-action-audit-backlog.js';
 import { postrunBacklogItems } from './postrun-backlog.js';
@@ -5747,6 +5771,27 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // only the fleet's own repository inherits the items since the
   // journal describes this install's machinery.
   await feed('agentActionsBacklogItems', () => agentActionsBacklogItems({ repo }));
+
+  // Queue-selection blocker tallies (same journal, different rows):
+  // recordQueueSelectionAgentAction's per-tick kind:'selection'
+  // action:'daemon:selection' records carry the selection gates'
+  // counts (backlogItems, eligibleItems, pendingBlocked,
+  // cooldownBlocked, attemptCapBlocked, routeBlocked,
+  // fastRepairCooldown, rawSelectCount, selectCount, selected,
+  // claimed) with the claim verdict as outcome — 'ok' claimed work,
+  // 'blocked' eligible work the atomic claim refused, 'skipped'
+  // every visible item gated. agentActionsBacklogItems reads only the
+  // failed/unknown outcomes, so the gate tallies never became work:
+  // a gated backlog, a claim stage that keeps refusing eligible work
+  // or a growing attempt-cap-parked set was invisible as a pattern.
+  // selectionBlockersBacklogItems folds the same bounded partitions
+  // into per-(lane, signal) cells — claim-starved and backlog-gated
+  // outcomes on the recurring bars, each blocker gate additionally
+  // requiring its blocked total to reach the released-work total —
+  // drops dry-run simulation rows, admits attemptCapBlocked into the
+  // count whitelist so parked-for-good tallies reach the journal at
+  // all, and emits only for the fleet's own repository.
+  await feed('selectionBlockersBacklogItems', () => selectionBlockersBacklogItems({ repo }));
 
   // Owner-thread delivery ledger (<runs>/leader/delivery-receipts.jsonl):
   // the {messageId, channel, state, reason?, at} rows recordDelivery

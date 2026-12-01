@@ -115,6 +115,22 @@ describe('daemon tick pass fold', () => {
     expect(fold.cells[0]).toMatchObject({ kind: 'judge-capped', ticks: 1, total: 9 });
     expect(fold.skippedTicks).toBe(6);
   });
+
+  it('excludes dry-run simulation ticks before any tally', () => {
+    const rows = [
+      tick(9, { dryRun: true, autoMerge: autoMerge({ judgeCapped: 5, ttlRejected: 2 }) }),
+      tick(8, { dryRun: true, directionMode: 'pause', directionReason: 'simulated hold' }),
+      tick(7, { autoMerge: autoMerge({ judgeCapped: 1 }) }),
+      tick(6, { dryRun: false, autoMerge: autoMerge({ judgeCapped: 1 }) }), // explicit false is a live tick
+    ];
+    const fold = foldTickPass(rows, NOW);
+    expect(fold.ticks).toBe(2);
+    expect(fold.dryRunTicks).toBe(2);
+    expect(fold.autoMergeObserved).toBe(2);
+    expect(fold.directionObserved).toBe(0);
+    expect(fold.cells).toHaveLength(1);
+    expect(fold.cells[0]).toMatchObject({ kind: 'judge-capped', ticks: 2, total: 2 });
+  });
 });
 
 describe('tickPassBacklogItems', () => {

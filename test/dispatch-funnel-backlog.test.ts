@@ -136,6 +136,22 @@ describe('daemon dispatch-funnel fold', () => {
     expect(fold.cells[0]).toMatchObject({ kind: 'dispatch-errors', ticks: 1, total: 9 });
     expect(fold.skippedTicks).toBe(6);
   });
+
+  it('excludes dry-run simulation ticks before any tally', () => {
+    const rows = [
+      tick(9, { dryRun: true, proposalProduction: production({ errors: 4, reasons: reasons(['engine-failed', 4]) }) }),
+      tick(8, { dryRun: true, drain: drain({ stalled: true, selected: 0, available: 5 }) }),
+      tick(7, { proposalProduction: production({ errors: 1 }) }),
+      tick(6, { dryRun: false, proposalProduction: production({ errors: 1 }) }), // explicit false is a live tick
+    ];
+    const fold = foldDispatchFunnel(rows, NOW);
+    expect(fold.ticks).toBe(2);
+    expect(fold.dryRunTicks).toBe(2);
+    expect(fold.productionObserved).toBe(2);
+    expect(fold.drainObserved).toBe(0);
+    expect(fold.cells).toHaveLength(1);
+    expect(fold.cells[0]).toMatchObject({ kind: 'dispatch-errors', ticks: 2, total: 2 });
+  });
 });
 
 describe('dispatchFunnelBacklogItems', () => {
