@@ -236,7 +236,12 @@ session-live node whose heartbeat aged past the router's freshness window as
 `live (heartbeat stale)` — claim renewals keep the session live without
 beating, so the router offers it no new work — and name the
 `phm node beat --node <id> --session <n> --watch` that restores routing (the
-same `heartbeatStale` verdict an empty `pull` prints), annotate each node whose advertised
+same `heartbeatStale` verdict an empty `pull` prints), and, on a live node
+advertising `gh` whose recorded login verdict is `missing` or `unknown`, name
+the `phm node beat --node <id> --session <n> --probe-auth` that re-reports it
+(`missing` says `gh auth login` runs first — the same fix join's reply, plan's
+auth fix and `phm nodes doctor` print; an expired node's rejoin re-probes
+through join itself, so only live nodes carry the clause), annotate each node whose advertised
 `phm-<version>` cap is not this build (`phm=behind`, `phm=ahead`,
 `phm=unreported`, or `phm=unknown` when this machine's own version cannot be
 determined and no `--target` applies — beats never re-stamp caps, so a node
