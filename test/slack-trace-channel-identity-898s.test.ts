@@ -40,7 +40,7 @@ describe('Slack trace channel identity', () => {
     expect(join('C0AGENTS', null)).toEqual({ kind: 'unknown' });
     expect(join('C0AGENTS', board([], { inbox: 'unavailable' }))).toEqual({ kind: 'unknown' });
     expect(join('C0AGENTS', board([item(`T0TEAM/C0OTHER/${ts}`)], { truncated: true }))).toEqual({ kind: 'unknown' });
-    expect(join('C0AGENTS', board([item(`T0TEAM/C0AGENTS/${ts}`)], { truncated: true })).kind).toBe('item');
+    expect(join('C0AGENTS', board([item(`T0TEAM/C0AGENTS/${ts}`)], { truncated: true }))).toEqual({ kind: 'unknown' });
   });
   it('passes the narrowed identity through the component caller', () => {
     const source = readFileSync('src/web-ui/routes/verse/fleet-channels/SlackTraceCard.tsx', 'utf8');

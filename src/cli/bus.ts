@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { MAX_BUS_ENVELOPE_BYTES, BUS_PRIORITIES, validateBusEnvelope, type BusEnvelope, type BusPriority } from '../core/fleet/bus-envelope.js';
 import { BusMailboxError, createBusMailbox, validateBusAddress, type BusMailbox, type BusMailboxPendingMessage } from '../core/fleet/bus-mailbox.js';
 import { groupAddressTopicOf } from '../core/fleet/bus-group.js';
+import { BUS_PROTOCOL_KINDS, protocolOf, type BusProtocolKind } from '../core/fleet/bus-protocol.js';
 import { parseSince } from '../core/fleet/agent-messages.js';
 import { agentChannelNameSchema, agentRefAddressMatcher, readAgentRegistry, BUS_CLIS,
   type AgentRegistry, type BusCli } from '../core/agents/bus-identity.js';
@@ -15,8 +16,8 @@ export const BUS_USAGE = `Usage: phm bus <send|inbox|ack> [--json]
   inbox --to <label> [--limit <1..1000>] [--from <label>] [--exclude-from <label>]
         [--with <label>] [--priority P0|P1|P2|P3] [--job <id>] [--channel <name>] [--topic <t>]
         [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>]
-        [--in-reply-to <id>] [--thread <t>] [--id <id>] [--body-kind <kind>]
-        [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--frame <cli>] [--matched]
+        [--in-reply-to <id>] [--thread <t>] [--id <id>] [--kind <${BUS_PROTOCOL_KINDS.join('|')}>]
+        [--body-kind <kind>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--frame <cli>] [--matched]
   ack <id> --to <label>
 
 Local durable mailboxes under $ASHLR_HOME/bus-mailbox (default ~/.ashlr/bus-mailbox).
@@ -50,8 +51,14 @@ needle as a case-insensitive substring — the same text agents bus inbox
 --contains matches, never the raw body; --in-reply-to keeps only bodies whose
 own inReplyTo field cites that envelope id; --thread keeps only note/context
 bodies carrying that conversation label; --id keeps only the envelope whose
-own id is strictly equal; --body-kind keeps only mail whose retained body
-carries that kind discriminator — the same busBodyKind read agents bus
+own id is strictly equal; --kind keeps only mail whose body carries that
+protocol-v1 kind — one of task, result, review, status or question — the
+same protocolOf kind match comms bus read --kind and the shared bus page
+filter apply, so a body with no protocol object never matches, a body
+carrying both a v2 kind field and a protocol still reports its protocol
+kind, and a value outside the vocabulary is invalid; --body-kind keeps only
+mail whose retained body carries that kind discriminator — the same
+busBodyKind read agents bus
 inbox --body-kind applies, so a kindless body never matches; --result keeps
 only mail whose body is a work.result receipt reporting that one outcome —
 the same WORK_RESULT_OUTCOMES vocabulary the work feed's --result filter
@@ -78,7 +85,7 @@ class UsageError extends Error {}
 const OPTIONS: Record<string, readonly string[]> = {
   send: ['--from', '--to', '--body', '--id', '--priority', '--ttl'],
   inbox: ['--to', '--limit', '--from', '--exclude-from', '--with', '--priority', '--job', '--channel', '--topic',
-    '--since', '--before', '--contains', '--in-reply-to', '--thread', '--id', '--body-kind', '--result',
+    '--since', '--before', '--contains', '--in-reply-to', '--thread', '--id', '--kind', '--body-kind', '--result',
     '--frame'],
   ack: ['--to'],
 };
@@ -117,7 +124,10 @@ function filterLabel(values: Map<string, string>, flag: string): string | undefi
  * unknown identity state never widens the filter), the `--with` pairwise
  * exchange the `to` label and one peer name keep — the same
  * `toMatch(envelope.to) && peerMatch(envelope.from)` rule
- * `fleet_bus_inbox`/`comms bus read`/`fleet bus-follow --with` apply — and
+ * `fleet_bus_inbox`/`comms bus read`/`fleet bus-follow --with` apply — the
+ * `protocolOf(body)?.kind` own-field match `--kind` applies (the same
+ * protocol-v1 kind filter `comms bus read --kind` and the shared bus page
+ * filter carry, so a body with no protocol object never matches) — and
  * the kind-scoped
  * `busBodyResultOutcome` own-field match `--result` applies — the same
  * `work.result` outcome vocabulary the work feed's `--result` filter
@@ -137,6 +147,11 @@ function inboxMatch(values: Map<string, string>, to: string): ((message: BusMail
     throw new UsageError(`--result takes one of ${WORK_RESULT_OUTCOMES.join(', ')}.`);
   }
   const result = resultRaw as WorkResultOutcome | undefined;
+  const kindRaw = values.get('--kind');
+  if (kindRaw !== undefined && !(BUS_PROTOCOL_KINDS as readonly string[]).includes(kindRaw)) {
+    throw new UsageError(`--kind takes one of ${BUS_PROTOCOL_KINDS.join(', ')}.`);
+  }
+  const kind = kindRaw as BusProtocolKind | undefined;
   const priorityRaw = values.get('--priority');
   if (priorityRaw !== undefined && !(BUS_PRIORITIES as readonly string[]).includes(priorityRaw)) {
     throw new UsageError('--priority takes P0, P1, P2 or P3.');
@@ -165,7 +180,7 @@ function inboxMatch(values: Map<string, string>, to: string): ((message: BusMail
     throw new UsageError(`--contains takes a non-empty search text of at most ${BUS_READ_CONTAINS_MAX} characters.`);
   }
   if (from === undefined && excludeFrom === undefined && withPeer === undefined && job === undefined && thread === undefined &&
-    inReplyTo === undefined && id === undefined && bodyKind === undefined && result === undefined &&
+    inReplyTo === undefined && id === undefined && bodyKind === undefined && kind === undefined && result === undefined &&
     priority === undefined && topic === undefined &&
     channelPrefix === undefined && sinceMs === undefined && beforeMs === undefined && containsNeedle === undefined) return undefined;
   // The registry read runs only when a sender or exchange filter needs it; an unreadable
@@ -197,6 +212,7 @@ function inboxMatch(values: Map<string, string>, to: string): ((message: BusMail
       (excludeFromMatch === undefined || !excludeFromMatch(envelope.from)) &&
       (exchange === undefined || exchange(envelope)) &&
       (priority === undefined || envelope.priority === priority) &&
+      (kind === undefined || protocolOf(envelope.body)?.kind === kind) &&
       (job === undefined || busBodyJobMatch(envelope.body, job)) &&
       (channelPrefix === undefined || envelope.to.startsWith(channelPrefix)) &&
       (topic === undefined || groupAddressTopicOf(envelope.to) === topic) &&

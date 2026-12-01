@@ -123,6 +123,7 @@ describe('status ask parity', () => {
         'Fleet state: last write 30s ago',
         'Claims: 2 live (1 running, 1 no worker), newest return 15s ago',
         'RECEIVED · receipt slack-owner-9f17e59f64d0eeeb9d2c2c782c91f980 · as of 2026-11-06T02:00:00.000Z · source bus-inbox/messages.json + bus-work-claims/claims.json; evidence: receivedAt',
+        'evidence as of 2026-11-06T02:00:00.000Z',
         'owner unassigned; claim none; missing: named owner, durable claim receipt',
       ].join('\n'),
     });
