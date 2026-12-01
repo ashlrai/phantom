@@ -32,7 +32,7 @@ const probe = (over: Partial<UnifiedBusStatus> = {}): UnifiedBusStatus => ({
   coordination: { source: 'available', liveClaims: 2, statuses: 5 },
   workClaims: { source: 'available', claims: 3 },
   claimDrift: { state: 'VERIFIED', matched: 2, busOnly: 0, coordOnly: 0, ownerMismatch: 0 },
-  feed: { status: 'ok', jobs: 7 },
+  feed: { status: 'ok', jobs: 7, skipped: 0 },
   mailbox: { source: 'missing', pending: 0 },
   ownerChat: { source: 'missing', receipts: 0 },
   board: { source: 'available', threads: 1, tasks: 2, pendingDeliveries: 1, claims: 'readable' },
@@ -125,7 +125,7 @@ describe('fleet_bus_status reader', () => {
         maxMessages: 1000, maxBytes: 1_048_576, liveCount: null, expiredCount: null, skipped: null },
       registry: { source: 'unavailable', identities: null, channels: null },
       claimDrift: { state: 'UNKNOWN', matched: null, busOnly: null, coordOnly: null, ownerMismatch: null },
-      feed: { status: 'unavailable', jobs: null },
+      feed: { status: 'unavailable', jobs: null, skipped: null },
       sendGate: {
         state: 'unknown',
         kill: { state: 'unknown', reason: 'uninspectable' },
