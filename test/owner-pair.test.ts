@@ -37,7 +37,7 @@ function setup(opts: { handles?: string[]; network?: string | null; comms?: stri
     async send(handle, text) { sent.push({ handle, text }); return true; },
     async replies(after, handles) { return readable ? inbound.filter(m => m.rowid > after && handles.some(h => h.toLowerCase() === m.handle.toLowerCase())) : null; },
   };
-  let t = Date.UTC(2026, 10, 21, 14, 0);
+  let t = Date.now();
   const deps: PairDeps = { configDir: dir, bridge, now: () => t };
   return {
     dir, deps, sent,
@@ -253,7 +253,8 @@ describe('readOwnerPairPending', () => {
     await startOwnerPair(s.deps);
     const r = readOwnerPairPending(s.dir);
     expect(r).toMatchObject({ status: 'ok', paired: false });
-    expect(r.status === 'ok' && r.pending).toEqual({ sent: 1, startedAt: sentAt, expiresAt: sentAt + PAIR_TTL_MS });
+    const startedAt = (s.deps.now ?? Date.now)();
+    expect(r.status === 'ok' && r.pending).toEqual({ sent: 1, startedAt, expiresAt: startedAt + PAIR_TTL_MS });
     // The handles stay in the store: the summary reports only the count.
     expect(JSON.stringify(r)).not.toContain('mason-test');
     expect(JSON.stringify(r)).not.toContain('handles');
