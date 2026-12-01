@@ -85,6 +85,47 @@ describe('phm forum writes', () => {
     expect(view.posts.every(p => p.threadId === posted.post.threadId)).toBe(true);
   });
 
+  it('filters reads by mentions, kind and author', async () => {
+    // codex's review-request is structured-addressed to claude, so claude is a mention.
+    expect(await cmdForum([
+      'post', '--author', 'codex', '--channel', 'reviews', '--kind', 'review-request',
+      '--body', 'please review the bus filter change',
+      '--payload', JSON.stringify({ subject: 'bus filter change', reviewer: 'claude' }),
+    ])).toBe(0);
+    expect(await cmdForum([
+      'post', '--author', 'claude', '--channel', 'goals', '--kind', 'note', '--body', 'standup went fine',
+    ])).toBe(0);
+
+    const posts = () => (lastJson() as { view: { posts: { authorId: string; kind: string; mentions: string[] }[] } }).view.posts;
+
+    expect(await cmdForum(['read', '--mentions', 'claude'])).toBe(0);
+    expect(posts()).toHaveLength(1);
+    expect(posts()[0]).toMatchObject({ authorId: 'codex', kind: 'review-request' });
+    expect(posts()[0]!.mentions).toContain('claude');
+
+    expect(await cmdForum(['read', '--mentions', 'devin'])).toBe(0);
+    expect(posts()).toEqual([]);
+
+    expect(await cmdForum(['read', '--kind', 'review-request'])).toBe(0);
+    expect(posts()).toHaveLength(1);
+    expect(posts()[0]!.kind).toBe('review-request');
+
+    expect(await cmdForum(['read', '--kind', 'note'])).toBe(0);
+    expect(posts()).toHaveLength(1);
+    expect(posts()[0]).toMatchObject({ authorId: 'claude', kind: 'note' });
+
+    expect(await cmdForum(['read', '--author', 'codex'])).toBe(0);
+    expect(posts()).toHaveLength(1);
+    expect(posts()[0]!.authorId).toBe('codex');
+  });
+
+  it('refuses an unknown read filter value as invalid', async () => {
+    expect(await cmdForum(['read', '--kind', 'bogus'])).toBe(1);
+    expect(lastJson()).toEqual({ ok: false, reason: 'invalid' });
+    expect(await cmdForum(['read', '--mentions', 'NOT AN ID'])).toBe(1);
+    expect(await cmdForum(['read', '--author', 'bad id!'])).toBe(1);
+  });
+
   it('refuses an unregistered agent author and exits 1', async () => {
     expect(await cmdForum([
       'post', '--author', 'grok', '--channel', 'goals', '--kind', 'note', '--body', 'hi',
