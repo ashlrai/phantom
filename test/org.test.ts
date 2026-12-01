@@ -304,6 +304,22 @@ describe('plan', () => {
       expect(u.reason).not.toMatch(/budget/);
     }
   });
+  it('names undeclared lanes instead of blaming opt-ins when the org contributes nothing', () => {
+    // `phm org init` without --lane writes a member with no contributions; the
+    // member is invisible to the plan (no budget, no held row) and every job
+    // failed with "no contributed budget left" or "no opted-in contribution" —
+    // blaming opt-ins and budget for lanes nobody declared. The reason must
+    // name the missing declarations, for lane-less and pinned jobs alike.
+    const { org: bare } = initOrg({ member: 'ada', machine: 'ada-mac', lanes: [] }, join(tmp(), 'org.toml'));
+    const p = planOrg(bare, [], null, [{ id: 'any' }, { id: 'pinned', lane: 'claude' }], now);
+    expect(p.budgets).toEqual([]);
+    expect(p.held).toEqual([]);
+    expect(p.assignments).toEqual([]);
+    expect(p.unassigned).toEqual([
+      { job: 'any', reason: 'no lanes declared in org.toml' },
+      { job: 'pinned', reason: 'no lanes declared in org.toml' },
+    ]);
+  });
   it('a lane-less job names every opted-in member/lane that lacks an implementer', () => {
     const { org: fresh } = initOrg({ member: 'ada', machine: 'ada-mac',
       lanes: [{ lane: 'claude', share: 100 }, { lane: 'codex', share: 50 }] }, join(tmp(), 'org.toml'));
