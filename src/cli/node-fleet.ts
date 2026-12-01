@@ -1292,6 +1292,13 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
       // that boundary in the reply instead of letting a first-time node
       // assume it joined a shared fleet.
       out['registry'] = 'local';
+      // The text answer's closing line points at the guided first-run
+      // walkthrough this join starts; the --json reply carried `next` and
+      // `registry` but no pointer to it, so an agent driving the documented
+      // --json join — the audience add-a-computer.md addresses — never learned
+      // the walkthrough exists. `guide` carries the same doc path text mode
+      // prints, like the dot-handoff summary's guide field.
+      out['guide'] = 'docs/add-a-computer.md';
       if (autoCaps !== undefined) {
         out['autoCaps'] = autoCaps;
         // Installed CLIs ride only when the probe found some: an empty list

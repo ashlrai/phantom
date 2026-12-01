@@ -540,6 +540,10 @@ describe('phm node CLI', () => {
     // where the "I joined the fleet" misunderstanding starts.
     const joined = JSON.parse((await cli('join', '--node', 'laptop', '--owner', 'acme', '--json')).out);
     expect(joined.registry).toBe('local');
+    // The --json reply carries the walkthrough pointer text mode prints below:
+    // an agent driving the documented --json join is exactly the audience
+    // add-a-computer.md addresses, so the guide must not be prose-only.
+    expect(joined.guide).toBe('docs/add-a-computer.md');
     const text = await cli('join', '--node', 'desktop', '--owner', 'acme');
     expect(text.out).toContain('local to this machine');
     expect(text.out).toContain('docs/NODES.md');
