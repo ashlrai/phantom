@@ -45,7 +45,7 @@ describe('ashlr_forum / ashlr_forum_write registration', () => {
   it('declares every op-read filter on the read tool schema', () => {
     const tool = listNativeTools().find(entry => entry.name === 'ashlr_forum');
     const properties = (tool?.inputSchema as { properties?: Record<string, unknown> }).properties ?? {};
-    for (const key of ['channel', 'thread', 'limit', 'mentions', 'kind', 'author']) {
+    for (const key of ['channel', 'thread', 'limit', 'mentions', 'kind', 'author', 'since', 'before', 'contains']) {
       expect(properties).toHaveProperty(key);
     }
   });
@@ -110,10 +110,21 @@ describe('ashlr_forum reads', () => {
 
     expect(await posts({ author: 'codex' })).toHaveLength(1);
     expect((await posts({ author: 'claude' }))[0]).toMatchObject({ authorId: 'claude', kind: 'note' });
+
+    // since/before/contains narrow the same op-read view: the window keeps
+    // the just-posted rows, the needle keeps only bodies carrying it.
+    expect(await posts({ since: '1h' })).toHaveLength(2);
+    expect(await posts({ before: '1h' })).toEqual([]);
+    const found = await posts({ contains: 'bus filter' });
+    expect(found).toHaveLength(1);
+    expect(found[0]).toMatchObject({ authorId: 'codex', kind: 'review-request' });
   });
 
   it('refuses an invalid read filter value as ok:false invalid', async () => {
-    for (const filter of [{ kind: 'bogus' }, { mentions: 'NOT AN ID' }, { author: 'bad id!' }]) {
+    for (const filter of [
+      { kind: 'bogus' }, { mentions: 'NOT AN ID' }, { author: 'bad id!' },
+      { since: 'bogus' }, { before: 'not a time' }, { contains: '   ' },
+    ]) {
       const read = text(await callNativeTool('ashlr_forum', { op: 'read', ...filter }));
       expect(read.isError).toBeUndefined();
       expect(read.body).toEqual({ ok: false, reason: 'invalid' });

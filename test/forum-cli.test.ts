@@ -161,6 +161,58 @@ describe('phm forum writes', () => {
     expect(commitments()).toEqual([expect.objectContaining({ id: incident.id })]);
   });
 
+  it('filters reads by a since/before window and body text', async () => {
+    expect(await cmdForum([
+      'post', '--author', 'codex', '--channel', 'goals', '--kind', 'note', '--body', 'shed plan looks sane',
+    ])).toBe(0);
+    expect(await cmdForum([
+      'post', '--author', 'claude', '--channel', 'incidents', '--kind', 'note', '--body', 'flaky   suite is back',
+    ])).toBe(0);
+    expect(await cmdForum([
+      'post', '--author', 'codex', '--channel', 'incidents', '--kind', 'commitment', '--body', 'own the flaky suite fix',
+      '--payload', JSON.stringify({ owner: 'claude', deadline: '2026-11-05T00:00:00Z', summary: 'own the flaky suite fix' }),
+    ])).toBe(0);
+
+    const view = () => lastJson() as { view: { posts: { body: string }[]; commitments: { id: string }[] } };
+    const bodies = () => view().view.posts.map(p => p.body);
+
+    // --contains folds case and whitespace on both sides, like every bus read.
+    expect(await cmdForum(['read', '--contains', 'FLAKY suite'])).toBe(0);
+    expect(bodies()).toEqual(['flaky   suite is back', 'own the flaky suite fix']);
+
+    // --since/--before compose one [since, before) window on createdAt: both
+    // posts were stamped now, inside the last hour but after one hour ago.
+    expect(await cmdForum(['read', '--since', '1h'])).toBe(0);
+    expect(view().view.posts).toHaveLength(3);
+    expect(await cmdForum(['read', '--before', '1h'])).toBe(0);
+    expect(view().view.posts).toEqual([]);
+    expect(await cmdForum(['read', '--since', '1d', '--before', '1h'])).toBe(0);
+    expect(view().view.posts).toEqual([]);
+
+    // The window and the text filter compose with the rest, and the
+    // commitments rollup narrows by them too — a text-scoped read never
+    // lists a commitment whose body lacks the needle.
+    expect(await cmdForum(['read', '--channel', 'incidents', '--contains', 'flaky'])).toBe(0);
+    expect(bodies()).toEqual(['flaky   suite is back', 'own the flaky suite fix']);
+    expect(view().view.commitments).toHaveLength(1);
+    expect(await cmdForum(['read', '--contains', 'shed plan'])).toBe(0);
+    expect(view().view.commitments).toEqual([]);
+    expect(await cmdForum(['read', '--before', '1h', '--kind', 'commitment'])).toBe(0);
+    expect(view().view.commitments).toEqual([]);
+  });
+
+  it('refuses an invalid since, before or contains as ok:false invalid', async () => {
+    for (const args of [
+      ['read', '--since', 'bogus'],
+      ['read', '--before', 'not a time'],
+      ['read', '--since', '2026-13-40'],
+      ['read', '--contains', '   '],
+    ]) {
+      expect(await cmdForum(args)).toBe(1);
+      expect(lastJson()).toEqual({ ok: false, reason: 'invalid' });
+    }
+  });
+
   it('refuses an unknown read filter value as invalid', async () => {
     expect(await cmdForum(['read', '--kind', 'bogus'])).toBe(1);
     expect(lastJson()).toEqual({ ok: false, reason: 'invalid' });

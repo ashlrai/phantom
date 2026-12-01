@@ -50,6 +50,9 @@ export async function handleForumTool(args: Record<string, unknown>): Promise<un
         mentions: typeof args.mentions === 'string' ? args.mentions : undefined,
         kind: typeof args.kind === 'string' ? args.kind as ForumQuery['kind'] : undefined,
         author: typeof args.author === 'string' ? args.author : undefined,
+        since: typeof args.since === 'string' ? args.since : undefined,
+        before: typeof args.before === 'string' ? args.before : undefined,
+        contains: typeof args.contains === 'string' ? args.contains : undefined,
       }, forum);
     case 'commitments':
       if (args.done === true) {
