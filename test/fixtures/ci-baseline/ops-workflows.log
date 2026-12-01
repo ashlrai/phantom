@@ -1,0 +1,77 @@
+##[group]Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+with:
+  persist-credentials: false
+  sparse-checkout: |
+    .github/scripts/ci-unrelated-recover.mjs
+    .github/tests/ci-unrelated-recover.test.mjs
+    .github/workflows/unrelated-pr-recover.yml
+  sparse-checkout-cone-mode: false
+##[endgroup]
+##[group]Run actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809
+with:
+  path: recover-state.json
+  key: unrelated-pr-recover-123456
+  restore-keys: unrelated-pr-recover-
+##[endgroup]
+Cache not found for input keys: unrelated-pr-recover-123456, unrelated-pr-recover-
+##[group]Run set -euo pipefail
+set -euo pipefail
+node --test .github/tests/ci-unrelated-recover.test.mjs
+node .github/scripts/ci-unrelated-recover.mjs
+shell: /usr/bin/bash -e {0}
+env:
+  GH_TOKEN: ***
+  GITHUB_REPOSITORY: ashlrai/phantom
+  RECOVER_STATE: recover-state.json
+##[endgroup]
+TAP version 13
+# Subtest: recover state normalize
+ok 1 - recover state normalize
+1..1
+# tests 1
+# suites 0
+# pass 1
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 84.2
+recover scan pulls=30 capped=false
+recover abort reason=state-unreadable
+##[error]Process completed with exit code 1.
+##[group]Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+with:
+  persist-credentials: false
+##[endgroup]
+##[group]Run actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+with:
+  node-version: "22.22.3"
+##[endgroup]
+##[group]Run node --test .github/tests/ci-release-metrics.test.mjs
+node --test .github/tests/ci-release-metrics.test.mjs
+shell: /usr/bin/bash -e {0}
+##[endgroup]
+TAP version 13
+# Subtest: median and window math
+ok 1 - median and window math
+1..1
+# tests 1
+# pass 1
+# fail 0
+##[group]Run node .github/scripts/ci-release-metrics.mjs --write .github/metrics/release-flow.json
+node .github/scripts/ci-release-metrics.mjs --write .github/metrics/release-flow.json
+shell: /usr/bin/bash -e {0}
+env:
+  GH_TOKEN: ***
+  METRICS_ROLE: scheduled
+##[endgroup]
+missing scheduled run list
+##[error]Process completed with exit code 1.
+##[group]Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+with:
+  name: release-flow-metrics
+  path: .github/metrics/release-flow.json
+  if-no-files-found: error
+  retention-days: 90
+##[endgroup]
+##[error]No files were found with the provided path: .github/metrics/release-flow.json

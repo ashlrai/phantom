@@ -579,9 +579,13 @@ preamble, a `node --test` invocation or one whitelisted gate script,
 all gate lines naming the
 same file: `ci-fetch-range`, `ci-source-binding`, `ci-site-lane`,
 `ci-mac-rotation`, `ci-dep-graph`, `ci-fast-select`, `ci-fast-inputs`,
-`ci-green-reuse`, `ci-mcp-selection`, `ci-os-paths` and
+`ci-green-reuse`, `ci-mcp-selection`, `ci-fast-run`, `ci-os-paths` and
 `ci-os-typecheck` group under
-`.github/scripts/<script> > (<gate>)`. `ci-os-gate` is not listed: it only
+`.github/scripts/<script> > (<gate>)`, and the weekly
+release-flow-metrics schedule's pure
+`node .github/scripts/ci-release-metrics.mjs --write ...` step groups
+under `.github/scripts/ci-release-metrics.mjs > (release-metrics)`.
+`ci-os-gate` is not listed: it only
 runs in the OS aggregate gate jobs, whose pull_request logs drop as
 merge-tree aggregators and whose verified failures always derive from a
 `needs` result the upstream job's own log already reports. A `tsc`
@@ -592,12 +596,25 @@ non-whitelisted scripts and ambiguous multi-script steps stay
 unattributed, and a `not ok` or vitest `FAIL` line in the step's own
 output means the companion test runner owns the failure -- the gate
 group is suppressed. Each gate's inputs are the script, its import
-closure and `.github/workflows/ci.yml` (the step definition), with no
-vitest harness ambient set; like the other non-test identities these
-groups classify `shared-baseline`, `pr-caused` or `unknown` -- never
-`probable-flake`. Scripts whose pure steps only appear in jobs the
-analyzer's evidence never sees (macOS/Windows lanes, release
-pipelines, merge-group-only attribution) are not listed.
+closure and the workflow file that defines its step (`.github/workflows/ci.yml`
+for the ci.yml gates, `.github/workflows/release-flow-metrics.yml` for
+the metrics recorder), with no
+vitest harness ambient set; `ci-fast-run` widens that closed list with
+the plan producer (`ci-fast-select`), the spawned test wrapper
+(`scripts/test-ci.mjs` and the reporter/tool-path reads it loads) and
+the vitest config/setup surface the affected-test and web shards
+execute under, because a crash in any of them prints the same unnamed
+step marker on the os_sensitive fast lanes. Like the other non-test
+identities these groups classify `shared-baseline`, `pr-caused` or
+`unknown` -- never `probable-flake`. The os_sensitive fast lanes emit
+checkout-pinned job logs on pull requests, so their pure steps are
+listed; scripts whose pure steps only appear in other macOS/Windows
+lanes, in release pipelines outside the master run queries, or in
+merge-group-only jobs stay unlisted. `preflight-fixer.mjs` is not
+listed either: its report step exits 1 by design whenever predicted
+reds exist, so step attribution would emit a phantom script group
+beside the real per-file red groups -- its reds parse through the
+progress-reporter shape below instead.
 
 The `Install dependencies` steps run a bare `npm ci` (with or without
 `--ignore-scripts`/`--no-audit`/`--no-fund`), so a broken manifest or
@@ -641,6 +658,29 @@ ambiguous multi-command steps and cancelled steps stay unattributed, and
 like the other non-test identities these groups can never resolve
 through a vitest pass line: `shared-baseline`, `pr-caused` or `unknown`
 -- never `probable-flake`.
+
+The docs lane's "Run tests that read Markdown" step pipes
+`.github/scripts/select-docs-markdown-tests.mjs` through `mapfile`,
+refuses an empty selection with the guard's own `no Markdown-reading
+tests found` line and only then runs `npm run test:ci` on the
+survivors. A selector that exits nonzero -- zero Markdown readers after
+a test rename, or a crash reading `test/` -- leaves stdout empty, so
+the guard fires and the step fails before vitest runs: the marker line
+plus the runner's exit-code marker are the only evidence, no vitest,
+TAP, typecheck or report shape names it. The analyzer qualifies the
+step only when every script line is one of the three pipeline lines and
+all three appear, requires the selector's own marker line in the step
+output (a `test:ci` infrastructure exit without a vitest or watchdog
+shape stays `unknown`), and suppresses the group when a vitest `FAIL`,
+suite `FAIL`, TAP `not ok` or test-runner verdict shows the selected
+tests or the runner own the failure. Failures group under
+`.github/scripts/select-docs-markdown-tests.mjs >
+(docs-markdown-tests)`; the script reads `test/*.test.ts` and
+`test/helpers/*.ts` as data, so the closed input list is the script and
+`.github/workflows/ci.yml` -- a PR that removes the last
+Markdown-reading test classifies `unknown` rather than guessing, and
+like the other non-test identities these groups classify
+`shared-baseline`, `pr-caused` or `unknown` -- never `probable-flake`.
 
 The test runners' own watchdog verdicts get the same treatment.
 `scripts/test-ci.mjs` wraps every `npm run test:ci` invocation -- the
@@ -789,6 +829,124 @@ binding helper it calls); because the workflow never runs on
 groups that queue a master fix, and like the other non-test identities
 they can never resolve through a vitest pass line.
 
+The Rust toolchain jobs get the same treatment. The
+native-macos-broker-foundation job runs `rustfmt --check`, `cargo
+check`, `cargo clippy --lib --locked -- -D warnings` and `cargo test
+--lib --locked -- --nocapture` against `desktop/src-tauri`, and the
+release-build job compiles the same crate through tauri; none of their
+output carries a vitest, TAP, typecheck or lint shape, so a red master
+in the native broker used to mark every open PR unknown. Three
+identities cover the toolchain's own verdicts. rustc and clippy
+`error[EXXXX]:`/`error:` headers own their `--> <path>:<line>:<col>`
+primary spans -- crate-relative paths like `src/lib.rs` resolve under
+`desktop/src-tauri/`, absolute runner paths resolve through the same
+`/<repo>/<repo>/` checkout marker as TAP locations, and registry or
+sysroot paths never match, so dependency diagnostics stay unparsed;
+`warning:` spans never group, matching the eslint errors-only rule, and
+a `main`-thread `panicked at` line (a build-script or harness-level
+failure) groups under `(rust)` without a test verdict. cargo test
+panics group per file under `(rust-test)` only when the run printed a
+`test result: FAILED` verdict and the panicking thread is a test the
+run reported `... FAILED` (or no per-test FAILED lines appeared at
+all); `<unnamed>` threads and caught panics inside passing tests mint
+no group. `rustfmt --check` `Diff in <path> at line <n>:` headers
+group per file under `(rustfmt)`. Because the crate compiles as one
+unit, every `.rs` failure's dependency set is the workflow's own
+native-input fingerprint -- the exact files and
+`desktop/src-tauri/{src,capabilities,icons}/` prefixes ci.yml's
+cargo-inputs step hashes for the native cache key, enumerated once
+from the master tree; an unreadable or truncated tree fails the
+closure closed (unknown), never an empty set. Like the other
+non-test identities these groups can never resolve through a vitest
+pass line: `shared-baseline`, `pr-caused` or `unknown` -- never
+`probable-flake`. Cargo's own `error: could not compile`/`error:
+aborting` summaries, dependency diagnostics, doctest output and
+passing runs stay unparsed.
+
+Two more scheduled ops workflows get dedicated shapes. The
+unrelated-pr-recover workflow (cron `*/20`) sparse-checks out
+`.github/scripts/ci-unrelated-recover.mjs` and runs it under
+`set -euo pipefail` -- a step shape the ci-script-gate parser
+disqualifies on sight -- so the script's own verdict lines are the
+evidence: `recover abort reason=<slug>` and `recover refuse
+reason=<slug>` group per reason under `.github/scripts/
+ci-unrelated-recover.mjs > (unrelated-recover) <slug>`, and
+`recover result <kind> pr=<n> ok=false status=<s>` groups per status
+as `> (unrelated-recover) mutation-<status>` only for the fatal set
+the script itself applies (0, 401, 403, 5xx; 404 and 422 results are
+logged but never fail the run). `recover skip`/`rerun`/`note`/`done`
+lines are progress, not verdicts. The dependency set is a closed
+input list (the script and its workflow step): the script is
+REST-only, so no import closure reaches its real inputs.
+A qualified "Test and recover" step (`set -euo pipefail`, the
+`node --test` companion and the script) groups once as
+`.github/scripts/ci-unrelated-recover.mjs > (unrelated-pr-recover)`;
+the per-reason rows above stay the identity when that step tracker
+does not qualify the block. The weekly metrics recorder's pure node
+step stays `(release-metrics)` on its own, and groups as
+`(release-flow-metrics)` when the same log also contains the recover
+step.
+
+The preflight-fixer workflow (cron `37 5,11,17,23`) runs its predicted
+subset through `preflight-fixer.mjs run`, which spawns test-ci.mjs
+with `--reporter=json --outputFile` -- deliberately not the default
+reporter, so no vitest `FAIL` lines reach the job log. The only
+per-module failure evidence is the private progress reporter's
+`[test-ci-progress] end failed <file>` verdict, which counts only
+inside a log carrying the run step's own closing `preflight run: red
+<n>, unparsed <bool>` line -- the same progress lines appear in every
+test-ci.mjs run across ci.yml, so without that verdict they are not
+preflight evidence and a truncated or killed run stays unparsed. Each
+failed module groups as `<file> > (preflight)` with the ordinary
+vitest dependency set (the file's import closure plus the harness
+ambient set): these are real suite reds observed on master, so like
+other parenthesized identities they classify `shared-baseline`,
+`pr-caused` or `unknown` -- never `probable-flake`. The
+`case-completed state=failed <basename>` lines carry only a basename
+and stay unparsed, as do the plan/skipped selection lines and the
+report step's issue actions; a `preflight run: red 0, unparsed true`
+verdict with no module evidence honestly stays unparsed.
+
+The scheduled native broker lane gets the same treatment.
+`native-macos-broker-foundation` in `.github/workflows/ci.yml` runs only
+on the six-hourly master schedule and workflow dispatch -- never on PR
+heads -- and drives the `desktop/src-tauri` crate through `rustfmt
+--edition 2021 --check` on the crate's entry files (which follows `mod`
+declarations into every reachable module), `cargo check --lib --locked`,
+`cargo clippy --lib --locked -- -D warnings` and `cargo test --lib
+--locked`, all with `--manifest-path desktop/src-tauri/Cargo.toml`.
+Three identities cover the step outputs. rustfmt's
+`Diff in <file> at line N:` (newer builds print `Diff at <file>:<N>:`)
+and `Incorrect newline style in <file>` headers group per file under
+`<file> > (rustfmt)`; its lines are self-evidencing and need no cargo
+context. rustc diagnostics -- including clippy's, since `-D warnings`
+promotes lints to `error:` headers -- group per file under `<file> >
+(rust)` like `(typecheck)`, and `test <name> ... FAILED` lines group
+under `<file> > (rust-test) <name>` by the `panicked at
+<path>:<line>:<col>` inside that test's `---- <name> stdout|stderr ----`
+capture block; a FAILED test with no recorded panic location stays
+unparsed. Diagnostics and test verdicts require cargo execution context
+in the same log (a `##[group]Run` step echo naming cargo/rustc/rustfmt,
+cargo's progress words, `error: could not compile`, `test result:` or
+`running N tests`), so quoted rustc-shaped text in another suite's
+excerpt cannot mint a phantom group, and `warning:` diagnostics never
+count. Locations resolve package-relative (`src/…`, `build.rs` mean
+`desktop/src-tauri/…`), repo-relative, or absolute through the Actions
+checkout marker; only `.rs` files under `desktop/src-tauri/` outside
+`target/` count, so generated build-script output, registry and
+toolchain paths stay unparsed. The dependency sets are closed input
+lists: `(rustfmt)` reads the crate sources, the rustfmt config files
+rustfmt discovers walking up from each source, and the workflow (the
+edition flag and file list live there); `(rust)` and `(rust-test)` add
+the manifests and lockfile, `build.rs`, the `.cargo`/`rust-toolchain`
+files that can change flags or the compiler, and the tauri
+config/capabilities/permissions `generate_context!` resolves at compile
+time. Bundle-only inputs -- icons, plists, the linux config merge --
+never reach the lib-only steps, so they stay out.
+Like the other non-test identities these groups can never resolve
+through a vitest pass line: `shared-baseline`, `pr-caused` or `unknown`
+-- never `probable-flake`.
+
 The unrelated-pr-recover workflow joins the helper gates through the
 same `##[group]Run` step tracking.
 `.github/workflows/unrelated-pr-recover.yml` runs on the */20 schedule
@@ -812,7 +970,6 @@ the workflow never runs on `pull_request` heads these are always
 master-observed shared-baseline groups that queue a master fix, and
 like the other non-test identities they can never resolve through a
 vitest pass line.
-
 Two unaffected fresh PRs at distinct head commits sharing a failure produce
 `queue-master-fix` and a ready brief. Head SHAs compare case-insensitively.
 PRs at the same commit remain visible in

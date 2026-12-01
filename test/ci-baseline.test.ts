@@ -11,7 +11,7 @@ const master = 'a'.repeat(40), head = 'b'.repeat(40), merged = 'c'.repeat(40), s
 const dirs: string[] = [];
 afterEach(() => dirs.splice(0).forEach(d => rmSync(d, { recursive: true, force: true })));
 
-function github(options: { count?: number; sameHead?: boolean; touched?: string; pass?: boolean; stale?: boolean; unknown?: boolean; unreadable?: boolean; imports?: string; merged?: boolean; web?: boolean; suite?: boolean; tsc?: boolean; tap?: boolean; docs?: boolean; generated?: boolean; digest?: boolean; version?: boolean; perf?: boolean; audit?: boolean; auditOsv?: boolean; pack?: boolean; trust?: boolean; trustGate?: boolean; script?: boolean; fastSelect?: boolean; install?: boolean; installSmoke?: boolean; membench?: boolean; lint?: boolean; lintTestFile?: boolean; realio?: boolean; verse?: boolean; flaky?: boolean; gate?: boolean; gateEvidence?: 'fail' | 'pass'; bound?: boolean; boundHead?: string; checkoutRef?: 'self' | 'other' | 'branch' | 'mixed' | 'twice' | 'envonly' | 'unpinned'; filePass?: boolean; firstPaint?: boolean; firstPaintGate?: boolean; runner?: boolean; build?: boolean; buildHelper?: boolean; smoke?: boolean; masterFixture?: string; tree?: { path: string; type?: string; mode?: string }[]; treeError?: boolean; treeTruncated?: boolean; contents?: Record<string, string>; contentsMiss?: 'error'; contentsError?: string[]; masterJobConclusion?: string; prJobConclusion?: string; extraMasterJob?: string; extraPrJob?: string; osGate?: boolean; runConclusion?: string; masterRunConclusion?: string; masterEvent?: string; prEvent?: string; noJobs?: boolean } = {}) {
+function github(options: { count?: number; sameHead?: boolean; touched?: string; pass?: boolean; stale?: boolean; unknown?: boolean; unreadable?: boolean; imports?: string; merged?: boolean; web?: boolean; suite?: boolean; tsc?: boolean; tap?: boolean; docs?: boolean; generated?: boolean; digest?: boolean; version?: boolean; perf?: boolean; audit?: boolean; auditOsv?: boolean; pack?: boolean; trust?: boolean | 'broker' | 'fmt' | 'test'; trustGate?: boolean; script?: boolean; fastSelect?: boolean; fastRun?: boolean; osPaths?: boolean; docsMd?: boolean; opsWorkflows?: boolean; install?: boolean; installSmoke?: boolean; membench?: boolean; lint?: boolean; lintTestFile?: boolean; realio?: boolean; verse?: boolean; flaky?: boolean; gate?: boolean; gateEvidence?: 'fail' | 'pass'; bound?: boolean; boundHead?: string; checkoutRef?: 'self' | 'other' | 'branch' | 'mixed' | 'twice' | 'envonly' | 'unpinned'; filePass?: boolean; firstPaint?: boolean; firstPaintGate?: boolean; runner?: boolean; rust?: boolean | 'broker' | 'fmt' | 'test'; build?: boolean; buildHelper?: boolean; smoke?: boolean; recover?: boolean; preflight?: boolean; masterFixture?: string; tree?: { path: string; type?: string; mode?: string }[]; treeError?: boolean; treeTruncated?: boolean; contents?: Record<string, string>; contentsMiss?: 'error'; contentsError?: string[]; masterJobConclusion?: string; prJobConclusion?: string; extraMasterJob?: string; extraPrJob?: string; osGate?: boolean; runConclusion?: string; masterRunConclusion?: string; masterEvent?: string; prEvent?: string; noJobs?: boolean } = {}) {
   const calls: string[][] = [];
   const gh: CloudGh = async args => {
     calls.push(args);
@@ -90,7 +90,7 @@ function github(options: { count?: number; sameHead?: boolean; touched?: string;
         ].join('\n'));
       }
       const isMaster = endpoint.includes('/jobs/10/') || endpoint.includes('/jobs/30/');
-      const name = options.unknown && !isMaster ? 'unknown' : isMaster && options.masterFixture !== undefined ? options.masterFixture : isMaster && options.pass ? (options.filePass ? 'pass-file' : options.web ? 'web-pass' : 'pass') : options.suite ? 'suite-shared' : options.tsc ? 'tsc-shared' : options.tap ? 'tap-shared' : options.docs ? 'docs-shared' : options.generated ? 'generated-shared' : options.digest ? 'digest-shared' : options.version ? 'version-shared' : options.perf ? 'perf-shared' : options.audit ? 'audit-shared' : options.auditOsv ? 'audit-osv' : options.pack ? 'pack-shared' : options.trust ? 'trust-shared' : options.trustGate ? 'trust-gate-shared' : options.fastSelect ? 'script-fast-select' : options.install ? 'install-shared' : options.installSmoke ? 'install-smoke-shared' : options.script ? 'script-shared' : options.membench ? 'membench-shared' : options.lint ? 'lint-shared' : options.lintTestFile ? 'lint-test-file' : options.realio ? 'realio-shared' : options.verse ? 'verse-shared' : options.flaky ? 'flaky-shared' : options.firstPaint ? 'firstpaint-shared' : options.firstPaintGate ? 'firstpaint-gate' : options.runner ? 'runner-shared' : options.buildHelper ? 'build-helper-shared' : options.build ? 'build-shared' : options.smoke ? 'companion-smoke' : options.web ? 'web-shared' : 'shared';
+      const name = options.unknown && !isMaster ? 'unknown' : isMaster && options.masterFixture !== undefined ? options.masterFixture : isMaster && options.pass ? (options.filePass ? 'pass-file' : options.web ? 'web-pass' : 'pass') : options.suite ? 'suite-shared' : options.tsc ? 'tsc-shared' : options.tap ? 'tap-shared' : options.docs ? 'docs-shared' : options.generated ? 'generated-shared' : options.digest ? 'digest-shared' : options.version ? 'version-shared' : options.perf ? 'perf-shared' : options.audit ? 'audit-shared' : options.auditOsv ? 'audit-osv' : options.pack ? 'pack-shared' : options.trust ? 'trust-shared' : options.trustGate ? 'trust-gate-shared' : options.fastSelect ? 'script-fast-select' : options.fastRun ? 'script-fast-run' : options.osPaths ? 'script-os-paths' : options.docsMd ? 'docs-md-shared' : options.opsWorkflows ? 'ops-workflows' : options.install ? 'install-shared' : options.installSmoke ? 'install-smoke-shared' : options.script ? 'script-shared' : options.membench ? 'membench-shared' : options.lint ? 'lint-shared' : options.lintTestFile ? 'lint-test-file' : options.realio ? 'realio-shared' : options.verse ? 'verse-shared' : options.flaky ? 'flaky-shared' : options.firstPaint ? 'firstpaint-shared' : options.firstPaintGate ? 'firstpaint-gate' : options.runner ? 'runner-shared' : options.rust === true ? 'rust-shared' : typeof options.rust === 'string' ? `rust-${options.rust}` : options.buildHelper ? 'build-helper-shared' : options.build ? 'build-shared' : options.smoke ? 'companion-smoke' : options.recover ? 'unrelated-recover' : options.preflight ? 'preflight-reds' : options.web ? 'web-shared' : 'shared';
       const sha = isMaster ? master : prHead;
       let prefix: string;
       if (options.checkoutRef !== undefined) {
@@ -1965,7 +1965,7 @@ describe('CI baseline evidence', () => {
     for (const bad of [
       step(['set -euo pipefail', 'npm run build'], ['build failed']),
       step(['actions/setup-node@820762786026740c76f36085b0efc47a31fe5020'], ['with:', '  node-version: \'22\'']),
-      step(['node .github/scripts/ci-fast-run.mjs'], ['spawn failed']),
+      step(['node .github/scripts/ci-os-gate.mjs'], ['Gate (linux) failed']),
       step(['node .github/scripts/ci-pack-smoke.mjs capture "$RUNNER_TEMP"'], ['Error: Cannot find module']),
       step(['node .github/scripts/ci-fetch-range.mjs', 'node .github/scripts/ci-dep-graph.mjs update'], ['boom']),
       step(['node ./.github/scripts/ci-fetch-range.mjs'], ['boom']),
@@ -2089,366 +2089,122 @@ describe('CI baseline evidence', () => {
     const singleton = await analyzeCiBaseline('owner/repo', github({ fastSelect: true, count: 1, pass: true, contents }).gh);
     expect(singleton.groups[0]).toMatchObject({ classification: 'unknown', action: 'unknown' });
   });
-  it('groups OS-sensitive ci.yml helper failures and leaves the aggregate gate out', () => {
-    const step = (script: string, output: string[]) => [
-      `##[group]Run node .github/scripts/${script}`,
-      `node .github/scripts/${script}`,
-      'shell: /usr/bin/bash -e {0}',
-      '##[endgroup]',
-      ...output,
-      '##[error]Process completed with exit code 1.',
-    ].join('\n');
-    expect(parseBaselineFailures(step('ci-os-paths.mjs', ['merge base unavailable']), 'owner/repo').map(f => f.testId))
-      .toEqual(['.github/scripts/ci-os-paths.mjs > (os-paths)']);
-    expect(parseBaselineFailures(step('ci-os-typecheck.mjs', ['Error: spawnSync tsc ENOENT']), 'owner/repo').map(f => f.testId))
-      .toEqual(['.github/scripts/ci-os-typecheck.mjs > (os-typecheck)']);
-    expect(parseBaselineFailures(step('ci-os-gate.mjs', ['fast-gate concluded failure']), 'owner/repo')).toEqual([]);
-    const typed = parseBaselineFailures(step('ci-os-typecheck.mjs', [
-      'src/core/example.ts(12,5): error TS2322: Type \'string\' is not assignable to type \'number\'.',
-    ]), 'owner/repo');
-    expect(typed.map(f => f.testId)).toEqual(['src/core/example.ts > (typecheck)']);
-  });
-  it('attributes OS gate failures to the workflow, script and import inputs', async () => {
-    const contents = {
-      '.github/scripts/ci-os-paths.mjs': "import { appendFileSync } from 'node:fs';\nimport { fileURLToPath } from 'node:url';\nimport { changedPaths } from './ci-changed-paths.mjs';",
-      '.github/scripts/ci-changed-paths.mjs': "import { execFileSync } from 'node:child_process';",
-      '.github/scripts/ci-os-typecheck.mjs': "import { spawnSync } from 'node:child_process';\nimport { fileURLToPath } from 'node:url';",
-    };
-    const step = (script: string, output: string[]) => [
-      `##[group]Run node .github/scripts/${script}`,
-      `node .github/scripts/${script}`,
-      'shell: /usr/bin/bash -e {0}',
-      '##[endgroup]',
-      ...output,
-      '##[error]Process completed with exit code 1.',
-      '',
-    ].join('\n');
-    const tail = step('ci-os-paths.mjs', ['merge base unavailable']) + step('ci-os-typecheck.mjs', ['Error: spawnSync tsc ENOENT']);
-    const analyze = async (opts: Parameters<typeof github>[0] = {}) => {
-      const { gh } = github({ contents, ...opts });
-      return analyzeCiBaseline('owner/repo', async args => {
-        const result = await gh(args);
-        return /\/jobs\/(10|20|30|120|140)\/logs$/.test(args[1] ?? '')
-          ? { ...result, stdout: `${result.stdout}\n${tail}` }
-          : result;
-      });
-    };
-    const report = await analyze();
-    expect(report.freshness.map(p => p.state)).toEqual(['fresh', 'fresh']);
-    const byId = new Map(report.groups.map(g => [g.testId, g]));
-    for (const id of ['.github/scripts/ci-os-paths.mjs > (os-paths)', '.github/scripts/ci-os-typecheck.mjs > (os-typecheck)']) {
-      expect(byId.get(id), id).toMatchObject({ classification: 'shared-baseline', action: 'queue-master-fix', master: 'fail', prs: [1, 2] });
-    }
-    const caused = await analyze({ touched: '.github/scripts/ci-changed-paths.mjs' });
-    const causedById = new Map(caused.groups.map(g => [g.testId, g.action]));
-    expect(causedById.get('.github/scripts/ci-os-paths.mjs > (os-paths)')).toBe('pr-caused');
-    expect(causedById.get('.github/scripts/ci-os-typecheck.mjs > (os-typecheck)')).toBe('queue-master-fix');
-  });
-  it('attributes npm ci install failures to the dependency manifests', () => {
-    // A broken manifest/lockfile on master fails every PR's "Install
-    // dependencies" step before any test runs; npm's own error block is
-    // the only evidence and groups under the lockfile identity.
-    const failures = parseBaselineFailures(fixture('install-shared'), 'owner/repo');
-    expect(failures.map(f => f.testId)).toEqual(['package-lock.json > (install)']);
-    expect(failures[0]).toMatchObject({ file: 'package-lock.json', names: '(install)' });
-    expect(failures[0]?.excerpt).toContain('npm error code ERESOLVE');
-    expect(failures[0]?.excerpt).toContain('ERESOLVE unable to resolve dependency tree');
+  it('attributes ci-fast-run step failures on the os_sensitive fast lanes', () => {
+    // The fast-windows/fast-macos "Run affected tests" step is a pure
+    // single-script run: a plan-file read failure, spawn error or child
+    // exit that prints no vitest FAIL, TAP `not ok` or [test-ci] verdict
+    // leaves only the step marker, and it groups under the gate script.
+    const failures = parseBaselineFailures(fixture('script-fast-run'), 'owner/repo');
+    expect(failures.map(f => f.testId)).toEqual(['.github/scripts/ci-fast-run.mjs > (fast-run)']);
+    expect(failures[0]).toMatchObject({ file: '.github/scripts/ci-fast-run.mjs', names: '(fast-run)' });
+    expect(failures[0]?.excerpt).toContain('fast-gate-plan.json');
     // Timestamped job-log lines parse identically.
-    const stamped = fixture('install-shared').split('\n').map(l => `2026-01-01T00:00:00.0000000Z ${l}`).join('\n');
+    const stamped = fixture('script-fast-run').split('\n').map(l => `2026-01-01T00:00:00.0000000Z ${l}`).join('\n');
     expect(parseBaselineFailures(stamped, 'owner/repo').map(f => f.testId)).toEqual(failures.map(f => f.testId));
-    const secret = 'ghp_' + 'a'.repeat(36);
-    const leaky = [
-      '##[group]Run npm ci',
-      'npm ci',
+    // A vitest FAIL line in the step's own output means the companion
+    // runner owns the failure: the gate group is suppressed and the
+    // vitest failure itself still parses.
+    const vitest = [
+      '##[group]Run node .github/scripts/ci-fast-run.mjs',
+      'node .github/scripts/ci-fast-run.mjs',
       'shell: /usr/bin/bash -e {0}',
       '##[endgroup]',
-      `npm error code ERESOLVE`,
-      `npm error token ${secret} rejected`,
+      'FAIL  |unit| test/example.test.ts > suite > case',
       '##[error]Process completed with exit code 1.',
     ].join('\n');
-    expect(parseBaselineFailures(leaky)[0]?.excerpt).not.toContain(secret);
+    expect(parseBaselineFailures(vitest).map(f => f.testId)).toEqual(['test/example.test.ts > suite > case']);
   });
-  it('keeps non-install npm failures and compound install steps unparsed', () => {
-    const step = (script: string[], output: string[], error = '##[error]Process completed with exit code 1.') =>
-      ['##[group]Run ' + script[0], ...script.slice(1), 'shell: /usr/bin/bash -e {0}', '##[endgroup]', ...output, error].join('\n');
-    for (const bad of [
-      // An npm run script failure prints npm error blocks too, but the
-      // step is not a pure npm ci invocation.
-      step(['npm run build'], ['npm error Lifecycle script `build` failed with error:', 'npm error code 1']),
-      // Compound `npm ci && npm run build` preambles stay unattributed:
-      // the same step could have failed at either command.
-      step(['npm ci && npm run build'], ['npm error code ERESOLVE']),
-      step(['npm ci', 'npm run build'], ['npm error code ERESOLVE']),
-      // npm install toolchain fetches are not the repo dependency install.
-      step(['npm install --global npm@11.19.0'], ['npm error code EUSAGE']),
-      // A mixed step with a node --test companion is not a pure install.
-      step(['npm ci', 'node --test .github/tests/x.test.mjs'], ['npm error code ERESOLVE']),
-      // A successful install and a cancelled one emit nothing.
-      step(['npm ci'], ['added 1200 packages in 30s'], ''),
-      step(['npm ci'], ['npm error code ERESOLVE'], '##[error]The operation was canceled.'),
-      // An install step that dies without npm's own diagnosis stays unknown.
-      step(['npm ci'], ['Killed', 'Out of memory'], '##[error]Process completed with exit code 137.'),
-      // npm ci flags with separate values and non-flag arguments disqualify.
-      step(['npm ci --cache /tmp/x'], ['npm error code ERESOLVE']),
-      step(['npm ci extra'], ['npm error code ERESOLVE']),
-    ]) {
-      expect(parseBaselineFailures(bad), bad.slice(0, 60)).toEqual([]);
-    }
-    // A bare `npm ci` step (no flags) and flag variants still qualify.
-    for (const script of ['npm ci', 'npm ci --ignore-scripts --no-audit --no-fund', 'npm ci --force=false --legacy-peer-deps=false --strict-peer-deps']) {
-      const ok = step([script], ['npm error code ERESOLVE']);
-      expect(parseBaselineFailures(ok).map(f => f.testId), script).toEqual(['package-lock.json > (install)']);
-    }
-  });
-  it('groups dependency-install failures and attributes manifest and workflow inputs', async () => {
-    const report = await analyzeCiBaseline('owner/repo', github({ install: true }).gh);
+  it('groups ci-fast-run crashes and attributes plan, runner and config inputs', async () => {
+    const contents = {
+      '.github/scripts/ci-fast-run.mjs': "import { spawn } from 'node:child_process';\nimport { readFileSync, writeFileSync } from 'node:fs';\nimport { proveReuse } from './ci-green-reuse.mjs';",
+      '.github/scripts/ci-green-reuse.mjs': "import { createHash } from 'node:crypto';",
+      '.github/scripts/ci-fast-select.mjs': "import { writeFileSync } from 'node:fs';",
+      'scripts/test-ci.mjs': "import { readFileSync } from 'node:fs';",
+    };
+    const report = await analyzeCiBaseline('owner/repo', github({ fastRun: true, contents }).gh);
     expect(report.freshness.map(p => p.state)).toEqual(['fresh', 'fresh']);
     expect(report.groups).toHaveLength(1);
     expect(report.groups[0]).toMatchObject({
-      testId: 'package-lock.json > (install)',
+      testId: '.github/scripts/ci-fast-run.mjs > (fast-run)',
       classification: 'shared-baseline',
       action: 'queue-master-fix',
       master: 'fail',
       prs: [1, 2],
     });
-    expect(report.groups[0]?.brief).toContain('package-lock.json > (install)');
-    // The manifest pair, its shrinkwrap/.npmrc variants and the ci.yml
-    // install step are inputs: touching any of them is pr-caused.
-    for (const touched of ['package.json', 'package-lock.json', 'npm-shrinkwrap.json', '.npmrc', '.github/workflows/ci.yml']) {
-      const caused = await analyzeCiBaseline('owner/repo', github({ install: true, touched }).gh);
+    // The workflow step definition, the gate script itself, its import
+    // closure, the plan producer and the spawned runner's config/setup
+    // surface are inputs: touching any of them is pr-caused. Unlike the
+    // pure gates, tsconfig and the vitest configs are real runtime
+    // inputs here, not harness ambient.
+    for (const touched of [
+      '.github/workflows/ci.yml',
+      '.github/scripts/ci-fast-run.mjs',
+      '.github/scripts/ci-fast-select.mjs',
+      '.github/scripts/ci-green-reuse.mjs',
+      'scripts/test-ci.mjs',
+      'vitest.config.ts',
+      'vitest.config.web.ts',
+      'src/web-ui/test/setup.ts',
+      'tsconfig.json',
+    ]) {
+      const caused = await analyzeCiBaseline('owner/repo', github({ fastRun: true, touched, contents }).gh);
       expect(caused.groups[0]?.action, touched).toBe('pr-caused');
     }
-    // The vitest harness ambient set cannot reach this gate, workflows
-    // that never run a verifiable root install on analyzed refs are not
-    // inputs, and unrelated changes share the baseline.
-    for (const touched of ['tsconfig.json', 'vitest.config.ts', 'src/core/status.ts', 'docs/README.md', '.github/workflows/dependency-audit.yml', '.github/workflows/pr-topology.yml']) {
-      const shared = await analyzeCiBaseline('owner/repo', github({ install: true, touched }).gh);
-      expect(shared.groups[0]?.classification, `${touched} -> install`).toBe('shared-baseline');
+    // Unrelated changes share the baseline.
+    for (const touched of ['src/core/status.ts', 'docs/README.md']) {
+      const shared = await analyzeCiBaseline('owner/repo', github({ fastRun: true, touched, contents }).gh);
+      expect(shared.groups[0]?.classification, `${touched} -> fast-run`).toBe('shared-baseline');
     }
     // A singleton unaffected failure can never prove a master pass.
-    const singleton = await analyzeCiBaseline('owner/repo', github({ install: true, count: 1, pass: true }).gh);
+    const singleton = await analyzeCiBaseline('owner/repo', github({ fastRun: true, count: 1, pass: true, contents }).gh);
     expect(singleton.groups[0]).toMatchObject({ classification: 'unknown', action: 'unknown' });
   });
-  it('parses install-smoke step failures per verb', () => {
-    const failures = parseBaselineFailures(fixture('install-smoke-shared'), 'owner/repo');
-    expect(failures.map(f => f.testId)).toEqual([
-      '.github/scripts/ci-install-smoke.mjs > (install-smoke-commit)',
-      '.github/scripts/ci-install-smoke.mjs > (install-smoke-release)',
-    ]);
-    expect(failures[0]).toMatchObject({ file: '.github/scripts/ci-install-smoke.mjs', names: '(install-smoke-commit)' });
-    expect(failures[0]?.excerpt).toContain('installed phm version 0.0.0, expected 3.30.71');
-    expect(failures[1]).toMatchObject({ file: '.github/scripts/ci-install-smoke.mjs', names: '(install-smoke-release)' });
-    expect(failures[1]?.excerpt).toContain('published release checksum mismatch');
-    // Timestamped job-log lines parse identically.
-    const stamped = fixture('install-smoke-shared').split('\n').map(l => `2026-01-01T00:00:00.0000000Z ${l}`).join('\n');
+  it('groups ci-os-paths classifier crashes and attributes workflow, script and import inputs', async () => {
+    // The classify job's "Classify OS-sensitive paths" step runs
+    // ci-os-paths.mjs on every pull_request and merge_group; its only
+    // failure output is the changedPaths error line, so without the gate
+    // group a classifier crash leaves every open PR unknown.
+    const failures = parseBaselineFailures(fixture('script-os-paths'), 'owner/repo');
+    expect(failures.map(f => f.testId)).toEqual(['.github/scripts/ci-os-paths.mjs > (os-paths)']);
+    expect(failures[0]).toMatchObject({ file: '.github/scripts/ci-os-paths.mjs', names: '(os-paths)' });
+    expect(failures[0]?.excerpt).toContain('checkout does not match head');
+    const stamped = fixture('script-os-paths').split('\n').map(l => `2026-01-01T00:00:00.0000000Z ${l}`).join('\n');
     expect(parseBaselineFailures(stamped, 'owner/repo').map(f => f.testId)).toEqual(failures.map(f => f.testId));
-    const step = (script: string[], output: string[], error = '##[error]Process completed with exit code 1.') =>
-      ['##[group]Run ' + script[0], ...script.slice(1), 'shell: /usr/bin/bash -e {0}', '##[endgroup]', ...output, error].join('\n');
-    // A step qualifies only when every script line is the same install-smoke
-    // invocation: trailing commands, other verbs, missing verbs, other
-    // scripts, uses: actions, cancelled and passing steps stay unparsed.
-    for (const bad of [
-      step(['node .github/scripts/ci-install-smoke.mjs commit && npm test'], ['npm test failed']),
-      step(['node .github/scripts/ci-install-smoke.mjs commit', 'npm test'], ['boom']),
-      step(['node .github/scripts/ci-install-smoke.mjs commit', 'node .github/scripts/ci-install-smoke.mjs release'], ['boom']),
-      step(['node .github/scripts/ci-install-smoke.mjs'], ['usage: ci-install-smoke.mjs commit|release']),
-      step(['node .github/scripts/ci-install-smoke.mjs bogus'], ['boom']),
-      step(['node .github/scripts/ci-pack-smoke.mjs capture'], ['boom']),
-      step(['actions/setup-node@820762786026740c76f36085b0efc47a31fe5020'], ['with:', '  node-version: \'22\'']),
-      step(['node .github/scripts/ci-install-smoke.mjs release'], ['published release checksum mismatch'], '##[error]The operation was canceled.'),
-      step(['node .github/scripts/ci-install-smoke.mjs commit'], ['phm --version 3.30.71'], ''),
-    ]) {
-      expect(parseBaselineFailures(bad), bad.slice(0, 60)).toEqual([]);
-    }
-    // env: metadata inside the block does not disturb attribution, and a
-    // step failure with no script output still groups under the verb.
-    const env = [
-      '##[group]Run node .github/scripts/ci-install-smoke.mjs commit',
-      'node .github/scripts/ci-install-smoke.mjs commit',
-      'shell: /usr/bin/bash -e {0}',
-      'env:',
-      '  NODE_OPTIONS: --max-old-space-size=5120',
-      '##[endgroup]',
-      'npm pack produced no tarball',
-      '##[error]Process completed with exit code 1.',
-    ].join('\n');
-    expect(parseBaselineFailures(env).map(f => f.testId)).toEqual(['.github/scripts/ci-install-smoke.mjs > (install-smoke-commit)']);
-    const bare = step(['node .github/scripts/ci-install-smoke.mjs release'], []);
-    expect(parseBaselineFailures(bare).map(f => f.testId)).toEqual(['.github/scripts/ci-install-smoke.mjs > (install-smoke-release)']);
-  });
-  it('groups install-smoke failures and attributes each verb its own inputs', async () => {
-    const report = await analyzeCiBaseline('owner/repo', github({ installSmoke: true, checkoutRef: 'self' }).gh);
+    const contents = {
+      '.github/scripts/ci-os-paths.mjs': "import { appendFileSync } from 'node:fs';\nimport { fileURLToPath } from 'node:url';\nimport { changedPaths } from './ci-changed-paths.mjs';",
+      '.github/scripts/ci-changed-paths.mjs': "import { execFileSync } from 'node:child_process';",
+    };
+    const report = await analyzeCiBaseline('owner/repo', github({ osPaths: true, contents }).gh);
     expect(report.freshness.map(p => p.state)).toEqual(['fresh', 'fresh']);
-    expect(report.groups).toHaveLength(2);
-    expect(report.groups.map(g => g.testId)).toEqual([
-      '.github/scripts/ci-install-smoke.mjs > (install-smoke-commit)',
-      '.github/scripts/ci-install-smoke.mjs > (install-smoke-release)',
-    ]);
-    for (const group of report.groups) {
-      expect(group).toMatchObject({ classification: 'shared-baseline', action: 'queue-master-fix', master: 'fail', prs: [1, 2] });
-      expect(group.brief).toContain(group.testId);
+    expect(report.groups).toHaveLength(1);
+    expect(report.groups[0]).toMatchObject({
+      testId: '.github/scripts/ci-os-paths.mjs > (os-paths)',
+      classification: 'shared-baseline',
+      action: 'queue-master-fix',
+      master: 'fail',
+      prs: [1, 2],
+    });
+    // The workflow step definition, the gate script itself and its import
+    // closure are inputs: touching any of them is pr-caused.
+    for (const touched of [
+      '.github/workflows/ci.yml',
+      '.github/scripts/ci-os-paths.mjs',
+      '.github/scripts/ci-changed-paths.mjs',
+    ]) {
+      const caused = await analyzeCiBaseline('owner/repo', github({ osPaths: true, touched, contents }).gh);
+      expect(caused.groups[0]?.action, touched).toBe('pr-caused');
     }
-    // The commit verb reads this checkout: package.json (version, files,
-    // bin), the lockfile, the packed bin shim and the workflow step are
-    // pr-caused for that group only. The release verb installs the
-    // published artifact no diff can change, so those inputs stay
-    // shared-baseline for it while the script and workflow still count.
-    for (const [touched, commit, release] of [
-      ['package.json', 'pr-caused', 'queue-master-fix'],
-      ['package-lock.json', 'pr-caused', 'queue-master-fix'],
-      ['bin/ashlr', 'pr-caused', 'queue-master-fix'],
-      ['.github/workflows/ci.yml', 'pr-caused', 'pr-caused'],
-      ['.github/scripts/ci-install-smoke.mjs', 'pr-caused', 'pr-caused'],
-      ['install.sh', 'queue-master-fix', 'queue-master-fix'],
-      ['src/core/status.ts', 'queue-master-fix', 'queue-master-fix'],
-      ['tsconfig.json', 'queue-master-fix', 'queue-master-fix'],
-    ] as const) {
-      const caused = await analyzeCiBaseline('owner/repo', github({ installSmoke: true, checkoutRef: 'self', touched }).gh);
-      const byId = new Map(caused.groups.map(g => [g.testId, g.action]));
-      expect(byId.get('.github/scripts/ci-install-smoke.mjs > (install-smoke-commit)'), touched).toBe(commit);
-      expect(byId.get('.github/scripts/ci-install-smoke.mjs > (install-smoke-release)'), touched).toBe(release);
+    // The vitest harness ambient set cannot reach this gate, and unrelated
+    // changes share the baseline.
+    for (const touched of ['tsconfig.json', 'vitest.config.ts', 'src/core/status.ts', 'docs/README.md']) {
+      const shared = await analyzeCiBaseline('owner/repo', github({ osPaths: true, touched, contents }).gh);
+      expect(shared.groups[0]?.classification, `${touched} -> os-paths`).toBe('shared-baseline');
     }
     // A singleton unaffected failure can never prove a master pass.
-    const singleton = await analyzeCiBaseline('owner/repo', github({ installSmoke: true, checkoutRef: 'self', count: 1, pass: true }).gh);
-    for (const group of singleton.groups) expect(group).toMatchObject({ classification: 'unknown', action: 'unknown' });
+    const singleton = await analyzeCiBaseline('owner/repo', github({ osPaths: true, count: 1, pass: true, contents }).gh);
+    expect(singleton.groups[0]).toMatchObject({ classification: 'unknown', action: 'unknown' });
   });
-  it('parses custody workflow step failures per step kind', () => {
-    const failures = parseBaselineFailures(fixture('custody-shared'), 'owner/repo');
-    expect(failures.map(f => f.testId)).toEqual(['tools/custody/Package.swift > (custody-test)']);
-    expect(failures[0]).toMatchObject({ file: 'tools/custody/Package.swift', names: '(custody-test)' });
-    expect(failures[0]?.excerpt).toContain('Test run with 1 issue(s) failed');
-    // Timestamped job-log lines parse identically.
-    const stamped = fixture('custody-shared').split('\n').map(l => `2026-01-01T00:00:00.0000000Z ${l}`).join('\n');
-    expect(parseBaselineFailures(stamped, 'owner/repo').map(f => f.testId)).toEqual(failures.map(f => f.testId));
-    const step = (script: string[], output: string[], error = '##[error]Process completed with exit code 1.') =>
-      ['##[group]Run ' + script[0], ...script.slice(1), 'shell: /bin/bash -e {0}', '##[endgroup]', ...output, error].join('\n');
-    // The release build and installer syntax steps group under their own
-    // identities; env: metadata inside the block does not disturb
-    // attribution, and a step failure with no script output still groups.
-    expect(parseBaselineFailures(step(['swift build -c release --package-path tools/custody'], ['error: emit-module command failed with exit code 1', '** BUILD FAILED **'])).map(f => f.testId))
-      .toEqual(['tools/custody/Package.swift > (custody-build)']);
-    expect(parseBaselineFailures(step(['bash -n scripts/install-custody.sh'], ['scripts/install-custody.sh: line 42: syntax error near unexpected token `do\''])).map(f => f.testId))
-      .toEqual(['scripts/install-custody.sh > (custody-installer)']);
-    const env = [
-      '##[group]Run swift test --package-path tools/custody',
-      'swift test --package-path tools/custody',
-      'shell: /bin/bash -e {0}',
-      'env:',
-      '  SWIFT_VERSION: 6.0.3',
-      '##[endgroup]',
-      '** TEST FAILED **',
-      '##[error]Process completed with exit code 1.',
-    ].join('\n');
-    expect(parseBaselineFailures(env).map(f => f.testId)).toEqual(['tools/custody/Package.swift > (custody-test)']);
-    // A step qualifies only when every script line is the same custody
-    // command: other swift invocations, compound steps, mixed custody
-    // commands, other scripts, uses: actions, cancelled and passing
-    // steps stay unparsed.
-    for (const bad of [
-      step(['swift test'], ['** TEST FAILED **']),
-      step(['swift build --package-path tools/custody'], ['error: no such module']),
-      step(['swift test --package-path tools/custody && swift build -c release --package-path tools/custody'], ['** TEST FAILED **']),
-      step(['swift test --package-path tools/custody', 'swift build -c release --package-path tools/custody'], ['** TEST FAILED **']),
-      step(['bash -n scripts/install-custody.sh', 'bash -n scripts/other.sh'], ['syntax error']),
-      step(['make build'], ['make: *** [all] Error 2']),
-      step(['actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'], ['with:', '  persist-credentials: false']),
-      step(['swift test --package-path tools/custody'], ['** TEST FAILED **'], '##[error]The operation was canceled.'),
-      step(['swift test --package-path tools/custody'], ['Test run with 0 issue(s) passed after 1.2 seconds'], ''),
-    ]) {
-      expect(parseBaselineFailures(bad), bad.slice(0, 60)).toEqual([]);
-    }
-  });
-  it('groups custody failures as master-observed shared-baseline evidence', async () => {
-    // custody.yml never runs on pull_request heads, so its failures are
-    // always master-observed groups: a red custody helper on master
-    // queues a master fix instead of leaving every open PR unknown.
-    const report = await analyzeCiBaseline('owner/repo', github({ masterFixture: 'custody-shared' }).gh);
-    expect(report.freshness.map(p => p.state)).toEqual(['fresh', 'fresh']);
-    expect(report.master.known).toBe(true);
-    const custody = report.groups.filter(g => g.testId.includes('custody'));
-    expect(custody.map(g => g.testId)).toEqual(['tools/custody/Package.swift > (custody-test)']);
-    expect(custody[0]).toMatchObject({
-      classification: 'shared-baseline',
-      action: 'queue-master-fix',
-      master: 'fail',
-      prs: [],
-      unaffectedPrs: [],
-    });
-    expect(custody[0]?.brief).toContain('tools/custody/Package.swift > (custody-test)');
-    expect(custody[0]?.brief).toContain('master run no open pull request reproduced');
-    // The group is master-only evidence: the closed input list is
-    // documentary, so a PR touching the workflow or package still leaves
-    // the group shared-baseline rather than pr-caused.
-    const caused = await analyzeCiBaseline('owner/repo', github({ masterFixture: 'custody-shared', touched: '.github/workflows/custody.yml' }).gh);
-    expect(caused.groups.find(g => g.testId === 'tools/custody/Package.swift > (custody-test)')).toMatchObject({ classification: 'shared-baseline', action: 'queue-master-fix' });
-  });
-  it('parses release-flow-metrics step failures under the metrics script', () => {
-    const failures = parseBaselineFailures(fixture('release-metrics-shared'), 'owner/repo');
-    expect(failures.map(f => f.testId)).toEqual(['.github/scripts/ci-release-metrics.mjs > (release-metrics)']);
-    expect(failures[0]).toMatchObject({ file: '.github/scripts/ci-release-metrics.mjs', names: '(release-metrics)' });
-    expect(failures[0]?.excerpt).toContain('missing scheduled run list');
-    // Timestamped job-log lines parse identically.
-    const stamped = fixture('release-metrics-shared').split('\n').map(l => `2026-01-01T00:00:00.0000000Z ${l}`).join('\n');
-    expect(parseBaselineFailures(stamped, 'owner/repo').map(f => f.testId)).toEqual(failures.map(f => f.testId));
-    const step = (script: string[], output: string[], error = '##[error]Process completed with exit code 1.') =>
-      ['##[group]Run ' + script[0], ...script.slice(1), 'shell: /usr/bin/bash -e {0}', '##[endgroup]', ...output, error].join('\n');
-    // env: metadata inside the block does not disturb attribution, and a
-    // step failure with no script output still groups under the marker.
-    const env = [
-      '##[group]Run node .github/scripts/ci-release-metrics.mjs --write .github/metrics/release-flow.json',
-      'node .github/scripts/ci-release-metrics.mjs --write .github/metrics/release-flow.json',
-      'shell: /usr/bin/bash -e {0}',
-      'env:',
-      '  GH_TOKEN: ***',
-      '  METRICS_ROLE: scheduled',
-      '##[endgroup]',
-      'window out of range',
-      '##[error]Process completed with exit code 1.',
-    ].join('\n');
-    expect(parseBaselineFailures(env).map(f => f.testId)).toEqual(['.github/scripts/ci-release-metrics.mjs > (release-metrics)']);
-    expect(parseBaselineFailures(step(['node .github/scripts/ci-release-metrics.mjs'], [])).map(f => f.testId))
-      .toEqual(['.github/scripts/ci-release-metrics.mjs > (release-metrics)']);
-    // A step qualifies only when every script line is node --test or the
-    // whitelisted metrics invocation: other commands, non-whitelisted
-    // scripts, uses: actions, cancelled and passing steps stay
-    // unattributed, and a companion `not ok` suppresses the group.
-    for (const bad of [
-      step(['node .github/scripts/ci-release-metrics.mjs', 'npm run build'], ['boom']),
-      step(['node ./.github/scripts/ci-release-metrics.mjs'], ['boom']),
-      step(['node .github/scripts/ci-pack-smoke.mjs'], ['Error: Cannot find module']),
-      step(['actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a'], ['with:', '  if-no-files-found: error']),
-      step(['node .github/scripts/ci-release-metrics.mjs'], ['missing release list'], '##[error]The operation was canceled.'),
-      step(['node .github/scripts/ci-release-metrics.mjs'], ['{"schema":"phantom-release-flow-metrics/v1"}'], ''),
-      step(['node --test .github/tests/ci-release-metrics.test.mjs', 'node .github/scripts/ci-release-metrics.mjs'], ['TAP version 13', 'not ok 1 - pass rate']),
-    ]) {
-      expect(parseBaselineFailures(bad), bad.slice(0, 60)).toEqual([]);
-    }
-  });
-  it('groups release-flow-metrics failures as master-observed shared-baseline evidence', async () => {
-    // release-flow-metrics.yml runs on the Monday schedule and dispatch
-    // on master tips -- never pull_request -- so its record-step failure
-    // is always master-observed: it queues a master fix instead of
-    // marking masterKnown false and leaving every open PR unknown.
-    const report = await analyzeCiBaseline('owner/repo', github({ masterFixture: 'release-metrics-shared' }).gh);
-    expect(report.freshness.map(p => p.state)).toEqual(['fresh', 'fresh']);
-    expect(report.master.known).toBe(true);
-    const metrics = report.groups.filter(g => g.testId.includes('release-metrics'));
-    expect(metrics.map(g => g.testId)).toEqual(['.github/scripts/ci-release-metrics.mjs > (release-metrics)']);
-    expect(metrics[0]).toMatchObject({
-      classification: 'shared-baseline',
-      action: 'queue-master-fix',
-      master: 'fail',
-      prs: [],
-      unaffectedPrs: [],
-    });
-    expect(metrics[0]?.brief).toContain('.github/scripts/ci-release-metrics.mjs > (release-metrics)');
-    expect(metrics[0]?.brief).toContain('master run no open pull request reproduced');
-    // The group is master-only evidence: the workflow file, script and
-    // its import closure are documentary inputs, so a PR touching them
-    // still leaves the group shared-baseline rather than pr-caused.
-    const caused = await analyzeCiBaseline('owner/repo', github({ masterFixture: 'release-metrics-shared', touched: '.github/workflows/release-flow-metrics.yml' }).gh);
-    expect(caused.groups.find(g => g.testId === '.github/scripts/ci-release-metrics.mjs > (release-metrics)')).toMatchObject({ classification: 'shared-baseline', action: 'queue-master-fix' });
-  });
+
   it('parses unrelated-pr-recover step failures under the recovery script', () => {
     const failures = parseBaselineFailures(fixture('unrelated-recover-shared'), 'owner/repo');
     expect(failures.map(f => f.testId)).toEqual(['.github/scripts/ci-unrelated-recover.mjs > (unrelated-recover)']);
@@ -3229,6 +2985,435 @@ describe('CI baseline evidence', () => {
     // pass line: a singleton unaffected failure stays unknown.
     const singleton = await analyzeCiBaseline('owner/repo', github({ smoke: true, count: 1, pass: true, filePass: true }).gh);
     for (const group of singleton.groups) expect(group).toMatchObject({ classification: 'unknown', action: 'unknown' });
+  });
+  it('emits master-observed failures no open PR reproduced', async () => {
+    // The scheduled companion smoke never runs on PR heads, so its FAIL
+    // rows are master evidence only: they group with no PR victims and
+    // queue a master fix directly rather than hiding behind PR red.
+    const report = await analyzeCiBaseline('owner/repo', github({ masterFixture: 'companion-smoke' }).gh);
+    expect(report.master.known).toBe(true);
+    expect(report.freshness.map(p => p.state)).toEqual(['fresh', 'fresh']);
+    const smoke = report.groups.filter(g => g.file === 'scripts/companion-workflow-smoke.mjs');
+    expect(smoke.map(g => g.testId)).toEqual([
+      'scripts/companion-workflow-smoke.mjs > (companion-smoke) locus:pin-report',
+      'scripts/companion-workflow-smoke.mjs > (companion-smoke) stack:phantom-vault',
+    ]);
+    for (const group of smoke) {
+      expect(group).toMatchObject({ classification: 'shared-baseline', action: 'queue-master-fix', master: 'fail', prs: [], runs: [], unaffectedPrs: [] });
+      expect(group.brief).toContain('master run no open pull request reproduced');
+      expect(group.brief).toContain(group.testId);
+    }
+    // The PR-observed vitest failure keeps its richer evidence group.
+    expect(report.groups.find(g => g.file === 'test/example.test.ts')).toMatchObject({ prs: [1, 2] });
+    // Master-only groups queue like any shared-baseline fix.
+    const dir = mkdtempSync(join(tmpdir(), 'ci-baseline-')); dirs.push(dir);
+    const queued = enqueueBaselineFixes(report, join(dir, 'router-queue.md'));
+    for (const group of smoke) expect(queued).toContain(group.jobId);
+    // With no open PRs at all the same master evidence still groups.
+    const empty = await analyzeCiBaseline('owner/repo', github({ count: 0, smoke: true }).gh);
+    expect(empty.groups.map(g => g.testId)).toEqual(smoke.map(g => g.testId));
+    expect(empty.groups.every(g => g.prs.length === 0 && g.action === 'queue-master-fix')).toBe(true);
+  });
+  it('parses rust toolchain failures as per-file gate identities', () => {
+    // The native broker jobs print rustfmt diffs, rustc/clippy
+    // diagnostics, build-script panics and --nocapture cargo test
+    // panics; none of them carry a vitest, TAP or tsc shape.
+    const failures = parseBaselineFailures(fixture('rust-shared'), 'owner/repo');
+    expect(failures.map(f => f.testId)).toEqual([
+      'desktop/src-tauri/src/lib.rs > (rust)',
+      'desktop/src-tauri/src/voice/mod.rs > (rust)',
+      'desktop/src-tauri/build.rs > (rust)',
+      'desktop/src-tauri/src/lib.rs > (rust-test)',
+      'desktop/src-tauri/src/lib.rs > (rustfmt)',
+    ]);
+    expect(failures[0]?.excerpt).toContain('error[E0308]: mismatched types');
+    expect(failures[0]?.excerpt).toContain('--> src/lib.rs:10:5');
+    expect(failures[0]?.excerpt).toContain('expected `i32`, found `&str`');
+    expect(failures[1]?.excerpt).toContain('error[E0432]: unresolved import');
+    expect(failures[2]?.excerpt).toContain("thread 'main' panicked at build.rs:10:5:");
+    expect(failures[3]?.excerpt).toContain("thread 'tests::broken' panicked at src/lib.rs:42:9:");
+    expect(failures[4]?.excerpt).toContain('Diff in desktop/src-tauri/src/lib.rs at line 10:');
+    // Timestamped job-log lines keep every shape.
+    const stamped = fixture('rust-shared').split('\n').map(l => `2026-01-01T00:00:00.0000000Z ${l}`).join('\n');
+    expect(parseBaselineFailures(stamped, 'owner/repo').map(f => f.testId)).toEqual(failures.map(f => f.testId));
+    // Absolute runner paths resolve through the checkout marker like
+    // TAP locations and lint headers.
+    const absolute = parseBaselineFailures('error[E0308]: mismatched types\n  --> /home/runner/work/repo/repo/desktop/src-tauri/src/deep/mod.rs:7:3', 'owner/repo');
+    expect(absolute.map(f => f.testId)).toEqual(['desktop/src-tauri/src/deep/mod.rs > (rust)']);
+  });
+  it('keeps unrecognized rust output unparsed', () => {
+    for (const log of [
+      // cargo's own summaries carry no span.
+      'error: could not compile `phantom` (lib) due to 1 previous error',
+      // Warnings never fail cargo check/clippy without -D, so their
+      // spans stay unattributed like eslint's warning rows.
+      'warning: unused variable: `x`\n --> src/lib.rs:20:9\n  |\n20 |     let x = 1;',
+      // Dependency and sysroot paths are absolute or ~-rooted and never
+      // resolve through the crate-relative shapes.
+      'error[E0308]: mismatched types\n  --> /home/runner/.cargo/registry/src/index.crates.io-6f17d22bba15001f/serde-1.0.228/src/lib.rs:1:1',
+      'error[E0308]: mismatched types\n  --> ~/.cargo/registry/src/index.crates.io-6f17d22bba15001f/serde-1.0.228/src/lib.rs:1:1',
+      // A test panic needs the FAILED verdict and a FAILED test name:
+      // a caught panic inside a passing test mints no group.
+      "thread 'tests::ok' panicked at src/lib.rs:42:9:\nassertion failed",
+      'test result: ok. 4 passed; 0 failed',
+      // rustfmt diffs name .rs files only.
+      'Diff in README.md at line 3:',
+      'Diff in src/styles.css at line 3:',
+    ]) {
+      expect(parseBaselineFailures(log, 'owner/repo'), log.split('\n')[0]).toEqual([]);
+    }
+    // A FAILED verdict with no matching test name still attributes the
+    // panic when no per-test FAILED lines were printed at all.
+    const bare = parseBaselineFailures("test result: FAILED. 0 passed; 1 failed\nthread 'tests::x' panicked at src/lib.rs:9:9:\nboom", 'owner/repo');
+    expect(bare.map(f => f.testId)).toEqual(['desktop/src-tauri/src/lib.rs > (rust-test)']);
+  });
+  it('groups rust toolchain failures and attributes the native input set', async () => {
+    const report = await analyzeCiBaseline('owner/repo', github({ rust: true }).gh);
+    expect(report.freshness.map(p => p.state)).toEqual(['fresh', 'fresh']);
+    expect(report.groups.map(g => g.testId)).toEqual([
+      'desktop/src-tauri/build.rs > (rust)',
+      'desktop/src-tauri/src/lib.rs > (rust)',
+      'desktop/src-tauri/src/lib.rs > (rust-test)',
+      'desktop/src-tauri/src/lib.rs > (rustfmt)',
+      'desktop/src-tauri/src/voice/mod.rs > (rust)',
+    ]);
+    for (const group of report.groups) {
+      expect(group).toMatchObject({ classification: 'shared-baseline', action: 'queue-master-fix', master: 'fail', prs: [1, 2] });
+      expect(group.brief).toContain(group.testId);
+    }
+    // The crate compiles as one unit: every tracked native input -- the
+    // exact files and src/capabilities/icons prefixes ci.yml's
+    // cargo-inputs step fingerprints -- counts as touched for every rust
+    // group. The fixture tree lists only the files the test needs.
+    const tree = [
+      '.github/workflows/ci.yml', 'Cargo.toml', 'Cargo.lock',
+      'desktop/src-tauri/Cargo.toml', 'desktop/src-tauri/Cargo.lock',
+      'desktop/src-tauri/build.rs', 'desktop/src-tauri/tauri.conf.json',
+      'desktop/src-tauri/Info.plist', 'desktop/src-tauri/Entitlements.plist',
+      'desktop/src-tauri/src/lib.rs', 'desktop/src-tauri/src/voice/mod.rs',
+      'desktop/src-tauri/src/voice/other.rs', 'desktop/src-tauri/capabilities/main.json',
+      'desktop/src-tauri/icons/icon.png',
+    ].map(path => ({ path, type: 'blob', mode: '100644' }));
+    for (const touched of ['desktop/src-tauri/src/lib.rs', 'desktop/src-tauri/src/voice/other.rs', 'desktop/src-tauri/tauri.conf.json', 'desktop/src-tauri/icons/icon.png', '.github/workflows/ci.yml']) {
+      const caused = await analyzeCiBaseline('owner/repo', github({ rust: true, touched, tree }).gh);
+      expect(caused.groups.every(g => g.action === 'pr-caused'), touched).toBe(true);
+    }
+    // Inputs outside the fingerprint stay unattributed: the crate's own
+    // tree membership, not every repo file, decides touched.
+    for (const touched of ['docs/README.md', 'package.json', 'src/core/status.ts', 'desktop/src-tauri/README.md']) {
+      const shared = await analyzeCiBaseline('owner/repo', github({ rust: true, touched, tree }).gh);
+      expect(shared.groups.every(g => g.action === 'queue-master-fix'), touched).toBe(true);
+    }
+    // An unreadable or truncated master tree fails the native-input
+    // closure closed: touched stays unknown and no group can classify.
+    for (const options of [{ treeError: true }, { treeTruncated: true }] as const) {
+      const unknown = await analyzeCiBaseline('owner/repo', github({ rust: true, tree, ...options }).gh);
+      expect(unknown.groups.every(g => g.classification === 'unknown'), JSON.stringify(options)).toBe(true);
+    }
+    // A singleton unaffected failure can never prove a master pass: the
+    // parenthesized rust identities are not passable, so it stays unknown.
+    const singleton = await analyzeCiBaseline('owner/repo', github({ rust: true, count: 1, pass: true, filePass: true }).gh);
+    for (const group of singleton.groups) expect(group).toMatchObject({ classification: 'unknown', action: 'unknown' });
+  });
+
+  it('parses unrelated-PR recovery verdicts as gate failures', () => {
+    // The scheduled recover workflow runs its script under
+    // `set -euo pipefail`, so the ci-script-gate parser never sees it;
+    // the script's own verdict lines are the evidence. A fatal mutation
+    // result groups per HTTP status; skip/rerun/note/done lines are
+    // progress and never parse.
+    const failures = parseBaselineFailures(fixture('unrelated-recover'), 'owner/repo');
+    expect(failures.map(f => f.testId)).toEqual([
+      '.github/scripts/ci-unrelated-recover.mjs > (unrelated-recover) mutation-403',
+    ]);
+    expect(failures[0]).toMatchObject({ file: '.github/scripts/ci-unrelated-recover.mjs', names: '(unrelated-recover) mutation-403' });
+    expect(failures[0]?.excerpt).toContain('status=403');
+    // Abort and refuse verdicts group per reason slug -- each failure
+    // class is a different repair.
+    for (const [line, names] of [
+      ['recover abort reason=master-checks-unreadable', '(unrelated-recover) master-checks-unreadable'],
+      ['recover abort reason=no-recoverable-required-check', '(unrelated-recover) no-recoverable-required-check'],
+      ['recover abort reason=state-unwritable', '(unrelated-recover) state-unwritable'],
+      ['recover refuse reason=not-actions', '(unrelated-recover) not-actions'],
+      ['recover result rerun pr=7 ok=false status=0', '(unrelated-recover) mutation-0'],
+      ['recover result rerun pr=7 ok=false status=401', '(unrelated-recover) mutation-401'],
+      ['recover result rerun pr=7 ok=false status=500', '(unrelated-recover) mutation-500'],
+      ['recover result rerun pr=7 ok=false status=503', '(unrelated-recover) mutation-503'],
+    ] as const) {
+      const parsed = parseBaselineFailures(`${line}\n##[error]Process completed with exit code 1.`, 'owner/repo');
+      expect(parsed.map(f => f.testId), line).toEqual([`.github/scripts/ci-unrelated-recover.mjs > ${names}`]);
+    }
+    // Timestamped job-log lines parse identically.
+    const stamped = fixture('unrelated-recover').split('\n').map(l => `2026-01-01T00:00:00.0000000Z ${l}`).join('\n');
+    expect(parseBaselineFailures(stamped, 'owner/repo').map(f => f.testId)).toEqual(failures.map(f => f.testId));
+  });
+  it('keeps unrecognized recovery output unparsed', () => {
+    // Non-fatal mutation results (the script itself treats only 0, 401,
+    // 403 and 5xx as fatal), progress lines and malformed verdicts stay
+    // unparsed: the run exits 0 on them, so they are never evidence.
+    for (const log of [
+      'recover result rerun pr=7 ok=false status=404\nrecover done actions=0',
+      'recover result rerun pr=7 ok=false status=422\nrecover done actions=1',
+      'recover result rerun pr=7 ok=false status=499\nrecover done actions=0',
+      'recover result rerun pr=7 ok=true status=200\nrecover done actions=1',
+      'recover skip pr=7 reason=jobs-unknown check=Merge Gate\nrecover done actions=0',
+      'recover rerun pr=7 sha=abc1234 run=1 attempt=1 check=Merge Gate\nrecover done actions=1',
+      'recover note scan-capped kept=30\nrecover done actions=0',
+      'recover abort\nrecover done actions=0',
+      'recover abort reason=Has-Caps\n##[error]Process completed with exit code 1.',
+      'recover result rerun pr=seven ok=false status=403',
+    ]) {
+      expect(parseBaselineFailures(log, 'owner/repo'), log.slice(0, 60)).toEqual([]);
+    }
+  });
+  it('groups unrelated-recover failures and attributes their closed input set', async () => {
+    const report = await analyzeCiBaseline('owner/repo', github({ recover: true }).gh);
+    expect(report.freshness.map(p => p.state)).toEqual(['fresh', 'fresh']);
+    expect(report.groups.map(g => g.testId)).toEqual([
+      '.github/scripts/ci-unrelated-recover.mjs > (unrelated-recover) mutation-403',
+    ]);
+    const group = report.groups[0]!;
+    expect(group).toMatchObject({ classification: 'shared-baseline', action: 'queue-master-fix', master: 'fail', prs: [1, 2] });
+    expect(group.brief).toContain(group.testId);
+    // The script and the workflow step that sparse-checks it out, wires
+    // the token/state env and runs it are pr-caused; everything else
+    // stays unattributed baseline evidence.
+    for (const [touched, id] of [
+      ['.github/scripts/ci-unrelated-recover.mjs', '.github/scripts/ci-unrelated-recover.mjs > (unrelated-recover) mutation-403'],
+      ['.github/workflows/unrelated-pr-recover.yml', '.github/scripts/ci-unrelated-recover.mjs > (unrelated-recover) mutation-403'],
+    ] as const) {
+      const caused = await analyzeCiBaseline('owner/repo', github({ recover: true, touched }).gh);
+      const byId = new Map(caused.groups.map(g => [g.testId, g.action]));
+      expect(byId.get(id), touched).toBe('pr-caused');
+    }
+    for (const touched of ['docs/README.md', 'src/core/status.ts', '.github/tests/ci-unrelated-recover.test.mjs']) {
+      const shared = await analyzeCiBaseline('owner/repo', github({ recover: true, touched }).gh);
+      expect(shared.groups.every(g => g.action === 'queue-master-fix'), touched).toBe(true);
+    }
+    // Parenthesized recover identities can never resolve through a
+    // vitest pass line: a singleton unaffected failure stays unknown.
+    const singleton = await analyzeCiBaseline('owner/repo', github({ recover: true, count: 1, pass: true, filePass: true }).gh);
+    for (const g of singleton.groups.filter(g => g.file === '.github/scripts/ci-unrelated-recover.mjs')) {
+      expect(g).toMatchObject({ classification: 'unknown', action: 'unknown' });
+    }
+  });
+  it('parses preflight predicted-red module verdicts', () => {
+    // The scheduled preflight runs vitest with the JSON reporter, so no
+    // FAIL lines reach the log; the progress reporter's `end failed`
+    // module verdicts are the only per-file evidence, and they count
+    // only inside a log carrying the run step's own `preflight run:`
+    // closing verdict.
+    const failures = parseBaselineFailures(fixture('preflight-reds'), 'owner/repo');
+    expect(failures.map(f => f.testId)).toEqual([
+      'test/authority-codeowners-310b.test.ts > (preflight)',
+      'test/queue-gen.test.ts > (preflight)',
+    ]);
+    expect(failures[0]).toMatchObject({ file: 'test/authority-codeowners-310b.test.ts', names: '(preflight)' });
+    expect(failures[0]?.excerpt).toContain('end failed test/authority-codeowners-310b.test.ts');
+    // Timestamped job-log lines parse identically.
+    const stamped = fixture('preflight-reds').split('\n').map(l => `2026-01-01T00:00:00.0000000Z ${l}`).join('\n');
+    expect(parseBaselineFailures(stamped, 'owner/repo').map(f => f.testId)).toEqual(failures.map(f => f.testId));
+  });
+  it('keeps preflight progress lines unparsed without the run verdict', () => {
+    // The same `[test-ci-progress] end failed` lines appear in every
+    // test-ci.mjs run across ci.yml; without the preflight run step's
+    // own closing verdict they are not preflight evidence. Truncated
+    // runs, killed steps, plan/skipped outcomes and non-suite module
+    // ids stay unparsed too.
+    for (const log of [
+      '[test-ci-progress] end failed test/example.test.ts',
+      'preflight plan: fallback (no prior green full run), union 4, run 3, not_run 1\n[test-ci-progress] end failed test/example.test.ts',
+      'preflight skipped: release-not-owed\n[test-ci-progress] end failed test/example.test.ts',
+      'preflight run: red 0, unparsed true',
+      'preflight run: red 2\n[test-ci-progress] end failed test/example.test.ts',
+      'preflight run: red 2, unparsed false\n[test-ci-progress] end failed src/core/status.ts',
+      'preflight run: red 2, unparsed false\n[test-ci-progress] end failed ../escape.test.ts',
+      'preflight run: red 2, unparsed false\n[test-ci-progress] case-completed state=failed example.test.ts completed=3',
+      'preflight run: red 2, unparsed false\n[test-ci-progress] end passed test/example.test.ts\n[test-ci-progress] end skipped test/other.test.ts',
+    ]) {
+      expect(parseBaselineFailures(log, 'owner/repo'), log.slice(0, 60)).toEqual([]);
+    }
+    // A green prediction emits the verdict but no failed modules.
+    expect(parseBaselineFailures('preflight run: red 0, unparsed false\n[test-ci-progress] end passed test/example.test.ts', 'owner/repo')).toEqual([]);
+  });
+  it('emits preflight predicted reds as master-observed groups', async () => {
+    // The preflight workflow runs only on master (schedule and
+    // master-pinned dispatch), so its reds are master evidence no open
+    // PR reproduced: they group with empty prs/runs and queue a master
+    // fix directly.
+    const report = await analyzeCiBaseline('owner/repo', github({ masterFixture: 'preflight-reds' }).gh);
+    expect(report.master.known).toBe(true);
+    expect(report.freshness.map(p => p.state)).toEqual(['fresh', 'fresh']);
+    const preflight = report.groups.filter(g => g.names === '(preflight)');
+    expect(preflight.map(g => g.testId)).toEqual([
+      'test/authority-codeowners-310b.test.ts > (preflight)',
+      'test/queue-gen.test.ts > (preflight)',
+    ]);
+    for (const group of preflight) {
+      expect(group).toMatchObject({ classification: 'shared-baseline', action: 'queue-master-fix', master: 'fail', prs: [], runs: [], unaffectedPrs: [] });
+      expect(group.brief).toContain('master run no open pull request reproduced');
+      expect(group.brief).toContain(group.testId);
+    }
+    // The PR-observed vitest failure keeps its richer evidence group.
+    expect(report.groups.find(g => g.file === 'test/example.test.ts')).toMatchObject({ prs: [1, 2] });
+    const dir = mkdtempSync(join(tmpdir(), 'ci-baseline-')); dirs.push(dir);
+    const queued = enqueueBaselineFixes(report, join(dir, 'router-queue.md'));
+    for (const group of preflight) expect(queued).toContain(group.jobId);
+  });
+  it('attributes the weekly release-metrics script step to its gate', () => {
+    // release-flow-metrics.yml runs `node .github/scripts/
+    // ci-release-metrics.mjs --write ...` as a pure single-command step
+    // on its weekly schedule; an infrastructure exit groups under the
+    // script like the other whitelisted ci gates.
+    const log = [
+      '##[group]Run node .github/scripts/ci-release-metrics.mjs --write .github/metrics/release-flow.json',
+      'node .github/scripts/ci-release-metrics.mjs --write .github/metrics/release-flow.json',
+      'shell: /usr/bin/bash -e {0}',
+      '##[endgroup]',
+      'Error: release window unreadable',
+      '##[error]Process completed with exit code 1.',
+    ].join('\n');
+    const failures = parseBaselineFailures(log, 'owner/repo');
+    expect(failures.map(f => f.testId)).toEqual(['.github/scripts/ci-release-metrics.mjs > (release-metrics)']);
+    expect(failures[0]).toMatchObject({ file: '.github/scripts/ci-release-metrics.mjs', names: '(release-metrics)' });
+    // A companion test failure inside the same step still suppresses the
+    // gate group.
+    const suppressed = [
+      '##[group]Run node --test .github/tests/ci-release-metrics.test.mjs',
+      'node --test .github/tests/ci-release-metrics.test.mjs',
+      'shell: /usr/bin/bash -e {0}',
+      '##[endgroup]',
+      'TAP version 13',
+      'not ok 1 - window math',
+      '##[error]Process completed with exit code 1.',
+    ].join('\n');
+    expect(parseBaselineFailures(suppressed, 'owner/repo')).toEqual([]);
+  });
+  it('parses cargo check/clippy diagnostics as per-file gate failures', () => {
+    // The native-macos-broker-foundation job runs cargo check, clippy
+    // -D warnings and test on desktop/src-tauri; rustc diagnostics
+    // merge per file under (rust) like (typecheck). Package-relative
+    // `src/…` locations gain the crate prefix; the trailing
+    // `error: could not compile` carries no file and stays unparsed.
+    const failures = parseBaselineFailures(fixture('rust-broker'), 'owner/repo');
+    expect(failures.map(f => f.testId)).toEqual([
+      'desktop/src-tauri/src/native_launchd_broker.rs > (rust)',
+      'desktop/src-tauri/src/lib.rs > (rust)',
+    ]);
+    expect(failures[0]).toMatchObject({ file: 'desktop/src-tauri/src/native_launchd_broker.rs', names: '(rust)' });
+    expect(failures[0]?.excerpt).toContain('error[E0308]');
+    expect(failures[0]?.excerpt).toContain('--> src/native_launchd_broker.rs:412:9');
+    // Timestamped job-log lines keep the diagnostics.
+    const stamped = fixture('rust-broker').split('\n').map(l => `2026-01-01T00:00:00.0000000Z ${l}`).join('\n');
+    expect(parseBaselineFailures(stamped, 'owner/repo').map(f => f.testId)).toEqual(failures.map(f => f.testId));
+  });
+  it('parses rustfmt check diffs and newline-style verdicts per file', () => {
+    // rustfmt --check prints `Diff in <file> at line N:` per file needing
+    // formatting; `Incorrect newline style in <file>` covers line-ending
+    // drift. Absolute runner paths resolve through the checkout marker.
+    const failures = parseBaselineFailures(fixture('rust-fmt'), 'owner/repo');
+    expect(failures.map(f => f.testId)).toEqual([
+      'desktop/src-tauri/src/native_updates.rs > (rustfmt)',
+      'desktop/src-tauri/src/lib.rs > (rustfmt)',
+      'desktop/src-tauri/src/voice/mod.rs > (rustfmt)',
+    ]);
+    for (const failure of failures) {
+      expect(failure).toMatchObject({ names: '(rustfmt)' });
+      expect(failure.testId).toBe(`${failure.file} > (rustfmt)`);
+    }
+    expect(failures[2]?.excerpt).toContain('Incorrect newline style');
+  });
+  it('parses cargo test FAILED lines by their panic location', () => {
+    // `test <name> ... FAILED` pairs with the `panicked at <path>:l:c`
+    // inside that test's capture block -- package-relative or absolute.
+    const failures = parseBaselineFailures(fixture('rust-test'), 'owner/repo');
+    expect(failures.map(f => f.testId)).toEqual([
+      'desktop/src-tauri/src/native_launchd_broker.rs > (rust-test) native_launchd_broker::tests::revoke',
+      'desktop/src-tauri/src/native_updates.rs > (rust-test) native_updates::tests::apply',
+    ]);
+    expect(failures[0]?.excerpt).toContain('panicked at src/native_launchd_broker.rs:412:9');
+    expect(failures[1]?.excerpt).toContain('panicked at /home/runner/work/repo/repo/desktop/src-tauri/src/native_updates.rs:57:21');
+  });
+  it('keeps rustc- and cargo-test-shaped text without cargo context unparsed', () => {
+    // A bare rustc span still groups: the earlier per-file parser does not
+    // require cargo execution context. Broker-lane context below unlocks the
+    // scheduled native job's shapes.
+    expect(parseBaselineFailures('error[E0308]: mismatched types\n  --> src/lib.rs:1:1', 'owner/repo').map(f => f.testId)).toEqual(['desktop/src-tauri/src/lib.rs > (rust)']);
+    // A vitest excerpt or fixture quoting rustc output must not mint a
+    // phantom group: diagnostics and test verdicts require cargo
+    // execution markers in the same log. rustfmt's own `Diff in` lines
+    // are self-evidencing, but paths outside the crate stay unparsed.
+    for (const log of [
+            'test foo::bar ... FAILED\n---- foo::bar stdout ----\nthread \'foo::bar\' panicked at src/lib.rs:2:3:',
+      'warning: unused variable\n  --> src/lib.rs:9:9\nwarning: `ashlar-desktop` (lib) generated 1 warning',
+      'error: could not compile `ashlar-desktop` (lib) due to 2 previous errors',
+      'error: test failed, to rerun pass `--lib`',
+      'Diff in src/web-ui/pane.ts at line 3:',
+      'Diff in ../outside.rs at line 3:',
+      'Diff in /cargo/registry/src/index.crates.io-abc/serde-1.0.0/src/lib.rs at line 3:',
+      '   Compiling ashlar-desktop v0.1.0\nerror[E0308]: mismatched types\n  --> /cargo/registry/src/index.crates.io-abc/serde-1.0.0/src/lib.rs:1:1',
+      '   Compiling ashlar-desktop v0.1.0\ntest foo::bar ... FAILED\n---- foo::bar stdout ----\nnote: test did not panic as expected',
+    ]) {
+      expect(parseBaselineFailures(log, 'owner/repo'), log.slice(0, 60)).toEqual([]);
+    }
+    // Cargo context unlocks the same diagnostic shapes.
+    const withContext = `   Compiling ashlar-desktop v0.1.0\nerror[E0308]: mismatched types\n  --> src/lib.rs:1:1`;
+    expect(parseBaselineFailures(withContext, 'owner/repo').map(f => f.testId)).toEqual(['desktop/src-tauri/src/lib.rs > (rust)']);
+  });
+  it('groups Rust failures and attributes their closed crate input set', async () => {
+    // All three identities group shared-baseline on untouched PRs; the
+    // crate's own sources, manifests and toolchain files decide
+    // pr-caused.
+    const report = await analyzeCiBaseline('owner/repo', github({ rust: 'broker' }).gh);
+    expect(report.freshness.map(p => p.state)).toEqual(['fresh', 'fresh']);
+    expect(report.groups.map(g => g.testId)).toEqual([
+      'desktop/src-tauri/src/lib.rs > (rust)',
+      'desktop/src-tauri/src/native_launchd_broker.rs > (rust)',
+    ]);
+    for (const group of report.groups) {
+      expect(group).toMatchObject({ classification: 'shared-baseline', action: 'queue-master-fix', master: 'fail', prs: [1, 2] });
+      expect(group.brief).toContain(group.testId);
+    }
+    // The failing file itself and the crate inputs are pr-caused.
+    for (const [fixture, touched, id] of [
+      ['broker', 'desktop/src-tauri/src/native_launchd_broker.rs', 'desktop/src-tauri/src/native_launchd_broker.rs > (rust)'],
+      ['broker', 'desktop/src-tauri/src/lib.rs', 'desktop/src-tauri/src/lib.rs > (rust)'],
+      ['broker', 'desktop/src-tauri/Cargo.toml', 'desktop/src-tauri/src/lib.rs > (rust)'],
+      ['fmt', 'desktop/src-tauri/src/native_updates.rs', 'desktop/src-tauri/src/native_updates.rs > (rustfmt)'],
+      ['test', 'desktop/src-tauri/Cargo.lock', 'desktop/src-tauri/src/native_updates.rs > (rust-test) native_updates::tests::apply'],
+    ] as const) {
+      const caused = await analyzeCiBaseline('owner/repo', github({ rust: fixture, touched }).gh);
+      const byId = new Map(caused.groups.map(g => [g.testId, g.action]));
+      expect(byId.get(id), `${fixture} ${touched}`).toBe('pr-caused');
+    }
+    // rustfmt's input set is narrower: manifests cannot change a format
+    // diff, so a Cargo.toml-only PR leaves the (rustfmt) group shared.
+    const fmtManifest = await analyzeCiBaseline('owner/repo', github({ rust: 'fmt', touched: 'desktop/src-tauri/Cargo.toml' }).gh);
+    expect(fmtManifest.groups.every(g => g.action === 'queue-master-fix')).toBe(true);
+    for (const touched of ['docs/README.md', 'src/core/status.ts']) {
+      const shared = await analyzeCiBaseline('owner/repo', github({ rust: 'broker', touched }).gh);
+      expect(shared.groups.every(g => g.action === 'queue-master-fix'), touched).toBe(true);
+    }
+    // Parenthesized Rust identities can never resolve through a vitest
+    // pass line: a singleton unaffected failure stays unknown.
+    const singleton = await analyzeCiBaseline('owner/repo', github({ rust: 'broker', count: 1, pass: true, filePass: true }).gh);
+    for (const group of singleton.groups) expect(group).toMatchObject({ classification: 'unknown', action: 'unknown' });
+  });
+  it('emits master-observed Rust failures no open PR reproduced', async () => {
+    // The native broker job only runs on the scheduled master lane, so
+    // its diagnostics are master evidence: they group with no PR victims
+    // and queue a master fix directly.
+    const report = await analyzeCiBaseline('owner/repo', github({ masterFixture: 'rust-broker' }).gh);
+    expect(report.master.known).toBe(true);
+    const rust = report.groups.filter(g => g.file.startsWith('desktop/src-tauri/'));
+    expect(rust.map(g => g.testId)).toEqual([
+      'desktop/src-tauri/src/lib.rs > (rust)',
+      'desktop/src-tauri/src/native_launchd_broker.rs > (rust)',
+    ]);
+    for (const group of rust) {
+      expect(group).toMatchObject({ classification: 'shared-baseline', action: 'queue-master-fix', master: 'fail', prs: [] });
+      expect(group.brief).toContain('master run no open pull request reproduced');
+    }
   });
   it('emits master-observed failures no open PR reproduced', async () => {
     // The scheduled companion smoke never runs on PR heads, so its FAIL

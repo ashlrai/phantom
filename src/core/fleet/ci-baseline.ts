@@ -697,6 +697,32 @@ const STATIC_FAILURE_INPUTS: Record<string, readonly string[]> = {
   // metrics script outside ci.yml; its step definition is likewise a
   // direct input alongside the script's import closure.
   '.github/scripts/ci-release-metrics.mjs': ['.github/workflows/release-flow-metrics.yml'],
+  // ci-fast-run's affected-test step spawns scripts/test-ci.mjs (and
+  // node --test for plan.node shards) against a plan ci-fast-select
+  // wrote: a crash in the orchestrator, the plan producer, the spawned
+  // wrapper or the vitest config/setup surface it executes under all
+  // prints the same unnamed step marker, so the closed input list
+  // enumerates that whole runtime contract rather than the import
+  // closure alone.
+  '.github/scripts/ci-fast-run.mjs': [
+    '.github/workflows/ci.yml',
+    '.github/scripts/ci-fast-select.mjs',
+    'scripts/test-ci.mjs',
+    'src/core/run/tool-path.ts',
+    'scripts/vitest-progress-reporter.mjs',
+    'vitest.config.ts',
+    'vitest.config.web.ts',
+    'vitest.config.mock-compat.ts',
+    'src/web-ui/test/setup.ts',
+    'test/setup/home.ts',
+    'test/setup/home-isolation-guard.ts',
+    'test/config/realio-lane-membership.mjs',
+    'test/config/serial-cpu-lane-membership.mjs',
+    'test/config/weighted-sequencer.mjs',
+    'package.json',
+    'package-lock.json',
+    'tsconfig.json',
+  ],
   // unrelated-pr-recover.yml's "Test and recover" step likewise runs
   // outside ci.yml on the */20 schedule and dispatch; its step
   // definition is a direct input alongside the script's import closure
@@ -1508,8 +1534,11 @@ const SECRET_GATE_INPUTS: Record<string, readonly string[]> = {
 // never resolve through a vitest pass line: shared-baseline, pr-caused
 // or unknown -- never probable-flake. Scripts whose pure steps only
 // appear in jobs the analyzer's evidence never sees (macOS/Windows
-// lanes, release pipelines outside the master run queries,
-// merge-group-only attribution) are deliberately not listed.
+// lanes other than the os_sensitive fast lanes, release pipelines
+// outside the master run queries, merge-group-only attribution) are
+// deliberately not listed. The os_sensitive fast lanes emit
+// checkout-pinned job logs on pull requests, so their pure steps are
+// listed too.
 const CI_SCRIPT_GATE_MAX = 8;
 const CI_SCRIPT_GATES: Record<string, string> = {
   'ci-fetch-range.mjs': '(fetch-range)',
@@ -1544,6 +1573,18 @@ const CI_SCRIPT_GATES: Record<string, string> = {
   // metrics pass marks masterKnown false and leaves every open PR
   // freshness-unknown until the next weekly run.
   'ci-release-metrics.mjs': '(release-metrics)',
+  // ci-fast-run orchestrates the affected-test shards. On the
+  // fast-windows and fast-macos lanes its step is a pure single-script
+  // run, and a plan-file read/parse failure, spawn error or child exit
+  // that prints no vitest FAIL, TAP `not ok` or [test-ci] verdict
+  // leaves only the step marker. The ubuntu fast-gate invokes it inside
+  // a mixed verify/run/write step, which stays unattributed, and a
+  // companion test failure still suppresses the group.
+  // The preflight-fixer script is deliberately absent: its report step
+  // exits 1 by design whenever predicted reds exist, so gate attribution
+  // would emit a phantom script group beside the real per-file red groups.
+  // Its reds parse through the progress-reporter shape below instead.
+  'ci-fast-run.mjs': '(fast-run)',
   // unrelated-pr-recover.yml's "Test and recover" step pairs a
   // `node --test` companion with `node .github/scripts/ci-unrelated-
   // recover.mjs` behind a `set -euo pipefail` preamble on the */20
@@ -2690,6 +2731,132 @@ function parseCompanionSmokeFailures(log: string): Failure[] {
   return out.length === declaredFail ? out : [];
 }
 
+// The scheduled unrelated-pr-recover workflow
+// (.github/workflows/unrelated-pr-recover.yml, cron */20) sparse-checks
+// out the recovery script and its test, then runs them under
+// `set -euo pipefail` in one step -- a shape the ci-script-gate parser
+// disqualifies on sight. When the script itself fails it prints its own
+// verdict lines and exits nonzero: `recover abort reason=<slug>` or
+// `recover refuse reason=<slug>` for unreadable state, rules, pulls or
+// master checks (exit 1/2), and `recover result <kind> pr=<n>
+// ok=false status=<s>` for a failed gh mutation, fatal only on status 0
+// (transport), 401, 403 or any 5xx -- the same fatal set the script
+// itself applies; 404 and 422 results are logged but never fail the
+// run, and `recover skip`/`rerun`/`note`/`done` lines are progress, not
+// verdicts. Each reason or fatal status groups under the script as
+// `.github/scripts/ci-unrelated-recover.mjs > (unrelated-recover)
+// <slug>` / `> (unrelated-recover) mutation-<status>`: the slug is the
+// unit a master fix restores (an unreadable-rules abort and a 403
+// mutation need different repairs), and the reason vocabulary is the
+// script's own closed set, so the row shape -- not an enum -- decides
+// what parses. Without these shapes a red recovery run leaves every
+// open PR unknown and queues nothing. Like the other non-test
+// identities these groups can never resolve through a vitest pass
+// line: shared-baseline, pr-caused or unknown -- never probable-flake.
+const UNRELATED_RECOVER_FILE = '.github/scripts/ci-unrelated-recover.mjs';
+const UNRELATED_RECOVER_PREFIX = '(unrelated-recover)';
+const UNRELATED_RECOVER_MAX = 16;
+const RECOVER_ABORT = /^recover (?:abort|refuse) reason=([a-z0-9][a-z0-9-]{0,62})$/;
+const RECOVER_RESULT = /^recover result \S+ pr=\d+ ok=false status=(\d{1,3})$/;
+
+// Two scheduled ops workflows run a repo script on master tips whose
+// failure output no earlier parser owns.
+// unrelated-pr-recover.yml (.github/scripts/ci-unrelated-recover.mjs,
+// every twenty minutes plus dispatch) aborts through `recover
+// abort|refuse reason=<code>` lines, reports per-action `recover result
+// ... ok=false status=<n>` rows and exits nonzero on a fatal mutation;
+// release-flow-metrics.yml (.github/scripts/ci-release-metrics.mjs
+// --write ..., weekly plus dispatch) catches its error and writes only
+// `error.message` to stderr before exit 1. Both steps' distinctive
+// evidence is the runner's `##[error]Process completed with exit code`
+// marker: no vitest FAIL, TAP `not ok`, tsc diagnostic or report shape
+// names the step, so a red run parsed zero failures, marked masterKnown
+// false on every tip it shared a head with -- hours to days while
+// master sits quiet -- and queued no fix for the broken script itself.
+// The same `##[group]Run` step tracking as the helper gates applies: a
+// step qualifies only when every script line is a `set -<flags>` shell
+// builtin, a `node --test` companion or exactly one whitelisted
+// `.github/scripts/` invocation, and a companion `not ok`/FAIL line
+// suppresses the group because the TAP parser already owns that
+// evidence. Each failure groups under the script as
+// `.github/scripts/ci-unrelated-recover.mjs > (unrelated-pr-recover)`
+// or `.github/scripts/ci-release-metrics.mjs > (release-flow-metrics)`;
+// like the other non-test identities these can never resolve through a
+// vitest pass line: shared-baseline, pr-caused or unknown -- never
+// probable-flake.
+const OPS_RECOVER_FILE = '.github/scripts/ci-unrelated-recover.mjs';
+function parseUnrelatedRecoverFailures(log: string): Failure[] {
+  // Cancelled steps are not verdicts. A real abort or fatal mutation
+  // shares the runner's exit-code marker.
+  if (!/##\[error\]Process completed with exit code \d+\./.test(log)) return [];
+  const out: Failure[] = [];
+  const seen = new Set<string>();
+  for (const line of lines(log)) {
+    if (out.length >= UNRELATED_RECOVER_MAX) break;
+    const abort = RECOVER_ABORT.exec(line);
+    const result = abort === null ? RECOVER_RESULT.exec(line) : null;
+    let names: string | null = null;
+    if (abort !== null) {
+      names = `${UNRELATED_RECOVER_PREFIX} ${abort[1]!}`;
+    } else if (result !== null) {
+      const status = Number(result[1]);
+      if (!(status === 0 || status === 401 || status === 403 || status >= 500)) continue;
+      names = `${UNRELATED_RECOVER_PREFIX} mutation-${status}`;
+    }
+    if (names === null || seen.has(names)) continue;
+    seen.add(names);
+    out.push({ file: UNRELATED_RECOVER_FILE, names, testId: `${UNRELATED_RECOVER_FILE} > ${names}`, excerpt: clean(line) });
+  }
+  return out;
+}
+
+// The scheduled preflight-fixer workflow
+// (.github/workflows/preflight-fixer.yml, cron 37 5,11,17,23) runs the
+// predicted-reds subset through `node .github/scripts/preflight-fixer.mjs
+// run`, which spawns scripts/test-ci.mjs with `--reporter=json
+// --outputFile` -- deliberately NOT the default reporter, so no vitest
+// FAIL lines reach the log. The only per-module failure evidence is the
+// private progress reporter's stderr verdict:
+//   [test-ci-progress] end failed test/<file>.test.ts
+// emitted once per module whose state ended 'failed' (a case failure
+// or a suite-load failure -- the reporter cannot tell them apart, so
+// both group at module granularity). The same progress lines appear in
+// every test-ci.mjs run across ci.yml, so they count only inside a log
+// carrying the run step's own closing verdict `preflight run: red <n>,
+// unparsed <bool>` -- printed after the spawned runs finish, it proves
+// this is a completed preflight prediction, and a truncated or killed
+// run without it stays unparsed. Each failed module groups as
+// `<file> > (preflight)`: a real suite red observed on master, so the
+// dependency set is the ordinary vitest one -- the file's import
+// closure plus the harness ambient set -- and like other parenthesized
+// identities it can never resolve through a vitest pass line:
+// shared-baseline, pr-caused or unknown -- never probable-flake. The
+// `case-completed state=failed <basename>` lines carry only a basename
+// and stay unparsed, as do `preflight plan:`/`preflight skipped:`/
+// `preflight base:` lines (selection evidence, not failure verdicts)
+// and the report step's `create`/`comment` issue actions.
+const PREFLIGHT_NAMES = '(preflight)';
+const PREFLIGHT_MAX = 32;
+const PREFLIGHT_RUN_VERDICT = /^preflight run: red \d+, unparsed (?:true|false)$/;
+const PREFLIGHT_MODULE_FAILED = /^\[test-ci-progress\] end failed ((?:test|src\/web-ui)\/[^\s>]+\.test\.[cm]?[jt]sx?)$/;
+
+function parsePreflightFailures(log: string): Failure[] {
+  const output = lines(log);
+  if (!output.some(line => PREFLIGHT_RUN_VERDICT.test(line))) return [];
+  const out: Failure[] = [];
+  const seen = new Set<string>();
+  for (const line of output) {
+    if (out.length >= PREFLIGHT_MAX) break;
+    const match = PREFLIGHT_MODULE_FAILED.exec(line);
+    if (match === null) continue;
+    const file = match[1]!;
+    if (posix.normalize(file) !== file || file.includes('..') || posix.isAbsolute(file) || seen.has(file)) continue;
+    seen.add(file);
+    out.push({ file, names: PREFLIGHT_NAMES, testId: `${file} > ${PREFLIGHT_NAMES}`, excerpt: clean(line) });
+  }
+  return out;
+}
+
 // The spawned Vitest run's direct repo inputs, shared by both runner
 // identities: the config that collects and times the suites, the
 // mock-compat config and setup files it loads, the lane-membership and
@@ -2712,6 +2879,120 @@ const TEST_RUNNER_INPUTS: Record<string, readonly string[]> = {
   [TEST_CI_SHARDED_NAMES]: [TEST_CI_SHARDED_FILE, 'scripts/test-shard-plan.mjs', 'scripts/test-ci.mjs', 'test/helpers/test-durations.json', ...TEST_RUNNER_COMMON_INPUTS],
 };
 
+// The docs lane's "Run tests that read Markdown" step pipes
+// .github/scripts/select-docs-markdown-tests.mjs through mapfile, refuses
+// an empty selection with the guard's own "no Markdown-reading tests
+// found" line and only then runs `npm run test:ci` on the survivors:
+//   mapfile -t files < <(node .github/scripts/select-docs-markdown-tests.mjs)
+//   if [ "${#files[@]}" -eq 0 ]; then echo "no Markdown-reading tests found" >&2; exit 1; fi
+//   npm run test:ci -- "${files[@]}"
+// A selector that exits nonzero -- zero Markdown readers after a test
+// rename, or a crash reading test/ -- leaves stdout empty, so the guard
+// fires and the step fails before vitest runs: the marker line plus the
+// runner's exit-code marker are the only evidence, no FAIL, TAP `not ok`,
+// tsc or report shape names it, and every docs-lane PR would read unknown
+// with no master fix queued. A step qualifies only when every script line
+// is one of the three pipeline lines and all three appear (the first
+// line repeats in the group header and the body); mixed bash,
+// other helpers, uses: actions and companion node --test steps stay
+// unattributed. The group additionally requires the selector's own
+// marker line, so a test:ci infrastructure exit that prints no vitest or
+// watchdog shape stays unknown, and a vitest FAIL, suite FAIL, TAP
+// `not ok` or test-runner verdict in the step's output -- the selected
+// tests' or runner's own verdict -- suppresses it. Each failure groups
+// under `.github/scripts/select-docs-markdown-tests.mjs >
+// (docs-markdown-tests)`: the script, the workflow step and the test
+// tree it scans are the unit a master fix restores. The script reads
+// test/*.test.ts and test/helpers/*.ts as data, so no import closure
+// reaches its real inputs and the closed input list names the script and
+// ci.yml; a PR that removes the last Markdown-reading test classifies
+// unknown rather than guessing. Like the other non-test identities these
+// groups can never resolve through a vitest pass line: shared-baseline,
+// pr-caused or unknown -- never probable-flake.
+const DOCS_MD_SELECTOR_FILE = '.github/scripts/select-docs-markdown-tests.mjs';
+const DOCS_MD_SELECTOR_NAMES = '(docs-markdown-tests)';
+const DOCS_MD_SELECTOR_MAX = 8;
+const DOCS_MD_MAPFILE = 'mapfile -t files < <(node .github/scripts/select-docs-markdown-tests.mjs)';
+const DOCS_MD_SELECTOR_LINES = new Set([
+  DOCS_MD_MAPFILE,
+  'if [ "${#files[@]}" -eq 0 ]; then echo "no Markdown-reading tests found" >&2; exit 1; fi',
+  'npm run test:ci -- "${files[@]}"',
+]);
+const DOCS_MD_SELECTOR_MARKER = /^no Markdown-reading tests found$/;
+
+function parseDocsMarkdownSelectorFailures(log: string): Failure[] {
+  const out: Failure[] = [];
+  // idle: no step context. script: collecting a Run block's script lines.
+  // meta: past the shell:/env: marker inside the block. output: scanning a
+  // step's output for the selector's own marker and failure shapes an
+  // earlier parser already owns.
+  let phase: 'idle' | 'script' | 'meta' | 'output' = 'idle';
+  let disqualified = false;
+  const seen = new Set<string>();
+  let selector = false;
+  let marker = false;
+  let suppressed = false;
+  const recent: string[] = [];
+  const reset = () => {
+    phase = 'idle'; disqualified = false; seen.clear();
+    selector = false; marker = false; suppressed = false; recent.length = 0;
+  };
+  const noteScriptLine = (line: string) => {
+    if (line === '' || CI_STEP_NODE_TEST.test(line)) return;
+    if (!DOCS_MD_SELECTOR_LINES.has(line)) { disqualified = true; return; }
+    seen.add(line);
+  };
+  // The step is the selector pipeline only when every script line is one
+  // of the three and all three appear: the mapfile read, the empty-array
+  // guard and the test:ci invocation.
+  const resolveSelector = () => { selector = !disqualified && seen.size === DOCS_MD_SELECTOR_LINES.size; };
+  for (const line of lines(log)) {
+    if (out.length >= DOCS_MD_SELECTOR_MAX) break;
+    if (line.startsWith('##[group]')) {
+      // Any group boundary ends the current step: a new Run block starts
+      // script collection, anything else leaves the step unattributed.
+      reset();
+      const run = CI_STEP_GROUP.exec(line);
+      if (run !== null) {
+        phase = 'script';
+        if (run[1] !== undefined && run[1] !== '') noteScriptLine(run[1]);
+      }
+      continue;
+    }
+    if (phase === 'script') {
+      if (CI_STEP_END.test(line)) {
+        resolveSelector();
+        phase = 'output';
+        continue;
+      }
+      if (CI_STEP_META.test(line)) { phase = 'meta'; continue; }
+      noteScriptLine(line);
+      continue;
+    }
+    if (phase === 'meta') {
+      if (CI_STEP_END.test(line)) {
+        resolveSelector();
+        phase = 'output';
+      }
+      continue;
+    }
+    if (phase === 'output') {
+      if (CI_STEP_FAILED.test(line)) {
+        if (selector && marker && !suppressed) {
+          const excerpt = recent.length > 0 ? recent.join('\n') : line;
+          out.push({ file: DOCS_MD_SELECTOR_FILE, names: DOCS_MD_SELECTOR_NAMES, testId: `${DOCS_MD_SELECTOR_FILE} > ${DOCS_MD_SELECTOR_NAMES}`, excerpt: clean(excerpt) });
+        }
+        reset();
+        continue;
+      }
+      if (DOCS_MD_SELECTOR_MARKER.test(line)) marker = true;
+      if (FAIL_LINE.test(line) || SUITE_FAIL_LINE.test(line) || /^not ok\b/.test(line) || TEST_CI_VERDICT.test(line) || TEST_CI_SHARDED_VERDICT.test(line)) suppressed = true;
+      if (line !== '') { recent.push(line); if (recent.length > 4) recent.shift(); }
+    }
+  }
+  return out;
+}
+
 // The companion-smoke gate's failure file is the smoke script itself.
 // Its checks exercise published companions plus the ref's built
 // dist/core/integrations/locus.js -- a measured graph with no
@@ -2720,6 +3001,488 @@ const TEST_RUNNER_INPUTS: Record<string, readonly string[]> = {
 // the script and the workflow step that invokes it.
 const COMPANION_SMOKE_INPUTS: Record<string, readonly string[]> = {
   [COMPANION_SMOKE_FILE]: [COMPANION_SMOKE_FILE, '.github/workflows/companion-smoke.yml'],
+};
+
+const DOCS_MD_SELECTOR_INPUTS: Record<string, readonly string[]> = {
+  [DOCS_MD_SELECTOR_NAMES]: [DOCS_MD_SELECTOR_FILE, '.github/workflows/ci.yml'],
+};
+
+// The native-macos-broker-foundation job (rustfmt --check, cargo check,
+// cargo clippy --lib --locked -- -D warnings, cargo test --lib --locked)
+// and the release-build job's cargo/tauri compile print three toolchain
+// shapes no other parser reads, so a red master in the Rust broker used
+// to mark every open PR unknown and queue no fix.
+//
+// rustc and clippy emit `error[EXXXX]:`/`error:` headers at column 0;
+// each diagnostic's primary span is a `--> <path>:<line>:<col>` line
+// whose path is relative to the crate root (desktop/src-tauri). Only
+// error-level diagnostics group: `cargo clippy -D warnings` renders
+// denied lints as `error:` while plain `warning:` output never fails
+// the step, matching the eslint parser's errors-only rule. cargo test
+// runtime failures print `thread '<test>' panicked at
+// <path>:<line>:<col>:` — with `-- --nocapture` the panic streams live
+// with no `---- stdout ----` wrapper, so the thread name is correlated
+// against the run's `test <name> ... FAILED` lines and a
+// `test result: FAILED` verdict is required before any panic counts;
+// a caught panic inside a passing test can never mint a group. rustfmt
+// --check prints `Diff in <path> at line <n>:` per unformatted file,
+// the argv path already repo-relative. Registry and sysroot paths are
+// absolute or ~-rooted and never match the crate-relative shapes, so
+// dependency diagnostics stay unparsed rather than guessed. Like the
+// other non-test identities these group per file under parenthesized
+// names and can never resolve through a vitest pass line:
+// shared-baseline, pr-caused or unknown -- never probable-flake.
+const RUST_NAMES = '(rust)';
+const RUST_TEST_NAMES = '(rust-test)';
+const RUSTFMT_NAMES = '(rustfmt)';
+const RUST_MAX = 100;
+const RUST_CRATE_ROOT = 'desktop/src-tauri';
+const RUST_HEADER = /^(error|warning)(?:\[[^\]]+\])?:\s+\S/;
+const RUST_SPAN = /^-->\s+(\S+?):(\d+):(\d+)$/;
+const RUST_TEST_FAILED = /^test\s+(\S+)\s+\.\.\.\s+FAILED\s*$/;
+const RUST_TEST_VERDICT = /^test result: FAILED/;
+const RUST_PANIC = /^thread '([^']+)'\s+panicked at\s+(?:'[^'\n]*',\s*)?(\S+?):(\d+):(\d+)/;
+const RUSTFMT_DIFF = /^Diff in\s+(.+?)\s+at line\s+\d+:/;
+// Crate-relative shapes rustc/cargo print for this package's own files:
+// src/**, tests/**, benches/**, examples/**, build.rs or a bare *.rs at
+// the package root. Dependency and sysroot paths never match.
+const RUST_CRATE_REL = /^(?:src\/|tests?\/|benches\/|examples?\/|build\.rs$|[^/]+\.rs$)/;
+
+// Map a printed path to its repo-relative .rs file, or null. Accepts
+// crate-relative paths (prefixed with the crate root), paths already
+// repo-relative under the crate root (rustfmt echoes its argv), and
+// absolute runner paths resolved through the same `/<repo>/<repo>/`
+// checkout marker as TAP locations and lint headers.
+function rustRepoFile(path: string, repo: string | undefined): string | null {
+  let rel = path.replace(/\\/g, '/');
+  if (rel.startsWith('/')) {
+    const repoName = repo?.split('/')[1];
+    if (repoName === undefined) return null;
+    const marker = `/${repoName}/${repoName}/`;
+    const at = rel.indexOf(marker);
+    if (at < 0) return null;
+    rel = rel.slice(at + marker.length);
+  }
+  if (rel.startsWith(`${RUST_CRATE_ROOT}/`)) {
+    // Already repo-relative.
+  } else if (rel.startsWith('/') || rel.startsWith('~') || rel.startsWith('<')) {
+    return null;
+  } else {
+    if (!RUST_CRATE_REL.test(rel)) return null;
+    rel = `${RUST_CRATE_ROOT}/${rel}`;
+  }
+  if (!rel.endsWith('.rs')) return null;
+  if (posix.normalize(rel) !== rel || rel.includes('..') || posix.isAbsolute(rel)) return null;
+  return rel;
+}
+
+// The `native-macos-broker-foundation` job on the six-hourly master
+// schedule (and workflow_dispatch) runs the desktop/src-tauri crate
+// through four steps -- `rustfmt --edition 2021 --check` on the crate's
+// entry files (which follows `mod` declarations into every reachable
+// module), `cargo check --lib --locked`, `cargo clippy --lib --locked
+// -- -D warnings` and `cargo test --lib --locked -- --nocapture`. None
+// of their failure output carries a vitest, typecheck, TAP, lint or
+// report shape, so a red run used to mark masterKnown false and leave
+// every open PR unknown with no fix queued. Three identities cover the
+// step outputs:
+//
+//   - `(rustfmt)` per file: rustfmt's check mode prints
+//     `Diff in <path> at line <N>:` per file needing formatting, or
+//     `Incorrect newline style in <path>` when only line endings
+//     differ. The path is the one rustfmt was invoked with or the
+//     mod-resolved module path -- repo-relative here because the step
+//     runs from the checkout root.
+//   - `(rust)` per file: rustc diagnostics under `error[EXXXX]:` or
+//     `error:` headers with a `--> <path>:<line>:<col>` location,
+//     merged per file like `(typecheck)`. Clippy's `-D warnings` run
+//     promotes its lints to `error:` headers, so lint breaks parse the
+//     same way; plain `warning:` diagnostics never fail a step and
+//     stay unparsed. Location-less cargo errors (`could not compile`,
+//     `aborting due to previous error`, `test failed`, linker
+//     failures) carry no file and stay unparsed -- the per-file
+//     diagnostics beside them still group.
+//   - `(rust-test) <name>` per test: cargo's `test <name> ... FAILED`
+//     lines grouped by the `panicked at <path>:<line>:<col>` location
+//     inside that test's `---- <name> stdout|stderr ----` capture
+//     block. A FAILED test with no recorded panic location (process
+//     abort, did-not-panic expectation) stays unparsed rather than
+//     guessed at a file.
+//
+// Paths resolve three ways: package-relative (`src/lib.rs`, `build.rs`
+// -- cargo prints rustc locations relative to the package root even
+// though the step invokes it from the checkout root with
+// --manifest-path, so `src/…` means `desktop/src-tauri/src/…`), already
+// repo-relative (`desktop/src-tauri/…`), or absolute through the same
+// `/<work>/<repo>/<repo>/` Actions checkout marker as TAP and lint
+// headers. Only `.rs` files under `desktop/src-tauri/` outside
+// `target/` count: that is the only crate this job compiles, generated
+// build-script output has no PR owner, and registry/toolchain paths
+// (`/cargo/registry/…`, `/rustc/…`) never resolve to repo files.
+//
+// rustc and test evidence additionally requires cargo execution
+// context in the same log -- a `##[group]Run` step echo naming
+// cargo/rustc/rustfmt, cargo's own progress words (Compiling,
+// Checking, Fresh-free Downloading/Downloaded/Updating/Adding/
+// Locking/Blocking), `error: could not compile`, `test result:` or
+// `running N tests` -- so a vitest excerpt or fixture quoting
+// rustc-shaped text cannot mint a phantom group. rustfmt's own lines
+// are self-evidencing and need no extra gate.
+//
+// Like the other parenthesized gate identities these can never resolve
+// through a vitest pass line: shared-baseline, pr-caused or unknown --
+// never probable-flake.
+const RUST_BROKER_MAX = 64;
+const RUST_BROKER_ERROR_HEADER = /^error(?:\[[A-Z0-9]+\])?:\s+\S/;
+const RUST_BROKER_LOCATION = /^-->\s*([^\s:]+):(\d+):(\d+)/;
+const RUST_BROKER_FMT_DIFF = /^Diff in (\S+) at line \d+:$/;
+const RUST_BROKER_FMT_DIFF_AT = /^Diff at (\S+):\d+:$/;
+const RUST_BROKER_FMT_NEWLINE = /^Incorrect newline style in (\S+)$/;
+const RUST_BROKER_TEST_FAILED = /^test\s+(\S+)\s+\.\.\.\s+FAILED\s*$/;
+const RUST_BROKER_TEST_BLOCK = /^----\s+(\S+)\s+(?:stdout|stderr)\s+----\s*$/;
+const RUST_BROKER_TEST_BLOCK_END = /^(?:failures:|test result:|----\s|##\[)/;
+const RUST_BROKER_TEST_PANIC = /panicked at\s+([^\s:]+):(\d+):(\d+)/;
+const RUST_BROKER_CARGO_CONTEXT = /^(?:##\[group\]Run\b.*\b(?:cargo|rustc|rustfmt)\b|(?:Compiling|Checking|Downloading|Downloaded|Updating|Adding|Locking|Blocking)\s+\S|error: could not compile |test result: |running \d+ tests?$|Doc-tests )/;
+
+// Resolve one rustc/rustfmt path to a repo-relative .rs file, or null.
+// Package-relative spellings (`src/…`, `build.rs`) gain the
+// desktop/src-tauri prefix cargo compiles from; absolute runner paths
+// resolve through the doubled repo-name checkout marker; anything else
+// -- escapes, non-.rs files, paths outside the crate, and generated
+// code under target/ (build-script output no PR file can own) -- stays
+// unparsed.
+function rustBrokerFile(raw: string, repo: string | undefined): string | null {
+  let path = raw.trim().replace(/\\/g, '/');
+  if (path.startsWith('file://')) path = path.slice('file://'.length);
+  if (path.startsWith('/')) {
+    const repoName = repo?.split('/')[1];
+    if (repoName === undefined) return null;
+    const marker = `/${repoName}/${repoName}/`;
+    const at = path.indexOf(marker);
+    if (at < 0) return null;
+    path = path.slice(at + marker.length);
+  } else if (!path.startsWith('desktop/src-tauri/')) {
+    path = `desktop/src-tauri/${path}`;
+  }
+  if (!path.startsWith('desktop/src-tauri/') || path.startsWith('desktop/src-tauri/target/') || !path.endsWith('.rs')) return null;
+  if (posix.normalize(path) !== path || path.includes('..') || posix.isAbsolute(path)) return null;
+  return path;
+}
+
+function parseRustBrokerFailures(log: string, repo?: string): Failure[] {
+  const output = lines(log);
+  const cargoContext = output.some(line => RUST_BROKER_CARGO_CONTEXT.test(line));
+  const out: Failure[] = [];
+
+  // rustfmt --check: one `Diff in <file> at line N:` (newer builds
+  // print `Diff at <file>:<N>:`) or `Incorrect newline style in <file>`
+  // header per file needing formatting; merge repeats per file like
+  // the typecheck map.
+  const rustfmt = new Map<string, string[]>();
+  for (const line of output) {
+    const diff = RUST_BROKER_FMT_DIFF.exec(line) ?? RUST_BROKER_FMT_DIFF_AT.exec(line);
+    const newline = diff === null ? RUST_BROKER_FMT_NEWLINE.exec(line) : null;
+    const raw = diff?.[1] ?? newline?.[1];
+    if (raw === undefined) continue;
+    const file = rustBrokerFile(raw, repo);
+    if (file === null) continue;
+    let parts = rustfmt.get(file);
+    if (parts === undefined) {
+      if (rustfmt.size >= RUST_BROKER_MAX) continue;
+      parts = [];
+      rustfmt.set(file, parts);
+    }
+    if (parts.length < 8) parts.push(line);
+  }
+  for (const [file, parts] of rustfmt) {
+    out.push({ file, names: '(rustfmt)', testId: `${file} > (rustfmt)`, excerpt: clean(parts.join('\n')) });
+  }
+
+  if (!cargoContext) return out;
+
+  // rustc/clippy diagnostics: `error[EXXXX]:`/`error:` headers own the
+  // following `--> path:line:col` location (within a few lines, before
+  // the next error header). All diagnostics for one file merge into a
+  // single `(rust)` failure, the `(typecheck)` convention.
+  const rustc = new Map<string, string[]>();
+  for (let i = 0; i < output.length; i++) {
+    const line = output[i]!;
+    if (!RUST_BROKER_ERROR_HEADER.test(line)) continue;
+    let located: { file: string; header: string; location: string } | null = null;
+    for (let j = i + 1; j < output.length && j <= i + 6; j++) {
+      const next = output[j]!;
+      if (RUST_BROKER_ERROR_HEADER.test(next) || next.startsWith('##[')) break;
+      const loc = RUST_BROKER_LOCATION.exec(next);
+      if (loc === null) continue;
+      const file = rustBrokerFile(loc[1]!, repo);
+      if (file !== null) located = { file, header: line, location: next };
+      break;
+    }
+    if (located === null) continue;
+    let parts = rustc.get(located.file);
+    if (parts === undefined) {
+      if (rustc.size >= RUST_BROKER_MAX) continue;
+      parts = [];
+      rustc.set(located.file, parts);
+    }
+    if (parts.length < 16) parts.push(located.header, located.location);
+  }
+  for (const [file, parts] of rustc) {
+    out.push({ file, names: '(rust)', testId: `${file} > (rust)`, excerpt: clean(parts.join('\n')) });
+  }
+
+  // cargo test: `test <name> ... FAILED` lines pair with the
+  // `panicked at <path>:line:col` inside that test's capture block.
+  const failed = new Map<string, { line: string; panic: string | null; file: string | null }>();
+  let block: string | null = null;
+  for (const line of output) {
+    const mark = RUST_BROKER_TEST_FAILED.exec(line);
+    if (mark !== null) {
+      if (failed.size < RUST_BROKER_MAX && !failed.has(mark[1]!)) failed.set(mark[1]!, { line, panic: null, file: null });
+      continue;
+    }
+    const head = RUST_BROKER_TEST_BLOCK.exec(line);
+    if (head !== null) { block = head[1]!; continue; }
+    if (RUST_BROKER_TEST_BLOCK_END.test(line)) { block = null; continue; }
+    if (block === null || !failed.has(block)) continue;
+    const panic = RUST_BROKER_TEST_PANIC.exec(line);
+    if (panic === null) continue;
+    const entry = failed.get(block)!;
+    if (entry.file === null) {
+      entry.file = rustBrokerFile(panic[1]!, repo);
+      entry.panic = line;
+    }
+  }
+  for (const [name, entry] of failed) {
+    if (entry.file === null) continue;
+    const names = `(rust-test) ${name}`;
+    const excerpt = entry.panic === null ? entry.line : `${entry.line}\n${entry.panic}`;
+    out.push({ file: entry.file, names, testId: `${entry.file} > ${names}`, excerpt: clean(excerpt) });
+  }
+  return out;
+}
+
+
+// The native broker crate's tracked source set -- every .rs file under
+// desktop/src-tauri/src/ (the four rustfmt entry points plus every
+// module they reach, including voice/). rustc compiles the crate as one
+// unit, so a sibling module's API change can break any file's
+// diagnostics; rustfmt follows the same mod graph from its entry
+// files. Files added later stay unattributed until this list is
+// refreshed, the same convention the other closed input lists use.
+const RUST_CRATE_SOURCES = [
+  'desktop/src-tauri/src/activity_watch.rs',
+  'desktop/src-tauri/src/app_menu.rs',
+  'desktop/src-tauri/src/browser_input.rs',
+  'desktop/src-tauri/src/browser_pane.rs',
+  'desktop/src-tauri/src/child_reaper.rs',
+  'desktop/src-tauri/src/computer.rs',
+  'desktop/src-tauri/src/desktop_prefs.rs',
+  'desktop/src-tauri/src/devin_reader.rs',
+  'desktop/src-tauri/src/fleet_ops.rs',
+  'desktop/src-tauri/src/health_watch.rs',
+  'desktop/src-tauri/src/hotkey.rs',
+  'desktop/src-tauri/src/launch_state.rs',
+  'desktop/src-tauri/src/lib.rs',
+  'desktop/src-tauri/src/main.rs',
+  'desktop/src-tauri/src/media_guard.rs',
+  'desktop/src-tauri/src/native_launchd_broker.rs',
+  'desktop/src-tauri/src/native_metadata_launch.rs',
+  'desktop/src-tauri/src/native_update_client.rs',
+  'desktop/src-tauri/src/native_update_runtime.rs',
+  'desktop/src-tauri/src/native_updates.rs',
+  'desktop/src-tauri/src/notify.rs',
+  'desktop/src-tauri/src/owner_assist.rs',
+  'desktop/src-tauri/src/power.rs',
+  'desktop/src-tauri/src/power_activity.rs',
+  'desktop/src-tauri/src/release_smoke.rs',
+  'desktop/src-tauri/src/shell_contract.rs',
+  'desktop/src-tauri/src/sidecar_guard.rs',
+  'desktop/src-tauri/src/sidecar_supervisor.rs',
+  'desktop/src-tauri/src/tray.rs',
+  'desktop/src-tauri/src/voice/capture.rs',
+  'desktop/src-tauri/src/voice/e2e.rs',
+  'desktop/src-tauri/src/voice/engine.rs',
+  'desktop/src-tauri/src/voice/lexicon.rs',
+  'desktop/src-tauri/src/voice/mod.rs',
+  'desktop/src-tauri/src/voice/model.rs',
+  'desktop/src-tauri/src/voice/omlx.rs',
+  'desktop/src-tauri/src/voice/parakeet.rs',
+  'desktop/src-tauri/src/voice/permission.rs',
+  'desktop/src-tauri/src/voice/protocol.rs',
+  'desktop/src-tauri/src/voice/stream.rs',
+  'desktop/src-tauri/src/voice/whisper.rs',
+  'desktop/src-tauri/src/voice_hotkey.rs',
+  'desktop/src-tauri/src/window_state.rs',
+] as const;
+
+// Toolchain and manifest inputs mirroring the job's own native-input
+// fingerprint (.github/workflows/ci.yml's cargo-inputs step): the
+// workflow pins the Rust toolchain and the rustfmt file list, the
+// manifests and lockfile shape dependency resolution, and
+// .cargo/rust-toolchain files can change flags or the compiler. Absent
+// today, they still count if a PR adds them.
+const RUST_TOOLCHAIN_INPUTS = [
+  '.github/workflows/ci.yml',
+  'Cargo.toml',
+  'Cargo.lock',
+  '.cargo/config',
+  '.cargo/config.toml',
+  'rust-toolchain',
+  'rust-toolchain.toml',
+  'desktop/src-tauri/Cargo.toml',
+  'desktop/src-tauri/Cargo.lock',
+  'desktop/src-tauri/.cargo/config',
+  'desktop/src-tauri/.cargo/config.toml',
+  'desktop/src-tauri/rust-toolchain',
+  'desktop/src-tauri/rust-toolchain.toml',
+] as const;
+
+// rustfmt reads only source text plus its own config files (discovered
+// by walking up from each source file) and the edition flag the
+// workflow passes -- manifests and tauri inputs cannot change a format
+// diff, so `(rustfmt)` gets the narrower set.
+const RUSTFMT_INPUTS: readonly string[] = [
+  ...RUST_CRATE_SOURCES,
+  '.github/workflows/ci.yml',
+  'rustfmt.toml',
+  '.rustfmt.toml',
+  'desktop/rustfmt.toml',
+  'desktop/.rustfmt.toml',
+  'desktop/src-tauri/rustfmt.toml',
+  'desktop/src-tauri/.rustfmt.toml',
+];
+
+// `(rust)` compile diagnostics and `(rust-test) <name>` failures share
+// the inputs the lib-only steps can observe as file-located evidence:
+// the crate sources and build.rs, the manifests and lockfile (dependency
+// and feature changes surface as rustc errors in src files), the
+// .cargo/rust-toolchain files (flags and compiler), the workflow (the
+// toolchain pin, rustfmt file list and step commands), and the tauri
+// config/capabilities/permissions that generate_context! and
+// tauri-build resolve at compile time. Bundle-only inputs -- icons,
+// Info.plist, Entitlements.plist, the linux config merge -- never reach
+// `cargo check --lib`/`clippy`/`test --lib`, and their failures print
+// build-script errors with no file location, so they stay out.
+const RUST_INPUTS: readonly string[] = [
+  ...RUST_CRATE_SOURCES,
+  ...RUST_TOOLCHAIN_INPUTS,
+  'desktop/src-tauri/build.rs',
+  'desktop/src-tauri/tauri.conf.json',
+  'desktop/src-tauri/capabilities/launch.json',
+  'desktop/src-tauri/capabilities/main.json',
+  'desktop/src-tauri/capabilities/verse-remote.json',
+  'desktop/src-tauri/permissions/desktop-session.toml',
+];
+
+function isRustBrokerLog(log: string): boolean {
+  // #10984's broker lane owns logs that name cargo/rustfmt execution or
+  // ashlar-desktop compile progress. Earlier per-file rust parsing (#10578)
+  // still owns logs that lack those markers, including a bare rustc span.
+  return /^##\[group\]Run\b.*\b(?:cargo|rustc|rustfmt)\b/m.test(log)
+    || /^[ \t]*(?:Compiling|Checking) ashlar-desktop\b/m.test(log)
+    || /^Incorrect newline style in /m.test(log)
+    || /^Diff at \S+:\d+:$/m.test(log);
+}
+
+function parseRustFailures(log: string, repo: string | undefined): Failure[] {
+  if (isRustBrokerLog(log)) return parseRustBrokerFailures(log, repo);
+
+  const ls = lines(log);
+  const groups = new Map<string, Failure>();
+  const add = (names: string, file: string, chunk: string) => {
+    if (groups.size >= RUST_MAX) return;
+    const testId = `${file} > ${names}`;
+    const existing = groups.get(testId);
+    if (existing !== undefined) {
+      existing.excerpt = clean(`${existing.excerpt}\n${chunk}`);
+      return;
+    }
+    groups.set(testId, { file, names, testId, excerpt: clean(chunk) });
+  };
+
+  // rustc/clippy diagnostics: each `-->` span attributes to the most
+  // recent error/warning header; warning spans and header-less output
+  // (cargo summaries, snippet text) never group.
+  let header: string | null = null;
+  let headerIsError = false;
+  for (let i = 0; i < ls.length && groups.size < RUST_MAX; i++) {
+    const line = ls[i]!;
+    const head = RUST_HEADER.exec(line);
+    if (head !== null) {
+      header = line;
+      headerIsError = head[1] === 'error';
+      continue;
+    }
+    const span = RUST_SPAN.exec(line);
+    if (span === null || header === null || !headerIsError) continue;
+    const file = rustRepoFile(span[1]!, repo);
+    if (file === null) continue;
+    // The label line (`| ^^^ expected ...`) carries the diagnostic's
+    // payload; take the first caret line inside the snippet window.
+    let label = '';
+    for (let j = i + 1; j < Math.min(i + 12, ls.length); j++) {
+      const cand = ls[j]!;
+      if (cand === '' || RUST_HEADER.test(cand) || RUST_SPAN.test(cand)) break;
+      if (/\^/.test(cand)) { label = cand; break; }
+    }
+    add(RUST_NAMES, file, label === '' ? `${header}\n${line}` : `${header}\n${line}\n${label}`);
+  }
+
+  // cargo test runtime failures: panic locations count only when the
+  // run recorded a FAILED verdict and the panicking thread is a test
+  // the run reported FAILED (or no per-test FAILED lines were printed
+  // at all); `<unnamed>` threads and caught panics in passing tests
+  // stay unattributed. A `main`-thread panic is never a test thread --
+  // it is a build script or harness-level failure -- so it groups under
+  // (rust) without the test verdict.
+  const failedTests = new Set<string>();
+  let sawTestFailure = false;
+  for (const line of ls) {
+    const verdict = RUST_TEST_VERDICT.exec(line);
+    if (verdict !== null) { sawTestFailure = true; continue; }
+    const failed = RUST_TEST_FAILED.exec(line);
+    if (failed !== null) failedTests.add(failed[1]!);
+  }
+  for (let i = 0; i < ls.length && groups.size < RUST_MAX; i++) {
+    const panic = RUST_PANIC.exec(ls[i]!);
+    if (panic === null) continue;
+    const name = panic[1]!;
+    if (name === '<unnamed>') continue;
+    const isTestPanic = name !== 'main';
+    if (isTestPanic && (!sawTestFailure || (failedTests.size > 0 && !failedTests.has(name)))) continue;
+    const file = rustRepoFile(panic[2]!, repo);
+    if (file === null) continue;
+    const message = ls[i + 1] ?? '';
+    const chunk = message === '' ? ls[i]! : `${ls[i]}\n${message}`;
+    add(isTestPanic ? RUST_TEST_NAMES : RUST_NAMES, file, chunk);
+  }
+
+  // rustfmt --check: one `Diff in <path> at line <n>:` header per
+  // unformatted file followed by the diff body.
+  for (let i = 0; i < ls.length && groups.size < RUST_MAX; i++) {
+    const diff = RUSTFMT_DIFF.exec(ls[i]!);
+    if (diff === null) continue;
+    const file = rustRepoFile(diff[1]!.trim(), repo);
+    if (file === null) continue;
+    const body: string[] = [ls[i]!];
+    for (let j = i + 1; j < Math.min(i + 8, ls.length) && body.length < 7; j++) {
+      const cand = ls[j]!;
+      if (cand === '' || RUSTFMT_DIFF.test(cand) || RUST_HEADER.test(cand)) break;
+      body.push(cand);
+    }
+    add(RUSTFMT_NAMES, file, body.join('\n'));
+  }
+  return [...groups.values()];
+}
+// The unrelated-PR recovery gate's failure file is the recovery script
+// itself. It is REST-only -- gh api calls against rules, branches,
+// pulls and check-runs -- so no import closure reaches its real inputs;
+// the dependency set is a closed input list: the script and the
+// workflow step that sparse-checks it out, wires GH_TOKEN/RECOVER_STATE
+// and runs it under `set -euo pipefail`.
+const UNRELATED_RECOVER_INPUTS: Record<string, readonly string[]> = {
+  [UNRELATED_RECOVER_FILE]: [UNRELATED_RECOVER_FILE, '.github/workflows/unrelated-pr-recover.yml'],
 };
 
 export function parseBaselineFailures(log: string, repo?: string, auditExceptions: readonly DependencyAuditException[] | null = []): Failure[] {
@@ -2848,6 +3611,26 @@ export function parseBaselineFailures(log: string, repo?: string, auditException
     result.push(failure);
   }
   for (const failure of parseCompanionSmokeFailures(log)) {
+    if (result.length >= 100) break;
+    result.push(failure);
+  }
+  for (const failure of parseRustFailures(log, repo)) {
+    if (result.length >= 100) break;
+    result.push(failure);
+  }
+  const scriptOwnsRecover = result.some(failure => failure.file === OPS_RECOVER_FILE && failure.names === '(unrelated-recover)');
+  for (const failure of parseUnrelatedRecoverFailures(log)) {
+    // A step CI_SCRIPT_GATES already owns keeps that identity. Line-level
+    // abort rows still parse logs the step tracker does not qualify.
+    if (scriptOwnsRecover && failure.file === OPS_RECOVER_FILE) continue;
+    if (result.length >= 100) break;
+    result.push(failure);
+  }
+  for (const failure of parsePreflightFailures(log)) {
+    if (result.length >= 100) break;
+    result.push(failure);
+  }
+  for (const failure of parseDocsMarkdownSelectorFailures(log)) {
     if (result.length >= 100) break;
     result.push(failure);
   }
@@ -3122,6 +3905,19 @@ export async function analyzeCiBaseline(repo: string, gh: CloudGh = defaultCiGh)
       // (release metadata for sync-candidate-version); seed them so a PR
       // touching any input counts as touched.
       for (const input of STATIC_FAILURE_INPUTS[file] ?? []) visited.add(input);
+      // Rust diagnostics name .rs files, which have no JS import closure:
+      // the crate compiles as one unit, so the dependency set is the
+      // workflow's own native-input fingerprint -- every tracked input
+      // ci.yml's cargo-inputs step hashes for the native cache key --
+      // enumerated once from the master tree. An unreadable or truncated
+      // tree fails the closure closed (unknown), never an empty set.
+      if (file.endsWith('.rs')) {
+        const inputs = await nativeCompileInputs();
+        if (inputs === null) return null;
+        for (const input of inputs) visited.add(input);
+        visited.add(file);
+        return visited;
+      }
       // Only code has an import closure: a Markdown report, JSON or asset
       // failure file depends on itself alone. Scanning prose for import
       // syntax would let a doc's code sample fail the whole closure closed.
@@ -3296,25 +4092,86 @@ export async function analyzeCiBaseline(repo: string, gh: CloudGh = defaultCiGh)
   // scripts/lib/docs-pages.mjs. The page set comes from one recursive master
   // tree listing per analysis; an unreadable or truncated tree fails the
   // generated-file closure closed (unknown), never an empty page set.
-  let docsPagesListing: Promise<Set<string> | null> | null = null;
-  function publicDocsPages(): Promise<Set<string> | null> {
-    docsPagesListing ??= (async () => {
+  interface TreeEntry { path?: unknown; type?: unknown; mode?: unknown }
+  let masterTreeListing: Promise<TreeEntry[] | null> | null = null;
+  function masterTree(): Promise<TreeEntry[] | null> {
+    masterTreeListing ??= (async () => {
       try {
         const r = await gh(['api', `repos/${repo}/git/trees/${ref}?recursive=1`]);
         if (!r.ok) return null;
         const data = JSON.parse(r.stdout) as { tree?: unknown; truncated?: unknown } | null;
         if (!Array.isArray(data?.tree) || data.truncated === true) return null;
-        const pages = new Set<string>();
-        for (const entry of data.tree as { path?: unknown; type?: unknown; mode?: unknown }[]) {
-          if (entry?.type !== 'blob' || (entry.mode !== '100644' && entry.mode !== '100755')) continue;
-          const path = entry.path;
-          if (typeof path !== 'string' || !path.startsWith('docs/') || !path.endsWith('.md') || path.startsWith('docs/internal/')) continue;
-          pages.add(path);
-        }
-        return pages;
+        return data.tree as TreeEntry[];
       } catch { return null; }
     })();
+    return masterTreeListing;
+  }
+  let docsPagesListing: Promise<Set<string> | null> | null = null;
+  function publicDocsPages(): Promise<Set<string> | null> {
+    docsPagesListing ??= (async () => {
+      const tree = await masterTree();
+      if (tree === null) return null;
+      const pages = new Set<string>();
+      for (const entry of tree) {
+        if (entry?.type !== 'blob' || (entry.mode !== '100644' && entry.mode !== '100755')) continue;
+        const path = entry.path;
+        if (typeof path !== 'string' || !path.startsWith('docs/') || !path.endsWith('.md') || path.startsWith('docs/internal/')) continue;
+        pages.add(path);
+      }
+      return pages;
+    })();
     return docsPagesListing;
+  }
+
+  // Rust diagnostics name .rs files whose dependency set is the crate,
+  // not an import closure. The native-macos-broker-foundation and
+  // release-build jobs fingerprint their compile inputs with the
+  // cargo-inputs step in ci.yml; this mirrors that exact membership --
+  // the same exact files and src/capabilities/icons prefixes -- so a PR
+  // touching anything that can change the native build counts as
+  // touched. The tree lists blobs only, matching git ls-files membership.
+  const NATIVE_EXACT_INPUTS = new Set([
+    '.github/workflows/ci.yml', 'Cargo.toml', 'Cargo.lock',
+    '.cargo/config', '.cargo/config.toml', 'rust-toolchain', 'rust-toolchain.toml',
+    'desktop/src-tauri/Cargo.toml', 'desktop/src-tauri/Cargo.lock',
+    'desktop/src-tauri/build.rs', 'desktop/src-tauri/tauri.conf.json',
+    'desktop/src-tauri/Info.plist', 'desktop/src-tauri/Entitlements.plist',
+    'desktop/src-tauri/.cargo/config', 'desktop/src-tauri/.cargo/config.toml',
+    'desktop/src-tauri/rust-toolchain', 'desktop/src-tauri/rust-toolchain.toml',
+  ]);
+  const NATIVE_PREFIX_INPUTS = ['desktop/src-tauri/src/', 'desktop/src-tauri/capabilities/', 'desktop/src-tauri/icons/'] as const;
+  const isNativeInput = (path: string) =>
+    NATIVE_EXACT_INPUTS.has(path) || NATIVE_PREFIX_INPUTS.some(prefix => path.startsWith(prefix));
+  let nativeInputsListing: Promise<Set<string> | null> | null = null;
+
+  async function rustNamedDeps(names: string, file: string): Promise<Set<string> | null> {
+    const listed = await nativeCompileInputs();
+    if (listed === null) return null;
+    if (listed.size > 0) {
+      const out = new Set(listed);
+      out.add(file);
+      return out;
+    }
+    const closed = names === RUSTFMT_NAMES ? RUSTFMT_INPUTS : RUST_INPUTS;
+    const out = new Set<string>(closed);
+    out.add(file);
+    return out;
+  }
+
+  function nativeCompileInputs(): Promise<Set<string> | null> {
+    nativeInputsListing ??= (async () => {
+      const tree = await masterTree();
+      if (tree === null) return null;
+      const inputs = new Set<string>();
+      for (const entry of tree) {
+        if (entry?.type !== 'blob' || (entry.mode !== '100644' && entry.mode !== '100755')) continue;
+        const path = entry.path;
+        if (typeof path !== 'string' || !isNativeInput(path)) continue;
+        inputs.add(path);
+      }
+      return inputs;
+    })();
+    return nativeInputsListing;
   }
 
   const harnessFileCache = new Map<string, Promise<Set<string> | null>>();
@@ -3415,8 +4272,9 @@ export async function analyzeCiBaseline(repo: string, gh: CloudGh = defaultCiGh)
       // the dependency manifests, and never read a file's imports, so the
       // dependency set is each gate's closed input list rather than the
       // import closure walk.
-      const flatInputs = LINT_GUARD_INPUTS[failure.names] ?? FIRST_PAINT_INPUTS[failure.names] ?? TEST_RUNNER_INPUTS[failure.names] ?? SECRET_GATE_INPUTS[failure.names] ?? INSTALL_STEP_INPUTS[failure.names] ?? INSTALL_SMOKE_INPUTS[failure.names] ?? CUSTODY_INPUTS[failure.names] ?? NATIVE_BROKER_INPUTS[failure.names] ?? BUILD_STEP_INPUTS[failure.file] ?? COMPANION_SMOKE_INPUTS[failure.file];
-      const deps = flatInputs !== undefined ? new Set<string>(flatInputs) : await dependencies(failure.file);
+      const rustNamed = failure.names === RUST_NAMES || failure.names === RUST_TEST_NAMES || failure.names === RUSTFMT_NAMES || failure.names.startsWith('(rust-test) ');
+      const flatInputs = rustNamed ? undefined : LINT_GUARD_INPUTS[failure.names] ?? FIRST_PAINT_INPUTS[failure.names] ?? TEST_RUNNER_INPUTS[failure.names] ?? SECRET_GATE_INPUTS[failure.names] ?? INSTALL_STEP_INPUTS[failure.names] ?? INSTALL_SMOKE_INPUTS[failure.names] ?? CUSTODY_INPUTS[failure.names] ?? NATIVE_BROKER_INPUTS[failure.names] ?? BUILD_STEP_INPUTS[failure.file] ?? COMPANION_SMOKE_INPUTS[failure.file] ?? UNRELATED_RECOVER_INPUTS[failure.file] ?? DOCS_MD_SELECTOR_INPUTS[failure.names];
+      const deps = rustNamed ? await rustNamedDeps(failure.names, failure.file) : flatInputs !== undefined ? new Set<string>(flatInputs) : await dependencies(failure.file);
       // Generated artifacts are produced by the clean-tree job, not the test
       // runner: the vitest harness ambient set cannot stale them, so only
       // the generator-input deps decide touched. The version-sync gate reads
@@ -3429,7 +4287,7 @@ export async function analyzeCiBaseline(repo: string, gh: CloudGh = defaultCiGh)
       // the harness, and the secret-shape/
       // secret-scan/version-provenance trust gates have no vitest harness
       // at all, so the ambient set cannot reach any of them.
-      const usesHarness = !(failure.names === GENERATED_NAMES || failure.names === VERSION_SYNC_NAMES || failure.names === PACK_SMOKE_NAMES || failure.names === HOSTED_ARTIFACT_NAMES || failure.names === SECRET_SHAPE_NAMES || failure.names === SECRET_SCAN_NAMES || failure.names === VERSION_PROVENANCE_NAMES || failure.names === MEMORY_BENCHMARK_NAMES || failure.names === BUILD_STEP_NAMES || flatInputs !== undefined || failure.names.startsWith(`${DEPENDENCY_AUDIT_NAMES} `) || CI_SCRIPT_GATE_FILES.has(failure.file));
+      const usesHarness = !(failure.names === GENERATED_NAMES || failure.names === VERSION_SYNC_NAMES || failure.names === PACK_SMOKE_NAMES || failure.names === HOSTED_ARTIFACT_NAMES || failure.names === SECRET_SHAPE_NAMES || failure.names === SECRET_SCAN_NAMES || failure.names === VERSION_PROVENANCE_NAMES || failure.names === MEMORY_BENCHMARK_NAMES || failure.names === BUILD_STEP_NAMES || failure.names === RUST_NAMES || failure.names === RUST_TEST_NAMES || failure.names === RUSTFMT_NAMES || failure.names.startsWith('(rust-test) ') || flatInputs !== undefined || failure.names.startsWith(`${DEPENDENCY_AUDIT_NAMES} `) || CI_SCRIPT_GATE_FILES.has(failure.file));
       const ambient = usesHarness ? await harnessAmbient(failure.file) : new Set<string>();
       const entries = Array.isArray(pr.files) ? pr.files : [];
       const changedPaths = new Set(entries.flatMap(entry =>
