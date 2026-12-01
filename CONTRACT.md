@@ -3567,6 +3567,14 @@ fleet capacity. Present but invalid or unreadable files still return
 `org.error.v1` with `code: "rejected"`. Configured plans keep their existing
 shape.
 
+**Org not-configured error.** `phm org join` and `phm org show` on a machine
+with no org.toml cannot proceed, so they still exit 1 — but the missing file
+is missing setup, not a refused request, so `org.error.v1` carries
+`error.code: "not-configured"` (not `"rejected"`) and `error.file` naming the
+org.toml path probed (the `--file` override when given), the same fields
+`org.plan.v1`'s `state: "not-configured"` answer exposes. A present but
+invalid or unreadable file keeps `code: "rejected"`.
+
 **Org tree states (RQ-ORGVIEWN18BQ8).** `fleet.org.v1` gains `version: 1` and,
 on the leader, every lane and every job, `state` (`OrgState`: `running`,
 `idle`, `held`, `done`, `unknown`) and `doing` (plain words). The leader gains

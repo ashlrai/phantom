@@ -466,8 +466,10 @@ are refused. Spending stays with each member; nothing here changes billing.
 With `--json`, a failed `phm org` call prints
 `{"schema":"org.error.v1","command","error":{"code","message"}}` on stdout —
 `code` is `usage` (exit 2), `rejected` (the org file, join or queue was refused,
-exit 1) or `error` (operational failure, exit 1). Without `--json` the same
-failure is `phm org: <message>` on stderr.
+exit 1), `not-configured` (no org.toml exists to act on — `join` and `show`
+exit 1 with `error.file` naming the probed path, the same missing-setup state
+`plan` reports as `state: "not-configured"`) or `error` (operational failure,
+exit 1). Without `--json` the same failure is `phm org: <message>` on stderr.
 
 The leader reads `phm org plan --json` each planning pass and applies it within each
 member's contributed limits. With no `org.toml`, the command succeeds with

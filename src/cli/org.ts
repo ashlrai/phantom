@@ -116,12 +116,20 @@ function orgUsage(json: boolean, command: string, message = 'Invalid org argumen
 /** Operational and validation failures: exit 1. OrgError is the org model
  * refusing the request (bad member, machine, lane, share, file or queue);
  * anything else is an operational failure. Messages are fixed operator-facing
- * strings — no argument values or file contents are echoed. */
-function orgFailure(json: boolean, command: string, err: unknown): number {
+ * strings — no argument values or file contents are echoed.
+ * OrgNotConfiguredError is the one refusal that is not a refusal of the
+ * request: no org.toml exists to validate against, so join/show report
+ * 'not-configured' — the same state plan's skip carries — instead of
+ * 'rejected', which a --json consumer reads as "the org refused this". `file`
+ * names the org.toml path probed (the --file override when given), the field
+ * plan's not-configured answer already exposes. */
+function orgFailure(json: boolean, command: string, err: unknown, file?: string): number {
   const message = err instanceof Error ? err.message : String(err);
+  const notConfigured = err instanceof OrgNotConfiguredError;
   if (json) {
     console.log(JSON.stringify({ schema: 'org.error.v1', command,
-      error: { code: err instanceof OrgError ? 'rejected' : 'error', message } }));
+      error: { code: notConfigured ? 'not-configured' : err instanceof OrgError ? 'rejected' : 'error',
+        message, ...(notConfigured && file !== undefined ? { file } : {}) } }));
     return 1;
   }
   console.error(`phm org: ${message}`);
@@ -381,6 +389,10 @@ export async function cmdOrg(argv: string[]): Promise<number> {
         file: file ?? orgFile(), message: err.message },
       `Team org not configured; planning skipped. ${err.message}`);
     }
-    return orgFailure(json, command, err);
+    // join/show reach here on the same missing org.toml plan special-cases
+    // above: orgFailure codes it 'not-configured' (not 'rejected') and names
+    // the probed file, so a first run's --json answer says setup is missing
+    // rather than that the org refused the request.
+    return orgFailure(json, command, err, file);
   }
 }
