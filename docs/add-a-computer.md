@@ -159,6 +159,10 @@ phm node beat --node <nodeId> --session 1 --probe-auth --json
 phm node status --owner acme --json
 ```
 
+If the join reply is gone, `phm node status` still reports the live `session`
+per node (text `session=<n>`, `--json` `session`) — the same number these
+commands take; an expired node omits it.
+
 Each beat measures this computer's capacity and host stats itself, so a paced
 beat reports them with nothing extra to pass — `--capacity` and `--host-stats`
 are overrides for pinning a specific sample (`--capacity "$(phm node measure)"`

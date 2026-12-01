@@ -563,8 +563,8 @@ describe('phm node CLI', () => {
     const before = JSON.parse((await cli('status', '--owner', 'acme', '--json')).out);
     expect(before.nodes).toEqual([expect.objectContaining({ nodeId: 'laptop', usage: null })]);
     // Text mode renders the node view, not the plan's routes array.
-    expect((await cli('status', '--owner', 'acme')).out).toContain('node laptop live usage=unknown');
-    expect((await cli('list', '--owner', 'acme')).out).toContain('node laptop live usage=unknown');
+    expect((await cli('status', '--owner', 'acme')).out).toContain(`node laptop live session=${s} usage=unknown`);
+    expect((await cli('list', '--owner', 'acme')).out).toContain(`node laptop live session=${s} usage=unknown`);
     expect((await cli('plan', '--owner', 'acme')).out).toBe("No jobs queued in owner 'acme'. Enqueue one: phm node enqueue --job <id> --owner acme");
     expect((await cli('beat', '--node', 'laptop', '--session', s, '--usage', '250', '--json')).code).toBe(0);
     const after = JSON.parse((await cli('status', '--owner', 'acme', '--json')).out);

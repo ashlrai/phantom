@@ -2193,7 +2193,7 @@ describe('text output names outcomes in plain words', () => {
       const session = String(executeNodeFleet('join', ['--node', 'box', '--owner', 'acme'], nodes())['session']);
       // No slot report yet: unbounded, never a fabricated number.
       expect(await cmdNodeFleet('status', ['--owner', 'acme'], deps)).toBe(0);
-      expect(last(lines)).toContain('node box live usage=unknown auth=unknown slots=unbounded');
+      expect(last(lines)).toContain(`node box live session=${session} usage=unknown auth=unknown slots=unbounded`);
       // A measured capacity beat reports its slot bound; a ready sample shows no hold.
       const ready = { hostId: 'box.local', ramBytes: 17_179_869_184, slots: 4, held: null, sampledAtMs: 1_000 };
       executeNodeFleet('beat', ['--node', 'box', '--session', session, '--capacity', JSON.stringify(ready)], nodes());
