@@ -278,6 +278,43 @@ export function listBusInboxAfter(after = 0, limit = 50, options: BusInboxReadOp
 }
 
 /**
+ * The strict whole-store sibling of {@link listBusInboxAfter}: every live
+ * receipt in cursor order from ONE snapshot read, each envelope's `ttl`
+ * rewritten to what remains exactly as the paged read does, and
+ * `nextCursor` settled on the store high-water mark — the same end-of-history
+ * cursor a drained page walk lands on. Read-only claim and work scans use it
+ * to see the complete live set in a single parse instead of paging
+ * `listBusInboxAfter` once per BUS_INBOX_MAX_READ live rows — the same rows
+ * the page walk visited, in the same order, so a candidate set built from
+ * either read is identical. The read stays strict for the same reason the
+ * paged read is: writers, claim lookups and transport polls never run
+ * against a store they cannot verify, so a damaged row fails the whole read
+ * as `unavailable` rather than skipping it, and concurrent-append churn
+ * still answers `retryable`. `messages` is bounded by the store's own row
+ * cap, not the page limit, so callers must not assume the
+ * BUS_INBOX_MAX_READ page size; `skipped` is absent because a strict read
+ * proves zero damaged rows by never reporting `ok` over damage.
+ */
+export function listBusInboxLive(options: BusInboxReadOptions = {}): BusInboxPage {
+  try {
+    const now = (options.now ?? Date.now)();
+    if (!Number.isSafeInteger(now) || now < 0) return { status: 'invalid' };
+    const snapshot = loadSnapshot(rootPath(options));
+    const messages: BusInboxReceipt[] = [];
+    for (const row of snapshot.rows) {
+      const elapsed = Math.max(0, now - row.receivedAt);
+      if (elapsed < row.envelope.ttl) {
+        const receipt: BusInboxReceipt = { cursor: row.cursor, receivedAt: row.receivedAt,
+          envelope: { ...row.envelope, ttl: row.envelope.ttl - elapsed } };
+        if (options.includeOriginalEnvelope) receipt.originalEnvelope = row.envelope;
+        messages.push(receipt);
+      }
+    }
+    return { status: 'ok', messages, nextCursor: snapshot.highWater };
+  } catch (error) { return { status: error instanceof BusInboxChurnError ? 'retryable' : 'unavailable' }; }
+}
+
+/**
  * The tolerant sibling of {@link listBusInboxAfter} for read-only page views:
  * the same cursor page, TTL rewrite and `nextCursor` resume contract over the
  * retained store, except a damaged row is skipped and counted in `skipped`
