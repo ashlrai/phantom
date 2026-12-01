@@ -1,5 +1,5 @@
 /** Group rooms are a convention over the local durable bus, not an identity boundary. */
-import { appendBusInbox, BUS_INBOX_MAX_MESSAGES, BUS_INBOX_MAX_READ, listBusInboxAfter, scanBusInboxPage, type BusInboxOptions, type BusInboxReceipt } from './bus-inbox.js';
+import { appendBusInbox, BUS_INBOX_MAX_MESSAGES, BUS_INBOX_MAX_READ, scanBusInbox, scanBusInboxPage, type BusInboxOptions, type BusInboxReceipt } from './bus-inbox.js';
 import type { BusJsonValue, BusPriority } from './bus-envelope.js';
 
 const NAME = /^[a-z0-9](?:[a-z0-9_-]{0,31})$/;
@@ -176,12 +176,24 @@ export interface GroupChannelPresenceTopic {
  * `group:<room>:<topic>` pair to every topic the room carries, or narrowed
  * back to one `topic` when given. The same fold rules apply per (topic,
  * member): the latest valid heartbeat wins, `offline` removes the member
- * until a later `online`, rows past `GROUP_PRESENCE_TTL_MS` remaining TTL,
- * non-presence bodies, malformed topics and member labels that fail the
- * member grammar never count. Only members whose latest state is `online`
- * list, grouped under their topic and sorted — a snapshot, never proof of
- * identity, membership or authority. An unreadable store answers its own
- * status; callers must handle failures.
+ * until a later `online`, observations published under a longer TTL than
+ * `GROUP_PRESENCE_TTL_MS`, non-presence bodies, malformed topics and member
+ * labels that fail the member grammar never count. Only members whose
+ * latest state is `online` list, grouped under their topic and sorted — a
+ * snapshot, never proof of identity, membership or authority.
+ *
+ * The fold scans the whole retained store through `scanBusInbox`'s tolerant
+ * read — the same snapshot `groupPresence`'s page walk and every other bus
+ * view use — with the clock frozen once for the whole fold, so a member
+ * observed online on an early row cannot expire mid-scan and a damaged
+ * retained row is skipped and counted in `skipped` rather than failing the
+ * snapshot the way the strict page walk did. Because the scan leaves each
+ * envelope's published TTL unrewritten, the TTL guard judges the TTL the
+ * observation was posted under, not the shrinking remainder a paged read
+ * would report. `asOf` stamps that same frozen read instant — the coverage
+ * `groupPresence` reports — so a consumer can tell how fresh the fold is.
+ * An unreadable store answers `unavailable`, a bad room, topic or clock
+ * `invalid`; callers must handle failures.
  */
 export function groupChannelPresence(room: string, topic: string | undefined, options: BusInboxOptions = {}) {
   if (!NAME.test(room)) return { status: 'invalid' as const };
@@ -190,28 +202,25 @@ export function groupChannelPresence(room: string, topic: string | undefined, op
     try { exact = groupAddress(room, topic); }
     catch { return { status: 'invalid' as const }; }
   }
+  const now = (options.now ?? Date.now)();
+  if (!Number.isSafeInteger(now) || now < 0) return { status: 'invalid' as const };
+  const scan = scanBusInbox({ ...options, now: () => now });
+  if (scan.source === 'unavailable') return { status: 'unavailable' as const };
   const prefix = `group:${room}:`;
   const observations = new Map<string, { topic: string; member: string; state: 'online' | 'offline'; receivedAt: number }>();
-  let cursor = 0;
-  for (;;) {
-    const page = listBusInboxAfter(cursor, 100, options);
-    if (page.status !== 'ok') return { status: page.status };
-    for (const row of page.messages) {
-      const envelope = row.envelope;
-      if (!envelope.to.startsWith(prefix)) continue;
-      if (exact !== undefined && envelope.to !== exact) continue;
-      const name = envelope.to.slice(prefix.length);
-      if (!NAME.test(name)) continue;
-      const body = envelope.body;
-      if (!body || typeof body !== 'object' || Array.isArray(body)) continue;
-      const kind = (body as Record<string, unknown>).kind;
-      const state = (body as Record<string, unknown>).state;
-      if (kind !== 'group.presence' || (state !== 'online' && state !== 'offline')) continue;
-      if (envelope.ttl > GROUP_PRESENCE_TTL_MS || !MEMBER.test(envelope.from)) continue;
-      observations.set(`${name} ${envelope.from}`, { topic: name, member: envelope.from, state, receivedAt: row.receivedAt });
-    }
-    if (page.nextCursor === cursor) break;
-    cursor = page.nextCursor;
+  for (const row of scan.rows) {
+    const envelope = row.envelope;
+    if (!envelope.to.startsWith(prefix)) continue;
+    if (exact !== undefined && envelope.to !== exact) continue;
+    const name = envelope.to.slice(prefix.length);
+    if (!NAME.test(name)) continue;
+    const body = envelope.body;
+    if (!body || typeof body !== 'object' || Array.isArray(body)) continue;
+    const kind = (body as Record<string, unknown>).kind;
+    const state = (body as Record<string, unknown>).state;
+    if (kind !== 'group.presence' || (state !== 'online' && state !== 'offline')) continue;
+    if (envelope.ttl > GROUP_PRESENCE_TTL_MS || !MEMBER.test(envelope.from)) continue;
+    observations.set(`${name} ${envelope.from}`, { topic: name, member: envelope.from, state, receivedAt: row.receivedAt });
   }
   const byTopic = new Map<string, GroupChannelPresenceMember[]>();
   for (const observation of observations.values()) {
@@ -220,7 +229,8 @@ export function groupChannelPresence(room: string, topic: string | undefined, op
     members.push({ member: observation.member, receivedAt: observation.receivedAt });
     byTopic.set(observation.topic, members);
   }
-  return { status: 'ok' as const, topics: [...byTopic.entries()]
-    .map(([name, members]) => ({ topic: name, members: members.sort((a, b) => a.member.localeCompare(b.member)) }))
-    .sort((a, b) => a.topic.localeCompare(b.topic)) };
+  return { status: 'ok' as const, asOf: new Date(now).toISOString(), skipped: scan.skipped,
+    topics: [...byTopic.entries()]
+      .map(([name, members]) => ({ topic: name, members: members.sort((a, b) => a.member.localeCompare(b.member)) }))
+      .sort((a, b) => a.topic.localeCompare(b.topic)) };
 }

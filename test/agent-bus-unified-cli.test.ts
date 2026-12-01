@@ -490,6 +490,7 @@ describe('phm agents bus (unified)', () => {
     await run(['dm', '--from', 'atlas', '--to', 'nova', '--text', 'first', '--id', 'sk-dm-1']);
     await run(['channel', 'post', 'release', '--from', 'atlas', '--text', 'post', '--id', 'sk-ch']);
     await run(['dm', '--from', 'atlas', '--to', 'nova', '--text', 'second', '--id', 'sk-dm-2']);
+    await run(['channel', 'heartbeat', 'release', '--from', 'atlas', '--state', 'online', '--id', 'sk-hb']);
 
     // The first retained row is now unreadable: every read still answers,
     // carrying the verified skip count instead of failing unavailable.
@@ -507,6 +508,13 @@ describe('phm agents bus (unified)', () => {
     expect(await run(['show', 'sk-dm-2'])).toMatchObject({ code: 0, json: { status: 'ok', skipped: 1 } });
     // A proven miss qualifies its coverage the same way.
     expect(await run(['show', 'sk-absent'])).toMatchObject({ code: 1, json: { status: 'not-found', id: 'sk-absent', skipped: 1 } });
+    // Channel presence folds the same tolerant snapshot: the heartbeat still
+    // lists and the damaged row is counted, never a wholesale unavailable.
+    const presence = await run(['channel', 'presence', 'release']);
+    expect(presence.json).toMatchObject({ status: 'ok', channel: 'release', skipped: 1 });
+    expect(presence.json.topics).toEqual([
+      { topic: 'general', members: [{ member: 'agent:atlas', memberAgent: 'atlas', receivedAt: expect.any(Number) }] },
+    ]);
 
     // Human output spells the count out on every read.
     const inboxText: string[] = [];
@@ -518,6 +526,9 @@ describe('phm agents bus (unified)', () => {
     const showText: string[] = [];
     expect(await runAgentsBusUnified(['show', 'sk-dm-2', '--root', root], t => showText.push(t), () => {}, {})).toBe(0);
     expect(showText.join('\n')).toContain('Skipped 1 damaged bus record.');
+    const presenceText: string[] = [];
+    expect(await runAgentsBusUnified(['channel', 'presence', 'release', '--root', root], t => presenceText.push(t), () => {}, {})).toBe(0);
+    expect(presenceText.join('\n')).toContain('Skipped 1 damaged bus record.');
     const missText: string[] = [];
     expect(await runAgentsBusUnified(['show', 'sk-absent', '--root', root], t => missText.push(t), () => {}, {})).toBe(1);
     expect(missText.join('\n')).toContain('skipped 1 damaged bus record');

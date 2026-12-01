@@ -396,7 +396,7 @@ describe('channel presence', () => {
 
     // No identity or membership needed to read presence.
     const all = readAgentChannelPresence('release', {}, options);
-    expect(all).toEqual({ status: 'ok', channel: 'release', topics: [
+    expect(all).toEqual({ status: 'ok', channel: 'release', asOf: expect.any(String), skipped: 0, topics: [
       { topic: 'deploy', members: [
         { member: 'agent:nova', receivedAt: expect.any(Number), memberAgent: 'nova' },
         { member: 'codex', receivedAt: expect.any(Number), memberAgent: null },
@@ -415,7 +415,7 @@ describe('channel presence', () => {
     // bad grammar answer honestly.
     await postChannelHeartbeat({ from: 'atlas', channel: 'release', state: 'offline', id: 'hb-4' }, options);
     const after = readAgentChannelPresence('release', { topic: 'general' }, options);
-    expect(after).toEqual({ status: 'ok', channel: 'release', topics: [] });
+    expect(after).toEqual({ status: 'ok', channel: 'release', asOf: expect.any(String), skipped: 0, topics: [] });
     expect(readAgentChannelPresence('missing', {}, options)).toMatchObject({ status: 'unknown-channel' });
     expect(readAgentChannelPresence('bad name', {}, options)).toMatchObject({ status: 'invalid' });
     expect(readAgentChannelPresence('release', { topic: 'bad topic' }, options)).toMatchObject({ status: 'invalid' });
