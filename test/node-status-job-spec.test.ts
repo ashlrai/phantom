@@ -58,14 +58,15 @@ describe('status/list job spec words', () => {
       expect(jobLine(text, 'req-only')).toContain('pending requires=build');
       expect(jobLine(text, 'req-only')).not.toContain('pack=');
       expect(jobLine(text, 'req-only')).not.toContain('secrets=');
-      // A bare enqueue is a connectivity ping: no spec fields, one-word state.
-      expect(jobLine(text, 'bare')).toBe('job bare pending');
+      // A bare enqueue is a connectivity ping: no spec fields, one-word state
+      // — plus the route destination every routable job line now names.
+      expect(jobLine(text, 'bare')).toBe('job bare pending -> box');
       // list renders the same lines.
       lines.length = 0;
       expect(await cmdNodeFleet('list', ['--owner', 'acme'], { store })).toBe(0);
       const listed = lines.at(-1)!;
       expect(jobLine(listed, 'full')).toContain('requires=codex,gh pack=codex-file secrets=DEPLOY_KEY');
-      expect(jobLine(listed, 'bare')).toBe('job bare pending');
+      expect(jobLine(listed, 'bare')).toBe('job bare pending -> box');
     } finally { vi.restoreAllMocks(); }
   });
 

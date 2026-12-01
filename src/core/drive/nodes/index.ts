@@ -116,6 +116,13 @@ export interface NodeView {
   auth: NodeAuth;
   heartbeatAt: number;
   expiresAt: number;
+  /** The session number `beat`, `pull`, `renew`, `release`, `complete` and
+   * `leave` accept for this node — present only while the session is live
+   * (`expiresAt` ahead of the read's clock), so an expired record never hands
+   * out a dead session. A node whose join reply was lost (a restarted or
+   * compacted agent) reads it here instead of round-tripping a `node-live` or
+   * missing-`--session` error to recover it. */
+  session?: number;
   /** Capability lanes the node advertises: every cap but the `phm-<version>`
    * build stamp — the same set `phm nodes` reports, so a community harness
    * (`aider`, `gemini`, ...) reads as a lane here too, never as `[]`. The
@@ -468,6 +475,9 @@ export class DriveNodes implements QueueV1 {
               owners: (n.owners ?? []).filter(o => scope.has(o)),
               caps: n.caps ?? [], lanes: (n.caps ?? []).filter(c => !isVersionCap(c)),
               heartbeatAt: n.heartbeatAt, expiresAt: n.expiresAt, usage: n.usage ?? null, auth: n.auth ?? 'unknown',
+              // The live session only: an expired record's session is dead, and
+              // naming it would read as a session beat/pull could still use.
+              ...(n.expiresAt > now ? { session: n.session } : {}),
               ...(n.capacity ? { capacity: n.capacity } : {}),
               ...(n.slots === undefined ? {} : { slots: n.slots }),
               routerSlots: { running: countByNode.get(n.nodeId) ?? 0, reserved: reservedByNode.get(n.nodeId) ?? 0,

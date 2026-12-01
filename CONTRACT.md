@@ -3152,7 +3152,10 @@ read's own clock in the same units, and the status `JobView` plus
 `JobOutcome` carry `enqueuedAt` when the job has one — pull's job payload
 deliberately omits it, since that feeds the runner's closed request
 protocol — so a pending job's wait age is `asOf - enqueuedAt`, never
-`Date.now` against stored state.
+`Date.now` against stored state. A status `NodeView` carries `session`, the
+session number `beat`, `pull`, `renew`, `release`, `complete` and `leave`
+accept, only while the node is live (`expiresAt` ahead of `asOf`); an expired
+record omits it rather than hand out a dead session.
 `DriveNodes.rejoin(nodeId, profile)` is the standalone watch keep-alive's
 session-expired recovery: in one transaction it adopts the live record's
 current session (never replacing a newer join's profile), replaces an expired
