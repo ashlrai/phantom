@@ -5542,10 +5542,20 @@ registry answers
 `unknown-channel`, and an unreadable registry or store answers
 `unavailable`/`retryable`, never an empty page passed off as history),
 `readAgentBusHops(filters?, options?)` (the bounded hop-log tail read —
-`{from?, to?, excludeFrom?, id?, limit?}` where the three ref filters
-resolve through `agentRefAddressMatcher` under the same identity-label
-rule `readAgentInbox`'s `from` applies, `id` keeps only the hop whose
-message id is strictly equal, and `limit` pages the newest matches
+`{from?, to?, excludeFrom?, with?, id?, channel?, topic?, limit?}` where
+the four ref filters resolve through `agentRefAddressMatcher` under the
+same identity-label rule `readAgentInbox`'s `from` applies — `with`
+keeps only the peer→`to` leg of the named exchange (the hop's `from`
+must satisfy the peer's labels while `to` keeps its own predicate,
+composing with `from`/`excludeFrom` like every other sender filter) and
+requires `to`, the same refusal `fleet_bus_hops` applies since with no
+addressed recipient there is no exchange for the pairwise rule to bind —
+`id` keeps only the hop whose message id is strictly equal, `channel`
+keeps only hops addressed to `group:<name>:*` and `topic` only hops whose
+`to` parses to that exact topic component — the same raw-label
+room/topic match `fleet_bus_hops` and every bus read's channel/topic
+filters apply, decided with no registry dependence and validated by the
+strict channel-name grammar — and `limit` pages the newest matches
 oldest-first, default 20 bounded by `AGENT_BUS_HOPS_MAX_LIMIT` = 50;
 answers `{status:'ok', source:'missing'|'available', hops, matched,
 returnedHops, skippedRows, truncated, usageSummary, asOf}` — `hops` rows
@@ -5556,7 +5566,8 @@ the window or page, `skippedRows` malformed-row evidence inside the
 window, and `usageSummary` the `summarizeBusHops` token projection over
 the returned rows only (null on a verified-missing log); a verified-absent
 log answers `ok`/`source:'missing'` with real zeros, an unreadable one
-`unavailable`, and a bad limit or label `invalid` — hop rows are
+`unavailable`, and a bad limit, label, `with` without `to` or channel/
+topic grammar `invalid` — hop rows are
 send-attempt evidence only, never bodies, delivery verdicts or proof the
 receiver saw anything),
 `readAgentChannelPresence(name, {topic?}, options?)`

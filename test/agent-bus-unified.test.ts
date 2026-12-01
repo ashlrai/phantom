@@ -5001,6 +5001,78 @@ describe('hops read', () => {
     expect(readAgentBusHops({ from: 'nova', to: 'agent:atlas' }, options)).toMatchObject({ matched: 1 });
   });
 
+  it('keeps only the peer→to leg of the --with exchange and requires --to', () => {
+    const options = setup();
+    expect(registerAgentIdentity({ handle: 'atlas', aliases: ['pico'] }, options).status).toBe('created');
+    register(options, 'nova', 'grok');
+    hop(options, 'h-1', 'agent:atlas', 'agent:nova');
+    hop(options, 'h-2', 'agent:grok', 'agent:nova');
+    hop(options, 'h-3', 'agent:nova', 'agent:atlas');
+    hop(options, 'h-4', 'pico', 'agent:nova');
+    hop(options, 'h-5', 'agent:grok', 'group:eng:deploy');
+
+    // `to=nova with=atlas` is the atlas→nova leg of the exchange: h-1 and
+    // h-4 (the pico alias of atlas) list, h-2 fails the peer half and h-3
+    // is the reverse leg — the same pairwise rule fleet_bus_hops --with
+    // applies, so the two reads can never disagree.
+    const kept = readAgentBusHops({ to: 'nova', with: 'atlas' }, options);
+    expect(kept).toMatchObject({ matched: 2, returnedHops: 2 });
+    if (kept.status === 'ok') expect(kept.hops.map(h => h.id)).toEqual(['h-1', 'h-4']);
+    // The peer ref resolves through the registry like the other address
+    // filters: the alias keeps every registered label of that identity.
+    expect(readAgentBusHops({ to: 'agent:nova', with: 'pico' }, options)).toMatchObject({ matched: 2 });
+    // An unresolvable peer ref keeps exact-label matching: `leader` names
+    // no identity, so only a literal `leader` sender label could match.
+    expect(readAgentBusHops({ to: 'nova', with: 'leader' }, options)).toMatchObject({ matched: 0 });
+    // `with` composes with the sender filters like every other bus read:
+    // a sender both named by --with and dropped by --exclude-from matches
+    // nothing, and --from still intersects the kept leg — the pico alias
+    // resolves to the same identity so the leg is unchanged, while a
+    // different identity's sender filter empties it.
+    expect(readAgentBusHops({ to: 'nova', with: 'atlas', excludeFrom: 'atlas' }, options))
+      .toMatchObject({ matched: 0 });
+    expect(readAgentBusHops({ to: 'nova', with: 'atlas', from: 'pico' }, options))
+      .toMatchObject({ matched: 2 });
+    expect(readAgentBusHops({ to: 'nova', with: 'atlas', from: 'grok' }, options))
+      .toMatchObject({ matched: 0 });
+    // The strict id match narrows inside the kept leg like every other
+    // composed filter.
+    expect(readAgentBusHops({ to: 'nova', with: 'atlas', id: 'h-4' }, options))
+      .toMatchObject({ matched: 1 });
+    // `with` requires `to`: with no addressed recipient there is no
+    // exchange for the pairwise rule to bind — the same refusal
+    // fleet_bus_hops applies, reported as invalid like every bad filter.
+    expect(readAgentBusHops({ with: 'atlas' }, options))
+      .toEqual({ status: 'invalid', reason: 'with requires to.' });
+  });
+
+  it('applies the channel and topic room filters on the raw to label', () => {
+    const options = setup();
+    hop(options, 'h-1', 'a', 'group:eng:deploy');
+    hop(options, 'h-2', 'b', 'group:eng:general');
+    hop(options, 'h-3', 'c', 'group:ops:deploy');
+    hop(options, 'h-4', 'd', 'agent:nova');
+    // A bare `group:<room>` carries no topic component and never stands as
+    // `group:<room>:*` traffic either.
+    hop(options, 'h-5', 'e', 'group:eng');
+
+    const channel = readAgentBusHops({ channel: 'eng' }, options);
+    expect(channel).toMatchObject({ matched: 2, returnedHops: 2 });
+    if (channel.status === 'ok') expect(channel.hops.map(h => h.id)).toEqual(['h-1', 'h-2']);
+    const topic = readAgentBusHops({ topic: 'deploy' }, options);
+    expect(topic).toMatchObject({ matched: 2 });
+    if (topic.status === 'ok') expect(topic.hops.map(h => h.id)).toEqual(['h-1', 'h-3']);
+    // Channel and topic compose into one room AND one topic.
+    const both = readAgentBusHops({ channel: 'eng', topic: 'deploy' }, options);
+    expect(both).toMatchObject({ matched: 1 });
+    if (both.status === 'ok') expect(both.hops.map(h => h.id)).toEqual(['h-1']);
+    expect(readAgentBusHops({ topic: 'release' }, options)).toMatchObject({ matched: 0 });
+    // The room/topic match decides on the raw `to` label with no registry
+    // dependence: no identities are registered here and the filters still
+    // apply exactly.
+    expect(readAgentBusHops({ channel: 'ops' }, options)).toMatchObject({ matched: 1 });
+  });
+
   it('returns the newest page and reports the honest cut', () => {
     const options = setup();
     for (let i = 1; i <= 5; i += 1) hop(options, `h-${i}`, 'a', 'b');
@@ -5035,5 +5107,12 @@ describe('hops read', () => {
     expect(readAgentBusHops({ limit: 51 }, options).status).toBe('invalid');
     expect(readAgentBusHops({ from: 'bad label' }, options).status).toBe('invalid');
     expect(readAgentBusHops({ id: '' }, options).status).toBe('invalid');
+    expect(readAgentBusHops({ with: 'bad label', to: 'nova' }, options).status).toBe('invalid');
+    // The channel/topic filters take the strict channel-name grammar every
+    // bus read's room/topic filters validate — a malformed value is a
+    // refused argument, never a guessed match.
+    expect(readAgentBusHops({ channel: 'Bad Room' }, options).status).toBe('invalid');
+    expect(readAgentBusHops({ channel: '' }, options).status).toBe('invalid');
+    expect(readAgentBusHops({ topic: 'UPPER' }, options).status).toBe('invalid');
   });
 });

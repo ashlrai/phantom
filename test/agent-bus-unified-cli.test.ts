@@ -3359,4 +3359,45 @@ describe('phm agents bus (unified)', () => {
     expect(text.join('\n')).toContain('hop-1 agent:atlas -> agent:nova');
     expect(text.join('\n')).toContain('hops=1 matched=1 source=available');
   });
+
+  it('hops filters by peer exchange and room/topic labels like fleet bus-hops', async () => {
+    await run(['id', 'register', 'atlas']);
+    await run(['id', 'register', 'nova']);
+    await run(['id', 'register', 'grok', '--alias', 'gk']);
+    await run(['channel', 'create', 'eng', '--from', 'atlas', '--member', 'nova', '--member', 'grok']);
+    // P1 dms wake by default, so each appends a hop-log row.
+    await run(['dm', '--from', 'atlas', '--to', 'nova', '--text', 'a', '--priority', 'P1', '--id', 'wh-1']);
+    await run(['dm', '--from', 'grok', '--to', 'nova', '--text', 'b', '--priority', 'P1', '--id', 'wh-2']);
+    await run(['dm', '--from', 'nova', '--to', 'atlas', '--text', 'c', '--priority', 'P1', '--id', 'wh-3']);
+    // Channel posts append hops under the raw group:<name>:<topic> label.
+    await run(['channel', 'post', 'eng', '--topic', 'deploy', '--from', 'atlas', '--text', 'd',
+      '--priority', 'P1', '--id', 'wh-4']);
+    await run(['channel', 'post', 'eng', '--topic', 'general', '--from', 'nova', '--text', 'e',
+      '--priority', 'P1', '--id', 'wh-5']);
+
+    // --with keeps only the peer→to leg: atlas→nova lists wh-1, grok's leg
+    // fails the peer half and nova→atlas is the reverse leg.
+    const leg = await run(['hops', '--to', 'nova', '--with', 'atlas']);
+    expect(leg.json).toMatchObject({ matched: 1 });
+    expect(leg.json.hops.map((h: { id: string }) => h.id)).toEqual(['wh-1']);
+    // The peer alias resolves through the registry like the other refs.
+    expect((await run(['hops', '--to', 'nova', '--with', 'gk'])).json.matched).toBe(1);
+    // --with requires --to — the same refusal fleet bus-hops applies.
+    expect(await run(['hops', '--with', 'atlas'])).toMatchObject({ code: 2 });
+    expect((await run(['hops', '--with', 'atlas'])).json).toMatchObject({ status: 'invalid' });
+
+    // --channel keeps the room's whole traffic; --topic the exact topic
+    // component; together they compose into one room AND one topic.
+    const room = await run(['hops', '--channel', 'eng']);
+    expect(room.json.matched).toBe(2);
+    expect(room.json.hops.map((h: { id: string }) => h.id)).toEqual(['wh-4', 'wh-5']);
+    expect((await run(['hops', '--topic', 'deploy'])).json.matched).toBe(1);
+    const both = await run(['hops', '--channel', 'eng', '--topic', 'deploy']);
+    expect(both.json.matched).toBe(1);
+    expect(both.json.hops.map((h: { id: string }) => h.id)).toEqual(['wh-4']);
+    expect((await run(['hops', '--channel', 'ops'])).json.matched).toBe(0);
+    // Malformed room/topic values are refused like every other bus read.
+    expect(await run(['hops', '--channel', 'Bad Room'])).toMatchObject({ code: 2 });
+    expect(await run(['hops', '--topic', 'UPPER'])).toMatchObject({ code: 2 });
+  });
 });
