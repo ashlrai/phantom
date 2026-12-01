@@ -35,10 +35,10 @@ describe('board notifier CLI sender contract', () => {
       if (invalid === 'throw') throw new Error('synthetic failure');
       return invalid as BoardSendReceipt;
     });
-    const run = async (json = false) => {
+    const run = async (json = false, expectedCode = 0) => {
       vi.mocked(console.log).mockClear();
       expect(await cmdFleetBoardNotify(['--root', root, '--state-dir', dir, ...(json ? ['--json'] : [])],
-        { now: () => now, killed: false, senders: { bus: sender } })).toBe(0);
+        { now: () => now, killed: false, senders: { bus: sender } })).toBe(expectedCode);
       return vi.mocked(console.log).mock.calls.map(call => String(call[0])).join('\n');
     };
     await run();
@@ -47,15 +47,19 @@ describe('board notifier CLI sender contract', () => {
       expect(postBusReply(id, `block-${id}`, { blocked: { dependency: 'fake-dependency' } },
         { root, now: () => now }).outcome).toBe('posted');
     }
-    const report = JSON.parse(await run(true));
+    const report = JSON.parse(await run(true, 1));
     expect(report).toMatchObject({ planned: 2, sent: 1, pending: 1, queued: 0, busPosted: 0 });
     expect(report.deliveries.find((d: { itemId: string }) => d.itemId === 'item-a'))
-      .toMatchObject({ status: 'unavailable', evidence: 'none', transport: 'none' });
+      .toMatchObject({
+        status: 'unavailable',
+        evidence: 'none',
+        transport: invalid && typeof invalid === 'object' && (invalid as { status?: string }).status === 'sent' ? 'unconfirmed' : 'none',
+      });
     expect(report.deliveries.find((d: { itemId: string }) => d.itemId === 'item-b'))
       .toMatchObject({ status: 'sent', evidence: 'sender-receipt' });
     const ledger = () => readFileSync(boardNotifyLedgerPath(dir), 'utf8').trim().split('\n').map(line => JSON.parse(line).itemId);
     expect(ledger()).toEqual(['item-b']);
-    const human = await run();
+    const human = await run(false, 1);
     expect(human).toContain(reason);
     expect(human).toContain('receipts=0');
     expect(sender.mock.calls.filter(([notice]) => notice.itemId === 'item-b')).toHaveLength(1);

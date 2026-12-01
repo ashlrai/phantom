@@ -52,7 +52,7 @@ it('keeps missing evidence pending, then sends the corrected same-state update o
     expect(await run()).toBe(0);
     expect(report().status).toBe('baselined');
     item.state = 'BLOCKED';
-    expect(await run()).toBe(0);
+    expect(await run()).toBe(1);
     expect(report()).toMatchObject({ pending: 1, dropped: [{ reason: 'BLOCKED dropped: no dependency named' }] });
     expect(readBoardNotifySnapshot(dir)?.[0]?.state).toBe('RECEIVED');
     dependency = 'fake dependency';

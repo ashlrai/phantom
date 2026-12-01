@@ -76,11 +76,11 @@ describe('board notifier recovers a pending notice when the Slack map appears (3
 
     // Map unavailable (no [slack] config at all): no sender, both stay pending.
     const absent = await run(null);
-    expect(absent.code).toBe(0);
-    expect(absent.report).toMatchObject({ status: 'completed', planned: 2, sent: 0, queued: 0, pending: 2 });
+    expect(absent.code).toBe(1);
+    expect(absent.report).toMatchObject({ status: 'notifications-pending', planned: 2, sent: 0, queued: 0, pending: 2 });
     expect(byItem(absent.report.deliveries)).toEqual([
-      { itemId: 'fake-slack-a', state: 'BLOCKED', status: 'no-sender', evidence: 'none', transport: 'none' },
-      { itemId: 'fake-slack-b', state: 'BLOCKED', status: 'no-sender', evidence: 'none', transport: 'none' },
+      expect.objectContaining({ itemId: 'fake-slack-a', state: 'BLOCKED', status: 'no-sender', evidence: 'none', transport: 'none' }),
+      expect.objectContaining({ itemId: 'fake-slack-b', state: 'BLOCKED', status: 'no-sender', evidence: 'none', transport: 'none' }),
     ]);
     expect(notes()).toHaveLength(0);
     expect(ledgerRows()).toHaveLength(0);
@@ -89,7 +89,7 @@ describe('board notifier recovers a pending notice when the Slack map appears (3
     // Valid config whose map lacks both source channels: sender exists but refuses.
     now += 60_000;
     const unmapped = await run(UNMAPPED);
-    expect(unmapped.report).toMatchObject({ status: 'completed', planned: 2, sent: 0, queued: 0, pending: 2 });
+    expect(unmapped.report).toMatchObject({ status: 'notifications-pending', planned: 2, sent: 0, queued: 0, pending: 2 });
     expect(unmapped.report.deliveries.every((d: any) => d.status === 'refused' && d.evidence === 'none')).toBe(true);
     expect(notes()).toHaveLength(0);
     expect(ledgerRows()).toHaveLength(0);
@@ -98,11 +98,11 @@ describe('board notifier recovers a pending notice when the Slack map appears (3
     // original thread ref and blocker evidence; item B's update is not consumed.
     now += 60_000;
     const recovered = await run(MAPPED);
-    expect(recovered.report).toMatchObject({ status: 'completed', planned: 2, sent: 1, queued: 1, pending: 1 });
+    expect(recovered.report).toMatchObject({ status: 'notifications-pending', planned: 2, sent: 1, queued: 1, pending: 1 });
     expect(byItem(recovered.report.deliveries)).toEqual([
-      { itemId: 'fake-slack-a', state: 'BLOCKED', status: 'sent',
-        evidence: 'slack-bus-note-enqueued', transport: 'unconfirmed', duplicate: false },
-      { itemId: 'fake-slack-b', state: 'BLOCKED', status: 'refused', evidence: 'none', transport: 'none' },
+      expect.objectContaining({ itemId: 'fake-slack-a', state: 'BLOCKED', status: 'sent',
+        evidence: 'slack-bus-note-enqueued', transport: 'unconfirmed', duplicate: false }),
+      expect.objectContaining({ itemId: 'fake-slack-b', state: 'BLOCKED', status: 'refused', evidence: 'none', transport: 'none' }),
     ]);
     expect(JSON.stringify(recovered.report)).not.toMatch(/delivered|slack-delivered/);
 
@@ -123,9 +123,9 @@ describe('board notifier recovers a pending notice when the Slack map appears (3
     // is still pending and still refused — its update was not consumed.
     now += 60_000;
     const again = await run(MAPPED);
-    expect(again.report).toMatchObject({ status: 'completed', planned: 1, sent: 0, queued: 0, pending: 1 });
+    expect(again.report).toMatchObject({ status: 'notifications-pending', planned: 1, sent: 0, queued: 0, pending: 1 });
     expect(again.report.deliveries).toEqual([
-      { itemId: 'fake-slack-b', state: 'BLOCKED', status: 'refused', evidence: 'none', transport: 'none' },
+      expect.objectContaining({ itemId: 'fake-slack-b', state: 'BLOCKED', status: 'refused', evidence: 'none', transport: 'none' }),
     ]);
     expect(notes()).toHaveLength(1);
     expect(ledgerRows()).toHaveLength(1);

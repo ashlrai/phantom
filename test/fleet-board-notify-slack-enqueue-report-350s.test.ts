@@ -61,6 +61,7 @@ describe('board notifier reports Slack enqueue, not delivery (350s)', () => {
     const report = JSON.parse(first.out.at(-1)!);
     expect(report).toMatchObject({ status: 'completed', planned: 1, sent: 1, queued: 1, busPosted: 0, pending: 0 });
     expect(report.deliveries).toEqual([{ itemId: 'fake-slack-item', state: 'BLOCKED', status: 'sent',
+      sourceChannel: 'slack', sourceThread: THREAD,
       evidence: 'slack-bus-note-enqueued', transport: 'unconfirmed', duplicate: false }]);
     expect(JSON.stringify(report)).not.toMatch(/delivered|slack-delivered/);
 

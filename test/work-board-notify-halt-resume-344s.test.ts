@@ -136,8 +136,8 @@ describe('board-notify across a KILL halt', { timeout: 60_000 }, () => {
     // Resume, but the transport is down immediately: nothing is ledgered
     // and the item stays pending instead of being consumed.
     pass = await run({ sender: downSender });
-    expect(pass.code).toBe(0);
-    expect(pass.report).toMatchObject({ status: 'completed', transitions: 1, planned: 1, sent: 0, pending: 1 });
+    expect(pass.code).toBe(1);
+    expect(pass.report).toMatchObject({ status: 'notifications-pending', transitions: 1, planned: 1, sent: 0, pending: 1 });
     expect(pass.slack).toHaveBeenCalledTimes(1);
     expect(existsSync(ledger())).toBe(false);
     expect(readBoardNotifySnapshot(dir)).toEqual([expect.objectContaining({ id: ID_A, state: 'RECEIVED' })]);
