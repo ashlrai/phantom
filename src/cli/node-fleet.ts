@@ -643,8 +643,15 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
     // A dead session record still names the session leave would match: say it
     // expired and hand back the working leave command, the same recovery the
     // live-session line gives — a bare "no live session" would hide that one.
-    return typeof out['expiredSession'] === 'number'
-      ? `Node ${nodeId} was not left; its session ${out['expiredSession']} expired. Run: ${String(out['next'])}`
+    if (typeof out['expiredSession'] === 'number') {
+      return `Node ${nodeId} was not left; its session ${out['expiredSession']} expired. Run: ${String(out['next'])}`;
+    }
+    // The dispatcher marks a refused leave noRecord when the store holds no
+    // record for the id — the same "never joined or already left" wording
+    // beat and pull print — so the reply never implies a session the store
+    // cannot prove; a failed read keeps the generic line.
+    return out['noRecord'] === true
+      ? `Node ${nodeId} was not left; this store holds no record for it (it never joined here, or it left and its record was removed).`
       : `Node ${nodeId} was not left; no live session matches that node and session.`;
   }
   if (verb === 'pull') {

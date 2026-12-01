@@ -353,7 +353,8 @@ replaced session cannot leave a newer one; a refused leave answers
 command that leaves it. When the node has no live session but its last record
 expired, the reply names that session as `expiredSession` with the `next` leave
 command that clears it — leave matches the record without a liveness check —
-while a node that never joined or already left keeps the bare `"left":false`.
+while a node that never joined or already left answers `"left":false` with
+`"noRecord":true`, the same no-record distinction `beat` and `pull` print.
 
 The current router uses a private local state directory shared by processes on
 one host; joining does not connect separate computers over a network. The
