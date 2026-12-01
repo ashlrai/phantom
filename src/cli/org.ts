@@ -17,6 +17,7 @@ import {
   readJoins,
   OrgError,
   OrgNotConfiguredError,
+  type LaneBudget,
 } from '../core/org/org.js';
 
 const ORG_USAGE = `Usage: phm org [--json] [--text] [--minutes N]
@@ -134,6 +135,22 @@ function orgFailure(json: boolean, command: string, err: unknown, file?: string)
   }
   console.error(`phm org: ${message}`);
   return 1;
+}
+
+/** One honest line per budgeted lane: the assignable share and what produced
+ * it. `usage: 'known'` carries real pool headroom and reset urgency; 'unknown'
+ * is the conservative assumption planOrg falls back to, never a fabricated
+ * reading — the same fields --json already exposes under `budgets`. */
+function budgetLine(b: LaneBudget): string {
+  const id = `${b.member}/${b.lane}`;
+  const share = `share ${b.share}`;
+  const pool = b.pool === null ? '' : ` on ${b.pool}`;
+  if (b.usage === 'known') {
+    const headroom = b.headroomPct === null ? 'unknown headroom' : `${Math.round(b.headroomPct * 10) / 10}% headroom`;
+    const reset = b.hoursToReset === null ? '' : `, resets in ${b.hoursToReset}h`;
+    return `  budget ${id}: ${b.budgetPct}% assignable (${headroom}${pool} × ${share}${reset})`;
+  }
+  return `  budget ${id}: ${b.budgetPct}% assignable (usage unknown — conservative headroom assumed × ${share}${pool})`;
 }
 
 /** Bare `phm org`: the live tree the Fleet map draws. Reads only; the builder is src/core/fleet/org-tree.ts. */
@@ -373,6 +390,12 @@ export async function cmdOrg(argv: string[]): Promise<number> {
     // machine sees a partial org, so say which records counted.
     return print({ ...plan, joinsDir: joinsDir() }, [`Plan for ${plan.leader}: ${plan.assignments.length} assigned, ${plan.unassigned.length} unassigned, ${plan.held.length} lanes held`,
       ...queueNote,
+      // The budgets are the quota-window basis every assignment drew on: JSON
+      // carries them per lane, but text mode showed only the outcome, so a
+      // leader could not tell a telemetry-backed split from a conservative
+      // unknown-usage guess. Name each budgeted lane's assignable share and
+      // what produced it before the assignments it funded.
+      ...plan.budgets.map(budgetLine),
       ...plan.assignments.map((a) => `  ${a.job} -> ${a.agent} (${a.member}/${a.lane}, ~${a.costPct}%)`),
       ...plan.unassigned.map((u) => `  ! ${u.job}: ${u.reason}`),
       ...heldLines,
