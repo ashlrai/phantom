@@ -3867,7 +3867,18 @@ filtered read is a view of the page rather than a subscription. An ok page
 reports `admitted`, the admitted page's own size before the filters narrowed
 `messages`, so a filtered read answers "N admitted, M shown" instead of an
 empty-looking page; the count is page-scoped, never the whole-store total this
-paged read does not scan. Uncertain reservations remain visible
+paged read does not scan. Every result also reports its proof coverage:
+`workResults` the dispatch journal's `missing|available|unavailable` state —
+an unreadable journal degrades coverage but the ledger-admitted page still
+serves — and `coordination` the private `agentnet/coordination.json` admission
+ledger's own `missing|available|unavailable`, where missing is a
+verified-absent file and unavailable means it fails the same custody, shape
+or bound checks `peers send` applies. That ledger is the admission proof for
+every non-`work.result` message, so an unavailable ledger makes the admitted
+set unprovable: the read answers `unavailable` — the verdict
+`phm agents bus status`'s peer-inbox probe and the unified inbox's
+peer-message source give — rather than listing journal-admitted mail alone.
+Uncertain reservations remain visible
 and retryable. The unified comms inbox's `peer-dispatch` source lists the same
 journal's receipts whose `sent` trails `outcome` — results a peer still awaits
 that no other surface enumerates (the dispatch feed page reports only the

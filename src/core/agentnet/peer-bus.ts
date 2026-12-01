@@ -194,23 +194,48 @@ function admittedWorkResult(original: NonNullable<BusInboxReceipt['originalEnvel
   return JSON.stringify(original.body) === JSON.stringify(workDispatchResultBody(receipt));
 }
 
+/** The sessioned read's own coverage of the coordination ledger — the same
+ * 'missing'|'available'|'unavailable' `readPeerLedgerRows` reports
+ * fleet-wide, kept local because peer-ledger already imports this module's
+ * `rowSchema` and a shared call would cycle. 'missing' is a verified-absent
+ * ledger; 'unavailable' means the file exists but fails the same custody,
+ * shape or bound checks `sendPeerMessage` applies — the failure that leaves
+ * every non-work.result admission unprovable. */
+function readCoordinationLedger(busRoot: string): { status: 'missing' | 'available' | 'unavailable'; rows: Row[] } {
+  const file = join(busRoot, 'agentnet', 'coordination.json');
+  try {
+    if (!existsSync(file)) return { status: 'missing', rows: [] };
+    return { status: 'available',
+      rows: z.array(rowSchema).max(1024).parse(readPeerJson(file, busRoot)) };
+  } catch { return { status: 'unavailable', rows: [] }; }
+}
+
 /** Raw bus labels are never identities. Only matching private admission receipts are peers. */
 export function readPeerInbox(session: PeerSession, after = 0, options: PeerBusOptions = {}) {
   const paths = { ...agentnetPaths(), ...options }, now = (options.now ?? Date.now)();
   const peer = authenticatePeer(readPeerBindings(paths.bindings), session, now);
-  const file = join(paths.busRoot, 'agentnet', 'coordination.json');
-  const rows = existsSync(file) ? z.array(rowSchema).max(1024).parse(readPeerJson(file, paths.busRoot)) : [];
-  const journal = readWorkDispatchJournal(paths.busRoot);
-  const dispatched = new Map(journal.receipts.map(receipt => [receipt.receiptId, receipt]));
   const page = scanBusInboxPage(after, 100, { root: paths.busRoot, now: () => now, includeOriginalEnvelope: true });
-  if (page.status !== 'ok') return { ...page, workResults: journal.status };
+  const ledger = readCoordinationLedger(paths.busRoot);
+  const journal = readWorkDispatchJournal(paths.busRoot);
+  if (page.status !== 'ok') return { ...page, workResults: journal.status, coordination: ledger.status };
+  // The coordination ledger is the admission proof for every non-work.result
+  // peer message; unreadable, the admitted set is unprovable, so the read
+  // answers 'unavailable' — the verdict `probePeerInbox` and the unified
+  // inbox's peer-inbox source give — rather than serving journal-admitted
+  // mail alone or throwing past the CLI's typed refusal. An unreadable
+  // journal still degrades to `workResults` coverage: it proves only the
+  // work.result half, so the ledger-admitted page stays servable.
+  if (ledger.status === 'unavailable') {
+    return { status: 'unavailable' as const, workResults: journal.status, coordination: ledger.status };
+  }
+  const dispatched = new Map(journal.receipts.map(receipt => [receipt.receiptId, receipt]));
   const messages = page.messages.filter(receipt => {
     const original = receipt.originalEnvelope;
-    return original !== undefined && (rows.some(row => row.id === original.id &&
+    return original !== undefined && (ledger.rows.some(row => row.id === original.id &&
       row.target === peer.callsign && row.at <= now && now - row.at < 86_400_000 &&
       receipt.receivedAt === row.at &&
       row.digest === createHash('sha256').update(JSON.stringify(original)).digest('hex')) ||
       admittedWorkResult(original, peer.callsign, dispatched));
   }).map(({ cursor, receivedAt, envelope }) => ({ cursor, receivedAt, envelope }));
-  return { ...page, messages, workResults: journal.status };
+  return { ...page, messages, workResults: journal.status, coordination: ledger.status };
 }

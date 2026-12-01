@@ -687,8 +687,8 @@ describe('peerLedger section', () => {
     writeFileSync(join(dir, 'coordination.json'), '{not json', { mode: 0o600 });
 
     const status = readUnifiedBusStatus(options);
-    // The same corrupt ledger that makes sendPeerMessage/readPeerInbox throw
-    // closed is named here; null, never zero.
+    // The same corrupt ledger that makes sendPeerMessage refuse and
+    // readPeerInbox answer unavailable is named here; null, never zero.
     expect(status.peerLedger).toEqual({ source: 'unavailable', liveRows: null });
     expect(status.store.source).toBe('missing');
     expect(status.feed.status).toBe('ok');

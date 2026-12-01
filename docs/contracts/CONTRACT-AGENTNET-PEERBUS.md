@@ -35,7 +35,17 @@ published that exact outcome body to the caller's callsign; only the latest
 sent outcome per receipt is admitted and earlier replies stay bus-local. Every
 read reports `workResults: missing|available|unavailable` for that journal —
 missing means dispatch never ran, unavailable means results are unknown, not
-absent.
+absent. Every read also reports `coordination: missing|available|unavailable`
+for the private `agentnet/coordination.json` admission ledger itself —
+missing is a verified-absent ledger, unavailable means the file exists but
+fails the same custody, shape or bound checks `sendPeerMessage` applies.
+Because that ledger is the admission proof for every non-`work.result`
+message, an unavailable ledger makes the admitted set unprovable: the read
+answers `status:'unavailable'` — the verdict `probePeerInbox` and the
+unified inbox's peer-inbox source give — rather than serving journal-admitted
+mail alone or throwing past the CLI's typed refusal. An unreadable journal
+still degrades to `workResults` coverage only, since it proves just the
+`work.result` half.
 
 `agentnet/peer-inbox.ts` owns `PeerInboxMessage`, `PEER_MESSAGE_KINDS`,
 `PeerInboxFilterInput`, `PeerInboxFilters`, `parsePeerInboxFilters(input, now?)`

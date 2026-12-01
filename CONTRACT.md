@@ -1918,7 +1918,11 @@ Only authenticated admission receipts qualify; labels and peer status messages
 cannot authorize claims or prove completion. `readPeerInbox` admits a
 `work.result` envelope only when the private journal proves this host published
 that exact outcome body to the caller's callsign (latest sent outcome per
-receipt) and reports `workResults: missing|available|unavailable`. No shell,
+receipt), reports `workResults: missing|available|unavailable` for that
+journal, and reports `coordination: missing|available|unavailable` for the
+private admission ledger — an unavailable ledger makes every non-`work.result`
+admission unprovable, so the read answers `status:'unavailable'` rather than
+serving journal-admitted mail alone. No shell,
 engine, merge or spending is invoked. Queue task strings remain untrusted data
 under existing worker gates.
 

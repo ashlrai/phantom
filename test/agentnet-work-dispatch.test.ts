@@ -340,6 +340,29 @@ describe('bounded peer work feed dispatch', () => {
     expect(read.messages).toHaveLength(1);
     expect((read.messages[0]!.envelope.body as { kind?: string }).kind).toBe('note');
   });
+  it('answers unavailable — never a thrown read — when the coordination ledger cannot be read', async () => {
+    admit({ kind: 'note', text: 'plain peer note' });
+    // The ledger is the admission proof for every non-work.result message;
+    // corrupting it makes the admitted set unprovable, so the read reports
+    // the same unavailable verdict its fleet-wide siblings give.
+    writeFileSync(join(root, 'agentnet/coordination.json'), 'not-json', { mode: 0o600 });
+    const read = readPeerInbox(session(1), 0, options());
+    expect(read).toEqual({ status: 'unavailable', workResults: 'missing', coordination: 'unavailable' });
+    // The consumer maps the same typed verdict to its refusal — the apply
+    // pass claims nothing: no queue job, no journaled receipt, no reply.
+    expect(await consumePeerWork(session(1), { apply: true }, options()))
+      .toMatchObject({ status: 'refused' });
+    expect(existsSync(store.path)).toBe(false);
+    expect(journal().receipts).toHaveLength(0);
+    expect(replies()).toHaveLength(0);
+    // The CLI prints the typed page itself, not the generic catch-all a
+    // thrown store read used to collapse into; the refused apply pass above
+    // already persisted its empty journal, so workResults reads available.
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    expect(await cmdAgentnet(['peers', 'read', '--json'], options(), session(1))).toBe(1);
+    expect(JSON.parse(log.mock.calls.at(-1)![0] as string))
+      .toEqual({ status: 'unavailable', workResults: 'available', coordination: 'unavailable' });
+  });
   it('narrows the work.post candidate set with the shared peer read filters', async () => {
     admit();
     admit({ ...work(), jobId: 'RQ-TEST', title: 'Add coverage',
