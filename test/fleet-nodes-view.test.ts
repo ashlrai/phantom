@@ -95,6 +95,26 @@ describe('readNodesView', () => {
     expect(view.nodes.find(row => row.name === 'node-a')).toMatchObject({ auth: 'unknown' });
   });
 
+  it('does not count a gh-advertising computer whose login verdict is not ok for gh work', () => {
+    // The router's jobBlockers refuses gh jobs unless the node's live session
+    // reported auth 'ok', so --can-take gh and the placement advice must apply
+    // the same fence: a computer advertising the cap with a missing or
+    // unverified login can never take the job the query asks about.
+    const view = readNodesView(deps(tailnet([peer('node-b', true), peer('node-c', true), peer('node-d', true)]), registry(
+      [node('node-a'),
+       node('node-b', { caps: ['claude', 'gh'], auth: 'ok' }),
+       node('node-c', { session: 2, caps: ['claude', 'gh'], auth: 'missing' }),
+       node('node-d', { session: 3, caps: ['claude', 'gh'], auth: 'unknown' })],
+    )));
+    expect(view.nodes.map(row => [row.name, row.auth])).toEqual([
+      ['node-a', 'unknown'], ['node-b', 'ok'], ['node-c', 'missing'], ['node-d', 'unknown'],
+    ]);
+    expect(nodesThatCanTake(view, 'gh').map(row => row.name)).toEqual(['node-b']);
+    expect(chooseNodeForLane(view, 'gh')).toMatchObject({ node: 'node-b', target: 'remote', reason: 'remote-ready' });
+    // Other caps are unaffected: the same computers still serve non-gh lanes.
+    expect(nodesThatCanTake(view, 'claude').map(row => row.name)).toEqual(['node-a', 'node-b', 'node-c', 'node-d']);
+  });
+
   it('frees slots for claims no live session can still act on', () => {
     const view = readNodesView(deps(tailnet([peer('node-b', true)]), registry(
       [node('node-a', { slots: 1 }), node('node-b', { session: 2, slots: 1 })],

@@ -356,8 +356,16 @@ function canTakeLaneNames(lane: string): readonly string[] {
 /** Require confirmed reachability, free slots and a live advertisement for the lane. */
 export function nodesThatCanTake(view: NodesView, lane: string): NodeRow[] {
   const names = canTakeLaneNames(lane);
+  // `gh` is the one advertised cap routing also fences on the node's own
+  // login verdict: a job that requires gh lands only where a live session
+  // reported auth 'ok' (jobBlockers in drive/nodes/router.ts, the same check
+  // the ready-bridge's hasAuth applies before it offers a row). A computer
+  // advertising the cap with a missing or unverified login can never take
+  // that work, so the placement answer must not count it either.
+  const needsGhAuth = names.includes('gh');
   return view.nodes.filter(node => node.stateCode === 'ready' && node.reachable === true
     && typeof node.freeSlots === 'number' && node.freeSlots > 0 && node.lanes !== UNKNOWN
+    && (!needsGhAuth || node.auth === 'ok')
     && node.lanes.some(cap => names.some(name => capServesLane(cap, name))));
 }
 
