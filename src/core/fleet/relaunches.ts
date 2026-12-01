@@ -77,6 +77,8 @@ export function buildRelaunches(ledger: string | null, now: number, minLaunches 
   const acc = (job: string): Acc => { let a = accs.get(job); if (!a) { a = { launches: [], prs: new Set(), merged: new Set() }; accs.set(job, a); } return a; };
   const finishes: { job: string; at: number; wall: number | null }[] = [];
   for (const { row, id, at } of ledgerRows(ledger, now, DAY / 3_600_000).rows) {
+    // A receipt marked launched:false records a declined attempt: never a launch, finish or merge.
+    if (row.launched === false) continue;
     const event = ledgerEventName(row);
     const merged = ledgerPhase(row) === 'MERGED' || event === 'merged';
     if (event === 'launch' && !merged) { acc(id).launches.push({ at, lane: label(ledgerLane(row)), wall: null }); continue; }

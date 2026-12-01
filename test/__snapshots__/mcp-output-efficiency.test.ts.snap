@@ -337,6 +337,26 @@ exports[`MCP CLI JSON inventory > keeps the inventory fields and native classifi
       "safety": "append",
     },
     {
+      "name": "self_snapshot",
+      "safety": "read",
+    },
+    {
+      "name": "self_screenshot",
+      "safety": "read",
+    },
+    {
+      "name": "self_navigate",
+      "safety": "append",
+    },
+    {
+      "name": "self_act",
+      "safety": "append",
+    },
+    {
+      "name": "self_check",
+      "safety": "append",
+    },
+    {
       "name": "phm_wiki_map",
       "safety": "read",
     },
@@ -354,6 +374,10 @@ exports[`MCP CLI JSON inventory > keeps the inventory fields and native classifi
     },
     {
       "name": "ashlr_comms_agent_drafts",
+      "safety": "read",
+    },
+    {
+      "name": "ashlr_comms_agent_inbox",
       "safety": "read",
     },
     {
@@ -2635,6 +2659,84 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
   {
     "inputSchema": {
       "additionalProperties": false,
+      "properties": {},
+      "required": [],
+      "type": "object",
+    },
+    "name": "self_snapshot",
+  },
+  {
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "include_image": {
+          "description": "<description>",
+          "type": "boolean",
+        },
+      },
+      "required": [],
+      "type": "object",
+    },
+    "name": "self_screenshot",
+  },
+  {
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "anchor": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "section": {
+          "type": "string",
+        },
+      },
+      "required": [
+        "section",
+      ],
+      "type": "object",
+    },
+    "name": "self_navigate",
+  },
+  {
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "enum": [
+            "click",
+            "focus",
+          ],
+          "type": "string",
+        },
+        "test_id": {
+          "type": "string",
+        },
+      },
+      "required": [
+        "test_id",
+      ],
+      "type": "object",
+    },
+    "name": "self_act",
+  },
+  {
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "update_baseline": {
+          "description": "<description>",
+          "type": "boolean",
+        },
+      },
+      "required": [],
+      "type": "object",
+    },
+    "name": "self_check",
+  },
+  {
+    "inputSchema": {
+      "additionalProperties": false,
       "properties": {
         "focus": {
           "maxLength": 1200,
@@ -2691,10 +2793,78 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
   {
     "inputSchema": {
       "additionalProperties": false,
-      "properties": {},
+      "properties": {
+        "before": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "contains": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "id": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "limit": {
+          "description": "<description>",
+          "maximum": 200,
+          "minimum": 1,
+          "type": "integer",
+        },
+        "since": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "status": {
+          "enum": [
+            "pending",
+            "sent",
+            "all",
+          ],
+          "type": "string",
+        },
+        "to": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "transport": {
+          "type": "string",
+        },
+      },
       "type": "object",
     },
     "name": "ashlr_comms_agent_drafts",
+  },
+  {
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "class": {
+          "enum": [
+            "owner",
+            "person",
+            "bulk",
+            "bot",
+            "unknown",
+          ],
+          "type": "string",
+        },
+        "contains": {
+          "type": "string",
+        },
+        "limit": {
+          "maximum": 200,
+          "minimum": 1,
+          "type": "integer",
+        },
+        "transport": {
+          "type": "string",
+        },
+      },
+      "type": "object",
+    },
+    "name": "ashlr_comms_agent_inbox",
   },
   {
     "inputSchema": {

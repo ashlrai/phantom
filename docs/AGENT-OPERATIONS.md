@@ -323,7 +323,8 @@ phm verse             # console at http://127.0.0.1:7777/verse/
   A missing Locus or local model is a warning, not a failure. The MCP fix lines
   name `phm mcp install claude` and `phm mcp ecosystem --write`.
 - `phm init [--wire] [--yes] [--json]` is idempotent onboarding. It writes the
-  config, creates `~/.ashlr/genome`, symlinks `ashlr` into `~/.local/bin`, and
+  config, creates `~/.ashlr/genome`, symlinks `phm` and `ashlr` into
+  `~/.local/bin`, and
   with `--wire` registers the MCP gateway in detected editors. `phm init --help`
   prints help and writes nothing. With `--json`, the `ready` field matches the
   exit code. A new `config.json` carries only generic defaults (one tidy keeper,
@@ -633,7 +634,11 @@ Use the reasons to investigate before changing routing or templates.
 one versioned intent to the operator-provisioned `~/.ashlr/router-queue/actions.jsonl`;
 it does not apply the action. Targets are confined to that queue or
 `~/.ashlr/vision/leader/`, without symlink components. Audit failures fail the
-command; no executor consumes these intents automatically.
+command; no executor consumes these intents automatically. The improvement
+discovery pass does read the journal: recurring proposals — one verb at three
+intents across two UTC days, or five intents across three days spanning verbs —
+become backlog items, since repeated intervention proposals are evidence the
+autonomous machinery needed help it could not provide.
 
 ### Drive routine offload
 

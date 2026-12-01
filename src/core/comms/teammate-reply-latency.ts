@@ -21,6 +21,10 @@ export interface TeammateLatencySummary {
   /** Newest inbound text time in the readable tail (ISO). Not window-limited: it is a contact fact, not a latency stat. Null when no text rows parse. */
   latestTextAt: string | null;
   sourceState: TeammateSourceState;
+  /** Damaged rows the bounded tail read dropped — absent on a clean read, so every count above is then the store's whole observed set. */
+  skipped?: number;
+  /** The 8 MiB tail window left older records unobserved: every count covers only the newest window, never the whole store. */
+  windowed?: true;
 }
 
 const HOUR_MS = 3_600_000;
@@ -32,7 +36,7 @@ const percentile = (sorted: number[], p: number): number => sorted[Math.max(0, M
 
 export function summarizeTeammateLatency(
   rows: readonly TeammateRow[],
-  opts: { now: number; windowMs?: number; targetMinutes?: number; sourceState?: TeammateSourceState },
+  opts: { now: number; windowMs?: number; targetMinutes?: number; sourceState?: TeammateSourceState; skipped?: number; windowed?: boolean },
 ): TeammateLatencySummary {
   const windowMs = opts.windowMs ?? 24 * HOUR_MS;
   const targetMinutes = opts.targetMinutes ?? 5;
@@ -89,6 +93,8 @@ export function summarizeTeammateLatency(
     oldestUnanswered: oldest,
     latestTextAt,
     sourceState: opts.sourceState ?? 'healthy',
+    ...(opts.skipped !== undefined ? { skipped: opts.skipped } : {}),
+    ...(opts.windowed === true ? { windowed: true as const } : {}),
   };
 }
 
@@ -98,8 +104,8 @@ export function readTeammateLatency(opts: {
 } = {}): TeammateLatencySummary {
   const now = (opts.now ?? Date.now)();
   try {
-    const { rows, state } = readRows(opts.runsDir);
-    return summarizeTeammateLatency(rows, { now, windowMs: opts.windowMs, targetMinutes: opts.targetMinutes, sourceState: state });
+    const { rows, state, skipped, windowed } = readRows(opts.runsDir);
+    return summarizeTeammateLatency(rows, { now, windowMs: opts.windowMs, targetMinutes: opts.targetMinutes, sourceState: state, skipped, windowed });
   } catch {
     return summarizeTeammateLatency([], { now, windowMs: opts.windowMs, targetMinutes: opts.targetMinutes, sourceState: 'degraded' });
   }

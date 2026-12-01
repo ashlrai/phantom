@@ -50,7 +50,7 @@ describe('fleet inbox-acks', () => {
     writeLedger(JSON.stringify({ entryId: 'fake-a', status: 'skipped', reason: 'channel has no sender' }));
     await run(['--json']);
     const json = JSON.parse(out[0]!);
-    expect(Object.keys(json).sort()).toEqual(['entries', 'generatedAt', 'malformedLedgerRows', 'matched', 'omitted', 'tailTruncated', 'totals', 'v']);
+    expect(Object.keys(json).sort()).toEqual(['entries', 'generatedAt', 'malformedLedgerRows', 'matched', 'omitted', 'replies', 'repliesWindowed', 'tailTruncated', 'totals', 'v']);
     expect(json.v).toBe(1);
     expect(json.totals).toEqual({ acked: 0, skipped: 1, pending: 1, noChannel: 1 });
     expect(json.matched).toBe(3);
@@ -208,5 +208,28 @@ describe('fleet inbox-acks', () => {
     out.length = 0;
     await run([]);
     expect(out.at(-1)).toBe('Totals: 0 acked, 0 skipped, 2 pending, 0 no-channel; inbox tail truncated — older entries may be unscanned');
+  });
+
+  it('degrades replies and flags repliesWindowed when a reply journal exceeds its tail bound', async () => {
+    // The answering reply sits above the 256 KiB window: the entry stays
+    // pending as an honest upper bound and the read says the journal was
+    // cut instead of passing the slice off as complete coverage.
+    writeInbox(A);
+    mkdirSync(join(runs, 'leader'), { recursive: true });
+    writeFileSync(join(runs, 'leader', 'PLAN-LOG.md'),
+      '## 2026-11-03 ~09:00 ET\n**Reply for Mason** (for OUTBOXFALLBACK to copy): "Already answered."\n' +
+      '- plan note\n'.repeat(25000), 'utf8');
+    await run(['--json']);
+    const json = JSON.parse(out[0]!);
+    expect(json.replies).toBe('degraded');
+    expect(json.repliesWindowed).toBe(true);
+    expect(json.entries[0]!.state).toBe('pending');
+    out.length = 0;
+    await run([]);
+    expect(out.at(-1)).toContain('1 pending');
+    expect(out.at(-1)).toContain('reply journals tail-truncated — older replies may be unscanned');
+    out.length = 0;
+    await run(['--frame', 'claude']);
+    expect(out[0]).toContain('replies=degraded');
   });
 });

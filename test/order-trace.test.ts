@@ -74,6 +74,21 @@ it('caps bodies by newest mtime and ignores citations past 16 KiB', async () => 
   expect(trace.sources.prompts).toBe('degraded');
   expect(trace.orders.every(o => o.jobs.length === 0)).toBe(true);
 });
+it('reports degraded inbox coverage when the tail read truncates older entries', async () => {
+  await fixture();
+  // Pad MASON-INBOX.md past the 256 KiB tail bound so the read observes only
+  // the newest window: the older order heading is never parsed.
+  await writeFile(join(root, 'leader', 'MASON-INBOX.md'),
+    '## 2026-10-30 23:49 ET (Mason, Fake console) PRIORITY P0\nOld work\n' +
+    'x'.repeat(256 * 1024) + '\n' +
+    '## 2026-10-31 00:13 ET (Mason, Fake console) PRIORITY P0\nRecent work\n');
+  const trace = await readOrderTrace({ runsDir: root });
+  expect(trace.sources.inbox).toBe('degraded');
+  expect(trace.inboxTailTruncated).toBe(true);
+  // The observed window's order still lists — partial coverage is reported,
+  // never a silently complete read nor a dropped projection.
+  expect(trace.orders.map(o => o.key)).toEqual(['10-31 00:13']);
+});
 it('keeps all inbox entries and valid publishes alongside malformed metrics', async () => {
   await fixture();
   await writeFile(join(root, 'leader', 'MASON-INBOX.md'), Array.from({ length: 25 }, (_, i) =>

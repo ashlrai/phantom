@@ -42,7 +42,8 @@ function when(value: string | null | 'unknown', nowMs: number): string {
   return formatRelative(value, nowMs);
 }
 
-const count = (value: number | 'unknown'): string => (value === 'unknown' ? 'unknown' : String(value));
+const count = (value: number | 'unknown', floor = false): string =>
+  value === 'unknown' ? 'unknown' : `${floor ? '≥' : ''}${value}`;
 
 /** The first `code span` in a next step is the command to copy. */
 function nextCommand(next: string): string | null {
@@ -61,7 +62,7 @@ function ChannelCard({ row, nowMs }: { row: ChannelOverviewRow; nowMs: number })
     <dl className={styles.facts}>
       <div><dt>Last in</dt><dd>{when(row.lastInboundAt, nowMs)}</dd></div>
       <div><dt>Last out</dt><dd>{when(row.lastOutboundAt, nowMs)}</dd></div>
-      <div><dt>Last 24 h</dt><dd>{count(row.messages24h)}</dd></div>
+      <div><dt>Last 24 h</dt><dd>{count(row.messages24h, row.messages24hFloor === true)}</dd></div>
       <div><dt>Verified</dt><dd>{row.verifiedSenders === null ? 'built in' : count(row.verifiedSenders)}</dd></div>
       {row.address ? <div className={styles.wide}><dt>Address</dt><dd className={styles.mono}>{row.address}</dd></div> : null}
     </dl>

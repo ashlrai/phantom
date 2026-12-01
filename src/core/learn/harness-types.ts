@@ -254,6 +254,24 @@ export interface HarnessCanaryState {
   runs: number;
 }
 
+/** One harness version's dispatches over the window. null = unknown, never 0. */
+export interface HarnessOutcomeRowV1 {
+  /** null = the compiled baseline. */
+  versionId: string | null;
+  dispatches: number;
+  merges: number;
+  mergeRate: number | null;
+  /** Median estimated run spend over dispatches that reported one. */
+  medianCostUsd: number | null;
+  /** Median dispatch → merge time; null until something merged. */
+  medianWallMs: number | null;
+}
+
+export interface HarnessOutcomesV1 {
+  windowDays: number;
+  rows: HarnessOutcomeRowV1[];
+}
+
 export interface LearningStateV1 {
   v: 1;
   generatedAt: string;
@@ -266,4 +284,6 @@ export interface LearningStateV1 {
   experiments: ExperimentResultV1[];
   /** Open hypotheses not yet tested. */
   hypotheses: HarnessHypothesis[];
+  /** Additive: per-version dispatch outcomes (learn/harness-outcomes.ts). Absent on older servers. */
+  outcomes?: HarnessOutcomesV1;
 }

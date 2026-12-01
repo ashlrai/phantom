@@ -571,6 +571,38 @@ describe('listBusClaims', () => {
       .toMatchObject({ status: 'ok', claims: [] });
   });
 
+  it('reports the feed scan\'s damaged-row coverage as feedSkipped', () => {
+    const root = tempDir('v2claim-skipped-');
+    const post = { kind: 'work.post', jobId: 'RQ-JOB', title: 'T', repo: 'a/b',
+      claimKeys: ['queue:RQ-JOB'], provider: 'devin' };
+    expect(appendBusInbox({ id: 'w-post-s', from: 'agent-1', to: 'leaders', priority: 'P2',
+      ttl: 86_400_000, body: post }, { root, now: () => NOW }).status).toBe('posted');
+    // A second retained row the tolerant scan must skip — valid JSON, valid
+    // snapshot header, one damaged envelope.
+    expect(appendBusInbox({ id: 'w-note-s', from: 'agent-1', to: 'leaders', priority: 'P2',
+      ttl: 86_400_000, body: { kind: 'note', text: 'hi' } }, { root, now: () => NOW }).status).toBe('posted');
+    acquire('queue:RQ-JOB', 'worker-1', 600_000, 'op-1', root);
+    damageBusInboxRow(root, 1);
+
+    // Both feed-serving filters carry the verified count: a skipped row
+    // could have been the job's work.post or a status that moved it.
+    expect(listBusClaims({ root, now: NOW, jobs: true }))
+      .toMatchObject({ status: 'ok', feed: 'ok', feedSkipped: 1 });
+    expect(listBusClaims({ root, now: NOW, job: 'RQ-JOB' }))
+      .toMatchObject({ status: 'ok', feed: 'ok', feedSkipped: 1,
+        job: { id: 'RQ-JOB', announced: true, claimKeys: 1 } });
+    // Without a feed read no coverage was proven — the field stays absent,
+    // never an invented zero.
+    const plain = listBusClaims({ root, now: NOW });
+    if (plain.status !== 'ok') throw new Error('expected ok');
+    expect(plain.feed).toBeUndefined();
+    expect(plain.feedSkipped).toBeUndefined();
+    // A clean scan proves a verified zero, still reported.
+    const clean = tempDir('v2claim-clean-');
+    expect(listBusClaims({ root: clean, now: NOW, jobs: true }))
+      .toMatchObject({ status: 'ok', feed: 'ok', feedSkipped: 0 });
+  });
+
   it('reports an unannounced job as a proven-empty list', () => {
     const root = tempDir('v2claim-job-');
     const post = { kind: 'work.post', jobId: 'RQ-JOB', title: 'T', repo: 'a/b',
@@ -1381,6 +1413,61 @@ describe('claimNextBusWorkJob', () => {
     // The drained well is only proven over the rows the tolerant scan verified.
     expect(claimNextBusWorkJob({ root, now: NOW, owner: 'w', leaseMs: 600_000 }))
       .toEqual({ status: 'empty', candidates: 2, held: 2, attempted: 0, skipped: 1 });
+  });
+
+  it('stops the attempt walk at the budget and reports capped, never a proven dry well', async () => {
+    const root = tempDir('v2jobnext-');
+    // Seed both stores through their real writers so the private-path
+    // checks pass, then lay the fixtures down as whole files — one write
+    // each instead of a hundred store mutations.
+    expect(appendBusInbox({ id: 'cap-seed', from: 'agent-1', to: 'leaders', priority: 'P2',
+      ttl: 86_400_000, body: { kind: 'note', text: 'seed' } }, { root, now: () => NOW }).status)
+      .toBe('posted');
+    expect(acquireCoordination({ root, origin: 'resource', key: 'queue:cap-seed', owner: 'seed',
+      leaseMs: 600_000, leaseUntil: NOW + 600_000, sourceId: 'cap-seed', now: NOW }).status)
+      .toBe('acquired');
+    // Sixteen repo scopes every job declares; each repo holds one disjoint
+    // literal path claim — a `repo:` claim key overlaps every path claim in
+    // its repo, so each declared key emits one blocking hold and every
+    // acquire attempt still answers conflict.
+    const repos = Array.from({ length: 16 }, (_, i) => `cap/${String(i).padStart(2, '0')}`);
+    const keys = repos.map(repo => `repo:${repo}`);
+    const claims = repos.map((repo, r) => ({ origin: 'resource' as const, key: `path:${repo}:f0`,
+      owner: 'other-owner', token: r.toString(16).padStart(64, '0'), leaseMs: 600_000,
+      leaseUntil: NOW + 600_000, state: 'live' as const, sourceId: `cap-src-${r}`,
+      repo: null, branch: null, path: null, started: new Date(NOW).toISOString() }));
+    writeFileSync(join(root, 'coordination', 'claims.json'),
+      JSON.stringify({ version: 1, claims, statuses: [] }));
+    // Sixty-five done jobs posted first emit 65×16 = 1040 holds — past the
+    // claims join's 1024 bound — so the open jobs posted after show
+    // truncated coverage: claimable stays null and every declared key is
+    // attempted rather than skipped as provably held.
+    const rows: { cursor: number; receivedAt: number; envelope: unknown }[] = [];
+    const push = (id: string, at: number, body: unknown) => {
+      rows.push({ cursor: rows.length + 1, receivedAt: at,
+        envelope: { id, from: 'agent-1', to: 'leaders', priority: 'P2', ttl: 86_400_000, body } });
+    };
+    const post = (jobId: string) => ({ kind: 'work.post', jobId, title: `Job ${jobId}`,
+      repo: 'a/b', claimKeys: keys, provider: 'devin' });
+    for (let i = 0; i < 65; i++) {
+      push(`capf-p${i}`, NOW - 20_000 + i, post(`RQ-CAP-F${i}`));
+      push(`capf-s${i}`, NOW, { kind: 'work.status', jobId: `RQ-CAP-F${i}`, status: 'done' });
+    }
+    for (let i = 0; i < 3; i++) push(`capt-p${i}`, NOW - 1_000 + i, post(`RQ-CAP-T${i}`));
+    writeFileSync(join(root, 'bus-inbox', 'messages.json'),
+      JSON.stringify({ version: 2, highWater: rows.length, rows }));
+    // Two candidates burn the whole 32-attempt budget on conflicted keys;
+    // the third is never reached, so the walk answers capped — the same
+    // observed totals as empty but an honest early stop, not a dry well.
+    expect(claimNextBusWorkJob({ root, now: NOW, owner: 'w', leaseMs: 1_000 }))
+      .toEqual({ status: 'capped', candidates: 3, held: 2, attempted: 32, skipped: 0 });
+    // Every attempt conflicted, so the walk acquired nothing.
+    expect(listCoordination(root, NOW).claims).toHaveLength(16);
+    // The budget is per call and the wait treats capped as retryable: the
+    // poll keeps polling one bounded pass at a time and still answers the
+    // honest timeout end state with the proven scan coverage.
+    expect(await waitClaimNextBusWorkJob({ root, now: NOW, owner: 'w', leaseMs: 1_000, waitMs: 30 }))
+      .toEqual({ status: 'timeout', skipped: 0 });
   });
 });
 

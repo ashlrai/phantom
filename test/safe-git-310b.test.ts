@@ -4,7 +4,7 @@
  * HOME; every "evil" program here only writes a marker file, and the tests
  * assert the markers never appear.
  */
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -290,4 +290,104 @@ describe('a killed call settles', () => {
     for (let i = 0; i < 40 && alive(); i += 1) await new Promise((resolveWait) => setTimeout(resolveWait, 50));
     expect(alive()).toBe(false);
   }, 15_000);
+});
+
+describe('index contention', () => {
+  const target = () => ({ workTree: w.worktree, gitDir: w.gitDir });
+  const lock = () => join(w.gitDir, 'index.lock');
+
+  it('serializes concurrent writes without losing staged paths', async () => {
+    const names = Array.from({ length: 12 }, (_, i) => `concurrent-${i}.txt`);
+    for (const name of names) writeFileSync(join(w.worktree, name), name);
+    const results = await Promise.all(names.map(name => runSafeGit({ ...target(), args: ['add', name] })));
+    expect(results.every(result => result.ok)).toBe(true);
+    expect(git(w.worktree, 'diff', '--cached', '--name-only').trim().split('\n').sort()).toEqual(names.sort());
+  });
+
+  it('keeps linked worktrees independent while another index is locked', async () => {
+    const second = join(w.root, 'sandboxes', 'sb2');
+    git(w.mirror, 'worktree', 'add', '-q', '-b', 'sb2', second, 'main');
+    writeFileSync(join(second, 'second.txt'), 'second');
+    writeFileSync(join(w.worktree, 'first.txt'), 'first');
+    writeFileSync(lock(), 'active owner');
+    let finished = false;
+    const first = runSafeGit({ ...target(), args: ['add', 'first.txt'] }).finally(() => { finished = true; });
+    try {
+      const result = await runSafeGit({ workTree: second, gitDir: join(w.common, 'worktrees', 'sb2'), args: ['add', 'second.txt'] });
+      expect(result.ok).toBe(true);
+      expect(finished).toBe(false);
+      expect(readFileSync(lock(), 'utf8')).toBe('active owner');
+      expect(git(second, 'diff', '--cached', '--name-only').trim()).toBe('second.txt');
+    } finally { rmSync(lock()); }
+    expect((await first).ok).toBe(true);
+    expect(git(w.worktree, 'diff', '--cached', '--name-only').trim()).toBe('first.txt');
+  });
+
+  for (const [mode, run] of [['async', runSafeGit], ['sync', runSafeGitSync]] as const) {
+    it(`${mode} retries a lock released by its owning process`, async () => {
+      writeFileSync(lock(), 'active owner');
+      const owner = spawn(process.execPath, ['-e', 'setTimeout(() => require("node:fs").unlinkSync(process.argv[1]), 50)', lock()], { stdio: 'ignore' });
+      const exited = new Promise<number | null>(resolveExit => owner.on('exit', resolveExit));
+      const result = await run({ ...target(), args: ['add', 'a.txt'] });
+      expect(await exited).toBe(0);
+      expect(result.ok).toBe(true);
+    });
+
+    it(`${mode} bounds persistent contention and preserves the active lock`, async () => {
+      writeFileSync(lock(), 'active owner');
+      const started = performance.now();
+      const result = await run({ ...target(), args: ['add', 'a.txt'] });
+      expect(performance.now() - started).toBeLessThan(4_000);
+      expect(result).toMatchObject({ ok: false, code: 128, timedOut: false });
+      expect(result.stderr).toContain(lock());
+      expect(result.stderr).toContain('after 5 attempts. Inspect the Git process');
+      expect(readFileSync(lock(), 'utf8')).toBe('active owner');
+    });
+
+    it(`${mode} refuses pre-aborted mutations and does not retry other failures`, async () => {
+      expect(await run({ ...target(), args: ['add', 'a.txt'], signal: AbortSignal.abort() })).toMatchObject({ ok: false, signal: 'SIGKILL' });
+      const result = await run({ ...target(), args: ['add', 'missing.txt'] });
+      expect(result.ok).toBe(false);
+      expect(result.stderr).toContain('pathspec');
+      expect(result.stderr).not.toContain('attempts');
+    });
+
+    it(`${mode} includes the lock diagnostic when its retry budget expires`, async () => {
+      writeFileSync(lock(), 'active owner');
+      const result = await run({ ...target(), args: ['add', 'a.txt'], timeoutMs: 350 });
+      expect(result).toMatchObject({ ok: false, timedOut: true });
+      expect(result.stderr).toContain(lock());
+      expect(readFileSync(lock(), 'utf8')).toBe('active owner');
+    });
+  }
+
+  it('bounds queued waits, aborts retries, and releases the next turn', async () => {
+    writeFileSync(lock(), 'active owner');
+    const controller = new AbortController();
+    const first = runSafeGit({ ...target(), args: ['add', 'a.txt'], signal: controller.signal });
+    const expired = await runSafeGit({ ...target(), args: ['add', 'a.txt'], timeoutMs: 30 });
+    expect(expired).toMatchObject({ ok: false, timedOut: true });
+    controller.abort();
+    expect(await first).toMatchObject({ ok: false, signal: 'SIGKILL' });
+    expect(readFileSync(lock(), 'utf8')).toBe('active owner');
+    rmSync(lock());
+    expect((await runSafeGit({ ...target(), args: ['add', 'a.txt'] })).ok).toBe(true);
+  });
+
+  it('revalidates a queued target before spawning', async () => {
+    const first = runSafeGit({ ...target(), args: ['add', 'a.txt'] });
+    const queued = expect(runSafeGit({ ...target(), args: ['add', 'a.txt'] })).rejects.toThrow(SafeGitError);
+    writeFileSync(join(w.worktree, '.git'), 'gitdir: /missing\n');
+    await Promise.all([first, queued]);
+  });
+
+  it('never starts an expired queued mutation even when the index is unlocked', async () => {
+    git(w.mirror, 'config', 'alias.wait', '!sleep 1');
+    writeFileSync(join(w.worktree, 'a.txt'), 'changed');
+    const first = runSafeGit({ ...target(), args: ['wait'] });
+    const expired = await runSafeGit({ ...target(), args: ['add', 'a.txt'], timeoutMs: 200.5 });
+    await first;
+    expect(expired).toMatchObject({ ok: false, timedOut: true });
+    expect(git(w.worktree, 'diff', '--cached', '--name-only')).toBe('');
+  });
 });
