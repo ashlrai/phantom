@@ -49,12 +49,12 @@ test('preserves headroom alongside sibling capacity and current API evidence', a
     guardian: { name: 'guardian', readOnly: true, age: { status: 'missing file' }, service: { state: 'unknown' } },
   });
   expect(report.lanes).toEqual([
-    { lane: 'held', running: 1, target: 5, effectiveTarget: 4, held: true, available: 0, merged24h: null },
-    { lane: 'shed', running: 1, target: 5, effectiveTarget: 3, held: false, available: 2, merged24h: 2 },
-    { lane: 'over', running: 4, target: 3, effectiveTarget: 2, held: false, available: 0, merged24h: null },
-    { lane: 'absent', running: 1, target: 4, effectiveTarget: null, held: false, available: 3, merged24h: null },
-    { lane: 'nullable', running: 2, target: 5, effectiveTarget: null, held: false, available: 3, merged24h: null },
-    { lane: 'capped', running: 1, target: 3, effectiveTarget: 9, held: false, available: 2, merged24h: null },
+    { lane: 'held', running: 1, queued: 0, target: 5, effectiveTarget: 4, held: true, available: 0, merged24h: null },
+    { lane: 'shed', running: 1, queued: 0, target: 5, effectiveTarget: 3, held: false, available: 2, merged24h: 2 },
+    { lane: 'over', running: 4, queued: 0, target: 3, effectiveTarget: 2, held: false, available: 0, merged24h: null },
+    { lane: 'absent', running: 1, queued: 0, target: 4, effectiveTarget: null, held: false, available: 3, merged24h: null },
+    { lane: 'nullable', running: 2, queued: 0, target: 5, effectiveTarget: null, held: false, available: 3, merged24h: null },
+    { lane: 'capped', running: 1, queued: 0, target: 3, effectiveTarget: 9, held: false, available: 2, merged24h: null },
   ]);
 });
 
