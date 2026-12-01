@@ -2446,11 +2446,14 @@ describe('eval and spend coverage', () => {
     expect(code).toBe(0);
     // No lane-scores projection and no api-spend ledger exist under the
     // temp homes — both read as missing, never as a zeroed measurement.
-    expect(report).toMatchObject({ eval_state: 'missing', spend_state: 'missing', spend_truncated: false });
+    // The authority ledger is likewise empty under the temp HOME, so the
+    // revert join reports missing rather than a silent zero-evidence read.
+    expect(report).toMatchObject({ eval_state: 'missing', spend_state: 'missing', spend_truncated: false, authority_state: 'missing' });
     const { out } = await run(['--runs-dir', runs]);
     expect(out).toContain('eval=missing spend=missing');
     expect(out).toContain('eval coverage: lane-scores.json missing');
     expect(out).toContain('spend coverage: api-spend.jsonl missing');
+    expect(out).toContain('authority coverage: authority ledger missing');
   });
 
   it('joins spend-derived cost_usd into group evidence when api-spend.jsonl reads', async () => {

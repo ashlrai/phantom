@@ -1101,7 +1101,13 @@ a URL can use the job's sole PR claim in the retained ledger. This keeps
 reverts of superseded PRs from discounting a replacement merge. The
 index join reads `ledgerSnapshot('cached')` lazily, contributes only
 hash-verified rows — a broken chain still marks only its verified prefix —
-and degrades to no join on any read failure. Both authority landings must
+and degrades to no join on any read failure. `authority_state` reports
+that join's own health (`read`/`missing`/`broken`/`unreadable`/`skipped`):
+`read` is a complete verified index, `missing` an empty chain, `broken` a
+chain whose verified prefix still contributed keys (post-break reverts
+stay invisible), `unreadable` a failed live read and `skipped` the
+explicit opt-out — so partial or blind revert coverage is never mistaken
+for a ledger that records no reverts. Both authority landings must
 have been recorded at or before report start. A second, independent revert
 source joins under the same claim rule:
 `$ASHLR_HOME/improve/revert-outcomes.jsonl`, the bounded append-only
@@ -1304,6 +1310,7 @@ only; `market_state`/`market_truncated` report the decision journal's
 health, `empty_tag_state`/`empty_tag_truncated` the tags journal's,
 `merge_events_state`/`merge_events_truncated` the merge-events
 journal's, `revert_ledger_state` the scan-detected revert ledger's,
+`authority_state` the authority ledger's verified-index join health,
 `reward_state`/`reward_truncated` the reward-signal substrate's,
 `launch_cost_state`/`launch_cost_truncated` the launch-cost journal's,
 `cross_review_state`/`cross_review_truncated` the cross-review

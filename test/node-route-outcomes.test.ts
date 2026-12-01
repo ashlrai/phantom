@@ -78,6 +78,9 @@ describe('readRouteLaneOutcomes', () => {
     const read = await readRouteLaneOutcomes({ runsDir: dir });
     expect(read.state).toBe('read');
     expect(read.schema).toBe('phantom.node-route-outcomes.v1');
+    // The authority ledger is empty under the isolated test HOME, so the
+    // revert join behind the tallies reports missing — never a silent read.
+    expect(read.authority_state).toBe('missing');
     expect(read.outcomes).toEqual({ codex: { attempts: 1, merged: 1 }, grok: { attempts: 2, merged: 1 } });
   });
 

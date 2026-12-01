@@ -336,6 +336,11 @@ function proposalLines(report: RouterWeightProposalReport): string[] {
     ...(report.revert_ledger_state !== 'read'
       ? [`revert-ledger coverage: revert-outcomes.jsonl ${report.revert_ledger_state}; no scan-detected reverts joined`]
       : []),
+    ...(report.authority_state === 'broken'
+      ? ['authority coverage: authority ledger chain broken; revert joins cover only the verified prefix']
+      : report.authority_state !== 'read'
+        ? [`authority coverage: authority ledger ${report.authority_state}; no authority-recorded reverts joined`]
+        : []),
     ...(report.reward_state !== 'read'
       ? [`reward coverage: reward-signals.jsonl ${report.reward_state}; no reward-signal evidence joined`]
       : report.reward_truncated

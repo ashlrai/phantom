@@ -66,6 +66,7 @@ function read(over: Partial<RouterOutcomeRead> = {}): RouterOutcomeRead {
     empty_tag_state: 'missing', empty_tag_truncated: false,
     merge_events_state: 'missing', merge_events_truncated: false,
     revert_ledger_state: 'missing',
+    authority_state: 'missing',
     reward_state: 'missing', reward_truncated: false,
     launch_cost_state: 'missing', launch_cost_truncated: false,
     cross_review_state: 'missing', cross_review_truncated: false,
