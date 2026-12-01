@@ -73,6 +73,9 @@ when ready. JSON adds `placement` with `lane`, `node` (null when none is ready),
 `target` (`remote`, `local`, `none`), `reason` (`remote-ready`, `local-only`,
 `local-fallback`, `no-ready-node`) and a plain explanation. Unknown reachability
 or slots, stale mirrors and expired lane advertisements cannot qualify a node.
+`--can-take gh` applies the router's own login fence: a computer advertising
+the `gh` cap counts only while a live session reports `gh auth ok` — a missing
+or unverified login can never take gh work, so it is not listed.
 The typed `chooseNodeForLane` API also accepts `{ localOnly: true }` to keep
 explicitly local work here. This is advice; it does not reserve or launch work.
 `phm nodes --discover` also lists Tailscale computers that have not joined, each
