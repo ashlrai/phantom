@@ -482,7 +482,11 @@ claims it holds under any of its labels, where a message-id claim also
 names the retained envelope it leases (id, cursor, kind, sender,
 recipient, scrubbed summary and any live job citation; the claims
 journal's receipt pin decides resolved vs not-found and reports
-pinned=false/unknown on drift), the open feed jobs still claimable
+pinned=false/unknown on drift), the agent's slice of the claim-store
+drift verdict — bus-only, coordination-only and owner-mismatch leases
+naming it, the same readClaimStoreDrift comparison agents bus status's
+claimDrift probe and phm fleet claim-drift serve — the open feed jobs
+still claimable
 for it, the feed jobs it announced that have not finished (done and
 terminated drop off; failed stays listed because only the announcer may
 move it) — each carrying the per-key hold coverage of its declared
@@ -538,7 +542,13 @@ honest empties — a ledger record carries no job citation the digest
 could prove — the work-board section reporting honest empties — a board
 item is a request envelope carrying no job citation the projection
 exposes — and
-the seats section by node-job handoff refs — with every count the
+the seats section by node-job handoff refs; claimDrift stays whole — a
+drift row is a claim-store coordinate carrying no job citation the
+projection exposes (the unified inbox's claim-drift source applies the
+same rule, where --job never matches), and its state verdict describes
+the agent's whole claim surface at the frozen instant, so a job filter
+cannot narrow the items without reporting a job-scoped VERIFIED the
+stores never proved — with every count the
 filtered total. --contains on work mine narrows the whole digest to the
 rows whose displayed descriptive text carries the needle as a
 case-insensitive substring — the same rule every other bus --contains
@@ -691,7 +701,10 @@ mailbox keep envelopes whose own id equals it, deadLetters keep reports
 whose letter wire id or ORIGINAL envelope id equals it — the two ids the
 item carries — claims keep only message
 claims whose resolved leased envelope's id equals it (a claim naming no
-resolved message never lists), inbox, wakes and the thread sections pass
+resolved message never lists), claimDrift keeps only drift rows whose id
+— the envelope id both claim stores record — equals it (state and total
+re-derive over the filtered slice), inbox, wakes and the thread sections
+pass
 the value to their own reads' id filters (inbox and wakes the item
 envelope, conversations the thread envelope a member message belongs to),
 work-board requests keep the item whose envelope id equals it, and board,
