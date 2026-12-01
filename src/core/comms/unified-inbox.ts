@@ -2315,6 +2315,11 @@ interface BusItemCoverage {
  * fleet-edges makes). */
 const BUS_DEAD_LETTER_ADDRESS = 'bus.dead-letter';
 
+/** A forum thread/post id is `t`/`p` plus hex, but a `forum.mention` body is
+ * untrusted bus data — the act command only ever carries a token-shaped id,
+ * never whitespace or shell metacharacters a stored body could smuggle. */
+const FORUM_ACT_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
+
 /** The delivery-failure summary a dead-letter letter carries under
  * `body.payload.deadLetter` (the sink's wire shape in bus-transport-file),
  * read defensively: stored envelopes are untrusted data, so every field is
@@ -2510,6 +2515,7 @@ function busItems(options: UnifiedInboxOptions): { report: UnifiedInboxSourceRep
         expiresAt: iso(now + envelope.ttl),
         ...jobIdsField(busBodyJobIds(envelope.body)),
         act: [
+          ...(threadId !== null && FORUM_ACT_ID.test(threadId) ? [`phm forum read --thread ${threadId}`] : []),
           `phm agents bus show ${envelope.id}`,
           `phm comms bus read --to ${envelope.to}`,
         ],

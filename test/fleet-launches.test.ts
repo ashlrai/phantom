@@ -100,6 +100,25 @@ describe('buildLaunchRate', () => {
     expect(laneOf(report, 'claude')).toMatchObject({ starts: 0, merged: 1, merged_per_start: null });
   });
 
+  it('never counts a launched:false receipt as a start, a lane or a merge', () => {
+    const lines = [
+      launch('RQ-REAL', 'claude', 90), merged('RQ-REAL', 1, 80),
+      // A declined re-launch of the same job, and a job whose only receipts are declines.
+      row('launch', 60, { job: 'RQ-REAL', lane: 'zai', launched: false }),
+      row('launch', 30, { job: 'RQ-PHANTOM', lane: 'zai', launched: false }),
+      row('outcome', 20, { job: 'RQ-PHANTOM', state: 'DONE-NOOP', lane: 'zai', launched: false }),
+      row('publish', 10, { job: 'RQ-PHANTOM', url: pr(55), launched: false }),
+      row('outcome', 5, { job: 'RQ-PHANTOM', url: pr(55), state: 'MERGED', launched: false }),
+    ];
+    const report = build(lines);
+    expect(report.starts).toBe(1);
+    expect(report.lanes.map(entry => entry.lane)).toEqual(['claude']);
+    expect(laneOf(report, 'claude')).toMatchObject({ starts: 1, merged: 1, merged_per_start: 1 });
+    expect(report.relaunches['RQ-REAL']?.launches).toBe(1);
+    expect(report.relaunches['RQ-PHANTOM']).toBeUndefined();
+    expect(report.repeat_jobs).toEqual([]);
+  });
+
   it('suggests more starts for a merging lane with plan to spare and a small share', () => {
     const lines = [...Array.from({ length: 8 }, (_, i) => launch(`RQ-X${i}`, 'codex', 20 + 30 * i)), ...[0, 1, 2, 3].map(i => merged(`RQ-X${i}`, 300 + i, 10)),
       launch('RQ-Y', 'claude', 100), merged('RQ-Y', 400, 50)];

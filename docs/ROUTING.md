@@ -438,7 +438,18 @@ hinted lane: the preferred lane left and the recorded reason, the work
 market's `resource_fit`/`unknown_preference`/`preferred_lane_fallback`
 codes or `batch_session` for a member that moved lanes with its
 session; the newest claim stands, so a later on-hint claim clears an
-earlier override, and advisory `failover` receipts never join) and the
+earlier override, and advisory `failover` receipts never join), the
+dispatch-stamped job labels (`sublane`/`ab`/`arm` — the tags
+dispatchd's `metric()` writes on every jobs row for the job: the
+recorded sublane word, `fable` when the job's `.base.meta` declares
+`SUBLANE claude:fable`, and the router-queue line's `ab=`/`arm=`
+attributes, the A/B experiment tag and arm; each joins only in a
+bounded mixed-case identifier shape with the newest recognized value
+winning like `lane`/`model`/`tier`, and `arm` joins as the
+experiment-arm label only on rows that also record an explicit
+`lane` or `pool` since it doubles as a lane alias in this dialect —
+on rows where it was the lane fallback `lane` already carries the
+value; all three stay `null` when nothing recorded them) and the
 advisory `passk` join from
 `eval.lane-scores.v1`. Batch sessions fold per member like the sibling
 fleet readers: `RQ-BATCH-*` session rows — the bundle's launch, finish

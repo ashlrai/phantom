@@ -51,11 +51,6 @@ npm ci
 Requires Node 22.15 or newer, git and the GitHub CLI (`gh`). If you run
 several agents in parallel worktrees on one machine, use
 `npm run install:worktree` instead of `npm ci`
-Requires Node 22.15 or newer, git, and the GitHub CLI signed in to the GitHub
-account that owns your fork — run `gh auth login` once; every `gh` step below
-(the issue and pull-request searches, `pr create`, `pr merge --auto`) goes
-through it. If you run several agents in parallel
-worktrees on one machine, use `npm run install:worktree` instead of `npm ci`
 in each worktree: it needs pnpm 10.28.2 and shares one dependency store
 across worktrees (details in [CONTRIBUTING.md](https://github.com/ashlrai/phantom/blob/master/CONTRIBUTING.md#shared-installs-for-trusted-local-worktrees)).
 Run the CLI from source with `npm run dev -- --help`. For `--json` output
@@ -97,7 +92,7 @@ protected path, it waits for the owner's review; see
 Run these in the foreground and wait for each to finish:
 
 ```sh
-node scripts/verify-changed.mjs           # lint of changed files, one type check, docs check when docs/deletions changed, doc-facts when doc/CLI inputs changed, generated-file freshness when index/launcher/caps inputs changed, version-sync check when metadata inputs changed, quarantine check when tests/ledger changed, syntax check of changed files by type (table below)
+node scripts/verify-changed.mjs           # lint of changed files, one type check, changed vitest suites (unit and web lanes) run through the hermetic runner, orphaned test suites run when their inputs change, docs check when docs/deletions changed, doc-facts when doc/CLI inputs changed, generated-file freshness when index/launcher/caps inputs changed, version-sync check when metadata inputs changed, quarantine check when tests/ledger changed, syntax check of changed files by type (table below)
 npm run test:ci -- test/<file>.test.ts    # affected backend suites, isolated HOME
 npm run test:web                          # only if src/web-ui/ or desktop/ changed
 npm run check:docs                        # if docs changed (verify-changed already ran it when the diff touched markdown or deleted files)
@@ -154,6 +149,8 @@ exit code is non-zero if any of them failed.
 | Doc facts | A `docs/` markdown or text page, a root markdown file, a `site/` page or README, `.mcp.json`, `package.json`, `test/doc-facts.test.ts` or any `.ts`/`.tsx`/`.mjs`/`.js` file under `src/` changed | `test/doc-facts.test.ts` holds the agent-facing docs to the real CLI: every `phm`/`ashlr` command, verb and `--flag` a listed doc or site page shows must exist, companion server names must match `.mcp.json`, documented `npm run` scripts must exist in `package.json`, and every `node <path>` script the docs name must exist in the checkout (`dist/` build output exempt). Fix the doc line the failure names, or restore the flag — a flag whose last `src/` spelling an unrelated edit removed fails here instead of on the scheduled `master` run. |
 | Generated-file freshness | A `docs/` page, `docs/llms-source.txt`, `docs/llms.txt` or the llms generator/page-model changed, or `bin/ashlr`, `scripts/canonical-launcher-digests.json` or `scripts/canonical-launcher-digests.mjs` changed; the caps suite also runs when `capabilities/registry.v1.json`, any file under `capabilities/generated/`, any file under `src/core/caps/`, or the generator's outside imports (`src/core/connectors/profile.ts`, `src/core/run/engine-registry.ts`, `src/core/run/model-catalog.ts`) changed | The same read-only checks Merge Gate's "Check generated files" job runs, plus `test/caps-registry.test.ts` for capability-adapter drift. A stale `docs/llms.txt`: run `node scripts/generate-docs-llms.mjs` and commit the result. A launcher digest missing from the manifest: run `npm run canonical-launcher-digests:regen` and commit the result. Stale `capabilities/generated/` adapters: run `npm run dev -- caps generate` (or `phm caps generate`) in the repo and commit the result, or revert the input change. |
 | Version sync check | `package.json`, `package-lock.json`, `desktop/package.json`, `desktop/src-tauri/tauri.conf.json`, `desktop/src-tauri/Cargo.toml`, `desktop/src-tauri/Cargo.lock`, `server.json`, `desktop/README.md`, `README.md`, `docs/QUICKSTART.md` or `scripts/sync-candidate-version.mjs` changed | The same read-only `--check` `npm run build` opens with (`check:version`), which every CI build job runs. A version bump that reached only some tracked files fails here with the drift JSON instead of at the CI build step — the `(version-sync)` failure the baseline analyzer groups. Sync every file with `node scripts/sync-candidate-version.mjs X.Y.Z` and commit the result. |
+| Changed vitest suites | A `.test.ts` file under `test/` at any depth changed (excluding the real-I/O and serial-CPU lane members), or a `.test.{ts,tsx}` file under `src/web-ui/` or `desktop/` changed | The changed suites run through `scripts/test-ci.mjs`, the same hermetic runner Merge Gate's related-test step uses — a local test verdict instead of only a typecheck, which vitest's transpile-only load never gives. The web lane runs with `--config vitest.config.web.ts`, the invocation the prepush gate and Merge Gate's fast gate already use for the `web` bucket. At most 25 files run per invocation per lane (the fast gate's own cap); beyond that a `WARN` names the overflow and the rest stay with Merge Gate's import-graph selection. Real-I/O and serial-CPU members never run here — their real git/npm/fs cost and flake profile belong to the sharded hosted gate — and `test/contracts/` `.test.mjs` files sit outside the unit lane's include. With no installed `node_modules/vitest/vitest.mjs` the step prints `SKIP`. |
+| Orphaned test suites | A changed path matches a suite's inputs in the frozen `ORPHANED_TEST_SUITES` table — today the router supervisor's `node:test` suite (top-level `contrib/router/*.ts`), the router bash suite (every other `contrib/router/` path), the Mac bridge suite (`bridge.test.mjs`, `pr-create.sh`, `worktree-add.sh`), the root-level `contrib/mac` python unittest files and their modules, the release-autorun guard script, the cruise suite (every `contrib/cruise/` path) and the fleet sync suite (`fleet/sync.py`, `fleet/manifest.json`, `contrib/mac/install.sh` and the contrib/mac machinery namespace holding every manifest `src`) | These suites have no lane anywhere — vitest collects only `test/`/`src/web-ui/`/`desktop/`, the `.test.mjs` node:test selection covers `scripts/`/`tests/`/`test/`, and `mac-python.yml`'s unittest discover starts inside `contrib/mac/tests/` — so this step is their only automated verdict, locally or on the gate. Each suite runs whole under a scratch `HOME`/`TMPDIR`/`ASHLR_HOME` with its own timeout and prints its own `PASS`/`FAIL`/`SKIP <name>` line; the tsx suite prints `SKIP` when `node_modules/tsx` is absent and a `python3`/`bash` suite prints `SKIP` when its interpreter is unavailable; a `SKIP` is honest that the diff gets no test verdict anywhere. A deleted suite file selects nothing; a deleted input still selects it. `contrib/mac/sandbox/test-sb17-osa.sh` stays out — it is a live-environment Seatbelt probe, not a suite. |
 | ESLint | A JavaScript or TypeScript file changed | Fix the reported lines. |
 | Python syntax check | A `.py` file or an extensionless script with a python shebang changed | Fix the reported `SyntaxError`. The files are compiled with `python3` without writing bytecode; with no working `python3` the step prints `SKIP`. |
 | Shell syntax check | A `.sh` file or an extensionless script with a `sh`/`bash`/`dash` shebang changed | Fix the parse error `bash -n` reports. With no working `bash` the step prints `SKIP`. |
@@ -412,23 +409,7 @@ Nothing in this flow weakens a test, bypasses a ruleset or uses an admin
 override; changes that try are refused. See the
 [safety invariants](https://github.com/ashlrai/phantom/blob/master/CONTRIBUTING.md#safety-invariants-contributors-must-never-weaken).
 
-## 8. Offer this computer's compute
-
-A pull request is not the only way to contribute. The same Phantom install
-can also make this computer a node: `phm node join` advertises the agent
-CLIs and local models it finds on the machine — file presence and exit-code
-sign-in checks only, no credential value is read or sent — and the node
-pulls queued jobs for the owner scopes it declares. Jobs name the secrets
-they need; each node resolves those names from its own sign-ins, so
-credentials never pool or travel. [Add a computer in 60
-seconds](https://github.com/ashlrai/phantom/blob/master/docs/add-a-computer.md)
-walks the join, heartbeat and pull loop end to end, and the
-[node router guide](https://github.com/ashlrai/phantom/blob/master/docs/NODE-ROUTER.md)
-explains capabilities, leases and owner scopes. Joining under your own
-`--owner` scope works standalone; membership in a shared fleet's scopes is
-arranged by that fleet's owner.
-
-## 9. The other ecosystem repositories
+## 8. The other ecosystem repositories
 
 Phantom is one of seven repositories the fleet works on. Each of the other six
 is a separate repository with its own `CONTRIBUTING.md` (setup, tests, checks)
@@ -474,17 +455,20 @@ its own files; they win if this table is older. The fleet publisher and
 
 ## 9. Offer this computer's compute
 
-You can also contribute compute by joining the node router. Run
-`phm node join --owner <scope>` on the computer you want to add. Use your own
-owner scope for a standalone node. For a shared fleet, get the scope and
-enrollment setup from the fleet owner. A node can pull jobs for its declared
-scopes.
+A pull request is not the only way to contribute. You can also offer this
+computer's compute by joining the node router: run
+`phm node join --owner <scope>` on the computer you want to add. The same
+Phantom install then advertises the agent CLIs and local models it finds on
+the machine — file presence and exit-code sign-in checks only, no credential
+value is read or sent — and the node pulls queued jobs for the owner scopes
+it declares. Use your own owner scope for a standalone node; for a shared
+fleet, get the scope and enrollment setup from the fleet owner.
 
 If you omit `--caps`, Phantom uses exit-code checks for supported local
 sign-ins and lists other installed agent CLIs as capability candidates. It
-also advertises enabled local model capabilities. Jobs that name secrets
-require a manual pull. The operator resolves those names using credentials
-held on the node.
+also advertises enabled local model capabilities. Jobs name the secrets
+they need and require a manual pull; each node resolves those names from
+its own sign-ins, so credentials never pool or travel.
 
 [Add a computer in 60 seconds](https://github.com/ashlrai/phantom/blob/master/docs/add-a-computer.md)
 walks through joining, keeping the node live and pulling a job. The

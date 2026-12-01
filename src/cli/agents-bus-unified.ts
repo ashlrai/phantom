@@ -462,7 +462,9 @@ equals it case-insensitively, while queue: keys, board: claims and rows
 recording no repo name no provable repo and never match — and --job keeps only
 the live claims blocking one announced feed job's declared claim keys —
 the claims-side answer to work feed --job --claims, with the feed read
-state and the job's announced/key-count resolution reported honestly.
+state, the job's announced/key-count resolution and the feed scan's
+damaged-row count (feedSkipped, when the read proved one) reported
+honestly.
 --limit <1..1024> pages the filtered list in the store's own order and
 reports matched (the filtered total before the slice) and omitted (the
 claims beyond the shown page) — the same honest-truncation pair work
@@ -482,7 +484,11 @@ claims it holds under any of its labels, where a message-id claim also
 names the retained envelope it leases (id, cursor, kind, sender,
 recipient, scrubbed summary and any live job citation; the claims
 journal's receipt pin decides resolved vs not-found and reports
-pinned=false/unknown on drift), the open feed jobs still claimable
+pinned=false/unknown on drift), the agent's slice of the claim-store
+drift verdict — bus-only, coordination-only and owner-mismatch leases
+naming it, the same readClaimStoreDrift comparison agents bus status's
+claimDrift probe and phm fleet claim-drift serve — the open feed jobs
+still claimable
 for it, the feed jobs it announced that have not finished (done and
 terminated drop off; failed stays listed because only the announcer may
 move it) — each carrying the per-key hold coverage of its declared
@@ -538,7 +544,13 @@ honest empties — a ledger record carries no job citation the digest
 could prove — the work-board section reporting honest empties — a board
 item is a request envelope carrying no job citation the projection
 exposes — and
-the seats section by node-job handoff refs — with every count the
+the seats section by node-job handoff refs; claimDrift stays whole — a
+drift row is a claim-store coordinate carrying no job citation the
+projection exposes (the unified inbox's claim-drift source applies the
+same rule, where --job never matches), and its state verdict describes
+the agent's whole claim surface at the frozen instant, so a job filter
+cannot narrow the items without reporting a job-scoped VERIFIED the
+stores never proved — with every count the
 filtered total. --contains on work mine narrows the whole digest to the
 rows whose displayed descriptive text carries the needle as a
 case-insensitive substring — the same rule every other bus --contains
@@ -607,8 +619,10 @@ never match), deadLetters keep reports on letter envelopes of that band
 (a letter carrying no provable band never lists), and claims keep only
 message claims whose resolved leased
 envelope reports that band — a claim naming no provable band never lists;
-feed jobs, announced jobs, the thread sections, board rows, work-board
-items, channels,
+work-board requests keep those whose envelope reports that band — the
+same envelope.priority equality the board read's own --priority applies
+inside its bounded scan — while feed jobs, announced jobs, the thread
+sections, board rows, channels,
 sessions, coordination and
 seats carry no per-item band and stay unfiltered, and every count stays
 the filtered total. --channel on work mine keeps only pending items
@@ -691,7 +705,10 @@ mailbox keep envelopes whose own id equals it, deadLetters keep reports
 whose letter wire id or ORIGINAL envelope id equals it — the two ids the
 item carries — claims keep only message
 claims whose resolved leased envelope's id equals it (a claim naming no
-resolved message never lists), inbox, wakes and the thread sections pass
+resolved message never lists), claimDrift keeps only drift rows whose id
+— the envelope id both claim stores record — equals it (state and total
+re-derive over the filtered slice), inbox, wakes and the thread sections
+pass
 the value to their own reads' id filters (inbox and wakes the item
 envelope, conversations the thread envelope a member message belongs to),
 work-board requests keep the item whose envelope id equals it, and board,
@@ -732,10 +749,11 @@ mail's protocol-v1 body would report — jobs and announced keep
 the feed jobs citing a retained receipt of that kind — every job cites
 its work.post announcement so work.post keeps them all, work.status keeps
 jobs a status receipt has moved, work.result keeps jobs a result receipt
-cites, and any other kind is an honest empty match — while board,
-channels, sessions, coordination, work-board items — the board
-projection retains no body — and seats carry no per-item retained
-body and stay
+cites, and any other kind is an honest empty match — work-board requests
+keep those whose body reports that kind, the same busBodyKind own-field
+match the board read's own --body-kind applies inside its bounded scan —
+while board, channels, sessions, coordination and seats carry no
+per-item retained body and stay
 whole; a kind
 nothing on the bus carries is an honest empty match and every count stays
 the filtered total. --result on work mine keeps only pending items tied to
@@ -754,9 +772,12 @@ result filter — a thread survives when a member message is a work.result
 reporting that outcome, the same whole-thread member match agents
 conversations --result applies — deadLetters report honestly empty, a
 transport envelope's protocol-v1 bus body never being a work.result —
-while board, channels, sessions,
-coordination, work-board items — the board projection exposes no wire
-result outcome — and
+work-board requests keep those whose body is a work.result reporting it,
+the same busBodyResultOutcome own-field match the board read's own
+--result applies inside its bounded scan (the item's own result field
+stays the classifier's verified-proof or blocked-dependency evidence,
+never a wire outcome citation) — while board, channels, sessions,
+coordination and
 seats carry no
 per-item result evidence the digest can prove and stay unfiltered; an
 outcome nothing on
@@ -1053,15 +1074,15 @@ function workJobClaimExitCode(result: BusWorkJobClaimResult): number {
   return result.status === 'acquired' ? 0 : result.status === 'invalid' ? 2 : 1;
 }
 
-/** `work claim-next` human lines: the acquired claim reads like `work claim`'s, then the attempt count; empty and failures report the observed totals, a wait's own end states print bare — `skipped` still qualifies the last proven scan coverage on every line that carries one. */
+/** `work claim-next` human lines: the acquired claim reads like `work claim`'s, then the attempt count; empty and capped report the observed totals — capped marks the attempt-budget early stop, never the proven dry well — and failures report the reason, every line's `skipped` qualifying the last proven scan coverage. */
 function workJobNextHuman(result: BusWorkJobNextWaitResult): string {
   if (result.status === 'acquired') {
     return `acquired ${result.claim.claimKey} for ${claimJobLabel(result.job)} owner=${result.claim.owner} ` +
       `leaseUntil=${new Date(result.claim.leaseUntil).toISOString()} token=${result.claim.token}` +
       `${claimScopeSuffix(result.scope)} attempted=${result.attempted}${claimSkippedSuffix(result.skipped)}`;
   }
-  if (result.status === 'empty') {
-    return `empty candidates=${result.candidates} held=${result.held} attempted=${result.attempted}` +
+  if ('candidates' in result) {
+    return `${result.status} candidates=${result.candidates} held=${result.held} attempted=${result.attempted}` +
       `${claimSkippedSuffix(result.skipped)}`;
   }
   if (!('attempted' in result)) return `${result.status}${claimSkippedSuffix(result.skipped)}`;
@@ -1247,7 +1268,8 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
       const statusLines = [
         `store ${result.store.source} retained=${result.store.retainedCount ?? unknown}/${result.store.maxMessages} ` +
           `bytes=${result.store.retainedBytes ?? unknown}/${result.store.maxBytes} ` +
-          `live=${result.store.liveCount ?? unknown} expired=${result.store.expiredCount ?? unknown}`,
+          `live=${result.store.liveCount ?? unknown} expired=${result.store.expiredCount ?? unknown} ` +
+          `skipped=${result.store.skipped ?? unknown}`,
         `registry ${result.registry.source} identities=${result.registry.identities ?? unknown} channels=${result.registry.channels ?? unknown}`,
         `wakes ${result.wakes.state} hints=${result.wakes.hints ?? unknown} skipped=${result.wakes.skipped ?? unknown} truncated=${result.wakes.truncated ?? unknown}`,
         `hoplog ${result.hoplog.state} bytes=${result.hoplog.bytes ?? unknown} ` +
@@ -1259,7 +1281,7 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
           `busOnly=${result.claimDrift.busOnly ?? unknown} coordOnly=${result.claimDrift.coordOnly ?? unknown} ` +
           `ownerMismatch=${result.claimDrift.ownerMismatch ?? unknown}`,
         `feed ${result.feed.status}${result.feed.reason === undefined ? '' : `:${result.feed.reason}`} ` +
-          `jobs=${result.feed.jobs ?? unknown}` +
+          `jobs=${result.feed.jobs ?? unknown} skipped=${result.feed.skipped ?? unknown}` +
           `${result.feed.receipt === undefined ? '' : ` receipt=${result.feed.receipt}`}`,
         `mailbox ${result.mailbox.source} pending=${result.mailbox.pending ?? unknown}`,
         `ownerChat ${result.ownerChat.source} receipts=${result.ownerChat.receipts ?? unknown}`,
@@ -2010,7 +2032,8 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
         }
         if (result.status !== 'ok') {
           const feedNote = result.feed === undefined ? '' : ` feed=${result.feed}`;
-          out(json ? JSON.stringify(result) : `${result.status} claims=unknown${feedNote} as-of=${result.asOf}`);
+          const feedSkippedNote = result.feedSkipped === undefined || result.feedSkipped === 0 ? '' : ` feedSkipped=${result.feedSkipped}`;
+          out(json ? JSON.stringify(result) : `${result.status} claims=unknown${feedNote}${feedSkippedNote} as-of=${result.asOf}`);
           return 1;
         }
         const ownerNote = result.owner === undefined ? '' :
@@ -2018,6 +2041,7 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
         const excludeNote = result.excludeOwner === undefined ? '' :
           ` excludeOwner=${result.excludeOwner.ref} identity=${result.excludeOwner.identity ?? 'label'} registry=${result.excludeOwner.registry}`;
         const feedNote = result.feed === undefined ? '' : ` feed=${result.feed}`;
+        const feedSkippedNote = result.feedSkipped === undefined || result.feedSkipped === 0 ? '' : ` feedSkipped=${result.feedSkipped}`;
         const jobNote = result.job === undefined ? '' :
           ` job=${result.job.id} announced=${result.job.announced} keys=${result.job.claimKeys}`;
         // --limit pages the filtered list: matched is the true filtered total
@@ -2033,7 +2057,7 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
             const blocked = row.jobs ?? [];
             return `${base} jobs=${blocked.length === 0 ? 'none' : blocked.map(claimJobLabel).join(',')}`;
           }),
-          `claims=${result.claims.length} source=${result.source}${ownerNote}${excludeNote}${feedNote}${jobNote}${pageNote} as-of=${result.asOf}`,
+          `claims=${result.claims.length} source=${result.source}${ownerNote}${excludeNote}${feedNote}${feedSkippedNote}${jobNote}${pageNote} as-of=${result.asOf}`,
         ];
         const framed = frame === undefined ? undefined : frameBusClaims(frame as BusCli, lines);
         out(json ? JSON.stringify(framed === undefined ? result : { ...result, framed }) : framed ?? lines.join('\n'));

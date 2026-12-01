@@ -19,11 +19,9 @@ deleting it, and keep its tests green either way.
 | `bus-transport-external.ts` | Adapter shape that turns an `ExternalAgentClient` into a `BusTransport` with boundary `external`, for agent services off this machine. |
 | `bus-transport-file.ts` | The local bus inbox (`<root>/bus-inbox`) as a `BusTransport`: sends are inbox posts, polls are cursor pages, dead letters post back to the same inbox. Local only; bodies are untrusted. |
 | `conflict-resolve.ts` | Mechanical merge-conflict resolution: classifies each conflicted path and resolves only the provably-mechanical ones (union for append-only files, regenerate for lockfiles and generated docs); anything else stays a real conflict for a resolution lane. |
-| `forum/mcp.ts` | One MCP call for the fleet forum (`forumToolIsRead`, `handleForumTool`): read ops stay available when the kill switch is on, writes are refused by the native-tool gate. |
 | `goal-drift-ideas.ts` | Pure: turns a goal that is falling off track into one Idea from caller-supplied bound metrics and the ideas still open; unknown data never produces an idea. |
 | `kept-landed.ts` | Read-only `fleet.kept-landed.v1` report: which kept worktrees already landed, with evidence (`post-image`, `patch-id`, `none`, `unknown`), change sizes and byte totals. |
 | `merge-bisect.ts` | Pure, probe-injected bisect planners for the merge pipeline: decides which revisions or subsets to probe; the caller runs the probes. |
 | `process-vitals.ts` | Process-vitals IO seam: ps-based owner and process sampling behind an injectable interface (home, uid, clock, run, read, signal). |
 | `signed-queue-scope.ts` | Pure: derives the signed queue's repo scope (sorted, deduped `owner/name` entries for propose/merge-stage `ashlrai/*` repos from effective repo policy, the namespace the Mac worktree launcher maps). Its queuegen freshness consumer is not wired yet. |
-| `signed-queue-scope.ts` | Pure: the signed repository scope queue work may be generated from — `ashlrai/*` repos at propose or merge stage, lowercased, deduped and sorted; empty when the policy is missing or has none. |
 | `status-grade.ts` | Pure grader for the status-reply contract: a reply may say RECEIVED, ASSIGNED, RUNNING, BLOCKED or VERIFIED only when structured evidence proves it; every grade carries an as-of timestamp and the evidence source. |

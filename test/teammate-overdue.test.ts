@@ -1,7 +1,8 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { imessageStateDir } from '../src/core/integrations/imessage.js';
 import { markTeammateTextsAnswered, readTeammateTexts, recordTeammateText } from '../src/core/comms/imessage-teammate-inbox.js';
 import { findOverdueTeammateTexts, noticeOverdueTeammateTexts } from '../src/core/comms/teammate-overdue.js';
 import { readOwnerThread } from '../src/core/comms/owner-thread.js';
@@ -34,9 +35,28 @@ it('reports an unavailable inbox without raising', async () => {
   expect(await noticeOverdueTeammateTexts({ runsDir: root, apply: true })).toEqual({ state: 'unavailable', raised: 0, skipped: 0 });
 });
 
+it('fails closed on a windowed tail read instead of marking a partial pending set seen', async () => {
+  // Over 8 MiB of valid teammate rows forces the bounded tail read to report
+  // `windowed`: older records were never observed, so the pending set is a
+  // floor. The notice must report unavailable rather than act on the slice.
+  const dir = imessageStateDir(root);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const at = new Date(now - 60_000).toISOString();
+  const text = 'x'.repeat(50_000);
+  const lines: string[] = [];
+  for (let i = 0; i < 200; i++) {
+    lines.push(JSON.stringify({ v: 1, at, rowid: 1000 + i, senderId: 'imessage:fixture', text }));
+  }
+  writeFileSync(join(dir, 'teammates.jsonl'), `${lines.join('\n')}\n`, { mode: 0o600 });
+  expect(readTeammateTexts({ runsDir: root, now: () => now }).windowed).toBe(true);
+  expect(await noticeOverdueTeammateTexts({ runsDir: root, now: () => now, apply: true }))
+    .toEqual({ state: 'unavailable', raised: 0, skipped: 0 });
+  expect(readOwnerThread({ runsDir: root, settings: emptyOwnerSettings() }).messages).toHaveLength(0);
+});
+
 it('isolates a throwing overdue step and continues', async () => {
   const ok = async () => ({ exitCode: 0, output: '{}' });
-  const steps = Object.fromEntries(SELF_TICK_STEP_ORDER.map(name => [name, ok])) as SelfTickSteps;
+  const steps = Object.fromEntries(SELF_TICK_STEP_ORDER.map(name => [name, ok])) as unknown as SelfTickSteps;
   const sweep = vi.fn(ok);
   steps['teammate-overdue'] = async () => { throw new Error('fixture'); };
   steps['landed-sweep'] = sweep;

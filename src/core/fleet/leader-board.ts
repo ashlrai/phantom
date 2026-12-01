@@ -49,10 +49,17 @@ const MAX_HISTORY = 96;
 const MAX_NEEDS_ITEMS = 10;
 /** Legacy depth bucket the ready-queue reader still counts. Not a router-queue writer tier. */
 const LEGACY_DEPTH_TIERS = new Set(['low']);
-/** RQ-REBASE-<REPO>-<pr number>-<head sha7> from queuegen (queuegen.rebaseId). */
-const REBASE_JOB_RE = /^RQ-REBASE-(?!BATCH-)([A-Z0-9][A-Z0-9._-]*)-(\d{1,7})-(?:[0-9a-f]{7,40}|u[0-9a-f]{6})$/i;
-/** Batch members use the same repo name syntax and end with a six-character hash. */
-const REBASE_BATCH_RE = /^RQ-REBASE-BATCH-([A-Z0-9][A-Z0-9._-]*?)-((?:\d{1,7}-)*\d{1,7})-[0-9a-f]{6}$/i;
+/** RQ-REBASE-<REPO>-<pr number>-<head sha7> from queuegen (queuegen.rebaseId). <REPO> takes the job-id charset: letters, digits, '.', '_' and '-'. */
+const REBASE_JOB_RE = /^RQ-REBASE-(?!BATCH-)([A-Za-z0-9][A-Za-z0-9._-]*)-(\d{1,7})-(?:[0-9a-f]{7,40}|u[0-9a-f]{6})$/i;
+/**
+ * Batch members share a repo and end with a six-character hash. The repo
+ * anchor is greedy over the full job-id charset and members require at least
+ * two numbers — the same grammar merge-plan's titleOrigins uses — so a repo
+ * short name containing digit segments (svc-2) is not split into phantom PRs.
+ */
+const REBASE_BATCH_RE = /^RQ-REBASE-BATCH-([A-Za-z0-9][A-Za-z0-9._-]*)-((?:\d{1,7}-)+\d{1,7})-[0-9a-f]{6}$/i;
+/** Degenerate one-member batch ids still name their PR. */
+const REBASE_BATCH_ONE_RE = /^RQ-REBASE-BATCH-([A-Za-z0-9][A-Za-z0-9._-]*)-(\d{1,7})-[0-9a-f]{6}$/i;
 /** queuegen retries a failed dirty rebase as `<base id>-retry<N>`; the suffix is attempt noise. */
 const RETRY_SUFFIX_RE = /-retry\d+$/i;
 const KEYED_JOB_ID = /^(?:id|job|job[._-]?id|task|name)=\s*/i;
@@ -195,7 +202,7 @@ export function conflictingPrIds(readyTsvText: string): Set<string> {
       : positionalStatus ? cells[1]
       : first;
     const jobId = (id?.replace(KEYED_JOB_ID, '') ?? '').replace(RETRY_SUFFIX_RE, '');
-    const batch = REBASE_BATCH_RE.exec(jobId);
+    const batch = REBASE_BATCH_RE.exec(jobId) ?? REBASE_BATCH_ONE_RE.exec(jobId);
     if (batch) {
       const repo = batch[1]!.toUpperCase();
       for (const pr of batch[2]!.split('-')) prs.add(`${repo}-${pr}`);
@@ -256,16 +263,18 @@ export async function readLeaderBoard(opts: { runsDir?: string } = {}): Promise<
   }
 }
 
-/** The prior conflict history on disk — validated, never trusted past shape and bound. */
+/** Recover distinct prior observations that strictly precede this tick. */
 function previousHistory(board: LeaderBoardV1 | null, nowMs: number): LeaderBoardConflictSample[] {
   if (!board || !Array.isArray(board.conflictingPrs?.history)) return [];
   const byTime = new Map<number, LeaderBoardConflictSample>();
   for (const sample of board.conflictingPrs.history) {
-    if (!sample || typeof sample.at !== 'string' || !Number.isSafeInteger(sample.count) || sample.count < 0) continue;
-    const at = Date.parse(sample.at);
-    if (Number.isFinite(at) && at <= nowMs) byTime.set(at, sample);
+    if (sample === null || typeof sample !== 'object' || typeof sample.at !== 'string'
+      || !Number.isSafeInteger(sample.count) || sample.count < 0) continue;
+    const timestamp = Date.parse(sample.at);
+    if (Number.isFinite(timestamp) && timestamp < nowMs) byTime.set(timestamp, sample);
   }
-  return [...byTime.entries()].sort(([a], [b]) => a - b).slice(-MAX_HISTORY).map(([, sample]) => sample);
+  return [...byTime.entries()].sort(([a], [b]) => a - b).map(([, sample]) => sample)
+    .slice(-MAX_HISTORY);
 }
 
 // ---------------------------------------------------------------------------

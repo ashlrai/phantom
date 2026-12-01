@@ -1091,10 +1091,20 @@ describe('forum mentions in the bus source', () => {
       detail: 'thread t-abc123 · post p-def456 · channel general · from forum · cursor 1',
       since: new Date(now).toISOString(),
       expiresAt: new Date(now + 600_000).toISOString(),
-      act: [`phm agents bus show ${id}`, 'phm comms bus read --to devin-lead'],
+      act: [`phm forum read --thread t-abc123`, `phm agents bus show ${id}`, 'phm comms bus read --to devin-lead'],
     });
     expect(items[0]!.jobIds).toBeUndefined();
     expect(inbox.sources.bus).toEqual({ state: 'healthy', pending: 1 });
+  });
+
+  it('deep-links the forum read only for a token-shaped thread id', async () => {
+    const unsafe = postMention(mentionBody({ threadId: 't-abc; rm -rf' }));
+    const missing = postMention({ type: 'forum.mention' });
+    const inbox = await read();
+    for (const id of [unsafe, missing]) {
+      const item = inbox.items.find(i => i.id === `bus-mention:${id}`)!;
+      expect(item.act).toEqual([`phm agents bus show ${id}`, 'phm comms bus read --to devin-lead']);
+    }
   });
 
   it('drops an expired mention and never mistakes one for claimable work', async () => {
@@ -4409,8 +4419,8 @@ describe('phm comms inbox cli', () => {
   it('keeps read/post and help while refusing malformed unified invocations', async () => {
     const { command, lines } = setupCli();
     expect(await command(['--help'])).toBe(0);
-    expect(lines().at(-1)).toContain('phm comms inbox [--source <name>] [--kind <name>] [--severity <info|warn|high>] [--blocking] [--job <id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--channel <name>] [--json]');
-    for (const args of [['--json', '--json'], ['unified'], ['--limit', '5'], ['bogus', '--json']]) {
+    expect(lines().at(-1)).toContain('phm comms inbox [--source <name>] [--kind <name>] [--severity <info|warn|high>] [--priority <now|today|this-week|whenever>] [--blocking|--non-blocking] [--id <item-id>] [--job <id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--limit <1..200>] [--watch [--new-only] [--interval-ms <1000..60000>] [--max-samples <1..10000>]] [--frame <cli>] [--json]');
+    for (const args of [['--json', '--json'], ['unified'], ['--limit', '0'], ['bogus', '--json']]) {
       expect(await command(args)).toBe(2);
       expect(JSON.parse(lines().at(-1)!)).toEqual({ status: 'invalid' });
     }

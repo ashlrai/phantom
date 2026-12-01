@@ -122,6 +122,13 @@ receipt proves coordination, not job execution.
 
 ## Leader
 
+The Leader board computes conflict deltas and trends from distinct
+observations ordered by timestamp. A recorded observation must precede the
+current tick to contribute, so clock rollbacks and same-tick retries cannot
+skew the trend. With fewer than two observations the trend is unknown.
+A measured retry replaces the sample at the same instant, and samples later
+than the current report time are excluded.
+
 The Leader board and Fleet lane console share merge attribution. When a merge
 receipt lacks a lane and attribution falls back to the job's ledger history,
 events with an observation or merge timestamp after report time are excluded.
@@ -1331,3 +1338,6 @@ Nonces are consumed for dry runs and failed attempts as well as successful
 applies, and survive server restarts. Use a fresh nonce to apply a reviewed dry
 run. `~/.ashlr/wb/audit.jsonl` records timestamps, fixed action names and outcomes;
 request values, capabilities, job IDs, paths and nonces are never recorded.
+`phm improve discover` folds recurring adverse outcomes (`unavailable`,
+`replay`, `refused`) into the self-improvement backlog
+(`src/core/improve/wb-action-audit-backlog.ts`).

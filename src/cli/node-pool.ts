@@ -108,12 +108,23 @@ export async function cmdNodePool(verb: string, args: string[], deps: { installe
       const config = existing ?? configFrom(f, role);
       if (!existing && verb === 'join' && !f.has('--node')) config.node = hostname().replace(/[^a-zA-Z0-9_.-]/g, '-').slice(0, 100);
       // Each identity refusal names its flag: a first enrollment that forgets
-      // --owner or --node, reuses one SSH alias for both pool hosts, or repeats
-      // a join with a changed flag must not dead-end on one generic message.
+      // --owner, --node or a pool alias, reuses one SSH alias for both pool
+      // hosts, or repeats a join with a changed flag must not dead-end on one
+      // generic message.
       const changed = existing && ['--role', '--node', '--owner', '--primary', '--backup']
         .find(key => f.has(key) && f.get(key) !== existing[key.slice(2) as keyof PoolConfig]);
       if (changed) throw new PoolUsageError(`Join cannot change pool identity; ${changed} differs from this computer's saved pool config.`);
-      if (!validSshHost(config.primary) || !validSshHost(config.backup)) throw new PoolUsageError('Use explicit team SSH config aliases for --primary and --backup');
+      // An absent alias flag and a malformed one are different mistakes: the
+      // first says "Add --backup <alias>", the second names the bad flag —
+      // the same split --owner and --node already make.
+      const missingAlias = (['primary', 'backup'] as const).filter(key => config[key] === '');
+      if (missingAlias.length === 2) throw new PoolUsageError('Add --primary <alias> and --backup <alias>: the team SSH config aliases of the pool\'s two hosts.');
+      if (missingAlias.length === 1) {
+        const key = missingAlias[0]!;
+        throw new PoolUsageError(`Add --${key} <alias>: the team SSH config alias of the pool's ${key} host.`);
+      }
+      if (!validSshHost(config.primary)) throw new PoolUsageError('--primary is not a valid SSH config alias.');
+      if (!validSshHost(config.backup)) throw new PoolUsageError('--backup is not a valid SSH config alias.');
       if (config.primary === config.backup) throw new PoolUsageError('--primary and --backup must name two different SSH aliases.');
       if (!validId(config.owner)) throw new PoolUsageError(config.owner === ''
         ? 'Add --owner <scope>: the label this pool\'s jobs carry.'

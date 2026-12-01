@@ -66,7 +66,9 @@ unknown unless a dated provider file or usage history supplies evidence.
 
 Fleet lane cards select the latest usage journal reading at or before report
 time. Future readings cannot hide measured quota or mark a lane as drained.
-When the usage journal has only future readings, it supplies no credit evidence.
+When the usage journal has only future readings, it supplies no credit evidence. At
+or after the recorded quota reset, the previous window's remaining credit, burn
+rate, and projected exhaustion become unknown, even if the reading is still fresh.
 
 `phm fleet lane-truth --json` compares dated quota readings within each
 provider window. Ordering and reset detection use readable observation times

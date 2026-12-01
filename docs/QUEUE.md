@@ -495,6 +495,11 @@ still supplies current hint counts.
 Published lane demand and blockers also use that fallback when the lane
 record disagrees with the same tick's running count, launch target, headroom
 or hold state. Older lane records may omit these cross-check fields.
+The dispatcher counts waiting work only for lanes that were unheld with
+headroom in that tick, and sets `unfed` only when that count is positive. A
+record that breaks either rule is rejected. For a lane held or full in the
+tick, that leaves zero waiting rows and no blockers, so its codes cannot
+supply a fleet stop.
 Actual placement depends on eligibility
 and admission. The command then folds the unfed ticks of the last `--window` hours (default 24, at
 most 168): ticks unfed and slot-ticks lost per lane, with the leading reasons.
@@ -512,7 +517,10 @@ The live report applies the operator's `HOLD` file to both published and
 derived summaries, so a newly held lane stops contributing to unfed capacity
 before the next dispatcher tick. A hold recorded in the dispatcher tick
 still applies until a later tick clears it. The derived report also honors
-holds in `queue/slots.json`. Held lanes can show physical headroom, and the
+holds in `queue/slots.json`. A lane missing from `queue/slots.json` gets the
+dispatcher's defaults. A lane entry that is present but is not an object has
+unknown derived eligibility reasons. Its holds, waiting counts and a recorded
+fleet stop still apply. Held lanes can show physical headroom, and the
 published waiting counts and blocker reasons still describe the observed tick.
 An embedded admission record with a `ts` must match the status `last_tick`
 to supply the fleet stop verdict. When supplied, `admit` must be a boolean and
@@ -687,7 +695,10 @@ reasons, the joined admission reason, or the cap/launch-budget comparison;
 it stays null when the stop kept no readable detail. The verdict comes from
 status.json's `paused`
 and `admission` fields even when no lanes have blocked rows. Published
-`blocked` codes provide fallback evidence. Derived per-lane reasons use
+`blocked` codes provide fallback evidence. An `admission_stopped` code from
+either source outranks `global_admission` from the other. When the published
+codes raise the status verdict this way, `fleetStopWhy` is null, because
+status.json recorded the reason for a different stop. Derived per-lane reasons use
 the fleet-wide stop when one is recorded. Each resource's `feedable` counts
 the waiting-elsewhere rows the lane does not reject — its
 `deferred_after_selection` blocked count — and `feedableLanes`/`feedableSlots`
@@ -724,9 +735,13 @@ tick's configured target, its effective launch target when valid, and any
 valid lower target in the current `queue/slots.json`. A target increase takes
 effect only after the dispatcher reports it.
 Both the planning read of eligible READY rows and the locked re-hint pass
-require an admitting dispatcher snapshot. If the embedded admission record
-includes `ts`, it must match the snapshot's `last_tick`. On a mismatch the
-advisory plan falls back to dispatcher queue counts and the Leader leaves the
+require an admitting dispatcher snapshot: the embedded admission record's
+`admit`/`decision` pair must be consistent, and only an explicit admit —
+`admit: true` or `decision: "admit"` — unlocks the read. If the record
+includes `ts`, it must match the snapshot's `last_tick`. On a mismatch, a
+contradictory verdict or a missing admit verdict the advisory plan supplies
+no queue-demand evidence — `queued_jobs` stays unknown rather than trusting
+dispatcher counts that can include parked work — and the Leader leaves the
 ready file untouched. Older snapshots may omit `admission.ts`.
 The Leader only edits the existing `queue/ready.tsv` under the dispatcher
 and ready-file locks; it leaves held, parked, retired, exclusive and legacy
@@ -1392,7 +1407,11 @@ all measure "under target", "full" and "starved" against it. `fleet trim`'s
 report time from the bounded tails of `metrics/jobs.jsonl` and the legacy
 `queue/jobs.jsonl` under the runs directory. Events need a lane or pool and a
 timestamp with a timezone offset. A lane without a matching event has unknown
-age and cannot be marked stuck.
+age and cannot be marked stuck. The lane verdict needs a fresh `status.json`:
+`last_tick` must parse, not be in the future, and be within two minutes of now —
+the same freshness rule `fleet unfed` applies. `--json` carries `statusAsOf` and
+`statusFresh`; a stale or untimestamped snapshot is still listed as the last
+published state, flagged never live, and exits 2.
 
 `ashlr fleet lane-share [--json]` reads the same file and prints each lane's share
 of the fleet: one line per lane with running of launch target and queued, marked `starved`
@@ -1537,12 +1556,15 @@ Add `--json` for `{ v, failed, groups: [{ error, count, samples, jobs }] }`, or
 # Lane queue counts
 
 Run `phm fleet queue-counts --json` for ready, parked and running counts and
-the oldest wait per lane. The fleet-wide `totals.ready` includes lane-open
-(open-hint) READY jobs from the shared work market. Those jobs can go to any
-eligible lane and have no per-lane count. Each job counts once, and its first
-valid READY row determines whether it also counts toward a lane. Per-lane
-ready counts include only jobs with a lane hint. `oldestWaitSeconds` covers
-ready and parked jobs and
+the oldest wait per lane. A dispatcher snapshot with valid running counts for
+every published lane can supply the fleet total even when the queue files are
+absent. Its tick must be at or before report time and less than five minutes
+old. A partial snapshot can still supply individual measured lane counts. The
+fleet-wide `totals.ready` includes lane-open (open-hint) READY jobs from the
+shared work market. Those jobs can go to any eligible lane and have no per-lane
+count. Each job counts once, and its first valid READY row determines whether
+it also counts toward a lane. Per-lane ready counts include only jobs with a
+lane hint. `oldestWaitSeconds` covers ready and parked jobs and
 measures each job's current queue dwell in `~/.ashlr-runs/metrics/jobs.jsonl`:
 `enqueue`/`queued` rows, `launch_failed` retries and retried `task_outcome`
 rows are arrivals, while `claim`, `batch_claim` and `launch` end a dwell, so a
@@ -1576,7 +1598,9 @@ When a timed merge borrows a lane from another merge receipt, that receipt
 must have a readable merge or event timestamp at or before report time.
 When the merge ledger is missing or degraded, a lane with no observed merges
 reports `null`. Observed counts remain visible and may be incomplete. The
-fleet-wide total, including the Leader board total, requires a healthy ledger.
+fleet-wide total, including the Leader board total, requires a healthy ledger
+and includes unique PR or job receipts whose lane cannot be resolved. These
+merges do not appear in any lane's count, so the total can exceed their sum.
 
 Blocked jobs are the parked ones. Each lane has `blockedReasons`
 (`[{ reason, count }]`, biggest first, e.g. `DEP` or `HOLD`) and `stale`, the
@@ -1697,6 +1721,16 @@ push real issues past the scan bound — and may be unavailable or incomplete.
 When the anonymous read fails — most often the shared per-IP search quota —
 the scan retries each page through `gh api` under the machine's own GitHub
 login, and reports `unknown` only when both transports fail.
+Lines suggested from open issues carry `data_class=public` in their attrs:
+the issue text is public tracker data, so the suggestion arrives classified
+for the public contributor path, which fails closed on unclassified work.
+`public` is the market's floor data class — it can never exclude a lane — so
+the stamp changes eligibility for nobody today. Their acceptance also points
+at `docs/CONTRIBUTE-WITH-AN-AGENT.md`: "GitHub issue #N" names no file, and
+restock lint's `no-file-path` admission would otherwise drop the line before
+it ever reached the queue. Checkout-local suggestions (ROADMAP items, TODO
+comments) stay unclassified and keep their `file:line` source as the path
+evidence: their privacy depends on which checkout they were read from.
 Without `--lane` and `--n`, `fleet supply` retains its batch activity report,
 which reads `metrics/jobs.jsonl` under the same resolved runs dir.
 
@@ -1828,6 +1862,10 @@ measurements, the last valid finish in ledger order supplies usage.
 The report uses the first merge or close verdict in `state`, `outcome`,
 `status`, `phase`, `result` or `conclusion`. If none of those fields
 records a terminal verdict, a `merged` or `closed` event name can supply it.
+When merge and close receipts share the latest terminal timestamp for a job,
+the attempt is unscored (`disputed-outcome`) and its measured tokens still
+count. Only a newer dated terminal receipt resolves the dispute. If all
+terminal receipts for a job are undated, the last one in ledger order applies.
 A closed attempt needs a publish event, a published phase, or a recorded
 PR reference to receive the published reward of zero. Without publication
 evidence it stays unscored with reason `publication-unobserved`, and any

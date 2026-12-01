@@ -8,9 +8,12 @@ afterEach(() => vi.restoreAllMocks());
 async function run(lanes: unknown, json = true) {
   const log = vi.spyOn(console, 'log').mockImplementation(() => {});
   const paths: string[] = [];
+  const last_tick = new Date().toISOString();
   const reader = vi.fn(async (path: string) => {
-    paths.push(path.split('/').at(-1)!);
-    if (path.endsWith('/status.json')) return JSON.stringify({ lanes });
+    paths.push(path.split('/').slice(-2).join('/'));
+    if (path.endsWith('/status.json')) {
+      return JSON.stringify({ schema: 'dispatchd.status.v1', last_tick, lanes });
+    }
     if (path.endsWith('/jobs.jsonl')) return '';
     throw new Error('unexpected read');
   });
@@ -30,7 +33,7 @@ describe('original #7360 idle-lane preservation at the command boundary', () => 
     });
     expect(result.exit).toBe(0);
     expect(JSON.parse(result.output).lanes).toEqual([]);
-    expect(result.paths).toEqual(['status.json', 'jobs.jsonl']);
+    expect(result.paths).toEqual(['queue/status.json', 'metrics/jobs.jsonl', 'queue/jobs.jsonl']);
   });
 
   it('reports actual shed room red with the effective target and exit 1 in JSON and text', async () => {
@@ -71,8 +74,8 @@ describe('original #7360 idle-lane preservation at the command boundary', () => 
     for (const value of [-1, 0.5, Number.MAX_SAFE_INTEGER + 1, '1', null]) {
       const result = await run({ invalid: { ...base, [field]: value } });
       expect(result.exit).toBe(2);
-      expect(JSON.parse(result.output).error).toContain('Cannot read lane status');
-      expect(result.paths).toEqual(['status.json']);
+      expect(JSON.parse(result.output).error).toContain('Cannot read queue status');
+      expect(result.paths).toEqual(['queue/status.json']);
     }
   });
 });

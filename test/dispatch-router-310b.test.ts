@@ -722,6 +722,31 @@ describe('learned seat penalties reach the seat ranking', () => {
       expect(route.seatDecision?.why).toBe(baseline.seatDecision?.why);
     }
   });
+
+  it('lets the item repo override the pooled penalty for covered resources', () => {
+    const pooled = {
+      budget: pinned,
+      learnedPenalty: { grok: 1 },
+      learningNote: 'Fleet outcome learning ranked seats using their recorded merge outcomes.',
+    };
+    // The fleet-wide record penalizes grok, flipping the baseline order.
+    const flipped = routeWorkItem(item({ effort: 3 }), LEGACY_LOCAL, ctx(capacity, pooled));
+    expect(flipped.seatDecision?.candidates).toEqual(['claude', 'grok']);
+    // On this repo grok's own record is clean (penalty 0 = repo-best), so the
+    // repo-scoped map restores it ahead of claude; a repo with no evidence
+    // keeps the pooled verdict.
+    const restored = routeWorkItem(item({ effort: 3 }), LEGACY_LOCAL, ctx(capacity, {
+      ...pooled,
+      penaltyForRepo: (repo) => (repo === REPO ? { grok: 0 } : undefined),
+    }));
+    expect(restored.seatDecision?.candidates).toEqual(['grok', 'claude']);
+    // A repo the evidence has nothing for keeps the pooled verdict.
+    const uncovered = routeWorkItem(item({ effort: 3 }), LEGACY_LOCAL, ctx(capacity, {
+      ...pooled,
+      penaltyForRepo: () => undefined,
+    }));
+    expect(uncovered.seatDecision?.candidates).toEqual(['claude', 'grok']);
+  });
 });
 
 describe('lanes and requests', () => {

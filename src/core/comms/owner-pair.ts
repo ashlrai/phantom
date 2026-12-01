@@ -240,13 +240,13 @@ export async function startOwnerPair(deps: PairDeps, input: { handle?: string; a
   if (afterRowId === null || !Number.isSafeInteger(afterRowId) || afterRowId < 0) return { status: 'messages-unreadable' };
   const sent: string[] = [];
   for (const handle of targets) {
-    const mid = readPairState(deps.configDir);
-    if (input.auto && mid.status !== 'unavailable' && mid.state.autoOff) return { status: 'too-soon' };
+    const during = readPairState(deps.configDir);
+    if (input.auto && during.status !== 'unavailable' && during.state.autoOff) return { status: 'too-soon' };
     if (await deps.bridge.send(handle, PAIR_TEXT)) sent.push(handle);
   }
   // An unpair during the last send must win over this attempt’s persistence.
-  const after = readPairState(deps.configDir);
-  if (input.auto && after.status !== 'unavailable' && after.state.autoOff) return { status: 'too-soon' };
+  const afterSend = readPairState(deps.configDir);
+  if (input.auto && afterSend.status !== 'unavailable' && afterSend.state.autoOff) return { status: 'too-soon' };
   if (sent.length === 0) return { status: 'send-failed' };
   writePairState(deps.configDir, { pending: { handles: sent, startedAt: now, expiresAt: now + PAIR_TTL_MS, afterRowId }, lastStartAt: now, autoOff: false,
     autoUnanswered: input.auto ? state.autoUnanswered : 0 });

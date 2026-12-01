@@ -417,6 +417,17 @@ export function parseFleetBoard(text: string): FleetBoardV1 | null {
   };
 }
 
+/** Size and mtime of the board file. Null when the file is absent, unreadable, or not a regular file. */
+export async function fleetBoardDigest(runsDir?: string): Promise<string | null> {
+  try {
+    const stat = await lstat(fleetBoardPath(runsDir ?? defaultFleetBoardRunsDir()));
+    if (!stat.isFile() || stat.isSymbolicLink()) return null;
+    return `${stat.size}:${Math.trunc(stat.mtimeMs)}`;
+  } catch {
+    return null;
+  }
+}
+
 /** Bounded, symlink-refusing read of the board file (same readSource the fleet queue readers use). */
 export async function readFleetBoard(opts: { runsDir?: string } = {}): Promise<FleetBoardRead> {
   const source = await readSource(fleetBoardPath(opts.runsDir ?? defaultFleetBoardRunsDir()), MAX_BOARD_BYTES, false);

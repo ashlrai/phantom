@@ -7,7 +7,7 @@ import { createFleetServer } from '../src/mcp/fleet-server.js';
 const doc = readFileSync(new URL('../docs/FLEET-MCP-TOOLS.md', import.meta.url), 'utf8');
 function validate(document: string, tools: { name: string; description?: string }[]) {
   const rows = [...document.matchAll(/^\| `([^`]+)` \| (.*) \|$/gm)]
-    .map(m => [m[1], m[2]!.replace(/\\\|/g, '|').replace(/<br>/g, '\n')]);
+    .map(m => [m[1], JSON.parse(`"${m[2]!.replace(/\\\|/g, '|')}"`) as string]);
   expect(tools.length).toBeGreaterThan(0);
   expect(rows.sort()).toEqual(tools.map(t => [t.name, t.description]).sort());
 }

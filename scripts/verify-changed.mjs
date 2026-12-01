@@ -8,6 +8,8 @@ import { delimiter, dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Script } from 'node:vm';
 import { brotliDecompressSync, crc32, gunzipSync } from 'node:zlib';
+import { REAL_IO_TEST_FILES } from '../test/config/realio-lane-membership.mjs';
+import { SERIAL_CPU_TEST_FILES } from '../test/config/serial-cpu-lane-membership.mjs';
 
 /**
  * Paths whose change can move the authority drift snapshots: src/ (Tier-1 roots and closure),
@@ -226,6 +228,199 @@ const REALIO_LANE_INPUTS = new Set([
 ]);
 
 /**
+ * The vitest `unit` project's own include minus its lane exclusions: a
+ * changed `.test.ts` file under `test/` at any depth that is neither a
+ * real-I/O nor a serial-CPU member is a fast, hermetic suite
+ * verify-changed can run itself through the same `scripts/test-ci.mjs`
+ * wrapper the global invariant suites use — giving a local test verdict
+ * instead of only a typecheck, which vitest's transpile-only load never
+ * provides. The real-I/O and serial-CPU lanes stay Merge-Gate-only:
+ * their suites do real git/npm/fs/subprocess work whose wall-clock cost
+ * and flake profile belong to the sharded hosted gate, not a
+ * single-worktree local run. `.test.tsx`/`.test.mts`/`.test.cts` files
+ * sit outside the unit project's include and never match.
+ */
+const UNIT_TEST_FILE = /^test\/.*\.test\.ts$/;
+const NON_UNIT_TEST_FILES = new Set([...REAL_IO_TEST_FILES, ...SERIAL_CPU_TEST_FILES]);
+/** Changed unit suites run per invocation; beyond the cap Merge Gate's related-test selection covers the rest. */
+const MAX_CHANGED_UNIT_TESTS = 25;
+
+/**
+ * The vitest web lane's own changed suites — `.test.{ts,tsx}` files under
+ * `src/web-ui/` and `desktop/`, the include globs vitest.config.web.ts's
+ * console, transcript and desktop projects collect (the same WEB_TEST
+ * shape .github/scripts/ci-fast-select.mjs uses). They are the only
+ * changed test files outside `test/` verify-changed can execute itself:
+ * they run under jsdom through the same `scripts/test-ci.mjs` wrapper
+ * with `--config vitest.config.web.ts`, which prepush-gate and
+ * ci-fast-run already invoke for the fast gate's `web` bucket. A changed
+ * web source file's colocated suite stays with Merge Gate's
+ * related-test selection, exactly like the unit lane's.
+ */
+const WEB_TEST_FILE = /^(?:src\/web-ui|desktop)\/(?:[^/]+\/)*[^/]+\.test\.(?:ts|tsx)$/;
+/** Changed web suites run per invocation; beyond the cap Merge Gate's web related-test selection covers the rest. */
+const MAX_CHANGED_WEB_TESTS = 25;
+
+/**
+ * Test suites no lane discovers. vitest projects collect only
+ * test/, src/web-ui/ and desktop/; the *.test.mjs node:test selection
+ * covers scripts/, tests/ and test/; and mac-python.yml's unittest
+ * discover starts inside contrib/mac/tests/ — so the suites below sat
+ * orphaned: written and passing, run by nothing, locally or on the
+ * gate. A contrib change got the contrib tsc verdict at best and no
+ * test ever executed; fleet/tests/test_sync.py — the deploy plane's
+ * own regression suite for sync.py and the real manifest — had no
+ * verdict anywhere either (test_profile.py is the exception: the
+ * vitest wrapper test/fleet-profile.test.ts already runs it). Each
+ * entry names the suite file verify-changed runs and the changed
+ * paths that can break it — the suite file itself always counts as
+ * an input, a deleted suite file selects nothing (there is no file
+ * left to run), and a deleted input still selects it because the
+ * suite is exactly the check that catches the breakage.
+ * Every suite is hermetic — temp HOMEs, stubbed gh/git, fixture
+ * payloads — except contrib/mac/sandbox/test-sb17-osa.sh, which stays
+ * out on purpose: it is a live-environment Seatbelt acceptance probe
+ * that needs the installed ~/.ashlr-runs profiles and sandbox-exec, a
+ * host check rather than a suite.
+ *
+ * `exe` is the interpreter: 'node' resolves to process.execPath, 'bash'
+ * and 'python3' spawn by name. `args` is the argv after it — node
+ * suites pass their flags first, matching each suite's documented
+ * invocation. `timeout` is seconds; the bounds only catch a hang —
+ * the slowest suite today is the router shell suite at ~1 min.
+ * `requiresTsx` marks the one suite whose runner needs the tsx loader
+ * installed.
+ */
+const ORPHANED_TEST_SUITES = Object.freeze([
+  {
+    id: 'contrib-router-supervisor',
+    name: 'contrib router supervisor tests',
+    file: 'contrib/router/supervisor.test.ts',
+    exe: 'node',
+    args: ['--import', 'tsx', '--test', 'contrib/router/supervisor.test.ts'],
+    timeout: 300,
+    requiresTsx: true,
+    // SUPERVISOR.md's documented invocation; the suite imports the
+    // top-level *.ts program files — the router's documented
+    // non-recursive boundary — and spawns review-worker.ts through
+    // process.ts.
+    inputs: [/^contrib\/router\/[^/]+\.ts$/],
+  },
+  {
+    id: 'contrib-router-shell',
+    name: 'contrib router shell tests',
+    file: 'contrib/router/test/router.test.sh',
+    exe: 'bash',
+    args: ['contrib/router/test/router.test.sh'],
+    timeout: 300,
+    // Everything under contrib/router/ the bash suite exercises:
+    // ashlr-router, lib/*, omlx-mac.sh, install.sh, uninstall.sh,
+    // queue-writer.mjs, config.example.json, the plist templates and
+    // test/ itself. Top-level .ts files stay out — the suite never
+    // loads them.
+    inputs: [/^contrib\/router\/(?![^/]+\.ts$)/],
+  },
+  {
+    id: 'contrib-mac-bridge',
+    name: 'contrib mac bridge tests',
+    file: 'contrib/mac/bridge.test.mjs',
+    exe: 'node',
+    args: ['--test', 'contrib/mac/bridge.test.mjs'],
+    timeout: 300,
+    inputs: [/^contrib\/mac\/(?:bridge\.test\.mjs|pr-create\.sh|worktree-add\.sh)$/],
+  },
+  {
+    id: 'contrib-mac-fable-metadata',
+    name: 'contrib mac fable metadata tests',
+    file: 'contrib/mac/test_fable_metadata.py',
+    exe: 'python3',
+    args: ['-B', 'contrib/mac/test_fable_metadata.py'],
+    timeout: 120,
+    // The suite AST-reads dispatchd.py's metric writer.
+    inputs: [/^contrib\/mac\/(?:dispatchd\.py|test_fable_metadata\.py)$/],
+  },
+  {
+    id: 'contrib-mac-launch-precheck',
+    name: 'contrib mac launch precheck tests',
+    file: 'contrib/mac/test_launch_precheck.py',
+    exe: 'python3',
+    args: ['-B', 'contrib/mac/test_launch_precheck.py'],
+    timeout: 120,
+    inputs: [
+      /^contrib\/mac\/(?:launch_precheck\.py|test_launch_precheck\.py)$/,
+      // The suite puts tests/fixtures/restock-authority first on PATH
+      // for its phm stub.
+      /^contrib\/mac\/tests\/fixtures\/restock-authority\//,
+    ],
+  },
+  {
+    id: 'contrib-mac-branch-gardener',
+    name: 'contrib mac branch gardener tests',
+    file: 'contrib/mac/test-branch-gardener.py',
+    exe: 'python3',
+    args: ['-B', 'contrib/mac/test-branch-gardener.py'],
+    timeout: 120,
+    inputs: [
+      /^contrib\/mac\/(?:branch-gardener\.py|test-branch-gardener\.py|com\.ashlr\.branch-gardener\.plist\.in)$/,
+    ],
+  },
+  {
+    id: 'contrib-mac-wt-prune',
+    name: 'contrib mac worktree prune tests',
+    file: 'contrib/mac/test-wt-prune.py',
+    exe: 'python3',
+    args: ['-B', 'contrib/mac/test-wt-prune.py'],
+    timeout: 120,
+    inputs: [/^contrib\/mac\/(?:wt-prune\.py|wt-prune\.sh|test-wt-prune\.py|test-wt-prune\.sh)$/],
+  },
+  {
+    id: 'contrib-mac-release-guards',
+    name: 'contrib mac release autorun guard tests',
+    file: 'contrib/mac/tests/test_guards.sh',
+    exe: 'bash',
+    args: ['contrib/mac/tests/test_guards.sh'],
+    timeout: 120,
+    inputs: [
+      /^contrib\/mac\/(?:release-autorun\.sh|tests\/test_guards\.sh|tests\/fixtures\/release-autorun-audit-tag-1\.sh)$/,
+    ],
+  },
+  {
+    id: 'contrib-cruise',
+    name: 'contrib cruise tests',
+    file: 'contrib/cruise/tests/test_cruise.py',
+    exe: 'python3',
+    args: ['-B', 'contrib/cruise/tests/test_cruise.py'],
+    timeout: 120,
+    inputs: [/^contrib\/cruise\//],
+  },
+  {
+    id: 'fleet-sync',
+    name: 'fleet sync tests',
+    file: 'fleet/tests/test_sync.py',
+    exe: 'python3',
+    args: ['-B', 'fleet/tests/test_sync.py'],
+    timeout: 120,
+    // The suite subprocesses fleet/sync.py against scratch manifests,
+    // then validates the real fleet/manifest.json: every src exists,
+    // managed .py local imports keep managed siblings, install.sh's
+    // FILES list stays a subset of the managed set and the pinned
+    // class assignments hold. Every manifest src today is a
+    // contrib/mac machinery file, so the contrib/mac namespace —
+    // minus the subtrees that hold no bin sources (the unittest
+    // lane's own tests/, the Seatbelt sandbox profiles, the TS
+    // memguard satellite, the staged/ and staged-pin/ workspaces) —
+    // is the honest input surface. A manifest src added under an
+    // excluded subtree, or outside contrib/mac entirely, is still
+    // caught by the manifest.json input on the edit that adds it;
+    // a later deletion of that file alone is the accepted edge.
+    inputs: [
+      /^fleet\/(?:sync\.py|manifest\.json|tests\/test_sync\.py)$/,
+      /^contrib\/mac\/(?!tests\/|sandbox\/|memguard\/|staged\/|staged-pin\/)/,
+    ],
+  },
+]);
+
+/**
  * scripts/check-verse-sync-io.mjs scans every *-api.ts under
  * src/core/verse/ plus its own regexes and allow rules, so only a route
  * file or the checker itself can move its verdict.
@@ -391,6 +586,32 @@ export function selectChangedFiles(changedPaths, existingPaths) {
     // to check and stay out.
     testTypecheckFiles: changed.filter((path) =>
       existing.has(path) && path.startsWith('test/') && TS_FAMILY_FILE.test(path)),
+    // The vitest `unit` lane's own changed suites — `.test.ts` files
+    // under `test/` minus the real-I/O and serial-CPU members — are the
+    // only changed test files verify-changed can execute itself: they
+    // are fast, hermetic and deterministic, so a local verdict is cheap.
+    // Every other suite stays with the lanes that own it (real-I/O and
+    // serial-CPU with Merge Gate's sharded gate; `.test.tsx`/`.test.mts`
+    // outside the unit include; `test/contracts/` `.test.mjs` with the
+    // node:test contract lane). Deletions carry no file to run.
+    changedUnitTestFiles: changed.filter((path) =>
+      existing.has(path) && UNIT_TEST_FILE.test(path) && !NON_UNIT_TEST_FILES.has(path)),
+    // The web lane's own changed suites — `.test.{ts,tsx}` under
+    // `src/web-ui/` and `desktop/` — are the same kind of fast, hermetic
+    // changed-suite verdict the unit step gives `test/`: vitest.config.web.ts
+    // runs them under jsdom through the same test-ci wrapper with
+    // `--config`. Deletions carry no file to run.
+    changedWebTestFiles: changed.filter((path) =>
+      existing.has(path) && WEB_TEST_FILE.test(path)),
+    // The orphaned suites — see ORPHANED_TEST_SUITES. A suite is
+    // selected when a changed path matches one of its inputs; deleting
+    // the suite file itself selects nothing (there is no file left to
+    // run), while a deleted input still selects it because the suite is
+    // exactly the check that catches the breakage.
+    orphanSuites: ORPHANED_TEST_SUITES.filter((suite) => {
+      if (changed.includes(suite.file) && !existing.has(suite.file)) return false;
+      return changed.some((path) => suite.inputs.some((pattern) => pattern.test(path)));
+    }),
     // examples/ (minus the self-toolchained universe-site subtree) and
     // benchmarks/ are the remaining authored TypeScript no check
     // type-checked: ESLint lints changed files but cannot type-check,
@@ -514,21 +735,103 @@ export function selectShebangScripts(changedPaths, existingPaths, readLine) {
 const GITHUB_SCRIPT_FILE = /^\.github\/scripts\/([^/]+)\.mjs$/;
 const GITHUB_NODE_TEST_FILE = /^\.github\/tests\/([^/]+)\.test\.mjs$/;
 const GITHUB_NODE_TEST_DIR = '.github/tests/';
+const GITHUB_SUITE_SPEC = /['"`]((?:\.\.\/)+)([A-Za-z0-9_-]+)\/([^'"`]*)['"`]/g;
+
+/**
+ * Repo paths one `.github/tests` suite source names through relative
+ * specifiers. One `../` climbs into `.github/`, so every subtree there —
+ * `scripts/`, `workflows/`, `path-filters/` — is contract surface; two `../`
+ * reach the repo root, where only `scripts/` stays indexed (`src/`, `test/`
+ * and friends are vitest's import-graph domain, and suite strings naming
+ * them are mostly fixture payloads). `../scripts/<path>` resolves to
+ * `.github/scripts/<path>` and `../../scripts/<path>` to `scripts/<path>`
+ * (every contract suite is a top-level `.github/tests/*.test.mjs`). A
+ * specifier that ends at the directory or interpolates a name
+ * (`../workflows/${name}`) resolves to a trailing-slash directory key: the
+ * suite reads whatever the directory holds, so githubContractSuites matches
+ * it against every ancestor of a changed path. A specifier that climbs past
+ * the repo root is skipped rather than guessed.
+ */
+export function githubSuiteScriptRefs(suite, text) {
+  const refs = new Set();
+  const dir = suite.slice(0, suite.lastIndexOf('/'));
+  for (const m of text.matchAll(GITHUB_SUITE_SPEC)) {
+    const depth = m[1].split('../').length - 1;
+    const segs = dir.split('/');
+    let escaped = false;
+    for (let i = 0; i < depth; i++) {
+      if (segs.length === 0) { escaped = true; break; }
+      segs.pop();
+    }
+    if (escaped) continue;
+    if (segs.length === 0 && m[2] !== 'scripts') continue;
+    const rest = m[3] === '' || m[3].includes('${') ? `${m[2]}/` : `${m[2]}/${m[3]}`;
+    refs.add(segs.length === 0 ? rest : `${segs.join('/')}/${rest}`);
+  }
+  return refs;
+}
+
+/**
+ * repo path -> the `.github/tests` suites whose source names it (a trailing-
+ * slash key means the suite reads that whole directory).
+ * `suites` is the caller's snapshot of top-level `.github/tests/*.test.mjs`
+ * paths; `readSuite` returns a suite's text or null when unreadable. Several
+ * contract suites are grab-bags — ci-os-gates.test.mjs alone exercises five
+ * `.github/scripts` files, none of which has a `<stem>.test.mjs` — so the
+ * stem rule alone leaves a script change with no suite verdict. Text
+ * matching is deliberately generous: a specifier inside a comment or
+ * fixture string still selects the suite (a wasted run), while a missed
+ * edge would skip real coverage.
+ */
+export function githubSuiteScriptIndex(suites, readSuite) {
+  const index = new Map();
+  for (const suite of suites) {
+    if (!GITHUB_NODE_TEST_FILE.test(suite)) continue;
+    const text = readSuite(suite);
+    if (typeof text !== 'string') continue;
+    for (const ref of githubSuiteScriptRefs(suite, text)) {
+      const list = index.get(ref) ?? [];
+      list.push(suite);
+      index.set(ref, list);
+    }
+  }
+  return index;
+}
+
+/** Top-level `.github/tests/*.test.mjs` paths present under `root` (posix-separated). */
+function listGithubContractSuites(root) {
+  const dir = join(root, GITHUB_NODE_TEST_DIR);
+  let names;
+  try {
+    names = readdirSync(dir);
+  } catch {
+    return [];
+  }
+  return names
+    .filter((name) => name.endsWith('.test.mjs'))
+    .map((name) => `${GITHUB_NODE_TEST_DIR}${name}`)
+    .filter((path) => GITHUB_NODE_TEST_FILE.test(path))
+    .sort();
+}
 
 /**
  * The node:test contract suites covering the changed `.github/` files,
  * mirroring the stem rule Merge Gate's fast gate applies in
  * .github/scripts/ci-fast-select.mjs `domainTests`: a changed
  * `.github/scripts/<stem>.mjs` selects `.github/tests/<stem>.test.mjs`
- * when that suite exists, and a changed top-level suite selects itself.
- * verify-changed linted the script but never ran the suite, so a contract
+ * when that suite exists, a changed top-level suite selects itself, and —
+ * when the caller supplies `scriptDependents` from githubSuiteScriptIndex —
+ * a changed `.github/` file or repo `scripts/` path also selects every suite
+ * whose source names it (or whose directory scan covers it), closing
+ * the grab-bag gap the stem rule leaves. verify-changed linted the file
+ * but never ran the suite, so a contract
  * break surfaced only after push on the hosted gate — an outside agent's
  * local loop had no verdict for the exact check Merge Gate enforces. The
  * `fileExists` predicate is injected so the selection stays pure; a
  * missing suite selects nothing and a deleted suite or script still maps
  * (the surviving side's suite is exactly what CI would run).
  */
-export function githubContractSuites(changedPaths, fileExists) {
+export function githubContractSuites(changedPaths, fileExists, scriptDependents = null) {
   const suites = new Set();
   for (const path of [...new Set(changedPaths)].filter(Boolean).sort()) {
     const script = GITHUB_SCRIPT_FILE.exec(path);
@@ -538,6 +841,17 @@ export function githubContractSuites(changedPaths, fileExists) {
     } else if (GITHUB_NODE_TEST_FILE.test(path) && fileExists(path)) {
       suites.add(path);
     }
+    const dependents = (key) => {
+      for (const suite of scriptDependents?.get(key) ?? []) {
+        if (fileExists(suite)) suites.add(suite);
+      }
+    };
+    dependents(path);
+    // A suite that reads a whole directory ('../workflows/') or interpolates
+    // a name registers under a trailing-slash key; match it against every
+    // ancestor of the changed path.
+    const segs = path.split('/');
+    for (let i = segs.length - 1; i > 0; i--) dependents(`${segs.slice(0, i).join('/')}/`);
   }
   return [...suites].sort();
 }
@@ -967,6 +1281,34 @@ export function docsCheckPreflight(root, exists = existsSync) {
     return { ok: true };
   }
   return { ok: false, reason: 'node_modules/marked/package.json is absent; run npm ci to restore it' };
+}
+
+/**
+ * Preflight check that the hermetic vitest runner's binary is installed —
+ * the same `node_modules/vitest/vitest.mjs` scripts/test-ci.mjs spawns.
+ * An incomplete install must skip the changed-unit-test run, never fail
+ * it: the typecheck and lint steps already report the same missing tree.
+ */
+export function vitestPreflight(root, exists = existsSync) {
+  if (exists(resolve(root, 'node_modules/vitest/vitest.mjs'))) {
+    return { ok: true };
+  }
+  return { ok: false, reason: 'node_modules/vitest/vitest.mjs is absent; run npm ci to restore it' };
+}
+
+/**
+ * Preflight check that the tsx loader the contrib/router supervisor
+ * suite runs under (`node --import tsx --test`, the invocation
+ * SUPERVISOR.md documents) is installed. An incomplete install must
+ * skip the suite, never fail it: the typecheck and lint steps already
+ * report the same missing tree, and no hosted lane runs the suite, so
+ * the SKIP line says so.
+ */
+export function tsxPreflight(root, exists = existsSync) {
+  if (exists(resolve(root, 'node_modules/tsx/package.json'))) {
+    return { ok: true };
+  }
+  return { ok: false, reason: 'node_modules/tsx is absent; run npm ci to restore it' };
 }
 
 /** Probe for a working python3; the fleet's dispatcher and bridge tooling are Python. */
@@ -3964,6 +4306,15 @@ async function main() {
     perlFiles = [...new Set([...selection.perlFiles, ...shebangScripts.perl])];
     powershellFiles = selection.powershellFiles;
     nodeFiles = shebangScripts.node;
+    const suiteIndex = changed.some((path) => path.startsWith('.github/') || path.includes('scripts/'))
+      ? githubSuiteScriptIndex(listGithubContractSuites(root), (path) => {
+        try {
+          return readFileSync(resolve(root, path), 'utf8');
+        } catch {
+          return null;
+        }
+      })
+      : null;
     githubContractTests = githubContractSuites(changed, (path) => {
       try {
         return statSync(resolve(root, path)).isFile();
@@ -3971,7 +4322,7 @@ async function main() {
         if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return false;
         throw error;
       }
-    });
+    }, suiteIndex);
     repoNodeTests = repoNodeTestSuites(changed, listRepoNodeTestSuites(root));
     console.log('PASS file selection');
     const emptyTests = emptyChangedTests(existing.map((path) => resolve(root, path)));
@@ -4125,6 +4476,97 @@ async function main() {
     console.log('PASS repo node tests skipped: no script-tree or repo suite change');
   } else if (!run('repo node tests', '--test', repoNodeTests, 600)) {
     console.error('A repo *.test.mjs suite failed — these node:test suites guard the repo scripts and no other lane runs them.');
+  }
+  if (selection.changedUnitTestFiles.length === 0) {
+    console.log('PASS changed unit tests skipped: no changed vitest unit-lane suite');
+  } else {
+    const vitest = vitestPreflight(root);
+    if (!vitest.ok) {
+      console.log(`SKIP changed unit tests: ${vitest.reason}; Merge Gate runs them on CI`);
+    } else {
+      const unitFiles = selection.changedUnitTestFiles;
+      const runFiles = unitFiles.slice(0, MAX_CHANGED_UNIT_TESTS);
+      if (unitFiles.length > runFiles.length) {
+        console.log(`WARN changed unit tests: running first ${runFiles.length} of ${unitFiles.length}; the rest stay with Merge Gate's related-test selection`);
+      }
+      if (!run('changed unit tests', 'scripts/test-ci.mjs', runFiles, 600)) {
+        console.error('A changed vitest unit-lane suite failed — the same hermetic runner Merge Gate uses for the related-test step.');
+      }
+    }
+  }
+  if (selection.changedWebTestFiles.length === 0) {
+    console.log('PASS changed web tests skipped: no changed web-lane suite');
+  } else {
+    const vitest = vitestPreflight(root);
+    if (!vitest.ok) {
+      console.log(`SKIP changed web tests: ${vitest.reason}; Merge Gate runs them on CI`);
+    } else {
+      const webFiles = selection.changedWebTestFiles;
+      const runFiles = webFiles.slice(0, MAX_CHANGED_WEB_TESTS);
+      if (webFiles.length > runFiles.length) {
+        console.log(`WARN changed web tests: running first ${runFiles.length} of ${webFiles.length}; the rest stay with Merge Gate's web related-test selection`);
+      }
+      if (!run('changed web tests', 'scripts/test-ci.mjs', ['--config', 'vitest.config.web.ts', ...runFiles], 600)) {
+        console.error('A changed web-lane suite failed — the same hermetic runner Merge Gate uses for the web related-test step.');
+      }
+    }
+  }
+  if (selection.orphanSuites.length === 0) {
+    console.log('PASS orphan suites skipped: no orphaned-suite input changed');
+  } else {
+    // The orphaned suites — ORPHANED_TEST_SUITES. No lane runs
+    // them, so this is their only verdict anywhere; each is hermetic
+    // but gets a scratch HOME/TMPDIR/ASHLR_HOME anyway — the same
+    // isolation test-ci.mjs gives its lanes — so an ambient fleet env
+    // can never leak a real ~/.ashlr-runs path into a suite. The
+    // ASHLR_ROUTER_RUN_INSTALL opt-in stays off: the install section
+    // is a manual rehearsal, not part of the standard verdict.
+    const suiteHome = mkdtempSync(join(tmpdir(), 'verify-changed-orphan-'));
+    const suiteEnv = {
+      ...process.env,
+      HOME: suiteHome,
+      TMPDIR: suiteHome,
+      ASHLR_HOME: join(suiteHome, '.ashlr'),
+    };
+    delete suiteEnv.ASHLR_ROUTER_RUN_INSTALL;
+    // Interpreter probes share the syntax steps' preflights: a missing
+    // python3 or bash skips its suites — FAIL would blame the diff for
+    // an environment gap, and no hosted lane covers these suites anyway.
+    const interpreterProbe = { python3: pythonPreflight(spawnSync), bash: shellPreflight(spawnSync) };
+    let orphanSuiteFailed = false;
+    try {
+      for (const suite of selection.orphanSuites) {
+        const probe = suite.exe === 'node' ? null : interpreterProbe[suite.exe];
+        if (probe && !probe.ok) {
+          console.log(`SKIP ${suite.name}: ${suite.exe} is unavailable or did not run; no hosted lane runs this suite`);
+          continue;
+        }
+        if (suite.requiresTsx) {
+          const tsx = tsxPreflight(root);
+          if (!tsx.ok) {
+            console.log(`SKIP ${suite.name}: ${tsx.reason}; no hosted lane runs this suite`);
+            continue;
+          }
+        }
+        const exe = suite.exe === 'node' ? process.execPath : suite.exe;
+        const result = spawnSync(exe, suite.args, {
+          cwd: root, stdio: 'inherit', timeout: suite.timeout * 1000, killSignal: 'SIGKILL', env: suiteEnv,
+        });
+        const passed = !result.error && result.status === 0;
+        if (result.error?.code === 'ETIMEDOUT') console.log(`FAIL ${suite.name} timed out after ${suite.timeout}s`);
+        else console.log(`${passed ? 'PASS' : 'FAIL'} ${suite.name}`);
+        if (result.error && result.error.code !== 'ETIMEDOUT') console.error(result.error.message);
+        if (!passed) {
+          process.exitCode = 1;
+          orphanSuiteFailed = true;
+        }
+      }
+    } finally {
+      rmSync(suiteHome, { recursive: true, force: true });
+    }
+    if (orphanSuiteFailed) {
+      console.error('An orphaned test suite failed — no hosted lane runs these suites, so this local verdict is the only one.');
+    }
   }
   const preflight = eslintPreflight(root);
   if (!preflight.ok) {

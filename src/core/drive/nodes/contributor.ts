@@ -79,11 +79,13 @@ export function contributorPlan(): ContributorPlan {
         does: 'Contribute code and intelligence: fork, one focused branch, local checks once, pull request through Merge Gate.' },
       { path: 'docs/add-a-computer.md',
         does: 'Run this machine as a node in a local owner scope it creates itself; single-host, no shared queue.' },
+      { path: 'docs/OMLX-SMALL-MACS.md',
+        does: 'Serve a measured local model on an Apple Silicon Mac as omlx lane caps the node advertises at join — compute with no provider sign-in or token.' },
       { path: 'docs/NODES.md',
         does: 'Multi-Mac compute pool for enrolled team machines over trusted SSH aliases; not open enrollment.' },
     ],
     steps: [
-      'When the broker ships: verify the published, version-pinned package and coordinator.',
+      'Verify the published, version-pinned package and coordinator.',
       'Enroll a node key into a public-only scope: phm node contributor join --json.',
       'Choose local compute or an allowed provider with a hard local budget; sign in locally and never share auth.',
       'Run one signed smoke fixture, then check liveness and the fleet.contribution.v1 verification receipt.',
@@ -92,14 +94,17 @@ export function contributorPlan(): ContributorPlan {
   };
 }
 
+/** The command that prints the full plan, including the paths that work today; every verb answer names it so no --json reply dead-ends on "not deployed". */
+export const CONTRIBUTOR_PLAN_COMMAND = 'phm node contributor --json';
+
 /** Per-verb answer while the broker is absent. `join` is the only mutating verb, so it is the only refusal. */
 export function contributorVerbAnswer(verb: ContributorVerb): Record<string, unknown> {
   switch (verb) {
     case 'join':
-      return { verb, registered: false, broker: 'not-deployed', plan: 'phm node contributor --json' };
+      return { verb, registered: false, broker: 'not-deployed', plan: CONTRIBUTOR_PLAN_COMMAND };
     case 'status':
-      return { verb, enrolled: false, broker: 'not-deployed' };
+      return { verb, enrolled: false, broker: 'not-deployed', plan: CONTRIBUTOR_PLAN_COMMAND };
     case 'leave':
-      return { verb, left: false, reason: 'no-contributor-session', broker: 'not-deployed' };
+      return { verb, left: false, reason: 'no-contributor-session', broker: 'not-deployed', plan: CONTRIBUTOR_PLAN_COMMAND };
   }
 }

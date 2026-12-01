@@ -29,6 +29,11 @@ const FLAGS: Record<string, { value: string[]; boolean?: string[] }> = {
   leave: { value: ['--node', '--session'] },
 };
 
+/** The flag table `parseNodeFleetFlags` enforces, exported so the help text
+ * is held to it: test/node-help-coverage.test.ts fails when a verb's usage
+ * synopsis stops naming an accepted flag, or names one the parser rejects. */
+export const NODE_FLEET_FLAGS: Readonly<Record<string, { value: readonly string[]; boolean?: readonly string[] }>> = FLAGS;
+
 export function parseNodeFleetFlags(verb: string, args: string[]): Map<string, string> {
   const allowed = FLAGS[verb]!;
   const flags = new Map<string, string>();
@@ -337,14 +342,16 @@ function knownNodeIds(nodes: DriveNodes): string[] | null {
 /** A missing --node on the session verbs (beat, pull, leave, renew, complete,
  * release) is the first-run dead end missingOwnerFix covers for --owner: a
  * store that never held a node has no id to pass, so the fix names the join
- * that prints one; a store that knows node ids names them, the same "this
- * store knows" hint the scoped verbs print. undefined when the store cannot
- * be read, leaving the bare flag error. */
+ * that prints one — the keep-alive `--watch` join, since this fix only runs
+ * on the standalone path (the pool endpoint never wires it) and a bare join's
+ * session dies 30 s after its last beat; a store that knows node ids names
+ * them, the same "this store knows" hint the scoped verbs print. undefined
+ * when the store cannot be read, leaving the bare flag error. */
 function missingNodeFix(nodes: DriveNodes): string | undefined {
   const ids = knownNodeIds(nodes);
   if (ids === null) return undefined;
   if (ids.length === 0) {
-    return 'No node has joined this store yet — join this computer first: phm node join --owner <scope>. Run: phm node --help';
+    return 'No node has joined this store yet — join this computer first: phm node join --owner <scope> --watch. Run: phm node --help';
   }
   return `Add --node <id>; this store knows nodes: ${ids.join(', ')}. Run: phm node --help`;
 }
@@ -827,11 +834,16 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
       // name the session that would leave — leave matches the record without
       // a liveness check — instead of a bare false that reads like "nothing
       // to say". A node with no record at all (never joined or already left)
-      // keeps the bare answer: there is no session to name.
+      // marks the reply noRecord — the same distinction stale() and
+      // claimRefusal() draw through nodeRecorded — so a --json caller can tell
+      // a typo'd id from a store it cannot see; a failed read keeps the bare
+      // answer rather than claiming a history the store cannot prove.
       const expired = live === null ? expiredSession(nodes, s.nodeId) : null;
+      const noRecord = expired === null && !nodeRecorded(nodes, s.nodeId);
       return { nodeId: s.nodeId, left,
         ...(expired === null ? {} : { expiredSession: expired,
-          next: `phm node leave --node ${s.nodeId} --session ${expired}` }) };
+          next: `phm node leave --node ${s.nodeId} --session ${expired}` }),
+        ...(noRecord ? { noRecord: true } : {}) };
     }
   }
 }

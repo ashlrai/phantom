@@ -1,6 +1,16 @@
 # Manual fleet usage pacing
 
-This offline command reads `~/.ashlr/fleet.json`. Configure an explicit reset
+This offline command reads `~/.ashlr/fleet.json`. Until the file exists the
+report is honest about it: `phm fleet usage` prints a "no usage pools
+configured" line (text) or `"pools":{}` (`--json`), exit 0 — an absent store
+means zero configured pools, not a broken one. A present but malformed file
+is still an error and is never overwritten. Under `--json` every failure
+prints the standard command envelope
+`{schemaVersion:1, command:"usage", error:{code,message,fix}}` on stdout —
+`code` is `usage` for bad arguments and `error` for a store or validation
+failure — while text mode keeps the plain message on stderr; both exit 2.
+
+Configure an explicit reset
 instant with a timezone before adding readings:
 
 ```json

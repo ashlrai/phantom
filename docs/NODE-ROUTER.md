@@ -12,17 +12,21 @@ runs on two nodes.
 - **Live usage.** Each node reports load with every heartbeat (`--usage 0-1000`,
   permille). The router sends the job to the least-loaded eligible live node,
   counting jobs the node already holds, and breaks ties by node ID. The same
-  state always produces the same plan. A node that has not reported load reads
+  state always produces the same plan. Running claims count against a slot for
+  every owner, and only while the claim's session is the node's live session.
+  A standalone plan tallies that load without building the pool's host
+  capacity view. A node that has not reported load reads
   `usage:null` in `--json` and `usage=unknown` in text — never a fabricated 0.
   Placement is unchanged: an unreported node still counts as no observed load.
 - **Owner scope.** Every job carries an owner. A node declares the owners it
   belongs to (`--owner acme`) and only ever sees, routes or pulls jobs of those
   owners. Another owner's jobs, packs, secret names and nodes never appear in
   its output. A job without an owner is never routed.
-  `phm node plan --owner <scope>` accounts for earlier assignments competing
-  for shared slots, just as `pull` does, and displays only routes for that scope.
-  An owner-scoped plan accounts for earlier jobs competing for the same node
-  slots across owners, and returns only assignments for the requested owner.
+  `phm node plan --owner <scope>` shows only that owner's assignments. It
+  uses the same queue order and shared slot and host reservations as `pull`,
+  including earlier jobs from other owners, so a scoped preview can leave a
+  job waiting or send it to another node while those other jobs stay out of
+  the output.
 - **Leases and fencing.** Pulling a job takes a lease (30 seconds by default)
   and a fencing token that only ever increases. Renew before it expires. If a
   node stalls, the lease lapses and another node can pull the job with a higher
@@ -35,8 +39,6 @@ runs on two nodes.
   the claim expires. A lapsed leader lease whose recorded session still lives
   is pending renewal and still consumes capacity. Pull can route a fenced job
   again when its claim expires.
-  fenced by a rejoin or departure frees the node's slot and host budget at
-  once even though the job itself stays fenced until the claim expires.
   A leader change fences the previous token immediately. Both pull and direct
   leader assignment wait for the job's claim to expire before reassigning it.
 - **Handing a claim back.** A node that pulls a job it will not run releases
@@ -148,6 +150,13 @@ advertised. A manual runner can also read the printed task, do the work and
 `complete --result` with its own result text — the pack is what an automated
 runner executes, not a requirement on the result.
 
+`pack:*` entries in `--requires` are runner advertisements: a pool worker
+earns `pack:<name>` from its runner's `packs` probe, and a standalone node
+earns one only by passing `--caps pack:<name>` at join. On the standalone
+registry the node works the printed task by hand, so `--requires` can name
+just the lane caps the job needs — `pack:codex-file` remains the job's pack
+label either way.
+
 `phm node result --job <id> --owner <scope>` is the read-only way back to a
 job's outcome: `pending`, `running` (naming the node whose live claim can act,
 or `no live claim` once the claim lapsed or was fenced — the same words
@@ -176,7 +185,9 @@ pack but carries no task text — every non-`codex-file` pack, since only
 `codex-file` jobs embed instructions — gets its own note: the pull says the
 pack's work is defined by the runner contract outside the job record, so a
 node that cannot run that pack releases it instead of hunting for a prompt
-that was never sent.
+that was never sent. A job carrying secret names is told they are names only:
+values never transit the registry, each node resolves them from its own
+custody or releases `--decline`.
 
 `phm node plan` prints one `job -> node` line per routable job, or `nobody`
 with the fix when no live node can take it. With `--owner`, the preview shows
@@ -231,12 +242,26 @@ legacy routing, not a measured zero) and its last measured hold as
 `held=<reason>` while one is reported, name the `phm node join … --watch`
 command that restores each expired node's last advertised profile and keeps it
 live (the same hint a session-expired error prints; the join-managed
-`phm-<version>` build marker is left out because join re-derives it), annotate each node whose advertised
+`phm-<version>` build marker is left out because join re-derives it), mark a
+session-live node whose heartbeat aged past the router's freshness window as
+`live (heartbeat stale)` — claim renewals keep the session live without
+beating, so the router offers it no new work — and name the
+`phm node beat --node <id> --session <n> --watch` that restores routing (the
+same `heartbeatStale` verdict an empty `pull` prints), and, on a live node
+advertising `gh` whose recorded login verdict is `missing` or `unknown`, name
+the `phm node beat --node <id> --session <n> --probe-auth` that re-reports it
+(`missing` says `gh auth login` runs first — the same fix join's reply, plan's
+auth fix and `phm nodes doctor` print; an expired node's rejoin re-probes
+through join itself, so only live nodes carry the clause), annotate each node whose advertised
 `phm-<version>` cap is not this build (`phm=behind`, `phm=ahead`,
 `phm=unreported`, or `phm=unknown` when this machine's own version cannot be
 determined and no `--target` applies — beats never re-stamp caps, so a node
 that outlived an upgrade reads as behind) and point at `phm node self-update --owner <scope>`
-when any node drifted, mark producer withdrawals, name a pending job's wait
+when any node drifted, mark producer withdrawals, name each job's required caps,
+pack and secret NAMES on its line (`requires=`, `pack=`, `secrets=` — names only,
+never values, and only the fields the job carries, so a bare connectivity-ping
+job keeps its one-word state) so a queue survey answers what a job demands
+without claiming it, name a pending job's wait
 age (`enqueued 5 min ago`, against the read's own `asOf` clock — a fresh job,
 a pre-field job or an unorderable timestamp stays bare), carry the
 same fix `phm node plan` prints on a job that still has no taker, annotate a
@@ -255,16 +280,13 @@ withdrawn job keeps its id reserved and the only fix for different work is a new
 id;
 `withdraw` names `held` (a live claim still owns it — retry after it lapses),
 `completed` and `absent`; `renew` prints the lease expiry as a time;
-`complete` and `leave` name what happened, a refused `leave` names the
+`complete` and `leave` name what happened — `complete` also names the `pull`
+that asks for the next job on the still-live session (its `next` field in
+`--json`) — a refused `leave` names the
 live session and its command, a successful `leave` names the running jobs
 its session still held under `fenced` — they stay fenced until each lease
 expires, then route again — and `release` says the job is pending again —
 with `--decline`, that this session is barred from being offered it.
-`complete` and `leave` name what happened — `complete` also names the `pull`
-that asks for the next job on the still-live session (its `next` field in
-`--json`) — a refused `leave` names the live session and its command, and
-`release` says the job is pending again — with `--decline`, that this
-session is barred from being offered it.
 
 A `beat` answers `Beat <node>; leader` or `Beat <node>; follower`, appending
 `; gh auth <ok|missing|unknown>` when auth was reported — the same line
@@ -298,16 +320,13 @@ measurement the beat already runs for itself — so manual and
 worker samples cannot drift apart. `--capacity` also accepts the
 `phm node measure --json` report — the same sample under its `capacity` key —
 so the parseable spelling of the documented paste works unchanged. The memory
-reading is measured on this machine — macOS kernel telemetry or Linux /proc —
-and a platform with no reader reports `memory-unmeasured`. `held` is `null` or
-`memory-unmeasured`, `memory-pressure`, `disk-unmeasured` or `disk-pressure`,
-and a held node reports
-on this machine under the same rules the pool worker applies, so manual and
-worker samples cannot drift apart. The memory reading is measured on this
-machine — macOS kernel telemetry, Linux /proc, or a Windows CIM snapshot —
-and a platform with no reader reports `memory-unmeasured`. `held` is `null` or `memory-unmeasured`,
+reading is measured on this machine — macOS kernel telemetry, Linux /proc, or a
+Windows CIM snapshot — and a platform with no reader reports
+`memory-unmeasured`. `held` is `null` or `memory-unmeasured`,
 `memory-pressure`, `disk-unmeasured` or `disk-pressure`, and a held node reports
-`"slots":0`. A node held for a reason the sample cannot express (`cpu-*`,
+`"slots":0`. A heartbeat or claim renewal from a router with a shorter TTL does
+not pull a live lease deadline forward. A node held for a reason the sample
+cannot express (`cpu-*`,
 `host-slots-*`) makes `measure` exit 1; on that beat omit `--capacity` and pass
 `--slots 0`, as the worker does, so the node holds admission rather than
 reading wrongly ready. A `--capacity`
@@ -325,10 +344,11 @@ a hold still advertises zero. A sample too old or future-dated to store leaves
 a bound already in place, and applies the explicit `--slots` only when the node
 has not advertised one yet.
 An empty value is the exception: `--capacity "$(phm node measure)"` on a beat
-whose `measure` exited 1 arrives as `--capacity ""`, and empty means no
-sample — the beat lands without one, exactly like omitting the flag (the same
-contract the optional list flags follow), so the paste pattern is safe to keep
-in a loop.
+whose `measure` exited 1 arrives as `--capacity ""`. An empty value pins no
+sample, so the beat measures fresh exactly as if the flag were omitted (the
+same contract the optional list flags follow) — the paste pattern is safe to
+keep in a loop, and `beat --watch` drops the empty flag before each pass for
+the same reason.
 
 A standalone session expires 30 seconds after its last beat, so
 `phm node beat --watch [--every <seconds>]` keeps one alive in the foreground:
@@ -340,8 +360,11 @@ omits `--capacity` but still advertises `--slots 0` — the same zero bound the
 pool worker sends — so the node holds admission instead of keeping its last
 reported slots; a caller-supplied `--slots` wins, and a measurement that fails
 stays unknown rather than held. The interval
-defaults to 10 seconds and must be between 1 and 25 seconds, inside the expiry
-window. Ctrl-C or SIGTERM stops the loop and prints a confirmation; a beat that
+defaults to 10 seconds and must be between 1 and 25 seconds, inside the
+30-second expiry window the node session shares with the leader lease while
+this node holds it. A heartbeat from the current leader renews that lease
+without changing the fencing token. Ctrl-C or SIGTERM stops the loop and
+prints a confirmation; a beat that
 exits non-zero for any reason other than a lapsed session stops it at once
 with that beat's error. On the standalone registry a `session-expired` pass is
 the one failure the watch repairs itself: it asks the registry to rejoin the
@@ -378,14 +401,6 @@ then one beat envelope per pass. On a pool-configured Mac it is refused with a
 usage error: a pool join releases its probe session on purpose and
 `phm node worker` holds the live sessions, so there is nothing for the watch
 to keep alive.
-on this machine unless the caller passed those flags explicitly. The interval
-defaults to 10 seconds and is capped at 25, inside the 30-second expiry window
-for both the node session and the leader lease. A heartbeat from the current
-leader renews its lease without changing the fencing token. Ctrl-C or
-SIGTERM stops the loop and prints a confirmation; a beat that exits non-zero —
-a lapsed session, a refused flag — stops it at once with that beat's error. The
-watch flags are consumed by the dispatcher and never reach the beat parser, so
-older stores and pool primaries see only the usual beat arguments.
 
 `phm node renew --watch [--every <seconds>]` is the claim-side counterpart: a
 pull's lease expires 30 seconds after the last renew, so a job that takes
@@ -429,7 +444,14 @@ leaving a bare `--probe-auth` that fails as missing-flag). When nodes in the
 scope block for different reasons the plan prefers the runnable fix: a node
 stopped at the `gh` auth fence was never measured for room, so the auth fix is
 printed ahead of a capacity wait that only the already-eligible nodes could
-satisfy. A capacity block names what actually refuses the job: a
+satisfy, and ahead of a caps rejoin when another node already advertises
+every required cap. The caps sentence is printed only when no live in-scope
+node advertises them all; a node that already had the caps and released the
+job unrun keeps the all-declined fix. The auth fix follows what those nodes
+reported: `gh auth login` plus the runnable `--probe-auth` beat when gh is
+installed but signed out or was never probed, and installing the GitHub CLI
+first when the probe reported that gh is missing. The caps rejoin prefers a
+node that would not still refuse on `gh` auth after the rejoin. A capacity block names what actually refuses the job: a
 measured-full host says it has no free job slots; a measured hold names the
 hold (memory or disk pressure, unmeasured); a node whose advertised bound is
 zero while nothing runs on it says it advertises zero job slots and points at
@@ -572,7 +594,8 @@ host still establishes zero capacity.
 Within a session, capacity uses the newest sample timestamp at or before
 witness time. A delayed or future-dated sample leaves the previous capacity
 and slot limit in place while the heartbeat still renews the session.
-Equal timestamps use the last accepted heartbeat.
+Equal timestamps use the last accepted heartbeat. A valid sample can replace
+a future-dated sample stored by an older router.
 Upgrade the witness and workers together; older workers stay unknown in a pool.
 Standalone legacy queues retain their existing compatibility policy.
 
@@ -737,7 +760,11 @@ work_market gives remote built-ins), `requirement_unverifiable` (`min_tier`,
 working GitHub auth), `slots_unknown` (every eligible node lacks a measured
 node or shared host slot budget), `pass_limit` or `no_free_slot`. Free slots are a node's
 `slots` minus its running claims and the reservations in the router's placement
-plan. A waiting router job with no assignment, for example because it needs
+plan. The router supplies aggregate counts across owner scopes, including
+other owners' workers on the same host. Job and node details stay owner-scoped.
+`routingLive` is false when the heartbeat is missing, future, or at least five
+minutes old, even if the session lease is still valid. Older views that omit
+`routingLive` use session liveness. A waiting router job with no assignment, for example because it needs
 local GitHub auth, uses no slot. Older router views without a placement plan
 use capability and auth matching to estimate reservations. Nodes with a capacity
 sample share one physical host's slots. The bridge uses the lowest advertised or
@@ -983,7 +1010,10 @@ No public broker is deployed, so the command is a plan, not a service:
   contribution paths that work now.
 - `status` and `leave` answer truthfully — `enrolled:false` and
   `left:false`/`no-contributor-session` — so scripts never mistake the stub
-  for a live enrollment.
+  for a live enrollment. Every verb's `--json` answer carries `plan`
+  (`phm node contributor --json`), the command whose `today` list names the
+  contribution paths that work now, so a scripted first run never dead-ends
+  on "not deployed".
 
 What works today for an outside machine: code through a fork pull request
 ([contribute with an agent](CONTRIBUTE-WITH-AN-AGENT.md)), this machine as a

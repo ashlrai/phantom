@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { INBOX_ATTACH_MAX_CHARS } from '../src/core/fleet/inbox-attachment.js';
 import {
-  appendInboxEntry, formatInboxEntry, INBOX_MAX_CHARS, parseInbox, readInboxEntries,
+  appendInboxEntry, formatInboxEntry, INBOX_MAX_CHARS, parseInbox, readInboxEntries, readRecentChannelEntries,
 } from '../src/core/fleet/mason-inbox.js';
 
 let runsDir: string;
@@ -133,5 +133,58 @@ describe('Mason inbox', () => {
       id: /id:([^\]]+)/.exec(channelEntry('desktop', 'desk', 'hello'))![1],
     });
     expect(await readFile(inboxPath(), 'utf8')).toBe(channelEntry('desktop', 'desk', 'hello'));
+  });
+
+  describe('readRecentChannelEntries', () => {
+    const T = Date.parse('2026-01-02T05:04:05.000Z');
+    const iso = (offsetMs: number): string => new Date(T + offsetMs).toISOString();
+    const line = (at: string, channel: string, id: string, text: string): string =>
+      `${at} [src:${channel} id:${id}] ${text}\n`;
+
+    it('reports missing and degraded coverage instead of an empty window', async () => {
+      // No inbox file at all: a verified-empty recent window.
+      expect(readRecentChannelEntries(runsDir, T, 60_000)).toEqual({ sourceState: 'missing', entries: [] });
+      // A leader path that is not a directory: unreadable, never proven empty.
+      await writeFile(join(runsDir, 'leader'), 'not a directory');
+      expect(readRecentChannelEntries(runsDir, T, 60_000)).toEqual({ sourceState: 'degraded', entries: [] });
+    });
+
+    it('keeps the since window, honours the until ceiling and merges also-channels', async () => {
+      await mkdir(join(runsDir, 'leader'), { recursive: true });
+      await writeFile(inboxPath(), [
+        line(iso(-90_000), 'desktop', 'old-1', 'stale note'),
+        line(iso(-30_000), 'telegram', 'mid-1', 'line one\nline two'),
+        line(iso(0), 'slack', 'new-1', '[also:imessage] merged note'),
+        // An opener without an id terminates the previous body but starts no entry.
+        `${iso(10_000)} [src:page] opener without id\n`,
+        line(iso(30_000), 'cli', 'future-1', 'clock skew'),
+        '## 2026-01-02 00:04 ET (Mason, terminal) PRIORITY P0\nheading body\n',
+      ].join('\n'));
+      const read = readRecentChannelEntries(runsDir, T, 60_000);
+      expect(read.sourceState).toBe('healthy');
+      expect(read.tailTruncated).toBeUndefined();
+      expect(read.entries).toEqual([
+        { id: 'mid-1', text: 'line one\nline two', receivedAt: T - 30_000, channels: ['telegram'] },
+        { id: 'new-1', text: 'merged note', receivedAt: T, channels: ['slack', 'imessage'] },
+        { id: 'future-1', text: 'clock skew', receivedAt: T + 30_000, channels: ['cli'] },
+      ]);
+      // The exclusive until ceiling drops entries recorded at or after it.
+      const bounded = readRecentChannelEntries(runsDir, T + 120_000, 300_000, T + 1);
+      expect(bounded.entries.map((entry) => entry.id)).toEqual(['old-1', 'mid-1', 'new-1']);
+    });
+
+    it('bounds the read to the tail and reports tailTruncated on an oversized file', async () => {
+      await mkdir(join(runsDir, 'leader'), { recursive: true });
+      // Older than the 256 KiB tail: never observed, and the read says so.
+      await writeFile(inboxPath(),
+        line(iso(-300_000), 'telegram', 'ancient-1', 'ancient note beyond the tail\n') +
+        'x'.repeat(256 * 1024) + '\n' +
+        channelEntry('cli', 'cli', 'recent note inside the tail'));
+      const read = readRecentChannelEntries(runsDir, T, 60_000);
+      expect(read.sourceState).toBe('healthy');
+      expect(read.tailTruncated).toBe(true);
+      expect(read.entries).toHaveLength(1);
+      expect(read.entries[0]).toMatchObject({ text: 'recent note inside the tail', channels: ['cli'] });
+    });
   });
 });

@@ -110,6 +110,32 @@ test('late capacity reports cannot undo a host hold or hide its recovery', () =>
   expect(pull().pulled).toBe(true);
 });
 
+test('delayed or future capacity reports renew liveness without replacing a newer host hold', () => {
+  const f = fixture();
+  const worker = f.add('worker', { hostId: 'mac', slots: 1 });
+  const older = f.now();
+  f.advance(100);
+  f.beat('worker', { hostId: 'mac', slots: 0, held: 'memory-pressure' });
+  const heldAt = f.now();
+  f.enqueue();
+  const nodes = new DriveNodes(f.store, { now: f.now });
+
+  for (const sampledAtMs of [older, f.now() + 1_000]) {
+    f.advance(100);
+    expect(nodes.heartbeat(worker, { slots: 1, capacity: {
+      hostId: 'mac', ramBytes: 128 * 1024 ** 3, slots: 1, held: null, sampledAtMs,
+    } })).not.toBeNull();
+    expect(nodes.view(['mason']).nodes[0]).toMatchObject({
+      heartbeatAt: f.now(), slots: 0, capacity: { held: 'memory-pressure', sampledAtMs: heldAt },
+    });
+    expect(f.plan()[0]?.nodeId).toBeNull();
+    expect(nodes.pull(worker)).toBeNull();
+  }
+
+  f.beat('worker', { hostId: 'mac', slots: 1 });
+  expect(nodes.pull(worker)?.job.id).toBe('job');
+});
+
 test('a pool worker advertising a zero bound names the bound, not exhausted slots', () => {
   const f = fixture();
   f.run('join', ['--node', 'parked', '--caps', 'codex', '--slots', '0']);
@@ -120,6 +146,103 @@ test('a pool worker advertising a zero bound names the bound, not exhausted slot
   expect(route?.fix).not.toContain('no free job slots');
   expect(route?.fix).not.toContain('Wait for work to finish');
   expect(route?.fix).toContain('--slots');
+});
+
+test('out-of-order heartbeats preserve the newest capacity and still renew the session', () => {
+  const f = fixture();
+  const worker = f.add('worker', { slots: 2 });
+  const pull = () => f.run('pull', ['--node', worker.nodeId, '--session', String(worker.session)]);
+  f.enqueue();
+  const openAt = f.now();
+  f.advance(1000);
+  const heldAt = f.now();
+  f.beat('worker', { slots: 0, held: 'memory-pressure' });
+  f.advance(1000);
+  f.beat('worker', { slots: 2, sampledAtMs: openAt });
+  expect(worker.heartbeatAt).toBe(f.now());
+  expect(worker.slots).toBe(0);
+  expect(f.plan()[0]?.nodeId).toBeNull();
+  expect(pull().pulled).toBe(false);
+
+  f.beat('worker', { slots: 1 });
+  f.advance(1000);
+  f.beat('worker', { slots: 0, held: 'memory-pressure', sampledAtMs: heldAt });
+  expect(worker.slots).toBe(1);
+  expect(f.plan()[0]?.nodeId).toBe(worker.nodeId);
+  expect(pull().pulled).toBe(true);
+});
+
+test('a delayed capacity heartbeat preserves the latest host hold and slot budget', () => {
+  const f = fixture();
+  const worker = f.add('worker', { slots: 2 });
+  const readyAt = f.now();
+  f.enqueue();
+  f.advance(1000);
+  const heldAt = f.now();
+  f.beat('worker', { slots: 0, held: 'memory-pressure' });
+  f.advance(1000);
+  const pull = () => f.run('pull', ['--node', worker.nodeId, '--session', String(worker.session)]);
+  f.run('beat', ['--node', worker.nodeId, '--session', String(worker.session), '--slots', '2',
+    '--capacity', JSON.stringify({ ...worker.capacity, sampledAtMs: readyAt, slots: 2, held: null })]);
+  expect(worker).toMatchObject({ heartbeatAt: f.now(), slots: 0, capacity: { sampledAtMs: heldAt, held: 'memory-pressure' } });
+  expect(f.plan()[0]?.nodeId).toBeNull();
+  expect(pull().pulled).toBe(false);
+
+  f.beat('worker', { slots: 2 });
+  f.advance(1000);
+  f.beat('worker', { sampledAtMs: heldAt, slots: 0, held: 'memory-pressure' });
+  expect(f.plan()[0]?.nodeId).toBe('worker');
+  expect(pull().pulled).toBe(true);
+});
+
+test('delayed and future samples cannot replace the latest observed host capacity', () => {
+  const f = fixture();
+  const node = f.add('node', { slots: 2 });
+  f.enqueue();
+  f.advance(1);
+  f.beat('node', { sampledAtMs: f.now() - 2, slots: 0, held: 'memory-pressure' });
+  f.beat('node', { sampledAtMs: f.now() + 1, slots: 0, held: 'disk-pressure' });
+  expect(node.heartbeatAt).toBe(f.now());
+  expect(node.slots).toBe(2);
+  expect(projectFleetAwareness(f.state, f.now()).hosts[0]).toMatchObject({ freeSlots: 2, held: null });
+  expect(f.run('pull', ['--node', node.nodeId, '--session', String(node.session)]).pulled).toBe(true);
+
+  f.advance(1);
+  f.beat('node', { slots: 0, held: 'memory-pressure' });
+  f.beat('node', { sampledAtMs: f.now() - 1, slots: 2 });
+  f.enqueue('next');
+  expect(node.slots).toBe(0);
+  expect(projectFleetAwareness(f.state, f.now()).hosts[0]).toMatchObject({ freeSlots: 0, held: 'memory-pressure' });
+  expect(f.run('pull', ['--node', node.nodeId, '--session', String(node.session)]).pulled).toBe(false);
+});
+
+test('delayed capacity samples cannot clear or reinstate a newer host hold', () => {
+  const f = fixture();
+  const sibling = f.add('a-worker', { hostId: 'mac', slots: 2 });
+  const reporter = f.add('b-worker', { hostId: 'mac', slots: 2 });
+  f.enqueue();
+  const readyAt = f.now();
+  f.advance(1000);
+  const heldAt = f.now();
+  f.beat(reporter.nodeId, { hostId: 'mac', slots: 0, held: 'memory-pressure' });
+
+  f.advance(1000);
+  f.beat(reporter.nodeId, { hostId: 'mac', slots: 2, sampledAtMs: readyAt });
+  expect(reporter).toMatchObject({
+    heartbeatAt: f.now(),
+    slots: 0,
+    capacity: { sampledAtMs: heldAt, held: 'memory-pressure' },
+  });
+  expect(f.plan()[0]?.nodeId).toBeNull();
+  expect(f.run('pull', ['--node', sibling.nodeId, '--session', String(sibling.session)])).toMatchObject({ pulled: false });
+
+  const recoveredAt = f.now();
+  f.beat(reporter.nodeId, { hostId: 'mac', slots: 2 });
+  f.advance(1000);
+  f.beat(reporter.nodeId, { hostId: 'mac', slots: 0, held: 'memory-pressure', sampledAtMs: heldAt });
+  expect(reporter).toMatchObject({ slots: 2, capacity: { sampledAtMs: recoveredAt, held: null } });
+  expect(f.plan()[0]?.nodeId).toBe(sibling.nodeId);
+  expect(f.run('pull', ['--node', sibling.nodeId, '--session', String(sibling.session)])).toMatchObject({ pulled: true });
 });
 
 test.each([
@@ -228,7 +351,7 @@ test('a genuinely full host keeps the measured-full fix, including the shared ho
   // j1 reserves the host's only slot; j2 sees every in-scope node full.
   const routes = f.plan();
   expect(routes.map(r => r.nodeId)).toEqual(['w1', null]);
-  expect(routes[1]?.fix).toBe("Nodes owned by 'mason' have no free job slots. Wait for work to finish or memory headroom to recover.");
+  expect(routes[1]?.fix).toBe("Nodes owned by 'mason' have no free job slots. Wait for work to finish or capacity to recover.");
 });
 
 test('accepted witness boundaries weight observed latency and discard expired or incomplete samples', () => {
@@ -753,8 +876,9 @@ test('pool placement omits legacy latency after a node ID is reused by a new ses
   const legacy = nodes.pull(worker)!;
   f.advance(100);
   expect(nodes.complete(legacy.claim, 'done')).toBe(true);
-  delete f.state.jobs[0]!.executionHostId;
   expect(projectFleetAwareness(f.state, f.now()).hosts[0]?.latency.medianMs).toBe(100);
+  delete f.state.jobs[0]!.executionHostId;
+  expect(projectFleetAwareness(f.state, f.now()).hosts[0]?.latency.medianMs).toBeNull();
 
   expect(nodes.leave(worker)).toBe(true);
   const peer = f.add('a-peer', { slots: 1 });

@@ -109,9 +109,11 @@ phm comms bus status
 ```
 
 Status prints `{source, retainedCount, retainedBytes, maxMessages, maxBytes,
-liveCount, expiredCount}` — metadata only, no bodies. `source` is `missing`,
-`available`, or `unavailable` (exit 1); missing/unavailable counts are `null`,
-not zero.
+liveCount, expiredCount, skipped}` — metadata only, no bodies. `source` is
+`missing`, `available`, or `unavailable` (exit 1); missing/unavailable counts
+are `null`, not zero. `skipped` counts damaged retained rows the strict
+inspection proves — 0 on a clean or verified-missing store, null when the
+store cannot be read.
 
 Post one fake envelope. The wire contract is exactly six fields — `id`,
 `from`, `to`, `priority` (`P0`–`P3`), `ttl` (positive integer milliseconds),

@@ -23,4 +23,45 @@ describe('branch containment', () => {
   it('does not invoke git for a dry run', async () => {
     expect(await gitOnlyLanded({ git: () => { throw Error('called'); } })).toEqual({ state: 'unknown', reason: 'base not refreshed' });
   });
+  describe('concurrent fetch coalescing', () => {
+    function counting(failFetches = 0) {
+      const calls: { cwd?: string; cmd: string }[] = [];
+      let fetches = 0;
+      const inner = runner();
+      const git: GitRunner = async (bin, args, o) => {
+        calls.push({ cwd: o?.cwd, cmd: args[0]! });
+        await new Promise(r => setTimeout(r, 5));
+        if (args[0] === 'fetch' && fetches++ < failFetches) return { code: 1, stdout: '', stderr: '', missing: false, timedOut: false, truncated: false };
+        return inner(bin, args, o);
+      };
+      return { git, calls, fetchCount: () => calls.filter(c => c.cmd === 'fetch').length };
+    }
+    it('runs one fetch for concurrent callers on the same repository', async () => {
+      const c = counting();
+      const results = await Promise.all([1, 2, 3].map(() => gitOnlyLanded({ git: c.git, repoDir: '/r/a', fetch: true })));
+      expect(c.fetchCount()).toBe(1);
+      expect(results[1]).toEqual(results[0]);
+      expect(results[0].state).toBe('ok');
+    });
+    it('does not share across repositories', async () => {
+      const c = counting();
+      await Promise.all(['/r/a', '/r/b'].map(repoDir => gitOnlyLanded({ git: c.git, repoDir, fetch: true })));
+      expect(c.calls.filter(x => x.cmd === 'fetch').map(x => x.cwd).sort()).toEqual(['/r/a', '/r/b']);
+    });
+    it('recovers after a failed fetch instead of caching it', async () => {
+      const c = counting(1);
+      const first = await gitOnlyLanded({ git: c.git, repoDir: '/r/a', fetch: true });
+      expect(first).toEqual({ state: 'unknown', reason: 'base refresh failed' });
+      expect((await gitOnlyLanded({ git: c.git, repoDir: '/r/a', fetch: true })).state).toBe('ok');
+      expect(c.fetchCount()).toBe(2);
+    });
+    it('turns a throwing runner into unknown and clears the slot', async () => {
+      let boom = true;
+      const inner = runner();
+      const git: GitRunner = async (b, a, o) => { if (boom) throw Error('spawn'); return inner(b, a, o); };
+      expect((await gitOnlyLanded({ git, repoDir: '/r/a', fetch: true })).state).toBe('unknown');
+      boom = false;
+      expect((await gitOnlyLanded({ git, repoDir: '/r/a', fetch: true })).state).toBe('ok');
+    });
+  });
 });

@@ -42,7 +42,7 @@ describe('missing --node on session verbs names the join or the known ids', () =
       const err = failure(() => standalone(verb, [], nodes));
       expect(err, verb).toMatchObject({ code: 'missing-flag', message: '--node is required.', exit: 2 });
       expect(err.fix, verb).toContain('No node has joined this store yet');
-      expect(err.fix, verb).toContain('phm node join --owner <scope>');
+      expect(err.fix, verb).toContain('phm node join --owner <scope> --watch');
     }
   });
 
@@ -146,7 +146,7 @@ describe('missing --node on session verbs names the join or the known ids', () =
       expect(await cmdNodeFleet('pull', ['--json'], { store })).toBe(2);
       expect(JSON.parse(lines.at(-1)!)).toMatchObject({ schemaVersion: 1, command: 'pull',
         error: { code: 'missing-flag', message: '--node is required.',
-          fix: expect.stringContaining('phm node join --owner <scope>') } });
+          fix: expect.stringContaining('phm node join --owner <scope> --watch') } });
       lines.length = 0;
       expect(await cmdNodeFleet('pull', [], { store })).toBe(2);
       expect(errs.at(-1)).toContain('--node is required');

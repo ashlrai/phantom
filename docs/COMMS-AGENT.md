@@ -69,6 +69,13 @@ The policy is code, not prompt text. A prompt cannot approve a recipient.
   record has landed; a send-log store failure cannot rewrite a completed
   send into a resend. The log stores a Phantom Secrets handle (`phm_…`) when
   one was named, never a credential value.
+- The `sent` draft record is the only per-reply delivery evidence a later
+  pass dedupes on, so a pass refuses fresh delivery attempts while
+  `drafts.jsonl` has unreadable rows — partial coverage can never prove a
+  reply was not already sent. A verified `sent` mark still resolves its
+  message without resending; a refused reply stays pending and retries on
+  the next pass once the journal reads clean, and `status`'s `skipped.drafts`
+  count names the damaged rows behind the refusals.
 - A raw credential is refused.
 
 ## Commands
@@ -123,7 +130,14 @@ with each message's id, transport, sender, subject, the class a pass would
 file it under (`owner`, `person`, `bulk`, `bot` or `unknown`), labels and a
 scrubbed body excerpt, never the stored body. `--transport` narrows drafts
 and inbox to one channel, `--class` is inbox-only, and `--contains` and
-`--limit` narrow both reads. `pending` still reports the store's full depth. A filter flag
+`--limit` narrow both reads — inbox's `--contains` keeps messages whose
+scrubbed sender, subject or body carries the needle under the same rule
+drafts keeps, so whitespace collapses on both sides and a secret-shaped
+value stays unfindable even though it sits in the stored record. `pending`
+still reports the store's full depth, `matched` the filtered total before
+`--limit` clips the page and `truncated` marks a clipped page — the same
+honest-truncation pair `drafts` reports, so a paged read never passes a
+slice off as the whole filtered view. A filter flag
 on the wrong verb is a usage error. The read writes nothing: an absent
 inbox file is a verified-empty read and an unreadable or malformed one
 is an error, never an empty list.

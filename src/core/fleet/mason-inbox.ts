@@ -1,9 +1,10 @@
 import { createHash } from 'node:crypto';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { lstatSync, readFileSync, writeFileSync } from 'node:fs';
 import { appendFile, mkdir, open, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { scrubSecrets } from '../util/scrub.js';
+import { readPrivateFileTailCapped } from '../verse/preferences.js';
 import { INBOX_CHANNEL_LINE } from './inbox-channel-line.js';
 import type { RecentInboxEntry } from './cross-channel-dedupe.js';
 import { inboxChannelSlug } from './inbox-channel-slug.js';
@@ -309,14 +310,45 @@ export function addInboxSource(entryId: string, channel: string, opts: { runsDir
   }
 }
 
-/** Channel-line entries from the last `sinceMs` before `nowMs`, with all attributed sources. senderId is left for the caller to prove. `untilMs`, when given, is the exclusive recorded-time ceiling — entries at or after it never list, so a caller can read one `[since, until)` window instead of everything up to now. */
-export function readRecentChannelEntries(runsDir: string, nowMs: number, sinceMs: number, untilMs?: number): RecentInboxEntry[] {
-  let markdown: string;
-  try {
-    const buffer = readFileSync(join(runsDir, 'leader', 'MASON-INBOX.md'));
-    markdown = buffer.subarray(Math.max(0, buffer.length - MAX_READ_BYTES)).toString('utf8').replace(/\r\n/g, '\n');
-  } catch {
-    return [];
+/** The recent channel-line read's honest coverage — the same
+ * `sourceState`/`tailTruncated` pair `readInboxEntries` reports for this
+ * file, so a partial or unreadable window is named rather than passed off
+ * as the complete recent set. */
+export interface RecentChannelEntriesRead {
+  /** 'healthy': the bounded tail was read and parsed. 'missing': no inbox
+   * file exists — a verified-empty recent window. 'degraded': the file or
+   * a parent could not be read — `entries` is then empty but is NOT a
+   * proven empty, so callers must not treat it as "no entries". */
+  sourceState: 'healthy' | 'missing' | 'degraded';
+  entries: RecentInboxEntry[];
+  /** `true` when MASON-INBOX.md exceeded the bounded tail read — channel
+   * entries older than the window were never observed, so `entries` covers
+   * only the recent slice (a floor over the since-window), never all of
+   * it. Absent on a complete read and on missing/degraded, where
+   * `sourceState` already reports the coverage. */
+  tailTruncated?: true;
+}
+
+/** Channel-line entries from the last `sinceMs` before `nowMs`, with all attributed sources. senderId is left for the caller to prove. `untilMs`, when given, is the exclusive recorded-time ceiling — entries at or after it never list, so a caller can read one `[since, until)` window instead of everything up to now. The file is read through the same bounded tail window `readInboxEntries` uses — never the whole file — and the read reports `sourceState`/`tailTruncated`, so a merge or thread view built on it knows when its coverage is partial. */
+export function readRecentChannelEntries(runsDir: string, nowMs: number, sinceMs: number, untilMs?: number): RecentChannelEntriesRead {
+  const file = join(runsDir, 'leader', 'MASON-INBOX.md');
+  // The bounded tail helper answers null for a missing file and an
+  // unreadable one alike; lstat first so a verified-absent inbox is
+  // 'missing' while every other failure stays 'degraded' — unknown is
+  // never reported as a proven-empty window.
+  try { lstatSync(file); } catch (error) {
+    return { sourceState: (error as NodeJS.ErrnoException).code === 'ENOENT' ? 'missing' : 'degraded', entries: [] };
+  }
+  const read = readPrivateFileTailCapped(file, MAX_READ_BYTES);
+  if (read === null) return { sourceState: 'degraded', entries: [] };
+  let markdown = read.text.replace(/\r\n/g, '\n');
+  // The tail cut can land mid-line: the first retained line may be torn, so
+  // it is dropped — the same rule readInboxEntries and every JSONL tail
+  // reader applies — rather than risk a partial channel line parsing as a
+  // shorter entry than the real one.
+  if (read.truncated) {
+    const firstBreak = markdown.indexOf('\n');
+    markdown = firstBreak < 0 ? '' : markdown.slice(firstBreak + 1);
   }
   const out: RecentInboxEntry[] = [];
   let current: { entry: RecentInboxEntry; body: string[] } | undefined;
@@ -336,5 +368,6 @@ export function readRecentChannelEntries(runsDir: string, nowMs: number, sinceMs
     else current?.body.push(line);
   }
   flush();
-  return out;
+  return { sourceState: 'healthy', entries: out,
+    ...(read.truncated ? { tailTruncated: true as const } : {}) };
 }

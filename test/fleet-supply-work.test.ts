@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { lintRestockDocument } from '../src/core/portfolio/restock-lint.js';
 import { cmdFleetSupplyWork } from '../src/core/fleet/supply-command.js';
 import { isSupplyIssue, phantomCheckoutRoot, planSupply, readIssues, readRoadmap, readTodos } from '../src/core/fleet/supply.js';
+import { readyEnvelopeSpec } from '../src/core/fleet/unfed-market.js';
 import { FLEET_SUBCOMMAND_LOADERS } from '../src/cli/fleet-subcommand-registry.js';
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); });
@@ -284,6 +285,43 @@ describe('fleet supply work', () => {
     expect(lines[0]).not.toContain('preferred_lane=');
   });
 
+  it('stamps issue-sourced candidates with data_class=public and a lint-passing pointer', () => {
+    // Issue text comes from the public tracker, so those suggestions are
+    // public-class work — the classification the public contributor path
+    // requires (unclassified work fails closed there). Checkout-local
+    // sources stay unclassified: their privacy depends on the checkout.
+    // "GitHub issue #N" names no file, so the candidate's guidance carries
+    // the doc pointer that keeps the line inside restock lint's
+    // no-file-path admission — without it the suggestion never reaches
+    // the queue.
+    const lines = planSupply([
+      {
+        title: 'Fix the public bug', source: 'GitHub issue #7', dataClass: 'public',
+        guidance: 'See docs/CONTRIBUTE-WITH-AN-AGENT.md for the contribution flow.',
+      },
+      { title: 'Fix the local bug', source: 'src/f.ts:6' },
+    ], '', 'claude-api', 5);
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toMatch(/\(P1, pool=claude-api, tier=work, repo=phantom, data_class=public, size<=200\): /);
+    expect(lines[0]).toContain('docs/CONTRIBUTE-WITH-AN-AGENT.md');
+    expect(lines[1]).not.toContain('data_class=');
+    expect(lines[1]).not.toContain('CONTRIBUTE-WITH-AN-AGENT');
+    const report = lintRestockDocument(lines.join('\n'), { isDir: () => true });
+    expect(report.accepted).toHaveLength(2);
+    expect(report.drops).toEqual([]);
+    // The market readers resolve the attr into the row spec's data_class;
+    // public is the floor class, so it can never exclude a lane — it only
+    // classifies the work for the public path.
+    for (const [index, line] of lines.entries()) {
+      const job = /RQ-SUPPLY-[a-f0-9]{16}/.exec(line)![0];
+      const spec = readyEnvelopeSpec(line, job);
+      expect(spec).not.toBe('invalid');
+      expect(spec).not.toBeNull();
+      expect((spec as Record<string, unknown>)['data_class'] ?? null)
+        .toBe(index === 0 ? 'public' : null);
+    }
+  });
+
   it('refuses a leading-digit lane and emits preferred_lane for an embedded one', async () => {
     const err = vi.spyOn(console, 'error').mockImplementation(() => {});
     expect(await cmdFleetSupplyWork(['--lane', '3pool', '--n', '5'])).toBe(2);
@@ -318,7 +356,10 @@ describe('fleet supply work', () => {
         fetchImpl: failingFetch() as unknown as typeof fetch,
         ghApi: async (endpoint: string) => { ghCalls.push(endpoint); return JSON.stringify(page([starterIssue(7)])); },
       });
-      expect(issues).toEqual([{ title: 'Starter 7', source: 'GitHub issue #7' }]);
+      expect(issues).toEqual([{
+        title: 'Starter 7', source: 'GitHub issue #7', dataClass: 'public',
+        guidance: 'See docs/CONTRIBUTE-WITH-AN-AGENT.md for the contribution flow.',
+      }]);
       expect(ghCalls).toHaveLength(1);
       expect(ghCalls[0]).toBe(GH_PAGE_1);
     });
@@ -329,7 +370,10 @@ describe('fleet supply work', () => {
         fetchImpl: (async () => jsonResponse(page([starterIssue(3)]))) as unknown as typeof fetch,
         ghApi,
       });
-      expect(issues).toEqual([{ title: 'Starter 3', source: 'GitHub issue #3' }]);
+      expect(issues).toEqual([{
+        title: 'Starter 3', source: 'GitHub issue #3', dataClass: 'public',
+        guidance: 'See docs/CONTRIBUTE-WITH-AN-AGENT.md for the contribution flow.',
+      }]);
       expect(ghApi).not.toHaveBeenCalled();
     });
 
@@ -384,7 +428,10 @@ describe('fleet supply work', () => {
         fetchImpl: (async () => jsonResponse({ message: 'bad' })) as unknown as typeof fetch,
         ghApi: async () => JSON.stringify(page([starterIssue(9)])),
       });
-      expect(issues).toEqual([{ title: 'Starter 9', source: 'GitHub issue #9' }]);
+      expect(issues).toEqual([{
+        title: 'Starter 9', source: 'GitHub issue #9', dataClass: 'public',
+        guidance: 'See docs/CONTRIBUTE-WITH-AN-AGENT.md for the contribution flow.',
+      }]);
     });
   });
 

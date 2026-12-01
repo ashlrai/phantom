@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cmdNode } from '../src/cli/node.js';
 import { cmdNodeContributor, CONTRIBUTOR_USAGE } from '../src/cli/node-contributor.js';
-import { contributorPlan, CONTRIBUTOR_SPEC } from '../src/core/drive/nodes/contributor.js';
+import { contributorPlan, contributorVerbAnswer, CONTRIBUTOR_PLAN_COMMAND, CONTRIBUTOR_SPEC } from '../src/core/drive/nodes/contributor.js';
 
 // The plan is pure: no process, file, fetch or store access may happen.
 vi.mock('node:child_process', () => ({
@@ -57,9 +57,25 @@ describe('node contributor plan', () => {
     expect(plan.tiers.map((t: { name: string }) => t.name)).toEqual(['guest', 'verified-community', 'enrolled-team']);
     expect(Object.keys(plan.verbs).sort()).toEqual(['join', 'leave', 'status']);
     expect(plan.today.length).toBeGreaterThanOrEqual(3);
+    // The works-today list must name the local-model compute path: a
+    // contributor whose only hardware is a small Mac has no provider
+    // sign-in to detect, so the oMLX lane guide is their compute route.
+    expect(plan.today.map((p: { path: string }) => p.path)).toContain('docs/OMLX-SMALL-MACS.md');
     expect(plan).not.toHaveProperty('enrolled');
     expect(plan).not.toHaveProperty('ready');
     expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('frames the future steps once: no step restates the section phrase', async () => {
+    const { log } = capture();
+    expect(await cmdNode(['contributor'])).toBe(0);
+    const output = log.mock.calls.map(([line]) => line).join('\n');
+    // planText prints a "When the broker ships:" header over the steps; a step
+    // that opens with the same phrase prints it twice in a row.
+    expect(output.match(/When the broker ships/g)).toHaveLength(1);
+    for (const step of contributorPlan().steps) {
+      expect(step.startsWith('When the broker ships')).toBe(false);
+    }
   });
 });
 
@@ -85,21 +101,48 @@ describe('node contributor verbs while the broker is absent', () => {
     expect(error.mock.calls.map(([line]) => line).join('\n')).toContain('not deployed');
   });
 
-  it('status truthfully reports no enrollment', async () => {
+  it('status truthfully reports no enrollment and names the plan', async () => {
     const { log } = capture();
     expect(await cmdNode(['contributor', 'status', '--json'])).toBe(0);
     expect(JSON.parse(log.mock.calls[0]![0] as string)).toMatchObject({
       schemaVersion: 1, command: 'contributor', verb: 'status', enrolled: false, broker: 'not-deployed',
+      plan: CONTRIBUTOR_PLAN_COMMAND,
     });
   });
 
-  it('leave truthfully reports there is nothing to revoke', async () => {
+  it('leave truthfully reports there is nothing to revoke and names the plan', async () => {
     const { log } = capture();
     expect(await cmdNode(['contributor', 'leave', '--json'])).toBe(0);
     expect(JSON.parse(log.mock.calls[0]![0] as string)).toMatchObject({
       schemaVersion: 1, command: 'contributor', verb: 'leave', left: false,
       reason: 'no-contributor-session', broker: 'not-deployed',
+      plan: CONTRIBUTOR_PLAN_COMMAND,
     });
+  });
+
+  it('every verb answer names the plan command so no --json reply dead-ends', () => {
+    for (const v of ['join', 'status', 'leave'] as const) {
+      expect(contributorVerbAnswer(v)).toMatchObject({ verb: v, plan: CONTRIBUTOR_PLAN_COMMAND });
+    }
+    expect(CONTRIBUTOR_PLAN_COMMAND).toBe('phm node contributor --json');
+  });
+
+  it('status and leave name the working-today paths, not a dead end', async () => {
+    const { log } = capture();
+    expect(await cmdNode(['contributor', 'status'])).toBe(0);
+    const status = log.mock.calls.map(([line]) => line).join('\n');
+    expect(status).toContain('enrolled:false');
+    expect(status).toContain('docs/CONTRIBUTE-WITH-AN-AGENT.md');
+    expect(status).toContain('docs/add-a-computer.md');
+    expect(status).toContain('docs/NODES.md');
+    log.mockClear();
+    expect(await cmdNode(['contributor', 'leave'])).toBe(0);
+    const leave = log.mock.calls.map(([line]) => line).join('\n');
+    expect(leave).toContain('no contributor session');
+    expect(leave).toContain('docs/CONTRIBUTE-WITH-AN-AGENT.md');
+    expect(leave).toContain('docs/add-a-computer.md');
+    expect(leave).toContain('docs/NODES.md');
+    expect(leave).toContain('phm node contributor --json');
   });
 });
 
