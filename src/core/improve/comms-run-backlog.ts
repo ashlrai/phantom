@@ -120,6 +120,7 @@ export type CommsReasonClass =
   | 'approvals-file'
   | 'send-policy'
   | 'channel'
+  | 'drafts-coverage'
   | 'other';
 
 /**
@@ -161,6 +162,7 @@ const REASON_CLASS: ReadonlyMap<string, CommsReasonClass> = new Map([
   ['Envelope is for a different channel.', 'channel'],
   ['Bus store is busy.', 'channel'],
   ['Bus store refused the envelope.', 'channel'],
+  ['Drafts journal has unreadable rows; reply delivery state is unproven.', 'drafts-coverage'],
 ]);
 /** decideSend's templated LinkedIn refusal (`LinkedIn mode ${mode} is not sendable.`). */
 const LINKEDIN_MODE_REFUSAL = /^LinkedIn mode .{1,64} is not sendable\.$/;
@@ -375,6 +377,10 @@ const CLASS_TEXT: Record<CommsReasonClass, { meaning: string; hunt: string }> = 
     meaning: 'the channel layer refused or drafted the envelope — a recipient that is not an allowlisted team identity, channel approval the layer cannot confirm, a malformed bus envelope, or a bus store that stayed busy or refused',
     hunt: 'whether comms envelopes keep missing the channel policy (recipients that are not registered team identities, approval state the channel layer cannot confirm) or the local bus store keeps refusing or busying — a store that stays unavailable is a bus-health signal worth naming',
   },
+  'drafts-coverage': {
+    meaning: 'the pass refused fresh deliveries because drafts.jsonl has unreadable rows — the sent draft record is the only per-reply delivery evidence and partial coverage can never prove a reply was not already sent, so each unverified reply waits for a clean journal rather than risk a second send to a recipient the owner already answered',
+    hunt: 'whether drafts.jsonl carries damaged rows the tolerant fold skips (commsStatus skipped.drafts reports the verified count and commsDrafts skipped the same), whether the append-only writer needs hardening or the store needs repair, and whether runCommsAgent\'s coverage gate is refusing on damage that could never hide a sent mark',
+  },
   'other': {
     meaning: 'the recorded reason is outside the recognized producer vocabulary — an adapter- or connector-supplied string this fold does not classify; the journal row is still a recorded non-delivery and counts as evidence',
     hunt: 'read the journal rows directly — the reason text is never quoted into prompts because adapter reasons are free text — identify which producer emitted them, and if a new adapter reason vocabulary is recurring, fold it into this classifier',
@@ -388,6 +394,7 @@ const CLASS_TITLE: Record<CommsReasonClass, string> = {
   'approvals-file': 'approvals file untrusted',
   'send-policy': 'send-policy refusal',
   'channel': 'channel-level refusal',
+  'drafts-coverage': 'drafts journal coverage',
   'other': 'unrecognized reason',
 };
 

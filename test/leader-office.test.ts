@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -34,6 +34,7 @@ function world(): WorldModel {
     cache: { hit: false, ageMs: 0, ttlMs: 15_000 },
     sensors: { lanes: [{
       lane: 'work', headroom: field(null), used: field(null), limit: field(null), remaining: field(null),
+      resetAt: field(null), zeroCapacityUntil: field(null),
       burnRate: field(null), idleIncludedWastedPerWeek: field(null), pacePerHour: field(1),
       requiredPacePerHour: field(1), runwayHours: field(2),
     }] },
@@ -46,6 +47,15 @@ function world(): WorldModel {
     bottlenecks: { count: field(null) },
     humanSteps: { remaining: field(null) },
     outcomes: { repos: [] },
+    growth: {
+      mergesPerHour: field(null), pullsOpened: field(null), pullsMerged: field(null),
+      releases: field(null), laneUtilization: field(null), costPerMergedPr: field(null),
+      bottleneckTrends: field(null),
+    },
+    intents: {
+      items: field(null), tracked: field(null), merged: field(null), shipped: field(null),
+      verified: field(null), stale: field(null), partial: field(null),
+    },
     blindSpots: [{ id: 'queue-ready', path: 'queue.ready', freshness: 'unknown', need: 'a queue reading' }],
   };
 }
@@ -100,6 +110,15 @@ describe('leader office decisions', () => {
     expect(busTo('leader')).toHaveLength(1);
   });
 
+  it('reports an unreadable claims store as an unknown working count, never zero', async () => {
+    root = mkdtempSync(join(tmpdir(), 'leader-office-'));
+    mkdirSync(join(root, 'coordination'), { mode: 0o700 });
+    writeFileSync(join(root, 'coordination', 'claims.json'), '{not json');
+    const decision = await leaderAsk({ text: 'fix the flaky test' }, deps());
+    expect(decision.status).toBe('routed');
+    expect(decision.context?.working).toBeNull();
+  });
+
   it('assigns an RQ with owner, due, status and outcome, and claims it', async () => {
     root = mkdtempSync(join(tmpdir(), 'leader-office-'));
     const decision = await leaderAssign({
@@ -114,7 +133,8 @@ describe('leader office decisions', () => {
       rq: 'RQ-LEADER-CEO-1', owner: 'engineering', summary: 'Build the leader office', status: 'done',
     }, deps());
     expect(done.assignment?.status).toBe('done');
-    expect((await leaderStatus(deps())).priorities ?? []).toEqual([]);
+    const status = await leaderStatus(deps());
+    expect('priorities' in status ? status.priorities : []).toEqual([]);
   });
 
   it('escalates a hard limit to the owner and does not hand it to a worker', async () => {

@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { describe, expect, it, vi } from 'vitest';
-import { collectChangedPaths, docsCheckPreflight, healedMergeBase, masterMovedAuthorityDrift, selectChangedFiles, verificationBase } from '../scripts/verify-changed.mjs';
+import { collectChangedPaths, docsCheckPreflight, healedMergeBase, masterMovedAuthorityDrift, mergeSyntaxShardResults, planSyntaxShards, selectChangedFiles, verificationBase } from '../scripts/verify-changed.mjs';
 
 vi.mock('node:child_process', () => ({ execFileSync: vi.fn(), spawnSync: vi.fn() }));
 
@@ -28,6 +28,9 @@ describe('changed verification selection', () => {
       testTypecheckFiles: [],
       examplesTypecheckFiles: [],
       rootTypecheckFiles: [],
+      changedUnitTestFiles: [],
+      changedWebTestFiles: [],
+      orphanSuites: [],
       realioLaneCheck: false,
       verseSyncIoCheck: false,
       llmsIndexCheck: false,
@@ -40,7 +43,7 @@ describe('changed verification selection', () => {
 
   it('excludes deleted files from lint while retaining deleted web paths for typecheck', () => {
     expect(selectChangedFiles(['src/gone.ts', 'src/web-ui/old screen.tsx'], [])).toEqual({
-      lintFiles: [], pythonFiles: [], shellFiles: [], perlFiles: [], powershellFiles: [], batsFiles: [], jsonFiles: [], jsonlFiles: [], encodingFiles: [], xmlFiles: [], rustFiles: [], swiftFiles: [], yamlFiles: [], tomlFiles: [], cssFiles: [], snapFiles: [], patchFiles: [], htmlFiles: [], seatbeltFiles: [], mdcFiles: [], binaryFiles: [], detachedScriptFiles: [], webTypecheck: true, authorityDrift: true, fleetRegistry: false, docsCheck: true, quarantineCheck: false, contribTypecheck: false, scriptsTypecheck: true, testTypecheckFiles: [], examplesTypecheckFiles: [], rootTypecheckFiles: [], realioLaneCheck: false, verseSyncIoCheck: false, llmsIndexCheck: false, launcherDigestCheck: false, capsGeneratedCheck: false, versionSyncCheck: false, docFactsCheck: true,
+      lintFiles: [], pythonFiles: [], shellFiles: [], perlFiles: [], powershellFiles: [], batsFiles: [], jsonFiles: [], jsonlFiles: [], encodingFiles: [], xmlFiles: [], rustFiles: [], swiftFiles: [], yamlFiles: [], tomlFiles: [], cssFiles: [], snapFiles: [], patchFiles: [], htmlFiles: [], seatbeltFiles: [], mdcFiles: [], binaryFiles: [], detachedScriptFiles: [], webTypecheck: true, authorityDrift: true, fleetRegistry: false, docsCheck: true, quarantineCheck: false, contribTypecheck: false, scriptsTypecheck: true, testTypecheckFiles: [], examplesTypecheckFiles: [], rootTypecheckFiles: [], changedUnitTestFiles: [], changedWebTestFiles: [], orphanSuites: [], realioLaneCheck: false, verseSyncIoCheck: false, llmsIndexCheck: false, launcherDigestCheck: false, capsGeneratedCheck: false, versionSyncCheck: false, docFactsCheck: true,
     });
   });
 
@@ -72,7 +75,7 @@ describe('changed verification selection', () => {
     expect(selectChangedFiles(['notes.md'], ['notes.md']).lintFiles).toEqual([]);
     const paths = ['a.js', 'b.cjs', 'c.mjs', 'd.ts', 'e.cts', 'f.mts', 'g.tsx', 'h.jsx'];
     expect(selectChangedFiles(paths, paths).lintFiles).toEqual(paths);
-    expect(selectChangedFiles([], [])).toEqual({ lintFiles: [], pythonFiles: [], shellFiles: [], perlFiles: [], powershellFiles: [], batsFiles: [], jsonFiles: [], jsonlFiles: [], encodingFiles: [], xmlFiles: [], rustFiles: [], swiftFiles: [], yamlFiles: [], tomlFiles: [], cssFiles: [], snapFiles: [], patchFiles: [], htmlFiles: [], seatbeltFiles: [], mdcFiles: [], binaryFiles: [], detachedScriptFiles: [], webTypecheck: false, authorityDrift: false, fleetRegistry: false, docsCheck: false, quarantineCheck: false, contribTypecheck: false, scriptsTypecheck: false, testTypecheckFiles: [], examplesTypecheckFiles: [], rootTypecheckFiles: [], realioLaneCheck: false, verseSyncIoCheck: false, llmsIndexCheck: false, launcherDigestCheck: false, capsGeneratedCheck: false, versionSyncCheck: false, docFactsCheck: false });
+    expect(selectChangedFiles([], [])).toEqual({ lintFiles: [], pythonFiles: [], shellFiles: [], perlFiles: [], powershellFiles: [], batsFiles: [], jsonFiles: [], jsonlFiles: [], encodingFiles: [], xmlFiles: [], rustFiles: [], swiftFiles: [], yamlFiles: [], tomlFiles: [], cssFiles: [], snapFiles: [], patchFiles: [], htmlFiles: [], seatbeltFiles: [], mdcFiles: [], binaryFiles: [], detachedScriptFiles: [], webTypecheck: false, authorityDrift: false, fleetRegistry: false, docsCheck: false, quarantineCheck: false, contribTypecheck: false, scriptsTypecheck: false, testTypecheckFiles: [], examplesTypecheckFiles: [], rootTypecheckFiles: [], changedUnitTestFiles: [], changedWebTestFiles: [], orphanSuites: [], realioLaneCheck: false, verseSyncIoCheck: false, llmsIndexCheck: false, launcherDigestCheck: false, capsGeneratedCheck: false, versionSyncCheck: false, docFactsCheck: false });
   });
 
   it('selects the docs check for markdown changes and deletions, not modified code', () => {
@@ -295,5 +298,71 @@ describe('verificationBase merge-base heal', () => {
     const { exec, fetches } = healExec({ shallow: false, hasMaster: false, fetch: 'timeout' });
     expect(healedMergeBase('/repo', exec)).toBeNull();
     expect(fetches).toHaveLength(1);
+  });
+});
+
+describe('syntax check sharding', () => {
+  it('keeps non-shardable and short file lists in one shard', () => {
+    const files = ['a', 'b', 'c'];
+    expect(planSyntaxShards(files, false)).toEqual([files]);
+    expect(planSyntaxShards(files, true)).toEqual([files]);
+    expect(planSyntaxShards([], true)).toEqual([[]]);
+  });
+
+  it('splits long shardable lists into contiguous chunks within the shard cap', () => {
+    const files = Array.from({ length: 20 }, (_, index) => `f${index}`);
+    const shards = planSyntaxShards(files, true);
+    expect(shards.length).toBeGreaterThan(1);
+    expect(shards.length).toBeLessThanOrEqual(6);
+    let offset = 0;
+    for (const shard of shards) {
+      expect(shard).toEqual(files.slice(offset, offset + shard.length));
+      offset += shard.length;
+    }
+    expect(offset).toBe(files.length);
+  });
+});
+
+describe('syntax shard result merge', () => {
+  const spec = { passLine: 'PASS node syntax check' };
+  const log = (text: string) => ({ stream: 'log' as const, text });
+
+  it('collapses per-shard PASS lines into one trailing PASS', () => {
+    const merged = mergeSyntaxShardResults(spec, [
+      { ok: true, entries: [log('PASS node syntax check')] },
+      { ok: true, entries: [log('PASS node syntax check')] },
+    ]);
+    expect(merged).toEqual({ ok: true, entries: [log('PASS node syntax check')] });
+  });
+
+  it('keeps path-qualified FAIL lines from every failing shard and drops PASS', () => {
+    const merged = mergeSyntaxShardResults(spec, [
+      { ok: false, entries: [log('FAIL node syntax check: a.js')] },
+      { ok: true, entries: [log('PASS node syntax check')] },
+      { ok: false, entries: [log('FAIL node syntax check: c.js')] },
+    ]);
+    expect(merged.ok).toBe(false);
+    expect(merged.entries).toEqual([
+      log('FAIL node syntax check: a.js'),
+      log('FAIL node syntax check: c.js'),
+    ]);
+  });
+
+  it('dedupes identical SKIP lines and never appends PASS after a skip', () => {
+    const skip = 'SKIP node syntax check: node is unavailable';
+    const merged = mergeSyntaxShardResults(spec, [
+      { ok: true, entries: [log(skip)] },
+      { ok: true, entries: [log(skip)] },
+    ]);
+    expect(merged).toEqual({ ok: true, entries: [log(skip)] });
+  });
+
+  it('propagates a failed shard with no output as not-ok', () => {
+    const merged = mergeSyntaxShardResults(spec, [
+      { ok: false, entries: [] },
+      { ok: true, entries: [log('PASS node syntax check')] },
+    ]);
+    expect(merged.ok).toBe(false);
+    expect(merged.entries).toEqual([]);
   });
 });

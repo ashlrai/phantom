@@ -5,10 +5,11 @@
  * node advertises at `phm node join` / `phm node worker` time. Swap and memory
  * pressure back the lane off: advertised caps always reflect the last probe.
  */
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { totalmem } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { ashlrHome, ashlrHomePath } from '../../cloud/store.js';
+import { endpointPermitted } from '../../policy/local-only.js';
 import { readMacHostHeadroom, type HostHeadroom } from '../../run/host-headroom.js';
 import {
   LANE_MAX_SLOTS, OMLX_MODEL_CATALOG, planOmlxLocalLanes,
@@ -17,6 +18,37 @@ import {
 
 export function localLaneConfigPath(home = ashlrHome()): string {
   return join(home, 'local-lanes.json');
+}
+
+/** The starter file `phm node lanes --init` writes: enable the lane and let the
+ * planner pick the model and slot count from this machine's RAM and headroom.
+ * model/maxSlots stay absent — the catalog pick is the honest default, and a
+ * hand-edited file always wins because init never overwrites. */
+const LOCAL_LANE_INIT_JSON = `${JSON.stringify({ schemaVersion: 1, enabled: true })}\n`;
+
+export interface LocalLaneInitResult {
+  path: string;
+  /** 'written' this call created the file; 'exists' it was already there (never
+   * clobbered, valid or not); 'error' the write itself failed. */
+  status: 'written' | 'exists' | 'error';
+  error: string | null;
+}
+
+/** Create the starter local-lanes.json when absent. Idempotent: an existing
+ * file — valid config or a malformed one the user is mid-edit on — is reported
+ * and left untouched, so --init is safe to re-run. */
+export function initLocalLaneConfig(deps: { configPath?: string } = {}): LocalLaneInitResult {
+  const path = deps.configPath ?? localLaneConfigPath();
+  if (existsSync(path)) return { path, status: 'exists', error: null };
+  try {
+    mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+    const tmp = `${path}.tmp`;
+    writeFileSync(tmp, LOCAL_LANE_INIT_JSON, { mode: 0o600 });
+    renameSync(tmp, path);
+    return { path, status: 'written', error: null };
+  } catch (err) {
+    return { path, status: 'error', error: err instanceof Error ? err.message : String(err) };
+  }
 }
 
 const CONFIG_KEYS = new Set(['schemaVersion', 'enabled', 'model', 'maxSlots']);
@@ -70,6 +102,9 @@ export interface LocalLaneProbeDeps {
   headroom?: () => HostHeadroom | null;
   totalBytes?: () => number;
   platform?: string;
+  /** Test seam for the endpoint check `phm node lanes` runs when the plan
+   * advertises caps; defaults to a real loopback GET of the oMLX /v1/models. */
+  endpoint?: OmlxEndpointDeps;
 }
 
 /** The node's lane plan as it stands right now: config, RAM class and live headroom. */
@@ -97,4 +132,63 @@ export function probeLocalLanePlan(deps: LocalLaneProbeDeps = {}): LocalLaneProb
 /** Caps to merge into `phm node join --caps` / worker advertisement; [] unless advertised. */
 export function probeLocalModelCaps(deps: LocalLaneProbeDeps = {}): string[] {
   return probeLocalLanePlan(deps)?.plan.caps ?? [];
+}
+
+/** Suffix `phm node lanes` appends to a held reason: an absent local-lanes.json
+ * is the one disabled case `--init` fixes outright (it never overwrites), so
+ * name the command; a present-but-disabled or malformed file still needs the
+ * hand edit the reason already spells out. */
+export function localLaneInitHint(probe: Pick<LocalLaneProbe, 'config' | 'configError' | 'plan'>): string {
+  return probe.plan.backoff === 'disabled' && probe.config === null && probe.configError === null
+    ? ' — or run: phm node lanes --init'
+    : '';
+}
+
+/** The oMLX server's OpenAI-compatible catalog endpoint — the same origin and
+ * path family the node runner's omlx-chat pack posts completions to
+ * (drive/nodes/runner.ts OMLX_URL) and the commissioning doc verifies with
+ * curl. Loopback only; nothing leaves the machine. */
+export const OMLX_ENDPOINT_URL = 'http://127.0.0.1:8000/v1/models';
+
+/** What the endpoint check could prove about the advertised omlx caps:
+ * 'up' an OpenAI models list answered, 'down' the connection was refused —
+ * nothing is listening — and 'unknown' everything else (a timeout, a reset,
+ * a non-2xx or non-list answer), which never reads as either verdict. */
+export type OmlxEndpointState = 'up' | 'down' | 'unknown';
+export interface OmlxEndpointDeps {
+  fetch?: typeof fetch;
+  timeoutMs?: number;
+  url?: string;
+}
+
+/** Read-only GET of the oMLX /v1/models catalog. The plan itself stays
+ * deterministic (RAM, headroom, config — never ambient host state); this
+ * probe is the operator-facing honesty check `phm node lanes` runs only when
+ * the plan would advertise caps, so a local-lanes.json written before the
+ * server runs — `--init` included — cannot read as verified capacity. */
+export async function probeOmlxEndpoint(deps: OmlxEndpointDeps = {}): Promise<OmlxEndpointState> {
+  const url = deps.url ?? OMLX_ENDPOINT_URL;
+  if (!endpointPermitted(url).permitted) return 'unknown';
+  let res: Response;
+  try {
+    res = await (deps.fetch ?? fetch)(url, {
+      method: 'GET', redirect: 'error', credentials: 'omit',
+      signal: AbortSignal.timeout(deps.timeoutMs ?? 2000),
+    });
+  } catch (err) {
+    // ECONNREFUSED is the one definitive "no server listening" verdict; a
+    // timeout, reset or any other failure proves nothing either way. The
+    // system error rides err.cause under undici fetch, so walk the chain.
+    for (let e: unknown = err, depth = 0; e !== null && typeof e === 'object' && depth < 4;
+      e = (e as { cause?: unknown }).cause, depth++) {
+      if ((e as { code?: unknown }).code === 'ECONNREFUSED') return 'down';
+    }
+    return 'unknown';
+  }
+  if (!res.ok) return 'unknown';
+  try {
+    const body: unknown = await res.json();
+    return typeof body === 'object' && body !== null && Array.isArray((body as { data?: unknown }).data)
+      ? 'up' : 'unknown';
+  } catch { return 'unknown'; }
 }

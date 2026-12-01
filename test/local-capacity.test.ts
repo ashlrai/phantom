@@ -1,6 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 import { cmdLocal } from '../src/cli/local-capacity.js';
 import { clampLocalTarget, computeLocalCapacity, readLocalCapacity } from '../src/core/fleet/local-capacity.js';
+import type { FleetAdmissionReport } from '../src/cli/fleet-admission.js';
+import { parseAdmissionCtl } from '../src/core/fleet/load-owners.js';
+import { settleAdvice } from '../src/core/fleet/settle-advice.js';
 import { autopilotLanes, type FleetAutopilotState } from '../src/core/fleet/autopilot.js';
 
 const GIB = 1024 ** 3;
@@ -78,16 +81,36 @@ describe('local capacity', () => {
   });
 
   it('makes the room the local lane ceiling for the planner', () => {
-    const state = (localWorkers: number | null): FleetAutopilotState => ({
+    const slot = (lane: string, target: number) => ({ lane, target, floor: 0, ceiling: 8, held: false, heldReason: null, heldUntil: null, pausedFrom: null, lastChange: null, changedBy: null });
+    // Dispatcher admission carries the running count; null means it is unknown.
+    const admissionFor = (running: number | null): FleetAdmissionReport | null => running === null ? null : {
+      schema: 'fleet.admission.v1', readOnly: true, status: 'ok',
+      global: { cap: 18, running, load1: 1, admit_reason: null, at_cap: false, closed: false, non_cap_closed: false },
+      lanes: [
+        { lane: 'codex-local', running, target: 7, queued: 0, held: false, reason: 'ok', status: 'ok' },
+        { lane: 'claude', running: 1, target: 3, queued: 0, held: false, reason: 'ok', status: 'ok' }],
+      launchGuard: parseAdmissionCtl(null),
+      settleAdvice: settleAdvice(null, 0),
+    };
+    const state = (localWorkers: number | null, running: number | null): FleetAutopilotState => ({
       generatedAt: '2026-01-01T00:00:00.000Z', sources: { status: 'missing', queue: 'missing', slots: 'healthy', rebase: 'unconfigured' },
-      admission: null, queue: null, rebase: null, localWorkers,
-      slots: { v: 1, generatedAt: '', sourceState: 'healthy', lanes: [
-        { lane: 'codex-local', target: 7, floor: 0, ceiling: 8, held: false, heldReason: null, heldUntil: null, pausedFrom: null, lastChange: null, changedBy: null },
-        { lane: 'claude', target: 3, floor: 0, ceiling: 8, held: false, heldReason: null, heldUntil: null, pausedFrom: null, lastChange: null, changedBy: null }] },
+      admission: admissionFor(running), queue: null, rebase: null, localWorkers,
+      slots: { v: 1, generatedAt: '', sourceState: 'healthy', lanes: [slot('codex-local', 7), slot('claude', 3)] },
     });
-    const target = (s: FleetAutopilotState, lane: string) => autopilotLanes(s).find(l => l.lane === lane)?.target;
-    expect(target(state(2), 'codex-local')).toBe(2);
-    expect(target(state(2), 'claude')).toBe(3);
-    expect(target(state(null), 'codex-local')).toBe(7);
+    const lane = (s: FleetAutopilotState, name: string) => autopilotLanes(s).find(l => l.lane === name);
+    // Unknown running count: free memory alone cannot give a total, so the
+    // retained slot target stands and free slots stay unknown.
+    expect(lane(state(2, null), 'codex-local')).toMatchObject({ running: null, target: 7, freeSlots: null });
+    expect(lane(state(null, null), 'codex-local')?.target).toBe(7);
+    // Known nonzero running count: total target is running plus measured room.
+    expect(lane(state(2, 3), 'codex-local')).toMatchObject({ running: 3, target: 5, freeSlots: 2 });
+    // Known running count, no measured room: running workers hold the target.
+    expect(lane(state(0, 3), 'codex-local')).toMatchObject({ target: 3, freeSlots: 0 });
+    // Plentiful room never raises a lane past its configured target.
+    expect(lane(state(20, 3), 'codex-local')?.target).toBe(7);
+    // Memory unknown with a known running count keeps the configured target.
+    expect(lane(state(null, 3), 'codex-local')?.target).toBe(7);
+    // Other lanes are untouched by local memory.
+    expect(lane(state(2, 3), 'claude')?.target).toBe(3);
   });
 });

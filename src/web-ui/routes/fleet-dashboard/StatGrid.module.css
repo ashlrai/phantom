@@ -12,6 +12,33 @@
   border-radius: var(--radius-lg);
   border: 1px solid var(--border-subtle);
   background: var(--bg-surface);
+  transition:
+    background var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard);
+}
+
+.stat:hover {
+  background: var(--bg-hover);
+  border-color: var(--border-strong);
+}
+
+/* Tone is information, so it survives hover: the border and value carry it. */
+.stat[data-tone='attention'] {
+  border-color: var(--status-warning-solid);
+  background: var(--status-warning-bg);
+}
+
+.stat[data-tone='attention'] .statValue {
+  color: var(--status-warning-fg);
+}
+
+.stat[data-tone='critical'] {
+  border-color: var(--status-danger-solid);
+  background: var(--status-danger-bg);
+}
+
+.stat[data-tone='critical'] .statValue {
+  color: var(--status-danger-fg);
 }
 
 .statLabel {

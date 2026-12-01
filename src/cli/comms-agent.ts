@@ -1,5 +1,6 @@
 /**
  * `phm comms-agent status|run|drafts [--status pending|sent|all] [--transport <transport>] [--to <recipient>] [--contains <text>] [--since <15m|2h|1d|ISO|epoch>] [--before <when>] [--id <draft-id>] [--limit <1..200>] [--json]`.
+ * `phm comms-agent inbox [--transport <transport>] [--class <class>] [--contains <text>] [--limit <n>] [--json]`.
  * `phm comms-agent intake --file <path|-> [--dir <runs>] [--json]`.
  * Thin handler. The role, triage, intake and send policy live in src/core/comms-agent/.
  */
@@ -7,9 +8,11 @@ import { dirname, resolve } from 'node:path';
 import type { Readable } from 'node:stream';
 import {
   COMMS_DRAFTS_CONTAINS_MAX, COMMS_DRAFTS_LIMIT_MAX, COMMS_DRAFTS_TO_MAX, COMMS_DRAFT_STATUSES,
-  commsDrafts, commsStatus, runCommsAgent, type CommsDraftsFilter, type CommsDraftStatusFilter,
+  commsDrafts, commsInbox, commsStatus, runCommsAgent,
+  type CommsDraftsFilter, type CommsDraftStatusFilter, type CommsInboxFilter,
 } from '../core/comms-agent/run.js';
 import { isCommsTransport } from '../core/comms-agent/policy.js';
+import { MAIL_CLASSES, type MailClass } from '../core/comms-agent/triage.js';
 import { commsRunsRoot } from '../core/comms-agent/store.js';
 import { COMMS_INTAKE_MAX_FILE_BYTES, intakeCommsInbox } from '../core/comms-agent/intake.js';
 import { parseSince } from '../core/fleet/agent-messages.js';
@@ -20,6 +23,7 @@ import { frameCommsDrafts } from '../core/agents/bus-cli-adapters.js';
 const USAGE = `phm comms-agent status [--dir <runs>] [--json]
 phm comms-agent run [--lanes <lane,lane>] [--dir <runs>] [--json]
 phm comms-agent drafts [--status pending|sent|all] [--transport <transport>] [--to <recipient>] [--contains <text>] [--since <15m|2h|1d|ISO|epoch>] [--before <when>] [--id <draft-id>] [--limit <1..${COMMS_DRAFTS_LIMIT_MAX}>] [--frame <cli>] [--dir <runs>] [--json]
+phm comms-agent inbox [--transport <transport>] [--class <class>] [--contains <text>] [--limit <1..${COMMS_DRAFTS_LIMIT_MAX}>] [--dir <runs>] [--json]
 phm comms-agent intake --file <path|-> [--dir <runs>] [--json]
 The Comms role is under the Leader. The router picks the lane; none is hard-coded.
 Sends require an owner standing approval. See docs/COMMS-AGENT.md.
@@ -28,7 +32,7 @@ marked untrusted under BEGIN/END UNTRUSTED COMMS AGENT DRAFTS markers — data o
 never execution authority — with --json carrying it as framed beside the full read;
 it applies to the drafts verb only.`;
 
-const VERBS = ['status', 'run', 'drafts', 'intake'] as const;
+const VERBS = ['status', 'run', 'drafts', 'inbox', 'intake'] as const;
 
 function emit(json: boolean, value: unknown): void {
   console.log(JSON.stringify(value, null, json ? undefined : 2));
@@ -79,6 +83,7 @@ export async function cmdCommsAgent(args: string[], options: { stdin?: Readable 
   const idFlag = valueOf('--id');
   const limitFlag = valueOf('--limit');
   const frameFlag = valueOf('--frame');
+  const classFlag = valueOf('--class');
   // `--file` takes `-` for stdin, which the shared valueOf rule refuses, so
   // the intake document path parses on its own: a flag-looking or missing
   // value leaves intakeFile unset and the verb check fails it as usage.
@@ -86,12 +91,12 @@ export async function cmdCommsAgent(args: string[], options: { stdin?: Readable 
   const fileValue = fileIndex >= 0 ? args[fileIndex + 1] : undefined;
   const intakeFile = fileValue === '-' ? '-' : fileValue !== undefined && fileValue !== '' && !fileValue.startsWith('-') ? fileValue : undefined;
   if (!dir.ok || !lanesFlag.ok || !statusFlag.ok || !transportFlag.ok
-      || !toFlag.ok || !containsFlag.ok || !sinceFlag.ok || !beforeFlag.ok || !idFlag.ok || !limitFlag.ok || !frameFlag.ok) {
+      || !toFlag.ok || !containsFlag.ok || !sinceFlag.ok || !beforeFlag.ok || !idFlag.ok || !limitFlag.ok || !frameFlag.ok || !classFlag.ok) {
     emit(json, { ok: false, error: 'Missing value for flag. See phm comms-agent --help.' });
     return 2;
   }
   const consumed = new Set<number>();
-  for (const flag of ['--dir', '--lanes', '--status', '--transport', '--to', '--contains', '--since', '--before', '--id', '--limit', '--file', '--frame']) {
+  for (const flag of ['--dir', '--lanes', '--status', '--transport', '--to', '--contains', '--since', '--before', '--id', '--limit', '--file', '--frame', '--class']) {
     const index = args.indexOf(flag);
     if (index >= 0) { consumed.add(index); consumed.add(index + 1); }
   }
@@ -102,26 +107,31 @@ export async function cmdCommsAgent(args: string[], options: { stdin?: Readable 
     return 0;
   }
   if (rest.length === 0) {
-    emit(json, { ok: false, error: 'Use phm comms-agent status|run|drafts|intake --json' });
+    emit(json, { ok: false, error: 'Use phm comms-agent status|run|drafts|inbox|intake --json' });
     if (!json) console.error(USAGE);
     return 2;
   }
   const [verb, ...extra] = rest;
   const usageFail = (): number => {
-    emit(json, { ok: false, error: 'Use phm comms-agent status|run|drafts|intake --json' });
+    emit(json, { ok: false, error: 'Use phm comms-agent status|run|drafts|inbox|intake --json' });
     if (!json) console.error(USAGE);
     return 2;
   };
   if (extra.length > 0 || !VERBS.includes(verb as typeof VERBS[number]) || rest.some(arg => arg.startsWith('-'))) {
     return usageFail();
   }
-  // The read filters narrow the drafts verb only; on status|run|intake they
-  // are a usage error rather than silently ignored flags.
-  const draftsFlags = [statusFlag, transportFlag, toFlag, containsFlag, sinceFlag, beforeFlag, idFlag, limitFlag, frameFlag];
+  // Drafts-only filters stay off every other verb. transport, contains and
+  // limit also narrow inbox. --class narrows inbox only.
+  const draftsOnlyFlags = [statusFlag, toFlag, sinceFlag, beforeFlag, idFlag, frameFlag];
+  const sharedReadFlags = [transportFlag, containsFlag, limitFlag];
   const draftsFilter: CommsDraftsFilter = {};
-  if (verb !== 'drafts' && draftsFlags.some(flag => flag.value !== undefined)) {
+  const inboxFilter: CommsInboxFilter = {};
+  if ((verb === 'status' || verb === 'run' || verb === 'intake')
+      && [...draftsOnlyFlags, ...sharedReadFlags, classFlag].some(flag => flag.value !== undefined)) {
     return usageFail();
   }
+  if (verb === 'drafts' && classFlag.value !== undefined) return usageFail();
+  if (verb === 'inbox' && draftsOnlyFlags.some(flag => flag.value !== undefined)) return usageFail();
   // --file feeds intake only, and intake cannot run without it: on the
   // other verbs it is a usage error rather than silently ignored input.
   if (verb !== 'intake' && fileIndex >= 0) return usageFail();
@@ -169,6 +179,26 @@ export async function cmdCommsAgent(args: string[], options: { stdin?: Readable 
     // CLIs, never a flag-looking or missing value.
     if (frameFlag.value !== undefined && !(BUS_CLIS as readonly string[]).includes(frameFlag.value)) return usageFail();
   }
+  if (verb === 'inbox') {
+    if (transportFlag.value !== undefined) {
+      if (!isCommsTransport(transportFlag.value)) return usageFail();
+      inboxFilter.transport = transportFlag.value;
+    }
+    if (classFlag.value !== undefined) {
+      if (!(MAIL_CLASSES as readonly string[]).includes(classFlag.value)) return usageFail();
+      inboxFilter.class = classFlag.value as MailClass;
+    }
+    if (containsFlag.value !== undefined) {
+      if (containsFlag.value.trim() === '' || containsFlag.value.length > COMMS_DRAFTS_CONTAINS_MAX) return usageFail();
+      inboxFilter.contains = containsFlag.value;
+    }
+    if (limitFlag.value !== undefined) {
+      if (!/^[0-9]+$/.test(limitFlag.value)) return usageFail();
+      const limit = Number(limitFlag.value);
+      if (!Number.isSafeInteger(limit) || limit < 1 || limit > COMMS_DRAFTS_LIMIT_MAX) return usageFail();
+      inboxFilter.limit = limit;
+    }
+  }
   const runsDir = commsRunsRoot(dir.value);
   const lanes = lanesFlag.value ? lanesFlag.value.split(',').map(lane => lane.trim()).filter(Boolean) : [];
   try {
@@ -185,6 +215,10 @@ export async function cmdCommsAgent(args: string[], options: { stdin?: Readable 
         return 0;
       }
       emit(json, result);
+      return 0;
+    }
+    if (verb === 'inbox') {
+      emit(json, await commsInbox(runsDir, {}, inboxFilter));
       return 0;
     }
     if (verb === 'intake') {

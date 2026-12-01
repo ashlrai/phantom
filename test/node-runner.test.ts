@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough, Readable } from 'node:stream';
@@ -172,7 +172,7 @@ describe('reference node runner', () => {
     symlinkSync(home, join(home, '.ashlr-runs'));
     await expect(runNodeRunner(request())).rejects.toThrow();
     expect(ports.exec).not.toHaveBeenCalled();
-    rmSync(join(home, '.ashlr-runs'));
+    unlinkSync(join(home, '.ashlr-runs'));
     await runNodeRunner(request());
     const ledger = join(home, '.ashlr-runs/metrics/jobs.jsonl'); rmSync(ledger);
     symlinkSync(resultPath(), ledger);
@@ -202,14 +202,17 @@ describe('reference node runner', () => {
   });
   it('routes the CLI, preserves stdout for success only, and rejects command flags', async () => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
-    vi.spyOn(console, 'error').mockImplementation(() => {});
-    vi.spyOn(process, 'stdin', 'get').mockReturnValue(Readable.from([JSON.stringify(request())]) as NodeJS.ReadStream);
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(process, 'stdin', 'get').mockReturnValue(Readable.from([JSON.stringify(request())]) as typeof process.stdin);
     expect(await cmdNode(['run-once', '--json'])).toBe(0);
     expect(log).toHaveBeenCalledExactlyOnceWith('{"resultRef":"node-results:job-1"}');
     log.mockClear();
     expect(await cmdNode(['run-once', '--command', 'anything'])).toBe(2);
-    vi.spyOn(process, 'stdin', 'get').mockReturnValue(Readable.from(['{}']) as NodeJS.ReadStream);
+    vi.spyOn(process, 'stdin', 'get').mockReturnValue(Readable.from(['{}']) as typeof process.stdin);
     expect(await cmdNode(['run-once'])).toBe(1);
     expect(log).not.toHaveBeenCalled();
+    // stderr is the only diagnostic a hand-run caller gets: it names which
+    // boundary refused instead of the old three-cause guess.
+    expect(err).toHaveBeenCalledWith(expect.stringContaining('Invalid node runner request'));
   });
 });

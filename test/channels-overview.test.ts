@@ -228,6 +228,50 @@ describe('buildChannelsOverview', () => {
     expect(row).toMatchObject({ state: 'unknown', reason: 'imessage bridge process liveness unverifiable' });
   });
 
+  it('marks 24 h inbox counts as floors when the truncated tail cannot reach back a day', () => {
+    const facts = connectedFacts();
+    facts.inboxTailTruncated = true;
+    // Every retained entry sits inside 24 h, so unobserved older entries
+    // could too — each inbox-derived count is a proven floor.
+    facts.inbox = [
+      { at: inboxAt(1), source: 'telegram' },
+      { at: inboxAt(2), source: 'telegram' },
+      { at: inboxAt(3), source: 'email' },
+    ];
+    const by = byChannel(buildChannelsOverview(facts).channels);
+    expect(by['telegram']).toMatchObject({ messages24h: 2, messages24hFloor: true });
+    expect(by['email']).toMatchObject({ messages24h: 1, messages24hFloor: true });
+    expect(by['desktop']).toMatchObject({ messages24h: 0, messages24hFloor: true });
+    // Slack and iMessage count their own relay stores — never floored by the inbox tail.
+    expect(by['slack']!.messages24h).toBe(2);
+    expect(by['slack']!.messages24hFloor).toBeUndefined();
+    expect(by['imessage']!.messages24hFloor).toBeUndefined();
+  });
+
+  it('keeps 24 h counts exact when the truncated tail still spans the whole day', () => {
+    const facts = connectedFacts();
+    facts.inboxTailTruncated = true;
+    // The oldest retained row (last, newest-first order) already predates the
+    // 24 h window, so no cut entry can land inside it — the count stays exact.
+    facts.inbox = [
+      { at: inboxAt(1), source: 'telegram' },
+      { at: inboxAt(30), source: 'Phantom desktop' },
+    ];
+    const by = byChannel(buildChannelsOverview(facts).channels);
+    expect(by['telegram']).toMatchObject({ messages24h: 1 });
+    expect(by['telegram']!.messages24hFloor).toBeUndefined();
+    expect(by['desktop']!.messages24hFloor).toBeUndefined();
+  });
+
+  it('never marks a floor on an unreadable inbox — unknown stays unknown', () => {
+    const facts = connectedFacts();
+    facts.inbox = null;
+    facts.inboxTailTruncated = true;
+    const by = byChannel(buildChannelsOverview(facts).channels);
+    expect(by['telegram']).toMatchObject({ messages24h: 'unknown' });
+    expect(by['telegram']!.messages24hFloor).toBeUndefined();
+  });
+
   it('merges owner-thread delivery receipts into last outbound: newest proven wins, receipt-less channels stay unknown', () => {
     const facts = connectedFacts();
     facts.outboundAt = {
@@ -422,6 +466,38 @@ describe('default reader', () => {
     });
     const view = buildChannelsOverview(await reader());
     expect(byChannel(view.channels)['imessage']!.verifiedSenders).toBe(3);
+  });
+
+  it('flags floored 24 h counts end-to-end when MASON-INBOX exceeds the bounded tail', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'channels-overview-'));
+    roots.push(root);
+    const runsDir = join(root, '.ashlr-runs');
+    mkdirSync(join(runsDir, 'leader'), { recursive: true });
+    // Well over the 256 KiB tail bound, all inside 24 h — the retained window
+    // cannot prove it saw every in-window entry, so counts are floors.
+    const entry = (i: number): string =>
+      `${NOW.toISOString()} [src:telegram id:tg-${i}] status ping ${'x'.repeat(700)}`;
+    writeFileSync(join(runsDir, 'leader', 'MASON-INBOX.md'), `\n${Array.from({ length: 400 }, (_, i) => entry(i)).join('\n')}\n`);
+    const source = (name: string): ChannelSource => ({
+      configMissing: () => [`${name} config`],
+      processAlive: () => false,
+      inbound: () => [],
+      replies: () => [],
+    });
+    const reader = createDefaultChannelsReader({
+      cfg: {} as never, homeDir: root, runsDir, env: {}, now: () => NOW,
+      sources: { slack: source('slack'), imessage: source('imessage') },
+      mobileDevices: () => 0,
+    });
+    const facts = await reader();
+    expect(facts.inboxTailTruncated).toBe(true);
+    expect(facts.status.inboxTailTruncated).toBe(true);
+    const telegram = facts.status.channels.find((c) => c.kind === 'telegram')!;
+    expect(telegram.received).toBeGreaterThan(0);
+    const by = byChannel(buildChannelsOverview(facts).channels);
+    expect(by['telegram']!.messages24hFloor).toBe(true);
+    expect(typeof by['telegram']!.messages24h).toBe('number');
+    expect(by['slack']!.messages24hFloor).toBeUndefined();
   });
 
   it('reports config-derived facts as unknown when the main config cannot be read', async () => {

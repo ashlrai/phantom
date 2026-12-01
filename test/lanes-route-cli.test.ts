@@ -10,7 +10,7 @@ afterEach(async () => {
   await Promise.all(dirs.splice(0).map(dir => rm(dir, { recursive: true, force: true })));
 });
 const last = (out: ReturnType<typeof vi.spyOn>): string => String(out.mock.calls.at(-1)![0]);
-const lines = (out: ReturnType<typeof vi.spyOn>): string[] => out.mock.calls.map((c: unknown[]) => String(c[0]));
+const lines = (out: ReturnType<typeof vi.spyOn>): string[] => out.mock.calls.map(c => String(c[0]));
 
 const SLOTS = {
   lanes: {

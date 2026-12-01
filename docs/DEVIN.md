@@ -39,7 +39,10 @@ is appended to the private `review-signals.jsonl` in the Devin home (soft
 size bound; finding bodies are never journaled), accumulating the
 per-producer review-load evidence the self-improvement loop folds into
 `phm improve discover` backlog items
-(`src/core/improve/devin-review-signal-backlog.ts`).
+(`src/core/improve/devin-review-signal-backlog.ts`). `phm devin signals
+[--json]` is the aggregate view over the same journal — per-producer and
+per-repo findings load, gate refusals and findings-fetch failures
+(`src/core/improve/devin-review-signal-report.ts`).
 
 ## Headless ACP seat client
 

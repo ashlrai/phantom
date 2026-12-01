@@ -1,7 +1,10 @@
 /**
  * `agents bus work mine`: one read answering "what is pending for this agent" —
  * the live claims it holds under any of its labels — message-id leases
- * resolved to the live envelope they cover — the open work-feed jobs it
+ * resolved to the live envelope they cover — the agent's slice of the
+ * claim-store drift verdict, where the bus claims journal and the
+ * coordination table disagree about a lease it holds — the open work-feed
+ * jobs it
  * could still claim, the work-feed jobs it announced that have not finished —
  * each with the live claim coverage of its declared keys and the shown hold
  * rows naming who holds each blocked key and until when —
@@ -64,6 +67,8 @@ import { BUS_DEAD_LETTER_ADDRESS, busDeadLetterContainsText, busDeadLetterReport
 import { BUS_PROTOCOL_KEY, BUS_PRIORITIES, isClaimableWork,
   type BusPriority } from '../fleet/bus-envelope.js';
 import { inspectBusWorkClaims, type BusWorkClaimView } from '../fleet/bus-work-claims.js';
+import { readClaimStoreDrift, type ClaimDriftRow, type ClaimDriftSource, type ClaimDriftState,
+  type ClaimStoreDrift } from '../fleet/claim-store-drift.js';
 import { busReplyCitations, handoffAnswerScope, isWorkerHandoffBody, workerHandoffAnswered, type BusReplyCitation } from '../fleet/handoff-body.js';
 import { createBusMailbox, type BusMailboxPendingMessage } from '../fleet/bus-mailbox.js';
 import { ashlrHome } from '../cloud/store.js';
@@ -217,11 +222,13 @@ export interface BusWorkMineOptions {
    * a claim with no resolved message (a scope-key claim, an unresolvable or
    * unreadable-message lease) names no provable band and never lists, the
    * same "unknown stays out" rule the job filter applies. `jobs`,
-   * `announced`, the three thread sections, `board`, `workBoard`,
-   * `channels`,
+   * `announced`, the three thread sections, `board`, `channels`,
    * `sessions`, `seats` and `coordination`
    * carry no per-item band in their projections and stay unfiltered, like
-   * `channels` does under every filter. Every section's count stays the
+   * `channels` does under every filter, while `workBoard` keeps requests
+   * whose envelope reports that band — the same `envelope.priority`
+   * equality the board read's own `--priority` applies inside its bounded
+   * scan. Every section's count stays the
    * filtered total, never the unfiltered one. */
   priority?: BusPriority;
   /** Keep only pending items provably addressed to `group:<name>:*` of one
@@ -451,7 +458,10 @@ export interface BusWorkMineOptions {
    * `work.post` announcement so `work.post` keeps them all,
    * `work.status` keeps jobs a status receipt has moved, `work.result`
    * keeps jobs a result receipt cites, and any other kind is an honest
-   * empty match — and `board`, `workBoard`, `channels`, `sessions`,
+   * empty match — `workBoard` keeps requests whose body the
+   * `busBodyKind` rule accepts — the same own-field match the board
+   * read's `--body-kind` applies inside its bounded scan — and `board`,
+   * `channels`, `sessions`,
    * `seats` and
    * `coordination` carry no
    * per-item
@@ -489,14 +499,18 @@ export interface BusWorkMineOptions {
    * receipt reporting that outcome, the same whole-thread member match
    * `agents conversations --result` applies — `deadLetters` comes back
    * honestly empty, a transport envelope's protocol-v1 bus body never
-   * being a `work.result`. `board`, `workBoard`, `channels`, `sessions`,
+   * being a `work.result`. `workBoard` keeps requests whose body is a
+   * `work.result` reporting it — the same `busBodyResultOutcome`
+   * own-field match the board read's `--result` applies inside its
+   * bounded scan, decided on the request envelope's body (the item's
+   * own `result` field stays the classifier's verified-proof or
+   * blocked-dependency evidence, never a wire outcome citation) — while
+   * `board`, `channels`, `sessions`,
    * `seats` and `coordination`
    * carry no per-item
    * result
    * evidence the digest can prove — board post bodies are
-   * `{threadId, text}` records, work-board `result` fields are the
-   * classifier's verified-proof or blocked-dependency evidence, never a
-   * wire `work.result` outcome citation, session checkpoints keep no
+   * `{threadId, text}` records, session checkpoints keep no
    * retained
    * envelope body, seat handoff records keep no
    * per-record body and coordination ledger records keep no bus-envelope
@@ -712,6 +726,60 @@ export type BusWorkMineClaims =
        * scan backed the resolution or the store was unreadable (coverage
        * unknown, never a verified zero). */
       skipped?: number }
+  | { status: 'unavailable' };
+
+/** One claim-store drift row naming this agent, tagged with the comparison
+ * that produced it — the per-agent slice of the `fleet.claim-drift.v1`
+ * verdict `agents bus status`, `phm fleet claim-drift` and the unified
+ * inbox's `claim-drift` source report fleet-wide. */
+export type BusWorkMineClaimDriftItem = ClaimDriftRow & {
+  /** Which side of the comparison the row came from. */
+  kind: 'bus-only' | 'coordination-only' | 'owner-mismatch';
+};
+
+/**
+ * The `claimDrift` digest section: this agent's slice of the claim-store
+ * drift verdict — the disagreement `mutateBusWorkClaim`'s dual write can
+ * leave between the bus claims journal and the coordination table (a
+ * crash or settle failure between the two writes). `claims` lists only
+ * what the coordination table records, so a bus-only lease the agent
+ * holds — invisible to the overlap check and to every other section —
+ * and a coordination-only or owner-mismatch lease naming it surface here
+ * instead of waiting for the lease to lapse. `state` is the agent-slice
+ * verdict at the digest's frozen instant: UNKNOWN when either claim store
+ * could not be read (`missing` names the sources, and the row arrays are
+ * empty by construction then — `total` is null, never a verified zero),
+ * DRIFT when a drift row names this agent under any of its labels,
+ * VERIFIED when none does — it says nothing about leases other agents
+ * hold; the fleet-wide verdict stays `phm fleet claim-drift`'s. Owner
+ * matching is the same identity-aware rule `claims` applies: a resolved
+ * ref matches every label of that identity, an unresolvable ref or
+ * unreadable registry keeps exact-label matching. `total` counts every
+ * drift row naming the agent before the display cap; `items` shows up to
+ * `WORK_MINE_CLAIM_DRIFT_MAX` in verdict order (bus-only, then
+ * coordination-only, then owner-mismatch) and `truncated` is definitive.
+ * `--id` keeps only rows whose envelope id matches — the same exact-id
+ * rule every bus `--id` read applies, `state`/`total` re-derived over the
+ * filtered slice. Every other filter leaves the section whole — `--job`
+ * included: a drift row's remaining fields are claim coordinates and
+ * owner labels carrying no job citation, band, room, sender, wire-body
+ * citation, body kind, result or thread label the digest could prove
+ * (the unified inbox's `claim-drift` source applies the same `--job`
+ * rule), and narrowing the items under `--job` would report a
+ * job-scoped VERIFIED the stores never proved — the same "unknown stays
+ * unfiltered" rule `channels` follows.
+ */
+export type BusWorkMineClaimDrift =
+  | { status: 'ok'; asOf: string;
+      /** Per-store read state; 'unavailable' on either side degrades the verdict to UNKNOWN. */
+      bus: ClaimDriftSource; coordination: ClaimDriftSource;
+      state: ClaimDriftState;
+      /** Sources that read 'unavailable' — empty unless state is UNKNOWN. */
+      missing: string[];
+      /** Drift rows naming this agent — null when the comparison could not run. */
+      total: number | null;
+      items: BusWorkMineClaimDriftItem[];
+      truncated: boolean }
   | { status: 'unavailable' };
 
 export type BusWorkMineJobs =
@@ -1412,7 +1480,8 @@ export type BusWorkMineResult =
       thread?: string;
       /** The exchange-peer filter the read applied, echoed for JSON consumers; absent on an unfiltered read. */
       with?: string;
-      claims: BusWorkMineClaims; jobs: BusWorkMineJobs; announced: BusWorkMineAnnounced;
+      claims: BusWorkMineClaims; claimDrift: BusWorkMineClaimDrift;
+      jobs: BusWorkMineJobs; announced: BusWorkMineAnnounced;
       next: BusWorkMineNext;
       handoffs: BusWorkMineHandoffs; deadLetters: BusWorkMineDeadLetters;
       threads: BusWorkMineThreads; awaiting: BusWorkMineAwaiting;
@@ -1445,6 +1514,8 @@ const WORK_MINE_WORK_BOARD_MAX = 20;
 const WORK_MINE_NEXT_MAX = 10;
 const WORK_MINE_HANDOFFS_MAX = 20;
 const WORK_MINE_DEAD_LETTERS_MAX = 20;
+/** Claim-store drift rows naming the agent a digest shows, verdict order; `total` keeps the true count. */
+const WORK_MINE_CLAIM_DRIFT_MAX = 20;
 /** Live announced jobs a digest shows, newest update first; `matched` keeps the true total. */
 const WORK_MINE_ANNOUNCED_MAX = 50;
 /** Waiting conversation threads a digest shows per direction, longest wait first; `matched` keeps the true total. */
@@ -3092,6 +3163,10 @@ export function readBusWorkMine(agent: string, options: BusWorkMineOptions = {})
   // addressed to or owed by the agent's labels — so it scopes through the
   // same identity label set those sections use.
   const coordination = coordinationSection(agent, identity, options, nowMs, contains, sinceMs, beforeMs);
+  // The claim-store drift slice is per-agent like the claims section it
+  // complements — only drift rows naming this agent under any of its
+  // labels list; `--id` narrows it, every other filter leaves it whole.
+  const claimDrift = claimDriftSection(agent, identity, registry, options, nowMs);
   // Channel memberships come from the same registry read the other sections
   // resolve addressing through — no second store walk. A `missing` registry
   // is verified-empty; `unavailable` stays unknown, never an empty list. An
@@ -3120,7 +3195,7 @@ export function readBusWorkMine(agent: string, options: BusWorkMineOptions = {})
     ...(options.result === undefined ? {} : { result: options.result }),
     ...(options.thread === undefined ? {} : { thread: options.thread }),
     ...(options.with === undefined ? {} : { with: options.with }),
-    claims, jobs, announced, next, handoffs, deadLetters, threads, awaiting, blocked, wakes, inbox, mailbox, board,
+    claims, claimDrift, jobs, announced, next, handoffs, deadLetters, threads, awaiting, blocked, wakes, inbox, mailbox, board,
     workBoard, sessions, coordination, channels };
 }
 
@@ -3191,6 +3266,76 @@ function sessionsSection(options: BusWorkMineOptions, contains: string | undefin
       head: entry.head,
       resumeBy: new Date(Date.parse(entry.at) + SESSION_RESUME_WINDOW_MS).toISOString(),
     })) };
+}
+
+/**
+ * The `claimDrift` digest section: this agent's slice of the
+ * `fleet.claim-drift.v1` verdict `readClaimStoreDrift` computes over the
+ * bus claims journal and the coordination table — the same read
+ * `agents bus status`'s `claimDrift` probe, `phm fleet claim-drift` and
+ * the unified inbox's `claim-drift` source serve, run at the digest's
+ * frozen instant so the section describes the same snapshot every other
+ * section reports. `claims` lists only the coordination table's rows, so
+ * this is the one place a bus-only lease the agent holds — or a
+ * coordination-only/owner-mismatch lease naming it — becomes visible
+ * before the lease lapses. The fleet-wide verdict's own `state`/`matched`
+ * stay `phm fleet claim-drift`'s; the section re-derives its own `state`
+ * over the agent's slice — UNKNOWN while either store is unreadable
+ * (`missing` names which, `total` null rather than a verified zero the
+ * empty row arrays would fake), DRIFT when a drift row names the agent,
+ * VERIFIED when none does — and itemizes the naming rows in verdict order
+ * under the display cap. Owner matching is the `listBusClaims({owner})` rule:
+ * a ref that resolves through the registry matches every label of that
+ * identity — an owner-mismatch row counts when EITHER recorded owner
+ * denotes the agent, since the disagreement touches its lease either
+ * way — while an unresolvable ref or unreadable registry keeps
+ * exact-label matching, so unknown identity state never widens or
+ * narrows the slice. `--id` narrows the slice to rows whose envelope id
+ * matches — the same exact-id rule every bus `--id` read applies, with
+ * `state`/`total` re-derived over the filtered rows; every other filter
+ * leaves the section whole (`--job` included — a drift row carries no
+ * job citation the projection exposes, so narrowing it would fake a
+ * job-scoped verdict). The read never throws by contract; a
+ * throwing call degrades the whole section to `unavailable`, never an
+ * empty verdict.
+ */
+function claimDriftSection(agent: string, identity: AgentIdentity | undefined,
+  registry: AgentRegistry | undefined, options: BusWorkMineOptions, nowMs: number): BusWorkMineClaimDrift {
+  let drift: ClaimStoreDrift;
+  try {
+    drift = readClaimStoreDrift({ root: options.root, now: nowMs });
+  } catch {
+    return { status: 'unavailable' };
+  }
+  const identityId = identity?.id;
+  const denotesAgent = (label: string): boolean =>
+    identityId === undefined ? label === agent
+      : registry !== undefined && resolveAgent(registry, label)?.id === identityId;
+  const items: BusWorkMineClaimDriftItem[] = [];
+  for (const row of drift.busOnly) {
+    if (denotesAgent(row.owner)) items.push({ ...row, kind: 'bus-only' });
+  }
+  for (const row of drift.coordOnly) {
+    if (denotesAgent(row.owner)) items.push({ ...row, kind: 'coordination-only' });
+  }
+  for (const row of drift.ownerMismatch) {
+    if (denotesAgent(row.busOwner ?? row.owner) || denotesAgent(row.coordOwner ?? row.owner)) {
+      items.push({ ...row, kind: 'owner-mismatch' });
+    }
+  }
+  // `--id` is the one provable filter a drift row carries: its `id` IS the
+  // leased envelope's wire id, the same exact match the claims section's
+  // resolved-message `--id` applies. `state`/`total` re-derive over the
+  // filtered slice so a filtered VERIFIED never borrows the unfiltered
+  // slice's drift rows.
+  const slice = options.id === undefined ? items : items.filter(item => item.id === options.id);
+  const unknown = drift.missing.length > 0;
+  return { status: 'ok', asOf: drift.asOf, bus: drift.bus, coordination: drift.coordination,
+    state: unknown ? 'UNKNOWN' : slice.length > 0 ? 'DRIFT' : 'VERIFIED',
+    missing: drift.missing,
+    total: unknown ? null : slice.length,
+    items: slice.slice(0, WORK_MINE_CLAIM_DRIFT_MAX),
+    truncated: !unknown && slice.length > WORK_MINE_CLAIM_DRIFT_MAX };
 }
 
 /** The `--contains` fold every coordination haystack shares — the same lowercase/whitespace-collapse `busReadContains` applies to the needle. */
@@ -3361,9 +3506,10 @@ function workBoardContainsText(item: WorkBoardItem): string {
  * receipt denotes the agent under the same scope. An item matching no
  * role never lists, so the section answers "which board requests involve
  * me" without a fleet-wide read. The board read is one bounded
- * newest-`WORK_BOARD_MAX_LIMIT` request scan — `matched` counts
- * involving pending items inside that read before the display cap and
- * `truncated` marks the board's own cap or the display cap cutting more.
+ * newest-`WORK_BOARD_MAX_LIMIT` scan of the filtered request set —
+ * `matched` counts involving pending items inside that read before the
+ * display cap and `truncated` marks the board's own cap or the display
+ * cap cutting more.
  * `job`/`inReplyTo` come back honestly empty (a request envelope carries
  * no provable job citation the board exposes and, by the board's own
  * request rule, no in-reply-to citation); `contains` matches the
@@ -3374,9 +3520,18 @@ function workBoardContainsText(item: WorkBoardItem): string {
  * `groupAddressTopicOf` verdict every other section applies — a board
  * item naming no provable `to` never lists; `from`/`excludeFrom` match
  * the request's `from` label with an unprovable `from` never listing;
- * `id` keeps the request whose envelope id equals the value;
- * `priority`/`bodyKind`/`result`/`thread` leave the section whole. An
- * unreadable inbox scan reports `unavailable`, never an empty board.
+ * `id` keeps the request whose envelope id equals the value; `with`
+ * keeps the exchange the agent and one peer name; and `priority`/
+ * `bodyKind`/`result` keep requests whose envelope reports that band,
+ * body discriminator or `work.result` outcome — the same own-field
+ * rules `phm fleet work-board --priority`/`--body-kind`/`--result`
+ * apply. Every one of those filters reaches the board read itself, so
+ * its window is drawn from the filtered set — a matching request
+ * crowded out of the unfiltered top-100 by newer non-matching rows
+ * still lists, the same filtered read the fleet board's own flags
+ * serve. `thread` leaves the section whole — the board read exposes no
+ * v2 thread-label filter. An unreadable inbox scan reports
+ * `unavailable`, never an empty board.
  */
 function workBoardSection(agent: string, identity: AgentIdentity | undefined,
   options: BusWorkMineOptions, nowMs: number, contains: string | undefined,
@@ -3385,7 +3540,31 @@ function workBoardSection(agent: string, identity: AgentIdentity | undefined,
   const unavailable: BusWorkMineWorkBoard = { status: 'unavailable', reason: 'work-board-unreadable' };
   let board: WorkBoardResult;
   try {
-    board = listWorkBoard({ root: options.root ?? join(ashlrHome(), 'fleet'), now: nowMs, limit: WORK_BOARD_MAX_LIMIT });
+    // Every filter the board read itself supports goes in before its
+    // newest-`WORK_BOARD_MAX_LIMIT` window closes: a matching request
+    // crowded out of the unfiltered top-100 by newer non-matching rows
+    // would be invisible to every client-side check below, while `phm
+    // fleet work-board --priority` — which filters before the cap — still
+    // shows it, so the digest and the board read must agree on the
+    // filtered set, not just on each item's verdict. `with` pairs with
+    // `to: agent` exactly as the fleet board's own --with/--to exchange
+    // read does; `contains` stays client-side (its haystack is the
+    // item's projected text, not the envelope body the read's own
+    // contains matches), `job`/`inReplyTo` stay honestly empty below,
+    // `thread` has no board-read counterpart, and the pending-state and
+    // role checks remain the section's own.
+    board = listWorkBoard({ root: options.root ?? join(ashlrHome(), 'fleet'), now: nowMs, limit: WORK_BOARD_MAX_LIMIT,
+      ...(sinceMs === undefined ? {} : { since: sinceMs }),
+      ...(beforeMs === undefined ? {} : { before: beforeMs }),
+      ...(options.channel === undefined ? {} : { channel: options.channel }),
+      ...(options.topic === undefined ? {} : { topic: options.topic }),
+      ...(options.id === undefined ? {} : { id: options.id }),
+      ...(options.from === undefined ? {} : { from: options.from }),
+      ...(options.excludeFrom === undefined ? {} : { excludeFrom: options.excludeFrom }),
+      ...(options.priority === undefined ? {} : { priority: options.priority }),
+      ...(options.bodyKind === undefined ? {} : { bodyKind: options.bodyKind }),
+      ...(options.result === undefined ? {} : { result: options.result }),
+      ...(options.with === undefined ? {} : { to: agent, with: options.with }) });
   } catch { return unavailable; }
   if (board.inbox !== 'ok') return unavailable;
   const honesty = {
@@ -3519,6 +3698,23 @@ export function formatBusWorkMine(result: BusWorkMineResult): string[] {
       lines.push(`  ${row.key} owner=${row.owner} origin=${row.origin} ` +
         `until=${new Date(row.leaseUntil).toISOString()} source=${row.sourceId} jobs=${blocked}` +
         claimMessageSuffix(row.message));
+    }
+  }
+
+  const claimDrift = result.claimDrift;
+  if (claimDrift.status !== 'ok') {
+    lines.push('claim-drift=unknown');
+  } else {
+    lines.push(`claim-drift=${claimDrift.state} total=${claimDrift.total ?? 'unknown'} ` +
+      `shown=${claimDrift.items.length}${claimDrift.truncated ? '+truncated' : ''} ` +
+      `bus=${claimDrift.bus} coordination=${claimDrift.coordination}` +
+      `${claimDrift.missing.length === 0 ? '' : ` missing=${claimDrift.missing.join(',')}`}`);
+    for (const item of claimDrift.items) {
+      const owners = item.kind === 'owner-mismatch'
+        ? ` bus-owner=${item.busOwner ?? item.owner} coord-owner=${item.coordOwner ?? 'unknown'}`
+        : ` owner=${item.owner}`;
+      lines.push(`  ${item.kind} id=${item.id} cursor=${item.cursor} received=${item.receivedAt}` +
+        `${owners} leaseUntil=${item.leaseUntil}`);
     }
   }
 

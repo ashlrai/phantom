@@ -196,6 +196,46 @@ describe('currentUnfed', () => {
     expect(report.resources.find(r => r.lane === 'devin')).toMatchObject({ held: true });
   });
 
+  it('rejects published lane records the dispatcher could not have written for the tick', () => {
+    const lanes = {
+      held: { running: 0, target: 2, held: true },
+      full: { running: 2, target: 2 },
+      shed: { running: 1, target: 2, effective_target: 1 },
+      flag: { running: 0, target: 2 },
+      free: { running: 0, target: 2 },
+    };
+    const impossible = { waiting_elsewhere: 2, blocked: { admission_stopped: 2 } };
+    const report = currentUnfed(JSON.stringify({
+      lanes,
+      unfed_capacity: {
+        waiting: 2,
+        lanes: {
+          held: impossible, full: impossible, shed: impossible,
+          flag: { unfed: false, waiting_elsewhere: 1, blocked: { global_admission: 1 } },
+          free: { unfed: true, waiting_elsewhere: 1, blocked: { provider_backoff: 1 } },
+        },
+      },
+    }), null);
+    const byLane = Object.fromEntries(report.resources.map(r => [r.lane, r]));
+    // Rejected codes cannot supply a fleet stop; the free lane's own evidence stands.
+    expect(report).toMatchObject({ fleetStop: null, unfedLanes: ['free'], unfedSlots: null });
+    for (const lane of ['held', 'full', 'shed']) {
+      expect(byLane[lane]).toMatchObject({ waitingElsewhere: 0, unfed: false, blocked: {} });
+    }
+    expect(byLane.flag).toMatchObject({ waitingElsewhere: null, unfed: null, blocked: {} });
+    expect(byLane.free).toMatchObject({ waitingElsewhere: 1, unfed: true, blocked: { provider_backoff: 1 } });
+
+    // A tick-consistent record on a held or full lane carries zero and stays usable.
+    const zero = currentUnfed(JSON.stringify({
+      lanes: { held: lanes.held, free: lanes.free },
+      unfed_capacity: {
+        waiting: 1,
+        lanes: { held: { held: true, unfed: false, waiting_elsewhere: 0, blocked: {} }, free: { waiting_elsewhere: 1 } },
+      },
+    }), null);
+    expect(zero).toMatchObject({ unfedLanes: ['free'], unfedSlots: 1 });
+  });
+
   it('reports nothing unfed when every waiting row is hinted at the idle lane', () => {
     const report = currentUnfed(JSON.stringify({ lanes: { a: { running: 0, target: 2 } } }), row('RQ-A', 'a'));
     expect(report.unfedLanes).toEqual([]);
@@ -532,6 +572,20 @@ describe('foldMarketOverrides', () => {
     expect(outcomes.open.decided).toBe(1);
     expect(outcomes.hinted.decided).toBe(1);
     expect(outcomes.overridden.decided).toBe(0);
+  });
+
+  it('does not tally a proposed override when global admission clears the chosen lane', () => {
+    const journal = [
+      decision('RQ-A', t - 120),
+      decision('RQ-A', t - 60, { chosen_lane: null, reason_codes: ['healthy_capacity', 'global_admission'] }),
+    ].join('\n');
+    expect(foldMarketOverrides(journal, now, 24)).toEqual({
+      available: true, decided: 1, overridden: 0, byReason: {}, lanes: [],
+    });
+    expect(foldDecisionOutcomes(journal, '', now, 24)).toMatchObject({
+      decided: 1, unrouted: { decided: 1 }, overridden: { decided: 0 },
+    });
+    expect(foldRouteRejections(journal, now, 24)).toMatchObject({ decided: 1, unrouted: 1 });
   });
 
   it('says when there is no history file', () => {
@@ -1638,6 +1692,25 @@ describe('derived market reasons', () => {
     mrow('RQ-F4', 'claude', 'mid', '{"needs":["secrets:MISSING"]}'),
   ].join('\n');
 
+  it('leaves eligibility unknown for a slots entry the dispatcher could not read', () => {
+    const slots = JSON.stringify({ 'codex-personal': {}, cursor: null, 'codex-local': 'broken' });
+    const report = currentUnfed(JSON.stringify({ lanes: MLANES }), READY2, { slots, hold: 'codex-local' });
+    const byLane = Object.fromEntries(report.resources.map(r => [r.lane, r]));
+
+    expect(report.derivedReasons).toBe(true);
+    // A missing entry gets dispatchd's defaults; codex-personal is present and still derived.
+    expect(byLane['codex-personal']?.blocked).toMatchObject({ missing_capability: 1 });
+    expect(byLane.cursor).toMatchObject({
+      unfed: true, waitingElsewhere: 4, blocked: {}, hintedBlocked: null, feedable: null,
+    });
+    // The operator hold still reaches a lane without a market view.
+    expect(byLane['codex-local']).toMatchObject({ held: true, unfed: false, blocked: {} });
+
+    const stopped = currentUnfed(JSON.stringify({ lanes: MLANES, paused: true }), READY2, { slots });
+    expect(stopped.fleetStop).toBe('admission_stopped');
+    expect(stopped.resources.find(r => r.lane === 'cursor')?.blocked).toEqual({ admission_stopped: 4 });
+  });
+
   it("recomputes blocked reason codes from the dispatcher inputs", () => {
     const report = currentUnfed(JSON.stringify({ lanes: MLANES }), READY2, { slots: SLOTS });
     expect(report.source).toBe('derived');
@@ -2428,6 +2501,27 @@ describe('fleet stop verdicts', () => {
       },
     }), '');
     expect(report).toMatchObject({ source: 'dispatcher', fleetStop: stop, unfedLanes: [] });
+  });
+
+  it('lets a published admission stop outrank a status-level spent cap', () => {
+    const published = (blocked: Record<string, number>) => ({
+      waiting: 2,
+      lanes: { a: { waiting_elsewhere: 2, blocked }, b: { waiting_elsewhere: 0, blocked: {} } },
+    });
+    const raised = currentUnfed(JSON.stringify({
+      lanes: STOP_LANES,
+      admission: { running: 1, cap: 1, reason: 'cap spent' },
+      unfed_capacity: published({ admission_stopped: 2 }),
+    }), TWO_WAITING);
+    // status.json's reason describes the cap, not the gate the lanes recorded.
+    expect(raised).toMatchObject({ source: 'dispatcher', fleetStop: 'admission_stopped', fleetStopWhy: null });
+
+    const kept = currentUnfed(JSON.stringify({
+      lanes: STOP_LANES,
+      paused: 'maintenance window',
+      unfed_capacity: published({ global_admission: 2 }),
+    }), TWO_WAITING);
+    expect(kept).toMatchObject({ fleetStop: 'admission_stopped', fleetStopWhy: 'pause file: maintenance window' });
   });
 
   it('prints the fleet stop line in text output', async () => {

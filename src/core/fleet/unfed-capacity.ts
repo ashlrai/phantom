@@ -575,18 +575,32 @@ export function currentUnfed(statusJson: string, readyTsv: string | null, market
     const hardCap = isRecord(slot) && count(slot.hard_cap) ? slot.hard_cap : null;
     const target = laneLaunchTarget(laneLaunchTarget(tickTarget, configuredTarget), hardCap);
     const statusHeld = value.held === true;
-    const view = ctx === null ? null : marketLaneView(lane, value.running, target, statusHeld, ctx,
-      typeof value.healthy === 'boolean' ? value.healthy : null);
-    const held = view?.held ?? (statusHeld || operatorHolds?.has(lane) === true);
+    // dispatchd fills a missing slots.json lane with its defaults, so an
+    // absent entry still has a market view. A present non-object entry is one
+    // the dispatcher cannot read: its eligibility reasons stay unknown rather
+    // than being replayed against invented defaults. Holds still apply.
+    const view = ctx === null || (slot !== undefined && !isRecord(slot)) ? null
+      : marketLaneView(lane, value.running, target, statusHeld, ctx,
+        typeof value.healthy === 'boolean' ? value.healthy : null);
+    const held = view?.held ?? (statusHeld || (ctx?.holds ?? operatorHolds)?.has(lane) === true);
     const headroom = Math.max(0, target - value.running);
     const readyHinted = hints === null ? null : hints.byLane.get(lane) ?? 0;
     const entry = publishedLanes[lane];
     const canBeUnfed = headroom > 0 && !held;
+    // work_market.unfed_capacity only counts waiting work for a lane that
+    // was unheld with headroom in that tick, and sets `unfed` exactly when the
+    // count is positive. A record that breaks either rule is not that tick's
+    // evidence. The check uses the tick's own hold and headroom: a HOLD file
+    // written since then does not discredit what the tick observed.
+    const tickHeadroom = Math.max(0, tickTarget - value.running);
+    const tickOpen = tickHeadroom > 0 && !statusHeld;
     const consistentEntry = isRecord(entry) &&
       (entry.running === undefined || entry.running === value.running) &&
       (entry.target === undefined || entry.target === tickTarget) &&
-      (entry.headroom === undefined || entry.headroom === Math.max(0, tickTarget - value.running)) &&
-      (entry.held === undefined || entry.held === statusHeld);
+      (entry.headroom === undefined || entry.headroom === tickHeadroom) &&
+      (entry.held === undefined || entry.held === statusHeld) &&
+      (tickOpen || entry.waiting_elsewhere === 0) &&
+      (entry.unfed === undefined || entry.unfed === (count(entry.waiting_elsewhere) && entry.waiting_elsewhere > 0));
     // The live ready file may already differ from the dispatcher's tick.
     let waitingElsewhere: number | null = canBeUnfed && waiting !== 0 ? null : 0;
     let blocked: Record<string, number> = {};
@@ -647,7 +661,11 @@ export function currentUnfed(statusJson: string, readyTsv: string | null, market
   const unfed = resources.filter(r => r.unfed === true);
   const slotBound = unfed.reduce((sum, r) => sum + Math.min(r.headroom, r.waitingElsewhere ?? 0), 0);
   const feedableBound = unfed.reduce((sum, r) => sum + Math.min(r.headroom, r.feedable ?? 0), 0);
-  const fleetStop = stop ?? publishedFleetStop(resources);
+  // An admission stop outranks a spent budget or cap from either source: the
+  // market never ran, so it is the binding constraint for that tick.
+  const laneStop = publishedFleetStop(resources);
+  const fleetStop = stop === 'admission_stopped' || laneStop === 'admission_stopped'
+    ? 'admission_stopped' : stop ?? laneStop;
   return {
     schema: FLEET_UNFED_SCHEMA,
     readOnly: true,
@@ -656,7 +674,9 @@ export function currentUnfed(statusJson: string, readyTsv: string | null, market
     statusAsOf,
     statusFresh,
     fleetStop,
-    fleetStopWhy: fleetStop === null ? null : stopWhy(data),
+    // status.json's reason describes its own verdict. When published codes
+    // raised the verdict past it, that text would name the wrong stop.
+    fleetStopWhy: fleetStop === null || (stop !== null && stop !== fleetStop) ? null : stopWhy(data),
     waiting,
     invalidRows: strict?.invalid ?? null,
     diskGuardedRows: diskGuarded == null || hints === null ? null

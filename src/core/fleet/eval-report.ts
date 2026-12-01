@@ -220,11 +220,13 @@ export interface FleetEvalReport {
   pullRequests: EvalPullRequest[];
   /**
    * Community-seat outcome tallies from the outside-PR outcome journal —
-   * merged non-fleet PRs per attributed agent inside the report window,
-   * with kept/reverted/unknown verdicts and honest ttm/review/CI/diff
-   * denominators ('unknown' never counts as kept or reverted). Null unless
-   * the community-seats read state is 'read'; `seats: []` then means no
-   * outside merges were journaled inside the window, a real measurement.
+   * non-fleet PRs per attributed agent inside the report window, with
+   * merged kept/reverted/unknown verdicts, closed-without-merge counts
+   * (superseded close→reopen→merge closures excluded) and honest
+   * ttm/ttc/review/CI/diff denominators ('unknown' never counts as kept
+   * or reverted). Null unless the community-seats read state is 'read';
+   * `seats: []` then means no outside merges or closures were journaled
+   * inside the window, a real measurement.
    */
   communitySeats: {
     windowDays: number;
@@ -364,19 +366,14 @@ export function foldJobsLedger(text: string, sinceMs: number, untilMs: number): 
   }
   const jobs = new Map<string, JobFold>();
   const outcomes = new Map<string, OutcomeRow>();
-  const activity: ActivityEvent[] = [];
+  const activity: { event: ActivityEvent; atMs: number }[] = [];
   const jobFold = (id: string): JobFold => {
     let fold = jobs.get(id);
     if (!fold) { fold = { routes: [], finishes: [], urls: new Set() }; jobs.set(id, fold); }
     return fold;
   };
-  /** Lane/tier for rows that do not carry them (publish/outcome): the job's latest routing row. */
-  const routeOf = (jobId: string | null): { lane: string | null; tier: string | null } => {
-    if (!jobId) return { lane: null, tier: null };
-    const foldJob = jobs.get(jobId);
-    if (!foldJob || foldJob.routes.length === 0) return { lane: null, tier: null };
-    const latest = [...foldJob.routes].sort((a, b) => a.atMs - b.atMs).at(-1)!;
-    return { lane: latest.lane, tier: latest.tier };
+  const recordActivity = (atMs: number, event: ActivityEvent): void => {
+    activity.push({ event, atMs });
   };
   for (const row of parsed) {
     const event = EVENT(row);
@@ -396,7 +393,7 @@ export function foldJobsLedger(text: string, sinceMs: number, untilMs: number): 
       };
       if (job) jobFold(job).routes.push(route);
       if (inWindow && event === 'launch') {
-        activity.push({ kind: 'launch', jobId: job, lane: route.lane, tier: route.tier, failed: false, empty: false });
+        recordActivity(atMs, { kind: 'launch', jobId: job, lane: route.lane, tier: route.tier, failed: false, empty: false });
       }
       continue;
     }
@@ -408,7 +405,7 @@ export function foldJobsLedger(text: string, sinceMs: number, untilMs: number): 
       const empty = row['empty'] === true;
       if (job && atMs !== null) jobFold(job).finishes.push({ atMs, failed, empty });
       if (inWindow) {
-        activity.push({ kind: 'finish', jobId: job, lane: str(row, 'lane', 'pool', 'arm'), tier: str(row, 'tier'), failed, empty });
+        recordActivity(atMs, { kind: 'finish', jobId: job, lane: str(row, 'lane', 'pool', 'arm'), tier: str(row, 'tier'), failed, empty });
       }
       continue;
     }
@@ -416,7 +413,7 @@ export function foldJobsLedger(text: string, sinceMs: number, untilMs: number): 
       counts.events++;
       if (job && pr) jobFold(job).urls.add(pr.key);
       if (inWindow) {
-        activity.push({ kind: 'publish', jobId: job, lane: str(row, 'lane', 'pool', 'arm'), tier: str(row, 'tier'), failed: false, empty: false });
+        recordActivity(atMs, { kind: 'publish', jobId: job, lane: str(row, 'lane', 'pool', 'arm'), tier: str(row, 'tier'), failed: false, empty: false });
       }
       continue;
     }
@@ -438,22 +435,27 @@ export function foldJobsLedger(text: string, sinceMs: number, untilMs: number): 
         });
       }
       if (inWindow && (phase === 'MERGED' || phase === 'CLOSED')) {
-        activity.push({ kind: phase === 'MERGED' ? 'merged' : 'closed', jobId: job ?? (pr ? jobByUrl.get(pr.key) ?? null : null), lane: str(row, 'lane', 'pool', 'arm'), tier: str(row, 'tier'), failed: false, empty: false });
+        recordActivity(atMs, { kind: phase === 'MERGED' ? 'merged' : 'closed', jobId: job ?? (pr ? jobByUrl.get(pr.key) ?? null : null), lane: str(row, 'lane', 'pool', 'arm'), tier: str(row, 'tier'), failed: false, empty: false });
       }
       continue;
     }
     // Unrecognized event kinds are valid ledger rows, just not ours.
   }
-  // Rows that do not carry lane/tier (finish tier, publish, outcome) borrow the
-  // producing job's latest routing row — resolved post-pass so routes written
-  // later in the ledger still attribute.
-  for (const a of activity) {
-    if (a.lane !== null && a.tier !== null) continue;
-    const route = routeOf(a.jobId);
-    a.lane ??= route.lane;
-    a.tier ??= route.tier;
+  // Resolve after reading the ledger so late-arriving routes can still supply
+  // attribution, provided their timestamps do not postdate the activity.
+  const latestRoutes = new Map<string, RoutingRow[]>();
+  for (const { event, atMs } of activity) {
+    if (!event.jobId || (event.lane !== null && event.tier !== null)) continue;
+    let routes = latestRoutes.get(event.jobId);
+    if (!routes) {
+      routes = [...(jobs.get(event.jobId)?.routes ?? [])].sort((a, b) => a.atMs - b.atMs).reverse();
+      latestRoutes.set(event.jobId, routes);
+    }
+    const route = routes.find((row) => row.atMs <= atMs);
+    event.lane ??= route?.lane ?? null;
+    event.tier ??= route?.tier ?? null;
   }
-  return { jobByUrl, jobs, outcomes, activity, counts };
+  return { jobByUrl, jobs, outcomes, activity: activity.map(({ event }) => event), counts };
 }
 
 // ---------------------------------------------------------------------------
@@ -1075,9 +1077,9 @@ export function formatFleetEvalReport(report: FleetEvalReport): string {
   }
   const seats = report.communitySeats;
   if (seats !== null) {
-    lines.push(`Community seats (outside-PR outcome journal, ${seats.windowDays}d — non-fleet merges per recorded agent convention; 'unknown' never counts as kept or reverted):`);
+    lines.push(`Community seats (outside-PR outcome journal, ${seats.windowDays}d — non-fleet merges and unmerged closures per recorded agent convention; 'unknown' never counts as kept or reverted):`);
     if (seats.seats.length === 0) {
-      lines.push('  no outside merges journaled inside the window');
+      lines.push('  no outside merges or closures journaled inside the window');
     } else {
       for (const s of seats.seats) {
         const ttm = s.ttm_known === 0 ? 'unknown' : `${s.ttm_minutes_mean}m mean over ${s.ttm_known}`;
@@ -1087,8 +1089,10 @@ export function formatFleetEvalReport(report: FleetEvalReport): string {
           : `${s.ci_passed} green/${s.ci_failed} red/${s.ci_pending} pending/${s.ci_none} no-checks over ${s.ci_known}`;
         const diff = s.diff_known === 0 ? 'unknown'
           : `${s.diff_lines_mean} lines/${s.diff_files_mean} files mean over ${s.diff_known}`;
+        const ttc = s.closed === 0 ? ''
+          : `, closed-ttc ${s.closed_ttc_known === 0 ? 'unknown' : `${s.closed_ttc_minutes_mean}m mean over ${s.closed_ttc_known}`}`;
         lines.push(`  ${s.agent ?? 'unattributed'}: ${s.prs} merged (${s.kept} kept/${s.reverted} reverted/${s.unknown} unknown), ` +
-          `${s.repos} repos, ttm ${ttm}, reviews ${reviews}, ci ${seatCi}, diff ${diff}`);
+          `${s.closed} closed-unmerged${ttc}, ${s.repos} repos, ttm ${ttm}, reviews ${reviews}, ci ${seatCi}, diff ${diff}`);
       }
     }
     const seatSrc = report.sources.communitySeats;

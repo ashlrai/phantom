@@ -42,7 +42,7 @@ describe('missing --node on session verbs names the join or the known ids', () =
       const err = failure(() => standalone(verb, [], nodes));
       expect(err, verb).toMatchObject({ code: 'missing-flag', message: '--node is required.', exit: 2 });
       expect(err.fix, verb).toContain('No node has joined this store yet');
-      expect(err.fix, verb).toContain('phm node join --owner <scope>');
+      expect(err.fix, verb).toContain('phm node join --owner <scope> --watch');
     }
   });
 
@@ -128,6 +128,14 @@ describe('missing --node on session verbs names the join or the known ids', () =
     expect(err.fix).not.toContain('live as session');
   });
 
+  it('a node id with no record gets the plain join fix — with --watch standalone', () => {
+    const nodes = new DriveNodes(new MemoryStore());
+    const err = failure(() => standalone('pull', ['--node', 'ghost', '--session', '1'], nodes));
+    expect(err).toMatchObject({ code: 'session-expired', exit: 1 });
+    expect(err.message).toContain('no record');
+    expect(err.fix).toBe('Join with: phm node join --node ghost --owner <scope> --watch; then use the new session.');
+  });
+
   it('keeps the --json error envelope and text Fix line through cmdNodeFleet', async () => {
     const lines: string[] = [];
     vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
@@ -138,7 +146,7 @@ describe('missing --node on session verbs names the join or the known ids', () =
       expect(await cmdNodeFleet('pull', ['--json'], { store })).toBe(2);
       expect(JSON.parse(lines.at(-1)!)).toMatchObject({ schemaVersion: 1, command: 'pull',
         error: { code: 'missing-flag', message: '--node is required.',
-          fix: expect.stringContaining('phm node join --owner <scope>') } });
+          fix: expect.stringContaining('phm node join --owner <scope> --watch') } });
       lines.length = 0;
       expect(await cmdNodeFleet('pull', [], { store })).toBe(2);
       expect(errs.at(-1)).toContain('--node is required');
