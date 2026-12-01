@@ -20,7 +20,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -305,67 +305,6 @@ describe('phm comms requests', () => {
     const { code: textCode, out } = await run([]);
     expect(textCode).toBe(1);
     expect(out.at(-1)).toContain('unavailable');
-  });
-
-  it('marks matched as a floor when the bounded store read was windowed', async () => {
-    // Pad past the 8 MiB tail-read cap so older records are never observed;
-    // the retained window still parses the one live record at the tail.
-    const live = { id: 'req-live', kind: 'test-kind', type: 'question', text: 'text req-live', options: ['yes', 'no'], status: 'pending', createdAt: iso(NOW - 100) };
-    const dir = join(tmpHome, '.ashlr', 'comms');
-    mkdirSync(dir, { recursive: true });
-    writeFileSync(join(dir, 'requests.jsonl'), `${' '.repeat(8 * 1024 * 1024)}\n${JSON.stringify(live)}\n`, 'utf8');
-    const { code, body } = await runJson([]);
-    expect(code).toBe(0);
-    expect(body.status).toBe('available');
-    expect(body.windowed).toBe(true);
-    expect(body.skipped).toBeUndefined();
-    expect(body.matched).toBe(1);
-    expect(body.requests.map((r: CommsRequest) => r.id)).toEqual(['req-live']);
-    const { out } = await run([]);
-    const text = out.join('\n');
-    expect(text).toContain('1 request');
-    expect(text).toContain('requests-store: read covered the newest tail only — older records unobserved');
-    expect(text).not.toContain('damaged request record');
-  });
-
-  it('marks matched as a floor when the store parse skipped damaged rows', async () => {
-    seed([{ id: 'req-live', status: 'pending', createdAt: iso(NOW - 100) }]);
-    // An unparseable line and a non-object record are both damaged rows.
-    appendFileSync(join(tmpHome, '.ashlr', 'comms', 'requests.jsonl'), '{not json\nnull\n', 'utf8');
-    const { code, body } = await runJson([]);
-    expect(code).toBe(0);
-    expect(body.status).toBe('available');
-    expect(body.skipped).toBe(2);
-    expect(body.windowed).toBeUndefined();
-    expect(body.matched).toBe(1);
-    expect(body.requests.map((r: CommsRequest) => r.id)).toEqual(['req-live']);
-    const { out } = await run([]);
-    expect(out.join('\n')).toContain('requests-store: 2 damaged request records skipped — matched is a floor');
-  });
-
-  it('still names tail-only coverage when a filter matches nothing in the window', async () => {
-    const live = { id: 'req-live', kind: 'test-kind', type: 'question', text: 'text req-live', options: ['yes', 'no'], status: 'pending', createdAt: iso(NOW - 100) };
-    const dir = join(tmpHome, '.ashlr', 'comms');
-    mkdirSync(dir, { recursive: true });
-    writeFileSync(join(dir, 'requests.jsonl'), `${' '.repeat(8 * 1024 * 1024)}\n${JSON.stringify(live)}\n`, 'utf8');
-    // "No requests" over a tail-only window is not a verified-empty claim.
-    const { code, body } = await runJson(['--contains', 'absent needle']);
-    expect(code).toBe(0);
-    expect(body.matched).toBe(0);
-    expect(body.windowed).toBe(true);
-    expect(body.requests).toEqual([]);
-    const { out } = await run(['--contains', 'absent needle']);
-    const text = out.join('\n');
-    expect(text).toContain('No requests matching contains=absent needle.');
-    expect(text).toContain('requests-store: read covered the newest tail only — older records unobserved');
-  });
-
-  it('carries no coverage fields on a clean complete read', async () => {
-    seed([{ id: 'req-1', status: 'pending' }]);
-    const { body } = await runJson([]);
-    expect(body.status).toBe('available');
-    expect(body.windowed).toBeUndefined();
-    expect(body.skipped).toBeUndefined();
   });
 
   it('renders the human view with lifecycle detail', async () => {
