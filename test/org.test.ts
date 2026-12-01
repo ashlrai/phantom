@@ -493,6 +493,51 @@ describe('cmdOrg', () => {
     vi.unstubAllEnvs();
   });
 
+  it('plan text names each budgeted lane\'s assignable share and what produced it', async () => {
+    const home = tmp(); vi.stubEnv('ASHLR_HOME', home); vi.stubEnv('HOME', home);
+    const logs: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((s) => { logs.push(String(s)); });
+    // A two-lane org: claude draws on the claude-max pool (telemetry below),
+    // build declares no pool so its usage can only ever read as unknown.
+    const orgFile = join(home, 'org.toml');
+    writeFileSync(orgFile, [
+      'version = 1', 'leader = "founder"', '',
+      '[[members]]', 'id = "founder"', 'name = "Founder"', 'role = "founder"',
+      'machines = [{ id = "mac1" }]',
+      'contributions = [',
+      '  { lane = "claude", share = 100, pool = "claude-max" },',
+      '  { lane = "build", share = 50 },',
+      ']',
+      'agents = [',
+      '  { id = "a-claude", lane = "claude", machine = "mac1", roles = ["implementer"] },',
+      '  { id = "a-build", lane = "build", machine = "mac1", roles = ["implementer"] },',
+      ']',
+    ].join('\n'));
+    // Opt the machine into both lanes so each lands in budgets, not held.
+    expect(await cmdOrg(['join', '--file', orgFile, '--member', 'founder', '--machine', 'mac1',
+      '--lane', 'claude', '--lane', 'build', '--json'])).toBe(0);
+    logs.pop();
+    // claude-max reports 40% used with a reset two hours out; build has no pool
+    // reading at all, so its budget must read as the conservative unknown.
+    const now = Date.now();
+    writeFileSync(join(home, 'fleet.json'), JSON.stringify({ readings: { 'claude-max': {
+      pool: 'claude-max', source: 'claude-max-reader', fetchedAt: new Date(now - 60_000).toISOString(),
+      pctUsed: 40, resetAt: new Date(now + 2 * 3_600_000).toISOString() } } }), { mode: 0o600 });
+    const jobs = join(home, 'jobs.json');
+    writeFileSync(jobs, '[{"id":"J1","priority":5,"costPct":2}]\n');
+    expect(await cmdOrg(['plan', '--file', orgFile, '--queue', jobs])).toBe(0);
+    const text = logs.pop()!;
+    // claude: 60% headroom (100 - 40 used) × share 100 → 60% assignable, usage known.
+    expect(text).toContain('budget founder/claude: 60% assignable (60% headroom on claude-max × share 100, resets in 2h)');
+    // build: no pool reading → conservative 25% headroom × share 50 → 12.5%.
+    expect(text).toContain('budget founder/build: 12.5% assignable (usage unknown — conservative headroom assumed × share 50)');
+    // --json keeps the bare budgets projection; the text lines never leak into it.
+    expect(await cmdOrg(['plan', '--file', orgFile, '--queue', jobs, '--json'])).toBe(0);
+    const plan = JSON.parse(logs.pop()!);
+    expect(plan.budgets.map((b: { lane: string }) => b.lane).sort()).toEqual(['build', 'claude']);
+    vi.unstubAllEnvs();
+  });
+
   it('join reports the lanes a re-join dropped, in JSON and text', async () => {
     const home = tmp(); vi.stubEnv('ASHLR_HOME', home); vi.stubEnv('HOME', home);
     const logs: string[] = [];

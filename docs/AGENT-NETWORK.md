@@ -456,6 +456,11 @@ are refused. Spending stays with each member; nothing here changes billing.
   add `agents` entries to org.toml), or no contributed budget left. Text output also lists each held lane
   (`held <member>/<lane>: <reason>`) with the `phm org join` command that opts it
   in on that member's machine, so a member can see why a contribution is unused.
+  Before the assignments it also prints one `budget <member>/<lane>` line per
+  budgeted lane naming its assignable share and what produced it — real pool
+  headroom, share and reset window when usage is known, or the conservative
+  unknown-usage assumption when it is not — so a leader can tell a
+  telemetry-backed split from a guess before reading the assignments.
   When the queue holds no jobs — no `--queue` file given, or one that parses to
   an empty list — the text output says so and names the `--queue <jobs.json>`
   snapshot shape, so `0 assigned` reads as "nothing to plan" rather than a
