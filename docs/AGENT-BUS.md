@@ -1854,7 +1854,8 @@ citation (never a fencing token), the classifier's `missing` evidence
 list, the `blockedOn` dependency a BLOCKED reply named and the `roles`
 that matched; the first 20 involving pending items show newest
 `receivedAt` first with `matched` the true total inside the board's own
-bounded newest-`WORK_BOARD_MAX_LIMIT` request scan and `truncated`
+bounded newest-`WORK_BOARD_MAX_LIMIT` scan of the filtered request set
+and `truncated`
 marking either cap cutting more — never an invented total. The section
 echoes the board read's `claims`/`coordination` sub-read states —
 `unavailable` means owner evidence is unknown, never an empty verified
@@ -1872,8 +1873,16 @@ verdict every other section applies — a request naming no provable
 `to` never listing — `from`/`excludeFrom` match the
 request's `from` label (an item naming no provable `from` never lists
 under either), `id` keeps the request whose envelope id equals the
-value, and `priority`/`bodyKind`/`result`/`thread` leave the section
-whole. An item may also appear under `next`, `handoffs`, `inbox` or the
+value, and `priority`/`bodyKind`/`result` keep requests whose envelope
+reports that band, body discriminator or `work.result` outcome — the
+same own-field rules `phm fleet work-board --priority`/`--body-kind`/
+`--result` apply. Every one of those filters reaches the board read
+itself, so its newest-`WORK_BOARD_MAX_LIMIT` window is drawn from the
+filtered set — a matching request crowded out of the unfiltered top-100
+by newer non-matching rows still lists, the same filtered read the
+fleet board's own flags serve — while `thread` leaves the section
+whole, the board read exposing no v2 thread-label filter. An item may
+also appear under `next`, `handoffs`, `inbox` or the
 thread sections with its raw envelope view — this section adds the
 ownership/verification classification those projections do not compute,
 the same split the unified inbox keeps between its `bus` and
@@ -2143,8 +2152,11 @@ referents never match — the wakes read's own rule), and claims keep
 only message claims whose resolved leased envelope reports that band —
 a claim with no resolved message, a scope-key claim or an
 unresolvable/unreadable lease names no provable band and never lists,
-the same "unknown stays out" rule `--job` applies. Feed jobs,
-announced jobs, the three thread sections, board rows, `workBoard` items, `channels`,
+the same "unknown stays out" rule `--job` applies, and work-board
+requests keep those whose envelope reports that band — the same
+`envelope.priority` equality the board read's own `--priority` applies
+inside its bounded scan. Feed jobs,
+announced jobs, the three thread sections, board rows, `channels`,
 `sessions`, `coordination`, `claimDrift` and
 `seats` carry no per-item band in their projections and stay
 unfiltered; every count stays the filtered total, the result echoes
@@ -2393,8 +2405,10 @@ keep the feed jobs citing a retained receipt of that kind — every
 job cites its `work.post` announcement so `work.post` keeps them
 all, `work.status` keeps jobs a status receipt has moved,
 `work.result` keeps jobs a result receipt cites, and any other
-kind is an honest empty match — while `board`, `workBoard` items —
-the board projection retains no envelope body — `channels`,
+kind is an honest empty match — work-board requests keep those whose
+body reports that kind, the same `busBodyKind` own-field match the
+board read's own `--body-kind` applies inside its bounded scan —
+while `board`, `channels`,
 `sessions`, `coordination`, `claimDrift` and `seats` carry no
 per-item retained
 body and stay
@@ -2421,8 +2435,12 @@ result filter — a thread survives when at least one member message is a
 `work.result` receipt reporting that outcome, the same whole-thread
 member match `agents conversations --result` applies — dead letters
 report honestly empty, a transport envelope's protocol-v1 bus body
-never being a `work.result` — while `board`, `workBoard` items — the
-board projection exposes no wire result outcome — `channels`, `sessions`, `coordination`, `claimDrift` and `seats` carry no per-item
+never being a `work.result` — work-board requests keep those whose
+body is a `work.result` reporting it, the same `busBodyResultOutcome`
+own-field match the board read's own `--result` applies inside its
+bounded scan (the item's own `result` field stays the classifier's
+verified-proof or blocked-dependency evidence, never a wire outcome
+citation) — while `board`, `channels`, `sessions`, `coordination`, `claimDrift` and `seats` carry no per-item
 result evidence
 the digest can
 prove and stay unfiltered; an outcome nothing

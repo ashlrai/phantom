@@ -4415,7 +4415,8 @@ the agent's own channel posts); `sent` — the request's `from` is the
 agent under the same `conversationScope` identity scope the thread
 sections use; `owner` — the claim owner bound to the receipt denotes the
 agent under that scope. An item matching no role never lists. The read
-is the board's own bounded newest-`WORK_BOARD_MAX_LIMIT` request scan:
+is the board's own bounded newest-`WORK_BOARD_MAX_LIMIT` scan of the
+filtered request set:
 `matched` counts involving pending items inside that read before the
 display cap (`WORK_MINE_WORK_BOARD_MAX`, newest `receivedAt` first) and
 `truncated` marks the board's own cap or the display cap cutting more —
@@ -4448,9 +4449,16 @@ other section applies — room-agnostic, composing with `channel` into one
 room AND topic, no provable `to` never listing — `from`/`excludeFrom`
 match the request's `from` label under `agentRefAddressMatcher` (an item
 naming no provable `from` never lists under either), `id` keeps the
-request whose envelope id equals the value, and `priority`/`bodyKind`/
-`result`/`thread` leave the section whole — the board projection carries
-no per-item band, body kind, wire result outcome or thread label. An item may also appear under
+request whose envelope id equals the value, `with` keeps the exchange
+the agent and one peer name, and `priority`/`bodyKind`/`result` keep
+requests whose envelope reports that band, body discriminator or
+`work.result` outcome — the same own-field rules `phm fleet
+work-board --priority`/`--body-kind`/`--result` apply — every one of
+those filters reaching the board read itself so its window is drawn
+from the filtered set (a matching request crowded out of the
+unfiltered top-100 by newer non-matching rows still lists) — while
+`thread` leaves the section whole, the board read exposing no v2
+thread-label filter. An item may also appear under
 `next`, `handoffs`, `inbox` or the thread sections with its raw envelope
 view — this section adds the ownership/verification classification those
 projections do not compute, the same split the unified inbox keeps
@@ -4749,11 +4757,13 @@ message claims whose resolved leased envelope reports that band
 (`claim.message.status === 'resolved'` and `message.priority` equal) —
 a claim with no resolved message, a scope-key claim or an
 unresolvable/unreadable lease names no provable band and never lists,
-the same "unknown stays out" rule the `job` filter applies.
+the same "unknown stays out" rule the `job` filter applies, and
+`workBoard` keeps requests whose envelope reports that band — the same
+`envelope.priority` equality the board read's own `--priority` applies
+inside its bounded scan.
 `jobs`/`announced` (feed jobs carry no wire band in the projection),
 `threads`/`awaiting`/`blocked` (a thread mixes bands), `board` (board
-rows carry no per-item band), `workBoard` (board items carry no wire
-band), `channels`, `sessions`, `coordination`
+rows carry no per-item band), `channels`, `sessions`, `coordination`
 and `seats` stay
 unfiltered —
 registry context and band-less projections, like `channels` under every
@@ -4919,8 +4929,10 @@ jobs citing at least one retained receipt of that kind — the feed fixes
 each citation slot's kind, so `work.post` keeps every job (each cites
 its announcement), `work.status` keeps jobs a status receipt has moved
 (`statusId` non-null), `work.result` keeps jobs a result receipt cites,
-and any other kind is an honest empty match. `board`, `workBoard`
-items — the board projection retains no envelope body — `channels`,
+and any other kind is an honest empty match. `workBoard` keeps requests
+whose body the `busBodyKind` rule accepts — the same own-field match
+the board read's own `--body-kind` applies inside its bounded scan —
+while `board`, `channels`,
 `sessions`, `coordination` and `seats` carry no per-item retained body
 in their
 projections — board
@@ -4957,8 +4969,13 @@ out" rule `priority` applies) — `inbox` passes it to `readAgentInbox`'s
 member message that is a `work.result` receipt reporting that outcome,
 the same whole-thread member match `agents conversations --result`
 applies — `deadLetters` report honestly empty, a transport envelope's
-protocol-v1 bus body never being a `work.result` — while `board`, `workBoard` items — the board
-projection exposes no wire result outcome — `channels`, `sessions`, `coordination` and
+protocol-v1 bus body never being a `work.result` — while `workBoard`
+keeps requests whose body is a `work.result` reporting it, the same
+`busBodyResultOutcome` own-field match the board read's own `--result`
+applies inside its bounded scan (the item's own `result` field stays
+the classifier's verified-proof or blocked-dependency evidence, never
+a wire outcome citation), and `board`, `channels`, `sessions`,
+`coordination` and
 `seats`
 carry no per-item result evidence the digest can prove — board post
 bodies are `{threadId, text}` records, session checkpoints keep no

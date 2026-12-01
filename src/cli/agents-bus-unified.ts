@@ -619,8 +619,10 @@ never match), deadLetters keep reports on letter envelopes of that band
 (a letter carrying no provable band never lists), and claims keep only
 message claims whose resolved leased
 envelope reports that band — a claim naming no provable band never lists;
-feed jobs, announced jobs, the thread sections, board rows, work-board
-items, channels,
+work-board requests keep those whose envelope reports that band — the
+same envelope.priority equality the board read's own --priority applies
+inside its bounded scan — while feed jobs, announced jobs, the thread
+sections, board rows, channels,
 sessions, coordination and
 seats carry no per-item band and stay unfiltered, and every count stays
 the filtered total. --channel on work mine keeps only pending items
@@ -747,10 +749,11 @@ mail's protocol-v1 body would report — jobs and announced keep
 the feed jobs citing a retained receipt of that kind — every job cites
 its work.post announcement so work.post keeps them all, work.status keeps
 jobs a status receipt has moved, work.result keeps jobs a result receipt
-cites, and any other kind is an honest empty match — while board,
-channels, sessions, coordination, work-board items — the board
-projection retains no body — and seats carry no per-item retained
-body and stay
+cites, and any other kind is an honest empty match — work-board requests
+keep those whose body reports that kind, the same busBodyKind own-field
+match the board read's own --body-kind applies inside its bounded scan —
+while board, channels, sessions, coordination and seats carry no
+per-item retained body and stay
 whole; a kind
 nothing on the bus carries is an honest empty match and every count stays
 the filtered total. --result on work mine keeps only pending items tied to
@@ -769,9 +772,12 @@ result filter — a thread survives when a member message is a work.result
 reporting that outcome, the same whole-thread member match agents
 conversations --result applies — deadLetters report honestly empty, a
 transport envelope's protocol-v1 bus body never being a work.result —
-while board, channels, sessions,
-coordination, work-board items — the board projection exposes no wire
-result outcome — and
+work-board requests keep those whose body is a work.result reporting it,
+the same busBodyResultOutcome own-field match the board read's own
+--result applies inside its bounded scan (the item's own result field
+stays the classifier's verified-proof or blocked-dependency evidence,
+never a wire outcome citation) — while board, channels, sessions,
+coordination and
 seats carry no
 per-item result evidence the digest can prove and stay unfiltered; an
 outcome nothing on
