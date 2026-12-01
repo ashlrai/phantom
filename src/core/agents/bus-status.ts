@@ -702,7 +702,16 @@ export function readUnifiedBusStatus(options: UnifiedBusStatusOptions = {}): Uni
   const now = options.now ?? Date.now;
   const asOf = new Date(now()).toISOString();
 
-  const store = inspectBusInbox({ root: options.root, now });
+  // The tolerant inspection every sibling store probe already runs: one
+  // damaged retained row is skipped and counted in `skipped` instead of
+  // blanking the whole section `unavailable` while `deadLetters`,
+  // `peerInbox`, `feed` and the work-mine sections report `ok` with their
+  // own skipped counts over the same store. `retainedCount` still names
+  // every retained row entry and `liveCount + expiredCount + skipped`
+  // accounts for all of them; a damaged file header or unsafe path still
+  // reads `unavailable` with null counts. Writers and the channel-health
+  // probe keep the strict read — appends genuinely fail closed on damage.
+  const store = inspectBusInbox({ root: options.root, now, tolerant: true });
 
   let registry: UnifiedBusStatus['registry'];
   try {

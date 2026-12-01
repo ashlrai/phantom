@@ -11,7 +11,7 @@ import { readBusDeadLetters } from '../src/core/agents/bus-dead-letters.js';
 import { announceWork, sendDirectMessage, sendWakeRequest, type UnifiedBusOptions } from '../src/core/agents/bus-unified.js';
 import { writeOwnerChatReceipts, type OwnerChatReceipt } from '../src/core/agents/chat-owner-receipts.js';
 import { acquireCoordination, releaseLiveClaimByOwner } from '../src/core/agents/claim-store.js';
-import { appendBusInbox, listBusInboxAfter, BUS_INBOX_MAX_MESSAGES } from '../src/core/fleet/bus-inbox.js';
+import { appendBusInbox, inspectBusInbox, listBusInboxAfter, BUS_INBOX_MAX_MESSAGES } from '../src/core/fleet/bus-inbox.js';
 import { BusBoard } from '../src/core/fleet/bus-board.js';
 import { createBusMailbox } from '../src/core/fleet/bus-mailbox.js';
 import { SharedStore } from '../src/core/fleet/shared-store.js';
@@ -138,6 +138,41 @@ describe('readUnifiedBusStatus', () => {
     expect(status.feed).toEqual({ status: 'ok', jobs: 1 });
     expect(status.mailbox).toEqual({ source: 'missing', pending: 0 });
     expect(status.ownerChat).toEqual({ source: 'missing', receipts: 0 });
+  });
+
+  it('keeps the store section readable with skipped coverage on one damaged row, matching its siblings', () => {
+    const options = setup();
+    const envelope = (id: string): BusEnvelope => ({ id, from: 'agent:nova', to: 'agent:atlas',
+      priority: 'P2', ttl: 120_000, body: { kind: 'note', text: `fake ${id}` } });
+    for (const id of ['s-1', 's-2', 's-3']) {
+      expect(appendBusInbox(envelope(id), { root: options.root, now: options.now }).status).toBe('posted');
+    }
+    // Damage one retained row the way bus-inbox-oct31c does: the strict
+    // inspection every writer runs still fails closed on this store.
+    const file = join(options.root!, 'bus-inbox', 'messages.json');
+    const snapshot = JSON.parse(readFileSync(file, 'utf8'));
+    snapshot.rows[1].envelope = {};
+    writeFileSync(file, JSON.stringify(snapshot));
+    expect(inspectBusInbox({ root: options.root, now: options.now }))
+      .toMatchObject({ source: 'unavailable', skipped: null });
+
+    const status = readUnifiedBusStatus(options);
+    // The probe's tolerant read verifies the two surviving rows, keeps the
+    // real retained total and counts the skip — the same coverage the
+    // deadLetters sibling reports over the same store, never a contradictory
+    // unavailable-with-null-counts beside ok-with-skipped sections.
+    expect(status.store).toMatchObject({ source: 'available', retainedCount: 3,
+      liveCount: 2, expiredCount: 0, skipped: 1 });
+    expect(status.store.retainedBytes).toBeGreaterThan(0);
+    expect(status.deadLetters).toMatchObject({ source: 'available', skipped: 1 });
+    // Channel health still tracks the strict write-path verdict: appends
+    // genuinely fail closed on the damaged store, so bus/handoff stay down.
+    expect(status.channels.adapters!.find(row => row.id === 'bus'))
+      .toEqual({ id: 'bus', adapterRegistered: true, healthy: false });
+    // A damaged file header — not a damaged row — still blanks the section.
+    writeFileSync(file, '{not json', { mode: 0o600 });
+    expect(readUnifiedBusStatus(options).store)
+      .toMatchObject({ source: 'unavailable', retainedCount: null, skipped: null });
   });
 
   it('keeps an unreadable registry unknown while the rest of the bus stays readable', () => {

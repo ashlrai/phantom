@@ -24,10 +24,10 @@ const probe = (over: Partial<UnifiedBusStatus> = {}): UnifiedBusStatus => ({
   asOf: '2026-01-01T00:00:00.000Z',
   store: {
     source: 'available', retainedCount: 3, retainedBytes: 512,
-    maxMessages: 1000, maxBytes: 1_048_576, liveCount: 2, expiredCount: 1,
+    maxMessages: 1000, maxBytes: 1_048_576, liveCount: 2, expiredCount: 1, skipped: 0,
   },
   registry: { source: 'available', identities: 4, channels: 2 },
-  wakes: { state: 'ok', hints: 1, truncated: false },
+  wakes: { state: 'ok', hints: 1, truncated: false, skipped: 0 },
   hoplog: { state: 'ok', bytes: 256, hops: 2, skippedRows: 0, truncated: false },
   coordination: { source: 'available', liveClaims: 2, statuses: 5 },
   workClaims: { source: 'available', claims: 3 },
@@ -122,7 +122,7 @@ describe('fleet_bus_status reader', () => {
   it('passes degraded sections through untouched — unknown stays unknown, never zero', async () => {
     const degraded = probe({
       store: { source: 'unavailable', retainedCount: null, retainedBytes: null,
-        maxMessages: 1000, maxBytes: 1_048_576, liveCount: null, expiredCount: null },
+        maxMessages: 1000, maxBytes: 1_048_576, liveCount: null, expiredCount: null, skipped: null },
       registry: { source: 'unavailable', identities: null, channels: null },
       claimDrift: { state: 'UNKNOWN', matched: null, busOnly: null, coordOnly: null, ownerMismatch: null },
       feed: { status: 'unavailable', jobs: null },

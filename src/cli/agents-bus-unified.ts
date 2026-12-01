@@ -1247,7 +1247,8 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
       const statusLines = [
         `store ${result.store.source} retained=${result.store.retainedCount ?? unknown}/${result.store.maxMessages} ` +
           `bytes=${result.store.retainedBytes ?? unknown}/${result.store.maxBytes} ` +
-          `live=${result.store.liveCount ?? unknown} expired=${result.store.expiredCount ?? unknown}`,
+          `live=${result.store.liveCount ?? unknown} expired=${result.store.expiredCount ?? unknown} ` +
+          `skipped=${result.store.skipped ?? unknown}`,
         `registry ${result.registry.source} identities=${result.registry.identities ?? unknown} channels=${result.registry.channels ?? unknown}`,
         `wakes ${result.wakes.state} hints=${result.wakes.hints ?? unknown} skipped=${result.wakes.skipped ?? unknown} truncated=${result.wakes.truncated ?? unknown}`,
         `hoplog ${result.hoplog.state} bytes=${result.hoplog.bytes ?? unknown} ` +

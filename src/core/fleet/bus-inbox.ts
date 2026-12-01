@@ -22,6 +22,12 @@ const ORDINARY_CAPACITY_SHARE = 0.9;
 export const BUS_INBOX_MAX_READ = 100;
 export interface BusInboxOptions { root?: string; now?: () => number; reservedHeadroom?: boolean }
 export interface BusInboxReadOptions extends BusInboxOptions { includeOriginalEnvelope?: boolean }
+export interface BusInboxInspectOptions extends BusInboxOptions {
+  /** Read-view tolerance: skip and count a damaged retained row instead of
+   * failing the whole inspection — the same rule `scanBusInbox` applies.
+   * Writers, claim lookups and transport polls keep the strict default. */
+  tolerant?: boolean;
+}
 export interface BusInboxReceipt {
   cursor: number;
   receivedAt: number;
@@ -36,6 +42,14 @@ export interface BusInboxInspection {
   maxBytes: number;
   liveCount: number | null;
   expiredCount: number | null;
+  /** Retained rows the read could not verify — the same damaged-row
+   * coverage `scanBusInbox` counts. A strict read proves 0 by never
+   * reporting `available` over damage, a tolerant read reports the real
+   * count, a verified-missing store holds none, and an unreadable store
+   * leaves the count unknown (null). `retainedCount` still names every
+   * retained row entry — verified live, verified expired or damaged — so
+   * `liveCount + expiredCount + skipped` accounts for all of them. */
+  skipped: number | null;
 }
 type Failure = { status: 'invalid' | 'unavailable' | 'retryable' | 'full' | 'conflict' };
 export type BusInboxPost = Failure | { status: 'posted' | 'duplicate'; id: string; cursor: number };
@@ -164,18 +178,22 @@ export function scanBusInbox(options: BusInboxOptions = {}): BusInboxScan {
 }
 
 /** Observe retained capacity without creating or changing the store. Counts are
- * unknown for missing/unavailable stores; an invalid clock only hides TTL counts. */
-export function inspectBusInbox(options: BusInboxOptions = {}): BusInboxInspection {
+ * unknown for missing/unavailable stores; an invalid clock only hides TTL counts.
+ * Strict by default — one damaged row makes the whole store `unavailable`, the
+ * same fail-closed rule writers apply; `tolerant` reads skip and count damaged
+ * rows in `skipped` instead, the read-view rule every sibling bus scan uses. */
+export function inspectBusInbox(options: BusInboxInspectOptions = {}): BusInboxInspection {
   const unknown: BusInboxInspection = {
     source: 'unavailable', retainedCount: null, retainedBytes: null,
     maxMessages: BUS_INBOX_MAX_MESSAGES, maxBytes: BUS_INBOX_MAX_BYTES,
-    liveCount: null, expiredCount: null,
+    liveCount: null, expiredCount: null, skipped: null,
   };
   try {
-    const snapshot = loadSnapshot(rootPath(options));
-    if (snapshot.source === 'missing') return { ...unknown, source: 'missing' };
+    const snapshot = loadSnapshot(rootPath(options), options.tolerant === true);
+    if (snapshot.source === 'missing') return { ...unknown, source: 'missing', skipped: 0 };
     const result: BusInboxInspection = {
-      ...unknown, source: 'available', retainedCount: snapshot.rows.length, retainedBytes: snapshot.bytes,
+      ...unknown, source: 'available', retainedCount: snapshot.rows.length + snapshot.skipped,
+      retainedBytes: snapshot.bytes, skipped: snapshot.skipped,
     };
     let now: number;
     try { now = (options.now ?? Date.now)(); } catch { return result; }

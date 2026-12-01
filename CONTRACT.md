@@ -5886,7 +5886,15 @@ log. The flag is available only on inbox reads.
 
 `src/core/agents/bus-status.ts`: `readUnifiedBusStatus(options?)` composes one
 read-only probe over the twenty-one dependencies the unified verbs touch — the
-message store (`inspectBusInbox` pass-through), the identity registry (counts,
+message store (the tolerant `inspectBusInbox` read every sibling probe
+shares — one damaged retained row is skipped and counted in `skipped`
+rather than failing the whole section `unavailable` while `deadLetters`,
+`peerInbox`, `feed` and the work-mine sections report their own skipped
+coverage over the same store; `retainedCount` names every retained row
+entry so `liveCount + expiredCount + skipped` accounts for all of them,
+and a damaged file header or unsafe path still reads `unavailable` with
+null counts; writers and the channel-health probe keep the strict read),
+the identity registry (counts,
 null when unreadable), the wake queue (`state`, the observed hint count
 before the row cap — 0 on a verified-missing queue, null when unreadable —
 plus `truncated` for queue-tail or cap cuts and `skipped` for the damaged
