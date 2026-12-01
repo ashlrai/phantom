@@ -3377,20 +3377,12 @@ export async function analyzeCiBaseline(repo: string, gh: CloudGh = defaultCiGh)
       freshness.push({ pr: pr.number, head: pr.headRefOid, state: 'unknown', reason: 'missing-or-capped-runs' });
       continue;
     }
-    // Advisory workflows whose pull_request checkout can never prove the
-    // head are not head-check evidence: their unverifiable logs could only
-    // read unknown and their frozen head_sha could only read stale, so
-    // they are dropped before dedup and the head comparison. A branch
-    // left with no check runs reads the same unknown as a missing list.
-    const namedRuns = runs.filter(r => !NON_CHECK_PR_WORKFLOWS.has(workflowBaseName(r.path)));
-    if (namedRuns.length === 0) {
-      freshness.push({ pr: pr.number, head: pr.headRefOid, state: 'unknown', reason: 'missing-or-capped-runs' });
-      continue;
-    }
     // Advisory and shadow workflows that cannot prove the head are not
-    // check evidence: they neither verify nor stale the PR. A branch left
-    // with only those runs has no head-verifiable check.
-    const checkRuns = namedRuns.filter(run => prRunIsHeadEvidence(run));
+    // check evidence: they neither verify nor stale the PR. perf-budget
+    // and install-smoke are excluded on every event; their schedule and
+    // dispatch runs still count as master evidence. A branch left with
+    // only those runs has no head-verifiable check.
+    const checkRuns = runs.filter(run => prRunIsHeadEvidence(run) && !NON_CHECK_PR_WORKFLOWS.has(workflowBaseName(run.path)));
     if (checkRuns.length === 0) {
       freshness.push({ pr: pr.number, head: pr.headRefOid, state: 'unknown', reason: 'no-head-verifiable-runs' });
       continue;
