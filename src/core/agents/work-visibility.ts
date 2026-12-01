@@ -42,6 +42,11 @@ export interface ContextBrief {
   lane: string;
   bytes: number;
   truncated: boolean;
+  /** Coverage of the coordination read behind `working`: 'missing' is a
+   * verified-empty claims table, 'available' a proven read, 'unavailable'
+   * means live holds are unknown and `working` lists nothing provable —
+   * never a verified-empty set. */
+  claimsSource: 'missing' | 'available' | 'unavailable';
   working: Array<{ claimId: string; lane: string; repo: string | null; pr: number | null; branch: string | null; started: string | null; key: string }>;
   openPrs: Array<{ repo: string; number: number; createdAt: string }>;
   bottlenecks: Array<{ id: string; metric: string; value: number | null }>;
@@ -339,7 +344,12 @@ export interface BriefParts {
   nowMs: number;
   lane: string;
   world: WorldModel;
-  claims: readonly CoordinationView[];
+  /** The coordination read behind `working` — pass the `listCoordination`
+   * result so the brief can report whether the claim set is proven. */
+  claims: {
+    source: 'missing' | 'available' | 'unavailable';
+    claims: readonly CoordinationView[];
+  };
   pulls: readonly OpenWorkPull[];
   bottlenecks?: readonly BriefBottleneck[];
 }
@@ -359,7 +369,7 @@ function pacingFor(world: WorldModel, lane: string): ContextBrief['pacing'] {
 
 /** Compact brief. The JSON is at most BRIEF_MAX_BYTES. */
 export function buildContextBrief(input: BriefParts): ContextBrief {
-  const working = input.claims.filter((row) => row.live).map((row) => ({
+  const working = input.claims.claims.filter((row) => row.live).map((row) => ({
     claimId: row.sourceId,
     lane: row.owner,
     repo: repoOf(row.key, row),
@@ -381,6 +391,7 @@ export function buildContextBrief(input: BriefParts): ContextBrief {
       lane: input.lane,
       bytes: 0,
       truncated,
+      claimsSource: input.claims.source,
       working,
       openPrs,
       bottlenecks,

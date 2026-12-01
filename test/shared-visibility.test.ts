@@ -18,6 +18,7 @@ vi.mock('../src/core/world/read.js', async (importOriginal) => {
 
 const NOW = Date.parse('2026-11-09T12:00:00.000Z');
 const roots: string[] = [];
+const noCoordination = () => ({ source: 'available' as const, claims: [], statuses: [] });
 afterEach(() => { roots.splice(0).forEach((root) => rmSync(root, { recursive: true, force: true })); });
 
 function world() {
@@ -44,12 +45,13 @@ describe('shared visibility', () => {
       repo: 'ashlrai/phantom', number: index + 1, state: 'open' as const, createdAt: new Date(NOW).toISOString(),
     }));
     const brief = buildContextBrief({
-      nowMs: NOW, lane: 'claude', world: world(), claims, pulls,
+      nowMs: NOW, lane: 'claude', world: world(), claims: { source: 'available', claims }, pulls,
       bottlenecks: [{ id: 'ci', metric: 'daily_ttg_s', value: 90 }],
     });
     const json = JSON.stringify(brief);
     expect(Buffer.byteLength(json)).toBeLessThanOrEqual(BRIEF_MAX_BYTES);
     expect(brief.bytes).toBe(Buffer.byteLength(json));
+    expect(brief.claimsSource).toBe('available');
     expect(brief.pacing).toMatchObject({ lane: 'claude-max', pacePerHour: 2, requiredPacePerHour: 3, runwayHours: 8 });
     expect(brief.working.length).toBeGreaterThan(0);
     expect(brief.openPrs.length).toBeGreaterThan(0);
@@ -58,6 +60,31 @@ describe('shared visibility', () => {
     expect(brief.bottlenecks).toEqual([{ id: 'ci', metric: 'daily_ttg_s', value: 90 }]);
     expect(brief.blindSpots.length).toBeGreaterThan(0);
     expect(json).not.toContain('token');
+  });
+
+  it('reports an unreadable coordination store as unknown claims coverage, never verified-empty', async () => {
+    // 'unavailable' means the claims table could not be proven: the brief must
+    // carry that verdict instead of letting working: [] read as "nobody holds
+    // anything".
+    const brief = buildContextBrief({
+      nowMs: NOW, lane: 'claude', world: world(), pulls: [],
+      claims: { source: 'unavailable', claims: [] },
+    });
+    expect(brief.claimsSource).toBe('unavailable');
+    expect(brief.working).toEqual([]);
+
+    const lines: string[] = [];
+    const log = console.log;
+    console.log = (line?: unknown) => { lines.push(String(line)); };
+    try {
+      expect(await cmdAgentContext(['--for-agent', 'claude', '--json'], {
+        readWorld: async () => world(),
+        claims: () => ({ source: 'unavailable', claims: [], statuses: [] }),
+      })).toBe(0);
+    } finally { console.log = log; }
+    const cliBrief = JSON.parse(lines[0]!) as { claimsSource: string; working: unknown[] };
+    expect(cliBrief.claimsSource).toBe('unavailable');
+    expect(cliBrief.working).toEqual([]);
   });
 
   it('refuses a second claim and an open pull, then releases on merge', () => {
@@ -244,10 +271,10 @@ describe('shared visibility', () => {
       expect(await cmdWorkClaim(['acquire', 'queue:pulls-job', '--lane', 'claude', '--pulls', emptyFile, '--root', store, '--json'])).toBe(0);
       // The brief fails the same way rather than reporting openPrs: [] on unproven coverage.
       expect(await cmdAgentContext(['--for-agent', 'claude', '--pulls', missing, '--json'], {
-        readWorld: async () => world(), claims: () => [],
+        readWorld: async () => world(), claims: noCoordination,
       })).toBe(1);
       expect(await cmdAgentContext(['--for-agent', 'claude', '--pulls', pullsFile, '--json'], {
-        readWorld: async () => world(), claims: () => [],
+        readWorld: async () => world(), claims: noCoordination,
       })).toBe(0);
     } finally { console.log = log; }
 
@@ -287,7 +314,7 @@ describe('shared visibility', () => {
     console.log = (line?: unknown) => { lines.push(String(line)); };
     try {
       expect(await cmdWorkClaim(['acquire', 'queue:mcp-job', '--lane', 'cursor', '--json'])).toBe(0);
-      expect(await cmdAgentContext(['--for-agent', 'cursor', '--json'], { readWorld: async () => world(), claims: () => listCoordination().claims })).toBe(0);
+      expect(await cmdAgentContext(['--for-agent', 'cursor', '--json'], { readWorld: async () => world(), claims: () => listCoordination() })).toBe(0);
     } finally { console.log = log; }
     const claim = JSON.parse(lines[0]!) as { status: string };
     const brief = JSON.parse(lines[1]!) as { schema: string; lane: string; bytes: number };
@@ -316,7 +343,7 @@ describe('shared visibility', () => {
     try {
       expect(await cmdAgentContext(['--for-agent', 'claude', '--json'], {
         readWorld: async () => ({ ...world(), views: { observe: { bottlenecks: { top: [row] } } } }),
-        claims: () => [],
+        claims: noCoordination,
       })).toBe(0);
     } finally { console.log = log; }
     const cliBrief = JSON.parse(lines[0]!) as { bottlenecks: unknown[] };

@@ -43,7 +43,7 @@ async function pullsArg(args: string[]): Promise<OpenWorkPullsRead | { status: '
 
 export async function cmdAgentContext(args: string[], deps: {
   readWorld?: () => Promise<{ generatedAt: string; blindSpots: import('../core/world/types.js').WorldModel['blindSpots']; sensors: import('../core/world/types.js').WorldModel['sensors']; views?: { observe: { bottlenecks: { top: { id: string; metric: string; value: number | null }[] } } } }>;
-  claims?: () => ReturnType<typeof listCoordination>['claims'];
+  claims?: () => ReturnType<typeof listCoordination>;
 } = {}): Promise<number> {
   const json = args.includes('--json');
   const lane = flag(args, '--for-agent');
@@ -61,7 +61,7 @@ export async function cmdAgentContext(args: string[], deps: {
     return 1;
   }
   const model = await (deps.readWorld ?? (() => readWorldModel({ force: args.includes('--refresh') })))();
-  const claims = (deps.claims ?? (() => listCoordination().claims))();
+  const claims = (deps.claims ?? listCoordination)();
   const brief = buildContextBrief({
     nowMs: Date.parse(model.generatedAt) || Date.now(),
     lane,

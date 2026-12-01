@@ -584,11 +584,12 @@ const TOOLS: NativeToolImpl[] = [
     handler: async (args) => {
       const model = await (await import('./world/read.js')).readWorldModel();
       const { buildContextBrief, worldBriefBottlenecks } = await import('./agents/work-visibility.js');
+      const claims = (await import('./agents/claim-store.js')).listCoordination();
       return buildContextBrief({
         nowMs: Date.now(),
         lane: String(args['lane'] ?? ''),
         world: model,
-        claims: (await import('./agents/claim-store.js')).listCoordination().claims,
+        claims,
         pulls: [],
         bottlenecks: worldBriefBottlenecks(model),
       });
