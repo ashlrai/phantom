@@ -330,7 +330,13 @@ export interface BusClaimsJobMatch {
  * feed read serves both, so `feed` reports its state whenever either was
  * requested, and a feed that cannot complete while claims remain listed
  * answers `unavailable` — the job's declared scope, and so the filtered
- * list, stays unknown rather than guessed. With `limit`, the list keeps
+ * list, stays unknown rather than guessed. Whenever that feed read ran far
+ * enough to prove its scan coverage the result also carries `feedSkipped`,
+ * the tolerant scan's verified damaged-row count (0 on a clean or
+ * verified-missing store) — a `job`/`jobs` resolution decided on partial
+ * coverage, where a skipped `work.post`/`work.status` could have changed
+ * the answer, says how complete its verdict was; a feed that never scanned
+ * leaves it absent, never an invented zero. With `limit`, the list keeps
  * the first claims of the filtered order in the store's own sequence and
  * reports `matched` (the filtered total before the slice) and `omitted`
  * (the claims beyond the shown page) — the same honest-truncation pair
@@ -340,13 +346,15 @@ export interface BusClaimsJobMatch {
 export type BusClaimsListResult =
   | { status: 'ok'; source: 'missing' | 'available'; claims: BusClaimsListClaim[]; asOf: string;
       owner?: BusClaimsOwnerMatch; excludeOwner?: BusClaimsOwnerMatch; feed?: BusClaimsFeedState;
+      /** The work-feed scan's verified damaged-row count behind the `feed`/`job`/`jobs` resolution — present whenever the feed read ran far enough to prove one (an ok or refused scan, 0 on a clean or verified-missing store); absent when no feed read ran or the scan could not finish, so a scope resolved on partial coverage never passes as complete. */
+      feedSkipped?: number;
       /** Claims the filters kept before a `limit` page — present only when `limit` was given. */
       matched?: number;
       /** Matched claims beyond the shown page — present only when `limit` was given. */
       omitted?: number;
       /** Present when `job` was given and the feed read completed: how the named job resolved. */
       job?: BusClaimsJobMatch }
-  | { status: 'invalid' | 'unavailable'; asOf: string; feed?: BusClaimsFeedState };
+  | { status: 'invalid' | 'unavailable'; asOf: string; feed?: BusClaimsFeedState; feedSkipped?: number };
 
 const OWNER_LABEL = /^[\x21-\x7e]{1,256}$/;
 /** The printable routing-label bound job ids share — the feed `--job` grammar: 1-128 chars. */
@@ -449,6 +457,7 @@ export function listBusClaims(options: BusClaimsListOptions = {}): BusClaimsList
   }
   const claims = key === undefined ? live : live.filter(row => coordinationRowBlocks(row, key));
   let feed: BusClaimsFeedState | undefined;
+  let feedSkipped: number | undefined;
   let jobMatch: BusClaimsJobMatch | undefined;
   let filtered = claims;
   let feedJobs: BusWorkFeedJob[] | undefined;
@@ -457,12 +466,18 @@ export function listBusClaims(options: BusClaimsListOptions = {}): BusClaimsList
     try { result = readBusWorkFeed({ root: options.root, now: () => now }); }
     catch { result = { status: 'unavailable', asOf }; }
     feed = result.status;
+    // The feed scan's verified damaged-row count rides every outcome the
+    // scan reached — ok and refused both carry it; a feed that never scanned
+    // (unavailable, retryable, invalid) proves no count and leaves it absent,
+    // so a job-scope resolution decided on partial coverage says so.
+    if (result.status === 'ok' || result.status === 'refused') feedSkipped = result.skipped;
     if (result.status === 'ok') feedJobs = result.jobs;
     if (job !== undefined) {
       if (result.status !== 'ok') {
         // The job's declared scope is unknown, so the job-scoped list is too —
         // unless the claim table already proved empty under the other filters.
-        if (claims.length > 0) return { status: 'unavailable', asOf, feed };
+        if (claims.length > 0) return { status: 'unavailable', asOf, feed,
+          ...(feedSkipped === undefined ? {} : { feedSkipped }) };
       } else {
         const announced = result.jobs.find(entry => entry.id === job);
         jobMatch = { id: job, announced: announced !== undefined,
@@ -489,6 +504,7 @@ export function listBusClaims(options: BusClaimsListOptions = {}): BusClaimsList
     { claims: annotated.slice(0, limit), matched: annotated.length, omitted: annotated.length - Math.min(limit, annotated.length) };
   return { status: 'ok', source: listed.source, claims: page.claims, asOf,
     ...(page.matched === undefined ? {} : { matched: page.matched, omitted: page.omitted }),
+    ...(feedSkipped === undefined ? {} : { feedSkipped }),
     ...(ownerMatch === undefined ? {} : { owner: ownerMatch }),
     ...(excludeOwnerMatch === undefined ? {} : { excludeOwner: excludeOwnerMatch }),
     ...(feed === undefined ? {} : { feed }),

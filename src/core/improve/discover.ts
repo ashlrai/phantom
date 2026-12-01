@@ -3493,6 +3493,43 @@
  *     longer reaches the mirror — owned by the liveness folds), and
  *     items emit only for the fleet's own repository since the
  *     records describe this install's autonomous-lane clones;
+ *   - the fleet backpressure state document: the
+ *     ~/.ashlr/fleet/backpressure.json BackpressureStateV1 record
+ *     saveBackpressureState rewrites on every resident fleet tick —
+ *     the live route demotions (engine × repo × kind benched for 6h
+ *     after 3 consecutive work-judging rejects or reverts), the
+ *     lastCooldownAt/lastDemotedAt watermarks that survive each
+ *     brake's expiry, and the document's own contract damage
+ *     (backpressureBacklogItems below). Until now the file's only
+ *     consumers were point-in-time surfaces — the tick's own
+ *     lenient loadBackpressureState read, the dispatch router's
+ *     activeDemotion check, fleet-doctor's paused-repo line — so a
+ *     route that keeps tripping the failure brake or a document the
+ *     sanctioned reader silently empties never became work; a live
+ *     demotion emits a per-route cell, a watermark inside the
+ *     freshness window emits a mark cell, off-contract content
+ *     emits the unreadable cell, and items emit only for the fleet's
+ *     own repository since the document describes this install's
+ *     production brakes;
+ *   - the model usage-cap ledger: the
+ *     <runs>/metrics/model-caps.json model-caps.v1 record
+ *     writeModelCaps rewrites on each recorded worker-log
+ *     model-limit mark — the live lane × model caps pickModel and
+ *     readLiveCaps honor at selection time, the marks with no
+ *     parseable reset_at that can only clear through a later
+ *     success, the lane × tier chains whose every model is capped,
+ *     and the document's own contract damage
+ *     (modelCapsBacklogItems below). Until now the file's only
+ *     consumers were point-in-time surfaces — the pools view's
+ *     readLiveCaps render and the router's cap check — so an
+ *     unreadable ledger (which fails cap enforcement OPEN and
+ *     refuses producer overwrite), an indefinite bench or an
+ *     exhausted lane chain never became work; an exhausted chain
+ *     emits a per-tier cell, a stale no-reset or far-future mark
+ *     emits a per-seat cell, off-contract content emits the
+ *     unreadable cell, and items emit only for the fleet's own
+ *     repository since the ledger describes this install's model
+ *     seats;
  *
  * Items land in the operator backlog (`appendUserBacklogItems`), which dedupes
  * by id and title: running discovery again adds only what is new and
@@ -3736,6 +3773,7 @@ import { genomeHubBacklogItems } from './genome-hub-backlog.js';
 import { visionPlaybookBacklogItems } from './vision-playbook-backlog.js';
 import { boardNotifyBacklogItems } from './board-notify-backlog.js';
 import { producerMaintenanceBacklogItems } from './producer-maintenance-backlog.js';
+import { tickPassBacklogItems } from './tick-pass-backlog.js';
 import { sessionHandoffBacklogItems } from './session-handoff-backlog.js';
 import { scorecardTrendBacklogItems } from './scorecard-trend-backlog.js';
 import { scorecardHistoryBacklogItems } from './scorecard-history-backlog.js';
@@ -3769,6 +3807,8 @@ import { actionIntentsBacklogItems } from './action-intents-backlog.js';
 import { resourceLiveBacklogItems } from './resource-live-backlog.js';
 import { draftsBacklogItems } from './drafts-backlog.js';
 import { effectJournalBacklogItems } from './effect-journal-backlog.js';
+import { backpressureBacklogItems } from './backpressure-backlog.js';
+import { modelCapsBacklogItems } from './model-caps-backlog.js';
 
 export interface DiscoverDeps {
   gh?: AutomationGh;
@@ -3985,6 +4025,22 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // emit, postMergeCredit* stays with the credit-release feed, and only
   // the fleet's own repository inherits the items.
   await feed('producerMaintenanceBacklogItems', () => producerMaintenanceBacklogItems({ repo }));
+
+  // Daemon tick pass outcomes: the autoMerge, remoteHandoff and
+  // directionMode/directionReason summaries each tick records on
+  // daemon.json's ticks[] — the pass tallies tick-health (phases,
+  // reasons) and producer-maintenance (producerMaintenance.*) leave
+  // unread — become backlog items too. Until now only `phm daemon
+  // status` and the web control render read them, and only the LAST
+  // tick's fields, so a judge or verify-before-judge cap that keeps
+  // saturating, proposals that keep dying on the TTL or invalid gates,
+  // handoff reconciliations that keep reading unknown, and a resource
+  // strategy that keeps directing pause/verify-only/local-only were
+  // invisible as patterns. Same bounded no-follow state read as the
+  // sibling daemon-state feeds; an item emits only while its cell
+  // recurs across in-window ticks, absent summaries stay unknown-or-
+  // clean, and only the fleet's own repository inherits the items.
+  await feed('tickPassBacklogItems', () => tickPassBacklogItems({ repo }));
 
   // Cross-review journal: the recurring reject reasons and review failures
   // the cross-model review audit log records become backlog items too —
@@ -8172,6 +8228,55 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // machinery and carries no repository column; a missing journal or
   // a degraded read without proven damage stays silent.
   await feed('effectJournalBacklogItems', () => effectJournalBacklogItems({ repo }));
+
+  // Fleet backpressure state (~/.ashlr/fleet/backpressure.json under
+  // the OS home): saveBackpressureState rewrites the
+  // BackpressureStateV1 document on every resident fleet tick after
+  // evaluateBackpressure folds the authority ledger's outcome events
+  // into the production brakes — live route demotions (engine × repo
+  // × kind benched 6h at 3 consecutive work-judging rejects or
+  // reverts), the lastCooldownAt/lastDemotedAt watermarks that
+  // survive each brake's expiry, and the per-tick holds never
+  // persisted. Until now the file's only consumers were
+  // point-in-time surfaces — the tick's own lenient
+  // loadBackpressureState read (missing or mangled reads as the
+  // empty state, dropping every demotion and watermark), the
+  // dispatch router's activeDemotion check at selection time and
+  // fleet-doctor's paused-repo line — so the fleet's own recorded
+  // verdicts that a producer route or repo keeps failing never
+  // became work, and off-contract content (which fails demotion
+  // OPEN and lets brakes re-fire on stale evidence) was invisible.
+  // backpressureBacklogItems emits a per-route cell per live
+  // demotion (the router's own until > now liveness rule), a
+  // cooldown and demotion-mark cell per watermark inside the 24h
+  // freshness window, and one unreadable cell for contract-failing
+  // files or dropped/capped entries; stale updatedAt is measured
+  // absence owned by the liveness folds, and only the fleet's own
+  // repository inherits the items since the document describes this
+  // install's production brakes.
+  await feed('backpressureBacklogItems', () => backpressureBacklogItems({ repo }));
+
+  // Model usage-cap ledger (<runs>/metrics/model-caps.json under the
+  // runs root): writeModelCaps rewrites the model-caps.v1 document on
+  // each recorded worker-log model-limit mark — one mark per lane ×
+  // model that ends at its reset_at or the first later success — and
+  // readLiveCaps/pickModel honor the live marks at selection time.
+  // Until now the file's only consumers were point-in-time surfaces —
+  // the pools view's cappedModels render and the router's cap check —
+  // so an unreadable ledger (readModelCaps returns null, every
+  // consumer renders the empty set so cap enforcement fails OPEN, and
+  // recordCapFromLog refuses to overwrite the damage), a live mark
+  // with no parseable reset_at older than the freshness bound (a seat
+  // the fleet may have benched permanently), and a LANE_MODEL_CHAINS
+  // lane × tier whose every model is capped (pickModel has no model
+  // left for the tier) never became work. modelCapsBacklogItems emits
+  // one unreadable cell for a failed document contract or dropped
+  // entries, one chain-exhausted cell per fully capped tier, one
+  // indefinite cell per stale no-reset mark and one extended cell per
+  // mark resetting beyond the extended bound; a missing file is
+  // measured absence and only the fleet's own repository inherits the
+  // items since the ledger describes this install's model seats.
+  await feed('modelCapsBacklogItems', () => modelCapsBacklogItems({ repo }));
   return { items, errors };
 }
 

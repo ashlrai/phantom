@@ -246,6 +246,152 @@ const NON_UNIT_TEST_FILES = new Set([...REAL_IO_TEST_FILES, ...SERIAL_CPU_TEST_F
 const MAX_CHANGED_UNIT_TESTS = 25;
 
 /**
+ * The vitest web lane's own changed suites — `.test.{ts,tsx}` files under
+ * `src/web-ui/` and `desktop/`, the include globs vitest.config.web.ts's
+ * console, transcript and desktop projects collect (the same WEB_TEST
+ * shape .github/scripts/ci-fast-select.mjs uses). They are the only
+ * changed test files outside `test/` verify-changed can execute itself:
+ * they run under jsdom through the same `scripts/test-ci.mjs` wrapper
+ * with `--config vitest.config.web.ts`, which prepush-gate and
+ * ci-fast-run already invoke for the fast gate's `web` bucket. A changed
+ * web source file's colocated suite stays with Merge Gate's
+ * related-test selection, exactly like the unit lane's.
+ */
+const WEB_TEST_FILE = /^(?:src\/web-ui|desktop)\/(?:[^/]+\/)*[^/]+\.test\.(?:ts|tsx)$/;
+/** Changed web suites run per invocation; beyond the cap Merge Gate's web related-test selection covers the rest. */
+const MAX_CHANGED_WEB_TESTS = 25;
+
+/**
+ * Contrib test suites no lane discovers. vitest projects collect only
+ * test/, src/web-ui/ and desktop/; the *.test.mjs node:test selection
+ * covers scripts/, tests/ and test/; and mac-python.yml's unittest
+ * discover starts inside contrib/mac/tests/ — so the suites below sat
+ * orphaned: written and passing, run by nothing, locally or on the
+ * gate. A contrib change got the contrib tsc verdict at best and no
+ * test ever executed. Each entry names the suite file verify-changed
+ * runs and the changed paths that can break it — the suite file itself
+ * always counts as an input, a deleted suite file selects nothing
+ * (there is no file left to run), and a deleted input still selects it
+ * because the suite is exactly the check that catches the breakage.
+ * Every suite is hermetic — temp HOMEs, stubbed gh/git, fixture
+ * payloads — except contrib/mac/sandbox/test-sb17-osa.sh, which stays
+ * out on purpose: it is a live-environment Seatbelt acceptance probe
+ * that needs the installed ~/.ashlr-runs profiles and sandbox-exec, a
+ * host check rather than a suite.
+ *
+ * `exe` is the interpreter: 'node' resolves to process.execPath, 'bash'
+ * and 'python3' spawn by name. `args` is the argv after it — node
+ * suites pass their flags first, matching each suite's documented
+ * invocation. `timeout` is seconds; the bounds only catch a hang —
+ * the slowest suite today is the router shell suite at ~1 min.
+ * `requiresTsx` marks the one suite whose runner needs the tsx loader
+ * installed.
+ */
+const CONTRIB_TEST_SUITES = Object.freeze([
+  {
+    id: 'contrib-router-supervisor',
+    name: 'contrib router supervisor tests',
+    file: 'contrib/router/supervisor.test.ts',
+    exe: 'node',
+    args: ['--import', 'tsx', '--test', 'contrib/router/supervisor.test.ts'],
+    timeout: 300,
+    requiresTsx: true,
+    // SUPERVISOR.md's documented invocation; the suite imports the
+    // top-level *.ts program files — the router's documented
+    // non-recursive boundary — and spawns review-worker.ts through
+    // process.ts.
+    inputs: [/^contrib\/router\/[^/]+\.ts$/],
+  },
+  {
+    id: 'contrib-router-shell',
+    name: 'contrib router shell tests',
+    file: 'contrib/router/test/router.test.sh',
+    exe: 'bash',
+    args: ['contrib/router/test/router.test.sh'],
+    timeout: 300,
+    // Everything under contrib/router/ the bash suite exercises:
+    // ashlr-router, lib/*, omlx-mac.sh, install.sh, uninstall.sh,
+    // queue-writer.mjs, config.example.json, the plist templates and
+    // test/ itself. Top-level .ts files stay out — the suite never
+    // loads them.
+    inputs: [/^contrib\/router\/(?![^/]+\.ts$)/],
+  },
+  {
+    id: 'contrib-mac-bridge',
+    name: 'contrib mac bridge tests',
+    file: 'contrib/mac/bridge.test.mjs',
+    exe: 'node',
+    args: ['--test', 'contrib/mac/bridge.test.mjs'],
+    timeout: 300,
+    inputs: [/^contrib\/mac\/(?:bridge\.test\.mjs|pr-create\.sh|worktree-add\.sh)$/],
+  },
+  {
+    id: 'contrib-mac-fable-metadata',
+    name: 'contrib mac fable metadata tests',
+    file: 'contrib/mac/test_fable_metadata.py',
+    exe: 'python3',
+    args: ['-B', 'contrib/mac/test_fable_metadata.py'],
+    timeout: 120,
+    // The suite AST-reads dispatchd.py's metric writer.
+    inputs: [/^contrib\/mac\/(?:dispatchd\.py|test_fable_metadata\.py)$/],
+  },
+  {
+    id: 'contrib-mac-launch-precheck',
+    name: 'contrib mac launch precheck tests',
+    file: 'contrib/mac/test_launch_precheck.py',
+    exe: 'python3',
+    args: ['-B', 'contrib/mac/test_launch_precheck.py'],
+    timeout: 120,
+    inputs: [
+      /^contrib\/mac\/(?:launch_precheck\.py|test_launch_precheck\.py)$/,
+      // The suite puts tests/fixtures/restock-authority first on PATH
+      // for its phm stub.
+      /^contrib\/mac\/tests\/fixtures\/restock-authority\//,
+    ],
+  },
+  {
+    id: 'contrib-mac-branch-gardener',
+    name: 'contrib mac branch gardener tests',
+    file: 'contrib/mac/test-branch-gardener.py',
+    exe: 'python3',
+    args: ['-B', 'contrib/mac/test-branch-gardener.py'],
+    timeout: 120,
+    inputs: [
+      /^contrib\/mac\/(?:branch-gardener\.py|test-branch-gardener\.py|com\.ashlr\.branch-gardener\.plist\.in)$/,
+    ],
+  },
+  {
+    id: 'contrib-mac-wt-prune',
+    name: 'contrib mac worktree prune tests',
+    file: 'contrib/mac/test-wt-prune.py',
+    exe: 'python3',
+    args: ['-B', 'contrib/mac/test-wt-prune.py'],
+    timeout: 120,
+    inputs: [/^contrib\/mac\/(?:wt-prune\.py|wt-prune\.sh|test-wt-prune\.py|test-wt-prune\.sh)$/],
+  },
+  {
+    id: 'contrib-mac-release-guards',
+    name: 'contrib mac release autorun guard tests',
+    file: 'contrib/mac/tests/test_guards.sh',
+    exe: 'bash',
+    args: ['contrib/mac/tests/test_guards.sh'],
+    timeout: 120,
+    inputs: [
+      /^contrib\/mac\/(?:release-autorun\.sh|tests\/test_guards\.sh|tests\/fixtures\/release-autorun-audit-tag-1\.sh)$/,
+    ],
+  },
+  {
+    id: 'contrib-cruise',
+    name: 'contrib cruise tests',
+    file: 'contrib/cruise/tests/test_cruise.py',
+    exe: 'python3',
+    args: ['-B', 'contrib/cruise/tests/test_cruise.py'],
+    timeout: 120,
+    inputs: [/^contrib\/cruise\//],
+  },
+]);
+
+/**
  * scripts/check-verse-sync-io.mjs scans every *-api.ts under
  * src/core/verse/ plus its own regexes and allow rules, so only a route
  * file or the checker itself can move its verdict.
@@ -421,6 +567,22 @@ export function selectChangedFiles(changedPaths, existingPaths) {
     // node:test contract lane). Deletions carry no file to run.
     changedUnitTestFiles: changed.filter((path) =>
       existing.has(path) && UNIT_TEST_FILE.test(path) && !NON_UNIT_TEST_FILES.has(path)),
+    // The web lane's own changed suites — `.test.{ts,tsx}` under
+    // `src/web-ui/` and `desktop/` — are the same kind of fast, hermetic
+    // changed-suite verdict the unit step gives `test/`: vitest.config.web.ts
+    // runs them under jsdom through the same test-ci wrapper with
+    // `--config`. Deletions carry no file to run.
+    changedWebTestFiles: changed.filter((path) =>
+      existing.has(path) && WEB_TEST_FILE.test(path)),
+    // The contrib orphan suites — see CONTRIB_TEST_SUITES. A suite is
+    // selected when a changed path matches one of its inputs; deleting
+    // the suite file itself selects nothing (there is no file left to
+    // run), while a deleted input still selects it because the suite is
+    // exactly the check that catches the breakage.
+    contribSuites: CONTRIB_TEST_SUITES.filter((suite) => {
+      if (changed.includes(suite.file) && !existing.has(suite.file)) return false;
+      return changed.some((path) => suite.inputs.some((pattern) => pattern.test(path)));
+    }),
     // examples/ (minus the self-toolchained universe-site subtree) and
     // benchmarks/ are the remaining authored TypeScript no check
     // type-checked: ESLint lints changed files but cannot type-check,
@@ -1103,6 +1265,21 @@ export function vitestPreflight(root, exists = existsSync) {
     return { ok: true };
   }
   return { ok: false, reason: 'node_modules/vitest/vitest.mjs is absent; run npm ci to restore it' };
+}
+
+/**
+ * Preflight check that the tsx loader the contrib/router supervisor
+ * suite runs under (`node --import tsx --test`, the invocation
+ * SUPERVISOR.md documents) is installed. An incomplete install must
+ * skip the suite, never fail it: the typecheck and lint steps already
+ * report the same missing tree, and no hosted lane runs the suite, so
+ * the SKIP line says so.
+ */
+export function tsxPreflight(root, exists = existsSync) {
+  if (exists(resolve(root, 'node_modules/tsx/package.json'))) {
+    return { ok: true };
+  }
+  return { ok: false, reason: 'node_modules/tsx is absent; run npm ci to restore it' };
 }
 
 /** Probe for a working python3; the fleet's dispatcher and bridge tooling are Python. */
@@ -4286,6 +4463,80 @@ async function main() {
       if (!run('changed unit tests', 'scripts/test-ci.mjs', runFiles, 600)) {
         console.error('A changed vitest unit-lane suite failed — the same hermetic runner Merge Gate uses for the related-test step.');
       }
+    }
+  }
+  if (selection.changedWebTestFiles.length === 0) {
+    console.log('PASS changed web tests skipped: no changed web-lane suite');
+  } else {
+    const vitest = vitestPreflight(root);
+    if (!vitest.ok) {
+      console.log(`SKIP changed web tests: ${vitest.reason}; Merge Gate runs them on CI`);
+    } else {
+      const webFiles = selection.changedWebTestFiles;
+      const runFiles = webFiles.slice(0, MAX_CHANGED_WEB_TESTS);
+      if (webFiles.length > runFiles.length) {
+        console.log(`WARN changed web tests: running first ${runFiles.length} of ${webFiles.length}; the rest stay with Merge Gate's web related-test selection`);
+      }
+      if (!run('changed web tests', 'scripts/test-ci.mjs', ['--config', 'vitest.config.web.ts', ...runFiles], 600)) {
+        console.error('A changed web-lane suite failed — the same hermetic runner Merge Gate uses for the web related-test step.');
+      }
+    }
+  }
+  if (selection.contribSuites.length === 0) {
+    console.log('PASS contrib suites skipped: no contrib suite input changed');
+  } else {
+    // The contrib orphan suites — CONTRIB_TEST_SUITES. No lane runs
+    // them, so this is their only verdict anywhere; each is hermetic
+    // but gets a scratch HOME/TMPDIR/ASHLR_HOME anyway — the same
+    // isolation test-ci.mjs gives its lanes — so an ambient fleet env
+    // can never leak a real ~/.ashlr-runs path into a suite. The
+    // ASHLR_ROUTER_RUN_INSTALL opt-in stays off: the install section
+    // is a manual rehearsal, not part of the standard verdict.
+    const suiteHome = mkdtempSync(join(tmpdir(), 'verify-changed-contrib-'));
+    const suiteEnv = {
+      ...process.env,
+      HOME: suiteHome,
+      TMPDIR: suiteHome,
+      ASHLR_HOME: join(suiteHome, '.ashlr'),
+    };
+    delete suiteEnv.ASHLR_ROUTER_RUN_INSTALL;
+    // Interpreter probes share the syntax steps' preflights: a missing
+    // python3 or bash skips its suites — FAIL would blame the diff for
+    // an environment gap, and no hosted lane covers these suites anyway.
+    const interpreterProbe = { python3: pythonPreflight(spawnSync), bash: shellPreflight(spawnSync) };
+    let contribSuiteFailed = false;
+    try {
+      for (const suite of selection.contribSuites) {
+        const probe = suite.exe === 'node' ? null : interpreterProbe[suite.exe];
+        if (probe && !probe.ok) {
+          console.log(`SKIP ${suite.name}: ${suite.exe} is unavailable or did not run; no hosted lane runs this suite`);
+          continue;
+        }
+        if (suite.requiresTsx) {
+          const tsx = tsxPreflight(root);
+          if (!tsx.ok) {
+            console.log(`SKIP ${suite.name}: ${tsx.reason}; no hosted lane runs this suite`);
+            continue;
+          }
+        }
+        const exe = suite.exe === 'node' ? process.execPath : suite.exe;
+        const result = spawnSync(exe, suite.args, {
+          cwd: root, stdio: 'inherit', timeout: suite.timeout * 1000, killSignal: 'SIGKILL', env: suiteEnv,
+        });
+        const passed = !result.error && result.status === 0;
+        if (result.error?.code === 'ETIMEDOUT') console.log(`FAIL ${suite.name} timed out after ${suite.timeout}s`);
+        else console.log(`${passed ? 'PASS' : 'FAIL'} ${suite.name}`);
+        if (result.error && result.error.code !== 'ETIMEDOUT') console.error(result.error.message);
+        if (!passed) {
+          process.exitCode = 1;
+          contribSuiteFailed = true;
+        }
+      }
+    } finally {
+      rmSync(suiteHome, { recursive: true, force: true });
+    }
+    if (contribSuiteFailed) {
+      console.error('A contrib test suite failed — no hosted lane runs these suites, so this local verdict is the only one.');
     }
   }
   const preflight = eslintPreflight(root);

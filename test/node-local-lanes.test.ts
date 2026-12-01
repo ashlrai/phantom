@@ -11,7 +11,8 @@ import type { spawnSync } from 'node:child_process';
 import { DriveNodes } from '../src/core/drive/nodes/index.js';
 import { emptyState, parseState, type NodesState, type NodesStore } from '../src/core/drive/nodes/state.js';
 import {
-  initLocalLaneConfig, localLaneConfigPath, localLaneInitHint, localLanePlan, probeLocalModelCaps, readLocalLaneConfig,
+  initLocalLaneConfig, localLaneConfigPath, localLaneInitHint, localLanePlan, OMLX_ENDPOINT_URL,
+  probeLocalModelCaps, probeOmlxEndpoint, readLocalLaneConfig,
   type LocalLaneProbeDeps,
 } from '../src/core/drive/nodes/local-model-caps.js';
 import { probeNodeLanes } from '../src/core/drive/nodes/worker.js';
@@ -37,6 +38,12 @@ afterEach(() => rmSync(dir, { recursive: true, force: true }));
 const enable = { schemaVersion: 1, enabled: true };
 const headroom = (freePercent = 60, swapGb = 0, pressureLevel: 1 | 2 | 4 = 1) => () => ({ freePercent, swapGb, pressureLevel });
 const deps = (over = {}) => ({ configPath, totalBytes: () => 16 * GiB, platform: 'darwin', ...over });
+/** A fetch stub that rejects the way undici does when nothing listens on the
+ * port: TypeError('fetch failed') with the system error under .cause. */
+const refusedFetch = () => vi.fn(async () => {
+  throw Object.assign(new TypeError('fetch failed'),
+    { cause: Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:8000'), { code: 'ECONNREFUSED' }) });
+});
 const providerBinaryProbe = (available: readonly ('codex' | 'claude')[] = []) => {
   const home = join(dir, 'provider-home');
   const binaries = {
@@ -368,7 +375,9 @@ describe('phm node lanes --init writes the starter local-lanes.json', () => {
     const lines: string[] = [];
     vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
     try {
-      expect(await cmdNode(['lanes', '--init', '--json'])).toBe(0);
+      // The endpoint seam keeps the advertised-caps probe off the real
+      // loopback: an enabled plan would otherwise fetch 127.0.0.1:8000.
+      expect(await cmdNode(['lanes', '--init', '--json'], { localLanes: { endpoint: { fetch: refusedFetch() } } })).toBe(0);
       const out = JSON.parse(lines.at(-1)!);
       expect(out.command).toBe('lanes');
       expect(out.configPath).toBe(localLaneConfigPath(dir));
@@ -390,7 +399,7 @@ describe('phm node lanes --init writes the starter local-lanes.json', () => {
     const lines: string[] = [];
     vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
     try {
-      expect(await cmdNode(['lanes', '--init', '--json'])).toBe(0);
+      expect(await cmdNode(['lanes', '--init', '--json'], { localLanes: { endpoint: { fetch: refusedFetch() } } })).toBe(0);
       const out = JSON.parse(lines.at(-1)!);
       expect(out.init.status).toBe('exists');
       // The user's enabled:false survives — init never flips their choice.
@@ -412,6 +421,81 @@ describe('phm node lanes --init writes the starter local-lanes.json', () => {
       const usage = JSON.parse(lines.at(-1)!);
       expect(usage.error.code).toBe('usage');
       expect(usage.error.message).toContain('--init');
+    } finally { vi.restoreAllMocks(); }
+  });
+});
+
+describe('phm node lanes reports the oMLX endpoint verdict', () => {
+  const modelsFetch = (body: unknown, ok = true) => vi.fn(async () => ({ ok, json: async () => body }));
+
+  it('probeOmlxEndpoint: up only on an OpenAI models list; refused is down; the rest unknown', async () => {
+    const up = modelsFetch({ object: 'list', data: [{ id: 'qwen3-4b-instruct-2507-4bit' }] });
+    await expect(probeOmlxEndpoint({ fetch: up as unknown as typeof fetch })).resolves.toBe('up');
+    expect(up).toHaveBeenCalledWith(OMLX_ENDPOINT_URL, expect.objectContaining({ method: 'GET' }));
+    // A 200 that is not a models list is not an oMLX catalog answer.
+    await expect(probeOmlxEndpoint({ fetch: modelsFetch({ nope: true }) as unknown as typeof fetch })).resolves.toBe('unknown');
+    await expect(probeOmlxEndpoint({ fetch: modelsFetch({}, false) as unknown as typeof fetch })).resolves.toBe('unknown');
+    await expect(probeOmlxEndpoint({ fetch: refusedFetch() as unknown as typeof fetch })).resolves.toBe('down');
+    // A timeout or reset proves nothing either way — never a guessed verdict.
+    const timedOut = vi.fn(async () => { throw new Error('The operation timed out'); });
+    await expect(probeOmlxEndpoint({ fetch: timedOut as unknown as typeof fetch })).resolves.toBe('unknown');
+    const reset = vi.fn(async () => { throw Object.assign(new TypeError('fetch failed'), { cause: Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' }) }); });
+    await expect(probeOmlxEndpoint({ fetch: reset as unknown as typeof fetch })).resolves.toBe('unknown');
+  });
+
+  it('cmdNode lanes --json carries endpoint only when the plan advertises caps', async () => {
+    writeFileSync(configPath, JSON.stringify(enable));
+    const fetchMock = refusedFetch();
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      const laneDeps = deps({ headroom: headroom(), endpoint: { fetch: fetchMock as unknown as typeof fetch } });
+      expect(await cmdNode(['lanes', '--json'], { localLanes: laneDeps })).toBe(0);
+      const out = JSON.parse(lines.at(-1)!);
+      expect(out.plan.caps).toContain('omlx');
+      expect(out.endpoint).toBe('down');
+      expect(fetchMock).toHaveBeenCalledWith(OMLX_ENDPOINT_URL, expect.anything());
+    } finally { vi.restoreAllMocks(); }
+  });
+
+  it('cmdNode lanes text names a down endpoint and its fix next to the caps line', async () => {
+    writeFileSync(configPath, JSON.stringify(enable));
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      const laneDeps = deps({ headroom: headroom(), endpoint: { fetch: refusedFetch() as unknown as typeof fetch } });
+      expect(await cmdNode(['lanes'], { localLanes: laneDeps })).toBe(0);
+      const text = lines.join('\n');
+      expect(text).toContain('caps: omlx');
+      expect(text).toContain('endpoint: no oMLX server answered on 127.0.0.1:8000');
+      expect(text).toContain('omlx serve');
+    } finally { vi.restoreAllMocks(); }
+  });
+
+  it('cmdNode lanes reports endpoint up when the catalog answers', async () => {
+    writeFileSync(configPath, JSON.stringify(enable));
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      const laneDeps = deps({ headroom: headroom(), endpoint: { fetch: modelsFetch({ data: [] }) as unknown as typeof fetch } });
+      expect(await cmdNode(['lanes', '--json'], { localLanes: laneDeps })).toBe(0);
+      expect(JSON.parse(lines.at(-1)!).endpoint).toBe('up');
+    } finally { vi.restoreAllMocks(); }
+  });
+
+  it('cmdNode lanes skips the endpoint probe entirely when the plan advertises nothing', async () => {
+    // Absent config: the lane is held, so no caps and no endpoint field —
+    // and the fetch stub proves no loopback call was even attempted.
+    const fetchMock = vi.fn();
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      const laneDeps = deps({ headroom: headroom(), endpoint: { fetch: fetchMock as unknown as typeof fetch } });
+      expect(await cmdNode(['lanes', '--json'], { localLanes: laneDeps })).toBe(0);
+      const out = JSON.parse(lines.at(-1)!);
+      expect(out.plan.caps).toEqual([]);
+      expect(out.endpoint).toBeUndefined();
+      expect(fetchMock).not.toHaveBeenCalled();
     } finally { vi.restoreAllMocks(); }
   });
 });

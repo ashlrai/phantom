@@ -42,6 +42,11 @@ export interface ContextBrief {
   lane: string;
   bytes: number;
   truncated: boolean;
+  /** Coverage of the coordination read behind `working`: 'missing' is a
+   * verified-empty claims table, 'available' a proven read, 'unavailable'
+   * means live holds are unknown and `working` lists nothing provable —
+   * never a verified-empty set. */
+  claimsSource: 'missing' | 'available' | 'unavailable';
   working: Array<{ claimId: string; lane: string; repo: string | null; pr: number | null; branch: string | null; started: string | null; key: string }>;
   openPrs: Array<{ repo: string; number: number; createdAt: string }>;
   bottlenecks: Array<{ id: string; metric: string; value: number | null }>;
@@ -126,6 +131,14 @@ export function pullTouchesKey(pull: OpenWorkPull, key: string): boolean {
   // Claim repos compare case-insensitively (parseClaimKey lowercases them);
   // the pull export's own spelling must not dodge the match.
   const repo = typeof pull.repo === 'string' ? pull.repo.toLowerCase() : pull.repo;
+  // A pull's declared workKey is the export's own statement of the work the
+  // PR implements: when it parses as a claim key, the same overlap rule
+  // claim-vs-claim uses decides whether that declared scope intersects the
+  // requested claim, so a PR whose files list is absent or truncated still
+  // conflicts on the scope it names. Work keys that are not claim keys
+  // (bare queue ids, job labels) stay on the per-kind checks below.
+  if (typeof pull.workKey === 'string' && parseClaimKey(pull.workKey) !== undefined
+      && claimKeysOverlap(pull.workKey, key)) return true;
   if (parsed.kind === 'pr') return repo === parsed.repo && pull.number === parsed.number;
   if (parsed.kind === 'repo') return repo === parsed.repo;
   if (parsed.kind === 'queue') return pull.workKey === key || pull.workKey === parsed.queue;
@@ -331,7 +344,12 @@ export interface BriefParts {
   nowMs: number;
   lane: string;
   world: WorldModel;
-  claims: readonly CoordinationView[];
+  /** The coordination read behind `working` — pass the `listCoordination`
+   * result so the brief can report whether the claim set is proven. */
+  claims: {
+    source: 'missing' | 'available' | 'unavailable';
+    claims: readonly CoordinationView[];
+  };
   pulls: readonly OpenWorkPull[];
   bottlenecks?: readonly BriefBottleneck[];
 }
@@ -351,7 +369,7 @@ function pacingFor(world: WorldModel, lane: string): ContextBrief['pacing'] {
 
 /** Compact brief. The JSON is at most BRIEF_MAX_BYTES. */
 export function buildContextBrief(input: BriefParts): ContextBrief {
-  const working = input.claims.filter((row) => row.live).map((row) => ({
+  const working = input.claims.claims.filter((row) => row.live).map((row) => ({
     claimId: row.sourceId,
     lane: row.owner,
     repo: repoOf(row.key, row),
@@ -373,6 +391,7 @@ export function buildContextBrief(input: BriefParts): ContextBrief {
       lane: input.lane,
       bytes: 0,
       truncated,
+      claimsSource: input.claims.source,
       working,
       openPrs,
       bottlenecks,

@@ -106,9 +106,7 @@ installation, desktop installation and fleet activation are separate steps.
 Latest dated changelog release (verify promoted package availability before installing):
 
 ```sh
-npm install -g @ashlr/phantom@3.30.94
-npm install -g @ashlr/phantom@3.30.62
-npm install -g @ashlr/phantom@3.30.69
+npm install -g @ashlr/phantom@3.30.105
 phm --version
 ```
 <!-- fresh:end -->

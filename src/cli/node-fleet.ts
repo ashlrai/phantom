@@ -149,6 +149,67 @@ function expiredRejoinHints(nodes: DriveNodes, out: Record<string, unknown>): Ma
   return hints.size ? hints : undefined;
 }
 
+/** nodeId -> the `beat --watch` command that restores routing for a node whose
+ * session is live but whose heartbeat is too old for the router (`live` with
+ * `routingLive === false`): claim renewals keep `expiresAt` fresh without
+ * refreshing `heartbeatAt`, so a node working one claim under `renew --watch`
+ * alone reads live in status while the router offers it nothing — the same
+ * `heartbeatStale` verdict an empty pull already names. The session comes
+ * from one store snapshot, the same read the session-expired and missing-flag
+ * fixes already sanction: join and pull print it and the state directory is
+ * private, so naming it exposes nothing a local caller could not already
+ * read. Undefined when nothing is stale or the store cannot be read — the
+ * node line still marks heartbeat-stale either way; only the command is
+ * omitted. */
+function staleBeatHints(nodes: DriveNodes, out: Record<string, unknown>): Map<string, string> | undefined {
+  const view = out['nodes'];
+  if (!Array.isArray(view)) return undefined;
+  const stale = (view as { nodeId?: unknown; live?: unknown; routingLive?: unknown }[])
+    .filter(n => n.live === true && n.routingLive === false && typeof n.nodeId === 'string');
+  if (stale.length === 0) return undefined;
+  let state: ReturnType<DriveNodes['snapshot']>;
+  try { state = nodes.snapshot(); } catch { return undefined; }
+  const hints = new Map<string, string>();
+  for (const n of stale) {
+    const nodeId = n.nodeId as string;
+    const rec = state.nodes.find(r => r.nodeId === nodeId && r.expiresAt > state.observedAt);
+    if (rec !== undefined) hints.set(nodeId, `phm node beat --node ${nodeId} --session ${rec.session} --watch`);
+  }
+  return hints.size ? hints : undefined;
+}
+
+/** nodeId -> the `--probe-auth` beat that re-reports a live gh-advertising
+ * node's login verdict when the record says gh jobs cannot route ('missing'
+ * or 'unknown'). Routing fences gh jobs on anything but 'ok', and only a beat
+ * carrying --probe-auth (or --auth) rewrites the field — a paced beater that
+ * joined before `gh auth login` ran, or whose gh login was revoked since,
+ * keeps reporting the stale verdict forever. Join names the same fix in its
+ * reply, plan's auth fix and `phm nodes doctor` name it for unrouted work,
+ * but a node with no gh jobs queued shows only the bare `auth=` word — this
+ * names the runnable beat, session included, exactly as staleBeatHints names
+ * the restoring beat. Live nodes only: an expired node's rejoin re-derives
+ * the verdict through join's own probe. One snapshot read like
+ * staleBeatHints; undefined when nothing qualifies or the store cannot be
+ * read — the `auth=` word still renders either way. */
+function authBeatHints(nodes: DriveNodes, out: Record<string, unknown>): Map<string, string> | undefined {
+  const view = out['nodes'];
+  if (!Array.isArray(view)) return undefined;
+  const fenced = (view as { nodeId?: unknown; live?: unknown; auth?: unknown; caps?: unknown }[])
+    .filter(n => n.live === true && typeof n.nodeId === 'string' &&
+      (n.auth === 'missing' || n.auth === 'unknown') &&
+      Array.isArray(n.caps) && n.caps.includes('gh'));
+  if (fenced.length === 0) return undefined;
+  let state: ReturnType<DriveNodes['snapshot']>;
+  try { state = nodes.snapshot(); } catch { return undefined; }
+  const hints = new Map<string, string>();
+  for (const n of fenced) {
+    const nodeId = n.nodeId as string;
+    const rec = state.nodes.find(r => r.nodeId === nodeId && r.expiresAt > state.observedAt);
+    if (rec !== undefined) hints.set(nodeId, `phm node beat --node ${nodeId} --session ${rec.session} --probe-auth`);
+  }
+  return hints.size ? hints : undefined;
+}
+
 /** Text-only note for an empty `phm node plan`: an empty routes array cannot
  * say whether the scope holds no jobs or jobs that are all claimed or
  * complete, so the note counts them from one snapshot — the same read the
@@ -242,6 +303,13 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
   planEmpty?: string;
   /** nodeId -> advertised agent-CLI caps with no binary on this machine, live-checked. */
   unverifiedCaps?: ReadonlyMap<string, readonly string[]>;
+  /** nodeId -> the beat --watch command restoring routing for a session-live
+   * node whose heartbeat went stale; absent entries still mark heartbeat-stale
+   * on the node line, only the command is omitted. */
+  staleBeats?: ReadonlyMap<string, string>;
+  /** nodeId -> the --probe-auth beat re-reporting a live gh-advertising
+   * node's login verdict; only 'missing'/'unknown' auth records qualify. */
+  authBeats?: ReadonlyMap<string, string>;
   /** jobId -> declared secret NAMES for queued jobs that carry them; plan routes
    * lack per-job secrets, so text mode looks them up here. Only jobIds already
    * in the scope-filtered routes are ever read. */
@@ -436,7 +504,7 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
     }).join('\n');
   }
   if (verb === 'status' || verb === 'list') {
-    const nodes = out['nodes'] as { nodeId: string; live: boolean; usage: number | null; auth: string; caps: string[];
+    const nodes = out['nodes'] as { nodeId: string; live: boolean; routingLive?: boolean; usage: number | null; auth: string; caps: string[];
       slots?: number; capacity?: { held?: string | null } }[];
     const jobs = out['jobs'] as { id: string; state: string; claimedBy?: string; completedBy?: string; producerWithdrawn?: true; secrets?: string[]; enqueuedAt?: number; requires?: string[]; pack?: string }[];
     const asOf = out['asOf'];
@@ -479,8 +547,32 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
       const caps = notes?.unverifiedCaps?.get(nodeId);
       return caps !== undefined && caps.length > 0 ? ` unverified-caps=${caps.join(',')}` : '';
     };
+    // A session-live node whose heartbeat aged past the router's freshness
+    // window (claim renewals keep expiresAt fresh without beating) reads
+    // `live (heartbeat stale)` — the same verdict an empty pull names — and
+    // the line ends with the beat --watch that restores routing, exactly as
+    // the expired-node rejoin hint does. The state word carries the fact even
+    // when the session lookup failed and no command could be named.
+    const staleFor = (nodeId: string): string => {
+      const cmd = notes?.staleBeats?.get(nodeId);
+      return cmd === undefined ? '' : ` — run: ${cmd}`;
+    };
+    // A live gh-advertising node whose recorded login verdict is not ok can
+    // never take gh work, and only a --probe-auth beat rewrites the field —
+    // the bare `auth=` word would otherwise sit unexplained until an unrouted
+    // gh job's plan fix names it. The clause mirrors the join reply's own
+    // verdict wording: 'missing' means gh ran and reported no login (so
+    // `gh auth login` is the first step), 'unknown' means the check could not
+    // complete and the beat re-runs it. Text only like the other notes.
+    const authFor = (nodeId: string, auth: string): string => {
+      const cmd = notes?.authBeats?.get(nodeId);
+      if (cmd === undefined || (auth !== 'missing' && auth !== 'unknown')) return '';
+      return auth === 'missing'
+        ? ` — gh auth missing: gh jobs will not route here until \`gh auth login\` runs and ${cmd} reports ok`
+        : ` — gh auth unverified: gh jobs route only while ${cmd} reports ok; install gh and run \`gh auth login\` if needed`;
+    };
     const lines = [`Owner scope: ${scope}`,
-      ...nodes.map(n => `node ${n.nodeId} ${n.live ? 'live' : 'expired'} usage=${n.usage ?? 'unknown'} auth=${n.auth} slots=${n.slots ?? 'unbounded'}${n.capacity?.held ? ` held=${n.capacity.held}` : ''} caps=${n.caps.join(',') || '-'}${driftFor(n.nodeId)}${unverifiedFor(n.nodeId)}${n.live ? '' : rejoinFor(n.nodeId)}`),
+      ...nodes.map(n => `node ${n.nodeId} ${n.live ? (n.routingLive === false ? 'live (heartbeat stale)' : 'live') : 'expired'} usage=${n.usage ?? 'unknown'} auth=${n.auth} slots=${n.slots ?? 'unbounded'}${n.capacity?.held ? ` held=${n.capacity.held}` : ''} caps=${n.caps.join(',') || '-'}${driftFor(n.nodeId)}${unverifiedFor(n.nodeId)}${authFor(n.nodeId, n.auth)}${n.live ? staleFor(n.nodeId) : rejoinFor(n.nodeId)}`),
       ...jobs.map(j => {
         // A secrets job awaiting a taker — pending, or running on a claim no
         // live session can act on — completes only through a manual pull, so
@@ -600,8 +692,15 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
     // A dead session record still names the session leave would match: say it
     // expired and hand back the working leave command, the same recovery the
     // live-session line gives — a bare "no live session" would hide that one.
-    return typeof out['expiredSession'] === 'number'
-      ? `Node ${nodeId} was not left; its session ${out['expiredSession']} expired. Run: ${String(out['next'])}`
+    if (typeof out['expiredSession'] === 'number') {
+      return `Node ${nodeId} was not left; its session ${out['expiredSession']} expired. Run: ${String(out['next'])}`;
+    }
+    // The dispatcher marks a refused leave noRecord when the store holds no
+    // record for the id — the same "never joined or already left" wording
+    // beat and pull print — so the reply never implies a session the store
+    // cannot prove; a failed read keeps the generic line.
+    return out['noRecord'] === true
+      ? `Node ${nodeId} was not left; this store holds no record for it (it never joined here, or it left and its record was removed).`
       : `Node ${nodeId} was not left; no live session matches that node and session.`;
   }
   if (verb === 'pull') {
@@ -1164,6 +1263,18 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
     const unverifiedCaps = !json && (verb === 'status' || verb === 'list') && Array.isArray(out['nodes'])
       ? statusUnverifiedCaps(out['nodes'] as { nodeId?: unknown; caps?: unknown }[], deps.cliBinaryDeps ?? {}, unverifiedCliCaps)
       : undefined;
+    // status/list mark a session-live node whose heartbeat aged past the
+    // router's freshness window — `renew --watch` alone keeps expiresAt fresh
+    // without beating, so the node reads live while the router offers it
+    // nothing. The beat --watch that restores routing names the live session,
+    // the same store read the refusal fixes already sanction. Text only,
+    // like rejoin/drift: --json consumers already get routingLive per node.
+    const staleBeats = !json && (verb === 'status' || verb === 'list') ? staleBeatHints(drive, out) : undefined;
+    // status/list name the --probe-auth beat that restores gh routing for a
+    // live node whose recorded login verdict is not ok — the same store read
+    // staleBeatHints makes. Text only, like rejoin/drift: --json consumers
+    // already get auth per node.
+    const authBeats = !json && (verb === 'status' || verb === 'list') ? authBeatHints(drive, out) : undefined;
     // plan routes carry no per-job secrets, so a routed secrets job would read
     // as ordinary automation work; the text note names the manual pull it
     // actually needs. One snapshot read, text only — the --json routes stay
@@ -1171,7 +1282,7 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
     const secretsJobs = !json && verb === 'plan' && Array.isArray(out['routes']) && (out['routes'] as unknown[]).length > 0
       ? secretsJobNames(drive)
       : undefined;
-    console.log(json ? JSON.stringify({ schemaVersion: 1, command: verb, ...out }) : text(verb, out, { rejoin, drift, knownScopes, planEmpty, unverifiedCaps, secretsJobs, joinWatchEverySeconds: joinWatch?.everySeconds }));
+    console.log(json ? JSON.stringify({ schemaVersion: 1, command: verb, ...out }) : text(verb, out, { rejoin, drift, knownScopes, planEmpty, unverifiedCaps, staleBeats, authBeats, secretsJobs, joinWatchEverySeconds: joinWatch?.everySeconds }));
     if (joinWatch !== null) {
       // The join printed its session; now hold it live exactly like
       // `phm node beat --watch` — same loop, same fresh capacity/host-stats

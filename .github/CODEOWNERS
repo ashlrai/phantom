@@ -625,6 +625,7 @@
 /test/improve-autopilot-backlog.test.ts @masonwyatt23
 /test/improve-backlog-leverage.test.ts @masonwyatt23
 /test/improve-backoff-skip-backlog.test.ts @masonwyatt23
+/test/improve-backpressure-backlog.test.ts @masonwyatt23
 /test/improve-bandit-outcome-backlog.test.ts @masonwyatt23
 /test/improve-bet-audit-backlog.test.ts @masonwyatt23
 /test/improve-bet-outcome-backlog.test.ts @masonwyatt23
@@ -742,6 +743,7 @@
 /test/improve-merge-bisect-backlog.test.ts @masonwyatt23
 /test/improve-merged-per-day-backlog.test.ts @masonwyatt23
 /test/improve-mirror-state-backlog.test.ts @masonwyatt23
+/test/improve-model-caps-backlog.test.ts @masonwyatt23
 /test/improve-model-radar-backlog.test.ts @masonwyatt23
 /test/improve-model-radar-run-backlog.test.ts @masonwyatt23
 /test/improve-multimodel-outcomes-backlog.test.ts @masonwyatt23
@@ -849,6 +851,7 @@
 /test/improve-telemetry-quality-backlog.test.ts @masonwyatt23
 /test/improve-telemetry-span-backlog.test.ts @masonwyatt23
 /test/improve-tick-health-backlog.test.ts @masonwyatt23
+/test/improve-tick-pass-backlog.test.ts @masonwyatt23
 /test/improve-trajectory-gap-backlog.test.ts @masonwyatt23
 /test/improve-typed-route-backlog.test.ts @masonwyatt23
 /test/improve-unfed-backlog.test.ts @masonwyatt23

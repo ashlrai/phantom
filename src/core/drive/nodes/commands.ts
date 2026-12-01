@@ -834,11 +834,16 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
       // name the session that would leave — leave matches the record without
       // a liveness check — instead of a bare false that reads like "nothing
       // to say". A node with no record at all (never joined or already left)
-      // keeps the bare answer: there is no session to name.
+      // marks the reply noRecord — the same distinction stale() and
+      // claimRefusal() draw through nodeRecorded — so a --json caller can tell
+      // a typo'd id from a store it cannot see; a failed read keeps the bare
+      // answer rather than claiming a history the store cannot prove.
       const expired = live === null ? expiredSession(nodes, s.nodeId) : null;
+      const noRecord = expired === null && !nodeRecorded(nodes, s.nodeId);
       return { nodeId: s.nodeId, left,
         ...(expired === null ? {} : { expiredSession: expired,
-          next: `phm node leave --node ${s.nodeId} --session ${expired}` }) };
+          next: `phm node leave --node ${s.nodeId} --session ${expired}` }),
+        ...(noRecord ? { noRecord: true } : {}) };
     }
   }
 }

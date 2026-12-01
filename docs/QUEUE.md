@@ -1407,7 +1407,11 @@ all measure "under target", "full" and "starved" against it. `fleet trim`'s
 report time from the bounded tails of `metrics/jobs.jsonl` and the legacy
 `queue/jobs.jsonl` under the runs directory. Events need a lane or pool and a
 timestamp with a timezone offset. A lane without a matching event has unknown
-age and cannot be marked stuck.
+age and cannot be marked stuck. The lane verdict needs a fresh `status.json`:
+`last_tick` must parse, not be in the future, and be within two minutes of now —
+the same freshness rule `fleet unfed` applies. `--json` carries `statusAsOf` and
+`statusFresh`; a stale or untimestamped snapshot is still listed as the last
+published state, flagged never live, and exits 2.
 
 `ashlr fleet lane-share [--json]` reads the same file and prints each lane's share
 of the fleet: one line per lane with running of launch target and queued, marked `starved`
