@@ -8,8 +8,9 @@
  */
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
+import { isAgentId } from './canon.js';
 import { readState } from './store.js';
-import { FORUM_CHANNEL_IDS, type ForumPayload, type ForumReason, type ForumState } from './types.js';
+import { FORUM_CHANNEL_IDS, FORUM_KINDS, FORUM_STEWARD, type ForumKind, type ForumPayload, type ForumReason, type ForumState } from './types.js';
 
 export const FORUM_VIEW_LIMIT_DEFAULT = 50;
 export const FORUM_VIEW_LIMIT_MAX = 100;
@@ -18,6 +19,14 @@ export interface ForumQuery {
   channelId?: string;
   threadId?: string;
   limit?: number;
+  /** Keep only posts that @mention or are structured-addressed to this agent
+   * id (or the forum steward) — the "what is addressed to me" cut. */
+  mentions?: string;
+  /** Keep only posts of this kind. */
+  kind?: ForumKind;
+  /** Keep only posts authored by this id — an agent id, an invited human id
+   * or the forum steward's system id. */
+  author?: string;
 }
 
 export interface ForumView {
@@ -52,7 +61,10 @@ export function projectForum(state: ForumState, query: ForumQuery, now: string):
   const limit = query.limit ?? FORUM_VIEW_LIMIT_DEFAULT;
   const threads = state.threads.filter((thread) => !query.channelId || thread.channelId === query.channelId);
   const posts = state.posts
-    .filter((post) => (!query.channelId || post.channelId === query.channelId) && (!query.threadId || post.threadId === query.threadId))
+    .filter((post) => (!query.channelId || post.channelId === query.channelId) && (!query.threadId || post.threadId === query.threadId)
+      && (query.mentions === undefined || post.mentions.includes(query.mentions))
+      && (query.kind === undefined || post.kind === query.kind)
+      && (query.author === undefined || post.authorId === query.author))
     .slice(-limit);
   const title = new Map(state.threads.map((thread) => [thread.id, thread.title]));
   const postsPerChannel = new Map<string, number>();
@@ -94,6 +106,10 @@ export function projectForum(state: ForumState, query: ForumQuery, now: string):
 export async function readForum(query: ForumQuery, deps: { root: string; now?: () => Date }): Promise<ForumViewResult> {
   if (query.channelId !== undefined && !(FORUM_CHANNEL_IDS as readonly string[]).includes(query.channelId)) return { ok: false, reason: 'invalid' };
   if (query.limit !== undefined && (!Number.isInteger(query.limit) || query.limit < 1 || query.limit > FORUM_VIEW_LIMIT_MAX)) return { ok: false, reason: 'invalid' };
+  if (query.kind !== undefined && !(FORUM_KINDS as readonly string[]).includes(query.kind)) return { ok: false, reason: 'invalid' };
+  for (const target of [query.mentions, query.author]) {
+    if (target !== undefined && !(isAgentId(target) || target === FORUM_STEWARD)) return { ok: false, reason: 'invalid' };
+  }
   const now = (deps.now ?? (() => new Date()))().toISOString();
   const loaded = await readState(deps.root, now);
   if (!loaded.ok) return loaded;
