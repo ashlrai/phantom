@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { NODE_JOB_RESULT_LIMIT, type DriveNodes, type JobClaim, type JobSpec, type NodeProfile } from './index.js';
 import type { QueueJobV1 } from './queue-v1.js';
 import { isVersionCap } from './phm-version.js';
-import type { NodeAuth, NodeCapacitySample } from './state.js';
+import type { NodeAuth, NodeCapacitySample, NodesState } from './state.js';
 import { isNodeCapacity, isHostStats, validCap, validId, validSecretName } from './state.js';
 import { jobBlockers, nodeCanAcceptWork, nodeCapacityView, routable, type RouteAssignment } from './router.js';
 import { NODE_TASK_LIMIT, NODE_TASK_PART_LIMIT, validNodeTask, type EmbeddedNodeTask } from './task.js';
@@ -29,6 +29,11 @@ const FLAGS: Record<string, { value: string[]; boolean?: string[] }> = {
   leave: { value: ['--node', '--session'] },
 };
 
+/** The flag table `parseNodeFleetFlags` enforces, exported so the help text
+ * is held to it: test/node-help-coverage.test.ts fails when a verb's usage
+ * synopsis stops naming an accepted flag, or names one the parser rejects. */
+export const NODE_FLEET_FLAGS: Readonly<Record<string, { value: readonly string[]; boolean?: readonly string[] }>> = FLAGS;
+
 export function parseNodeFleetFlags(verb: string, args: string[]): Map<string, string> {
   const allowed = FLAGS[verb]!;
   const flags = new Map<string, string>();
@@ -49,6 +54,12 @@ export function parseNodeFleetFlags(verb: string, args: string[]): Map<string, s
             'Split the task into smaller --task-part values or shorten it. Run: phm node --help');
         }
         flags.set(name, text);
+      } else if (name === '--result' && Buffer.byteLength(value) > NODE_JOB_RESULT_LIMIT) {
+        // DriveNodes.complete enforces the same bound; refusing here names the
+        // flag and limit as usage instead of the store's masked 'Invalid drive
+        // job result', whose fix would wrongly point at the state directory.
+        throw new UsageError('bad-result', `--result is limited to ${NODE_JOB_RESULT_LIMIT} bytes (64 KiB).`,
+          'Return a summary or a reference to the full output instead of the whole result text. Run: phm node --help');
       } else flags.set(name, value);
     } else throw new UsageError('unknown-flag', `That flag is not supported by 'phm node ${verb}'.`, 'Run: phm node --help for the flags each verb takes.');
   }
@@ -188,6 +199,16 @@ export function joinHintCommand(nodeId: string, profile: { owners?: string[]; ca
     ...watch].join(' ');
 }
 
+/** Whether the store still holds this node id's record — live or expired.
+ * nodeProfile answers null only when the id never joined or leave() removed
+ * the record, so false means the "expired, left, or was replaced" wording
+ * would claim a history the store cannot prove. A failed read answers true:
+ * the generic wording covers every case, so an unreadable store never earns
+ * the stronger "no record" claim. */
+function nodeRecorded(nodes: DriveNodes, nodeId: string): boolean {
+  try { return nodes.nodeProfile(nodeId) !== null; } catch { return true; }
+}
+
 /** Rejoin command for a dead session's fix text. When the store holds no
  * profile for the id — the node never joined or left — joinHintCommand can
  * only print `--owner <scope>`; name the scopes the store does know, the same
@@ -263,18 +284,30 @@ function expiredSession(nodes: DriveNodes, nodeId: string): number | null {
   } catch { return null; }
 }
 
+/** The owner scopes one registry snapshot already knows — node profiles and
+ * job owners — deduped and sorted. Pure over the state so a caller holding a
+ * single snapshot (the status/list/plan diagnostics) derives scopes without a
+ * second store read. */
+export function ownerScopesFromState(state: NodesState): string[] {
+  const scopes = new Set<string>();
+  for (const n of state.nodes) for (const o of n.owners ?? []) scopes.add(o);
+  for (const j of state.jobs) if (j.owner !== undefined) scopes.add(j.owner);
+  return [...scopes].sort();
+}
+
 /** The owner scopes a store already knows — node profiles and job owners —
  * deduped and sorted, for the missing --owner refusal and the empty-scope
  * status/list hint. null when the store cannot be read, so a fix never
  * claims scopes it could not see. */
-export function knownOwnerScopes(nodes: DriveNodes): string[] | null {
+function ownerScopeContext(nodes: DriveNodes): { scopes: string[] | null; pooled: boolean } {
   try {
     const state = nodes.snapshot();
-    const scopes = new Set<string>();
-    for (const n of state.nodes) for (const o of n.owners ?? []) scopes.add(o);
-    for (const j of state.jobs) if (j.owner !== undefined) scopes.add(j.owner);
-    return [...scopes].sort();
-  } catch { return null; }
+    return { scopes: ownerScopesFromState(state), pooled: state.pool !== undefined };
+  } catch { return { scopes: null, pooled: false }; }
+}
+
+export function knownOwnerScopes(nodes: DriveNodes): string[] | null {
+  return ownerScopeContext(nodes).scopes;
 }
 
 /** A missing --owner is the first-run dead end (`phm node status` on a machine
@@ -282,12 +315,16 @@ export function knownOwnerScopes(nodes: DriveNodes): string[] | null {
  * empty store — the join that creates the first, instead of a bare "Add
  * --owner <value>". join gets the semantic explanation because it is itself
  * the command that creates a scope. */
-function missingOwnerFix(verb: string, scopes: string[] | null): string {
+function missingOwnerFix(verb: string, scopes: string[] | null, pooled: boolean): string {
   if (scopes === null) return 'Add --owner <scope>. Run: phm node --help';
   if (scopes.length > 0) return `Add --owner <scope>; this store knows: ${scopes.join(', ')}. Run: phm node --help`;
+  // The standalone keep-alive is `join --watch`: a bare join's session dies
+  // 30 s after its last beat. A pool witness refuses --watch, so only the
+  // local store's first-run hint names it.
+  const watch = pooled ? '' : ' --watch';
   return verb === 'join'
     ? 'Add --owner <scope> — the label your jobs carry; this node then sees only jobs enqueued under it. Run: phm node --help'
-    : 'No owner scope exists in this store yet — --owner is any scope label. Join this computer first: phm node join --owner <scope>. Run: phm node --help';
+    : `No owner scope exists in this store yet — --owner is any scope label. Join this computer first: phm node join --owner <scope>${watch}. Run: phm node --help`;
 }
 
 /** --owner stays required on the scoped verbs; only an absent flag gets the
@@ -295,7 +332,8 @@ function missingOwnerFix(verb: string, scopes: string[] | null): string {
  * still names --job before --owner. */
 function requireOwnerFlag(flags: Map<string, string>, nodes: DriveNodes, verb: string): void {
   if (!flags.has('--owner')) {
-    throw new UsageError('missing-flag', '--owner is required.', missingOwnerFix(verb, knownOwnerScopes(nodes)));
+    const { scopes, pooled } = ownerScopeContext(nodes);
+    throw new UsageError('missing-flag', '--owner is required.', missingOwnerFix(verb, scopes, pooled));
   }
 }
 
@@ -312,14 +350,16 @@ function knownNodeIds(nodes: DriveNodes): string[] | null {
 /** A missing --node on the session verbs (beat, pull, leave, renew, complete,
  * release) is the first-run dead end missingOwnerFix covers for --owner: a
  * store that never held a node has no id to pass, so the fix names the join
- * that prints one; a store that knows node ids names them, the same "this
- * store knows" hint the scoped verbs print. undefined when the store cannot
- * be read, leaving the bare flag error. */
+ * that prints one — the keep-alive `--watch` join, since this fix only runs
+ * on the standalone path (the pool endpoint never wires it) and a bare join's
+ * session dies 30 s after its last beat; a store that knows node ids names
+ * them, the same "this store knows" hint the scoped verbs print. undefined
+ * when the store cannot be read, leaving the bare flag error. */
 function missingNodeFix(nodes: DriveNodes): string | undefined {
   const ids = knownNodeIds(nodes);
   if (ids === null) return undefined;
   if (ids.length === 0) {
-    return 'No node has joined this store yet — join this computer first: phm node join --owner <scope>. Run: phm node --help';
+    return 'No node has joined this store yet — join this computer first: phm node join --owner <scope> --watch. Run: phm node --help';
   }
   return `Add --node <id>; this store knows nodes: ${ids.join(', ')}. Run: phm node --help`;
 }
@@ -421,14 +461,20 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
   };
   const stale = (nodeId: string, attempted?: number) => {
     const live = liveSession(nodes, nodeId);
+    // No live session and no record: the id never joined this store or its
+    // node already left. "Expired, left, or was replaced" and "Rejoin" presume
+    // a membership the store cannot prove.
+    const unrecorded = live === null && !nodeRecorded(nodes, nodeId);
     return new UsageError('session-expired',
-      `Node '${nodeId}' has no live session (it expired, left, or was replaced).`,
+      unrecorded
+        ? `Node '${nodeId}' has no live session — this store holds no record for it (it never joined here, or it left and its record was removed).`
+        : `Node '${nodeId}' has no live session (it expired, left, or was replaced).`,
       live !== null && live !== attempted
         ? `Node '${nodeId}' is live as session ${live}: retry with --session ${live}, or run phm node leave --node ${nodeId} --session ${live} and rejoin.`
         // rejoinWatch is set only on the standalone path (cmdNodeFleet): there
         // `join --watch` both creates the session and holds it live. The SSH
         // endpoint leaves it off — pool joins release their probe session.
-        : `Rejoin with: ${joinHint(nodes, nodeId, opts.rejoinWatch === true)}; then use the new session.`, 1);
+        : `${unrecorded ? 'Join' : 'Rejoin'} with: ${joinHint(nodes, nodeId, opts.rejoinWatch === true)}; then use the new session.`, 1);
   };
   /** A claim verb refused while its session is dead is a session failure, not
    * a lease failure: the session's death fenced the claim, so "pull again"
@@ -441,11 +487,14 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
   const claimRefusal = (claim: JobClaim, leaseLost: UsageError): UsageError => {
     if (nodes.sessionLive(claim)) return leaseLost;
     const live = liveSession(nodes, claim.nodeId);
+    const unrecorded = live === null && !nodeRecorded(nodes, claim.nodeId);
     return new UsageError('session-expired',
-      `Node '${claim.nodeId}' has no live session (it expired, left, or was replaced), so its claim is fenced.`,
+      unrecorded
+        ? `Node '${claim.nodeId}' has no live session — this store holds no record for it (it never joined here, or it left and its record was removed), so the claim is fenced.`
+        : `Node '${claim.nodeId}' has no live session (it expired, left, or was replaced), so its claim is fenced.`,
       live !== null
         ? `Node '${claim.nodeId}' is live as session ${live}: the claim died with session ${claim.session} — pull the job again under session ${live}.`
-        : `Rejoin with: ${joinHint(nodes, claim.nodeId, opts.rejoinWatch === true)}; then pull the job again — the claim's tokens died with the session.`, 1);
+        : `${unrecorded ? 'Join' : 'Rejoin'} with: ${joinHint(nodes, claim.nodeId, opts.rejoinWatch === true)}; then pull the job again${unrecorded ? '.' : ' — the claim\'s tokens died with the session.'}`, 1);
   };
   switch (verb) {
     case 'join': {
@@ -496,13 +545,18 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
         try { const raw = flags.get('--host-stats')!; hostStats = raw.length <= 128 * 1024 ? JSON.parse(raw) : null; } catch { hostStats = null; }
         if (!isHostStats(hostStats)) throw new UsageError('bad-host-stats', 'Host stats must be a numeric host observation.', 'Use the node worker to collect host stats.');
       }
-      // --capacity is the documented `$(phm node measure)` paste, so a bad value
-      // is a usage error naming the flag — never the masked store failure a
-      // bare JSON.parse or shape Error would surface as downstream.
+      // --capacity is the documented `$(phm node measure)` paste. An empty
+      // value is that paste with a producer that printed nothing — measure
+      // exits 1 without output on a hold the sample cannot express — so it
+      // carries no sample and the beat proceeds without one, the same
+      // empty-means-absent contract the optional list flags follow. Any other
+      // bad value is a usage error naming the flag — never the masked store
+      // failure a bare JSON.parse or shape Error would surface as downstream.
       let capacity: NodeCapacitySample | undefined;
-      if (flags.has('--capacity')) {
+      const capacityRaw = flags.get('--capacity');
+      if (capacityRaw !== undefined && capacityRaw !== '') {
         let parsed: unknown;
-        try { parsed = JSON.parse(flags.get('--capacity')!); }
+        try { parsed = JSON.parse(capacityRaw); }
         catch {
           throw new UsageError('bad-capacity', '--capacity must be one JSON object.',
             'Run: phm node measure, then pass its output unchanged: --capacity "$(phm node measure)". Omit --capacity when measure exits 1.');
@@ -788,11 +842,16 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
       // name the session that would leave — leave matches the record without
       // a liveness check — instead of a bare false that reads like "nothing
       // to say". A node with no record at all (never joined or already left)
-      // keeps the bare answer: there is no session to name.
+      // marks the reply noRecord — the same distinction stale() and
+      // claimRefusal() draw through nodeRecorded — so a --json caller can tell
+      // a typo'd id from a store it cannot see; a failed read keeps the bare
+      // answer rather than claiming a history the store cannot prove.
       const expired = live === null ? expiredSession(nodes, s.nodeId) : null;
+      const noRecord = expired === null && !nodeRecorded(nodes, s.nodeId);
       return { nodeId: s.nodeId, left,
         ...(expired === null ? {} : { expiredSession: expired,
-          next: `phm node leave --node ${s.nodeId} --session ${expired}` }) };
+          next: `phm node leave --node ${s.nodeId} --session ${expired}` }),
+        ...(noRecord ? { noRecord: true } : {}) };
     }
   }
 }

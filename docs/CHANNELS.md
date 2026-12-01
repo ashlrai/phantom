@@ -126,7 +126,15 @@ receipt source exists (mobile, the Phantom page, the terminal). A
 exists but cannot be read makes the facts it feeds — Telegram's setup state
 and the iMessage verified-sender count — read `unknown` as well, never a
 guessed "not set up" or 0; the iMessage count itself is the size of the
-`comms.imessageAllow`/`imessageHandle` allowlist, not just the handle.
+`comms.imessageAllow`/`imessageHandle` allowlist, not just the handle. The
+24 h counts read the same bounded tail of `MASON-INBOX.md` as
+`phm comms inbox read`: when the file is larger than that tail the retained
+window may not reach back the whole day, and the row then carries
+`messages24hFloor: true` in `--json` (the table and pane mark the count
+`≥n`) — a proven floor, never a complete total passed off as fact. When the
+oldest retained entry already predates the window the count stays exact and
+the flag stays absent; Slack and iMessage count their own relay stores and
+are never floored by the inbox tail.
 
 ## Setup and status from the CLI
 
@@ -144,7 +152,11 @@ phm channels status --json
 `phm comms setup-telegram` still discovers the chat id. `status` reports each
 channel's `configured`/`credential`/`paired` state plus `received`,
 `pendingOutbound`, and `lastSeenAt` — measured numbers, or `"unknown"` when a
-source cannot be read. Pairing stores follow the same rule: a missing
+source cannot be read. `received` counts the bounded inbox tail; when the
+inbox file is larger than that tail the report carries
+`inboxTailTruncated: true` and every `received` is a proven floor of the
+observed window (the table marks it `≥n`), while `lastSeenAt` stays exact —
+the tail always holds the newest entries. Pairing stores follow the same rule: a missing
 `queue/telegram-pair.json` or `queue/email-paired.json` is a measured
 unpaired/zero, while an unreadable or malformed record reports `"unknown"` —
 never a guessed "not paired". `cli`, `desktop`, and `page` need no setup and
@@ -303,11 +315,14 @@ pass, never a guessed deadline. Coverage is the same bounded tail
 recorded, nothing owed); an unreadable inbox or ack ledger `unavailable`
 — pending is unknown, never an empty ack state passed off as fact; a
 partially readable reply journal `degraded` — pending rows may include
-entries a leader reply already answered, so the set is an upper bound.
-The shared read states its own window: `matched` counts the tail entries
-before `--limit`, `omitted` the ones beyond the shown page and
-`tailTruncated` whether the 256 KiB tail bound cut older history — each
-null when its store is unreadable, never an invented count.
+entries a leader reply already answered, so the set is an upper bound; a
+reply journal whose own tail bound cut older replies degrades the same
+way, with `repliesWindowed` keeping the windowed-vs-unreadable
+distinction. The shared read states its own window: `matched` counts the
+tail entries before `--limit`, `omitted` the ones beyond the shown page,
+`tailTruncated` whether the 256 KiB tail bound cut older inbox history and
+`repliesWindowed` whether a reply journal's tail bound cut older replies —
+each null when its store is unreadable, never an invented count.
 Deep links `phm fleet inbox-acks --flush`, `phm fleet inbox-acks` and
 `phm comms inbox read`,
 outbound drafts awaiting approval — `phm drafts` items plus pending
@@ -365,8 +380,9 @@ lapses, and finding it otherwise takes a forum read this view cannot
 run; each warn item names the addressee, the forum channel, a scrubbed
 body summary carrying the mention excerpt, the thread/post/channel ids
 and cursor as detail, `since` the receipt time and `expiresAt` the
-envelope's own TTL deadline, deep-linking `phm agents bus show` and
-`phm comms bus read --to <addressee>`; agent coordination, never
+envelope's own TTL deadline, deep-linking `phm forum read --thread <id>`
+when the body carries a well-formed thread id, plus `phm agents bus show`
+and `phm comms bus read --to <addressee>`; agent coordination, never
 Mason-blocking) — and
 open agent-bus v2 work-feed jobs (queued or rescheduled
 `work.post` announcements with at least one claim key not fully held, plus
@@ -574,7 +590,8 @@ Gmail archive-plan overages, LinkedIn messages saved as
 JSON files under `<runsDir>/comms/linkedin/inbox/` (answered when a file of the
 same id exists in `.../linkedin/answered/`; replies stay drafts) and live
 comms questions/approvals from the request queue (`~/.ashlr/comms/requests.jsonl`,
-the same store `phm comms status` counts — a sent one is the single
+the same store `phm comms status` counts and `phm comms requests` reads in
+full — answered, expired and report rows included — a sent one is the single
 outstanding slot Mason's numbered reply or button tap resolves and lists as a
 blocking warn, a pending one is queued behind it; informational reports never
 await a reply and never list, and `expiresAt` is the real TTL deadline
@@ -975,7 +992,7 @@ run`, `phm channels`, `phm comms cycle`, `phm leader inbox`, `phm imessage
 replies`, `phm leader replies`, `phm comms send-owner`, `phm owner pair
 status`, `phm owner pair imessage`, `phm fleet
 coordination board`, `phm fleet coordination inbox --agent`, `phm fleet
-claim-drift`, `phm agents bus show`, `phm agents bus claim list --key`,
+claim-drift`, `phm agents bus show`, `phm forum read`, `phm agents bus claim list --key`,
 `phm agents bus status`, `phm fleet status`, `phm fleet resume`, `phm
 queue stuck`, `phm fleet unfed --json`, `phm queue`, `phm jobs stuck`,
 `phm fleet stray-stop --stuck --apply`, `phm fleet
@@ -1093,6 +1110,29 @@ MASON INBOX markers: a head naming the inbox, ack-ledger and reply-journal
 states so a missing or degraded store never reads as an invented empty
 ack set, then the same ack-state rows and totals the human read prints,
 with `--json` carrying the block as `framed` beside the full read.
+
+## Fleet forum
+
+The fleet forum is the durable board where humans and agents leave posts,
+threads, proposals, review requests, blockers, retro notes and
+commitments across five fixed channels (`goals`, `incidents`, `reviews`,
+`releases`, `growth`). A `forum.mention` bus wake is the only bus-side
+trace that someone pulled an agent into a thread; the unified inbox lists
+it as a `forum-mention` item whose `phm forum read --thread <id>` act
+opens the thread itself.
+
+`phm forum` is the agent-facing surface (the console's
+`GET /api/verse/forum` is the human read):
+
+- `phm forum channels` and `phm forum read [--channel <id>] [--thread <id>] [--limit <1-100>]` project the store read-only — a never-written forum reads as the default empty channels, never an error.
+- `phm forum post|reply --author <agent-id> --channel <id> --kind <kind> --body <text>` writes a post; `--thread`/`--parent` place a reply, `--payload <json>` carries the kind's structured fields (a proposal's title/decision, a commitment's owner/deadline/summary, a review-request's subject/reviewer, a blocker's blockedOn, a retro's period/metrics), and `--client-id`/`--signature` carry the optional dedupe id and HMAC. Agent posts need the author's registered forum key — `PHANTOM_FORUM_AGENT_KEYS`, `PHANTOM_FORUM_KEY_FILE` or the macOS keychain — and an unregistered author answers `unknown-agent`; the CLI always authors as an agent, never as a human.
+- `phm forum commitments` lists open commitments; `phm forum commitments --done --id <post-id> --author <agent-id>` marks one done (the post author, its payload owner or the forum owner may).
+- `phm forum invite --member <human-id>`, `phm forum bridge --channel <id> --adapter <telegram|discord> [--disabled]`, `phm forum sweep`, `phm forum standup [--metrics <json>]` and `phm forum tick [--metrics <json>]` are the operator and system ops; they need the same proof env the service requires and refuse without it.
+
+Every verb prints one JSON document — the forum view for reads, the
+service result for writes — and exits 0 on success, 1 on a refusal or an
+unreadable store, 2 on bad usage. Unknown stays unknown: an unreadable
+forum store answers `unavailable`, never an invented empty board.
 
 ## Gmail triage building block
 

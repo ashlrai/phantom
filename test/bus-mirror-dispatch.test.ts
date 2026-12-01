@@ -21,7 +21,7 @@ const event = (at: string, kind: BusFeedEventKind, text: string): BusFeedEvent =
 const feed = (events: BusFeedEvent[]) => async () => ({ events });
 const okInspect: BusInboxInspection = {
   source: 'available', retainedCount: 0, retainedBytes: 0,
-  maxMessages: 1024, maxBytes: 1024 * 1024, liveCount: 0, expiredCount: 0,
+  maxMessages: 1024, maxBytes: 1024 * 1024, liveCount: 0, expiredCount: 0, skipped: 0,
 };
 const posted = () => vi.fn((envelope: BusEnvelope) =>
   ({ status: 'posted' as const, id: envelope.id, cursor: 1 }));

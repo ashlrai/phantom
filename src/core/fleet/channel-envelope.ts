@@ -243,7 +243,10 @@ export function createChannelReceiver(options: ChannelReceiverOptions): (input: 
         const runsDir = options.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
         const decision = decideCrossChannelMerge(
           { text: body, channel: inboxChannelSlug(envelope.channel), senderId: senderKey, receivedAt: now },
-          readRecentChannelEntries(runsDir, now, CROSS_CHANNEL_WINDOW_MS)
+          // The bounded tail read's own coverage is best-effort attribution:
+          // a missing, degraded or tail-truncated window can only hide the
+          // merge candidate, never invent one, so `entries` alone decides.
+          readRecentChannelEntries(runsDir, now, CROSS_CHANNEL_WINDOW_MS).entries
             .map((entry) => ({ ...entry, senderId: entry.receivedAt === previous.at ? senderKey : undefined })),
         );
         if (decision.action === 'merge' && addInboxSource(decision.entryId, decision.addSource, { runsDir })) entryId = decision.entryId;

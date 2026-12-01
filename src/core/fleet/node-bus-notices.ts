@@ -2,13 +2,17 @@
  * Unread bus notices for one graph node: live P0/P1 envelopes addressed to the
  * node or to every node, newest first. Read-only over the existing durable bus
  * inbox; a missing, unreadable or stale read yields no notices and never throws,
- * so a pack build cannot fail because the bus is unavailable. Message bodies
+ * so a pack build cannot fail because the bus is unavailable. The page scan is
+ * the tolerant `scanBusInboxPage` read every sibling bus view uses: a damaged
+ * retained row is skipped rather than failing the whole page the way the strict
+ * read does, so one corrupt row cannot silently zero every node's P0/P1 alerts —
+ * the notices that do come back are all real retained envelopes. Message bodies
  * are untrusted data: serialized into notice text, never dispatched.
  */
 import {
   BUS_INBOX_MAX_MESSAGES,
   BUS_INBOX_MAX_READ,
-  listBusInboxAfter,
+  scanBusInboxPage,
   type BusInboxOptions,
   type BusInboxPage,
 } from './bus-inbox.js';
@@ -27,8 +31,8 @@ function isoTime(ms: number): string {
 }
 
 export interface NodeBusNoticesDependencies {
-  /** Injectable inbox reader; defaults to the durable local bus inbox. */
-  read?: typeof listBusInboxAfter;
+  /** Injectable inbox reader; defaults to the tolerant durable local bus page scan. */
+  read?: typeof scanBusInboxPage;
   options?: BusInboxOptions;
 }
 
@@ -44,7 +48,7 @@ export function listNodeBusNotices(
   after = 0,
   deps: NodeBusNoticesDependencies = {},
 ): NodeContextNotice[] {
-  const read = deps.read ?? listBusInboxAfter;
+  const read = deps.read ?? scanBusInboxPage;
   const notices: NodeContextNotice[] = [];
   let cursor = Number.isSafeInteger(after) && after >= 0 ? after : 0;
   let retried = false;

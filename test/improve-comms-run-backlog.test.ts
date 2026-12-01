@@ -61,6 +61,7 @@ describe('classifyCommsReason', () => {
     expect(classifyCommsReason('Envelope is for a different channel.')).toBe('channel');
     expect(classifyCommsReason('Bus store is busy.')).toBe('channel');
     expect(classifyCommsReason('Bus store refused the envelope.')).toBe('channel');
+    expect(classifyCommsReason('Drafts journal has unreadable rows; reply delivery state is unproven.')).toBe('drafts-coverage');
   });
 
   it('classifies unrecognized and oversized adapter text as other', () => {

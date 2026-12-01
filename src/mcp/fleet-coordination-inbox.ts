@@ -35,7 +35,7 @@ import {
 
 /** The ledger's own agent-label grammar — the same bound `from` validates under. */
 const AGENT = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
-const FILTER_KEYS = ['from', 'excludeFrom', 'id', 'repo', 'since', 'before', 'contains'] as const;
+const FILTER_KEYS = ['from', 'excludeFrom', 'id', 'kind', 'repo', 'since', 'before', 'contains'] as const;
 const INBOX_KEYS: ReadonlySet<string> = new Set(['agent', ...FILTER_KEYS]);
 
 /** Resolved inbox read — the addressed agent plus the shared filter set the CLI read applies. */

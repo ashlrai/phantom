@@ -82,6 +82,14 @@ describe('readTeammateLatency', () => {
   it('malformed lines degrade but valid rows still count', () => {
     const body = `${JSON.stringify(text(1, 10))}\n{not json\n`;
     const s = readTeammateLatency({ runsDir: setup(body), now: () => NOW });
-    expect(s).toMatchObject({ sourceState: 'degraded', texts: 1, unanswered: 1 });
+    expect(s).toMatchObject({ sourceState: 'degraded', texts: 1, unanswered: 1, skipped: 1 });
+    expect(s.windowed).toBeUndefined();
+  });
+
+  it('echoes the read coverage flags into the summary', () => {
+    const s = summarizeTeammateLatency([text(1, 10)], { now: NOW, sourceState: 'healthy', skipped: 3, windowed: true });
+    expect(s).toMatchObject({ skipped: 3, windowed: true });
+    expect(summarizeTeammateLatency([text(1, 10)], { now: NOW })).not.toHaveProperty('skipped');
+    expect(summarizeTeammateLatency([text(1, 10)], { now: NOW })).not.toHaveProperty('windowed');
   });
 });

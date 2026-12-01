@@ -250,6 +250,14 @@ describe('buildSessionThreads', () => {
       expect(blind.threads[0]!.messages.map(m => m.key)).toEqual(['owner:desk-0']);
       expect(blind.threads.map(entry => entry.serves)).toEqual([null, null, null]);
     }
+    // A tail-truncated inbox read is degraded coverage, not unreadable: the
+    // observed orders still route and the bound is named as a gap, not "unknown".
+    const windowed = { ...trace([[ask, jobs]], { inbox: 'degraded' }), inboxTailTruncated: true as const };
+    const partial = buildSessionThreads(list, { ...parts, orders: windowed }, NOW);
+    expect(partial.sources.orders).toBe('available');
+    expect(partial.gaps).toContain('Routing may be incomplete: the order trace covered only the recent inbox tail.');
+    expect(partial.gaps).not.toContain('Routing unknown: the order trace could not be read.');
+    expect(partial.threads[1]!.serves?.key).toBe('desk-0');
     // Not asked for, or nothing routed: none, and no gap.
     for (const orders of [undefined, trace([[ask, []]])]) {
       const plain = buildSessionThreads(list, { ...parts, ...(orders ? { orders } : {}) }, NOW);

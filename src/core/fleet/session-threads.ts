@@ -233,8 +233,12 @@ export function buildSessionThreads(list: LiveSessionsV1, parts: SessionThreadsP
   const ownerDown = parts.owner === null || parts.owner?.sourceState === 'degraded';
   if (ownerDown) gaps.push(`Messages from ${ownerDisplayName(parts.ownerName)} unknown: the Leader inbox could not be read.`);
   const repliesDown = parts.replies === null || parts.replies?.sourceState === 'unknown';
-  const ordersDown = parts.orders === null || parts.orders?.sources.inbox === 'degraded';
+  // A tail-truncated inbox read is degraded coverage, not a failed read: the
+  // observed orders still route, so the list is not down — each thread names
+  // the bound in its own gaps instead.
+  const ordersDown = parts.orders === null || (parts.orders?.sources.inbox === 'degraded' && parts.orders?.inboxTailTruncated !== true);
   if (ordersDown) gaps.push('Routing unknown: the order trace could not be read.');
+  else if (parts.orders?.inboxTailTruncated === true) gaps.push('Routing may be incomplete: the order trace covered only the recent inbox tail.');
   const controlsDown = parts.controls === null;
   if (controlsDown) gaps.push('Controls unknown: the job control record could not be read.');
   const source = (name: 'bus' | 'owner' | 'replies' | 'orders' | 'controls', down: boolean): SessionThreadSource =>

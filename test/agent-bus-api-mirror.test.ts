@@ -8,7 +8,7 @@ import type { VerseApiContext } from '../src/core/verse/verse-api.js';
 const PATH = '/api/verse/agent-bus/status';
 const inspection: BusInboxInspection = {
   source: 'available', retainedCount: 0, retainedBytes: 0,
-  maxMessages: 1024, maxBytes: 1024 * 1024, liveCount: 0, expiredCount: 0,
+  maxMessages: 1024, maxBytes: 1024 * 1024, liveCount: 0, expiredCount: 0, skipped: 0,
 };
 
 async function status(handler: ReturnType<typeof createAgentBusApi>, allowDispatch: boolean) {

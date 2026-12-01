@@ -179,6 +179,14 @@ function packCapProvider(cap: string): NodeProvider | null {
   return match !== null && isNodeProvider(match[1]) ? match[1] : null;
 }
 
+/** The provider CLI a cap executes — the provider lane itself or a
+ * provider-suffixed pack cap — or null for a cap that names no provider
+ * binary. The explicit `--caps` join's sign-in check and unverifiedCliCaps
+ * share this mapping so a pack cap is treated exactly like the lane it runs. */
+export function providerLaneCap(cap: string): NodeProvider | null {
+  return isNodeProvider(cap) ? cap : packCapProvider(cap);
+}
+
 /**
  * Advertised caps that name a known agent CLI with no executable binary at
  * the allowlisted install locations — the explicit `--caps` honesty check.
@@ -198,7 +206,7 @@ export function unverifiedCliCaps(caps: readonly string[], deps: ProviderBinaryD
   const missing = new Set<string>();
   for (const cap of caps) {
     if (missing.has(cap)) continue;
-    const provider = isNodeProvider(cap) ? cap : packCapProvider(cap);
+    const provider = providerLaneCap(cap);
     if (provider !== null) {
       if (!providerBinaryCandidates(provider, deps).some(path => executable(path))) missing.add(cap);
       continue;

@@ -55,7 +55,7 @@ describe('fleet intent link preservation', () => {
     expect(first.evidence.map(row => row.ref)).toEqual(['fake/repo#10', 'caller-note']);
   });
 
-  it('retains duplicate, unmatched, malformed and output contracts', async () => {
+  it('keeps retries idempotent and retains unmatched, malformed and output contracts', async () => {
     await addIntent({ title: 'First directive', source: 'fixture', rq: ['RQ-FAKE-1'] });
     await addIntent({ title: 'Unrelated directive', source: 'fixture', rq: ['RQ-OTHER-1'] });
     expect(await link('rq-fake-1', ['--json'])).toBe(0);
@@ -66,7 +66,8 @@ describe('fleet intent link preservation', () => {
     expect(console.log).toHaveBeenLastCalledWith(JSON.stringify({ ok: true, updated: 0 }));
     const ledger = await readLedger();
     expect(ledger.items[0]!.prs).toHaveLength(1);
-    expect(ledger.items[0]!.evidence.map(row => row.ref)).toEqual(['fake/repo#10', 'fake/repo#10']);
+    // The CLI uses linkMergedPull, so retrying the same pull retains one evidence row.
+    expect(ledger.items[0]!.evidence.map(row => row.ref)).toEqual(['fake/repo#10']);
     expect(ledger.items[0]!.status).toBe('merged');
     expect(ledger.items[1]!.status).toBe('proposed');
     const before = await readFile(intentLedgerPath());
