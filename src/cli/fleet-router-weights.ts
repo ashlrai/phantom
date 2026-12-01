@@ -62,6 +62,12 @@ function evidenceSuffix(e: RouterWeightEvidence): string {
     parts.push(`cross_review=${c.approve + c.reject + c.failed + c.skipped}(${e.cross_review_known})` +
       `(approve:${c.approve},reject:${c.reject},failed:${c.failed},skipped:${c.skipped})`);
   }
+  if (e.review_load !== null) {
+    const r = e.review_load;
+    parts.push(`review_load=${e.review_load_known}` +
+      `(triggered:${r.triggered},refused:${r.refused}` +
+      (r.findings_mean !== null ? `,findings:${r.findings_mean}` : '') + ')');
+  }
   if (e.cost_usd_mean !== null) parts.push(`cost_usd=${e.cost_usd_mean}(${e.cost_known})`);
   if (e.acus_mean !== null) parts.push(`acus=${e.acus_mean}(${e.acus_known})`);
   if (e.pool_pct_used_mean !== null) parts.push(`pool_pct_used=${e.pool_pct_used_mean}(${e.pool_pct_used_known})`);
@@ -204,7 +210,7 @@ function communitySeatLines(report: RouterWeightProposalReport): string[] {
 }
 
 function proposalLines(report: RouterWeightProposalReport): string[] {
-  const header = `router weight proposals status=${report.status} ledger=${report.ledger.state} market=${report.market_state} empty_tags=${report.empty_tag_state} merge_events=${report.merge_events_state} reward=${report.reward_state} launch_cost=${report.launch_cost_state} cross_review=${report.cross_review_state} controller_quality=${report.controller_quality_state} community_seats=${report.community_seats_state} truncated=${report.truncated} as_of=${report.as_of} ` +
+  const header = `router weight proposals status=${report.status} ledger=${report.ledger.state} market=${report.market_state} empty_tags=${report.empty_tag_state} merge_events=${report.merge_events_state} reward=${report.reward_state} launch_cost=${report.launch_cost_state} cross_review=${report.cross_review_state} review_signal=${report.review_signal_state} controller_quality=${report.controller_quality_state} community_seats=${report.community_seats_state} truncated=${report.truncated} as_of=${report.as_of} ` +
     'advisory-only: not applied to routing or weights.json';
   if (report.status === 'unavailable') {
     return [header, `unavailable: ledger state=${report.ledger.state}; no proposals were computed`, `ledger ${report.ledger.path}`, ...communitySeatLines(report)];
@@ -324,6 +330,11 @@ function proposalLines(report: RouterWeightProposalReport): string[] {
       ? [`cross-review coverage: cross-review.jsonl ${report.cross_review_state}; no review verdicts joined`]
       : report.cross_review_truncated
         ? ['cross-review coverage: retained tail only; cross_review joins cover the newest bytes']
+        : []),
+    ...(report.review_signal_state !== 'read'
+      ? [`review-signal coverage: review-signals.jsonl ${report.review_signal_state}; no review-load observations joined`]
+      : report.review_signal_truncated
+        ? ['review-signal coverage: retained tail only; review_load joins cover the newest bytes']
         : []),
     ...(report.controller_quality_state !== 'read' && report.controller_quality_state !== 'unreported'
       ? [`controller-quality coverage: fleet-controller.json ${report.controller_quality_state}; no lane-quality verdicts joined`]

@@ -58,6 +58,25 @@ const writeCrossReviews = (rows: (object | string)[]): void => {
   mkdirSync(join(root, 'ashlr', 'fleet'), { recursive: true });
   writeFileSync(crossReviewsPath(), rows.map(r => typeof r === 'string' ? r : JSON.stringify(r)).join('\n') + '\n');
 };
+const reviewSignalsPath = (): string => join(root, 'ashlr', 'devin', 'review-signals.jsonl');
+const writeReviewSignals = (rows: (object | string)[]): void => {
+  mkdirSync(join(root, 'ashlr', 'devin'), { recursive: true });
+  writeFileSync(reviewSignalsPath(), rows.map(r => typeof r === 'string' ? r : JSON.stringify(r)).join('\n') + '\n');
+};
+/** A review-signals.jsonl v:1 row in the shape recordDevinReviewSignal appends (src/core/devin/review-signal.ts). */
+const reviewSignal = (pr: number, extra: Record<string, unknown> = {}): object => {
+  const row: Record<string, unknown> = {
+    v: 1, at: '2026-11-21T00:00:00.000Z',
+    repo: 'ashlrai/phantom', number: pr, headSha: 'a'.repeat(40),
+    state: 'triggered', findingsCount: 3, findingsSampled: 3,
+    engine: 'devin', model: 'swe-2', family: 'cognition', seatId: 'seat-1',
+    ...extra,
+  };
+  if (row['key'] === undefined) {
+    row['key'] = `${String(row['repo']).toLowerCase()}#${String(row['number'])}@${String(row['headSha']).toLowerCase()}`;
+  }
+  return row;
+};
 /** A cross-review.jsonl kind:'review' row in the shape cross-review-run.ts appends (src/core/fleet/cross-review.ts). */
 const crossReview = (pr: number, outcome: string, extra: Record<string, unknown> = {}): object => ({
   schemaVersion: 1, kind: 'review', at: '2026-11-21T00:00:00.000Z',
@@ -394,6 +413,8 @@ describe('outcome-quality evidence', () => {
       review_findings: { fixed: 20, rejected: 10, ignored: 0 },
       cross_review_known: 0,
       cross_review: null,
+      review_load_known: 0,
+      review_load: null,
       cost_known: 10,
       cost_usd_mean: 1.5,
       wall_known: 10,
@@ -500,6 +521,65 @@ describe('outcome-quality evidence', () => {
     const { out } = await run(['--runs-dir', runs]);
     expect(out).toContain('cross_review=4(4)(approve:1,reject:1,failed:1,skipped:1)');
     expect(out).toContain('cross_review=read');
+  });
+
+  it('folds joined review-load observations into group evidence as advisory tallies', async () => {
+    // review-signals.jsonl observations join outcomes through each job's
+    // unambiguous canonical PR claim — the same join cross_review uses.
+    // The tally is advisory producer-side load context: gate-state counts
+    // plus the mean journaled findings count over observations that
+    // recorded one — it never feeds the held-merge weight, and a job with
+    // no recorded observation keeps review_load_known at its real
+    // coverage rather than counting as a zero-finding review.
+    const claim = (i: number, pr: number | null): object =>
+      event(`synthetic-rl-${i}`, 'alpha', 'code', 'MERGED',
+        pr === null ? {} : { pr_url: `https://github.com/ashlrai/phantom/pull/${pr}` });
+    writeLedger([
+      claim(0, 100), claim(1, 101), claim(2, 102), claim(3, 103),
+      claim(4, 130), claim(5, 130),   // two jobs contest PR 130 -> ambiguous, joins nothing
+      claim(6, 106),                  // claimed PR with no recorded observation
+      claim(7, null),                 // no PR claim at all
+      ...merged(12).map((r, i) => event(`synthetic-rl-f-${i}`, 'alpha', 'code', 'MERGED')),
+    ]);
+    writeReviewSignals([
+      reviewSignal(100, { findingsCount: 2, findingsSampled: 2 }),
+      reviewSignal(101, { findingsCount: 4, findingsSampled: 4 }),
+      reviewSignal(102, { state: 'refused', reason: 'quota-exhausted', findingsCount: null, findingsSampled: 0 }),
+      reviewSignal(103, { findingsCount: null, findingsSampled: 0 }),  // fetch failed: findings unknown
+      reviewSignal(130),               // ambiguous claim: joins neither job
+      reviewSignal(999),               // no outcome claims PR 999: joins nothing
+      'not json',                      // malformed rows never count
+    ]);
+    const { code, report } = await runJson();
+    expect(code).toBe(0);
+    expect(report).toMatchObject({
+      review_signal_state: 'read', review_signal_truncated: false,
+      known_outcomes: 20, unknown_outcomes: 0,
+    });
+    const p = report.proposals[0];
+    expect(p).toMatchObject({ status: 'proposed', proposed_weight: 0.6, known_n: 20 });
+    expect(p.evidence).toMatchObject({
+      review_load_known: 4,
+      review_load: { triggered: 3, refused: 1, findings_mean: 3 },
+    });
+    const { out } = await run(['--runs-dir', runs]);
+    expect(out).toContain('review_load=4(triggered:3,refused:1,findings:3)');
+    expect(out).toContain('review_signal=read');
+  });
+
+  it('reports review_load null and review_signal_state when the observation ledger was not read', async () => {
+    // No review-signals.jsonl: observation coverage is unknown, so the
+    // tally reads 0/null — never an empty list claiming no reviews were
+    // observed — and the state field names the ledger's health.
+    writeLedger(merged(20));
+    const { code, report } = await runJson();
+    expect(code).toBe(0);
+    expect(report).toMatchObject({ review_signal_state: 'missing', review_signal_truncated: false });
+    expect(report.proposals[0].evidence).toMatchObject({ review_load_known: 0, review_load: null });
+    const { out } = await run(['--runs-dir', runs]);
+    expect(out).not.toContain('review_load=');
+    expect(out).toContain('review-signal coverage: review-signals.jsonl missing; no review-load observations joined');
+    expect(out).toContain('review_signal=missing');
   });
 
   it('folds queue-admission wait into group evidence with coverage counts', async () => {
@@ -695,6 +775,7 @@ describe('outcome-quality evidence', () => {
       ci_first_pass_known: 0, ci_first_pass_rate: null,
       review_findings_known: 0, review_findings: null,
       cross_review_known: 0, cross_review: null,
+      review_load_known: 0, review_load: null,
       cost_known: 0, cost_usd_mean: null,
       wall_known: 0, wall_s_mean: null,
       ttm_known: 0, ttm_s_mean: null,

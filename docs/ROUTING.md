@@ -1025,6 +1025,32 @@ case joined verdicts cover only the newest bytes; anything but
 `read` leaves every `cross_review` `null` — unknown, never a guessed
 verdict — while an empty readable ledger means zero recorded joins.
 
+`review_load` is the standing pull request's newest recorded Devin
+review-gate observation — the `v:1` rows of
+`<ashlr>/devin/review-signals.jsonl`, the bounded journal
+`src/core/devin/review-signal.ts` appends one row per `fleetDevinReview`
+call to (the same ASHLR home root the cross-review and reward ledgers
+resolve under). Each row records the gate's `triggered`/`refused` state,
+the devin-bot findings count pinned to the observed head (`null` when
+the fetch failed — unknown, never 0; a `refused` observation never
+carries findings), the bounded sample size (item bodies are untrusted
+PR text and never journaled) and the observation's `at`. The join
+resolves each outcome's `review_load` through the same PR identity and
+resolvedAt cutoff as `cross_review`: for a dated standing merge or
+close, the latest observation must have a recorded time at or before
+the verdict; conflicting observations at the newest time withhold the
+evidence. Observation rows never create outcomes. It is producer-side
+load evidence — how much automated review the PR's head attracted —
+distinct from `review_findings` (what became of the findings) and
+`cross_review` (the independent verdict): advisory context that never
+feeds routing, ranking, admission or weight math. The read degrades
+independently like the other side ledgers: the report's
+`review_signal_state` mirrors the jobs `state` vocabulary and
+`review_signal_truncated` marks a cut tail, in which case joined
+observations cover only the newest bytes; anything but `read` leaves
+every `review_load` `null` — unknown, never a guessed review load —
+while an empty readable ledger means zero recorded joins.
+
 Jobs-ledger `review_findings` counts follow the standing PR. The winning
 merge or close verdict selects the PR, and an unresolved job uses its latest
 unambiguous canonical PR claim. A terminal verdict without a URL can use a
@@ -1253,9 +1279,10 @@ health, `empty_tag_state`/`empty_tag_truncated` the tags journal's,
 `merge_events_state`/`merge_events_truncated` the merge-events
 journal's, `revert_ledger_state` the scan-detected revert ledger's,
 `reward_state`/`reward_truncated` the reward-signal substrate's,
-`launch_cost_state`/`launch_cost_truncated` the launch-cost journal's
-and `cross_review_state`/`cross_review_truncated` the cross-review
-journal's
+`launch_cost_state`/`launch_cost_truncated` the launch-cost journal's,
+`cross_review_state`/`cross_review_truncated` the cross-review
+journal's and `review_signal_state`/`review_signal_truncated` the
+Devin review-observation journal's
 the same way. The report also carries the fleet controller's own recorded
 lane-quality verdicts: `controller_quality_state` reports the health of
 `<runs-dir>/queue/fleet-controller.json` (`'unreported'` when the caller
@@ -1456,7 +1483,17 @@ the count down by recorded outcome (`approve`/`reject`/`failed`/
 `skipped` — the cross-provider review's answer for the job's pull
 request, advisory context like `review_findings`: a `reject` is the
 recorded reason the PR may never merge, but a review verdict is not a
-merge verdict and never feeds the weight). The weight math
+merge verdict and never feeds the weight). The same evidence
+block also tallies the Devin review-gate observations joined as
+`review_load` — `review_load_known` counts the known-cohort outcomes
+whose standing PR carried a joined observation and `review_load`
+breaks it down by gate state (`triggered`/`refused`) plus
+`findings_mean`, the mean journaled devin-bot findings count over the
+observations that recorded one (null when every joined observation's
+fetch failed or refused — producer-side load context like
+`cross_review`: how much automated review the group's PRs attracted,
+never what became of the findings and never the weight). The weight
+math
 still moves on
 held-merge rate alone; the evidence is context for whoever applies a
 proposal, and text output renders it as `name=value(known)` suffixes only

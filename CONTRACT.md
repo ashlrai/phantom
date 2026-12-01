@@ -1191,6 +1191,37 @@ ranking, admission or weight math. The read degrades independently:
 `cross_review_truncated` marks a cut tail; anything but `read` leaves
 every `cross_review` null — unknown, never a guessed verdict, and an
 empty readable ledger means zero recorded joins rather than missing
+coverage. `review_load` is the standing pull request's newest recorded
+Devin review-gate observation — the `v:1` rows of
+`<ashlr>/devin/review-signals.jsonl`, the journal
+`src/core/devin/review-signal.ts` appends one row per `fleetDevinReview`
+call to. `reviewSignalReceipts` accepts only rows under the writer's
+contract — the bounded repo/PR/head shapes, the `triggered`/`refused`
+state vocabulary, the dedupe `key` exactly the lowercased
+`repo#number@headSha` identity, a parseable `at` (every journaled
+observation is dated; an undated row is off-contract), `findingsCount`
+null or a nonnegative safe integer consistent with `findingsSampled`
+(a null count implies a zero sample; a positive sample sits under a
+count at least its size; a `refused` observation never carries
+findings), and `headSha` in the writer's hex shape — and collapses them
+to per-PR `owner/repo#n` receipts. The fold's `reviewLoads` option (or
+the reader's receipt path) joins each outcome's `review_load` through
+the same PR identity and resolvedAt cutoff as `cross_review`: the
+newest dated observation at or before the standing merge or close
+verdict, carrying `{state, findings, sampled, at}` where `findings` is
+the recorded devin-bot item count (`null` when the fetch failed —
+unknown, never 0), `sampled` the bounded sample size (item bodies are
+untrusted PR text and never journaled), and conflicting observations at
+the newest time withhold the evidence. Observation rows never create
+outcomes. The join is advisory producer-side load context — how much
+automated review the PR's head attracted, distinct from `review_findings`
+(what became of the findings) and `cross_review` (the independent
+verdict) — and it never feeds routing, ranking, admission or weight
+math. The read degrades independently:
+`RouterOutcomeRead.review_signal_state` reports its health and
+`review_signal_truncated` marks a cut tail; anything but `read` leaves
+every `review_load` null — unknown, never a guessed review load, and an
+empty readable ledger means zero recorded joins rather than missing
 coverage. `passk` is the
 lane+model's pass^k (`passPowK`) from the published `eval.lane-scores.v1`
 projection (`~/.ashlr/eval/passk/lane-scores.json`, `ASHLR_HOME` honored);
