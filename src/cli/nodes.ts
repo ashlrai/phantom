@@ -1,5 +1,6 @@
 /** `phm nodes [--json] [--can-take <lane>]`: one read-only row per known computer. Thin: core/fleet/nodes-view.ts does the work. */
 import { validCap } from '../core/drive/nodes/state.js';
+import { unverifiedCliCaps, type ProviderBinaryDeps } from '../core/drive/nodes/provider-binary.js';
 import { readQueueOrder } from '../core/queue/order.js';
 import { planNode, readNodesPlan, type NodesPlan } from '../core/fleet/nodes-plan.js';
 import { defaultNodeProbe, doctorText, readNodesDoctor, type NodeProbe } from '../core/fleet/nodes-doctor.js';
@@ -13,7 +14,15 @@ import { readEngineAdmission } from '../core/fleet/engine-admission-view.js';
 import { readStableRegularFile } from '../core/util/stable-file-read.js';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { chooseNodeForLane, defaultNodesViewDeps, nodesThatCanTake, readNodesView, type NodeRow, type NodesViewDeps } from '../core/fleet/nodes-view.js';
+import { chooseNodeForLane, defaultNodesViewDeps, nodesThatCanTake, readNodesView, selfUnverifiedCaps, type NodeRow, type NodesViewDeps } from '../core/fleet/nodes-view.js';
+
+/** `phm nodes` deps: the view's sources plus the file-presence probe the
+ * self-row unverified-caps check pays — the same allowlisted-path rule the
+ * join reply and `phm node status`/`list` apply (home, platform, execPath,
+ * executable). Tests substitute `executable` so no host binary is consulted. */
+export interface NodesCliDeps extends NodesViewDeps {
+  cliBinaryDeps?: ProviderBinaryDeps;
+}
 
 const USAGE = `Usage: phm nodes [--json] [--discover] [--can-take <lane>]
        phm nodes pool [--json]
@@ -25,6 +34,10 @@ const USAGE = `Usage: phm nodes [--json] [--discover] [--can-take <lane>]
 
 One row per known computer: reachable or not, whether Phantom is running there,
 free memory, CPU headroom, lanes, free slots, running jobs and a plain-words state.
+This computer's row also names advertised agent-CLI caps whose binary is not at
+Phantom's checked install paths (unverified caps ...) — the same live check
+phm node status/list re-run; a peer's caps are checked on that computer by
+phm nodes doctor, never against this filesystem.
 --can-take <lane> lists only the computers that can take a job for that lane now.
 --discover also lists Tailscale computers that have not joined, each with the command that joins it to this
 computer's node pool (run it on that computer; no command when this computer has no node pool). JSON adds
@@ -69,12 +82,19 @@ None of these verbs change a network, security or pool setting.`;
 
 const unknownOr = <T>(value: T | 'unknown', show: (known: T) => string): string => (value === 'unknown' ? 'unknown' : show(value));
 
-function line(node: NodeRow): string {
+function line(node: NodeRow, unverified?: ReadonlyMap<string, readonly string[]>): string {
+  const missing = unverified?.get(node.name);
   return [
     `${node.name}${node.isSelf ? ' (this computer)' : ''}: ${node.state}`,
     `memory free ${unknownOr(node.freeMemoryBytes, bytes => `${(bytes / 1024 ** 3).toFixed(1)} GB`)}`,
     `CPU free ${unknownOr(node.cpuHeadroomPercent, percent => `${percent}%`)}`,
     `lanes ${unknownOr(node.lanes, lanes => lanes.join(',') || 'none')}`,
+    // This computer's advertised agent-CLI caps re-checked against the
+    // binaries actually present — the join's unverifiedCaps warning is a
+    // one-shot reply, so without this tag a cap installed nowhere would read
+    // as ready on the fleet overview forever. A miss means "not at an
+    // allowlisted path", never proof the lane is unservable.
+    ...(missing !== undefined && missing.length > 0 ? [`unverified caps ${missing.join(',')}`] : []),
     // Only a gh-advertising computer has a verdict to report; everyone else's
     // row stays as quiet as before.
     ...(Array.isArray(node.lanes) && node.lanes.includes('gh') ? [`gh auth ${node.auth}`] : []),
@@ -194,7 +214,7 @@ async function cmdNodesOffload(args: string[], deps: NodesViewDeps, readQueue: t
   return 0;
 }
 
-export async function cmdNodes(args: string[], deps: NodesViewDeps = defaultNodesViewDeps(), readQueue: typeof readQueueOrder = readQueueOrder, probe: NodeProbe = defaultNodeProbe, offload: Partial<NodesOffloadDeps> = {}, dispatch: Partial<NodeDispatchDeps> = {}): Promise<number> {
+export async function cmdNodes(args: string[], deps: NodesCliDeps = defaultNodesViewDeps(), readQueue: typeof readQueueOrder = readQueueOrder, probe: NodeProbe = defaultNodeProbe, offload: Partial<NodesOffloadDeps> = {}, dispatch: Partial<NodeDispatchDeps> = {}): Promise<number> {
   if (args[0] === 'offload') return cmdNodesOffload(args.slice(1), deps, readQueue, probe, offload);
   if (args[0] === 'dispatch') return cmdNodesDispatch(args.slice(1), deps, readQueue, dispatch);
   if (args[0] === 'pool') return cmdNodesPool(args.slice(1), deps);
@@ -217,6 +237,14 @@ export async function cmdNodes(args: string[], deps: NodesViewDeps = defaultNode
   const nodes = lane === null ? view.nodes : nodesThatCanTake(view, lane);
   const placement = lane === null ? null : chooseNodeForLane(view, lane);
   const discovered = discover ? view.nodes.filter(node => !node.joined) : [];
+  // The self row's advertised agent-CLI caps get the same live file-presence
+  // re-check join/status/list pay, so a cap whose binary is missing does not
+  // read as ready on the fleet overview. Text only, like those annotations:
+  // --json stays the pure view projection (the desktop Computers panel reads
+  // it), and only this computer's rows are checked — a peer's binaries live
+  // on that computer, where `phm nodes doctor` is the probe.
+  const unverified = json ? undefined
+    : selfUnverifiedCaps(view, caps => unverifiedCliCaps(caps, deps.cliBinaryDeps ?? {}));
   if (json) {
     console.log(JSON.stringify({ ...view, ...(discover ? { discovered } : {}), ...(lane === null ? {} : { canTake: lane, placement }), nodes }, null, 2));
     return 0;
@@ -226,6 +254,6 @@ export async function cmdNodes(args: string[], deps: NodesViewDeps = defaultNode
   const only = lane === null && nodes.length === 1 && nodes[0]!.isSelf ? ['Only this computer.'] : [];
   const found = discover ? ['', discovered.length ? 'Not joined (on your Tailscale network):' : 'No computers waiting to join.',
     ...discovered.map(node => `${node.name} (${node.reachable === true ? 'online' : node.reachable === false ? 'offline' : 'unknown'}): ${node.joinCommand === null ? 'not joined; this computer has no node pool to join it' : `not joined. On ${node.name}, run: ${node.joinCommand}`}`)] : [];
-  console.log([...choice, ...(nodes.length ? nodes.map(line) : [empty]), ...found, ...only, ...view.reasons.map(reason => `note: ${reason}`)].join('\n'));
+  console.log([...choice, ...(nodes.length ? nodes.map(node => line(node, unverified)) : [empty]), ...found, ...only, ...view.reasons.map(reason => `note: ${reason}`)].join('\n'));
   return 0;
 }
