@@ -249,8 +249,12 @@ expiry, prints the keep-alive `beat --watch` command (or, with `--watch` on the
 join itself, already holds the new session live — standalone only, refused on a
 pool-configured Mac) and says the registry is
 local to this machine — only jobs enqueued on this computer reach the node
-(`"registry":"local"` in `--json`, and `guide` names the first-run walkthrough,
-docs/add-a-computer.md); a re-join that replaces an expired profile
+(`"registry":"local"` in `--json`, `guide` names the first-run walkthrough,
+docs/add-a-computer.md, and `contributorFleet` names the planned public
+enrollment — `phm node contributor`, broker `not-deployed` — with the same
+plain-words line, so an outside machine's shared-work question gets the
+honest answer instead of the SSH pool's computers-you-control pointer alone);
+a re-join that replaces an expired profile
 narrower than the last one names the owner scopes, caps and `--slots` bound it
 drops — `dropped` in `--json` plus a `restore` rejoin command that keeps this
 join's profile and adds them back, or a plain-words note and the same command

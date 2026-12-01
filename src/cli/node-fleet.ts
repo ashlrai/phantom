@@ -353,6 +353,12 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
         : `The session expires 30 seconds after the last beat. This join's --watch is already beating every ${watchEvery} s to keep the session live (Ctrl-C stops it); the same keep-alive standalone:`,
       `  ${String(out['next'])}`,
       'This registry is local to this machine — the node sees only jobs enqueued on this computer; other machines cannot see it. A shared queue needs the SSH pool (docs/NODES.md; join commands: docs/AGENT-NETWORK.md).',
+      // The SSH pool is computers the operator controls; shared *public* work
+      // is the planned contributor fleet — name it with its honest status so
+      // an outside machine's first join does not read the pool pointer as the
+      // only shared-work path. `phm node contributor` prints the plan and the
+      // paths that work today; the broker is not deployed.
+      'Shared public work is the planned contributor fleet — not deployed: `phm node contributor` prints its plan and the paths that work today.',
       // The standalone join just proved this machine can hold a session; the
       // guided exercise that follows — verify, enqueue, plan and pull a job on
       // this computer — lives in add-a-computer.md, the doc this output's
@@ -1304,6 +1310,15 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
       // the walkthrough exists. `guide` carries the same doc path text mode
       // prints, like the dot-handoff summary's guide field.
       out['guide'] = 'docs/add-a-computer.md';
+      // The boundary line's only shared-work pointer is the SSH pool —
+      // computers the operator controls. An outside machine asking "can my
+      // node take shared public work?" dead-ends there: the honest answer is
+      // the planned contributor fleet, which `phm node contributor` prints
+      // (broker not deployed, the same vocabulary contributorVerbAnswer
+      // uses). Name it in the reply — command plus status — so a --json
+      // agent gets the truthful "not yet" and the surface that will answer
+      // it, instead of discovering the command only through the guide doc.
+      out['contributorFleet'] = { command: 'phm node contributor', broker: 'not-deployed' };
       if (autoCaps !== undefined) {
         out['autoCaps'] = autoCaps;
         // Installed CLIs ride only when the probe found some: an empty list

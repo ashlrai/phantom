@@ -1491,9 +1491,12 @@ describe('standalone join guide pointer', () => {
         { store, phmVersion: () => null })).toBe(0);
       // `guide` carries the same docs/add-a-computer.md pointer the text
       // answer's closing line prints — a --json consumer, the audience that
-      // doc addresses, previously had no field naming it.
+      // doc addresses, previously had no field naming it. `contributorFleet`
+      // names the planned public enrollment the boundary line's SSH-pool
+      // pointer cannot answer for an outside machine.
       expect(JSON.parse(lines.at(-1)!)).toMatchObject({ command: 'join',
-        registry: 'local', guide: 'docs/add-a-computer.md' });
+        registry: 'local', guide: 'docs/add-a-computer.md',
+        contributorFleet: { command: 'phm node contributor', broker: 'not-deployed' } });
     } finally { vi.restoreAllMocks(); }
   });
   it('the SSH endpoint join carries no standalone guide — its worker follows the pool docs', () => {
@@ -1503,6 +1506,10 @@ describe('standalone join guide pointer', () => {
     // endpoint's join reply goes to a pool worker following AGENT-NETWORK.md,
     // not the standalone add-a-computer.md walkthrough.
     expect(joined).not.toHaveProperty('guide');
+    // `contributorFleet` is the same kind of standalone-only annotation: a
+    // pool worker already reached shared work through the pool, so the
+    // planned public enrollment is not its next step.
+    expect(joined).not.toHaveProperty('contributorFleet');
   });
 });
 

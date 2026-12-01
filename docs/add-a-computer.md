@@ -317,7 +317,9 @@ Every command above runs on this computer: the standalone registry is local,
 so producer and node are the same machine and a job enqueued elsewhere never
 reaches this node. To share one queue across computers you control — or to
 join a team's pool — set up the SSH pool: [NODES.md](NODES.md) covers the
-design and [AGENT-NETWORK.md](AGENT-NETWORK.md) the join commands.
+design and [AGENT-NETWORK.md](AGENT-NETWORK.md) the join commands. For shared
+*public* work — jobs any outside machine could take — the path is the
+planned contributor fleet below (`phm node contributor`), not the pool.
 
 ## Send a job with real work
 
@@ -432,5 +434,10 @@ The current router uses a private local state directory shared by processes on
 one host; joining does not connect separate computers over a network. The
 `join` reply says the same — `"registry":"local"` in `--json` and a plain-words
 line in text — so a first-time node never mistakes this for a shared fleet.
+It also names the planned public enrollment under `contributorFleet` in
+`--json` (`phm node contributor`, broker `not-deployed`) and in a plain-words
+line — the honest answer for a machine that wants shared work beyond the SSH
+pool's computers-you-control scope (see
+[The open contributor fleet](#the-open-contributor-fleet-planned) above).
 See the [node router guide](NODE-ROUTER.md) for routing, leases, and this
 limit.
