@@ -990,7 +990,10 @@ No public broker is deployed, so the command is a plan, not a service:
   contribution paths that work now.
 - `status` and `leave` answer truthfully — `enrolled:false` and
   `left:false`/`no-contributor-session` — so scripts never mistake the stub
-  for a live enrollment.
+  for a live enrollment. Every verb's `--json` answer carries `plan`
+  (`phm node contributor --json`), the command whose `today` list names the
+  contribution paths that work now, so a scripted first run never dead-ends
+  on "not deployed".
 
 What works today for an outside machine: code through a fork pull request
 ([contribute with an agent](CONTRIBUTE-WITH-AN-AGENT.md)), this machine as a

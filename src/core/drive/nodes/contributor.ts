@@ -94,14 +94,17 @@ export function contributorPlan(): ContributorPlan {
   };
 }
 
+/** The command that prints the full plan, including the paths that work today; every verb answer names it so no --json reply dead-ends on "not deployed". */
+export const CONTRIBUTOR_PLAN_COMMAND = 'phm node contributor --json';
+
 /** Per-verb answer while the broker is absent. `join` is the only mutating verb, so it is the only refusal. */
 export function contributorVerbAnswer(verb: ContributorVerb): Record<string, unknown> {
   switch (verb) {
     case 'join':
-      return { verb, registered: false, broker: 'not-deployed', plan: 'phm node contributor --json' };
+      return { verb, registered: false, broker: 'not-deployed', plan: CONTRIBUTOR_PLAN_COMMAND };
     case 'status':
-      return { verb, enrolled: false, broker: 'not-deployed' };
+      return { verb, enrolled: false, broker: 'not-deployed', plan: CONTRIBUTOR_PLAN_COMMAND };
     case 'leave':
-      return { verb, left: false, reason: 'no-contributor-session', broker: 'not-deployed' };
+      return { verb, left: false, reason: 'no-contributor-session', broker: 'not-deployed', plan: CONTRIBUTOR_PLAN_COMMAND };
   }
 }
