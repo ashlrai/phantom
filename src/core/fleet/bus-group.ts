@@ -1,5 +1,6 @@
 /** Group rooms are a convention over the local durable bus, not an identity boundary. */
-import { appendBusInbox, BUS_INBOX_MAX_MESSAGES, BUS_INBOX_MAX_READ, scanBusInbox, scanBusInboxPage, type BusInboxOptions, type BusInboxReceipt } from './bus-inbox.js';
+import { appendBusInbox, BUS_INBOX_MAX_MESSAGES, BUS_INBOX_MAX_READ, scanBusInbox, scanBusInboxPage,
+  type BusInboxOptions, type BusInboxReadOptions, type BusInboxReceipt } from './bus-inbox.js';
 import type { BusJsonValue, BusPriority } from './bus-envelope.js';
 
 const NAME = /^[a-z0-9](?:[a-z0-9_-]{0,31})$/;
@@ -74,7 +75,7 @@ export function isGroupPresenceBody(body: unknown): boolean {
  * is skipped and counted in the page's `skipped` rather than failing the whole
  * subscription the way the strict paged read did.
  */
-export function subscribeGroup(room: string, topic: string, after: number, limit: number, options: BusInboxOptions = {},
+export function subscribeGroup(room: string, topic: string, after: number, limit: number, options: BusInboxReadOptions = {},
   match?: (row: BusInboxReceipt) => boolean) {
   let address: string;
   try { address = groupAddress(room, topic); } catch { return { status: 'invalid' as const }; }
@@ -133,20 +134,28 @@ export function countGroupMatches(room: string, topic: string, after: number,
  * The fold reads through `subscribeGroup`'s tolerant page, so a damaged
  * retained row never fails the whole fold; `skipped` reports the damaged-row
  * count the fold's last page scan proved — the same coverage every other bus
- * read reports.
+ * read reports. An observation counts only when the TTL it was published
+ * under fits the five-minute presence window — the published-TTL rule
+ * `groupChannelPresence` applies on the whole-store scan, read here through
+ * each receipt's `originalEnvelope` because the page rewrites `envelope.ttl`
+ * to the remaining budget — so a heartbeat claiming a longer lifetime never
+ * reports a member online, no matter how little of that lifetime remains.
  */
 export function groupPresence(room: string, topic: string, options: BusInboxOptions = {}) {
   const now = (options.now ?? Date.now)();
   const members = new Map<string, { member: string; state: 'online' | 'offline'; receivedAt: number }>();
   let cursor = 0, skipped = 0;
   for (;;) {
-    const page = subscribeGroup(room, topic, cursor, 100, { ...options, now: () => now });
+    const page = subscribeGroup(room, topic, cursor, 100, { ...options, now: () => now, includeOriginalEnvelope: true });
     if (page.status !== 'ok') return { status: page.status };
     skipped = page.skipped ?? skipped;
     for (const row of page.messages) {
       const body = row.envelope.body;
+      const published = row.originalEnvelope;
       if (body && typeof body === 'object' && !Array.isArray(body) && body.kind === 'group.presence' &&
-          (body.state === 'online' || body.state === 'offline') && row.envelope.ttl <= GROUP_PRESENCE_TTL_MS && MEMBER.test(row.envelope.from)) {
+          (body.state === 'online' || body.state === 'offline') &&
+          published !== undefined && published.ttl <= GROUP_PRESENCE_TTL_MS &&
+          MEMBER.test(row.envelope.from)) {
         members.set(row.envelope.from, { member: row.envelope.from, state: body.state, receivedAt: row.receivedAt });
       }
     }

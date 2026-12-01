@@ -286,6 +286,27 @@ describe('group bus', () => {
     expect(folded.asOf).toBe(new Date(100 + GROUP_PRESENCE_TTL_MS + 1000).toISOString());
     expect(folded.skipped).toBe(0);
   });
+  it('judges presence by the published TTL both folds share, never the remaining one', () => {
+    const root = setup();
+    // A hand-posted heartbeat can claim a longer lifetime than the five-minute
+    // presence window; publishGroupPresence never does. Both folds must refuse
+    // it outright — the per-topic fold's remaining-TTL verdict once reported it
+    // online during the last stretch of that over-long lifetime, when only the
+    // time left on the envelope had shrunk under the window.
+    expect(appendBusInbox({ id: 'p-long', from: 'devin', to: 'group:team:work',
+      priority: 'P3', ttl: GROUP_PRESENCE_TTL_MS * 2,
+      body: { kind: 'group.presence', state: 'online' } }, { root, now: () => 100 }).status).toBe('posted');
+    expect(publishGroupPresence({ id: 'p-ok', room: 'team', topic: 'work', member: 'codex', state: 'online' }, { root, now: () => 200 }).status).toBe('posted');
+    // p-long still has ~5min of life left (its remaining TTL is under the
+    // window the old verdict used) and p-ok is still live — only codex counts.
+    const now = 300150;
+    expect(groupPresence('team', 'work', { root, now: () => now })).toEqual({
+      status: 'ok', asOf: new Date(now).toISOString(), skipped: 0,
+      members: [{ member: 'codex', state: 'online', receivedAt: 200 }] });
+    expect(groupChannelPresence('team', 'work', { root, now: () => now })).toEqual({
+      status: 'ok', asOf: new Date(now).toISOString(), skipped: 0,
+      topics: [{ topic: 'work', members: [{ member: 'codex', receivedAt: 200 }] }] });
+  });
 });
 
 it('exposes group publishing and cursor reads through the comms CLI', async () => {
