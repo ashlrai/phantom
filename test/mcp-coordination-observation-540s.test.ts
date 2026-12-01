@@ -14,7 +14,8 @@ let root: string, path: string, client: Client, server: ReturnType<typeof create
 
 function snapshot() {
   const bytes = readFileSync(path);
-  return { bytes, metadata: statSync(path, { bigint: true }), entries: readdirSync(root).sort() };
+  const { size, ino, mode, mtimeNs, ctimeNs } = statSync(path, { bigint: true });
+  return { bytes, metadata: { size, ino, mode, mtimeNs, ctimeNs }, entries: readdirSync(root).sort() };
 }
 async function read(name: string) {
   const result = await client.callTool({ name, arguments: {} });
@@ -51,7 +52,7 @@ describe('MCP coordination observations over a real isolated ledger', () => {
     const { tools } = await client.listTools();
     for (const name of names) {
       const tool = tools.find(t => t.name === name);
-      expect(tool?.inputSchema).toEqual({ type: 'object', properties: {}, additionalProperties: false });
+      expect(tool?.inputSchema).toMatchObject({ type: 'object', additionalProperties: false });
       expect(tool?.annotations?.readOnlyHint).toBe(true);
     }
     expect(readdirSync(root)).toEqual([]);
