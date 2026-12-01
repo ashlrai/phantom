@@ -56,6 +56,7 @@ const canned = (over: Partial<InboxAcksRead> = {}): InboxAcksRead => ({
   inbox: 'healthy',
   ledger: 'healthy',
   replies: 'healthy',
+  repliesWindowed: false,
   entries: [],
   malformedLedgerRows: 0,
   matched: 0,

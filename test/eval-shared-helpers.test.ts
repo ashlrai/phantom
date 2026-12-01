@@ -8,7 +8,8 @@ import {
   parseStrictEvalFlags,
   writeEvalJsonOutput,
 } from '../src/cli/eval-cli-helpers.js';
-import { assertValidEvalLanes } from '../src/core/eval/agent-output.js';
+import { cmdEval } from '../src/cli/eval.js';
+import { parsePassKDataset, runPassKEval } from '../src/core/eval/passk.js';import { assertValidEvalLanes } from '../src/core/eval/agent-output.js';
 import {
   asRecord,
   atomicWriteEvalFile,
@@ -152,6 +153,19 @@ describe('src/core/eval shared storage, path, and dataset helpers', () => {
     expect(() => assertValidEvalLanes([{ lane: '', model: 'm1', runner }])).toThrow(/invalid or duplicate/);
     expect(() => assertValidEvalLanes([{ lane: 'local', model: 'm1', runner }, { lane: 'local', model: 'm1', runner }])).toThrow(/invalid or duplicate/);
   });
+
+  it('runPassKEval distinguishes malformed diffs from empty diffs', async () => {
+    const ds = parsePassKDataset(JSON.stringify({
+      v: 1, kind: 'task', id: 't1', problemStatement: 'fix', goldTestCommand: 'node t.cjs',
+      files: { 'a.js': 'x\n', 't.cjs': 'process.exit(1);\n' }, maxChangedLines: 4,
+    }));
+    const report = await runPassKEval(ds, [
+      { lane: 'empty', model: 'm', runner: async () => '' },
+      { lane: 'bad', model: 'm', runner: async () => 'not a valid diff' },
+    ], { trials: 1, k: 1 });
+    expect(report.lanes[0]!.tasks[0]!.trialsDetail[0]!.error).toBe('no patch produced');
+    expect(report.lanes[1]!.tasks[0]!.trialsDetail[0]!.error).toBe('patch application failed');
+  });
 });
 
 describe('src/cli/eval-cli-helpers', () => {
@@ -173,6 +187,11 @@ describe('src/cli/eval-cli-helpers', () => {
     expect(parseStrictEvalFlags(['--dataset'], spec).usageError).toBe('--dataset requires a value');
     expect(parseStrictEvalFlags(['--dataset', '--json'], spec).usageError).toBe('--dataset requires a value');
     expect(parseStrictEvalFlags(['toString'], spec).usageError).toBe('unknown argument: toString');
+  });
+
+  it('does not dispatch Object.prototype properties as eval subcommands', async () => {
+    expect(await cmdEval(['toString'])).toBe(2);
+    expect(await cmdEval(['constructor'])).toBe(2);
   });
 
   it('writes pretty JSON with trailing newline and reports failures cleanly', () => {

@@ -8,7 +8,9 @@
  * (`acked` or `skipped`) and no dated leader reply in MASON-OUTBOX.md or
  * PLAN-LOG.md lands after it — the same states `fleet inbox-acks` prints:
  * `acked`, `skipped`, `pending`, `no-channel`. Only the bounded tail of each
- * journal is read, so coverage is the recent window, never claimed complete.
+ * journal is read, so coverage is the recent window, never claimed complete:
+ * a reply journal that exceeds its tail bound degrades `replies` and sets
+ * `repliesWindowed`, because an answering reply may sit above the window.
  */
 import { open } from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
@@ -49,10 +51,22 @@ export interface InboxAcksRead {
   inbox: 'healthy' | 'missing' | 'unavailable';
   /** Ack-ledger state: 'missing' verified-absent (no ack was ever recorded). */
   ledger: 'healthy' | 'missing' | 'unavailable';
-  /** Reply-journal state as `readOutboxEntries` reports it; 'degraded' means
-   * an answering reply may sit in an unread part, so 'pending' rows are an
-   * upper bound, never a proven owed set. */
+  /** Reply-journal state as `readOutboxEntries` reports it, degraded to
+   * 'degraded' when `repliesWindowed` marks a journal whose tail bound cut
+   * older replies; 'degraded' means an answering reply may sit in an
+   * unread part, so 'pending' rows are an upper bound, never a proven
+   * owed set. */
   replies: 'healthy' | 'missing' | 'degraded';
+  /**
+   * A reply journal (MASON-OUTBOX.md or PLAN-LOG.md) exceeded its tail
+   * bound, so an answering reply may sit unscanned above the window —
+   * `replies` then reports 'degraded' for the same reason an unreadable
+   * journal does, and this flag keeps the windowed-vs-unreadable
+   * distinction. False when both journals read inside their bounds or
+   * are verified absent; null when the reply journals were never read
+   * (the inbox tail itself was not healthy) — unknown stays unknown.
+   */
+  repliesWindowed: boolean | null;
   /** Oldest→newest rows over the last `limit` entries of the bounded tail. */
   entries: InboxAckReportRow[];
   malformedLedgerRows: number;
@@ -196,7 +210,7 @@ export async function readInboxAcks(opts: InboxAcksReadOptions = {}): Promise<In
     // A verified-absent inbox is a proven empty window — matched 0, nothing
     // omitted, no tail to cut; an unreadable one leaves every count unknown.
     const absent = tail.state === 'missing';
-    return { inbox: tail.state, ledger: ledger.state, replies: 'missing', entries: [], malformedLedgerRows: ledger.malformed,
+    return { inbox: tail.state, ledger: ledger.state, replies: 'missing', repliesWindowed: null, entries: [], malformedLedgerRows: ledger.malformed,
       matched: absent ? 0 : null, omitted: absent ? 0 : null, tailTruncated: absent ? false : null };
   }
   const all = splitInboxAckEntries(tail.text);
@@ -218,10 +232,15 @@ export async function readInboxAcks(opts: InboxAcksReadOptions = {}): Promise<In
     matched = filtered.length;
     entries = filtered.slice(-limit);
   }
+  const repliesWindowed = repliesRead.windowed === true;
   return {
     inbox: 'healthy',
     ledger: ledger.state,
-    replies: repliesRead.sourceState,
+    // A windowed reply journal is an unread part like any other: an
+    // answering reply may sit above the tail bound, so 'pending' stays an
+    // upper bound and the state degrades exactly as a failed read does.
+    replies: repliesRead.sourceState === 'degraded' || repliesWindowed ? 'degraded' : repliesRead.sourceState,
+    repliesWindowed,
     entries,
     malformedLedgerRows: ledger.malformed,
     matched,

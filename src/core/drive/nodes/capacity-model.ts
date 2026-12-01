@@ -32,7 +32,7 @@ export const CAPACITY_POLICY = Object.freeze({
   minSessionFootprintBytes: 1024 * 1024,
 });
 
-export type ProcessSource = 'ps' | 'pgrep+footprint' | 'unavailable';
+export type ProcessSource = 'ps' | 'pgrep+footprint' | 'pgrep+proc' | 'unavailable';
 
 export interface NodeSnapshot {
   node: string;
@@ -133,7 +133,7 @@ function footprints(s: NodeSnapshot, prev: NodeCapacityDoc | null, notes: string
     // below what the same session costs once it spawns tools and servers.
     // Publishing that baseline as the per-session cost reports thousands of
     // runnable sessions, so the harness keeps its learned footprint instead.
-    // cpuPercent null cannot prove idleness (the pgrep+footprint source has
+    // cpuPercent null cannot prove idleness (the pgrep fallbacks have
     // no CPU column), so those sessions still publish their measured cost.
     const idleOnly = sessions.length > 0 && sessions.every(s => s.processes === 1 && s.cpuPercent === 0);
     if (maxMem !== null && maxMem >= CAPACITY_POLICY.minSessionFootprintBytes && !idleOnly) {

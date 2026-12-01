@@ -18,7 +18,7 @@ const job = (id: string, lane: string | null, state: OrderTraceJob['state'], url
 const TRACE: OrderTraceV1 = {
   v: 1,
   generatedAt: NOW,
-  sources: { inbox: 'healthy', prompts: 'healthy', publishes: 'healthy' },
+  sources: { inbox: 'healthy', prompts: 'healthy', publishes: 'healthy', queue: 'healthy' },
   orders: [
     {
       at: '2026-11-14 12:00 ET', source: 'slack', key: '11-14 12:00',
@@ -95,14 +95,29 @@ describe('formatOrdersReply', () => {
   });
 
   it('says unknown on a degraded inbox and never claims none', () => {
-    const degraded: OrderTraceV1 = { ...TRACE, sources: { inbox: 'degraded', prompts: 'healthy', publishes: 'healthy' }, orders: [] };
+    const degraded: OrderTraceV1 = { ...TRACE, sources: { inbox: 'degraded', prompts: 'healthy', publishes: 'healthy', queue: 'healthy' }, orders: [] };
     const text = formatOrdersReply({ trace: degraded, nowIso: NOW, liveState: 'healthy' });
     expect(text).toContain('Orders: unknown (inbox degraded)');
     expect(text).not.toContain('Orders: none');
-    const missing: OrderTraceV1 = { ...TRACE, sources: { inbox: 'missing', prompts: 'healthy', publishes: 'healthy' } };
+    const missing: OrderTraceV1 = { ...TRACE, sources: { inbox: 'missing', prompts: 'healthy', publishes: 'healthy', queue: 'healthy' } };
     const text2 = formatOrdersReply({ trace: missing, nowIso: NOW, liveState: 'healthy' });
     expect(text2).toContain('Orders: unknown (inbox missing)');
     expect(text2).toContain('VERIFIED');
+  });
+
+  it('names a tail-truncated inbox as may-be-incomplete, not unknown', () => {
+    // sources.inbox is degraded for a bounded tail read too, but the orders it
+    // observed still list — the note marks partial coverage, never "unknown".
+    const truncated: OrderTraceV1 = {
+      ...TRACE,
+      sources: { inbox: 'degraded', prompts: 'healthy', publishes: 'healthy', queue: 'healthy' },
+      inboxTailTruncated: true,
+    };
+    const text = formatOrdersReply({ trace: truncated, nowIso: NOW, liveState: 'healthy' });
+    expect(text).toContain('Orders may be incomplete: the inbox read covered only the recent tail.');
+    expect(text).not.toContain('Orders: unknown');
+    expect(text).not.toContain('Orders: none');
+    expect(text).toContain('VERIFIED');
   });
 
   it('names the unavailable live read instead of dropping RUNNING silently', () => {

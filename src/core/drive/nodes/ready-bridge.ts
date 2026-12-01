@@ -161,7 +161,7 @@ function reservesReadyId(row: ReadyRow): boolean {
 export function planNodeBridge(input: BridgeRouterView & {
   rows: ReadyRow[]; claimed: (job: string) => boolean; now: number; maxPerPass?: number;
 }): { nodes: BridgeNodeView[]; rows: BridgeRowDecision[] } {
-  const joined = input.nodes.filter(n => n.live);
+  const joined = input.nodes.filter(n => n.live && n.routingLive !== false);
   const heartbeatAge = (n: NodeView) => n.heartbeatAt > 0 && n.heartbeatAt <= input.now
     ? input.now - n.heartbeatAt : Infinity;
   const live = joined.filter(n => n.capacity
@@ -173,8 +173,12 @@ export function planNodeBridge(input: BridgeRouterView & {
       claimsByNode.set(job.claimedBy, (claimsByNode.get(job.claimedBy) ?? 0) + 1);
     }
   }
-  const running = (id: string) => claimsByNode.get(id) ?? 0;
-  const free = new Map<string, number | null>(live.map(n => [n.nodeId, n.slots === undefined ? null : Math.max(0, n.slots - running(n.nodeId))]));
+  const hasRouterSlots = live.length > 0 && live.every(n => n.routerSlots !== undefined);
+  const running = (node: NodeView) => hasRouterSlots ? node.routerSlots!.running : claimsByNode.get(node.nodeId) ?? 0;
+  const free = new Map<string, number | null>(live.map(n => {
+    const reserved = hasRouterSlots ? n.routerSlots!.reserved : 0;
+    return [n.nodeId, n.slots === undefined ? null : Math.max(0, n.slots - running(n) - reserved)];
+  }));
   // Count the physical host's budget once, including claims held by siblings.
   // Legacy nodes without samples still use their advertised slot bounds.
   const hostOf = (n: NodeView): string => n.capacity?.hostId ?? n.nodeId;
@@ -184,7 +188,7 @@ export function planNodeBridge(input: BridgeRouterView & {
   const hostRunning = new Map<string, number>();
   for (const node of joined) {
     const host = hostOf(node);
-    hostRunning.set(host, (hostRunning.get(host) ?? 0) + running(node.nodeId));
+    hostRunning.set(host, (hostRunning.get(host) ?? 0) + running(node));
   }
   const hostFree = new Map<string, number | null>();
   const freshCapacity = (node: NodeView) => {
@@ -203,8 +207,11 @@ export function planNodeBridge(input: BridgeRouterView & {
       if (member.capacity) return sample?.slots ?? null;
       return member.slots ?? null;
     });
+    const occupancy = hasRouterSlots
+      ? members[0]!.routerSlots!.hostRunning + members[0]!.routerSlots!.hostReserved
+      : hostRunning.get(host) ?? 0;
     hostFree.set(host, budgets.every((budget): budget is number => budget !== null)
-      ? Math.max(0, Math.min(...budgets) - (hostRunning.get(host) ?? 0))
+      ? Math.max(0, Math.min(...budgets) - occupancy)
       : null);
   }
   const reserve = (node: NodeView) => {
@@ -228,20 +235,20 @@ export function planNodeBridge(input: BridgeRouterView & {
     reserve(fits[0]);
     return fits[0];
   };
-  if (input.routes) {
+  if (!hasRouterSlots && input.routes) {
     const byId = new Map(live.map(node => [node.nodeId, node]));
     for (const route of input.routes) {
       const node = route.nodeId === null ? undefined : byId.get(route.nodeId);
       if (node) reserve(node);
     }
-  } else {
+  } else if (!hasRouterSlots) {
     // Older router views lack assignments. Keep their capability-based estimate.
     for (const job of input.jobs) if (job.state === 'pending' || (job.state === 'running' && !job.claimedBy)) take(job.requires);
   }
   // BridgeNodeView.lanes stays the codex/claude/omlx model-lane subset the
   // contract pins — NodeView.lanes now reports every advertised capability
   // lane (community harnesses included), so the subset is recomputed from caps.
-  const nodes = live.map(n => ({ nodeId: n.nodeId, lanes: nodeModelLaneCaps(n.caps), caps: n.caps, slots: n.slots ?? null, running: running(n.nodeId), freeSlots: available(n) }));
+  const nodes = live.map(n => ({ nodeId: n.nodeId, lanes: nodeModelLaneCaps(n.caps), caps: n.caps, slots: n.slots ?? null, running: running(n), freeSlots: available(n) }));
   const limit = input.maxPerPass ?? NODE_BRIDGE_MAX_PER_PASS;
   const seen = new Set<string>();
   let planned = 0;
@@ -406,6 +413,36 @@ export function nodeBridgeInertFix(reason: string | null, configPath = '~/.ashlr
       return 'No dispatcher is installed at ~/.ashlr-runs/bin/dispatchd.py; install it before bridging ready rows.';
     case 'dispatcher-lease-unsupported':
       return 'The installed dispatchd.py predates the lease protocol the bridge needs; update the dispatcher to enable it.';
+    default:
+      return null;
+  }
+}
+
+/**
+ * The operator-facing remediation for each `held` reason a bridge report can
+ * carry, or null for a code this build does not know — the same contract
+ * nodeBridgeInertFix follows. `held` and `inert` never coexist on one report
+ * (an inert pass returns before the apply path that sets held), so a caller
+ * prints whichever fix its report carries. Every held code is transient or
+ * environmental: the pass claimed nothing it could not safely retry, so each
+ * fix ends in the same re-run.
+ */
+export function nodeBridgeHeldFix(reason: string | null): string | null {
+  switch (reason) {
+    case 'dispatcher-tick-busy':
+      return 'A dispatcher tick holds the queue lock, so this pass claimed nothing. Re-run shortly; each pass is idempotent and resumes from the queue as it stands.';
+    case 'ready-lock-busy':
+      return 'ready.lock is held by another bridge pass or dispatcher run, so this pass claimed nothing. Re-run shortly; passes are idempotent.';
+    case 'lock-timeout':
+      return 'The dispatcher locks stayed busy past the 5 s acquire window. Re-run when the dispatcher is idle.';
+    case 'lock-helper-unavailable':
+      return 'The lock helper could not run — it needs python3 on PATH. Install python3 or run the pass on the host where the dispatcher runs.';
+    case 'aborted':
+      return 'The pass was aborted before it finished. Re-run to continue; staged claims are safe to retry.';
+    case 'deadline':
+      return 'The pass hit its time budget before finishing; remaining rows wait for the next pass. Re-run to continue.';
+    case 'router-unavailable':
+      return 'The node router stopped answering mid-pass. Check the node registry or pool config, then re-run.';
     default:
       return null;
   }
@@ -665,7 +702,12 @@ export async function runNodeBridge(opts: NodeBridgeOptions): Promise<NodeBridge
     for (const { decision, manifest, task } of staged) {
       let enqueued = false;
       try { enqueued = router.enqueue(manifest.routerJobId, { owner, requires: decision.requires, pack: decision.pack!, ...(task ? { task } : {}) }); } catch { /* next pass */ }
-      if (enqueued) writeAtomic(join(batchesDir(host), `${manifest.id}.json`), JSON.stringify({ ...manifest, state: 'offloaded' }) + '\n');
+      // Only a router-accepted job counts as claimed: a refused or failed
+      // enqueue leaves the manifest 'claimed' — the next pass's reconcile
+      // requeues the row — so counting the staged attempt would report an
+      // offload the router never took.
+      if (!enqueued) continue;
+      writeAtomic(join(batchesDir(host), `${manifest.id}.json`), JSON.stringify({ ...manifest, state: 'offloaded' }) + '\n');
       report.claimed.push(decision.job);
     }
     return report;

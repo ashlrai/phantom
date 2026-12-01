@@ -116,7 +116,7 @@ describe('standalone join unverified advertised caps', () => {
       // not block it — and the recorded advertisement is unchanged.
       const code = await cmdNodeFleet('join',
         ['--node', 'laptop', '--owner', 'acme', '--caps', 'build,codex,gemini', '--json'],
-        { store, phmVersion: () => '9.9.9',
+        { store, phmVersion: () => '9.9.9', providerStates: () => [],
           cliBinaryDeps: { home: '/nonexistent-home', execPath: '/nonexistent/node', executable: () => false } });
       expect(code).toBe(0);
       const out = JSON.parse(lines.at(-1)!);
@@ -136,7 +136,7 @@ describe('standalone join unverified advertised caps', () => {
       // names it beside the lane caps it cannot back.
       const code = await cmdNodeFleet('join',
         ['--node', 'laptop', '--owner', 'acme', '--caps', 'codex,pack:codex-file,pack:shell-check', '--json'],
-        { store, phmVersion: () => null,
+        { store, phmVersion: () => null, providerStates: () => [],
           cliBinaryDeps: { home: '/nonexistent-home', execPath: '/nonexistent/node', executable: () => false } });
       expect(code).toBe(0);
       const out = JSON.parse(lines.at(-1)!);
@@ -152,7 +152,7 @@ describe('standalone join unverified advertised caps', () => {
       const store = new MemoryStore();
       const code = await cmdNodeFleet('join',
         ['--node', 'laptop', '--owner', 'acme', '--caps', 'build,codex,aider', '--json'],
-        { store, phmVersion: () => null,
+        { store, phmVersion: () => null, providerStates: () => [],
           cliBinaryDeps: { home: '/nonexistent-home', execPath: '/nonexistent/node', executable: () => true } });
       expect(code).toBe(0);
       expect(JSON.parse(lines.at(-1)!)).not.toHaveProperty('unverifiedCaps');
@@ -183,7 +183,7 @@ describe('standalone join unverified advertised caps', () => {
       const store = new MemoryStore();
       const code = await cmdNodeFleet('join',
         ['--node', 'laptop', '--owner', 'acme', '--caps', 'codex'],
-        { store, phmVersion: () => null,
+        { store, phmVersion: () => null, providerStates: () => [],
           cliBinaryDeps: { home: '/nonexistent-home', execPath: '/nonexistent/node', executable: () => false } });
       expect(code).toBe(0);
       const text = lines.at(-1)!;

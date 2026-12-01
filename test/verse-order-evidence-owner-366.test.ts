@@ -34,7 +34,7 @@ const order = (jobs: OrderTraceJob[], at = '2026-11-14 04:30 ET', key = '11-14 0
   ({ at, source: 'mason', key, jobs });
 const trace = (orders: OrderTraceV1['orders']): OrderTraceV1 => ({
   v: 1, generatedAt: GENERATED,
-  sources: { inbox: 'healthy', prompts: 'healthy', publishes: 'healthy' },
+  sources: { inbox: 'healthy', prompts: 'healthy', publishes: 'healthy', queue: 'healthy' },
   orders,
 });
 
@@ -78,23 +78,42 @@ describe('order evidence owner binding', () => {
     }
   });
 
-  it('an artifact-less merged sibling cannot hide the verifying merged job', async () => {
+  it('a merged sibling without PR proof keeps the order assigned to that unfinished child', async () => {
     const bad = job(MERGED_BAD, 'merged', 'claude', 'https://example.test/artifacts/9');
     const ok = job(MERGED_OK, 'merged', 'devin', PR_VERIFIED);
     for (const ordered of [[bad, ok], [ok, bad]]) {
       const m = createFleetOrderStateApi({
         read: async () => trace([order(ordered)]), now: () => NOW,
         live: async () => snapshot([]),
+        lanes: async () => ({ v: 1, generatedAt: GENERATED, sourceState: 'healthy', lanes: [] }), replies: () => new Map(),
       });
       const r = await call(m);
       expect(r.status).toBe(200);
       expect(r.body.orders[0]).toMatchObject({
-        state: 'VERIFIED',
-        asOf: GENERATED,
-        evidenceSource: 'order-trace',
+        state: 'ASSIGNED',
+        asOf: '2026-11-14T09:30:00.000Z',
+        evidenceSource: `claim:${MERGED_BAD}`,
         missing: [],
-        pr: PR_VERIFIED,
-        owner: { job: MERGED_OK, lane: 'devin' },
+        pr: null,
+        owner: { job: MERGED_BAD, lane: 'claude' },
+      });
+    }
+  });
+
+  it('complete proof keeps the verified artifact and owner bound to the same child in either order', async () => {
+    const jobs = [job('RQ-PHX-OTHER366', 'merged', 'claude', PR_PUB), job(MERGED_OK, 'merged', 'devin', PR_VERIFIED)];
+    for (const ordered of [jobs, [...jobs].reverse()]) {
+      const m = createFleetOrderStateApi({
+        read: async () => trace([order(ordered)]), now: () => NOW,
+        live: async () => snapshot([]),
+        lanes: async () => ({ v: 1, generatedAt: GENERATED, sourceState: 'healthy', lanes: [] }), replies: () => new Map(),
+      });
+      const r = await call(m);
+      expect(r.status).toBe(200);
+      expect(r.body.orders[0]).toMatchObject({
+        state: 'VERIFIED', asOf: GENERATED, evidenceSource: 'order-trace',
+        missing: [], pr: ordered[0]!.url,
+        owner: { job: ordered[0]!.id, lane: ordered[0]!.lane },
       });
     }
   });

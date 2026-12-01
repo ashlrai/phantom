@@ -159,8 +159,73 @@ export function classifyPaths(paths) {
   return { mode: 'related', reason: 'changed sources' };
 }
 
+// .github/tests suites also cover files the stem rule cannot name: a suite
+// reads '../scripts/<path>' (a .github/scripts sibling), '../../scripts/<path>'
+// (a repo scripts/ file), '../workflows/<name>.yml' or scans '../workflows/'
+// outright — release-train asserts on every workflow's App-token mint — and
+// several suites are grab-bags: ci-os-gates.test.mjs alone exercises five
+// .github/scripts files, none of which has a <stem>.test.mjs. domainTests is
+// path-pure, so callers hand it the dependents index githubScriptDependents
+// builds: repo path -> the suites whose source names it. Text matching is
+// deliberately generous — a specifier inside a comment or fixture string
+// still selects the suite (a wasted run), while a missed edge would skip
+// real coverage. verify-changed applies the same rule locally
+// (githubSuiteScriptIndex in scripts/verify-changed.mjs).
+const GITHUB_SUITE_SPEC = /['"`]((?:\.\.\/)+)([A-Za-z0-9_-]+)\/([^'"`]*)['"`]/g;
+const GITHUB_SUITE_PATH = /^\.github\/tests\/[^/]+\.test\.mjs$/;
+
+/**
+ * Repo paths one top-level .github/tests suite source names via relative
+ * specifiers. One '../' climbs into .github/, so every subtree there —
+ * scripts/, workflows/, path-filters/ — is contract surface; two '../' reach
+ * the repo root, where only scripts/ stays indexed (src/, test/ and friends
+ * are vitest's import-graph domain, and suite strings naming them are mostly
+ * fixture payloads). A specifier that ends at the directory or interpolates
+ * a name ('../workflows/${name}') resolves to a trailing-slash directory
+ * key: the suite reads whatever the directory holds, so domainTests matches
+ * it against every ancestor of a changed path.
+ */
+export function githubSuiteScriptRefs(suite, text) {
+  const refs = new Set();
+  const dir = suite.slice(0, suite.lastIndexOf('/'));
+  for (const m of text.matchAll(GITHUB_SUITE_SPEC)) {
+    const depth = m[1].split('../').length - 1;
+    const segs = dir.split('/');
+    let escaped = false;
+    for (let i = 0; i < depth; i++) {
+      if (segs.length === 0) { escaped = true; break; }
+      segs.pop();
+    }
+    if (escaped) continue;
+    if (segs.length === 0 && m[2] !== 'scripts') continue;
+    const rest = m[3] === '' || m[3].includes('${') ? `${m[2]}/` : `${m[2]}/${m[3]}`;
+    refs.add(segs.length === 0 ? rest : `${segs.join('/')}/${rest}`);
+  }
+  return refs;
+}
+
+/** repo path -> the .github/tests suites (from `existing`) whose source names it. */
+export function githubScriptDependents(cwd, existing) {
+  const index = new Map();
+  for (const suite of existing) {
+    if (!GITHUB_SUITE_PATH.test(suite)) continue;
+    let text;
+    try {
+      text = readFileSync(resolve(cwd, suite), 'utf8');
+    } catch {
+      continue;
+    }
+    for (const ref of githubSuiteScriptRefs(suite, text)) {
+      const list = index.get(ref) ?? [];
+      list.push(suite);
+      index.set(ref, list);
+    }
+  }
+  return index;
+}
+
 // Extra named tests for workflow and script edits, computed from paths only.
-export function domainTests(paths, existing) {
+export function domainTests(paths, existing, scriptDependents = null) {
   const tests = new Set();
   const node = new Set();
   if (paths.some((p) => TIER1_PATH.some((re) => re.test(p)))) for (const t of TIER1_TESTS) tests.add(t);
@@ -175,6 +240,17 @@ export function domainTests(paths, existing) {
     const m = /^\.github\/(?:scripts\/([^/]+)\.mjs|tests\/([^/]+)\.test\.mjs)$/.exec(p);
     const stem = m?.[1] ?? m?.[2];
     if (stem && existing.has(`.github/tests/${stem}.test.mjs`)) node.add(`.github/tests/${stem}.test.mjs`);
+    const dependents = (key) => {
+      for (const suite of scriptDependents?.get(key) ?? []) {
+        if (existing.has(suite)) node.add(suite);
+      }
+    };
+    dependents(p);
+    // A suite that reads a whole directory ('../workflows/') or interpolates
+    // a name registers under a trailing-slash key; match it against every
+    // ancestor of the changed path.
+    const segs = p.split('/');
+    for (let i = segs.length - 1; i > 0; i--) dependents(`${segs.slice(0, i).join('/')}/`);
   }
   // Repo node:test suites that guard the script trees but live outside the
   // .github stem mapping — scripts/** beside the scripts, tests/** and
@@ -386,7 +462,7 @@ export function selectRelated({ cwd, paths, cap = MAX_RELATED_TESTS, graph = nul
   };
   for (const p of alive) if (TEST_FILE.test(p)) add(p); // changed tests first
   for (const p of alive) if (WEB_TEST.test(p)) add(p, false, web);
-  const domain = domainTests(paths, existing);
+  const domain = domainTests(paths, existing, paths.some((p) => p.startsWith('.github/') || p.includes('scripts/')) ? githubScriptDependents(cwd, existing) : null);
   for (const t of domain.tests) add(t); // named Tier-1 tests are never capped away
   // A diff touching a recorded closure member — the snapshot itself, or a
   // prefix where a new file becomes a root — can grow the authority import
@@ -545,7 +621,7 @@ function pinnedWeb(paths, files) {
 // colocated web test. Used whenever the precise set would be a guess.
 function broaden({ cwd, paths, reason, extraRequired = [] }) {
   const existing = new Set(git(cwd, ['ls-files', '-z', '--', '.github/tests', 'test', 'tests', 'scripts']).split('\0').filter(Boolean));
-  const domain = domainTests(paths, existing);
+  const domain = domainTests(paths, existing, paths.some((p) => p.startsWith('.github/') || p.includes('scripts/')) ? githubScriptDependents(cwd, existing) : null);
   const changed = paths.filter((path) => TEST_FILE.test(path) && existing.has(path));
   const picked = selectFallback({ cwd, requiredTests: [...extraRequired, ...changed, ...domain.tests] });
   return {

@@ -51,16 +51,32 @@
  *     read recorded; 'none' inside that vocabulary is a real empty
  *     rollup (no CI ran), while a null `ci` (pre-fields rows, a failed
  *     or capped read) never counts toward any verdict.
+ *   - Closures count beside merges. The journal's
+ *     `fleet.outside-pr-closed.v1` rows — outside PRs closed WITHOUT
+ *     merging, the outcome a merge scan cannot see — fold into each
+ *     seat's `closed` tally windowed on `closedAt` with the same
+ *     bounds, so a community seat whose contributions keep being
+ *     closed unmerged is visible here and not only in the improve
+ *     backlog. A close→reopen→merge lifecycle leaves both rows; the
+ *     merge is the later truth, so a closure whose same-key merge
+ *     stamp parses at or after its `closedAt` never counts — the same
+ *     supersede rule outside-pr-closed-backlog.ts applies. gh records
+ *     no who-or-why on a close, so `closed` is honest
+ *     closed-without-merging evidence, never a rejection verdict.
+ *     `closed_ttc_known`/`closed_ttc_minutes_mean` carry the
+ *     open→close latency over closures whose `createdAt` parses at or
+ *     before `closedAt`, the same honest-denominator rule `ttm` follows.
  *   - Diff size stays honest the same way. `diff_known` counts only
  *     rows carrying a journaled `diff` triple — gh's recorded
  *     additions/deletions/changedFiles, frozen at merge; pre-fields
  *     rows and malformed records never count, and
  *     `diff_lines_mean`/`diff_files_mean` are means over that
  *     denominator (null when it is empty), never guessed zeros.
- *   - Windowed on the merge. mergedAt is when the outside PR landed —
- *     the same evidence clock the improve fold applies; rows whose
- *     mergedAt does not parse or sits past the evaluation-time skew
- *     cannot prove they are inside the window and are skipped.
+ *   - Windowed on the event stamp. mergedAt is when the outside PR
+ *     landed and closedAt when it closed unmerged — the same evidence
+ *     clocks the improve folds apply; rows whose stamp does not parse
+ *     or sits past the evaluation-time skew cannot prove they are
+ *     inside the window and are skipped.
  *   - Coverage is stated, not implied. The newest scan row's gh source
  *     state, revert-ledger state and per-repo read health ride along as
  *     `coverage`; a truncated tail or ignored lines mark every count a
@@ -69,8 +85,10 @@
  *     reported as evidence context only.
  */
 import {
+  outsidePrJournalKey,
   outsidePrOutcomeJournalPath,
   parseOutsidePrOutcomeJournal,
+  type OutsidePrClosedJournalRow,
   type OutsidePrOutcomeJournalRow,
   type OutsidePrScanJournalRow,
 } from '../fleet/outside-pr-outcome-ledger.js';
@@ -101,7 +119,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 /** Journal-tail read states; readLedgerTail never returns 'too-large' (the tail is always bounded). */
 export type CommunitySeatsState = LedgerTailState;
 
-/** One attributed agent's in-window outside-merge tallies. */
+/** One attributed agent's in-window outside-PR tallies. */
 export interface CommunitySeatOutcome {
   /**
    * Agent product the recorded branch/login convention attributes the
@@ -111,7 +129,7 @@ export interface CommunitySeatOutcome {
   agent: string | null;
   /** gh never records which model produced a change — always null. */
   model: null;
-  /** Distinct repositories the seat's in-window merges landed on. */
+  /** Distinct repositories the seat's in-window merges and closures touched. */
   repos: number;
   /** In-window merged outside PRs across all verdicts. */
   prs: number;
@@ -121,6 +139,22 @@ export interface CommunitySeatOutcome {
   kept: number;
   /** Merges whose revert verdict the ledger could not support ('unknown'). */
   unknown: number;
+  /**
+   * In-window outside PRs closed without merging attributed to the
+   * seat. gh records no who-or-why on a close, so this is honest
+   * closed-unmerged evidence, never a rejection verdict; a closure
+   * superseded by a same-key merge (mergedAt at or after closedAt)
+   * never counts.
+   */
+  closed: number;
+  /**
+   * Closures whose journaled createdAt parses at or before closedAt —
+   * the open→close latency denominator. Rows lacking a usable
+   * createdAt never count.
+   */
+  closed_ttc_known: number;
+  /** Mean open→close minutes over closed_ttc_known, one decimal; null when closed_ttc_known is 0. */
+  closed_ttc_minutes_mean: number | null;
   /**
    * Merges whose journaled createdAt parses at or before mergedAt — the
    * open→merge latency denominator. Rows lacking a usable createdAt
@@ -189,50 +223,69 @@ export interface OutsidePrCommunitySeatsRead {
   window_days: number;
   /** ISO window start the fold applied (now - window_days). */
   since: string;
-  /** Per attributed-agent tallies, most merges first; empty unless state==='read'. */
+  /** Per attributed-agent tallies, most recorded submissions (merges plus non-superseded closures) first; empty unless state==='read'. */
   seats: CommunitySeatOutcome[];
   /** Newest scan receipt's coverage fields; null when no scan row parsed or state!=='read'. */
   coverage: CommunitySeatsCoverage | null;
 }
 
 const mergedMs = (row: OutsidePrOutcomeJournalRow): number => Date.parse(row.mergedAt);
-const createdMs = (row: OutsidePrOutcomeJournalRow): number => (row.createdAt === null ? NaN : Date.parse(row.createdAt));
+const closedMs = (row: OutsidePrClosedJournalRow): number => Date.parse(row.closedAt);
+const createdMs = (row: { createdAt: string | null }): number => (row.createdAt === null ? NaN : Date.parse(row.createdAt));
 
 /**
- * Pure: fold the journal's newest-per-PR outcome rows into per-agent
- * cells. Only merges inside the window count — before its start or past
- * the evaluation time plus the future-skew tolerance, which is corrupt
- * evidence that never reaches a cell; rows whose mergedAt does not parse
- * are skipped the same way. 'unknown' verdicts tally as context and
- * never toward kept or reverted. Open→merge minutes count only when both
- * stamps parse and the PR did not "open" after it merged; review tallies
- * count only rows carrying a journaled reviews object.
+ * Pure: fold the journal's newest-per-PR outcome and closure rows into
+ * per-agent cells. Only events inside the window count — before its
+ * start or past the evaluation time plus the future-skew tolerance,
+ * which is corrupt evidence that never reaches a cell; rows whose
+ * mergedAt/closedAt does not parse are skipped the same way. 'unknown'
+ * verdicts tally as context and never toward kept or reverted.
+ * Open→merge and open→close minutes count only when both stamps parse
+ * and the PR did not "open" after the event; review tallies count only
+ * rows carrying a journaled reviews object. A closure superseded by a
+ * same-key in-window merge (mergedAt at or after closedAt) is stale
+ * evidence and never counts — the same rule the improve backlog's
+ * closure fold applies.
  */
 export function foldCommunitySeats(
   rows: readonly OutsidePrOutcomeJournalRow[],
+  closures: readonly OutsidePrClosedJournalRow[],
   opts: { nowMs: number; windowDays: number },
 ): CommunitySeatOutcome[] {
   const sinceMs = opts.nowMs - opts.windowDays * DAY_MS;
   const untilMs = opts.nowMs + COMMUNITY_SEATS_FUTURE_SKEW_MS;
   const byAgent = new Map<string | null, {
-    prs: number; reverted: number; kept: number; unknown: number; repos: Set<string>;
+    prs: number; reverted: number; kept: number; unknown: number; closed: number;
+    closedTtcKnown: number; closedTtcMinutes: number; repos: Set<string>;
     ttmKnown: number; ttmMinutes: number;
     reviewsKnown: number; reviewed: number; unreviewed: number;
     approved: number; changesRequested: number; reviewRequired: number;
     ciKnown: number; ciPassed: number; ciFailed: number; ciPending: number; ciNone: number;
     diffKnown: number; diffLines: number; diffFiles: number;
   }>();
-  for (const row of rows) {
-    const mergedAtMs = mergedMs(row);
-    if (!Number.isFinite(mergedAtMs) || mergedAtMs < sinceMs || mergedAtMs > untilMs) continue;
-    const cell = byAgent.get(row.agent) ?? {
-      prs: 0, reverted: 0, kept: 0, unknown: 0, repos: new Set<string>(),
+  const cellFor = (agent: string | null) => {
+    const cell = byAgent.get(agent) ?? {
+      prs: 0, reverted: 0, kept: 0, unknown: 0, closed: 0,
+      closedTtcKnown: 0, closedTtcMinutes: 0, repos: new Set<string>(),
       ttmKnown: 0, ttmMinutes: 0,
       reviewsKnown: 0, reviewed: 0, unreviewed: 0,
       approved: 0, changesRequested: 0, reviewRequired: 0,
       ciKnown: 0, ciPassed: 0, ciFailed: 0, ciPending: 0, ciNone: 0,
       diffKnown: 0, diffLines: 0, diffFiles: 0,
     };
+    byAgent.set(agent, cell);
+    return cell;
+  };
+  // In-window merge stamps per PR key: the supersede evidence a closure
+  // is checked against. Only in-window merges qualify — the same bound
+  // the improve fold applies, so an out-of-window or corrupt merge
+  // stamp can never hide a real closure.
+  const mergedAtByKey = new Map<string, number>();
+  for (const row of rows) {
+    const mergedAtMs = mergedMs(row);
+    if (!Number.isFinite(mergedAtMs) || mergedAtMs < sinceMs || mergedAtMs > untilMs) continue;
+    mergedAtByKey.set(outsidePrJournalKey(row.repo, row.number), mergedAtMs);
+    const cell = cellFor(row.agent);
     cell.prs += 1;
     cell.repos.add(row.repo);
     if (row.reverted === 'yes') cell.reverted += 1;
@@ -263,7 +316,24 @@ export function foldCommunitySeats(
       cell.diffLines += row.diff.additions + row.diff.deletions;
       cell.diffFiles += row.diff.changedFiles;
     }
-    byAgent.set(row.agent, cell);
+  }
+  for (const row of closures) {
+    const closedAtMs = closedMs(row);
+    if (!Number.isFinite(closedAtMs) || closedAtMs < sinceMs || closedAtMs > untilMs) continue;
+    // A close→reopen→merge lifecycle leaves both rows; the merge is the
+    // later truth, so the closure is stale evidence — but only when the
+    // ordering is provable (the same-key in-window merge stamp parses
+    // at or after the close). Anything else keeps the closure.
+    const mergedAtMs = mergedAtByKey.get(outsidePrJournalKey(row.repo, row.number));
+    if (mergedAtMs !== undefined && mergedAtMs >= closedAtMs) continue;
+    const cell = cellFor(row.agent);
+    cell.closed += 1;
+    cell.repos.add(row.repo);
+    const openedMs = createdMs(row);
+    if (Number.isFinite(openedMs) && openedMs <= closedAtMs) {
+      cell.closedTtcKnown += 1;
+      cell.closedTtcMinutes += (closedAtMs - openedMs) / 60_000;
+    }
   }
   return [...byAgent.entries()]
     .map(([agent, c]) => ({
@@ -274,6 +344,9 @@ export function foldCommunitySeats(
       reverted: c.reverted,
       kept: c.kept,
       unknown: c.unknown,
+      closed: c.closed,
+      closed_ttc_known: c.closedTtcKnown,
+      closed_ttc_minutes_mean: c.closedTtcKnown === 0 ? null : Math.round((c.closedTtcMinutes / c.closedTtcKnown) * 10) / 10,
       ttm_known: c.ttmKnown,
       ttm_minutes_mean: c.ttmKnown === 0 ? null : Math.round((c.ttmMinutes / c.ttmKnown) * 10) / 10,
       reviews_known: c.reviewsKnown,
@@ -291,7 +364,7 @@ export function foldCommunitySeats(
       diff_lines_mean: c.diffKnown === 0 ? null : Math.round((c.diffLines / c.diffKnown) * 10) / 10,
       diff_files_mean: c.diffKnown === 0 ? null : Math.round((c.diffFiles / c.diffKnown) * 10) / 10,
     }))
-    .sort((a, b) => b.prs - a.prs || (a.agent ?? '').localeCompare(b.agent ?? ''))
+    .sort((a, b) => (b.prs + b.closed) - (a.prs + a.closed) || (a.agent ?? '').localeCompare(b.agent ?? ''))
     .slice(0, COMMUNITY_SEATS_MAX_SEATS);
 }
 
@@ -308,7 +381,8 @@ function coverageFromScan(scan: OutsidePrScanJournalRow | null): CommunitySeatsC
 
 /**
  * Read `<runsDir>/metrics/outside-pr-outcomes.jsonl` (or `journalPath`)
- * and fold its outcome rows into per-agent community-seat tallies.
+ * and fold its outcome and closure rows into per-agent community-seat
+ * tallies.
  * `runsDir` resolves like readRouterOutcomes (ASHLR_RUNS_DIR, then
  * ~/.ashlr-runs) and must be absolute when given. Never throws on file
  * content — degraded input is a state, not an exception.
@@ -344,7 +418,7 @@ export async function readOutsidePrCommunitySeats(opts: {
     ignored_rows: parsed.ignored,
     window_days: windowDays,
     since,
-    seats: foldCommunitySeats(parsed.outcomes, { nowMs, windowDays }),
+    seats: foldCommunitySeats(parsed.outcomes, parsed.closures, { nowMs, windowDays }),
     coverage: coverageFromScan(parsed.scan),
   };
 }

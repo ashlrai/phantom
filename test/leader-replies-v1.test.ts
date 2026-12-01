@@ -68,11 +68,11 @@ describe('readLeaderReplies', () => {
   });
   afterEach(async () => { vi.unstubAllEnvs(); vi.restoreAllMocks(); await rm(dir, { recursive: true, force: true }); });
 
-  it('reads only the last 200 KB of a large plan log', async () => {
+  it('reads only the last 200 KB of a large plan log and reports the window', async () => {
     const filler = `## 2026-11-16 ~08:00 ET\n${'- plan note\n'.repeat(Math.ceil(LEADER_REPLIES_TAIL_BYTES / 12) + 100)}`;
     await writeFile(plan, pass('07:00', '"Too old to read."') + filler + pass('10:00', '"Newest."'));
     const result = await readLeaderReplies({ planLog: plan });
-    expect(result).toMatchObject({ schema: 'leader.replies.v1', version: 1, sourceState: 'healthy' });
+    expect(result).toMatchObject({ schema: 'leader.replies.v1', version: 1, sourceState: 'healthy', windowed: true });
     expect(result.replies).toEqual([{ at: '2026-11-17 10:00', text: 'Newest.', source: 'plan-log' }]);
   });
 

@@ -287,7 +287,9 @@ describe('planLeaderSeats', () => {
     const plan = await planLeaderSeats(deps, { deep: false, promptChars: 20_000, mode: 'full' });
     expect(plan.ok).toBe(true);
     if (!plan.ok) return;
-    expect(plan.steps.map((s) => s.choice.seatId)).toEqual(['local:qwen3.8:27b-ctx64k', 'local:gpt-oss:20b', 'grok', 'claude']);
+    // Balanced defaults keep nothing back (reserve 0, session window 100), so
+    // remaining included usage ranks Claude (5% used) ahead of Grok (20% used).
+    expect(plan.steps.map((s) => s.choice.seatId)).toEqual(['local:qwen3.8:27b-ctx64k', 'local:gpt-oss:20b', 'claude', 'grok']);
     expect(plan.skipped.find((s) => s.seatId === 'claude')).toBeUndefined();
     expect(plan.skipped.find((s) => s.seatId === 'codex-personal')?.reason).toBe('The account-bound role adapter is unavailable.');
     expect(plan.steps[0]!.budget.timeoutMs).toBeGreaterThan(0);
@@ -304,7 +306,7 @@ describe('planLeaderSeats', () => {
     const { deps } = seatDeps({ candidates: [CLAUDE, GROK, LOCAL_27B, LOCAL_FAST], snapshot: [GROK_OK, CLAUDE_OK] });
     for (const deep of [false, true]) {
       const plan = await planLeaderSeats(deps, { deep, promptChars: 20_000, mode: 'full' });
-      expect(plan.ok && plan.steps.map((s) => s.choice.seatId)).toEqual(['local:qwen3.8:27b-ctx64k', 'local:gpt-oss:20b', 'grok', 'claude']);
+      expect(plan.ok && plan.steps.map((s) => s.choice.seatId)).toEqual(['local:qwen3.8:27b-ctx64k', 'local:gpt-oss:20b', 'claude', 'grok']);
     }
   });
 
@@ -312,7 +314,7 @@ describe('planLeaderSeats', () => {
     const on = seatDeps({ candidates: [CLAUDE, GROK, LOCAL_FAST], snapshot: [GROK_OK, CLAUDE_OK] });
     for (const mode of ['full', 'checkin'] as const) {
       const plan = await planLeaderSeats(on.deps, { deep: false, promptChars: 20_000, mode });
-      expect(plan.ok && plan.steps.map((s) => s.choice.seatId)).toEqual(['local:gpt-oss:20b', 'grok', 'claude']);
+      expect(plan.ok && plan.steps.map((s) => s.choice.seatId)).toEqual(['local:gpt-oss:20b', 'claude', 'grok']);
     }
     const reservedClaude = { ...CLAUDE_OK, windows: CLAUDE_OK.windows.map((w) => ({ ...w, usedPercent: 20 })) };
     const reserve = seatDeps({ candidates: [CLAUDE, GROK, LOCAL_FAST], snapshot: [GROK_OK, reservedClaude], budget: () => ({ ...defaultBudgetPolicy(), mode: 'reserve' }) });

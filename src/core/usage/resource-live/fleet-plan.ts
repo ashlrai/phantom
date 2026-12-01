@@ -14,6 +14,7 @@ import { RESOURCE_LIVE_ALLOWANCES, type ResourceLiveAllowance } from './types.js
 
 export const FLEET_RESOURCE_PLAN_SCHEMA = 'phantom.fleet-resource-plan.v1';
 const MINUTE = 60_000;
+const FINISH_WINDOW_MS = 7 * 1440 * MINUTE;
 const object = (value: unknown): Record<string, unknown> => value && typeof value === 'object' && !Array.isArray(value)
   ? value as Record<string, unknown> : {};
 const number = (value: unknown): number | null => typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
@@ -30,7 +31,7 @@ function finishes(ledger: JobsTailRead, now: number): Finish[] {
     try { row = object(JSON.parse(line)); } catch { continue; }
     const at = time(row['ts']), seconds = number(row['wall_s']);
     if (row['event'] !== 'finish' || typeof row['lane'] !== 'string' || !Number.isFinite(at) ||
-      at > now || at < now - 7 * 1440 * MINUTE) continue;
+      at > now || at < now - FINISH_WINDOW_MS) continue;
     const bundled = Boolean(row['bundle']) || (count(row['batch_size']) ?? 0) > 0;
     const minutes = seconds === null || seconds === 0 ? null : seconds / 60;
     if (bundled || minutes !== null) {
@@ -73,6 +74,8 @@ export function buildFleetResourcePlan(raw: unknown, nodes: NodeRow[], status: u
   let fleetSlots = admissionStopped ? 0 : fleetCap === null || fleetRunning === null ? null : Math.max(0, fleetCap - fleetRunning);
   const paused = dispatch['paused'] === true || (typeof dispatch['paused'] === 'string' && dispatch['paused'].trim().length > 0);
   const antigravity = antigravityQuota(measured.get('antigravity'), now);
+  const queuedJobs = (lane: string, fallback: number | null) => demand === undefined
+    ? fallback : demand.get(lane)?.length ?? null;
   const laneNames = [...new Set([...plan.allowances.flatMap(row => row.lane ? [row.lane] : []), ...Object.keys(statusLanes)])];
   const lanes = laneNames.map(lane => {
     const row = object(statusLanes[lane]);
@@ -83,9 +86,7 @@ export function buildFleetResourcePlan(raw: unknown, nodes: NodeRow[], status: u
     const shed = target !== null && effective !== null && effective < target;
     const cap = ceiling === null || hard === null ? null : Math.min(ceiling, hard, shed ? effective : Infinity);
     const held = (paused && Object.hasOwn(statusLanes, lane)) || (typeof row['held'] === 'boolean' ? row['held'] : null);
-    // A detailed demand view covers only lanes with known included eligibility.
-    // Its missing entries cannot be filled with unfiltered dispatcher counts.
-    const queued = demand === undefined ? count(row['queued']) : demand.get(lane)?.length ?? null;
+    const queued = queuedJobs(lane, count(row['queued']));
     const recent = jobs.filter(job => job.lane === lane && !job.bundled && job.minutes !== null);
     const tokenJobs = recent.filter(job => job.tokens !== null);
     const exhaustedUntil = (lane === 'agy' || lane === 'agy-neon') ? antigravity.reset_at : null;
@@ -111,25 +112,25 @@ export function buildFleetResourcePlan(raw: unknown, nodes: NodeRow[], status: u
       return previous !== undefined && (point.used < previous.used ||
         (time(point.observed_at) === time(previous.observed_at) && point.used !== previous.used));
     });
-    const interval = !inconsistent && first && last && time(first.observed_at) < time(last.observed_at) &&
-      (!ledger.truncated || jobs.some(job => job.at <= time(first.observed_at)))
+    const start = time(first?.observed_at);
+    const interval = !inconsistent && ledger.text !== null && last && start < time(last.observed_at) &&
+      start >= now - FINISH_WINDOW_MS && (!ledger.truncated || jobs.some(job => job.at <= start))
       ? jobs.filter(job => job.lane === row.lane && (row.id !== 'claude-fable' || job.fable) &&
-        job.at > time(first.observed_at) && job.at <= time(last.observed_at)) : [];
-    const measured = interval.filter(job => !job.bundled);
+        job.at > start && job.at <= time(last.observed_at)) : null;
+    const measured = interval?.filter(job => !job.bundled) ?? null;
     const spent = first && last ? last.used - first.used : null;
-    const tokens = measured.every(job => job.tokens !== null) ? measured.reduce((sum, job) => sum + job.tokens!, 0) : 0;
+    const tokens = measured?.every(job => job.tokens !== null) ? measured.reduce((sum, job) => sum + job.tokens!, 0) : 0;
     const tokenFit = tokens > 0 && lane?.tokens_per_job != null && lane.tokens_per_job > 0;
-    const perJob = measured.length && !interval.some(job => job.bundled) && spent !== null && spent > 0 && reading.unit !== 'models'
+    const perJob = measured?.length && !interval?.some(job => job.bundled) && spent !== null && spent > 0 && reading.unit !== 'models'
       ? tokenFit ? spent / tokens * lane!.tokens_per_job! : spent / measured.length : null;
     const jobsPerSlot = minutes === null || lane?.minutes_per_job == null ? null : Math.floor(minutes / lane.minutes_per_job);
     return { id: row.id, label: reading.label, class: reading.class, lane: row.lane, unit: row.unit, remaining: row.remaining, deadline_at: row.deadline_at,
-      jobs_per_slot: jobsPerSlot, measured_jobs_for_quota: inconsistent || ledger.text === null ? null : measured.length,
+      jobs_per_slot: jobsPerSlot, measured_jobs_for_quota: measured?.length ?? null,
       estimated_quota_per_job: perJob, estimate_basis: perJob === null ? null : tokenFit ? 'observed-quota-per-token' : 'observed-quota-per-finish',
       projected_jobs: null as number | null, projected_waste_at_deadline: null as number | null,
       action: row.action };
   });
-  const resetProposal = resets ? planBankedReset({ ...resets,
-    queued: demand === undefined ? resets.queued : laneByName.get('codex-personal')?.queued_jobs ?? null },
+  const resetProposal = resets ? planBankedReset({ ...resets, queued: queuedJobs('codex-personal', resets.queued) },
     plan.allowances, new Map([...readings].map(([id, row]) => [id, row.source])), now).proposal : null;
   const deadlines = new Map<string, number>();
   for (const row of allowances) {
@@ -168,16 +169,20 @@ export function buildFleetResourcePlan(raw: unknown, nodes: NodeRow[], status: u
       lane.additional_slots = 0;
       continue;
     }
+    // When queue eligibility was evaluated, an omitted lane has no verified
+    // demand. Its raw dispatcher count must not reserve shared slots.
+    const laneDemand = demand?.get(name);
     if (lane.running === null || lane.max_concurrency === null || lane.queued_jobs === null || lane.held === null) continue;
     if (lane.queued_jobs === 0 || lane.running >= lane.max_concurrency || candidates.some(row => row.action === 'hold')) {
       lane.target_concurrency = lane.running;
       lane.additional_slots = 0;
       continue;
     }
+    if (demand !== undefined && laneDemand === undefined) continue;
     if (!active.length || !eligible.length || eligible.some(index => slots[index] === null)) continue;
     const need = Math.max(...active.map(row => Math.ceil(row.remaining! / row.estimated_quota_per_job! / row.jobs_per_slot!)));
     const total = eligible.reduce((sum, index) => sum + slots[index]!, 0);
-    const available = demand?.get(name)?.filter(job => !reserved.has(job));
+    const available = laneDemand?.filter(job => !reserved.has(job));
     const additional = Math.min(need, total, available?.length ?? lane.queued_jobs,
       Math.max(0, lane.max_concurrency - lane.running), fleetSlots ?? Infinity);
     if (fleetSlots !== null) fleetSlots -= additional;
@@ -239,7 +244,8 @@ export async function readFleetResourcePlan(runsDir: string, now = Date.now()) {
     lane, queue.rows.filter(({ row, spec }) => (row.hint === lane || spec !== null) && queue.eligible(row, lane, false))
       .sort((a, b) => Number(b.row.hint === lane) - Number(a.row.hint === lane)).map(({ row }) => row.id),
   ] as const).filter(([lane]) => queue.lanes.get(lane)?.costClass === 'included'));
-  return buildFleetResourcePlan(live, readNodesView(defaultNodesViewDeps()).nodes, status, ledger, now, custom, resets, demand ?? undefined);
+  // An unavailable eligible queue supplies no demand evidence. Dispatcher totals can include parked work.
+  return buildFleetResourcePlan(live, readNodesView(defaultNodesViewDeps()).nodes, status, ledger, now, custom, resets, demand ?? new Map());
 }
 
 export function writeFleetResourceAdvice(runsDir: string, plan: Awaited<ReturnType<typeof readFleetResourcePlan>>): void {

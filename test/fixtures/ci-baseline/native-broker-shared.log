@@ -1,0 +1,164 @@
+##[group]Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+with:
+  persist-credentials: false
+  fetch-depth: 0
+  ref: 0123456789abcdef0123456789abcdef01234567
+##[endgroup]
+##[group]Run node .github/scripts/ci-source-binding.mjs
+node .github/scripts/ci-source-binding.mjs
+shell: /usr/bin/bash -e {0}
+env:
+  ASHLR_CANDIDATE_SHA: 0123456789abcdef0123456789abcdef01234567
+##[endgroup]
+##[group]Run dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4
+with:
+  toolchain: 1.97.1
+  components: rustfmt, clippy
+##[endgroup]
+##[group]Run node <<'NODE'
+node <<'NODE'
+const { execFileSync } = require('node:child_process');
+const { createHash } = require('node:crypto');
+const digest = (value) => createHash('sha256').update(value).digest('hex');
+const nativeInput = (file) => [
+  '.github/workflows/ci.yml', 'Cargo.toml', 'Cargo.lock',
+].includes(file) || file.startsWith('desktop/src-tauri/src/');
+const files = execFileSync('git', ['ls-files', '-z'], { encoding: 'utf8' }).split('\0').filter(nativeInput).sort();
+for (const required of ['.github/workflows/ci.yml', 'desktop/src-tauri/Cargo.toml']) {
+  if (!files.includes(required)) throw new Error('missing tracked native input');
+}
+NODE
+shell: bash
+##[endgroup]
+native inputs: 52 files
+##[group]Run actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809
+with:
+  path: desktop/src-tauri/target/
+  key: phantom-ci-broker-cargo-v1-test
+##[endgroup]
+Cache not found for input keys: phantom-ci-broker-cargo-v1-test
+##[group]Run node <<'NODE'
+node <<'NODE'
+const { EXPECTED_CARGO_CACHE_KEY: expected, PRIMARY_CARGO_CACHE_KEY: primary,
+  RESTORED_CARGO_CACHE_KEY: restored } = process.env;
+if (!/^phantom-ci-broker-cargo-v1-[a-f0-9]{64}-[a-f0-9]{64}$/.test(expected ?? '') ||
+    primary !== expected || (restored && restored !== expected)) {
+  throw new Error('native compilation cache identity differs');
+}
+NODE
+shell: bash
+env:
+  EXPECTED_CARGO_CACHE_KEY: phantom-ci-broker-cargo-v1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+  PRIMARY_CARGO_CACHE_KEY: phantom-ci-broker-cargo-v1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+##[endgroup]
+##[group]Run HOST_TRIPLE=$(rustc -vV | sed -n 's/^host: //p')
+HOST_TRIPLE=$(rustc -vV | sed -n 's/^host: //p')
+SIDECAR="desktop/src-tauri/binaries/ashlr-${HOST_TRIPLE}"
+if [[ -e "$SIDECAR" || -L "$SIDECAR" ]]; then
+  echo "refusing unexpected sidecar fixture target: $SIDECAR" >&2
+  exit 1
+fi
+trap 'rm -f -- "$SIDECAR"' ERR INT TERM
+( set -o noclobber; umask 077; : > "$SIDECAR" )
+chmod 700 "$SIDECAR"
+echo "ASHLR_TEST_SIDECAR=$SIDECAR" >> "$GITHUB_ENV"
+echo "ASHLR_TEST_SIDECAR_CREATED=1" >> "$GITHUB_ENV"
+trap - ERR INT TERM
+RESOURCES="desktop/src-tauri/resources/public"
+if [[ -e "desktop/src-tauri/resources" || -L "desktop/src-tauri/resources" ]]; then
+  echo "refusing unexpected resources fixture target: desktop/src-tauri/resources" >&2
+  exit 1
+fi
+mkdir -p -- "$RESOURCES"
+echo "ASHLR_TEST_RESOURCES_CREATED=1" >> "$GITHUB_ENV"
+shell: bash
+##[endgroup]
+##[group]Run set +e
+set +e
+rustfmt --edition 2021 --check desktop/src-tauri/src/lib.rs desktop/src-tauri/src/native_launchd_broker.rs desktop/src-tauri/src/native_updates.rs desktop/src-tauri/src/native_update_client.rs > "$RUNNER_TEMP/rustfmt.out" 2>&1
+code=$?
+set -e
+cat "$RUNNER_TEMP/rustfmt.out"
+if [ "$code" -ne 0 ]; then
+  node .github/scripts/ci-failure-summary.mjs --title "Check native broker formatting" --file "$RUNNER_TEMP/rustfmt.out"
+fi
+exit "$code"
+shell: bash
+##[endgroup]
+##[group]Run cargo check --manifest-path desktop/src-tauri/Cargo.toml --lib --locked
+cargo check --manifest-path desktop/src-tauri/Cargo.toml --lib --locked
+shell: /usr/bin/bash -e {0}
+##[endgroup]
+    Checking ashlr-desktop v0.1.0 (/Users/runner/work/phantom/phantom/desktop/src-tauri)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 38.42s
+##[group]Run set +e
+set +e
+cargo clippy --manifest-path desktop/src-tauri/Cargo.toml --lib --locked -- -D warnings > "$RUNNER_TEMP/clippy.out" 2>&1
+code=$?
+set -e
+cat "$RUNNER_TEMP/clippy.out"
+if [ "$code" -ne 0 ]; then
+  node .github/scripts/ci-failure-summary.mjs --title "Lint native broker library" --file "$RUNNER_TEMP/clippy.out"
+fi
+exit "$code"
+shell: bash
+##[endgroup]
+    Checking ashlr-desktop v0.1.0 (/Users/runner/work/phantom/phantom/desktop/src-tauri)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 21.07s
+##[group]Run cargo test --manifest-path desktop/src-tauri/Cargo.toml --lib --locked -- --nocapture
+cargo test --manifest-path desktop/src-tauri/Cargo.toml --lib --locked -- --nocapture
+shell: /usr/bin/bash -e {0}
+##[endgroup]
+   Compiling ashlr-desktop v0.1.0 (/Users/runner/work/phantom/phantom/desktop/src-tauri)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 44.19s
+     Running unittests src/lib.rs (target/debug/deps/ashlr_desktop-9f8e7d6c5b4a3210)
+
+running 13 tests
+test sidecar_guard::tests::rejects_non_loopback_url ... ok
+test native_launchd_broker::tests::parses_grant_plist ... FAILED
+test voice::engine::tests::loads_model_card ... ok
+test tray::tests::menu_ids_are_unique ... ok
+test window_state::tests::restores_bounds ... ok
+test shell_contract::tests::rejects_unknown_verb ... ok
+test launch_state::tests::records_pid ... ok
+test notify::tests::formats_title ... ok
+test computer::tests::lists_displays ... ok
+test devin_reader::tests::reads_sessions ... ok
+test power::tests::queries_assertion ... ok
+test hotkey::tests::registers ... ok
+test media_guard::tests::denies_capture ... ok
+
+failures:
+
+---- native_launchd_broker::tests::parses_grant_plist stdout ----
+thread 'native_launchd_broker::tests::parses_grant_plist' panicked at src/native_launchd_broker.rs:214:9:
+assertion `left == right` failed
+  left: GrantState::Expired
+ right: GrantState::Active
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    native_launchd_broker::tests::parses_grant_plist
+
+test result: FAILED. 12 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.37s
+
+error: test failed, to rerun pass `--lib`
+##[error]Process completed with exit code 101.
+##[group]Run if [[ "${ASHLR_TEST_SIDECAR_CREATED:-}" == "1" ]]; then
+if [[ "${ASHLR_TEST_SIDECAR_CREATED:-}" == "1" ]]; then
+  rm -f -- "$ASHLR_TEST_SIDECAR"
+  test ! -e "$ASHLR_TEST_SIDECAR"
+fi
+if [[ "${ASHLR_TEST_RESOURCES_CREATED:-}" == "1" ]]; then
+  rmdir -- desktop/src-tauri/resources/public desktop/src-tauri/resources
+  test ! -e desktop/src-tauri/resources
+fi
+shell: bash
+##[endgroup]
+##[group]Run actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809
+with:
+  path: desktop/src-tauri/target/debug/
+  key: phantom-ci-broker-cargo-v1-test
+##[endgroup]
+##[error]Cache save failed: unable to reserve cache
