@@ -6,8 +6,8 @@
  * decisions against frozen job lines. This module extends the same honesty
  * stance to fleet outcomes: every merged PR is scored for what happened
  * after the merge — reverts, regressions and follow-up fixes — then rolled
- * up by lane, tier, lane+tier and repo so the weekly report can say which
- * parts of the fleet produce durable work.
+ * up by lane, tier, lane+tier, repo and model so the weekly report can say
+ * which parts of the fleet produce durable work.
  *
  * Inputs (all read-only):
  *   - the metrics jobs ledger (`~/.ashlr-runs/metrics/jobs.jsonl`):
@@ -215,8 +215,15 @@ export interface FleetEvalReport {
   byTier: EvalGroupRow[];
   byLaneTier: EvalGroupRow[];
   byRepo: EvalGroupRow[];
+  /**
+   * Same rollup keyed by the producing job's recorded model — the launch
+   * or routing row's `model` field joined exactly like lane/tier. Jobs
+   * whose routing rows never recorded a model land under 'unattributed';
+   * merges with no producing job never enter this dimension.
+   */
+  byModel: EvalGroupRow[];
   /** Groups with resolved merges, ranked by Wilson lower bound (most durable first). */
-  ranked: { kind: 'lane' | 'tier' | 'lane+tier' | 'repo'; name: string; resolved: number; durabilityRate: number; lowerBound: number }[];
+  ranked: { kind: 'lane' | 'tier' | 'lane+tier' | 'repo' | 'model'; name: string; resolved: number; durabilityRate: number; lowerBound: number }[];
   pullRequests: EvalPullRequest[];
   /**
    * Community-seat outcome tallies from the outside-PR outcome journal —
@@ -318,12 +325,13 @@ export interface OutcomeRow {
   mergeCommit: string | null;
 }
 
-/** A windowed activity event attributed to a lane/tier when the row or its job carries one. */
+/** A windowed activity event attributed to a lane/tier/model when the row or its job carries one. */
 export interface ActivityEvent {
   kind: 'launch' | 'finish' | 'publish' | 'merged' | 'closed';
   jobId: string | null;
   lane: string | null;
   tier: string | null;
+  model: string | null;
   failed: boolean;
   empty: boolean;
 }
@@ -393,7 +401,7 @@ export function foldJobsLedger(text: string, sinceMs: number, untilMs: number): 
       };
       if (job) jobFold(job).routes.push(route);
       if (inWindow && event === 'launch') {
-        recordActivity(atMs, { kind: 'launch', jobId: job, lane: route.lane, tier: route.tier, failed: false, empty: false });
+        recordActivity(atMs, { kind: 'launch', jobId: job, lane: route.lane, tier: route.tier, model: route.model, failed: false, empty: false });
       }
       continue;
     }
@@ -405,7 +413,7 @@ export function foldJobsLedger(text: string, sinceMs: number, untilMs: number): 
       const empty = row['empty'] === true;
       if (job && atMs !== null) jobFold(job).finishes.push({ atMs, failed, empty });
       if (inWindow) {
-        recordActivity(atMs, { kind: 'finish', jobId: job, lane: str(row, 'lane', 'pool', 'arm'), tier: str(row, 'tier'), failed, empty });
+        recordActivity(atMs, { kind: 'finish', jobId: job, lane: str(row, 'lane', 'pool', 'arm'), tier: str(row, 'tier'), model: str(row, 'model'), failed, empty });
       }
       continue;
     }
@@ -413,7 +421,7 @@ export function foldJobsLedger(text: string, sinceMs: number, untilMs: number): 
       counts.events++;
       if (job && pr) jobFold(job).urls.add(pr.key);
       if (inWindow) {
-        recordActivity(atMs, { kind: 'publish', jobId: job, lane: str(row, 'lane', 'pool', 'arm'), tier: str(row, 'tier'), failed: false, empty: false });
+        recordActivity(atMs, { kind: 'publish', jobId: job, lane: str(row, 'lane', 'pool', 'arm'), tier: str(row, 'tier'), model: str(row, 'model'), failed: false, empty: false });
       }
       continue;
     }
@@ -435,7 +443,7 @@ export function foldJobsLedger(text: string, sinceMs: number, untilMs: number): 
         });
       }
       if (inWindow && (phase === 'MERGED' || phase === 'CLOSED')) {
-        recordActivity(atMs, { kind: phase === 'MERGED' ? 'merged' : 'closed', jobId: job ?? (pr ? jobByUrl.get(pr.key) ?? null : null), lane: str(row, 'lane', 'pool', 'arm'), tier: str(row, 'tier'), failed: false, empty: false });
+        recordActivity(atMs, { kind: phase === 'MERGED' ? 'merged' : 'closed', jobId: job ?? (pr ? jobByUrl.get(pr.key) ?? null : null), lane: str(row, 'lane', 'pool', 'arm'), tier: str(row, 'tier'), model: str(row, 'model'), failed: false, empty: false });
       }
       continue;
     }
@@ -445,7 +453,7 @@ export function foldJobsLedger(text: string, sinceMs: number, untilMs: number): 
   // attribution, provided their timestamps do not postdate the activity.
   const latestRoutes = new Map<string, RoutingRow[]>();
   for (const { event, atMs } of activity) {
-    if (!event.jobId || (event.lane !== null && event.tier !== null)) continue;
+    if (!event.jobId || (event.lane !== null && event.tier !== null && event.model !== null)) continue;
     let routes = latestRoutes.get(event.jobId);
     if (!routes) {
       routes = [...(jobs.get(event.jobId)?.routes ?? [])].sort((a, b) => a.atMs - b.atMs).reverse();
@@ -454,6 +462,7 @@ export function foldJobsLedger(text: string, sinceMs: number, untilMs: number): 
     const route = routes.find((row) => row.atMs <= atMs);
     event.lane ??= route?.lane ?? null;
     event.tier ??= route?.tier ?? null;
+    event.model ??= route?.model ?? null;
   }
   return { jobByUrl, jobs, outcomes, activity: activity.map(({ event }) => event), counts };
 }
@@ -631,6 +640,7 @@ interface CohortEntry {
   tier: string;
   laneTier: string;
   repo: string;
+  model: string;
 }
 
 const percentile = (sorted: readonly number[], p: number): number =>
@@ -847,13 +857,14 @@ export function buildFleetEvalReport(input: FleetEvalReportInput): FleetEvalRepo
       tier: route?.tier ?? 'unattributed',
       laneTier: `${route?.lane ?? 'unattributed'}:${route?.tier ?? 'unattributed'}`,
       repo: merged.repo,
+      model: route?.model ?? 'unattributed',
     });
   }
 
   // --- groups ---------------------------------------------------------------------
   const adverseOf = (d: MergeDurability): boolean => d === 'reverted' || d === 'regressed' || d === 'followed-up';
-  const groups: Record<'lane' | 'tier' | 'laneTier' | 'repo', Map<string, GroupAcc>> = {
-    lane: new Map(), tier: new Map(), laneTier: new Map(), repo: new Map(),
+  const groups: Record<'lane' | 'tier' | 'laneTier' | 'repo' | 'model', Map<string, GroupAcc>> = {
+    lane: new Map(), tier: new Map(), laneTier: new Map(), repo: new Map(), model: new Map(),
   };
   const bump = (dim: keyof typeof groups, name: string): GroupAcc => {
     const map = groups[dim];
@@ -862,26 +873,30 @@ export function buildFleetEvalReport(input: FleetEvalReportInput): FleetEvalRepo
     return g;
   };
 
-  // Windowed activity counters: lane/tier come from the row itself, or from
-  // the producing job's latest routing row for publish/outcome rows.
+  // Windowed activity counters: lane/tier/model come from the row itself,
+  // or from the producing job's latest routing row for publish/outcome rows.
   for (const a of fold.activity) {
     const lane = a.lane ?? 'unattributed';
     const tier = a.tier ?? 'unattributed';
-    if (a.kind === 'launch') bump('lane', lane).launched++;
-    if (a.kind === 'launch') bump('tier', tier).launched++;
-    if (a.kind === 'launch') bump('laneTier', `${lane}:${tier}`).launched++;
+    const model = a.model ?? 'unattributed';
+    if (a.kind === 'launch') {
+      bump('lane', lane).launched++;
+      bump('tier', tier).launched++;
+      bump('laneTier', `${lane}:${tier}`).launched++;
+      bump('model', model).launched++;
+    }
     if (a.kind === 'finish') {
-      for (const g of [bump('lane', lane), bump('tier', tier), bump('laneTier', `${lane}:${tier}`)]) {
+      for (const g of [bump('lane', lane), bump('tier', tier), bump('laneTier', `${lane}:${tier}`), bump('model', model)]) {
         g.finished++;
         if (a.failed) g.failedFinishes++;
         if (a.empty) g.emptyFinishes++;
       }
     }
     if (a.kind === 'publish') {
-      for (const g of [bump('lane', lane), bump('tier', tier), bump('laneTier', `${lane}:${tier}`)]) g.published++;
+      for (const g of [bump('lane', lane), bump('tier', tier), bump('laneTier', `${lane}:${tier}`), bump('model', model)]) g.published++;
     }
     if (a.kind === 'closed') {
-      for (const g of [bump('lane', lane), bump('tier', tier), bump('laneTier', `${lane}:${tier}`)]) g.closed++;
+      for (const g of [bump('lane', lane), bump('tier', tier), bump('laneTier', `${lane}:${tier}`), bump('model', model)]) g.closed++;
     }
   }
 
@@ -889,9 +904,9 @@ export function buildFleetEvalReport(input: FleetEvalReportInput): FleetEvalRepo
   for (const entry of entries) {
     const { pr } = entry;
     const attributed = pr.jobId !== null;
-    for (const dim of ['lane', 'tier', 'laneTier', 'repo'] as const) {
+    for (const dim of ['lane', 'tier', 'laneTier', 'repo', 'model'] as const) {
       if (dim !== 'repo' && !attributed) continue;
-      const name = dim === 'lane' ? entry.lane : dim === 'tier' ? entry.tier : dim === 'laneTier' ? entry.laneTier : entry.repo;
+      const name = dim === 'lane' ? entry.lane : dim === 'tier' ? entry.tier : dim === 'laneTier' ? entry.laneTier : dim === 'model' ? entry.model : entry.repo;
       const g = bump(dim, name);
       g.merged++;
       if (pr.durability === 'stable') g.stable++;
@@ -965,11 +980,11 @@ export function buildFleetEvalReport(input: FleetEvalReportInput): FleetEvalRepo
     : failedRate < cleanRate ? 'clean-more-adverse'
     : 'even';
 
-  const ranked = (['lane', 'tier', 'laneTier', 'repo'] as const).flatMap((dim) =>
+  const ranked = (['lane', 'tier', 'laneTier', 'repo', 'model'] as const).flatMap((dim) =>
     sortedGroups(dim)
       .filter((g) => g.durability.resolved > 0)
       .map((g) => ({
-        kind: (dim === 'laneTier' ? 'lane+tier' : dim) as 'lane' | 'tier' | 'lane+tier' | 'repo',
+        kind: (dim === 'laneTier' ? 'lane+tier' : dim) as 'lane' | 'tier' | 'lane+tier' | 'repo' | 'model',
         name: g.name,
         resolved: g.durability.resolved,
         durabilityRate: g.durability.rate!,
@@ -1028,6 +1043,7 @@ export function buildFleetEvalReport(input: FleetEvalReportInput): FleetEvalRepo
     byTier: sortedGroups('tier'),
     byLaneTier: sortedGroups('laneTier'),
     byRepo: sortedGroups('repo'),
+    byModel: sortedGroups('model'),
     ranked,
     pullRequests: entries.map((e) => e.pr).sort((a, b) => a.url.localeCompare(b.url)),
     // The section reports only a 'read' journal: 'missing'/'unreadable'/
@@ -1062,7 +1078,7 @@ export function formatFleetEvalReport(report: FleetEvalReport): string {
   const ci = report.ci;
   lines.push(`CI correlation: ${ci.measured ? `clean ${pct(ci.clean.adverseRate)} adverse (${ci.clean.resolved}/${ci.clean.merged} resolved), failed-checks ${pct(ci.failedChecks.adverseRate)} adverse (${ci.failedChecks.resolved}/${ci.failedChecks.merged} resolved) — ${ci.direction}` : 'no check data'}; unknown ${ci.unknown}; ` +
     `job-finish-failed ${pct(ci.jobFinishFailed.adverseRate)} adverse (${ci.jobFinishFailed.resolved}/${ci.jobFinishFailed.merged} resolved)`);
-  for (const [label, rows] of [['By lane', report.byLane], ['By tier', report.byTier]] as const) {
+  for (const [label, rows] of [['By lane', report.byLane], ['By tier', report.byTier], ['By model', report.byModel]] as const) {
     if (rows.length === 0) continue;
     lines.push(label + ':');
     for (const g of rows) {

@@ -40,11 +40,12 @@ const mergeJob = (
   prNumber: number,
   mergeCommit: string,
   mergedDaysAgo: number,
+  model?: string,
 ): Record<string, unknown>[] => {
   const job = `RQ-PM-${++jobSeq}`;
   const url = `https://github.com/${prRepo}/pull/${prNumber}`;
   return [
-    { event: 'launch', job, repo: repoLabel, lane, tier, ts: daysAgo(mergedDaysAgo + 1) },
+    { event: 'launch', job, repo: repoLabel, lane, tier, ...(model === undefined ? {} : { model }), ts: daysAgo(mergedDaysAgo + 1) },
     { event: 'publish', job, url, ts: daysAgo(mergedDaysAgo) },
     { event: 'outcome', job, url, state: 'MERGED', mergedAt: daysAgo(mergedDaysAgo), mergeCommit, ts: daysAgo(mergedDaysAgo) },
   ];
@@ -173,11 +174,49 @@ describe('postMergeBacklogItems', () => {
     expect(repos[0]!.prompt).toContain("repo 'ashlrai/locus'");
     expect(repos[0]!.prompt).toContain('3 merged PR(s)');
     expect(repos[0]!.prompt).toContain('1 reverted, 1 regressed, 1 followed-up');
-    // Lane, tier and lane+tier cells describe this fleet's machinery —
-    // never another target's.
+    // Lane, tier, lane+tier and model cells describe this fleet's
+    // machinery — never another target's.
     expect(byPrefix(items, 'postmerge-lane-')).toHaveLength(0);
     expect(byPrefix(items, 'postmerge-tier-')).toHaveLength(0);
     expect(byPrefix(items, 'postmerge-laneTier-')).toHaveLength(0);
+    expect(byPrefix(items, 'postmerge-model-')).toHaveLength(0);
+  });
+
+  it('emits a model item for a recurring model adverse fold and never for unattributed', async () => {
+    jobSeq = 0;
+    const rows: Record<string, unknown>[] = [];
+    const observations: EvalObservationRow[] = [];
+    let commit = 1;
+    const adverseMerge = (model: string | undefined, prNumber: number, outcome: EvalObservationRow['outcome']) => {
+      rows.push(...mergeJob('devin', 'work', 'phantom', 'ashlrai/phantom', prNumber, sha(commit), 5 + commit, model));
+      observations.push(adverse(commit, outcome));
+      commit++;
+    };
+    // 'swe-2' reaches the recurring bar; the model-less jobs land in the
+    // 'unattributed' cell at the same count and must never emit.
+    adverseMerge('swe-2', 801, 'reverted');
+    adverseMerge('swe-2', 802, 'regressed');
+    adverseMerge('swe-2', 803, 'followed-up');
+    adverseMerge(undefined, 804, 'reverted');
+    adverseMerge(undefined, 805, 'regressed');
+    adverseMerge(undefined, 806, 'followed-up');
+    const items = await postMergeBacklogItems({
+      repo: 'ashlrai/phantom', jobsText: ledger(rows), observations: obs(observations), now: NOW,
+    });
+    const models = byPrefix(items, 'postmerge-model-');
+    expect(models).toHaveLength(1);
+    const item = models[0]!;
+    expect(item.id).toMatch(/^postmerge-model-[0-9a-f]{16}$/);
+    expect(validBacklogItem(item)).not.toBeNull();
+    expect(item).toMatchObject({ priority: 3, repo: 'ashlrai/phantom', area: 'post-merge-outcomes' });
+    expect(item.title).toContain('swe-2');
+    expect(item.prompt).toContain("model 'swe-2'");
+    expect(item.prompt).toContain('3 merged PR(s)');
+    expect(item.prompt).toContain('1 reverted, 1 regressed, 1 followed-up');
+    expect(item.prompt).toContain('per-model durability tallies');
+    expect(item.prompt).toContain('/pull/801');
+    expect(item.prompt).toContain('no-change');
+    expect(items.filter((i) => i.title.includes('unattributed'))).toHaveLength(0);
   });
 
   it('emits nothing below the recurring bar or with clean evidence', async () => {

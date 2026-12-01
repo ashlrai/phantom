@@ -6694,6 +6694,9 @@ these lanes while retaining their measured utilization and queue counts.
 `followUpRate` use `durability.resolved` as their denominator. Per-merge
 routing and finish attribution uses the latest dated evidence at or before
 the merge. When that evidence is absent, the corresponding fields are null.
+Group rollups cover lane, tier, lane+tier, repo and model; the model
+dimension joins the same routing-row `model` field lane and tier use, with
+'unattributed' for jobs whose routing rows never recorded one.
 
 Each `ci` bucket (`clean`, `failedChecks`, `jobFinishFailed`) retains its total
 `merged` count and exposes `resolved`, the number of stable or adverse
