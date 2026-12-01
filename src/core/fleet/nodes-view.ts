@@ -377,6 +377,26 @@ interface NodePlacement {
   explanation: string;
 }
 
+/** This computer's advertised agent-CLI caps that `check` cannot back — the
+ * same live re-check `phm node join` (unverifiedCaps), `phm node
+ * status`/`list` (unverified-caps=) and `phm nodes doctor` already pay, so the
+ * fleet overview stops being the one surface where a cap installed nowhere
+ * reads as ready. Only self rows are checked: a peer's binaries live on that
+ * computer — its own doctor probe owns that evidence — so testing its caps
+ * against this filesystem would mislabel. `check` is the caller's
+ * file-presence probe (unverifiedCliCaps bound to binary deps), injected so
+ * this module stays pure. Returns node name -> missing caps; empty when
+ * nothing is unverified or no self row advertises lanes. */
+export function selfUnverifiedCaps(view: NodesView, check: (caps: readonly string[]) => string[]): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  for (const node of view.nodes) {
+    if (!node.isSelf || node.lanes === UNKNOWN) continue;
+    const missing = check(node.lanes);
+    if (missing.length > 0) out.set(node.name, missing);
+  }
+  return out;
+}
+
 /** Pure placement advice for a selected lane; reserves nothing and grants no execution authority. */
 export function chooseNodeForLane(view: NodesView, lane: string, options: { localOnly?: boolean } = {}): NodePlacement {
   const ready = nodesThatCanTake(view, lane).sort((a, b) => Number(b.freeSlots) - Number(a.freeSlots)

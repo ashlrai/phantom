@@ -4,13 +4,13 @@
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cmdNodes } from '../src/cli/nodes.js';
+import { cmdNodes, type NodesCliDeps } from '../src/cli/nodes.js';
 import type { HostStats, NodeRecord, NodesState } from '../src/core/drive/nodes/state.js';
 import { createFleetRuntimeIdentityApi } from '../src/core/verse/fleet-runtime-identity-api.js';
 import { VERSE_FLEET_NODES_PATH, createFleetHostReachApi } from '../src/core/verse/fleet-host-reach-api.js';
 import type { VerseApiContext } from '../src/core/verse/verse-api.js';
 import { narrowComputers } from '../src/web-ui/routes/verse/fleet-host/computers-model.js';
-import { chooseNodeForLane, nodesThatCanTake, readNodesView, type NodesRegistry, type NodesViewDeps } from '../src/core/fleet/nodes-view.js';
+import { chooseNodeForLane, nodesThatCanTake, readNodesView, selfUnverifiedCaps, type NodesRegistry, type NodesViewDeps } from '../src/core/fleet/nodes-view.js';
 
 const NOW = Date.parse('2026-11-17T12:00:00Z');
 const GIB = 1024 ** 3;
@@ -441,11 +441,36 @@ describe('machines: one, two with one offline, none', () => {
   });
 });
 
+describe('selfUnverifiedCaps', () => {
+  it('checks only this computer\'s advertised lanes, live', () => {
+    const view = readNodesView(deps(tailnet([peer('node-b', true)]), registry([
+      node('node-a', { caps: ['aider', 'build'] }),
+      node('node-b', { caps: ['gemini'] }),
+    ])));
+    // The probe sees only the self row's lanes — node-b's gemini is checked on
+    // node-b (its own doctor probe), never against this filesystem.
+    const seen: string[][] = [];
+    const check = (caps: readonly string[]) => { seen.push([...caps]); return caps.filter(cap => cap === 'aider'); };
+    expect([...selfUnverifiedCaps(view, check)]).toEqual([['node-a', ['aider']]]);
+    expect(seen).toEqual([['aider', 'build']]);
+    // A probe finding nothing leaves the map empty, so callers omit the tag.
+    expect(selfUnverifiedCaps(view, () => []).size).toBe(0);
+  });
+
+  it('skips a self row whose lanes are unknown without probing', () => {
+    const view = readNodesView(deps(tailnet([]), NO_POOL));
+    expect(selfUnverifiedCaps(view, () => { throw new Error('must not probe'); }).size).toBe(0);
+  });
+});
+
 describe('phm nodes', () => {
-  const run = async (args: string[], d = deps(tailnet([peer('node-b', true)]), registry([node('node-a'), node('node-b', { caps: ['codex'] })]))) => {
+  const run = async (args: string[], d: NodesCliDeps = deps(tailnet([peer('node-b', true)]), registry([node('node-a'), node('node-b', { caps: ['codex'] })]))) => {
     const out = vi.spyOn(console, 'log').mockImplementation(() => {});
     const err = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const code = await cmdNodes(args, d);
+    // Hermetic binary presence: the self-row unverified-caps check must never
+    // consult this host's real filesystem, so every agent CLI reads installed
+    // unless a test substitutes cliBinaryDeps.
+    const code = await cmdNodes(args, { ...d, cliBinaryDeps: d.cliBinaryDeps ?? { executable: () => true } });
     return { code, out: out.mock.calls.map(call => String(call[0])).join('\n'), err: err.mock.calls.length };
   };
 
@@ -522,6 +547,33 @@ describe('phm nodes', () => {
       vi.restoreAllMocks();
     }
     expect(await run(['--help'])).toMatchObject({ code: 0, err: 0 });
+  });
+
+  it('tags this computer\'s advertised agent-CLI caps that have no binary — never a peer\'s', async () => {
+    // join/status/list re-check advertised caps live; the fleet overview was
+    // the one documented surface where a cap installed nowhere still read as
+    // ready. The check is this machine's filesystem only: node-b advertises
+    // the same caps but its binaries live on that computer — its own doctor
+    // probe owns that evidence — so its row stays untagged.
+    const d: NodesCliDeps = { ...deps(tailnet([peer('node-b', true)]), registry([
+      node('node-a', { caps: ['aider', 'build', 'gemini'] }),
+      node('node-b', { caps: ['aider', 'build', 'gemini'] }),
+    ])), cliBinaryDeps: { executable: () => false } };
+    const { out } = await run([], d);
+    const [self, peerRow] = out.split('\n');
+    expect(self).toContain('lanes aider,build,gemini | unverified caps aider,gemini');
+    expect(peerRow).toContain('lanes aider,build,gemini');
+    expect(peerRow).not.toContain('unverified caps');
+  });
+
+  it('carries the tag into --can-take rows and keeps --json the pure projection', async () => {
+    const d: NodesCliDeps = { ...deps(tailnet([]), registry([node('node-a', { caps: ['aider'] })])), cliBinaryDeps: { executable: () => false } };
+    expect((await run(['--can-take', 'aider'], d)).out).toContain('unverified caps aider');
+    vi.restoreAllMocks();
+    const { out } = await run(['--json'], d);
+    const body = JSON.parse(out) as { nodes: Record<string, unknown>[] };
+    expect(body.nodes[0]).not.toHaveProperty('unverifiedCaps');
+    expect(out).not.toContain('unverified caps');
   });
 });
 
