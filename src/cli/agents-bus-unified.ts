@@ -462,7 +462,9 @@ equals it case-insensitively, while queue: keys, board: claims and rows
 recording no repo name no provable repo and never match — and --job keeps only
 the live claims blocking one announced feed job's declared claim keys —
 the claims-side answer to work feed --job --claims, with the feed read
-state and the job's announced/key-count resolution reported honestly.
+state, the job's announced/key-count resolution and the feed scan's
+damaged-row count (feedSkipped, when the read proved one) reported
+honestly.
 --limit <1..1024> pages the filtered list in the store's own order and
 reports matched (the filtered total before the slice) and omitted (the
 claims beyond the shown page) — the same honest-truncation pair work
@@ -2024,7 +2026,8 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
         }
         if (result.status !== 'ok') {
           const feedNote = result.feed === undefined ? '' : ` feed=${result.feed}`;
-          out(json ? JSON.stringify(result) : `${result.status} claims=unknown${feedNote} as-of=${result.asOf}`);
+          const feedSkippedNote = result.feedSkipped === undefined || result.feedSkipped === 0 ? '' : ` feedSkipped=${result.feedSkipped}`;
+          out(json ? JSON.stringify(result) : `${result.status} claims=unknown${feedNote}${feedSkippedNote} as-of=${result.asOf}`);
           return 1;
         }
         const ownerNote = result.owner === undefined ? '' :
@@ -2032,6 +2035,7 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
         const excludeNote = result.excludeOwner === undefined ? '' :
           ` excludeOwner=${result.excludeOwner.ref} identity=${result.excludeOwner.identity ?? 'label'} registry=${result.excludeOwner.registry}`;
         const feedNote = result.feed === undefined ? '' : ` feed=${result.feed}`;
+        const feedSkippedNote = result.feedSkipped === undefined || result.feedSkipped === 0 ? '' : ` feedSkipped=${result.feedSkipped}`;
         const jobNote = result.job === undefined ? '' :
           ` job=${result.job.id} announced=${result.job.announced} keys=${result.job.claimKeys}`;
         // --limit pages the filtered list: matched is the true filtered total
@@ -2047,7 +2051,7 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
             const blocked = row.jobs ?? [];
             return `${base} jobs=${blocked.length === 0 ? 'none' : blocked.map(claimJobLabel).join(',')}`;
           }),
-          `claims=${result.claims.length} source=${result.source}${ownerNote}${excludeNote}${feedNote}${jobNote}${pageNote} as-of=${result.asOf}`,
+          `claims=${result.claims.length} source=${result.source}${ownerNote}${excludeNote}${feedNote}${feedSkippedNote}${jobNote}${pageNote} as-of=${result.asOf}`,
         ];
         const framed = frame === undefined ? undefined : frameBusClaims(frame as BusCli, lines);
         out(json ? JSON.stringify(framed === undefined ? result : { ...result, framed }) : framed ?? lines.join('\n'));

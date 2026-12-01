@@ -571,6 +571,38 @@ describe('listBusClaims', () => {
       .toMatchObject({ status: 'ok', claims: [] });
   });
 
+  it('reports the feed scan\'s damaged-row coverage as feedSkipped', () => {
+    const root = tempDir('v2claim-skipped-');
+    const post = { kind: 'work.post', jobId: 'RQ-JOB', title: 'T', repo: 'a/b',
+      claimKeys: ['queue:RQ-JOB'], provider: 'devin' };
+    expect(appendBusInbox({ id: 'w-post-s', from: 'agent-1', to: 'leaders', priority: 'P2',
+      ttl: 86_400_000, body: post }, { root, now: () => NOW }).status).toBe('posted');
+    // A second retained row the tolerant scan must skip — valid JSON, valid
+    // snapshot header, one damaged envelope.
+    expect(appendBusInbox({ id: 'w-note-s', from: 'agent-1', to: 'leaders', priority: 'P2',
+      ttl: 86_400_000, body: { kind: 'note', text: 'hi' } }, { root, now: () => NOW }).status).toBe('posted');
+    acquire('queue:RQ-JOB', 'worker-1', 600_000, 'op-1', root);
+    damageBusInboxRow(root, 1);
+
+    // Both feed-serving filters carry the verified count: a skipped row
+    // could have been the job's work.post or a status that moved it.
+    expect(listBusClaims({ root, now: NOW, jobs: true }))
+      .toMatchObject({ status: 'ok', feed: 'ok', feedSkipped: 1 });
+    expect(listBusClaims({ root, now: NOW, job: 'RQ-JOB' }))
+      .toMatchObject({ status: 'ok', feed: 'ok', feedSkipped: 1,
+        job: { id: 'RQ-JOB', announced: true, claimKeys: 1 } });
+    // Without a feed read no coverage was proven — the field stays absent,
+    // never an invented zero.
+    const plain = listBusClaims({ root, now: NOW });
+    if (plain.status !== 'ok') throw new Error('expected ok');
+    expect(plain.feed).toBeUndefined();
+    expect(plain.feedSkipped).toBeUndefined();
+    // A clean scan proves a verified zero, still reported.
+    const clean = tempDir('v2claim-clean-');
+    expect(listBusClaims({ root: clean, now: NOW, jobs: true }))
+      .toMatchObject({ status: 'ok', feed: 'ok', feedSkipped: 0 });
+  });
+
   it('reports an unannounced job as a proven-empty list', () => {
     const root = tempDir('v2claim-job-');
     const post = { kind: 'work.post', jobId: 'RQ-JOB', title: 'T', repo: 'a/b',

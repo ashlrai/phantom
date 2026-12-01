@@ -3173,7 +3173,13 @@ the claim table itself — the claims-side answer to `work feed --job <id>
 keys. The job's declared scope resolves through the same work-feed read
 `--jobs` performs, so the JSON `feed` field reports its state whenever
 `--job` or `--jobs` is given, and the `job` field reports how the id
-resolved (`announced` plus the declared-key count). A feed that reads ok
+resolved (`announced` plus the declared-key count). Whenever that feed
+read ran far enough to prove its scan coverage the result also carries
+`feedSkipped` — the tolerant scan's verified damaged-row count, 0 on a
+clean or verified-missing store — so a scope resolved on partial coverage
+(a skipped `work.post` or `work.status` could have changed the answer)
+says how complete its verdict was; a feed that never scanned leaves
+`feedSkipped` absent, never an invented zero. A feed that reads ok
 but names no such job leaves the list provably empty; a feed that cannot
 complete while claims remain listed answers `unavailable` with `feed`
 carrying the feed's own state — never an unfiltered list or an invented
