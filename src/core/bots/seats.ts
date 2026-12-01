@@ -8,6 +8,7 @@ import { BOT_ID_PATTERN } from '../agents/bot-templates.js';
 import { participantSchema, providerSchema, type Participant } from '../agents/bus-v2-schema.js';
 import { readAgentRegistry, resolveAgent, type AgentIdentityKeyFor } from '../agents/bus-identity.js';
 import { coordinationRoot, listCoordination, releaseCoordinationBySource, type CoordinationView } from '../agents/claim-store.js';
+import { busWorkFeedJobIdsBlockedByKey, readBusWorkFeed, type BusWorkFeedJob } from '../agents/bus-work-feed-read.js';
 import { sendDirectMessage } from '../agents/bus-unified.js';
 import { localWriteGate } from '../agents/send-gate.js';
 import { assertMetadata } from '../connectors/profile.js';
@@ -528,6 +529,109 @@ export async function planSeatHandoffs(o: SeatOptions = {}): Promise<SeatHandoff
   assertMetadata(JSON.stringify({ schema: 'phantom-bot-handoffs-plan.v1', apply: false,
     seats: seats.map(({ handoffs, ...rest }) => ({ ...rest, handoffs: handoffs.map(({ handoffId: _id, ...h }) => h) })) }));
   return { schema: 'phantom-bot-handoffs-plan.v1', apply: false, seats };
+}
+
+/**
+ * The `--contains` verdict for one pending seat handoff, decided on the only
+ * descriptive fields the record carries — the held work's ref, branch and
+ * pull request, scrubbed and normalized like every other bus `--contains`
+ * haystack. Seat id, participant, state and handoff id are routing labels,
+ * statuses and record ids, never search text; a handoff whose fields name
+ * no match drops out and `matched` recounts, so every count stays the
+ * filtered total. `needle` arrives already lowercased and whitespace-
+ * collapsed — the same contract `work mine`'s seats section applies.
+ */
+export function seatHandoffContainsMatch(handoff: SeatHandoff, needle: string): boolean {
+  return scrubSecrets(`${handoff.work.ref} ${handoff.branch ?? ''} ${handoff.pr ?? ''}`)
+    .toLowerCase().replace(/\s+/g, ' ').includes(needle);
+}
+
+/** The narrowings `phm bots handoffs` applies to the fleet plan; every field optional, all conjunctive. */
+export interface SeatHandoffsPlanFilter {
+  /** Keep only the roster seat with this id. */
+  seat?: string;
+  /** Keep only seats in this projected lifecycle state. */
+  state?: SeatState['state'];
+  /** Keep only seats still carrying pending handoff records. */
+  pending?: boolean;
+  /**
+   * Keep only records whose held work is this job: a `node-job` ref equal to
+   * the job id, or a `bus-claim` key `blockedJobIds` proves blocks it — the
+   * same overlap verdict `work mine --job` and `claim list --job` apply. A
+   * claim key citing nothing provable stays out of the match.
+   */
+  job?: string;
+  /** Keep only records whose held-work text carries this substring (raw text; normalized here). */
+  contains?: string;
+}
+
+/**
+ * One pending record's verdict under the record-level filters. `job`
+ * matches a `node-job` ref by equality or a `bus-claim` ref through the
+ * caller's claim-key citation — absent `blockedJobIds` a bus-claim cites
+ * nothing and never matches, the same "unproven stays out" rule every
+ * other `--job` read follows. `needle` is the pre-normalized contains
+ * needle; undefined or empty matches every record.
+ */
+function seatHandoffRecordMatch(handoff: SeatHandoff, job: string | undefined,
+  needle: string | undefined, blockedJobIds?: (claimKey: string) => readonly string[]): boolean {
+  if (job !== undefined && !(handoff.work.kind === 'node-job' && handoff.work.ref === job) &&
+      !(handoff.work.kind === 'bus-claim' && blockedJobIds?.(handoff.work.ref).includes(job) === true)) {
+    return false;
+  }
+  return needle === undefined || needle === '' || seatHandoffContainsMatch(handoff, needle);
+}
+
+/**
+ * Narrow a `planSeatHandoffs` result without re-reading the stores: `seat`,
+ * `state` and `pending` select whole roster entries — a selected entry keeps
+ * its honest `eligible`/`handoffs` fields, so `--state active` still shows
+ * the active seats apply would refuse. `job` and `contains` narrow each
+ * entry's pending records and drop entries left with none, the same totals
+ * rule `work mine`'s seats section applies — filters narrow shown rows,
+ * never fabricate them, and the plan's `apply:false`/`schema` pass through
+ * untouched. `blockedJobIds` is the caller's claim-key to announced-feed-job
+ * citation, consulted lazily per bus-claim ref exactly like the digest's.
+ */
+export function filterSeatHandoffsPlan(plan: SeatHandoffsPlan, filter: SeatHandoffsPlanFilter = {},
+  blockedJobIds?: (claimKey: string) => readonly string[]): SeatHandoffsPlan {
+  const needle = filter.contains?.toLowerCase().replace(/\s+/g, ' ').trim();
+  const recordFilter = filter.job !== undefined || (needle !== undefined && needle !== '');
+  const seats = plan.seats.flatMap(entry => {
+    if (filter.seat !== undefined && entry.seatId !== filter.seat) return [];
+    if (filter.state !== undefined && entry.state !== filter.state) return [];
+    if (filter.pending === true && entry.handoffs.length === 0) return [];
+    if (!recordFilter) return [entry];
+    const handoffs = entry.handoffs.filter(h => seatHandoffRecordMatch(h, filter.job, needle, blockedJobIds));
+    return handoffs.length === 0 ? [] : [{ ...entry, handoffs }];
+  });
+  return { ...plan, seats };
+}
+
+/**
+ * The `phm bots handoffs` read: `planSeatHandoffs` under one frozen clock —
+ * the same instant the plan snapshot and the lazy work-feed join share —
+ * then `filterSeatHandoffsPlan`. Under `job` the feed read runs once, on
+ * the first bus-claim ref the filter meets, against the same fleet root the
+ * seat notices post to; a feed that cannot complete leaves those citations
+ * absent — unproven stays out — exactly as `work mine`'s seats section
+ * rules. Read-only like the plan: no locks, no writes, `apply:false` stays.
+ */
+export async function readSeatHandoffsPlan(filter: SeatHandoffsPlanFilter = {},
+  o: SeatOptions = {}): Promise<SeatHandoffsPlan> {
+  const nowMs = (o.now ?? Date.now)();
+  const plan = await planSeatHandoffs({ ...o, now: () => nowMs });
+  let feedJobs: readonly BusWorkFeedJob[] | undefined;
+  const blockedJobIds = filter.job === undefined ? undefined : (claimKey: string): readonly string[] => {
+    if (feedJobs === undefined) {
+      try {
+        const feed = readBusWorkFeed({ root: fleet(o), now: () => nowMs });
+        feedJobs = feed.status === 'ok' ? feed.jobs : [];
+      } catch { feedJobs = []; }
+    }
+    return busWorkFeedJobIdsBlockedByKey(feedJobs, claimKey);
+  };
+  return filterSeatHandoffsPlan(plan, filter, blockedJobIds);
 }
 export type NoticeStatus = 'posted' | 'accepted' | 'sent' | 'duplicate' | 'halted' | 'refused' | 'unavailable' | 'failed' | 'unknown';
 export type NoticeReceipt = { bus?: NoticeStatus; owner?: NoticeStatus };

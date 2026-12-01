@@ -215,7 +215,7 @@ increase above 20%. Refusal leaves the active harness unchanged.
 
 `src/core/bots/seats.ts` exports `BotSeat`, `QuotaEvidence`, `SeatAdapter`,
 `SeatState`, `SeatHandoff`, `SeatHandoffPlanEntry`, `SeatHandoffsPlan`,
-`SeatStoreInspection` and `SeatOptions`. The strict on-disk roster schema is
+`SeatHandoffsPlanFilter`, `SeatStoreInspection` and `SeatOptions`. The strict on-disk roster schema is
 `phantom-bot-seats.v1` at `~/.phantom/bots/seats.json`; missing means empty.
 Kinds are devin-bot, grok-bot, openai-bot, local and other; other requires a bus
 provider, all others derive it. Secret handles are names only; secret-shaped
@@ -295,6 +295,26 @@ Exports:
   projection otherwise, `handoffs` the journaled `AppliedSeatHandoff` records
   with notification receipts on applied seats only. A throwing plan read
   propagates; a partial apply is safely re-run.
+- `seatHandoffContainsMatch(handoff, needle)` is the shared `--contains`
+  verdict for one pending record — the scrubbed, normalized ref+branch+pr
+  haystack `work mine --job/--contains` and the fleet plan filter apply;
+  `needle` arrives already lowercased and whitespace-collapsed.
+- `filterSeatHandoffsPlan(plan, filter?, blockedJobIds?)` narrows a
+  `SeatHandoffsPlan` without re-reading stores: `seat`, `state` and
+  `pending` select whole entries (a selected entry keeps its honest
+  `eligible`/`handoffs` fields), while `job` and `contains` narrow each
+  entry's pending records and drop entries left with none. `job` matches a
+  `node-job` ref by equality or a `bus-claim` ref through the caller's
+  claim-key citation — absent `blockedJobIds` a bus-claim cites nothing and
+  never matches. The plan's `schema`/`apply:false` pass through untouched.
+- `readSeatHandoffsPlan(filter?, opts?)` is the `phm bots handoffs`
+  dry-run read: `planSeatHandoffs` under one frozen clock — the plan
+  snapshot and the lazy work-feed join share the instant — then
+  `filterSeatHandoffsPlan`. Under `job` the feed read
+  (`readBusWorkFeed`/`busWorkFeedJobIdsBlockedByKey` against the seat
+  fleet root) runs once, on the first bus-claim ref the filter meets; a
+  feed that cannot complete leaves those citations absent — unproven stays
+  out. Read-only like the plan: no locks, no writes.
 - `sendSeatMessage({from, to, text, kind?, thread?, refs?, replyTo?}, opts?)`
   delegates configured participants to unified bus DMs under the seat's fleet
   root and clock, or owner notices; `from`/`to` accept a seat id or
