@@ -742,6 +742,67 @@ describe('phm comms-agent', () => {
     expect(without.messages[0]).toMatchObject({ id: 'owner-1', class: 'person' });
   });
 
+  it('commsInbox reports the standing-approvals verdict its class was computed under', async () => {
+    const runsDir = temp();
+    await writeInbox(runsDir, [
+      { id: 'owner-1', transport: 'email', from: 'boss@example.com', subject: 'Directive', body: 'Ship it' },
+      { id: 'bulk-1', transport: 'email', from: 'news@example.com', subject: 'News', body: 'Read more', labels: ['bulk'] },
+    ]);
+    // A proven owner set: parsed file, real owner — class is authoritative.
+    const proven = await commsInbox(runsDir, {
+      readApprovals: async () => ({ approvals: [{ transport: 'email' as const, recipient: 'x@example.com' }], owners: ['boss@example.com'], accepted: true as const, reason: 'ok' as const }),
+    });
+    expect(proven.standingApprovals).toEqual({ accepted: true, reason: 'ok', approvalCount: 1, ownerCount: 1 });
+    expect(proven.messages.find(row => row.id === 'owner-1')).toMatchObject({ class: 'owner' });
+    // A verified-absent file is a proven empty owner set, not an unknown one.
+    const missing = await commsInbox(runsDir, {
+      readApprovals: async () => ({ approvals: [], owners: [], accepted: true as const, reason: 'missing' as const }),
+    });
+    expect(missing.standingApprovals).toEqual({ accepted: true, reason: 'missing', approvalCount: 0, ownerCount: 0 });
+    expect(missing.messages.find(row => row.id === 'owner-1')).toMatchObject({ class: 'person' });
+  });
+
+  it('commsInbox marks owner-vs-person unproven when the owner file is untrusted', async () => {
+    const runsDir = temp();
+    await writeInbox(runsDir, [
+      { id: 'maybe-owner', transport: 'email', from: 'boss@example.com', subject: 'Directive', body: 'Ship it' },
+      { id: 'bulk-1', transport: 'email', from: 'news@example.com', subject: 'News', body: 'Read more', labels: ['bulk'] },
+    ]);
+    // accepted:false — the file is present but malformed/untrusted, so the
+    // empty owner list is a degraded answer: the real owner could be reading
+    // as 'person'. The verdict exposes it; bulk still classifies on labels.
+    const degraded = await commsInbox(runsDir, {
+      readApprovals: async () => ({ approvals: [], owners: [], accepted: false as const, reason: 'malformed' as const }),
+    });
+    expect(degraded.standingApprovals).toEqual({ accepted: false, reason: 'malformed', approvalCount: 0, ownerCount: 0 });
+    expect(degraded.messages.find(row => row.id === 'maybe-owner')).toMatchObject({ class: 'person' });
+    expect(degraded.messages.find(row => row.id === 'bulk-1')).toMatchObject({ class: 'bulk' });
+    // --class owner matching nothing under an unproven owner set is "owner
+    // set unknown", never "no owner mail" — the verdict is what disambiguates.
+    const ownerOnly = await commsInbox(runsDir, {
+      readApprovals: async () => ({ approvals: [], owners: [], accepted: false as const, reason: 'malformed' as const }),
+    }, { class: 'owner' });
+    expect(ownerOnly.matched).toBe(0);
+    expect(ownerOnly.standingApprovals?.accepted).toBe(false);
+  });
+
+  it('commsInbox degrades the verdict to null when the owner file cannot be read at all', async () => {
+    const runsDir = temp();
+    await writeInbox(runsDir, [
+      { id: 'person-1', transport: 'email', from: 'ada@example.com', subject: 'Question', body: 'Can you look?' },
+      { id: 'bulk-1', transport: 'email', from: 'news@example.com', subject: 'News', body: 'Read more', labels: ['bulk'] },
+    ]);
+    // Like commsStatus, an unreadable owner file reports a null verdict
+    // rather than failing the whole listing — bulk/bot/unknown classes never
+    // consult it, and owner-vs-person is honestly marked unknown.
+    const result = await commsInbox(runsDir, {
+      readApprovals: async () => { throw new Error('owner file unreadable'); },
+    });
+    expect(result.standingApprovals).toBeNull();
+    expect(result.messages.find(row => row.id === 'bulk-1')).toMatchObject({ class: 'bulk' });
+    expect(result.messages.find(row => row.id === 'person-1')).toMatchObject({ class: 'person' });
+  });
+
   it('inbox reports an unreadable store as an error and an absent one as empty', async () => {
     const runsDir = temp();
     const empty = capture();

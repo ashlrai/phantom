@@ -140,7 +140,18 @@ honest-truncation pair `drafts` reports, so a paged read never passes a
 slice off as the whole filtered view. A filter flag
 on the wrong verb is a usage error. The read writes nothing: an absent
 inbox file is a verified-empty read and an unreadable or malformed one
-is an error, never an empty list.
+is an error, never an empty list. `standingApprovals` reports the same
+owner-file trust verdict `status` surfaces — `accepted`, the fixed `reason`
+and the config counts — because it is the read the per-message `class`
+was computed under. `accepted` true means the owner set is proven (a parsed
+file, or a verified-absent one which proves no owner is configured);
+`accepted` false means the file is present but untrusted or malformed, so
+the empty owner list `class` used is a degraded answer and 'owner' cannot
+be told from 'person' — `--class owner` matching nothing then means "owner
+set unknown", never "no owner mail". `standingApprovals` is `null` when the
+owner file cannot be read at all — the verdict is unknown, never guessed —
+and the listing still returns, since bulk, bot and unknown classes never
+consult the owner file.
 
 `status` reports the pending inbox depth as `inbox`: a real count of
 messages still awaiting a reply — unanswered mail only, since a delivered
