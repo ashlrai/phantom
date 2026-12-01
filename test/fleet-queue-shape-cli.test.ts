@@ -89,6 +89,25 @@ it('reports a missing ready.tsv as an empty queue, exit 0', async () => {
   expect(log).toHaveBeenCalledWith('queue: missing (ready.tsv)');
 });
 
+it('answers --json with the report shape when ready.tsv is missing or unreadable', async () => {
+  const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+  const err = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  // Missing source: still exit 0, but the reply is the v1 report, not prose.
+  expect(await cmdFleetQueueShape(['--queue-dir', queueDir, '--json'])).toBe(0);
+  expect(JSON.parse(String(log.mock.calls.at(-1)![0]))).toEqual({
+    v: 1, sourceState: 'missing', totalReady: 0, openReady: 0, openRepos: [],
+    totalTarget: 0, lanes: [], overDeep: [],
+  });
+  // Unreadable source (ready.tsv is a directory): degraded report, exit 1.
+  await mkdir(join(queueDir, 'ready.tsv'));
+  log.mockClear();
+  expect(await cmdFleetQueueShape(['--queue-dir', queueDir, '--json'])).toBe(1);
+  expect(JSON.parse(String(log.mock.calls.at(-1)![0]))).toMatchObject({
+    v: 1, sourceState: 'degraded', totalReady: 0, openReady: 0, lanes: [], overDeep: [],
+  });
+  expect(err).toHaveBeenCalledWith('queue: unreadable (ready.tsv)');
+});
+
 it('keeps working when slots.json is absent or corrupt; basenames only', async () => {
   await writeFile(join(queueDir, 'ready.tsv'), ready('j-1', 'devin', 'example/side-repo'));
   const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);

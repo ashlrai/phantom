@@ -1596,6 +1596,16 @@ top-level `sources` (`ready`, `running`, `ledger`: `healthy`, `missing` or
 file reports zeros. A readable queue with malformed rows reports observed
 counts with a note that they may be incomplete.
 
+`phm fleet queue-shape [--json]` folds the same `ready.tsv` plus the queue's
+`slots.json` lane targets into per-lane depth (`ready` against `target`,
+`ratio`, `overDeep` when ready is deeper than `--factor` times target —
+default 3 — or any ready row sits against a 0 target) and the repos
+filling each lane. Its `v:1` report always carries `sourceState`
+(`healthy`, `missing` or `degraded`): an absent `ready.tsv` answers exit 0
+with zeroed fields and `sourceState: "missing"`, and an unreadable one exits
+1 with `sourceState: "degraded"` — under `--json` both still print the
+report shape, never prose.
+
 ## Incident pipeline
 
 `phm incident report --kind error --repo ashlrai/phantom --message "<text>"` turns a
