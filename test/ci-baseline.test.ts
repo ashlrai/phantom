@@ -11,7 +11,7 @@ const master = 'a'.repeat(40), head = 'b'.repeat(40), merged = 'c'.repeat(40), s
 const dirs: string[] = [];
 afterEach(() => dirs.splice(0).forEach(d => rmSync(d, { recursive: true, force: true })));
 
-function github(options: { count?: number; sameHead?: boolean; touched?: string; pass?: boolean; stale?: boolean; unknown?: boolean; unreadable?: boolean; imports?: string; merged?: boolean; web?: boolean; suite?: boolean; tsc?: boolean; tap?: boolean; docs?: boolean; generated?: boolean; digest?: boolean; version?: boolean; perf?: boolean; audit?: boolean; auditOsv?: boolean; pack?: boolean; trust?: boolean | 'broker' | 'fmt' | 'test'; trustGate?: boolean; script?: boolean; fastSelect?: boolean; fastRun?: boolean; osPaths?: boolean; docsMd?: boolean; opsWorkflows?: boolean; install?: boolean; installSmoke?: boolean; membench?: boolean; lint?: boolean; lintTestFile?: boolean; realio?: boolean; verse?: boolean; flaky?: boolean; gate?: boolean; gateEvidence?: 'fail' | 'pass'; bound?: boolean; boundHead?: string; checkoutRef?: 'self' | 'other' | 'branch' | 'mixed' | 'twice' | 'envonly' | 'unpinned'; filePass?: boolean; firstPaint?: boolean; firstPaintGate?: boolean; runner?: boolean; rust?: boolean | 'broker' | 'fmt' | 'test'; build?: boolean; buildHelper?: boolean; smoke?: boolean; recover?: boolean; preflight?: boolean; masterFixture?: string; tree?: { path: string; type?: string; mode?: string }[]; treeError?: boolean; treeTruncated?: boolean; contents?: Record<string, string>; contentsMiss?: 'error'; contentsError?: string[]; masterJobConclusion?: string; prJobConclusion?: string; extraMasterJob?: string; extraPrJob?: string; osGate?: boolean; runConclusion?: string; masterRunConclusion?: string; masterEvent?: string; prEvent?: string; noJobs?: boolean } = {}) {
+function github(options: { count?: number; sameHead?: boolean; touched?: string; pass?: boolean; stale?: boolean; unknown?: boolean; unreadable?: boolean; imports?: string; merged?: boolean; web?: boolean; suite?: boolean; tsc?: boolean; tap?: boolean; docs?: boolean; generated?: boolean; digest?: boolean; version?: boolean; perf?: boolean; audit?: boolean; auditOsv?: boolean; pack?: boolean; trust?: boolean | 'broker' | 'fmt' | 'test'; trustGate?: boolean; script?: boolean; fastSelect?: boolean; fastRun?: boolean; osPaths?: boolean; docsMd?: boolean; opsWorkflows?: boolean; install?: boolean; installSmoke?: boolean; membench?: boolean; lint?: boolean; lintTestFile?: boolean; realio?: boolean; verse?: boolean; flaky?: boolean; gate?: boolean; gateEvidence?: 'fail' | 'pass'; bound?: boolean; boundHead?: string; checkoutRef?: 'self' | 'other' | 'branch' | 'mixed' | 'twice' | 'envonly' | 'unpinned'; filePass?: boolean; firstPaint?: boolean; firstPaintGate?: boolean; runner?: boolean; rust?: boolean | 'broker' | 'fmt' | 'test'; build?: boolean; buildHelper?: boolean; smoke?: boolean; poolBridge?: boolean; recover?: boolean; preflight?: boolean; masterFixture?: string; tree?: { path: string; type?: string; mode?: string }[]; treeError?: boolean; treeTruncated?: boolean; contents?: Record<string, string>; contentsMiss?: 'error'; contentsError?: string[]; masterJobConclusion?: string; prJobConclusion?: string; extraMasterJob?: string; extraPrJob?: string; osGate?: boolean; runConclusion?: string; masterRunConclusion?: string; masterEvent?: string; prEvent?: string; noJobs?: boolean } = {}) {
   const calls: string[][] = [];
   const gh: CloudGh = async args => {
     calls.push(args);
@@ -90,7 +90,7 @@ function github(options: { count?: number; sameHead?: boolean; touched?: string;
         ].join('\n'));
       }
       const isMaster = endpoint.includes('/jobs/10/') || endpoint.includes('/jobs/30/');
-      const name = options.unknown && !isMaster ? 'unknown' : isMaster && options.masterFixture !== undefined ? options.masterFixture : isMaster && options.pass ? (options.filePass ? 'pass-file' : options.web ? 'web-pass' : 'pass') : options.suite ? 'suite-shared' : options.tsc ? 'tsc-shared' : options.tap ? 'tap-shared' : options.docs ? 'docs-shared' : options.generated ? 'generated-shared' : options.digest ? 'digest-shared' : options.version ? 'version-shared' : options.perf ? 'perf-shared' : options.audit ? 'audit-shared' : options.auditOsv ? 'audit-osv' : options.pack ? 'pack-shared' : options.trust ? 'trust-shared' : options.trustGate ? 'trust-gate-shared' : options.fastSelect ? 'script-fast-select' : options.fastRun ? 'script-fast-run' : options.osPaths ? 'script-os-paths' : options.docsMd ? 'docs-md-shared' : options.opsWorkflows ? 'ops-workflows' : options.install ? 'install-shared' : options.installSmoke ? 'install-smoke-shared' : options.script ? 'script-shared' : options.membench ? 'membench-shared' : options.lint ? 'lint-shared' : options.lintTestFile ? 'lint-test-file' : options.realio ? 'realio-shared' : options.verse ? 'verse-shared' : options.flaky ? 'flaky-shared' : options.firstPaint ? 'firstpaint-shared' : options.firstPaintGate ? 'firstpaint-gate' : options.runner ? 'runner-shared' : options.rust === true ? 'rust-shared' : typeof options.rust === 'string' ? `rust-${options.rust}` : options.buildHelper ? 'build-helper-shared' : options.build ? 'build-shared' : options.smoke ? 'companion-smoke' : options.recover ? 'unrelated-recover' : options.preflight ? 'preflight-reds' : options.web ? 'web-shared' : 'shared';
+      const name = options.unknown && !isMaster ? 'unknown' : isMaster && options.masterFixture !== undefined ? options.masterFixture : isMaster && options.pass ? (options.filePass ? 'pass-file' : options.web ? 'web-pass' : 'pass') : options.suite ? 'suite-shared' : options.tsc ? 'tsc-shared' : options.tap ? 'tap-shared' : options.docs ? 'docs-shared' : options.generated ? 'generated-shared' : options.digest ? 'digest-shared' : options.version ? 'version-shared' : options.perf ? 'perf-shared' : options.audit ? 'audit-shared' : options.auditOsv ? 'audit-osv' : options.pack ? 'pack-shared' : options.trust ? 'trust-shared' : options.trustGate ? 'trust-gate-shared' : options.fastSelect ? 'script-fast-select' : options.fastRun ? 'script-fast-run' : options.osPaths ? 'script-os-paths' : options.docsMd ? 'docs-md-shared' : options.opsWorkflows ? 'ops-workflows' : options.install ? 'install-shared' : options.installSmoke ? 'install-smoke-shared' : options.script ? 'script-shared' : options.membench ? 'membench-shared' : options.lint ? 'lint-shared' : options.lintTestFile ? 'lint-test-file' : options.realio ? 'realio-shared' : options.verse ? 'verse-shared' : options.flaky ? 'flaky-shared' : options.firstPaint ? 'firstpaint-shared' : options.firstPaintGate ? 'firstpaint-gate' : options.runner ? 'runner-shared' : options.rust === true ? 'rust-shared' : typeof options.rust === 'string' ? `rust-${options.rust}` : options.buildHelper ? 'build-helper-shared' : options.build ? 'build-shared' : options.smoke ? 'companion-smoke' : options.poolBridge ? 'pool-bridge-shared' : options.recover ? 'unrelated-recover' : options.preflight ? 'preflight-reds' : options.web ? 'web-shared' : 'shared';
       const sha = isMaster ? master : prHead;
       let prefix: string;
       if (options.checkoutRef !== undefined) {
@@ -2205,6 +2205,150 @@ describe('CI baseline evidence', () => {
     expect(singleton.groups[0]).toMatchObject({ classification: 'unknown', action: 'unknown' });
   });
 
+  it('parses site job node --check failures per checked file', () => {
+    const failures = parseBaselineFailures(fixture('site-js-shared'), 'owner/repo');
+    expect(failures.map(f => f.testId)).toEqual(['site/assets/ecosystem.js > (site-js)']);
+    expect(failures[0]).toMatchObject({ file: 'site/assets/ecosystem.js', names: '(site-js)' });
+    expect(failures[0]?.excerpt).toContain('SyntaxError: Unexpected token');
+    // Timestamped job-log lines parse identically.
+    const stamped = fixture('site-js-shared').split('\n').map(l => `2026-01-01T00:00:00.0000000Z ${l}`).join('\n');
+    expect(parseBaselineFailures(stamped, 'owner/repo').map(f => f.testId)).toEqual(failures.map(f => f.testId));
+    const step = (script: string[], output: string[], error = '##[error]Process completed with exit code 1.') =>
+      ['##[group]Run ' + script[0], ...script.slice(1), 'shell: /usr/bin/bash -e {0}', '##[endgroup]', ...output, error].join('\n');
+    const check = 'node --check site/assets/star-history.js && node --check site/assets/ecosystem.js';
+    const header = (file: string, line = 7) => `/home/runner/work/repo/repo/${file}:${line}`;
+    const syntax = ['', '', 'SyntaxError: Unexpected end of input', '    at wrapSafe (node:internal/modules/cjs/loader:1691:18)', '', 'Node.js v22.15.0'];
+    // The first file in the && chain reports under its own identity, and
+    // env: metadata inside the block does not disturb attribution.
+    expect(parseBaselineFailures(step([check], [header('site/assets/star-history.js'), ...syntax]), 'owner/repo').map(f => f.testId))
+      .toEqual(['site/assets/star-history.js > (site-js)']);
+    const env = [
+      `##[group]Run ${check}`,
+      check,
+      'shell: /usr/bin/bash -e {0}',
+      'env:',
+      '  NODE_VERSION: 22.15.0',
+      '##[endgroup]',
+      header('site/assets/ecosystem.js', 42),
+      ...syntax,
+      '##[error]Process completed with exit code 1.',
+    ].join('\n');
+    expect(parseBaselineFailures(env, 'owner/repo').map(f => f.testId)).toEqual(['site/assets/ecosystem.js > (site-js)']);
+    // A step qualifies only when its collected script is exactly the
+    // check command: other node invocations, compound or mixed steps,
+    // uses: actions, node --test SyntaxError diagnostics, unresolved or
+    // out-of-vocabulary paths, a header with no SyntaxError, cancelled
+    // and passing steps all stay unparsed.
+    for (const bad of [
+      step(['node --check site/assets/star-history.js'], [header('site/assets/star-history.js'), ...syntax]),
+      step([`${check} && node --check site/assets/other.js`], [header('site/assets/other.js'), ...syntax]),
+      step([check, 'echo done'], [header('site/assets/ecosystem.js'), ...syntax]),
+      step(['node --test site/assets/ecosystem.test.mjs'], ['not ok 1 - loads', '  error: |', header('site/assets/ecosystem.test.mjs', 1), '  SyntaxError: Cannot use import statement outside a module']),
+      step(['actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'], ['with:', '  persist-credentials: false']),
+      step([check], ['/tmp/bad.js:2', ...syntax]),
+      step([check], [header('site/assets/other.js'), ...syntax]),
+      step([check], [header('site/assets/ecosystem.js'), 'node:internal/modules/cjs/loader:1424', '  throw err;']),
+      step([check], ['SyntaxError: Unexpected token', header('site/assets/ecosystem.js')]),
+      step([check], [header('site/assets/ecosystem.js'), ...syntax], '##[error]The operation was canceled.'),
+      step([check], ['site/assets/ecosystem.js ok'], ''),
+    ]) {
+      expect(parseBaselineFailures(bad, 'owner/repo'), bad.slice(0, 60)).toEqual([]);
+    }
+    // Without a repo the checkout marker cannot resolve, so the same
+    // log stays unparsed rather than guessed.
+    expect(parseBaselineFailures(fixture('site-js-shared')).map(f => f.testId)).toEqual([]);
+  });
+  it('groups site job failures as master-observed shared-baseline evidence', async () => {
+    // The site job never runs on pull_request heads, so its failures are
+    // always master-observed groups: a broken site asset on master
+    // queues a master fix instead of leaving every open PR unknown.
+    const report = await analyzeCiBaseline('owner/repo', github({ masterFixture: 'site-js-shared' }).gh);
+    expect(report.freshness.map(p => p.state)).toEqual(['fresh', 'fresh']);
+    expect(report.master.known).toBe(true);
+    const site = report.groups.filter(g => g.testId.includes('site-js'));
+    expect(site.map(g => g.testId)).toEqual(['site/assets/ecosystem.js > (site-js)']);
+    expect(site[0]).toMatchObject({
+      classification: 'shared-baseline',
+      action: 'queue-master-fix',
+      master: 'fail',
+      prs: [],
+      unaffectedPrs: [],
+    });
+    expect(site[0]?.brief).toContain('site/assets/ecosystem.js > (site-js)');
+    // The group is master-only evidence: the closed input list is
+    // documentary, so a PR touching the workflow or asset still leaves
+    // the group shared-baseline rather than pr-caused.
+    const caused = await analyzeCiBaseline('owner/repo', github({ masterFixture: 'site-js-shared', touched: 'site/assets/ecosystem.js' }).gh);
+    expect(caused.groups.find(g => g.testId === 'site/assets/ecosystem.js > (site-js)')).toMatchObject({ classification: 'shared-baseline', action: 'queue-master-fix' });
+  });
+  it('parses release-flow-metrics step failures under the metrics script', () => {
+    const failures = parseBaselineFailures(fixture('release-metrics-shared'), 'owner/repo');
+    expect(failures.map(f => f.testId)).toEqual(['.github/scripts/ci-release-metrics.mjs > (release-metrics)']);
+    expect(failures[0]).toMatchObject({ file: '.github/scripts/ci-release-metrics.mjs', names: '(release-metrics)' });
+    expect(failures[0]?.excerpt).toContain('missing scheduled run list');
+    // Timestamped job-log lines parse identically.
+    const stamped = fixture('release-metrics-shared').split('\n').map(l => `2026-01-01T00:00:00.0000000Z ${l}`).join('\n');
+    expect(parseBaselineFailures(stamped, 'owner/repo').map(f => f.testId)).toEqual(failures.map(f => f.testId));
+    const step = (script: string[], output: string[], error = '##[error]Process completed with exit code 1.') =>
+      ['##[group]Run ' + script[0], ...script.slice(1), 'shell: /usr/bin/bash -e {0}', '##[endgroup]', ...output, error].join('\n');
+    // env: metadata inside the block does not disturb attribution, and a
+    // step failure with no script output still groups under the marker.
+    const env = [
+      '##[group]Run node .github/scripts/ci-release-metrics.mjs --write .github/metrics/release-flow.json',
+      'node .github/scripts/ci-release-metrics.mjs --write .github/metrics/release-flow.json',
+      'shell: /usr/bin/bash -e {0}',
+      'env:',
+      '  GH_TOKEN: ***',
+      '  METRICS_ROLE: scheduled',
+      '##[endgroup]',
+      'window out of range',
+      '##[error]Process completed with exit code 1.',
+    ].join('\n');
+    expect(parseBaselineFailures(env).map(f => f.testId)).toEqual(['.github/scripts/ci-release-metrics.mjs > (release-metrics)']);
+    expect(parseBaselineFailures(step(['node .github/scripts/ci-release-metrics.mjs'], [])).map(f => f.testId))
+      .toEqual(['.github/scripts/ci-release-metrics.mjs > (release-metrics)']);
+    // A step qualifies only when every script line is node --test or the
+    // whitelisted metrics invocation: other commands, non-whitelisted
+    // scripts, uses: actions, cancelled and passing steps stay
+    // unattributed, and a companion `not ok` suppresses the group.
+    for (const bad of [
+      step(['node .github/scripts/ci-release-metrics.mjs', 'npm run build'], ['boom']),
+      step(['node ./.github/scripts/ci-release-metrics.mjs'], ['boom']),
+      step(['node .github/scripts/ci-pack-smoke.mjs'], ['Error: Cannot find module']),
+      step(['actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a'], ['with:', '  if-no-files-found: error']),
+      step(['node .github/scripts/ci-release-metrics.mjs'], ['missing release list'], '##[error]The operation was canceled.'),
+      step(['node .github/scripts/ci-release-metrics.mjs'], ['{"schema":"phantom-release-flow-metrics/v1"}'], ''),
+      step(['node --test .github/tests/ci-release-metrics.test.mjs', 'node .github/scripts/ci-release-metrics.mjs'], ['TAP version 13', 'not ok 1 - pass rate']),
+    ]) {
+      expect(parseBaselineFailures(bad), bad.slice(0, 60)).toEqual([]);
+    }
+  });
+  it('groups release-flow-metrics failures as master-observed shared-baseline evidence', async () => {
+    // release-flow-metrics.yml runs on the Monday schedule and dispatch
+    // on master tips -- never pull_request -- so its record-step failure
+    // is always master-observed: it queues a master fix instead of
+    // marking masterKnown false and leaving every open PR unknown.
+    const report = await analyzeCiBaseline('owner/repo', github({ masterFixture: 'release-metrics-shared' }).gh);
+    expect(report.freshness.map(p => p.state)).toEqual(['fresh', 'fresh']);
+    expect(report.master.known).toBe(true);
+    const metrics = report.groups.filter(g => g.testId.includes('release-metrics'));
+    expect(metrics.map(g => g.testId)).toEqual(['.github/scripts/ci-release-metrics.mjs > (release-metrics)']);
+    expect(metrics[0]).toMatchObject({
+      classification: 'shared-baseline',
+      action: 'queue-master-fix',
+      master: 'fail',
+      prs: [],
+      unaffectedPrs: [],
+    });
+    expect(metrics[0]?.brief).toContain('.github/scripts/ci-release-metrics.mjs > (release-metrics)');
+    expect(metrics[0]?.brief).toContain('master run no open pull request reproduced');
+    // The group is master-only evidence: the workflow file, script and
+    // its import closure are documentary inputs, so a PR touching them
+    // still leaves the group shared-baseline rather than pr-caused.
+    const caused = await analyzeCiBaseline('owner/repo', github({ masterFixture: 'release-metrics-shared', touched: '.github/workflows/release-flow-metrics.yml' }).gh);
+    expect(caused.groups.find(g => g.testId === '.github/scripts/ci-release-metrics.mjs > (release-metrics)')).toMatchObject({ classification: 'shared-baseline', action: 'queue-master-fix' });
+  });
+
   it('parses unrelated-pr-recover step failures under the recovery script', () => {
     const failures = parseBaselineFailures(fixture('unrelated-recover-shared'), 'owner/repo');
     expect(failures.map(f => f.testId)).toEqual(['.github/scripts/ci-unrelated-recover.mjs > (unrelated-recover)']);
@@ -2925,6 +3069,109 @@ describe('CI baseline evidence', () => {
     const singleton = await analyzeCiBaseline('owner/repo', github({ runner: true, count: 1, pass: true, filePass: true }).gh);
     for (const group of singleton.groups) expect(group).toMatchObject({ classification: 'unknown', action: 'unknown' });
   });
+  it('parses native lane script step failures', () => {
+    // ci.yml's native-platform lanes run two repo-script gates whose only
+    // failure output is the script's own error line plus the runner's
+    // step-failure marker: the launchd cleanup fixture step on the macOS
+    // jobs and the native path/lifecycle wrapper on the windows
+    // portability shard.
+    const failures = parseBaselineFailures(fixture('native-lane-shared'), 'owner/repo');
+    expect(failures.map(f => f.testId)).toEqual([
+      'scripts/cleanup-launchd-test.mjs > (launchd-cleanup)',
+      'scripts/test-native-path-lifecycle.mjs > (native-path-lifecycle)',
+    ]);
+    expect(failures[0]).toMatchObject({ file: 'scripts/cleanup-launchd-test.mjs', names: '(launchd-cleanup)' });
+    expect(failures[0]?.excerpt).toContain('refusing cleanup without exact fixture ownership');
+    expect(failures[1]).toMatchObject({ file: 'scripts/test-native-path-lifecycle.mjs', names: '(native-path-lifecycle)' });
+    expect(failures[1]?.excerpt).toContain('aggregate hard-runtime-cap reached after 900000ms');
+    // Timestamped job-log lines parse identically.
+    const stamped = fixture('native-lane-shared').split('\n').map(l => `2026-01-01T00:00:00.0000000Z ${l}`).join('\n');
+    expect(parseBaselineFailures(stamped, 'owner/repo').map(f => f.testId)).toEqual(failures.map(f => f.testId));
+    const step = (script: string[], output: string[], error = '##[error]Process completed with exit code 1.') =>
+      ['##[group]Run ' + script[0], ...script.slice(1), 'shell: /bin/bash -e {0}', '##[endgroup]', ...output, error].join('\n');
+    // Each script's own verdicts group under its identity; env: metadata
+    // inside the block does not disturb attribution, and a step failure
+    // with no script output still groups under the marker.
+    expect(parseBaselineFailures(step(['node scripts/cleanup-launchd-test.mjs'], ['RUNNER_TEMP is required for launchd cleanup'])).map(f => f.testId))
+      .toEqual(['scripts/cleanup-launchd-test.mjs > (launchd-cleanup)']);
+    expect(parseBaselineFailures(step(['node scripts/cleanup-launchd-test.mjs'], ['refusing malformed native launchd cleanup manifest at /tmp/x.json'])).map(f => f.testId))
+      .toEqual(['scripts/cleanup-launchd-test.mjs > (launchd-cleanup)']);
+    expect(parseBaselineFailures(step(['node scripts/test-native-path-lifecycle.mjs -- test/h1.fixture.test.ts -t "relocates homedir"'], ['invalid native path/lifecycle test manifest'], '##[error]Process completed with exit code 2.')).map(f => f.testId))
+      .toEqual(['scripts/test-native-path-lifecycle.mjs > (native-path-lifecycle)']);
+    const env = [
+      '##[group]Run node scripts/cleanup-launchd-test.mjs',
+      'node scripts/cleanup-launchd-test.mjs',
+      'shell: /bin/bash -e {0}',
+      'env:',
+      '  RUNNER_TEMP: /Users/runner/work/_temp',
+      '##[endgroup]',
+      'cleanup could not prove gui/501/ai.ashlr.m93.0123 absent: launchctl print timed out',
+      '##[error]Process completed with exit code 1.',
+    ].join('\n');
+    expect(parseBaselineFailures(env).map(f => f.testId)).toEqual(['scripts/cleanup-launchd-test.mjs > (launchd-cleanup)']);
+    const bare = step(['node scripts/test-native-path-lifecycle.mjs -- test/h1.fixture.test.ts -t "x"'], [], '##[error]Process completed with exit code 124.');
+    expect(parseBaselineFailures(bare).map(f => f.testId)).toEqual(['scripts/test-native-path-lifecycle.mjs > (native-path-lifecycle)']);
+    // A step qualifies only when every script line invokes the same gate
+    // script: trailing commands, the other gate, other scripts, uses:
+    // actions, cancelled and passing steps stay unparsed.
+    for (const bad of [
+      step(['node scripts/cleanup-launchd-test.mjs && npm test'], ['boom']),
+      step(['node scripts/cleanup-launchd-test.mjs extra'], ['boom']),
+      step(['node scripts/cleanup-launchd-test.mjs', 'npm test'], ['boom']),
+      step(['node scripts/cleanup-launchd-test.mjs', 'node scripts/test-native-path-lifecycle.mjs -- test/x.test.ts -t "y"'], ['boom']),
+      step(['node scripts/verify-changed.mjs'], ['boom']),
+      step(['node scripts/other.mjs'], ['boom']),
+      step(['actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'], ['with:', '  persist-credentials: false']),
+      step(['node scripts/cleanup-launchd-test.mjs'], ['RUNNER_TEMP is required for launchd cleanup'], '##[error]The operation was canceled.'),
+      step(['node scripts/cleanup-launchd-test.mjs'], ['cleanup complete'], ''),
+    ]) {
+      expect(parseBaselineFailures(bad), bad.slice(0, 60)).toEqual([]);
+    }
+    // The lifecycle wrapper propagates its inner test-ci exits: a vitest
+    // FAIL, TAP `not ok` or `[test-ci]` verdict in the step's own output
+    // means that parser owns the failure and the wrapper group is
+    // suppressed -- only the owned identity groups.
+    for (const [output, owned] of [
+      [[' FAIL  test/h1.fixture.test.ts > relocates homedir > keeps HOME', 'AssertionError: expected 1 to be 2'], 'test/h1.fixture.test.ts > relocates homedir > keeps HOME'],
+      [['TAP version 13', '# Subtest: relocates homedir keeps HOME', 'not ok 1 - relocates homedir keeps HOME', '  ---', "  type: 'test'", "  location: '/home/runner/work/repo/repo/test/h1.fixture.test.ts:9:1'", "  failureType: 'testCodeFailure'", '  ...', '1..1'], 'test/h1.fixture.test.ts > relocates homedir keeps HOME'],
+      [['[test-ci] idle-timeout after 300000ms without output.'], 'scripts/test-ci.mjs > (test-ci)'],
+      [['[test-ci:sharded] cannot plan balanced shards: empty'], 'scripts/test-ci-sharded.mjs > (test-ci-sharded)'],
+    ] as const) {
+      const log = step(['node scripts/test-native-path-lifecycle.mjs -- test/h1.fixture.test.ts -t "relocates homedir"'], [...output], '##[error]Process completed with exit code 1.');
+      const parsed = parseBaselineFailures(log, 'owner/repo');
+      expect(parsed.map(f => f.testId), output[0]).toContain(owned);
+      expect(parsed.every(f => !f.testId.includes('(native-path-lifecycle)')), output[0]).toBe(true);
+    }
+  });
+  it('groups native lane script failures as master-observed shared-baseline evidence', async () => {
+    // The launchd cleanup and native path/lifecycle steps live in jobs
+    // that exclude pull_request heads, so their failures are always
+    // master-observed groups: a broken cleanup contract or drifted
+    // manifest on master queues a master fix instead of leaving every
+    // open PR unknown.
+    const report = await analyzeCiBaseline('owner/repo', github({ masterFixture: 'native-lane-shared' }).gh);
+    expect(report.freshness.map(p => p.state)).toEqual(['fresh', 'fresh']);
+    expect(report.master.known).toBe(true);
+    const native = report.groups.filter(g => g.file.startsWith('scripts/'));
+    expect(native.map(g => g.testId)).toEqual([
+      'scripts/cleanup-launchd-test.mjs > (launchd-cleanup)',
+      'scripts/test-native-path-lifecycle.mjs > (native-path-lifecycle)',
+    ]);
+    for (const group of native) {
+      expect(group).toMatchObject({ classification: 'shared-baseline', action: 'queue-master-fix', master: 'fail', prs: [], runs: [], unaffectedPrs: [] });
+      expect(group.brief).toContain('master run no open pull request reproduced');
+      expect(group.brief).toContain(group.testId);
+    }
+    // The closed input lists are documentary for master-only evidence:
+    // a PR touching the scripts, the workflow step or the manifest
+    // contract still leaves the group shared-baseline.
+    for (const touched of ['scripts/cleanup-launchd-test.mjs', 'scripts/test-native-path-lifecycle.mjs', '.github/workflows/ci.yml', 'test/m93.daemon-service-launchd-integration.test.ts', 'src/core/daemon/service.ts', 'scripts/test-ci.mjs']) {
+      const caused = await analyzeCiBaseline('owner/repo', github({ masterFixture: 'native-lane-shared', touched }).gh);
+      expect(caused.groups.filter(g => g.file.startsWith('scripts/')).every(g => g.classification === 'shared-baseline' && g.action === 'queue-master-fix'), touched).toBe(true);
+    }
+    // The PR-observed vitest failure keeps its richer evidence group.
+    expect(report.groups.find(g => g.file === 'test/example.test.ts')).toMatchObject({ prs: [1, 2] });
+  });
   it('parses companion-smoke FAIL rows as gate failures', () => {
     // The scheduled companion-smoke workflow prints one
     // `<mark> <check-id>: <detail>` row per companion seam -- ok, warn,
@@ -2984,6 +3231,90 @@ describe('CI baseline evidence', () => {
     // Parenthesized smoke identities can never resolve through a vitest
     // pass line: a singleton unaffected failure stays unknown.
     const singleton = await analyzeCiBaseline('owner/repo', github({ smoke: true, count: 1, pass: true, filePass: true }).gh);
+    for (const group of singleton.groups) expect(group).toMatchObject({ classification: 'unknown', action: 'unknown' });
+  });
+  it('parses pool-bridge verdicts as per-check gate failures', () => {
+    // The mac-python workflow's verify-pool-bridge step prints one
+    // compact mac-pool-bridge-verify.v1 JSON verdict; each false check
+    // is its own failure identity on the verify script.
+    const failures = parseBaselineFailures(fixture('pool-bridge-shared'), 'owner/repo');
+    expect(failures.map(f => f.testId)).toEqual([
+      'contrib/mac/host-integration/verify-pool-bridge.sh > (pool-bridge) agentInside',
+      'contrib/mac/host-integration/verify-pool-bridge.sh > (pool-bridge) agentOutsideBlocked',
+    ]);
+    expect(failures[0]).toMatchObject({
+      file: 'contrib/mac/host-integration/verify-pool-bridge.sh',
+      names: '(pool-bridge) agentInside',
+    });
+    expect(failures[0]?.excerpt).toContain('mac-pool-bridge-verify.v1');
+    // Timestamped job-log lines keep the verdict row.
+    const stamped = fixture('pool-bridge-shared').split('\n').map(l => `2026-01-01T00:00:00.0000000Z ${l}`).join('\n');
+    expect(parseBaselineFailures(stamped, 'owner/repo').map(f => f.testId)).toEqual(failures.map(f => f.testId));
+    // The mktemp-failure variant carries no schema and a single scratch
+    // check; it is the same step's deterministic verdict.
+    const scratch = parseBaselineFailures('{"ok":false,"checks":{"scratch":false},"profileSha256s":{}}', 'owner/repo');
+    expect(scratch.map(f => f.testId)).toEqual([
+      'contrib/mac/host-integration/verify-pool-bridge.sh > (pool-bridge) scratch',
+    ]);
+  });
+  it('keeps unrecognized pool-bridge output unparsed', () => {
+    // Only the producer's closed contract parses: the schema literal or
+    // the scratch-only variant, ok strictly false, a bounded boolean
+    // checks map with a false entry, and exactly one verdict per log.
+    const verdict = (checks: string, extra = '') =>
+      `{"schema":"mac-pool-bridge-verify.v1","mode":"macos","ok":false,"profileSha256s":{},"checks":{${checks}}${extra}}`;
+    for (const log of [
+      // Passing verdicts and foreign ok:false shapes.
+      '{"schema":"mac-pool-bridge-verify.v1","mode":"macos","ok":true,"profileSha256s":{},"checks":{"agentInside":true}}',
+      '{"ok":false,"checks":{"foo":false}}',
+      '{"ok":"false","checks":{"scratch":false},"profileSha256s":{}}',
+      // Wrong or missing schema on a non-scratch verdict.
+      '{"schema":"other.v9","ok":false,"checks":{"agentInside":false}}',
+      '{"ok":false,"checks":{"agentInside":false,"agentOutsideBlocked":true},"profileSha256s":{}}',
+      // Malformed checks maps.
+      verdict('"agentInside":"false"'),
+      verdict(''),
+      verdict('"agent inside":false'),
+      // Two candidate verdicts in one log is not one verdict.
+      `${verdict('"agentInside":false')}\n${verdict('"groupCancelled":false')}`,
+      // Unrelated JSON.
+      '{"unrelated":true,"nested":{"ok":false,"checks":{"x":false}}}',
+    ]) {
+      expect(parseBaselineFailures(log, 'owner/repo'), log.slice(0, 60)).toEqual([]);
+    }
+  });
+  it('groups pool-bridge failures and attributes their closed input set', async () => {
+    const report = await analyzeCiBaseline('owner/repo', github({ poolBridge: true }).gh);
+    expect(report.freshness.map(p => p.state)).toEqual(['fresh', 'fresh']);
+    expect(report.groups.map(g => g.testId)).toEqual([
+      'contrib/mac/host-integration/verify-pool-bridge.sh > (pool-bridge) agentInside',
+      'contrib/mac/host-integration/verify-pool-bridge.sh > (pool-bridge) agentOutsideBlocked',
+    ]);
+    for (const group of report.groups) {
+      expect(group).toMatchObject({ classification: 'shared-baseline', action: 'queue-master-fix', master: 'fail', prs: [1, 2] });
+      expect(group.brief).toContain(group.testId);
+    }
+    // The verify script, its sandbox profiles, the imported Python
+    // modules and the workflow step are pr-caused; everything else
+    // stays unattributed baseline evidence.
+    for (const [touched, id] of [
+      ['contrib/mac/host-integration/verify-pool-bridge.sh', 'contrib/mac/host-integration/verify-pool-bridge.sh > (pool-bridge) agentInside'],
+      ['contrib/mac/host-integration/agent.sb', 'contrib/mac/host-integration/verify-pool-bridge.sh > (pool-bridge) agentOutsideBlocked'],
+      ['contrib/mac/pool_bridge_reservation.py', 'contrib/mac/host-integration/verify-pool-bridge.sh > (pool-bridge) agentInside'],
+      ['contrib/mac/pool_bridge_evidence.py', 'contrib/mac/host-integration/verify-pool-bridge.sh > (pool-bridge) agentOutsideBlocked'],
+      ['.github/workflows/mac-python.yml', 'contrib/mac/host-integration/verify-pool-bridge.sh > (pool-bridge) agentInside'],
+    ] as const) {
+      const caused = await analyzeCiBaseline('owner/repo', github({ poolBridge: true, touched }).gh);
+      const byId = new Map(caused.groups.map(g => [g.testId, g.action]));
+      expect(byId.get(id), touched).toBe('pr-caused');
+    }
+    for (const touched of ['docs/README.md', 'contrib/mac/dispatchd.py', 'src/core/status.ts']) {
+      const shared = await analyzeCiBaseline('owner/repo', github({ poolBridge: true, touched }).gh);
+      expect(shared.groups.every(g => g.action === 'queue-master-fix'), touched).toBe(true);
+    }
+    // Parenthesized pool-bridge identities can never resolve through a
+    // vitest pass line: a singleton unaffected failure stays unknown.
+    const singleton = await analyzeCiBaseline('owner/repo', github({ poolBridge: true, count: 1, pass: true, filePass: true }).gh);
     for (const group of singleton.groups) expect(group).toMatchObject({ classification: 'unknown', action: 'unknown' });
   });
   it('emits master-observed failures no open PR reproduced', async () => {

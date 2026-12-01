@@ -759,6 +759,34 @@ always master-observed shared-baseline evidence that queues a master
 fix, and like the other non-test identities they can never resolve
 through a vitest pass line.
 
+The mac-python workflow's pool-bridge gate gets the same treatment.
+`.github/workflows/mac-python.yml` runs
+`contrib/mac/host-integration/verify-pool-bridge.sh`, which exercises
+the Seatbelt profiles and process-group cancellation offline and
+prints one compact JSON verdict --
+`{"schema":"mac-pool-bridge-verify.v1","mode":"macos","ok":false,
+"profileSha256s":{...},"checks":{"zaiInside":true,...}}` -- exiting
+nonzero when any check fails, or the schema-less
+`{"ok":false,"checks":{"scratch":false},"profileSha256s":{}}` when its
+mktemp fails before the harness runs. Each false check groups under
+its own `contrib/mac/host-integration/verify-pool-bridge.sh >
+(pool-bridge) <check>` identity so a master fix names the seam it
+restores. A verdict counts only as the producer's closed contract --
+the schema literal or the scratch-only variant, `ok` strictly false, a
+non-empty checks map of bounded identifier names carrying booleans
+with at least one false, and exactly one candidate verdict per log --
+so passing verdicts, malformed or foreign JSON, a second verdict and
+unrelated output stay unparsed. The dependency set is a closed input
+list (the verify script, the two sandbox profiles it derives and
+probes, the reservation-supervisor and evidence modules it imports,
+and the workflow step that invokes it), so the vitest harness ambient
+set cannot reach it. Like the other non-test identities these groups
+classify `shared-baseline`, `pr-caused` or `unknown` -- never
+`probable-flake`. The workflow's pull_request checkout is unpinned, so
+PR runs resolve to the event merge commit and can never prove head
+evidence; the parser's reach is master evidence, where a red
+pool-bridge verdict used to mark `masterKnown` false and queue no fix.
+
 ci.yml's own native broker gate gets per-step-kind attribution. The
 `native-macos-broker-foundation` job runs the desktop broker's Rust
 checks on macos-latest only off `pull_request`, `push` and
@@ -803,6 +831,78 @@ config). Because the job never runs on `pull_request` heads these are
 always master-observed shared-baseline groups that queue a master
 fix, and like the other non-test identities they can never resolve
 through a vitest pass line.
+
+ci.yml's native-platform lanes get the same step attribution for their
+two repo-script gates. The `Clean disposable native launchd fixture`
+step (`node scripts/cleanup-launchd-test.mjs`, `if: always()` on the
+macos-latest shared-queue shard and the mac-general/mac-isolated jobs)
+refuses with plain `error.message` lines -- a missing `RUNNER_TEMP`, a
+malformed cleanup manifest, a `launchctl print` that fails the
+exact-ownership check or cannot prove the service absent -- and the
+`Test native path and lifecycle authority` step (`node
+scripts/test-native-path-lifecycle.mjs -- <files> -t <selector>` on the
+windows portability 1/3 shard) exits 2 on an invalid manifest, 124 on
+its aggregate hard-runtime cap or 1 on a spawn error. No vitest FAIL,
+TAP `not ok`, typecheck or report shape names these wrapper-level
+failures, so a broken cleanup contract or a drifted manifest on master
+used to mark `masterKnown` false and leave every open PR
+freshness-unknown. The analyzer tracks the same `##[group]Run` step
+boundaries, but the scripts live under `scripts/` rather than
+`.github/scripts/`, so they get their own table: the cleanup step is a
+bare no-argument invocation and anchors exactly, while the lifecycle
+step's file list and `-t` selector vary with the suite so its match
+anchors on the script path; every script line must invoke the same
+gate, and mixed scripts, other commands, `uses:` actions, cancelled
+and passing steps stay unattributed. The lifecycle wrapper propagates
+its inner `test-ci` runs' exits, so a vitest `FAIL`, suite `FAIL`, TAP
+`not ok` or `[test-ci]`/`[test-ci:sharded]` verdict in the step's own
+output suppresses the wrapper group -- the dot reporter still prints
+`FAIL <file> > <name>` summary lines -- while a wrapper verdict with
+no owned shape groups under the script. Failures group under
+`scripts/cleanup-launchd-test.mjs > (launchd-cleanup)` and
+`scripts/test-native-path-lifecycle.mjs > (native-path-lifecycle)`.
+The cleanup script consumes the manifest the m93 launchd integration
+test writes under `RUNNER_TEMP` plus the launchd runtime contract
+`generateServiceDefinition` emits, which its `exactRuntime` check
+verifies against `launchctl print`, so its closed inputs are the
+script, the three ci.yml step definitions, the manifest writer and
+`src/core/daemon/service.ts`; the lifecycle wrapper validates the
+workflow's file list and selector then spawns `scripts/test-ci.mjs`
+per file group, so its inputs are the script, the spawned runner and
+the step definition. Because these jobs never run on `pull_request`
+heads the groups are always master-observed shared-baseline evidence
+that queues a master fix, and like the other non-test identities they
+can never resolve through a vitest pass line.
+
+
+ci.yml's `site` job gets the same step attribution for its ecosystem
+JavaScript syntax gate. The job runs only off `pull_request` and
+`merge_group` heads -- master pushes whose classify lane is `site`,
+the six-hourly schedule and dispatch -- with checkout pinned to
+`ref: ${{ github.sha }}` plus the ci-source-binding receipt, so its
+logs are verifiable master evidence. Its "Check ecosystem JavaScript
+syntax" step runs `node --check site/assets/star-history.js && node
+--check site/assets/ecosystem.js`, and a syntax error prints only
+node's check output -- an absolute `<path>:<line>` header, blank
+lines, then `SyntaxError: <message>` with node's internal stack and a
+`Node.js v...` trailer -- plus the runner's step-failure marker: no
+vitest FAIL, TAP `not ok`, typecheck or report shape names it, so a
+broken site asset on master used to mark `masterKnown` false and
+leave every open PR freshness-unknown. The `##[group]Run` block
+qualifies only when its collected script is exactly the check
+command; mixed steps, other node invocations, `uses:` actions,
+cancelled and passing steps stay unattributed, node --test's own
+SyntaxError diagnostics under a different step signature never reach
+the parser, and the `&&` chain short-circuits so at most one file
+reports per step. The absolute path resolves through the doubled
+`<repo>/<repo>` checkout marker into a closed two-file vocabulary,
+and each failure groups under `<file> > (site-js)` -- a syntax error
+is a property of the file's own bytes, so each group's closed inputs
+are the workflow step and the checked file itself. Because the job
+never runs on `pull_request` heads these are always master-observed
+shared-baseline groups that queue a master fix, and like the other
+non-test identities they can never resolve through a vitest pass
+line.
 
 The weekly release-flow-metrics workflow joins the ci.yml helper gates
 through the same `##[group]Run` step tracking.

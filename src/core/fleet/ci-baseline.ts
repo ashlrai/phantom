@@ -2857,6 +2857,88 @@ function parsePreflightFailures(log: string): Failure[] {
   return out;
 }
 
+// The mac-python workflow's "Verify Seatbelt and process-group
+// cancellation offline" step runs
+// contrib/mac/host-integration/verify-pool-bridge.sh, which prints one
+// compact JSON verdict and exits nonzero when any check fails:
+//   {"schema":"mac-pool-bridge-verify.v1","mode":"macos","ok":false,
+//    "profileSha256s":{...},"checks":{"zaiInside":false,...}}
+// or, when its mktemp fails before the harness runs, the schema-less
+//   {"ok":false,"checks":{"scratch":false},"profileSha256s":{}}
+// A pool-bridge break prints no vitest, tsc, TAP or gate line, so
+// without this shape a red master marks every open PR unknown and
+// queues no fix. Each false check groups under its own
+// `(pool-bridge) <check>` identity on the verify script: parenthesized
+// gate names can never resolve through a vitest pass line, so they
+// classify shared-baseline, pr-caused or unknown -- never
+// probable-flake. The verdict is accepted only as the producer's
+// closed contract -- the schema literal (or the scratch-only
+// no-schema variant), ok strictly false, a non-empty checks object of
+// bounded identifier names carrying boolean values with at least one
+// false -- and exactly one candidate verdict may appear in a log: the
+// step prints it once, so a second candidate means interleaved or
+// foreign output and parses nothing. Passing verdicts (ok:true),
+// non-boolean or empty check maps, names outside the bounded shape and
+// unrelated JSON stay unparsed.
+const POOL_BRIDGE_FILE = 'contrib/mac/host-integration/verify-pool-bridge.sh';
+const POOL_BRIDGE_NAMES = '(pool-bridge)';
+const POOL_BRIDGE_SCHEMA = 'mac-pool-bridge-verify.v1';
+const POOL_BRIDGE_CHECK = /^[A-Za-z][A-Za-z0-9]{0,39}$/;
+const POOL_BRIDGE_MAX = 16;
+
+function parsePoolBridgeFailures(log: string): Failure[] {
+  const verdicts: { excerpt: string; failed: string[] }[] = [];
+  for (const line of lines(log)) {
+    if (!line.startsWith('{')) continue;
+    let doc: unknown;
+    try { doc = JSON.parse(line); } catch { continue; }
+    if (typeof doc !== 'object' || doc === null || Array.isArray(doc)) continue;
+    const verdict = doc as Record<string, unknown>;
+    if (verdict['ok'] !== false) continue;
+    const checks = verdict['checks'];
+    if (typeof checks !== 'object' || checks === null || Array.isArray(checks)) continue;
+    const entries = Object.entries(checks as Record<string, unknown>);
+    if (entries.length === 0 || entries.length > POOL_BRIDGE_MAX) continue;
+    if (!entries.every(([name, value]) => POOL_BRIDGE_CHECK.test(name) && typeof value === 'boolean')) continue;
+    const failed = entries.filter(([, value]) => value === false).map(([name]) => name);
+    if (failed.length === 0) continue;
+    const schema = verdict['schema'];
+    const digests = verdict['profileSha256s'];
+    const scratch = schema === undefined && entries.length === 1 && failed[0] === 'scratch' &&
+      typeof digests === 'object' && digests !== null && !Array.isArray(digests) &&
+      Object.keys(digests).length === 0;
+    if (schema !== POOL_BRIDGE_SCHEMA && !scratch) continue;
+    verdicts.push({ excerpt: clean(line), failed });
+    if (verdicts.length > 1) return [];
+  }
+  if (verdicts.length !== 1) return [];
+  const out: Failure[] = [];
+  for (const check of verdicts[0]!.failed) {
+    if (out.length >= POOL_BRIDGE_MAX) break;
+    const names = `${POOL_BRIDGE_NAMES} ${check}`;
+    out.push({ file: POOL_BRIDGE_FILE, names, testId: `${POOL_BRIDGE_FILE} > ${names}`, excerpt: verdicts[0]!.excerpt });
+  }
+  return out;
+}
+
+// The pool-bridge gate's failure file is the verify script itself. Its
+// checks exercise a closed input set -- the two sandbox profiles it
+// derives and probes, the reservation supervisor and evidence modules
+// it imports, and the workflow step that invokes it -- so the
+// dependency set is that closed list, the same convention the
+// companion-smoke gate uses; the vitest harness ambient set cannot
+// reach it.
+const POOL_BRIDGE_INPUTS: Record<string, readonly string[]> = {
+  [POOL_BRIDGE_FILE]: [
+    POOL_BRIDGE_FILE,
+    'contrib/mac/host-integration/agent.sb',
+    'contrib/mac/host-integration/zai.sb',
+    'contrib/mac/pool_bridge_reservation.py',
+    'contrib/mac/pool_bridge_evidence.py',
+    '.github/workflows/mac-python.yml',
+  ],
+};
+
 // The spawned Vitest run's direct repo inputs, shared by both runner
 // identities: the config that collects and times the suites, the
 // mock-compat config and setup files it loads, the lane-membership and
@@ -2992,6 +3074,144 @@ function parseDocsMarkdownSelectorFailures(log: string): Failure[] {
   }
   return out;
 }
+
+// ci.yml's native-platform lanes run two repo-script gates whose only
+// failure output is the script's own console.error/console output plus
+// the runner's `##[error]Process completed with exit code` step marker:
+// the `Clean disposable native launchd fixture` step
+// (`node scripts/cleanup-launchd-test.mjs`, `if: always()` on the
+// macos-latest shared-queue shard and the mac-general/mac-isolated
+// jobs) refuses with plain `error.message` lines -- a missing
+// RUNNER_TEMP, a malformed cleanup manifest, a launchctl print that
+// fails the exact-ownership check or cannot prove the service absent --
+// and the `Test native path and lifecycle authority` step
+// (`node scripts/test-native-path-lifecycle.mjs -- <files> -t
+// <selector>` on the windows portability 1/3 shard) exits 2 on an
+// invalid manifest, 124 on its aggregate hard-runtime cap or 1 on a
+// spawn error, printing `invalid native path/lifecycle test manifest`,
+// `[native-path-lifecycle] aggregate hard-runtime-cap reached ...` or
+// the raw spawn message. No vitest FAIL, TAP `not ok`, tsc diagnostic
+// or report shape names these wrapper-level failures, so without step
+// attribution a broken cleanup contract or a drifted native-path
+// manifest on master marks masterKnown false and leaves every open PR
+// unknown. All of these jobs exclude pull_request heads and pin their
+// checkout through ci-source-binding, so the groups are always
+// master-observed. The same `##[group]Run` step tracking as the
+// custody and helper-gate parsers applies, but the steps live under
+// `scripts/` rather than `.github/scripts/`, so they get their own
+// table: a step qualifies only when every script line invokes the same
+// gate script (the lifecycle step's file list and `-t` selector vary
+// with the suite, so the match anchors on the script path, not the
+// full command). Mixed scripts, other commands, `uses:` actions,
+// cancelled and passing steps stay unattributed. The lifecycle
+// wrapper's inner test-ci runs own their failures: a vitest FAIL,
+// suite FAIL, TAP `not ok` or `[test-ci]`/`[test-ci:sharded]` verdict
+// in the step's own output suppresses the wrapper group -- the dot
+// reporter still prints `FAIL <file> > <name>` summary lines -- while
+// a wrapper verdict with no owned shape groups under the script. Like
+// the other non-test identities these groups can never resolve through
+// a vitest pass line: shared-baseline, pr-caused or unknown -- never
+// probable-flake.
+const NATIVE_SCRIPT_STEPS: readonly { file: string; names: string; pattern: RegExp }[] = [
+  // The cleanup step is a bare no-argument invocation, so it anchors
+  // exactly; the lifecycle step's file list and `-t` selector vary with
+  // the suite, so its match anchors on the script path alone.
+  { file: 'scripts/cleanup-launchd-test.mjs', names: '(launchd-cleanup)', pattern: /^node\s+scripts\/cleanup-launchd-test\.mjs\s*$/ },
+  { file: 'scripts/test-native-path-lifecycle.mjs', names: '(native-path-lifecycle)', pattern: /^node\s+scripts\/test-native-path-lifecycle\.mjs(?=\s|$)/ },
+];
+const NATIVE_SCRIPT_MAX = 8;
+
+function parseNativeScriptFailures(log: string): Failure[] {
+  const out: Failure[] = [];
+  // idle: no step context. script: collecting a Run block's script lines.
+  // meta: past the shell:/env: marker inside the block. output: scanning a
+  // step's output for the runner's step-failure marker.
+  let phase: 'idle' | 'script' | 'meta' | 'output' = 'idle';
+  let disqualified = false;
+  let step: { file: string; names: string } | null = null;
+  const seen = new Set<(typeof NATIVE_SCRIPT_STEPS)[number]>();
+  const recent: string[] = [];
+  let suppressed = false;
+  const reset = () => {
+    phase = 'idle'; disqualified = false; step = null;
+    seen.clear(); recent.length = 0; suppressed = false;
+  };
+  const noteScriptLine = (line: string) => {
+    if (line === '') return;
+    const match = NATIVE_SCRIPT_STEPS.find(candidate => candidate.pattern.test(line));
+    if (match === undefined || (seen.size > 0 && !seen.has(match))) { disqualified = true; return; }
+    seen.add(match);
+  };
+  for (const line of lines(log)) {
+    if (out.length >= NATIVE_SCRIPT_MAX) break;
+    if (line.startsWith('##[group]')) {
+      // Any group boundary ends the current step: a new Run block starts
+      // script collection, anything else leaves the step unattributed.
+      reset();
+      const run = CI_STEP_GROUP.exec(line);
+      if (run !== null) {
+        phase = 'script';
+        const first = run[1];
+        if (first !== undefined && first !== '') noteScriptLine(first);
+      }
+      continue;
+    }
+    if (phase === 'script') {
+      if (CI_STEP_END.test(line)) {
+        step = !disqualified && seen.size === 1 ? [...seen][0]! : null;
+        phase = 'output';
+        recent.length = 0;
+        suppressed = false;
+        continue;
+      }
+      if (CI_STEP_META.test(line)) { phase = 'meta'; continue; }
+      noteScriptLine(line);
+      continue;
+    }
+    if (phase === 'meta') {
+      if (CI_STEP_END.test(line)) {
+        step = !disqualified && seen.size === 1 ? [...seen][0]! : null;
+        phase = 'output';
+        recent.length = 0;
+        suppressed = false;
+      }
+      continue;
+    }
+    if (phase === 'output') {
+      if (CI_STEP_FAILED.test(line)) {
+        if (step !== null && !suppressed) {
+          const excerpt = recent.length > 0 ? recent.join('\n') : line;
+          out.push({ file: step.file, names: step.names, testId: `${step.file} > ${step.names}`, excerpt: clean(excerpt) });
+        }
+        reset();
+        continue;
+      }
+      // The lifecycle wrapper propagates its inner test-ci runs' exits;
+      // a failure shape another parser already owns means that parser
+      // owns the group and the wrapper stays silent.
+      if (FAIL_LINE.test(line) || SUITE_FAIL_LINE.test(line) || /^not ok\b/.test(line) || TEST_CI_VERDICT.test(line) || TEST_CI_SHARDED_VERDICT.test(line)) suppressed = true;
+      if (line !== '') { recent.push(line); if (recent.length > 4) recent.shift(); }
+    }
+  }
+  return out;
+}
+
+// The native lane script gates' failure file is the script itself.
+// cleanup-launchd-test consumes the cleanup manifest the m93 launchd
+// integration test writes under RUNNER_TEMP plus the launchd runtime
+// contract generateServiceDefinition emits (program, arguments, plist
+// shape) that the script's exactRuntime check verifies against
+// `launchctl print`, so the manifest writer and the service module are
+// inputs beside the script and the three ci.yml step definitions.
+// test-native-path-lifecycle validates the workflow's file list and
+// `-t` selector, then spawns scripts/test-ci.mjs per file group, so
+// the wrapper's closed inputs are the script, the spawned runner and
+// the step definition. Neither job runs on pull_request heads, so the
+// lists are documentary for master-observed groups.
+const NATIVE_SCRIPT_INPUTS: Record<string, readonly string[]> = {
+  '(launchd-cleanup)': ['scripts/cleanup-launchd-test.mjs', '.github/workflows/ci.yml', 'test/m93.daemon-service-launchd-integration.test.ts', 'src/core/daemon/service.ts'],
+  '(native-path-lifecycle)': ['scripts/test-native-path-lifecycle.mjs', '.github/workflows/ci.yml', 'scripts/test-ci.mjs'],
+};
 
 // The companion-smoke gate's failure file is the smoke script itself.
 // Its checks exercise published companions plus the ref's built
@@ -3485,6 +3705,135 @@ const UNRELATED_RECOVER_INPUTS: Record<string, readonly string[]> = {
   [UNRELATED_RECOVER_FILE]: [UNRELATED_RECOVER_FILE, '.github/workflows/unrelated-pr-recover.yml'],
 };
 
+// ci.yml's `site` job ("Site PR (ecosystem)") runs only off
+// pull_request/merge_group heads -- master pushes whose classify lane is
+// `site`, the six-hourly schedule and dispatch -- with checkout pinned to
+// `ref: ${{ github.sha }}` plus the ci-source-binding receipt, so its
+// logs are verifiable master evidence. Its "Check ecosystem JavaScript
+// syntax" step runs `node --check site/assets/star-history.js && node
+// --check site/assets/ecosystem.js`: a syntax error prints node's check
+// output -- an absolute `<path>:<line>` header, blank lines, then
+// `SyntaxError: <message>` with node's internal stack and a
+// `Node.js v...` trailer -- plus the runner's `##[error]Process
+// completed with exit code` step marker: no vitest FAIL, TAP `not ok`,
+// tsc diagnostic or report shape names it, so without step attribution a
+// broken site asset on master marks masterKnown false and leaves every
+// open PR unknown. The same `##[group]Run` step tracking as the custody
+// and native-broker gates applies, and a step qualifies only when its
+// collected script is exactly the check command -- mixed steps, other
+// node invocations, `uses:` actions, cancelled and passing steps stay
+// unattributed, and node --test's own SyntaxError diagnostics inside TAP
+// blocks never reach this parser because they sit under a different step
+// signature. The `&&` chain short-circuits, so at most one file reports
+// per step. Each failing file groups under its own `<file> > (site-js)`
+// identity; like the other non-test identities these groups can never
+// resolve through a vitest pass line -- shared-baseline, pr-caused or
+// unknown, never probable-flake. A syntax error is a property of the
+// file's own bytes, so each group's closed inputs are the workflow step
+// and the checked file itself.
+const SITE_JS_STEP = 'node --check site/assets/star-history.js && node --check site/assets/ecosystem.js';
+const SITE_JS_NAMES = '(site-js)';
+const SITE_JS_FILES = new Set(['site/assets/star-history.js', 'site/assets/ecosystem.js']);
+const SITE_JS_INPUTS: Record<string, readonly string[]> = {
+  'site/assets/star-history.js': ['.github/workflows/ci.yml', 'site/assets/star-history.js'],
+  'site/assets/ecosystem.js': ['.github/workflows/ci.yml', 'site/assets/ecosystem.js'],
+};
+const SITE_JS_MAX = 4;
+const SITE_JS_OUTPUT_MAX = 400;
+const SITE_JS_SCAN = 12;
+const SITE_JS_HEADER = /^\/\S+:\d+(?::\d+)?$/;
+const SITE_JS_SYNTAX = /^SyntaxError: /;
+
+// `node --check` prints the resolved absolute runner path
+// (`.../<repo>/<repo>/<path>:<line>` on GitHub-hosted and default
+// self-hosted Actions images). Only the doubled repo-name checkout
+// marker resolves to a repo-relative path; anything else is left
+// unparsed rather than guessed, and the closed SITE_JS_FILES vocabulary
+// keeps a drifted check command from minting new identities.
+function siteJsRepoFile(header: string, repo: string | undefined): string | null {
+  const repoName = repo?.split('/')[1];
+  if (!repoName) return null;
+  const path = header.replace(/:\d+(?::\d+)?$/, '');
+  const marker = `/${repoName}/${repoName}/`;
+  const at = path.indexOf(marker);
+  if (at < 0) return null;
+  const rel = path.slice(at + marker.length);
+  return SITE_JS_FILES.has(rel) ? rel : null;
+}
+
+function parseSiteJsFailures(log: string, repo: string | undefined): Failure[] {
+  const out: Failure[] = [];
+  let phase: 'idle' | 'script' | 'meta' | 'output' = 'idle';
+  let disqualified = false;
+  let command: string | null = null;
+  let siteJs = false;
+  const stepLines: string[] = [];
+  const reset = () => {
+    phase = 'idle';
+    disqualified = false;
+    command = null;
+    siteJs = false;
+    stepLines.length = 0;
+  };
+  const noteScriptLine = (line: string) => {
+    if (line === '') return;
+    if (line !== SITE_JS_STEP || (command !== null && line !== command)) { disqualified = true; return; }
+    command = line;
+  };
+  for (const line of lines(log)) {
+    if (out.length >= SITE_JS_MAX) break;
+    if (line.startsWith('##[group]')) {
+      reset();
+      const run = CI_STEP_GROUP.exec(line);
+      if (run !== null) {
+        phase = 'script';
+        const first = run[1];
+        if (first !== undefined && first !== '') noteScriptLine(first);
+      }
+      continue;
+    }
+    if (phase === 'script') {
+      if (CI_STEP_END.test(line)) {
+        siteJs = !disqualified && command === SITE_JS_STEP;
+        phase = 'output';
+        continue;
+      }
+      if (CI_STEP_META.test(line)) { phase = 'meta'; continue; }
+      noteScriptLine(line);
+      continue;
+    }
+    if (phase === 'meta') {
+      if (CI_STEP_END.test(line)) {
+        siteJs = !disqualified && command === SITE_JS_STEP;
+        phase = 'output';
+      }
+      continue;
+    }
+    if (phase === 'output') {
+      if (CI_STEP_FAILED.test(line)) {
+        if (siteJs) {
+          for (let i = 0; i < stepLines.length && out.length < SITE_JS_MAX; i++) {
+            if (SITE_JS_HEADER.exec(stepLines[i]!) === null) continue;
+            let syntax = -1;
+            for (let j = i + 1; j < Math.min(i + SITE_JS_SCAN, stepLines.length); j++) {
+              if (SITE_JS_SYNTAX.test(stepLines[j]!)) { syntax = j; break; }
+            }
+            if (syntax < 0) continue;
+            const file = siteJsRepoFile(stepLines[i]!, repo);
+            if (file === null) continue;
+            out.push({ file, names: SITE_JS_NAMES, testId: `${file} > ${SITE_JS_NAMES}`, excerpt: clean(`${stepLines[i]}\n${stepLines[syntax]}`) });
+            break;
+          }
+        }
+        reset();
+        continue;
+      }
+      if (stepLines.length < SITE_JS_OUTPUT_MAX) stepLines.push(line);
+    }
+  }
+  return out;
+}
+
 export function parseBaselineFailures(log: string, repo?: string, auditExceptions: readonly DependencyAuditException[] | null = []): Failure[] {
   const result: Failure[] = [];
   const typecheck = new Map<string, Failure>();
@@ -3610,6 +3959,14 @@ export function parseBaselineFailures(log: string, repo?: string, auditException
     if (result.length >= 100) break;
     result.push(failure);
   }
+  for (const failure of parseNativeScriptFailures(log)) {
+    if (result.length >= 100) break;
+    result.push(failure);
+  }
+  for (const failure of parsePoolBridgeFailures(log)) {
+    if (result.length >= 100) break;
+    result.push(failure);
+  }
   for (const failure of parseCompanionSmokeFailures(log)) {
     if (result.length >= 100) break;
     result.push(failure);
@@ -3631,6 +3988,10 @@ export function parseBaselineFailures(log: string, repo?: string, auditException
     result.push(failure);
   }
   for (const failure of parseDocsMarkdownSelectorFailures(log)) {
+    if (result.length >= 100) break;
+    result.push(failure);
+  }
+  for (const failure of parseSiteJsFailures(log, repo)) {
     if (result.length >= 100) break;
     result.push(failure);
   }
@@ -4273,7 +4634,7 @@ export async function analyzeCiBaseline(repo: string, gh: CloudGh = defaultCiGh)
       // dependency set is each gate's closed input list rather than the
       // import closure walk.
       const rustNamed = failure.names === RUST_NAMES || failure.names === RUST_TEST_NAMES || failure.names === RUSTFMT_NAMES || failure.names.startsWith('(rust-test) ');
-      const flatInputs = rustNamed ? undefined : LINT_GUARD_INPUTS[failure.names] ?? FIRST_PAINT_INPUTS[failure.names] ?? TEST_RUNNER_INPUTS[failure.names] ?? SECRET_GATE_INPUTS[failure.names] ?? INSTALL_STEP_INPUTS[failure.names] ?? INSTALL_SMOKE_INPUTS[failure.names] ?? CUSTODY_INPUTS[failure.names] ?? NATIVE_BROKER_INPUTS[failure.names] ?? BUILD_STEP_INPUTS[failure.file] ?? COMPANION_SMOKE_INPUTS[failure.file] ?? UNRELATED_RECOVER_INPUTS[failure.file] ?? DOCS_MD_SELECTOR_INPUTS[failure.names];
+      const flatInputs = rustNamed ? undefined : LINT_GUARD_INPUTS[failure.names] ?? FIRST_PAINT_INPUTS[failure.names] ?? TEST_RUNNER_INPUTS[failure.names] ?? SECRET_GATE_INPUTS[failure.names] ?? INSTALL_STEP_INPUTS[failure.names] ?? INSTALL_SMOKE_INPUTS[failure.names] ?? CUSTODY_INPUTS[failure.names] ?? NATIVE_BROKER_INPUTS[failure.names] ?? BUILD_STEP_INPUTS[failure.file] ?? COMPANION_SMOKE_INPUTS[failure.file] ?? UNRELATED_RECOVER_INPUTS[failure.file] ?? DOCS_MD_SELECTOR_INPUTS[failure.names] ?? NATIVE_SCRIPT_INPUTS[failure.names] ?? SITE_JS_INPUTS[failure.file] ?? POOL_BRIDGE_INPUTS[failure.file];
       const deps = rustNamed ? await rustNamedDeps(failure.names, failure.file) : flatInputs !== undefined ? new Set<string>(flatInputs) : await dependencies(failure.file);
       // Generated artifacts are produced by the clean-tree job, not the test
       // runner: the vitest harness ambient set cannot stale them, so only
