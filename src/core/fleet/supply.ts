@@ -174,6 +174,54 @@ const ISSUES_REPO = 'ashlrai/phantom';
 const ISSUES_QUERY = `q=${encodeURIComponent(`repo:${ISSUES_REPO} is:issue is:open`)}`;
 const ISSUES_API = 'https://api.github.com/search/issues';
 const ISSUES_ENDPOINT = 'search/issues';
+
+/** One item `phm fleet supply --contributor` lists: open work an outside
+ * contributor can pick up, rendered from the same candidates the queue
+ * suggestion emits — never queue syntax. */
+export interface SupplyContributorItem {
+  /** Which scan produced it: a public issue, a ROADMAP.md checkbox or a TODO comment. */
+  kind: 'issue' | 'roadmap' | 'todo';
+  /** Where the work lives: 'GitHub issue #N', 'ROADMAP.md:N' or a repo file:line. */
+  ref: string;
+  title: string;
+  /** Issue items only: the issue's page on the tracker the scan read. */
+  url?: string;
+}
+
+/** readIssues' source spelling; the captured number builds the issue URL. */
+const ISSUE_REF = /^GitHub issue #(\d+)$/;
+
+/**
+ * The contributor view of the supply candidates: the same one-item-per-title
+ * dedupe planSupply applies, minus the queue — an outside contributor has no
+ * lane to hint and picks work on the tracker, so items name their source
+ * instead of emitting READY lines. Issue refs carry the issue's URL; the
+ * checkout-local refs stay file:line pointers into the phantom checkout. The
+ * list says nothing about in-flight pull requests — the contribution guide's
+ * own search-first step covers that.
+ */
+export function supplyContributorItems(candidates: SupplyCandidate[], n: number): SupplyContributorItem[] {
+  const seen = new Set<string>();
+  const items: SupplyContributorItem[] = [];
+  for (const candidate of candidates) {
+    if (items.length >= n) break;
+    const title = clean(candidate.title);
+    if (!title) continue;
+    const hash = titleHash(title);
+    if (seen.has(hash)) continue;
+    seen.add(hash);
+    const ref = clean(candidate.source);
+    const issue = ISSUE_REF.exec(ref);
+    items.push({
+      kind: issue ? 'issue' : ref.startsWith('ROADMAP.md:') ? 'roadmap' : 'todo',
+      ref,
+      title,
+      ...(issue ? { url: `https://github.com/${ISSUES_REPO}/issues/${issue[1]}` } : {}),
+    });
+  }
+  return items;
+}
+
 const GH_TIMEOUT_MS = 15_000;
 const GH_MAX_BUFFER = 8 * 1024 * 1024;
 const execFileAsync = promisify(execFile);

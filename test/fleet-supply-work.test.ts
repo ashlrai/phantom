@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { lintRestockDocument } from '../src/core/portfolio/restock-lint.js';
 import { cmdFleetSupplyWork } from '../src/core/fleet/supply-command.js';
-import { isSupplyIssue, phantomCheckoutRoot, planSupply, readIssues, readRoadmap, readTodos } from '../src/core/fleet/supply.js';
+import { isSupplyIssue, phantomCheckoutRoot, planSupply, readIssues, readRoadmap, readTodos, supplyContributorItems } from '../src/core/fleet/supply.js';
 import { readyEnvelopeSpec } from '../src/core/fleet/unfed-market.js';
 import { FLEET_SUBCOMMAND_LOADERS } from '../src/cli/fleet-subcommand-registry.js';
 
@@ -449,5 +449,150 @@ describe('fleet supply work', () => {
       expect(await cmdFleetSupplyWork(args)).toBe(2);
     }
     for (const call of err.mock.calls) expect(call[0]).toContain('phm fleet supply --lane <lane>');
+  });
+
+  describe('contributor mode', () => {
+    const issueCandidate = (n: number, title = `Starter ${n}`) => ({
+      title, source: `GitHub issue #${n}`, dataClass: 'public' as const,
+      guidance: 'See docs/CONTRIBUTE-WITH-AN-AGENT.md for the contribution flow.',
+    });
+    const contributorDeps = (root: string) => ({
+      runsDir: root,
+      readIssues: async () => [issueCandidate(8585, 'Point CONTRIBUTING.md at the Code of Conduct'), issueCandidate(8582, 'Add a Good first issue template')],
+      readRoadmap: async () => [{ title: 'Verify leftover milestones', source: 'ROADMAP.md:4' }],
+      readTodos: async () => [{ title: 'Fix the flaky probe', source: 'src/core/x.ts:9' }],
+    });
+    const runContributor = async (args: string[], deps: Parameters<typeof cmdFleetSupplyWork>[1]) => {
+      const out: string[] = [];
+      vi.spyOn(console, 'log').mockImplementation((s: string) => { out.push(s); });
+      const code = await cmdFleetSupplyWork(args, deps);
+      return { code, report: JSON.parse(out[0]!) as {
+        schema: string; requested: number; emitted: number; gap: number;
+        sources: Record<string, { status: string; count: number | null }>;
+        items: { kind: string; ref: string; title: string; url?: string }[];
+      } };
+    };
+
+    it('lists the same scanned work as items, with issue URLs and no queue or lane', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      try {
+        // No queue file at all: contributor mode never reads router-queue.md,
+        // so its absence cannot degrade the report the way it does --lane.
+        const { code, report } = await runContributor(['--contributor', '--json'], contributorDeps(root));
+        expect(code).toBe(0);
+        expect(report.schema).toBe('fleet.supply-contributor.v1');
+        expect(report.requested).toBe(20);
+        expect(report.emitted).toBe(4);
+        expect(report.items.map(i => i.kind)).toEqual(['issue', 'issue', 'roadmap', 'todo']);
+        expect(report.items[0]).toEqual({
+          kind: 'issue', ref: 'GitHub issue #8585',
+          title: 'Point CONTRIBUTING.md at the Code of Conduct',
+          url: 'https://github.com/ashlrai/phantom/issues/8585',
+        });
+        expect(report.items[2]).toEqual({ kind: 'roadmap', ref: 'ROADMAP.md:4', title: 'Verify leftover milestones' });
+        expect(report.items[2]).not.toHaveProperty('url');
+        expect(report.sources).toEqual({
+          issues: { status: 'ok', count: 2 },
+          roadmap: { status: 'ok', count: 1 },
+          todos: { status: 'ok', count: 1 },
+        });
+        expect(report.sources).not.toHaveProperty('queue');
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
+    it('honors --n and --flag=value spellings, defaulting to a bounded page', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      try {
+        for (const args of [['--contributor', '--n', '2', '--json'], ['--contributor', '--n=2', '--json']]) {
+          const { code, report } = await runContributor(args, contributorDeps(root));
+          expect(code).toBe(0);
+          expect(report.requested).toBe(2);
+          expect(report.emitted).toBe(2);
+          expect(report.gap).toBe(0);
+        }
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
+    it('prints refs, titles and issue URLs in text mode and writes nothing', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      try {
+        const out: string[] = [];
+        vi.spyOn(console, 'log').mockImplementation((s: string) => { out.push(s); });
+        expect(await cmdFleetSupplyWork(['--contributor', '--n', '4'], contributorDeps(root))).toBe(0);
+        const text = out.join('\n');
+        expect(text).toContain('GitHub issue #8585 — Point CONTRIBUTING.md at the Code of Conduct');
+        expect(text).toContain('https://github.com/ashlrai/phantom/issues/8585');
+        expect(text).toContain('ROADMAP.md:4 — Verify leftover milestones');
+        expect(text).toContain('src/core/x.ts:9 — Fix the flaky probe');
+        expect(text).toContain('Requested 4; found 4; gap 0.');
+        expect(text).toContain('docs/CONTRIBUTE-WITH-AN-AGENT.md');
+        expect(text).toContain('nothing was written');
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
+    it('keeps checkout-local sources unknown outside a phantom checkout while issues still list', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      try {
+        const { code, report } = await runContributor(['--contributor', '--json'], {
+          runsDir: root,
+          readIssues: contributorDeps(root).readIssues,
+          checkoutRoot: async () => null,
+        });
+        expect(code).toBe(0);
+        expect(report.sources.roadmap).toEqual({ status: 'unknown', count: null });
+        expect(report.sources.todos).toEqual({ status: 'unknown', count: null });
+        expect(report.items.every(i => i.kind === 'issue')).toBe(true);
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
+    it('refuses --lane beside --contributor, valued or dangling', async () => {
+      const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+      for (const args of [
+        ['--contributor', '--lane', 'codex'],
+        ['--contributor', '--lane=codex'],
+        ['--contributor', '--lane'],
+      ]) {
+        expect(await cmdFleetSupplyWork(args)).toBe(2);
+      }
+      for (const call of err.mock.calls) expect(call[0]).toContain('takes no --lane');
+    });
+
+    it('rejects out-of-range --n and valued --contributor spellings', async () => {
+      const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+      for (const args of [
+        ['--contributor', '--n', '500'],
+        ['--contributor', '--n=0'],
+        ['--contributor=x'],
+        ['--contributor', '--contributor'],
+        ['--contributor', '--bogus'],
+      ]) {
+        expect(await cmdFleetSupplyWork(args)).toBe(2);
+      }
+      for (const call of err.mock.calls) expect(call[0]).toContain('phm fleet supply');
+    });
+
+    it('supplyContributorItems dedupes by title, bounds by n and classifies each kind', () => {
+      const items = supplyContributorItems([
+        { title: 'Fix the bug', source: 'src/a.ts:1' },
+        { title: 'Fix the bug.', source: 'src/b.ts:2' },
+        { title: 'GitHub work', source: 'GitHub issue #42' },
+        { title: 'Roadmap work', source: 'ROADMAP.md:7' },
+        { title: 'Odd source', source: 'docs/NOTES.md:3' },
+      ], 10);
+      // The trailing-period title hashes to the same work as the first.
+      expect(items).toHaveLength(4);
+      expect(items[0]).toEqual({ kind: 'todo', ref: 'src/a.ts:1', title: 'Fix the bug' });
+      expect(items[1]).toEqual({
+        kind: 'issue', ref: 'GitHub issue #42', title: 'GitHub work',
+        url: 'https://github.com/ashlrai/phantom/issues/42',
+      });
+      expect(items[2]).toEqual({ kind: 'roadmap', ref: 'ROADMAP.md:7', title: 'Roadmap work' });
+      // Any non-issue, non-roadmap ref is checkout-local work: the todo kind.
+      expect(items[3]).toEqual({ kind: 'todo', ref: 'docs/NOTES.md:3', title: 'Odd source' });
+      expect(supplyContributorItems([{ title: 'Only', source: 'ROADMAP.md:1' }], 0)).toEqual([]);
+      // Control characters never reach the printed ref or title.
+      const dirty = supplyContributorItems([{ title: 'Bad\u0007title', source: 'src/dirty.ts:9\u0007' }], 5);
+      expect(dirty[0]).toEqual({ kind: 'todo', ref: 'src/dirty.ts:9', title: 'Bad title' });
+    });
   });
 });

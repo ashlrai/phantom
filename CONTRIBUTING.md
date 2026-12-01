@@ -18,7 +18,9 @@ under the [Code of Conduct](CODE_OF_CONDUCT.md). Issues labeled
 [`good first issue`](https://github.com/ashlrai/phantom/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22)
 and
 [`help wanted`](https://github.com/ashlrai/phantom/issues?q=is%3Aissue+is%3Aopen+label%3A%22help+wanted%22)
-are the starter queue, and [The Dev Shack](https://discord.gg/jBQrSU6XeD) on
+are the starter queue — `phm fleet supply --contributor` lists them, plus
+unchecked `ROADMAP.md` items and `TODO` comments, as pickable items — and
+[The Dev Shack](https://discord.gg/jBQrSU6XeD) on
 Discord is where the community gathers.
 
 ---

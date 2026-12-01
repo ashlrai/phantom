@@ -80,8 +80,10 @@ describe('cmdFleetSupply', () => {
     const err = vi.spyOn(console, 'error').mockImplementation(() => {});
     expect(await cmdFleetSupply(['--help'])).toBe(0);
     expect(log.mock.calls[0]![0]).toContain('Usage: ashlr fleet supply');
-    // Both modes are named: the batch report and the --lane/--n work mode.
+    // Both modes are named: the batch report, the --lane/--n queue
+    // suggestion and the --contributor open-work listing.
     expect(log.mock.calls[0]![0]).toContain('--lane <lane> --n <N>');
+    expect(log.mock.calls[0]![0]).toContain('--contributor');
     expect(await cmdFleetSupply(['--bogus'], reader([]), now)).toBe(2);
     expect(err.mock.calls.at(-1)![0]).toContain('--lane <lane> --n <N>');
     for (const bad of [['--json', '--json'], ['x']]) expect(await cmdFleetSupply(bad, reader([]), now)).toBe(2);
@@ -102,5 +104,20 @@ describe('cmdFleetSupply', () => {
       expect(await cmdFleetSupply(args, reader([]), now)).toBe(2);
     }
     for (const call of err.mock.calls) expect(call[0]).toContain('phm fleet supply --lane <lane>');
+  });
+
+  it('routes --contributor spellings to the contributor work mode', async () => {
+    // Each fails the work parser's own validation before any source read, so
+    // reaching the work usage — which now names --contributor — proves the
+    // spellings delegated like the --lane/--n forms do.
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    for (const args of [
+      ['--contributor=x'],
+      ['--contributor', '--bogus'],
+      ['--contributor', '--lane', 'codex'],
+    ]) {
+      expect(await cmdFleetSupply(args, reader([]), now)).toBe(2);
+    }
+    for (const call of err.mock.calls) expect(call[0]).toContain('phm fleet supply --contributor');
   });
 });
