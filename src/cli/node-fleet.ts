@@ -395,6 +395,15 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
         ? `Caps auto-detected from this machine's sign-ins: ${auto.join(', ')}. Pass --caps to advertise a different set.`
         : 'No codex, claude or gh sign-ins detected on this machine — the join advertises no sign-in lanes. Sign in to one and join again, or pass --caps to advertise lanes yourself — it accepts any capability name, and auto-detect probes only the codex, claude and gh sign-ins.');
     }
+    // The lane probe says this machine could serve local-model caps but has
+    // no local-lanes.json yet: name the one command that enables them, the
+    // sign-in-free compute path neither the sign-in probes nor --caps can
+    // reach. Present only when --init is the actual fix — a configured,
+    // disabled or malformed file, and a non-Mac plan, carry no hint.
+    const laneInit = out['localLaneInit'];
+    if (typeof laneInit === 'string') {
+      lines.push(`This machine can also serve local model lanes with no provider sign-in — \`${laneInit}\` writes the starter config (docs/OMLX-SMALL-MACS.md).`);
+    }
     // The bare join's installed-CLI probe names the community agent CLIs the
     // sign-in probe does not cover, so a member whose tools are aider, gemini
     // or the other measured harnesses sees concrete --caps names instead of a
@@ -877,9 +886,12 @@ async function standaloneNodesStore(deps: NodeFleetDeps): Promise<NodesStore> {
  * included, exactly like join) and this machine's planned local-model lane
  * caps, deduped. Shared by `join` and the watch's session-expired rejoin so a
  * rejoined node advertises exactly what a manual rejoin would. The lane
- * probe's config diagnostic rides along for join's reply; rejoin ignores it. */
-async function standaloneJoinCaps(requested: readonly string[], deps: NodeFleetDeps): Promise<{ caps: string[]; laneError: string | null }> {
-  const [{ localPhmVersion, versionCap, versionFromCaps }, { probeLocalLanePlan }] = await Promise.all([
+ * probe's config diagnostic rides along for join's reply; rejoin ignores it.
+ * `laneInit` names the `phm node lanes --init` command when the lane plan is
+ * held only by an absent local-lanes.json on a supported machine — the
+ * sign-in-free compute path a bare join's reply points at; null otherwise. */
+async function standaloneJoinCaps(requested: readonly string[], deps: NodeFleetDeps): Promise<{ caps: string[]; laneError: string | null; laneInit: string | null }> {
+  const [{ localPhmVersion, versionCap, versionFromCaps }, { probeLocalLanePlan, localLaneInitCommand }] = await Promise.all([
     import('../core/drive/nodes/phm-version.js'), import('../core/drive/nodes/local-model-caps.js')]);
   const reported = versionCap((deps.phmVersion ?? localPhmVersion)());
   const caps = reported === null ? [...requested]
@@ -887,7 +899,8 @@ async function standaloneJoinCaps(requested: readonly string[], deps: NodeFleetD
   const laneProbe = probeLocalLanePlan(deps.localLanes);
   const localCaps = laneProbe?.plan.caps ?? [];
   return { caps: localCaps.length ? [...new Set([...caps, ...localCaps])] : caps,
-    laneError: laneProbe?.configError ?? null };
+    laneError: laneProbe?.configError ?? null,
+    laneInit: laneProbe === null ? null : localLaneInitCommand(laneProbe) };
 }
 
 /** The watch keep-alive's session-expired recovery on the standalone registry:
@@ -968,6 +981,10 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
     // Join's lane probe runs once; a malformed local-lanes.json rides the reply
     // as a diagnostic below instead of silently costing the node its lane caps.
     let localLaneError: string | null = null;
+    // The `phm node lanes --init` command the lane probe says would enable
+    // local-model caps on this machine (absent config on a supported platform),
+    // named in a bare join's reply as the sign-in-free compute path.
+    let localLaneInit: string | null = null;
     // The sign-in lanes a bare join advertised, named in the reply so the caps
     // list never reads as a choice the operator made.
     let autoCaps: string[] | undefined;
@@ -1076,6 +1093,7 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
       const requested = nodeFleetListItems(flags.get('--caps'), '--caps');
       const advertised = await standaloneJoinCaps(requested, deps);
       localLaneError = advertised.laneError;
+      localLaneInit = advertised.laneInit;
       flags.set('--caps', advertised.caps.join(','));
       // --caps is final here, so the gh verdict the reply reports can be paid
       // once and stamped on the node record by the join itself: an `ok` routes
@@ -1163,6 +1181,13 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
           // operator still chooses which of them to advertise.
           out['capsHint'] = [...new Set([...autoCaps, ...installedClis])].sort().join(',');
         }
+        // The sign-in-free compute path rides the bare join's reply: on a
+        // supported machine with no local-lanes.json yet, `phm node lanes
+        // --init` is the one command that advertises omlx caps — a path
+        // --caps cannot name and the sign-in probes never cover. Bare joins
+        // only, like autoCaps/installedClis: an explicit --caps is the
+        // operator's complete advertisement choice.
+        if (localLaneInit !== null) out['localLaneInit'] = localLaneInit;
       }
       // A provider CLI that is installed but whose sign-in check did not
       // pass is named with its verdict: 'signed-out' is the CLI's own

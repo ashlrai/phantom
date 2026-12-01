@@ -134,14 +134,24 @@ export function probeLocalModelCaps(deps: LocalLaneProbeDeps = {}): string[] {
   return probeLocalLanePlan(deps)?.plan.caps ?? [];
 }
 
+/** The `phm node lanes --init` command that creates the starter
+ * local-lanes.json, or null when --init cannot help: a present config —
+ * enabled or not — is never overwritten, a malformed one needs the hand edit
+ * its parse error names, and a non-Mac plan is unsupported either way. The
+ * standalone join reply names this command so a machine with no sign-in lanes
+ * still hears about the sign-in-free compute path. */
+export function localLaneInitCommand(probe: Pick<LocalLaneProbe, 'config' | 'configError' | 'plan'>): string | null {
+  return probe.plan.backoff === 'disabled' && probe.config === null && probe.configError === null
+    ? 'phm node lanes --init' : null;
+}
+
 /** Suffix `phm node lanes` appends to a held reason: an absent local-lanes.json
  * is the one disabled case `--init` fixes outright (it never overwrites), so
  * name the command; a present-but-disabled or malformed file still needs the
  * hand edit the reason already spells out. */
 export function localLaneInitHint(probe: Pick<LocalLaneProbe, 'config' | 'configError' | 'plan'>): string {
-  return probe.plan.backoff === 'disabled' && probe.config === null && probe.configError === null
-    ? ' — or run: phm node lanes --init'
-    : '';
+  const command = localLaneInitCommand(probe);
+  return command === null ? '' : ` — or run: ${command}`;
 }
 
 /** The oMLX server's OpenAI-compatible catalog endpoint — the same origin and
