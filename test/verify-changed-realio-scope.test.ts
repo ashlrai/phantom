@@ -41,6 +41,27 @@ describe('scoped real-io guard', () => {
     expect(runRealioCheck('/fixture', ['test/deleted.test.ts'], () => ({ status: 1, stderr }))).toBe(false);
   });
 
+  it('scopes uncollected-file violations to the changed orphan', () => {
+    const stderr = `[check-realio-lane-membership] test files no vitest or node:test lane collects:
+under test/, only *.test.ts (vitest lanes and manifests) and *.test.mjs
+(node:test suites, including the opt-in test/contracts/ lane) run. These
+match a test pattern but are collected by nothing — dead coverage:
+
+  test/new-orphan.test.tsx
+  test/pre-existing-orphan.spec.ts
+
+Move web-UI suites under src/web-ui/ or desktop/ (vitest.config.web.ts),
+name backend vitest suites *.test.ts and node:test suites *.test.mjs — or
+delete files that only duplicate a suite a lane already runs.`;
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    expect(runRealioCheck('/fixture', ['test/new-orphan.test.tsx'], () => ({ status: 1, stderr }))).toBe(false);
+    expect(error).toHaveBeenCalledWith(expect.stringContaining('test/new-orphan.test.tsx'));
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('test/pre-existing-orphan.spec.ts'));
+    warn.mockRestore();
+    error.mockRestore();
+  });
+
   it('fails closed on an unrecognized error or a process failure', () => {
     expect(runRealioCheck('/fixture', [], () => ({ status: 1, stderr: 'unexpected error' }))).toBe(false);
     expect(runRealioCheck('/fixture', [], () => ({ status: null, error: { message: 'failed to start' } }))).toBe(false);

@@ -14,6 +14,13 @@
  * per M3xx is that the *next* heavy suite lands in the right lane by default,
  * not perfect classification of every file that exists today.
  *
+ * A companion walk also fails on test-pattern files under test/ that NO
+ * lane collects at all (*.test.tsx, *.test.jsx, *.spec.*, ...): the vitest
+ * projects take only .test.ts files under test/ and the manifests are
+ * .test.ts paths, while node:test suites are *.test.mjs — anything else is
+ * dead coverage that still costs a typecheck (see uncollectedTestFiles in
+ * scripts/realio-lane-inventory.mjs).
+ *
  * Run via `npm run lint:realio-lane` (wired into `npm run lint`).
  */
 import { readFileSync, readdirSync } from 'node:fs';
@@ -25,7 +32,7 @@ import { fileURLToPath } from 'node:url';
 import { REAL_IO_TEST_FILES } from '../test/config/realio-lane-membership.mjs';
 import { SERIAL_CPU_TEST_FILES } from '../test/config/serial-cpu-lane-membership.mjs';
 import { KNOWN_FAST_SPAWN_FILES } from './realio-lane-known-fast-spawns.mjs';
-import { canonicalTestPath, realIoLaneInventory } from './realio-lane-inventory.mjs';
+import { canonicalTestPath, realIoLaneInventory, uncollectedTestFiles } from './realio-lane-inventory.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(here, '..');
@@ -72,12 +79,31 @@ function findTestFiles(dir) {
   return out;
 }
 
+// Orphan scan: every file under test/ whose name looks like a vitest or
+// node:test suite, so uncollectedTestFiles can keep only the ones no lane
+// claims. test/fixtures/ is skipped — fixture payloads are data (a fixture
+// repo may legitimately carry foreign test files), not suites.
+function findTestPatternFiles(dir) {
+  const out = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) {
+      if (dir === testDir && entry.name === 'fixtures') continue;
+      out.push(...findTestPatternFiles(full));
+    } else if (entry.isFile() && /\.(?:test|spec)\.[cm]?[jt]sx?$/.test(entry.name)) {
+      out.push(full);
+    }
+  }
+  return out;
+}
+
 function relPath(absPath) {
   return canonicalTestPath(`test/${absPath.slice(testDir.length + 1)}`);
 }
 
 const files = findTestFiles(testDir);
 const inventory = realIoLaneInventory(REAL_IO_TEST_FILES, files.map(relPath), SERIAL_CPU_TEST_FILES);
+const orphans = uncollectedTestFiles(findTestPatternFiles(testDir).map(relPath));
 const missing = [];
 const softSignals = [];
 
@@ -150,7 +176,18 @@ if (inventory.overlap.length > 0) {
   for (const file of inventory.overlap) console.error(`  ${file}`);
 }
 
-if (missing.length > 0 || unrecognizedAllowlistEntries.size > 0 || inventory.stale.length > 0 || inventory.overlap.length > 0) {
+if (orphans.length > 0) {
+  console.error('\n[check-realio-lane-membership] test files no vitest or node:test lane collects:');
+  console.error('under test/, only *.test.ts (vitest lanes and manifests) and *.test.mjs');
+  console.error('(node:test suites, including the opt-in test/contracts/ lane) run. These');
+  console.error('match a test pattern but are collected by nothing — dead coverage:\n');
+  for (const file of orphans) console.error(`  ${file}`);
+  console.error('\nMove web-UI suites under src/web-ui/ or desktop/ (vitest.config.web.ts),');
+  console.error('name backend vitest suites *.test.ts and node:test suites *.test.mjs — or');
+  console.error('delete files that only duplicate a suite a lane already runs.\n');
+}
+
+if (missing.length > 0 || unrecognizedAllowlistEntries.size > 0 || inventory.stale.length > 0 || inventory.overlap.length > 0 || orphans.length > 0) {
   process.exitCode = 1;
 } else {
   console.log(`[check-realio-lane-membership] ok — ${inventory.realIoCount} real-io files, ${inventory.serialCpuCount} serial-cpu files, ${inventory.unitCount} unit files, no unclassified real-io markers found.`);

@@ -204,7 +204,10 @@ The same step's two trailing guards get the same per-file treatment.
 `[check-realio-lane-membership]` section headers followed by bare
 test paths: unclassified real-io markers under a missing-members
 header (each with its reason line), stale lane-manifest or
-measured-fast-allowlist entries, and real-I/O/serial-CPU overlaps.
+measured-fast-allowlist entries, real-I/O/serial-CPU overlaps, and
+test-pattern files under `test/` no lane collects (`*.test.tsx`,
+`*.spec.*` and other extensions outside the `*.test.ts` vitest lanes
+and the `*.test.mjs` node:test lane — dead coverage).
 Each named path groups under `<file> > (realio-lane)`; the
 soft-signal advisory section prints the same path shape but never
 fails the step and stays unparsed, as do the ok line, non-test paths

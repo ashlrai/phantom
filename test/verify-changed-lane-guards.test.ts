@@ -10,6 +10,14 @@ describe('selectChangedFiles lane guard coverage', () => {
       'test/nested/dir/suite.test.ts',
       'test/fixtures/payload.test.ts',
       'test/gone.test.ts',
+      // Test-pattern files no lane collects (*.test.tsx, *.spec.*, ...)
+      // are the guard's orphan class: adding or renaming one moves its
+      // verdict, so they select the check too.
+      'test/x.test.tsx',
+      'test/x.test.mts',
+      'test/x.test.jsx',
+      'test/x.test.mjs',
+      'test/x.spec.ts',
     ]) {
       // A deleted path is absent from existingPaths but still selects the
       // guard: removing a member file can stale the lane manifest.
@@ -35,9 +43,8 @@ describe('selectChangedFiles lane guard coverage', () => {
       'docs/guide.md',
       'test/helper.ts',
       'test/fixtures/data.json',
-      'test/x.test.tsx',
-      'test/x.test.mts',
-      'test/x.test.jsx',
+      'test/x.test.py',
+      'test/x.helper.test-helper.ts',
       'src/web-ui/x.test.ts',
       'contest/x.test.ts',
       'latest/test/x.test.ts',
