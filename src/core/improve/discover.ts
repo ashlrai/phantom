@@ -3211,6 +3211,29 @@
  *     window, truncated tails are stated as lower bounds, and items
  *     emit only for the fleet's own repository since the ledger
  *     describes this install's host and carries no repo column;
+ *   - the drive.nodes registry state's capacity pressure, stranded
+ *     jobs and serve failures: the nodes.json document
+ *     LocalNodesStore (src/core/drive/nodes/local-store.ts) rewrites
+ *     atomically on every DriveNodes transaction — node sessions,
+ *     leader lease, pool witness fields and the jobs[] records that
+ *     are never removed — whose only readers were operator surfaces
+ *     (`phm node` commands, the pool worker's own transactions), so a
+ *     registry growing monotonically toward the store's own 16 MiB
+ *     bound (past which every pool verb throws), routable jobs
+ *     planRoutes answers nodeId null for, and a document that fails
+ *     the store's own parseState contract never became work
+ *     (nodeStateBacklogItems below). The feed stats the file first —
+ *     an oversized file short-circuits to the capacity item without
+ *     a parse the store itself would refuse — then reads it once
+ *     through readStableRegularFile under the writer's bound and
+ *     judges validity with parseState; capacity emits at the warn
+ *     band or past the bound, unroutable emits at three stranded
+ *     jobs or one past the starvation bar with the router's own fix
+ *     verdicts quoted, corrupt emits on any non-transient serve
+ *     failure, a missing store or torn read stays quiet, items
+ *     assert present-tense state since the document is a snapshot
+ *     not a journal, and only the fleet's own repository inherits
+ *     them since the registry describes this install's node pool;
  *   - the restocker's pick-time park ledger: the
  *     queue/restock-precheck-parked.json document the pinned
  *     restocker (contrib/mac/restock.py) rewrites each non-dry pass —
@@ -3753,6 +3776,7 @@ import { outcomeLedgerBacklogItems } from './outcome-ledger-backlog.js';
 import { resetReleaseBacklogItems } from './reset-release-backlog.js';
 import { nodesOffloadBacklogItems } from './nodes-offload-backlog.js';
 import { nodeBridgeBacklogItems } from './node-bridge-backlog.js';
+import { nodeStateBacklogItems } from './node-state-backlog.js';
 import { sessionFailoverBacklogItems } from './session-failover-backlog.js';
 import { commsRunBacklogItems } from './comms-run-backlog.js';
 import { banditOutcomeBacklogItems } from './bandit-outcome-backlog.js';
@@ -6742,6 +6766,31 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // lower bounds, and only the fleet's own repository inherits the
   // items since the journal carries no repo column.
   await feed('nodeBridgeBacklogItems', () => nodeBridgeBacklogItems({ repo }));
+
+  // Drive.nodes registry state (<ashlrHome>/nodes/nodes.json — the
+  // drive.nodes.v1 document LocalNodesStore rewrites on every
+  // DriveNodes transaction): job records are never removed, so the
+  // file grows monotonically toward the store's own 16 MiB bound
+  // past which every pool verb throws; and planRoutes' nodeId-null
+  // verdicts name routable jobs no live node can execute — evidence
+  // no jobs.jsonl-centric feed can see because node-pool traffic
+  // rides the pool protocol (nodeStateBacklogItems below). Until now
+  // the store's only readers were operator surfaces — `phm node`
+  // status/plan/pull commands and the pool worker's own transactions
+  // — each answering what the registry says now, never whether it is
+  // growing toward its bound, stranding jobs or failing to parse. The
+  // feed reads the file stat-first then once through
+  // readStableRegularFile under the writer's bound, judges validity
+  // with the store's own parseState contract, emits a capacity item
+  // at the warn band or past the bound, an unroutable item at three
+  // stranded jobs or one past the starvation bar, and a corrupt item
+  // on any non-transient serve failure; a missing store, torn read or
+  // foreign repository stays quiet, counts quote current state only
+  // (snapshot semantics, ages from recorded stamps, pre-enqueuedAt
+  // jobs report unknown never zero), and only the fleet's own
+  // repository inherits the items since the registry describes this
+  // install's node pool.
+  await feed('nodeStateBacklogItems', () => nodeStateBacklogItems({ repo }));
 
   // Session-failover advisory journals (metrics/jobs.jsonl and
   // metrics/work-market.jsonl under the runs dir): the
