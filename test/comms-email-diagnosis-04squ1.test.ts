@@ -5,6 +5,8 @@ import { join } from 'node:path';
 import { diagnoseEmailDrop, type EmailDiagnosis } from '../src/core/comms/email-diagnosis.js';
 import { EMAIL_DROP_CONFIG_FILE, writeEmailDropConfig, type EmailDropConfig } from '../src/core/comms/email-drop-config.js';
 import { cmdCommsDiagnose } from '../src/cli/comms-diagnose.js';
+import type { OwnerCommsStatus } from '../src/core/comms/owner-thread.js';
+import { OWNER_THREAD_CLAIM_KEY, OWNER_THREAD_ID } from '../src/core/comms/leader-mailbox.js';
 
 let root: string;
 let oldHome: string | undefined;
@@ -275,5 +277,76 @@ describe('cmdCommsDiagnose email leg', () => {
     expect(result.checks.every((entry: { state: string }) => entry.state === 'ok' || entry.state === 'unsupported')).toBe(true);
     expect(result.email.replies).toBe('send-enabled');
     expect(errors).toEqual([]);
+  });
+});
+
+describe('cmdCommsDiagnose owner-thread leg', () => {
+  const ownerStatus = (over: Partial<OwnerCommsStatus> = {}): OwnerCommsStatus => ({
+    schema: 'comms.owner-thread.status.v1',
+    claimKey: OWNER_THREAD_CLAIM_KEY,
+    threadId: OWNER_THREAD_ID,
+    kill: false, paused: false,
+    messages: 0, awaitingReply: 0, undeliveredReplies: 0, pendingMirrors: 0,
+    adapters: [], replyGap: [],
+    ...over,
+  });
+  const ownerCheck = (result: { checks: { id: string; state: string; reason: string }[] }) =>
+    result.checks.find((entry) => entry.id === 'owner-thread');
+
+  it('reports a clear thread as ok with its counts in the json evidence', async () => {
+    const code = await cmdCommsDiagnose(true, {
+      runsDir,
+      ownerStatus: () => ownerStatus({ messages: 4, awaitingReply: 0, undeliveredReplies: 0, pendingMirrors: 0 }),
+    });
+    expect(code).toBe(1); // other legs still block on this bare fixture home
+    const result = JSON.parse(logs[0]!);
+    expect(ownerCheck(result)).toMatchObject({ state: 'ok', reason: 'owner-thread-clear' });
+    expect(result.ownerThread).toEqual({
+      availability: 'ok', awaitingReply: 0, undeliveredReplies: 0, pendingMirrors: 0, halted: false,
+    });
+    // The leg sits between the email checks and the always-last delivery check.
+    const ids = result.checks.map((entry: { id: string }) => entry.id);
+    expect(ids.indexOf('owner-thread')).toBeGreaterThan(ids.indexOf('local-receiver'));
+    expect(ids.at(-1)).toBe('delivery');
+  });
+
+  it('blocks on owner messages awaiting a reply and surfaces the count', async () => {
+    await cmdCommsDiagnose(true, {
+      runsDir,
+      ownerStatus: () => ownerStatus({ messages: 9, awaitingReply: 2, undeliveredReplies: 1, pendingMirrors: 3 }),
+    });
+    const result = JSON.parse(logs[0]!);
+    expect(ownerCheck(result)).toMatchObject({ state: 'blocked', reason: 'owner-messages-awaiting-reply' });
+    expect(result.ownerThread).toMatchObject({ availability: 'ok', awaitingReply: 2, undeliveredReplies: 1, pendingMirrors: 3 });
+  });
+
+  it('blocks on undelivered replies, mirror debt, halt and pause in that evidence order', async () => {
+    await cmdCommsDiagnose(true, { runsDir, ownerStatus: () => ownerStatus({ messages: 3, undeliveredReplies: 1 }) });
+    expect(ownerCheck(JSON.parse(logs[0]!))).toMatchObject({ state: 'blocked', reason: 'owner-replies-undelivered' });
+    await cmdCommsDiagnose(true, { runsDir, ownerStatus: () => ownerStatus({ messages: 3, pendingMirrors: 2 }) });
+    expect(ownerCheck(JSON.parse(logs[1]!))).toMatchObject({ state: 'blocked', reason: 'owner-mirror-debt' });
+    await cmdCommsDiagnose(true, { runsDir, ownerStatus: () => ownerStatus({ messages: 3, paused: true }) });
+    expect(ownerCheck(JSON.parse(logs[2]!))).toMatchObject({ state: 'blocked', reason: 'comms-paused' });
+    await cmdCommsDiagnose(true, { runsDir, ownerStatus: () => ownerStatus({ messages: 3, kill: true, paused: true }) });
+    const killed = JSON.parse(logs[3]!);
+    expect(ownerCheck(killed)).toMatchObject({ state: 'blocked', reason: 'kill-switch-halted' });
+    expect(killed.ownerThread.halted).toBe(true);
+  });
+
+  it('reports an unreadable thread or a throwing reader as unavailable, never a fabricated zero', async () => {
+    await cmdCommsDiagnose(true, {
+      runsDir,
+      ownerStatus: () => ownerStatus({ messages: null, awaitingReply: null, undeliveredReplies: null, pendingMirrors: null }),
+    });
+    const unreadable = JSON.parse(logs[0]!);
+    expect(ownerCheck(unreadable)).toMatchObject({ state: 'unavailable', reason: 'owner-thread-unreadable' });
+    expect(unreadable.ownerThread).toEqual({
+      availability: 'unavailable', awaitingReply: null, undeliveredReplies: null, pendingMirrors: null, halted: false,
+    });
+    await cmdCommsDiagnose(true, { runsDir, ownerStatus: () => { throw new Error('status exploded'); } });
+    const thrown = JSON.parse(logs[1]!);
+    expect(ownerCheck(thrown)).toMatchObject({ state: 'unavailable', reason: 'owner-thread-unreadable' });
+    expect(thrown.ownerThread).toBeNull();
+    expect(logs.join('\n')).not.toContain('status exploded');
   });
 });
