@@ -445,6 +445,7 @@ are refused. Spending stays with each member; nothing here changes billing.
   largest share any machine committed — they never add up. A red pool gets none, and a
   lane with no telemetry is planned with a conservative 25 points of headroom.
   Leftover work is returned in `unassigned` with a reason naming the blocker:
+  no lanes declared in org.toml when no member contributes a lane at all,
   no opted-in contribution on the job's lane, no implementer agent declared on
   the covering lanes (`phm org init` writes none unless `--agent` names them —
   add `agents` entries to org.toml), or no contributed budget left. Text output also lists each held lane
