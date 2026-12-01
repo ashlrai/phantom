@@ -803,6 +803,54 @@ describe('phm comms-agent', () => {
     expect(await ids('deploy key')).toEqual(['secret-1']);
   });
 
+  it('inbox --from keeps only the named sender under the same exact rule drafts --to applies', async () => {
+    const runsDir = temp();
+    await writeInbox(runsDir, [
+      { id: 'm-1', transport: 'email', from: 'ada@example.com', subject: 'First', body: 'alpha' },
+      { id: 'm-2', transport: 'email', from: 'ada@example.com', subject: 'Second', body: 'beta' },
+      { id: 'm-3', transport: 'imessage', from: 'bob@example.com', subject: 'Third', body: 'gamma' },
+      { id: 'm-4', transport: 'email', from: '  ada@example.com  ', subject: 'Padded', body: 'delta' },
+      { id: 'm-5', transport: 'email', from: '', subject: 'No sender', body: 'epsilon' },
+    ]);
+    const ids = async (args: string[]): Promise<{ pending: number; matched: number; truncated: boolean; ids: string[] }> => {
+      const out = capture();
+      expect(await cmdCommsAgent([...args, '--dir', runsDir, '--json'])).toBe(0);
+      const parsed = JSON.parse(out.lines.at(-1) ?? '{}') as {
+        pending: number; matched: number; truncated: boolean; messages: Array<{ id: string }>;
+      };
+      out.restore();
+      return { pending: parsed.pending, matched: parsed.matched, truncated: parsed.truncated, ids: parsed.messages.map(row => row.id) };
+    };
+    // --from is the sender-identity dimension drafts --to already keeps on
+    // the recipient side: strict equality on the trimmed from, so a feeder
+    // that padded its sender still names the identity classification sees.
+    expect(await ids(['inbox', '--from', 'ada@example.com'])).toEqual({ pending: 5, matched: 3, truncated: false, ids: ['m-1', 'm-2', 'm-4'] });
+    expect(await ids(['inbox', '--from', '  bob@example.com  '])).toEqual({ pending: 5, matched: 1, truncated: false, ids: ['m-3'] });
+    // Never a case-folded or substring match — --contains answers that.
+    expect(await ids(['inbox', '--from', 'ADA@example.com'])).toEqual({ pending: 5, matched: 0, truncated: false, ids: [] });
+    expect(await ids(['inbox', '--from', 'ada'])).toEqual({ pending: 5, matched: 0, truncated: false, ids: [] });
+    expect(await ids(['inbox', '--from', 'example.com'])).toEqual({ pending: 5, matched: 0, truncated: false, ids: [] });
+    // The empty-sender message proves no identity, so it never matches; a
+    // sender nobody wrote answers an honest empty page, not an error.
+    expect(await ids(['inbox', '--from', 'nobody@example.com'])).toEqual({ pending: 5, matched: 0, truncated: false, ids: [] });
+    // It composes with every other inbox dimension like each does.
+    expect(await ids(['inbox', '--from', 'bob@example.com', '--transport', 'imessage'])).toEqual({ pending: 5, matched: 1, truncated: false, ids: ['m-3'] });
+    expect(await ids(['inbox', '--from', 'ada@example.com', '--transport', 'imessage'])).toEqual({ pending: 5, matched: 0, truncated: false, ids: [] });
+    expect(await ids(['inbox', '--from', 'ada@example.com', '--class', 'person'])).toEqual({ pending: 5, matched: 3, truncated: false, ids: ['m-1', 'm-2', 'm-4'] });
+    expect(await ids(['inbox', '--from', 'ada@example.com', '--contains', 'beta'])).toEqual({ pending: 5, matched: 1, truncated: false, ids: ['m-2'] });
+    expect(await ids(['inbox', '--from', 'ada@example.com', '--limit', '2'])).toEqual({ pending: 5, matched: 3, truncated: true, ids: ['m-1', 'm-2'] });
+    // --from is inbox-only like --class: drafts keeps the recipient --to
+    // instead, and status/run/intake take no read filters at all.
+    expect(await cmdCommsAgent(['drafts', '--from', 'ada@example.com', '--dir', runsDir, '--json'])).toBe(2);
+    expect(await cmdCommsAgent(['status', '--from', 'ada@example.com', '--dir', runsDir, '--json'])).toBe(2);
+    expect(await cmdCommsAgent(['run', '--from', 'ada@example.com', '--dir', runsDir, '--json'])).toBe(2);
+    expect(await cmdCommsAgent(['intake', '--file', '-', '--from', 'ada@example.com', '--dir', runsDir, '--json'])).toBe(2);
+    expect(await cmdCommsAgent(['inbox', '--from', '   ', '--dir', runsDir, '--json'])).toBe(2);
+    expect(await cmdCommsAgent(['inbox', '--from', 'x'.repeat(257), '--dir', runsDir, '--json'])).toBe(2);
+    // The stored from bound is 256 characters, so that ceiling still reads.
+    expect(await ids(['inbox', '--from', 'x'.repeat(256)])).toEqual({ pending: 5, matched: 0, truncated: false, ids: [] });
+  });
+
   it('inbox --since/--before window the feeder receivedAt stamp and report it per row', async () => {
     const runsDir = temp();
     await writeInbox(runsDir, [
@@ -1022,6 +1070,24 @@ describe('phm comms-agent', () => {
       expect(byIdParsed.pending).toBe(3);
       expect(byIdParsed.matched).toBe(1);
       expect(byIdParsed.messages.map(row => row.id)).toEqual(['i-person']);
+
+      // from keeps only the named sender — the same exact-match rule the
+      // CLI's --from applies: strict equality on the trimmed sender, never
+      // a case-folded or substring match, pending depth unfiltered.
+      const byFrom = await callNativeTool('ashlr_comms_agent_inbox', { from: 'ada@example.com' });
+      expect(byFrom.isError).toBeUndefined();
+      const fromParsed = JSON.parse(text(byFrom)) as { pending: number; matched: number; messages: Array<{ id: string }> };
+      expect(fromParsed.pending).toBe(3);
+      expect(fromParsed.matched).toBe(1);
+      expect(fromParsed.messages.map(row => row.id)).toEqual(['i-person']);
+      const fromImessage = await callNativeTool('ashlr_comms_agent_inbox', { from: '+15550001111' });
+      expect((JSON.parse(text(fromImessage)) as { messages: Array<{ id: string }> }).messages.map(row => row.id)).toEqual(['i-unstamped']);
+      const fromSubstring = await callNativeTool('ashlr_comms_agent_inbox', { from: 'ada' });
+      expect(fromSubstring.isError).toBeUndefined();
+      expect((JSON.parse(text(fromSubstring)) as { matched: number }).matched).toBe(0);
+      expect((await callNativeTool('ashlr_comms_agent_inbox', { from: '' })).isError).toBe(true);
+      expect((await callNativeTool('ashlr_comms_agent_inbox', { from: '   ' })).isError).toBe(true);
+      expect((await callNativeTool('ashlr_comms_agent_inbox', { from: 'x'.repeat(257) })).isError).toBe(true);
 
       expect((await callNativeTool('ashlr_comms_agent_inbox', { class: 'bogus' })).isError).toBe(true);
       expect((await callNativeTool('ashlr_comms_agent_inbox', { id: '' })).isError).toBe(true);

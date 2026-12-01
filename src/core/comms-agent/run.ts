@@ -654,12 +654,26 @@ export interface CommsInboxMessage {
   excerpt: string;
 }
 
+/** Longest `--from` sender the inbox read accepts — the stored `from`
+ * field's own bound in the inbox document parser, the same 256-character
+ * ceiling `--to` keeps on a draft's recipient. */
+export const COMMS_INBOX_FROM_MAX = 256;
+
 export interface CommsInboxFilter {
   /** Narrow to one transport (`email`, `imessage`, `linkedin`, `bus`,
    * `slack`, `telegram`, `handoff`). */
   transport?: CommsTransport;
   /** Keep only messages triage files under this class. */
   class?: MailClass;
+  /** Keep only messages whose sender strictly equals this value — the
+   * same trimmed `from` identity `classifyMessage` consults for the
+   * owner/person split, matched exactly like drafts' `to` recipient:
+   * never a case-folded or substring match, so `--from` and `--contains`
+   * answer different questions. The stored row's `from` is compared after
+   * trimming — the canonical form classification already uses — so a
+   * feeder that padded its sender still matches the identity it names,
+   * and a message with an empty sender never matches a non-empty `from`. */
+  from?: string;
   /** Keep only the message whose id strictly equals this value — the same
    * exact-id match `drafts --id` and every bus read's `--id` apply, so an
    * agent holding a cited message id (a run's `summaries`, an owner
@@ -756,12 +770,14 @@ export async function commsInbox(
   const owners = approvals?.owners ?? [];
   const { messages } = await readInbox(runsDir);
   const needle = commsContainsNeedle(filter.contains);
+  const from = filter.from?.trim();
   const hasWindow = filter.since !== undefined || filter.before !== undefined;
   const matched = messages
     .map(message => ({ message, mailClass: classifyMessage(message, owners) }))
     .filter(({ message, mailClass }) => {
       if (filter.transport !== undefined && message.transport !== filter.transport) return false;
       if (filter.class !== undefined && mailClass !== filter.class) return false;
+      if (from !== undefined && from !== '' && message.from.trim() !== from) return false;
       if (filter.id !== undefined && message.id !== filter.id) return false;
       if (needle !== undefined && !commsInboxContainsMatch(message, needle)) return false;
       if (hasWindow) {

@@ -1755,10 +1755,11 @@ const TOOLS: NativeToolImpl[] = [
   },
   {
     name: 'ashlr_comms_agent_inbox',
-    description: 'List pending Comms inbox messages awaiting triage — the `phm comms-agent inbox` read; status counts them, run mutates the store. Rows carry id, transport, sender, subject, triage class, labels, the feeder\'s receivedAt stamp (null when absent or unparseable — unknown, never invented) and a scrubbed excerpt. transport, class, id, contains, since, before and limit narrow the page — id keeps only the message whose id strictly equals the value, so a cited message id re-resolves in one read; since/before window the receivedAt stamp in one [since, before) window and a message with no parseable stamp proves no membership, staying out rather than being guessed in; pending keeps store depth, matched the filtered total, truncated marks a clipped page. standingApprovals reports the owner-file trust verdict the class field was computed under — accepted false or null means owner-vs-person is unproven, never "no owner mail". Read-only: writes nothing, sends nothing, drafts nothing.',
+    description: 'List pending Comms inbox messages awaiting triage — the `phm comms-agent inbox` read; status counts them, run mutates the store. Rows carry id, transport, sender, subject, triage class, labels, the feeder\'s receivedAt stamp (null when absent or unparseable — unknown, never invented) and a scrubbed excerpt. transport, class, from, id, contains, since, before and limit narrow the page — from keeps only messages whose sender strictly equals the value, the same trimmed sender identity classification consults and the same exact-match rule drafts\' to recipient applies, never a case-folded or substring match; id keeps only the message whose id strictly equals the value, so a cited message id re-resolves in one read; since/before window the receivedAt stamp in one [since, before) window and a message with no parseable stamp proves no membership, staying out rather than being guessed in; pending keeps store depth, matched the filtered total, truncated marks a clipped page. standingApprovals reports the owner-file trust verdict the class field was computed under — accepted false or null means owner-vs-person is unproven, never "no owner mail". Read-only: writes nothing, sends nothing, drafts nothing.',
     inputSchema: { type: 'object', properties: {
       transport: { type: 'string' },
       class: { type: 'string', enum: ['owner', 'person', 'bulk', 'bot', 'unknown'] },
+      from: { type: 'string', description: 'Keep only messages whose sender strictly equals this value — the same trimmed sender identity classification consults; never a case-folded or substring match.' },
       id: { type: 'string', description: 'Keep only the message whose id strictly equals this value.' },
       contains: { type: 'string' },
       since: { type: 'string', description: 'Keep messages whose feeder-recorded receivedAt stamp parses at or after the cutoff: 15m, 2h, 1d, epoch ms or an ISO time — the same grammar `phm comms-agent inbox --since` takes; a message with no parseable stamp never matches.' },
@@ -1767,7 +1768,7 @@ const TOOLS: NativeToolImpl[] = [
     }, additionalProperties: false },
     safety: 'read',
     handler: async args => {
-      const { commsInbox, COMMS_DRAFTS_CONTAINS_MAX, COMMS_DRAFTS_LIMIT_MAX } = await import('./comms-agent/run.js');
+      const { commsInbox, COMMS_DRAFTS_CONTAINS_MAX, COMMS_DRAFTS_LIMIT_MAX, COMMS_INBOX_FROM_MAX } = await import('./comms-agent/run.js');
       const { commsRunsRoot } = await import('./comms-agent/store.js');
       const { isCommsTransport } = await import('./comms-agent/policy.js');
       const { MAIL_CLASSES } = await import('./comms-agent/triage.js');
@@ -1779,6 +1780,10 @@ const TOOLS: NativeToolImpl[] = [
       const mailClass = args.class;
       if (mailClass !== undefined && (typeof mailClass !== 'string' || !(MAIL_CLASSES as readonly string[]).includes(mailClass))) {
         throw new Error(`class must be one of: ${MAIL_CLASSES.join(', ')}.`);
+      }
+      const from = args.from;
+      if (from !== undefined && (typeof from !== 'string' || from.trim() === '' || from.length > COMMS_INBOX_FROM_MAX)) {
+        throw new Error(`from must be a non-empty sender of at most ${COMMS_INBOX_FROM_MAX} characters.`);
       }
       const id = args.id;
       if (id !== undefined && (typeof id !== 'string' || id.trim() === '' || id.length > 128)) {
@@ -1795,6 +1800,7 @@ const TOOLS: NativeToolImpl[] = [
       const filter: CommsInboxFilter = {};
       if (transport !== undefined) filter.transport = transport as CommsTransport;
       if (mailClass !== undefined) filter.class = mailClass as MailClass;
+      if (from !== undefined) filter.from = from.trim();
       if (id !== undefined) filter.id = id.trim();
       if (contains !== undefined) filter.contains = contains;
       if (limit !== undefined) filter.limit = limit;
