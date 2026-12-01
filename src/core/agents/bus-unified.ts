@@ -38,6 +38,7 @@ import { BUS_V2_TEXT_MAX, WORK_RESULT_OUTCOMES, busBodyKind, busBodyResultOutcom
   noteBodySchema, wakeBodySchema, workPostBodySchema, workStatusBodySchema,
   type Participant, type WorkJob, type WorkResultOutcome } from './bus-v2-schema.js';
 import { readBusWorkFeed, runtimeProvider, type BusWorkFeedJob, type BusWorkFeedReadResult } from './bus-work-feed-read.js';
+import { busDeadLetterBodySummary } from './bus-dead-letter.js';
 import {
   AGENT_ADDRESS_PREFIX, agentChannelNameSchema, agentLabels, agentRefAddressMatcher, findAgentChannel, readAgentRegistry,
   RESERVED_PREFIXES, resolveAgent, type AgentIdentity, type AgentIdentityKeyFor, type AgentRegistry,
@@ -800,6 +801,13 @@ function summarizeBusBody(body: unknown, depth: number): string | null {
   };
   let kind = str('kind');
   if (kind === null) {
+    // A transport dead-letter letter is a kindless protocol status whose
+    // payload carries the delivery-failure report; the letter's own facts
+    // summarize it — never the generic 'protocol status' its kind would
+    // lend, and never the original parties or id, which keep their own
+    // fields and filters like every bus read's contains haystack.
+    const deadLetter = busDeadLetterBodySummary(body);
+    if (deadLetter !== null) return deadLetter;
     // Bus-transport v1 bodies carry protocol.kind with no top-level kind; the
     // payload stays opaque (it can be large), only its printable ref is read.
     const proto = record['protocol'];

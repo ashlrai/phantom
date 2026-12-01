@@ -106,3 +106,23 @@ export function busDeadLetterContainsText(report: BusDeadLetterReport | null): s
     report.payloadDropped ? 'payload dropped' : null,
   ].filter((part): part is string => part !== null).join(' · ');
 }
+
+/**
+ * The one-line summary every shared bus read renders for a dead-letter
+ * letter body — the letter's own recorded facts (reason, attempt count,
+ * original kind and the dropped-payload flag), scrubbed and clipped like
+ * `busDeadLetterSummary`. The original parties and envelope id stay out
+ * for the same reason `busDeadLetterContainsText` keeps them out of the
+ * `--contains` haystack: routing labels and wire ids have their own
+ * fields and filters on the dead-letter reads, and every other bus
+ * summary leaves them out too — a `busBodySummary` match must never
+ * disagree with what `--from`/`--to`/`--id` decide. Answers null when the
+ * body carries no dead-letter report, so the caller's protocol and
+ * notice summaries still apply; a letter whose report fields are all
+ * absent still reads `dead letter`, never an empty line.
+ */
+export function busDeadLetterBodySummary(body: unknown): string | null {
+  const report = busDeadLetterReport(body);
+  if (report === null) return null;
+  return clipField(busDeadLetterContainsText(report), DEAD_LETTER_SUMMARY_MAX);
+}
