@@ -92,7 +92,10 @@ class ProfileIntegrationTests(unittest.TestCase):
         bindir = self.home / "bin"
         bindir.mkdir()
         self.env = {**os.environ, "HOME": str(self.home), "TMPDIR": str(self.home),
-                    "PATH": str(bindir), "TEST_SYSTEM": "Darwin"}
+                    "PATH": str(bindir), "TEST_SYSTEM": "Darwin",
+                    # Absolute detect paths (/Applications/*.app) resolve under
+                    # this root, so the suite never reads the real machine.
+                    "FLEET_PROFILE_ROOT": str(self.home)}
         (bindir / "python3").symlink_to(sys.executable)
         for tool in ("brew", "npm", "ssh", "devin", "gh", "claude", "codex", "agy", "cursor-agent",
                      "winget", "apt-get", "pipx", "ollama", "osascript", "open"):
@@ -131,6 +134,15 @@ class ProfileIntegrationTests(unittest.TestCase):
         self.assertEqual(report["login:devin"], {"one": "logged-in", "two": "logged-in"})
         self.assertEqual(report["login:agy"], {"one": "login-needed", "two": "login-needed"})
         self.assertFalse(list(self.home.glob("fleet-gui-*")))
+
+    def test_absolute_detect_paths_resolve_under_fleet_profile_root(self):
+        # /Applications/*.app detect paths must see the fixture root, never the
+        # real machine: an app dir created there reads in-sync, absent ones missing.
+        app = self.home / "Applications" / "Docker.app"
+        app.mkdir(parents=True)
+        items = self.profile()["items"]
+        self.assertEqual(items["entry:docker-desktop"], "in-sync")
+        self.assertEqual(items["entry:cursor-desktop"], "missing")
 
     def test_apply_merges_and_backs_up_only_settings(self):
         before = {path: path.read_bytes() for path in (self.claude, self.codex)}

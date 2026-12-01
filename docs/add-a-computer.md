@@ -377,6 +377,19 @@ advertised at join — enqueue without it and any live node in the scope can
 take the job. Jobs carry secret names only; each node resolves them from its
 own custody, so no credential ever travels with the work.
 
+## The open contributor fleet (planned)
+
+`phm node contributor` is the planned enrollment surface for the public,
+open compute fleet: outside machines would join a public-only scope under
+a short-lived, revocable grant — public jobs only, no credentials pooled,
+no merge ability. No broker is deployed yet, so the command prints the
+plan (`--json` emits it as one object), `join` exits 1 naming the paths
+that work today — this document's local node, a fork pull request and the
+team pool by invitation — and `status`/`leave` answer truthfully
+(`enrolled:false`, `left:false`) so scripts never mistake the stub for a
+live enrollment. The
+[node router guide](NODE-ROUTER.md) has the contract.
+
 ## Leave
 
 ```sh

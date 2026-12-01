@@ -261,12 +261,17 @@ def installer_for(entry, os_name):
 
 def detected(entry):
     key, values = next(iter(entry["detect"].items()))
+    # FLEET_PROFILE_ROOT re-roots literal absolute detect paths so hermetic
+    # runs (the fleet/tests suite) never read the real /Applications or
+    # system directories; unset in production, where paths resolve normally.
+    fs_root = os.environ.get("FLEET_PROFILE_ROOT") or None
     for value in [values] if isinstance(values, str) else values:
         if key == "command":
             if shutil.which(value, path=os.environ.get("PATH", os.defpath)):
                 return True
         else:
-            path = Path(os.path.expandvars(value)).expanduser()
+            raw = fs_root + value if fs_root and value.startswith("/") else value
+            path = Path(os.path.expandvars(raw)).expanduser()
             if path.is_absolute() and path.exists():
                 return True
     return False
