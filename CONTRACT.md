@@ -5677,6 +5677,16 @@ source emits several kinds (the `bus` source's
 split) — and
 ANDs with every other view dimension while the per-source `pending`
 reports stay the unfiltered store truth;
+`UnifiedInboxFilter.channel` (`comms inbox --channel`, the
+`?channel=` query parameter and `fleet_comms_inbox`'s `channel`, all
+validated by `agentChannelNameSchema`) keeps only items whose `channels`
+citation set names that bus channel — a bus or mailbox envelope's `to`
+under the `group:<name>:*` room prefix (a dead letter cites its ORIGINAL
+recipient, never the sink), a handoff or forum-mention envelope's `to`, a
+feed job's announcement address, a wake hint's addressee or a
+conversation member message's recipient — the same strict channel-name
+grammar and raw `group:<name>:` prefix namespace every bus read's
+`--channel` shares, an item naming no bus channel never matching;
 and
 `jobAnnotationFromFeed(feed, jobId)` maps one already-read
 `BusWorkFeedReadResult` to the `BusEnvelopeLookupJob` every citing read
@@ -5815,8 +5825,8 @@ shared validation `GET /api/verse/comms/inbox`
 item's computed attention priority, the `[priority]` tag and rank-order
 value, never a bus envelope's `P0..P3` band), `blocking` (`true`/`false`),
 `id`, `job`, `since`,
-`before`
-and `contains`, each at most once — `id` (`UnifiedInboxFilter.id`,
+`before`,
+`contains` and `channel`, each at most once — `id` (`UnifiedInboxFilter.id`,
 `comms inbox --id`, `isUnifiedInboxItemId` bounded by
 `UNIFIED_INBOX_ID_MAX`) keeps only the item whose stable `<source>:<ref>`
 id strictly equals the value — the same exact-id match every bus read's

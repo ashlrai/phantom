@@ -263,7 +263,7 @@ digests. Actual adapters still enforce owner verification, KILL, pause and send 
 
 ## Unified inbox
 
-`phm comms inbox [--source <name>] [--kind <name>] [--severity <info|warn|high>] [--priority <now|today|this-week|whenever>] [--blocking|--non-blocking] [--id <item-id>] [--job <id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--limit <1..200>] [--watch [--new-only] [--interval-ms <1000..60000>] [--max-samples <1..10000>]] [--frame <cli>] [--json]`
+`phm comms inbox [--source <name>] [--kind <name>] [--severity <info|warn|high>] [--priority <now|today|this-week|whenever>] [--blocking|--non-blocking] [--id <item-id>] [--job <id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--channel <name>] [--limit <1..200>] [--watch [--new-only] [--interval-ms <1000..60000>] [--max-samples <1..10000>]] [--frame <cli>] [--json]`
 ([`unified-inbox.ts`](../src/core/comms/unified-inbox.ts)) is the read-only
 roll-up of everything still pending, ranked the way Needs-you ranks: severity
 band, then priority, then expiry, then newest. It aggregates local sources
@@ -1059,7 +1059,15 @@ as new or old; and `--contains <text>` only items whose scrubbed `title` or
 `detail` carries the text as a case-insensitive substring with whitespace
 collapsed — the same text the row shows, so a match is always visible in
 the row it selects, while the `act` deep links (commands, never item
-content) stay out of the match. The dimensions AND together, and `--limit
+content) stay out of the match; and `--channel <name>` only items whose
+`channels` citation set names that bus channel — a bus or mailbox
+envelope's `to` (a dead letter cites its ORIGINAL recipient, never the
+sink), a handoff or forum-mention envelope's `to`, a feed job's
+announcement address, a wake hint's addressee or a conversation member
+message's recipient under the `group:<name>:*` room prefix, the same
+strict channel-name grammar and raw room namespace every bus read's
+`--channel` shares (never the owner-thread channel names), an item naming
+no bus channel never matching. The dimensions AND together, and `--limit
 <1..200>` keeps only the first N ranked items of the matched view — the same
 slice `GET /api/verse/comms/inbox` and `fleet_comms_inbox` apply, absent
 means every item the 200-item cap returns. `total`, `omitted` and `items` then
@@ -1097,7 +1105,7 @@ process-local observation, not durable delivery; `--new-only`,
 `GET /api/verse/comms/inbox` —
 the desktop and agent read of the same report — accepts the same dimensions
 as query parameters (`source`, `kind`, `severity`, `priority`, `blocking=true|false`,
-`id`, `job`, `since`, `before`, `contains`, each at most once, plus `limit` 1–200 default
+`id`, `job`, `since`, `before`, `contains`, `channel`, each at most once, plus `limit` 1–200 default
 50), validated by `parseUnifiedInboxQuery` — the same value rules `phm
 comms inbox` and `fleet_comms_inbox` apply — and echoes the applied
 `filter` on the response exactly like

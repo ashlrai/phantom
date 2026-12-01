@@ -47,8 +47,10 @@ describe('fleet comms inbox', () => {
       .toEqual({ limit: 50, filter: { before: 1735689600000 } });
     expect(parseFleetCommsInboxArgs({ contains: 'fake' }))
       .toEqual({ limit: 50, filter: { contains: 'fake' } });
-    expect(parseFleetCommsInboxArgs({ source: 'bus', kind: 'bus-work', severity: 'warn', priority: 'now', blocking: true, id: 'bus:env-1', job: 'J1', since: '2h', before: '1h', contains: 'x', limit: 10 }))
-      .toEqual({ limit: 10, filter: { source: 'bus', kind: 'bus-work', severity: 'warn', priority: 'now', blocking: true, id: 'bus:env-1', job: 'J1', since: expect.any(Number), before: expect.any(Number), contains: 'x' } });
+    expect(parseFleetCommsInboxArgs({ channel: 'eng' }))
+      .toEqual({ limit: 50, filter: { channel: 'eng' } });
+    expect(parseFleetCommsInboxArgs({ source: 'bus', kind: 'bus-work', severity: 'warn', priority: 'now', blocking: true, id: 'bus:env-1', job: 'J1', since: '2h', before: '1h', contains: 'x', channel: 'eng', limit: 10 }))
+      .toEqual({ limit: 10, filter: { source: 'bus', kind: 'bus-work', severity: 'warn', priority: 'now', blocking: true, id: 'bus:env-1', job: 'J1', since: expect.any(Number), before: expect.any(Number), contains: 'x', channel: 'eng' } });
   });
 
   it('rejects malformed filter values', () => {
@@ -64,6 +66,8 @@ describe('fleet comms inbox', () => {
       { since: 'not-a-time' }, { since: '' }, { since: 1735689600000 },
       { before: 'not-a-time' }, { before: '' }, { before: 1735689600000 }, { before: true },
       { contains: '' }, { contains: '   ' }, { contains: 'x'.repeat(513) }, { contains: 42 },
+      // The strict channel-name grammar every bus read's channel filter shares.
+      { channel: 'Eng' }, { channel: 'bad name' }, { channel: '-eng' }, { channel: 'x'.repeat(33) }, { channel: 5 },
     ]) expect(parseFleetCommsInboxArgs(bad)).toBeNull();
   });
 

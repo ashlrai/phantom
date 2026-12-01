@@ -967,12 +967,12 @@ describe('dead-letter reports in the bus source', () => {
   /** The sink's wire body (bus-transport-file `createFileDeadLetterSink`): a
    * protocol status whose payload carries the deadLetter summary, the
    * payloadDropped flag and the kept original transport envelope or null. */
-  const deadLetterBody = (over: { reason?: string; priority?: string; attempts?: number; payloadDropped?: boolean; withPayload?: boolean } = {}) => ({
+  const deadLetterBody = (over: { reason?: string; priority?: string; attempts?: number; payloadDropped?: boolean; withPayload?: boolean; to?: string } = {}) => ({
     protocol: { version: 1, kind: 'status' },
     correlation_id: 'corr-dead-1',
     payload: {
       deadLetter: {
-        id: 'orig-env-1', from: 'agent:sender', to: 'agent:gone', kind: 'task',
+        id: 'orig-env-1', from: 'agent:sender', to: over.to ?? 'agent:gone', kind: 'task',
         priority: over.priority ?? 'P1', correlationId: 'corr-dead-1',
         reason: over.reason ?? 'exhausted', deadLetteredAt: now,
         attempts: Array.from({ length: over.attempts ?? 2 }, (_, i) => ({
@@ -981,7 +981,7 @@ describe('dead-letter reports in the bus source', () => {
       },
       payloadDropped: over.payloadDropped ?? false,
       envelope: over.withPayload === false ? null : {
-        id: 'orig-env-1', from: 'agent:sender', to: 'agent:gone', kind: 'task',
+        id: 'orig-env-1', from: 'agent:sender', to: over.to ?? 'agent:gone', kind: 'task',
         priority: over.priority ?? 'P1', body: { kind: 'work', text: 'fake lost work' },
         correlationId: 'corr-dead-1', ttlMs: 3_600_000,
       },
@@ -1064,6 +1064,20 @@ describe('dead-letter reports in the bus source', () => {
     const work = await read({ filter: { kind: 'bus-work' } });
     expect(work.items.map(i => i.id)).toEqual(['bus:kind-work-neighbor']);
   });
+
+  it('cites the ORIGINAL recipient\'s channel, never the sink, so --channel finds it', async () => {
+    const roomId = postLetter(deadLetterBody({ to: 'group:eng:general' }));
+    postLetter(deadLetterBody());
+    const inbox = await read();
+    const items = inbox.items.filter(i => i.source === 'bus');
+    expect(items.find(i => i.id === `bus-dead-letter:${roomId}`)?.channels).toEqual(['eng']);
+    // The agent-addressed letter cites no channel — the sink's own `to`
+    // (`bus.dead-letter`) is never a room either.
+    const agentLetter = items.find(i => i.id !== `bus-dead-letter:${roomId}`)!;
+    expect(agentLetter).not.toHaveProperty('channels');
+    const byChannel = await read({ filter: { channel: 'eng' } });
+    expect(byChannel.items.map(i => i.id)).toEqual([`bus-dead-letter:${roomId}`]);
+  });
 });
 
 describe('forum mentions in the bus source', () => {
@@ -1095,6 +1109,18 @@ describe('forum mentions in the bus source', () => {
     });
     expect(items[0]!.jobIds).toBeUndefined();
     expect(inbox.sources.bus).toEqual({ state: 'healthy', pending: 1 });
+  });
+
+  it('cites a room-addressed mention\'s channel so --channel finds it', async () => {
+    const roomId = postMention(mentionBody(), { to: 'group:eng:general' });
+    postMention(mentionBody());
+    const inbox = await read();
+    const items = inbox.items.filter(i => i.source === 'bus');
+    expect(items.find(i => i.id === `bus-mention:${roomId}`)?.channels).toEqual(['eng']);
+    const agentMention = items.find(i => i.id !== `bus-mention:${roomId}`)!;
+    expect(agentMention).not.toHaveProperty('channels');
+    const byChannel = await read({ filter: { channel: 'eng' } });
+    expect(byChannel.items.map(i => i.id)).toEqual([`bus-mention:${roomId}`]);
   });
 
   it('deep-links the forum read only for a token-shaped thread id', async () => {
@@ -4455,6 +4481,87 @@ describe('readUnifiedInbox contains filter', () => {
   });
 });
 
+describe('readUnifiedInbox channel filter', () => {
+  const handoffBody = (taskId: string, prompt: string) => ({ kind: 'worker-handoff', taskId, prompt });
+  const mailbox = () => createBusMailbox(root, () => now);
+  const sendMail = (envelope: BusEnvelope) => {
+    const result = mailbox().send(envelope);
+    expect(result.replayed).toBe(false);
+    return result.id;
+  };
+  const wakeRow = (id: string, to: string, at: number): AgentWakeRow =>
+    ({ id, from: 'agent:peer', to, kind: 'bus.send', at });
+  const wakesPage = (wakes: AgentWakeRow[]): AllWakesPage =>
+    ({ status: 'ok', scope: 'fleet', wakes, matched: wakes.length, truncated: false });
+
+  it('cites the bus channel each item provably names and none it does not', async () => {
+    const workId = postV2Body({ kind: 'work', text: 'fake channel work' }, { to: 'group:eng:general' });
+    postJob('RQ-CH-1', { to: 'group:eng:alerts' });
+    const handoffId = postV2Body(handoffBody('RQ-CH-H', 'fake room handoff'), { to: 'group:ops:general' });
+    sendMail({ id: 'mb-ch-1', from: 'codex-cmp', to: 'group:eng:general', priority: 'P2', ttl: 60_000,
+      body: { kind: 'work', text: 'fake room mail' } });
+    // A waiting thread whose member message is addressed into the room.
+    postV2Body({ kind: 'note', text: 'room thread?', thread: 'ch-room' },
+      { from: 'agent:asker', to: 'group:eng:general' });
+    // A bare `group:<name>` address has no topic component — the same room
+    // prefix every bus read's --channel matches needs `group:<name>:*`, so
+    // it cites no channel rather than guessing.
+    const bareId = postV2Body({ kind: 'work', text: 'fake bare room work' }, { to: 'group:eng' });
+    const inbox = await readUnifiedInbox({ runsDir, busRoot, now: () => now,
+      readRequests: () => ({ status: 'missing', requests: [] }),
+      readWakes: () => wakesPage([wakeRow('w-1', 'group:eng:general', now - 60_000),
+        wakeRow('w-2', 'agent:helper', now - 30_000)]) });
+    const byId = (id: string) => inbox.items.find(i => i.id === id);
+    expect(byId(`bus:${workId}`)?.channels).toEqual(['eng']);
+    expect(byId('bus-feed:RQ-CH-1')?.channels).toEqual(['eng']);
+    expect(byId(`bus-handoff:${handoffId}`)?.channels).toEqual(['ops']);
+    expect(byId('mailbox:mb-ch-1')?.channels).toEqual(['eng']);
+    expect(byId('conversations:ch-room')?.channels).toEqual(['eng']);
+    const wakes = inbox.items.filter(i => i.source === 'wakes');
+    expect(wakes).toHaveLength(2);
+    expect(wakes.find(i => i.title.includes('group'))?.channels).toEqual(['eng']);
+    expect(wakes.find(i => i.title.includes('helper'))).not.toHaveProperty('channels');
+    // Agent-addressed and bare-room work cite no channel — unknown stays out
+    // of a `channel` match rather than being guessed in.
+    expect(byId(`bus:${bareId}`)).not.toHaveProperty('channels');
+  });
+
+  it('keeps only items naming the channel and ANDs with the other dimensions', async () => {
+    const engId = postV2Body({ kind: 'work', text: 'fake eng work' }, { to: 'group:eng:general' });
+    const opsId = postV2Body({ kind: 'work', text: 'fake ops work' }, { to: 'group:ops:alerts' });
+    postWork('plain-work');
+    writeFileSync(join(runsDir, 'NEEDS-MASON.md'), '- fake needs-you line\n');
+
+    const eng = await read({ filter: { channel: 'eng' } });
+    expect(eng.filter).toEqual({ channel: 'eng' });
+    expect(eng.items.map(i => i.id)).toEqual([`bus:${engId}`]);
+    expect(eng.items[0]!.channels).toEqual(['eng']);
+    // The per-source reports stay the unfiltered store truth.
+    expect(eng.sources.bus.pending).toBe(3);
+    expect(eng.sources['needs-you'].pending).toBe(1);
+
+    const ops = await read({ filter: { channel: 'ops' } });
+    expect(ops.items.map(i => i.id)).toEqual([`bus:${opsId}`]);
+    expect(ops.items[0]!.channels).toEqual(['ops']);
+
+    // channel ANDs with source like every other dimension: agreeing keeps
+    // the rows, disagreeing is an honest empty.
+    const busOnly = await read({ filter: { channel: 'eng', source: 'bus' } });
+    expect(busOnly.total).toBe(1);
+    expect(busOnly.items.map(i => i.id)).toEqual([`bus:${engId}`]);
+    const wrongSource = await read({ filter: { channel: 'eng', source: 'needs-you' } });
+    expect(wrongSource.total).toBe(0);
+    expect(wrongSource.items).toEqual([]);
+
+    // A channel no item names matches nothing — unknown stays an empty
+    // match, never an error and never a widened read.
+    const absent = await read({ filter: { channel: 'ghost' } });
+    expect(absent.total).toBe(0);
+    expect(absent.items).toEqual([]);
+    expect(absent.sources.bus.pending).toBe(3);
+  });
+});
+
 describe('phm comms inbox cli', () => {
   const setupCli = () => {
     const command = createCommsInboxCommand({ runsDir, busRoot });
@@ -4491,7 +4598,7 @@ describe('phm comms inbox cli', () => {
   it('keeps read/post and help while refusing malformed unified invocations', async () => {
     const { command, lines } = setupCli();
     expect(await command(['--help'])).toBe(0);
-    expect(lines().join('\n')).toContain('phm comms inbox [--source <name>] [--kind <name>] [--severity <info|warn|high>] [--priority <now|today|this-week|whenever>] [--blocking|--non-blocking] [--id <item-id>] [--job <id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--limit <1..200>] [--watch [--new-only] [--interval-ms <1000..60000>] [--max-samples <1..10000>]] [--frame <cli>] [--json]');
+    expect(lines().join('\n')).toContain('phm comms inbox [--source <name>] [--kind <name>] [--severity <info|warn|high>] [--priority <now|today|this-week|whenever>] [--blocking|--non-blocking] [--id <item-id>] [--job <id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--channel <name>] [--limit <1..200>] [--watch [--new-only] [--interval-ms <1000..60000>] [--max-samples <1..10000>]] [--frame <cli>] [--json]');
     for (const args of [['--json', '--json'], ['unified'], ['--limit', '0'], ['bogus', '--json']]) {
       expect(await command(args)).toBe(2);
       expect(JSON.parse(lines().at(-1)!)).toEqual({ status: 'invalid' });
@@ -4596,6 +4703,45 @@ describe('phm comms inbox cli', () => {
     report = json();
     expect(report.total).toBe(0);
     expect(report.items).toEqual([]);
+  });
+
+  it('filters the unified JSON view by channel', async () => {
+    const { command, lines, json } = setupCli();
+    const engId = postV2Body({ kind: 'work', text: 'fake eng work' }, { to: 'group:eng:general' });
+    postV2Body({ kind: 'work', text: 'fake ops work' }, { to: 'group:ops:alerts' });
+    postWork('cli-chan-plain');
+    writeFileSync(join(runsDir, 'NEEDS-MASON.md'), '- fake needs-you line\n');
+
+    expect(await command(['--channel', 'eng', '--json'])).toBe(0);
+    let report = json();
+    expect(report.filter).toEqual({ channel: 'eng' });
+    expect(report.items.map(i => i.id)).toEqual([`bus:${engId}`]);
+    expect(report.items[0]!.channels).toEqual(['eng']);
+    // The per-source counts stay the unfiltered store truth.
+    expect(report.sources.bus.pending).toBe(3);
+    expect(report.sources['needs-you'].pending).toBe(1);
+
+    // --channel ANDs with the other view filters.
+    expect(await command(['--channel', 'eng', '--source', 'bus', '--json'])).toBe(0);
+    report = json();
+    expect(report.filter).toEqual({ channel: 'eng', source: 'bus' });
+    expect(report.total).toBe(1);
+    expect(await command(['--channel', 'eng', '--source', 'needs-you', '--json'])).toBe(0);
+    report = json();
+    expect(report.total).toBe(0);
+    expect(report.items).toEqual([]);
+
+    // A channel no item names matches nothing — unknown stays an empty match.
+    expect(await command(['--channel', 'ghost', '--json'])).toBe(0);
+    report = json();
+    expect(report.total).toBe(0);
+    expect(report.items).toEqual([]);
+
+    // The human view labels the applied channel in the same footer slot.
+    expect(await command(['--channel', 'eng'])).toBe(0);
+    expect(lines().join('\n')).toContain('1 pending matching channel=eng');
+    expect(await command(['--channel', 'ghost'])).toBe(0);
+    expect(lines().at(-1)).toBe('Nothing pending matching channel=ghost.');
   });
 
   it('filters the unified JSON view by the item id', async () => {
@@ -4915,6 +5061,12 @@ describe('phm comms inbox cli', () => {
       ['--contains'], ['--contains', ''], ['--contains', '   '], ['--contains', '--json'],
       ['--contains', 'x'.repeat(513)], ['--contains', 'a', '--contains', 'b'],
       ['--contains', 'deploy', '--job'], ['--json', '--contains'],
+      // --channel takes the strict channel-name grammar every bus read's
+      // --channel applies — a missing, flag-looking, malformed, over-long or
+      // repeated value all refuse.
+      ['--channel'], ['--channel', ''], ['--channel', '--json'], ['--channel', 'Eng'],
+      ['--channel', 'bad name'], ['--channel', 'a'.repeat(33)], ['--channel', '-eng'],
+      ['--channel', 'eng', '--channel', 'ops'], ['--channel', 'eng', '--job'], ['--json', '--channel'],
       ['--limit'], ['--limit', '--json'], ['--json', '--limit'],
       ['--limit', '0'], ['--limit', '201'], ['--limit', '1.5'], ['--limit', '-3'],
       ['--limit', 'x'.repeat(40)], ['--limit', '2', '--limit', '3'],
