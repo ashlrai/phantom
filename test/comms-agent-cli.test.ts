@@ -803,6 +803,64 @@ describe('phm comms-agent', () => {
     expect(await ids('deploy key')).toEqual(['secret-1']);
   });
 
+  it('inbox --since/--before window the feeder receivedAt stamp and report it per row', async () => {
+    const runsDir = temp();
+    await writeInbox(runsDir, [
+      { id: 'old-1', transport: 'email', from: 'ada@example.com', subject: 'Old', body: 'alpha', receivedAt: '2026-01-01T00:00:00.000Z' },
+      { id: 'new-1', transport: 'email', from: 'bob@example.com', subject: 'New', body: 'beta', receivedAt: '2026-01-05T00:00:00.000Z' },
+      { id: 'unstamped', transport: 'imessage', from: '+15550001111', subject: 'No stamp', body: 'gamma' },
+      { id: 'bad-stamp', transport: 'email', from: 'cat@example.com', subject: 'Bad stamp', body: 'delta', receivedAt: 'keep-me' },
+    ]);
+    const ids = async (args: string[]): Promise<{ pending: number; matched: number; ids: string[]; stamps: Record<string, string | null> }> => {
+      const out = capture();
+      expect(await cmdCommsAgent([...args, '--dir', runsDir, '--json'])).toBe(0);
+      const parsed = JSON.parse(out.lines.at(-1) ?? '{}') as {
+        pending: number; matched: number; messages: Array<{ id: string; receivedAt: string | null }>;
+      };
+      out.restore();
+      return { pending: parsed.pending, matched: parsed.matched, ids: parsed.messages.map(row => row.id),
+        stamps: Object.fromEntries(parsed.messages.map(row => [row.id, row.receivedAt])) };
+    };
+    // Each row reports its stamp: the parseable value verbatim, null when the
+    // message carries none or one that cannot be read as a time — unknown,
+    // never an invented timestamp.
+    const all = await ids(['inbox']);
+    expect(all.pending).toBe(4);
+    expect(all.matched).toBe(4);
+    expect(all.stamps).toEqual({
+      'old-1': '2026-01-01T00:00:00.000Z',
+      'new-1': '2026-01-05T00:00:00.000Z',
+      unstamped: null,
+      'bad-stamp': null,
+    });
+    // --since is the inclusive lower bound, --before the exclusive upper —
+    // one [since, before) window on the recorded stamp, the same rule
+    // drafts --since/--before keeps on createdAt.
+    expect((await ids(['inbox', '--since', '2026-01-03T00:00:00.000Z'])).ids).toEqual(['new-1']);
+    expect((await ids(['inbox', '--before', '2026-01-03T00:00:00.000Z'])).ids).toEqual(['old-1']);
+    expect((await ids(['inbox', '--since', '2026-01-01T00:00:00.000Z', '--before', '2026-01-03T00:00:00.000Z'])).ids).toEqual(['old-1']);
+    // A message exactly on the since cutoff matches; exactly on before does not.
+    expect((await ids(['inbox', '--since', '2026-01-05T00:00:00.000Z'])).ids).toEqual(['new-1']);
+    expect((await ids(['inbox', '--before', '2026-01-05T00:00:00.000Z'])).ids).toEqual(['old-1']);
+    // Unstamped and unparseable mail proves no window membership: it lists
+    // unfiltered but drops out under either bound, never guessed in.
+    expect((await ids(['inbox', '--since', '2020-01-01T00:00:00.000Z'])).ids).toEqual(['old-1', 'new-1']);
+    expect((await ids(['inbox', '--before', '2030-01-01T00:00:00.000Z'])).ids).toEqual(['old-1', 'new-1']);
+    // The window composes with the other inbox filters like every dimension.
+    expect((await ids(['inbox', '--since', '2026-01-03T00:00:00.000Z', '--transport', 'imessage'])).ids).toEqual([]);
+    expect((await ids(['inbox', '--since', '2026-01-03T00:00:00.000Z', '--class', 'person'])).ids).toEqual(['new-1']);
+    // Epoch-ms and relative forms parse through the same grammar drafts takes.
+    const epochSince = String(Date.parse('2026-01-03T00:00:00.000Z'));
+    expect((await ids(['inbox', '--since', epochSince])).ids).toEqual(['new-1']);
+    expect((await ids(['inbox', '--since', '0'])).ids).toEqual(['old-1', 'new-1']);
+    // Bad window values and window flags on the wrong verb stay usage errors.
+    expect(await cmdCommsAgent(['inbox', '--since', 'bogus', '--dir', runsDir, '--json'])).toBe(2);
+    expect(await cmdCommsAgent(['inbox', '--before', 'soon', '--dir', runsDir, '--json'])).toBe(2);
+    expect(await cmdCommsAgent(['status', '--before', '2h', '--dir', runsDir, '--json'])).toBe(2);
+    expect(await cmdCommsAgent(['run', '--since', '2h', '--dir', runsDir, '--json'])).toBe(2);
+    expect(await cmdCommsAgent(['intake', '--file', '-', '--since', '2h', '--dir', runsDir, '--json'])).toBe(2);
+  });
+
   it('commsInbox classifies owner mail from the approvals read a pass applies', async () => {
     const runsDir = temp();
     await writeInbox(runsDir, [
@@ -909,8 +967,9 @@ describe('phm comms-agent', () => {
   it('ashlr_comms_agent_inbox serves the same read and refuses bad filters', async () => {
     const runsDir = temp();
     await writeInbox(runsDir, [
-      { id: 'i-person', transport: 'email', from: 'ada@example.com', subject: 'Hi', body: 'hello there' },
-      { id: 'i-bulk', transport: 'email', from: 'news@example.com', subject: 'News', body: 'read more', labels: ['bulk'] },
+      { id: 'i-person', transport: 'email', from: 'ada@example.com', subject: 'Hi', body: 'hello there', receivedAt: '2026-01-05T00:00:00.000Z' },
+      { id: 'i-bulk', transport: 'email', from: 'news@example.com', subject: 'News', body: 'read more', labels: ['bulk'], receivedAt: '2026-01-01T00:00:00.000Z' },
+      { id: 'i-unstamped', transport: 'imessage', from: '+15550001111', subject: 'No stamp', body: 'unstamped' },
     ]);
     const previous = process.env.ASHLR_RUNS_DIR;
     process.env.ASHLR_RUNS_DIR = runsDir;
@@ -919,11 +978,15 @@ describe('phm comms-agent', () => {
         result.content.map(part => part.type === 'text' ? part.text ?? '' : '').join('');
       const all = await callNativeTool('ashlr_comms_agent_inbox', {});
       expect(all.isError).toBeUndefined();
-      const parsed = JSON.parse(text(all)) as { pending: number; matched: number; truncated: boolean; messages: Array<{ id: string; class: string }> };
-      expect(parsed.pending).toBe(2);
-      expect(parsed.matched).toBe(2);
+      const parsed = JSON.parse(text(all)) as { pending: number; matched: number; truncated: boolean; messages: Array<{ id: string; class: string; receivedAt: string | null }> };
+      expect(parsed.pending).toBe(3);
+      expect(parsed.matched).toBe(3);
       expect(parsed.truncated).toBe(false);
-      expect(parsed.messages.map(row => row.id).sort()).toEqual(['i-bulk', 'i-person']);
+      expect(parsed.messages.map(row => row.id).sort()).toEqual(['i-bulk', 'i-person', 'i-unstamped']);
+      // Each row reports its stamp: the parseable value verbatim, null when
+      // the message carries none — unknown, never an invented timestamp.
+      expect(parsed.messages.find(row => row.id === 'i-person')!.receivedAt).toBe('2026-01-05T00:00:00.000Z');
+      expect(parsed.messages.find(row => row.id === 'i-unstamped')!.receivedAt).toBeNull();
 
       const bulk = await callNativeTool('ashlr_comms_agent_inbox', { class: 'bulk', contains: 'news', limit: 5 });
       expect(bulk.isError).toBeUndefined();
@@ -934,14 +997,29 @@ describe('phm comms-agent', () => {
 
       const imessage = await callNativeTool('ashlr_comms_agent_inbox', { transport: 'imessage' });
       expect(imessage.isError).toBeUndefined();
-      expect((JSON.parse(text(imessage)) as { messages: Array<{ id: string }> }).messages).toEqual([]);
+      expect((JSON.parse(text(imessage)) as { messages: Array<{ id: string }> }).messages.map(row => row.id)).toEqual(['i-unstamped']);
+
+      // since/before window the feeder receivedAt stamp in one [since,
+      // before) window; the unstamped message proves no membership and
+      // stays out under either bound — the same rule the CLI's --since/
+      // --before applies.
+      const since = await callNativeTool('ashlr_comms_agent_inbox', { since: '2026-01-03T00:00:00.000Z' });
+      expect(since.isError).toBeUndefined();
+      const sinceParsed = JSON.parse(text(since)) as { pending: number; matched: number; messages: Array<{ id: string }> };
+      expect(sinceParsed.pending).toBe(3);
+      expect(sinceParsed.matched).toBe(1);
+      expect(sinceParsed.messages.map(row => row.id)).toEqual(['i-person']);
+      const windowed = await callNativeTool('ashlr_comms_agent_inbox', { since: '2026-01-01T00:00:00.000Z', before: '2026-01-03T00:00:00.000Z' });
+      expect((JSON.parse(text(windowed)) as { messages: Array<{ id: string }> }).messages.map(row => row.id)).toEqual(['i-bulk']);
+      expect((await callNativeTool('ashlr_comms_agent_inbox', { since: 'bogus' })).isError).toBe(true);
+      expect((await callNativeTool('ashlr_comms_agent_inbox', { before: 'soon' })).isError).toBe(true);
 
       // id keeps only the message whose id strictly equals the value — the
       // same exact-id rule the CLI's --id applies, pending depth unfiltered.
       const byId = await callNativeTool('ashlr_comms_agent_inbox', { id: 'i-person' });
       expect(byId.isError).toBeUndefined();
       const byIdParsed = JSON.parse(text(byId)) as { pending: number; matched: number; messages: Array<{ id: string }> };
-      expect(byIdParsed.pending).toBe(2);
+      expect(byIdParsed.pending).toBe(3);
       expect(byIdParsed.matched).toBe(1);
       expect(byIdParsed.messages.map(row => row.id)).toEqual(['i-person']);
 

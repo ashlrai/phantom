@@ -88,6 +88,7 @@ phm comms-agent status --json
 phm comms-agent run --lanes claude,local --json
 phm comms-agent inbox --json
 phm comms-agent inbox --class bulk --transport email --limit 20 --json
+phm comms-agent inbox --since 2h --json
 phm comms-agent drafts --json
 phm comms-agent drafts --status sent --transport email --json
 phm comms-agent drafts --to known@example.com --contains "invoice" --since 2h --json
@@ -100,9 +101,13 @@ cat drop.json | phm comms-agent intake --file - --json
 
 `intake` is the write path into the inbox `run` triages: a mail bridge, the
 owner or another agent drops one inbox document — the same
-`{"messages":[{"id","transport","from","subject","body","labels"?}]}` shape
-the store keeps, at most 200 messages and 16 MiB per call — through
-`--file <path>` or `--file -` for stdin. The document is validated by the
+`{"messages":[{"id","transport","from","subject","body","labels"?,"receivedAt"?}]}`
+shape the store keeps, at most 200 messages and 16 MiB per call — through
+`--file <path>` or `--file -` for stdin. `receivedAt` is the feeder's
+optional arrival-time claim (an ISO-8601 stamp); the parser keeps it only
+as a bounded string, so a value that is not one degrades to absent —
+unknown stays unknown — while the stored row preserves whatever the
+feeder wrote either way. The document is validated by the
 same strict parser the run applies, then merged into the pending inbox
 atomically: a message id already pending or already archived is a
 duplicate and is skipped, so a retried drop can neither duplicate pending
@@ -139,7 +144,14 @@ drafts-only — it keeps only drafts answering that exact inbox message id —
 and `--id`, `--contains` and `--limit` narrow both reads: on `drafts` `--id`
 is the draft id, on `inbox` the message id, each read's own record under
 the same strict-equality rule, so a cited id re-resolves in one read.
-Inbox's `--contains` keeps messages whose
+`--since` and `--before` window both reads too — drafts on `createdAt`,
+inbox on the feeder's `receivedAt` stamp, each reading one
+`[since, before)` window where a record whose stamp is absent or does not
+parse as a date proves no membership and stays out rather than being
+guessed in; each row reports its stamp (`receivedAt` on inbox messages,
+null when unproven) so a filtered page shows the time it matched on.
+`ashlr_comms_agent_inbox` accepts the same set. Inbox's `--contains` keeps
+messages whose
 scrubbed sender, subject or body carries the needle under the same rule
 drafts keeps, so whitespace collapses on both sides and a secret-shaped
 value stays unfindable even though it sits in the stored record. `pending`

@@ -322,6 +322,34 @@ describe('readUnifiedInbox sources', () => {
     expect(inbox.sources['comms-mail']).toEqual({ state: 'healthy', pending: 1 });
   });
 
+  it('surfaces the comms-mail feeder receivedAt stamp as since and windows on it', async () => {
+    await writeCommsInbox(runsDir, [
+      { id: 'm-old', transport: 'email', from: 'a@example.com', subject: 'fake old', body: 'fake body', receivedAt: '2026-11-01T00:00:00.000Z' },
+      { id: 'm-new', transport: 'imessage', from: '+1555handle', subject: 'fake new', body: 'fake body', receivedAt: '2026-11-07T06:00:00.000Z' },
+      { id: 'm-none', transport: 'email', from: 'b@example.com', subject: 'fake unstamped', body: 'fake body' },
+      { id: 'm-bad', transport: 'email', from: 'c@example.com', subject: 'fake bad stamp', body: 'fake body', receivedAt: 'keep-me' },
+    ]);
+    const inbox = await read();
+    const items = inbox.items.filter(i => i.source === 'comms-mail');
+    const byId = new Map(items.map(item => [item.id, item]));
+    // since is the feeder's stamp verbatim when it parses as a date — the
+    // same value comms-agent inbox --since/--before windows on — and null
+    // when the message carries none or one that cannot be read as a time.
+    expect(byId.get('comms-mail:m-old')!.since).toBe('2026-11-01T00:00:00.000Z');
+    expect(byId.get('comms-mail:m-new')!.since).toBe('2026-11-07T06:00:00.000Z');
+    expect(byId.get('comms-mail:m-none')!.since).toBeNull();
+    expect(byId.get('comms-mail:m-bad')!.since).toBeNull();
+    // The shared [since, before) window reaches comms-mail like every other
+    // source: unstamped and unparseable mail proves no membership and stays
+    // out under either bound rather than being counted as recent or old.
+    const recent = await read({ filter: { source: 'comms-mail', since: Date.parse('2026-11-05T00:00:00.000Z') } });
+    expect(recent.items.filter(i => i.source === 'comms-mail').map(i => i.id)).toEqual(['comms-mail:m-new']);
+    const old = await read({ filter: { source: 'comms-mail', before: Date.parse('2026-11-05T00:00:00.000Z') } });
+    expect(old.items.filter(i => i.source === 'comms-mail').map(i => i.id)).toEqual(['comms-mail:m-old']);
+    const windowed = await read({ filter: { source: 'comms-mail', since: Date.parse('2026-11-01T00:00:00.000Z'), before: Date.parse('2026-11-05T00:00:00.000Z') } });
+    expect(windowed.items.filter(i => i.source === 'comms-mail').map(i => i.id)).toEqual(['comms-mail:m-old']);
+  });
+
   it('reports the comms-mail source unavailable on a malformed inbox and degraded when draft coverage cannot be read', async () => {
     mkdirSync(join(runsDir, 'comms-agent'), { recursive: true, mode: 0o700 });
     writeFileSync(join(runsDir, 'comms-agent', 'inbox.json'), 'not json', { mode: 0o600 });
