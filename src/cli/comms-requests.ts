@@ -89,12 +89,26 @@ function printView(view: ReturnType<typeof readCommsRequestsView>, query: CommsR
   for (const r of view.requests) printRequest(r);
   const filter = describeQuery(query);
   const match = filter === '' ? '' : ` matching ${filter}`;
+  // The store read's own coverage lines, the same phrasing `phm comms status`
+  // uses: a windowed read saw only the newest tail and a skipped-row read
+  // dropped damaged records, so every count below is a proven floor, never
+  // the whole ledger passed off as fact.
+  const printCoverage = (): void => {
+    if (view.windowed === true) {
+      console.log('  coverage:          newest store tail only — older request records unobserved');
+    }
+    if ((view.skipped ?? 0) > 0) {
+      console.log(`  coverage:          ${view.skipped} damaged request record${view.skipped === 1 ? '' : 's'} skipped — counts are a floor`);
+    }
+  };
   if (view.matched === null || view.matched === 0) {
     console.log(filter === '' ? 'No requests.' : `No requests${match}.`);
+    printCoverage();
     return;
   }
   const shown = view.requests.length;
   console.log(`${view.matched} request${view.matched === 1 ? '' : 's'}${match}${shown < view.matched ? ` — showing newest ${shown}` : ''}`);
+  printCoverage();
 }
 
 export async function cmdCommsRequests(args: string[], options: Options = {}): Promise<number> {
@@ -182,6 +196,12 @@ export async function cmdCommsRequests(args: string[], options: Options = {}): P
       matched: view.matched,
       limit: view.limit,
       truncated: view.matched !== null && view.matched > view.requests.length,
+      // The store read's coverage: windowed means only the newest tail was
+      // observed, skipped counts damaged rows dropped inside it — either way
+      // matched and requests are a proven floor. Both stay absent on a clean
+      // complete read, matching readCommsQueue's optional passthrough.
+      ...(view.windowed === true ? { windowed: true } : {}),
+      ...(view.skipped !== undefined ? { skipped: view.skipped } : {}),
       requests: view.requests,
     }));
   } else {

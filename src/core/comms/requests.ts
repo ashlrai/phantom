@@ -302,6 +302,19 @@ export type CommsRequestsView = {
   matched: number | null;
   /** The applied row cap. */
   limit: number;
+  /** `true` when the bounded tail read left older records unobserved — the
+   * file held more than STORE_READ_BYTES, so `requests` and `matched` cover
+   * only the newest window, a proven floor rather than the whole ledger.
+   * Same passthrough `readCommsRequests`/`readCommsQueue` report; absent on
+   * a complete read and on 'unavailable', where the window itself is
+   * unknown. */
+  windowed?: true;
+  /** Damaged retained rows the store parse skipped and counted — present
+   * only when at least one was dropped, so `requests` and `matched` are then
+   * a proven floor rather than the whole ledger. Same passthrough
+   * `readCommsRequests`/`readCommsQueue` report; absent on a clean parse and
+   * on 'unavailable'. */
+  skipped?: number;
 };
 
 /** The searchable text of one ledger row — the fields its rendered line carries. */
@@ -352,7 +365,11 @@ export function readCommsRequestsView(query: CommsRequestsQuery | undefined, lim
     return kb - ka || a.index - b.index;
   });
   const ordered = keyed.map(({ r }) => r);
-  return { status: 'available', requests: ordered.slice(0, limit), matched: ordered.length, limit };
+  return {
+    status: 'available', requests: ordered.slice(0, limit), matched: ordered.length, limit,
+    ...(read.windowed === true ? { windowed: true as const } : {}),
+    ...(read.skipped !== undefined ? { skipped: read.skipped } : {}),
+  };
 }
 
 /** Mark a request as sent (in-flight, awaiting reply). */

@@ -147,14 +147,21 @@ print as scannable text blocks.
 
 | Result | Exit | JSON |
 | --- | --- | --- |
-| read, including a verified-empty ledger | 0 | `{schemaVersion:1,status:"available"\|"missing",matched:<n>,limit:<n>,truncated:<bool>,requests:[...]}` |
+| read, including a verified-empty ledger | 0 | `{schemaVersion:1,status:"available"\|"missing",matched:<n>,limit:<n>,truncated:<bool>,requests:[...]}` plus `windowed:true`/`skipped:<n>` only when the store read was incomplete |
 | store present but unreadable | 1 | `{...,status:"unavailable",matched:null,requests:[]}` |
 | invalid options | 2 | usage on stderr, no JSON |
 
 `matched` is the full filter total before the `--limit` cap (default 50,
 1–200); `truncated` reports the cut. `status:"missing"` is a verified-empty
 ledger (`matched` 0); `status:"unavailable"` means a store entry exists but
-could not be read — `matched` stays `null`, never a fabricated 0.
+could not be read — `matched` stays `null`, never a fabricated 0. The store
+is read through the same bounded newest-tail window `phm comms status`
+counts: when the file held more than the window, `windowed:true` marks that
+older records went unobserved, and `skipped:<n>` counts damaged retained
+rows the parse dropped — either way `matched` and `requests` are a proven
+floor, never the whole ledger passed off as fact. Both fields stay absent
+on a complete clean read; the text view prints the same coverage as
+`coverage:` lines.
 
 `--status` and `--type` may repeat and combine as exact-match sets;
 `--kind` and `--id` are exact single matches. `--since` keeps rows created
