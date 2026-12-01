@@ -164,7 +164,7 @@ export const defaultGitRunner: GitRunner = async (bin, args, opts) => {
 
 const spawnGitChild: GitRunner = (bin, args, opts) =>
   new Promise<GitRunResult>((resolveRun) => {
-    const observe = bin === 'git' ? observeGit('verse-git', args) : undefined;
+    const observe = bin === 'git' ? observeGit('verse-git', args, opts.cwd) : undefined;
     const timeoutMs = opts.timeoutMs ?? VERSE_GIT_TIMEOUT_MS;
     const maxStdout = opts.maxStdoutBytes ?? DEFAULT_MAX_STDOUT;
     const out: Buffer[] = [];

@@ -323,7 +323,7 @@ function gitRun(cwd: string, args: string[], env?: NodeJS.ProcessEnv): string {
     stdio: 'pipe',
     encoding: 'utf8',
     ...(env ? { env: { ...process.env, ...env } } : {}),
-  })).trim();
+  }), cwd).trim();
 }
 
 /** Run a git command, returning null on any error (never throws). */

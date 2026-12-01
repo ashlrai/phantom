@@ -3228,6 +3228,14 @@ of additional attempts. Concurrent retries include only intervals that
 positively overlap another recorded Git interval on the same machine in a
 different lane; this does not imply a retry was caused by the overlap.
 Unknown fields and sample counts are `null`; observed zero is valid.
+Rows may also carry `repo`, the repository folder name (never a full path);
+rows without it fold into one `repo: null` entry. `git_contention.repositories`
+lists, per repository, `fetches`, `timed_fetches`, `slow_fetches` (at or above
+`slow_fetch_ms`, 5000), `fetch_total_ms`, `fetch_p90_ms`, `fetch_max_ms`,
+`index_lock_failures` and `concurrent_index_lock_failures` (another lane's
+timed operation spans the failure, or another lane failed at the same instant).
+`phm fleet job-latency --git [--json]` prints only this view as
+`fleet.git-diagnostics.v1`.
 
 The report neither instruments Git nor starts an experiment. Existing ledgers
 without fine-grained records leave those measurements unknown. To compare
