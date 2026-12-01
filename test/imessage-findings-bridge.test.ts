@@ -7,7 +7,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -16,7 +16,7 @@ import {
 import { markTeammateTextsAnswered, recordTeammateText, senderIdFor } from '../src/core/comms/imessage-teammate-inbox.js';
 import { acquireLocalStoreLockWithOutcome, releaseLocalStoreLock } from '../src/core/fleet/local-store-lock.js';
 import { listBusInboxAfter } from '../src/core/fleet/bus-inbox.js';
-import { validateBusEnvelope } from '../src/core/fleet/bus-envelope.js';
+import { validateBusEnvelope, type BusEnvelope } from '../src/core/fleet/bus-envelope.js';
 import { busBodySchema } from '../src/core/agents/bus-v2-schema.js';
 import { registerAgentIdentity } from '../src/core/agents/bus-identity.js';
 
@@ -110,7 +110,7 @@ describe('bridgeTeammateFindings', () => {
     seed(1, 'old finding', new Date(NOW.getTime() - 2 * 86400_000));
     seed(2, 'recent reply');
     const seen: string[] = [];
-    const append = (env: Parameters<NonNullable<Parameters<typeof bridgeTeammateFindings>[0]>['append']>[0], opts: { reservedHeadroom?: boolean }) => {
+    const append = (env: BusEnvelope, opts: { reservedHeadroom?: boolean }) => {
       seen.push(`${env.id}:${String(opts.reservedHeadroom)}`);
       return opts.reservedHeadroom ? { status: 'posted' as const, id: env.id, cursor: 1 } : { status: 'full' as const };
     };
@@ -239,6 +239,32 @@ describe('bridgeTeammateFindings', () => {
     seed(12, 'finding two');
     expect(bridge()).toMatchObject({ state: 'degraded', posted: 2, lastRowid: 12 });
     expect(busMessages()).toHaveLength(2);
+  });
+
+  it('reports degraded when a tail-windowed read may have skipped rows past the watermark', () => {
+    // A windowed read leaves rows older than the 8 MiB cap unobserved: a row
+    // between the watermark and the oldest observed rowid could have aged out
+    // unseen — it can never become a candidate and the watermark passes it.
+    const texts = [5000, 5001].map(rowid => ({ at: NOW.toISOString(), rowid, senderId: SENDER, text: `finding ${rowid}`, ageMinutes: 0 }));
+    const readTexts = () => ({ sourceState: 'healthy' as const, texts, windowed: true as const });
+    expect(bridge({ readTexts })).toMatchObject({ state: 'degraded', posted: 2, lastRowid: 5001 });
+    expect(busMessages().map(m => m.envelope.id)).toEqual(['imessage-teammate-5000', 'imessage-teammate-5001']);
+    // Once the watermark reaches the observed floor every owed rowid is
+    // provably inside the window, so the same windowed read is healthy again.
+    expect(bridge({ readTexts })).toMatchObject({ state: 'healthy', examined: 0, posted: 0, lastRowid: 5001 });
+  });
+
+  it('keeps healthy on a windowed read when the watermark reaches the observed floor', () => {
+    mkdirSync(dir(), { recursive: true, mode: 0o700 });
+    writeFileSync(join(dir(), 'findings-bridge.json'), JSON.stringify({ v: 1, lastRowid: 4999, at: NOW.toISOString() }), { mode: 0o600 });
+    const texts = [{ at: NOW.toISOString(), rowid: 5000, senderId: SENDER, text: 'finding', ageMinutes: 0 }];
+    const readTexts = () => ({ sourceState: 'healthy' as const, texts, windowed: true as const });
+    expect(bridge({ readTexts })).toMatchObject({ state: 'healthy', posted: 1, lastRowid: 5000 });
+  });
+
+  it('reports degraded on a windowed read that observed no text rows', () => {
+    const readTexts = () => ({ sourceState: 'healthy' as const, texts: [], windowed: true as const });
+    expect(bridge({ readTexts })).toMatchObject({ state: 'degraded', examined: 0, posted: 0 });
   });
 
   it('reports busy when another pass holds the lock and never double-posts', () => {

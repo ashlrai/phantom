@@ -72,7 +72,9 @@ const TERMINAL = new Set(['conflict', 'invalid']);
 
 export interface FindingsBridgeReport {
   schema: 'imessage.findings-bridge.v1';
-  /** busy = another pass holds the lock; pending = candidates remain for the next pass. */
+  /** busy = another pass holds the lock; pending = candidates remain for the next pass;
+   * degraded = damaged rows dropped or a tail-windowed read may have skipped rows
+   * still past the watermark (unobserved, so never candidates — unknown stays unknown). */
   state: 'healthy' | 'missing' | 'degraded' | 'busy' | 'unavailable' | 'pending';
   /** Candidate rows handled this pass (posted, duplicate or refused). */
   examined: number;
@@ -262,6 +264,13 @@ export function teammatePatchEnvelope(receipt: Pick<PatchReceipt, 'id' | 'outcom
  * CHANNEL_BUS_TTL_MS at append time, so bridging it would revive an expired
  * finding — but it is terminal like a refusal, counted `refused` and advanced
  * past so no later pass rescans it.
+ *
+ * The read is still byte-bounded (8 MiB tail): a `windowed` read leaves older
+ * rows unobserved. Rows past the watermark but beyond the window can never
+ * become candidates and the watermark advances past them, so when the oldest
+ * observed row is newer than the watermark the pass reports `degraded` — the
+ * same coverage honesty the unified inbox's imessage source applies — while
+ * still bridging every observed candidate.
  */
 export function bridgeTeammateFindings(options: FindingsBridgeOptions = {}): FindingsBridgeReport {
   const dir = imessageStateDir(options.runsDir);
@@ -278,7 +287,20 @@ export function bridgeTeammateFindings(options: FindingsBridgeOptions = {}): Fin
     });
     const announced = new Set(watermark.announcedPatchIds);
     let announcedDirty = false;
-    const report = empty(inbox.sourceState === 'missing' ? 'missing' : inbox.sourceState === 'degraded' ? 'degraded' : 'healthy', watermark.lastRowid);
+    // A tail-windowed inbox read leaves rows older than the 8 MiB cap
+    // unobserved. When the oldest observed row is newer than the watermark,
+    // a recorded row between them could have aged out unseen: it can never
+    // become a candidate and the watermark advances past it, so 'healthy'
+    // would claim a coverage this pass cannot prove. The bound is the
+    // read's own — every owed rowid the window does observe is still
+    // bridged; only the report degrades, the same rule the unified inbox's
+    // imessage source applies to this read.
+    const oldestObserved = inbox.texts.reduce((min, row) => Math.min(min, row.rowid), Number.POSITIVE_INFINITY);
+    const coverageGap = inbox.windowed === true && watermark.lastRowid + 1 < oldestObserved;
+    const report = empty(
+      inbox.sourceState === 'missing' ? 'missing'
+        : inbox.sourceState === 'degraded' || coverageGap ? 'degraded' : 'healthy',
+      watermark.lastRowid);
     const candidates = inbox.texts.filter((row) => row.rowid > watermark.lastRowid).sort((a, b) => a.rowid - b.rowid);
     const limit = options.maxBatch ?? FINDINGS_BATCH_MAX;
     const append = options.append ?? appendBusInbox;
