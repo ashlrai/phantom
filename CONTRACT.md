@@ -3900,8 +3900,14 @@ shape plus `attempted` (key-level acquire calls made); `empty` reports
 held the ones whose declared keys are all provably or observably held —
 while `invalid`/`refused`/`unavailable`/`retryable`/`full` stay honest
 failures and a feed that cannot be read never produces a guessed claim.
+The walk itself is bounded at `BUS_WORK_JOB_NEXT_MAX_ATTEMPTS` (32)
+key-level acquire calls per invocation — each attempt re-reads the feed
+and coordination stores — so a backlog deeper than the budget answers
+`capped`, the same `{candidates, held, attempted}` shape as `empty` but an
+honest early stop rather than a proven dry well: candidates beyond the
+tried prefix were never attempted.
 Every outcome the candidate scan produced also carries `skipped` —
-required on `acquired`/`empty`, optional on the failure variant and
+required on `acquired`/`empty`/`capped`, optional on the failure variant and
 present whenever a scan proved a count (ok or refused reads ran) but
 absent when coverage is unknown — the tolerant scan's verified
 damaged-row count, so a picked "next" job or a proven dry well says how
@@ -3925,10 +3931,11 @@ replacing the addressed-to narrowing and requiring the agent the way the
 feed reads require `--to` (with no `to` there is no exchange for the peer
 to bind, so `with` alone is `invalid-with`) — and `--id` the retained-envelope
 citation filter, never an operation id (each call mints its own) — exit 0
-on `acquired`/`empty`, 2 on invalid, 1 otherwise. `--frame` is the same
+on `acquired`/`empty`, 2 on invalid, 1 otherwise (`capped` included: the
+budget stop is not the proven dry well). `--frame` is the same
 untrusted-data marking `work claim --frame` applies over the echoed job
-ref: only `acquired` carries a job, so `empty`, `timeout`, `cancelled` and
-refused outcomes frame nothing.
+ref: only `acquired` carries a job, so `empty`, `capped`, `timeout`,
+`cancelled` and refused outcomes frame nothing.
 `waitClaimNextBusWorkJob(BusWorkJobNextWaitOptions)` (`BusWorkJobNextOptions`
 plus `waitMs`) is the blocking companion behind `agents bus work
 claim-next --wait-ms`; `agents bus work next --wait-ms` runs the same
@@ -3937,13 +3944,15 @@ share the 1..300000 bound (`BUS_WORK_JOB_WAIT_MAX_MS`, the
 `validBusWaitClaimRequest` window): each
 poll reruns the full one-shot claim scan (`claimNextBusWorkJob` or
 `claimNextBusWork`) so every filter applies
-identically on every pass, `empty`/`retryable` keep polling until the
-deadline answers `timeout` or the caller's signal answers `cancelled`, and
+identically on every pass, `empty`/`capped`/`retryable` keep polling until
+the deadline answers `timeout` or the caller's signal answers `cancelled`
+— a `capped` poll re-walks the same bounded prefix each pass, one bounded
+scan per interval — and
 `acquired`/`invalid`/`refused`/`unavailable`/`full` return on the spot —
 an unreadable feed or hold table never becomes a guessed claim. Its
 `BusWorkJobNextWaitResult` is the `claimNextBusWorkJob` union plus
-`{status:'timeout'|'cancelled'}`: the last poll's `empty` totals describe
-a moment that has passed, so the wait reports its own end state rather
+`{status:'timeout'|'cancelled'}`: the last poll's `empty`/`capped` totals
+describe a moment that has passed, so the wait reports its own end state rather
 than re-serving stale numbers — `skipped` excepted, since the last
 completed poll's proven damaged-row count is still fact about the store
 when the wait ends and rides `timeout`/`cancelled` whenever a poll

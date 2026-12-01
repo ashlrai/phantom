@@ -1578,16 +1578,23 @@ provably-free set the claims join computed, else every declared key under
 unknown coverage — with a fresh feed and coordination read per attempt, so
 a job that moved between the scan and its turn refuses rather than
 claiming stale state; a conflict on one key still lets a sibling free key
-take the lease. `acquired` returns the `work claim` acquired shape (job,
-scope holds, fencing token for its acquirer only) plus `attempted`, the
-key-level acquire calls made; `empty` reports the observed
+take the lease. The walk spends at most `BUS_WORK_JOB_NEXT_MAX_ATTEMPTS`
+(32) key-level acquire calls per invocation — each attempt re-reads the
+feed and coordination stores, so an unbounded walk over a deep contended
+backlog could stall the caller or overshoot a wait's deadline — and a
+backlog deeper than the budget answers `capped`: the same observed
+`{candidates, held, attempted}` totals as `empty` but an honest early
+stop, never the proven dry well, since candidates beyond the tried prefix
+were never attempted. `acquired` returns the `work claim` acquired shape
+(job, scope holds, fencing token for its acquirer only) plus `attempted`,
+the key-level acquire calls made; `empty` reports the observed
 `{candidates, held, attempted}` totals — candidates the filtered open
 keyed jobs, held the ones whose declared keys are all provably or
 observably held — and every other status passes the feed or coordination
 store's own state through, so an unreadable feed or hold table never
 produces a guessed claim. Every outcome the candidate scan produced also
-carries `skipped` — required on `acquired`/`empty`, optional on the
-failure variant and present whenever a scan proved a count but absent
+carries `skipped` — required on `acquired`/`empty`/`capped`, optional on
+the failure variant and present whenever a scan proved a count but absent
 when coverage is unknown — the tolerant scan's verified damaged-row
 count, so a picked "next" job or a proven dry well says how complete the
 candidate set was: a skipped `work.post` could have announced work the
@@ -1599,16 +1606,19 @@ the deadline answers `timeout`, and SIGINT/SIGTERM answer `cancelled`, so
 work announced mid-wait claims the moment it lands with every filter above
 applied to each poll — the wait's own `timeout`/`cancelled` end states
 carry no work totals but do carry the last completed poll's `skipped`
-when a scan proved one; `empty` and `retryable` are the only outcomes that
-keep polling — `acquired`, `invalid`, `refused`, `unavailable` and `full`
-return on the spot, so an unreadable feed or hold table never becomes a
-guessed claim no matter how long the wait runs. `--frame <cli>` is the
+when a scan proved one; `empty`, `capped` and `retryable` are the only
+outcomes that keep polling — a `capped` poll re-walks the same bounded
+prefix each pass, one bounded scan per interval — while `acquired`,
+`invalid`, `refused`, `unavailable` and `full` return on the spot, so an
+unreadable feed or hold table never becomes a guessed claim no matter how
+long the wait runs. `--frame <cli>` is the
 same untrusted-data marking `work claim --frame` applies: only `acquired`
-carries a job, so `empty`, `timeout`, `cancelled` and refused outcomes
-frame nothing, and a `--frame` value outside the bus CLI set is a usage
-error. Exit 0 on
+carries a job, so `empty`, `capped`, `timeout`, `cancelled` and refused
+outcomes frame nothing, and a `--frame` value outside the bus CLI set is a
+usage error. Exit 0 on
 `acquired`/`empty`, 2 on invalid, 1
-otherwise. Claims still coordinate scope only — holding one never permits
+otherwise — `capped` included, since the budget stop is not the proven dry
+well. Claims still coordinate scope only — holding one never permits
 a merge, a push, or spending.
 
 **Per-agent work view.** `phm agents bus work mine [<agent>] [--job <id>] [--contains <text>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--priority P0..P3] [--channel <name>] [--topic <name>] [--from <agent>] [--exclude-from <agent>] [--with <agent>] [--id <id>] [--in-reply-to <id>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--thread <t>] [--frame <cli>]` is the read-only
