@@ -96,7 +96,11 @@ connection, `unknown` for anything else (a timeout or a non-catalog 200 proves
 nothing either way). `down` means the advertised caps cannot serve a job until
 `omlx serve` is running; it changes nothing join advertises, it just stops the
 plan from reading as verified capacity. `--json` carries the same verdict as
-`endpoint`.
+`endpoint`. The standalone join reply runs the same probe when its plan
+advertises caps and reports it under `localLanes` (`state:"advertised"` with
+`model`, `slots`, `caps` and `endpoint`; `state:"held"` with the back-off
+reason when an enabled config cannot serve; `state:"invalid"` for a malformed
+file).
 
 ## Swap backoff
 

@@ -134,11 +134,17 @@ pool join or worker performs. Before the file exists, a bare join names the
 enable command itself — `localLaneInit` under `--json`, a plain-words line in
 text mode — since local-model lanes are the compute path no sign-in probe or
 `--caps` entry can name; the hint appears only when `--init` is the actual
-fix (no file yet, on a platform oMLX can run on). A malformed
-`local-lanes.json` is named in the
-standalone join reply (`localLanes` under `--json`) instead of being skipped
-silently; `phm node lanes` prints the same parse error, and `--init` never
-overwrites an existing file. See
+fix (no file yet, on a platform oMLX can run on). Once the file exists the
+join reply keeps accounting for the lane under `localLanes` (`--json`): a
+malformed file is `state:"invalid"` with its parse error instead of being
+skipped silently; an enabled file whose plan advertises caps is
+`state:"advertised"` naming the picked `model`, `slots` and the merged `caps`,
+plus `endpoint` — the same `up`/`down`/`unknown` probe `phm node lanes` runs,
+so advertised caps with nothing listening read `down` at join rather than as
+verified capacity; and an enabled file whose plan backs off (memory pressure,
+no fitting model, non-Mac) is `state:"held"` carrying the plan's reason.
+`phm node lanes` prints the same parse error and held reasons, and `--init`
+never overwrites an existing file. See
 [OMLX-SMALL-MACS.md](OMLX-SMALL-MACS.md).
 
 ## Verify and stay live

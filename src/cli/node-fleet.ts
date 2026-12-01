@@ -9,7 +9,7 @@ import { manualSecretsNote } from '../core/drive/nodes/router.js';
 import { validId, type NodeAuth, type NodesState } from '../core/drive/nodes/state.js';
 import { NODE_RUNTIME_MIN, nodeRuntimeSupported } from '../core/util/node-runtime.js';
 import type { SelfUpdatePlan } from '../core/drive/nodes/phm-version.js';
-import type { LocalLaneProbeDeps } from '../core/drive/nodes/local-model-caps.js';
+import type { LocalLaneJoinReport, LocalLaneProbeDeps } from '../core/drive/nodes/local-model-caps.js';
 import { parseNodeWatchFlags, type NodeWatchFlags } from './node-watch.js';
 import { beatMeasurementFlags, type NodeBeatWatchDeps } from './node-beat-watch.js';
 
@@ -361,10 +361,33 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
       // only one never pointed at from the CLI.
       'Guided first-run walkthrough — verify, enqueue, plan and pull a job on this computer: docs/add-a-computer.md.',
     ];
-    // A malformed local-lanes.json is a diagnostic, not a join failure: the
-    // node joined without its lane caps, and the reply names the broken file.
-    const lanes = out['localLanes'] as { error?: unknown; fix?: unknown } | undefined;
-    if (typeof lanes?.error === 'string') {
+    // The local-lanes.json diagnostic has three shapes: 'invalid' (the node
+    // joined without its lane caps — name the broken file), 'advertised' (the
+    // plan merged omlx caps — name the model and slots behind them, then what
+    // the endpoint probe could prove: 'down' means nothing is listening, so
+    // the caps cannot serve jobs until `omlx serve` runs) and 'held' (the file
+    // enables lanes but the plan backs off — name the plan's own reason).
+    const lanes = out['localLanes'] as {
+      state?: unknown; error?: unknown; fix?: unknown;
+      model?: unknown; slots?: unknown; caps?: unknown; endpoint?: unknown; reason?: unknown;
+    } | undefined;
+    if (lanes?.state === 'advertised') {
+      const laneCaps = Array.isArray(lanes.caps) ? lanes.caps.filter((c): c is string => typeof c === 'string') : [];
+      const model = typeof lanes.model === 'string' ? lanes.model : null;
+      const slots = typeof lanes.slots === 'number' && Number.isSafeInteger(lanes.slots) ? lanes.slots : null;
+      const picked = [model, slots === null ? null : `${slots} slot${slots === 1 ? '' : 's'}`].filter((p): p is string => p !== null).join(', ');
+      lines.push(`Local model lanes advertised: ${laneCaps.join(', ') || 'omlx'}${picked ? ` — ${picked}` : ''}.`);
+      if (lanes.endpoint === 'down') {
+        lines.push('No oMLX server answered on this machine — the advertised omlx caps cannot serve jobs until `omlx serve` runs (docs/OMLX-SMALL-MACS.md).');
+      } else if (lanes.endpoint === 'unknown') {
+        lines.push('The oMLX endpoint check did not complete — the advertised omlx caps stay unverified until `omlx serve` answers (docs/OMLX-SMALL-MACS.md).');
+      } else if (lanes.endpoint === 'up') {
+        lines.push('oMLX answered on this machine — the advertised omlx caps can serve jobs.');
+      }
+    } else if (lanes?.state === 'held') {
+      const reason = typeof lanes.reason === 'string' ? lanes.reason : 'the lane plan backed off';
+      lines.push(`Local model lanes are enabled but not advertised: ${reason}. \`phm node lanes\` shows the plan.`);
+    } else if (typeof lanes?.error === 'string') {
       const fix = typeof lanes.fix === 'string' ? lanes.fix : 'Run: phm node lanes';
       lines.push(`Local model lanes not advertised: ${lanes.error}. ${fix}`);
     }
@@ -889,9 +912,12 @@ async function standaloneNodesStore(deps: NodeFleetDeps): Promise<NodesStore> {
  * probe's config diagnostic rides along for join's reply; rejoin ignores it.
  * `laneInit` names the `phm node lanes --init` command when the lane plan is
  * held only by an absent local-lanes.json on a supported machine — the
- * sign-in-free compute path a bare join's reply points at; null otherwise. */
-async function standaloneJoinCaps(requested: readonly string[], deps: NodeFleetDeps): Promise<{ caps: string[]; laneError: string | null; laneInit: string | null }> {
-  const [{ localPhmVersion, versionCap, versionFromCaps }, { probeLocalLanePlan, localLaneInitCommand }] = await Promise.all([
+ * sign-in-free compute path a bare join's reply points at; null otherwise.
+ * `laneReport` is what the reply says once local-lanes.json exists — the
+ * advertised model/slots or the held reason — null when there is nothing to
+ * say (absent or disabled config, failed probe). */
+async function standaloneJoinCaps(requested: readonly string[], deps: NodeFleetDeps): Promise<{ caps: string[]; laneError: string | null; laneInit: string | null; laneReport: LocalLaneJoinReport | null }> {
+  const [{ localPhmVersion, versionCap, versionFromCaps }, { probeLocalLanePlan, localLaneInitCommand, localLaneJoinReport }] = await Promise.all([
     import('../core/drive/nodes/phm-version.js'), import('../core/drive/nodes/local-model-caps.js')]);
   const reported = versionCap((deps.phmVersion ?? localPhmVersion)());
   const caps = reported === null ? [...requested]
@@ -900,7 +926,8 @@ async function standaloneJoinCaps(requested: readonly string[], deps: NodeFleetD
   const localCaps = laneProbe?.plan.caps ?? [];
   return { caps: localCaps.length ? [...new Set([...caps, ...localCaps])] : caps,
     laneError: laneProbe?.configError ?? null,
-    laneInit: laneProbe === null ? null : localLaneInitCommand(laneProbe) };
+    laneInit: laneProbe === null ? null : localLaneInitCommand(laneProbe),
+    laneReport: localLaneJoinReport(laneProbe) };
 }
 
 /** The watch keep-alive's session-expired recovery on the standalone registry:
@@ -985,6 +1012,9 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
     // local-model caps on this machine (absent config on a supported platform),
     // named in a bare join's reply as the sign-in-free compute path.
     let localLaneInit: string | null = null;
+    // What the reply says once local-lanes.json exists: the advertised
+    // model/slots, or the held reason when an enabled config's plan backs off.
+    let localLaneReport: LocalLaneJoinReport | null = null;
     // The sign-in lanes a bare join advertised, named in the reply so the caps
     // list never reads as a choice the operator made.
     let autoCaps: string[] | undefined;
@@ -1094,6 +1124,7 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
       const advertised = await standaloneJoinCaps(requested, deps);
       localLaneError = advertised.laneError;
       localLaneInit = advertised.laneInit;
+      localLaneReport = advertised.laneReport;
       flags.set('--caps', advertised.caps.join(','));
       // --caps is final here, so the gh verdict the reply reports can be paid
       // once and stamped on the node record by the join itself: an `ok` routes
@@ -1213,6 +1244,25 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
       // first-run output says why instead of looking never-configured.
       if (localLaneError !== null) {
         out['localLanes'] = { state: 'invalid', error: localLaneError, fix: 'Run: phm node lanes' };
+      } else if (localLaneReport !== null) {
+        // A configured local-lanes.json is the one advertised-capability
+        // source the reply used to leave silent: 'advertised' names the
+        // picked model and slots behind the merged omlx caps, and probes the
+        // endpoint the omlx-chat pack calls — the same honesty check `phm
+        // node lanes` runs, paid here only when caps are actually advertised
+        // (loopback GET, refused is instant, 2 s ceiling). 'held' names why
+        // an enabled config's plan backed off. A probe or import failure
+        // degrades the endpoint to 'unknown' — never a join failure.
+        if (localLaneReport.state === 'advertised') {
+          let endpoint: 'up' | 'down' | 'unknown' = 'unknown';
+          try {
+            const { probeOmlxEndpoint } = await import('../core/drive/nodes/local-model-caps.js');
+            endpoint = await probeOmlxEndpoint(deps.localLanes?.endpoint);
+          } catch { /* annotation only */ }
+          out['localLanes'] = { ...localLaneReport, endpoint };
+        } else {
+          out['localLanes'] = localLaneReport;
+        }
       }
       // An advertised gh cap routes gh jobs only while the node's auth report
       // is ok, so the reply names this machine's login state at join — where
