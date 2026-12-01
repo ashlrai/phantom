@@ -238,7 +238,12 @@ function buildNodesView(
     const phantom = live.length ? 'running' : silenceKnown ? 'not-running' : UNKNOWN;
     // A claim counts only while the session that took it can still act on it:
     // unexpired claim, unexpired record on this machine, same node and session.
-    const jobs = state === null || mirrorStale ? UNKNOWN : state.jobs.filter(job => {
+    // And only where this registry can hold the machine's claims at all — the
+    // same coverage rule `phantom` applies: the standalone store is single-host,
+    // so a tailnet peer's running jobs live in a registry this read cannot see.
+    // Reporting an empty list there would claim the peer runs nothing; unknown
+    // is the honest answer, like its Phantom status, lanes and free slots.
+    const jobs = state === null || mirrorStale || !covered ? UNKNOWN : state.jobs.filter(job => {
       const claim = job.claim;
       return job.state === 'running' && claim !== undefined && claim.expiresAt > nowMs &&
         live.some(record => record.nodeId === claim.nodeId && record.session === claim.session);
