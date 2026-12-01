@@ -1071,6 +1071,40 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   emit only for the fleet's own repository since the journal
   describes this install's machinery and carries no repository
   column,
+  and the scheduled self-tick stdout/stderr journal's pre-report
+  failures, the `~/.ashlr/logs/self-tick.jsonl` sink the launchd or
+  systemd unit appends every `ashlr fleet self-tick --json`
+  invocation's stdout and stderr to. Completed invocations leave one
+  single-line run report carrying the logCap stamp; an invocation
+  that dies before `runSelfTick`, or is refused at argument parsing,
+  never reaches `queue/self-tick.jsonl` and is invisible to the
+  run-record feed above. Only exact runtime or CLI signatures count:
+  Node's `Node.js v…` footer, `FATAL ERROR:` header or heap-OOM text,
+  and the command's own `Invalid arguments. Usage: ashlr fleet
+  self-tick` exit-2 line. Three signatures in the bounded retained
+  tail emit at most one fatal item and one refusal item; stderr text
+  itself is never quoted, noise and off-contract JSON are coverage
+  only, truncation is stated as a lower bound, and no days are
+  invented for undated stderr. Because signatures carry no
+  timestamps, a completed run report closes the active episode:
+  only signatures after the newest valid report (or the whole tail
+  when no report survives) count as evidence, while older episodes
+  stay recovered context rather than noisy work. Prompts quote the
+  retained report count and span as the honest time bound,
+  and the dispatcher batch-tuning state's exhausted lever, the
+  `queue/batch-tuning.json` document `contrib/mac/dispatchd.py`
+  rewrites after each reaped `RQ-BATCH-*` session from
+  `batcher.tune` (`contrib/mac/batcher.py`). The tuner shrinks a
+  lane's batch size on timeouts, low completion or measured
+  worse-than-single throughput and grows it on healthy completion,
+  but size is its only lever. A lane emits only while its recorded
+  size is pinned at the minimum, its newest in-window move is still
+  adverse, and at least three adverse moves span two distinct UTC
+  days inside the 7-day window; grows and neutral holds are recovery
+  context, malformed lanes or history rows are skipped and stated as
+  uncertainty, a missing or off-schema document emits nothing, and
+  items emit only for the fleet's own repository because the writer
+  is this install's managed batching machinery,
   and the empty-stop apply stage's commit health, the
   `queue/empty-family-actions.json` action record
   (jobs.empty.actions.v1 — last_run_ms plus the stop/reroute
@@ -1737,7 +1771,7 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   recut-loop, judge-verdicts, disk-pressure, devin-autoland, host-load,
   audit-trail, desktop-console, fleet-self-tick, repair-handoff,
   catalog-refresh, mcp-gateway, routines, rate-limit, queue-visit,
-  devin-review, custody, launch-cost, knowledge-outcome, knowledge-serve, playbook-outcome, landed-close, live-config, delivery-receipts, postrun, git-contention, job-latency, job-reissue, route-shadow, producer-maintenance, session-handoff and disk-maintenance items carry priority 3;
+  devin-review, custody, launch-cost, knowledge-outcome, knowledge-serve, playbook-outcome, landed-close, live-config, delivery-receipts, postrun, git-contention, job-latency, job-reissue, route-shadow, producer-maintenance, session-handoff, disk-maintenance, self-tick-log and batch-tuning items carry priority 3;
   fleet items name the fleet repo label in the prompt, nightly items keep the
   proposal's advisory framing and name the evidence record ids to
   inspect, policy items keep the suggestion's advisory framing and name

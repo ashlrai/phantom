@@ -3636,6 +3636,8 @@ import { autolandBacklogItems } from './autoland-backlog.js';
 import { loadBacklogItems } from './load-backlog.js';
 import { autopilotBacklogItems } from './autopilot-backlog.js';
 import { selfTickBacklogItems } from './self-tick-backlog.js';
+import { selfTickLogBacklogItems } from './self-tick-log-backlog.js';
+import { batchTuningBacklogItems } from './batch-tuning-backlog.js';
 import { emptyStopBacklogItems } from './empty-stop-backlog.js';
 import { selfrunBacklogItems } from './selfrun-backlog.js';
 import { leaderTickBacklogItems } from './leader-tick-backlog.js';
@@ -5000,6 +5002,22 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // repository inherits the items since the journal describes this
   // install's machinery and carries no repository column.
   await feed('selfTickBacklogItems', () => selfTickBacklogItems({ repo }));
+
+  // Scheduled self-tick stdout/stderr journal: the shared launchd/systemd
+  // sink records invocations that die or are argv-refused before
+  // runSelfTick can append the queue/self-tick.jsonl record the sibling
+  // feed folds. Only exact process-death and CLI-refusal markers count,
+  // stderr text never reaches a prompt, and counts stay bounded-tail
+  // lower bounds rather than invented timelines.
+  await feed('selfTickLogBacklogItems', () => selfTickLogBacklogItems({ repo }));
+
+  // Batch tuning state: dispatchd's batcher can only move batch size.
+  // A lane pinned at MIN_SIZE whose retained receipts still record
+  // timeouts, low completion or worse-than-single throughput across
+  // days is the tuner's exhausted lever, not an ordinary outcome row.
+  // Recovery moves silence the lane and malformed receipts are counted
+  // as uncertainty instead of evidence.
+  await feed('batchTuningBacklogItems', () => batchTuningBacklogItems({ repo }));
 
   // Empty-stop apply stage: the empty-stop stage inside the planner-tick
   // step commits queue/empty-family-actions.json (jobs.empty.actions.v1)
