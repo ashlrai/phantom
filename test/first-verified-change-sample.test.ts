@@ -20,6 +20,20 @@ function copySample(): string {
 const verify = (cwd: string) =>
   spawnSync(process.execPath, ['scripts/check-evidence.mjs', cwd], { cwd, encoding: 'utf8' });
 
+// The sample normally runs inside a clone of ashlrai/phantom. Give the temp
+// copy the same shape: one baseline commit plus the remote-tracking ref a
+// clone leaves behind, so check-evidence's merge-base has a real base.
+function gitInitRepo(cwd: string): void {
+  const git = (...args: string[]) => {
+    const r = spawnSync('git', args, { cwd, encoding: 'utf8' });
+    expect(r.status, `git ${args.join(' ')}: ${r.stderr}`).toBe(0);
+  };
+  git('init', '-q');
+  git('add', '-A');
+  git('-c', 'user.email=dev@example.com', '-c', 'user.name=dev', 'commit', '-qm', 'baseline');
+  git('update-ref', 'refs/remotes/origin/master', 'HEAD');
+}
+
 describe('examples/first-verified-change', () => {
   it('ships with a failing test that verify rejects', () => {
     const result = verify(copySample());
@@ -33,7 +47,36 @@ describe('examples/first-verified-change', () => {
     writeFileSync(join(cwd, 'src', 'slugify.js'), FIX);
     const result = verify(cwd);
     expect(result.status, result.stderr).toBe(0);
-    expect(readFileSync(join(cwd, 'EVIDENCE.md'), 'utf8')).toContain('fail 0');
+    const evidence = readFileSync(join(cwd, 'EVIDENCE.md'), 'utf8');
+    expect(evidence).toContain('fail 0');
+    // Outside git there is no diff to record; the evidence says so.
+    expect(evidence).toContain('no git diff available');
+  });
+
+  it('records a staged src/ change in the evidence diff', () => {
+    const cwd = copySample();
+    gitInitRepo(cwd);
+    writeFileSync(join(cwd, 'src', 'slugify.js'), FIX);
+    spawnSync('git', ['add', 'src/slugify.js'], { cwd });
+    const result = verify(cwd);
+    expect(result.status, result.stderr).toBe(0);
+    const evidence = readFileSync(join(cwd, 'EVIDENCE.md'), 'utf8');
+    expect(evidence).toContain('slugify.js');
+    expect(evidence).not.toContain('no git diff available');
+  });
+
+  it('records a committed src/ change in the evidence diff', () => {
+    const cwd = copySample();
+    gitInitRepo(cwd);
+    writeFileSync(join(cwd, 'src', 'slugify.js'), FIX);
+    spawnSync('git', ['add', 'src/slugify.js'], { cwd });
+    spawnSync('git', ['-c', 'user.email=dev@example.com', '-c', 'user.name=dev',
+      'commit', '-qm', 'fix slugify'], { cwd });
+    const result = verify(cwd);
+    expect(result.status, result.stderr).toBe(0);
+    const evidence = readFileSync(join(cwd, 'EVIDENCE.md'), 'utf8');
+    expect(evidence).toContain('slugify.js');
+    expect(evidence).not.toContain('no git diff available');
   });
 
   it('rejects a change to the test file', () => {
