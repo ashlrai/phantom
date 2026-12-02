@@ -706,7 +706,7 @@ describe('fleet supply work', () => {
       const code = await cmdFleetSupplyWork(args, deps);
       return { code, report: JSON.parse(out[0]!) as {
         schema: string; guide: string; requested: number; emitted: number; gap: number;
-        sources: Record<string, { status: string; count: number | null }>;
+        sources: Record<string, { status: string; count: number | null; fix?: string }>;
         items: { kind: string; ref: string; title: string; url?: string; guidance?: string }[];
         inFlight: { issue: number; prs: number[] }[];
         mergedRefs: { issue: number; prs: number[] }[];
@@ -835,8 +835,11 @@ describe('fleet supply work', () => {
         });
         expect(code).toBe(0);
         // An unverifiable in-flight check is unknown, never a guessed empty:
-        // the items still list, the source says it could not look.
-        expect(report.sources.prs).toEqual({ status: 'unknown', count: null });
+        // the items still list, the source says it could not look — and it
+        // names what would let the GitHub scan read, since a bare "unknown"
+        // leaves a fresh machine guessing broken-versus-empty.
+        expect(report.sources.prs).toMatchObject({ status: 'unknown', count: null });
+        expect(report.sources.prs.fix).toContain('gh auth login');
         expect(report.inFlight).toEqual([]);
         expect(report.emitted).toBe(4);
       } finally { rmSync(root, { recursive: true, force: true }); }
@@ -920,8 +923,10 @@ describe('fleet supply work', () => {
         // "nothing merged": the items still list, the source says it could
         // not look, no item carries a mark it cannot prove, and every issue
         // whose timeline failed is named so an absent mergedRefs entry is
-        // never mistaken for a verified-clean one.
-        expect(report.sources.timelines).toEqual({ status: 'unknown', count: null });
+        // never mistaken for a verified-clean one. The source also names
+        // what would let the GitHub timeline scan read.
+        expect(report.sources.timelines).toMatchObject({ status: 'unknown', count: null });
+        expect(report.sources.timelines.fix).toContain('gh auth login');
         expect(report.mergedRefs).toEqual([]);
         expect(report.mergedRefsUnknown).toEqual([8582, 8585]);
         expect(report.emitted).toBe(4);
@@ -978,9 +983,61 @@ describe('fleet supply work', () => {
           readMergedRefs: async () => [],
         });
         expect(code).toBe(0);
-        expect(report.sources.roadmap).toEqual({ status: 'unknown', count: null });
-        expect(report.sources.todos).toEqual({ status: 'unknown', count: null });
+        // Outside a phantom checkout the checkout-local scans never ran, so
+        // their fix names the location remedy — not a file-permission one.
+        expect(report.sources.roadmap).toMatchObject({ status: 'unknown', count: null });
+        expect(report.sources.todos).toMatchObject({ status: 'unknown', count: null });
+        expect(report.sources.roadmap.fix).toContain('run the command from the clone');
+        expect(report.sources.todos.fix).toContain('run the command from the clone');
+        // The GitHub scans are unaffected by cwd and carry no fix when ok.
+        expect(report.sources.issues).not.toHaveProperty('fix');
         expect(report.items.every(i => i.kind === 'issue')).toBe(true);
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
+    it('names the file remedy, not the location one, when a checkout-local read fails inside the checkout', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      try {
+        const { code, report } = await runContributor(['--contributor', '--json'], {
+          ...contributorDeps(root),
+          checkoutRoot: async () => root,
+          readRoadmap: async () => { throw new Error('EACCES'); },
+        });
+        expect(code).toBe(0);
+        // Inside a phantom checkout a failed ROADMAP.md read is a file
+        // problem: the fix says check readability, not "run inside the
+        // clone" — this run already is inside one.
+        expect(report.sources.roadmap).toMatchObject({ status: 'unknown', count: null });
+        expect(report.sources.roadmap.fix).toContain('check it is readable');
+        expect(report.sources.roadmap.fix).not.toContain('run the command from the clone');
+        // The sibling checkout source still reads cleanly and carries no fix.
+        expect(report.sources.todos).toEqual({ status: 'ok', count: 1 });
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
+    it('prints each unknown source\'s fix under the source list in text mode', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      try {
+        const out: string[] = [];
+        vi.spyOn(console, 'log').mockImplementation((s: string) => { out.push(s); });
+        expect(await cmdFleetSupplyWork(['--contributor', '--n', '4'], {
+          ...contributorDeps(root),
+          readPrRefs: async () => { throw new Error('github unavailable'); },
+          checkoutRoot: async () => null,
+        })).toBe(0);
+        const text = out.join('\n');
+        // The remediation block follows the bare source statuses: a human
+        // reading text mode sees what would let each scan read, matching
+        // the JSON entries' fix fields. Outside a checkout, roadmap and
+        // todos never ran; prs hit the GitHub transport failure.
+        expect(text).toContain('A source that reports unknown could not be read — it is not empty:');
+        expect(text).toContain('prs: the GitHub scan could not be read');
+        expect(text).toContain('roadmap: reads ROADMAP.md inside the phantom checkout — run the command from the clone');
+        expect(text).toContain('todos: reads the src/ TODO comments inside the phantom checkout');
+        // Sources that read fine carry no fix line.
+        const fixSection = text.slice(text.indexOf('could not be read — it is not empty:'));
+        expect(fixSection).not.toContain('issues: the GitHub');
+        expect(fixSection).not.toContain('timelines: the GitHub');
       } finally { rmSync(root, { recursive: true, force: true }); }
     });
 

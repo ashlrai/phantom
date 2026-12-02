@@ -1798,7 +1798,15 @@ rather than guessing nothing merged; a partial read reports the real
 count. `mergedRefsUnknown` names the listed issues whose timeline read
 failed: for those, the absence of a `mergedRefs` entry is an unrun check,
 not a verified-clean one, and text mode prints a `merged-refs unknown`
-caveat under the item. Text mode prints one `ref — title` line per item with
+caveat under the item. Each `sources` entry that reports `unknown` also
+carries `fix`, naming what would let that scan read — the GitHub scans
+(`issues`, `prs`, `timelines`) need the anonymous REST read or `gh api`
+under `gh auth login`, while the checkout-local scans (`roadmap`, `todos`)
+name the file and split on where the run happened: outside a phantom
+checkout they never ran, so the fix is to run inside the clone; inside one
+a failed read is a file problem. Text mode prints the same fixes under
+the source list, so a bare `unknown` never reads as an empty source.
+Text mode prints one `ref — title` line per item with
 the issue URL and guidance beneath it and an `in flight:` line naming the
 claiming PRs when there are any, then the requested/found/gap counts and
 each source's status. It writes nothing: the contributor picks an item and

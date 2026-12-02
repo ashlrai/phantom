@@ -30,7 +30,13 @@ export interface SupplyCandidate {
    */
   guidance?: string;
 }
-export type SupplySource = { status: 'ok' | 'unknown'; count: number | null };
+export type SupplySource = {
+  status: 'ok' | 'unknown';
+  count: number | null;
+  /** Present only when status is 'unknown': what would let the scan read —
+   *  a bare "unknown" leaves a fresh machine guessing broken-versus-empty. */
+  fix?: string;
+};
 
 /** The published package name that identifies a phantom checkout. */
 const PHANTOM_PACKAGE_NAME = '@ashlr/phantom';

@@ -87,7 +87,10 @@ current `master` before starting — and if they are already satisfied, say
 so on the issue instead of redoing the work. An item whose landed-work
 check cannot run is named under `mergedRefsUnknown` instead: for those,
 no mark means unverified, not clean — check `master` yourself before
-starting.
+starting. A source that cannot be read reports `unknown` — never zero —
+with a `fix` naming what would let it read; for the GitHub scans that is
+`gh auth login` (or a retry once an anonymous rate limit resets), and for
+the checkout-local scans it is running inside the clone.
 
 For a bug fix or a small docs change, go straight to a pull request. For a new
 feature or a larger change, open an issue first with the feature request or bug
