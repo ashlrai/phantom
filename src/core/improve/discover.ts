@@ -3826,6 +3826,7 @@ import { efficiencyBacklogItems } from './efficiency-backlog.js';
 import { landingsBacklogItems } from './landings-backlog.js';
 import { gitContentionBacklogItems } from './git-contention-backlog.js';
 import { guardianRepairBacklogItems } from './guardian-repair-backlog.js';
+import { stuckFixesBacklogItems } from './stuck-fixes-backlog.js';
 import { jobLatencyBacklogItems } from './job-latency-backlog.js';
 import { sessionLeaseBacklogItems } from './session-lease-backlog.js';
 import { jobReissueBacklogItems } from './job-reissue-backlog.js';
@@ -6817,6 +6818,21 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // distinct UTC days, truncated tails are stated as lower bounds, and
   // only enqueues naming this repository inherit the items.
   await feed('guardianRepairBacklogItems', () => guardianRepairBacklogItems({ repo }));
+
+  // Main-guardian stuck fix pull requests: the same jobs.jsonl ledger
+  // the repair-time report reads, folded by findStuckFixes — a
+  // FIXUP-MAIN job is stuck when a row carries a PR url, no row records
+  // a terminal MERGED or CLOSED phase, and the newest dated PR row is
+  // older than the stuck bar. Until now the fold's only readers were
+  // `phm fleet stuck-fixes`, the runs-history API endpoint and the
+  // console's needs-you rows — reports someone had to open — so fix PRs
+  // that published and then never landed never became work while the
+  // repo's default branch sat unverified or red. Same bounded no-follow
+  // tail read; cells key on the evidence repo the stuck PR targets and
+  // emit only at the recurring bars of distinct jobs across distinct
+  // UTC publish days, truncated tails are stated as lower bounds, and
+  // only the fleet's own repository inherits the items.
+  await feed('stuckFixesBacklogItems', () => stuckFixesBacklogItems({ repo }));
 
   // Seat-router shadow decision journal — evidence-quality cells: every
   // shadow-mode routeSeat evaluation recordShadowDecision appends to
