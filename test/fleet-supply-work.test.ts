@@ -138,7 +138,7 @@ describe('fleet supply work', () => {
     }
   });
 
-  it('admits TODO-marked and community starter-queue issues, never PRs or noise', () => {
+  it('admits TODO-marked and community agent-pickable issues, never PRs or noise', () => {
     const issue = (over: Record<string, unknown> = {}) => ({
       title: 'A task', number: 7, labels: [] as { name: string }[], ...over,
     });
@@ -151,9 +151,14 @@ describe('fleet supply work', () => {
     expect(isSupplyIssue(issue({ labels: labeled('help wanted') }))).toBe(true);
     expect(isSupplyIssue(issue({ labels: labeled('Bug', 'Good First Issue') }))).toBe(true);
     expect(isSupplyIssue(issue({ labels: labeled('  help wanted  ') }))).toBe(true);
+    // The triage lane's agent-ready mark (docs/COMMUNITY.md) admits the same way.
+    expect(isSupplyIssue(issue({ labels: labeled('agent-ready') }))).toBe(true);
+    expect(isSupplyIssue(issue({ labels: labeled('Agent-Ready', 'bug') }))).toBe(true);
+    expect(isSupplyIssue(issue({ labels: labeled('  agent-ready  ') }))).toBe(true);
     // The phrase in a title alone is not the maintainer-applied label signal.
     expect(isSupplyIssue(issue({ title: 'is this a good first issue?' }))).toBe(false);
     expect(isSupplyIssue(issue({ labels: labeled('good first issue someday') }))).toBe(false);
+    expect(isSupplyIssue(issue({ labels: labeled('agent ready') }))).toBe(false);
     // PRs, unrelated issues and malformed rows never match.
     expect(isSupplyIssue(issue({ pull_request: { url: 'x' }, labels: labeled('good first issue') }))).toBe(false);
     expect(isSupplyIssue(issue({ labels: labeled('bug', 'enhancement') }))).toBe(false);

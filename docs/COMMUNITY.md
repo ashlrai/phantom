@@ -27,7 +27,10 @@ Search for related reports first. When two reports describe the same problem,
 link to the existing issue so examples stay together. If a report is missing
 details, use `needs-info` and say what would help. Apply `agent-ready` when
 the expected outcome and a verification method are clear; use
-`good first issue` when the work is also small and well scoped.
+`good first issue` when the work is also small and well scoped. An issue
+carrying `agent-ready` (or either starter-queue label) is what
+`phm fleet supply` lists as pickable work for fleet lanes and outside
+contributors' agents.
 
 When deciding what to work on, consider how many distinct people reported the
 problem, whether it blocks installation or use, how broadly it applies, and
