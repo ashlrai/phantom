@@ -216,6 +216,16 @@ export function contributorLocalNodes(state: NodesState): ContributorLocalNode[]
   })).sort((a, b) => a.nodeId < b.nodeId ? -1 : a.nodeId > b.nodeId ? 1 : 0);
 }
 
+/** status's git verdict — whether this machine can run `git`, the one tool
+ *  every contribution path shares: the documented flow starts at
+ *  `git clone` and the pull-request path needs branch, commit and push. 'ok'
+ *  means `git --version` ran clean (or an installed binary resolved at an
+ *  allowlisted path when PATH found none), 'missing' means no git binary
+ *  resolved anywhere checked — install it before any code path works — and
+ *  'unknown' means the check itself could not complete, never a verdict
+ *  either way. The same ok/missing/unknown vocabulary ghAuth reports. */
+export type ContributorGitVerdict = 'ok' | 'missing' | 'unknown';
+
 /** status's per-provider sign-in verdict — the join reply's `providerSignIn`
  *  vocabulary plus the two states its problem-only list omits: 'ok' (the CLI
  *  signed in, so a bare `phm node join` advertises its lane) and 'absent' (no

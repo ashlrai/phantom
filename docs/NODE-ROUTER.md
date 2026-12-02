@@ -1110,6 +1110,15 @@ No public broker is deployed, so the command is a plan, not a service:
   previews what compute the machine could offer before the mutating join.
   File presence only: installed is never signed in, and the list is `[]`
   when no community CLI resolves at the checked install paths. `status` also
+  reports `git`: this machine's git verdict — the one tool every contribution
+  path shares, since the documented flow starts at `git clone` and the
+  pull-request path needs branch, commit and push, yet the sign-in and CLI
+  probes can all pass on a machine with no git. `ok` means `git --version`
+  ran clean (or an installed binary resolved at an allowlisted path when
+  PATH found none), `missing` means no git binary resolved anywhere checked
+  — install git before any code path works — and `unknown` means the check
+  itself could not complete, never a verdict either way. This probe spawns
+  on `status` only. `status` also
   reports `ghAuth`: this machine's GitHub CLI sign-in, the same
   exit-code-only `gh auth status` verdict `phm node join` prints as `ghAuth`
   — `ok` means `gh repo fork`, `gh pr create` and the supply scan's

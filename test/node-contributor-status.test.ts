@@ -6,12 +6,13 @@
  * stays unknown) on a pool config or a corrupt store; `enrolled` stays false
  * — a local node is compute contributed, not a contributor-fleet session.
  * Status also reports `installedClis`, the community agent CLIs --caps could
- * advertise, through the installedClis/cliBinaryDeps seams, `ghAuth`,
+ * advertise, through the installedClis/cliBinaryDeps seams, `git`, this
+ * machine's git verdict through the git seam, `ghAuth`,
  * this machine's gh sign-in verdict through the ghAuth seam, and
  * `providerSignIn`, the codex/claude sign-in verdicts through the
  * providerSignIn seam — the probes are injected everywhere they run so no
- * test spawns a real `gh auth status`, `codex login status` or
- * `claude auth status`.
+ * test spawns a real `git --version`, `gh auth status`, `codex login status`
+ * or `claude auth status`.
  */
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -32,11 +33,12 @@ const statusJson = async (deps: ContributorDeps = {}) => {
   const lines: string[] = [];
   vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
   try {
-    // ghAuth and providerSignIn default to fixed verdicts so no status call
-    // spawns a real `gh auth status`, `codex login status` or
-    // `claude auth status`; a test exercising a probe passes its own.
+    // ghAuth, git and providerSignIn default to fixed verdicts so no status
+    // call spawns a real `git --version`, `gh auth status`, `codex login
+    // status` or `claude auth status`; a test exercising a probe passes its
+    // own.
     const code = await cmdNodeContributor(['status', '--json'],
-      { ghAuth: () => 'ok', providerSignIn: () => ({}), ...deps });
+      { git: () => 'ok', ghAuth: () => 'ok', providerSignIn: () => ({}), ...deps });
     return { code, out: JSON.parse(lines.at(-1)!) as Record<string, unknown> };
   } finally { vi.restoreAllMocks(); }
 };
@@ -238,6 +240,46 @@ describe('phm node contributor status reads the local registry', () => {
     try {
       expect(await cmdNodeContributor(['join', '--json'], { installedClis: boom })).toBe(1);
       expect(await cmdNodeContributor(['leave', '--json'], { installedClis: boom })).toBe(0);
+    } finally { vi.restoreAllMocks(); }
+  });
+
+  it('reports git — this machine\'s git verdict — on status --json', async () => {
+    // The dep seam owns the answer verbatim: the same ok/missing/unknown
+    // vocabulary ghAuth reports, so a script reads one verdict shape across
+    // both tool checks — git is the one every contribution path needs first.
+    for (const git of ['ok', 'missing', 'unknown'] as const) {
+      const { code, out } = await statusJson({ git: () => git });
+      expect(code).toBe(0);
+      expect(out).toMatchObject({ verb: 'status', git });
+    }
+  });
+
+  it('prints the git clause per verdict in text mode', async () => {
+    const run = async (git: 'ok' | 'missing' | 'unknown') => {
+      const lines: string[] = [];
+      vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+      try {
+        expect(await cmdNodeContributor(['status'], { git: () => git, ghAuth: () => 'ok', providerSignIn: () => ({}) })).toBe(0);
+      } finally { vi.restoreAllMocks(); }
+      return lines.join('\n');
+    };
+    expect(await run('ok')).toContain('Git is installed');
+    const missing = await run('missing');
+    expect(missing).toContain('Git is not installed');
+    expect(missing).toContain('git clone');
+    const unknown = await run('unknown');
+    expect(unknown).toContain('Git could not be checked');
+    expect(unknown).toContain('git clone');
+  });
+
+  it('does not run the git probe on join or leave', async () => {
+    // git is a status-only read: the public-session verbs never spawn
+    // `git --version`, so a throwing seam would surface if either reached.
+    const boom = () => { throw new Error('git must not run on join/leave'); };
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      expect(await cmdNodeContributor(['join', '--json'], { git: boom })).toBe(1);
+      expect(await cmdNodeContributor(['leave', '--json'], { git: boom })).toBe(0);
     } finally { vi.restoreAllMocks(); }
   });
 
