@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import {
   foldSelfAwareCells,
   parseSelfAwareJournal,
@@ -292,6 +292,10 @@ describe('selfAwareBacklogItems', () => {
   });
 
   it('appends self-aware items through discovery and dedupes on refresh', async () => {
+    // Discovery reads the wall clock, unlike the unit cases' explicit now.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(NOW);
+    onTestFinished(() => { vi.useRealTimers(); });
     const runs = join(home, '.ashlr-runs');
     await mkdir(join(runs, 'ledger'), { recursive: true });
     await writeFile(join(runs, 'ledger', 'incidents.jsonl'),
