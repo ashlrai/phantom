@@ -1,5 +1,6 @@
 /** `phm node contributor [join|status|leave] [--json]`: planned public compute enrollment. Thin: core/drive/nodes/contributor.ts holds the plan; status alone reads this machine's local-registry nodes. */
 import { CONTRIBUTOR_PLAN_COMMAND, CONTRIBUTOR_SPEC, CONTRIBUTOR_VERBS, contributorLocalNodes, contributorPlan, contributorVerbAnswer, type ContributorLocalNode, type ContributorVerb } from '../core/drive/nodes/contributor.js';
+import type { ProviderBinaryDeps } from '../core/drive/nodes/provider-binary.js';
 
 export const CONTRIBUTOR_USAGE = `Usage: phm node contributor [join|status|leave] [--json]
 
@@ -74,6 +75,33 @@ export interface ContributorDeps {
    *  pool-configured Mac keeps its nodes on the primary's witness, and an
    *  unreadable store is unknown, never an empty list. */
   localNodes?: () => Promise<readonly ContributorLocalNode[] | null>;
+  /** Test seam for the advertised-caps binary probe status runs over the
+   *  local-registry nodes' lanes — the same file-presence deps
+   *  unverifiedCliCaps takes (home, platform, execPath, executable). */
+  cliBinaryDeps?: ProviderBinaryDeps;
+}
+
+/** The live file-presence verdict `phm node status` prints as
+ *  `unverified-caps=` and `phm nodes` as "unverified caps", carried onto the
+ *  contributor status rows: one probe over the union of advertised lanes
+ *  (only caps naming a known agent CLI are ever probed, so build/gh/pack/
+ *  omlx/phm caps cost nothing), then each node's own misses — the same
+ *  batching statusUnverifiedCaps applies. A standalone registry only ever
+ *  holds this machine's nodes, so the check is exact; a miss means "not at
+ *  an allowlisted path", never proof the lane is unservable. */
+function withUnverifiedCaps(
+  nodes: readonly ContributorLocalNode[],
+  deps: ProviderBinaryDeps,
+  check: (caps: readonly string[], deps: ProviderBinaryDeps) => string[],
+): ContributorLocalNode[] {
+  const all = [...new Set(nodes.flatMap(n => n.lanes))];
+  if (all.length === 0) return [...nodes];
+  const missing = new Set(check(all, deps));
+  if (missing.size === 0) return [...nodes];
+  return nodes.map(n => {
+    const bad = n.lanes.filter(c => missing.has(c)).sort();
+    return bad.length === 0 ? n : { ...n, unverifiedCaps: bad };
+  });
 }
 
 /** status's real read: the node records this machine holds in the standalone
@@ -83,19 +111,21 @@ export interface ContributorDeps {
  *  nodes.json is a positive "never joined" (`[]`, and the existsSync guard
  *  keeps the probe from creating the store since every transaction writes it
  *  back), and any read failure degrades to null — unknown stays unknown. */
-async function readLocalNodes(): Promise<readonly ContributorLocalNode[] | null> {
+async function readLocalNodes(binaryDeps: ProviderBinaryDeps = {}): Promise<readonly ContributorLocalNode[] | null> {
   try {
     const [{ hasNodePool }, { DriveNodes, LocalNodesStore }, { ashlrHome },
-      { canonicalPath, privateDirectory }, { join }, { existsSync }] = await Promise.all([
+      { canonicalPath, privateDirectory }, { join }, { existsSync },
+      { unverifiedCliCaps }] = await Promise.all([
       import('./node-pool.js'), import('../core/drive/nodes/index.js'), import('../core/cloud/store.js'),
-      import('../core/universe/artifacts.js'), import('node:path'), import('node:fs')]);
+      import('../core/universe/artifacts.js'), import('node:path'), import('node:fs'),
+      import('../core/drive/nodes/provider-binary.js')]);
     if (hasNodePool()) return null;
     if (!existsSync(join(ashlrHome(), 'nodes', 'nodes.json'))) return [];
     const store = new LocalNodesStore(privateDirectory(canonicalPath(join(ashlrHome(), 'nodes'))));
     const state = new DriveNodes(store).snapshot();
     // A pool witness store's nodes are remote workers, not this machine's joins.
     if (state.pool !== undefined) return null;
-    return contributorLocalNodes(state);
+    return withUnverifiedCaps(contributorLocalNodes(state), binaryDeps, unverifiedCliCaps);
   } catch { return null; }
 }
 
@@ -103,10 +133,11 @@ async function readLocalNodes(): Promise<readonly ContributorLocalNode[] | null>
  *  owners, lanes, session state and the admission truth `phm node status`
  *  carries — a live session is not proof the router feeds the node, so a
  *  heartbeat-stale session, a measured hold, a zero advertised bound, open
- *  work in scope or a fenced gh auth each earn their own qualifier. An
- *  unheld, unbounded node with an empty scope stays one clause. null means
- *  the registry was not reported — the clause stays silent rather than
- *  claiming "no nodes" it cannot prove. */
+ *  work in scope, a fenced gh auth or an advertised agent-CLI cap with no
+ *  binary on this machine each earn their own qualifier. An unheld,
+ *  unbounded node with an empty scope stays one clause. null means the
+ *  registry was not reported — the clause stays silent rather than claiming
+ *  "no nodes" it cannot prove. */
 function localNodesLine(localNodes: readonly ContributorLocalNode[] | null): string {
   if (localNodes === null) return '';
   if (localNodes.length === 0) {
@@ -118,7 +149,12 @@ function localNodesLine(localNodes: readonly ContributorLocalNode[] | null): str
     const slots = n.slots === 0 ? ', slots 0' : '';
     const open = n.openJobs > 0 ? `, ${n.openJobs} open ${n.openJobs === 1 ? 'job' : 'jobs'} in scope` : '';
     const auth = n.auth !== undefined && n.auth !== 'ok' && n.lanes.includes('gh') ? `, gh auth ${n.auth}` : '';
-    return `${n.nodeId} (owner ${n.owners.join(', ') || 'none'}, lanes ${n.lanes.join(', ') || 'none'}) ${session}${held}${slots}${open}${auth}`;
+    // The same unverified-caps verdict node status and phm nodes print: an
+    // advertised agent-CLI cap with no binary at the checked install paths
+    // would otherwise read as a ready lane here too.
+    const unverified = n.unverifiedCaps !== undefined && n.unverifiedCaps.length > 0
+      ? `, unverified-caps=${n.unverifiedCaps.join(',')}` : '';
+    return `${n.nodeId} (owner ${n.owners.join(', ') || 'none'}, lanes ${n.lanes.join(', ') || 'none'}) ${session}${held}${slots}${open}${auth}${unverified}`;
   });
   return ` This machine's local registry holds ${localNodes.length === 1 ? 'a node' : `${localNodes.length} nodes`}: ${nodes.join('; ')} — the compute path that works today; docs/add-a-computer.md has the keep-alive and rejoin.`;
 }
@@ -151,7 +187,7 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
   // the standalone registry is the only contribution path deployed today. The
   // field is always present on status: an array (possibly empty — a positive
   // read) or null when the registry could not be reported.
-  const localNodes = v === 'status' ? await (deps.localNodes ?? readLocalNodes)() : undefined;
+  const localNodes = v === 'status' ? await (deps.localNodes ?? (() => readLocalNodes(deps.cliBinaryDeps ?? {})))() : undefined;
   if (json) console.log(JSON.stringify({ schemaVersion: 1, command: 'contributor', ...answer,
     ...(localNodes === undefined ? {} : { localNodes: localNodes === null ? null : [...localNodes] }) }));
   else if (v === 'status') console.log(`No contributor enrollment: the public broker is not deployed (enrolled:false).${localNodesLine(localNodes ?? null)} ${JOIN_FIX}`);

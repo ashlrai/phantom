@@ -172,6 +172,15 @@ export interface ContributorLocalNode {
   /** The local-auth verdict the last join profile or heartbeat reported;
    *  absent when none did. `gh` work routes only while this reads 'ok'. */
   auth?: NodeAuth;
+  /** Advertised agent-CLI caps this machine has no binary for at the
+   *  allowlisted install paths — the same live file-presence verdict `phm
+   *  node status` prints as `unverified-caps=` and `phm nodes` as
+   *  "unverified caps". Set by the caller's probe, never by the pure
+   *  projection: present only with proven misses (sorted), so an absent
+   *  field means the probe found none — or the producing caller never ran
+   *  one. A miss reads "not at an allowlisted path", never proof the lane
+   *  is unservable. */
+  unverifiedCaps?: string[];
 }
 
 /** Project a node-store snapshot to the contributor status rows: every record
