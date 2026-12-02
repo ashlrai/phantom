@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import { defaultRunsDir } from './landed-closes-read.js';
 import { readSource } from './runs-parked-queue.js';
-import { planSupply, phantomCheckoutRoot, readIssues, readRoadmap, readTodos, supplyContributorItems, type SupplyCandidate, type SupplySource } from './supply.js';
+import { ISSUES_REPO, planSupply, phantomCheckoutRoot, readIssues, readOpenPrIssueRefs, readRoadmap, readTodos, supplyContributorItems, supplyIssueNumber, type SupplyCandidate, type SupplySource } from './supply.js';
 
 const usage = 'Usage: phm fleet supply --lane <lane> --n <1-100> [--json]\n'
   + '       phm fleet supply --contributor [--n <1-100>] [--json]';
@@ -19,6 +19,8 @@ export interface SupplyWorkDeps {
   readIssues?: typeof readIssues;
   readRoadmap?: typeof readRoadmap;
   readTodos?: typeof readTodos;
+  /** The open-PR closing-reference scan behind --contributor's in-flight marks. Default: readOpenPrIssueRefs(). */
+  readPrRefs?: typeof readOpenPrIssueRefs;
   /** Resolves the phantom checkout containing the working directory; null outside one. Default: phantomCheckoutRoot(process.cwd()). */
   checkoutRoot?: (startDir: string) => Promise<string | null>;
 }
@@ -82,13 +84,41 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
     }
     if (n > 100) { console.error(usage); return 2; }
     const limit = n === 0 ? CONTRIBUTOR_DEFAULT_N : n;
-    const { sources, candidates } = await gatherSupplyCandidates(deps);
+    // The PR scan runs beside the candidate gather: an issue an open pull
+    // request already closes is claimed work, so the report marks it in-flight
+    // rather than letting the next contributor start a duplicate. A failed
+    // scan degrades the same way every supply source does — sources.prs
+    // reports unknown and no item carries a mark it cannot prove.
+    const [gathered, prRefs] = await Promise.all([
+      gatherSupplyCandidates(deps),
+      (deps.readPrRefs ?? readOpenPrIssueRefs)().catch((): null => null),
+    ]);
+    const { sources, candidates } = gathered;
+    sources.prs = prRefs === null ? { status: 'unknown', count: null } : { status: 'ok', count: prRefs.scanned };
     const items = supplyContributorItems(candidates, limit);
-    const report = { schema: 'fleet.supply-contributor.v1', requested: limit, emitted: items.length, gap: limit - items.length, sources, items };
+    // Only the emitted page can be marked: an in-flight issue beyond --n is
+    // not listed, so its refs would be noise. Issue numbers join through the
+    // same `GitHub issue #N` ref spelling supplyContributorItems emits.
+    const inFlight = prRefs === null ? [] : items.flatMap(item => {
+      const issue = supplyIssueNumber(item.ref);
+      const prs = issue === null ? undefined : prRefs.refs.get(issue);
+      return prs === undefined || prs.length === 0 ? [] : [{ issue, prs: [...prs].sort((a, b) => a - b) }];
+    });
+    const report = { schema: 'fleet.supply-contributor.v1', requested: limit, emitted: items.length, gap: limit - items.length, sources, items, inFlight };
     if (json) { console.log(JSON.stringify(report)); return 0; }
+    const flightByIssue = new Map(inFlight.map(entry => [entry.issue, entry.prs]));
     for (const item of items) {
       console.log(`${item.ref} — ${item.title}`);
       if (item.url !== undefined) console.log(`  ${item.url}`);
+      // Printed after the issue URL so the mark reads as a caveat on the
+      // finished item block, not part of the title line. At most three PR
+      // links show; the JSON report always carries the full list.
+      const issue = supplyIssueNumber(item.ref);
+      const prs = issue === null ? undefined : flightByIssue.get(issue);
+      if (prs !== undefined) {
+        const shown = prs.slice(0, 3);
+        console.log(`  in flight: ${shown.map(pr => `PR #${pr} https://github.com/${ISSUES_REPO}/pull/${pr}`).join(', ')}${prs.length > shown.length ? ` +${prs.length - shown.length} more` : ''} — an open pull request already claims this issue; check it before starting duplicate work`);
+      }
     }
     console.log(`Requested ${limit}; found ${items.length}; gap ${limit - items.length}.`);
     for (const [name, source] of Object.entries(sources)) console.log(`${name}: ${source.status === 'unknown' ? 'unknown' : source.count ?? 'available'}`);

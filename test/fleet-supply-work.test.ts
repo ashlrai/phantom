@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { lintRestockDocument } from '../src/core/portfolio/restock-lint.js';
 import { cmdFleetSupplyWork } from '../src/core/fleet/supply-command.js';
-import { isSupplyIssue, phantomCheckoutRoot, planSupply, readIssues, readRoadmap, readTodos, supplyContributorItems } from '../src/core/fleet/supply.js';
+import { isSupplyIssue, phantomCheckoutRoot, planSupply, readIssues, readOpenPrIssueRefs, readRoadmap, readTodos, supplyContributorItems, supplyIssueNumber } from '../src/core/fleet/supply.js';
 import { readyEnvelopeSpec } from '../src/core/fleet/unfed-market.js';
 import { FLEET_SUBCOMMAND_LOADERS } from '../src/cli/fleet-subcommand-registry.js';
 import { cmdFleet } from '../src/cli/fleet-entry.js';
@@ -440,6 +440,102 @@ describe('fleet supply work', () => {
     });
   });
 
+  describe('readOpenPrIssueRefs', () => {
+    const pr = (n: number, over: Record<string, unknown> = {}) => ({
+      number: n, title: `PR ${n}`, body: '', pull_request: { url: 'x' }, ...over,
+    });
+    const page = (items: unknown[]) => ({ total_count: items.length, incomplete_results: false, items });
+    const jsonResponse = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+    const failingFetch = () => vi.fn(async () => new Response('rate limited', { status: 403 }));
+
+    it('collects closing references from PR titles and bodies, never mentions', async () => {
+      const { scanned, refs } = await readOpenPrIssueRefs({
+        fetchImpl: (async () => jsonResponse(page([
+          pr(101, { body: 'Fixes #7\n\nAlso closes #8 and resolves #9.' }),
+          pr(102, { title: 'Resolve ashlrai/phantom#10' }),
+          pr(103, { body: 'Mentions #11 without a keyword; fixes other/repo#12 belongs elsewhere' }),
+          pr(104, { body: 'prefixes #13 and suffixes #14 are not keywords' }),
+        ]))) as unknown as typeof fetch,
+      });
+      expect(scanned).toBe(4);
+      expect(refs.get(7)).toEqual([101]);
+      expect(refs.get(8)).toEqual([101]);
+      expect(refs.get(9)).toEqual([101]);
+      expect(refs.get(10)).toEqual([102]);
+      // A bare #N mention, another repo's #N and keyword substrings claim nothing.
+      for (const issue of [11, 12, 13, 14]) expect(refs.get(issue)).toBeUndefined();
+    });
+
+    it('merges refs across PRs, dedupes repeats and sorts the PR numbers', async () => {
+      const { refs } = await readOpenPrIssueRefs({
+        fetchImpl: (async () => jsonResponse(page([
+          pr(102, { body: 'Fixes #7' }),
+          pr(101, { body: 'Closes #7 and fixes #7 again' }),
+          pr(103, { body: 'Fixes #8' }),
+        ]))) as unknown as typeof fetch,
+      });
+      expect(refs.get(7)).toEqual([101, 102]);
+      expect(refs.get(8)).toEqual([103]);
+    });
+
+    it('skips rows that are not pull requests or lack a numeric number', async () => {
+      const { scanned, refs } = await readOpenPrIssueRefs({
+        fetchImpl: (async () => jsonResponse(page([
+          { number: 50, title: 'Fixes #7', body: '' },                    // no pull_request marker
+          pr(51, { number: 'fifty' }),                                   // non-numeric number
+          pr(52, { pull_request: null }),                                // null marker
+          pr(101, { body: 'Fixes #7' }),
+        ]))) as unknown as typeof fetch,
+      });
+      expect(scanned).toBe(1);
+      expect(refs.get(7)).toEqual([101]);
+    });
+
+    it('serves the scan through gh api when the anonymous read is rate-limited', async () => {
+      const ghCalls: string[] = [];
+      const { scanned, refs } = await readOpenPrIssueRefs({
+        fetchImpl: failingFetch() as unknown as typeof fetch,
+        ghApi: async (endpoint: string) => {
+          ghCalls.push(endpoint);
+          return JSON.stringify(page([pr(101, { body: 'Fixes #7' })]));
+        },
+      });
+      expect(scanned).toBe(1);
+      expect(refs.get(7)).toEqual([101]);
+      expect(ghCalls).toHaveLength(1);
+      expect(ghCalls[0]).toBe('search/issues?q=repo%3Aashlrai%2Fphantom%20is%3Apr%20is%3Aopen&per_page=100&page=1');
+    });
+
+    it('propagates the failure when gh is absent or signed out too', async () => {
+      await expect(readOpenPrIssueRefs({
+        fetchImpl: failingFetch() as unknown as typeof fetch,
+        ghApi: async () => { throw new Error('gh: not logged in'); },
+      })).rejects.toThrow('gh: not logged in');
+    });
+
+    it('rejects a payload without an items array', async () => {
+      await expect(readOpenPrIssueRefs({
+        fetchImpl: failingFetch() as unknown as typeof fetch,
+        ghApi: async () => JSON.stringify({ message: 'Not Found' }),
+      })).rejects.toThrow('Invalid issues response');
+    });
+
+    it('throws when open PRs exceed the ten-page scan bound', async () => {
+      const fullPage = Array.from({ length: 100 }, (_, i) => pr(i + 1));
+      await expect(readOpenPrIssueRefs({
+        fetchImpl: failingFetch() as unknown as typeof fetch,
+        ghApi: async () => JSON.stringify(page(fullPage)),
+      })).rejects.toThrow('exceeded its page limit');
+    });
+
+    it('supplyIssueNumber reads only the GitHub issue ref spelling', () => {
+      expect(supplyIssueNumber('GitHub issue #42')).toBe(42);
+      expect(supplyIssueNumber('ROADMAP.md:7')).toBeNull();
+      expect(supplyIssueNumber('src/a.ts:9')).toBeNull();
+      expect(supplyIssueNumber('GitHub issue #')).toBeNull();
+    });
+  });
+
   it('rejects malformed --flag=value spellings with the work usage', async () => {
     // All of these fail validation before any source read, so no deps are needed.
     const err = vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -466,6 +562,9 @@ describe('fleet supply work', () => {
       readIssues: async () => [issueCandidate(8585, 'Point CONTRIBUTING.md at the Code of Conduct'), issueCandidate(8582, 'Add a Good first issue template')],
       readRoadmap: async () => [{ title: 'Verify leftover milestones', source: 'ROADMAP.md:4' }],
       readTodos: async () => [{ title: 'Fix the flaky probe', source: 'src/core/x.ts:9' }],
+      // Every contributor-mode deps object must stub the PR scan: the real
+      // reader hits GitHub, and tests stay hermetic like every other source.
+      readPrRefs: async () => ({ scanned: 0, refs: new Map<number, readonly number[]>() }),
     });
     const runContributor = async (args: string[], deps: Parameters<typeof cmdFleetSupplyWork>[1]) => {
       const out: string[] = [];
@@ -475,6 +574,7 @@ describe('fleet supply work', () => {
         schema: string; requested: number; emitted: number; gap: number;
         sources: Record<string, { status: string; count: number | null }>;
         items: { kind: string; ref: string; title: string; url?: string }[];
+        inFlight: { issue: number; prs: number[] }[];
       } };
     };
 
@@ -500,8 +600,11 @@ describe('fleet supply work', () => {
           issues: { status: 'ok', count: 2 },
           roadmap: { status: 'ok', count: 1 },
           todos: { status: 'ok', count: 1 },
+          prs: { status: 'ok', count: 0 },
         });
         expect(report.sources).not.toHaveProperty('queue');
+        // A clean PR scan marks nothing: no open pull request claims these issues.
+        expect(report.inFlight).toEqual([]);
       } finally { rmSync(root, { recursive: true, force: true }); }
     });
 
@@ -535,6 +638,58 @@ describe('fleet supply work', () => {
       } finally { rmSync(root, { recursive: true, force: true }); }
     });
 
+    it('marks issues an open pull request already closes as in-flight', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      try {
+        const { code, report } = await runContributor(['--contributor', '--json'], {
+          ...contributorDeps(root),
+          readPrRefs: async () => ({ scanned: 3, refs: new Map<number, readonly number[]>([[8585, [12002, 12001]]]) }),
+        });
+        expect(code).toBe(0);
+        expect(report.sources.prs).toEqual({ status: 'ok', count: 3 });
+        // Only the emitted page's issues join the refs, and the report sorts
+        // the PR numbers so the mark reads the same on every run.
+        expect(report.inFlight).toEqual([{ issue: 8585, prs: [12001, 12002] }]);
+        // The mark is additive: items, sources and counts are unchanged.
+        expect(report.emitted).toBe(4);
+        expect(report.items[0]).toMatchObject({ kind: 'issue', ref: 'GitHub issue #8585' });
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
+    it('prints the in-flight mark with its pull request links in text mode', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      try {
+        const out: string[] = [];
+        vi.spyOn(console, 'log').mockImplementation((s: string) => { out.push(s); });
+        expect(await cmdFleetSupplyWork(['--contributor', '--n', '4'], {
+          ...contributorDeps(root),
+          readPrRefs: async () => ({ scanned: 1, refs: new Map<number, readonly number[]>([[8585, [12001]]]) }),
+        })).toBe(0);
+        const text = out.join('\n');
+        expect(text).toContain('in flight: PR #12001 https://github.com/ashlrai/phantom/pull/12001');
+        expect(text).toContain('check it before starting duplicate work');
+        // The unclaimed issue and the checkout-local items carry no mark.
+        const blocks = text.split('\n').filter(l => l.includes('in flight:'));
+        expect(blocks).toHaveLength(1);
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
+    it('reports the PR source unknown and marks nothing when the scan fails', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      try {
+        const { code, report } = await runContributor(['--contributor', '--json'], {
+          ...contributorDeps(root),
+          readPrRefs: async () => { throw new Error('github unavailable'); },
+        });
+        expect(code).toBe(0);
+        // An unverifiable in-flight check is unknown, never a guessed empty:
+        // the items still list, the source says it could not look.
+        expect(report.sources.prs).toEqual({ status: 'unknown', count: null });
+        expect(report.inFlight).toEqual([]);
+        expect(report.emitted).toBe(4);
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
     it('keeps checkout-local sources unknown outside a phantom checkout while issues still list', async () => {
       const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
       try {
@@ -542,6 +697,7 @@ describe('fleet supply work', () => {
           runsDir: root,
           readIssues: contributorDeps(root).readIssues,
           checkoutRoot: async () => null,
+          readPrRefs: async () => ({ scanned: 0, refs: new Map<number, readonly number[]>() }),
         });
         expect(code).toBe(0);
         expect(report.sources.roadmap).toEqual({ status: 'unknown', count: null });
