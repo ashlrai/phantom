@@ -134,6 +134,30 @@ describe('Comms send policy', () => {
     expect(decideSend(attempt('imessage', { recipient: 'known@example.com' }), context).status).toBe('drafted');
     expect(decideSend(attempt('email', { recipient: 'known@example.com' }), context).status).toBe('sent');
   });
+
+  it('refuses an over-long subject even when the recipient is approved', async () => {
+    const runsDir = temp();
+    const calls: string[] = [];
+    const deliver = async () => { calls.push('sent'); return { status: 'sent' as const, reason: 'no' }; };
+    const approved = {
+      runsDir,
+      approvals: [{ transport: 'email' as const, recipient: 'ada@example.com' }],
+      ...quiet,
+      deliver,
+    };
+    // A subject is a header, not a body: it is bounded far below the 64 KiB
+    // text cap, so an unbounded header cannot ride an approved send out.
+    const long = await executeSend(attempt('email', { subject: 's'.repeat(1025) }), approved);
+    expect(long.status).toBe('refused');
+    expect(long.reason).toContain('Subject');
+    // The bound is inclusive: a subject at the cap still sends when approved.
+    const atCap = await executeSend(attempt('email', { subject: 's'.repeat(1024) }), approved);
+    expect(atCap.status).toBe('sent');
+    expect(calls).toEqual(['sent']);
+    expect((await readSendLog(runsDir)).entries).toEqual([
+      expect.objectContaining({ transport: 'email', result: 'sent' }),
+    ]);
+  });
 });
 
 describe('Comms role and triage', () => {
