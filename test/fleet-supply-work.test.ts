@@ -834,6 +834,35 @@ describe('fleet supply work', () => {
       } finally { rmSync(root, { recursive: true, force: true }); }
     });
 
+    it('lists good-first-issue items first and names the ranking in text mode', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      try {
+        // Scan order puts the maintainer's start-here mark behind general
+        // starter work; the emitted page promotes it so a first-time
+        // contributor's first pick is the small, well-scoped item. Every
+        // other item keeps scan order behind the promoted tier.
+        const guidanceFor = (n: number) => `Reference "Fixes #${n}" in the PR body so the issue closes on merge. See docs/CONTRIBUTE-WITH-AN-AGENT.md for the contribution flow.`;
+        const deps = {
+          ...contributorDeps(root),
+          readIssues: async () => [
+            { title: 'General starter', source: 'GitHub issue #9002', dataClass: 'public' as const, labels: ['agent-ready'], guidance: guidanceFor(9002) },
+            { title: 'Small first win', source: 'GitHub issue #9001', dataClass: 'public' as const, labels: ['good first issue'], guidance: guidanceFor(9001) },
+          ],
+        };
+        const { code, report } = await runContributor(['--contributor', '--json'], deps);
+        expect(code).toBe(0);
+        expect(report.items.map(i => i.ref)).toEqual([
+          'GitHub issue #9001', 'GitHub issue #9002', 'ROADMAP.md:4', 'src/core/x.ts:9',
+        ]);
+        const out: string[] = [];
+        vi.spyOn(console, 'log').mockImplementation((s: string) => { out.push(s); });
+        expect(await cmdFleetSupplyWork(['--contributor'], deps)).toBe(0);
+        const text = out.join('\n');
+        expect(text).toContain('Items labelled "good first issue" list first');
+        expect(text.indexOf('GitHub issue #9001')).toBeLessThan(text.indexOf('GitHub issue #9002'));
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
     it('marks issues an open pull request already closes as in-flight', async () => {
       const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
       try {
@@ -1228,6 +1257,37 @@ describe('fleet supply work', () => {
       // Control characters never reach the printed ref or title.
       const dirty = supplyContributorItems([{ title: 'Bad\u0007title', source: 'src/dirty.ts:9\u0007' }], 5);
       expect(dirty[0]).toEqual({ kind: 'todo', ref: 'src/dirty.ts:9', title: 'Bad title' });
+    });
+
+    it('supplyContributorItems lists good-first-issue items first, stable within each group and bounded after ranking', () => {
+      // The maintainer's 'good first issue' mark names small, well-scoped
+      // starter work — the start-here tier a first-time contributor should
+      // see at the top. It promotes case-insensitively (the same
+      // normalization admission uses) and the partition is stable: every
+      // other item keeps scan order behind it.
+      const items = supplyContributorItems([
+        { title: 'Plain issue', source: 'GitHub issue #1' },
+        { title: 'Starter issue', source: 'GitHub issue #2', labels: ['agent-ready', 'good first issue'] },
+        { title: 'Roadmap work', source: 'ROADMAP.md:3' },
+        { title: 'Capitalized starter', source: 'GitHub issue #3', labels: ['Good First Issue'] },
+        { title: 'Help wanted', source: 'GitHub issue #4', labels: ['help wanted'] },
+        { title: 'Todo work', source: 'src/x.ts:8' },
+      ], 10);
+      expect(items.map(i => i.ref)).toEqual([
+        'GitHub issue #2', 'GitHub issue #3',
+        'GitHub issue #1', 'ROADMAP.md:3', 'GitHub issue #4', 'src/x.ts:8',
+      ]);
+      // The page bound applies after ranking: a starter item that scanned
+      // past position n still makes the emitted page, and unlabeled
+      // checkout-local work can never carry the mark.
+      const bounded = supplyContributorItems([
+        { title: 'A', source: 'GitHub issue #10' },
+        { title: 'B', source: 'GitHub issue #11' },
+        { title: 'C', source: 'GitHub issue #12' },
+        { title: 'D', source: 'GitHub issue #13', labels: ['good first issue'] },
+      ], 2);
+      expect(bounded.map(i => i.ref)).toEqual(['GitHub issue #13', 'GitHub issue #10']);
+      expect(bounded[0]!.labels).toEqual(['good first issue']);
     });
   });
 });

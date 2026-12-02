@@ -80,7 +80,10 @@ starter work as pickable items — `good first issue`, `help wanted` and
 read-only, writing nothing (`phm fleet supply --contributor` is the same
 command once Phantom is installed; the `npx tsx` spelling keeps `--json`
 output clean, since `npm run` prints its own banner ahead of it). `--json`
-prints the same list typed for an agent. An item an open
+prints the same list typed for an agent. Items an issue carries the
+`good first issue` label on list first — the maintainer's mark for small,
+well-scoped starter work — with every other item behind them in scan order.
+An item an open
 pull request already closes (`Fixes #N`-style reference) is marked
 `in flight` with the claiming PRs, so claimed work does not read as
 untouched supply — still check for in-flight work yourself before starting,

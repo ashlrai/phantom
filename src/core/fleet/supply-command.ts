@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import { defaultRunsDir } from './landed-closes-read.js';
 import { readSource } from './runs-parked-queue.js';
-import { ISSUES_REPO, planSupply, phantomCheckoutRoot, readIssueMergedRefs, readIssues, readOpenPrIssueRefs, readRoadmap, readTodos, supplyContributorItems, supplyIssueNumber, type IssueMergedRefs, type SupplyCandidate, type SupplyIssueScanDeps, type SupplySource } from './supply.js';
+import { ISSUES_REPO, isGoodFirstIssueItem, planSupply, phantomCheckoutRoot, readIssueMergedRefs, readIssues, readOpenPrIssueRefs, readRoadmap, readTodos, supplyContributorItems, supplyIssueNumber, type IssueMergedRefs, type SupplyCandidate, type SupplyIssueScanDeps, type SupplySource } from './supply.js';
 
 const usage = 'Usage: phm fleet supply --lane <lane> --n <1-100> [--json]\n'
   + '       phm fleet supply --contributor [--n <1-100>] [--json]';
@@ -234,6 +234,13 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
       if (issue !== null && unknownByIssue.has(issue)) {
         console.log('  merged-refs unknown: this issue\'s timeline check did not complete, so related merged work can be neither confirmed nor ruled out — check master before starting');
       }
+    }
+    // Name the ranking once when the page carries the maintainer's start-here
+    // mark: the per-item labels line shows the mark itself, but a reader
+    // scanning refs should know the front of the list is curated order, not
+    // scan order. supplyContributorItems already put those items first.
+    if (items.some(isGoodFirstIssueItem)) {
+      console.log('Items labelled "good first issue" list first — the maintainer\'s mark for small, well-scoped starter work.');
     }
     console.log(`Requested ${limit}; found ${items.length}; gap ${limit - items.length}.`);
     for (const [name, source] of Object.entries(sources)) console.log(`${name}: ${source.status === 'unknown' ? 'unknown' : source.count ?? 'available'}`);

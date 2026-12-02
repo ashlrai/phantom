@@ -1778,7 +1778,11 @@ schema `fleet.supply-contributor.v1`, whose `guide`
 field names `docs/CONTRIBUTE-WITH-AN-AGENT.md`. Issue items carry the same
 `Reference "Fixes #N" in the PR body` instruction the READY lines append, so
 a contributor's merged pull request closes the issue on merge instead of
-leaving completed work listed as open supply. It takes no `--lane` (there is
+leaving completed work listed as open supply. The page is ranked before the
+bound: an item carrying the `good first issue` label — the maintainer's
+mark for small, well-scoped starter work — lists ahead of every other
+item, which keep scan order behind it, and text mode names the ranking
+once when the page carries the mark. It takes no `--lane` (there is
 no fleet lane to hint) and never reads `queue/router-queue.md`, so a missing
 or oversized queue file cannot degrade it; `--n` bounds the page and defaults
 to 20. The report also carries `inFlight`: the open pull requests whose title
