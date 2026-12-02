@@ -553,9 +553,11 @@ describe('fleet supply work', () => {
   });
 
   describe('contributor mode', () => {
+    // The fixture guidance matches readIssues' real template so the emitted
+    // item carries exactly what production attaches.
     const issueCandidate = (n: number, title = `Starter ${n}`) => ({
       title, source: `GitHub issue #${n}`, dataClass: 'public' as const,
-      guidance: 'See docs/CONTRIBUTE-WITH-AN-AGENT.md for the contribution flow.',
+      guidance: `Reference "Fixes #${n}" in the PR body so the issue closes on merge. See docs/CONTRIBUTE-WITH-AN-AGENT.md for the contribution flow.`,
     });
     const contributorDeps = (root: string) => ({
       runsDir: root,
@@ -571,9 +573,9 @@ describe('fleet supply work', () => {
       vi.spyOn(console, 'log').mockImplementation((s: string) => { out.push(s); });
       const code = await cmdFleetSupplyWork(args, deps);
       return { code, report: JSON.parse(out[0]!) as {
-        schema: string; requested: number; emitted: number; gap: number;
+        schema: string; guide: string; requested: number; emitted: number; gap: number;
         sources: Record<string, { status: string; count: number | null }>;
-        items: { kind: string; ref: string; title: string; url?: string }[];
+        items: { kind: string; ref: string; title: string; url?: string; guidance?: string }[];
         inFlight: { issue: number; prs: number[] }[];
       } };
     };
@@ -586,16 +588,25 @@ describe('fleet supply work', () => {
         const { code, report } = await runContributor(['--contributor', '--json'], contributorDeps(root));
         expect(code).toBe(0);
         expect(report.schema).toBe('fleet.supply-contributor.v1');
+        expect(report.guide).toBe('docs/CONTRIBUTE-WITH-AN-AGENT.md');
         expect(report.requested).toBe(20);
         expect(report.emitted).toBe(4);
         expect(report.items.map(i => i.kind)).toEqual(['issue', 'issue', 'roadmap', 'todo']);
+        // Issue items carry the scan's closing guidance verbatim: the "Fixes
+        // #N" PR-body reference a merged pull request needs, so finished work
+        // stops being listed as open supply. Checkout-local items carry none.
         expect(report.items[0]).toEqual({
           kind: 'issue', ref: 'GitHub issue #8585',
           title: 'Point CONTRIBUTING.md at the Code of Conduct',
           url: 'https://github.com/ashlrai/phantom/issues/8585',
+          guidance: 'Reference "Fixes #8585" in the PR body so the issue closes on merge. See docs/CONTRIBUTE-WITH-AN-AGENT.md for the contribution flow.',
+        });
+        expect(report.items[1]).toMatchObject({
+          guidance: 'Reference "Fixes #8582" in the PR body so the issue closes on merge. See docs/CONTRIBUTE-WITH-AN-AGENT.md for the contribution flow.',
         });
         expect(report.items[2]).toEqual({ kind: 'roadmap', ref: 'ROADMAP.md:4', title: 'Verify leftover milestones' });
         expect(report.items[2]).not.toHaveProperty('url');
+        expect(report.items[2]).not.toHaveProperty('guidance');
         expect(report.sources).toEqual({
           issues: { status: 'ok', count: 2 },
           roadmap: { status: 'ok', count: 1 },
@@ -630,6 +641,9 @@ describe('fleet supply work', () => {
         const text = out.join('\n');
         expect(text).toContain('GitHub issue #8585 — Point CONTRIBUTING.md at the Code of Conduct');
         expect(text).toContain('https://github.com/ashlrai/phantom/issues/8585');
+        // Each issue item's closing instruction prints verbatim under its URL;
+        // the roadmap and todo items carry none, so exactly two lines match.
+        expect(text.match(/Reference "Fixes #\d+" in the PR body/g)).toHaveLength(2);
         expect(text).toContain('ROADMAP.md:4 — Verify leftover milestones');
         expect(text).toContain('src/core/x.ts:9 — Fix the flaky probe');
         expect(text).toContain('Requested 4; found 4; gap 0.');
@@ -763,6 +777,17 @@ describe('fleet supply work', () => {
       expect(items[2]).toEqual({ kind: 'roadmap', ref: 'ROADMAP.md:7', title: 'Roadmap work' });
       // Any non-issue, non-roadmap ref is checkout-local work: the todo kind.
       expect(items[3]).toEqual({ kind: 'todo', ref: 'docs/NOTES.md:3', title: 'Odd source' });
+      // A candidate's guidance passes through cleaned, like title and ref;
+      // candidates without one emit no guidance key at all.
+      const guided = supplyContributorItems([{
+        title: 'Guided work', source: 'GitHub issue #77',
+        guidance: 'Reference "Fixes #77" in the PR body.\u0007 See the guide.',
+      }], 5);
+      expect(guided[0]).toEqual({
+        kind: 'issue', ref: 'GitHub issue #77', title: 'Guided work',
+        url: 'https://github.com/ashlrai/phantom/issues/77',
+        guidance: 'Reference "Fixes #77" in the PR body. See the guide.',
+      });
       expect(supplyContributorItems([{ title: 'Only', source: 'ROADMAP.md:1' }], 0)).toEqual([]);
       // Control characters never reach the printed ref or title.
       const dirty = supplyContributorItems([{ title: 'Bad\u0007title', source: 'src/dirty.ts:9\u0007' }], 5);

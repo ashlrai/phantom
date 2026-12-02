@@ -197,6 +197,11 @@ export interface SupplyContributorItem {
   title: string;
   /** Issue items only: the issue's page on the tracker the scan read. */
   url?: string;
+  /** The producing scan's instruction for whoever works the item, carried
+   * verbatim — today only issue items carry one: the "Fixes #N" PR-body
+   * reference that closes the issue on merge. Absent when the scan attached
+   * none. */
+  guidance?: string;
 }
 
 /** readIssues' source spelling; the captured number builds the issue URL. */
@@ -215,10 +220,13 @@ export function supplyIssueNumber(ref: string): number | null {
  * The contributor view of the supply candidates: the same one-item-per-title
  * dedupe planSupply applies, minus the queue — an outside contributor has no
  * lane to hint and picks work on the tracker, so items name their source
- * instead of emitting READY lines. Issue refs carry the issue's URL; the
- * checkout-local refs stay file:line pointers into the phantom checkout. The
- * list says nothing about in-flight pull requests — the contribution guide's
- * own search-first step covers that.
+ * instead of emitting READY lines. Issue refs carry the issue's URL and the
+ * producing scan's guidance verbatim — the "Fixes #N" closing instruction a
+ * merged pull request needs, the same clause READY lines append — so the
+ * item itself teaches the convention that keeps finished work from being
+ * re-listed as open supply. Checkout-local refs stay file:line pointers into
+ * the phantom checkout. In-flight pull-request marks live on the command's
+ * report (`inFlight`), not on the items.
  */
 export function supplyContributorItems(candidates: SupplyCandidate[], n: number): SupplyContributorItem[] {
   const seen = new Set<string>();
@@ -232,11 +240,13 @@ export function supplyContributorItems(candidates: SupplyCandidate[], n: number)
     seen.add(hash);
     const ref = clean(candidate.source);
     const issue = ISSUE_REF.exec(ref);
+    const guidance = candidate.guidance ? clean(candidate.guidance) : '';
     items.push({
       kind: issue ? 'issue' : ref.startsWith('ROADMAP.md:') ? 'roadmap' : 'todo',
       ref,
       title,
       ...(issue ? { url: `https://github.com/${ISSUES_REPO}/issues/${issue[1]}` } : {}),
+      ...(guidance ? { guidance } : {}),
     });
   }
   return items;

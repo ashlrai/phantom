@@ -12,6 +12,9 @@ const ROUTER_QUEUE_MAX_BYTES = 32 * 1024 * 1024;
 // --contributor's default page when --n is absent: enough of the starter
 // signals to choose from without dumping the whole scan.
 const CONTRIBUTOR_DEFAULT_N = 20;
+// The doc every contributor item flow lands on; named once so the JSON
+// report's `guide` field and the text footer cannot drift apart.
+const CONTRIBUTOR_GUIDE = 'docs/CONTRIBUTE-WITH-AN-AGENT.md';
 
 export interface SupplyWorkDeps {
   /** Runs root holding queue/router-queue.md. Default: ASHLR_RUNS_DIR, else ~/.ashlr-runs. */
@@ -104,12 +107,16 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
       const prs = issue === null ? undefined : prRefs.refs.get(issue);
       return prs === undefined || prs.length === 0 ? [] : [{ issue, prs: [...prs].sort((a, b) => a - b) }];
     });
-    const report = { schema: 'fleet.supply-contributor.v1', requested: limit, emitted: items.length, gap: limit - items.length, sources, items, inFlight };
+    const report = { schema: 'fleet.supply-contributor.v1', guide: CONTRIBUTOR_GUIDE, requested: limit, emitted: items.length, gap: limit - items.length, sources, items, inFlight };
     if (json) { console.log(JSON.stringify(report)); return 0; }
     const flightByIssue = new Map(inFlight.map(entry => [entry.issue, entry.prs]));
     for (const item of items) {
       console.log(`${item.ref} — ${item.title}`);
       if (item.url !== undefined) console.log(`  ${item.url}`);
+      // The scan's instruction rides the item verbatim — the "Fixes #N"
+      // closing reference a merged pull request needs — printed before the
+      // in-flight caveat so the mark still closes the item block.
+      if (item.guidance !== undefined) console.log(`  ${item.guidance}`);
       // Printed after the issue URL so the mark reads as a caveat on the
       // finished item block, not part of the title line. At most three PR
       // links show; the JSON report always carries the full list.
@@ -122,7 +129,7 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
     }
     console.log(`Requested ${limit}; found ${items.length}; gap ${limit - items.length}.`);
     for (const [name, source] of Object.entries(sources)) console.log(`${name}: ${source.status === 'unknown' ? 'unknown' : source.count ?? 'available'}`);
-    console.log('Open work for a contributor — pick an item and work it on a fork; docs/CONTRIBUTE-WITH-AN-AGENT.md has the flow. Suggestions only — nothing was written.');
+    console.log(`Open work for a contributor — pick an item and work it on a fork; ${CONTRIBUTOR_GUIDE} has the flow. Suggestions only — nothing was written.`);
     return 0;
   }
   // The lane id is the work market's: a leading letter, then letters, digits
