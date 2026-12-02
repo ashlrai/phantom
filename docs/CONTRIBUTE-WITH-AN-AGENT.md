@@ -522,7 +522,9 @@ open compute fleet: a short-lived, revocable, public-only grant once its
 broker ships. No broker is deployed, so the command prints the plan
 (`--json` emits it as one object) and `join` exits 1 naming the paths
 above — scripts never mistake the stub for a live enrollment. `status`
-reports this machine's readiness for those paths: `localNodes` (the compute
+reports this machine's readiness for those paths: `runtime` (the Node.js
+verdict — `supported:false` names the stable 22.15.0+ floor upgrade every
+path assumes), `localNodes` (the compute
 it already offers), `installedClis` (the agent CLIs `--caps` could
 advertise), `git` (the git verdict every path needs first — `missing`
 names the install fix in text), `ghAuth` (the GitHub CLI sign-in `gh auth

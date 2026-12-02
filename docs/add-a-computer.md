@@ -415,7 +415,9 @@ that work today — this document's local node, a fork pull request and the
 team pool by invitation — and `status`/`leave` answer truthfully
 (`enrolled:false`, `left:false`) so scripts never mistake the stub for a
 live enrollment. `status` also reports this machine's readiness for those
-paths: `localNodes`, `installedClis`, `git` (the git verdict every path
+paths: `runtime` (the Node.js verdict — `supported:false` names the stable
+22.15.0+ floor upgrade before `npm ci`, the test suites or `phm node join`
+assume it), `localNodes`, `installedClis`, `git` (the git verdict every path
 needs first — `missing` names the install fix in text), `ghAuth` (the
 GitHub CLI sign-in `gh auth login` provides once) and `providerSignIn`
 (the codex/claude sign-in verdicts a bare `phm node join` advertises lanes

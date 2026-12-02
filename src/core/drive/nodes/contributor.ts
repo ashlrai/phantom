@@ -1,3 +1,4 @@
+import { nodeRuntimeSupported } from '../../util/node-runtime.js';
 import { isVersionCap } from './phm-version.js';
 import { nodeCanAcceptWork, openJobsForNode } from './router.js';
 import type { NodeAuth, NodeCapacitySample, NodesState } from './state.js';
@@ -255,6 +256,25 @@ export function contributorProviderSignIn(
     out[p.provider] = p.signIn === 'failed' ? 'signed-out' : p.signIn;
   }
   return out;
+}
+
+/** status's runtime verdict — the Node.js floor every contribution path
+ *  shares: the engines floor package.json declares (which `npm ci` warns on
+ *  and the test suites assume) and the same rule `phm node join` refuses
+ *  below before enrolling. There is no probe to fail — `version` is the
+ *  `process.version` spelling verbatim and `supported` is
+ *  nodeRuntimeSupported's verdict, false for a prerelease or unparseable
+ *  spelling rather than a guessed ready — so the field is always present on
+ *  status and never an 'unknown'. */
+export interface ContributorRuntime {
+  version: string;
+  supported: boolean;
+}
+
+/** Project a `process.version`-style spelling to status's runtime verdict.
+ *  Pure — the CLI supplies the running runtime's spelling. */
+export function contributorRuntime(version: string): ContributorRuntime {
+  return { version, supported: nodeRuntimeSupported(version) };
 }
 
 /** Per-verb answer while the broker is absent. `join` is the only mutating verb, so it is the only refusal. */
