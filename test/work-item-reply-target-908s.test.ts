@@ -14,7 +14,7 @@ const verified = { verified: { tests: 'passed' } };
 const reply = (
   cursor: number, target: Record<string, unknown>, result: Record<string, unknown> = { ...blocked, ...verified },
 ): BusInboxReceipt => ({
-  cursor, receivedAt: now - 100, envelope: { ...request('reply', 1).envelope, id: `reply-${cursor}`,
+  cursor, receivedAt: now - 100, envelope: { ...request('reply', 1).envelope, id: `reply-${cursor}`, from: 'fake-lane', to: 'fake-peer',
     body: { ...target, ...result } },
 });
 const evidence = (id: string, rows: BusInboxReceipt[]) => deriveBusWorkItemEvidence(id, rows, [], now).evidence;
