@@ -2995,7 +2995,14 @@ export type ChannelPresencePage =
  * unified-surface counterpart of `comms bus group presence <room> <topic>`.
  * `topic` narrows to one `group:<name>:<topic>` address; omitted, every
  * topic the room carries reports its own online-member list, the same
- * "default every topic" rule `channel read` applies. The fold is the shared
+ * "default every topic" rule `channel read` applies. `member` narrows the
+ * snapshot to one agent ref — a handle, `agent:<handle>`, stable id or
+ * alias resolved through the same `agentRefAddressMatcher` identity-label
+ * rule `channel read`'s `from`/`excludeFrom`/`with` apply — so "is seat X
+ * online in this room, and on which topics" is one filtered read: each
+ * topic's member list keeps only the labels the ref matches and a topic
+ * left with none drops out, never reporting an empty roster that would
+ * read as "nobody is online here". The fold is the shared
  * `groupChannelPresence` one: latest heartbeat per (topic, member) wins,
  * `offline` removes until a later `online`, observations past the
  * five-minute TTL, malformed addresses and non-member labels never count,
@@ -3009,7 +3016,7 @@ export type ChannelPresencePage =
  * registry or store answers `unavailable` — never an empty snapshot passed
  * off as "nobody is here".
  */
-export function readAgentChannelPresence(name: string, page: { topic?: string } = {},
+export function readAgentChannelPresence(name: string, page: { topic?: string; member?: string } = {},
   options: UnifiedBusOptions = {}): ChannelPresencePage {
   if (typeof name !== 'string' || !agentChannelNameSchema.safeParse(name).success) {
     return { status: 'invalid', reason: 'Invalid channel name.' };
@@ -3022,7 +3029,15 @@ export function readAgentChannelPresence(name: string, page: { topic?: string } 
   const read = readAgentRegistry(options);
   if (read.status !== 'ok') return { status: 'unavailable', reason: read.reason };
   if (!findAgentChannel(read.registry, name)) return { status: 'unknown-channel', reason: 'Channel does not exist.' };
-  const presence = groupChannelPresence(name, page.topic, { root: options.root, now: options.now });
+  let memberMatch: ((member: string) => boolean) | undefined;
+  if (page.member !== undefined) {
+    if (typeof page.member !== 'string' || page.member.length === 0 || page.member.length > 128) {
+      return { status: 'invalid', reason: 'Invalid member filter.' };
+    }
+    memberMatch = agentRefAddressMatcher(page.member, read.registry, labelIdentityOf(read.registry));
+  }
+  const presence = groupChannelPresence(name, page.topic,
+    { root: options.root, now: options.now }, memberMatch);
   if (presence.status !== 'ok') {
     return { status: presence.status === 'invalid' ? 'invalid' : 'unavailable',
       reason: 'Bus store is not readable.' };

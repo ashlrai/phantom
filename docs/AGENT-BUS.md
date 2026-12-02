@@ -714,16 +714,24 @@ the member the observation names is always the sender's own
 `agent:<handle>` label — never a caller-chosen member, so a heartbeat can
 only speak for its author. `--state` is required and takes `online` or
 `offline`; the row deduplicates on `--id` like every bus post and never
-wakes. `phm agents bus channel presence <name> [--topic <t>]` is the
-matching read — the unified-surface counterpart of `comms bus group
-presence <room> <topic>` the transcript's own docs pointed at: it folds
+wakes. `phm agents bus channel presence <name> [--topic <t>] [--member
+<agent>]` is the matching read — the unified-surface counterpart of
+`comms bus group presence <room> <topic>` the transcript's own docs
+pointed at: it folds
 every live heartbeat under `group:<name>:*` (or the one `--topic`) with
 the same rules `groupPresence` applies — latest heartbeat per (topic,
 member) wins, `offline` removes the member until a later `online`,
 observations whose published TTL exceeds the five-minute window and ones
 already expired never count, malformed addresses and member
 labels outside the member grammar never count — and reports each topic's
-online members with the resolved handle beside the raw label. The fold
+online members with the resolved handle beside the raw label. `--member`
+narrows the snapshot to one agent ref — a handle, `agent:<handle>`,
+stable id or alias resolved through the same identity-label rule
+`channel read`'s sender filters apply, an unresolvable ref keeping
+exact-label matching — so "is seat X online in this room, and on which
+topics" is one filtered read: each topic's member list keeps only the
+labels the ref matches and a topic left with none drops out, never an
+empty roster that would read as "nobody is online here". The fold
 reads the same tolerant whole-store scan `groupPresence` uses — one frozen
 clock, `asOf` stamped on the page and `skipped` counting any damaged
 retained row the scan bypassed, so a partial snapshot never passes as

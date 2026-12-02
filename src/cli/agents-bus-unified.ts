@@ -49,7 +49,7 @@ ashlr agents bus channel post <name> --text <text> [--kind note|context] [--from
 ashlr agents bus channel list [--agent <agent>] [--frame <cli>]
 ashlr agents bus channel read <name> [--topic <t>] [--from <agent>] [--exclude-from <agent>] [--with <agent>] [--thread <t>] [--priority P0..P3] [--job <id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--in-reply-to <id>] [--id <id>] [--body-kind <kind>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--matched] [--after <cursor>] [--limit <1..100>] [--frame <cli>]
 ashlr agents bus channel heartbeat <name> --state online|offline [--topic <t>] [--from <agent>] [--id <id>]
-ashlr agents bus channel presence <name> [--topic <t>]
+ashlr agents bus channel presence <name> [--topic <t>] [--member <agent>]
 ashlr agents bus handoff --to <agent> --task <job id> --prompt <text> [--from <agent>] [--priority ..] [--id <id>] [--ttl <ms>] [--wake|--no-wake]
 ashlr agents bus wake --to <agent> --reason <text> [--job <id>] [--from <agent>] [--priority P0..P3] [--id <id>] [--ttl <ms>]
 ashlr agents bus inbox [<agent>] [--after <cursor>] [--limit <1..100>] [--thread <t>] [--from <agent>] [--exclude-from <agent>] [--with <agent>] [--priority P0..P3] [--kind dm|channel|handoff|legacy] [--job <id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--channel <name>] [--topic <topic>] [--contains <text>] [--in-reply-to <id>] [--id <id>] [--body-kind <kind>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--matched] [--frame <cli>]
@@ -313,8 +313,11 @@ sender must be a registered member like a post, --state is online or
 offline, and the member named is always the sender's own agent:<handle>
 label, never a caller-chosen one. channel presence is the matching read:
 the live snapshot of who is online per topic — --topic narrows to one
-topic, omitted every topic the room carries reports its own member list —
-with each member's resolved handle beside the raw label. Presence is an
+topic, omitted every topic the room carries reports its own member list,
+and --member narrows the member list to the labels one agent ref resolves
+to (a topic left with none drops out, never an empty roster that would
+read as "nobody is online here") — with each member's resolved handle
+beside the raw label. Presence is an
 untrusted, expiring observation — never proof of identity, membership or
 authority — and reading needs no identity and no membership, the same
 rule channel read applies; a channel no registry entry carries answers
@@ -1528,7 +1531,11 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
         return finish(result, 'id' in result ? `${result.status}: ${result.id} -> ${result.to} (wake ${result.wake})` : '');
       }
       if (sub === 'presence') {
-        const result = readAgentChannelPresence(arg, { topic: one('--topic') }, options);
+        // --member is MULTI for `channel create`; a repeated flag here would
+        // silently keep only the first ref, so the read refuses it outright.
+        const members = p.values.get('--member');
+        if (members !== undefined && members.length > 1) throw new UsageError('Duplicate --member.');
+        const result = readAgentChannelPresence(arg, { topic: one('--topic'), member: members?.[0] }, options);
         if (result.status !== 'ok') return finish(result, '');
         out(json ? JSON.stringify(result) : [
           ...result.topics.map(t => `#${result.channel}:${t.topic}  online=${t.members.map(m => `${m.member}${m.memberAgent === null ? '' : `(${m.memberAgent})`}`).join(',') || '-'}`),
