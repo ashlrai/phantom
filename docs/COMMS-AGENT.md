@@ -63,8 +63,14 @@ The policy is code, not prompt text. A prompt cannot approve a recipient.
   draft data, recipients and message text included, data only and never
   execution authority — with the honest `matched`/`shown`/`truncated`/
   `skipped` counts inside the block, the 32 KiB clip stating its cut,
-  `--json` carrying it as `framed` beside the full read, and the flag
-  applying to the `drafts` verb only like the filters.
+  `--json` carrying it as `framed` beside the full read. The same flag on
+  `inbox` frames the pending-mail page under its own
+  `BEGIN`/`END UNTRUSTED COMMS AGENT INBOX` markers — one row per message
+  with its class, transport, sender, id, feeder `receivedAt` stamp
+  (`unknown` when unproven), subject and scrubbed excerpt, plus the
+  `pending`/`matched`/`shown`/`truncated` counts and the `approvals`
+  verdict the class labels were computed under — and the flag applies to
+  the `drafts` and `inbox` verbs only like the shared filters.
 - KILL and the comms pause refuse every send. Both are read from the account
   home (`os.userInfo().homedir`), so a process with a relocated `$HOME` still
   sees `~/.ashlr/KILL` and `~/.ashlr/comms/pause.json`.
@@ -96,6 +102,7 @@ phm comms-agent drafts --to known@example.com --contains "invoice" --since 2h --
 phm comms-agent drafts --message-id mail-1 --json
 phm comms-agent inbox --id mail-1 --json
 phm comms-agent drafts --status pending --frame claude
+phm comms-agent inbox --class person --frame claude
 phm comms-agent intake --file drop.json --json
 cat drop.json | phm comms-agent intake --file - --json
 ```
