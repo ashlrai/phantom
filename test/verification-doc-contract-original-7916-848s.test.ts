@@ -27,10 +27,11 @@ describe('original #7916 contributor verification contract', () => {
     });
   }
 
-  it('requires affected tests separately from the local checker', () => {
+  it('requires affected suites outside local verification to run separately', () => {
     expect(agents).toMatch(/also run .*affected tests/i);
     expect(claude).toMatch(/also run .*affected tests/i);
-    expect(local).toMatch(/does not run the affected test suites; run those separately/i);
+    expect(local).toMatch(/changed vitest suites it runs through `scripts\/test-ci\.mjs`/i);
+    expect(local).toMatch(/does not run the rest of the affected test suites; run those separately/i);
     expect(local).toMatch(/can run authority drift tests when master has moved/i);
   });
 
