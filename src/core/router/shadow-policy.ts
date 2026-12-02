@@ -1,6 +1,6 @@
 import { isAbsolute, join } from 'node:path';
 import { enumerateRouteCandidates, rankRouteCandidates, type RouteSources } from '../routing/decision-candidates.js';
-import { routeIdSchema, type RouteCandidate, type RouteReport, type RouteRequest } from '../routing/decision-schema.js';
+import { routeIdSchema, routeWorkClassSchema, type RouteCandidate, type RouteReport, type RouteRequest } from '../routing/decision-schema.js';
 import { type ControllerQualityReceipt } from './controller-quality.js';
 import {
   appendLedgerLine, isLedgerRecord, parseJsonObjectLine, readLedgerTail, readRouterOutcomes,
@@ -17,6 +17,8 @@ const FAILURE_RATE_DEADBAND = 0.1;
 
 export type ShadowPolicyName = 'class-failure-avoidance';
 export type ShadowSupportStatus = 'supported' | 'insufficient_support' | 'no_candidates';
+/** The work class outcome rows record — the market vocabulary, never the task_class vocabulary. */
+export type ShadowWorkClass = NonNullable<RouteRequest['work_class']>;
 
 const SHADOW_POLICIES: ReadonlySet<string> = new Set([DEFAULT_SHADOW_POLICY]);
 const SPEED_RANK: Record<RouteCandidate['speed_tier'], number> = { everyday: 0, workhorse: 1, premium: 2 };
@@ -30,6 +32,8 @@ export interface ShadowLaneStats {
 export interface ShadowPolicyRecord {
   schema: typeof SHADOW_POLICY_RECORD_SCHEMA; advisory: true; dispatched: false; at: string;
   policy: ShadowPolicyName; job: string | null; repo: string; task_class: string;
+  /** The market work class the evaluation grouped outcomes on; null only on records written before the field existed. */
+  work_class: ShadowWorkClass | null;
   tier_hint: RouteRequest['tier_hint']; eligible_lanes: string[];
   live_lane: string | null; shadow_lane: string | null; disagreed: boolean;
   support_status: ShadowSupportStatus; reason_codes: string[]; lane_stats: ShadowLaneStats[];
@@ -42,7 +46,7 @@ export interface ShadowOffPolicySummary {
 }
 
 export interface ShadowTaskClassGroup {
-  repo: string; task_class: string; decisions: number; agreed: number; disagreed: number;
+  repo: string; task_class: string; work_class: ShadowWorkClass | null; decisions: number; agreed: number; disagreed: number;
   insufficient_support: number; resolved_outcomes: number; unknown_outcomes: number; live_good_rate: number | null;
 }
 
@@ -71,6 +75,24 @@ function classifyOutcome(o: Pick<RouterOutcome, 'merged' | 'reverted'>): { outco
   if (o.reverted === true || o.merged === false) return { outcome: 'failure', reward: 0 };
   if (o.merged === true) return { outcome: 'good', reward: 1 };
   return { outcome: null, reward: null };
+}
+
+/**
+ * The work class a shadow evaluation groups outcomes on, with the same
+ * precedence work_market.py's work_class(spec, tier) records on
+ * route_decision rows: a declared request.work_class wins, else the tier
+ * default — frontier is judgment work, fast/mid is bulk, work is
+ * standard. Outcome work_class values come only from jobs-ledger fields
+ * and work-market receipts, whose vocabulary is bulk/standard/judgment;
+ * the request's task_class is the decide registry's vocabulary and never
+ * matches one. The request models no priority field, so a P0 job whose
+ * spec the caller left undeclared derives the tier default — naming
+ * work_class explicitly selects the cohort the market actually recorded.
+ */
+export function shadowRequestWorkClass(request: Pick<RouteRequest, 'tier_hint' | 'work_class'>): ShadowWorkClass {
+  if (request.work_class) return request.work_class;
+  if (request.tier_hint === 'frontier') return 'judgment';
+  return request.tier_hint === 'fast' || request.tier_hint === 'mid' ? 'bulk' : 'standard';
 }
 
 function validDistribution(value: unknown, eligible: readonly string[]): Record<string, number> | null {
@@ -106,10 +128,11 @@ export function evaluateShadowPolicy(
   const eligible = rankRouteCandidates(request, enumerateRouteCandidates(request, sources), nowMs, sources.familyYield);
   const eligibleLanes = eligible.map(c => c.lane);
   const qualityByLane = new Map((opts.qualityReceipts ?? []).map(r => [r.lane, r.score]));
+  const workClass = shadowRequestWorkClass(request);
   const base = {
     schema: SHADOW_POLICY_RECORD_SCHEMA, advisory: true as const, dispatched: false as const,
     at: new Date(nowMs).toISOString(), policy, job: request.job ?? null, repo: request.repo,
-    task_class: request.task_class, tier_hint: request.tier_hint, eligible_lanes: eligibleLanes, live_lane: liveDecision.lane,
+    task_class: request.task_class, work_class: workClass, tier_hint: request.tier_hint, eligible_lanes: eligibleLanes, live_lane: liveDecision.lane,
     ...(opts.behaviorPropensities !== undefined ? { behavior_propensities: validDistribution(opts.behaviorPropensities, eligibleLanes) } : {}),
   };
   if (eligible.length === 0 || liveDecision.lane === null) {
@@ -117,7 +140,7 @@ export function evaluateShadowPolicy(
   }
   const counts = new Map(eligibleLanes.map(lane => [lane, { good: 0, failures: 0, unknown: 0 }]));
   for (const o of outcomes) {
-    if (o.repo !== request.repo || o.work_class !== request.task_class || o.lane === null) continue;
+    if (o.repo !== request.repo || o.work_class !== workClass || o.lane === null) continue;
     const cell = counts.get(o.lane);
     if (!cell) continue;
     const { outcome } = classifyOutcome(o);
@@ -154,7 +177,7 @@ export function evaluateShadowPolicy(
   const disagreed = best.lane !== liveDecision.lane;
   return {
     ...base, shadow_lane: best.lane, disagreed, support_status: 'supported',
-    reason_codes: disagreed ? ['task_class_failure_avoidance', 'no_escalation'] : ['within_deadband'], lane_stats: laneStats,
+    reason_codes: disagreed ? ['work_class_failure_avoidance', 'no_escalation'] : ['within_deadband'], lane_stats: laneStats,
   };
 }
 
@@ -181,10 +204,12 @@ function parseShadowRecord(raw: unknown): ShadowPolicyRecord | null {
   const live = r['live_lane'], shadow = r['shadow_lane'], job = r['job'];
   if ((live !== null && typeof live !== 'string') || (shadow !== null && typeof shadow !== 'string')) return null;
   if (job !== null && (typeof job !== 'string' || !routeIdSchema.safeParse(job).success)) return null;
+  const workClass = routeWorkClassSchema.safeParse(r['work_class']);
   const prop = r['behavior_propensities'] === undefined ? undefined : validDistribution(r['behavior_propensities'], r['eligible_lanes'] as string[]);
   return {
     schema: SHADOW_POLICY_RECORD_SCHEMA, advisory: true, dispatched: false, at: typeof r['at'] === 'string' ? r['at'] : '',
     policy: r['policy'], job, repo: r['repo'], task_class: r['task_class'],
+    work_class: workClass.success ? workClass.data : null,
     tier_hint: (typeof r['tier_hint'] === 'string' ? r['tier_hint'] : 'work') as RouteRequest['tier_hint'],
     eligible_lanes: r['eligible_lanes'] as string[], live_lane: live, shadow_lane: shadow, disagreed: live !== shadow,
     support_status: support,
@@ -247,14 +272,14 @@ export async function buildShadowPolicyReport(opts: { runsDir?: string; policy?:
   let agreed = 0, disagreed = 0, insufficientSupport = 0, noCandidates = 0;
   let resolved = 0, unknown = 0, goodTotal = 0, agreedRes = 0, agreedGood = 0, disagreedRes = 0, disagreedGood = 0;
   const offRows: { eligible: string[]; action: string; targetLane: string; reward: number; behavior: Record<string, number> | null }[] = [];
-  const groups = new Map<string, { repo: string; task_class: string; decisions: number; agreed: number; disagreed: number; insufficient_support: number; resolved: number; unknown: number; good: number }>();
+  const groups = new Map<string, { repo: string; task_class: string; work_class: ShadowWorkClass | null; decisions: number; agreed: number; disagreed: number; insufficient_support: number; resolved: number; unknown: number; good: number }>();
 
   for (const rec of records) {
     if (rec.support_status === 'no_candidates') noCandidates += 1;
     else if (rec.support_status === 'insufficient_support') insufficientSupport += 1;
     if (rec.disagreed) disagreed += 1; else agreed += 1;
-    const key = `${rec.repo}\0${rec.task_class}`;
-    const g = groups.get(key) ?? { repo: rec.repo, task_class: rec.task_class, decisions: 0, agreed: 0, disagreed: 0, insufficient_support: 0, resolved: 0, unknown: 0, good: 0 };
+    const key = `${rec.repo}\0${rec.task_class}\0${rec.work_class ?? ''}`;
+    const g = groups.get(key) ?? { repo: rec.repo, task_class: rec.task_class, work_class: rec.work_class, decisions: 0, agreed: 0, disagreed: 0, insufficient_support: 0, resolved: 0, unknown: 0, good: 0 };
     g.decisions += 1;
     if (rec.disagreed) g.disagreed += 1; else g.agreed += 1;
     if (rec.support_status === 'insufficient_support') g.insufficient_support += 1;
@@ -271,9 +296,9 @@ export async function buildShadowPolicyReport(opts: { runsDir?: string; policy?:
     groups.set(key, g);
   }
   const byTaskClass: ShadowTaskClassGroup[] = [...groups.values()]
-    .sort((a, b) => a.repo.localeCompare(b.repo) || a.task_class.localeCompare(b.task_class))
+    .sort((a, b) => a.repo.localeCompare(b.repo) || a.task_class.localeCompare(b.task_class) || (a.work_class ?? '').localeCompare(b.work_class ?? ''))
     .map(g => ({
-      repo: g.repo, task_class: g.task_class, decisions: g.decisions, agreed: g.agreed, disagreed: g.disagreed,
+      repo: g.repo, task_class: g.task_class, work_class: g.work_class, decisions: g.decisions, agreed: g.agreed, disagreed: g.disagreed,
       insufficient_support: g.insufficient_support, resolved_outcomes: g.resolved, unknown_outcomes: g.unknown,
       live_good_rate: g.resolved > 0 ? round4(g.good / g.resolved) : null,
     }));

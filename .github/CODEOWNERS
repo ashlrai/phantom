@@ -793,6 +793,7 @@
 /test/improve-promote-redteam.test.ts @masonwyatt23
 /test/improve-prompt-variant-backlog.test.ts @masonwyatt23
 /test/improve-proposal-cost.test.ts @masonwyatt23
+/test/improve-proposal-funnel-backlog.test.ts @masonwyatt23
 /test/improve-proposal-outcome-backlog.test.ts @masonwyatt23
 /test/improve-publish-drip-backlog.test.ts @masonwyatt23
 /test/improve-queue-reroute-backlog.test.ts @masonwyatt23

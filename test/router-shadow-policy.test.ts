@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -7,7 +7,7 @@ import { cmdRoute } from '../src/cli/route.js';
 import { explainRoutes } from '../src/core/queue/route-explain.js';
 import type { RouterOutcome } from '../src/core/router/outcomes.js';
 import {
-  buildShadowPolicyReport, evaluateShadowPolicy, recordShadowPolicyDecision,
+  buildShadowPolicyReport, evaluateShadowPolicy, recordShadowPolicyDecision, shadowRequestWorkClass,
   SHADOW_POLICY_LEDGER_RELATIVE, SHADOW_POLICY_RECORD_SCHEMA, SHADOW_POLICY_REPORT_SCHEMA,
 } from '../src/core/router/shadow-policy.js';
 import { decideRoute } from '../src/core/routing/decision.js';
@@ -53,12 +53,23 @@ const mkSources = (models: Record<string, string> = { alpha: 'gpt-6.1-sol', beta
 });
 
 const mkOutcome = (job_id: string, lane: string, merged: boolean | null, over: Partial<RouterOutcome> = {}): RouterOutcome => ({
-  job_id, lane, repo: 'phantom', work_class: 'bug-fix', merged, reverted: false,
+  job_id, lane, repo: 'phantom', work_class: 'standard', merged, reverted: false,
   ...over,
 } as RouterOutcome);
 
 describe('evaluateShadowPolicy', () => {
-  it('switches to a supported lower-failure-rate lane for the same repo and task_class without changing live routing', async () => {
+  it('derives the market work class from tier_hint with declared work_class winning', () => {
+    // work_market.py work_class(spec, tier): declared wins; frontier is
+    // judgment; fast/mid is bulk; work is standard.
+    expect(shadowRequestWorkClass({ tier_hint: 'frontier' })).toBe('judgment');
+    expect(shadowRequestWorkClass({ tier_hint: 'work' })).toBe('standard');
+    expect(shadowRequestWorkClass({ tier_hint: 'mid' })).toBe('bulk');
+    expect(shadowRequestWorkClass({ tier_hint: 'fast' })).toBe('bulk');
+    expect(shadowRequestWorkClass({ tier_hint: 'work', work_class: 'judgment' })).toBe('judgment');
+    expect(shadowRequestWorkClass({ tier_hint: 'frontier', work_class: 'bulk' })).toBe('bulk');
+  });
+
+  it('switches to a supported lower-failure-rate lane for the same repo and work_class without changing live routing', async () => {
     const req = mkRequest();
     const sources = mkSources();
     const live = await decideRoute(req, sources, { backends: [], nowMs: 1_700_000_000_000 });
@@ -66,16 +77,20 @@ describe('evaluateShadowPolicy', () => {
     const outcomes = [
       mkOutcome('j1', 'alpha', false), mkOutcome('j2', 'alpha', false), mkOutcome('j3', 'alpha', true),
       mkOutcome('j4', 'beta', true), mkOutcome('j5', 'beta', true), mkOutcome('j6', 'beta', true),
-      // Different repo and different task_class must not leak into this decision.
+      // Different repo, a different market work class, and a task_class-shaped
+      // work_class must not leak: the join is on work_class, never task_class —
+      // 'bug-fix' equals this request's task_class yet is not a market class.
       mkOutcome('j7', 'beta', false, { repo: 'other-repo' }),
-      mkOutcome('j8', 'beta', false, { work_class: 'refactor' }),
+      mkOutcome('j8', 'beta', false, { work_class: 'judgment' }),
+      mkOutcome('j10', 'beta', false, { work_class: 'bug-fix' }),
       mkOutcome('j9', 'alpha', null),
     ];
     const shadow = evaluateShadowPolicy(req, sources, live as { lane: string | null }, outcomes, { nowMs: 1_700_000_000_000 });
     expect(shadow).toMatchObject({
       schema: SHADOW_POLICY_RECORD_SCHEMA, advisory: true, dispatched: false,
+      work_class: 'standard',
       live_lane: 'alpha', shadow_lane: 'beta', disagreed: true, support_status: 'supported',
-      reason_codes: ['task_class_failure_avoidance', 'no_escalation'],
+      reason_codes: ['work_class_failure_avoidance', 'no_escalation'],
     });
     expect(shadow.lane_stats).toEqual([
       expect.objectContaining({ lane: 'alpha', resolved: 3, failures: 2, unknown: 1, failure_rate: 0.6667, supported: true }),
@@ -101,6 +116,34 @@ describe('evaluateShadowPolicy', () => {
     ];
     const noEsc = evaluateShadowPolicy(req, escalatedSources, live, outcomes);
     expect(noEsc).toMatchObject({ shadow_lane: 'alpha', disagreed: false, support_status: 'insufficient_support', reason_codes: ['no_supported_alternative'] });
+  });
+
+  it('joins the declared request work_class cohort instead of the tier default', async () => {
+    // tier_hint 'work' would derive 'standard'; the declared 'judgment'
+    // selects the judgment cohort the market recorded for this job.
+    const req = mkRequest({ work_class: 'judgment' });
+    const live = { lane: 'alpha' };
+    const outcomes = [
+      mkOutcome('j1', 'alpha', false, { work_class: 'judgment' }),
+      mkOutcome('j2', 'alpha', false, { work_class: 'judgment' }),
+      mkOutcome('j3', 'alpha', true, { work_class: 'judgment' }),
+      mkOutcome('j4', 'beta', true, { work_class: 'judgment' }),
+      mkOutcome('j5', 'beta', true, { work_class: 'judgment' }),
+      mkOutcome('j6', 'beta', true, { work_class: 'judgment' }),
+      // Standard-cohort outcomes must not leak into a judgment evaluation.
+      mkOutcome('j7', 'beta', false),
+      mkOutcome('j8', 'beta', false),
+      mkOutcome('j9', 'beta', false),
+    ];
+    const shadow = evaluateShadowPolicy(req, mkSources(), live, outcomes);
+    expect(shadow).toMatchObject({
+      work_class: 'judgment', live_lane: 'alpha', shadow_lane: 'beta',
+      disagreed: true, support_status: 'supported',
+    });
+    expect(shadow.lane_stats).toEqual([
+      expect.objectContaining({ lane: 'alpha', resolved: 3, failures: 2 }),
+      expect.objectContaining({ lane: 'beta', resolved: 3, failures: 0 }),
+    ]);
   });
 });
 
@@ -145,9 +188,24 @@ describe('buildShadowPolicyReport and CLI', () => {
       off_policy: { observations: 3, supported_rows: 2, unsupported_rows: 1, ips: ref.ips, snips: ref.snips, effective_sample_size: ref.effectiveSampleSize, max_weight: ref.maxWeight },
       promotion_gate: { ready: false, causal_claim: false, requires_prospective_matched_evidence: true, automatic_escalation: false },
     });
+    expect(report.by_task_class).toEqual([
+      expect.objectContaining({ repo: 'phantom', task_class: 'bug-fix', work_class: 'standard', decisions: 5 }),
+    ]);
 
     // route explain surfaces shadow_comparison when ledger exists.
     expect((await explainRoutes(runs)).shadow_comparison).toMatchObject({ schema: SHADOW_POLICY_REPORT_SCHEMA, total_decisions: 5 });
+  });
+
+  it('parses records written before work_class existed with a null work_class', async () => {
+    const rec = evaluateShadowPolicy(mkRequest({ job: 'RQ-OLD' }), mkSources(), { lane: 'alpha' }, []);
+    const legacy: Record<string, unknown> = { ...rec };
+    delete legacy['work_class'];
+    appendFileSync(join(runs, 'metrics/route.shadow.jsonl'), JSON.stringify(legacy) + '\n');
+    const report = await buildShadowPolicyReport({ runsDir: runs });
+    expect(report.total_decisions).toBe(1);
+    expect(report.by_task_class).toEqual([
+      expect.objectContaining({ repo: 'phantom', task_class: 'bug-fix', work_class: null, decisions: 1 }),
+    ]);
   });
 
   it('runs phm route shadow eval --record and report via CLI and degrades cleanly on symlinks', async () => {
@@ -159,7 +217,7 @@ describe('buildShadowPolicyReport and CLI', () => {
 
     expect(await cmdRoute(['shadow', 'eval', '--input', reqPath, '--root', runs, '--record', '--json'])).toBe(0);
     const evalOut = JSON.parse(logged.at(-1)!);
-    expect(evalOut).toMatchObject({ schema: 'route.shadow-eval.v1', advisory: true, dispatched: false, recorded: true, live: { lane: 'alpha' }, shadow: { live_lane: 'alpha', dispatched: false } });
+    expect(evalOut).toMatchObject({ schema: 'route.shadow-eval.v1', advisory: true, dispatched: false, recorded: true, live: { lane: 'alpha' }, shadow: { live_lane: 'alpha', work_class: 'standard', dispatched: false } });
 
     expect(await cmdRoute(['shadow', 'report', '--root', runs, '--json'])).toBe(0);
     const repOut = JSON.parse(logged.at(-1)!);
