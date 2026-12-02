@@ -7,6 +7,7 @@ import {
   BUS_FEED_FRAME_BEGIN, BUS_FEED_FRAME_END,
   BUS_INBOX_FRAME_BEGIN, BUS_INBOX_FRAME_END,
   BUS_INBOX_FRAME_MAX, COMMS_DRAFTS_FRAME_BEGIN, COMMS_DRAFTS_FRAME_END,
+  COMMS_INBOX_FRAME_BEGIN, COMMS_INBOX_FRAME_END,
   JOB_LOG_FRAME_BEGIN, JOB_LOG_FRAME_END,
   LEADER_BOARD_FRAME_BEGIN, LEADER_BOARD_FRAME_END,
   MASON_INBOX_FRAME_BEGIN, MASON_INBOX_FRAME_END,
@@ -20,7 +21,7 @@ import {
   TEAMMATE_TEXTS_FRAME_BEGIN, TEAMMATE_TEXTS_FRAME_END,
   WORK_BOARD_FRAME_BEGIN, WORK_BOARD_FRAME_END, WORKLOG_FRAME_BEGIN, WORKLOG_FRAME_END,
   frameAgentChat, frameAgentMesh, frameAgentRoster, frameBotSeats, frameBusChannelList, frameBusChannelRead, frameBusIdentities, frameBusInbox, frameBusWakes, frameBusWorkFeed,
-  frameBusStatus, frameCommsBusRead, frameCommsDrafts, frameFleetClaimDrift, frameFleetInboxAcks, frameFleetJobBus, frameFleetLeaderBoard, frameFleetNeedsAnswer, frameFleetTeammates,
+  frameBusStatus, frameCommsBusRead, frameCommsDrafts, frameCommsInbox, frameFleetClaimDrift, frameFleetInboxAcks, frameFleetJobBus, frameFleetLeaderBoard, frameFleetNeedsAnswer, frameFleetTeammates,
   frameFleetNeedsTriage, frameFleetWorkBoard, frameJobLog, frameLeaderInbox, frameMasonInboxRead, frameNeedsYouList,
   frameOwnerThread, framePeerMail, framePhantomBot,
   framePhantomBotExplain, framePhantomBots, frameSeatHandoffPlan, frameSeatHandoffsApply, frameSeatHandoffsPlan,
@@ -72,6 +73,18 @@ describe('bus frame UTF-8 byte budget', () => {
         id: `d-${index}`, status: 'pending' as const, transport: 'email' as const,
         recipient: 'reader@example.com', subject: `Draft ${index}`, body: text,
         messageId: `m-${index}`, createdAt: '2026-01-01T00:00:00.000Z',
+      })),
+    })],
+    // 199 inbox messages plus the pending/matched/shown/truncated/approvals
+    // tail make the 200 rows the omission-count assertion below is written
+    // against — the same shape the comms-drafts case keeps.
+    ['comms-inbox', COMMS_INBOX_FRAME_BEGIN, COMMS_INBOX_FRAME_END, (text: string) => frameCommsInbox('codex', {
+      ok: true, schema: 'comms-agent.inbox.v1', pending: 199, matched: 199, truncated: false,
+      standingApprovals: null,
+      messages: Array.from({ length: 199 }, (_, index) => ({
+        id: `m-${index}`, transport: 'email' as const, from: 'sender@example.com',
+        subject: `Subject ${index}`, class: 'person' as const, labels: [],
+        receivedAt: null, excerpt: text,
       })),
     })],
     ['peer-mail', PEER_MAIL_FRAME_BEGIN, PEER_MAIL_FRAME_END,
