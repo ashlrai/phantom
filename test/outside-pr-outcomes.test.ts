@@ -31,6 +31,7 @@ import {
   listOutsidePrClosures,
   listOutsidePrOutcomes,
   outsidePrAgentAttribution,
+  outsidePrAgentFilterSlug,
   type ListOutsidePrClosuresOptions,
   type ListOutsidePrOutcomesOptions,
   type OutsidePrOutcomesV1,
@@ -360,6 +361,90 @@ describe('listOutsidePrOutcomes', () => {
     ]);
   });
 
+  it('narrows rows and rollups to one author login, case-insensitively, before evidence reads', async () => {
+    const views: string[] = [];
+    const gh: NonNullable<ListOutsidePrOutcomesOptions['gh']> = async (_cwd, args) => {
+      const key = args.join(' ');
+      if (key === '--version') return 'gh version 2.99.0';
+      if (key.startsWith('pr list')) return JSON.stringify(MERGED_ROWS);
+      if (key.startsWith('pr view')) { views.push(args[2]!); return JSON.stringify({ statusCheckRollup: [] }); }
+      return null;
+    };
+    const result = await listOutsidePrOutcomes(await fixtureOpts({ gh, author: '  EXT-Dev ' }));
+    const repo = result.repos[0]!;
+    // `listed` stays the pre-filter gh count — coverage honesty — while
+    // prs carries only the wanted login's in-window rows. The ghost-author
+    // row (#13) has no login to match and drops with the rest.
+    expect(repo.listed).toBe(7);
+    expect(repo.prs.map((pr) => pr.number)).toEqual([7]);
+    // Only #7 pays for a per-PR evidence read — other authors' rows never reach it.
+    expect(views).toEqual(['7']);
+    expect(result.authors).toEqual([
+      { author: 'ext-dev', agent: null, model: null, prs: 1, reverted: 0, kept: 1, unknown: 0 },
+    ]);
+    expect(result.filter).toEqual({ author: 'ext-dev' });
+  });
+
+  it('keeps only the wanted agent slug, resolved after declared-agent fills', async () => {
+    const rows = [
+      // Convention-silent head whose body declares Devin — the fill must count under --agent devin.
+      { number: 70, title: 'declared devin', author: { login: 'ext-dev' }, headRefName: 'fix/a', mergedAt: '2026-11-15T00:00:00Z' },
+      { number: 71, title: 'convention cursor', author: { login: 'ext-dev' }, headRefName: 'cursor/x-a1b2', mergedAt: '2026-11-14T00:00:00Z' },
+      { number: 72, title: 'undeclared', author: { login: 'other-dev' }, headRefName: 'fix/b', mergedAt: '2026-11-13T00:00:00Z' },
+    ];
+    const gh: NonNullable<ListOutsidePrOutcomesOptions['gh']> = async (_cwd, args) => {
+      const key = args.join(' ');
+      if (key === '--version') return 'gh version 2.99.0';
+      if (key.startsWith('pr list')) return JSON.stringify(rows);
+      if (key.startsWith('pr view')) {
+        return JSON.stringify({ statusCheckRollup: [], body: args[2] === '70' ? 'Agent used: Devin (SWE-2)' : '' });
+      }
+      return null;
+    };
+    const devin = await listOutsidePrOutcomes(await fixtureOpts({ gh, agent: 'devin' }));
+    expect(devin.repos[0]!.prs.map((pr) => pr.number)).toEqual([70]);
+    expect(devin.agents).toEqual([{ agent: 'devin', model: null, prs: 1, reverted: 0, kept: 1, unknown: 0 }]);
+    expect(devin.authors).toEqual([
+      { author: 'ext-dev', agent: null, model: null, prs: 1, reverted: 0, kept: 1, unknown: 0 },
+    ]);
+    expect(devin.filter).toEqual({ agent: 'devin' });
+
+    const cursor = await listOutsidePrOutcomes(await fixtureOpts({ gh, agent: 'cursor' }));
+    expect(cursor.repos[0]!.prs.map((pr) => pr.number)).toEqual([71]);
+    expect(cursor.agents.map((a) => a.agent)).toEqual(['cursor']);
+
+    // A friendly product spelling resolves to the same recorded slug, and
+    // the echo carries the canonical slug, not the input text.
+    const spelled = await listOutsidePrOutcomes(await fixtureOpts({ gh, agent: 'Cursor Agent' }));
+    expect(spelled.repos[0]!.prs.map((pr) => pr.number)).toEqual([71]);
+    expect(spelled.filter).toEqual({ agent: 'cursor' });
+
+    // agent: null keeps only rows with no recorded attribution.
+    const unattributed = await listOutsidePrOutcomes(await fixtureOpts({ gh, agent: null }));
+    expect(unattributed.repos[0]!.prs.map((pr) => pr.number)).toEqual([72]);
+    expect(unattributed.agents).toEqual([
+      { agent: null, model: null, prs: 1, reverted: 0, kept: 1, unknown: 0 },
+    ]);
+    expect(unattributed.filter).toEqual({ agent: null });
+  });
+
+  it('composes author and agent filters and echoes both under filter', async () => {
+    const rows = [
+      { number: 80, title: 'devin by ext', author: { login: 'ext-dev' }, headRefName: 'devin/1-x', mergedAt: '2026-11-15T00:00:00Z' },
+      { number: 81, title: 'devin by other', author: { login: 'other-dev' }, headRefName: 'devin/2-y', mergedAt: '2026-11-14T00:00:00Z' },
+      { number: 82, title: 'human by ext', author: { login: 'ext-dev' }, headRefName: 'fix/z', mergedAt: '2026-11-13T00:00:00Z' },
+    ];
+    const result = await listOutsidePrOutcomes(await fixtureOpts({ gh: fakeGh(rows), author: 'ext-dev', agent: 'devin' }));
+    expect(result.repos[0]!.prs.map((pr) => pr.number)).toEqual([80]);
+    expect(result.filter).toEqual({ author: 'ext-dev', agent: 'devin' });
+    // A filter that matches nothing still reports an honest empty set, never an error.
+    const none = await listOutsidePrOutcomes(await fixtureOpts({ gh: fakeGh(rows), author: 'nobody' }));
+    expect(none.repos[0]!.prs).toEqual([]);
+    expect(none.authors).toEqual([]);
+    expect(none.agents).toEqual([]);
+    expect(none.filter).toEqual({ author: 'nobody' });
+  });
+
   it('fills agent attribution from the declared "Agent used:" line only when convention is silent', async () => {
     const rows = [
       // Convention-silent head + declared Devin → 'devin'.
@@ -650,6 +735,26 @@ describe('declaredOutsidePrAgent', () => {
   });
 });
 
+describe('outsidePrAgentFilterSlug', () => {
+  it('resolves product spellings through the declared-agent alias table', () => {
+    expect(outsidePrAgentFilterSlug('devin')).toBe('devin');
+    expect(outsidePrAgentFilterSlug('Claude Code')).toBe('claude');
+    expect(outsidePrAgentFilterSlug('local model')).toBe('local-model');
+    expect(outsidePrAgentFilterSlug('local-model')).toBe('local-model');
+    expect(outsidePrAgentFilterSlug('GitHub Copilot')).toBe('copilot');
+    expect(outsidePrAgentFilterSlug(' devin-ai-integration[bot] ')).toBe('devin');
+  });
+
+  it('maps unattributed to the null bucket and refuses unknown or ambiguous values', () => {
+    expect(outsidePrAgentFilterSlug('unattributed')).toBeNull();
+    expect(outsidePrAgentFilterSlug('Unattributed')).toBeNull();
+    expect(outsidePrAgentFilterSlug('mytool')).toBeUndefined();
+    expect(outsidePrAgentFilterSlug('devin cursor')).toBeUndefined();
+    expect(outsidePrAgentFilterSlug('')).toBeUndefined();
+    expect(outsidePrAgentFilterSlug('qwen3')).toBeUndefined();
+  });
+});
+
 describe('cmdFleetOutsideOutcomes argument parsing', () => {
   const report: OutsidePrOutcomesV1 = {
     v: 1, generatedAt: '2026-11-20T12:00:00.000Z', sourceState: 'healthy',
@@ -698,5 +803,32 @@ describe('cmdFleetOutsideOutcomes argument parsing', () => {
     const calls: ListOutsidePrOutcomesOptions[] = [];
     expect(await cmdFleetOutsideOutcomes(['--help'], { list: stubList(calls) })).toBe(0);
     expect(calls).toEqual([]);
+  });
+
+  it('accepts --author and --agent in space and = spellings', async () => {
+    const calls: ListOutsidePrOutcomesOptions[] = [];
+    expect(await cmdFleetOutsideOutcomes(['--author', 'Ext-Dev', '--agent', 'Claude Code', '--json'], { list: stubList(calls) })).toBe(0);
+    expect(calls).toEqual([{ days: undefined, author: 'Ext-Dev', agent: 'claude' }]);
+    const inline: ListOutsidePrOutcomesOptions[] = [];
+    expect(await cmdFleetOutsideOutcomes(['--author=ext-dev', '--agent=local-model', '--json'], { list: stubList(inline) })).toBe(0);
+    expect(inline).toEqual([{ days: undefined, author: 'ext-dev', agent: 'local-model' }]);
+  });
+
+  it('maps --agent unattributed to the null bucket and passes it through', async () => {
+    const calls: ListOutsidePrOutcomesOptions[] = [];
+    expect(await cmdFleetOutsideOutcomes(['--agent', 'unattributed', '--json'], { list: stubList(calls) })).toBe(0);
+    expect(calls).toEqual([{ days: undefined, author: undefined, agent: null }]);
+  });
+
+  it('rejects missing, empty, duplicate and unresolvable filter values without calling gh', async () => {
+    for (const args of [
+      ['--author'], ['--author='], ['--author', '--json'], ['--author', 'a', '--author', 'b'],
+      ['--agent'], ['--agent='], ['--agent', '--json'], ['--agent', 'devin', '--agent', 'cursor'],
+      ['--agent', 'not-a-product'], ['--agent', 'devin cursor'], ['--agentx=devin'],
+    ]) {
+      const calls: ListOutsidePrOutcomesOptions[] = [];
+      expect(await cmdFleetOutsideOutcomes([...args, '--json'], { list: stubList(calls) })).toBe(2);
+      expect(calls).toEqual([]);
+    }
   });
 });

@@ -313,6 +313,27 @@ export function declaredOutsidePrAgent(body: unknown): string | null {
   }
 }
 
+/**
+ * Resolve a user-facing agent filter value to the recorded slug the
+ * agents rollup reports: product names and spellings go through the same
+ * declared-agent alias table the body's "Agent used:" line uses ('Claude
+ * Code' → 'claude', 'local model' and 'local-model' → 'local-model'), and
+ * the literal 'unattributed' selects the null bucket. Returns the slug,
+ * null for the unattributed bucket, or undefined when the value names no
+ * single known product — the CLI turns that into a usage error rather
+ * than silently matching nothing. Pure; never throws.
+ */
+export function outsidePrAgentFilterSlug(value: string): string | null | undefined {
+  try {
+    const normalized = value.trim().toLowerCase();
+    if (normalized === 'unattributed') return null;
+    const slugs = declaredAgentSlugs(normalizeDeclaredAgentText(normalized));
+    return slugs.size === 1 ? [...slugs][0]! : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export type OutsidePrRevertVerdict = 'yes' | 'no' | 'unknown';
 
 /** GitHub's computed review decision on a merged PR (same vocabulary cloud/tracker.ts validates). */
@@ -442,12 +463,38 @@ export interface OutsidePrOutcomesV1 {
   authors: OutsidePrAuthorOutcomeV1[];
   /** Per attributed-agent rollup — the community-seat outcome evidence. */
   agents: OutsidePrAgentOutcomeV1[];
+  /**
+   * The active row filters, echoed so a --json reader never has to infer
+   * scope from the request: `author` is the gh login (lowercased), `agent`
+   * the recorded slug — `agent: null` means unattributed-only. A key is
+   * absent when that filter is off; the object itself is absent when the
+   * read was unfiltered.
+   */
+  filter?: { author?: string; agent?: string | null };
 }
 
 export interface ListOutsidePrOutcomesOptions extends FleetRepoDiscoveryOptions {
   gh?: OutsidePrsGhRunner;
   /** Outcome window in days (default 30, clamped to 1..365). */
   days?: number;
+  /**
+   * gh author login filter, matched case-insensitively. Rows by other
+   * logins — and ghost-author rows, which carry no login to match — drop
+   * before the bounded per-PR evidence reads, so a filtered read never
+   * pays `gh pr view` calls for work it will not report.
+   */
+  author?: string;
+  /**
+   * Recorded-agent filter: a product slug or spelling the declared-agent
+   * alias table resolves (devin, 'Claude Code' → claude, 'local model' →
+   * local-model, …), 'unattributed', or null — the last two keep only
+   * rows with no recorded agent (`agent: null`). Applied after the
+   * evidence pass — the declared "Agent used:" fill decides final
+   * attribution — so the per-author and per-agent rollups always tally
+   * the filtered set. Undefined keeps every row; a spelling that resolves
+   * to no known product matches literally and honestly reports empty.
+   */
+  agent?: string | null;
   /** gh --limit per repo (default 100, capped at MAX_MERGED_PER_REPO). */
   limit?: number;
   /** Revert-outcomes ledger path. Default: the improve/revert-outcomes.jsonl under ashlr home. */
@@ -622,6 +669,25 @@ async function computeOutsidePrOutcomes(opts: ListOutsidePrOutcomesOptions): Pro
   const days = Math.min(MAX_WINDOW_DAYS, Math.max(1, Math.floor(opts.days ?? DEFAULT_WINDOW_DAYS) || DEFAULT_WINDOW_DAYS));
   const sinceMs = generatedAt.getTime() - days * 86_400_000;
   const limit = Math.min(MAX_MERGED_PER_REPO, Math.max(1, Math.floor(opts.limit ?? 100) || 100));
+  const authorFilter = typeof opts.author === 'string' ? opts.author.trim().toLowerCase() : '';
+  const authorWanted = authorFilter === '' ? null : authorFilter;
+  // Agent filter: undefined = no filter; null = unattributed rows only;
+  // a slug = that product only. Friendly spellings resolve through the
+  // same alias table the "Agent used:" line uses; 'unattributed' maps to
+  // the null bucket; an unresolvable spelling stays literal — it can only
+  // match a same-spelled slug (none today) and honestly reports empty.
+  let agentWanted: string | null | undefined;
+  if (opts.agent === undefined) agentWanted = undefined;
+  else if (opts.agent === null) agentWanted = null;
+  else {
+    const raw = typeof opts.agent === 'string' ? opts.agent.trim().toLowerCase() : '';
+    if (raw === '') agentWanted = undefined;
+    else if (raw === 'unattributed') agentWanted = null;
+    else {
+      const resolved = outsidePrAgentFilterSlug(raw);
+      agentWanted = resolved === undefined ? raw : resolved;
+    }
+  }
   const workspaceDir = opts.workspaceDir ?? process.cwd();
   const result: OutsidePrOutcomesV1 = {
     v: 1, generatedAt: generatedAt.toISOString(), sourceState: 'healthy',
@@ -657,7 +723,8 @@ async function computeOutsidePrOutcomes(opts: ListOutsidePrOutcomesOptions): Pro
     const outside = rows.filter(
       (pr) => !pr.head.startsWith(FLEET_BRANCH_PREFIX) && !FLEET_BOT_LOGINS.has((pr.author ?? '').toLowerCase()));
     const prs: OutsidePrOutcomeV1[] = outside
-      .filter((pr) => Date.parse(pr.mergedAt) >= sinceMs)
+      .filter((pr) => Date.parse(pr.mergedAt) >= sinceMs
+        && (authorWanted === null || (pr.author ?? '').toLowerCase() === authorWanted))
       .sort((a, b) => Date.parse(b.mergedAt) - Date.parse(a.mergedAt) || b.number - a.number)
       .map((pr) => {
         const reverted: OutsidePrRevertVerdict = !revertKnown ? 'unknown' : revertedKeys.has(prKey(repo, pr.number)) ? 'yes' : 'no';
@@ -695,6 +762,16 @@ async function computeOutsidePrOutcomes(opts: ListOutsidePrOutcomesOptions): Pro
     if (target.pr.agent === null) target.pr.agent = evidence.declaredAgent;
   });
 
+  // The agent filter resolves only now: a declared "Agent used:" fill can
+  // still move a convention-silent row into the wanted bucket, so filtering
+  // before the evidence pass would drop true matches. `null` keeps only
+  // unattributed rows; a slug keeps only that product.
+  if (agentWanted !== undefined) {
+    for (const repoRow of result.repos) {
+      repoRow.prs = repoRow.prs.filter((pr) => agentWanted === null ? pr.agent === null : pr.agent === agentWanted);
+    }
+  }
+
   // Author/agent rollups tally the FINAL per-PR rows — after the
   // evidence pass, so a declared-agent fill lands in the right agent
   // bucket rather than the unattributed one.
@@ -721,6 +798,10 @@ async function computeOutsidePrOutcomes(opts: ListOutsidePrOutcomesOptions): Pro
   result.agents = [...agentCounts.entries()]
     .map(([agent, c]) => ({ agent, model: null, prs: c.prs, reverted: c.reverted, kept: c.kept, unknown: c.unknown }))
     .sort((a, b) => b.prs - a.prs || (a.agent ?? '').localeCompare(b.agent ?? ''));
+  const filter: { author?: string; agent?: string | null } = {};
+  if (authorWanted !== null) filter.author = scrubSecrets(authorWanted);
+  if (agentWanted !== undefined) filter.agent = agentWanted;
+  if (Object.keys(filter).length > 0) result.filter = filter;
   return result;
 }
 

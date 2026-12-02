@@ -17,9 +17,9 @@
  * nothing recorded matched); model is always null — gh never records
  * which model produced a change.
  */
-import { listOutsidePrOutcomes, type OutsidePrOutcomesV1 } from '../core/fleet/outside-pr-outcomes.js';
+import { listOutsidePrOutcomes, outsidePrAgentFilterSlug, type OutsidePrOutcomesV1 } from '../core/fleet/outside-pr-outcomes.js';
 
-const usage = `Usage: phm fleet outside-outcomes [--days <n>] [--json]
+const usage = `Usage: phm fleet outside-outcomes [--days <n>] [--author <login>] [--agent <product|unattributed>] [--json]
 
 Merged outside-PR outcomes on fleet repos (default window: 30 days).
 Per repo: merged PRs outside work touched, each marked reverted yes/no/
@@ -32,9 +32,17 @@ kept merge). The agent rollup is attributed by recorded evidence —
 branch/login convention first, else the body's declared "Agent used:"
 line (nothing recorded matched → unattributed, never guessed); model is
 always null — gh records none.
-gh absent → sourceState "missing". Read-only.`;
+--author keeps only PRs by that gh login (case-insensitive; ghost-author
+rows carry no login and never match), dropping other rows before the
+per-PR evidence reads. --agent keeps only PRs whose recorded attribution
+is that product — 'Claude Code', 'local model' and 'local-model' resolve
+through the same aliases the "Agent used:" line uses — or 'unattributed'
+for rows with no recorded agent; the filter applies after attribution so
+declared-agent fills still match. Both narrow the rows and every rollup;
+--json echoes them under "filter". gh absent → sourceState "missing".
+Read-only.`;
 
-interface Parsed { json: boolean; days?: number; help: boolean }
+interface Parsed { json: boolean; days?: number; author?: string; agent?: string | null; help: boolean }
 
 function parseArgs(args: string[]): Parsed | null {
   const parsed: Parsed = { json: false, help: false };
@@ -44,7 +52,8 @@ function parseArgs(args: string[]): Parsed | null {
     // unfed, idle-lanes, node, org, nodes and pool parsers already take. A
     // valued flag keeps its space form too, so mixed spellings in one
     // invocation parse identically; the boolean flags stay bare, so
-    // --json=1 is not --json and --daysx=5 is not --days.
+    // --json=1 is not --json and --daysx=5 is not --days. --author and
+    // --agent take the same = or space value.
     const eq = arg.indexOf('=');
     const name = eq === -1 ? arg : arg.slice(0, eq);
     const inline = eq === -1 ? undefined : arg.slice(eq + 1);
@@ -53,6 +62,16 @@ function parseArgs(args: string[]): Parsed | null {
       const value = raw === undefined ? NaN : Number(raw);
       if (!Number.isSafeInteger(value) || value < 1 || value > 365) return null;
       parsed.days = value;
+    } else if (name === '--author' && parsed.author === undefined) {
+      const raw = inline ?? args[++i];
+      if (raw === undefined || raw.startsWith('--') || raw.trim() === '') return null;
+      parsed.author = raw;
+    } else if (name === '--agent' && parsed.agent === undefined) {
+      const raw = inline ?? args[++i];
+      if (raw === undefined || raw.startsWith('--') || raw.trim() === '') return null;
+      const slug = outsidePrAgentFilterSlug(raw);
+      if (slug === undefined) return null;
+      parsed.agent = slug;
     } else if (inline === undefined && name === '--json' && !parsed.json) parsed.json = true;
     else if (inline === undefined && (name === '--help' || name === '-h')) parsed.help = true;
     else return null;
@@ -61,8 +80,11 @@ function parseArgs(args: string[]): Parsed | null {
 }
 
 function renderText(r: OutsidePrOutcomesV1): string {
+  const scope = r.filter === undefined ? []
+    : [r.filter.author !== undefined ? `author ${r.filter.author}` : null,
+      'agent' in r.filter ? `agent ${r.filter.agent ?? 'unattributed'}` : null].filter((s): s is string => s !== null);
   const lines = [
-    `Outside PR outcomes — last ${r.windowDays}d (since ${r.since.slice(0, 10)}), revert ledger ${r.revertLedger}, gh ${r.sourceState}.`,
+    `Outside PR outcomes — last ${r.windowDays}d (since ${r.since.slice(0, 10)}), revert ledger ${r.revertLedger}, gh ${r.sourceState}${scope.length > 0 ? `, ${scope.join(', ')}` : ''}.`,
   ];
   for (const repo of r.repos) {
     const reverted = repo.prs.filter((p) => p.reverted === 'yes').length;
@@ -103,7 +125,9 @@ export async function cmdFleetOutsideOutcomes(
   if (parsed === null) { console.error(usage); return 2; }
   if (parsed.help) { console.log(usage); return 0; }
   try {
-    const report = await (deps.list ?? listOutsidePrOutcomes)({ days: parsed.days });
+    const report = await (deps.list ?? listOutsidePrOutcomes)({
+      days: parsed.days, author: parsed.author, agent: parsed.agent,
+    });
     if (parsed.json) console.log(JSON.stringify(report));
     else console.log(renderText(report));
     return report.sourceState === 'missing' ? 1 : 0;
