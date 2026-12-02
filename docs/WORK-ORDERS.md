@@ -26,4 +26,4 @@ settled inbox scan skips damaged retained rows and counts them in
 `records.inboxSkipped` (absent when the store was unreadable), so a partial
 read is never reported as complete coverage. A repeat
 request in the same Slack thread resolves to the first request's id, so replies
-stay in one thread per work item. The `text` field is what to post: `STATE (as of HH:MM UTC, source: <file or route>)` and one line of evidence. `phm work state <id> [--json]` is the same read.
+stay in one thread per work item. The `text` field is what to post: `STATE (as of HH:MM UTC, source: <file or route>)` and one line of evidence. `phm work state <id> [--json]` is the same read, and the fleet MCP `fleet_work_state` tool serves the identical projection to agents that never shell out to `phm`.
