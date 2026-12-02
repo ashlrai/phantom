@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cmdNode } from '../src/cli/node.js';
 import { cmdNodeContributor, CONTRIBUTOR_USAGE } from '../src/cli/node-contributor.js';
-import { contributorPlan, contributorVerbAnswer, CONTRIBUTOR_PLAN_COMMAND, CONTRIBUTOR_SPEC } from '../src/core/drive/nodes/contributor.js';
+import { contributorLocalNodes, contributorPlan, contributorVerbAnswer, CONTRIBUTOR_PLAN_COMMAND, CONTRIBUTOR_SPEC, type ContributorLocalNode } from '../src/core/drive/nodes/contributor.js';
+import { emptyState, type NodesState } from '../src/core/drive/nodes/state.js';
 
 // The plan is pure: no process, file, fetch or store access may happen.
 vi.mock('node:child_process', () => ({
@@ -129,6 +130,68 @@ describe('node contributor verbs while the broker is absent', () => {
       schemaVersion: 1, command: 'contributor', verb: 'status', enrolled: false, broker: 'not-deployed',
       plan: CONTRIBUTOR_PLAN_COMMAND, today: contributorPlan().today,
     });
+    // The fs mock leaves existsSync undefined, so the real local-registry read
+    // degrades to null — unknown stays unknown, never a fabricated empty list.
+    expect(out).toHaveProperty('localNodes', null);
+  });
+
+  it('status --json reports the injected local-registry nodes verbatim', async () => {
+    const { log } = capture();
+    const nodes: ContributorLocalNode[] = [
+      { nodeId: 'mini-8gb', owners: ['mason'], lanes: ['build', 'gh'], session: 7, sessionLive: true },
+      { nodeId: 'old-box', owners: [], lanes: [], session: 3, sessionLive: false },
+    ];
+    const localNodes = vi.fn(async () => nodes);
+    expect(await cmdNodeContributor(['status', '--json'], { localNodes })).toBe(0);
+    const out = JSON.parse(log.mock.calls[0]![0] as string);
+    expect(out).toMatchObject({ verb: 'status', enrolled: false, localNodes: nodes });
+    expect(localNodes).toHaveBeenCalledTimes(1);
+  });
+
+  it('status --json carries localNodes:null when the registry cannot be reported', async () => {
+    const { log } = capture();
+    expect(await cmdNodeContributor(['status', '--json'], { localNodes: async () => null })).toBe(0);
+    expect(JSON.parse(log.mock.calls[0]![0] as string)).toHaveProperty('localNodes', null);
+  });
+
+  it('join and leave never read the local registry and carry no localNodes field', async () => {
+    const { log } = capture();
+    const localNodes = vi.fn(async (): Promise<ContributorLocalNode[] | null> => []);
+    expect(await cmdNodeContributor(['join', '--json'], { localNodes })).toBe(1);
+    expect(await cmdNodeContributor(['leave', '--json'], { localNodes })).toBe(0);
+    expect(localNodes).not.toHaveBeenCalled();
+    for (const call of log.mock.calls) {
+      expect(JSON.parse(call[0] as string)).not.toHaveProperty('localNodes');
+    }
+  });
+
+  it('status text names each local-registry node it reports', async () => {
+    const { log } = capture();
+    const nodes: ContributorLocalNode[] = [
+      { nodeId: 'mini-8gb', owners: ['mason'], lanes: ['build'], session: 7, sessionLive: true },
+    ];
+    expect(await cmdNodeContributor(['status'], { localNodes: async () => nodes })).toBe(0);
+    const out = log.mock.calls.map(([line]) => line).join('\n');
+    expect(out).toContain('enrolled:false');
+    expect(out).toContain('mini-8gb');
+    expect(out).toContain('session 7 live');
+    expect(out).toContain('docs/add-a-computer.md');
+  });
+
+  it('status text says plainly when the machine holds no local-registry nodes', async () => {
+    const { log } = capture();
+    expect(await cmdNodeContributor(['status'], { localNodes: async () => [] })).toBe(0);
+    const out = log.mock.calls.map(([line]) => line).join('\n');
+    expect(out).toContain('no local-registry nodes');
+    expect(out).toContain('phm node join --owner');
+  });
+
+  it('status text stays silent about local nodes when the registry is unreported', async () => {
+    const { log } = capture();
+    expect(await cmdNodeContributor(['status'], { localNodes: async () => null })).toBe(0);
+    const out = log.mock.calls.map(([line]) => line).join('\n');
+    expect(out).toContain('enrolled:false');
+    expect(out).not.toContain('local-registry');
   });
 
   it('leave truthfully reports there is nothing to revoke and names the plan and working paths', async () => {
@@ -206,15 +269,42 @@ describe('node contributor argument handling', () => {
     },
   );
 
-  it('the plan module itself stays pure and total', () => {
+  it('the plan module itself stays pure and total', async () => {
     capture();
     const plan = contributorPlan();
     expect(plan.dryRun).toBe(true);
     expect(plan.executable).toBe(false);
     expect(plan.broker.status).toBe('not-deployed');
     for (const v of ['join', 'status', 'leave'] as const) {
-      expect(() => cmdNodeContributor([v, '--json'])).not.toThrow();
+      // status's only I/O is the injected-or-real local-registry read; under
+      // the fs mocks above it degrades to localNodes:null without throwing.
+      await expect(cmdNodeContributor([v, '--json'])).resolves.toBeTypeOf('number');
     }
     expect(CONTRIBUTOR_USAGE).toContain('not deployed');
+  });
+});
+
+describe('contributorLocalNodes projects the local registry snapshot', () => {
+  const state = (nodes: NodesState['nodes'], observedAt = 1_000): NodesState => ({
+    ...emptyState(), observedAt, nodes,
+  });
+
+  it('reports every record live or expired, sorted by node id, version caps filtered', () => {
+    const out = contributorLocalNodes(state([
+      { nodeId: 'zeta', session: 2, heartbeatAt: 900, expiresAt: 2_000,
+        owners: ['team'], caps: ['build', 'phm-1.2.3'], usage: 100 },
+      { nodeId: 'alpha', session: 5, heartbeatAt: 100, expiresAt: 500,
+        owners: ['solo'], caps: ['gh', 'phm-0.0.1'] },
+    ]));
+    expect(out).toEqual([
+      { nodeId: 'alpha', owners: ['solo'], lanes: ['gh'], session: 5, sessionLive: false },
+      { nodeId: 'zeta', owners: ['team'], lanes: ['build'], session: 2, sessionLive: true },
+    ]);
+  });
+
+  it('defaults missing owners and caps to empty lists and an empty store to no rows', () => {
+    const bare = contributorLocalNodes(state([{ nodeId: 'n1', session: 1, heartbeatAt: 0, expiresAt: 10 }]));
+    expect(bare).toEqual([{ nodeId: 'n1', owners: [], lanes: [], session: 1, sessionLive: false }]);
+    expect(contributorLocalNodes(state([]))).toEqual([]);
   });
 });

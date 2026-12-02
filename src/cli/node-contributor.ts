@@ -1,5 +1,5 @@
-/** `phm node contributor [join|status|leave] [--json]`: planned public compute enrollment. Thin: core/drive/nodes/contributor.ts holds the plan. */
-import { CONTRIBUTOR_PLAN_COMMAND, CONTRIBUTOR_SPEC, CONTRIBUTOR_VERBS, contributorPlan, contributorVerbAnswer, type ContributorVerb } from '../core/drive/nodes/contributor.js';
+/** `phm node contributor [join|status|leave] [--json]`: planned public compute enrollment. Thin: core/drive/nodes/contributor.ts holds the plan; status alone reads this machine's local-registry nodes. */
+import { CONTRIBUTOR_PLAN_COMMAND, CONTRIBUTOR_SPEC, CONTRIBUTOR_VERBS, contributorLocalNodes, contributorPlan, contributorVerbAnswer, type ContributorLocalNode, type ContributorVerb } from '../core/drive/nodes/contributor.js';
 
 export const CONTRIBUTOR_USAGE = `Usage: phm node contributor [join|status|leave] [--json]
 
@@ -67,7 +67,52 @@ const TODAY_PATHS = 'Contribute code via a fork pull request (docs/CONTRIBUTE-WI
 const PLAN_POINTER = `The full plan: ${CONTRIBUTOR_PLAN_COMMAND}`;
 const JOIN_FIX = `${TODAY_PATHS} ${PLAN_POINTER}`;
 
-export function cmdNodeContributor(args: string[]): number {
+export interface ContributorDeps {
+  /** Test seam for status's local-registry read: this machine's standalone
+   *  node records, or null when the registry does not report them — a
+   *  pool-configured Mac keeps its nodes on the primary's witness, and an
+   *  unreadable store is unknown, never an empty list. */
+  localNodes?: () => Promise<readonly ContributorLocalNode[] | null>;
+}
+
+/** status's real read: the node records this machine holds in the standalone
+ *  registry — the compute it already contributes through the path that works
+ *  today. Mirrors `phm node lanes`' registry check: a pool Mac's nodes live on
+ *  the primary's witness (null — this store is not their authority), a missing
+ *  nodes.json is a positive "never joined" (`[]`, and the existsSync guard
+ *  keeps the probe from creating the store since every transaction writes it
+ *  back), and any read failure degrades to null — unknown stays unknown. */
+async function readLocalNodes(): Promise<readonly ContributorLocalNode[] | null> {
+  try {
+    const [{ hasNodePool }, { DriveNodes, LocalNodesStore }, { ashlrHome },
+      { canonicalPath, privateDirectory }, { join }, { existsSync }] = await Promise.all([
+      import('./node-pool.js'), import('../core/drive/nodes/index.js'), import('../core/cloud/store.js'),
+      import('../core/universe/artifacts.js'), import('node:path'), import('node:fs')]);
+    if (hasNodePool()) return null;
+    if (!existsSync(join(ashlrHome(), 'nodes', 'nodes.json'))) return [];
+    const store = new LocalNodesStore(privateDirectory(canonicalPath(join(ashlrHome(), 'nodes'))));
+    const state = new DriveNodes(store).snapshot();
+    // A pool witness store's nodes are remote workers, not this machine's joins.
+    if (state.pool !== undefined) return null;
+    return contributorLocalNodes(state);
+  } catch { return null; }
+}
+
+/** The status verb's local-registry clause: names each joined node with its
+ *  owners, lanes and session state, or says plainly this machine holds none.
+ *  null means the registry was not reported — the clause stays silent rather
+ *  than claiming "no nodes" it cannot prove. */
+function localNodesLine(localNodes: readonly ContributorLocalNode[] | null): string {
+  if (localNodes === null) return '';
+  if (localNodes.length === 0) {
+    return ' This machine has no local-registry nodes — `phm node join --owner <scope>` adds one (docs/add-a-computer.md).';
+  }
+  const nodes = localNodes.map(n =>
+    `${n.nodeId} (owner ${n.owners.join(', ') || 'none'}, lanes ${n.lanes.join(', ') || 'none'}) session ${n.session} ${n.sessionLive ? 'live' : 'expired'}`);
+  return ` This machine's local registry holds ${localNodes.length === 1 ? 'a node' : `${localNodes.length} nodes`}: ${nodes.join('; ')} — the compute path that works today; docs/add-a-computer.md has the keep-alive and rejoin.`;
+}
+
+export async function cmdNodeContributor(args: string[], deps: ContributorDeps = {}): Promise<number> {
   // Help never acts; cmdNode's dispatcher-level --help normally answers first.
   if (args.includes('--help') || args.includes('-h')) { console.log(CONTRIBUTOR_USAGE); return 0; }
   const json = args.includes('--json');
@@ -89,8 +134,16 @@ export function cmdNodeContributor(args: string[]): number {
     else console.error(`Contributor enrollment is not available: the public broker is not deployed, so this command cannot enroll a node.\nFix: ${JOIN_FIX}`);
     return 1;
   }
-  if (json) console.log(JSON.stringify({ schemaVersion: 1, command: 'contributor', ...answer }));
-  else if (v === 'status') console.log(`No contributor enrollment: the public broker is not deployed (enrolled:false). ${JOIN_FIX}`);
+  // status alone reports this machine's local-registry nodes: join and leave
+  // are about the public session, which does not exist — but "what compute
+  // does this machine already contribute" is exactly what status answers, and
+  // the standalone registry is the only contribution path deployed today. The
+  // field is always present on status: an array (possibly empty — a positive
+  // read) or null when the registry could not be reported.
+  const localNodes = v === 'status' ? await (deps.localNodes ?? readLocalNodes)() : undefined;
+  if (json) console.log(JSON.stringify({ schemaVersion: 1, command: 'contributor', ...answer,
+    ...(localNodes === undefined ? {} : { localNodes: localNodes === null ? null : [...localNodes] }) }));
+  else if (v === 'status') console.log(`No contributor enrollment: the public broker is not deployed (enrolled:false).${localNodesLine(localNodes ?? null)} ${JOIN_FIX}`);
   else console.log(`Nothing to revoke: no contributor session exists and the public broker is not deployed. ${JOIN_FIX}`);
   return 0;
 }

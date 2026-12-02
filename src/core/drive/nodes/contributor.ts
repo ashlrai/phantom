@@ -1,3 +1,6 @@
+import { isVersionCap } from './phm-version.js';
+import type { NodesState } from './state.js';
+
 /**
  * Contributor fleet surface (docs/strategy/RECURSIVE-SELF-IMPROVEMENT-AND-OPEN-FLEET-2026-11.md,
  * "Open contributor fleet: public work, local custody").
@@ -98,6 +101,36 @@ export function contributorPlan(): ContributorPlan {
 
 /** The command that prints the full plan, including the paths that work today; every verb answer names it so no --json reply dead-ends on "not deployed". */
 export const CONTRIBUTOR_PLAN_COMMAND = 'phm node contributor --json';
+
+/** One node record this machine holds in the local standalone registry —
+ *  the compute it already contributes through the path that works today,
+ *  reported by `phm node contributor status` while the public broker is
+ *  absent. `sessionLive` is the store's own expiry verdict (an unexpired
+ *  session at the snapshot's observedAt), not a heartbeat-freshness claim;
+ *  `lanes` is the advertised caps minus the `phm-<version>` build marker —
+ *  the same projection `phm node status` reports. */
+export interface ContributorLocalNode {
+  nodeId: string;
+  owners: string[];
+  lanes: string[];
+  session: number;
+  sessionLive: boolean;
+}
+
+/** Project a node-store snapshot to the contributor status rows: every record
+ *  the machine holds, live or expired, sorted by node id. Pure — the CLI's
+ *  store read supplies the state, so a caller that cannot read the registry
+ *  reports unknown rather than an empty list. */
+export function contributorLocalNodes(state: NodesState): ContributorLocalNode[] {
+  const now = state.observedAt;
+  return state.nodes.map(n => ({
+    nodeId: n.nodeId,
+    owners: [...(n.owners ?? [])],
+    lanes: (n.caps ?? []).filter(c => !isVersionCap(c)),
+    session: n.session,
+    sessionLive: n.expiresAt > now,
+  })).sort((a, b) => a.nodeId < b.nodeId ? -1 : a.nodeId > b.nodeId ? 1 : 0);
+}
 
 /** Per-verb answer while the broker is absent. `join` is the only mutating verb, so it is the only refusal. */
 export function contributorVerbAnswer(verb: ContributorVerb): Record<string, unknown> {
