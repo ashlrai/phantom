@@ -1476,7 +1476,8 @@ describe('readBusWorkMine', () => {
     registerAgentIdentity({ handle: 'atlas', aliases: ['atlas-alias'],
       runtime: { cli: 'claude', provider: 'claude', model: null } }, options);
     // Two reports for atlas (one alias-addressed), one for someone else, one
-    // unparseable, one the agent sent itself to its own channel.
+    // unparseable, one the agent sent itself to its own channel — the last
+    // lists too, as the agent's own provably undelivered send.
     postLetter(options, 'dl-p0', deadLetterBody({ to: 'agent:atlas', reason: 'no-route', priority: 'P0', attempts: 0 }), { priority: 'P0' });
     postLetter(options, 'dl-alias', deadLetterBody({ id: 'orig-2', to: 'atlas-alias', kind: 'review' }));
     postLetter(options, 'dl-other', deadLetterBody({ id: 'orig-3', to: 'agent:ghost' }));
@@ -1487,35 +1488,42 @@ describe('readBusWorkMine', () => {
     const result = readBusWorkMine('atlas', options);
     expect(result.status).toBe('ok');
     if (result.status !== 'ok' || result.deadLetters.status !== 'ok') throw new Error('unreachable');
-    expect(result.deadLetters).toMatchObject({ matched: 2, truncated: false });
+    expect(result.deadLetters).toMatchObject({ matched: 3, truncated: false });
     // Claim order: the P0 letter first, then cursor order.
-    expect(result.deadLetters.items.map(item => item.id)).toEqual(['dl-p0', 'dl-alias']);
+    expect(result.deadLetters.items.map(item => item.id)).toEqual(['dl-p0', 'dl-alias', 'dl-self']);
     expect(result.deadLetters.items[0]).toMatchObject({
+      direction: 'addressed',
       originalId: 'orig-env-1', to: 'agent:atlas', from: 'agent:nova', fromAgent: 'nova',
       kind: 'task', reason: 'no-route', attempts: 0, priority: 'P0', payloadDropped: false });
     expect(result.deadLetters.items[0]!.summary).toContain('dead letter no-route');
     expect(result.deadLetters.items[0]!.summary).toContain('agent:nova → agent:atlas');
     expect(result.deadLetters.items[0]!.summary).toContain('original orig-env-1');
-    expect(result.deadLetters.items[1]).toMatchObject({ id: 'dl-alias', originalId: 'orig-2',
-      to: 'atlas-alias', kind: 'review', attempts: 2 });
+    expect(result.deadLetters.items[1]).toMatchObject({ id: 'dl-alias', direction: 'addressed',
+      originalId: 'orig-2', to: 'atlas-alias', kind: 'review', attempts: 2 });
+    // The agent's own failed channel post: the addressed rule's self-post
+    // exclusion keeps it out of inbound, but the sent side provably names
+    // the agent as the original sender, so it lists as `sent`.
+    expect(result.deadLetters.items[2]).toMatchObject({ id: 'dl-self', direction: 'sent',
+      originalId: 'orig-5', to: 'group:eng:general', from: 'agent:atlas', fromAgent: 'atlas' });
     for (const item of result.deadLetters.items) {
       expect(Date.parse(item.expiresAt)).toBeGreaterThan(Date.parse(item.ts));
     }
     const rendered = formatBusWorkMine(result);
-    expect(rendered.some(line => line.startsWith('dead-letters=2 shown=2'))).toBe(true);
-    expect(rendered.some(line => line.includes('[P0 dead-letter id=dl-p0 from agent:nova to agent:atlas]')
+    expect(rendered.some(line => line.startsWith('dead-letters=3 shown=3'))).toBe(true);
+    expect(rendered.some(line => line.includes('[P0 dead-letter id=dl-p0 dir=addressed from agent:nova to agent:atlas]')
       && line.includes('dead letter no-route') && line.includes('expires='))).toBe(true);
+    expect(rendered.some(line => line.includes('id=dl-self dir=sent from agent:atlas to group:eng:general]'))).toBe(true);
     // The alias ref sees the same reports under its own labels.
     const aliased = readBusWorkMine('atlas-alias', options);
     expect(aliased.status).toBe('ok');
     if (aliased.status !== 'ok' || aliased.deadLetters.status !== 'ok') throw new Error('unreachable');
-    expect(aliased.deadLetters.matched).toBe(2);
-    // ghost's own digest never sees atlas's lost mail.
+    expect(aliased.deadLetters.matched).toBe(3);
+    // ghost's own digest never sees atlas's lost mail — inbound or outbound.
     const other = readBusWorkMine('ghost', options);
     expect(other.status).toBe('ok');
     if (other.status !== 'ok' || other.deadLetters.status !== 'ok') throw new Error('unreachable');
     expect(other.deadLetters.matched).toBe(1);
-    expect(other.deadLetters.items[0]).toMatchObject({ id: 'dl-other', to: 'agent:ghost' });
+    expect(other.deadLetters.items[0]).toMatchObject({ id: 'dl-other', direction: 'addressed', to: 'agent:ghost' });
   });
 
   it('keeps a payload-dropped letter on its summary facts and filters honestly', () => {
@@ -1589,6 +1597,105 @@ describe('readBusWorkMine', () => {
       if (filtered.status !== 'ok' || filtered.deadLetters.status !== 'ok') throw new Error('unreachable');
       expect(filtered.deadLetters).toMatchObject({ matched: 0, items: [] });
     }
+  });
+
+  it('lists the agent\'s own undelivered sends as sent dead letters', () => {
+    const options = setup(Date.now());
+    register(options, 'atlas', 'nova', 'ghost');
+    registerAgentIdentity({ handle: 'atlas', aliases: ['atlas-alias'],
+      runtime: { cli: 'claude', provider: 'claude', model: null } }, options);
+    createAgentChannel({ name: 'eng', createdBy: 'atlas', members: ['atlas', 'nova'] }, options);
+    // One addressed letter, then the agent's own failed sends: a DM, a
+    // self-mail (addressed wins), an alias-stamped send, a send whose
+    // summary kept no recipient, a send to a peer --with does not name, a
+    // failed channel post, and a letter between two other agents.
+    postLetter(options, 'dl-in-nova', deadLetterBody({ id: 'orig-in', from: 'agent:nova', to: 'agent:atlas' }));
+    postLetter(options, 'dl-sent-dm', deadLetterBody({ id: 'orig-sdm', from: 'agent:atlas', to: 'agent:nova', reason: 'expired' }));
+    postLetter(options, 'dl-self-mail', deadLetterBody({ id: 'orig-self', from: 'agent:atlas', to: 'agent:atlas' }));
+    postLetter(options, 'dl-sent-alias', deadLetterBody({ id: 'orig-sal', from: 'atlas-alias', to: 'agent:ghost' }));
+    postLetter(options, 'dl-sent-noto', deadLetterBody({ id: 'orig-snt', from: 'agent:atlas', to: '' }));
+    postLetter(options, 'dl-sent-ghost', deadLetterBody({ id: 'orig-sgh', from: 'agent:atlas', to: 'agent:ghost' }));
+    postLetter(options, 'dl-sent-chan', deadLetterBody({ id: 'orig-scn', from: 'agent:atlas', to: 'group:eng:general' }));
+    postLetter(options, 'dl-foreign', deadLetterBody({ id: 'orig-frn', from: 'agent:nova', to: 'agent:ghost' }));
+
+    const result = readBusWorkMine('atlas', options);
+    expect(result.status).toBe('ok');
+    if (result.status !== 'ok' || result.deadLetters.status !== 'ok') throw new Error('unreachable');
+    expect(result.deadLetters.items.map(item => item.id)).toEqual(
+      ['dl-in-nova', 'dl-sent-dm', 'dl-self-mail', 'dl-sent-alias', 'dl-sent-noto', 'dl-sent-ghost', 'dl-sent-chan']);
+    const byId = new Map(result.deadLetters.items.map(item => [item.id, item]));
+    expect(byId.get('dl-in-nova')).toMatchObject({ direction: 'addressed', to: 'agent:atlas' });
+    expect(byId.get('dl-sent-dm')).toMatchObject({ direction: 'sent', to: 'agent:nova',
+      from: 'agent:atlas', fromAgent: 'atlas', reason: 'expired' });
+    // Self-mail satisfies both rules; the addressed side wins so the item
+    // keeps the meaning it had before sends listed.
+    expect(byId.get('dl-self-mail')).toMatchObject({ direction: 'addressed', to: 'agent:atlas' });
+    // An alias-stamped sender still resolves to the same identity.
+    expect(byId.get('dl-sent-alias')).toMatchObject({ direction: 'sent',
+      from: 'atlas-alias', fromAgent: 'atlas' });
+    // A sent report whose summary kept no recipient still lists — the send
+    // itself is the provable fact — with `to` honestly null.
+    expect(byId.get('dl-sent-noto')).toMatchObject({ direction: 'sent', to: null });
+    expect(byId.get('dl-sent-ghost')).toMatchObject({ direction: 'sent', to: 'agent:ghost' });
+    expect(byId.get('dl-sent-chan')).toMatchObject({ direction: 'sent', to: 'group:eng:general' });
+    const rendered = formatBusWorkMine(result);
+    expect(rendered.some(line => line.includes('id=dl-sent-noto dir=sent') && line.includes('to unknown]'))).toBe(true);
+    expect(rendered.some(line => line.includes('id=dl-sent-chan dir=sent from agent:atlas to group:eng:general]'))).toBe(true);
+
+    // --with pairs the ORIGINAL endpoints either direction: the addressed
+    // nova→atlas letter and the sent atlas→nova DM both pair with nova;
+    // self-mail, other-peer sends, the recipient-less send and the channel
+    // post name no agent↔peer exchange and stay out.
+    const byWith = readBusWorkMine('atlas', { ...options, with: 'nova' });
+    expect(byWith.status).toBe('ok');
+    if (byWith.status !== 'ok' || byWith.deadLetters.status !== 'ok') throw new Error('unreachable');
+    expect(byWith.deadLetters.items.map(item => item.id)).toEqual(['dl-in-nova', 'dl-sent-dm']);
+
+    // --channel keeps reports whose ORIGINAL recipient carries the room
+    // prefix — the failed channel post — while sent DMs never match.
+    const byChannel = readBusWorkMine('atlas', { ...options, channel: 'eng' });
+    expect(byChannel.status).toBe('ok');
+    if (byChannel.status !== 'ok' || byChannel.deadLetters.status !== 'ok') throw new Error('unreachable');
+    expect(byChannel.deadLetters.items.map(item => item.id)).toEqual(['dl-sent-chan']);
+    const byOtherChannel = readBusWorkMine('atlas', { ...options, channel: 'ops' });
+    expect(byOtherChannel.status).toBe('ok');
+    if (byOtherChannel.status !== 'ok' || byOtherChannel.deadLetters.status !== 'ok') throw new Error('unreachable');
+    expect(byOtherChannel.deadLetters.matched).toBe(0);
+
+    // --from/--exclude-from read the ORIGINAL sender: every letter the
+    // agent sent matches --from atlas (alias-stamped included) and drops
+    // under --exclude-from atlas, while the addressed letter follows its
+    // own sender the same way.
+    const byFrom = readBusWorkMine('atlas', { ...options, from: 'atlas' });
+    expect(byFrom.status).toBe('ok');
+    if (byFrom.status !== 'ok' || byFrom.deadLetters.status !== 'ok') throw new Error('unreachable');
+    expect(byFrom.deadLetters.items.map(item => item.id)).toEqual(
+      ['dl-sent-dm', 'dl-self-mail', 'dl-sent-alias', 'dl-sent-noto', 'dl-sent-ghost', 'dl-sent-chan']);
+    // An alias ref resolves to the same identity, so it keeps every label
+    // the identity sent under — the alias-stamped letter included.
+    const byAliasFrom = readBusWorkMine('atlas', { ...options, from: 'atlas-alias' });
+    expect(byAliasFrom.status).toBe('ok');
+    if (byAliasFrom.status !== 'ok' || byAliasFrom.deadLetters.status !== 'ok') throw new Error('unreachable');
+    expect(byAliasFrom.deadLetters.items.map(item => item.id)).toEqual(
+      ['dl-sent-dm', 'dl-self-mail', 'dl-sent-alias', 'dl-sent-noto', 'dl-sent-ghost', 'dl-sent-chan']);
+    const byExclude = readBusWorkMine('atlas', { ...options, excludeFrom: 'atlas' });
+    expect(byExclude.status).toBe('ok');
+    if (byExclude.status !== 'ok' || byExclude.deadLetters.status !== 'ok') throw new Error('unreachable');
+    expect(byExclude.deadLetters.items.map(item => item.id)).toEqual(['dl-in-nova']);
+
+    // An unregistered ref keeps exact-label matching on the sent side: the
+    // letter 'wanderer' sent lists for 'wanderer' alone.
+    postLetter(options, 'dl-wanderer', deadLetterBody({ id: 'orig-wan', from: 'wanderer', to: 'agent:ghost' }));
+    const wanderer = readBusWorkMine('wanderer', options);
+    expect(wanderer.status).toBe('ok');
+    if (wanderer.status !== 'ok' || wanderer.deadLetters.status !== 'ok') throw new Error('unreachable');
+    expect(wanderer.deadLetters.items.map(item => item.id)).toEqual(['dl-wanderer']);
+    expect(wanderer.deadLetters.items[0]).toMatchObject({ direction: 'sent', from: 'wanderer',
+      fromAgent: null, to: 'agent:ghost' });
+    const atlasAfter = readBusWorkMine('atlas', options);
+    expect(atlasAfter.status).toBe('ok');
+    if (atlasAfter.status !== 'ok' || atlasAfter.deadLetters.status !== 'ok') throw new Error('unreachable');
+    expect(atlasAfter.deadLetters.matched).toBe(7);
   });
 
   it('lists conversation threads waiting on the agent and clears them once answered', async () => {

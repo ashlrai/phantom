@@ -11,9 +11,11 @@
  * the claimable work envelopes and worker-handoff
  * assignments addressed to it — under any of its labels or to a channel it
  * belongs to — in `bus next` order, the transport dead-letter reports whose
- * original mail was addressed to it the same way (delivery failures the
- * agent must see even though the conversations, messages and inbox
- * projections exclude the letter as not agent mail), the conversation
+ * original mail was addressed to it the same way — plus the reports whose
+ * ORIGINAL sender is one of its labels, the agent's own sends the router
+ * proved undeliverable (delivery failures the agent must see even though
+ * the conversations, messages and inbox projections exclude the letter as
+ * not agent mail) — the conversation
  * threads waiting on its
  * answer, the conversation threads it is waiting on, the blocked conversation
  * threads it is a party to, the wake hints addressed to
@@ -1048,11 +1050,17 @@ export type BusWorkMineHandoffs =
       skipped: number }
   | { status: 'unavailable' | 'retryable' | 'invalid'; reason: string };
 
-/** One live dead-letter report whose original mail was addressed to the agent. */
+/** One live dead-letter report whose original mail named the agent — as addressee or as sender. */
 export interface BusWorkMineDeadLetter {
   cursor: number;
   /** Letter envelope id — the handle `agents bus show <id>` resolves. */
   id: string;
+  /** Which side of the lost mail the agent provably was: `addressed` when
+   * the original `to` satisfied the pending-address rule `next` claims by,
+   * `sent` when the original `from` is one of the agent's labels — the
+   * agent's own undelivered send. A report satisfying both (self-mail)
+   * reports `addressed`. */
+  direction: 'addressed' | 'sent';
   /** Original envelope id the letter's summary names; null when the summary lacks it. */
   originalId: string | null;
   priority: BusPriority;
@@ -1060,8 +1068,10 @@ export interface BusWorkMineDeadLetter {
   ts: string;
   /** ISO expiry of the retained letter; it stops listing then. */
   expiresAt: string;
-  /** Original recipient routing label — always one of the agent's addressed-to matches. */
-  to: string;
+  /** Original recipient routing label — null when the letter's summary
+   * lacks it; only a `sent` report can carry a null `to` (the `addressed`
+   * match required a provable recipient). */
+  to: string | null;
   /** Original sender routing label; null when the letter's summary lacks it. */
   from: string | null;
   /** Resolved handle of that sender; null when unregistered or the registry is unreadable. */
@@ -1080,7 +1090,8 @@ export interface BusWorkMineDeadLetter {
 
 export type BusWorkMineDeadLetters =
   | { status: 'ok';
-      /** Every live dead-letter report addressed to the agent, before the display cap. */
+      /** Every live dead-letter report naming the agent on the original
+       * mail — addressed to it or sent by it — before the display cap. */
       matched: number;
       items: BusWorkMineDeadLetter[];
       /** True only when matched items remain beyond the shown page. */
@@ -2046,7 +2057,7 @@ interface HandoffCandidate {
 /** One shared-scan failure shared by the `next`, `handoffs` and `deadLetters` sections — same store, same read. */
 type PendingWorkScanFail = { status: 'unavailable' | 'retryable' | 'invalid'; reason: string };
 
-/** One live dead-letter letter whose original mail provably addresses the agent. */
+/** One live dead-letter letter whose original mail provably names the agent — as addressee or as sender. */
 interface DeadLetterCandidate {
   cursor: number;
   receivedAt: number;
@@ -2055,8 +2066,11 @@ interface DeadLetterCandidate {
   id: string;
   /** ISO expiry of the retained letter. */
   expiresAt: number;
-  /** Original recipient label — non-null: the addressed match required it. */
-  to: string;
+  /** Which side of the lost mail the agent provably was. */
+  direction: 'addressed' | 'sent';
+  /** Original recipient label — null when the letter's summary lacks it;
+   * only a `sent` report can carry one (the addressed match required it). */
+  to: string | null;
   report: BusDeadLetterReport;
   summary: string;
   /** Normalized `--contains` haystack — the report facts, never labels or ids. */
@@ -2076,9 +2090,11 @@ interface DeadLetterCandidate {
  * `claimNextBusWork` claims — priority band, then cursor. The same scan also
  * collects the transport dead-letter reports (`bus.dead-letter` letters) whose
  * ORIGINAL recipient satisfies that same addressed-to rule on the summary's
- * kept `to`/`from` — mail provably never delivered still wants the addressee's
- * attention even though the conversations, messages and inbox projections
- * exclude the letter as "not agent mail". Damaged retained rows are skipped
+ * kept `to`/`from` — or whose ORIGINAL sender is one of the agent's own
+ * labels, the agent's sends the router proved undeliverable — mail provably
+ * never delivered still wants the agent's attention even though the
+ * conversations, messages and inbox projections exclude the letter as
+ * "not agent mail". Damaged retained rows are skipped
  * and counted in each section's `skipped`, never fatal; an unreadable store
  * fails all three sections together.
  * Each item reports its hold state against the same two stores the unified
@@ -2156,17 +2172,29 @@ function pendingWorkSections(agent: string, options: BusWorkMineOptions, nowMs: 
     // agent's lost work. The letter's own `to`/`from` are the sink's
     // (`bus-router` -> `bus.dead-letter`), so the addressed-to check runs on
     // the ORIGINAL recipient and sender the summary kept; a letter whose
-    // summary cannot be read, or whose original `to` is absent, names no
-    // provable addressee and never lists.
+    // summary cannot be read names no provable side and never lists. The
+    // symmetric sent check runs on the ORIGINAL sender through the same
+    // identity-label matcher: a report whose `from` is one of the agent's
+    // labels is the agent's own undelivered send — its failed channel posts
+    // included, which the addressed rule's self-post exclusion keeps out of
+    // inbound — and lists as `sent` unless the addressed rule already
+    // claimed it (self-mail stays `addressed`). A `sent` report's `to` may
+    // be null when the summary lacks the recipient; the send itself is the
+    // provable fact, so the letter still lists with `to` unknown.
     if (envelope.to === BUS_DEAD_LETTER_ADDRESS) {
       const report = busDeadLetterReport(envelope.body);
-      if (report !== null && report.to !== null && pendingAddress(report.to, report.from ?? '')) {
-        deadLetterCandidates.push({
-          cursor: row.cursor, receivedAt: row.receivedAt, priority: envelope.priority,
-          id: envelope.id, expiresAt: row.receivedAt + envelope.ttl, to: report.to,
-          report, summary: busDeadLetterSummary(report),
-          containsText: busDeadLetterContainsText(report).toLowerCase().replace(/\s+/g, ' '),
-        });
+      if (report !== null) {
+        const direction = report.to !== null && pendingAddress(report.to, report.from ?? '')
+          ? 'addressed' as const
+          : report.from !== null && agentAddress(report.from) ? 'sent' as const : null;
+        if (direction !== null) {
+          deadLetterCandidates.push({
+            cursor: row.cursor, receivedAt: row.receivedAt, priority: envelope.priority,
+            id: envelope.id, expiresAt: row.receivedAt + envelope.ttl, direction, to: report.to,
+            report, summary: busDeadLetterSummary(report),
+            containsText: busDeadLetterContainsText(report).toLowerCase().replace(/\s+/g, ' '),
+          });
+        }
       }
       continue;
     }
@@ -2322,11 +2350,15 @@ function pendingWorkSections(agent: string, options: BusWorkMineOptions, nowMs: 
   // kind for `--body-kind` and the composed report text for `--contains`. A
   // letter naming no provable original sender never lists under either
   // sender filter — the same "unknown stays out" rule claims follow. The
-  // job, in-reply-to, result and thread filters provably empty the section:
-  // the dead-lettered mail is a transport envelope whose bus body is the
-  // protocol-v1 wrap, which carries no job citation, reply citation,
-  // `work.result` outcome or thread label — the same honest empty `next`
-  // reports under `--job`.
+  // match's direction changes nothing the filters read: a `sent` report's
+  // ORIGINAL `to` is still the recipient the failed mail carried, and a
+  // report whose summary lacks it names no provable room or exchange
+  // endpoint, staying out of `--channel`/`--topic`/`--with` the same way.
+  // The job, in-reply-to, result and thread filters provably empty the
+  // section: the dead-lettered mail is a transport envelope whose bus body
+  // is the protocol-v1 wrap, which carries no job citation, reply
+  // citation, `work.result` outcome or thread label — the same honest
+  // empty `next` reports under `--job`.
   const deadLetterFiltered = deadLetterCandidates.filter(candidate => {
     const report = candidate.report;
     if (options.job !== undefined || options.inReplyTo !== undefined ||
@@ -2335,14 +2367,18 @@ function pendingWorkSections(agent: string, options: BusWorkMineOptions, nowMs: 
     if (options.since !== undefined && candidate.receivedAt < options.since) return false;
     if (options.before !== undefined && candidate.receivedAt >= options.before) return false;
     if (options.priority !== undefined && candidate.priority !== options.priority) return false;
-    if (channelPrefix !== undefined && !candidate.to.startsWith(channelPrefix)) return false;
-    if (topic !== undefined && groupAddressTopicOf(candidate.to) !== topic) return false;
+    if (channelPrefix !== undefined && (candidate.to === null || !candidate.to.startsWith(channelPrefix))) return false;
+    if (topic !== undefined && (candidate.to === null || groupAddressTopicOf(candidate.to) !== topic)) return false;
     if (fromMatch !== undefined && (report.from === null || !fromMatch(report.from))) return false;
     if (excludeFromMatch !== undefined && (report.from === null || excludeFromMatch(report.from))) return false;
     // The pairwise exchange rule on the ORIGINAL routing labels — the
-    // same evidence the sender filters read; a letter naming no provable
-    // original sender never lists, the same "unknown stays out" rule.
-    if (withPeer !== undefined && (report.from === null || !withExchange(candidate.to, report.from))) return false;
+    // same evidence the sender filters read, direction-agnostic: an
+    // addressed report pairs the agent `to` with the peer `from`, a sent
+    // report the peer `to` with the agent `from`. A letter naming no
+    // provable original endpoint pair never lists, the same "unknown
+    // stays out" rule.
+    if (withPeer !== undefined && (candidate.to === null || report.from === null ||
+        !withExchange(candidate.to, report.from))) return false;
     if (options.id !== undefined && candidate.id !== options.id && report.id !== options.id) return false;
     if (options.bodyKind !== undefined && report.kind !== options.bodyKind) return false;
     return true;
@@ -2351,7 +2387,7 @@ function pendingWorkSections(agent: string, options: BusWorkMineOptions, nowMs: 
   const deadLetters: BusWorkMineDeadLetters = {
     status: 'ok', matched: deadLetterFiltered.length,
     items: deadLetterFiltered.slice(0, WORK_MINE_DEAD_LETTERS_MAX).map(candidate => ({
-      cursor: candidate.cursor, id: candidate.id,
+      cursor: candidate.cursor, id: candidate.id, direction: candidate.direction,
       originalId: candidate.report.id, to: candidate.to,
       priority: candidate.priority,
       ts: new Date(candidate.receivedAt).toISOString(),
@@ -3836,7 +3872,7 @@ export function formatBusWorkMine(result: BusWorkMineResult): string[] {
       mineSkipped(deadLetters.skipped));
     for (const item of deadLetters.items) {
       const from = item.fromAgent ? `agent:${item.fromAgent}` : `label ${item.from ?? 'unknown'}`;
-      lines.push(`  [${item.priority} dead-letter id=${item.id} from ${from} to ${item.to}] ${item.summary} ` +
+      lines.push(`  [${item.priority} dead-letter id=${item.id} dir=${item.direction} from ${from} to ${item.to ?? 'unknown'}] ${item.summary} ` +
         `expires=${item.expiresAt}`);
     }
   }
