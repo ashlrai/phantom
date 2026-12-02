@@ -3728,6 +3728,19 @@ function latestReviewLoad(
   return conflicting ? undefined : latest?.evidence;
 }
 
+/**
+ * Health of the authority-ledger verified evidence index behind the
+ * authority revert join (`revertedPrKeys`). 'read' means the complete
+ * hash-verified index joined — a live chain 'ok' snapshot or caller-
+ * supplied evidence rows; 'missing' an empty chain (no ledger entries, so
+ * no revert evidence exists to join); 'broken' a broken chain whose
+ * verified prefix still contributed keys — reverts recorded after the
+ * break stay invisible, so `reverted` coverage is partial; 'unreadable' a
+ * failed live read contributing nothing; 'skipped' the caller's explicit
+ * `authorityEvidence: null` opt-out.
+ */
+export type AuthorityJoinState = 'read' | 'missing' | 'broken' | 'unreadable' | 'skipped';
+
 export interface RouterOutcomeRead extends RouterOutcomeFold {
   /** 'read' is the only state with trustworthy outcomes; everything else is an unknown ledger. */
   state: LedgerReadState;
@@ -3788,6 +3801,15 @@ export interface RouterOutcomeRead extends RouterOutcomeFold {
    * trusted.
    */
   revert_ledger_state: LedgerReadState;
+  /**
+   * Health of the authority ledger's verified evidence index behind the
+   * authority revert join — the other `reverted` source beside
+   * revert_ledger_state. Anything but 'read' means revert coverage is
+   * partial or absent: 'broken' still joins the hash-verified prefix
+   * (post-break reverts stay invisible), while 'missing', 'unreadable'
+   * and 'skipped' contribute no authority keys at all.
+   */
+  authority_state: AuthorityJoinState;
   /**
    * Health of the reward-signals.jsonl tail under the ASHLR home root
    * behind the reward-signal joins (`merged`/`ttm_s`/`ci_wall_s`/
@@ -3870,16 +3892,23 @@ function laneScoreLookup(read: LaneScoresRead): ((lane: string, model: string) =
 }
 
 /**
- * The authority ledger's verified evidence index, read lazily so fold-only
- * consumers never load the ledger module. Any failure degrades to no join —
- * the same as an empty ledger, never a fabricated revert.
+ * The authority ledger's verified evidence index plus its join health,
+ * read lazily so fold-only consumers never load the ledger module. Any
+ * failure degrades to no join — the same as an empty ledger, never a
+ * fabricated revert — and reports 'unreadable' so the read can tell a
+ * blind join from a ledger that simply records nothing. A broken chain
+ * still contributes its hash-verified prefix and reports 'broken': the
+ * join is real but partial, never silently complete.
  */
-async function liveAuthorityEvidence(): Promise<readonly RouterOutcomeEvidenceRow[]> {
+async function liveAuthorityEvidence(): Promise<{ evidence: readonly RouterOutcomeEvidenceRow[]; state: AuthorityJoinState }> {
   try {
     const { ledgerSnapshot } = await import('../authority/ledger.js');
-    return ledgerSnapshot('cached').index.evidence;
+    const snapshot = ledgerSnapshot('cached');
+    const state: AuthorityJoinState = snapshot.chain === 'ok' ? 'read'
+      : snapshot.chain === 'empty' ? 'missing' : 'broken';
+    return { evidence: snapshot.index.evidence, state };
   } catch {
-    return [];
+    return { evidence: [], state: 'unreadable' };
   }
 }
 
@@ -3966,6 +3995,13 @@ function unionRevertKeys(authority: ReadonlySet<string> | undefined, scan: Reado
  * `revert_ledger_state` reports that ledger's health and anything but
  * 'read' contributes no keys. The scan join is independent of the
  * `authorityEvidence` option: `null` skips only the authority read.
+ * `authority_state` reports the authority join's own health — 'read'
+ * for a complete verified index (live chain 'ok' or supplied rows),
+ * 'missing' for an empty chain, 'broken' for a broken chain whose
+ * verified prefix still contributed keys (post-break reverts stay
+ * invisible), 'unreadable' for a failed live read and 'skipped' for the
+ * explicit null opt-out — so a partial or blind revert join is never
+ * mistaken for a ledger that records no reverts.
  * A sixth ledger joins under the ASHLR home root — the same root
  * `ashlarDir` resolves for the eval passk projection (ASHLR_HOME
  * honored): `<ashlr>/metrics/reward-signals.jsonl`, the reward-signal
@@ -4049,6 +4085,8 @@ export async function readRouterOutcomes(opts: {
    * authority join only — the revert-outcomes ledger join is independent;
    * an explicit array is used as given (tests). Only hash-verified rows ever
    * contribute, so a broken chain still marks only authentic reverts.
+   * `authority_state` on the read reports which of these paths ran and how
+   * healthy the live chain was.
    */
   authorityEvidence?: readonly RouterOutcomeEvidenceRow[] | null;
 } = {}): Promise<RouterOutcomeRead> {
@@ -4097,6 +4135,15 @@ export async function readRouterOutcomes(opts: {
   const reviewSignalState = reviewSignalRead.state;
   const reviewSignalTruncated = tailTruncated(reviewSignalRead);
   const revertLedger = await liveRevertOutcomeKeys(opts.ashlarDir, reportStartedAt);
+  // The authority join resolves beside the other side-ledger reads so both
+  // return paths report its health: a live snapshot maps chain ok/empty/
+  // broken to read/missing/broken, a thrown read reports 'unreadable', an
+  // explicit null opts out of the join ('skipped') and a supplied array is
+  // caller-asserted complete evidence ('read').
+  const authorityJoin: { evidence: readonly RouterOutcomeEvidenceRow[] | null; state: AuthorityJoinState } =
+    opts.authorityEvidence === undefined ? await liveAuthorityEvidence()
+    : opts.authorityEvidence === null ? { evidence: null, state: 'skipped' }
+    : { evidence: opts.authorityEvidence, state: 'read' };
   if (read.state !== 'read') {
     return { ...empty, state: read.state, path, eval_state: laneScores.state,
       spend_state: spendState, spend_truncated: spendTruncated,
@@ -4104,14 +4151,12 @@ export async function readRouterOutcomes(opts: {
       empty_tag_state: emptyTagState, empty_tag_truncated: emptyTagTruncated,
       merge_events_state: mergeEventsState, merge_events_truncated: mergeEventsTruncated,
       revert_ledger_state: revertLedger.state,
+      authority_state: authorityJoin.state,
       reward_state: rewardState, reward_truncated: rewardTruncated,
       launch_cost_state: launchCostState, launch_cost_truncated: launchCostTruncated,
       cross_review_state: crossReviewState, cross_review_truncated: crossReviewTruncated,
       review_signal_state: reviewSignalState, review_signal_truncated: reviewSignalTruncated, truncated: false };
   }
-  const authorityEvidence = opts.authorityEvidence === undefined
-    ? await liveAuthorityEvidence()
-    : opts.authorityEvidence;
   const ambiguousCiJobs = new Set<string>();
   const mergeEvents = mergeEventsRead.state === 'read' ? parseMergeEvents(mergeEventsRead.text, reportStartedAt) : undefined;
   const rewards = rewardRead.state === 'read' ? foldRewardSignalsThrough(rewardRead.text, reportStartedAt) : undefined;
@@ -4119,8 +4164,8 @@ export async function readRouterOutcomes(opts: {
     passkFor: laneScoreLookup(laneScores),
     workClassFor: (jobId) => workClasses.get(jobId) ?? null,
     revertedPrKeys: unionRevertKeys(
-      authorityEvidence === null ? undefined : authorityRevertedPrKeys(
-        authorityEvidence.filter(row => row.at === undefined || Date.parse(row.at) <= reportStartedAt),
+      authorityJoin.evidence === null ? undefined : authorityRevertedPrKeys(
+        authorityJoin.evidence.filter(row => row.at === undefined || Date.parse(row.at) <= reportStartedAt),
       ),
       revertLedger.keys),
     mergeEvents: mergeEvents?.evidence,
@@ -4205,6 +4250,7 @@ export async function readRouterOutcomes(opts: {
     empty_tag_state: emptyTagState, empty_tag_truncated: emptyTagTruncated,
     merge_events_state: mergeEventsState, merge_events_truncated: mergeEventsTruncated,
     revert_ledger_state: revertLedger.state,
+    authority_state: authorityJoin.state,
     reward_state: rewardState, reward_truncated: rewardTruncated,
     launch_cost_state: launchCostState, launch_cost_truncated: launchCostTruncated,
     cross_review_state: crossReviewState, cross_review_truncated: crossReviewTruncated,

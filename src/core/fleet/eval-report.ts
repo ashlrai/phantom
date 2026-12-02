@@ -1077,7 +1077,7 @@ export function formatFleetEvalReport(report: FleetEvalReport): string {
   }
   const seats = report.communitySeats;
   if (seats !== null) {
-    lines.push(`Community seats (outside-PR outcome journal, ${seats.windowDays}d — non-fleet merges and unmerged closures per recorded agent convention; 'unknown' never counts as kept or reverted):`);
+    lines.push(`Community seats (outside-PR outcome journal, ${seats.windowDays}d — non-fleet merges and unmerged closures per recorded agent attribution; 'unknown' never counts as kept or reverted):`);
     if (seats.seats.length === 0) {
       lines.push('  no outside merges or closures journaled inside the window');
     } else {

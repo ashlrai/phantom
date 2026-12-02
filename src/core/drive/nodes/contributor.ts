@@ -1,3 +1,7 @@
+import { isVersionCap } from './phm-version.js';
+import { nodeCanAcceptWork, openJobsForNode } from './router.js';
+import type { NodeAuth, NodeCapacitySample, NodesState } from './state.js';
+
 /**
  * Contributor fleet surface (docs/strategy/RECURSIVE-SELF-IMPROVEMENT-AND-OPEN-FLEET-2026-11.md,
  * "Open contributor fleet: public work, local custody").
@@ -75,8 +79,10 @@ export function contributorPlan(): ContributorPlan {
       leave: 'Retire the local session and drop its leases. Not deployed: reports left:false.',
     },
     today: [
+      { path: 'examples/first-verified-change/README.md',
+        does: 'Zero-setup first change: Node 18+ and Git only — no Phantom install, account or API key; fix the pinned failing test in the sample with the coding agent already in use, then npm run verify writes the EVIDENCE.md the community Discord asks contributors to share.' },
       { path: 'docs/CONTRIBUTE-WITH-AN-AGENT.md',
-        does: 'Contribute code and intelligence: fork, one focused branch, local checks once, pull request through Merge Gate.' },
+        does: 'Contribute code and intelligence: fork, one focused branch, local checks once, pull request through Merge Gate; phm fleet supply --contributor lists the open starter work to pick from.' },
       { path: 'docs/add-a-computer.md',
         does: 'Run this machine as a node in a local owner scope it creates itself; single-host, no shared queue.' },
       { path: 'docs/OMLX-SMALL-MACS.md',
@@ -96,6 +102,69 @@ export function contributorPlan(): ContributorPlan {
 
 /** The command that prints the full plan, including the paths that work today; every verb answer names it so no --json reply dead-ends on "not deployed". */
 export const CONTRIBUTOR_PLAN_COMMAND = 'phm node contributor --json';
+
+/** One node record this machine holds in the local standalone registry —
+ *  the compute it already contributes through the path that works today,
+ *  reported by `phm node contributor status` while the public broker is
+ *  absent. `sessionLive` is the store's own expiry verdict (an unexpired
+ *  session at the snapshot's observedAt), not a heartbeat-freshness claim;
+ *  `lanes` is the advertised caps minus the `phm-<version>` build marker —
+ *  the same projection `phm node status` reports. The admission fields carry
+ *  the rest of that status's honesty: `sessionLive` alone can overstate
+ *  readiness, so `routingLive` applies the router's own freshness rule and
+ *  `held`/`slots`/`auth` report the last measured capacity sample, the
+ *  advertised admission bound and the local-auth verdict a beat recorded. */
+export interface ContributorLocalNode {
+  nodeId: string;
+  owners: string[];
+  lanes: string[];
+  session: number;
+  sessionLive: boolean;
+  /** The router's own liveness verdict: an unexpired session whose heartbeat
+   *  meets the freshness rule `planRoutes` applies. A session kept alive only
+   *  by claim renewals (`renew --watch` re-arms `expiresAt` without touching
+   *  `heartbeatAt`) reads `sessionLive:true` here while `routingLive:false` —
+   *  the same live/routingLive split `phm node status` prints. */
+  routingLive: boolean;
+  /** Routable jobs in the node's owner scopes carrying no cap, auth or
+   *  decline fence — the same `open` count `phm node beat` and `pull` report.
+   *  Eligibility, not a slot reservation: routing and free capacity still
+   *  decide which job a pull takes, and the count does not depend on this
+   *  node's own liveness. */
+  openJobs: number;
+  /** The advertised admission bound (`--slots` at join or a beat's `--slots`);
+   *  absent when the node never reported one — legacy unbounded routing,
+   *  not a measured zero. */
+  slots?: number;
+  /** The last measured capacity hold ('memory-pressure', ...), null when the
+   *  last sample measured no hold. Present only when a beat reported a
+   *  capacity sample — absent means never measured, which stays unknown
+   *  rather than reading as an all-clear. */
+  held?: NodeCapacitySample['held'];
+  /** The local-auth verdict the last join profile or heartbeat reported;
+   *  absent when none did. `gh` work routes only while this reads 'ok'. */
+  auth?: NodeAuth;
+}
+
+/** Project a node-store snapshot to the contributor status rows: every record
+ *  the machine holds, live or expired, sorted by node id. Pure — the CLI's
+ *  store read supplies the state, so a caller that cannot read the registry
+ *  reports unknown rather than an empty list. */
+export function contributorLocalNodes(state: NodesState): ContributorLocalNode[] {
+  const now = state.observedAt;
+  return state.nodes.map(n => ({
+    nodeId: n.nodeId,
+    owners: [...(n.owners ?? [])],
+    lanes: (n.caps ?? []).filter(c => !isVersionCap(c)),
+    session: n.session,
+    sessionLive: n.expiresAt > now,
+    routingLive: nodeCanAcceptWork(n, now),
+    openJobs: openJobsForNode(state, n),
+    ...(n.slots === undefined ? {} : { slots: n.slots }),
+    ...(n.auth === undefined ? {} : { auth: n.auth }),
+    ...(n.capacity === undefined ? {} : { held: n.capacity.held }),
+  })).sort((a, b) => a.nodeId < b.nodeId ? -1 : a.nodeId > b.nodeId ? 1 : 0);
+}
 
 /** Per-verb answer while the broker is absent. `join` is the only mutating verb, so it is the only refusal. */
 export function contributorVerbAnswer(verb: ContributorVerb): Record<string, unknown> {

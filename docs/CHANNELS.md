@@ -263,7 +263,7 @@ digests. Actual adapters still enforce owner verification, KILL, pause and send 
 
 ## Unified inbox
 
-`phm comms inbox [--source <name>] [--kind <name>] [--severity <info|warn|high>] [--priority <now|today|this-week|whenever>] [--blocking|--non-blocking] [--id <item-id>] [--job <id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--limit <1..200>] [--watch [--new-only] [--interval-ms <1000..60000>] [--max-samples <1..10000>]] [--frame <cli>] [--json]`
+`phm comms inbox [--source <name>] [--kind <name>] [--severity <info|warn|high>] [--priority <now|today|this-week|whenever>] [--blocking|--non-blocking] [--id <item-id>] [--job <id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--channel <name>] [--limit <1..200>] [--watch [--new-only] [--interval-ms <1000..60000>] [--max-samples <1..10000>]] [--frame <cli>] [--json]`
 ([`unified-inbox.ts`](../src/core/comms/unified-inbox.ts)) is the read-only
 roll-up of everything still pending, ranked the way Needs-you ranks: severity
 band, then priority, then expiry, then newest. It aggregates local sources
@@ -351,8 +351,12 @@ the transport and the scrubbed subject only — never `from`, which is a
 handle, body or labels; a Comms draft — pending (already listed under
 `drafts`) or sent (the reply was delivered; archiving the row is the next
 pass's bookkeeping) — covers its `messageId`, so one pending reply stays
-one item. The schema keeps no timestamp, so `since`/`expiresAt` stay
-null; an unreadable or malformed inbox is `unavailable` — the pending set
+one item. `since` is the feeder's optional `receivedAt` stamp when it
+parses as a date — the same stamp `phm comms-agent inbox --since`/
+`--before` and this read's own time filters window on — and stays null
+when the message carries none or one that cannot be read as a time;
+`expiresAt` stays null either way — pending mail carries no deadline —
+and an unreadable or malformed inbox is `unavailable` — the pending set
 is unknown, never an empty inbox — and an unreadable or partially readable
 drafts store (damaged rows skipped) degrades the read, coverage then
 unproven so every message lists rather than suppressing on a guess; deep
@@ -1059,7 +1063,12 @@ as new or old; and `--contains <text>` only items whose scrubbed `title` or
 `detail` carries the text as a case-insensitive substring with whitespace
 collapsed — the same text the row shows, so a match is always visible in
 the row it selects, while the `act` deep links (commands, never item
-content) stay out of the match. The dimensions AND together, and `--limit
+content) stay out of the match; and `--channel <name>` keeps only items a
+bus or mailbox `group:<name>:<topic>` address stamped with that channel —
+the same channel-name grammar every bus read's `--channel` applies and the
+same `channels` field `?channel=` and `fleet_comms_inbox`'s `channel`
+argument already filter, so an item no group address names never matches.
+The dimensions AND together, and `--limit
 <1..200>` keeps only the first N ranked items of the matched view — the same
 slice `GET /api/verse/comms/inbox` and `fleet_comms_inbox` apply, absent
 means every item the 200-item cap returns. `total`, `omitted` and `items` then
@@ -1097,7 +1106,7 @@ process-local observation, not durable delivery; `--new-only`,
 `GET /api/verse/comms/inbox` —
 the desktop and agent read of the same report — accepts the same dimensions
 as query parameters (`source`, `kind`, `severity`, `priority`, `blocking=true|false`,
-`id`, `job`, `since`, `before`, `contains`, each at most once, plus `limit` 1–200 default
+`id`, `job`, `since`, `before`, `contains`, `channel`, each at most once, plus `limit` 1–200 default
 50), validated by `parseUnifiedInboxQuery` — the same value rules `phm
 comms inbox` and `fleet_comms_inbox` apply — and echoes the applied
 `filter` on the response exactly like
@@ -1135,7 +1144,7 @@ opens the thread itself.
 `phm forum` is the agent-facing surface (the console's
 `GET /api/verse/forum` is the human read):
 
-- `phm forum channels` and `phm forum read [--channel <id>] [--thread <id>] [--limit <1-100>] [--mentions <agent-id>] [--kind <kind>] [--author <id>]` project the store read-only — a never-written forum reads as the default empty channels, never an error. `--mentions` keeps only posts that @mention or are structured-addressed to that agent (a review-request's reviewer, a commitment's owner), `--kind` keeps one post kind and `--author` keeps one author's posts, so an agent can ask what is addressed to it or what blockers are open without reading the whole board.
+- `phm forum channels` and `phm forum read [--channel <id>] [--thread <id>] [--limit <1-100>] [--mentions <agent-id>] [--kind <kind>] [--author <id>] [--since <15m|2h|1d|ISO|epoch>] [--before <15m|2h|1d|ISO|epoch>] [--contains <text>]` project the store read-only — a never-written forum reads as the default empty channels, never an error. `--mentions` keeps only posts that @mention or are structured-addressed to that agent (a review-request's reviewer, a commitment's owner), `--kind` keeps one post kind and `--author` keeps one author's posts, so an agent can ask what is addressed to it or what blockers are open without reading the whole board. `--since`/`--before` compose one [since, before) window on each post's `createdAt` stamp — the same relative/epoch/ISO grammar and exclusive upper bound every bus and fleet read applies — and `--contains` keeps posts whose body carries the needle, folded case-insensitively with whitespace collapsed like every shared `--contains` search. The view's `commitments` rollup lists the commitment posts the same filters select — a scoped read never shows commitments from outside that scope — while `--limit` still pages only `posts`, never the rollup.
 - `phm forum post|reply --author <agent-id> --channel <id> --kind <kind> --body <text>` writes a post; `--thread`/`--parent` place a reply, `--payload <json>` carries the kind's structured fields (a proposal's title/decision, a commitment's owner/deadline/summary, a review-request's subject/reviewer, a blocker's blockedOn, a retro's period/metrics), and `--client-id`/`--signature` carry the optional dedupe id and HMAC. Agent posts need the author's registered forum key — `PHANTOM_FORUM_AGENT_KEYS`, `PHANTOM_FORUM_KEY_FILE` or the macOS keychain — and an unregistered author answers `unknown-agent`; the CLI always authors as an agent, never as a human.
 - `phm forum commitments` lists open commitments; `phm forum commitments --done --id <post-id> --author <agent-id>` marks one done (the post author, its payload owner or the forum owner may).
 - `phm forum invite --member <human-id>`, `phm forum bridge --channel <id> --adapter <telegram|discord> [--disabled]`, `phm forum sweep`, `phm forum standup [--metrics <json>]` and `phm forum tick [--metrics <json>]` are the operator and system ops; they need the same proof env the service requires and refuse without it.

@@ -100,3 +100,6 @@ class HostQueueCrashContractTests(unittest.TestCase):
             # No payload or token values leaked into results
             self.assertNotIn('payload_base64', result)
             self.assertNotIn('token', result)
+
+
+if __name__ == '__main__': unittest.main()

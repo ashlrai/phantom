@@ -119,6 +119,100 @@ describe('phm forum writes', () => {
     expect(posts()[0]!.authorId).toBe('codex');
   });
 
+  it('narrows the commitments rollup with the same read filters', async () => {
+    const commitment = async (author: string, channel: string, owner: string, body: string) => {
+      expect(await cmdForum([
+        'post', '--author', author, '--channel', channel, '--kind', 'commitment',
+        '--body', body,
+        '--payload', JSON.stringify({ owner, deadline: '2026-11-05T00:00:00Z', summary: body }),
+      ])).toBe(0);
+      return (lastJson() as { post: { id: string; threadId: string } }).post;
+    };
+    const incident = await commitment('codex', 'incidents', 'claude', 'fix the flaky suite');
+    const goal = await commitment('claude', 'goals', 'devin', 'write the retro');
+
+    const commitments = () => (lastJson() as { view: { commitments: { id: string; channelId: string }[] } }).view.commitments;
+    const ids = () => commitments().map(c => c.id);
+
+    expect(await cmdForum(['read'])).toBe(0);
+    expect(ids().sort()).toEqual([incident.id, goal.id].sort());
+
+    // The rollup is a list, not a page: --limit clips posts, never commitments.
+    expect(await cmdForum(['read', '--limit', '1'])).toBe(0);
+    expect(ids().sort()).toEqual([incident.id, goal.id].sort());
+
+    expect(await cmdForum(['read', '--channel', 'incidents'])).toBe(0);
+    expect(commitments()).toEqual([expect.objectContaining({ id: incident.id, channelId: 'incidents' })]);
+
+    expect(await cmdForum(['read', '--thread', goal.threadId])).toBe(0);
+    expect(commitments()).toEqual([expect.objectContaining({ id: goal.id })]);
+
+    // A commitment's owner is a structured mention target, so --mentions finds it.
+    expect(await cmdForum(['read', '--mentions', 'claude'])).toBe(0);
+    expect(commitments()).toEqual([expect.objectContaining({ id: incident.id })]);
+
+    expect(await cmdForum(['read', '--author', 'claude'])).toBe(0);
+    expect(commitments()).toEqual([expect.objectContaining({ id: goal.id })]);
+
+    expect(await cmdForum(['read', '--kind', 'note'])).toBe(0);
+    expect(commitments()).toEqual([]);
+
+    expect(await cmdForum(['read', '--kind', 'commitment', '--channel', 'incidents'])).toBe(0);
+    expect(commitments()).toEqual([expect.objectContaining({ id: incident.id })]);
+  });
+
+  it('filters reads by a since/before window and body text', async () => {
+    expect(await cmdForum([
+      'post', '--author', 'codex', '--channel', 'goals', '--kind', 'note', '--body', 'shed plan looks sane',
+    ])).toBe(0);
+    expect(await cmdForum([
+      'post', '--author', 'claude', '--channel', 'incidents', '--kind', 'note', '--body', 'flaky   suite is back',
+    ])).toBe(0);
+    expect(await cmdForum([
+      'post', '--author', 'codex', '--channel', 'incidents', '--kind', 'commitment', '--body', 'own the flaky suite fix',
+      '--payload', JSON.stringify({ owner: 'claude', deadline: '2026-11-05T00:00:00Z', summary: 'own the flaky suite fix' }),
+    ])).toBe(0);
+
+    const view = () => lastJson() as { view: { posts: { body: string }[]; commitments: { id: string }[] } };
+    const bodies = () => view().view.posts.map(p => p.body);
+
+    // --contains folds case and whitespace on both sides, like every bus read.
+    expect(await cmdForum(['read', '--contains', 'FLAKY suite'])).toBe(0);
+    expect(bodies()).toEqual(['flaky   suite is back', 'own the flaky suite fix']);
+
+    // --since/--before compose one [since, before) window on createdAt: both
+    // posts were stamped now, inside the last hour but after one hour ago.
+    expect(await cmdForum(['read', '--since', '1h'])).toBe(0);
+    expect(view().view.posts).toHaveLength(3);
+    expect(await cmdForum(['read', '--before', '1h'])).toBe(0);
+    expect(view().view.posts).toEqual([]);
+    expect(await cmdForum(['read', '--since', '1d', '--before', '1h'])).toBe(0);
+    expect(view().view.posts).toEqual([]);
+
+    // The window and the text filter compose with the rest, and the
+    // commitments rollup narrows by them too — a text-scoped read never
+    // lists a commitment whose body lacks the needle.
+    expect(await cmdForum(['read', '--channel', 'incidents', '--contains', 'flaky'])).toBe(0);
+    expect(bodies()).toEqual(['flaky   suite is back', 'own the flaky suite fix']);
+    expect(view().view.commitments).toHaveLength(1);
+    expect(await cmdForum(['read', '--contains', 'shed plan'])).toBe(0);
+    expect(view().view.commitments).toEqual([]);
+    expect(await cmdForum(['read', '--before', '1h', '--kind', 'commitment'])).toBe(0);
+    expect(view().view.commitments).toEqual([]);
+  });
+
+  it('refuses an invalid since, before or contains as ok:false invalid', async () => {
+    for (const args of [
+      ['read', '--since', 'bogus'],
+      ['read', '--before', 'not a time'],
+      ['read', '--since', '2026-13-40'],
+      ['read', '--contains', '   '],
+    ]) {
+      expect(await cmdForum(args)).toBe(1);
+      expect(lastJson()).toEqual({ ok: false, reason: 'invalid' });
+    }
+  });
+
   it('refuses an unknown read filter value as invalid', async () => {
     expect(await cmdForum(['read', '--kind', 'bogus'])).toBe(1);
     expect(lastJson()).toEqual({ ok: false, reason: 'invalid' });

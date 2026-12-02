@@ -67,6 +67,11 @@ Expired observations disappear, and an observation published under a longer
 TTL than the five-minute window never counts — the fold judges the TTL the
 heartbeat was posted with, not the time left on the envelope, so both
 `group presence` and `agents bus channel presence` reach the same verdict.
+`group presence` takes `--member <label>` to keep only the online members one
+sender label resolves to — the same identity-label rule every bus read's
+`--from` applies, an unresolvable ref or unreadable registry keeping
+exact-label matching — the room analog of `agents bus channel presence
+--member`, on a room that need not be a registered channel.
 The result is a snapshot, not a membership list,
 security decision, delivery guarantee, or proof that a provider is connected;
 `asOf` stamps the instant the fold read the bus, and every page of the fold

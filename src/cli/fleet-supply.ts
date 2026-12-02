@@ -1,7 +1,7 @@
-/** Read-only: counts what each batch did in the last 24 h, per hour; with --lane and --n it suggests READY queue lines instead. Never changes dispatch or merge authority. */
+/** Read-only: counts what each batch did in the last 24 h, per hour; with --lane and --n it suggests READY queue lines, with --contributor it lists open starter work for an outside contributor. Never changes dispatch or merge authority. */
 import { readTaskCheckJobs, taskBatch, type TaskCheckReader } from './fleet-task-check.js';
 
-const usage = 'Usage: ashlr fleet supply [--json] | fleet supply --lane <lane> --n <N> [--json]';
+const usage = 'Usage: ashlr fleet supply [--json] | fleet supply --lane <lane> --n <N> [--json] | fleet supply --contributor [--n <N>] [--json]';
 const HOUR_MS = 3_600_000;
 const WINDOW_HOURS = 24;
 const COUNTS = ['launch', 'skipped_empty', 'precheck_skip', 'pr_opened', 'merged'] as const;
@@ -84,13 +84,13 @@ export async function cmdFleetSupply(args: string[], read: SupplyReader = readTa
   // --lane=<v> and --n=<v> spell the same flags as --lane <v> and --n <v> —
   // the form the node, org, nodes, pool and unfed parsers already take. The
   // '=' suffix keeps lookalikes (--lanes, --node, --nonsense) out.
-  if (args.some(arg => arg === '--lane' || arg === '--n' ||
-      arg.startsWith('--lane=') || arg.startsWith('--n='))) {
+  if (args.some(arg => arg === '--lane' || arg === '--n' || arg === '--contributor' ||
+      arg.startsWith('--lane=') || arg.startsWith('--n=') || arg.startsWith('--contributor='))) {
     const { cmdFleetSupplyWork } = await import('../core/fleet/supply-command.js');
     return cmdFleetSupplyWork(args);
   }
   if (args.length === 1 && ['--help', '-h'].includes(args[0]!)) {
-    console.log(`${usage}\nDefault: counts launches, skipped_empty, precheck_skip, opened PRs and MERGED outcomes per batch (job id minus its trailing number) and hour over the last 24 hours. Reads ~/.ashlr-runs/metrics/jobs.jsonl; an unreadable file prints unknown, never zero. --json adds the per-hour rows. The --lane/--n form suggests READY queue lines from open issues, ROADMAP.md and TODO comments, writes nothing, and names queue/router-queue.md as the paste target; docs/QUEUE.md "Suggest work for an idle lane".`);
+    console.log(`${usage}\nDefault: counts launches, skipped_empty, precheck_skip, opened PRs and MERGED outcomes per batch (job id minus its trailing number) and hour over the last 24 hours. Reads ~/.ashlr-runs/metrics/jobs.jsonl; an unreadable file prints unknown, never zero. --json adds the per-hour rows. The --lane/--n form suggests READY queue lines from open issues, ROADMAP.md and TODO comments, writes nothing, and names queue/router-queue.md as the paste target; docs/QUEUE.md "Suggest work for an idle lane". The --contributor form lists the same open work as items an outside contributor can pick up — issue refs carry their GitHub URL and the scan's guidance, including the "Fixes #N" PR-body reference that closes the issue on merge, items an open pull request already closes are marked in flight, items a merged pull request referenced are marked mergedRefs so possibly-landed work reads as verify-first, and issues whose landed-work check cannot run are named under mergedRefsUnknown rather than reading as verified-clean — with no lane and no queue write; the report's guide field and docs/CONTRIBUTE-WITH-AN-AGENT.md name the contribution flow.`);
     return 0;
   }
   if (args.some(arg => arg !== '--json') || args.length > 1) {

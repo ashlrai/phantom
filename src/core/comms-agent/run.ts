@@ -644,10 +644,20 @@ export interface CommsInboxMessage {
    * archiving the message. */
   class: MailClass;
   labels: readonly string[];
+  /** The feeder's `receivedAt` stamp verbatim when it parses as a date —
+   * the same value the `since`/`before` window filters on — or null when
+   * the message carries no stamp or one that cannot be read as a time.
+   * Null is unknown, never an invented timestamp. */
+  receivedAt: string | null;
   /** Whitespace-flattened, secret-scrubbed opening of the body — enough to
    * judge the mail at a glance, never the stored body. */
   excerpt: string;
 }
+
+/** Longest `--from` sender the inbox read accepts — the stored `from`
+ * field's own bound in the inbox document parser, the same 256-character
+ * ceiling `--to` keeps on a draft's recipient. */
+export const COMMS_INBOX_FROM_MAX = 256;
 
 export interface CommsInboxFilter {
   /** Narrow to one transport (`email`, `imessage`, `linkedin`, `bus`,
@@ -655,6 +665,15 @@ export interface CommsInboxFilter {
   transport?: CommsTransport;
   /** Keep only messages triage files under this class. */
   class?: MailClass;
+  /** Keep only messages whose sender strictly equals this value — the
+   * same trimmed `from` identity `classifyMessage` consults for the
+   * owner/person split, matched exactly like drafts' `to` recipient:
+   * never a case-folded or substring match, so `--from` and `--contains`
+   * answer different questions. The stored row's `from` is compared after
+   * trimming — the canonical form classification already uses — so a
+   * feeder that padded its sender still matches the identity it names,
+   * and a message with an empty sender never matches a non-empty `from`. */
+  from?: string;
   /** Keep only the message whose id strictly equals this value — the same
    * exact-id match `drafts --id` and every bus read's `--id` apply, so an
    * agent holding a cited message id (a run's `summaries`, an owner
@@ -669,6 +688,16 @@ export interface CommsInboxFilter {
    * value stays unfindable even though it sits in the stored record the
    * excerpt contract never returns. */
   contains?: string;
+  /** Keep only messages whose feeder-recorded `receivedAt` stamp parses to
+   * at or after this epoch ms; `before` is the exclusive upper bound,
+   * composing into one [since, before) window on when the mail arrived —
+   * the same rule `drafts --since`/`--before` applies to `createdAt`. A
+   * message carrying no `receivedAt`, or one whose stamp does not parse as
+   * a date, can prove no window membership, so it drops out under either
+   * bound rather than guessing a time — unknown stays out, never counted
+   * as recent or old. */
+  since?: number;
+  before?: number;
   /** Cap the returned page; `pending` still reports the store's full depth
    * and `matched` the filtered total before the cap, so a clipped page
    * never passes a truncated slice off as the whole filtered view. */
@@ -715,7 +744,12 @@ function inboxExcerpt(body: string): string {
  * The page scrubs subject, labels and the excerpt; the stored body is not
  * returned, and `contains` searches only the same scrubbed sender, subject
  * and body text — never the raw record — under the shared
- * whitespace-collapsed `--contains` rule. `standingApprovals` reports the
+ * whitespace-collapsed `--contains` rule. `since`/`before` window the
+ * feeder's `receivedAt` stamp under the same `[since, before)` rule
+ * `commsDrafts` keeps on `createdAt` — a message with no stamp or one
+ * that does not parse as a date proves no membership and stays out, so a
+ * store of unstamped mail answers an honest empty page under a window,
+ * never a guessed one. `standingApprovals` reports the
  * trust verdict the `class` field was computed under — the same owner-file
  * read `status` surfaces — so a `person` that could really be `owner`
  * (untrusted or unreadable owner file) is marked degraded rather than
@@ -736,13 +770,24 @@ export async function commsInbox(
   const owners = approvals?.owners ?? [];
   const { messages } = await readInbox(runsDir);
   const needle = commsContainsNeedle(filter.contains);
+  const from = filter.from?.trim();
+  const hasWindow = filter.since !== undefined || filter.before !== undefined;
   const matched = messages
     .map(message => ({ message, mailClass: classifyMessage(message, owners) }))
-    .filter(({ message, mailClass }) =>
-      (filter.transport === undefined || message.transport === filter.transport)
-      && (filter.class === undefined || mailClass === filter.class)
-      && (filter.id === undefined || message.id === filter.id)
-      && (needle === undefined || commsInboxContainsMatch(message, needle)));
+    .filter(({ message, mailClass }) => {
+      if (filter.transport !== undefined && message.transport !== filter.transport) return false;
+      if (filter.class !== undefined && mailClass !== filter.class) return false;
+      if (from !== undefined && from !== '' && message.from.trim() !== from) return false;
+      if (filter.id !== undefined && message.id !== filter.id) return false;
+      if (needle !== undefined && !commsInboxContainsMatch(message, needle)) return false;
+      if (hasWindow) {
+        const received = message.receivedAt === undefined ? NaN : Date.parse(message.receivedAt);
+        if (!Number.isFinite(received)
+            || (filter.since !== undefined && received < filter.since)
+            || (filter.before !== undefined && received >= filter.before)) return false;
+      }
+      return true;
+    });
   const page = filter.limit !== undefined && Number.isInteger(filter.limit) && filter.limit > 0
     ? matched.slice(0, filter.limit)
     : matched;
@@ -760,6 +805,8 @@ export async function commsInbox(
       subject: scrubSecrets(message.subject),
       class: mailClass,
       labels: (message.labels ?? []).map(label => scrubSecrets(label)),
+      receivedAt: message.receivedAt !== undefined && !Number.isNaN(Date.parse(message.receivedAt))
+        ? message.receivedAt : null,
       excerpt: inboxExcerpt(message.body),
     })),
   };

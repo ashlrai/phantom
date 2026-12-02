@@ -322,6 +322,34 @@ describe('readUnifiedInbox sources', () => {
     expect(inbox.sources['comms-mail']).toEqual({ state: 'healthy', pending: 1 });
   });
 
+  it('surfaces the comms-mail feeder receivedAt stamp as since and windows on it', async () => {
+    await writeCommsInbox(runsDir, [
+      { id: 'm-old', transport: 'email', from: 'a@example.com', subject: 'fake old', body: 'fake body', receivedAt: '2026-11-01T00:00:00.000Z' },
+      { id: 'm-new', transport: 'imessage', from: '+1555handle', subject: 'fake new', body: 'fake body', receivedAt: '2026-11-07T06:00:00.000Z' },
+      { id: 'm-none', transport: 'email', from: 'b@example.com', subject: 'fake unstamped', body: 'fake body' },
+      { id: 'm-bad', transport: 'email', from: 'c@example.com', subject: 'fake bad stamp', body: 'fake body', receivedAt: 'keep-me' },
+    ]);
+    const inbox = await read();
+    const items = inbox.items.filter(i => i.source === 'comms-mail');
+    const byId = new Map(items.map(item => [item.id, item]));
+    // since is the feeder's stamp verbatim when it parses as a date — the
+    // same value comms-agent inbox --since/--before windows on — and null
+    // when the message carries none or one that cannot be read as a time.
+    expect(byId.get('comms-mail:m-old')!.since).toBe('2026-11-01T00:00:00.000Z');
+    expect(byId.get('comms-mail:m-new')!.since).toBe('2026-11-07T06:00:00.000Z');
+    expect(byId.get('comms-mail:m-none')!.since).toBeNull();
+    expect(byId.get('comms-mail:m-bad')!.since).toBeNull();
+    // The shared [since, before) window reaches comms-mail like every other
+    // source: unstamped and unparseable mail proves no membership and stays
+    // out under either bound rather than being counted as recent or old.
+    const recent = await read({ filter: { source: 'comms-mail', since: Date.parse('2026-11-05T00:00:00.000Z') } });
+    expect(recent.items.filter(i => i.source === 'comms-mail').map(i => i.id)).toEqual(['comms-mail:m-new']);
+    const old = await read({ filter: { source: 'comms-mail', before: Date.parse('2026-11-05T00:00:00.000Z') } });
+    expect(old.items.filter(i => i.source === 'comms-mail').map(i => i.id)).toEqual(['comms-mail:m-old']);
+    const windowed = await read({ filter: { source: 'comms-mail', since: Date.parse('2026-11-01T00:00:00.000Z'), before: Date.parse('2026-11-05T00:00:00.000Z') } });
+    expect(windowed.items.filter(i => i.source === 'comms-mail').map(i => i.id)).toEqual(['comms-mail:m-old']);
+  });
+
   it('reports the comms-mail source unavailable on a malformed inbox and degraded when draft coverage cannot be read', async () => {
     mkdirSync(join(runsDir, 'comms-agent'), { recursive: true, mode: 0o700 });
     writeFileSync(join(runsDir, 'comms-agent', 'inbox.json'), 'not json', { mode: 0o600 });
@@ -4491,7 +4519,7 @@ describe('phm comms inbox cli', () => {
   it('keeps read/post and help while refusing malformed unified invocations', async () => {
     const { command, lines } = setupCli();
     expect(await command(['--help'])).toBe(0);
-    expect(lines().join('\n')).toContain('phm comms inbox [--source <name>] [--kind <name>] [--severity <info|warn|high>] [--priority <now|today|this-week|whenever>] [--blocking|--non-blocking] [--id <item-id>] [--job <id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--limit <1..200>] [--watch [--new-only] [--interval-ms <1000..60000>] [--max-samples <1..10000>]] [--frame <cli>] [--json]');
+    expect(lines().join('\n')).toContain('phm comms inbox [--source <name>] [--kind <name>] [--severity <info|warn|high>] [--priority <now|today|this-week|whenever>] [--blocking|--non-blocking] [--id <item-id>] [--job <id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--channel <name>] [--limit <1..200>] [--watch [--new-only] [--interval-ms <1000..60000>] [--max-samples <1..10000>]] [--frame <cli>] [--json]');
     for (const args of [['--json', '--json'], ['unified'], ['--limit', '0'], ['bogus', '--json']]) {
       expect(await command(args)).toBe(2);
       expect(JSON.parse(lines().at(-1)!)).toEqual({ status: 'invalid' });
@@ -4781,6 +4809,50 @@ describe('phm comms inbox cli', () => {
     expect(await command(['--kind', 'needs-you', '--json'])).toBe(0);
     report = json();
     expect(report.items.map(i => i.kind)).toEqual(['needs-you']);
+  });
+
+  it('filters the unified JSON view by --channel', async () => {
+    const { command, json, lines } = setupCli();
+    const eng = postV2Body({ kind: 'work', text: 'fake eng work' }, { to: 'group:eng:general' });
+    const ops = postV2Body({ kind: 'work', text: 'fake ops work' }, { to: 'group:ops:alerts' });
+    postWork('cli-channel-plain');
+    writeFileSync(join(runsDir, 'NEEDS-MASON.md'), '- fake needs-you line\n');
+
+    expect(await command(['--channel', 'eng', '--json'])).toBe(0);
+    let report = json();
+    expect(report.filter).toEqual({ channel: 'eng' });
+    expect(report.items.map(i => i.id)).toEqual([`bus:${eng}`]);
+    expect(report.items[0]!.channels).toEqual(['eng']);
+    // The per-source counts stay the unfiltered store truth.
+    expect(report.sources.bus.pending).toBe(3);
+    expect(report.sources['needs-you'].pending).toBe(1);
+
+    expect(await command(['--channel', 'ops', '--json'])).toBe(0);
+    report = json();
+    expect(report.items.map(i => i.id)).toEqual([`bus:${ops}`]);
+
+    // --channel ANDs with the other view filters; an item no group address
+    // names never matches, and a channel no item carries is an honest empty.
+    expect(await command(['--channel', 'eng', '--source', 'needs-you', '--json'])).toBe(0);
+    report = json();
+    expect(report.total).toBe(0);
+    expect(report.items).toEqual([]);
+    expect(await command(['--channel', 'missing', '--json'])).toBe(0);
+    report = json();
+    expect(report.total).toBe(0);
+    expect(report.items).toEqual([]);
+
+    // The channel-name grammar is the same one every bus read's --channel and
+    // the ?channel= query param apply — a malformed or flag-looking value is
+    // a usage error, never a match.
+    expect(await command(['--channel', 'Bad Name', '--json'])).toBe(2);
+    expect(await command(['--channel', '--json'])).toBe(2);
+
+    // The human view labels the applied channel in the same footer slot.
+    expect(await command(['--channel', 'eng'])).toBe(0);
+    expect(lines().join('\n')).toContain('1 pending matching channel=eng');
+    expect(await command(['--channel', 'missing'])).toBe(0);
+    expect(lines().at(-1)).toBe('Nothing pending matching channel=missing.');
   });
 
   it('pages the unified view with --limit', async () => {

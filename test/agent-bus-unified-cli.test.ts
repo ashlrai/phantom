@@ -3342,7 +3342,7 @@ describe('phm agents bus (unified)', () => {
     const hops = await run(['hops']);
     expect(hops.code).toBe(0);
     expect(hops.json).toMatchObject({ status: 'ok', source: 'available', matched: 1, returnedHops: 1,
-      truncated: false });
+      omitted: 0, truncated: false });
     expect(hops.json.hops[0]).toMatchObject({ id: 'hop-1', from: 'agent:atlas', to: 'agent:nova' });
     expect(hops.json.usageSummary.hopCount).toBe(1);
 
@@ -3357,7 +3357,7 @@ describe('phm agents bus (unified)', () => {
     const text: string[] = [];
     expect(await runAgentsBusUnified(['hops', '--root', root], t => text.push(t), () => {}, {})).toBe(0);
     expect(text.join('\n')).toContain('hop-1 agent:atlas -> agent:nova');
-    expect(text.join('\n')).toContain('hops=1 matched=1 source=available');
+    expect(text.join('\n')).toContain('hops=1 matched=1 omitted=0 source=available');
   });
 
   it('hops filters by peer exchange and room/topic labels like fleet bus-hops', async () => {

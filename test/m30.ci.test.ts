@@ -18,6 +18,7 @@ import { dirname, resolve } from 'node:path';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 import { parse } from 'yaml';
+import { NPM_BUILD_STEPS } from '../scripts/build-outputs.mjs';
 // Plain-JS CI proof helper; exercised here as the real contract, not a copy.
 import { proveHistoryFastPath } from '../.github/scripts/ci-history-source.mjs';
 import { diffNeedsOsLegs, WINDOWS_FAST_TESTS } from '../.github/scripts/ci-os-paths.mjs';
@@ -1343,7 +1344,8 @@ echo pending=true; exit 2
     // The emitted core build checks the same config instead of repeating it
     // in a no-emit step. Neither a transpile-only build nor a masked failure
     // can stand in for that compiler invocation.
-    expect(pkg.scripts?.build?.split(' && ').slice(0, 2)).toEqual(['npm run check:version', 'tsc -p tsconfig.json']);
+    expect(pkg.scripts?.build).toBe('node scripts/build.mjs');
+    expect(NPM_BUILD_STEPS.slice(0, 2).map(step => step.command)).toEqual(['npm run check:version', 'tsc -p tsconfig.json']);
     expect(pkg.scripts?.['typecheck:web']).toBe('tsgo --noEmit -p src/web-ui/tsconfig.json');
     expect(ciYml).toContain('npm run lint');
     const docs = ciYml.match(/^ {6}- name: Check documentation\n[\s\S]*?(?=^ {6}- name:)/gm) ?? [];

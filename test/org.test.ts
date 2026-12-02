@@ -90,11 +90,13 @@ describe('init', () => {
     ]);
     // The file round-trips: loadOrg accepts what init wrote.
     expect(loadOrg(file).members[0]!.agents).toHaveLength(2);
-    // An agent on a lane the member never declared, a repeated agent id and an
-    // agent id colliding with the member id are all refused before anything is written.
+    // An agent on a lane the member never declared is refused with the flag
+    // that fixes it — --agent points at a --lane contribution, it declares
+    // none. A repeated agent id and an agent id colliding with the member id
+    // are refused the same way, all before anything is written.
     const dir = tmp();
     expect(() => initOrg({ member: 'ok', machine: 'm', lanes: [{ lane: 'claude', share: 100 }],
-      agents: [{ id: 'a1', lane: 'devin' }] }, join(dir, 'a.toml'))).toThrow(/not a contribution/);
+      agents: [{ id: 'a1', lane: 'devin' }] }, join(dir, 'a.toml'))).toThrow(/no --lane declared — pass --lane devin/);
     expect(() => initOrg({ member: 'ok', machine: 'm', lanes: [{ lane: 'claude', share: 100 }],
       agents: [{ id: 'a1', lane: 'claude' }, { id: 'a1', lane: 'claude' }] }, join(dir, 'b.toml'))).toThrow(/Duplicate id/);
     expect(() => initOrg({ member: 'ok', machine: 'm', lanes: [{ lane: 'claude', share: 100 }],
@@ -368,6 +370,42 @@ describe('cmdOrg', () => {
     } finally { vi.unstubAllEnvs(); }
   });
 
+  it('join and show code a missing org.toml not-configured, not rejected', async () => {
+    const home = tmp();
+    vi.stubEnv('ASHLR_HOME', home);
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const orgToml = join(home, 'org.toml');
+      const guidance = `No org file at ${orgToml}. org.toml holds org ids and lane shares only, never credentials: get a copy from your org leader, or start a new org with phm org init --member <id> --machine <id>.`;
+      // A first run's entry points fail the same way plan skips: nothing was
+      // refused — there is no org.toml to validate the request against — so
+      // the code names the missing setup and `file` the probed path, the
+      // fields plan's not-configured answer already carries. Exit stays 1:
+      // join and show cannot proceed without the file.
+      for (const args of [['join', '--member', 'm', '--machine', 'x', '--json'],
+        ['show', '--json']] as const) {
+        expect(await cmdOrg([...args])).toBe(1);
+        expect(JSON.parse(log.mock.lastCall![0])).toEqual({ schema: 'org.error.v1',
+          command: args[0], error: { code: 'not-configured', message: guidance, file: orgToml } });
+      }
+      // --file names the override actually probed, the same path plan reports.
+      const override = join(home, 'elsewhere', 'org.toml');
+      expect(await cmdOrg(['join', '--file', override, '--member', 'm', '--machine', 'x', '--json'])).toBe(1);
+      expect(JSON.parse(log.mock.lastCall![0])).toMatchObject({ error: { code: 'not-configured',
+        file: override, message: expect.stringContaining(`No org file at ${override}`) } });
+      // Text mode keeps the same remediation on stderr; only the JSON code
+      // distinguishes missing setup from a refusal.
+      expect(await cmdOrg(['show'])).toBe(1);
+      expect(err).toHaveBeenLastCalledWith(`phm org: ${guidance}`);
+      // A present-but-invalid file is still a refusal, not a missing setup.
+      const invalid = join(home, 'bad.toml'); writeFileSync(invalid, 'version = [');
+      expect(await cmdOrg(['show', '--file', invalid, '--json'])).toBe(1);
+      expect(JSON.parse(log.mock.lastCall![0])).toMatchObject({ schema: 'org.error.v1',
+        error: { code: 'rejected', message: expect.stringContaining('not valid TOML') } });
+    } finally { vi.unstubAllEnvs(); }
+  });
+
   it('rejects an invalid or unreadable org file rather than skipping the plan', async () => {
     const dir = tmp(), invalid = join(dir, 'org.toml');
     writeFileSync(invalid, 'version = [');
@@ -452,6 +490,51 @@ describe('cmdOrg', () => {
     // --json stays the bare projection: no note line, no new fields.
     expect(await cmdOrg(['plan', '--file', file, '--json'])).toBe(0);
     expect(JSON.parse(logs.pop()!).schema).toBe('org.plan.v1');
+    vi.unstubAllEnvs();
+  });
+
+  it('plan text names each budgeted lane\'s assignable share and what produced it', async () => {
+    const home = tmp(); vi.stubEnv('ASHLR_HOME', home); vi.stubEnv('HOME', home);
+    const logs: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((s) => { logs.push(String(s)); });
+    // A two-lane org: claude draws on the claude-max pool (telemetry below),
+    // build declares no pool so its usage can only ever read as unknown.
+    const orgFile = join(home, 'org.toml');
+    writeFileSync(orgFile, [
+      'version = 1', 'leader = "founder"', '',
+      '[[members]]', 'id = "founder"', 'name = "Founder"', 'role = "founder"',
+      'machines = [{ id = "mac1" }]',
+      'contributions = [',
+      '  { lane = "claude", share = 100, pool = "claude-max" },',
+      '  { lane = "build", share = 50 },',
+      ']',
+      'agents = [',
+      '  { id = "a-claude", lane = "claude", machine = "mac1", roles = ["implementer"] },',
+      '  { id = "a-build", lane = "build", machine = "mac1", roles = ["implementer"] },',
+      ']',
+    ].join('\n'));
+    // Opt the machine into both lanes so each lands in budgets, not held.
+    expect(await cmdOrg(['join', '--file', orgFile, '--member', 'founder', '--machine', 'mac1',
+      '--lane', 'claude', '--lane', 'build', '--json'])).toBe(0);
+    logs.pop();
+    // claude-max reports 40% used with a reset two hours out; build has no pool
+    // reading at all, so its budget must read as the conservative unknown.
+    const now = Date.now();
+    writeFileSync(join(home, 'fleet.json'), JSON.stringify({ readings: { 'claude-max': {
+      pool: 'claude-max', source: 'claude-max-reader', fetchedAt: new Date(now - 60_000).toISOString(),
+      pctUsed: 40, resetAt: new Date(now + 2 * 3_600_000).toISOString() } } }), { mode: 0o600 });
+    const jobs = join(home, 'jobs.json');
+    writeFileSync(jobs, '[{"id":"J1","priority":5,"costPct":2}]\n');
+    expect(await cmdOrg(['plan', '--file', orgFile, '--queue', jobs])).toBe(0);
+    const text = logs.pop()!;
+    // claude: 60% headroom (100 - 40 used) × share 100 → 60% assignable, usage known.
+    expect(text).toContain('budget founder/claude: 60% assignable (60% headroom on claude-max × share 100, resets in 2h)');
+    // build: no pool reading → conservative 25% headroom × share 50 → 12.5%.
+    expect(text).toContain('budget founder/build: 12.5% assignable (usage unknown — conservative headroom assumed × share 50)');
+    // --json keeps the bare budgets projection; the text lines never leak into it.
+    expect(await cmdOrg(['plan', '--file', orgFile, '--queue', jobs, '--json'])).toBe(0);
+    const plan = JSON.parse(logs.pop()!);
+    expect(plan.budgets.map((b: { lane: string }) => b.lane).sort()).toEqual(['build', 'claude']);
     vi.unstubAllEnvs();
   });
 
@@ -847,7 +930,7 @@ describe('cmdOrg', () => {
       [[...base, '--agent', ':claude', '--json'], '--agent takes <id>:<lane>'],    // empty id
       [[...base, '--agent', 'ada-claude:', '--json'], '--agent takes <id>:<lane>'],// empty lane
       [[...base, '--agent', 'a:b:c', '--json'], '--agent takes <id>:<lane>'],      // extra colon
-      [[...base, '--agent', 'x:devin', '--json'], 'not a contribution'],           // lane never declared
+      [[...base, '--agent', 'x:devin', '--json'], 'no --lane declared'],           // lane never declared
       [[...base, '--agent', 'ada:claude', '--json'], 'Duplicate id'],              // agent id is the member id
       [[...base, '--agent', 'a1:claude', '--agent', 'a1:claude', '--json'], 'more than once'],
       [[...base, '--agent', '--json'], '--agent needs a value'],
@@ -905,11 +988,13 @@ describe('cmdOrg', () => {
     expect(popped()).toMatchObject({ schema: 'org.error.v1', command: 'org', error: { code: 'usage' } });
     expect(await cmdOrg(['--bogus', '--json'])).toBe(2);
     expect(popped()).toMatchObject({ schema: 'org.error.v1', command: 'org', error: { code: 'usage' } });
-    // A missing org file is the org model refusing the request (exit 1, rejected).
+    // A missing org file is missing setup, not a refused request (exit 1,
+    // not-configured) — the code plan's skip state already carries, with
+    // `file` naming the probed path.
     const missing = join(home, 'missing.toml');
     expect(await cmdOrg(['show', '--file', missing, '--json'])).toBe(1);
     expect(popped()).toMatchObject({ schema: 'org.error.v1', command: 'show',
-      error: { code: 'rejected', message: expect.stringContaining('No org file') } });
+      error: { code: 'not-configured', file: missing, message: expect.stringContaining('No org file') } });
     // An unreadable queue file is operational, not a refusal (exit 1, error) —
     // and the message names the flag the operator passed, never the raw fs
     // error text. A missing path and a directory fail the same way.

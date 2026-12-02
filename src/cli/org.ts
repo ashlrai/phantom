@@ -17,6 +17,7 @@ import {
   readJoins,
   OrgError,
   OrgNotConfiguredError,
+  type LaneBudget,
 } from '../core/org/org.js';
 
 const ORG_USAGE = `Usage: phm org [--json] [--text] [--minutes N]
@@ -43,10 +44,11 @@ const ORG_USAGE = `Usage: phm org [--json] [--text] [--minutes N]
                                 Write a starter org.toml (default ~/.ashlr/org.toml, or --file)
                                 declaring <member> as leader (founder) of a new org on <machine>.
                                 A bare --lane declares share 100; =<share> sets 0-100. Each --agent
-                                declares an implementer agent on <machine> for that lane, reporting
-                                to the founder; without one phm org plan can assign nothing. Refuses
-                                to overwrite an existing file. Add members, agents and lanes by editing
-                                the file; nothing is sent and no auth is read.
+                                declares an implementer agent on <machine> for one of the --lane
+                                contributions, reporting to the founder; without one phm org plan
+                                can assign nothing. Refuses to overwrite an existing file. Add
+                                members, agents and lanes by editing the file; nothing is sent
+                                and no auth is read.
 Default file: ~/.ashlr/org.toml (create one with init, or use a copy of the leader's file). Guide: docs/AGENT-NETWORK.md#team-org
 
   With --json every failure prints {"schema":"org.error.v1","command","error":{"code","message"}}
@@ -115,16 +117,40 @@ function orgUsage(json: boolean, command: string, message = 'Invalid org argumen
 /** Operational and validation failures: exit 1. OrgError is the org model
  * refusing the request (bad member, machine, lane, share, file or queue);
  * anything else is an operational failure. Messages are fixed operator-facing
- * strings — no argument values or file contents are echoed. */
-function orgFailure(json: boolean, command: string, err: unknown): number {
+ * strings — no argument values or file contents are echoed.
+ * OrgNotConfiguredError is the one refusal that is not a refusal of the
+ * request: no org.toml exists to validate against, so join/show report
+ * 'not-configured' — the same state plan's skip carries — instead of
+ * 'rejected', which a --json consumer reads as "the org refused this". `file`
+ * names the org.toml path probed (the --file override when given), the field
+ * plan's not-configured answer already exposes. */
+function orgFailure(json: boolean, command: string, err: unknown, file?: string): number {
   const message = err instanceof Error ? err.message : String(err);
+  const notConfigured = err instanceof OrgNotConfiguredError;
   if (json) {
     console.log(JSON.stringify({ schema: 'org.error.v1', command,
-      error: { code: err instanceof OrgError ? 'rejected' : 'error', message } }));
+      error: { code: notConfigured ? 'not-configured' : err instanceof OrgError ? 'rejected' : 'error',
+        message, ...(notConfigured && file !== undefined ? { file } : {}) } }));
     return 1;
   }
   console.error(`phm org: ${message}`);
   return 1;
+}
+
+/** One honest line per budgeted lane: the assignable share and what produced
+ * it. `usage: 'known'` carries real pool headroom and reset urgency; 'unknown'
+ * is the conservative assumption planOrg falls back to, never a fabricated
+ * reading — the same fields --json already exposes under `budgets`. */
+function budgetLine(b: LaneBudget): string {
+  const id = `${b.member}/${b.lane}`;
+  const share = `share ${b.share}`;
+  const pool = b.pool === null ? '' : ` on ${b.pool}`;
+  if (b.usage === 'known') {
+    const headroom = b.headroomPct === null ? 'unknown headroom' : `${Math.round(b.headroomPct * 10) / 10}% headroom`;
+    const reset = b.hoursToReset === null ? '' : `, resets in ${b.hoursToReset}h`;
+    return `  budget ${id}: ${b.budgetPct}% assignable (${headroom}${pool} × ${share}${reset})`;
+  }
+  return `  budget ${id}: ${b.budgetPct}% assignable (usage unknown — conservative headroom assumed × ${share}${pool})`;
 }
 
 /** Bare `phm org`: the live tree the Fleet map draws. Reads only; the builder is src/core/fleet/org-tree.ts. */
@@ -364,6 +390,12 @@ export async function cmdOrg(argv: string[]): Promise<number> {
     // machine sees a partial org, so say which records counted.
     return print({ ...plan, joinsDir: joinsDir() }, [`Plan for ${plan.leader}: ${plan.assignments.length} assigned, ${plan.unassigned.length} unassigned, ${plan.held.length} lanes held`,
       ...queueNote,
+      // The budgets are the quota-window basis every assignment drew on: JSON
+      // carries them per lane, but text mode showed only the outcome, so a
+      // leader could not tell a telemetry-backed split from a conservative
+      // unknown-usage guess. Name each budgeted lane's assignable share and
+      // what produced it before the assignments it funded.
+      ...plan.budgets.map(budgetLine),
       ...plan.assignments.map((a) => `  ${a.job} -> ${a.agent} (${a.member}/${a.lane}, ~${a.costPct}%)`),
       ...plan.unassigned.map((u) => `  ! ${u.job}: ${u.reason}`),
       ...heldLines,
@@ -380,6 +412,10 @@ export async function cmdOrg(argv: string[]): Promise<number> {
         file: file ?? orgFile(), message: err.message },
       `Team org not configured; planning skipped. ${err.message}`);
     }
-    return orgFailure(json, command, err);
+    // join/show reach here on the same missing org.toml plan special-cases
+    // above: orgFailure codes it 'not-configured' (not 'rejected') and names
+    // the probed file, so a first run's --json answer says setup is missing
+    // rather than that the org refused the request.
+    return orgFailure(json, command, err, file);
   }
 }

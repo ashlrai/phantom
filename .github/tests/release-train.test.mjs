@@ -68,15 +68,26 @@ function remote() {
       refs.set(fields.ref.slice(5), {ref: fields.ref, object: {type: 'commit', sha: fields.sha}});
       return refs.get(fields.ref.slice(5));
     }
+    if (method === 'POST' && endpoint === `repos/${REPO}/releases/generate-notes`) {
+      assert.deepEqual(Object.keys(fields).sort(), ['tag_name', 'target_commitish']);
+      assert.match(fields.tag_name, /^v\d+\.\d+\.\d+$/);
+      assert.match(fields.target_commitish, /^[0-9a-f]{40}$/);
+      return {body: `Fixture notes for ${fields.tag_name}`};
+    }
     if (method === 'POST' && endpoint === `repos/${REPO}/releases`) {
       const row = {id: ++nextId, draft: fields.draft === true || fields.draft === 'true', prerelease: false,
         tag_name: fields.tag_name, target_commitish: fields.target_commitish, name: fields.name,
+        body: fields.body ?? (fields.generate_release_notes === true ? `Fixture notes for ${fields.tag_name}` : null),
         published_at: '2026-11-04T00:00:00Z'};
       releases.set(row.id, row); assets.set(row.id, new Map());
       return publicJson(row);
     }
     if (method === 'PATCH' && seg[3] === 'releases' && seg.length === 5) {
       const row = releases.get(Number(seg[4])); assert.ok(row, 'release missing');
+      if (Object.hasOwn(fields, 'body')) {
+        assert.deepEqual(Object.keys(fields), ['body'], 'draft notes repair must update only body');
+        row.body = fields.body;
+      }
       if (fields.draft === false || fields.draft === 'false') { row.draft = false; row.make_latest = fields.make_latest; }
       return publicJson(row);
     }
@@ -192,7 +203,8 @@ test('release train dry run: merged PR -> tag -> draft -> published feed -> upda
   assert.equal(draft.draft, true); assert.equal(draft.target_commitish, f.revision); assert.equal(draft.name, 'Phantom 3.29.17');
   // A draft never disturbs the updater's latest endpoint while it is unstocked.
   assert.equal(remoteRepo.latestRelease().tag_name, 'v3.29.15');
-  assert.equal(remoteRepo.calls.find(c => c[0] === 'write' && c[2].endsWith('/releases'))[3].notes_start_tag, 'v3.29.15');
+  assert.equal(remoteRepo.calls.find(c => c[0] === 'write' && c[2].endsWith('/releases'))[3].generate_release_notes, true);
+  assert.equal(draft.body, 'Fixture notes for v3.29.17');
 
   // 2. Sanctioned publish leg: verification only (dry run) mutates nothing.
   const deps = {primitives: f.primitives, transport: transport(remoteRepo),
@@ -277,7 +289,14 @@ test('tag+draft script reuses a draft it can only see through the list', async (
   remoteRepo.releases.set(50, {id: 50, tag_name: 'v3.29.17', draft: true, prerelease: false, target_commitish: sha, name: 'Phantom 3.29.17'});
   const result = await createTagAndDraftRelease({repo: REPO, version: '3.29.17', sha, read, write});
   assert.deepEqual(result, {tag: 'v3.29.17', sha, release: 'exists', releaseId: 50});
-  assert.equal(remoteRepo.calls.some(c => c[0] === 'write' && c[2].endsWith('/releases')), false, 'rerun minted a duplicate draft');
+  assert.deepEqual(remoteRepo.calls.filter(c => c[0] === 'write'), [
+    ['write', 'POST', `repos/${REPO}/releases/generate-notes`, {tag_name: 'v3.29.17', target_commitish: sha}],
+    ['write', 'PATCH', `repos/${REPO}/releases/50`, {body: 'Fixture notes for v3.29.17'}],
+  ]);
+  assert.equal(remoteRepo.releases.get(50).draft, true);
+  remoteRepo.calls.length = 0;
+  await createTagAndDraftRelease({repo: REPO, version: '3.29.17', sha, read, write});
+  assert.equal(remoteRepo.calls.some(c => c[0] === 'write'), false, 'second run rewrote the repaired draft');
 });
 
 test('tag+draft script adopts the winner of a create race', async () => {
@@ -494,7 +513,7 @@ test('existing draft beyond page ten prevents creation on repeated runs', async 
     if (endpoint.includes('/git/ref/')) return { ref: 'refs/tags/v3.30.0', object: { type: 'commit', sha } };
     const page = Number(new URL(`https://example.test/${endpoint}`).searchParams.get('page'));
     pages.push(page);
-    return page < 12 ? Array.from({ length: 100 }, (_, i) => row(page * 100 + i, { tag_name: 'v0.0.1', name: 'Phantom 3.30.0' })) : [row(2000, { name: 'different name' })];
+    return page < 12 ? Array.from({ length: 100 }, (_, i) => row(page * 100 + i, { tag_name: 'v0.0.1', name: 'Phantom 3.30.0' })) : [row(2000, { name: 'different name', body: 'Existing notes' })];
   };
   for (let i = 0; i < 2; i++) {
     const result = await createTagAndDraftRelease({ repo: 'ashlrai/phantom', version: '3.30.0', sha, read,

@@ -540,6 +540,16 @@ describe('phm node CLI', () => {
     // where the "I joined the fleet" misunderstanding starts.
     const joined = JSON.parse((await cli('join', '--node', 'laptop', '--owner', 'acme', '--json')).out);
     expect(joined.registry).toBe('local');
+    // The --json reply carries the walkthrough pointer text mode prints below:
+    // an agent driving the documented --json join is exactly the audience
+    // add-a-computer.md addresses, so the guide must not be prose-only.
+    expect(joined.guide).toBe('docs/add-a-computer.md');
+    // The boundary line's only shared-work pointer is the SSH pool —
+    // computers the operator controls. An outside machine asking about shared
+    // public work gets the planned contributor fleet named with its honest
+    // status, not a dead end: `phm node contributor` prints the plan and the
+    // paths that work today while the broker stays not-deployed.
+    expect(joined.contributorFleet).toEqual({ command: 'phm node contributor', broker: 'not-deployed' });
     const text = await cli('join', '--node', 'desktop', '--owner', 'acme');
     expect(text.out).toContain('local to this machine');
     expect(text.out).toContain('docs/NODES.md');
@@ -551,6 +561,11 @@ describe('phm node CLI', () => {
     // one a new contributor needs next; it is the only guide the reply did
     // not already name.
     expect(text.out).toContain('docs/add-a-computer.md');
+    // And at the planned public fleet: the SSH pool is computers you control,
+    // so a community machine's shared-work question needs the contributor
+    // answer named in plain words too, status included.
+    expect(text.out).toContain('phm node contributor');
+    expect(text.out).toContain('not deployed');
     // The beat keep-alive hint is unchanged; the boundary line follows it.
     expect(text.out.indexOf('phm node beat --node desktop')).toBeLessThan(text.out.indexOf('local to this machine'));
   });

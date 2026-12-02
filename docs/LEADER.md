@@ -601,19 +601,28 @@ The desktop inbox box and the phone box show the same chat above their Send.
 The default `phm leader thread` shows the whole conversation as plain lines.
 Add `--json` for the `leader.thread.v1` shape or `--text` for explicit plain
 lines. Optionally filter with `--since <hours|date>` and `--before <hours|date>`
-or keep the newest n with `--limit <n>`. `since` keeps entries at or after its
+or keep the newest n with `--limit <n>`; `--from <mason|leader|teammate|unknown>`
+keeps one sender side, `--channel <name>` keeps one recorded channel (an inbox
+slug, or `outbox`/`plan-log` for the journal a reply came from) and
+`--contains <text>` keeps entries whose text carries the needle — the same
+view filters `phm comms thread` and `phm mason thread` apply. `since` keeps entries at or after its
 cutoff and `before` keeps entries strictly before its own, so the pair reads
 one `[since, before)` window — the same bound pair every other comms read
 applies; an entry with no readable date cannot be placed inside or outside
 the window, so neither bound ever drops it. The same view is available at GET
-`/api/verse/leader/thread/merged?since=…&before=…&limit=…`. Each entry has `at`, `from` (`mason`,
+`/api/verse/leader/thread/merged?since=…&before=…&limit=…&from=…&channel=…&contains=…`. Each entry has `at`, `from` (`mason`,
 `leader`, `teammate` or `unknown`), `channel`, `text`, `source` and `refs` (PR
 numbers named in the text). Without `--since`/`--before`, no time filter is applied.
 A reply in both the outbox and the PLAN-LOG shows once, and an entry with no readable date
 keeps `at: null` ("time unknown") and sorts last.
 These journals are read only. `--follow` still streams the in-process Leader
 conversation. For dated PLAN-LOG replies alone, newest first, use
-`phm leader replies --json --limit 20`. Readers check the last 256 KiB of each
+`phm leader replies --json --limit 20`; add `--contains <text>` to keep only
+replies whose text carries the needle, or `--since`/`--before` to keep the
+`[since, before)` window on each reply's recorded time (a reply with no
+readable time never matches a bounded window), and the JSON report then
+carries `filtered` with `matched`/`omitted` per projection. Readers check the
+last 256 KiB of each
 journal; older entries may be omitted. The read says so itself: `windowed`
 names each journal whose tail bound cut older entries (absent when every
 journal fit the window — an unreadable journal's truncation state stays
@@ -638,7 +647,7 @@ takes no frame; `replies sync` writes, so it takes none either.
 
 ```sh
 ashlr leader say "focus: the flaky retry test in binshield"
-ashlr leader thread [--since 24] [--before 2] [--limit 20] [--json]
+ashlr leader thread [--since 24] [--before 2] [--limit 20] [--from leader] [--channel phone] [--contains "billing"] [--json]
 ashlr leader thread --legacy [--limit 20] [--text]
 ashlr leader answer <questionId> "yes, but only on ashlrcode"
 ashlr leader approve <actionId>

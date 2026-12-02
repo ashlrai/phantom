@@ -38,6 +38,7 @@ import { BUS_V2_TEXT_MAX, WORK_RESULT_OUTCOMES, busBodyKind, busBodyResultOutcom
   noteBodySchema, wakeBodySchema, workPostBodySchema, workStatusBodySchema,
   type Participant, type WorkJob, type WorkResultOutcome } from './bus-v2-schema.js';
 import { readBusWorkFeed, runtimeProvider, type BusWorkFeedJob, type BusWorkFeedReadResult } from './bus-work-feed-read.js';
+import { busDeadLetterBodySummary } from './bus-dead-letter.js';
 import {
   AGENT_ADDRESS_PREFIX, agentChannelNameSchema, agentLabels, agentRefAddressMatcher, findAgentChannel, readAgentRegistry,
   RESERVED_PREFIXES, resolveAgent, type AgentIdentity, type AgentIdentityKeyFor, type AgentRegistry,
@@ -800,6 +801,13 @@ function summarizeBusBody(body: unknown, depth: number): string | null {
   };
   let kind = str('kind');
   if (kind === null) {
+    // A transport dead-letter letter is a kindless protocol status whose
+    // payload carries the delivery-failure report; the letter's own facts
+    // summarize it — never the generic 'protocol status' its kind would
+    // lend, and never the original parties or id, which keep their own
+    // fields and filters like every bus read's contains haystack.
+    const deadLetter = busDeadLetterBodySummary(body);
+    if (deadLetter !== null) return deadLetter;
     // Bus-transport v1 bodies carry protocol.kind with no top-level kind; the
     // payload stays opaque (it can be large), only its printable ref is read.
     const proto = record['protocol'];
@@ -2865,6 +2873,11 @@ export type AgentBusHopsResult =
        * fleet-wide total the bounded read cannot prove. */
       matched: number;
       returnedHops: number;
+      /** The matched hops beyond the shown `limit` page inside the scanned
+       * window — `matched = returnedHops + omitted` on every read, the same
+       * honest-truncation pair `fleet_bus_hops` reports, so a capped page
+       * never passes a truncated slice off as the whole match set. */
+      omitted: number;
       /** Malformed, torn or unvalidated rows inside the read window — degraded
        * evidence, never recorded activity; 0 on a verified-missing log. */
       skippedRows: number | null;
@@ -2908,7 +2921,9 @@ export type AgentBusHopsResult =
  * the strict own-id match on the hop's message id. Hops carry no
  * timestamp, priority or body fields, so no time, band, thread, job or
  * text filter can honestly apply — the read is the bounded newest tail,
- * `matched` the filter hits inside it and `truncated` the honest cut
+ * `matched` the filter hits inside it, `omitted` the matched hops beyond
+ * the shown page (`matched = returnedHops + omitted` on every read, the
+ * same pair `fleet_bus_hops` reports) and `truncated` the honest cut
  * beyond it. A verified-missing log answers `ok` with
  * `source:'missing'` and real zeros; an unreadable one is `unavailable`,
  * never an empty page passed off as "no hops".
@@ -2945,7 +2960,7 @@ export function readAgentBusHops(filters: AgentBusHopsFilters = {}, options: Uni
   if (tail.state === 'unreadable') return { status: 'unavailable', reason: 'Bus hop log is unreadable.' };
   if (tail.state === 'missing' || tail.hops === null) {
     return { status: 'ok', source: 'missing', hops: [], matched: 0, returnedHops: 0,
-      skippedRows: 0, truncated: false, usageSummary: null, asOf };
+      omitted: 0, skippedRows: 0, truncated: false, usageSummary: null, asOf };
   }
   // The identity registry is only consulted when a ref filter needs it; an
   // unreadable one degrades every ref matcher to exact-label matching rather
@@ -2961,6 +2976,10 @@ export function readAgentBusHops(filters: AgentBusHopsFilters = {}, options: Uni
     hops: page.map(hop => ({ id: hop.id, from: hop.from, to: hop.to,
       inputTokens: hop.inputTokens, outputTokens: hop.outputTokens })),
     matched: matchedHops.length, returnedHops: page.length,
+    // `omitted` is the matched hops beyond the shown `limit` page inside the
+    // scanned window — matched = returnedHops + omitted on every read, the
+    // same honest-truncation pair `fleet_bus_hops` reports.
+    omitted: matchedHops.length - page.length,
     skippedRows: tail.skippedRows,
     truncated: (tail.truncated ?? false) || matchedHops.length > page.length,
     usageSummary: summarizeBusHops(page), asOf };
@@ -2987,7 +3006,14 @@ export type ChannelPresencePage =
  * unified-surface counterpart of `comms bus group presence <room> <topic>`.
  * `topic` narrows to one `group:<name>:<topic>` address; omitted, every
  * topic the room carries reports its own online-member list, the same
- * "default every topic" rule `channel read` applies. The fold is the shared
+ * "default every topic" rule `channel read` applies. `member` narrows the
+ * snapshot to one agent ref — a handle, `agent:<handle>`, stable id or
+ * alias resolved through the same `agentRefAddressMatcher` identity-label
+ * rule `channel read`'s `from`/`excludeFrom`/`with` apply — so "is seat X
+ * online in this room, and on which topics" is one filtered read: each
+ * topic's member list keeps only the labels the ref matches and a topic
+ * left with none drops out, never reporting an empty roster that would
+ * read as "nobody is online here". The fold is the shared
  * `groupChannelPresence` one: latest heartbeat per (topic, member) wins,
  * `offline` removes until a later `online`, observations past the
  * five-minute TTL, malformed addresses and non-member labels never count,
@@ -3001,7 +3027,7 @@ export type ChannelPresencePage =
  * registry or store answers `unavailable` — never an empty snapshot passed
  * off as "nobody is here".
  */
-export function readAgentChannelPresence(name: string, page: { topic?: string } = {},
+export function readAgentChannelPresence(name: string, page: { topic?: string; member?: string } = {},
   options: UnifiedBusOptions = {}): ChannelPresencePage {
   if (typeof name !== 'string' || !agentChannelNameSchema.safeParse(name).success) {
     return { status: 'invalid', reason: 'Invalid channel name.' };
@@ -3014,7 +3040,15 @@ export function readAgentChannelPresence(name: string, page: { topic?: string } 
   const read = readAgentRegistry(options);
   if (read.status !== 'ok') return { status: 'unavailable', reason: read.reason };
   if (!findAgentChannel(read.registry, name)) return { status: 'unknown-channel', reason: 'Channel does not exist.' };
-  const presence = groupChannelPresence(name, page.topic, { root: options.root, now: options.now });
+  let memberMatch: ((member: string) => boolean) | undefined;
+  if (page.member !== undefined) {
+    if (typeof page.member !== 'string' || page.member.length === 0 || page.member.length > 128) {
+      return { status: 'invalid', reason: 'Invalid member filter.' };
+    }
+    memberMatch = agentRefAddressMatcher(page.member, read.registry, labelIdentityOf(read.registry));
+  }
+  const presence = groupChannelPresence(name, page.topic,
+    { root: options.root, now: options.now }, memberMatch);
   if (presence.status !== 'ok') {
     return { status: presence.status === 'invalid' ? 'invalid' : 'unavailable',
       reason: 'Bus store is not readable.' };

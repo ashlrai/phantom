@@ -10,6 +10,7 @@ import { validId, type NodeAuth, type NodesState } from '../core/drive/nodes/sta
 import { NODE_RUNTIME_MIN, nodeRuntimeSupported } from '../core/util/node-runtime.js';
 import { isVersionCap, type SelfUpdatePlan } from '../core/drive/nodes/phm-version.js';
 import type { LocalLaneJoinReport, LocalLaneProbeDeps } from '../core/drive/nodes/local-model-caps.js';
+import type { OmlxLanePlan } from '../core/local-runtime/omlx/models.js';
 import { parseNodeWatchFlags, type NodeWatchFlags } from './node-watch.js';
 import { beatMeasurementFlags, type NodeBeatWatchDeps } from './node-beat-watch.js';
 
@@ -352,6 +353,12 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
         : `The session expires 30 seconds after the last beat. This join's --watch is already beating every ${watchEvery} s to keep the session live (Ctrl-C stops it); the same keep-alive standalone:`,
       `  ${String(out['next'])}`,
       'This registry is local to this machine — the node sees only jobs enqueued on this computer; other machines cannot see it. A shared queue needs the SSH pool (docs/NODES.md; join commands: docs/AGENT-NETWORK.md).',
+      // The SSH pool is computers the operator controls; shared *public* work
+      // is the planned contributor fleet — name it with its honest status so
+      // an outside machine's first join does not read the pool pointer as the
+      // only shared-work path. `phm node contributor` prints the plan and the
+      // paths that work today; the broker is not deployed.
+      'Shared public work is the planned contributor fleet — not deployed: `phm node contributor` prints its plan and the paths that work today.',
       // The standalone join just proved this machine can hold a session; the
       // guided exercise that follows — verify, enqueue, plan and pull a job on
       // this computer — lives in add-a-computer.md, the doc this output's
@@ -547,7 +554,12 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
     const slots = typeof out['slots'] === 'number' ? out['slots'] : null;
     const admission = held !== null ? `; this node is held (${PULL_HELD_WORDS[held] ?? held})`
       : slots === 0 ? '; this node advertises zero job slots' : '';
-    return `Heartbeat recorded for ${String(out['nodeId'])}${out['leader'] === true ? ' (leader)' : ''}${auth}${admission}.`;
+    // `open` rides only when it says something — the same count an empty pull
+    // reports — so a keep-alive pass names waiting work instead of reading as
+    // an idle node; "fit" keeps it eligibility, never a slot reservation.
+    const open = typeof out['open'] === 'number' && out['open'] > 0 ? out['open'] : null;
+    const work = open === null ? '' : `; ${open} open job${open === 1 ? '' : 's'} fit this node — phm node pull`;
+    return `Heartbeat recorded for ${String(out['nodeId'])}${out['leader'] === true ? ' (leader)' : ''}${auth}${admission}${work}.`;
   }
   if (verb === 'plan') {
     const routes = out['routes'] as { jobId: string; nodeId: string | null; fix?: string }[];
@@ -980,6 +992,128 @@ export async function rejoinStandaloneSession(nodeId: string, deps: NodeFleetDep
   } catch { return null; }
 }
 
+/** One live node's lane-cap advertisement verdict for `phm node lanes`. */
+export interface LocalLaneNodeReport {
+  nodeId: string;
+  session: number;
+  /** Local-model caps the node's record advertises, sorted. */
+  advertised: string[];
+  /** The caps the lane plan produces now. */
+  planned: string[];
+  /** 'differs' the plan produces caps the record lacks or a different set;
+   * 'stale' the record still advertises local caps a stable plan state no
+   * longer produces. */
+  state: 'differs' | 'stale';
+  /** The plan's backoff reason, carried on 'stale' rows only. */
+  reason: string | null;
+  /** The two commands that refresh the advertisement: caps are join-time
+   * state, so a live node must leave before it can re-join. */
+  leave: string;
+  join: string;
+}
+
+/** What `phm node lanes` learned from the standalone registry: the live
+ * nodes whose advertised local caps differ from the plan, and the join
+ * coverage for a store with no live node at all. */
+export interface LocalLaneCoverage {
+  nodes: LocalLaneNodeReport[];
+  /** The joins that would carry the plan's caps onto a live node. Caps are
+   * join-time state, so a plan that produces caps on a store holding no live
+   * node record advertises them nowhere: `joins` names the first join on a
+   * record-less store, or each expired record's profile-restoring rejoin.
+   * Empty when a live node exists — a matching advertisement needs nothing
+   * and a mismatch already has its own leave+join report — or when the plan
+   * produces no caps. */
+  joins: string[];
+}
+
+/** The first join a lanes plan with caps but no node record is waiting on.
+ * The store's known owner scopes (queued jobs, expired profiles) ride along
+ * the way joinHint names them; an empty store keeps the <scope> placeholder
+ * a first run must fill. */
+function firstLaneJoin(scopes: string[]): string {
+  const command = 'phm node join --owner <scope> --watch';
+  return scopes.length === 0 ? command : `${command} — this store knows: ${scopes.join(', ')}`;
+}
+
+/** `phm node lanes` registry check: advertised caps are join-time state — a
+ * beat never rewrites them and a watch-held session never re-derives them —
+ * so a node that joined before local-lanes.json changed keeps stale lane
+ * caps until it re-joins, and nothing else says so. Report each live
+ * standalone node whose advertised local caps differ from the plan's, with
+ * the leave+join that refreshes them. Pool machines skip the check: their
+ * nodes live on the primary's witness and the worker re-derives caps at its
+ * own join. A missing store file means no node ever joined here — the
+ * coverage answer is the first join itself, which needs no store read (and
+ * creates none: every store transaction writes nodes.json back); a failed
+ * read reports nothing rather than failing the plan. */
+export async function localLaneNodeReports(plan: Pick<OmlxLanePlan, 'caps' | 'backoff' | 'backoffReason'>,
+  deps: NodeFleetDeps = {}): Promise<LocalLaneCoverage> {
+  try {
+    const { hasNodePool } = await import('./node-pool.js');
+    if (hasNodePool()) return { nodes: [], joins: [] };
+    const [{ DriveNodes }, { localLaneCaps, localLaneNodeState }, { isLocalModelCap }] = await Promise.all([
+      import('../core/drive/nodes/index.js'), import('../core/drive/nodes/local-model-caps.js'),
+      import('../core/local-runtime/omlx/models.js')]);
+    // The existsSync pre-check keeps a lanes probe on a never-joined machine
+    // from creating the store: every store transaction writes nodes.json back.
+    // No file means no records and no scopes — the only coverage answer is
+    // the first join, which the plan's caps make relevant.
+    if (deps.store === undefined) {
+      const [{ ashlrHome }, { join: joinPath }, { existsSync }] = await Promise.all([
+        import('../core/cloud/store.js'), import('node:path'), import('node:fs')]);
+      if (!existsSync(joinPath(ashlrHome(), 'nodes', 'nodes.json'))) {
+        return { nodes: [], joins: plan.caps.length ? [firstLaneJoin([])] : [] };
+      }
+    }
+    const drive = new DriveNodes(await standaloneNodesStore(deps), deps.now ? { now: deps.now } : {});
+    const state = drive.snapshot();
+    // A pool witness store's nodes are remote workers whose caps their own
+    // joins manage — a local leave+join hint would be wrong for them.
+    if (state.pool !== undefined) return { nodes: [], joins: [] };
+    const out: LocalLaneNodeReport[] = [];
+    const expired: typeof state.nodes = [];
+    let live = 0;
+    for (const rec of state.nodes) {
+      if (rec.expiresAt <= state.observedAt) { expired.push(rec); continue; }
+      live += 1;
+      const advertised = localLaneCaps(rec.caps);
+      const verdict = localLaneNodeState(advertised, plan);
+      if (verdict !== 'differs' && verdict !== 'stale') continue;
+      // The re-join keeps every non-local cap the record advertised and
+      // drops the local ones: join re-derives the version cap and merges
+      // the plan's current lane caps, so the refreshed advertisement
+      // carries exactly the plan's local set — never a stale tier the
+      // earlier join happened to advertise.
+      const refreshCaps = (rec.caps ?? []).filter(c => !isLocalModelCap(c));
+      out.push({ nodeId: rec.nodeId, session: rec.session, advertised, planned: [...plan.caps],
+        state: verdict, reason: verdict === 'stale' ? plan.backoffReason : null,
+        leave: `phm node leave --node ${rec.nodeId} --session ${rec.session}`,
+        join: joinHintCommand(rec.nodeId, { owners: rec.owners, caps: refreshCaps,
+          ...(rec.slotsBound === undefined ? {} : { slots: rec.slotsBound }) }, { watch: true }) });
+    }
+    // With caps to advertise and no live record to carry them, name the join
+    // that closes the gap: the first join when the store holds no node
+    // records at all (left nodes leave none), or each expired record's
+    // profile-restoring rejoin — the same non-local-cap refresh a live
+    // node's report prescribes, minus the leave an expired session cannot
+    // take.
+    const joins: string[] = [];
+    if (plan.caps.length > 0 && live === 0) {
+      if (expired.length === 0) {
+        joins.push(firstLaneJoin(ownerScopesFromState(state)));
+      } else {
+        for (const rec of expired.sort((a, b) => a.nodeId < b.nodeId ? -1 : a.nodeId > b.nodeId ? 1 : 0)) {
+          const refreshCaps = (rec.caps ?? []).filter(c => !isLocalModelCap(c));
+          joins.push(joinHintCommand(rec.nodeId, { owners: rec.owners, caps: refreshCaps,
+            ...(rec.slotsBound === undefined ? {} : { slots: rec.slotsBound }) }, { watch: true }));
+        }
+      }
+    }
+    return { nodes: out.sort((a, b) => a.nodeId < b.nodeId ? -1 : a.nodeId > b.nodeId ? 1 : 0), joins };
+  } catch { return { nodes: [], joins: [] }; }
+}
+
 export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleetDeps = {}): Promise<number> {
   // `--json` is a boolean flag and a standalone `--json` token can never be a
   // flag value (values starting with `--` are refused), so argv alone proves
@@ -1229,6 +1363,22 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
       // that boundary in the reply instead of letting a first-time node
       // assume it joined a shared fleet.
       out['registry'] = 'local';
+      // The text answer's closing line points at the guided first-run
+      // walkthrough this join starts; the --json reply carried `next` and
+      // `registry` but no pointer to it, so an agent driving the documented
+      // --json join — the audience add-a-computer.md addresses — never learned
+      // the walkthrough exists. `guide` carries the same doc path text mode
+      // prints, like the dot-handoff summary's guide field.
+      out['guide'] = 'docs/add-a-computer.md';
+      // The boundary line's only shared-work pointer is the SSH pool —
+      // computers the operator controls. An outside machine asking "can my
+      // node take shared public work?" dead-ends there: the honest answer is
+      // the planned contributor fleet, which `phm node contributor` prints
+      // (broker not deployed, the same vocabulary contributorVerbAnswer
+      // uses). Name it in the reply — command plus status — so a --json
+      // agent gets the truthful "not yet" and the surface that will answer
+      // it, instead of discovering the command only through the guide doc.
+      out['contributorFleet'] = { command: 'phm node contributor', broker: 'not-deployed' };
       if (autoCaps !== undefined) {
         out['autoCaps'] = autoCaps;
         // Installed CLIs ride only when the probe found some: an empty list

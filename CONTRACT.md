@@ -215,7 +215,7 @@ increase above 20%. Refusal leaves the active harness unchanged.
 
 `src/core/bots/seats.ts` exports `BotSeat`, `QuotaEvidence`, `SeatAdapter`,
 `SeatState`, `SeatHandoff`, `SeatHandoffPlanEntry`, `SeatHandoffsPlan`,
-`SeatStoreInspection` and `SeatOptions`. The strict on-disk roster schema is
+`SeatHandoffsPlanFilter`, `SeatStoreInspection` and `SeatOptions`. The strict on-disk roster schema is
 `phantom-bot-seats.v1` at `~/.phantom/bots/seats.json`; missing means empty.
 Kinds are devin-bot, grok-bot, openai-bot, local and other; other requires a bus
 provider, all others derive it. Secret handles are names only; secret-shaped
@@ -295,6 +295,26 @@ Exports:
   projection otherwise, `handoffs` the journaled `AppliedSeatHandoff` records
   with notification receipts on applied seats only. A throwing plan read
   propagates; a partial apply is safely re-run.
+- `seatHandoffContainsMatch(handoff, needle)` is the shared `--contains`
+  verdict for one pending record — the scrubbed, normalized ref+branch+pr
+  haystack `work mine --job/--contains` and the fleet plan filter apply;
+  `needle` arrives already lowercased and whitespace-collapsed.
+- `filterSeatHandoffsPlan(plan, filter?, blockedJobIds?)` narrows a
+  `SeatHandoffsPlan` without re-reading stores: `seat`, `state` and
+  `pending` select whole entries (a selected entry keeps its honest
+  `eligible`/`handoffs` fields), while `job` and `contains` narrow each
+  entry's pending records and drop entries left with none. `job` matches a
+  `node-job` ref by equality or a `bus-claim` ref through the caller's
+  claim-key citation — absent `blockedJobIds` a bus-claim cites nothing and
+  never matches. The plan's `schema`/`apply:false` pass through untouched.
+- `readSeatHandoffsPlan(filter?, opts?)` is the `phm bots handoffs`
+  dry-run read: `planSeatHandoffs` under one frozen clock — the plan
+  snapshot and the lazy work-feed join share the instant — then
+  `filterSeatHandoffsPlan`. Under `job` the feed read
+  (`readBusWorkFeed`/`busWorkFeedJobIdsBlockedByKey` against the seat
+  fleet root) runs once, on the first bus-claim ref the filter meets; a
+  feed that cannot complete leaves those citations absent — unproven stays
+  out. Read-only like the plan: no locks, no writes.
 - `sendSeatMessage({from, to, text, kind?, thread?, refs?, replyTo?}, opts?)`
   delegates configured participants to unified bus DMs under the seat's fleet
   root and clock, or owner notices; `from`/`to` accept a seat id or
@@ -1253,7 +1273,14 @@ decides — a later detection whose `relandedBy` is set clears the key —
 and `RouterOutcomeRead.revert_ledger_state` reports the ledger's health
 (`read`/`missing`/`unreadable`/`too-large`); anything but `read`
 contributes no keys, so corrupt evidence never marks a merge reverted.
-Revert evidence is sticky-true like
+`RouterOutcomeRead.authority_state` reports the authority join's own
+health (`read`/`missing`/`broken`/`unreadable`/`skipped`): `read` is a
+complete verified index — a live chain `ok` snapshot or supplied rows —
+`missing` an empty chain, `broken` a broken chain whose verified prefix
+still contributed keys (post-break reverts stay invisible), `unreadable`
+a failed live read and `skipped` the explicit `authorityEvidence: null`
+opt-out, so partial or blind revert coverage is never mistaken for a
+ledger that records no reverts. Revert evidence is sticky-true like
 metrics-ingest, so a recorded revert is never contradicted by a later
 `reverted:false`; it is `null` when neither source records anything
 either way. Jobs rows also fold four productivity verdicts, newest
@@ -3031,12 +3058,19 @@ reverted (`reverted: true`) counts as an attempt but not as a held merge,
 matching `proposeRouterWeights`. `readRouteLaneOutcomes`
 wraps the bounded `readRouterOutcomes` ledger read: 'read' carries the tallies,
 'missing' is an absent journal with empty tallies, and 'unreadable'/'not-file'
-report unusable evidence. `phm node route --outcomes-ledger [--runs-dir <dir>]`
+report unusable evidence. The report's `authority_state` mirrors the
+underlying read's authority-join health (`read`/`missing`/`broken`/
+`unreadable`/`skipped`): anything but 'read' means authority-recorded
+reverts — which the held-merge tallies exclude — joined partially or not
+at all, so merge rates may read optimistic. `phm node route --outcomes-ledger [--runs-dir <dir>]`
 passes ledger tallies as `RouterInput.outcomes` and explicit file entries as
 the optional `RouterInput.outcomeOverrides` map. A provider override needs a
 positive safe integer attempt count and a safe integer merge count from zero
 through attempts. Otherwise the planner uses that provider's ledger tally.
-The command reports `outcomes_ledger` state in its JSON plan.
+The command reports `outcomes_ledger` state, truncation, the authority
+join's `authority_state` and provider count in its JSON plan, and names a
+non-'read' authority join in text so a partial revert fold never passes as
+complete merge-rate evidence.
 For a placed job, the `phantom.node-route.v1` fields `mergeRate`,
 `mergesPerMTok` and `mergesPerHour` require at least one recorded attempt
 with valid outcome counts. Otherwise they are `null`, and the placement
@@ -3062,6 +3096,21 @@ finds community agent CLIs — the same field name and meaning as the
 standalone join's reply: installed `--caps` candidates, never advertised
 lanes. A ready join carries no readiness note; when both apply it shares the
 reply's `note` field with the probe-session release warning.
+
+The same module exports `poolJoinCapsHint(lanes, installedClis)` — the
+sorted union of the probed lanes and the installed CLI caps, or `null` when
+the probe found no CLIs — and `poolJoinCapsNote(lanes, installedClis,
+options)` where `options` may carry `nodeId` and `slots` for the explicit
+re-join command it prints. The enrollment reply reports the hint as
+`capsHint` whenever the installed-CLI probe finds candidates — the same
+field name as the standalone join's reply, but the value keeps the full
+probed lane set (local-model caps included) because the pool-side join
+takes `--caps` verbatim and re-derives nothing. The caps note joins the
+reply's `note` only when the join advertised lanes: with none, the
+readiness note's empty-lanes fix already prints the same explicit join, so
+the note stays quiet rather than print the command twice. A ready join with
+installed CLIs therefore carries the caps note even though it carries no
+readiness note.
 
 ## Router calibration
 
@@ -3543,6 +3592,14 @@ assignment planning without treating this as an empty plan or changing solo
 fleet capacity. Present but invalid or unreadable files still return
 `org.error.v1` with `code: "rejected"`. Configured plans keep their existing
 shape.
+
+**Org not-configured error.** `phm org join` and `phm org show` on a machine
+with no org.toml cannot proceed, so they still exit 1 — but the missing file
+is missing setup, not a refused request, so `org.error.v1` carries
+`error.code: "not-configured"` (not `"rejected"`) and `error.file` naming the
+org.toml path probed (the `--file` override when given), the same fields
+`org.plan.v1`'s `state: "not-configured"` answer exposes. A present but
+invalid or unreadable file keeps `code: "rejected"`.
 
 **Org tree states (RQ-ORGVIEWN18BQ8).** `fleet.org.v1` gains `version: 1` and,
 on the leader, every lane and every job, `state` (`OrgState`: `running`,
@@ -5561,10 +5618,12 @@ filters apply, decided with no registry dependence and validated by the
 strict channel-name grammar — and `limit` pages the newest matches
 oldest-first, default 20 bounded by `AGENT_BUS_HOPS_MAX_LIMIT` = 50;
 answers `{status:'ok', source:'missing'|'available', hops, matched,
-returnedHops, skippedRows, truncated, usageSummary, asOf}` — `hops` rows
+returnedHops, omitted, skippedRows, truncated, usageSummary, asOf}` — `hops` rows
 carry `{id, from, to, inputTokens, outputTokens}` with null token counts
 where the send recorded no usage, `matched` the filter hits inside the
-bounded tail before the page slice, `truncated` the honest cut beyond
+bounded tail before the page slice, `omitted` the matched hops beyond the
+shown page (`matched = returnedHops + omitted` on every read, the same
+pair `fleet_bus_hops` reports), `truncated` the honest cut beyond
 the window or page, `skippedRows` malformed-row evidence inside the
 window, and `usageSummary` the `summarizeBusHops` token projection over
 the returned rows only (null on a verified-missing log); a verified-absent
@@ -6386,7 +6445,13 @@ field optional and absent rather than guessed; `busDeadLetterReason(report)`
 classifies it into the closed `exhausted`/`expired`/`no-route`/`other` set
 `agents bus status` tallies; `busDeadLetterSummary`/`busDeadLetterContainsText`
 compose the scrubbed one-line display text and the `--contains` haystack —
-descriptive facts only, never routing labels or wire ids. `work mine`'s
+descriptive facts only, never routing labels or wire ids;
+`busDeadLetterBodySummary(body)` answers the same fact line for a raw
+letter body or null when the body carries no report, and `busBodySummary`
+calls it ahead of the protocol-kind fallback so every shared bus read —
+`comms bus read`, `fleet bus-follow`, `agents bus show`/`thread` — renders
+a letter's recorded facts instead of the generic `protocol status` its
+envelope kind lends. `work mine`'s
 deadLetters section and `agents bus dead-letters` both read through it.
 
 `src/core/agents/bus-dead-letters.ts`: `readBusDeadLetters(options?)` is the

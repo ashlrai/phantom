@@ -23,7 +23,7 @@ import { handleForumTool } from '../core/fleet/forum/mcp.js';
 import { FORUM_CHANNELS, FORUM_KINDS } from '../core/fleet/forum/types.js';
 
 const USAGE = `phm forum channels [--json]
-phm forum read [--channel <${FORUM_CHANNELS.map((c) => c.id).join('|')}>] [--thread <id>] [--limit <1-100>] [--mentions <agent-id>] [--kind <${FORUM_KINDS.join('|')}>] [--author <id>] [--json]
+phm forum read [--channel <${FORUM_CHANNELS.map((c) => c.id).join('|')}>] [--thread <id>] [--limit <1-100>] [--mentions <agent-id>] [--kind <${FORUM_KINDS.join('|')}>] [--author <id>] [--since <15m|2h|1d|ISO|epoch>] [--before <15m|2h|1d|ISO|epoch>] [--contains <text>] [--json]
 phm forum commitments [--done --id <post-id> --author <agent-id>] [--json]
 phm forum post|reply --author <agent-id> --channel <${FORUM_CHANNELS.map((c) => c.id).join('|')}> --kind <${FORUM_KINDS.join('|')}> --body <text> [--thread <id>] [--parent <id>] [--title <text>] [--payload <json>] [--client-id <id>] [--signature <hex>] [--json]
 phm forum invite --member <human-id> [--json]
@@ -34,7 +34,7 @@ phm forum tick [--metrics <json>] [--json]`;
 
 /** Flags that take a value, per verb. Anything else is a usage error. */
 const VALUE_FLAGS: Record<string, ReadonlySet<string>> = {
-  read: new Set(['--channel', '--thread', '--limit', '--mentions', '--kind', '--author']),
+  read: new Set(['--channel', '--thread', '--limit', '--mentions', '--kind', '--author', '--since', '--before', '--contains']),
   commitments: new Set(['--id', '--author']),
   post: new Set(['--author', '--channel', '--kind', '--body', '--thread', '--parent', '--title', '--payload', '--client-id', '--signature']),
   reply: new Set(['--author', '--channel', '--kind', '--body', '--thread', '--parent', '--title', '--payload', '--client-id', '--signature']),
@@ -104,6 +104,9 @@ export async function cmdForum(args: string[]): Promise<number> {
         if (flags.has('--mentions')) call.mentions = flags.get('--mentions');
         if (flags.has('--kind')) call.kind = flags.get('--kind');
         if (flags.has('--author')) call.author = flags.get('--author');
+        if (flags.has('--since')) call.since = flags.get('--since');
+        if (flags.has('--before')) call.before = flags.get('--before');
+        if (flags.has('--contains')) call.contains = flags.get('--contains');
         break;
       }
       case 'commitments': {

@@ -28,7 +28,9 @@ mistyped scope is worth catching here. Save the `nodeId` and
 `<nodeId>` and `1`). The output's `next` field prints the keep-alive
 `beat --watch` command — the only beat form that keeps this session live —
 and adds `--probe-auth` when `gh` was advertised, so GitHub jobs can actually
-route to this node once `gh auth login` has run here.
+route to this node once `gh auth login` has run here. Its `guide` field
+names this walkthrough (`docs/add-a-computer.md`), the same pointer text
+mode prints, so a scripted `--json` join lands back on this page.
 
 To join and stay live in one step, add `--watch` to the join itself:
 `phm node join --owner acme --caps build,gh --watch` prints the join answer —
@@ -151,7 +153,13 @@ so advertised caps with nothing listening read `down` at join rather than as
 verified capacity; and an enabled file whose plan backs off (memory pressure,
 no fitting model, non-Mac) is `state:"held"` carrying the plan's reason.
 `phm node lanes` prints the same parse error and held reasons, and `--init`
-never overwrites an existing file. See
+never overwrites an existing file. It also reports this machine's joined
+nodes whose advertised local caps no longer match the plan — caps are set at
+join time, so enabling `local-lanes.json` after joining (or disabling it
+after) needs a `phm node leave` + `phm node join` refresh, which the command
+names as copy-paste commands — and, when the plan produces caps but no live
+node record exists (a first run, or nodes that all expired), the `phm node
+join` that would carry them (`joins` under `--json`). See
 [OMLX-SMALL-MACS.md](OMLX-SMALL-MACS.md).
 
 ## Verify and stay live
@@ -311,7 +319,9 @@ Every command above runs on this computer: the standalone registry is local,
 so producer and node are the same machine and a job enqueued elsewhere never
 reaches this node. To share one queue across computers you control — or to
 join a team's pool — set up the SSH pool: [NODES.md](NODES.md) covers the
-design and [AGENT-NETWORK.md](AGENT-NETWORK.md) the join commands.
+design and [AGENT-NETWORK.md](AGENT-NETWORK.md) the join commands. For shared
+*public* work — jobs any outside machine could take — the path is the
+planned contributor fleet below (`phm node contributor`), not the pool.
 
 ## Send a job with real work
 
@@ -426,5 +436,10 @@ The current router uses a private local state directory shared by processes on
 one host; joining does not connect separate computers over a network. The
 `join` reply says the same — `"registry":"local"` in `--json` and a plain-words
 line in text — so a first-time node never mistakes this for a shared fleet.
+It also names the planned public enrollment under `contributorFleet` in
+`--json` (`phm node contributor`, broker `not-deployed`) and in a plain-words
+line — the honest answer for a machine that wants shared work beyond the SSH
+pool's computers-you-control scope (see
+[The open contributor fleet](#the-open-contributor-fleet-planned) above).
 See the [node router guide](NODE-ROUTER.md) for routing, leases, and this
 limit.

@@ -714,23 +714,34 @@ the member the observation names is always the sender's own
 `agent:<handle>` label — never a caller-chosen member, so a heartbeat can
 only speak for its author. `--state` is required and takes `online` or
 `offline`; the row deduplicates on `--id` like every bus post and never
-wakes. `phm agents bus channel presence <name> [--topic <t>]` is the
-matching read — the unified-surface counterpart of `comms bus group
-presence <room> <topic>` the transcript's own docs pointed at: it folds
+wakes. `phm agents bus channel presence <name> [--topic <t>] [--member
+<agent>]` is the matching read — the unified-surface counterpart of
+`comms bus group presence <room> <topic> [--member <label>]` the
+transcript's own docs pointed at: it folds
 every live heartbeat under `group:<name>:*` (or the one `--topic`) with
 the same rules `groupPresence` applies — latest heartbeat per (topic,
 member) wins, `offline` removes the member until a later `online`,
 observations whose published TTL exceeds the five-minute window and ones
 already expired never count, malformed addresses and member
 labels outside the member grammar never count — and reports each topic's
-online members with the resolved handle beside the raw label. The fold
+online members with the resolved handle beside the raw label. `--member`
+narrows the snapshot to one agent ref — a handle, `agent:<handle>`,
+stable id or alias resolved through the same identity-label rule
+`channel read`'s sender filters apply, an unresolvable ref keeping
+exact-label matching — so "is seat X online in this room, and on which
+topics" is one filtered read: each topic's member list keeps only the
+labels the ref matches and a topic left with none drops out, never an
+empty roster that would read as "nobody is online here". The fold
 reads the same tolerant whole-store scan `groupPresence` uses — one frozen
 clock, `asOf` stamped on the page and `skipped` counting any damaged
 retained row the scan bypassed, so a partial snapshot never passes as
 complete. Reading needs no identity and no membership (membership gates
 posting only); an unknown channel is `unknown-channel`, an unreadable
 registry or store is reported — never an empty snapshot passed off as
-"nobody is here".
+"nobody is here". `comms bus group presence --member` resolves its label
+through the same identity-label rule on the room read's own page walk, so
+a room that is not a registered channel answers "is this member online"
+with the same filter the channel read applies.
 Presence stays what it always was: an untrusted, expiring observation —
 never proof of identity, membership or authority.
 
@@ -1241,7 +1252,9 @@ to that exact topic component — the same raw-label room/topic match
 decided on the routing label with no registry dependence and validated
 by the strict channel-name grammar — while `--id` keeps only the hop
 whose message id is strictly equal, never a substring. `matched` counts every
-hop the bounded tail accepted before the page slice and `truncated`
+hop the bounded tail accepted before the page slice, `omitted` the matched
+hops beyond the shown `--limit` page — `matched = returnedHops + omitted` on
+every read, the same pair `fleet bus-hops` reports — and `truncated`
 reports the honest cut — older bytes or further matches beyond the
 window or the `--limit` page — so a capped list is never passed off as
 the whole log; `usageSummary` totals the returned rows' token counts
@@ -3046,7 +3059,16 @@ exchange pairwise, `channel`/`topic` on the
 original recipient's room address, `bodyKind`, `priority`, `since`/`before`,
 `contains` and `limit` — under server-owned roots, where `fleet_bus_status`
 reports only the pending count by reason and `fleet_comms_inbox` keeps
-letters inside its capped mixed page. The read filters on the letter envelope and the report's kept
+letters inside its capped mixed page. On every shared bus read that lists
+or follows the raw store — `phm comms bus read`, `fleet bus-follow`,
+`agents bus show`/`thread` — a letter's body summarizes its own recorded
+facts (`dead letter <reason> · N attempts · kind <original kind> ·
+payload dropped` when recorded, `dead letter` when the report fields are
+all absent) instead of the generic `protocol status` its envelope kind
+lends, and those reads' `--contains` matches the same fact line — never
+the original parties or envelope id, which keep their own fields and
+filters, so a contains hit always agrees with what `--from`/`--to`/`--id`
+decide. The read filters on the letter envelope and the report's kept
 evidence — `--since`/`--before`, `--contains`, `--priority`, `--id`,
 `--reason`, the `--from`/`--exclude-from`/`--to` sender and recipient
 matchers, `--with` keeping only the two-way exchange the `--to` agent and

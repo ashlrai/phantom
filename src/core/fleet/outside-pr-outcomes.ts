@@ -11,16 +11,23 @@
  * standing revert set (improve/revert-ledger.ts) so a merged-then-reverted
  * community change is visible evidence instead of silence.
  *
- * Honesty rules: gh exposes only the PR author login and head branch —
- * it never records which agent or model produced the change. `agent` is
- * therefore convention attribution only: the head branch's first path
- * segment against the agent products' own branch namespaces
- * (`devin/…`, `cursor/…-hash`, `claude/…`, `copilot/…`), then a known
- * agent-bot author login (`devin-ai-integration[bot]`, …). A match is
- * recorded evidence the change came through that tool's convention —
- * never a claim about which model or runtime produced the diff — and
- * anything unmatched stays null, an honest unknown rather than a guess.
- * `model` is always null: no gh field records it. Each row also carries
+ * Honesty rules: gh exposes only the PR author login, head branch and
+ * body — it never records which agent or model produced the change.
+ * `agent` is therefore recorded-evidence attribution in precedence
+ * order: first the head branch's first path segment against the agent
+ * products' own branch namespaces (`devin/…`, `cursor/…-hash`,
+ * `claude/…`, `copilot/…`), then a known agent-bot author login
+ * (`devin-ai-integration[bot]`, …); when neither convention matches,
+ * the PR body's own "Agent used:" declaration (the PR template's
+ * optional line, read through the same bounded per-PR `gh pr view`
+ * pass that fetches the check rollup — bodies stay out of the light
+ * `pr list` read) is matched against a curated product table. A match
+ * is recorded evidence the change came through that tool's convention
+ * or declaration — never a claim about which model or runtime produced
+ * the diff — and anything unmatched stays null, an honest unknown
+ * rather than a guess: an unrecognized declaration, several distinct
+ * declared products, or no declaration at all all read null. `model`
+ * is always null: no gh field records it. Each row also carries
  * the merge's own timestamps and review evidence — `createdAt` (PR open
  * time, so open→merge latency is computable) and `reviews` (gh's
  * `latestReviews` count plus its computed `reviewDecision`, the same
@@ -31,7 +38,10 @@
  * `gh pr view --json statusCheckRollup` pass (the light `pr list`
  * fields stay light — rollup data is ~10 KB per PR and would swamp the
  * merged-list read); null when gh returned no parseable rollup, an
- * honest unknown distinct from a real empty-rollup 'none'. `diff`
+ * honest unknown distinct from a real empty-rollup 'none'. The same
+ * bounded pass asks for `body` only on PRs the branch/login convention
+ * left unattributed, so the declared "Agent used:" line can fill the
+ * silent bucket without taxing attributed rows. `diff`
  * carries gh's recorded merge size — `additions`, `deletions` and
  * `changedFiles`, three fields of the same merged-list read so they
  * cost no extra gh calls and are frozen at merge — or null when any of
@@ -83,13 +93,16 @@ const MERGED_PR_FIELDS = 'number,title,author,mergedAt,headRefName,createdAt,lat
  * state, so the two scans never see the same PR).
  */
 const CLOSED_PR_FIELDS = 'number,title,author,closedAt,headRefName,createdAt,latestReviews,reviewDecision,additions,deletions,changedFiles';
-/** The `gh pr view --json` field the bounded per-PR CI read asks for. */
+/** The `gh pr view --json` field the bounded per-PR CI read always asks for. */
 const CI_PR_FIELDS = 'statusCheckRollup';
+/** The extra `gh pr view --json` field requested only when the declared-agent line is needed. */
+const BODY_PR_FIELD = 'body';
 /**
- * Global per-pass bound on `gh pr view` CI reads across every repo —
- * surviving outside merges are rare, but a wide window on a busy repo
- * must not turn one outcomes read into a call storm. PRs past the cap
- * keep `ci: null`, an honest unknown, never a guessed verdict.
+ * Global per-pass bound on `gh pr view` evidence reads across every
+ * repo — surviving outside merges are rare, but a wide window on a
+ * busy repo must not turn one outcomes read into a call storm. PRs
+ * past the cap keep `ci: null` and convention-only attribution, the
+ * honest unknowns, never guessed verdicts.
  */
 const MAX_CI_READS = 120;
 
@@ -183,6 +196,144 @@ export function outsidePrAgentAttribution(head: string, author: string | null): 
   }
 }
 
+/**
+ * The PR template's optional declaration line — `Agent used: <product>`
+ * (.github/PULL_REQUEST_TEMPLATE.md). Case-insensitive, tolerant of
+ * markdown emphasis around the label, and matched anywhere in the body
+ * because agents append their own summary sections beside the template.
+ * The template's `## Agent used (optional)` heading never matches: it
+ * carries no colon after "used". `(.*)` stops at the newline, so each
+ * match is one declaration line's remainder.
+ */
+const AGENT_USED_LINE = /agent used[ \t]*:[ \t]*(.*)/gi;
+
+/**
+ * Curated alias → slug table for the declared "Agent used:" text,
+ * keyed on normalized lowercase tokens (parenthesized asides stripped,
+ * non-alphanumerics collapsed to single spaces). The slug set mirrors
+ * AGENT_BRANCH_PREFIXES so a product attributes identically however it
+ * was recorded, plus 'local-model' for the template's "local model"
+ * example — an honest bucket for declared local inference, never a
+ * model claim. Runtime-only names (ollama, lm studio) stay out: they
+ * name where a model ran, not which agent product wrote the change.
+ */
+const DECLARED_AGENT_ALIASES: Readonly<Record<string, string>> = {
+  'devin': 'devin', 'devin ai': 'devin', 'devinai': 'devin', 'devin cloud': 'devin',
+  'claude': 'claude', 'claude code': 'claude',
+  'codex': 'codex', 'openai codex': 'codex', 'chatgpt codex': 'codex', 'codex cli': 'codex',
+  'cursor': 'cursor', 'cursor ide': 'cursor', 'cursor agent': 'cursor',
+  'copilot': 'copilot', 'github copilot': 'copilot', 'copilot swe': 'copilot',
+  'gemini': 'gemini', 'gemini cli': 'gemini',
+  'grok': 'grok', 'grok cli': 'grok',
+  'aider': 'aider',
+  'windsurf': 'windsurf',
+  'jules': 'jules',
+  'droid': 'droid', 'factory droid': 'droid',
+  'augment': 'augment', 'augment code': 'augment',
+  'opencode': 'opencode',
+  'amp': 'amp',
+  'goose': 'goose', 'block goose': 'goose',
+  'crush': 'crush',
+  'kimi': 'kimi',
+  'qwen': 'qwen', 'qwen code': 'qwen',
+  'junie': 'junie',
+  'kiro': 'kiro',
+  'cline': 'cline',
+  'trae': 'trae',
+  'dependabot': 'dependabot',
+  'renovate': 'renovate',
+  'local model': 'local-model', 'local llm': 'local-model', 'local ai': 'local-model',
+};
+
+/**
+ * Lowercase token normalization for declared text: parenthesized
+ * asides are dropped first — "local model (qwen3)" declares the local
+ * bucket, and the model name inside the parens is exactly the runtime
+ * detail `model` stays null on — then every non-alphanumeric run
+ * collapses to one space so "Claude-Code" and "claude code" match the
+ * same alias.
+ */
+function normalizeDeclaredAgentText(raw: string): string {
+  return raw
+    .toLowerCase()
+    .replace(/\([^)]*\)/g, ' ')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+/**
+ * Every product slug a normalized declaration names, or the empty set.
+ * Aliases match as contiguous token sequences — 'devin' inside 'devin
+ * cloud' and 'devin cloud' itself both resolve to 'devin', while
+ * 'opencode' never fires inside 'open source' and 'qwen' never inside
+ * 'qwen3'. One declaration naming two different products yields both
+ * slugs; the caller decides whether that is still a clean attribution.
+ */
+function declaredAgentSlugs(normalized: string): Set<string> {
+  const slugs = new Set<string>();
+  if (normalized === '') return slugs;
+  const tokens = normalized.split(' ');
+  for (const [alias, slug] of Object.entries(DECLARED_AGENT_ALIASES)) {
+    const aliasTokens = alias.split(' ');
+    if (aliasTokens.length > tokens.length) continue;
+    for (let i = 0; i + aliasTokens.length <= tokens.length; i++) {
+      let hit = true;
+      for (let j = 0; j < aliasTokens.length; j++) {
+        if (tokens[i + j] !== aliasTokens[j]) { hit = false; break; }
+      }
+      if (hit) { slugs.add(slug); break; }
+    }
+  }
+  return slugs;
+}
+
+/**
+ * The agent product a PR body declares through its "Agent used:" line,
+ * or null. All declaration lines in the body contribute their matched
+ * slugs; exactly one distinct slug is a clean recorded attribution —
+ * 'devin' from "Agent used: Devin (SWE-2)" or from the template line
+ * repeated beside an agent-appended summary. Zero slugs (no line, an
+ * empty line, or text naming no known product) and two or more
+ * ("Devin and Cursor", or two lines naming different products) are
+ * honest unknowns, never a guess at which one produced the change.
+ * Pure; never throws.
+ */
+export function declaredOutsidePrAgent(body: unknown): string | null {
+  try {
+    if (typeof body !== 'string' || body.length === 0) return null;
+    const slugs = new Set<string>();
+    for (const match of body.matchAll(AGENT_USED_LINE)) {
+      for (const slug of declaredAgentSlugs(normalizeDeclaredAgentText(match[1] ?? ''))) {
+        slugs.add(slug);
+      }
+    }
+    return slugs.size === 1 ? [...slugs][0]! : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Resolve a user-facing agent filter value to the recorded slug the
+ * agents rollup reports: product names and spellings go through the same
+ * declared-agent alias table the body's "Agent used:" line uses ('Claude
+ * Code' → 'claude', 'local model' and 'local-model' → 'local-model'), and
+ * the literal 'unattributed' selects the null bucket. Returns the slug,
+ * null for the unattributed bucket, or undefined when the value names no
+ * single known product — the CLI turns that into a usage error rather
+ * than silently matching nothing. Pure; never throws.
+ */
+export function outsidePrAgentFilterSlug(value: string): string | null | undefined {
+  try {
+    const normalized = value.trim().toLowerCase();
+    if (normalized === 'unattributed') return null;
+    const slugs = declaredAgentSlugs(normalizeDeclaredAgentText(normalized));
+    return slugs.size === 1 ? [...slugs][0]! : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export type OutsidePrRevertVerdict = 'yes' | 'no' | 'unknown';
 
 /** GitHub's computed review decision on a merged PR (same vocabulary cloud/tracker.ts validates). */
@@ -237,7 +388,7 @@ export interface OutsidePrOutcomeV1 {
   ci: OutsidePrCiVerdict | null;
   /** gh's recorded diff size for the merge; null when any of the three fields was missing or malformed. */
   diff: OutsidePrDiffEvidence | null;
-  /** Agent product attributed by recorded branch/login convention; null = no known convention matched. */
+  /** Agent product attributed by recorded evidence — branch/login convention first, else the body's declared "Agent used:" product; null = nothing recorded matched. */
   agent: string | null;
   /** gh never records which model produced a change — always null. */
   model: null;
@@ -261,7 +412,7 @@ export interface OutsidePrAuthorOutcomeV1 {
    * agents (fleet data: the operator's own account authors `devin/`,
    * `cursor/` and human branches alike), so a login alone cannot
    * attribute — the per-PR `agent` field and the `agents` rollup carry
-   * the convention attribution instead.
+   * the recorded attribution instead.
    */
   agent: null; model: null;
   prs: number;
@@ -280,8 +431,9 @@ export interface OutsidePrAuthorOutcomeV1 {
 
 export interface OutsidePrAgentOutcomeV1 {
   /**
-   * Agent product the recorded branch/login convention attributes the
-   * PRs to; null is the unattributed bucket — no known convention
+   * Agent product the recorded attribution (branch/login convention,
+   * else the body's declared "Agent used:" line) attributes the PRs
+   * to; null is the unattributed bucket — no recorded evidence
    * matched, an honest unknown rather than a guess.
    */
   agent: string | null;
@@ -311,12 +463,38 @@ export interface OutsidePrOutcomesV1 {
   authors: OutsidePrAuthorOutcomeV1[];
   /** Per attributed-agent rollup — the community-seat outcome evidence. */
   agents: OutsidePrAgentOutcomeV1[];
+  /**
+   * The active row filters, echoed so a --json reader never has to infer
+   * scope from the request: `author` is the gh login (lowercased), `agent`
+   * the recorded slug — `agent: null` means unattributed-only. A key is
+   * absent when that filter is off; the object itself is absent when the
+   * read was unfiltered.
+   */
+  filter?: { author?: string; agent?: string | null };
 }
 
 export interface ListOutsidePrOutcomesOptions extends FleetRepoDiscoveryOptions {
   gh?: OutsidePrsGhRunner;
   /** Outcome window in days (default 30, clamped to 1..365). */
   days?: number;
+  /**
+   * gh author login filter, matched case-insensitively. Rows by other
+   * logins — and ghost-author rows, which carry no login to match — drop
+   * before the bounded per-PR evidence reads, so a filtered read never
+   * pays `gh pr view` calls for work it will not report.
+   */
+  author?: string;
+  /**
+   * Recorded-agent filter: a product slug or spelling the declared-agent
+   * alias table resolves (devin, 'Claude Code' → claude, 'local model' →
+   * local-model, …), 'unattributed', or null — the last two keep only
+   * rows with no recorded agent (`agent: null`). Applied after the
+   * evidence pass — the declared "Agent used:" fill decides final
+   * attribution — so the per-author and per-agent rollups always tally
+   * the filtered set. Undefined keeps every row; a spelling that resolves
+   * to no known product matches literally and honestly reports empty.
+   */
+  agent?: string | null;
   /** gh --limit per repo (default 100, capped at MAX_MERGED_PER_REPO). */
   limit?: number;
   /** Revert-outcomes ledger path. Default: the improve/revert-outcomes.jsonl under ashlr home. */
@@ -424,11 +602,27 @@ function parseDiffEvidence(raw: Record<string, unknown>): OutsidePrDiffEvidence 
   return { additions, deletions, changedFiles };
 }
 
-/** One bounded `gh pr view --json statusCheckRollup` read; null on any gh/parse failure. */
-async function readPrCi(gh: OutsidePrsGhRunner, cwd: string, repo: string, number: number): Promise<OutsidePrCiVerdict | null> {
-  const raw = safeJson(await gh(cwd, ['pr', 'view', String(number), '--repo', repo, '--json', CI_PR_FIELDS]));
-  if (!isRecord(raw)) return null;
-  return parseCheckRollupCi(raw['statusCheckRollup']);
+/**
+ * One bounded `gh pr view` evidence read per surviving outside PR:
+ * the check-rollup verdict always, plus the body's declared "Agent
+ * used:" product when `wantDeclaredAgent` is set (the caller sets it
+ * only for PRs the branch/login convention left unattributed — a
+ * convention match keeps precedence and never pays for the body).
+ * `body` stays out of the `pr list` read either way: bodies are
+ * unbounded text and would swamp the merged/closed list payload.
+ * Null fields on any gh/parse failure; declaredAgent null when no
+ * clean single-product declaration was recorded.
+ */
+async function readPrEvidence(
+  gh: OutsidePrsGhRunner, cwd: string, repo: string, number: number, wantDeclaredAgent: boolean,
+): Promise<{ ci: OutsidePrCiVerdict | null; declaredAgent: string | null }> {
+  const fields = wantDeclaredAgent ? `${CI_PR_FIELDS},${BODY_PR_FIELD}` : CI_PR_FIELDS;
+  const raw = safeJson(await gh(cwd, ['pr', 'view', String(number), '--repo', repo, '--json', fields]));
+  if (!isRecord(raw)) return { ci: null, declaredAgent: null };
+  return {
+    ci: parseCheckRollupCi(raw['statusCheckRollup']),
+    declaredAgent: wantDeclaredAgent ? declaredOutsidePrAgent(raw['body']) : null,
+  };
 }
 
 /** Parse `gh pr list --state merged --json <MERGED_PR_FIELDS>`; malformed entries are dropped. */
@@ -475,6 +669,25 @@ async function computeOutsidePrOutcomes(opts: ListOutsidePrOutcomesOptions): Pro
   const days = Math.min(MAX_WINDOW_DAYS, Math.max(1, Math.floor(opts.days ?? DEFAULT_WINDOW_DAYS) || DEFAULT_WINDOW_DAYS));
   const sinceMs = generatedAt.getTime() - days * 86_400_000;
   const limit = Math.min(MAX_MERGED_PER_REPO, Math.max(1, Math.floor(opts.limit ?? 100) || 100));
+  const authorFilter = typeof opts.author === 'string' ? opts.author.trim().toLowerCase() : '';
+  const authorWanted = authorFilter === '' ? null : authorFilter;
+  // Agent filter: undefined = no filter; null = unattributed rows only;
+  // a slug = that product only. Friendly spellings resolve through the
+  // same alias table the "Agent used:" line uses; 'unattributed' maps to
+  // the null bucket; an unresolvable spelling stays literal — it can only
+  // match a same-spelled slug (none today) and honestly reports empty.
+  let agentWanted: string | null | undefined;
+  if (opts.agent === undefined) agentWanted = undefined;
+  else if (opts.agent === null) agentWanted = null;
+  else {
+    const raw = typeof opts.agent === 'string' ? opts.agent.trim().toLowerCase() : '';
+    if (raw === '') agentWanted = undefined;
+    else if (raw === 'unattributed') agentWanted = null;
+    else {
+      const resolved = outsidePrAgentFilterSlug(raw);
+      agentWanted = resolved === undefined ? raw : resolved;
+    }
+  }
   const workspaceDir = opts.workspaceDir ?? process.cwd();
   const result: OutsidePrOutcomesV1 = {
     v: 1, generatedAt: generatedAt.toISOString(), sourceState: 'healthy',
@@ -510,46 +723,74 @@ async function computeOutsidePrOutcomes(opts: ListOutsidePrOutcomesOptions): Pro
     const outside = rows.filter(
       (pr) => !pr.head.startsWith(FLEET_BRANCH_PREFIX) && !FLEET_BOT_LOGINS.has((pr.author ?? '').toLowerCase()));
     const prs: OutsidePrOutcomeV1[] = outside
-      .filter((pr) => Date.parse(pr.mergedAt) >= sinceMs)
+      .filter((pr) => Date.parse(pr.mergedAt) >= sinceMs
+        && (authorWanted === null || (pr.author ?? '').toLowerCase() === authorWanted))
       .sort((a, b) => Date.parse(b.mergedAt) - Date.parse(a.mergedAt) || b.number - a.number)
       .map((pr) => {
         const reverted: OutsidePrRevertVerdict = !revertKnown ? 'unknown' : revertedKeys.has(prKey(repo, pr.number)) ? 'yes' : 'no';
-        const agent = outsidePrAgentAttribution(pr.head, pr.author);
-        const cell = authorCounts.get(pr.author) ?? { prs: 0, reverted: 0, kept: 0, unknown: 0 };
-        cell.prs += 1;
-        if (reverted === 'yes') cell.reverted += 1;
-        else if (reverted === 'unknown') cell.unknown += 1;
-        else cell.kept += 1;
-        authorCounts.set(pr.author, cell);
-        const agentCell = agentCounts.get(agent) ?? { prs: 0, reverted: 0, kept: 0, unknown: 0 };
-        agentCell.prs += 1;
-        if (reverted === 'yes') agentCell.reverted += 1;
-        else if (reverted === 'unknown') agentCell.unknown += 1;
-        else agentCell.kept += 1;
-        agentCounts.set(agent, agentCell);
         return {
           repo, number: pr.number, title: pr.title, author: pr.author, head: pr.head, mergedAt: pr.mergedAt,
-          createdAt: pr.createdAt, reviews: pr.reviews, ci: null, diff: pr.diff, agent, model: null, reverted,
+          createdAt: pr.createdAt, reviews: pr.reviews, ci: null, diff: pr.diff,
+          agent: outsidePrAgentAttribution(pr.head, pr.author), model: null, reverted,
         };
       });
     return { repo, state: 'healthy' as const, listed: rows.length, hitLimit: rows.length >= limit, prs };
   });
   if (result.repos.some((repo) => repo.state === 'degraded')) degrade();
 
-  // Bounded per-PR CI evidence: one `gh pr view` per surviving outside
-  // merge, capped globally at MAX_CI_READS so a wide window cannot turn
-  // the read into a call storm. PRs past the cap keep ci:null — the
-  // honest unknown — and a failed read degrades nothing: CI evidence is
-  // additive, never a reason to mark the repo read unhealthy.
-  const ciTargets: Array<{ cwd: string; repo: string; pr: OutsidePrOutcomeV1 }> = [];
+  // Bounded per-PR evidence reads: one `gh pr view` per surviving
+  // outside merge, capped globally at MAX_CI_READS so a wide window
+  // cannot turn the read into a call storm. Each read fetches the CI
+  // rollup and — only for PRs the branch/login convention left
+  // unattributed — the body, whose declared "Agent used:" line fills
+  // the silent bucket (a convention match keeps precedence and never
+  // pays for the body). PRs past the cap keep ci:null and
+  // convention-only attribution — the honest unknowns — and a failed
+  // read degrades nothing: this evidence is additive, never a reason
+  // to mark the repo read unhealthy.
+  const evidenceTargets: Array<{ cwd: string; repo: string; pr: OutsidePrOutcomeV1; wantDeclaredAgent: boolean }> = [];
   for (const repoRow of result.repos) {
     const cwd = discovery.repoCwds.get(repoRow.repo);
     if (cwd === undefined) continue;
-    for (const pr of repoRow.prs) ciTargets.push({ cwd, repo: repoRow.repo, pr });
+    for (const pr of repoRow.prs) {
+      evidenceTargets.push({ cwd, repo: repoRow.repo, pr, wantDeclaredAgent: pr.agent === null });
+    }
   }
-  await mapConcurrent(ciTargets.slice(0, MAX_CI_READS), 6, async (target) => {
-    target.pr.ci = await readPrCi(gh, target.cwd, target.repo, target.pr.number);
+  await mapConcurrent(evidenceTargets.slice(0, MAX_CI_READS), 6, async (target) => {
+    const evidence = await readPrEvidence(gh, target.cwd, target.repo, target.pr.number, target.wantDeclaredAgent);
+    target.pr.ci = evidence.ci;
+    if (target.pr.agent === null) target.pr.agent = evidence.declaredAgent;
   });
+
+  // The agent filter resolves only now: a declared "Agent used:" fill can
+  // still move a convention-silent row into the wanted bucket, so filtering
+  // before the evidence pass would drop true matches. `null` keeps only
+  // unattributed rows; a slug keeps only that product.
+  if (agentWanted !== undefined) {
+    for (const repoRow of result.repos) {
+      repoRow.prs = repoRow.prs.filter((pr) => agentWanted === null ? pr.agent === null : pr.agent === agentWanted);
+    }
+  }
+
+  // Author/agent rollups tally the FINAL per-PR rows — after the
+  // evidence pass, so a declared-agent fill lands in the right agent
+  // bucket rather than the unattributed one.
+  for (const repoRow of result.repos) {
+    for (const pr of repoRow.prs) {
+      const cell = authorCounts.get(pr.author) ?? { prs: 0, reverted: 0, kept: 0, unknown: 0 };
+      cell.prs += 1;
+      if (pr.reverted === 'yes') cell.reverted += 1;
+      else if (pr.reverted === 'unknown') cell.unknown += 1;
+      else cell.kept += 1;
+      authorCounts.set(pr.author, cell);
+      const agentCell = agentCounts.get(pr.agent) ?? { prs: 0, reverted: 0, kept: 0, unknown: 0 };
+      agentCell.prs += 1;
+      if (pr.reverted === 'yes') agentCell.reverted += 1;
+      else if (pr.reverted === 'unknown') agentCell.unknown += 1;
+      else agentCell.kept += 1;
+      agentCounts.set(pr.agent, agentCell);
+    }
+  }
 
   result.authors = [...authorCounts.entries()]
     .map(([author, c]) => ({ author, agent: null, model: null, prs: c.prs, reverted: c.reverted, kept: c.kept, unknown: c.unknown }))
@@ -557,6 +798,10 @@ async function computeOutsidePrOutcomes(opts: ListOutsidePrOutcomesOptions): Pro
   result.agents = [...agentCounts.entries()]
     .map(([agent, c]) => ({ agent, model: null, prs: c.prs, reverted: c.reverted, kept: c.kept, unknown: c.unknown }))
     .sort((a, b) => b.prs - a.prs || (a.agent ?? '').localeCompare(b.agent ?? ''));
+  const filter: { author?: string; agent?: string | null } = {};
+  if (authorWanted !== null) filter.author = scrubSecrets(authorWanted);
+  if (agentWanted !== undefined) filter.agent = agentWanted;
+  if (Object.keys(filter).length > 0) result.filter = filter;
   return result;
 }
 
@@ -568,7 +813,8 @@ export function listOutsidePrOutcomes(opts: ListOutsidePrOutcomesOptions = {}): 
 /**
  * One outside PR closed without merging inside the window. Same evidence
  * fields the merged rows carry — open/close timestamps, gh's review
- * evidence, the bounded check-rollup verdict and recorded diff size —
+ * evidence, the bounded check-rollup verdict, recorded diff size and
+ * recorded agent attribution —
  * minus the merge-only fields (mergedAt, reverted): a PR that never
  * landed has no merge stamp and nothing to revert. `closedAt` is gh's
  * recorded close time; gh never records WHO closed the PR or why, so a
@@ -588,7 +834,7 @@ export interface OutsidePrClosureV1 {
   ci: OutsidePrCiVerdict | null;
   /** gh's recorded diff size; null when any of the three fields was missing or malformed. */
   diff: OutsidePrDiffEvidence | null;
-  /** Agent product attributed by recorded branch/login convention; null = no known convention matched. */
+  /** Agent product attributed by recorded evidence — branch/login convention first, else the body's declared "Agent used:" product; null = nothing recorded matched. */
   agent: string | null;
   /** gh never records which model produced a change — always null. */
   model: null;
@@ -646,7 +892,7 @@ function parseClosedList(parsed: unknown): RawClosedPr[] {
  * contribution that never landed leaves no merge, no revert and no
  * jobs-ledger row, so a repo whose outside PRs keep being closed
  * unmerged was invisible to every consumer. Same repo set, outside
- * filter, attribution convention and bounded per-PR CI read as the
+ * filter, recorded attribution and bounded per-PR evidence read as the
  * merged pass; never throws and emits no path, URL, token or hostname.
  */
 async function computeOutsidePrClosures(opts: ListOutsidePrClosuresOptions): Promise<OutsidePrClosuresV1> {
@@ -694,17 +940,23 @@ async function computeOutsidePrClosures(opts: ListOutsidePrClosuresOptions): Pro
   });
   if (result.repos.some((repo) => repo.state === 'degraded')) degrade();
 
-  // Bounded per-PR CI evidence, the same cap the merged pass applies —
-  // a closed PR's head-check verdict at close is the same rollup read;
-  // PRs past the cap keep ci:null, the honest unknown.
-  const ciTargets: Array<{ cwd: string; repo: string; pr: OutsidePrClosureV1 }> = [];
+  // Bounded per-PR evidence reads, the same cap and fields the merged
+  // pass applies — a closed PR's head-check verdict at close is the
+  // same rollup read, and an unattributed closure's body can carry the
+  // same declared "Agent used:" line. PRs past the cap keep ci:null
+  // and convention-only attribution, the honest unknowns.
+  const evidenceTargets: Array<{ cwd: string; repo: string; pr: OutsidePrClosureV1; wantDeclaredAgent: boolean }> = [];
   for (const repoRow of result.repos) {
     const cwd = discovery.repoCwds.get(repoRow.repo);
     if (cwd === undefined) continue;
-    for (const pr of repoRow.prs) ciTargets.push({ cwd, repo: repoRow.repo, pr });
+    for (const pr of repoRow.prs) {
+      evidenceTargets.push({ cwd, repo: repoRow.repo, pr, wantDeclaredAgent: pr.agent === null });
+    }
   }
-  await mapConcurrent(ciTargets.slice(0, MAX_CI_READS), 6, async (target) => {
-    target.pr.ci = await readPrCi(gh, target.cwd, target.repo, target.pr.number);
+  await mapConcurrent(evidenceTargets.slice(0, MAX_CI_READS), 6, async (target) => {
+    const evidence = await readPrEvidence(gh, target.cwd, target.repo, target.pr.number, target.wantDeclaredAgent);
+    target.pr.ci = evidence.ci;
+    if (target.pr.agent === null) target.pr.agent = evidence.declaredAgent;
   });
   return result;
 }

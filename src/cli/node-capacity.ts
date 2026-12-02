@@ -226,10 +226,21 @@ export async function cmdNodeRoute(args: string[]): Promise<number> {
     const runnable = fleetRunnable(docs, nowMs);
     if (json) {
       console.log(JSON.stringify({ schemaVersion: 1, command: 'route', schema: 'phantom.node-route.v1', plan, fleet_runnable: runnable,
-        ...(ledger ? { outcomes_ledger: { state: ledger.state, truncated: ledger.truncated, path: ledger.path,
+        ...(ledger ? { outcomes_ledger: { state: ledger.state, truncated: ledger.truncated, authority_state: ledger.authority_state, path: ledger.path,
           providers: Object.keys(ledger.outcomes).length } } : {}) }));
     } else {
-      if (ledger) console.log(`lane outcomes: ${ledger.path} state=${ledger.state} providers=${Object.keys(ledger.outcomes).length} truncated=${ledger.truncated}`);
+      if (ledger) {
+        console.log(`lane outcomes: ${ledger.path} state=${ledger.state} providers=${Object.keys(ledger.outcomes).length} truncated=${ledger.truncated} authority=${ledger.authority_state}`);
+        // The merge-rate tallies exclude authority-recorded reverts; anything
+        // but a fully read authority join leaves them blind, so the rates may
+        // read optimistic. Name the degraded join the way fleet router-weights
+        // does rather than let a partial revert fold pass as complete.
+        if (ledger.authority_state === 'broken') {
+          console.log('authority coverage: authority ledger chain broken; authority-recorded revert joins cover only the verified prefix, so merge rates may read optimistic');
+        } else if (ledger.authority_state !== 'read') {
+          console.log(`authority coverage: authority ledger ${ledger.authority_state}; no authority-recorded reverts joined, so merge rates may read optimistic`);
+        }
+      }
       console.log(`fleet runnable now: ${Object.entries(runnable).map(([harness, n]) => `${harness}=${n ?? 'unknown'}`).join(' ')}`);
       for (const p of plan) {
         console.log(p.nodeId ? `${p.jobId} -> ${p.nodeId} ${p.provider}/${p.model} score ${p.score} (merge ${p.mergeRate ?? 'unknown'}, ${p.mergesPerMTok ?? 'unknown'}/Mtok, ${p.mergesPerHour ?? 'unknown'}/h)`

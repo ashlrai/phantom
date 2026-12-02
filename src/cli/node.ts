@@ -168,6 +168,7 @@ export async function cmdNode(args: string[], deps: NodeFleetDeps = {}): Promise
     }
     const doInit = count('--init') === 1;
     const { initLocalLaneConfig, localLaneInitHint, localLanePlan, localLaneConfigPath, probeOmlxEndpoint, OMLX_ENDPOINT_URL } = await import('../core/drive/nodes/local-model-caps.js');
+    const { localLaneNodeReports } = await import('./node-fleet.js');
     const laneDeps = deps.localLanes;
     // --init writes the starter config first, then the same probe reports the
     // plan it produces — one command takes a local-model machine from "no
@@ -181,8 +182,19 @@ export async function cmdNode(args: string[], deps: NodeFleetDeps = {}): Promise
     // could prove: the advertised caps are unbacked capacity until `omlx
     // serve` answers, and this command is where that gap becomes visible.
     const endpoint = probe.plan.caps.length > 0 ? await probeOmlxEndpoint(laneDeps?.endpoint) : null;
-    const out = { schemaVersion: 1, command: 'lanes', configPath, ...(init ? { init } : {}),
-      ...(endpoint === null ? {} : { endpoint }), ...probe };
+    // Caps are join-time state: a node that joined before local-lanes.json
+    // changed keeps stale lane caps until it re-joins — and a watch-held
+    // session never re-derives them — so the plan alone cannot say whether
+    // the advertisement is current. The registry check names each live node
+    // whose advertised local caps differ, with the leave+join that refreshes
+    // them, and — when the plan produces caps but no live node record exists
+    // — the join that would carry them; a pool machine reports nothing.
+    const laneReport = await localLaneNodeReports(probe.plan, deps);
+    const laneNodes = laneReport.nodes;
+    const out: Record<string, unknown> = { schemaVersion: 1, command: 'lanes', configPath, ...(init ? { init } : {}),
+      ...(endpoint === null ? {} : { endpoint }), ...probe,
+      ...(laneNodes.length > 0 ? { nodes: laneNodes } : {}),
+      ...(laneReport.joins.length > 0 ? { joins: laneReport.joins } : {}) };
     if (args.includes('--json')) { console.log(JSON.stringify(out)); return init?.status === 'error' ? 1 : 0; }
     if (init) {
       console.log(init.status === 'written'
@@ -205,6 +217,24 @@ export async function cmdNode(args: string[], deps: NodeFleetDeps = {}): Promise
           : `endpoint: unknown — the ${host} check did not complete; the advertised omlx caps stay unverified until \`omlx serve\` answers (docs/OMLX-SMALL-MACS.md)`);
     }
     for (const r of p.rejected) console.log(`  rejected ${r.id}: ${r.reason}`);
+    // A live node whose advertised local caps differ from the plan needs a
+    // re-join — caps never refresh on a beat — so each mismatch names the
+    // leave+join pair that brings the advertisement current.
+    for (const n of laneNodes) {
+      const advertised = n.advertised.length ? n.advertised.join(', ') : 'no local-model caps';
+      console.log(n.state === 'differs'
+        ? `node ${n.nodeId}: advertises ${advertised}; the plan now produces ${n.planned.join(', ')}. Caps change only at join — refresh the advertisement:`
+        : `node ${n.nodeId}: still advertises ${advertised} but the lane plan produces none (${n.reason ?? 'lane held'}). A re-join drops them:`);
+      console.log(`  ${n.leave}`);
+      console.log(`  ${n.join}`);
+    }
+    // No live node record means the planned caps are configured but
+    // advertised nowhere — the same join-time-state gap the per-node
+    // refreshes above close for live nodes, closed here by the join itself.
+    if (laneReport.joins.length > 0) {
+      console.log('planned caps are join-time state — no live node on this machine carries them; join to advertise:');
+      for (const cmd of laneReport.joins) console.log(`  ${cmd}`);
+    }
     return init?.status === 'error' ? 1 : 0;
   }
   // `contributor` is the planned public compute enrollment surface (a plan,

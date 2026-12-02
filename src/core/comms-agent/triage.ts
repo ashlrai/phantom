@@ -15,6 +15,12 @@ export interface InboxMessage {
   subject: string;
   body: string;
   labels?: readonly string[];
+  /** The feeder's optional arrival-time claim — an ISO-8601 or otherwise
+   * date-parseable stamp when one was dropped with the message. It is
+   * untrusted metadata like `from`: a value that does not parse as a date
+   * is no timestamp at all, so time-window reads treat it as unknown and
+   * the stored row keeps whatever the feeder wrote either way. */
+  receivedAt?: string;
 }
 
 export interface ReplyDraft {
@@ -136,6 +142,12 @@ export function parseInboxDocument(value: unknown): ParsedInbox | null {
       if (!Array.isArray(row.labels) || row.labels.length > 16 || row.labels.some(label => !bounded(label, 64))) return null;
       labels = row.labels;
     }
+    // `receivedAt` is an optional read hint, not load-bearing mail data like
+    // labels: a value that is not a bounded string degrades to absent —
+    // unknown stays unknown — rather than refusing the whole document over
+    // a stamp no triage decision consults. The stored row keeps the raw
+    // field regardless, so nothing the feeder wrote is lost.
+    const receivedAt = row.receivedAt !== undefined && bounded(row.receivedAt, 64) ? row.receivedAt : undefined;
     messages.push({
       id: row.id.trim(),
       transport: row.transport,
@@ -143,6 +155,7 @@ export function parseInboxDocument(value: unknown): ParsedInbox | null {
       subject: row.subject,
       body: row.body,
       ...(labels ? { labels } : {}),
+      ...(receivedAt !== undefined ? { receivedAt } : {}),
     });
     rows.push({ ...row, id: row.id.trim() });
   }

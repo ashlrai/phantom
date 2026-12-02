@@ -4,9 +4,10 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { lintRestockDocument } from '../src/core/portfolio/restock-lint.js';
 import { cmdFleetSupplyWork } from '../src/core/fleet/supply-command.js';
-import { isSupplyIssue, phantomCheckoutRoot, planSupply, readIssues, readRoadmap, readTodos } from '../src/core/fleet/supply.js';
+import { isSupplyIssue, phantomCheckoutRoot, planSupply, readIssueMergedRefs, readIssues, readOpenPrIssueRefs, readRoadmap, readTodos, supplyContributorItems, supplyIssueNumber } from '../src/core/fleet/supply.js';
 import { readyEnvelopeSpec } from '../src/core/fleet/unfed-market.js';
 import { FLEET_SUBCOMMAND_LOADERS } from '../src/cli/fleet-subcommand-registry.js';
+import { cmdFleet } from '../src/cli/fleet-entry.js';
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); });
 
@@ -297,13 +298,17 @@ describe('fleet supply work', () => {
     const lines = planSupply([
       {
         title: 'Fix the public bug', source: 'GitHub issue #7', dataClass: 'public',
-        guidance: 'See docs/CONTRIBUTE-WITH-AN-AGENT.md for the contribution flow.',
+        guidance: 'Reference "Fixes #7" in the PR body so the issue closes on merge. See docs/CONTRIBUTE-WITH-AN-AGENT.md for the contribution flow.',
       },
       { title: 'Fix the local bug', source: 'src/f.ts:6' },
     ], '', 'claude-api', 5);
     expect(lines).toHaveLength(2);
     expect(lines[0]).toMatch(/\(P1, pool=claude-api, tier=work, repo=phantom, data_class=public, size<=200\): /);
     expect(lines[0]).toContain('docs/CONTRIBUTE-WITH-AN-AGENT.md');
+    // The issue's own closing reference rides the Acceptance clause, so a
+    // merged pull request shuts the issue instead of leaving finished work
+    // listed as open supply for the next contributor.
+    expect(lines[0]).toContain('Reference "Fixes #7" in the PR body');
     expect(lines[1]).not.toContain('data_class=');
     expect(lines[1]).not.toContain('CONTRIBUTE-WITH-AN-AGENT');
     const report = lintRestockDocument(lines.join('\n'), { isDir: () => true });
@@ -358,7 +363,8 @@ describe('fleet supply work', () => {
       });
       expect(issues).toEqual([{
         title: 'Starter 7', source: 'GitHub issue #7', dataClass: 'public',
-        guidance: 'See docs/CONTRIBUTE-WITH-AN-AGENT.md for the contribution flow.',
+        labels: ['good first issue'],
+        guidance: 'Reference "Fixes #7" in the PR body so the issue closes on merge. See docs/CONTRIBUTE-WITH-AN-AGENT.md for the contribution flow.',
       }]);
       expect(ghCalls).toHaveLength(1);
       expect(ghCalls[0]).toBe(GH_PAGE_1);
@@ -372,7 +378,8 @@ describe('fleet supply work', () => {
       });
       expect(issues).toEqual([{
         title: 'Starter 3', source: 'GitHub issue #3', dataClass: 'public',
-        guidance: 'See docs/CONTRIBUTE-WITH-AN-AGENT.md for the contribution flow.',
+        labels: ['good first issue'],
+        guidance: 'Reference "Fixes #3" in the PR body so the issue closes on merge. See docs/CONTRIBUTE-WITH-AN-AGENT.md for the contribution flow.',
       }]);
       expect(ghApi).not.toHaveBeenCalled();
     });
@@ -430,8 +437,235 @@ describe('fleet supply work', () => {
       });
       expect(issues).toEqual([{
         title: 'Starter 9', source: 'GitHub issue #9', dataClass: 'public',
-        guidance: 'See docs/CONTRIBUTE-WITH-AN-AGENT.md for the contribution flow.',
+        labels: ['good first issue'],
+        guidance: 'Reference "Fixes #9" in the PR body so the issue closes on merge. See docs/CONTRIBUTE-WITH-AN-AGENT.md for the contribution flow.',
       }]);
+    });
+  });
+
+  describe('readOpenPrIssueRefs', () => {
+    const pr = (n: number, over: Record<string, unknown> = {}) => ({
+      number: n, title: `PR ${n}`, body: '', pull_request: { url: 'x' }, ...over,
+    });
+    const page = (items: unknown[]) => ({ total_count: items.length, incomplete_results: false, items });
+    const jsonResponse = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+    const failingFetch = () => vi.fn(async () => new Response('rate limited', { status: 403 }));
+
+    it('collects closing references from PR titles and bodies, never mentions', async () => {
+      const { scanned, refs } = await readOpenPrIssueRefs({
+        fetchImpl: (async () => jsonResponse(page([
+          pr(101, { body: 'Fixes #7\n\nAlso closes #8 and resolves #9.' }),
+          pr(102, { title: 'Resolve ashlrai/phantom#10' }),
+          pr(103, { body: 'Mentions #11 without a keyword; fixes other/repo#12 belongs elsewhere' }),
+          pr(104, { body: 'prefixes #13 and suffixes #14 are not keywords' }),
+        ]))) as unknown as typeof fetch,
+      });
+      expect(scanned).toBe(4);
+      expect(refs.get(7)).toEqual([101]);
+      expect(refs.get(8)).toEqual([101]);
+      expect(refs.get(9)).toEqual([101]);
+      expect(refs.get(10)).toEqual([102]);
+      // A bare #N mention, another repo's #N and keyword substrings claim nothing.
+      for (const issue of [11, 12, 13, 14]) expect(refs.get(issue)).toBeUndefined();
+    });
+
+    it('merges refs across PRs, dedupes repeats and sorts the PR numbers', async () => {
+      const { refs } = await readOpenPrIssueRefs({
+        fetchImpl: (async () => jsonResponse(page([
+          pr(102, { body: 'Fixes #7' }),
+          pr(101, { body: 'Closes #7 and fixes #7 again' }),
+          pr(103, { body: 'Fixes #8' }),
+        ]))) as unknown as typeof fetch,
+      });
+      expect(refs.get(7)).toEqual([101, 102]);
+      expect(refs.get(8)).toEqual([103]);
+    });
+
+    it('skips rows that are not pull requests or lack a numeric number', async () => {
+      const { scanned, refs } = await readOpenPrIssueRefs({
+        fetchImpl: (async () => jsonResponse(page([
+          { number: 50, title: 'Fixes #7', body: '' },                    // no pull_request marker
+          pr(51, { number: 'fifty' }),                                   // non-numeric number
+          pr(52, { pull_request: null }),                                // null marker
+          pr(101, { body: 'Fixes #7' }),
+        ]))) as unknown as typeof fetch,
+      });
+      expect(scanned).toBe(1);
+      expect(refs.get(7)).toEqual([101]);
+    });
+
+    it('serves the scan through gh api when the anonymous read is rate-limited', async () => {
+      const ghCalls: string[] = [];
+      const { scanned, refs } = await readOpenPrIssueRefs({
+        fetchImpl: failingFetch() as unknown as typeof fetch,
+        ghApi: async (endpoint: string) => {
+          ghCalls.push(endpoint);
+          return JSON.stringify(page([pr(101, { body: 'Fixes #7' })]));
+        },
+      });
+      expect(scanned).toBe(1);
+      expect(refs.get(7)).toEqual([101]);
+      expect(ghCalls).toHaveLength(1);
+      expect(ghCalls[0]).toBe('search/issues?q=repo%3Aashlrai%2Fphantom%20is%3Apr%20is%3Aopen&per_page=100&page=1');
+    });
+
+    it('propagates the failure when gh is absent or signed out too', async () => {
+      await expect(readOpenPrIssueRefs({
+        fetchImpl: failingFetch() as unknown as typeof fetch,
+        ghApi: async () => { throw new Error('gh: not logged in'); },
+      })).rejects.toThrow('gh: not logged in');
+    });
+
+    it('rejects a payload without an items array', async () => {
+      await expect(readOpenPrIssueRefs({
+        fetchImpl: failingFetch() as unknown as typeof fetch,
+        ghApi: async () => JSON.stringify({ message: 'Not Found' }),
+      })).rejects.toThrow('Invalid issues response');
+    });
+
+    it('throws when open PRs exceed the ten-page scan bound', async () => {
+      const fullPage = Array.from({ length: 100 }, (_, i) => pr(i + 1));
+      await expect(readOpenPrIssueRefs({
+        fetchImpl: failingFetch() as unknown as typeof fetch,
+        ghApi: async () => JSON.stringify(page(fullPage)),
+      })).rejects.toThrow('exceeded its page limit');
+    });
+
+    it('supplyIssueNumber reads only the GitHub issue ref spelling', () => {
+      expect(supplyIssueNumber('GitHub issue #42')).toBe(42);
+      expect(supplyIssueNumber('ROADMAP.md:7')).toBeNull();
+      expect(supplyIssueNumber('src/a.ts:9')).toBeNull();
+      expect(supplyIssueNumber('GitHub issue #')).toBeNull();
+    });
+  });
+
+  describe('readIssueMergedRefs', () => {
+    const jsonResponse = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+    const failingFetch = () => vi.fn(async () => new Response('rate limited', { status: 403 }));
+    // A cross-referenced event's source is the referencing subject; only a
+    // pull_request with a merged_at stamp is landed work.
+    const mergedPrRef = (pr: number) => ({
+      event: 'cross-referenced',
+      source: { issue: { number: pr, state: 'closed', pull_request: { merged_at: '2026-11-24T10:43:08Z' } } },
+    });
+    const unmergedPrRef = (pr: number) => ({
+      event: 'cross-referenced',
+      source: { issue: { number: pr, state: 'closed', pull_request: { merged_at: null } } },
+    });
+    const openPrRef = (pr: number) => ({
+      event: 'cross-referenced',
+      source: { issue: { number: pr, state: 'open', pull_request: { merged_at: null } } },
+    });
+    const issueRef = (n: number) => ({
+      event: 'cross-referenced',
+      source: { issue: { number: n, state: 'open' } },
+    });
+
+    it('collects merged PR references and ignores unmerged, issue and unrelated events', async () => {
+      const refs = await readIssueMergedRefs(8581, {
+        fetchImpl: (async () => jsonResponse([
+          mergedPrRef(8634),
+          mergedPrRef(8634),
+          unmergedPrRef(8587),
+          openPrRef(8700),
+          issueRef(9000),
+          { event: 'labeled', label: { name: 'good first issue' } },
+          { event: 'cross-referenced', source: { commit: { sha: 'abc' } } },
+          { event: 'cross-referenced' },
+          'noise',
+          null,
+        ])) as unknown as typeof fetch,
+      });
+      expect(refs).toEqual([8634]);
+    });
+
+    it('dedupes and sorts merged PR numbers across events', async () => {
+      const refs = await readIssueMergedRefs(7, {
+        fetchImpl: (async () => jsonResponse([
+          mergedPrRef(102), mergedPrRef(101), mergedPrRef(102),
+        ])) as unknown as typeof fetch,
+      });
+      expect(refs).toEqual([101, 102]);
+    });
+
+    it('returns an empty list, not null, for a readable timeline with no merged refs', async () => {
+      const refs = await readIssueMergedRefs(8583, {
+        fetchImpl: (async () => jsonResponse([issueRef(1), { event: 'commented' }])) as unknown as typeof fetch,
+      });
+      expect(refs).toEqual([]);
+    });
+
+    it('serves the read through gh api when the anonymous read is rate-limited', async () => {
+      const ghCalls: string[] = [];
+      const refs = await readIssueMergedRefs(8582, {
+        fetchImpl: failingFetch() as unknown as typeof fetch,
+        ghApi: async (endpoint: string) => {
+          ghCalls.push(endpoint);
+          return JSON.stringify([mergedPrRef(8634)]);
+        },
+      });
+      expect(refs).toEqual([8634]);
+      expect(ghCalls).toEqual(['repos/ashlrai/phantom/issues/8582/timeline?per_page=100&page=1']);
+    });
+
+    it('never calls gh while the anonymous read keeps working', async () => {
+      const ghApi = vi.fn(async () => { throw new Error('gh must not run'); });
+      const refs = await readIssueMergedRefs(9, {
+        fetchImpl: (async () => jsonResponse([mergedPrRef(55)])) as unknown as typeof fetch,
+        ghApi,
+      });
+      expect(refs).toEqual([55]);
+      expect(ghApi).not.toHaveBeenCalled();
+    });
+
+    it('returns null when both transports fail — unknown stays unknown', async () => {
+      await expect(readIssueMergedRefs(1, {
+        fetchImpl: failingFetch() as unknown as typeof fetch,
+        ghApi: async () => { throw new Error('gh: not logged in'); },
+      })).resolves.toBeNull();
+    });
+
+    it('returns null on a non-array payload from either transport', async () => {
+      await expect(readIssueMergedRefs(1, {
+        fetchImpl: failingFetch() as unknown as typeof fetch,
+        ghApi: async () => JSON.stringify({ message: 'Not Found' }),
+      })).resolves.toBeNull();
+      await expect(readIssueMergedRefs(1, {
+        fetchImpl: (async () => jsonResponse({ message: 'bad' })) as unknown as typeof fetch,
+        ghApi: async () => { throw new Error('unreachable'); },
+      })).resolves.toBeNull();
+    });
+
+    it('keeps paging while a timeline page comes back full', async () => {
+      const ghCalls: string[] = [];
+      const fullPage = Array.from({ length: 100 }, () => ({ event: 'labeled' }));
+      const refs = await readIssueMergedRefs(4, {
+        fetchImpl: failingFetch() as unknown as typeof fetch,
+        ghApi: async (endpoint: string) => {
+          ghCalls.push(endpoint);
+          const pageNo = Number(/[?&]page=(\d+)/.exec(endpoint)![1]);
+          return JSON.stringify(pageNo === 1 ? fullPage : [mergedPrRef(77)]);
+        },
+      });
+      expect(refs).toEqual([77]);
+      expect(ghCalls).toHaveLength(2);
+      expect(ghCalls[1]).toContain('page=2');
+    });
+
+    it('stops at the page bound and returns what it found', async () => {
+      const fullPage = Array.from({ length: 100 }, () => mergedPrRef(88));
+      const fetchImpl = vi.fn(async () => jsonResponse(fullPage));
+      const refs = await readIssueMergedRefs(4, { fetchImpl: fetchImpl as unknown as typeof fetch });
+      expect(refs).toEqual([88]);
+      expect(fetchImpl).toHaveBeenCalledTimes(5);
+    });
+
+    it('rejects a non-positive issue number without touching the network', async () => {
+      const fetchImpl = vi.fn();
+      for (const bad of [0, -3, 1.5, NaN]) {
+        expect(await readIssueMergedRefs(bad, { fetchImpl: fetchImpl as unknown as typeof fetch })).toBeNull();
+      }
+      expect(fetchImpl).not.toHaveBeenCalled();
     });
   });
 
@@ -449,5 +683,484 @@ describe('fleet supply work', () => {
       expect(await cmdFleetSupplyWork(args)).toBe(2);
     }
     for (const call of err.mock.calls) expect(call[0]).toContain('phm fleet supply --lane <lane>');
+  });
+
+  describe('contributor mode', () => {
+    // The fixture guidance matches readIssues' real template so the emitted
+    // item carries exactly what production attaches.
+    const issueCandidate = (n: number, title = `Starter ${n}`) => ({
+      title, source: `GitHub issue #${n}`, dataClass: 'public' as const,
+      guidance: `Reference "Fixes #${n}" in the PR body so the issue closes on merge. See docs/CONTRIBUTE-WITH-AN-AGENT.md for the contribution flow.`,
+    });
+    const contributorDeps = (root: string) => ({
+      runsDir: root,
+      readIssues: async () => [issueCandidate(8585, 'Point CONTRIBUTING.md at the Code of Conduct'), issueCandidate(8582, 'Add a Good first issue template')],
+      readRoadmap: async () => [{ title: 'Verify leftover milestones', source: 'ROADMAP.md:4' }],
+      readTodos: async () => [{ title: 'Fix the flaky probe', source: 'src/core/x.ts:9' }],
+      // Every contributor-mode deps object must stub the PR scan and the
+      // per-issue timeline reads: the real readers hit GitHub, and tests
+      // stay hermetic like every other source.
+      readPrRefs: async () => ({ scanned: 0, refs: new Map<number, readonly number[]>() }),
+      readMergedRefs: async () => [],
+    });
+    const runContributor = async (args: string[], deps: Parameters<typeof cmdFleetSupplyWork>[1]) => {
+      const out: string[] = [];
+      vi.spyOn(console, 'log').mockImplementation((s: string) => { out.push(s); });
+      const code = await cmdFleetSupplyWork(args, deps);
+      return { code, report: JSON.parse(out[0]!) as {
+        schema: string; guide: string; requested: number; emitted: number; gap: number;
+        sources: Record<string, { status: string; count: number | null; fix?: string }>;
+        items: { kind: string; ref: string; title: string; url?: string; guidance?: string; labels?: string[] }[];
+        inFlight: { issue: number; prs: number[] }[];
+        mergedRefs: { issue: number; prs: number[] }[];
+        mergedRefsUnknown: number[];
+      } };
+    };
+
+    it('lists the same scanned work as items, with issue URLs and no queue or lane', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      try {
+        // No queue file at all: contributor mode never reads router-queue.md,
+        // so its absence cannot degrade the report the way it does --lane.
+        const { code, report } = await runContributor(['--contributor', '--json'], contributorDeps(root));
+        expect(code).toBe(0);
+        expect(report.schema).toBe('fleet.supply-contributor.v1');
+        expect(report.guide).toBe('docs/CONTRIBUTE-WITH-AN-AGENT.md');
+        expect(report.requested).toBe(20);
+        expect(report.emitted).toBe(4);
+        expect(report.items.map(i => i.kind)).toEqual(['issue', 'issue', 'roadmap', 'todo']);
+        // Issue items carry the scan's closing guidance verbatim: the "Fixes
+        // #N" PR-body reference a merged pull request needs, so finished work
+        // stops being listed as open supply. Checkout-local items carry none.
+        expect(report.items[0]).toEqual({
+          kind: 'issue', ref: 'GitHub issue #8585',
+          title: 'Point CONTRIBUTING.md at the Code of Conduct',
+          url: 'https://github.com/ashlrai/phantom/issues/8585',
+          guidance: 'Reference "Fixes #8585" in the PR body so the issue closes on merge. See docs/CONTRIBUTE-WITH-AN-AGENT.md for the contribution flow.',
+        });
+        expect(report.items[1]).toMatchObject({
+          guidance: 'Reference "Fixes #8582" in the PR body so the issue closes on merge. See docs/CONTRIBUTE-WITH-AN-AGENT.md for the contribution flow.',
+        });
+        expect(report.items[2]).toEqual({ kind: 'roadmap', ref: 'ROADMAP.md:4', title: 'Verify leftover milestones' });
+        expect(report.items[2]).not.toHaveProperty('url');
+        expect(report.items[2]).not.toHaveProperty('guidance');
+        expect(report.sources).toEqual({
+          issues: { status: 'ok', count: 2 },
+          roadmap: { status: 'ok', count: 1 },
+          todos: { status: 'ok', count: 1 },
+          prs: { status: 'ok', count: 0 },
+          timelines: { status: 'ok', count: 2 },
+        });
+        expect(report.sources).not.toHaveProperty('queue');
+        // A clean PR scan marks nothing: no open pull request claims these issues.
+        expect(report.inFlight).toEqual([]);
+        expect(report.mergedRefs).toEqual([]);
+        // Every timeline read succeeded, so no issue's landed-work verdict is unknown.
+        expect(report.mergedRefsUnknown).toEqual([]);
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
+    it('honors --n and --flag=value spellings, defaulting to a bounded page', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      try {
+        for (const args of [['--contributor', '--n', '2', '--json'], ['--contributor', '--n=2', '--json']]) {
+          const { code, report } = await runContributor(args, contributorDeps(root));
+          expect(code).toBe(0);
+          expect(report.requested).toBe(2);
+          expect(report.emitted).toBe(2);
+          expect(report.gap).toBe(0);
+        }
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
+    it('prints refs, titles and issue URLs in text mode and writes nothing', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      try {
+        const out: string[] = [];
+        vi.spyOn(console, 'log').mockImplementation((s: string) => { out.push(s); });
+        expect(await cmdFleetSupplyWork(['--contributor', '--n', '4'], contributorDeps(root))).toBe(0);
+        const text = out.join('\n');
+        expect(text).toContain('GitHub issue #8585 — Point CONTRIBUTING.md at the Code of Conduct');
+        expect(text).toContain('https://github.com/ashlrai/phantom/issues/8585');
+        // Each issue item's closing instruction prints verbatim under its URL;
+        // the roadmap and todo items carry none, so exactly two lines match.
+        expect(text.match(/Reference "Fixes #\d+" in the PR body/g)).toHaveLength(2);
+        expect(text).toContain('ROADMAP.md:4 — Verify leftover milestones');
+        expect(text).toContain('src/core/x.ts:9 — Fix the flaky probe');
+        expect(text).toContain('Requested 4; found 4; gap 0.');
+        expect(text).toContain('docs/CONTRIBUTE-WITH-AN-AGENT.md');
+        expect(text).toContain('nothing was written');
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
+    it('carries the issue\'s own labels onto contributor items in JSON and text', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      try {
+        // The maintainer-applied starter curation the admission check matched
+        // on stays visible on the item: a contributor weighing 'good first
+        // issue' against a bare TODO scan hit sees the label, not just the
+        // title. Labels arrive sorted and deduplicated however the candidate
+        // spelled them.
+        const deps = {
+          ...contributorDeps(root),
+          readIssues: async () => [{
+            title: 'Starter labeled', source: 'GitHub issue #9001', dataClass: 'public' as const,
+            labels: ['help wanted', 'good first issue', 'bug', 'good first issue'],
+            guidance: 'Reference "Fixes #9001" in the PR body so the issue closes on merge. See docs/CONTRIBUTE-WITH-AN-AGENT.md for the contribution flow.',
+          }],
+        };
+        const { code, report } = await runContributor(['--contributor', '--json'], deps);
+        expect(code).toBe(0);
+        expect(report.items[0]).toMatchObject({
+          kind: 'issue', ref: 'GitHub issue #9001',
+          labels: ['bug', 'good first issue', 'help wanted'],
+        });
+        // Text mode prints the same sorted list under the issue URL; the
+        // checkout-local items carry no labels and print no labels line.
+        const out: string[] = [];
+        vi.spyOn(console, 'log').mockImplementation((s: string) => { out.push(s); });
+        expect(await cmdFleetSupplyWork(['--contributor'], deps)).toBe(0);
+        const text = out.join('\n');
+        expect(text).toContain('labels: bug, good first issue, help wanted');
+        expect(text.match(/labels: /g)).toHaveLength(1);
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
+    it('marks issues an open pull request already closes as in-flight', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      try {
+        const { code, report } = await runContributor(['--contributor', '--json'], {
+          ...contributorDeps(root),
+          readPrRefs: async () => ({ scanned: 3, refs: new Map<number, readonly number[]>([[8585, [12002, 12001]]]) }),
+        });
+        expect(code).toBe(0);
+        expect(report.sources.prs).toEqual({ status: 'ok', count: 3 });
+        // Only the emitted page's issues join the refs, and the report sorts
+        // the PR numbers so the mark reads the same on every run.
+        expect(report.inFlight).toEqual([{ issue: 8585, prs: [12001, 12002] }]);
+        // The mark is additive: items, sources and counts are unchanged.
+        expect(report.emitted).toBe(4);
+        expect(report.items[0]).toMatchObject({ kind: 'issue', ref: 'GitHub issue #8585' });
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
+    it('prints the in-flight mark with its pull request links in text mode', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      try {
+        const out: string[] = [];
+        vi.spyOn(console, 'log').mockImplementation((s: string) => { out.push(s); });
+        expect(await cmdFleetSupplyWork(['--contributor', '--n', '4'], {
+          ...contributorDeps(root),
+          readPrRefs: async () => ({ scanned: 1, refs: new Map<number, readonly number[]>([[8585, [12001]]]) }),
+        })).toBe(0);
+        const text = out.join('\n');
+        expect(text).toContain('in flight: PR #12001 https://github.com/ashlrai/phantom/pull/12001');
+        expect(text).toContain('check it before starting duplicate work');
+        // The unclaimed issue and the checkout-local items carry no mark.
+        const blocks = text.split('\n').filter(l => l.includes('in flight:'));
+        expect(blocks).toHaveLength(1);
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
+    it('reports the PR source unknown and marks nothing when the scan fails', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      try {
+        const { code, report } = await runContributor(['--contributor', '--json'], {
+          ...contributorDeps(root),
+          readPrRefs: async () => { throw new Error('github unavailable'); },
+        });
+        expect(code).toBe(0);
+        // An unverifiable in-flight check is unknown, never a guessed empty:
+        // the items still list, the source says it could not look — and it
+        // names what would let the GitHub scan read, since a bare "unknown"
+        // leaves a fresh machine guessing broken-versus-empty.
+        expect(report.sources.prs).toMatchObject({ status: 'unknown', count: null });
+        expect(report.sources.prs.fix).toContain('gh auth login');
+        expect(report.inFlight).toEqual([]);
+        expect(report.emitted).toBe(4);
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
+    it('marks issues a merged pull request referenced as mergedRefs', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      try {
+        const seen: number[] = [];
+        const { code, report } = await runContributor(['--contributor', '--json'], {
+          ...contributorDeps(root),
+          readMergedRefs: async (issue: number) => {
+            seen.push(issue);
+            return issue === 8585 ? [12099, 12100] : [];
+          },
+        });
+        expect(code).toBe(0);
+        // Only the emitted page's issue items are read — the roadmap and
+        // todo items have no issue number to check.
+        expect(seen.sort()).toEqual([8582, 8585]);
+        expect(report.sources.timelines).toEqual({ status: 'ok', count: 2 });
+        expect(report.mergedRefs).toEqual([{ issue: 8585, prs: [12099, 12100] }]);
+        // The mark is additive: items, sources and counts are unchanged.
+        expect(report.emitted).toBe(4);
+        expect(report.inFlight).toEqual([]);
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
+    it('prints the mergedRefs mark with its pull request links in text mode', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      try {
+        const out: string[] = [];
+        vi.spyOn(console, 'log').mockImplementation((s: string) => { out.push(s); });
+        expect(await cmdFleetSupplyWork(['--contributor', '--n', '4'], {
+          ...contributorDeps(root),
+          readMergedRefs: async (issue: number) => issue === 8582 ? [8634] : [],
+        })).toBe(0);
+        const text = out.join('\n');
+        expect(text).toContain('merged PR #8634 https://github.com/ashlrai/phantom/pull/8634 references this issue');
+        expect(text).toContain('verify the acceptance criteria before starting');
+        // Only the referenced issue carries the mark.
+        const blocks = text.split('\n').filter(l => l.includes('references this issue'));
+        expect(blocks).toHaveLength(1);
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
+    it('prints the merged-refs unknown caveat under only the items whose timeline read failed', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      try {
+        const out: string[] = [];
+        vi.spyOn(console, 'log').mockImplementation((s: string) => { out.push(s); });
+        expect(await cmdFleetSupplyWork(['--contributor', '--n', '4'], {
+          ...contributorDeps(root),
+          readMergedRefs: async (issue: number) => issue === 8585 ? null : [],
+        })).toBe(0);
+        const text = out.join('\n');
+        // 8585's timeline failed so its item carries the caveat; 8582's read
+        // succeeded with no merged refs, so its item prints no mark at all —
+        // an absent mark there is verified-clean, not unknown.
+        const caveats = text.split('\n').filter(l => l.includes('merged-refs unknown'));
+        expect(caveats).toHaveLength(1);
+        expect(caveats[0]).toContain('check master before starting');
+        const item8585 = text.indexOf('GitHub issue #8585');
+        const item8582 = text.indexOf('GitHub issue #8582');
+        const caveatAt = text.indexOf('merged-refs unknown');
+        expect(item8585).toBeGreaterThanOrEqual(0);
+        expect(caveatAt).toBeGreaterThan(item8585);
+        expect(caveatAt).toBeLessThan(item8582);
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
+    it('reports the timeline source unknown and marks nothing when every read fails', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      try {
+        const { code, report } = await runContributor(['--contributor', '--json'], {
+          ...contributorDeps(root),
+          readMergedRefs: async () => null,
+        });
+        expect(code).toBe(0);
+        // An unverifiable landed-work check is unknown, never a guessed
+        // "nothing merged": the items still list, the source says it could
+        // not look, no item carries a mark it cannot prove, and every issue
+        // whose timeline failed is named so an absent mergedRefs entry is
+        // never mistaken for a verified-clean one. The source also names
+        // what would let the GitHub timeline scan read.
+        expect(report.sources.timelines).toMatchObject({ status: 'unknown', count: null });
+        expect(report.sources.timelines.fix).toContain('gh auth login');
+        expect(report.mergedRefs).toEqual([]);
+        expect(report.mergedRefsUnknown).toEqual([8582, 8585]);
+        expect(report.emitted).toBe(4);
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
+    it('keeps the timeline source ok with the real count when only some reads fail', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      try {
+        const { code, report } = await runContributor(['--contributor', '--json'], {
+          ...contributorDeps(root),
+          readMergedRefs: async (issue: number) => issue === 8585 ? null : [777],
+        });
+        expect(code).toBe(0);
+        // 8585's read failed so it cannot be marked — and it is named under
+        // mergedRefsUnknown, since an absent mergedRefs entry for it is an
+        // unrun check, not a verified-clean one; 8582's succeeded and
+        // carries its merged reference. The count reports completed reads,
+        // not success-per-issue.
+        expect(report.sources.timelines).toEqual({ status: 'ok', count: 1 });
+        expect(report.mergedRefs).toEqual([{ issue: 8582, prs: [777] }]);
+        expect(report.mergedRefsUnknown).toEqual([8585]);
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
+    it('reads no timelines when the page holds no issue items', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      try {
+        const readMergedRefs = vi.fn(async () => [] as const);
+        const { code, report } = await runContributor(['--contributor', '--json'], {
+          runsDir: root,
+          readIssues: async () => [],
+          readRoadmap: async () => [{ title: 'Roadmap only', source: 'ROADMAP.md:1' }],
+          readTodos: async () => [{ title: 'Todo only', source: 'src/a.ts:1' }],
+          readPrRefs: async () => ({ scanned: 0, refs: new Map<number, readonly number[]>() }),
+          readMergedRefs,
+        });
+        expect(code).toBe(0);
+        expect(readMergedRefs).not.toHaveBeenCalled();
+        expect(report.sources.timelines).toEqual({ status: 'ok', count: 0 });
+        expect(report.mergedRefs).toEqual([]);
+        expect(report.mergedRefsUnknown).toEqual([]);
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
+    it('keeps checkout-local sources unknown outside a phantom checkout while issues still list', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      try {
+        const { code, report } = await runContributor(['--contributor', '--json'], {
+          runsDir: root,
+          readIssues: contributorDeps(root).readIssues,
+          checkoutRoot: async () => null,
+          readPrRefs: async () => ({ scanned: 0, refs: new Map<number, readonly number[]>() }),
+          readMergedRefs: async () => [],
+        });
+        expect(code).toBe(0);
+        // Outside a phantom checkout the checkout-local scans never ran, so
+        // their fix names the location remedy — not a file-permission one.
+        expect(report.sources.roadmap).toMatchObject({ status: 'unknown', count: null });
+        expect(report.sources.todos).toMatchObject({ status: 'unknown', count: null });
+        expect(report.sources.roadmap.fix).toContain('run the command from the clone');
+        expect(report.sources.todos.fix).toContain('run the command from the clone');
+        // The GitHub scans are unaffected by cwd and carry no fix when ok.
+        expect(report.sources.issues).not.toHaveProperty('fix');
+        expect(report.items.every(i => i.kind === 'issue')).toBe(true);
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
+    it('names the file remedy, not the location one, when a checkout-local read fails inside the checkout', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      try {
+        const { code, report } = await runContributor(['--contributor', '--json'], {
+          ...contributorDeps(root),
+          checkoutRoot: async () => root,
+          readRoadmap: async () => { throw new Error('EACCES'); },
+        });
+        expect(code).toBe(0);
+        // Inside a phantom checkout a failed ROADMAP.md read is a file
+        // problem: the fix says check readability, not "run inside the
+        // clone" — this run already is inside one.
+        expect(report.sources.roadmap).toMatchObject({ status: 'unknown', count: null });
+        expect(report.sources.roadmap.fix).toContain('check it is readable');
+        expect(report.sources.roadmap.fix).not.toContain('run the command from the clone');
+        // The sibling checkout source still reads cleanly and carries no fix.
+        expect(report.sources.todos).toEqual({ status: 'ok', count: 1 });
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
+    it('prints each unknown source\'s fix under the source list in text mode', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      try {
+        const out: string[] = [];
+        vi.spyOn(console, 'log').mockImplementation((s: string) => { out.push(s); });
+        expect(await cmdFleetSupplyWork(['--contributor', '--n', '4'], {
+          ...contributorDeps(root),
+          readPrRefs: async () => { throw new Error('github unavailable'); },
+          checkoutRoot: async () => null,
+        })).toBe(0);
+        const text = out.join('\n');
+        // The remediation block follows the bare source statuses: a human
+        // reading text mode sees what would let each scan read, matching
+        // the JSON entries' fix fields. Outside a checkout, roadmap and
+        // todos never ran; prs hit the GitHub transport failure.
+        expect(text).toContain('A source that reports unknown could not be read — it is not empty:');
+        expect(text).toContain('prs: the GitHub scan could not be read');
+        expect(text).toContain('roadmap: reads ROADMAP.md inside the phantom checkout — run the command from the clone');
+        expect(text).toContain('todos: reads the src/ TODO comments inside the phantom checkout');
+        // Sources that read fine carry no fix line.
+        const fixSection = text.slice(text.indexOf('could not be read — it is not empty:'));
+        expect(fixSection).not.toContain('issues: the GitHub');
+        expect(fixSection).not.toContain('timelines: the GitHub');
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
+    it('refuses --lane beside --contributor, valued or dangling', async () => {
+      const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+      for (const args of [
+        ['--contributor', '--lane', 'codex'],
+        ['--contributor', '--lane=codex'],
+        ['--contributor', '--lane'],
+      ]) {
+        expect(await cmdFleetSupplyWork(args)).toBe(2);
+      }
+      for (const call of err.mock.calls) expect(call[0]).toContain('takes no --lane');
+    });
+
+    it('rejects out-of-range --n and valued --contributor spellings', async () => {
+      const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+      for (const args of [
+        ['--contributor', '--n', '500'],
+        ['--contributor', '--n=0'],
+        ['--contributor=x'],
+        ['--contributor', '--contributor'],
+        ['--contributor', '--bogus'],
+      ]) {
+        expect(await cmdFleetSupplyWork(args)).toBe(2);
+      }
+      for (const call of err.mock.calls) expect(call[0]).toContain('phm fleet supply');
+    });
+
+    it('lists the --contributor form in the fleet command index', async () => {
+      // `phm fleet --help` is the command list a first-time contributor scans;
+      // the --lane form was listed but --contributor was not, so the work-
+      // discovery verb stayed invisible outside its own --help.
+      const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+      try {
+        expect(await cmdFleet(['--help'])).toBe(0);
+        const output = log.mock.calls.flat().join('\n');
+        expect(output).toContain('phm fleet supply --contributor');
+        expect(output).toContain('phm fleet supply --lane');
+      } finally { log.mockRestore(); }
+    });
+
+    it('supplyContributorItems dedupes by title, bounds by n and classifies each kind', () => {
+      const items = supplyContributorItems([
+        { title: 'Fix the bug', source: 'src/a.ts:1' },
+        { title: 'Fix the bug.', source: 'src/b.ts:2' },
+        { title: 'GitHub work', source: 'GitHub issue #42' },
+        { title: 'Roadmap work', source: 'ROADMAP.md:7' },
+        { title: 'Odd source', source: 'docs/NOTES.md:3' },
+      ], 10);
+      // The trailing-period title hashes to the same work as the first.
+      expect(items).toHaveLength(4);
+      expect(items[0]).toEqual({ kind: 'todo', ref: 'src/a.ts:1', title: 'Fix the bug' });
+      expect(items[1]).toEqual({
+        kind: 'issue', ref: 'GitHub issue #42', title: 'GitHub work',
+        url: 'https://github.com/ashlrai/phantom/issues/42',
+      });
+      expect(items[2]).toEqual({ kind: 'roadmap', ref: 'ROADMAP.md:7', title: 'Roadmap work' });
+      // Any non-issue, non-roadmap ref is checkout-local work: the todo kind.
+      expect(items[3]).toEqual({ kind: 'todo', ref: 'docs/NOTES.md:3', title: 'Odd source' });
+      // A candidate's guidance passes through cleaned, like title and ref;
+      // candidates without one emit no guidance key at all.
+      const guided = supplyContributorItems([{
+        title: 'Guided work', source: 'GitHub issue #77',
+        guidance: 'Reference "Fixes #77" in the PR body.\u0007 See the guide.',
+      }], 5);
+      expect(guided[0]).toEqual({
+        kind: 'issue', ref: 'GitHub issue #77', title: 'Guided work',
+        url: 'https://github.com/ashlrai/phantom/issues/77',
+        guidance: 'Reference "Fixes #77" in the PR body. See the guide.',
+      });
+      // A candidate's labels pass through cleaned, deduplicated and sorted —
+      // a control character or a blank entry never reaches the item, and
+      // candidates without any emit no labels key at all.
+      const labeled = supplyContributorItems([{
+        title: 'Labeled work', source: 'GitHub issue #88',
+        labels: ['help wanted', 'good first issue\u0007', 'good first issue', '  '],
+      }], 5);
+      expect(labeled[0]).toEqual({
+        kind: 'issue', ref: 'GitHub issue #88', title: 'Labeled work',
+        url: 'https://github.com/ashlrai/phantom/issues/88',
+        labels: ['good first issue', 'help wanted'],
+      });
+      expect(supplyContributorItems([{ title: 'Only', source: 'ROADMAP.md:1' }], 0)).toEqual([]);
+      // Control characters never reach the printed ref or title.
+      const dirty = supplyContributorItems([{ title: 'Bad\u0007title', source: 'src/dirty.ts:9\u0007' }], 5);
+      expect(dirty[0]).toEqual({ kind: 'todo', ref: 'src/dirty.ts:9', title: 'Bad title' });
+    });
   });
 });

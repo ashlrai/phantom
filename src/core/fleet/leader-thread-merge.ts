@@ -13,7 +13,10 @@
  * strictly before its own — together they read one `[since, before)` window,
  * the same bound pair every other comms read applies. An entry with no
  * readable date cannot be placed inside or outside the window, so like
- * `since` the `before` ceiling never drops it.
+ * `since` the `before` ceiling never drops it. `from`, `channel` and
+ * `contains` then keep only the entries matching that sender side, recorded
+ * channel and text needle — the same view filters `phm comms thread` and
+ * `phm mason thread` apply.
  */
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -24,6 +27,21 @@ import { parseOutbox, parsePlanLog, planLogPath, replyTime } from './mason-outbo
 
 export type ThreadFrom = 'mason' | 'leader' | 'teammate' | 'unknown';
 export type ThreadSource = 'inbox' | 'outbox' | 'plan-log';
+
+/** The sender sides a `--from` filter can name — the closed `from` vocabulary
+ * every merged entry already carries. */
+export const LEADER_THREAD_FROM = ['mason', 'leader', 'teammate', 'unknown'] as const;
+export function isLeaderThreadFrom(value: string): value is ThreadFrom {
+  return (LEADER_THREAD_FROM as readonly string[]).includes(value);
+}
+
+/** The channel token `--channel` accepts: the same lowercase label grammar
+ * the `[src:]` tag, `inboxChannelSlug` and the reply journal names all
+ * satisfy. */
+const LEADER_THREAD_CHANNEL = /^[a-z0-9._-]{1,32}$/;
+
+/** The `--contains` needle bound every comms read shares. */
+export const LEADER_THREAD_CONTAINS_MAX = 512;
 
 export interface LeaderThreadEntry {
   /** ISO instant, or null when no date could be read ("time unknown"). */
@@ -56,6 +74,12 @@ export interface LeaderThreadOptions {
   beforeAt?: string;
   /** Keep only the newest n entries. */
   limit?: number;
+  /** Keep only entries whose own `from` classification strictly equals the value. */
+  from?: ThreadFrom;
+  /** Keep only entries recorded on this channel — an inbox entry's `[src:]`/`(who, where)` channel or a reply's journal name (`outbox`/`plan-log`). */
+  channel?: string;
+  /** Keep only entries whose text carries the needle as a case-insensitive substring, whitespace collapsed on both sides. */
+  contains?: string;
 }
 
 const CHANNEL_LINE = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2}))\s+\[src:([a-z0-9._-]{1,32})(?:\s+id:[A-Za-z0-9._:-]{1,64})?\]\s+(.+)$/;
@@ -147,8 +171,17 @@ function mergeLeaderThreadWindow(texts: LeaderThreadTexts, opts: LeaderThreadOpt
   const beforeByHours = opts.beforeHours !== undefined && Number.isFinite(opts.beforeHours) ? (opts.nowMs ?? Date.now()) - opts.beforeHours * 3_600_000 : null;
   const beforeByTime = opts.beforeAt !== undefined && Number.isFinite(Date.parse(opts.beforeAt)) ? Date.parse(opts.beforeAt) : null;
   const beforeMs = beforeByHours === null ? beforeByTime : beforeByTime === null ? beforeByHours : Math.min(beforeByHours, beforeByTime);
+  // The same --contains rule `phm comms thread` and `phm mason thread` apply:
+  // a case-insensitive substring with whitespace collapsed on both sides.
+  const needle = opts.contains === undefined ? undefined
+    : opts.contains.toLowerCase().replace(/\s+/g, ' ').trim();
   return all
-    .filter(row => (sinceMs === null || row.ms === null || row.ms >= sinceMs) && (beforeMs === null || row.ms === null || row.ms < beforeMs))
+    .filter(row =>
+      (sinceMs === null || row.ms === null || row.ms >= sinceMs) &&
+      (beforeMs === null || row.ms === null || row.ms < beforeMs) &&
+      (opts.from === undefined || row.entry.from === opts.from) &&
+      (opts.channel === undefined || row.entry.channel === opts.channel) &&
+      (needle === undefined || needle === '' || row.entry.text.toLowerCase().replace(/\s+/g, ' ').includes(needle)))
     .sort((a, b) => (a.ms === null ? 1 : 0) - (b.ms === null ? 1 : 0) || (a.ms ?? 0) - (b.ms ?? 0) || a.order - b.order)
     .map(row => row.entry);
 }
@@ -204,6 +237,33 @@ export function parseThreadWindow(
   return out;
 }
 
+/** The `from`/`channel`/`contains` view slice the CLI and the merged API share.
+ * Raw spellings in, validated options out; null when any present value fails
+ * its rule — a bad `from` is outside the closed vocabulary, a bad `channel`
+ * is outside the lowercase label grammar, and `contains` is the same
+ * bounded free text every comms read accepts (a flag-looking or blank value
+ * is a missing needle, not a search). */
+export function parseThreadFilters(raw: {
+  from?: string | undefined;
+  channel?: string | undefined;
+  contains?: string | undefined;
+}): Pick<LeaderThreadOptions, 'from' | 'channel' | 'contains'> | null {
+  const out: Pick<LeaderThreadOptions, 'from' | 'channel' | 'contains'> = {};
+  if (raw.from !== undefined) {
+    if (!isLeaderThreadFrom(raw.from)) return null;
+    out.from = raw.from;
+  }
+  if (raw.channel !== undefined) {
+    if (!LEADER_THREAD_CHANNEL.test(raw.channel)) return null;
+    out.channel = raw.channel;
+  }
+  if (raw.contains !== undefined) {
+    if (raw.contains.startsWith('--') || raw.contains.trim() === '' || raw.contains.length > LEADER_THREAD_CONTAINS_MAX) return null;
+    out.contains = raw.contains;
+  }
+  return out;
+}
+
 export interface LeaderThreadRead {
   schema: 'leader.thread.v1';
   generatedAt: string;
@@ -218,10 +278,10 @@ export interface LeaderThreadRead {
   windowed?: ('inbox' | 'outbox' | 'planLog')[];
   thread: LeaderThreadEntry[];
   /** Present together with `omitted` only when the `limit` slice dropped
-   * entries: the merged entries the observed window produced before the
-   * slice — a floor while `windowed` names a truncated journal, since
-   * older entries were never parsed. Absent means the shown page is the
-   * whole observed window. */
+   * entries: the merged entries the window and view filters produced
+   * before the slice — a floor while `windowed` names a truncated
+   * journal, since older entries were never parsed. Absent means the
+   * shown page is the whole filtered view. */
   matched?: number;
   /** Merged entries the `limit` slice left out: `matched - thread.length`. */
   omitted?: number;

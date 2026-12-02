@@ -412,9 +412,11 @@ are refused. Spending stays with each member; nothing here changes billing.
   writes a starter `org.toml` (default `~/.ashlr/org.toml`, or `--file`) declaring the
   member as leader (founder) of a new org on that machine. A bare `--lane` declares
   share 100; `=<share>` sets 0-100. Each `--agent` declares an implementer agent on
-  that machine for the named lane, reporting to the founder — declare at least one
-  per contributed lane or `phm org plan` can assign nothing ("no implementer agent
-  declared"). It refuses to overwrite an existing file — add the
+  that machine for the named lane — which must be one of the `--lane` contributions;
+  init refuses an agent on an undeclared lane and names the `--lane` to add —
+  reporting to the founder. Declare at least one agent per contributed lane or
+  `phm org plan` can assign nothing ("no implementer agent declared"). It refuses
+  to overwrite an existing file — add the
   other members, their machines, agents and lanes by editing it, then share a copy with
   each member (ids and shares only, never credentials). Init declares the lanes but
   joins nothing: the reply's `next` (and the text output) carries the
@@ -454,6 +456,11 @@ are refused. Spending stays with each member; nothing here changes billing.
   add `agents` entries to org.toml), or no contributed budget left. Text output also lists each held lane
   (`held <member>/<lane>: <reason>`) with the `phm org join` command that opts it
   in on that member's machine, so a member can see why a contribution is unused.
+  Before the assignments it also prints one `budget <member>/<lane>` line per
+  budgeted lane naming its assignable share and what produced it — real pool
+  headroom, share and reset window when usage is known, or the conservative
+  unknown-usage assumption when it is not — so a leader can tell a
+  telemetry-backed split from a guess before reading the assignments.
   When the queue holds no jobs — no `--queue` file given, or one that parses to
   an empty list — the text output says so and names the `--queue <jobs.json>`
   snapshot shape, so `0 assigned` reads as "nothing to plan" rather than a
@@ -464,8 +471,10 @@ are refused. Spending stays with each member; nothing here changes billing.
 With `--json`, a failed `phm org` call prints
 `{"schema":"org.error.v1","command","error":{"code","message"}}` on stdout —
 `code` is `usage` (exit 2), `rejected` (the org file, join or queue was refused,
-exit 1) or `error` (operational failure, exit 1). Without `--json` the same
-failure is `phm org: <message>` on stderr.
+exit 1), `not-configured` (no org.toml exists to act on — `join` and `show`
+exit 1 with `error.file` naming the probed path, the same missing-setup state
+`plan` reports as `state: "not-configured"`) or `error` (operational failure,
+exit 1). Without `--json` the same failure is `phm org: <message>` on stderr.
 
 The leader reads `phm org plan --json` each planning pass and applies it within each
 member's contributed limits. With no `org.toml`, the command succeeds with

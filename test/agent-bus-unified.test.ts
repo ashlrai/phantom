@@ -7,7 +7,7 @@ import {
   registerAgentIdentity, resolveAgent, stableAgentId,
 } from '../src/core/agents/bus-identity.js';
 import {
-  agentWakeClaimHolderSuffix, agentWakeMessageSuffix, announceWork, busBodySummary, busPageResumeCursor, listBusChannels, postChannelHeartbeat, postChannelMessage, postLabelMessage,
+  agentWakeClaimHolderSuffix, agentWakeMessageSuffix, announceWork, busBodySummary, busPageResumeCursor, busReadContainsMatch, listBusChannels, postChannelHeartbeat, postChannelMessage, postLabelMessage,
   readAgentBusHops, readAgentChannel, readAgentChannelPresence, readAgentInbox, readAgentWakes, readAllWakes, readBusEnvelopeById, sendDirectMessage, sendHandoff,
   sendWakeRequest, shouldWake, updateWorkStatus, type AgentWakeRow, type UnifiedBusOptions,
 } from '../src/core/agents/bus-unified.js';
@@ -454,6 +454,60 @@ describe('channel presence', () => {
     // An unreadable registry is unavailable, never an empty snapshot.
     writeFileSync(join(options.root!, 'agent-identities', 'registry.json'), '{broken');
     expect(readAgentChannelPresence('release', {}, options).status).toBe('unavailable');
+  });
+
+  it('narrows the snapshot to the labels one member ref resolves to', async () => {
+    const options = setup();
+    register(options, 'atlas', 'nova', 'orion');
+    createAgentChannel({ name: 'release', createdBy: 'atlas', members: ['nova', 'orion'] }, options);
+    await postChannelHeartbeat({ from: 'atlas', channel: 'release', state: 'online', id: 'hb-1' }, options);
+    await postChannelHeartbeat({ from: 'nova', channel: 'release', topic: 'deploy', state: 'online', id: 'hb-2' }, options);
+    await postChannelHeartbeat({ from: 'orion', channel: 'release', topic: 'deploy', state: 'online', id: 'hb-3' }, options);
+    // A legacy comms-bus heartbeat on the same room folds in under its raw label.
+    expect(publishGroupPresence({ room: 'release', topic: 'deploy', id: 'hb-4', member: 'codex', state: 'online' }, options).status)
+      .toBe('posted');
+
+    // A registered ref resolves through the identity labels: `nova` matches
+    // the `agent:nova` heartbeat label on deploy, and general — where only
+    // atlas is online — drops out rather than reporting an empty roster.
+    const nova = readAgentChannelPresence('release', { member: 'nova' }, options);
+    expect(nova).toEqual({ status: 'ok', channel: 'release', asOf: expect.any(String), skipped: 0, topics: [
+      { topic: 'deploy', members: [
+        { member: 'agent:nova', receivedAt: expect.any(Number), memberAgent: 'nova' },
+      ] },
+    ] });
+    // The agent:<handle> address spelling matches the same identity.
+    const addressed = readAgentChannelPresence('release', { member: 'agent:orion' }, options);
+    expect(addressed.status).toBe('ok');
+    if (addressed.status !== 'ok') throw new Error('unreadable');
+    expect(addressed.topics).toEqual([
+      { topic: 'deploy', members: [
+        { member: 'agent:orion', receivedAt: expect.any(Number), memberAgent: 'orion' },
+      ] },
+    ]);
+    // An unregistered ref keeps exact-label matching: `codex` names no
+    // identity, so only the raw `codex` heartbeat label matches — never a
+    // widened identity guess.
+    const codex = readAgentChannelPresence('release', { member: 'codex' }, options);
+    expect(codex.status).toBe('ok');
+    if (codex.status !== 'ok') throw new Error('unreadable');
+    expect(codex.topics).toEqual([
+      { topic: 'deploy', members: [
+        { member: 'codex', receivedAt: expect.any(Number), memberAgent: null },
+      ] },
+    ]);
+    // A ref nothing carries is an honest empty snapshot — the same
+    // filtered-read verdict every other bus surface reports.
+    expect(readAgentChannelPresence('release', { member: 'ghost' }, options))
+      .toEqual({ status: 'ok', channel: 'release', asOf: expect.any(String), skipped: 0, topics: [] });
+    // The member narrow composes with --topic: nova on deploy lists, on
+    // general answers empty.
+    const scoped = readAgentChannelPresence('release', { topic: 'general', member: 'nova' }, options);
+    expect(scoped).toEqual({ status: 'ok', channel: 'release', asOf: expect.any(String), skipped: 0, topics: [] });
+    // Bad member filters are usage errors, never a silently widened read.
+    expect(readAgentChannelPresence('release', { member: '' }, options)).toMatchObject({ status: 'invalid' });
+    expect(readAgentChannelPresence('release', { member: 42 as never }, options)).toMatchObject({ status: 'invalid' });
+    expect(readAgentChannelPresence('release', { member: 'x'.repeat(129) }, options)).toMatchObject({ status: 'invalid' });
   });
 });
 
@@ -4829,6 +4883,34 @@ describe('CLI session adapters', () => {
     expect(busBodySummary({ kind: 'work', text: 'claimable job' })).toBe('work: claimable job');
     expect(busBodySummary({ protocol: { version: 1, kind: 'task', topic: 'fleet.deploy', payload_ref: 'ref-1' }, correlation_id: 'c', payload: { big: 'x'.repeat(5000) } }))
       .toBe('protocol task fleet.deploy: ref-1');
+    // A transport dead-letter letter summarizes its own recorded facts —
+    // never the generic 'protocol status' its kind lends, and never the
+    // original parties or envelope id, which keep their own fields and
+    // filters like every bus read's contains haystack.
+    const deadLetterBody = (payload: Record<string, unknown>) => ({
+      protocol: { version: 1, kind: 'status' }, correlation_id: 'corr-1', payload });
+    expect(busBodySummary(deadLetterBody({
+      deadLetter: { id: 'orig-env-1', from: 'agent:nova', to: 'agent:atlas', kind: 'task',
+        priority: 'P1', correlationId: 'corr-1', reason: 'exhausted', deadLetteredAt: 1_000,
+        attempts: [{ attempt: 1 }, { attempt: 2 }] },
+      payloadDropped: false, envelope: null })))
+      .toBe('dead letter exhausted · 2 attempts · kind task');
+    expect(busBodySummary(deadLetterBody({
+      deadLetter: { id: 'orig-env-2', from: 'agent:nova', to: 'group:eng:alerts', kind: 'review',
+        reason: 'no-route' },
+      payloadDropped: true, envelope: null })))
+      .toBe('dead letter no-route · kind review · payload dropped');
+    expect(busBodySummary(deadLetterBody({ deadLetter: {}, payloadDropped: false, envelope: null })))
+      .toBe('dead letter');
+    const letter = deadLetterBody({
+      deadLetter: { id: 'orig-env-3', from: 'agent:nova', to: 'agent:atlas', kind: 'task', reason: 'expired' },
+      payloadDropped: false, envelope: null });
+    expect(busBodySummary(letter)).not.toContain('agent:nova');
+    expect(busBodySummary(letter)).not.toContain('orig-env-3');
+    expect(busReadContainsMatch(letter, 'dead letter')).toBe(true);
+    expect(busReadContainsMatch(letter, 'expired')).toBe(true);
+    expect(busReadContainsMatch(letter, 'agent:nova')).toBe(false);
+    expect(busReadContainsMatch(letter, 'orig-env-3')).toBe(false);
     // Secret-bearing fields still never appear, and nested rooms cannot recurse forever.
     expect(busBodySummary({ kind: 'interjection', channel: 'telegram', text: `token ghp_${'b'.repeat(36)}` })).not.toContain('ghp_');
     let deep: Record<string, unknown> = { kind: 'note', text: 'bottom' };
@@ -4959,7 +5041,7 @@ describe('hops read', () => {
   it('reports a verified-missing log as an honest empty read', () => {
     const options = setup();
     expect(readAgentBusHops({}, options)).toMatchObject({ status: 'ok', source: 'missing',
-      hops: [], matched: 0, returnedHops: 0, skippedRows: 0, truncated: false, usageSummary: null });
+      hops: [], matched: 0, returnedHops: 0, omitted: 0, skippedRows: 0, truncated: false, usageSummary: null });
   });
 
   it('reads the tail oldest-first and filters by identity labels, exact id and page', () => {
@@ -4977,6 +5059,7 @@ describe('hops read', () => {
     expect(all.source).toBe('available');
     expect(all.matched).toBe(5);
     expect(all.returnedHops).toBe(5);
+    expect(all.omitted).toBe(0);
     expect(all.hops.map(h => h.id)).toEqual(['h-1', 'h-2', 'h-3', 'h-4', 'h-5']);
     expect(all.hops[0]).toEqual({ id: 'h-1', from: 'agent:atlas', to: 'agent:nova',
       inputTokens: 3, outputTokens: 4 });
@@ -5080,11 +5163,16 @@ describe('hops read', () => {
     if (page.status !== 'ok') throw new Error('unreadable');
     expect(page.matched).toBe(5);
     expect(page.returnedHops).toBe(2);
+    // matched = returnedHops + omitted on every read — the same pair
+    // fleet_bus_hops reports, so the capped page never reads as the whole
+    // match set.
+    expect(page.omitted).toBe(3);
     expect(page.hops.map(h => h.id)).toEqual(['h-4', 'h-5']);
     expect(page.truncated).toBe(true);
     expect(page.usageSummary?.hopCount).toBe(2);
-    // A page covering every match is not truncated.
-    expect(readAgentBusHops({ limit: 5 }, options)).toMatchObject({ truncated: false });
+    // A page covering every match is not truncated and omits nothing.
+    expect(readAgentBusHops({ limit: 5 }, options))
+      .toMatchObject({ truncated: false, omitted: 0 });
   });
 
   it('counts malformed rows as skipped evidence, never activity', () => {

@@ -47,9 +47,10 @@
  *    the prompt when they are not fully healthy, and a truncated tail
  *    or ignored lines make every count a recorded floor ("at least"),
  *    matching the sibling feeds' lower-bound rule.
- *  - Agent is convention-attributed. Journal rows carry the agent
- *    product the sync's recorded branch/login convention matched
- *    (outsidePrAgentAttribution), or null for the unattributed bucket;
+ *  - Agent is recorded-attributed. Journal rows carry the agent
+ *    product the sync's recorded evidence matched — branch/login
+ *    convention first, else the body's declared "Agent used:" line —
+ *    or null for the unattributed bucket;
  *    prompts quote that tally and never claim a model — gh records none.
  *  - Review and size evidence is evidence, not blame. Reverted merges'
  *    journaled createdAt/reviews/diff fields tally usable open→merge
@@ -309,7 +310,7 @@ function authorsText(cell: OutsidePrBacklogCell): string {
 function agentsText(cell: OutsidePrBacklogCell): string {
   if (cell.agents.length === 0) return '';
   const parts = cell.agents.map((a) => `${a.agent ?? 'unattributed'} (${a.reverted})`);
-  return ` Reverted merges by attributed agent (the journal's recorded branch/login convention — 'unattributed' means no known convention matched, and the model is never recorded): ${parts.join(', ')}.`;
+  return ` Reverted merges by attributed agent (the journal's recorded attribution — branch/login convention or the body's declared "Agent used:" line; 'unattributed' means nothing recorded matched, and the model is never recorded): ${parts.join(', ')}.`;
 }
 
 /**

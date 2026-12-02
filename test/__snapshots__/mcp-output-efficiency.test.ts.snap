@@ -385,6 +385,14 @@ exports[`MCP CLI JSON inventory > keeps the inventory fields and native classifi
       "safety": "append",
     },
     {
+      "name": "ashlr_forum",
+      "safety": "read",
+    },
+    {
+      "name": "ashlr_forum_write",
+      "safety": "append",
+    },
+    {
       "name": "phantom_fleet_apps_history",
       "safety": "read",
     },
@@ -2812,6 +2820,10 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
           "minimum": 1,
           "type": "integer",
         },
+        "messageId": {
+          "description": "<description>",
+          "type": "string",
+        },
         "since": {
           "description": "<description>",
           "type": "string",
@@ -2840,6 +2852,10 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
+        "before": {
+          "description": "<description>",
+          "type": "string",
+        },
         "class": {
           "enum": [
             "owner",
@@ -2853,10 +2869,22 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
         "contains": {
           "type": "string",
         },
+        "from": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "id": {
+          "description": "<description>",
+          "type": "string",
+        },
         "limit": {
           "maximum": 200,
           "minimum": 1,
           "type": "integer",
+        },
+        "since": {
+          "description": "<description>",
+          "type": "string",
         },
         "transport": {
           "type": "string",
@@ -2877,6 +2905,152 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
       "type": "object",
     },
     "name": "ashlr_comms_agent_run",
+  },
+  {
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "author": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "before": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "channel": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "contains": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "kind": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "limit": {
+          "description": "<description>",
+          "type": "number",
+        },
+        "mentions": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "op": {
+          "description": "<description>",
+          "enum": [
+            "channels",
+            "read",
+            "commitments",
+          ],
+          "type": "string",
+        },
+        "since": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "thread": {
+          "description": "<description>",
+          "type": "string",
+        },
+      },
+      "required": [
+        "op",
+      ],
+      "type": "object",
+    },
+    "name": "ashlr_forum",
+  },
+  {
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "adapter": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "author": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "body": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "channel": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "clientId": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "done": {
+          "description": "<description>",
+          "type": "boolean",
+        },
+        "enabled": {
+          "description": "<description>",
+          "type": "boolean",
+        },
+        "id": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "kind": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "member": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "metrics": {
+          "description": "<description>",
+          "type": "object",
+        },
+        "op": {
+          "description": "<description>",
+          "enum": [
+            "post",
+            "reply",
+            "commitments",
+            "invite",
+            "bridge",
+            "sweep",
+            "standup",
+            "tick",
+          ],
+          "type": "string",
+        },
+        "parent": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "payload": {
+          "description": "<description>",
+        },
+        "signature": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "thread": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "title": {
+          "description": "<description>",
+          "type": "string",
+        },
+      },
+      "required": [
+        "op",
+      ],
+      "type": "object",
+    },
+    "name": "ashlr_forum_write",
   },
   {
     "inputSchema": {

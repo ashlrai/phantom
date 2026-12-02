@@ -6,7 +6,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { PassThrough } from 'node:stream';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { runLeaderCli } from '../src/cli/leader.js';
-import { mergeLeaderThread, mergeLeaderThreadView, parseThreadWindow, prRefs, readLeaderThread } from '../src/core/fleet/leader-thread-merge.js';
+import { mergeLeaderThread, mergeLeaderThreadView, parseThreadFilters, parseThreadWindow, prRefs, readLeaderThread } from '../src/core/fleet/leader-thread-merge.js';
 import { handleLeaderThreadMerged, VERSE_LEADER_THREAD_MERGED_PATH } from '../src/core/verse/leader-thread-merged-api.js';
 import type { VerseApiContext } from '../src/core/verse/verse-api.js';
 
@@ -118,6 +118,29 @@ describe('mergeLeaderThread', () => {
     const windowed = mergeLeaderThreadView(t, { sinceAt: '2026-11-17T14:45:00Z', limit: 1 });
     expect(windowed).toEqual({ entries: mergeLeaderThread(t, { sinceAt: '2026-11-17T14:45:00Z', limit: 1 }), matched: 1 });
   });
+
+  it('filters the merged view by from, channel and contains', () => {
+    const t = { inbox: `${HEADING}\n${LINE}`, outbox: OUTBOX, planLog: PLAN };
+    // from keeps only the entries carrying that sender side; the outbox and
+    // plan-log copies of one reply already merged to a single leader entry.
+    expect(mergeLeaderThread(t, { from: 'leader' }).map(e => e.text)).toEqual(['Billing fix is merging now']);
+    expect(mergeLeaderThread(t, { from: 'mason' }).map(e => e.channel)).toEqual(['phone', 'desktop']);
+    expect(mergeLeaderThread(t, { from: 'teammate' })).toEqual([]);
+    // channel is the entry's own recorded channel: an inbox slug, or the
+    // reply's journal name.
+    expect(mergeLeaderThread(t, { channel: 'phone' }).map(e => e.text)).toEqual(['Is the release green?']);
+    expect(mergeLeaderThread(t, { channel: 'outbox' }).map(e => [e.source, e.text])).toEqual([['outbox', 'Billing fix is merging now']]);
+    expect(mergeLeaderThread(t, { channel: 'plan-log' })).toEqual([]);
+    // contains is the same folded case-insensitive substring rule the other
+    // thread reads apply, and it composes with the window and from filters.
+    expect(mergeLeaderThread(t, { contains: 'BILLING   fix' }).map(e => e.from)).toEqual(['mason', 'leader']);
+    expect(mergeLeaderThread(t, { contains: 'release green', from: 'leader' })).toEqual([]);
+    expect(mergeLeaderThread(t, { sinceAt: '2026-11-17T14:00:00.000Z', contains: 'green' }).map(e => e.text)).toEqual(['Is the release green?']);
+    // The view filters count toward matched before the limit slice.
+    expect(mergeLeaderThreadView(t, { from: 'mason', limit: 1 })).toEqual({
+      entries: mergeLeaderThread(t, { from: 'mason', limit: 1 }), matched: 2,
+    });
+  });
 });
 
 describe('parseThreadWindow', () => {
@@ -133,6 +156,24 @@ describe('parseThreadWindow', () => {
     expect(parseThreadWindow('1', '5', '2026-11-17')).toEqual({ sinceHours: 1, limit: 5, beforeAt: '2026-11-17T00:00:00.000Z' });
     expect(parseThreadWindow(undefined, undefined, '2026-11-17T12:30:00Z')).toEqual({ beforeAt: '2026-11-17T12:30:00.000Z' });
     for (const bad of ['abc', '0', '99999', '-1', ''] as const) expect(parseThreadWindow(undefined, undefined, bad)).toBeNull();
+  });
+});
+
+describe('parseThreadFilters', () => {
+  it('passes each filter through and refuses values outside its rule', () => {
+    expect(parseThreadFilters({})).toEqual({});
+    expect(parseThreadFilters({ from: 'leader', channel: 'phone', contains: 'billing fix' }))
+      .toEqual({ from: 'leader', channel: 'phone', contains: 'billing fix' });
+    // from is the closed sender vocabulary the merged entries carry.
+    for (const from of ['mason', 'leader', 'teammate', 'unknown'] as const) expect(parseThreadFilters({ from })).toEqual({ from });
+    for (const bad of ['Leader', 'owner', 'inbound', '']) expect(parseThreadFilters({ from: bad })).toBeNull();
+    // channel is the lowercase label grammar every recorded channel satisfies.
+    for (const channel of ['phone', 'plan-log', 'a.b_c-1']) expect(parseThreadFilters({ channel })).toEqual({ channel });
+    for (const bad of ['Phone', 'two words', '', 'x'.repeat(33)]) expect(parseThreadFilters({ channel: bad })).toBeNull();
+    // contains is bounded free text: a flag-looking or blank value is a
+    // missing needle, not a search.
+    expect(parseThreadFilters({ contains: 'x'.repeat(512) })).toEqual({ contains: 'x'.repeat(512) });
+    for (const bad of ['', '   ', '--json', 'x'.repeat(513)]) expect(parseThreadFilters({ contains: bad })).toBeNull();
   });
 });
 
@@ -371,6 +412,47 @@ describe('phm leader thread', () => {
     expect(out).toContain('matched=2 omitted=1');
   });
 
+  it('filters the merged read by --from, --channel and --contains', async () => {
+    writeFileSync(join(runsDir, 'leader', 'MASON-INBOX.md'), `${HEADING}\n${LINE}`);
+    writeFileSync(join(runsDir, 'leader', 'MASON-OUTBOX.md'), OUTBOX);
+    writeFileSync(join(runsDir, 'leader', 'PLAN-LOG.md'), PLAN);
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const read = async (...args: string[]) => {
+      log.mockClear();
+      expect(await runLeaderCli(['thread', ...args, '--json'])).toBe(0);
+      return JSON.parse(String(log.mock.calls.at(-1)![0])) as Awaited<ReturnType<typeof readLeaderThread>>;
+    };
+    expect((await read('--from', 'leader')).thread.map(e => e.from)).toEqual(['leader']);
+    expect((await read('--channel', 'phone')).thread.map(e => e.text)).toEqual(['Is the release green?']);
+    // A reply's channel is the journal it was recorded in.
+    expect((await read('--channel', 'plan-log')).thread).toEqual([]);
+    expect((await read('--contains', 'billing fix')).thread.map(e => e.from)).toEqual(['mason', 'leader']);
+    // The filters compose with the window and the limit.
+    expect((await read('--since', '2026-11-17T14:00:00Z', '--contains', 'green', '--limit', '5')).thread.map(e => e.text))
+      .toEqual(['Is the release green?']);
+    // matched counts the filtered view before the limit slice.
+    const capped = await read('--from', 'mason', '--limit', '1');
+    expect(capped.thread).toHaveLength(1);
+    expect(capped.matched).toBe(2);
+    expect(capped.omitted).toBe(1);
+  });
+
+  it('says the filters matched nothing and rejects a bad filter value', async () => {
+    writeFileSync(join(runsDir, 'leader', 'MASON-INBOX.md'), LINE);
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    expect(await runLeaderCli(['thread', '--from', 'teammate'])).toBe(0);
+    expect(log.mock.calls.map(([line]) => line)).toEqual(['No messages matching the filters.']);
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    for (const args of [
+      ['--from', 'owner'], ['--from'], ['--channel', 'Two Words'], ['--channel'],
+      ['--contains', ''], ['--contains', '--json'], ['--contains', 'x'.repeat(513)],
+    ]) {
+      error.mockClear();
+      expect(await runLeaderCli(['thread', ...args])).toBe(2);
+      expect(error).toHaveBeenCalledWith(expect.stringContaining('Usage:'));
+    }
+  });
+
   it('frames the merged read as bounded untrusted data with --frame', async () => {
     writeFileSync(join(runsDir, 'leader', 'MASON-INBOX.md'), LINE);
     writeFileSync(join(runsDir, 'leader', 'PLAN-LOG.md'), PLAN);
@@ -444,5 +526,27 @@ describe('GET /api/verse/leader/thread/merged', () => {
     expect(ok.body.thread.map((e: { text: string }) => e.text)).toEqual(['Early']);
     expect((await call('?before=abc')).status).toBe(400);
     expect((await call('?before=2026-11-17', null)).status).toBe(401);
+  });
+
+  it('applies the from, channel and contains view filters and 400s a bad value', async () => {
+    writeFileSync(join(runsDir, 'leader', 'MASON-INBOX.md'), `${HEADING}\n${LINE}`);
+    writeFileSync(join(runsDir, 'leader', 'MASON-OUTBOX.md'), OUTBOX);
+    writeFileSync(join(runsDir, 'leader', 'PLAN-LOG.md'), PLAN);
+    const leader = await call('?from=leader');
+    expect(leader.status).toBe(200);
+    expect(leader.body.thread.map((e: { from: string }) => e.from)).toEqual(['leader']);
+    const phone = await call('?channel=phone');
+    expect(phone.status).toBe(200);
+    expect(phone.body.thread.map((e: { text: string }) => e.text)).toEqual(['Is the release green?']);
+    const needle = await call(`?contains=${encodeURIComponent('billing fix')}`);
+    expect(needle.status).toBe(200);
+    expect(needle.body.thread.map((e: { from: string }) => e.from)).toEqual(['mason', 'leader']);
+    // The same filters compose with the window params.
+    const windowed = await call('?since=2026-11-17T14:00:00Z&contains=green');
+    expect(windowed.status).toBe(200);
+    expect(windowed.body.thread.map((e: { text: string }) => e.text)).toEqual(['Is the release green?']);
+    for (const query of ['?from=owner', '?from=', '?channel=Two%20Words', '?contains=', '?contains=%20%20']) {
+      expect((await call(query)).status).toBe(400);
+    }
   });
 });

@@ -1753,11 +1753,68 @@ for the public contributor path, which fails closed on unclassified work.
 the stamp changes eligibility for nobody today. Their acceptance also points
 at `docs/CONTRIBUTE-WITH-AN-AGENT.md`: "GitHub issue #N" names no file, and
 restock lint's `no-file-path` admission would otherwise drop the line before
-it ever reached the queue. Checkout-local suggestions (ROADMAP items, TODO
-comments) stay unclassified and keep their `file:line` source as the path
-evidence: their privacy depends on which checkout they were read from.
+it ever reached the queue. The same clause carries the issue's own
+`Reference "Fixes #N" in the PR body` instruction — the convention the
+improve loop's issue prompts already use — so a merged pull request closes
+the issue on merge instead of leaving completed work listed as open supply.
+Checkout-local suggestions (ROADMAP items, TODO comments) stay unclassified
+and keep their `file:line` source as the path evidence: their privacy
+depends on which checkout they were read from.
 Without `--lane` and `--n`, `fleet supply` retains its batch activity report,
 which reads `metrics/jobs.jsonl` under the same resolved runs dir.
+
+`--contributor` is the same scan aimed at an outside contributor's agent
+instead of an idle lane: `phm fleet supply --contributor [--n <n>] [--json]`
+lists the deduplicated candidates as items — `kind` (`issue`, `roadmap` or
+`todo`), `ref` (the issue number, `ROADMAP.md` line or `file:line`), `title`,
+the producing scan's `guidance` when it attached one, and, for issues only,
+the issue's URL and its `labels` (the issue's own tracker label names,
+sorted, so the maintainer-applied starter curation the scan matched on —
+`good first issue`, `help wanted` — stays visible on the item) — under
+schema `fleet.supply-contributor.v1`, whose `guide`
+field names `docs/CONTRIBUTE-WITH-AN-AGENT.md`. Issue items carry the same
+`Reference "Fixes #N" in the PR body` instruction the READY lines append, so
+a contributor's merged pull request closes the issue on merge instead of
+leaving completed work listed as open supply. It takes no `--lane` (there is
+no fleet lane to hint) and never reads `queue/router-queue.md`, so a missing
+or oversized queue file cannot degrade it; `--n` bounds the page and defaults
+to 20. The report also carries `inFlight`: the open pull requests whose title
+or body closes one of the listed issues (`Fixes #N`, `Closes #N`,
+`Resolves #N` — the same closing keywords GitHub itself honors, in either
+reference spelling), so an item somebody already has a PR for reads as
+claimed work instead of untouched supply. `sources.prs` reports that scan's
+health — `ok` with the number of open PRs read, `unknown` when the tracker
+could not be read, in which case `inFlight` stays empty rather than guessing
+nothing is in flight. The report's `mergedRefs` is the landed-work half of
+the same honesty: for each listed issue it reads the issue's timeline and
+collects the merged pull requests that cross-referenced it — work that
+arrived through a `#N` mention or any other non-closing reference leaves
+the issue open and unclaimed, so only the timeline still records it. An
+item with merged references may already be partly or fully on master, so
+text mode prints a `merged PR #N … references this issue` line and the
+contributor verifies the acceptance criteria before starting; a PR closed
+unmerged or still open never counts, because `merged_at` is what separates
+landed work from a reference that delivered nothing. `sources.timelines`
+reports that per-issue read — `ok` with the number of issue timelines read,
+`unknown` when none could be read, in which case `mergedRefs` stays empty
+rather than guessing nothing merged; a partial read reports the real
+count. `mergedRefsUnknown` names the listed issues whose timeline read
+failed: for those, the absence of a `mergedRefs` entry is an unrun check,
+not a verified-clean one, and text mode prints a `merged-refs unknown`
+caveat under the item. Each `sources` entry that reports `unknown` also
+carries `fix`, naming what would let that scan read — the GitHub scans
+(`issues`, `prs`, `timelines`) need the anonymous REST read or `gh api`
+under `gh auth login`, while the checkout-local scans (`roadmap`, `todos`)
+name the file and split on where the run happened: outside a phantom
+checkout they never ran, so the fix is to run inside the clone; inside one
+a failed read is a file problem. Text mode prints the same fixes under
+the source list, so a bare `unknown` never reads as an empty source.
+Text mode prints one `ref — title` line per item with
+the issue URL and guidance beneath it and an `in flight:` line naming the
+claiming PRs when there are any, then the requested/found/gap counts and
+each source's status. It writes nothing: the contributor picks an item and
+works it on a fork per
+[Contribute with an agent](CONTRIBUTE-WITH-AN-AGENT.md).
 
 ### Generator yield
 

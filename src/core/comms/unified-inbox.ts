@@ -116,10 +116,15 @@
  *               listed under `drafts`) or sent (the reply was delivered;
  *               archiving the row is the next pass's own bookkeeping) —
  *               covers its `messageId`, so one pending reply stays one
- *               item. The schema keeps no timestamp and `from` is a
- *               handle, so `since`/`expiresAt` stay null and items carry
- *               the transport plus the scrubbed subject only — never
- *               `from`, body or labels. An unreadable or malformed inbox
+ *               item. `from` is a handle, so items carry the transport
+ *               plus the scrubbed subject only — never `from`, body or
+ *               labels; `since` is the feeder's optional `receivedAt`
+ *               stamp when it parses as a date (the same stamp
+ *               `phm comms-agent inbox --since`/`--before` windows on)
+ *               and stays null when the message carries none or one that
+ *               cannot be read as a time — unknown, never invented —
+ *               while `expiresAt` stays null: pending mail carries no
+ *               deadline. An unreadable or malformed inbox
  *               reports 'unavailable' — the pending set is unknown,
  *               never an empty inbox; an unreadable or partially readable
  *               drafts store (damaged rows skipped) degrades the read,
@@ -2025,9 +2030,14 @@ async function draftItems(
  * listed under `drafts`, or sent, already answered — suppresses its row so
  * one pending reply stays one item; a refused send leaves no draft, so that
  * mail lists here — the pending work `phm comms-agent status` counts as
- * `inbox` depth but no item-level surface ever showed. The schema keeps no
- * timestamp and `from` is a handle, so `since`/`expiresAt` stay null and
- * items carry the transport plus the scrubbed subject only. An unreadable
+ * `inbox` depth but no item-level surface ever showed. `from` is a handle,
+ * so items carry the transport plus the scrubbed subject only; `since` is
+ * the feeder's optional `receivedAt` stamp when it parses as a date — the
+ * same value `phm comms-agent inbox --since`/`--before` and this read's own
+ * time filters window on — and stays null when the message carries no
+ * stamp or one that cannot be read as a time: unknown, never invented, so
+ * an unstamped store still lists but proves no window membership. An
+ * unreadable
  * or malformed inbox is 'unavailable' — the pending set is unknown, never
  * an empty inbox; an unreadable or partially readable drafts store
  * (damaged rows skipped) degrades the read, coverage then unproven so
@@ -2062,7 +2072,8 @@ async function commsMailItems(
       blocking: false,
       title: oneLine(`Comms mail via ${message.transport}`, TITLE_MAX),
       detail: oneLine(message.subject || '(no subject)', DETAIL_MAX) || null,
-      since: null,
+      since: message.receivedAt !== undefined && !Number.isNaN(Date.parse(message.receivedAt))
+        ? message.receivedAt : null,
       expiresAt: null,
       act: ['phm comms-agent run', 'phm comms-agent drafts'],
     }));

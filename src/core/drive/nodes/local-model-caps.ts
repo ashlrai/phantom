@@ -12,7 +12,7 @@ import { ashlrHome, ashlrHomePath } from '../../cloud/store.js';
 import { endpointPermitted } from '../../policy/local-only.js';
 import { readMacHostHeadroom, type HostHeadroom } from '../../run/host-headroom.js';
 import {
-  LANE_MAX_SLOTS, OMLX_MODEL_CATALOG, planOmlxLocalLanes,
+  isLocalModelCap, LANE_MAX_SLOTS, OMLX_MODEL_CATALOG, planOmlxLocalLanes,
   type OmlxLaneConfig, type OmlxLanePlan,
 } from '../../local-runtime/omlx/models.js';
 
@@ -180,6 +180,33 @@ export function localLaneJoinReport(probe: LocalLaneProbe | null): LocalLaneJoin
     return { state: 'held', reason: probe.plan.backoffReason ?? probe.plan.backoff };
   }
   return null;
+}
+
+/** The local-model caps a cap list carries, sorted — the slice of an
+ * advertised profile the lane plan owns. Whether a cap reached the record
+ * through the join-time lane merge or an explicit --caps is not recorded;
+ * the plan is the authority for all of them either way. */
+export function localLaneCaps(caps: readonly string[] | undefined): string[] {
+  return (caps ?? []).filter(isLocalModelCap).sort();
+}
+
+/** How a node record's advertised local caps stand against the plan's.
+ * 'current' the sets agree — nothing to say; 'differs' the plan produces
+ * caps the record lacks or a different set — a re-join refreshes them;
+ * 'stale' the record still advertises local caps while a stable plan state
+ * produces none — a re-join drops them; 'transient' the plan is held by a
+ * passing condition (memory pressure, unreadable telemetry) so the record
+ * keeping its caps is the designed behavior, not staleness; 'none' neither
+ * side carries local caps. */
+export type LocalLaneNodeState = 'current' | 'differs' | 'stale' | 'transient' | 'none';
+export function localLaneNodeState(advertised: readonly string[], plan: { caps: readonly string[]; backoff: OmlxLanePlan['backoff'] }): LocalLaneNodeState {
+  const have = [...advertised].sort();
+  const planned = [...plan.caps].sort();
+  if (planned.length === 0) {
+    if (have.length === 0) return 'none';
+    return plan.backoff === 'memory-pressure' || plan.backoff === 'telemetry-unavailable' ? 'transient' : 'stale';
+  }
+  return have.length === planned.length && have.every((cap, i) => cap === planned[i]) ? 'current' : 'differs';
 }
 
 /** The oMLX server's OpenAI-compatible catalog endpoint — the same origin and

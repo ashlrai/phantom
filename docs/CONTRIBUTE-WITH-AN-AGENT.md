@@ -72,6 +72,29 @@ gh pr list --repo ashlrai/phantom --state open --search "<keyword or path>"
 gh issue list --repo ashlrai/phantom --state open --search "<keyword>"
 ```
 
+Have no area in mind yet? From inside your clone,
+`npx tsx src/cli/index.ts fleet supply --contributor` lists the open
+starter work as pickable items — `good first issue` and `help wanted`
+issues with their URLs, unchecked `ROADMAP.md` items and `TODO` comments —
+read-only, writing nothing (`phm fleet supply --contributor` is the same
+command once Phantom is installed; the `npx tsx` spelling keeps `--json`
+output clean, since `npm run` prints its own banner ahead of it). `--json`
+prints the same list typed for an agent. An item an open
+pull request already closes (`Fixes #N`-style reference) is marked
+`in flight` with the claiming PRs, so claimed work does not read as
+untouched supply — still check for in-flight work yourself before starting,
+since the mark only sees closing references. An item a merged pull request
+referenced without closing it is marked `mergedRefs`: related work may
+already be on master, so verify the issue's acceptance criteria against
+current `master` before starting — and if they are already satisfied, say
+so on the issue instead of redoing the work. An item whose landed-work
+check cannot run is named under `mergedRefsUnknown` instead: for those,
+no mark means unverified, not clean — check `master` yourself before
+starting. A source that cannot be read reports `unknown` — never zero —
+with a `fix` naming what would let it read; for the GitHub scans that is
+`gh auth login` (or a retry once an anonymous rate limit resets), and for
+the checkout-local scans it is running inside the clone.
+
 For a bug fix or a small docs change, go straight to a pull request. For a new
 feature or a larger change, open an issue first with the feature request or bug
 report template so the direction is agreed before the work. Report security

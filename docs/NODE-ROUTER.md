@@ -249,7 +249,12 @@ expiry, prints the keep-alive `beat --watch` command (or, with `--watch` on the
 join itself, already holds the new session live — standalone only, refused on a
 pool-configured Mac) and says the registry is
 local to this machine — only jobs enqueued on this computer reach the node
-(`"registry":"local"` in `--json`); a re-join that replaces an expired profile
+(`"registry":"local"` in `--json`, `guide` names the first-run walkthrough,
+docs/add-a-computer.md, and `contributorFleet` names the planned public
+enrollment — `phm node contributor`, broker `not-deployed` — with the same
+plain-words line, so an outside machine's shared-work question gets the
+honest answer instead of the SSH pool's computers-you-control pointer alone);
+a re-join that replaces an expired profile
 narrower than the last one names the owner scopes, caps and `--slots` bound it
 drops — `dropped` in `--json` plus a `restore` rejoin command that keeps this
 join's profile and adds them back, or a plain-words note and the same command
@@ -263,9 +268,13 @@ instead of on a later `status` of the empty scope; `beat` answers one line —
 leader lease, `; auth <state>` when the beat carried `--probe-auth` or
 `--auth`, and, only when it says something, the admission state the heartbeat
 just applied — `this node is held (<reason>)` for a measured capacity hold or
-`this node advertises zero job slots` for a zero bound — so the `beat --watch`
+`this node advertises zero job slots` for a zero bound — plus, only when work
+is waiting, `; <n> open job(s) fit this node — phm node pull`, the same `open`
+count an empty `pull` reports (routable jobs in the node's owner scopes with
+no cap, auth or decline fence; a pool witness's jobs claim through the pool
+worker, so a pooled beat carries no count) — so the `beat --watch`
 keep-alive stays readable yet still tells an alive-but-held node apart from a
-fed one; `status`/`list` name
+fed one and names when fed work is waiting; `status`/`list` name
 the node holding each running claim (`claimed by`, or `no live claim` once the
 claim lapsed or was fenced), show each node's advertised slot bound (`slots=N`,
 or `slots=unbounded` when no bound was ever reported — an absent bound is
@@ -432,7 +441,12 @@ The reply also carries the node's just-applied admission state — `slots` (the
 advertised bound, absent when none was ever reported) and `held` (the last
 measured capacity hold, absent while none is reported) — so a `--watch` pass or
 an agent polling beats can tell a fed node from an alive-but-held one without a
-separate `status`.
+separate `status`. On the standalone registry the reply can also carry `open`,
+the count of routable jobs in the node's owner scopes that fit its caps, auth
+and decline fences — the same `open` an empty `phm node pull` reports, so a
+keep-alive pass learns work is waiting without a separate `plan`; it is absent
+while zero and never appears on a pool witness, whose jobs claim through the
+pool worker rather than `phm node pull`.
 
 `phm node join --watch [--every <seconds>]` is the one-command first run on
 the standalone registry: it performs the ordinary join — same flags, same
@@ -1038,8 +1052,11 @@ counts as an attempt but not as a held merge; an absent ledger means no
 recorded outcomes, while an unreadable one refuses the route. Explicit `--outcomes`
 entries with positive integer attempts and a merge count from zero through
 the attempt count win per provider. Empty or invalid entries fall back to the
-provider's ledger tally. The JSON plan reports ledger state, truncation and
-provider count under `outcomes_ledger`.
+provider's ledger tally. The JSON plan reports ledger state, truncation, the
+authority join's `authority_state` and provider count under `outcomes_ledger`;
+text names `authority=<state>` beside the ledger line and adds an authority
+coverage note whenever the join is not fully `read`, since merge rates may
+then count unrecorded reverts as held.
 
 A lane with no recorded attempts or invalid outcome counts ranks with the
 neutral 0.5 prior. Its placement reports `mergeRate`, `mergesPerMTok` and
@@ -1064,16 +1081,32 @@ No public broker is deployed, so the command is a plan, not a service:
   contribution paths that work now.
 - `status` and `leave` answer truthfully — `enrolled:false` and
   `left:false`/`no-contributor-session` — so scripts never mistake the stub
-  for a live enrollment. Every verb's `--json` answer carries `plan`
+  for a live enrollment. `status` alone also reports `localNodes`: this
+  machine's own records in the local standalone registry (`~/.ashlr/nodes`,
+  the compute path that works today) — each joined node's owners, advertised
+  lanes, session state and the admission truth `phm node status` carries:
+  `routingLive` applies the router's heartbeat-freshness rule (a session kept
+  alive only by claim renewals reads live but routes nothing), `openJobs`
+  counts the routable unfenced jobs in the node's scopes — the same `open`
+  `beat` and `pull` report — and `slots`, `held` and `auth` appear only when
+  a join or beat recorded them, so an unmeasured node stays unknown rather
+  than reading as an all-clear. The field is `[]` when the machine holds
+  none and `null` when the registry cannot be reported — a pool-configured
+  Mac keeps its nodes on the primary's witness, and a corrupt or unreadable
+  store stays unknown rather than claiming "no nodes". Every verb's `--json`
+  answer carries `plan`
   (`phm node contributor --json`), the command whose `today` list names the
   contribution paths that work now, so a scripted first run never dead-ends
   on "not deployed".
 
-What works today for an outside machine: code through a fork pull request
-([contribute with an agent](CONTRIBUTE-WITH-AN-AGENT.md)), this machine as a
-local node ([add a computer](add-a-computer.md)), and the multi-Mac team pool
-by invitation ([NODES](NODES.md)). None of those pool credentials or share a
-queue across trust boundaries.
+What works today for an outside machine: a zero-setup first change
+([first verified change](../examples/first-verified-change/README.md) — Node
+and Git only, no account), code through a fork pull request
+([contribute with an agent](CONTRIBUTE-WITH-AN-AGENT.md) — its
+`phm fleet supply --contributor` lists the open starter work to pick from),
+this machine as a local node ([add a computer](add-a-computer.md)), and the
+multi-Mac team pool by invitation ([NODES](NODES.md)). None of those pool
+credentials or share a queue across trust boundaries.
 
 ## Limits
 
