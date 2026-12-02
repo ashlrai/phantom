@@ -1239,7 +1239,7 @@ against the newest timestamp in the last 3000 lines of the jobs ledger. Plain
 output shows one line per repository with its count and PR URLs; JSON returns
 the typed `fleet.slow-prs.v1` report. This command only reads the local ledger.
 
-`phm fleet outside-outcomes [--days <n>] [--json]` reports outcome metrics for
+`phm fleet outside-outcomes [--days <n>] [--author <login>] [--agent <product|unattributed>] [--json]` reports outcome metrics for
 merged PRs that are not fleet work (community-scale RSI evidence): on the
 repos running fleet jobs touch plus the workspace checkout, it lists
 recently-merged PRs whose head is not `codex-bridge/*` and whose author is not
@@ -1247,7 +1247,15 @@ the fleet App, joins each `owner/name#N` against the standing revert ledger
 (`improve/revert-outcomes.jsonl`), and rolls up per-author and per-agent
 merged counts split by revert verdict — `reverted`, `kept` (a 'no'
 standing verdict) and `unknown` (the ledger could not support a verdict,
-never counted as kept; `reverted + kept + unknown === prs`). `agent` is
+never counted as kept; `reverted + kept + unknown === prs`). `--author`
+keeps only one gh login's PRs (case-insensitive; ghost-author rows carry
+no login and never match) and drops other rows before the per-PR evidence
+reads; `--agent` keeps only PRs whose recorded attribution is that product
+— `Claude Code`, `local model` and `local-model` resolve through the same
+aliases the `Agent used:` line uses — or `unattributed` for rows with no
+recorded agent, applied after attribution so declared-agent fills still
+match. Both narrow the rows and every rollup, and `--json` echoes them
+under `filter`. `agent` is
 recorded attribution — the
 head branch's first path segment against known agent branch namespaces
 (`devin/…`, `cursor/…`, `claude/…`, `copilot/…`, …) or a known agent-bot
