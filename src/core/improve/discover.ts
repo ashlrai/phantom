@@ -3810,6 +3810,27 @@
  *     truncated tails are stated as lower bounds, and items emit only
  *     for the fleet's own repository since the journal describes this
  *     install's dispatch machinery and carries no repo column;
+ *   - the Devin billing hard-stop verdicts: the
+ *     'DEVIN_STOP reason=<id> job=<id>' rows
+ *     contrib/mac/host-integration/devin-overage-stop.py appends to
+ *     the runs-root dispatch-events.log on each NEW stop — the
+ *     fail-closed guard that classifies a finished Devin job's log
+ *     tail for overage/billing/quota/plan-exhaustion/auto-recharge
+ *     patterns, holds the devin and devin-flash lanes at target 0 and
+ *     freezes further Devin launches until ops clears queue/DEVIN_STOP
+ *     (devinStopBacklogItems below). Until now the family had no
+ *     reader: the held lane state lives only in slots.json (current
+ *     state, no history — this stop writes it directly and emits no
+ *     SLOTS/LANE_HOLD ev line), the usage and spend feeds fold the
+ *     readings journals and the rate-limit folds own the provider
+ *     backoff verdicts — so a fleet that kept hitting Devin billing
+ *     walls never became work. Cells emit only at the
+ *     recorded-episode bar across distinct UTC days, per-cell context
+ *     quotes distinct triggering jobs, bodies outside the pinned
+ *     grammar emit the unrecognized drift cell, truncated tails are
+ *     stated as lower bounds, and items emit only for the fleet's own
+ *     repository since the journal describes this install's dispatch
+ *     machinery and carries no repo column;
  *
  * Items land in the operator backlog (`appendUserBacklogItems`), which dedupes
  * by id and title: running discovery again adds only what is new and
@@ -4126,6 +4147,7 @@ import { diskGuardBacklogItems } from './disk-guard-backlog.js';
 import { queueGateBacklogItems } from './queue-gate-backlog.js';
 import { parkedDepBacklogItems } from './parked-dep-backlog.js';
 import { readySkipBacklogItems } from './ready-skip-backlog.js';
+import { devinStopBacklogItems } from './devin-stop-backlog.js';
 
 export interface DiscoverDeps {
   gh?: AutomationGh;
@@ -9069,6 +9091,26 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // bounds, and only the fleet's own repository inherits the items
   // since the journal describes this install's dispatch machinery.
   await feed('readySkipBacklogItems', () => readySkipBacklogItems({ repo }));
+  // DEVIN_STOP rows — the runs-root dispatch-events.log verdicts
+  // contrib/mac/host-integration/devin-overage-stop.py appends on each
+  // NEW Devin billing stop: the fail-closed guard that classifies a
+  // finished Devin job's bounded log tail for overage/billing/quota/
+  // plan-exhaustion/auto-recharge patterns, holds the devin and
+  // devin-flash lanes at target 0 in queue/slots.json, writes
+  // queue/DEVIN_STOP once (O_EXCL) and logs one
+  // 'DEVIN_STOP reason=<id> job=<id>' row — the _log_reason call fires
+  // only on the new-stop path, so each row is one distinct stop
+  // episode. Until now the family had no reader: the held lane state
+  // lives only in slots.json (current state, no history — this stop
+  // writes it directly and emits no SLOTS/LANE_HOLD ev line), the
+  // usage and spend feeds fold the readings journals, and the
+  // rate-limit folds own the provider backoff verdicts — so a fleet
+  // that kept hitting Devin billing walls never became work. A cell
+  // emits only at the recorded-episode bar across distinct UTC days,
+  // truncated tails are stated as lower bounds, and only the fleet's
+  // own repository inherits the items since the journal describes
+  // this install's dispatch machinery.
+  await feed('devinStopBacklogItems', () => devinStopBacklogItems({ repo }));
   return { items, errors };
 }
 
