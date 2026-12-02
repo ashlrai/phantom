@@ -12,8 +12,33 @@ import {
   DISK_GUARD_WINDOW_HOURS,
   foldDiskGuardEvents,
 } from '../src/core/improve/disk-guard-backlog.js';
+import { foldReapTimeoutEvents } from '../src/core/improve/reap-timeout-backlog.js';
+import { foldRouteJournalEvents } from '../src/core/improve/route-journal-backlog.js';
+import { foldDevinRouteEvents } from '../src/core/improve/devin-route-backlog.js';
+import { foldLaneCapacityEvents } from '../src/core/improve/lane-capacity-backlog.js';
 import { discoverBacklog } from '../src/core/improve/discover.js';
 import { appendUserBacklogItems, readUserBacklogItems, validBacklogItem } from '../src/core/cloud/backlog.js';
+
+describe('dispatch journal calendar dates', () => {
+  const now = Date.parse('2026-12-02T00:00:00Z');
+  const fixtures = [
+    ['reap timeout', foldReapTimeoutEvents, 'REAP TIMEOUT RQ-1 lane=codex-local age=30s limit=20s'],
+    ['route journal', foldRouteJournalEvents, 'ROUTE RQ-1 codex-local->claude'],
+    ['Devin route', foldDevinRouteEvents, 'DEVIN_ROUTE RQ-1 held -> claude'],
+    ['lane capacity', foldLaneCapacityEvents, 'SLOTS codex-local 4->2 disk gate halve'],
+    ['disk guard', foldDiskGuardEvents, 'DISKGUARD hard_stop 20G < 30G, no launches'],
+  ] as const;
+
+  it.each(fixtures)('%s keeps valid rows around an invalid calendar date', (_label, fold, body) => {
+    const before = '2026-11-30 12:00:00 ' + body;
+    const after = '2026-12-01 12:30:00 ' + body;
+    const expected = fold([before, after].join('\n'), now, 168);
+    expect(expected.cells.length).toBeGreaterThan(0);
+    const actual = fold([before, '2026-13-01 12:00:00 ' + body, after].join('\n'), now, 168);
+    expect(actual.cells).toEqual(expected.cells);
+    expect(actual.malformedLines).toBe(expected.malformedLines + 1);
+  });
+});
 
 const DAY = 86_400_000;
 const NOW_MS = Date.parse('2026-12-01T12:00:00.000Z');
