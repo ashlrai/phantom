@@ -59,11 +59,6 @@ interface AllowEntry {
 // timer, an injected clock, or a smaller constant — not on this list.
 const ALLOW: readonly AllowEntry[] = [
   {
-    file: 'bus-worker-timeout-cli.test.ts',
-    fragment: 'delay(2100)',
-    reason: 'real renewal interval: observes the successor claim beyond the cancelled 2s renewal tick to prove it stays untouched',
-  },
-  {
     file: 'fleet-standby-api-read-bound-02somt2.test.ts',
     fragment: "setTimeout(() => resolve('/fake-script'), 10_000)",
     reason: 'fake timers advance discovery instantly to verify the remaining child budget; no wall-clock wait',

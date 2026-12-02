@@ -582,8 +582,8 @@ preamble, a `node --test` invocation or one whitelisted gate script,
 all gate lines naming the
 same file: `ci-fetch-range`, `ci-source-binding`, `ci-site-lane`,
 `ci-mac-rotation`, `ci-dep-graph`, `ci-fast-select`, `ci-fast-inputs`,
-`ci-green-reuse`, `ci-mcp-selection`, `ci-fast-run`, `ci-os-paths` and
-`ci-os-typecheck` group under
+`ci-green-reuse`, `ci-mcp-selection`, `ci-qualification-lane`, `ci-fast-run`,
+`ci-os-paths` and `ci-os-typecheck` group under
 `.github/scripts/<script> > (<gate>)`, and the weekly
 release-flow-metrics schedule's pure
 `node .github/scripts/ci-release-metrics.mjs --write ...` step groups
@@ -593,8 +593,9 @@ runs in the OS aggregate gate jobs, whose pull_request logs drop as
 merge-tree aggregators and whose verified failures always derive from a
 `needs` result the upstream job's own log already reports. A `tsc`
 diagnostic inside a gate step's output suppresses the gate group the same
-way a vitest `FAIL` or TAP `not ok` does, because the per-file
-`(typecheck)` groups own it. Mixed bash, `uses:` actions,
+way a vitest `FAIL`, TAP `not ok`, `[test-ci]`/`[test-ci:sharded]` watchdog,
+or qualification flaky-case line does, because the owning parser handles it.
+Mixed bash, `uses:` actions,
 non-whitelisted scripts and ambiguous multi-script steps stay
 unattributed, and a `not ok` or vitest `FAIL` line in the step's own
 output means the companion test runner owns the failure -- the gate
@@ -602,7 +603,12 @@ group is suppressed. Each gate's inputs are the script, its import
 closure and the workflow file that defines its step (`.github/workflows/ci.yml`
 for the ci.yml gates, `.github/workflows/release-flow-metrics.yml` for
 the metrics recorder), with no
-vitest harness ambient set; `ci-fast-run` widens that closed list with
+vitest harness ambient set; `ci-qualification-lane`'s import closure is node
+builtins only, so its inputs are seeded with the report-shaping surface
+instead (package/TypeScript manifests, vitest configs, `test-ci`/`test-ci-sharded`
+wrappers and shard plan, progress reporter, tool-path module, lane-membership
+and sequencer modules, setup files and duration table); `ci-fast-run` widens that
+closed list with
 the plan producer (`ci-fast-select`), the spawned test wrapper
 (`scripts/test-ci.mjs` and the reporter/tool-path reads it loads) and
 the vitest config/setup surface the affected-test and web shards
@@ -720,6 +726,32 @@ job-memory, lifecycle (`started`/`exited`), aggregate
 (`FAIL (...)`/`PASS (...)`), usage and report-summary lines stay
 unparsed: `exited` lines fire on ordinary test failures and on the
 stop-others SIGTERM cascade, so they can never be runner identities.
+
+The windows portability 1/3 shard's "Test native path and lifecycle
+authority" step runs `node
+scripts/test-native-path-lifecycle.mjs -- <files> -t <selector>`: the
+wrapper validates its argv manifest against a closed file/selector
+contract, then spawns `scripts/test-ci.mjs` once per group under one
+aggregate hard-runtime cap. Its own verdicts -- `invalid native
+path/lifecycle test manifest` on an argv/contract drift (exit 2,
+before any test runs) and `[native-path-lifecycle] aggregate
+hard-runtime-cap reached after <N>ms` on a cap kill -- are the step's
+only failure output: a cap kill leaves the dot reporter's partial
+progress plus the verdict line, so without this shape a drifted
+manifest or a wedged run marked master evidence incomplete and left
+every open PR freshness-unknown. Verdicts group under
+`scripts/test-native-path-lifecycle.mjs > (native-path-lifecycle)`;
+the dependency set is a closed input list -- the wrapper, the ci.yml
+step whose argv is the manifest contract, the spawned `test-ci`
+runner, the reporter and vitest config surface it executes under, the
+lane-membership and sequencer modules, the setup files and the
+toolchain manifests -- minus the shard plan and duration table this
+step never runs, and test files never count as touched since a hang
+cannot name its suite. Inner test-ci watchdog verdicts and vitest FAIL
+lines still belong to their own parsers. Like the other non-test
+identities these groups can never resolve through a vitest pass line:
+`shared-baseline`, `pr-caused` or `unknown` -- never
+`probable-flake`.
 
 The scheduled companion smoke gets the same treatment.
 `.github/workflows/companion-smoke.yml` builds the ref and runs
