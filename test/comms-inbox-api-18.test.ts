@@ -103,11 +103,11 @@ describe('GET /api/verse/comms/inbox', () => {
         // The real readUnifiedInbox echoes the normalized filter on its report.
         return { ...inbox(2), ...(options.filter === undefined ? {} : { filter: options.filter }) };
       },
-    }, 'GET', '?source=bus&kind=bus-work&severity=warn&priority=this-week&blocking=true&id=drafts:d-0123&job=RQ-1&since=1h&before=30m&contains=parser');
+    }, 'GET', '?source=bus&kind=bus-work&severity=warn&priority=this-week&blocking=true&id=drafts:d-0123&job=RQ-1&since=1h&before=30m&contains=parser&channel=eng');
     expect(r.status).toBe(200);
     expect(seen?.filter).toEqual({
       source: 'bus', kind: 'bus-work', severity: 'warn', priority: 'this-week', blocking: true,
-      id: 'drafts:d-0123', job: 'RQ-1', since: NOW - 3_600_000, before: NOW - 1_800_000, contains: 'parser',
+      id: 'drafts:d-0123', job: 'RQ-1', since: NOW - 3_600_000, before: NOW - 1_800_000, contains: 'parser', channel: 'eng',
     });
     expect(r.body.filter).toEqual(seen?.filter);
   });
@@ -161,7 +161,8 @@ describe('GET /api/verse/comms/inbox', () => {
     '?id=a%20b', '?id=', `?id=${'x'.repeat(257)}`,
     '?job=a%20b', '?since=not-a-time', '?before=not-a-time', '?before=',
     '?contains=', '?contains=%20%20',
-    `?contains=${'x'.repeat(513)}`, '?unknown=1', '?source=bus&source=imessage',
+    `?contains=${'x'.repeat(513)}`, '?channel=Eng', '?channel=bad%20name', '?channel=',
+    '?channel=eng&channel=ops', '?unknown=1', '?source=bus&source=imessage',
     '?limit=0', '?limit=201', '?limit=1.5',
   ])('%s is a 400', async (query) => {
     const r = await call({ read: async () => inbox(1) }, 'GET', query);
