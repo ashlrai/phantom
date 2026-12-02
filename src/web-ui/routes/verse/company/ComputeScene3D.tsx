@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef } from 'react';
 import type { ComputeNode } from '../../../../core/fleet/compute-view.js';
 import type { MapSession } from '../../../../core/fleet/sessions-view.js';
-import { messageLineWidth } from '../../../../core/fleet/live-map.js';
+import { messageLineWidth } from '../../../../core/fleet/live-map-style.js';
 import type { FleetOrgMap } from '../../../../core/fleet/org-map.js';
 import { providerFor, type Provider } from '../../../../core/fleet/provider.js';
 import { ProviderBadge } from '../../../components/primitives/ProviderBadge.js';

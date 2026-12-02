@@ -16,7 +16,8 @@
  * One time slider (ReplayBar, `phm map replay`) replays the last 6 hours: while a past moment shows, the map draws that frame's
  * running jobs and message lines instead of live state, and "Back to live" returns. Times with no history read unknown.
  */
-import { messageLineWidth, type FleetLiveMap, type LiveMapEdge, type LiveMapEdgeKind, type LiveMapNode, type LiveMapNodeKind } from '../../../../core/fleet/live-map.js';
+import type { FleetLiveMap, LiveMapEdge, LiveMapEdgeKind, LiveMapNode, LiveMapNodeKind } from '../../../../core/fleet/live-map.js';
+import { messageLineWidth } from '../../../../core/fleet/live-map-style.js';
 import type { MapMessage } from '../../../../core/fleet/map-messages.js';
 import { fleetMapMessagesQuery } from '../../control/fleet/fleet-map-queries.js';
 import { MESSAGE_EDGE_TTL_MS, transientMessageEdges } from './map-model.js';

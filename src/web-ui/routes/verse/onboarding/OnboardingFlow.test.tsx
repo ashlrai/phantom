@@ -180,11 +180,29 @@ describe('OnboardingFlow — presence and dismissal', () => {
   });
 
   it('tours the rail — Command ⌘1 through Chat ⌘5, then Agents ⌘6 — and points at ⌘K, ⌘J and the gear', () => {
-    render(<OnboardingFlow />);
-    const names = screen.getAllByRole('listitem').map((li) => li.textContent ?? '');
-    expect(names.map((n) => n.slice(0, n.indexOf('⌘') + 2))).toEqual(['Command ⌘1', 'Fleet ⌘2', 'Growth ⌘3', 'Mind ⌘4', 'Chat ⌘5', 'Agents ⌘6']);
-    expect(screen.getByText(/runs anything by name/)).toBeInTheDocument();
-    expect(screen.queryByText(/Approvals|Autonomy/)).not.toBeInTheDocument();
+    const platform = vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel');
+    try {
+      render(<OnboardingFlow />);
+      const names = screen.getAllByRole('listitem').map((li) => li.textContent ?? '');
+      expect(names.map((n) => n.slice(0, n.indexOf('⌘') + 2))).toEqual(['Command ⌘1', 'Fleet ⌘2', 'Growth ⌘3', 'Mind ⌘4', 'Chat ⌘5', 'Agents ⌘6']);
+      expect(screen.getByText(/runs anything by name/)).toHaveTextContent('⌘K runs anything by name · ⌘J is everything');
+      expect(screen.queryByText(/Approvals|Autonomy/)).not.toBeInTheDocument();
+    } finally {
+      platform.mockRestore();
+    }
+  });
+
+  it('prints Ctrl shortcuts, never ⌘, on Windows and Linux', () => {
+    const platform = vi.spyOn(navigator, 'platform', 'get').mockReturnValue('Win32');
+    try {
+      render(<OnboardingFlow />);
+      const names = screen.getAllByRole('listitem').map((li) => li.textContent ?? '');
+      expect(names.map((n) => n.slice(0, n.indexOf('Ctrl') + 6))).toEqual(['Command Ctrl+1', 'Fleet Ctrl+2', 'Growth Ctrl+3', 'Mind Ctrl+4', 'Chat Ctrl+5', 'Agents Ctrl+6']);
+      expect(screen.getByText(/runs anything by name/)).toHaveTextContent('Ctrl+K runs anything by name · Ctrl+J is everything');
+      expect(document.body.textContent).not.toContain('⌘');
+    } finally {
+      platform.mockRestore();
+    }
   });
 
   it('is not a modal: no dialog role, no backdrop, nothing to trap focus', () => {

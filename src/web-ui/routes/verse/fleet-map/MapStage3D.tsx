@@ -5,7 +5,8 @@
  * Rotation stops while the pointer or focus is on the map, and never starts under reduced motion.
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { messageLineWidth, type FleetLiveMap, type LiveMapEdge, type LiveMapNode } from '../../../../core/fleet/live-map.js';
+import type { FleetLiveMap, LiveMapEdge, LiveMapNode } from '../../../../core/fleet/live-map.js';
+import { messageLineWidth } from '../../../../core/fleet/live-map-style.js';
 import { prefersReducedMotion } from '../../../components/charts/motion.js';
 import { LaneHealthBadge } from '../../../components/fleet/LaneHealthBadge.js';
 import { ProviderBadge } from '../../../components/primitives/ProviderBadge.js';
