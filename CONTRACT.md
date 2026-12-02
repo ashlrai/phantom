@@ -5869,6 +5869,12 @@ every checkpoint record and final result carries the page scan's
 verified `skipped` count — 0 on a clean or verified-absent store,
 absent only until an ok page first verifies the store — so a stream
 parked on a partially damaged store never passes as complete coverage.
+`followBusStream`'s optional `untilReply` is the bounded wait-for-reply
+`comms bus watch --until-reply` provides: it requires `inReplyTo`, ends the
+stream `replied` on the first page that emits a match — every delivered row
+already cites the awaited id — keeps `expired` as the no-reply terminal
+state, emits the final resume checkpoint on both, and the CLI exits 0 on
+`replied`, 1 when the window closes without one.
 The `matched` totals those reads report come from the bounded count walks
 (`countBusPageMatches`, `countGroupMatches`, `countGroupExchangeMatches`),
 which keep the last page scan's store-wide `skipped` as their own

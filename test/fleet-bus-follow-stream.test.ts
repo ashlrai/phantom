@@ -1122,6 +1122,72 @@ it('filters the CLI stream by --id and --in-reply-to', async () => {
   expect(rows.at(-1)).toEqual({ type: 'checkpoint', cursor: 3, skipped: 0 });
 });
 
+it('ends --until-reply \'replied\' on the first page that emits the awaited reply', async () => {
+  post('request');
+  post('noise', 'worker-a', { body: { inReplyTo: 'other', text: 'ack' } });
+  post('reply', 'worker-a', { body: { inReplyTo: 'request', text: 'ack' } });
+  const { records, pending } = follow({ inReplyTo: 'request', untilReply: true });
+  const result = await pending;
+  expect(result.status).toBe('replied');
+  expect(result.delivered).toBe(1);
+  expect(messages(records).map(row => row.envelope.id)).toEqual(['reply']);
+  expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 3, skipped: 0 });
+});
+
+it('expires --until-reply when the awaited reply never arrives inside the window', async () => {
+  post('request');
+  post('noise', 'worker-a', { body: { inReplyTo: 'other', text: 'ack' } });
+  const { records, pending, expire } = follow({ inReplyTo: 'request', untilReply: true });
+  expire();
+  const result = await pending;
+  expect(result.status).toBe('expired');
+  expect(result.delivered).toBe(0);
+  expect(messages(records)).toHaveLength(0);
+  expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 2, skipped: 0 });
+});
+
+it('rejects --until-reply without --in-reply-to as an invalid request', async () => {
+  post('reply', 'worker-a', { body: { inReplyTo: 'request', text: 'ack' } });
+  const { records, pending } = follow({ untilReply: true });
+  const result = await pending;
+  expect(result.status).toBe('invalid');
+  expect(records).toHaveLength(0);
+});
+
+it('filters the CLI stream by --until-reply', async () => {
+  post('request');
+  post('reply', 'worker-a', { body: { inReplyTo: 'request', text: 'ack' } });
+  const emitted: string[] = [];
+  const code = await cmdFleetBusFollow(['--after', '0', '--duration-ms', '5000', '--interval-ms', '100',
+    '--in-reply-to', 'request', '--until-reply', '--root', root, '--json'],
+    { emit: (json: string) => { emitted.push(json); } });
+  expect(code).toBe(0);
+  const rows = emitted.map(line => JSON.parse(line) as BusFollowRecord);
+  expect(messages(rows).map(row => row.envelope.id)).toEqual(['reply']);
+  expect(rows.at(-1)).toEqual({ type: 'checkpoint', cursor: 2, skipped: 0 });
+});
+
+it('exits 1 when --until-reply closes its window without the awaited reply', async () => {
+  post('request');
+  const emitted: string[] = [];
+  const code = await cmdFleetBusFollow(['--after', '0', '--duration-ms', '250', '--interval-ms', '100',
+    '--in-reply-to', 'request', '--until-reply', '--root', root, '--json'],
+    { emit: (json: string) => { emitted.push(json); } });
+  expect(code).toBe(1);
+  const rows = emitted.map(line => JSON.parse(line) as BusFollowRecord);
+  expect(messages(rows)).toHaveLength(0);
+  expect(rows.at(-1)).toEqual({ type: 'checkpoint', cursor: 1, skipped: 0 });
+});
+
+it('rejects --until-reply without --in-reply-to on the CLI', async () => {
+  const emitted: string[] = [];
+  const code = await cmdFleetBusFollow(['--after', '0', '--duration-ms', '250', '--interval-ms', '100',
+    '--until-reply', '--root', root, '--json'],
+    { emit: (json: string) => { emitted.push(json); } });
+  expect(code).toBe(2);
+  expect(emitted.map(line => JSON.parse(line))).toEqual([{ status: 'invalid' }]);
+});
+
 it('owns its help and dispatches through the fleet verb convention', async () => {
   const out = vi.spyOn(console, 'log').mockImplementation(() => {});
   expect(await cmdFleetBusFollow(['--help'])).toBe(0);
