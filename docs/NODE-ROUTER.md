@@ -1109,7 +1109,15 @@ No public broker is deployed, so the command is a plan, not a service:
   the same file-presence list the join reply names — so a contributor
   previews what compute the machine could offer before the mutating join.
   File presence only: installed is never signed in, and the list is `[]`
-  when no community CLI resolves at the checked install paths. Every verb's
+  when no community CLI resolves at the checked install paths. `status` also
+  reports `ghAuth`: this machine's GitHub CLI sign-in, the same
+  exit-code-only `gh auth status` verdict `phm node join` prints as `ghAuth`
+  — `ok` means `gh repo fork`, `gh pr create` and the supply scan's
+  authenticated fallback are ready, `missing` means gh ran and reported no
+  login (`gh auth login` is the one-time fix), and `unknown` means the check
+  itself could not complete — gh absent or the probe failed — never a
+  verdict either way. The probe spawns on `status` only; `join` and `leave`
+  never touch it. Every verb's
   `--json` answer carries `plan`
   (`phm node contributor --json`), the command whose `today` list names the
   contribution paths that work now, so a scripted first run never dead-ends
