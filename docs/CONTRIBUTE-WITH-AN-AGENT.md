@@ -108,8 +108,9 @@ flagged `truncated` (printed `partial` in text mode) is a lower bound on
 the references found, not the whole set — check `master` yourself before
 starting. A source that cannot be read reports `unknown` — never zero —
 with a `fix` naming what would let it read; for the GitHub scans that is
-`gh auth login` (or a retry once an anonymous rate limit resets), and for
-the checkout-local scans it is running inside the clone.
+`gh auth login`, naming an install of gh first when this machine has none
+(or a retry once an anonymous rate limit resets), and for the
+checkout-local scans it is running inside the clone.
 
 For a bug fix or a small docs change, go straight to a pull request. For a new
 feature or a larger change, open an issue first with the feature request or bug

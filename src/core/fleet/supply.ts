@@ -1,8 +1,9 @@
-import { execFile } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readdir, readFile } from 'node:fs/promises';
 import { dirname, join, relative, resolve } from 'node:path';
 import { promisify } from 'node:util';
+import { binaryCandidates, executableFile, type ProviderBinaryDeps } from '../drive/nodes/provider-binary.js';
 
 export interface SupplyCandidate {
   title: string;
@@ -475,6 +476,27 @@ export interface SupplyIssueScanDeps {
 async function ghApiDefault(endpoint: string): Promise<string> {
   const { stdout } = await execFileAsync('gh', ['api', endpoint], { timeout: GH_TIMEOUT_MS, maxBuffer: GH_MAX_BUFFER });
   return stdout;
+}
+
+/** This machine's gh presence verdict for the contributor report's
+ * unknown-source fix: 'ok' an executable gh answered `--version` — or sits
+ * at an allowlisted install path a PATH-stripped session cannot see —
+ * 'absent' no gh was found on PATH or at those locations, 'unknown' the
+ * check itself could not complete, never a verdict either way. The spawn
+ * resolves gh through this process's PATH exactly like `gh api` itself
+ * does; an ENOENT — PATH found no gh — falls back to the allowlist before
+ * 'absent' is claimed, the same order the node git probe gives git, so a
+ * session whose PATH strips gh's directory does not misreport an installed
+ * binary as absent. */
+export type SupplyGhPresence = 'ok' | 'absent' | 'unknown';
+export function probeGhPresence(run: typeof spawnSync = spawnSync, deps: ProviderBinaryDeps = {}): SupplyGhPresence {
+  try {
+    const r = run('gh', ['--version'], { stdio: 'ignore', timeout: 5_000 });
+    if (r.error === undefined) return r.status === 0 ? 'ok' : 'unknown';
+    if ((r.error as NodeJS.ErrnoException).code !== 'ENOENT') return 'unknown';
+    const executable = deps.executable ?? executableFile;
+    return binaryCandidates('gh', deps).some(executable) ? 'ok' : 'absent';
+  } catch { return 'unknown'; }
 }
 
 /** The search response wraps its page in `{ total_count, incomplete_results, items }`. */
