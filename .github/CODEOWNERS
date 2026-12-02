@@ -619,6 +619,7 @@
 /test/improve-area-outcomes.test.ts @masonwyatt23
 /test/improve-arm-gate-backlog.test.ts @masonwyatt23
 /test/improve-asks-backlog.test.ts @masonwyatt23
+/test/improve-attempt-coverage-backlog.test.ts @masonwyatt23
 /test/improve-audit-backlog.test.ts @masonwyatt23
 /test/improve-autofix-backlog.test.ts @masonwyatt23
 /test/improve-autoland-backlog.test.ts @masonwyatt23
