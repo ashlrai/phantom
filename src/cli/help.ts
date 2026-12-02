@@ -939,6 +939,9 @@ export function agentDocsText(): string {
   lines.push('ashlr_comms_agent_run, ashlr_comms_agent_inbox. Unknown evidence stays unknown and grants no send or spend.');
   lines.push('Self-surface tools: self_snapshot, self_screenshot, self_navigate, self_act, self_check.');
   lines.push('Forum tools: ashlr_forum, ashlr_forum_write.');
+  lines.push('Agent bus claim tool: ashlr_agent_bus_claim — the `phm agents bus` claim');
+  lines.push('verbs (next, message, claim, work-claim, work-claim-next) over MCP;');
+  lines.push('append-class and KILL-gated like every bus write.');
   lines.push('Wiki tools (commit-pinned repo knowledge, read-only): phm_wiki_map reads a');
   lines.push('source map for one enrolled repo, phm_wiki_ecosystem reads relationships across');
   lines.push('the signed repository scope, and phm_wiki_brain reads system-map evidence and');

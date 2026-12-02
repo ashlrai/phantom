@@ -1898,6 +1898,50 @@ const TOOLS: NativeToolImpl[] = [
       return handleForumTool(clean);
     },
   },
+  {
+    name: 'ashlr_agent_bus_claim',
+    description: 'Claim work on the unified agent bus — the claim verbs the agents bus, comms bus and fleet bus-next CLIs run had no MCP surface, so an MCP-connected agent could read every bus projection but had to shell out to take a lease. op next atomically finds and claims the oldest highest-priority live claimable envelope addressed to `to` (the agents bus work next / comms bus next / fleet bus-next verb) under the shared bus-read filters; op message mutates the message-id claim journal (acquire takes owner+leaseMs, renew/release/complete take the fencing token); op claim runs the v2 claim-key verbs acquire/renew/release against the coordination table; op work-claim takes one declared claim key of an announced work-feed job; op work-claim-next atomically claims the next claimable work-feed job under the work feed\'s own filters (the work claim / claim-next verbs). Each op accepts only its own argument keys — a caller root, runs dir, wait budget or clock is refused — and owner resolves server-side (argument, then PHM_AGENT_ID, then the addressed agent where the CLI does the same). The kill switch refuses every op before the handler runs; claims coordinate scope only and never permit a merge, push or spend. Results keep the honest claim status — acquired/renewed/released/completed/empty are clean, every refused or failed status carries an error field — and a fencing token returns only inside an acquired claim, to its acquirer; like every native tool result it still passes the shared secret scrub, so a hex token may arrive redacted and renew/release/complete then need the token from the CLI path that printed it unscrubbed.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        op: { type: 'string', enum: ['next', 'message', 'claim', 'work-claim', 'work-claim-next'], description: 'The claim verb to run.' },
+        action: { type: 'string', enum: ['acquire', 'renew', 'release', 'complete'], description: 'The claim lifecycle step (op message and op claim only; claim accepts acquire/renew/release).' },
+        to: { type: 'string', description: 'Agent label the claimable work is addressed to (op next and op work-claim-next; defaults to PHM_AGENT_ID).' },
+        owner: { type: 'string', description: 'Lease owner routing label; defaults to PHM_AGENT_ID where the matching CLI verb does the same. Claims coordinate, never authenticate.' },
+        leaseMs: { type: 'number', description: 'Lease length in milliseconds, 1..3600000 (required by every op).' },
+        id: { type: 'string', description: 'Envelope id filter (op next), claim journal envelope id (op message), claim operation id (op claim, op work-claim) or work-feed citation filter (op work-claim-next).' },
+        claimKey: { type: 'string', description: 'V2 claim key — repo:, path:, queue: or pr: (op claim).' },
+        key: { type: 'string', description: 'Declared claim key to take from the job; defaults to queue:<job> then the first declared key (op work-claim).' },
+        job: { type: 'string', description: 'Work-feed job id to claim (op work-claim) or keep only this job id (op work-claim-next).' },
+        token: { type: 'string', description: 'Fencing token from the acquire — required by every non-acquire action.' },
+        outcome: { type: 'string', enum: ['released', 'completed'], description: 'How a released v2 claim settles (op claim action release).' },
+        contains: { type: 'string', description: 'Keep only work whose scrubbed summary carries this text (op next, op work-claim-next).' },
+        since: { type: 'string', description: 'Keep only work at or after this time — 15m, 2h, 1d, epoch ms or ISO (op next, op work-claim-next).' },
+        before: { type: 'string', description: 'Keep only work strictly before this time — same grammar; composes with since into one window.' },
+        priority: { type: 'string', enum: ['P0', 'P1', 'P2', 'P3'], description: 'Keep only this priority band (op next).' },
+        channel: { type: 'string', description: 'Keep only work addressed inside one bus channel (op next, op work-claim-next).' },
+        topic: { type: 'string', description: 'Keep only work addressed to this channel topic (op next, op work-claim-next).' },
+        from: { type: 'string', description: 'Keep only work from this sender (op next).' },
+        excludeFrom: { type: 'string', description: 'Drop work from this sender (op next).' },
+        with: { type: 'string', description: 'Keep only the two-way exchange between the addressed agent and this peer (op next, op work-claim-next).' },
+        inReplyTo: { type: 'string', description: 'Keep only work whose body cites this envelope id (op next).' },
+        bodyKind: { type: 'string', description: 'Keep only work whose body carries this exact kind discriminator (op next).' },
+        repo: { type: 'string', description: 'Keep only jobs for this owner/name repo (op work-claim-next).' },
+        provider: { type: 'string', enum: ['grokbot', 'openai-dot', 'codex-cmp', 'codex-personal', 'devin', 'cursor-cloud', 'claude', 'glm', 'stacksync', 'local'], description: 'Keep only jobs announced for this provider (op work-claim-next).' },
+        tier: { type: 'string', enum: ['fast', 'mid', 'work', 'frontier'], description: 'Keep only jobs declaring this dispatch tier (op work-claim-next).' },
+        announcer: { type: 'string', description: 'Keep only jobs announced by this agent (op work-claim-next).' },
+        excludeAnnouncer: { type: 'string', description: 'Drop jobs announced by this agent (op work-claim-next).' },
+        result: { type: 'string', enum: ['reserved', 'admitted', 'complete', 'failed'], description: 'Keep only jobs whose newest work.result citation carries this outcome (op work-claim-next).' },
+      },
+      required: ['op'],
+      additionalProperties: false,
+    },
+    safety: 'append',
+    handler: async args => {
+      const { handleAgentBusClaimTool } = await import('./agents/bus-claim-mcp.js');
+      return handleAgentBusClaimTool(args);
+    },
+  },
 ];
 
 // ---------------------------------------------------------------------------
