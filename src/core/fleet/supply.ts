@@ -29,6 +29,15 @@ export interface SupplyCandidate {
    * contributor supply keeps listing work that already shipped.
    */
   guidance?: string;
+  /**
+   * The issue's own label names, cleaned, deduplicated and sorted — public
+   * tracker metadata the contributor view surfaces so the maintainer-applied
+   * starter curation ('good first issue', 'help wanted') stays visible on the
+   * item instead of hiding behind the admission check. Only the issue scan
+   * sets it; checkout-local sources carry no labels. Emitted on contributor
+   * items only — the READY queue lines planSupply emits never read it.
+   */
+  labels?: string[];
 }
 export type SupplySource = {
   status: 'ok' | 'unknown';
@@ -175,6 +184,28 @@ export function isSupplyIssue(issue: unknown): issue is { title: string; number:
   });
 }
 
+/**
+ * The label names an issue row carries, cleaned, deduplicated and sorted —
+ * the public metadata the contributor item surfaces. Only string `name`
+ * fields count, the same shape isSupplyIssue matches on; string labels and
+ * malformed entries are dropped rather than emitted raw. Sorted so the
+ * printed list reads the same on every run.
+ */
+function issueLabelNames(issue: unknown): string[] {
+  if (issue === null || typeof issue !== 'object' || Array.isArray(issue)) return [];
+  const labels = (issue as Record<string, unknown>)['labels'];
+  if (!Array.isArray(labels)) return [];
+  const names = new Set<string>();
+  for (const label of labels) {
+    if (label === null || typeof label !== 'object') continue;
+    const name = (label as Record<string, unknown>)['name'];
+    if (typeof name !== 'string') continue;
+    const cleaned = clean(name);
+    if (cleaned) names.add(cleaned);
+  }
+  return [...names].sort();
+}
+
 /** The public tracker every supply scan reads; issue and pull URLs share it. */
 export const ISSUES_REPO = 'ashlrai/phantom';
 // The issue-search endpoint, not /repos/.../issues: that listing mixes pull
@@ -208,6 +239,12 @@ export interface SupplyContributorItem {
    * reference that closes the issue on merge. Absent when the scan attached
    * none. */
   guidance?: string;
+  /** The producing scan's label names, cleaned and sorted — today only issue
+   * items carry them: the issue's own tracker labels, so the maintainer-
+   * applied starter curation the admission check matched on ('good first
+   * issue', 'help wanted') stays visible to the contributor picking work.
+   * Absent when the source attached none. */
+  labels?: string[];
 }
 
 /** readIssues' source spelling; the captured number builds the issue URL. */
@@ -247,12 +284,19 @@ export function supplyContributorItems(candidates: SupplyCandidate[], n: number)
     const ref = clean(candidate.source);
     const issue = ISSUE_REF.exec(ref);
     const guidance = candidate.guidance ? clean(candidate.guidance) : '';
+    // Label names pass through cleaned like title and ref — a control
+    // character or blank entry never reaches the printed item — and sorted
+    // so the emitted list reads the same however the candidate was built.
+    const labels = candidate.labels === undefined
+      ? []
+      : [...new Set(candidate.labels.map(clean).filter(l => l.length > 0))].sort();
     items.push({
       kind: issue ? 'issue' : ref.startsWith('ROADMAP.md:') ? 'roadmap' : 'todo',
       ref,
       title,
       ...(issue ? { url: `https://github.com/${ISSUES_REPO}/issues/${issue[1]}` } : {}),
       ...(guidance ? { guidance } : {}),
+      ...(labels.length > 0 ? { labels } : {}),
     });
   }
   return items;
@@ -323,10 +367,15 @@ export async function readIssues(deps: SupplyIssueScanDeps = {}): Promise<Supply
     const data = await searchPage(ISSUES_QUERY, page, deps, anonymousDown);
     for (const issue of data) {
       if (isSupplyIssue(issue)) {
+        const labels = issueLabelNames(issue);
         results.push({
           title: issue.title,
           source: `GitHub issue #${issue.number}`,
           dataClass: 'public',
+          // The issue's own labels ride the candidate so the contributor
+          // item can show the maintainer-applied starter curation the
+          // admission check matched on; absent when the issue carries none.
+          ...(labels.length > 0 ? { labels } : {}),
           // The worker that lands this work must name the issue in its pull
           // request — the same "Fixes #N" convention the improve loop's issue
           // prompts already use — or the merge leaves the issue open and the

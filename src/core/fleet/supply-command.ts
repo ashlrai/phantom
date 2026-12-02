@@ -186,6 +186,10 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
     for (const item of items) {
       console.log(`${item.ref} — ${item.title}`);
       if (item.url !== undefined) console.log(`  ${item.url}`);
+      // The issue's own labels print under the URL: the maintainer-applied
+      // starter curation ('good first issue', 'help wanted') is what the
+      // contributor weighs when picking work, so it stays visible on the item.
+      if (item.labels !== undefined && item.labels.length > 0) console.log(`  labels: ${item.labels.join(', ')}`);
       // The scan's instruction rides the item verbatim — the "Fixes #N"
       // closing reference a merged pull request needs — printed before the
       // in-flight caveat so the mark still closes the item block.

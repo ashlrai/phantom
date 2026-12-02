@@ -1768,7 +1768,10 @@ instead of an idle lane: `phm fleet supply --contributor [--n <n>] [--json]`
 lists the deduplicated candidates as items — `kind` (`issue`, `roadmap` or
 `todo`), `ref` (the issue number, `ROADMAP.md` line or `file:line`), `title`,
 the producing scan's `guidance` when it attached one, and, for issues only,
-the issue's URL — under schema `fleet.supply-contributor.v1`, whose `guide`
+the issue's URL and its `labels` (the issue's own tracker label names,
+sorted, so the maintainer-applied starter curation the scan matched on —
+`good first issue`, `help wanted` — stays visible on the item) — under
+schema `fleet.supply-contributor.v1`, whose `guide`
 field names `docs/CONTRIBUTE-WITH-AN-AGENT.md`. Issue items carry the same
 `Reference "Fixes #N" in the PR body` instruction the READY lines append, so
 a contributor's merged pull request closes the issue on merge instead of
