@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { runDesktopOperator, scrubOperatorJson } from '../../desktop/operator.js';
 import { readPrivateJson, updateEvidence } from './store.js';
 import { bankSchema } from './banked-resets.js';
+import { antigravityAccountBinding, ANTIGRAVITY_ACCOUNT_ENV, ANTIGRAVITY_RECEIPT_WINDOW_MS } from './antigravity-account.js';
 import { nextResetCheck } from './cadence.js';
 import type { BankedResetGrant } from './types.js';
 
@@ -27,11 +28,11 @@ const rowSchema = z.object({
   reset_at: timestamp.nullable(),
   expires_at: timestamp.optional(),
   window_start: timestamp.optional(),
+  account_binding: z.string().optional(),
 });
 type Row = z.infer<typeof rowSchema>;
 
 const MINUTE = 60_000;
-const FIVE_HOURS = 300 * MINUTE;
 const FILE_CAP = 16 * 1024;
 const isCredit = (id: Id): boolean => id === 'claude-api' || id === 'openai-api';
 const iso = (at: number): string => new Date(at).toISOString();
@@ -67,7 +68,7 @@ function section(heading: string, text: string | null): string[] {
   return nodes.slice(start + 1, end < 0 ? undefined : end).map(label);
 }
 
-function parseObservation(id: Id, heading: string, lines: string[], now: number): Row {
+function parseObservation(id: Id, heading: string, lines: string[], now: number, expectedBinding: string | null): Row {
   const unknown = { used: null, limit: null, observed_at: iso(now), reset_at: null };
   const reset = fields(lines, /^(?:Reset(?:s)?(?: at)?):?\s+(.+)$/i);
   const resetAt = readInstant(reset);
@@ -82,8 +83,12 @@ function parseObservation(id: Id, heading: string, lines: string[], now: number)
     (left.length > 0 && (remaining === null || remaining > limit || (used.length && Math.abs(value + remaining - limit) > 1e-6)))) return unknown;
   const row = { ...unknown, used: used.length ? value : Math.round((limit - value) * 100) / 100, limit, reset_at: resetAt };
   if (id === 'antigravity') {
-    if (!/\b5[- ]hour\b/i.test(heading) || !resetAt || Date.parse(resetAt) - FIVE_HOURS > now) return unknown;
-    return { ...row, window_start: iso(Date.parse(resetAt) - FIVE_HOURS) };
+    const accounts = fields(lines, /^Account:\s+(.+)$/i);
+    const plans = fields(lines, /^Plan:\s+(.+)$/i);
+    if (!expectedBinding || accounts.length !== 1 || antigravityAccountBinding(accounts[0]) !== expectedBinding ||
+      plans.length !== 1 || !/^Google AI Ultra$/i.test(plans[0]!) ||
+      !/\b5[- ]hour\b/i.test(heading) || !resetAt || Date.parse(resetAt) - ANTIGRAVITY_RECEIPT_WINDOW_MS > now) return unknown;
+    return { ...row, account_binding: expectedBinding, window_start: iso(Date.parse(resetAt) - ANTIGRAVITY_RECEIPT_WINDOW_MS) };
   }
   if (!isCredit(id)) return row;
   const expiry = readInstant(fields(lines, /^(?:Expires at|Expiry):?\s+(.+)$/i));
@@ -181,19 +186,24 @@ export async function collectResourceEvidence(options: {
   const { targets } = config.data;
   const enabled = ids.filter(id => targets[id] !== undefined);
   const now = options.now ?? Date.now;
+  const expectedBinding = antigravityAccountBinding(process.env[ANTIGRAVITY_ACCOUNT_ENV]);
   if (!enabled.length) return { checked: [], nextAt: null };
   return await updateEvidence(options.runsDir, async readings => {
     const checked: Id[] = [];
     const next: number[] = [];
     for (const id of enabled) {
       const at = now();
-      const due = nextEvidenceAt(id, readings[id], at);
+      const prior = rowSchema.safeParse(readings[id]);
+      const staleBinding = id === 'antigravity' && prior.success && prior.data.used !== null &&
+        (!expectedBinding || prior.data.account_binding !== expectedBinding);
+      const due = staleBinding ? at : nextEvidenceAt(id, readings[id], at);
       if (due > at) { next.push(due); continue; }
       const target = targets[id]!;
-      const text = await readWindow(target, options.operator ?? runDesktopOperator).catch(() => null);
+      const text = id === 'antigravity' && !expectedBinding ? null :
+        await readWindow(target, options.operator ?? runDesktopOperator).catch(() => null);
       const observed = now();
       const lines = section(target.heading, text);
-      const row = id === RESET_ID ? parseResetBank(lines, observed) : parseObservation(id, target.heading, lines, observed);
+      const row = id === RESET_ID ? parseResetBank(lines, observed) : parseObservation(id, target.heading, lines, observed, expectedBinding);
       if (row) readings[id] = row;
       next.push(row ? nextEvidenceAt(id, row, observed) : observed + 5 * MINUTE);
       checked.push(id);
