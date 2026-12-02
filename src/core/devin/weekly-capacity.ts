@@ -147,12 +147,22 @@ export async function readDevinWeeklyCapacity(deps: DevinWeeklyDeps = {}): Promi
       listPage = (after) => connected.client.listSessions(connected.orgId, { first: PAGE_SIZE, ...(after ? { after } : {}) });
     }
     const sessions: DevinSession[] = [];
+    const cursors = new Set<string>();
+    const sessionIds = new Set<string>();
     let after: string | undefined;
     for (let page = 0; page < MAX_PAGES; page += 1) {
       const result = await listPage(after);
       if (result.complete === false) return measureDevinWeekly({ ...input, sessions, complete: false });
-      sessions.push(...result.items);
-      if (!result.hasNextPage || !result.endCursor) return measureDevinWeekly({ ...input, sessions, complete: true });
+      for (const session of result.items) {
+        if (sessionIds.has(session.sessionId)) return measureDevinWeekly({ ...input, sessions, complete: false });
+        sessionIds.add(session.sessionId);
+        sessions.push(session);
+      }
+      if (!result.hasNextPage) return measureDevinWeekly({ ...input, sessions, complete: true });
+      if (!result.endCursor || !result.endCursor.trim() || cursors.has(result.endCursor)) {
+        return measureDevinWeekly({ ...input, sessions, complete: false });
+      }
+      cursors.add(result.endCursor);
       after = result.endCursor;
     }
     return measureDevinWeekly({ ...input, sessions, complete: false });
@@ -196,7 +206,11 @@ export async function publishDevinWeeklyCapacity(deps: DevinWeeklyDeps & { file?
 /** resource-live.v1 observation. Null unless both the use and the reset are known. */
 export function devinWeeklyObservation(capacity: DevinWeeklyCapacity): ResourceLiveObservation | null {
   if (capacity.used === null || capacity.observed_at === null || capacity.source === null || capacity.reset_at === null) return null;
-  return { used: capacity.used, limit: capacity.limit, unit: 'acu', reset_at: capacity.reset_at, source: capacity.source, observed_at: capacity.observed_at,
+  // A local spending cap isn't a provider allowance. Keep observed use, but
+  // never turn a local budget into verified provider headroom.
+  return { used: capacity.used, limit: capacity.limit_source === 'budget' ? null : capacity.limit,
+    unit: 'acu', reset_at: capacity.reset_at, source: capacity.source, observed_at: capacity.observed_at,
+    ...(capacity.state === 'stale' ? { stale_after: capacity.observed_at } : {}),
     ...(capacity.account_id === undefined ? {} : { account_id: capacity.account_id }),
     ...(capacity.model === undefined ? {} : { model: capacity.model }),
     ...(capacity.window_start === null ? {} : { window_start: capacity.window_start }) };

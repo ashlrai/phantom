@@ -260,11 +260,11 @@ function devinWeekly(o: ResourceLiveSourceOptions): ResourceLiveSource[] {
       const m = await weekly();
       return m.devinWeeklyObservation(await (o.readDevinWeekly ?? ((now) => m.readDevinWeeklyCapacity({ nowMs: now })))(nowMs));
     } },
-    // The last `phm capacity publish` measurement: shown as stale evidence once it ages out.
+    // A published fallback is historical after the current live read failed.
     { tier: 'official', read: async (nowMs) => {
       const m = await weekly();
       const last = (o.readDevinPublished ?? m.readPublishedDevinWeekly)(nowMs);
-      return last && last.reset_at !== null && Date.parse(last.reset_at) > nowMs ? m.devinWeeklyObservation(last) : null;
+      return last && last.reset_at !== null && Date.parse(last.reset_at) > nowMs ? m.devinWeeklyObservation({ ...last, state: 'stale' }) : null;
     } },
   ];
 }
