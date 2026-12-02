@@ -870,6 +870,7 @@
 /test/improve-staged-drain-backlog.test.ts @masonwyatt23
 /test/improve-steward-backlog.test.ts @masonwyatt23
 /test/improve-stray-stop-backlog.test.ts @masonwyatt23
+/test/improve-stuck-fixes-backlog.test.ts @masonwyatt23
 /test/improve-stuck-job-backlog.test.ts @masonwyatt23
 /test/improve-superseded-close-backlog.test.ts @masonwyatt23
 /test/improve-teammate-inbox-backlog.test.ts @masonwyatt23
