@@ -1,5 +1,6 @@
 import { isVersionCap } from './phm-version.js';
-import type { NodesState } from './state.js';
+import { nodeCanAcceptWork, openJobsForNode } from './router.js';
+import type { NodeAuth, NodeCapacitySample, NodesState } from './state.js';
 
 /**
  * Contributor fleet surface (docs/strategy/RECURSIVE-SELF-IMPROVEMENT-AND-OPEN-FLEET-2026-11.md,
@@ -108,13 +109,41 @@ export const CONTRIBUTOR_PLAN_COMMAND = 'phm node contributor --json';
  *  absent. `sessionLive` is the store's own expiry verdict (an unexpired
  *  session at the snapshot's observedAt), not a heartbeat-freshness claim;
  *  `lanes` is the advertised caps minus the `phm-<version>` build marker —
- *  the same projection `phm node status` reports. */
+ *  the same projection `phm node status` reports. The admission fields carry
+ *  the rest of that status's honesty: `sessionLive` alone can overstate
+ *  readiness, so `routingLive` applies the router's own freshness rule and
+ *  `held`/`slots`/`auth` report the last measured capacity sample, the
+ *  advertised admission bound and the local-auth verdict a beat recorded. */
 export interface ContributorLocalNode {
   nodeId: string;
   owners: string[];
   lanes: string[];
   session: number;
   sessionLive: boolean;
+  /** The router's own liveness verdict: an unexpired session whose heartbeat
+   *  meets the freshness rule `planRoutes` applies. A session kept alive only
+   *  by claim renewals (`renew --watch` re-arms `expiresAt` without touching
+   *  `heartbeatAt`) reads `sessionLive:true` here while `routingLive:false` —
+   *  the same live/routingLive split `phm node status` prints. */
+  routingLive: boolean;
+  /** Routable jobs in the node's owner scopes carrying no cap, auth or
+   *  decline fence — the same `open` count `phm node beat` and `pull` report.
+   *  Eligibility, not a slot reservation: routing and free capacity still
+   *  decide which job a pull takes, and the count does not depend on this
+   *  node's own liveness. */
+  openJobs: number;
+  /** The advertised admission bound (`--slots` at join or a beat's `--slots`);
+   *  absent when the node never reported one — legacy unbounded routing,
+   *  not a measured zero. */
+  slots?: number;
+  /** The last measured capacity hold ('memory-pressure', ...), null when the
+   *  last sample measured no hold. Present only when a beat reported a
+   *  capacity sample — absent means never measured, which stays unknown
+   *  rather than reading as an all-clear. */
+  held?: NodeCapacitySample['held'];
+  /** The local-auth verdict the last join profile or heartbeat reported;
+   *  absent when none did. `gh` work routes only while this reads 'ok'. */
+  auth?: NodeAuth;
 }
 
 /** Project a node-store snapshot to the contributor status rows: every record
@@ -129,6 +158,11 @@ export function contributorLocalNodes(state: NodesState): ContributorLocalNode[]
     lanes: (n.caps ?? []).filter(c => !isVersionCap(c)),
     session: n.session,
     sessionLive: n.expiresAt > now,
+    routingLive: nodeCanAcceptWork(n, now),
+    openJobs: openJobsForNode(state, n),
+    ...(n.slots === undefined ? {} : { slots: n.slots }),
+    ...(n.auth === undefined ? {} : { auth: n.auth }),
+    ...(n.capacity === undefined ? {} : { held: n.capacity.held }),
   })).sort((a, b) => a.nodeId < b.nodeId ? -1 : a.nodeId > b.nodeId ? 1 : 0);
 }
 
