@@ -33,7 +33,13 @@ function fixture(settings: OwnerThreadSettings, clock: { t: number }) {
   return { options, sent };
 }
 const reply = (text: string) => [{ at: '2026-11-21 07:00', text, source: 'plan-log' as const }];
-const run = (options: OwnerThreadOptions, text: string) => sendLeaderReplyToPhone(options, { apply: true, replies: reply(text), ...none });
+const run = (options: OwnerThreadOptions, text: string) => sendLeaderReplyToPhone(options, {
+  apply: true,
+  replies: reply(text),
+  ...none,
+  // Exercise the send path using the fixture's policy, not the host's live owner config.
+  readCurrentPolicy: () => ({ settings: options.settings, ...none }),
+});
 
 describe('owner-live status', () => {
   it('gives four plain reasons naming the deciding key when everything is off', () => {
