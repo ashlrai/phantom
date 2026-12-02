@@ -419,8 +419,12 @@ paths: `localNodes`, `installedClis`, `git` (the git verdict every path
 needs first — `missing` names the install fix in text), `ghAuth` (the
 GitHub CLI sign-in `gh auth login` provides once) and `providerSignIn`
 (the codex/claude sign-in verdicts a bare `phm node join` advertises lanes
-from — `ok`, `signed-out`, `unknown` or `absent` per provider). The
-[node router guide](NODE-ROUTER.md) has the contract.
+from — `ok`, `signed-out`, `unknown` or `absent` per provider). The bare plan itself —
+the command `phm node join` names under `contributorFleet` — carries
+`workDiscovery` (`phm fleet supply --contributor --json`) in `--json` and
+prints the same pointer in text, so the first surface already answers where
+the pickable work is listed; every verb's `--json` answer carries it too.
+The [node router guide](NODE-ROUTER.md) has the contract.
 
 ## Leave
 

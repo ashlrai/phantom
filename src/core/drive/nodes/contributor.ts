@@ -54,6 +54,13 @@ export interface ContributorPlan {
   repo: string;
   /** The repository's HTTPS URL — the clone and fork base. */
   repoUrl: string;
+  /** The read-only command that lists the open starter work an outside
+   *  contributor can pick up. On the plan itself — not only the verb
+   *  answers — because the bare plan is the first surface a contributor
+   *  lands on: `phm node join`'s `contributorFleet.command` names it, and a
+   *  --json caller that stops there still gets the runnable "where is the
+   *  work" pointer the verb answers standardized as `workDiscovery`. */
+  workDiscovery: string;
   broker: {
     status: 'not-deployed';
     spec: string;
@@ -76,6 +83,18 @@ function todayPath(path: string, does: string): ContributorPath {
   return { path, url: `${CONTRIBUTOR_REPO_URL}/blob/master/${path}`, does };
 }
 
+/** The read-only command that lists the open starter work an outside
+ *  contributor can pick up — `phm fleet supply --contributor` scans the public
+ *  issue tracker plus the checkout-local ROADMAP/TODO sources and marks items
+ *  an open pull request already closes in flight and items a merged pull
+ *  request referenced mergedRefs. The plan carries it as `workDiscovery` —
+ *  the bare plan is the first surface a contributor lands on — and every verb
+ *  answer names it beside `plan`: `today` teaches the contribution flow
+ *  through doc paths, but a contributor who only ran `status` or `leave`
+ *  still needs the command that answers "where is the work", not only "how do
+ *  I contribute". */
+export const CONTRIBUTOR_WORK_COMMAND = 'phm fleet supply --contributor --json';
+
 /** The enrollment contract and boundaries, verbatim in spirit from the spec. */
 export function contributorPlan(): ContributorPlan {
   return {
@@ -84,6 +103,7 @@ export function contributorPlan(): ContributorPlan {
     executable: false,
     repo: CONTRIBUTOR_REPO,
     repoUrl: CONTRIBUTOR_REPO_URL,
+    workDiscovery: CONTRIBUTOR_WORK_COMMAND,
     broker: {
       status: 'not-deployed',
       spec: CONTRIBUTOR_SPEC,
@@ -133,16 +153,6 @@ export function contributorPlan(): ContributorPlan {
 
 /** The command that prints the full plan, including the paths that work today; every verb answer names it so no --json reply dead-ends on "not deployed". */
 export const CONTRIBUTOR_PLAN_COMMAND = 'phm node contributor --json';
-
-/** The read-only command that lists the open starter work an outside
- *  contributor can pick up — `phm fleet supply --contributor` scans the public
- *  issue tracker plus the checkout-local ROADMAP/TODO sources and marks items
- *  an open pull request already closes in flight and items a merged pull
- *  request referenced mergedRefs. Every verb answer names it beside `plan`:
- *  `today` teaches the contribution flow through doc paths, but a contributor
- *  who only ran `status` or `leave` still needs the command that answers
- *  "where is the work", not only "how do I contribute". */
-export const CONTRIBUTOR_WORK_COMMAND = 'phm fleet supply --contributor --json';
 
 /** One node record this machine holds in the local standalone registry —
  *  the compute it already contributes through the path that works today,
@@ -257,14 +267,16 @@ export function contributorVerbAnswer(verb: ContributorVerb): Record<string, unk
   // carries them names the tracker they resolve against. `workDiscovery` rides
   // them for the same reason: `today` names the contribution flow through doc
   // paths, but the command that lists the pickable work itself is a runnable
-  // surface a verb-only caller would otherwise have to dig out of a doc.
-  const { repo, repoUrl, today } = contributorPlan();
+  // surface a verb-only caller would otherwise have to dig out of a doc. It
+  // sources the plan's own field, so the bare plan and every verb answer can
+  // never name different commands.
+  const { repo, repoUrl, today, workDiscovery } = contributorPlan();
   switch (verb) {
     case 'join':
-      return { verb, registered: false, broker: 'not-deployed', repo, repoUrl, plan: CONTRIBUTOR_PLAN_COMMAND, workDiscovery: CONTRIBUTOR_WORK_COMMAND, today };
+      return { verb, registered: false, broker: 'not-deployed', repo, repoUrl, plan: CONTRIBUTOR_PLAN_COMMAND, workDiscovery, today };
     case 'status':
-      return { verb, enrolled: false, broker: 'not-deployed', repo, repoUrl, plan: CONTRIBUTOR_PLAN_COMMAND, workDiscovery: CONTRIBUTOR_WORK_COMMAND, today };
+      return { verb, enrolled: false, broker: 'not-deployed', repo, repoUrl, plan: CONTRIBUTOR_PLAN_COMMAND, workDiscovery, today };
     case 'leave':
-      return { verb, left: false, reason: 'no-contributor-session', broker: 'not-deployed', repo, repoUrl, plan: CONTRIBUTOR_PLAN_COMMAND, workDiscovery: CONTRIBUTOR_WORK_COMMAND, today };
+      return { verb, left: false, reason: 'no-contributor-session', broker: 'not-deployed', repo, repoUrl, plan: CONTRIBUTOR_PLAN_COMMAND, workDiscovery, today };
   }
 }

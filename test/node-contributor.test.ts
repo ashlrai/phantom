@@ -58,6 +58,11 @@ describe('node contributor plan', () => {
     expect(plan.tiers.map((t: { name: string }) => t.name)).toEqual(['guest', 'verified-community', 'enrolled-team']);
     expect(Object.keys(plan.verbs).sort()).toEqual(['join', 'leave', 'status']);
     expect(plan.today.length).toBeGreaterThanOrEqual(3);
+    // The plan names the work-discovery command itself: the bare plan is the
+    // first surface a contributor lands on — `phm node join`'s
+    // contributorFleet.command points --json callers here — so "where is the
+    // work" is a field on the plan, not only inside a doc path's prose.
+    expect(plan.workDiscovery).toBe(CONTRIBUTOR_WORK_COMMAND);
     // The works-today list must name the local-model compute path: a
     // contributor whose only hardware is a small Mac has no provider
     // sign-in to detect, so the oMLX lane guide is their compute route.
@@ -84,19 +89,30 @@ describe('node contributor plan', () => {
     }
   });
 
-  it('names the work-discovery command in the working-today paths and on every verb answer', () => {
+  it('names the work-discovery command in the working-today paths, on the plan and on every verb answer', () => {
     // A contributor who wants code work — not compute — needs the command that
     // lists pickable starter items, not only the guide that mentions it: the
     // plan and every verb's --json answer carry `today`, so the CONTRIBUTE
     // entry names `phm fleet supply --contributor` where the agent lands, and
     // `workDiscovery` names the runnable command itself so a verb-only caller
-    // does not have to dig it out of a doc.
+    // does not have to dig it out of a doc. The plan carries the field too —
+    // it is the first surface a contributor lands on, and the verb answers
+    // source the same value so the two can never drift.
     const contribute = contributorPlan().today.find(p => p.path === 'docs/CONTRIBUTE-WITH-AN-AGENT.md');
     expect(contribute?.does).toContain('phm fleet supply --contributor');
+    expect(contributorPlan()).toMatchObject({ workDiscovery: CONTRIBUTOR_WORK_COMMAND });
     for (const v of ['join', 'status', 'leave'] as const) {
       expect(contributorVerbAnswer(v)).toMatchObject({ workDiscovery: CONTRIBUTOR_WORK_COMMAND });
     }
     expect(CONTRIBUTOR_WORK_COMMAND).toBe('phm fleet supply --contributor --json');
+  });
+
+  it('the bare plan prints the work-discovery pointer in text mode', async () => {
+    const { log, error } = capture();
+    expect(await cmdNode(['contributor'])).toBe(0);
+    const out = log.mock.calls.map(([line]) => line).join('\n');
+    expect(out).toContain('Pickable work: `phm fleet supply --contributor --json`');
+    expect(error).not.toHaveBeenCalled();
   });
 
   it('leads the working-today paths with the zero-setup first-change fixture', () => {

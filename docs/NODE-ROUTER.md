@@ -1140,10 +1140,13 @@ No public broker is deployed, so the command is a plan, not a service:
   (`phm node contributor --json`), the command whose `today` list names the
   contribution paths that work now, and `workDiscovery`
   (`phm fleet supply --contributor --json`), the read-only command that lists
-  the open starter issues an outside contributor can pick up — `today` names
-  the contribution flow through doc paths, but a verb-only caller still needs
-  the runnable command that answers "where is the work". A scripted first run
-  never dead-ends on "not deployed".
+  the open starter issues an outside contributor can pick up. The plan's own
+  `--json` output carries `workDiscovery` too — the bare plan is the first
+  surface a contributor lands on (`phm node join`'s `contributorFleet.command`
+  names it), and its text mode prints the same pointer — so "where is the
+  work" is a runnable field on every contributor surface, not only inside a
+  doc path's description. A scripted first run never dead-ends on "not
+  deployed".
 
 What works today for an outside machine: a zero-setup first change
 ([first verified change](../examples/first-verified-change/README.md) — Node

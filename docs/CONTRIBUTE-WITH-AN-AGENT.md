@@ -525,8 +525,9 @@ names the install fix in text), `ghAuth` (the GitHub CLI sign-in `gh auth
 login` provides once — `missing`/`unknown` name the fix in text) and
 `providerSignIn` (the codex/claude sign-in verdicts a bare join advertises
 lanes from — `ok`/`signed-out`/`unknown`/`absent` per provider, with the
-login fix in text). Every verb's `--json` answer also carries `plan` (the command that
-prints this plan) and `workDiscovery` (`phm fleet supply --contributor
+login fix in text). The plan's JSON output also includes `workDiscovery`.
+Every verb's `--json` answer carries `plan` (the command that prints this
+plan) and `workDiscovery` (`phm fleet supply --contributor
 --json`, the read-only command that lists the pickable starter work), so a
 scripted first run lands on the work, not only the enrollment contract. The
 plan
