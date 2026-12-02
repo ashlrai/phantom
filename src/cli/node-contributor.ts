@@ -99,16 +99,26 @@ async function readLocalNodes(): Promise<readonly ContributorLocalNode[] | null>
 }
 
 /** The status verb's local-registry clause: names each joined node with its
- *  owners, lanes and session state, or says plainly this machine holds none.
- *  null means the registry was not reported — the clause stays silent rather
- *  than claiming "no nodes" it cannot prove. */
+ *  owners, lanes, session state and the admission truth `phm node status`
+ *  carries — a live session is not proof the router feeds the node, so a
+ *  heartbeat-stale session, a measured hold, a zero advertised bound, open
+ *  work in scope or a fenced gh auth each earn their own qualifier. An
+ *  unheld, unbounded node with an empty scope stays one clause. null means
+ *  the registry was not reported — the clause stays silent rather than
+ *  claiming "no nodes" it cannot prove. */
 function localNodesLine(localNodes: readonly ContributorLocalNode[] | null): string {
   if (localNodes === null) return '';
   if (localNodes.length === 0) {
     return ' This machine has no local-registry nodes — `phm node join --owner <scope>` adds one (docs/add-a-computer.md).';
   }
-  const nodes = localNodes.map(n =>
-    `${n.nodeId} (owner ${n.owners.join(', ') || 'none'}, lanes ${n.lanes.join(', ') || 'none'}) session ${n.session} ${n.sessionLive ? 'live' : 'expired'}`);
+  const nodes = localNodes.map(n => {
+    const session = `session ${n.session} ${n.sessionLive ? (n.routingLive ? 'live' : 'live (heartbeat stale)') : 'expired'}`;
+    const held = typeof n.held === 'string' ? `, held ${n.held}` : '';
+    const slots = n.slots === 0 ? ', slots 0' : '';
+    const open = n.openJobs > 0 ? `, ${n.openJobs} open ${n.openJobs === 1 ? 'job' : 'jobs'} in scope` : '';
+    const auth = n.auth !== undefined && n.auth !== 'ok' && n.lanes.includes('gh') ? `, gh auth ${n.auth}` : '';
+    return `${n.nodeId} (owner ${n.owners.join(', ') || 'none'}, lanes ${n.lanes.join(', ') || 'none'}) ${session}${held}${slots}${open}${auth}`;
+  });
   return ` This machine's local registry holds ${localNodes.length === 1 ? 'a node' : `${localNodes.length} nodes`}: ${nodes.join('; ')} — the compute path that works today; docs/add-a-computer.md has the keep-alive and rejoin.`;
 }
 

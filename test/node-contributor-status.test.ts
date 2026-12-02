@@ -60,10 +60,33 @@ describe('phm node contributor status reads the local registry', () => {
     const { out } = await statusJson();
     // enrolled stays false: the local node is compute contributed through the
     // standalone registry, not a session with the public contributor broker.
+    // A fresh join beats on the real clock, so the router's own freshness
+    // rule reads it live and its empty scope holds no open jobs.
     expect(out).toMatchObject({ enrolled: false, localNodes: [{
       nodeId: 'mini-8gb', owners: ['mason'], lanes: ['build', 'gh'],
-      session: session!.session, sessionLive: true,
+      session: session!.session, sessionLive: true, routingLive: true, openJobs: 0,
     }] });
+  });
+
+  it('reports the admission truth a beat recorded: held capacity, slots bound, auth and open jobs', async () => {
+    const nodes = new DriveNodes(new LocalNodesStore(nodesDir()));
+    const session = nodes.join('mini-8gb',
+      { owners: ['mason'], caps: ['build', 'gh'], slots: 2, auth: 'ok' });
+    expect(session).not.toBeNull();
+    // A measured hold zeroes the advertised bound; a gh-fenced job stays out
+    // of the open count while a plain in-scope job counts — the same verdicts
+    // beat and pull report.
+    nodes.heartbeat(session!, { capacity: {
+      hostId: 'mini-8gb', sampledAtMs: Date.now(), ramBytes: 8 * 1024 ** 3, slots: 0, held: 'memory-pressure',
+    } });
+    nodes.enqueue('plain-job', { owner: 'mason' });
+    nodes.enqueue('gh-job', { owner: 'mason', requires: ['gh'] });
+    const { out } = await statusJson();
+    expect(out['localNodes']).toEqual([{
+      nodeId: 'mini-8gb', owners: ['mason'], lanes: ['build', 'gh'],
+      session: session!.session, sessionLive: true, routingLive: true,
+      openJobs: 2, slots: 0, auth: 'ok', held: 'memory-pressure',
+    }]);
   });
 
   it('lists an expired node as sessionLive:false rather than hiding it', async () => {
@@ -73,7 +96,8 @@ describe('phm node contributor status reads the local registry', () => {
       .join('old-box', { owners: ['mason'], caps: ['build'] });
     const { out } = await statusJson();
     expect(out['localNodes']).toEqual([
-      { nodeId: 'old-box', owners: ['mason'], lanes: ['build'], session: expect.any(Number), sessionLive: false },
+      { nodeId: 'old-box', owners: ['mason'], lanes: ['build'], session: expect.any(Number),
+        sessionLive: false, routingLive: false, openJobs: 0 },
     ]);
   });
 

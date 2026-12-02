@@ -138,8 +138,8 @@ describe('node contributor verbs while the broker is absent', () => {
   it('status --json reports the injected local-registry nodes verbatim', async () => {
     const { log } = capture();
     const nodes: ContributorLocalNode[] = [
-      { nodeId: 'mini-8gb', owners: ['mason'], lanes: ['build', 'gh'], session: 7, sessionLive: true },
-      { nodeId: 'old-box', owners: [], lanes: [], session: 3, sessionLive: false },
+      { nodeId: 'mini-8gb', owners: ['mason'], lanes: ['build', 'gh'], session: 7, sessionLive: true, routingLive: true, openJobs: 0 },
+      { nodeId: 'old-box', owners: [], lanes: [], session: 3, sessionLive: false, routingLive: false, openJobs: 0 },
     ];
     const localNodes = vi.fn(async () => nodes);
     expect(await cmdNodeContributor(['status', '--json'], { localNodes })).toBe(0);
@@ -168,7 +168,7 @@ describe('node contributor verbs while the broker is absent', () => {
   it('status text names each local-registry node it reports', async () => {
     const { log } = capture();
     const nodes: ContributorLocalNode[] = [
-      { nodeId: 'mini-8gb', owners: ['mason'], lanes: ['build'], session: 7, sessionLive: true },
+      { nodeId: 'mini-8gb', owners: ['mason'], lanes: ['build'], session: 7, sessionLive: true, routingLive: true, openJobs: 0 },
     ];
     expect(await cmdNodeContributor(['status'], { localNodes: async () => nodes })).toBe(0);
     const out = log.mock.calls.map(([line]) => line).join('\n');
@@ -176,6 +176,33 @@ describe('node contributor verbs while the broker is absent', () => {
     expect(out).toContain('mini-8gb');
     expect(out).toContain('session 7 live');
     expect(out).toContain('docs/add-a-computer.md');
+  });
+
+  it('status text qualifies a node the router cannot feed instead of letting "live" overstate it', async () => {
+    const { log } = capture();
+    const nodes: ContributorLocalNode[] = [
+      // Renew-only: session live, heartbeat stale — the router offers nothing.
+      { nodeId: 'renew-only', owners: ['mason'], lanes: ['build'], session: 4,
+        sessionLive: true, routingLive: false, openJobs: 0 },
+      // Measured hold + zero bound + fenced gh auth + work waiting in scope.
+      { nodeId: 'held-box', owners: ['mason'], lanes: ['build', 'gh'], session: 9,
+        sessionLive: true, routingLive: true, openJobs: 2, slots: 0,
+        held: 'memory-pressure', auth: 'missing' },
+      // An unheld node with nothing waiting and no gh lane stays one clause.
+      { nodeId: 'idle-box', owners: [], lanes: ['build'], session: 2,
+        sessionLive: false, routingLive: false, openJobs: 0 },
+    ];
+    expect(await cmdNodeContributor(['status'], { localNodes: async () => nodes })).toBe(0);
+    const out = log.mock.calls.map(([line]) => line).join('\n');
+    expect(out).toContain('renew-only');
+    expect(out).toContain('session 4 live (heartbeat stale)');
+    expect(out).toContain('held-box');
+    expect(out).toContain('session 9 live, held memory-pressure, slots 0, 2 open jobs in scope, gh auth missing');
+    expect(out).toContain('idle-box');
+    expect(out).toContain('session 2 expired');
+    // The quiet node earns no admission qualifiers: its clause runs straight
+    // into the sentence's own tail.
+    expect(out).toContain('session 2 expired — the compute path');
   });
 
   it('status text says plainly when the machine holds no local-registry nodes', async () => {
@@ -285,8 +312,8 @@ describe('node contributor argument handling', () => {
 });
 
 describe('contributorLocalNodes projects the local registry snapshot', () => {
-  const state = (nodes: NodesState['nodes'], observedAt = 1_000): NodesState => ({
-    ...emptyState(), observedAt, nodes,
+  const state = (nodes: NodesState['nodes'], observedAt = 1_000, jobs: NodesState['jobs'] = []): NodesState => ({
+    ...emptyState(), observedAt, nodes, jobs,
   });
 
   it('reports every record live or expired, sorted by node id, version caps filtered', () => {
@@ -297,14 +324,66 @@ describe('contributorLocalNodes projects the local registry snapshot', () => {
         owners: ['solo'], caps: ['gh', 'phm-0.0.1'] },
     ]));
     expect(out).toEqual([
-      { nodeId: 'alpha', owners: ['solo'], lanes: ['gh'], session: 5, sessionLive: false },
-      { nodeId: 'zeta', owners: ['team'], lanes: ['build'], session: 2, sessionLive: true },
+      { nodeId: 'alpha', owners: ['solo'], lanes: ['gh'], session: 5, sessionLive: false, routingLive: false, openJobs: 0 },
+      { nodeId: 'zeta', owners: ['team'], lanes: ['build'], session: 2, sessionLive: true, routingLive: true, openJobs: 0 },
     ]);
   });
 
   it('defaults missing owners and caps to empty lists and an empty store to no rows', () => {
     const bare = contributorLocalNodes(state([{ nodeId: 'n1', session: 1, heartbeatAt: 0, expiresAt: 10 }]));
-    expect(bare).toEqual([{ nodeId: 'n1', owners: [], lanes: [], session: 1, sessionLive: false }]);
+    expect(bare).toEqual([{ nodeId: 'n1', owners: [], lanes: [], session: 1, sessionLive: false, routingLive: false, openJobs: 0 }]);
     expect(contributorLocalNodes(state([]))).toEqual([]);
+  });
+
+  it('splits session liveness from routing liveness on a heartbeat-stale node', () => {
+    // The renew-only case `phm node status` names: claim renewals re-arm
+    // expiresAt without refreshing heartbeatAt, so the session reads live
+    // while the router's freshness rule offers the node nothing.
+    const out = contributorLocalNodes(state([
+      { nodeId: 'renew-only', session: 4, heartbeatAt: 50_000, expiresAt: 900_000, owners: ['mason'] },
+      { nodeId: 'fresh', session: 9, heartbeatAt: 399_000, expiresAt: 500_000, owners: ['mason'] },
+    ], 400_000));
+    expect(out).toEqual([
+      { nodeId: 'fresh', owners: ['mason'], lanes: [], session: 9, sessionLive: true, routingLive: true, openJobs: 0 },
+      { nodeId: 'renew-only', owners: ['mason'], lanes: [], session: 4, sessionLive: true, routingLive: false, openJobs: 0 },
+    ]);
+  });
+
+  it('carries the advertised bound, measured hold and auth verdict a beat recorded', () => {
+    const out = contributorLocalNodes(state([
+      { nodeId: 'held-box', session: 3, heartbeatAt: 900, expiresAt: 2_000, owners: ['mason'],
+        caps: ['build', 'gh'], slots: 0, auth: 'missing',
+        capacity: { hostId: 'held-box', sampledAtMs: 950, ramBytes: 8 * 1024 ** 3, slots: 0, held: 'memory-pressure' } },
+      { nodeId: 'clear-box', session: 8, heartbeatAt: 900, expiresAt: 2_000, owners: ['mason'],
+        slots: 2, auth: 'ok',
+        capacity: { hostId: 'clear-box', sampledAtMs: 950, ramBytes: 16 * 1024 ** 3, slots: 4, held: null } },
+    ]));
+    expect(out).toEqual([
+      { nodeId: 'clear-box', owners: ['mason'], lanes: [], session: 8, sessionLive: true, routingLive: true,
+        openJobs: 0, slots: 2, auth: 'ok', held: null },
+      { nodeId: 'held-box', owners: ['mason'], lanes: ['build', 'gh'], session: 3, sessionLive: true, routingLive: true,
+        openJobs: 0, slots: 0, auth: 'missing', held: 'memory-pressure' },
+    ]);
+  });
+
+  it('counts the open jobs beat and pull would report, honoring scope and fences', () => {
+    const out = contributorLocalNodes(state([
+      { nodeId: 'worker', session: 1, heartbeatAt: 900, expiresAt: 2_000,
+        owners: ['mason'], caps: ['build'] },
+      { nodeId: 'other-scope', session: 2, heartbeatAt: 900, expiresAt: 2_000,
+        owners: ['team'], caps: ['build', 'gh'], auth: 'missing' },
+    ], 1_000, [
+      { id: 'plain', state: 'pending', owner: 'mason' },
+      { id: 'needs-gh', state: 'pending', owner: 'mason', requires: ['gh'] },
+      { id: 'elsewhere', state: 'pending', owner: 'other-org' },
+      { id: 'team-gh', state: 'pending', owner: 'team', requires: ['gh'] },
+      { id: 'claimed', state: 'running', owner: 'mason',
+        claim: { nodeId: 'worker', session: 1, jobId: 'claimed', token: 7, leaderToken: 3, expiresAt: 5_000 } },
+    ]));
+    // worker sees the plain job only: needs-gh fails its caps, elsewhere is
+    // out of scope, claimed is not routable. other-scope advertises gh but
+    // its missing auth verdict fences team-gh — the same fence pull applies.
+    expect(out.find(n => n.nodeId === 'worker')).toMatchObject({ openJobs: 1 });
+    expect(out.find(n => n.nodeId === 'other-scope')).toMatchObject({ openJobs: 0 });
   });
 });
