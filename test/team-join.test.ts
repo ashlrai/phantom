@@ -43,7 +43,7 @@ describe('team invite / join / remove', () => {
     const { invite } = inviteMember(T, owner, 'octocat');
     expect(() => joinWithInvite(invite, owner)).toThrow(/local identity is human:owner/);
     asHuman('octocat');
-    expect(joinWithInvite(invite)).toMatchObject({ team: T, member: octo.id, joined: true, alreadyJoined: false, authority: 'this-node-local-auth' });
+    expect(joinWithInvite(invite)).toMatchObject({ team: T, member: octo.id, joined: true, alreadyJoined: false, authority: 'this-node-local-auth', next: 'phm team view --team join-test' });
     const lines = log().split('\n').length;
     expect(joinWithInvite(invite)).toMatchObject({ alreadyJoined: true, event: null });
     expect(log().split('\n').length).toBe(lines);
@@ -96,7 +96,7 @@ describe('team invite / join / remove', () => {
     expect(Object.keys(inv)).toEqual(['team', 'member', 'role', 'invite', 'grants', 'next']);
     asHuman('octocat');
     expect(await cmdTeam(['join', inv.invite, '--json'])).toBe(0);
-    expect(JSON.parse(String(out.mock.calls.at(-1)?.[0]))).toMatchObject({ joined: true, member: octo.id });
+    expect(JSON.parse(String(out.mock.calls.at(-1)?.[0]))).toMatchObject({ joined: true, member: octo.id, next: 'phm team view --team join-test' });
     asHuman('owner');
     expect(await cmdTeam(['remove', 'octocat', '--team', T, '--json'])).toBe(0);
     expect(JSON.parse(String(out.mock.calls.at(-1)?.[0])).payload).toEqual({ memberId: octo.id, drainedClaims: [], reopenedHandoffs: [] });
@@ -112,6 +112,9 @@ describe('team invite / join / remove', () => {
     const text = String(out.mock.calls.at(-1)?.[0]);
     expect(text).toContain('human:octocat (member)');
     expect(text).toContain('phm team role human:octocat admin --team join-test');
+    expect(text).toContain('Next: phm team view --team join-test');
+    expect(text).toContain('phm node join');
+    expect(text).toContain('phm org join');
     expect(teamState(T).members.find(m => m.id === octo.id)?.role).toBe('member');
   });
 

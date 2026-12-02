@@ -125,6 +125,13 @@ phm team view --team acme                      # confirm you are a member
 phm team remove octocat --team acme
 ```
 
+The `join` reply names the confirm step itself — `Next: phm team view --team
+<id>` (the `next` field under `--json`) — and reminds that compute and org
+lane shares are separate opt-ins on top of membership: this machine's compute
+pool joins with `phm node join` ([NODES.md](NODES.md)) and lane shares are
+declared in `org.toml` and opted in per member with `phm org join`
+([AGENT-NETWORK.md](AGENT-NETWORK.md#team-org)).
+
 Add `--json` to any of these for machine-readable output. Failures print the
 same `phantom.team.v1` envelope with `error` and `refused` on stderr instead of
 `phm team: ...` text, so a scripted caller always gets JSON back. `remove` takes

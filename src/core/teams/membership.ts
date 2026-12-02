@@ -43,6 +43,13 @@ export function inviteMember(team: string, actor: TeamActor, githubUser: string)
   return { team, member: memberId, role: 'member' as const, invite, grants: 'membership-only' as const, next: `On the invited person's own node: phm team join ${invite}` };
 }
 
+/** The confirm step every team-join reply names: membership and the granted
+ *  role are both visible in `phm team view` — the same check docs/TEAM.md
+ *  prints after `phm team join <invite>`. */
+export function teamJoinNext(team: string): string {
+  return `phm team view --team ${team}`;
+}
+
 export function joinWithInvite(token: string, actor: TeamActor = localHumanActor()) {
   const inv = decodeInvite(token);
   if (actor.id !== inv.member) {
@@ -58,6 +65,6 @@ export function joinWithInvite(token: string, actor: TeamActor = localHumanActor
     const already = events.some((e, index) =>
       e.type === 'member.joined' && e.actor.id === actor.id && (e.id > invited.id || (index > invitedIndex && e.id.slice(0, 9) === invited.id.slice(0, 9))));
     const ev = already ? undefined : appendUnlocked(inv.team, actor, 'member.joined', {});
-    return { team: inv.team, member: actor.id, joined: true as const, alreadyJoined: already, event: ev?.id ?? null, authority: 'this-node-local-auth' as const };
+    return { team: inv.team, member: actor.id, joined: true as const, alreadyJoined: already, event: ev?.id ?? null, authority: 'this-node-local-auth' as const, next: teamJoinNext(inv.team) };
   });
 }
