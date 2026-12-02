@@ -82,7 +82,7 @@ export const RESOURCE_LIVE_ALLOWANCES = [
   { id: 'devin-flash', label: 'Devin CLI · SWE-2 Flash', lane: 'devin-flash', class: 'expiring', sensor_lane: 'devin-swe-flash', expires_at: DEVIN_FLASH_EXPIRES_AT },
   { id: 'glm-lite', label: 'Z.ai GLM Coding Lite', lane: 'zai', class: 'included', sensor_lane: 'zai', expires_at: null },
   { id: 'gemini', label: 'Gemini', lane: 'gemini', class: 'included', sensor_lane: 'gemini', expires_at: null },
-  { id: 'antigravity', label: 'Google AI Ultra · Antigravity', lane: 'agy', class: 'included', sensor_lane: 'agy', expires_at: null },
+  { id: 'antigravity', label: 'Antigravity · CLI account (plan unverified)', lane: 'agy', class: 'included', sensor_lane: 'agy', expires_at: null },
   { id: 'google-workspace', label: 'Google Workspace · Antigravity starter', lane: null, class: 'included', sensor_lane: null, expires_at: null },
   { id: 'dot', label: 'OpenAI Dot · iMessage', lane: 'dot', class: 'free', sensor_lane: 'dot', expires_at: null },
   { id: 'instinct', label: 'Instinct', lane: 'instinct', class: 'included', sensor_lane: 'instinct', expires_at: null },

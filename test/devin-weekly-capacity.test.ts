@@ -65,6 +65,32 @@ describe('Devin weekly capacity', () => {
     const api = fakeDevin([[session(1, sec('2026-11-17T06:00:00.000Z'), 20)]]);
     const got = await readDevinWeeklyCapacity({ nowMs: NOW, section: { weeklyResetAt: ANCHOR }, budgetTotal: 50, listPage: api.listPage });
     expect(got).toMatchObject({ used: 20, limit: 50, remaining: 30, limit_source: 'budget' });
+    expect(devinWeeklyObservation(got)).toMatchObject({ used: 20, limit: null });
+  });
+
+  it('does not treat broken page cursors or duplicated sessions as available capacity', async () => {
+    for (const cursor of [undefined, 'repeated']) {
+      let calls = 0;
+      const got = await readDevinWeeklyCapacity({ nowMs: NOW, section, listPage: async () => {
+        calls += 1;
+        return { items: [], hasNextPage: true, endCursor: cursor ?? null };
+      } });
+      expect(calls).toBe(cursor ? 2 : 1);
+      expect(got).toMatchObject({ state: 'unmeasured', used: null, remaining: null });
+    }
+    const row = session(1, sec('2026-11-17T06:00:00.000Z'), 20);
+    const api = fakeDevin([[row], [row]]);
+    const got = await readDevinWeeklyCapacity({ nowMs: NOW, section, listPage: api.listPage });
+    expect(got).toMatchObject({ state: 'unmeasured', used: null, remaining: null });
+  });
+
+  it('marks a recent published fallback as stale after the live source fails', async () => {
+    const api = fakeDevin([[session(1, sec('2026-11-17T06:00:00.000Z'), 20)]]);
+    const last = await readDevinWeeklyCapacity({ nowMs: NOW, section, listPage: api.listPage });
+    const sources = defaultResourceLiveSources({ runsDir: '/tmp/runs-none', readDevinPublished: () => last });
+    expect(await sources.devin[2]!.read(NOW + 1000)).toMatchObject({
+      observed_at: new Date(NOW).toISOString(), stale_after: new Date(NOW).toISOString(),
+    });
   });
 
   it('keeps unknowns null instead of guessing', async () => {

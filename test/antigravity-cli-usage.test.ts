@@ -97,7 +97,11 @@ describe('official Antigravity /usage', () => {
     const before = 120_000;
     const next = (result: Awaited<ReturnType<typeof tick>>) => Date.parse(result.sidecar.poll.antigravity!.next_poll_at);
 
-    expect(next(await tick(now))).toBe(first - before);
+    const firstTick = await tick(now);
+    expect(firstTick.sidecar.readings.find(row => row.id === 'antigravity')).toMatchObject({
+      label: 'Antigravity · CLI account (plan unverified)', execution_context: 'gui-resident',
+    });
+    expect(next(firstTick)).toBe(first - before);
     expect((await tick(first - before - 1000)).polled).not.toContain('antigravity');
     read.mockResolvedValueOnce({ groups: null, reason: 'source-error', execution_context: 'gui-resident' });
     const failure = await tick(first - before);
