@@ -1104,7 +1104,13 @@ No public broker is deployed, so the command is a plan, not a service:
   when the machine holds none and `null` when the registry cannot be
   reported — a pool-configured Mac keeps its nodes on the primary's witness,
   and a corrupt or unreadable store stays unknown rather than claiming "no
-  nodes". Every verb's `--json` answer carries `plan`
+  nodes". `status` also reports `installedClis`: the community agent CLIs
+  installed on this machine that `phm node join --caps` could advertise —
+  the same file-presence list the join reply names — so a contributor
+  previews what compute the machine could offer before the mutating join.
+  File presence only: installed is never signed in, and the list is `[]`
+  when no community CLI resolves at the checked install paths. Every verb's
+  `--json` answer carries `plan`
   (`phm node contributor --json`), the command whose `today` list names the
   contribution paths that work now, so a scripted first run never dead-ends
   on "not deployed".

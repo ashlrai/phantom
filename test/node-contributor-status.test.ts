@@ -1,10 +1,12 @@
 /**
- * `phm node contributor status` reports this machine's local-registry nodes —
- * the real LocalNodesStore read behind $ASHLR_HOME, with no fs mocks: a joined
- * node is named with its owners, lanes and session state; a never-joined
- * machine answers [] without creating the store; a pool config or a corrupt
- * store answers null (unknown stays unknown). `enrolled` stays false — a
- * local node is compute contributed, not a contributor-fleet session.
+ * `phm node contributor status` reports this machine's compute contribution:
+ * the real LocalNodesStore read behind $ASHLR_HOME (no fs mocks) names a
+ * joined node with its owners, lanes and session state, answers [] without
+ * creating the store on a never-joined machine, and answers null (unknown
+ * stays unknown) on a pool config or a corrupt store; `enrolled` stays false
+ * — a local node is compute contributed, not a contributor-fleet session.
+ * Status also reports `installedClis`, the community agent CLIs --caps could
+ * advertise, through the installedClis/cliBinaryDeps seams.
  */
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -179,5 +181,54 @@ describe('phm node contributor status reads the local registry', () => {
     expect(body).toContain('owner mason');
     expect(body).toContain('session');
     expect(body).toContain('live');
+  });
+
+  it('reports installedClis — the community CLIs --caps could advertise — on status', async () => {
+    const { code, out } = await statusJson({ installedClis: () => ['cursor', 'devin'] });
+    expect(code).toBe(0);
+    // The dep seam owns the answer: the field is the injected list verbatim,
+    // a read-only preview of what a mutating `phm node join` would name.
+    expect(out).toMatchObject({ verb: 'status', installedClis: ['cursor', 'devin'] });
+  });
+
+  it('defaults installedClis to the installedAgentClis probe over cliBinaryDeps', async () => {
+    // executable:false fails every allowlisted-path presence check, so the
+    // community-CLI probe finds nothing — a positive "none installed", not
+    // an unknown.
+    const { out } = await statusJson({ cliBinaryDeps: { executable: () => false } });
+    expect(out['installedClis']).toEqual([]);
+  });
+
+  it('prints the installed-CLI clause in text mode only when the list is non-empty', async () => {
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      expect(await cmdNodeContributor(['status'], { installedClis: () => ['aider', 'cursor'] })).toBe(0);
+    } finally { vi.restoreAllMocks(); }
+    const body = lines.join('\n');
+    expect(body).toContain('aider, cursor');
+    expect(body).toContain('--caps');
+    expect(body).toContain('not signed in');
+  });
+
+  it('stays silent on installed CLIs in text mode when none are installed', async () => {
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      expect(await cmdNodeContributor(['status'], { installedClis: () => [] })).toBe(0);
+    } finally { vi.restoreAllMocks(); }
+    expect(lines.join('\n')).not.toContain('could advertise');
+  });
+
+  it('does not run the installed-CLI probe on join or leave', async () => {
+    // installedClis is a status-only read: the public-session verbs never
+    // touch this machine's CLI presence, so a throwing seam would surface if
+    // either verb reached for it.
+    const boom = () => { throw new Error('installedClis must not run on join/leave'); };
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      expect(await cmdNodeContributor(['join', '--json'], { installedClis: boom })).toBe(1);
+      expect(await cmdNodeContributor(['leave', '--json'], { installedClis: boom })).toBe(0);
+    } finally { vi.restoreAllMocks(); }
   });
 });

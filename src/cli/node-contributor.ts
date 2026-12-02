@@ -1,6 +1,6 @@
-/** `phm node contributor [join|status|leave] [--json]`: planned public compute enrollment. Thin: core/drive/nodes/contributor.ts holds the plan; status alone reads this machine's local-registry nodes. */
+/** `phm node contributor [join|status|leave] [--json]`: planned public compute enrollment. Thin: core/drive/nodes/contributor.ts holds the plan; status alone reads this machine's local-registry nodes and installed agent CLIs. */
 import { CONTRIBUTOR_PLAN_COMMAND, CONTRIBUTOR_SPEC, CONTRIBUTOR_VERBS, contributorLocalNodes, contributorPlan, contributorVerbAnswer, type ContributorLocalNode, type ContributorVerb } from '../core/drive/nodes/contributor.js';
-import type { ProviderBinaryDeps } from '../core/drive/nodes/provider-binary.js';
+import { installedAgentClis, type ProviderBinaryDeps } from '../core/drive/nodes/provider-binary.js';
 
 export const CONTRIBUTOR_USAGE = `Usage: phm node contributor [join|status|leave] [--json]
 
@@ -12,7 +12,8 @@ deployed yet, so the surface is a plan, not a service:
   (no verb)     Print the enrollment plan: broker status, tiers, data boundary,
                 custody rules, the proposed verbs and the paths that work today.
   join          Cannot enroll: the broker is not deployed (exit 1).
-  status        Reports enrolled:false while no broker exists (exit 0).
+  status        Reports enrolled:false while no broker exists, plus this
+                machine's local-registry nodes and installed agent CLIs (exit 0).
   leave         Reports left:false: there is no contributor session to revoke (exit 0).
 
 What works today instead: code via fork pull request (docs/CONTRIBUTE-WITH-AN-AGENT.md),
@@ -79,6 +80,11 @@ export interface ContributorDeps {
    *  local-registry nodes' lanes — the same file-presence deps
    *  unverifiedCliCaps takes (home, platform, execPath, executable). */
   cliBinaryDeps?: ProviderBinaryDeps;
+  /** Test seam for status's installed-community-CLI read: the cap names of
+   *  the agent CLIs installed on this machine — the same file-presence list
+   *  `phm node join` reports as installedClis, the caps `--caps` could
+   *  advertise. Default: installedAgentClis over cliBinaryDeps. */
+  installedClis?: () => string[];
 }
 
 /** The live file-presence verdict `phm node status` prints as
@@ -159,6 +165,19 @@ function localNodesLine(localNodes: readonly ContributorLocalNode[] | null): str
   return ` This machine's local registry holds ${localNodes.length === 1 ? 'a node' : `${localNodes.length} nodes`}: ${nodes.join('; ')} — the compute path that works today; docs/add-a-computer.md has the keep-alive and rejoin.`;
 }
 
+/** status's installed-CLI clause: the community agent CLIs on this machine
+ *  that `phm node join --caps` could advertise — the read-only counterpart
+ *  to the join reply's installedClis, so a contributor previews what compute
+ *  the machine could offer before the mutating join names it. File presence
+ *  only: installed is never signed in, and each CLI still needs its own
+ *  login before it can serve, so the clause says so rather than reading the
+ *  list as ready lanes. An empty list adds nothing — "no community CLIs
+ *  installed" is not worth a clause on every status. */
+function installedClisLine(installedClis: readonly string[] | undefined): string {
+  if (installedClis === undefined || installedClis.length === 0) return '';
+  return ` Agent CLIs installed on this machine that \`phm node join --caps\` could advertise: ${installedClis.join(', ')} — installed is not signed in; each CLI still needs its own login.`;
+}
+
 export async function cmdNodeContributor(args: string[], deps: ContributorDeps = {}): Promise<number> {
   // Help never acts; cmdNode's dispatcher-level --help normally answers first.
   if (args.includes('--help') || args.includes('-h')) { console.log(CONTRIBUTOR_USAGE); return 0; }
@@ -181,16 +200,24 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
     else console.error(`Contributor enrollment is not available: the public broker is not deployed, so this command cannot enroll a node.\nFix: ${JOIN_FIX}`);
     return 1;
   }
-  // status alone reports this machine's local-registry nodes: join and leave
-  // are about the public session, which does not exist — but "what compute
-  // does this machine already contribute" is exactly what status answers, and
-  // the standalone registry is the only contribution path deployed today. The
-  // field is always present on status: an array (possibly empty — a positive
-  // read) or null when the registry could not be reported.
+  // status alone reports this machine's local-registry nodes and installed
+  // agent CLIs: join and leave are about the public session, which does not
+  // exist — but "what compute does this machine already contribute, and what
+  // could it offer" is exactly what status answers, and the standalone
+  // registry plus the local CLI presence probe are the only contribution
+  // signals deployed today. localNodes is always present on status: an array
+  // (possibly empty — a positive read) or null when the registry could not
+  // be reported. installedClis is the community-CLI caps --caps could
+  // advertise, always an array (possibly empty) since the file-presence
+  // probe cannot fail — a miss is "not installed", never "unknown".
   const localNodes = v === 'status' ? await (deps.localNodes ?? (() => readLocalNodes(deps.cliBinaryDeps ?? {})))() : undefined;
+  const installedClis = v === 'status'
+    ? (deps.installedClis ?? (() => installedAgentClis(deps.cliBinaryDeps ?? {})))()
+    : undefined;
   if (json) console.log(JSON.stringify({ schemaVersion: 1, command: 'contributor', ...answer,
-    ...(localNodes === undefined ? {} : { localNodes: localNodes === null ? null : [...localNodes] }) }));
-  else if (v === 'status') console.log(`No contributor enrollment: the public broker is not deployed (enrolled:false).${localNodesLine(localNodes ?? null)} ${JOIN_FIX}`);
+    ...(localNodes === undefined ? {} : { localNodes: localNodes === null ? null : [...localNodes] }),
+    ...(installedClis === undefined ? {} : { installedClis: [...installedClis] }) }));
+  else if (v === 'status') console.log(`No contributor enrollment: the public broker is not deployed (enrolled:false).${localNodesLine(localNodes ?? null)}${installedClisLine(installedClis)} ${JOIN_FIX}`);
   else console.log(`Nothing to revoke: no contributor session exists and the public broker is not deployed. ${JOIN_FIX}`);
   return 0;
 }
