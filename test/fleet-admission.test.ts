@@ -61,9 +61,9 @@ async function run(contents: unknown, args: string[]) {
   const file = await fixture(contents);
   const output = vi.spyOn(console, 'log').mockImplementation(() => undefined);
   const code = await cmdFleetAdmission([...args, '--details'], file.reader);
-  expect(file.reader.mock.calls.map(([path]) => path)).toEqual(['queue/status.json', 'queue/admission-ctl.json', 'metrics/fleet-controller.jsonl'].map(path => join(homedir(), '.ashlr-runs', path)));
+  expect(file.reader.mock.calls.map(([path]) => path)).toEqual(['queue/status.json', 'queue/admission-ctl.json', 'metrics/fleet-controller.jsonl', 'dispatchd.log'].map(path => join(homedir(), '.ashlr-runs', path)));
   expect(await readFile(file.path, 'utf8')).toBe(file.text);
-  const printed = String(output.mock.calls[0]?.[0] ?? '');
+  const printed = String(output.mock.calls.at(-1)?.[0] ?? '');
   expect(printed).not.toContain(SECRET);
   return { code, printed };
 }

@@ -191,6 +191,23 @@ it('uses actual merge times and keeps only the five oldest stuck jobs', async ()
   expect(b.medianOpenToMergeSeconds).toBe(7200); expect(b.attention.map(j => j.id)).toEqual(['job-6', 'job-5', 'job-4', 'job-3', 'job-2']);
   expect(b.families[0]).toMatchObject({ family: 'old', launches: 0, merges: 1 });
 });
+it('uses retained timestamped launch evidence in the brief without replacing the headline', async () => {
+  const line = (ms: number, starts: number, why: string) =>
+    `${localIso(new Date(ms)).slice(0, 19).replace('T', ' ')} tick run={"personal":3} q=2 launched=${starts} reap=0 pause=False wall=1s why=${why}`;
+  await writeFile(join(dir, 'dispatchd.log'), [line(now - 1_800_000, 1, 'over_host'), line(now, 2, 'open')].join('\n'));
+  await writeFile(join(dir, 'queue/admission-ctl.json'), JSON.stringify({ settle_s: 300, why: 'over_host' }));
+  const b = await readCompactBrief(dir, now);
+  expect(b.admission).toMatchObject({ startsPerHour: 6, ticksWithLaunch: 2, overHostEventsPerHour: 2, settleSeconds: 300 });
+  expect(compactBriefLines(b)[0]).toBe(b.headline);
+  expect(compactBriefLines(b)).toContain(b.admission.answer);
+  expect(Buffer.byteLength(JSON.stringify(b))).toBeLessThan(8192);
+});
+it('omits the admission block when no retained tick exists, keeping payload room', async () => {
+  await writeFile(join(dir, 'queue/admission-ctl.json'), JSON.stringify({ settle_s: 300, why: 'over_host' }));
+  const b = await readCompactBrief(dir, now);
+  expect(b.admission).toBeNull();
+  expect(compactBriefLines(b).join('\n')).not.toContain('starts/hour');
+});
 it('reads the last bounded tick, slot holds and ready supply for the headline', async () => {
   const stamp = localIso(new Date(now)).slice(0, 19).replace('T', ' ');
   const tick = (running: number) => `${stamp} tick run={"personal":${running},"local":1} q=2 launched=0 reap=0 pause=False wall=1s\n`;

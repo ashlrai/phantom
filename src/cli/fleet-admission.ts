@@ -8,6 +8,8 @@ import { parseAdmissionCtl, type LoadAdmission } from '../core/fleet/load-owners
 import { queueStatusFailureMessage, readQueueStatusDocument, type QueueStatusFailure } from '../core/fleet/queue-status-read.js';
 import { readJobsTail } from '../core/fleet/report-ledger.js';
 import { settleAdvice } from '../core/fleet/settle-advice.js';
+import { readTail } from '../core/metrics/loop-collect.js';
+import { summarizeAdmission } from '../core/fleet/admission-summary.js';
 import { sanitizePublicJson } from '../core/util/public-json.js';
 
 /** A lane parked by a fleet-wide block is red once it has this many jobs queued. */
@@ -42,6 +44,7 @@ export interface FleetAdmissionLane {
 }
 
 export interface FleetAdmissionReport {
+  admission?: ReturnType<typeof summarizeAdmission>;
   schema: typeof FLEET_ADMISSION_SCHEMA;
   readOnly: true;
   status: FleetAdmissionStatus;
@@ -55,7 +58,7 @@ export type FleetAdmissionReader = (path: string) => Promise<string>;
 
 const USAGE = `Usage: ashlr fleet admission [--json] [--details]
 Read why starts are waiting in one line. ASHLR_ADMISSION_CTL_PATH overrides the file.
---details shows the global cap and why each lane is waiting. Read-only.
+--details shows the global cap, observed launch pace and why each lane is waiting. Read-only.
 Default exits: 0 open, 1 blocked or settling, 2 unknown. --json includes the pacing cap and countdown.
 Details show the launch guard's settle seconds, host load and owned load separately.
 Load-only settle advice uses the last 24 hours of metrics/fleet-controller.jsonl; incomplete history stays unknown. No limits or settings change.
@@ -177,6 +180,7 @@ function formatFleetAdmission(report: FleetAdmissionReport): string {
   const guard = report.launchGuard, advice = report.settleAdvice;
   const lines = [
     `Admission: ${report.status}`,
+    ...(report.admission ? [report.admission.answer] : []),
     `Global cap ${global.cap}, running ${global.running} (${global.at_cap ? 'at the cap' : 'under the cap'})${global.non_cap_closed ? ', admission closed' : ''}, load ${global.load1}, admit reason: ${global.admit_reason ?? 'none'}`,
     `Launch guard: ${guard.state}; reason: ${guard.why ?? 'unknown'}; settle: ${guard.settleSeconds ?? 'unknown'} seconds; host load: ${guard.load1 ?? 'unknown'}; owned load: ${guard.ownedLoad1 ?? 'unknown'}.`,
     `Suggested settle: ${advice.recommendedSeconds ?? 'unknown'} seconds (${advice.hoursCovered}/24 hours observed). ${advice.reason} No settings changed.`,
@@ -207,16 +211,22 @@ export async function cmdFleetAdmission(
     console.log(args.includes('--json') ? JSON.stringify(report) : report.summary);
     return report.state === 'unknown' ? 2 : report.state === 'open' ? 0 : 1;
   }
-  const read = reader ?? (async (path: string) => path.endsWith('fleet-controller.jsonl')
-    ? (await readJobsTail(path)).text ?? '' : readFile(path, 'utf8'));
+  const read = reader ?? (async (path: string) => {
+    if (path.endsWith('dispatchd.log')) {
+      const tail = await readTail(path, 256 * 1024);
+      if (!tail) throw new Error('Log unavailable');
+      return tail.text;
+    }
+    return path.endsWith('fleet-controller.jsonl') ? (await readJobsTail(path)).text ?? '' : readFile(path, 'utf8');
+  });
   const root = process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
   const statusPath = join(root, 'queue/status.json');
   const optional = (path: string) => read(join(root, path)).catch(() => null);
-  // The details report reads three files but answers only from the status
+  // The details report requires the status
   // document, so a status failure is classified like the other fleet reads:
   // the probed path plus the no-fleet fix, never the thrown error's text.
-  const [statusDoc, guard, history] = await Promise.all([
-    readQueueStatusDocument(statusPath, read), optional('queue/admission-ctl.json'), optional('metrics/fleet-controller.jsonl'),
+  const [statusDoc, guard, history, log] = await Promise.all([
+    readQueueStatusDocument(statusPath, read), optional('queue/admission-ctl.json'), optional('metrics/fleet-controller.jsonl'), optional('dispatchd.log'),
   ]);
   const fail = (failure: QueueStatusFailure): number => {
     const error = queueStatusFailureMessage(COMMAND, statusPath, failure);
@@ -225,8 +235,13 @@ export async function cmdFleetAdmission(
   };
   if (!statusDoc.ok) return fail(statusDoc.failure);
   try {
-    const report = sanitizePublicJson(explainFleetAdmission(statusDoc.status, guard, history, now)) as FleetAdmissionReport;
-    console.log(args.includes('--json') ? JSON.stringify(report) : formatFleetAdmission(report));
+    const report = explainFleetAdmission(statusDoc.status, guard, history, now);
+    if (log !== null) {
+      const targets = Object.fromEntries(report.lanes.map(lane => [lane.lane, { target: lane.target }]));
+      report.admission = summarizeAdmission(guard, log, now, targets);
+    }
+    const sanitized = sanitizePublicJson(report) as FleetAdmissionReport;
+    console.log(args.includes('--json') ? JSON.stringify(sanitized) : formatFleetAdmission(sanitized));
     return report.status === 'red' ? 1 : 0;
   } catch {
     return fail('invalid');
