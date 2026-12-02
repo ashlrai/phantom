@@ -363,6 +363,7 @@ describe('fleet supply work', () => {
       });
       expect(issues).toEqual([{
         title: 'Starter 7', source: 'GitHub issue #7', dataClass: 'public',
+        labels: ['good first issue'],
         guidance: 'Reference "Fixes #7" in the PR body so the issue closes on merge. See docs/CONTRIBUTE-WITH-AN-AGENT.md for the contribution flow.',
       }]);
       expect(ghCalls).toHaveLength(1);
@@ -377,6 +378,7 @@ describe('fleet supply work', () => {
       });
       expect(issues).toEqual([{
         title: 'Starter 3', source: 'GitHub issue #3', dataClass: 'public',
+        labels: ['good first issue'],
         guidance: 'Reference "Fixes #3" in the PR body so the issue closes on merge. See docs/CONTRIBUTE-WITH-AN-AGENT.md for the contribution flow.',
       }]);
       expect(ghApi).not.toHaveBeenCalled();
@@ -435,6 +437,7 @@ describe('fleet supply work', () => {
       });
       expect(issues).toEqual([{
         title: 'Starter 9', source: 'GitHub issue #9', dataClass: 'public',
+        labels: ['good first issue'],
         guidance: 'Reference "Fixes #9" in the PR body so the issue closes on merge. See docs/CONTRIBUTE-WITH-AN-AGENT.md for the contribution flow.',
       }]);
     });
@@ -707,7 +710,7 @@ describe('fleet supply work', () => {
       return { code, report: JSON.parse(out[0]!) as {
         schema: string; guide: string; requested: number; emitted: number; gap: number;
         sources: Record<string, { status: string; count: number | null; fix?: string }>;
-        items: { kind: string; ref: string; title: string; url?: string; guidance?: string }[];
+        items: { kind: string; ref: string; title: string; url?: string; guidance?: string; labels?: string[] }[];
         inFlight: { issue: number; prs: number[] }[];
         mergedRefs: { issue: number; prs: number[] }[];
         mergedRefsUnknown: number[];
@@ -787,6 +790,39 @@ describe('fleet supply work', () => {
         expect(text).toContain('Requested 4; found 4; gap 0.');
         expect(text).toContain('docs/CONTRIBUTE-WITH-AN-AGENT.md');
         expect(text).toContain('nothing was written');
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
+    it('carries the issue\'s own labels onto contributor items in JSON and text', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      try {
+        // The maintainer-applied starter curation the admission check matched
+        // on stays visible on the item: a contributor weighing 'good first
+        // issue' against a bare TODO scan hit sees the label, not just the
+        // title. Labels arrive sorted and deduplicated however the candidate
+        // spelled them.
+        const deps = {
+          ...contributorDeps(root),
+          readIssues: async () => [{
+            title: 'Starter labeled', source: 'GitHub issue #9001', dataClass: 'public' as const,
+            labels: ['help wanted', 'good first issue', 'bug', 'good first issue'],
+            guidance: 'Reference "Fixes #9001" in the PR body so the issue closes on merge. See docs/CONTRIBUTE-WITH-AN-AGENT.md for the contribution flow.',
+          }],
+        };
+        const { code, report } = await runContributor(['--contributor', '--json'], deps);
+        expect(code).toBe(0);
+        expect(report.items[0]).toMatchObject({
+          kind: 'issue', ref: 'GitHub issue #9001',
+          labels: ['bug', 'good first issue', 'help wanted'],
+        });
+        // Text mode prints the same sorted list under the issue URL; the
+        // checkout-local items carry no labels and print no labels line.
+        const out: string[] = [];
+        vi.spyOn(console, 'log').mockImplementation((s: string) => { out.push(s); });
+        expect(await cmdFleetSupplyWork(['--contributor'], deps)).toBe(0);
+        const text = out.join('\n');
+        expect(text).toContain('labels: bug, good first issue, help wanted');
+        expect(text.match(/labels: /g)).toHaveLength(1);
       } finally { rmSync(root, { recursive: true, force: true }); }
     });
 
@@ -1108,6 +1144,18 @@ describe('fleet supply work', () => {
         kind: 'issue', ref: 'GitHub issue #77', title: 'Guided work',
         url: 'https://github.com/ashlrai/phantom/issues/77',
         guidance: 'Reference "Fixes #77" in the PR body. See the guide.',
+      });
+      // A candidate's labels pass through cleaned, deduplicated and sorted —
+      // a control character or a blank entry never reaches the item, and
+      // candidates without any emit no labels key at all.
+      const labeled = supplyContributorItems([{
+        title: 'Labeled work', source: 'GitHub issue #88',
+        labels: ['help wanted', 'good first issue\u0007', 'good first issue', '  '],
+      }], 5);
+      expect(labeled[0]).toEqual({
+        kind: 'issue', ref: 'GitHub issue #88', title: 'Labeled work',
+        url: 'https://github.com/ashlrai/phantom/issues/88',
+        labels: ['good first issue', 'help wanted'],
       });
       expect(supplyContributorItems([{ title: 'Only', source: 'ROADMAP.md:1' }], 0)).toEqual([]);
       // Control characters never reach the printed ref or title.
