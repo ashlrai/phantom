@@ -1,6 +1,7 @@
-/** `phm node contributor [join|status|leave] [--json]`: planned public compute enrollment. Thin: core/drive/nodes/contributor.ts holds the plan; status alone reads this machine's local-registry nodes, installed agent CLIs, gh sign-in verdict and provider sign-in verdicts. */
-import { CONTRIBUTOR_PLAN_COMMAND, CONTRIBUTOR_SPEC, CONTRIBUTOR_VERBS, CONTRIBUTOR_WORK_COMMAND, contributorLocalNodes, contributorPlan, contributorProviderSignIn, contributorVerbAnswer, type ContributorLocalNode, type ContributorProviderVerdict, type ContributorVerb } from '../core/drive/nodes/contributor.js';
-import { NODE_PROVIDERS, PROVIDER_LOGIN_COMMANDS, installedAgentClis, type NodeProvider, type ProviderBinaryDeps } from '../core/drive/nodes/provider-binary.js';
+/** `phm node contributor [join|status|leave] [--json]`: planned public compute enrollment. Thin: core/drive/nodes/contributor.ts holds the plan; status alone reads this machine's local-registry nodes, installed agent CLIs, git presence, gh sign-in verdict and provider sign-in verdicts. */
+import { spawnSync } from 'node:child_process';
+import { CONTRIBUTOR_PLAN_COMMAND, CONTRIBUTOR_SPEC, CONTRIBUTOR_VERBS, CONTRIBUTOR_WORK_COMMAND, contributorLocalNodes, contributorPlan, contributorProviderSignIn, contributorVerbAnswer, type ContributorGitVerdict, type ContributorLocalNode, type ContributorProviderVerdict, type ContributorVerb } from '../core/drive/nodes/contributor.js';
+import { NODE_PROVIDERS, PROVIDER_LOGIN_COMMANDS, binaryCandidates, executableFile, installedAgentClis, type NodeProvider, type ProviderBinaryDeps } from '../core/drive/nodes/provider-binary.js';
 import { probeLocalAuth } from '../core/drive/nodes/auth-probe.js';
 import type { NodeAuth } from '../core/drive/nodes/state.js';
 
@@ -15,9 +16,9 @@ deployed yet, so the surface is a plan, not a service:
                 custody rules, the proposed verbs and the paths that work today.
   join          Cannot enroll: the broker is not deployed (exit 1).
   status        Reports enrolled:false while no broker exists, plus this
-                machine's local-registry nodes, installed agent CLIs, gh
-                sign-in verdict and provider (codex/claude) sign-in verdicts
-                (exit 0).
+                machine's local-registry nodes, installed agent CLIs, git
+                presence, gh sign-in verdict and provider (codex/claude)
+                sign-in verdicts (exit 0).
   leave         Reports left:false: there is no contributor session to revoke (exit 0).
 
 What works today instead: code via fork pull request (docs/CONTRIBUTE-WITH-AN-AGENT.md),
@@ -94,6 +95,11 @@ export interface ContributorDeps {
    *  `phm node join` reports as installedClis, the caps `--caps` could
    *  advertise. Default: installedAgentClis over cliBinaryDeps. */
   installedClis?: () => string[];
+  /** Test seam for status's git probe — the `git --version` verdict every
+   *  contribution path needs (`git clone`, branch, commit, push). Default:
+   *  probeGit over cliBinaryDeps, with a probe that cannot run degrading to
+   *  'unknown'. Status-only: join and leave never spawn it. */
+  git?: () => ContributorGitVerdict;
   /** Test seam for status's gh sign-in probe — the same exit-code-only
    *  `gh auth status` verdict `phm node join` reports as ghAuth. Default:
    *  probeLocalAuth, with a probe that cannot run degrading to 'unknown'.
@@ -172,6 +178,27 @@ async function readProviderSignIn(binaryDeps: ProviderBinaryDeps): Promise<Recor
   }
 }
 
+/** status's git probe: `git --version` must run for every contribution path —
+ *  the documented flow starts at `git clone` and the pull-request path needs
+ *  branch, commit and push — yet the other status probes (gh sign-in,
+ *  provider sign-ins, installed CLIs) can all pass on a machine with no git.
+ *  The spawn resolves git through this process's PATH exactly like `phm
+ *  doctor`'s readiness check; an ENOENT — PATH found no git — falls back to
+ *  the allowlisted install paths before 'missing', so a PATH-stripped agent
+ *  session does not misreport an installed git as absent. A non-zero exit,
+ *  a killed probe or any other spawn failure stays 'unknown' — the check
+ *  could not complete, never a verdict either way. Status-only: join and
+ *  leave never spawn it. */
+function probeGit(deps: ProviderBinaryDeps): ContributorGitVerdict {
+  try {
+    const r = spawnSync('git', ['--version'], { stdio: 'ignore', timeout: 5_000 });
+    if (r.error === undefined) return r.status === 0 ? 'ok' : 'unknown';
+    if ((r.error as NodeJS.ErrnoException).code !== 'ENOENT') return 'unknown';
+    const executable = deps.executable ?? executableFile;
+    return binaryCandidates('git', deps).some(executable) ? 'ok' : 'missing';
+  } catch { return 'unknown'; }
+}
+
 /** The status verb's local-registry clause: names each joined node with its
  *  owners, lanes, session state and the admission truth `phm node status`
  *  carries — a live session is not proof the router feeds the node, so a
@@ -213,6 +240,18 @@ function localNodesLine(localNodes: readonly ContributorLocalNode[] | null): str
 function installedClisLine(installedClis: readonly string[] | undefined): string {
   if (installedClis === undefined || installedClis.length === 0) return '';
   return ` Agent CLIs installed on this machine that \`phm node join --caps\` could advertise: ${installedClis.join(', ')} — installed is not signed in; each CLI still needs its own login.`;
+}
+
+/** status's git clause: git is the one tool every contribution path shares —
+ *  the documented flow starts at `git clone` and the pull-request path needs
+ *  branch, commit and push — yet the other status probes (gh sign-in,
+ *  provider sign-ins, installed CLIs) can all pass on a machine with no git.
+ *  'missing' names the install fix outright; 'unknown' is a check that could
+ *  not complete, never a verdict either way. */
+function gitLine(git: ContributorGitVerdict): string {
+  if (git === 'ok') return ' Git is installed on this machine — clone, branch and push are ready for every contribution path.';
+  if (git === 'missing') return ' Git is not installed on this machine — every contribution path starts with `git clone`; install git, then re-run status.';
+  return ' Git could not be checked — install it if it is missing; every contribution path needs `git clone`, branch and push.';
 }
 
 /** status's gh clause: the GitHub CLI sign-in every "works today" code path
@@ -279,21 +318,32 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
     return 1;
   }
   // status alone reads this machine's local-registry nodes, installed agent
-  // CLIs, gh sign-in and provider sign-ins: join and leave are about the
-  // public session, which does not exist — but "what compute does this
-  // machine already contribute, and what could it offer" is exactly what
+  // CLIs, git presence, gh sign-in and provider sign-ins: join and leave are
+  // about the public session, which does not exist — but "what compute does
+  // this machine already contribute, and what could it offer" is exactly what
   // status answers, and the standalone registry plus the local probes are
   // the only contribution signals deployed today. localNodes is always
   // present on status: an array (possibly empty — a positive read) or null
   // when the registry could not be reported. installedClis is the
   // community-CLI caps --caps could advertise, always an array (possibly
   // empty) since the file-presence probe cannot fail — a miss is "not
-  // installed", never "unknown". providerSignIn is the codex/claude verdict
-  // map a bare join auto-advertises lanes from — every probed provider keeps
-  // its verdict, 'ok' and 'absent' included.
+  // installed", never "unknown". git is the one tool every contribution path
+  // shares — the documented flow starts at `git clone` — so its verdict
+  // rides beside the sign-in probes that can all pass on a machine with no
+  // git. providerSignIn is the codex/claude verdict map a bare join
+  // auto-advertises lanes from — every probed provider keeps its verdict,
+  // 'ok' and 'absent' included.
   const localNodes = v === 'status' ? await (deps.localNodes ?? (() => readLocalNodes(deps.cliBinaryDeps ?? {})))() : undefined;
   const installedClis = v === 'status'
     ? (deps.installedClis ?? (() => installedAgentClis(deps.cliBinaryDeps ?? {})))()
+    : undefined;
+  // status alone also pays the git probe: `git --version` is the cheapest
+  // proof every contribution path's first step — clone — can run, and the
+  // only tool the sign-in and CLI probes do not already imply. A probe that
+  // cannot run degrades to 'unknown', never a crash: status reports, it does
+  // not gate. join and leave never spawn it.
+  const git = v === 'status'
+    ? (deps.git ?? (() => probeGit(deps.cliBinaryDeps ?? {})))()
     : undefined;
   // status alone also pays the gh sign-in probe a join reports as ghAuth: the
   // fork pull-request path — the contribution route that needs no Phantom
@@ -315,9 +365,10 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
   if (json) console.log(JSON.stringify({ schemaVersion: 1, command: 'contributor', ...answer,
     ...(localNodes === undefined ? {} : { localNodes: localNodes === null ? null : [...localNodes] }),
     ...(installedClis === undefined ? {} : { installedClis: [...installedClis] }),
+    ...(git === undefined ? {} : { git }),
     ...(ghAuth === undefined ? {} : { ghAuth }),
     ...(providerSignIn === undefined ? {} : { providerSignIn }) }));
-  else if (v === 'status') console.log(`No contributor enrollment: the public broker is not deployed (enrolled:false).${localNodesLine(localNodes ?? null)}${installedClisLine(installedClis)}${ghAuthLine(ghAuth ?? 'unknown')}${providerSignInLine(providerSignIn)} ${JOIN_FIX}`);
+  else if (v === 'status') console.log(`No contributor enrollment: the public broker is not deployed (enrolled:false).${localNodesLine(localNodes ?? null)}${installedClisLine(installedClis)}${gitLine(git ?? 'unknown')}${ghAuthLine(ghAuth ?? 'unknown')}${providerSignInLine(providerSignIn)} ${JOIN_FIX}`);
   else console.log(`Nothing to revoke: no contributor session exists and the public broker is not deployed. ${JOIN_FIX}`);
   return 0;
 }
