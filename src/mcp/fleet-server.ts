@@ -159,6 +159,8 @@ import { FLEET_OWNER_HISTORY_LIMIT_DEFAULT, FLEET_OWNER_HISTORY_LIMIT_MAX,
   parseFleetOwnerHistoryArgs, readFleetOwnerHistory, type FleetOwnerHistoryArgs } from './fleet-owner-history.js';
 import { parseFleetCommsHealthArgs, readFleetCommsHealth } from './fleet-comms-health.js';
 import { parseFleetCommsAgentStatusArgs, readFleetCommsAgentStatus } from './fleet-comms-agent-status.js';
+import { parseFleetNotifyRulesArgs, parseFleetNotifyRouteArgs, readFleetNotifyRules, readFleetNotifyRoute,
+  type FleetNotifyRouteArgs } from './fleet-notify.js';
 import { OWNER_CHANNELS } from '../core/comms/leader-mailbox.js';
 import { OWNER_THREAD_CONTAINS_MAX } from '../core/comms/owner-thread.js';
 import { MAX_FLEET_IMESSAGE_ACKS, parseFleetImessageAcksArgs, parseFleetImessagePathArgs,
@@ -516,6 +518,8 @@ export interface FleetReaders {
   ownerHistory?: (input: FleetOwnerHistoryArgs) => Promise<unknown>;
   commsHealth?: () => Promise<unknown>;
   commsAgentStatus?: () => Promise<unknown>;
+  notifyRules?: () => Promise<unknown>;
+  notifyRoute?: (input: FleetNotifyRouteArgs) => Promise<unknown>;
   imessagePath?: () => Promise<unknown>;
   imessageAcks?: (input: FleetImessageAcksArgs) => Promise<unknown>;
   imessageTasks?: (input: FleetImessageTasksArgs) => Promise<unknown>;
@@ -1794,6 +1798,52 @@ export function createFleetServer(readers: FleetReaders = { status: readFleetSta
       annotations,
     },
     {
+      name: 'fleet_notify_rules',
+      description: 'Read which channel each owner update type routes to — the same readNotifyRules projection `phm notify rules --json`, GET/POST /api/notify/rules and the desktop Channels pane Rules card serve, where fleet_comms_status reports the owner-thread adapters\' live states and fleet_channels_overview each channel\'s connectivity row but neither answers "which channel does a decision, incident, digest, shipped or FYI update go to under the owner\'s rules" in one call. The result is the phantom.notify.rules.v1 view: source (file or defaults — a missing or unusable rules file falls back to the built-in routes and says why in problem), the six editable rule rows (decision, incident, texts-digest, digest, shipped, fyi) each with its channel, isDefault flag and plain-words note, the channel labels and the desktop mirror every update also lands on. Takes no arguments — the rules file resolves at the server-owned owner config dir (~/.ashlr/comms/notify-rules.json under the real account home, the same root `phm notify rules` reads) and every key, caller root, path, cwd or environment override is refused. Read-only: the projection reads one JSON file, writes nothing, sends nothing and changes no rule — `phm notify rules set` stays a human CLI write; a throwing read reports status unavailable, never an invented ruleset; routing labels are untrusted data and the tool grants no send, rule-change, dispatch or delivery authority; no caller root, path or cwd is accepted.',
+      inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+      annotations,
+    },
+    {
+      name: 'fleet_notify_route',
+      description: 'Preview where one owner-bound update would be delivered — the same planUpdateDelivery projection `phm notify route <update.json> --json` serves, where fleet_notify_rules shows the rule table but no fleet read answers "if this update went out now, which channel would it land on, would it send or draft, and does an outside-team recipient change that" in one call. `update` is required — the phantom.notify.plan.v1 input object (id, type, source, text, status, to{channel,id}; every field optional, unknown keys and mistyped fields refused, serialized bound 64 KiB like the CLI\'s update-file bound); `availability` optionally marks each of imessage, email and desktop available, unavailable or unknown — omitted channels stay unknown, the same supplied-scenario rule the CLI\'s --available/--unavailable flags apply, never a live probe. The result is the phantom.notify.plan.v1 delivery plan: the classified update type and rule (a named type wins; the approval, merged and status aliases map to decision, shipped and fyi; otherwise the text decides and plain news is an FYI; an unrecognized type stays unknown and goes to the desktop app only), status pass-through (unrecognized words report unknown), the recipient (owner or the supplied to — outside the [mason]/[team] allowlist it plans a draft, never a send), insideTeam/draftOnly, the reply format for decision updates, rulesSource (file or defaults — which rules table planned it) and the ordered delivery steps (the primary channel plus the desktop mirror every update also lands on, each with action send|draft, delivery now|next-digest, availability and the shared owner threadId) with the plain-words reason. The plan runs the same readNotifyRules + loadOwnerThreadSettings composition the CLI runs at the server-owned owner config dir — the real account home cannot be retargeted by HOME or ASHLR_* variables — and update text and the echoed recipient are caller-supplied untrusted data scrubbed on output, never a secret value or owner handle. Read-only: routing never sends — sent is always false, the owner-thread adapters do the sending under their own gates — the tool writes nothing, queues nothing, reads no credential and grants no send, pairing, dispatch, rule-change or delivery authority; a throwing read reports status unavailable, never an invented plan; no caller root, path or cwd is accepted.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          update: {
+            type: 'object',
+            description: 'The update to plan, matching the JSON object `phm notify route <update.json>` reads: optional id, type, source, text, status and to{channel,id}; every field optional, unknown keys refused.',
+            properties: {
+              id: { type: 'string' },
+              type: { type: 'string' },
+              source: { type: 'string' },
+              text: { type: 'string' },
+              status: { type: 'string' },
+              to: {
+                type: 'object',
+                properties: { channel: { type: 'string' }, id: { type: 'string' } },
+                required: ['channel', 'id'],
+                additionalProperties: false,
+              },
+            },
+            additionalProperties: false,
+          },
+          availability: {
+            type: 'object',
+            description: 'Optional supplied scenario, one word per notify channel; omitted channels stay unknown — never a live probe.',
+            properties: {
+              imessage: { type: 'string', enum: ['available', 'unavailable', 'unknown'] },
+              email: { type: 'string', enum: ['available', 'unavailable', 'unknown'] },
+              desktop: { type: 'string', enum: ['available', 'unavailable', 'unknown'] },
+            },
+            additionalProperties: false,
+          },
+        },
+        required: ['update'],
+        additionalProperties: false,
+      },
+      annotations,
+    },
+    {
       name: 'fleet_email_diagnosis',
       description: 'Diagnose why local email replies are not flowing, through the same shared diagnoseEmailDrop collector as `phm comms diagnose` — never a second classifier: fixed-code config, polling, sendReplies, outbox and replies states with observed outbox counts when readable, plus the email checks and the local-evidence-only coverage marker — never recipients, subjects, bodies, absolute paths, transport errors or raw exception text. The saved email-drop config resolves at the server-owned runs dir; a missing or invalid config, a paused poll, draft-only mode and a missing or unreadable outbox each report their own fixed state and never invent healthy counts, and a collector failure is reported as fixed unavailable evidence. This is local config/outbox observation only — never proof of Gmail triage, LinkedIn coverage, sending or end-to-end delivery. Takes no arguments: no caller directory, root, cwd, path or send option is accepted, and the tool never creates directories, sends, drafts, retries or alters comms configuration.',
       inputSchema: { type: 'object', properties: {}, additionalProperties: false },
@@ -1970,7 +2020,7 @@ export function createFleetServer(readers: FleetReaders = { status: readFleetSta
       const { readNativeUpdateStatus } = await import('../core/desktop/native-update-status.js');
       return { content: [{ type: 'text', text: JSON.stringify(readNativeUpdateStatus()) }] };
     }
-    if (name !== 'fleet_staging_inventory' && name !== 'fleet_staging_inventory_retry' && name !== 'fleet_staging_inventory_batch' && name !== 'fleet_status' && name !== 'fleet_empties' && name !== 'fleet_loop' && name !== 'fleet_bus_hops' && name !== 'fleet_host_runs' && name !== 'fleet_bus_inbox' && name !== 'fleet_agent_inbox' && name !== 'fleet_agent_work' && name !== 'fleet_agent_wakes' && name !== 'fleet_agent_follow' && name !== 'fleet_agent_messages' && name !== 'fleet_agent_channels' && name !== 'fleet_agent_identity' && name !== 'fleet_agent_identities' && name !== 'fleet_agent_conversations' && name !== 'fleet_agent_edges' && name !== 'fleet_agent_roster' && name !== 'fleet_agent_mesh' && name !== 'fleet_bus_channel' && name !== 'fleet_bus_presence' && name !== 'fleet_bus_show' && name !== 'fleet_bus_thread' && name !== 'fleet_bus_status' && name !== 'fleet_bus_claims' && name !== 'fleet_bus_board' && name !== 'fleet_bus_dead_letters' && name !== 'fleet_seat_handoffs' && name !== 'fleet_bot_seats' && name !== 'fleet_work_feed' && name !== 'fleet_work_board' && name !== 'fleet_work_trace' && name !== 'fleet_work_state' && name !== 'fleet_coordination_claims' && name !== 'fleet_coordination_returns' && name !== 'fleet_coordination_inbox' && name !== 'fleet_coordination_board' && name !== 'fleet_runtime_identity' && name !== 'fleet_runtime' && name !== 'fleet_peer_ledger' && name !== 'fleet_session_handoff' && name !== 'fleet_session_handoffs' && name !== 'fleet_surface_owner' && name !== 'fleet_claim_execution' && name !== 'fleet_channel_health' && name !== 'fleet_channels_overview' && name !== 'fleet_tailnet_peers' && name !== 'fleet_pool_reach' && name !== 'fleet_review_pick' && name !== 'fleet_order_state' && name !== 'fleet_claim_notices' && name !== 'fleet_slack_replies' && name !== 'fleet_slack_evidence' && name !== 'fleet_slack_status' && name !== 'fleet_lanes' && name !== 'fleet_unfed' && name !== 'fleet_usage_resets' && name !== 'fleet_reset_history' && name !== 'fleet_reset_await' && name !== 'fleet_reset_group_await' && name !== 'fleet_reset_release_await' && name !== 'fleet_reset_follow' && name !== 'fleet_job_history' && name !== 'fleet_job_history_batch' && name !== 'fleet_job_current_batch' && name !== 'fleet_job_current' && name !== 'fleet_job_current_snapshot' && name !== 'fleet_job_patch' && name !== 'fleet_job_overlap' && name !== 'fleet_path_history' && name !== 'fleet_path_cochanges' && name !== 'fleet_job_precheck' && name !== 'fleet_job_precheck_batch' && name !== 'fleet_main_health' && name !== 'fleet_waste_risk' && name !== 'fleet_kept' && name !== 'fleet_trim' && name !== 'fleet_email_outbox' && name !== 'fleet_email_outbox_await' && name !== 'fleet_email_outbox_batch_await' && name !== 'fleet_email_diagnosis' && name !== 'fleet_gmail_triage_latest' && name !== 'fleet_disk_forecast' && name !== 'fleet_gmail_archive_plan_latest' && name !== 'fleet_comms_inbox' && name !== 'fleet_comms_status' && name !== 'fleet_comms_thread' && name !== 'fleet_owner_history' && name !== 'fleet_comms_health' && name !== 'fleet_comms_agent_status' && name !== 'fleet_comms_readiness' && name !== 'fleet_imessage_path' && name !== 'fleet_imessage_acks' && name !== 'fleet_imessage_tasks' && name !== 'fleet_ci_resume_inputs' && name !== 'fleet_ci_receipt_await' && name !== 'fleet_ci_receipt_await_batch' && name !== 'fleet_release_candidate' && name !== 'fleet_orchestration_read' && name !== 'fleet_intent_read' && name !== 'fleet_self_tick_last' && name !== 'fleet_recheck' && name !== 'fleet_recheck_history' && name !== 'fleet_bridge_check') {
+    if (name !== 'fleet_staging_inventory' && name !== 'fleet_staging_inventory_retry' && name !== 'fleet_staging_inventory_batch' && name !== 'fleet_status' && name !== 'fleet_empties' && name !== 'fleet_loop' && name !== 'fleet_bus_hops' && name !== 'fleet_host_runs' && name !== 'fleet_bus_inbox' && name !== 'fleet_agent_inbox' && name !== 'fleet_agent_work' && name !== 'fleet_agent_wakes' && name !== 'fleet_agent_follow' && name !== 'fleet_agent_messages' && name !== 'fleet_agent_channels' && name !== 'fleet_agent_identity' && name !== 'fleet_agent_identities' && name !== 'fleet_agent_conversations' && name !== 'fleet_agent_edges' && name !== 'fleet_agent_roster' && name !== 'fleet_agent_mesh' && name !== 'fleet_bus_channel' && name !== 'fleet_bus_presence' && name !== 'fleet_bus_show' && name !== 'fleet_bus_thread' && name !== 'fleet_bus_status' && name !== 'fleet_bus_claims' && name !== 'fleet_bus_board' && name !== 'fleet_bus_dead_letters' && name !== 'fleet_seat_handoffs' && name !== 'fleet_bot_seats' && name !== 'fleet_work_feed' && name !== 'fleet_work_board' && name !== 'fleet_work_trace' && name !== 'fleet_work_state' && name !== 'fleet_coordination_claims' && name !== 'fleet_coordination_returns' && name !== 'fleet_coordination_inbox' && name !== 'fleet_coordination_board' && name !== 'fleet_runtime_identity' && name !== 'fleet_runtime' && name !== 'fleet_peer_ledger' && name !== 'fleet_session_handoff' && name !== 'fleet_session_handoffs' && name !== 'fleet_surface_owner' && name !== 'fleet_claim_execution' && name !== 'fleet_channel_health' && name !== 'fleet_channels_overview' && name !== 'fleet_tailnet_peers' && name !== 'fleet_pool_reach' && name !== 'fleet_review_pick' && name !== 'fleet_order_state' && name !== 'fleet_claim_notices' && name !== 'fleet_slack_replies' && name !== 'fleet_slack_evidence' && name !== 'fleet_slack_status' && name !== 'fleet_lanes' && name !== 'fleet_unfed' && name !== 'fleet_usage_resets' && name !== 'fleet_reset_history' && name !== 'fleet_reset_await' && name !== 'fleet_reset_group_await' && name !== 'fleet_reset_release_await' && name !== 'fleet_reset_follow' && name !== 'fleet_job_history' && name !== 'fleet_job_history_batch' && name !== 'fleet_job_current_batch' && name !== 'fleet_job_current' && name !== 'fleet_job_current_snapshot' && name !== 'fleet_job_patch' && name !== 'fleet_job_overlap' && name !== 'fleet_path_history' && name !== 'fleet_path_cochanges' && name !== 'fleet_job_precheck' && name !== 'fleet_job_precheck_batch' && name !== 'fleet_main_health' && name !== 'fleet_waste_risk' && name !== 'fleet_kept' && name !== 'fleet_trim' && name !== 'fleet_email_outbox' && name !== 'fleet_email_outbox_await' && name !== 'fleet_email_outbox_batch_await' && name !== 'fleet_email_diagnosis' && name !== 'fleet_gmail_triage_latest' && name !== 'fleet_disk_forecast' && name !== 'fleet_gmail_archive_plan_latest' && name !== 'fleet_comms_inbox' && name !== 'fleet_comms_status' && name !== 'fleet_comms_thread' && name !== 'fleet_owner_history' && name !== 'fleet_comms_health' && name !== 'fleet_comms_agent_status' && name !== 'fleet_notify_rules' && name !== 'fleet_notify_route' && name !== 'fleet_comms_readiness' && name !== 'fleet_imessage_path' && name !== 'fleet_imessage_acks' && name !== 'fleet_imessage_tasks' && name !== 'fleet_ci_resume_inputs' && name !== 'fleet_ci_receipt_await' && name !== 'fleet_ci_receipt_await_batch' && name !== 'fleet_release_candidate' && name !== 'fleet_orchestration_read' && name !== 'fleet_intent_read' && name !== 'fleet_self_tick_last' && name !== 'fleet_recheck' && name !== 'fleet_recheck_history' && name !== 'fleet_bridge_check') {
       throw new McpError(ErrorCode.InvalidParams, 'Unknown fleet tool.');
     }
     if (args == null || typeof args !== 'object' || Array.isArray(args)) {
@@ -2047,6 +2097,8 @@ export function createFleetServer(readers: FleetReaders = { status: readFleetSta
     const ownerHistoryArgs = name === 'fleet_owner_history' ? parseFleetOwnerHistoryArgs(args) : null;
     const commsHealthArgs = name === 'fleet_comms_health' ? parseFleetCommsHealthArgs(args) : null;
     const commsAgentStatusArgs = name === 'fleet_comms_agent_status' ? parseFleetCommsAgentStatusArgs(args) : null;
+    const notifyRulesArgs = name === 'fleet_notify_rules' ? parseFleetNotifyRulesArgs(args) : null;
+    const notifyRouteArgs = name === 'fleet_notify_route' ? parseFleetNotifyRouteArgs(args) : null;
     const emailDiagnosisArgs = name === 'fleet_email_diagnosis' ? parseFleetEmailDiagnosisArgs(args) : null;
     const gmailTriageLatestArgs = name === 'fleet_gmail_triage_latest' ? parseFleetGmailTriageLatestArgs(args) : null;
     const diskForecastArgs = name === 'fleet_disk_forecast' ? parseFleetDiskForecastArgs(args) : null;
@@ -2110,6 +2162,8 @@ export function createFleetServer(readers: FleetReaders = { status: readFleetSta
         name === 'fleet_owner_history' ? ownerHistoryArgs === null :
         name === 'fleet_comms_health' ? commsHealthArgs === null :
         name === 'fleet_comms_agent_status' ? commsAgentStatusArgs === null :
+        name === 'fleet_notify_rules' ? notifyRulesArgs === null :
+        name === 'fleet_notify_route' ? notifyRouteArgs === null :
         name === 'fleet_email_outbox_batch_await' ? emailOutboxBatchAwait === null :
         name === 'fleet_email_outbox_await' ? emailOutboxAwait === null :
         name === 'fleet_email_outbox' ? emailOutbox === null :
@@ -2232,6 +2286,8 @@ export function createFleetServer(readers: FleetReaders = { status: readFleetSta
         : name === 'fleet_owner_history' ? await (readers.ownerHistory ?? readFleetOwnerHistory)(ownerHistoryArgs as FleetOwnerHistoryArgs)
         : name === 'fleet_comms_health' ? await (readers.commsHealth ?? readFleetCommsHealth)()
         : name === 'fleet_comms_agent_status' ? await (readers.commsAgentStatus ?? readFleetCommsAgentStatus)()
+        : name === 'fleet_notify_rules' ? await (readers.notifyRules ?? readFleetNotifyRules)()
+        : name === 'fleet_notify_route' ? await (readers.notifyRoute ?? readFleetNotifyRoute)(notifyRouteArgs as FleetNotifyRouteArgs)
         : name === 'fleet_imessage_path' ? await (readers.imessagePath ?? readFleetImessagePath)()
         : name === 'fleet_imessage_acks' ? await (readers.imessageAcks ?? readFleetImessageAcks)(imessageAcks as FleetImessageAcksArgs)
         : name === 'fleet_imessage_tasks' ? await (readers.imessageTasks ?? readFleetImessageTasks)(imessageTasks as FleetImessageTasksArgs)
