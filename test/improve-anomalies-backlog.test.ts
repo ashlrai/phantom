@@ -287,14 +287,20 @@ describe('anomaliesBacklogItems', () => {
   });
 
   it('appends anomaly items through discovery and dedupes on refresh', async () => {
+    // Discovery uses the wall clock, unlike the unit-level calls above.
+    const anchor = Date.now();
+    const discoveryRow = (job: string, kind: string, minAgo: number) =>
+      J({ ts: localTs(anchor - minAgo * 60_000), job, kind });
+    const discoveryLaunch = (job: string) =>
+      J({ event: 'launch', job, lane: 'devin', repo: 'phantom', ts: new Date(anchor - 70 * HOUR).toISOString() });
     const runs = join(home, '.ashlr-runs');
     await mkdir(join(runs, 'metrics'), { recursive: true });
     await writeFile(join(runs, 'metrics', 'anomalies.jsonl'), [
-      row('RQ-D1', 'no_progress', 60), row('RQ-D1', 'no_progress', 25 * 60), row('RQ-D1', 'no_progress', 49 * 60),
-      row('RQ-D2', 'no_progress', 30 * 60), row('RQ-D2', 'no_progress', 54 * 60), row('RQ-D3', 'no_progress', 60 * 60),
+      discoveryRow('RQ-D1', 'no_progress', 60), discoveryRow('RQ-D1', 'no_progress', 25 * 60), discoveryRow('RQ-D1', 'no_progress', 49 * 60),
+      discoveryRow('RQ-D2', 'no_progress', 30 * 60), discoveryRow('RQ-D2', 'no_progress', 54 * 60), discoveryRow('RQ-D3', 'no_progress', 60 * 60),
     ].join('\n') + '\n');
     await writeFile(join(runs, 'metrics', 'jobs.jsonl'),
-      [launchRow('RQ-D1', 70 * 60), launchRow('RQ-D2', 70 * 60), launchRow('RQ-D3', 70 * 60)].join('\n') + '\n');
+      [discoveryLaunch('RQ-D1'), discoveryLaunch('RQ-D2'), discoveryLaunch('RQ-D3')].join('\n') + '\n');
     const greenGh = async (args: string[]) => {
       const p = args[4] ?? '';
       if (p === 'repos/ashlrai/phantom') return { ok: true, stdout: 'HTTP/2.0 200 OK\n\n{"default_branch":"master"}', stderr: '' };
