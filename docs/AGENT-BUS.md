@@ -3406,6 +3406,40 @@ server-owned, `source` keeps `missing` verified-empty and `unavailable` an
 unreadable table (never an invented empty list), and the tool never acquires,
 renews, releases or completes a claim.
 
+`ashlr_agent_bus_claim` (the native `phm mcp` gateway, append-class) is the
+write counterpart `fleet_bus_claims` is not: one `op` serves every claim verb
+above — `next` (`agents bus work next` / `comms bus next` / `fleet
+bus-next`), `message` (`claim message acquire|renew|release|complete`),
+`claim` (`claim acquire|renew|release` on a v2 claim key), `work-claim`
+(`work claim` on one announced feed job) and `work-claim-next` (`work
+claim-next`, the atomic job-level claim) — so an MCP-connected agent takes a
+lease without shelling out to `phm`, and a `work feed --claimable` read
+followed by a separate claim never has to lose the race the atomic
+`next`/`claim-next` scans exist to close. Each op accepts exactly the
+argument keys its CLI verb takes — the same `--contains`/`--since`/
+`--before`/`--priority`/`--channel`/`--topic`/`--from`/`--exclude-from`/
+`--with`/`--id`/`--in-reply-to`/`--body-kind` read filters on `next`, the
+`--action` plus per-action `owner`/`leaseMs`/`token`/`outcome` gating on the
+journal and claim-key verbs, and the feed dims (`job`, `repo`, `provider`,
+`tier`, `announcer`, `excludeAnnouncer`, `result`) on `work-claim-next` —
+resolved through the same `parseSince`, `parseClaimKey`, channel-name,
+priority, provider, tier and outcome grammars the CLI flags validate
+against. `to` and `owner` resolve the addressed agent and lease owner the
+CLI way — the argument wins, `PHM_AGENT_ID` is the fallback — and every
+coordination, journal, feed and bus root stays server-owned: a caller
+`root`, runs dir, wait budget or clock is refused outright, so no claim can
+be retargeted and no tool call can block for minutes. The tool is refused
+under KILL before its handler runs and every claim still flows through the
+same lease journal and coordination table the CLI writes, so the surface
+can never bypass a gate the CLI keeps. The result is the `agent-bus.claim.v1`
+receipt — the same honest status fields the CLI prints (`token`,
+`leaseUntil`, `holder`, `scope`, `candidates`, `held`, `attempted`,
+`skipped`) with a refused or failed status carried in `error` so MCP clients
+see the failure; fencing tokens return only inside an acquired claim, to
+its acquirer, the same custody the CLI keeps. Holding a claim coordinates
+scope only — it never permits a merge, a push or spending — and message
+text and routing labels stay untrusted data.
+
 Example (replace `FAKE-TOKEN`):
 `curl -X POST -H "Authorization: Bearer FAKE-TOKEN" -H "Content-Type: application/json" http://localhost:8787/api/verse/agent-bus -d '{"id":"claim-0001","from":"dot-main","to":"leaders","priority":"P2","ttl":3600000,"body":{"kind":"work.claim","op":"acquire","claimKey":"path:ashlrai/phantom:docs/**","owner":"dot-main","leaseMs":600000}}'`
 

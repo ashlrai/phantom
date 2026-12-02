@@ -89,6 +89,7 @@ describe('native MCP tool surface lock', () => {
       .map((t) => `${t.name}:${t.safety}`)
       .sort();
     expect(surface).toEqual([
+      'ashlr_agent_bus_claim:append',
       'ashlr_ask:read',
       'ashlr_backlog:read',
       'ashlr_browser_task:proposal',
