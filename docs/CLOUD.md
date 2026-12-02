@@ -1105,6 +1105,36 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   uncertainty, a missing or off-schema document emits nothing, and
   items emit only for the fleet's own repository because the writer
   is this install's managed batching machinery,
+  and the dispatcher batch-session lifecycle journal's recurring
+  adverse cells, the `<local-ts> <KIND> ...` lines
+  `contrib/mac/dispatchd.py`'s ev() appends to the runs-ROOT
+  `<runs>/dispatch-events.log` bracketing every RQ-BATCH-* bundle's
+  life — BATCH on claim (manifest queue/batches/<bid>.json, member
+  .batched leases, batch_claim rows), BATCH_RELEASED when
+  release_batch() requeues every member before the session ran
+  (launch held/interrupted/skipped/failed, route lock busy, spawn
+  failed), BATCH_REAPED when reap_batch() folds the checklist
+  tallies (done/skipped hand off per-job; failed, deferred and
+  unreported members requeue solo) beside the batcher.tune size
+  move, BUNDLE_MEMBER_KEPT when a member worktree's retire answers
+  a kept-* class, and `KEPT <bid> bundle worktree` when the
+  bundle's own checklist worktree holds edits outside
+  BRIDGE_NOTES.md or refuses removal. Until now none of these
+  kinds had a reader: batch-tuning folds only the size moves, a
+  released bundle never reaches tune() at all, and the
+  unreported/deferred tallies and kept-worktree receipts existed
+  only as journal lines, so claims dying before launch or
+  sessions leaving members unreported looked like quiet ticks. A
+  release reason emits on three releases across two distinct UTC
+  days inside the 7-day window, a lane's unreported or deferred
+  member tally on six member tasks across two distinct UTC days,
+  and the kept aggregate on three receipts across two distinct
+  UTC days; in-flight bundles are context never evidence of loss,
+  a truncated tail is stated as a lower bound, malformed bodies
+  are counted never guessed, free-text tails are scrubbed and
+  capped, and items emit only for the fleet's own repository
+  since the journal describes this install's dispatcher and
+  queue,
   and the empty-stop apply stage's commit health, the
   `queue/empty-family-actions.json` action record
   (jobs.empty.actions.v1 — last_run_ms plus the stop/reroute
@@ -1771,7 +1801,7 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   recut-loop, judge-verdicts, disk-pressure, devin-autoland, host-load,
   audit-trail, desktop-console, fleet-self-tick, repair-handoff,
   catalog-refresh, mcp-gateway, routines, rate-limit, queue-visit,
-  devin-review, custody, launch-cost, knowledge-outcome, knowledge-serve, playbook-outcome, landed-close, live-config, delivery-receipts, postrun, git-contention, job-latency, job-reissue, route-shadow, producer-maintenance, session-handoff, disk-maintenance, self-tick-log and batch-tuning items carry priority 3;
+  devin-review, custody, launch-cost, knowledge-outcome, knowledge-serve, playbook-outcome, landed-close, live-config, delivery-receipts, postrun, git-contention, job-latency, job-reissue, route-shadow, producer-maintenance, session-handoff, disk-maintenance, self-tick-log, batch-tuning and batch-lifecycle items carry priority 3;
   fleet items name the fleet repo label in the prompt, nightly items keep the
   proposal's advisory framing and name the evidence record ids to
   inspect, policy items keep the suggestion's advisory framing and name
