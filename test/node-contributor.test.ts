@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cmdNode } from '../src/cli/node.js';
 import { cmdNodeContributor, CONTRIBUTOR_USAGE } from '../src/cli/node-contributor.js';
-import { contributorLocalNodes, contributorPlan, contributorProviderSignIn, contributorVerbAnswer, CONTRIBUTOR_PLAN_COMMAND, CONTRIBUTOR_SPEC, type ContributorLocalNode } from '../src/core/drive/nodes/contributor.js';
+import { contributorLocalNodes, contributorPlan, contributorProviderSignIn, contributorVerbAnswer, CONTRIBUTOR_PLAN_COMMAND, CONTRIBUTOR_SPEC, CONTRIBUTOR_WORK_COMMAND, type ContributorLocalNode } from '../src/core/drive/nodes/contributor.js';
 import { emptyState, type NodesState } from '../src/core/drive/nodes/state.js';
 
 // The plan is pure: no process, file, fetch or store access may happen.
@@ -84,13 +84,19 @@ describe('node contributor plan', () => {
     }
   });
 
-  it('names the work-discovery command in the working-today paths', () => {
+  it('names the work-discovery command in the working-today paths and on every verb answer', () => {
     // A contributor who wants code work — not compute — needs the command that
     // lists pickable starter items, not only the guide that mentions it: the
     // plan and every verb's --json answer carry `today`, so the CONTRIBUTE
-    // entry names `phm fleet supply --contributor` where the agent lands.
+    // entry names `phm fleet supply --contributor` where the agent lands, and
+    // `workDiscovery` names the runnable command itself so a verb-only caller
+    // does not have to dig it out of a doc.
     const contribute = contributorPlan().today.find(p => p.path === 'docs/CONTRIBUTE-WITH-AN-AGENT.md');
     expect(contribute?.does).toContain('phm fleet supply --contributor');
+    for (const v of ['join', 'status', 'leave'] as const) {
+      expect(contributorVerbAnswer(v)).toMatchObject({ workDiscovery: CONTRIBUTOR_WORK_COMMAND });
+    }
+    expect(CONTRIBUTOR_WORK_COMMAND).toBe('phm fleet supply --contributor --json');
   });
 
   it('leads the working-today paths with the zero-setup first-change fixture', () => {
@@ -133,7 +139,7 @@ describe('node contributor verbs while the broker is absent', () => {
     const out = JSON.parse(log.mock.calls[0]![0] as string);
     expect(out).toMatchObject({
       schemaVersion: 1, command: 'contributor', verb: 'status', enrolled: false, broker: 'not-deployed',
-      plan: CONTRIBUTOR_PLAN_COMMAND, today: contributorPlan().today,
+      plan: CONTRIBUTOR_PLAN_COMMAND, workDiscovery: CONTRIBUTOR_WORK_COMMAND, today: contributorPlan().today,
     });
     // The fs mock leaves existsSync undefined, so the real local-registry read
     // degrades to null — unknown stays unknown, never a fabricated empty list.
@@ -242,14 +248,14 @@ describe('node contributor verbs while the broker is absent', () => {
     expect(out).toMatchObject({
       schemaVersion: 1, command: 'contributor', verb: 'leave', left: false,
       reason: 'no-contributor-session', broker: 'not-deployed',
-      plan: CONTRIBUTOR_PLAN_COMMAND, today: contributorPlan().today,
+      plan: CONTRIBUTOR_PLAN_COMMAND, workDiscovery: CONTRIBUTOR_WORK_COMMAND, today: contributorPlan().today,
     });
   });
 
-  it('every verb answer names the plan command and the working-today paths so no --json reply dead-ends', () => {
+  it('every verb answer names the plan command, the work-discovery command and the working-today paths so no --json reply dead-ends', () => {
     const today = contributorPlan().today;
     for (const v of ['join', 'status', 'leave'] as const) {
-      expect(contributorVerbAnswer(v)).toMatchObject({ verb: v, plan: CONTRIBUTOR_PLAN_COMMAND, today });
+      expect(contributorVerbAnswer(v)).toMatchObject({ verb: v, plan: CONTRIBUTOR_PLAN_COMMAND, workDiscovery: CONTRIBUTOR_WORK_COMMAND, today });
     }
     expect(CONTRIBUTOR_PLAN_COMMAND).toBe('phm node contributor --json');
     // status/leave carry the same paths join's fix names: a --json caller that
@@ -266,6 +272,10 @@ describe('node contributor verbs while the broker is absent', () => {
     expect(status).toContain('docs/CONTRIBUTE-WITH-AN-AGENT.md');
     expect(status).toContain('docs/add-a-computer.md');
     expect(status).toContain('docs/NODES.md');
+    // The work-discovery command rides the same shared fix prose: a text-mode
+    // status reports readiness, and the pointer names where the pickable work
+    // it could take is listed.
+    expect(status).toContain('phm fleet supply --contributor');
     log.mockClear();
     expect(await cmdNode(['contributor', 'leave'])).toBe(0);
     const leave = log.mock.calls.map(([line]) => line).join('\n');
@@ -274,6 +284,7 @@ describe('node contributor verbs while the broker is absent', () => {
     expect(leave).toContain('docs/add-a-computer.md');
     expect(leave).toContain('docs/NODES.md');
     expect(leave).toContain('phm node contributor --json');
+    expect(leave).toContain('phm fleet supply --contributor');
   });
 });
 
