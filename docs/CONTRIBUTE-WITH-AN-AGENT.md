@@ -532,8 +532,9 @@ verdict — `supported:false` names the stable 22.15.0+ floor upgrade every
 path assumes), `localNodes` (the compute
 it already offers), `installedClis` (the agent CLIs `--caps` could
 advertise), `git` (the git verdict every path needs first — `missing`
-names the install fix in text), `ghAuth` (the GitHub CLI sign-in `gh auth
-login` provides once — `missing`/`unknown` name the fix in text) and
+names the install fix in text), `ghAuth` (the GitHub CLI verdict — `ok`,
+`missing`, `unknown` or `absent`, the join's sign-in states plus "no gh
+binary installed", each naming its fix in text) and
 `providerSignIn` (the codex/claude sign-in verdicts a bare join advertises
 lanes from — `ok`/`signed-out`/`unknown`/`absent` per provider, with the
 login fix in text). The plan's JSON output also includes `workDiscovery`.

@@ -1131,14 +1131,16 @@ No public broker is deployed, so the command is a plan, not a service:
   — install git before any code path works — and `unknown` means the check
   itself could not complete, never a verdict either way. This probe spawns
   on `status` only. `status` also
-  reports `ghAuth`: this machine's GitHub CLI sign-in, the same
-  exit-code-only `gh auth status` verdict `phm node join` prints as `ghAuth`
-  — `ok` means `gh repo fork`, `gh pr create` and the supply scan's
-  authenticated fallback are ready, `missing` means gh ran and reported no
-  login (`gh auth login` is the one-time fix), and `unknown` means the check
-  itself could not complete — gh absent or the probe failed — never a
-  verdict either way. The probe spawns on `status` only; `join` and `leave`
-  never touch it. `status` also reports `providerSignIn`: this machine's
+  reports `ghAuth`: this machine's GitHub CLI verdict — the same
+  exit-code-only `gh auth status` check `phm node join` prints as `ghAuth`,
+  widened with the absence state `providerSignIn` already reports. `ok`
+  means `gh repo fork`, `gh pr create` and the supply scan's authenticated
+  fallback are ready, `missing` means gh ran and reported no login
+  (`gh auth login` is the one-time fix), `absent` means no gh binary
+  resolved on PATH or at the checked install paths — install gh, then
+  `gh auth login` — and `unknown` means the check itself could not
+  complete — a resolved gh whose probe failed, never a verdict either way.
+  The probe spawns on `status` only; `join` and `leave` never touch it. `status` also reports `providerSignIn`: this machine's
   codex/claude sign-in verdicts — the same exit-code-only probe a bare
   `phm node join` runs to auto-advertise provider lanes, projected per
   provider. Where the join reply's `providerSignIn` lists only the providers
