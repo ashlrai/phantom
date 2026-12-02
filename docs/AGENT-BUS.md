@@ -741,8 +741,16 @@ registry or store is reported — never an empty snapshot passed off as
 "nobody is here". `comms bus group presence --member` resolves its label
 through the same identity-label rule on the room read's own page walk, so
 a room that is not a registered channel answers "is this member online"
-with the same filter the channel read applies.
-Presence stays what it always was: an untrusted, expiring observation —
+with the same filter the channel read applies. `fleet_bus_presence` (the
+isolated fleet MCP tool) serves the same `groupChannelPresence` fold with
+`room` required — a registry channel name or any ad-hoc `group:<room>:*`
+namespace, since presence observations need no registration — `topic`
+narrowing to one `group:<room>:<topic>` address (absent it snapshots every
+topic the room carries) and `member` taking the same agent-ref
+identity-label rule both CLIs' `--member` flags apply, each online member
+row also reporting the resolved `memberAgent` handle beside its raw label
+or null; it accepts no caller root or path and never publishes a
+heartbeat. Presence stays what it always was: an untrusted, expiring observation —
 never proof of identity, membership or authority.
 
 **Label posts.** `phm agents bus post --to <label> --text <text> [--kind
