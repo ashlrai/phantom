@@ -970,7 +970,8 @@ compact `job=<id>:<state>` marker rides inside the frame's bracket and on
 the human line the same way `held` does, and `work mine`'s inbox section
 carries the same field.
 **Follow.** `phm agents bus follow [<agent>] [--after <cursor>]
---duration-ms <1..3600000> [--interval-ms <100..60000>]` plus every inbox
+--duration-ms <1..3600000> [--interval-ms <100..60000>] [--until-reply]`
+plus every inbox
 filter above streams the same `readAgentInbox` projection as JSONL —
 each accepted row emits one `{type:'message', ...}` record carrying the
 inbox row's fields and the same scrubbed `summary` the `--frame` read
@@ -988,12 +989,20 @@ as its `skipped` field. `--duration-ms` is required and bounds the stream's life
 `fleet bus-follow`). A page that fills its 100-row cap re-polls without
 sleeping so a retained backlog drains inside the same deadline, while a
 short page waits one interval — the stream never spins on an empty
-store. `SIGINT`/`SIGTERM` cancel cleanly at the next poll boundary, and
-an expired stream emits one final checkpoint so the last accepted cursor
-is always on the wire. Exit status is `0` on `expired`/`cancelled`, `2` on `invalid`
+store. `--until-reply` turns the stream into a bounded wait-for-answer:
+it requires `--in-reply-to <request id>` and ends the moment a page
+emits a mail citing that id — every emitted row already satisfies the
+filter, so the first non-empty page is the reply arriving — instead of
+running to the deadline; a reply that never comes still ends at
+`--duration-ms`. `SIGINT`/`SIGTERM` cancel cleanly at the next poll boundary, and
+an expired or replied stream emits one final checkpoint so the last accepted cursor
+is always on the wire. Exit status is `0` on `expired`/`cancelled`/`replied`, `2` on `invalid`
 arguments, `1` on `unknown-agent`, `source-unavailable` or
 `output-unavailable` — an output failure ends the stream rather than
-silently skipping rows. Unlike `fleet bus-follow`, which streams raw
+silently skipping rows. Under `--until-reply` the deadline is the
+no-answer timeout, so `expired` exits `1` there while `replied` exits
+`0` — the same match-vs-timeout contract `comms bus watch --until-reply`
+applies. Unlike `fleet bus-follow`, which streams raw
 fleet-wide envelopes for transport-level consumers, `agents bus follow`
 watches one identity's addressed projection — DMs, handoffs, channel
 posts and legacy traffic with the same kind/held/job annotations `inbox`
@@ -1001,9 +1010,11 @@ reports — so an agent on the unified surface can wait for mail without
 polling `inbox` in a loop or dropping to the raw-envelope stream.
 `fleet_agent_follow` (the isolated fleet MCP tool) serves the same
 `followAgentBus` projection as one bounded call — `agent` and a required
-`durationMs` capped at 60000 with the same inbox filters — collecting the
+`durationMs` capped at 60000 with the same inbox filters plus the same
+`untilReply` wait-for-answer — collecting the
 emitted message records into a single response with the follower's
-terminal `outcome`, the safe `cursor` resume point and a 200-record bound
+terminal `outcome` (`replied` when the awaited mail arrived, `expired`
+when it did not), the safe `cursor` resume point and a 200-record bound
 reported as `limit`, so an MCP-connected agent waits for mail without a
 poll loop or a stdio stream.
 `phm agents bus wakes [<agent>] [--all] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--job <id>]
