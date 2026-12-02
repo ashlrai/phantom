@@ -65,6 +65,35 @@ describe('channel adapter registry', () => {
     expect(JSON.parse(out.join('\n'))).toMatchObject({ id: 'bus', dryRun: false, status: 'sent' });
   });
 
+  it('exits nonzero only when a registered channel probe ran and was refused', async () => {
+    const root = temp();
+    // An unregistered channel has no probe path: the refused verdict is the
+    // documented answer, so the command exits 0 like `channels list`.
+    const unregistered: string[] = [];
+    expect(await runAgentsCli(['bus', 'channels', 'test', 'slack', '--root', root, '--json'], line => unregistered.push(line))).toBe(0);
+    expect(JSON.parse(unregistered.join('\n'))).toMatchObject({ id: 'slack', dryRun: true, status: 'refused' });
+
+    // A probe that runs and is refused — the kill switch here, the comms
+    // pause for handoff — exits 1 so a script gating on $? never reads a
+    // dead probe as healthy; the JSON still carries the honest verdict.
+    mkdirSync(join(killSwitchPath(), '..'), { recursive: true });
+    writeFileSync(killSwitchPath(), 'on\n', { mode: 0o600 });
+    const refused: string[] = [];
+    expect(await runAgentsCli(['bus', 'channels', 'test', 'bus', '--root', root, '--json'], line => refused.push(line))).toBe(1);
+    expect(JSON.parse(refused.join('\n'))).toMatchObject({ id: 'bus', dryRun: false, status: 'refused' });
+    rmSync(killSwitchPath(), { force: true });
+    setPause(true);
+    const paused: string[] = [];
+    expect(await runAgentsCli(['bus', 'channels', 'test', 'handoff', '--root', root, '--json'], line => paused.push(line))).toBe(1);
+    expect(JSON.parse(paused.join('\n'))).toMatchObject({ id: 'handoff', dryRun: false, status: 'refused' });
+    setPause(false);
+
+    // A healthy probe still exits 0.
+    const sent: string[] = [];
+    expect(await runAgentsCli(['bus', 'channels', 'test', 'bus', '--root', root, '--json'], line => sent.push(line))).toBe(0);
+    expect(JSON.parse(sent.join('\n'))).toMatchObject({ id: 'bus', dryRun: false, status: 'sent' });
+  });
+
   it('lists each adapter with its health verdict and honors --root on the read', async () => {
     const root = temp();
     const corrupt = temp();
