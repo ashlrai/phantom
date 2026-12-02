@@ -790,7 +790,7 @@ describe('fleet supply work', () => {
       const code = await cmdFleetSupplyWork(args, deps);
       return { code, report: JSON.parse(out[0]!) as {
         schema: string; repo: string; repoUrl: string; guide: string; guideUrl: string;
-        requested: number; emitted: number; gap: number;
+        requested: number; emitted: number; available: number; gap: number;
         sources: Record<string, { status: string; count: number | null; fix?: string }>;
         items: { kind: string; ref: string; title: string; url?: string; guidance?: string; labels?: string[]; createdAt?: string; updatedAt?: string; commentCount?: number; assigned?: boolean }[];
         inFlight: { issue: number; prs: number[] }[];
@@ -817,6 +817,8 @@ describe('fleet supply work', () => {
         expect(report.guideUrl).toBe('https://github.com/ashlrai/phantom/blob/master/docs/CONTRIBUTE-WITH-AN-AGENT.md');
         expect(report.requested).toBe(20);
         expect(report.emitted).toBe(4);
+        // The page held every deduplicated item, so available matches emitted.
+        expect(report.available).toBe(4);
         expect(report.items.map(i => i.kind)).toEqual(['issue', 'issue', 'roadmap', 'todo']);
         // Issue items carry the scan's closing guidance verbatim: the "Fixes
         // #N" PR-body reference a merged pull request needs, so finished work
@@ -867,6 +869,9 @@ describe('fleet supply work', () => {
           expect(report.requested).toBe(2);
           expect(report.emitted).toBe(2);
           expect(report.gap).toBe(0);
+          // The page filled its bound but the scan found four items: available
+          // keeps a full page from reading as the whole supply.
+          expect(report.available).toBe(4);
         }
       } finally { rmSync(root, { recursive: true, force: true }); }
     });
@@ -890,7 +895,7 @@ describe('fleet supply work', () => {
         // the text report resolves without a clone just like the JSON one.
         expect(text).toContain('https://github.com/ashlrai/phantom/blob/master/ROADMAP.md#L4');
         expect(text).toContain('https://github.com/ashlrai/phantom/blob/master/src/core/x.ts#L9');
-        expect(text).toContain('Requested 4; found 4; gap 0.');
+        expect(text).toContain('Requested 4; found 4 of 4 available; gap 0.');
         expect(text).toContain('https://github.com/ashlrai/phantom/blob/master/docs/CONTRIBUTE-WITH-AN-AGENT.md');
         expect(text).toContain('nothing was written');
       } finally { rmSync(root, { recursive: true, force: true }); }

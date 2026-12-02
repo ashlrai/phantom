@@ -126,7 +126,14 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
     ]);
     const { sources, candidates, checkout } = gathered;
     sources.prs = prRefs === null ? { status: 'unknown', count: null } : { status: 'ok', count: prRefs.scanned };
-    const items = supplyContributorItems(candidates, limit);
+    // Dedupe and rank the whole candidate set once — items can never outnumber
+    // candidates, so candidates.length is already an unbounded page — then take
+    // the requested slice. `available` is the full pickable supply: without it a
+    // page that fills --n reads identically whether the scan found exactly that
+    // many items or many more, and a contributor cannot tell --n 100 would show
+    // work this page hid.
+    const ranked = supplyContributorItems(candidates, candidates.length);
+    const items = ranked.slice(0, limit);
     // Only the emitted page can be marked: an in-flight issue beyond --n is
     // not listed, so its refs would be noise. Issue numbers join through the
     // same `GitHub issue #N` ref spelling supplyContributorItems emits.
@@ -220,7 +227,7 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
     // paths carry.
     const report = { schema: 'fleet.supply-contributor.v1', repo: ISSUES_REPO, repoUrl: SUPPLY_REPO_URL,
       guide: CONTRIBUTOR_GUIDE, guideUrl: `${SUPPLY_REPO_URL}/blob/master/${CONTRIBUTOR_GUIDE}`,
-      requested: limit, emitted: items.length, gap: limit - items.length, sources, items, inFlight, mergedRefs, mergedRefsUnknown: mergedUnknownSorted };
+      requested: limit, emitted: items.length, available: ranked.length, gap: limit - items.length, sources, items, inFlight, mergedRefs, mergedRefsUnknown: mergedUnknownSorted };
     if (json) { console.log(JSON.stringify(report)); return 0; }
     const flightByIssue = new Map(inFlight.map(entry => [entry.issue, entry.prs]));
     const landedByIssue = new Map(mergedRefs.map(entry => [entry.issue, entry]));
@@ -290,7 +297,11 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
     if (items.some(isGoodFirstIssueItem)) {
       console.log('Items labelled "good first issue" list first — the maintainer\'s mark for small, well-scoped starter work.');
     }
-    console.log(`Requested ${limit}; found ${items.length}; gap ${limit - items.length}.`);
+    // `found` is the emitted page; `available` is the whole deduplicated
+    // supply, so a full page reads "20 of 137 available" rather than looking
+    // like the scan found only twenty items. The same numbers the JSON
+    // report's requested/emitted/available/gap fields carry.
+    console.log(`Requested ${limit}; found ${items.length} of ${ranked.length} available; gap ${limit - items.length}.`);
     for (const [name, source] of Object.entries(sources)) console.log(`${name}: ${source.status === 'unknown' ? 'unknown' : source.count ?? 'available'}`);
     // Each unknown source already carries its fix in the JSON entry; print
     // the same remediation here so a human reading the text report sees the

@@ -1845,7 +1845,10 @@ the source list, so a bare `unknown` never reads as an empty source.
 Text mode prints one `ref — title` line per item with
 the item's URL, labels, activity dates and guidance beneath it and an
 `in flight:` line naming the
-claiming PRs when there are any, then the requested/found/gap counts, each
+claiming PRs when there are any, then the requested/found/available/gap
+counts — `found` is the emitted page while `available` is the whole
+deduplicated pickable supply, so a page that fills `--n` reads as a slice
+of a larger list rather than the whole of it — each
 source's status and a footer naming the repository and the contribution
 flow's fetchable URL. It writes nothing: the contributor picks an item and
 works it on a fork per
