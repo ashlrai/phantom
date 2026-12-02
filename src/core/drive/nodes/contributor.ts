@@ -17,6 +17,15 @@ import type { NodeAuth, NodeCapacitySample, NodesState } from './state.js';
 /** Repo-relative spec the plan points at; kept as a path so docs moves stay visible. */
 export const CONTRIBUTOR_SPEC = 'docs/strategy/RECURSIVE-SELF-IMPROVEMENT-AND-OPEN-FLEET-2026-11.md';
 
+/** The public repository the plan's paths, spec and verbs belong to —
+ *  `owner/name` on GitHub, the repo an outside contributor clones, forks and
+ *  opens pull requests on. The plan is the surface a machine with no clone
+ *  sees first, so it names its tracker outright instead of leaving every
+ *  repo-relative path unresolvable. */
+export const CONTRIBUTOR_REPO = 'ashlrai/phantom';
+/** The repository's HTTPS URL — the clone and fork base `repoUrl` advertises. */
+export const CONTRIBUTOR_REPO_URL = `https://github.com/${CONTRIBUTOR_REPO}`;
+
 export const CONTRIBUTOR_VERBS = ['join', 'status', 'leave'] as const;
 export type ContributorVerb = (typeof CONTRIBUTOR_VERBS)[number];
 
@@ -28,6 +37,10 @@ export interface ContributorTier {
 
 export interface ContributorPath {
   path: string;
+  /** The path's fetchable URL on the repository's default branch — a --json
+   *  consumer on a machine with no clone resolves it directly instead of
+   *  guessing which tracker the repo-relative `path` belongs to. */
+  url: string;
   does: string;
 }
 
@@ -35,9 +48,16 @@ export interface ContributorPlan {
   schemaVersion: 1;
   dryRun: true;
   executable: false;
+  /** The public repository (`owner/name`) every path, spec and verb answer
+   *  resolves against — named so no consumer guesses the tracker. */
+  repo: string;
+  /** The repository's HTTPS URL — the clone and fork base. */
+  repoUrl: string;
   broker: {
     status: 'not-deployed';
     spec: string;
+    /** `spec`'s fetchable URL on the repository's default branch. */
+    specUrl: string;
     enrollment: string;
     transport: string;
     receipt: string;
@@ -50,15 +70,23 @@ export interface ContributorPlan {
   steps: string[];
 }
 
+/** A working path plus its fetchable URL on the repository's default branch. */
+function todayPath(path: string, does: string): ContributorPath {
+  return { path, url: `${CONTRIBUTOR_REPO_URL}/blob/master/${path}`, does };
+}
+
 /** The enrollment contract and boundaries, verbatim in spirit from the spec. */
 export function contributorPlan(): ContributorPlan {
   return {
     schemaVersion: 1,
     dryRun: true,
     executable: false,
+    repo: CONTRIBUTOR_REPO,
+    repoUrl: CONTRIBUTOR_REPO_URL,
     broker: {
       status: 'not-deployed',
       spec: CONTRIBUTOR_SPEC,
+      specUrl: `${CONTRIBUTOR_REPO_URL}/blob/master/${CONTRIBUTOR_SPEC}`,
       enrollment: 'A short-lived, revocable grant bound to a contributor principal, node key, owner scope, capabilities, job limit and maximum data class. The server derives eligibility from grants; a worker never supplies its own owner or capability strings.',
       transport: 'Workers make outbound authenticated connections only; the private node store and trusted SSH endpoints are never exposed to the public path.',
       receipt: 'fleet.contribution.v1: a signed receipt after trusted acceptance, once per job and fence — offered capacity is reported separately from verified work.',
@@ -79,16 +107,16 @@ export function contributorPlan(): ContributorPlan {
       leave: 'Retire the local session and drop its leases. Not deployed: reports left:false.',
     },
     today: [
-      { path: 'examples/first-verified-change/README.md',
-        does: 'Zero-setup first change: Node 18+ and Git only — no Phantom install, account or API key; fix the pinned failing test in the sample with the coding agent already in use, then npm run verify writes the EVIDENCE.md the community Discord asks contributors to share.' },
-      { path: 'docs/CONTRIBUTE-WITH-AN-AGENT.md',
-        does: 'Contribute code and intelligence: fork, one focused branch, local checks once, pull request through Merge Gate; phm fleet supply --contributor lists the open starter work to pick from.' },
-      { path: 'docs/add-a-computer.md',
-        does: 'Run this machine as a node in a local owner scope it creates itself; single-host, no shared queue.' },
-      { path: 'docs/OMLX-SMALL-MACS.md',
-        does: 'Serve a measured local model on an Apple Silicon Mac as omlx lane caps the node advertises at join — compute with no provider sign-in or token.' },
-      { path: 'docs/NODES.md',
-        does: 'Multi-Mac compute pool for enrolled team machines over trusted SSH aliases; not open enrollment.' },
+      todayPath('examples/first-verified-change/README.md',
+        'Zero-setup first change: Node 18+ and Git only — no Phantom install, account or API key; fix the pinned failing test in the sample with the coding agent already in use, then npm run verify writes the EVIDENCE.md the community Discord asks contributors to share.'),
+      todayPath('docs/CONTRIBUTE-WITH-AN-AGENT.md',
+        'Contribute code and intelligence: fork, one focused branch, local checks once, pull request through Merge Gate; phm fleet supply --contributor lists the open starter work to pick from.'),
+      todayPath('docs/add-a-computer.md',
+        'Run this machine as a node in a local owner scope it creates itself; single-host, no shared queue.'),
+      todayPath('docs/OMLX-SMALL-MACS.md',
+        'Serve a measured local model on an Apple Silicon Mac as omlx lane caps the node advertises at join — compute with no provider sign-in or token.'),
+      todayPath('docs/NODES.md',
+        'Multi-Mac compute pool for enrolled team machines over trusted SSH aliases; not open enrollment.'),
     ],
     steps: [
       'Verify the published, version-pinned package and coordinator.',
@@ -171,14 +199,16 @@ export function contributorVerbAnswer(verb: ContributorVerb): Record<string, unk
   // `today` rides every verb answer, not only the plan command's own reply: a
   // --json caller that tries `status` or `leave` first gets the same
   // working-paths list `join`'s fix names in prose, without a second call to
-  // `phm node contributor --json` to reach the plan's `today`.
-  const today = contributorPlan().today;
+  // `phm node contributor --json` to reach the plan's `today`. `repo` and
+  // `repoUrl` ride them too: the paths are repo-relative, so the answer that
+  // carries them names the tracker they resolve against.
+  const { repo, repoUrl, today } = contributorPlan();
   switch (verb) {
     case 'join':
-      return { verb, registered: false, broker: 'not-deployed', plan: CONTRIBUTOR_PLAN_COMMAND, today };
+      return { verb, registered: false, broker: 'not-deployed', repo, repoUrl, plan: CONTRIBUTOR_PLAN_COMMAND, today };
     case 'status':
-      return { verb, enrolled: false, broker: 'not-deployed', plan: CONTRIBUTOR_PLAN_COMMAND, today };
+      return { verb, enrolled: false, broker: 'not-deployed', repo, repoUrl, plan: CONTRIBUTOR_PLAN_COMMAND, today };
     case 'leave':
-      return { verb, left: false, reason: 'no-contributor-session', broker: 'not-deployed', plan: CONTRIBUTOR_PLAN_COMMAND, today };
+      return { verb, left: false, reason: 'no-contributor-session', broker: 'not-deployed', repo, repoUrl, plan: CONTRIBUTOR_PLAN_COMMAND, today };
   }
 }
