@@ -99,7 +99,12 @@ none under a stable hold (disabled config, unsupported platform, no fitting
 model) reports `state:"stale"`; a passing hold such as memory pressure keeps
 the record's caps by design and is not reported. Pool machines skip the check
 — their nodes live on the primary's witness and the worker re-derives caps at
-its own join.
+its own join. When the plan produces caps but the store holds no live node
+record — a machine that never joined, or whose nodes all expired — the caps
+are configured yet advertised nowhere, so the check names the join that
+carries them instead (`joins` under `--json`, a lead line plus the command in
+text mode): the first join on a record-less store, or each expired record's
+profile-restoring re-join.
 
 When the plan advertises caps, `phm node lanes` also checks the server behind
 them: one loopback `GET http://127.0.0.1:8000/v1/models` (2 s timeout — the
@@ -139,7 +144,8 @@ numbers exist in `benchmarks/omlx-model-candidates.json`, per-node stays.
 - `src/core/drive/nodes/local-model-caps.ts` — `local-lanes.json` + headroom → caps.
 - `src/core/drive/nodes/worker.ts` — `probeNodeLanes` merges the caps into join/worker advertisement.
 - `phm node lanes [--json]` — the node's current plan and held reasons, plus
-  the leave+join refresh for joined nodes whose advertised caps went stale.
+  the leave+join refresh for joined nodes whose advertised caps went stale
+  and the join that carries the planned caps when no live node exists.
 - `src/core/local-runtime/model-roots.ts` + `runSteward` — protected caches.
 
 ## Commission muse (8 GB, RQ-MUSE-OMLX-1)
