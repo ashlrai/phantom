@@ -804,7 +804,7 @@ describe('phm node CLI', () => {
     expect(capacity.out).toContain('--outcomes-ledger');
 
     const route = await cli('route', '--help');
-    expect(route.out).toContain('phm node route --capacity');
+    expect(route.out).toContain('phm node route (--capacity <file> | --capacity-dir <dir>)');
 
     const measure = await cli('measure', '--help');
     expect(measure.out).toContain('Usage: phm node measure');
