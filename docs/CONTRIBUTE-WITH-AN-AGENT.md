@@ -521,10 +521,13 @@ above — scripts never mistake the stub for a live enrollment. `status`
 reports this machine's readiness for those paths: `localNodes` (the compute
 it already offers), `installedClis` (the agent CLIs `--caps` could
 advertise), `ghAuth` (the GitHub CLI sign-in `gh auth login` provides
-once — `missing`/`unknown` name the fix in text) and `providerSignIn`
+once — `missing`/`unknown` name the fix in text), `providerSignIn`
 (the codex/claude sign-in verdicts a bare join advertises lanes from —
 `ok`/`signed-out`/`unknown`/`absent` per provider, with the login fix in
-text). Every verb's `--json` answer also carries `plan` (the command that
+text) and `localLanes` (the local-model lane verdict — the sign-in-free
+compute path: `advertised`/`held` when `local-lanes.json` is configured,
+`available` with the `phm node lanes --init` fix when it is not,
+`disabled`/`invalid`/`unsupported`/`unknown` for the rest). Every verb's `--json` answer also carries `plan` (the command that
 prints this plan) and `workDiscovery` (`phm fleet supply --contributor
 --json`, the read-only command that lists the pickable starter work), so a
 scripted first run lands on the work, not only the enrollment contract. The

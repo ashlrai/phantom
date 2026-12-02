@@ -1,5 +1,6 @@
-/** `phm node contributor [join|status|leave] [--json]`: planned public compute enrollment. Thin: core/drive/nodes/contributor.ts holds the plan; status alone reads this machine's local-registry nodes, installed agent CLIs, gh sign-in verdict and provider sign-in verdicts. */
+/** `phm node contributor [join|status|leave] [--json]`: planned public compute enrollment. Thin: core/drive/nodes/contributor.ts holds the plan; status alone reads this machine's local-registry nodes, installed agent CLIs, gh sign-in verdict, provider sign-in verdicts and local-model lane verdict. */
 import { CONTRIBUTOR_PLAN_COMMAND, CONTRIBUTOR_SPEC, CONTRIBUTOR_VERBS, CONTRIBUTOR_WORK_COMMAND, contributorLocalNodes, contributorPlan, contributorProviderSignIn, contributorVerbAnswer, type ContributorLocalNode, type ContributorProviderVerdict, type ContributorVerb } from '../core/drive/nodes/contributor.js';
+import type { LocalLaneProbeDeps, LocalLaneStatusVerdict, OmlxEndpointState } from '../core/drive/nodes/local-model-caps.js';
 import { NODE_PROVIDERS, PROVIDER_LOGIN_COMMANDS, installedAgentClis, type NodeProvider, type ProviderBinaryDeps } from '../core/drive/nodes/provider-binary.js';
 import { probeLocalAuth } from '../core/drive/nodes/auth-probe.js';
 import type { NodeAuth } from '../core/drive/nodes/state.js';
@@ -16,8 +17,9 @@ deployed yet, so the surface is a plan, not a service:
   join          Cannot enroll: the broker is not deployed (exit 1).
   status        Reports enrolled:false while no broker exists, plus this
                 machine's local-registry nodes, installed agent CLIs, gh
-                sign-in verdict and provider (codex/claude) sign-in verdicts
-                (exit 0).
+                sign-in verdict, provider (codex/claude) sign-in verdicts
+                and local-model lane readiness — the sign-in-free compute
+                path (exit 0).
   leave         Reports left:false: there is no contributor session to revoke (exit 0).
 
 What works today instead: code via fork pull request (docs/CONTRIBUTE-WITH-AN-AGENT.md),
@@ -106,6 +108,14 @@ export interface ContributorDeps {
    *  a probe that cannot run degrading every provider to 'unknown'.
    *  Status-only: join and leave never spawn it. */
   providerSignIn?: () => Record<string, ContributorProviderVerdict>;
+  /** Test seam for status's local-model lane read — the same probe deps
+   *  `phm node lanes` and `phm node join` take (configPath, headroom,
+   *  totalBytes, platform, endpoint): status runs the real localLanePlan
+   *  and localLaneStatusVerdict over them, so a test steers platform,
+   *  config and RAM deterministically instead of injecting a verdict.
+   *  Default: the real probe against this machine's local-lanes.json.
+   *  Status-only: join and leave never read it. */
+  localLanes?: LocalLaneProbeDeps;
 }
 
 /** The live file-presence verdict `phm node status` prints as
@@ -170,6 +180,27 @@ async function readProviderSignIn(binaryDeps: ProviderBinaryDeps): Promise<Recor
   } catch {
     return Object.fromEntries(NODE_PROVIDERS.map(p => [p, 'unknown' as const]));
   }
+}
+
+/** status's local-model lane read: the same local-lanes.json probe `phm
+ *  node lanes` runs, projected to the wider status verdict — the sign-in-free
+ *  compute path a contributor could serve without any provider login, named
+ *  beside the sign-in-gated verdicts above. 'advertised' additionally pays
+ *  the loopback endpoint check join pays, so plan-advertised caps never read
+ *  as serving capacity; the annotation degrades to 'unknown' on its own
+ *  failure rather than costing the verdict. A probe that cannot run at all
+ *  degrades to null — unknown stays unknown. Status-only: join and leave
+ *  never read it. */
+async function readLocalLanes(deps: LocalLaneProbeDeps = {}): Promise<LocalLaneStatusVerdict | null> {
+  try {
+    const { localLaneStatusVerdict, probeLocalLanePlan, probeOmlxEndpoint } =
+      await import('../core/drive/nodes/local-model-caps.js');
+    const verdict = localLaneStatusVerdict(probeLocalLanePlan(deps));
+    if (verdict === null || verdict.state !== 'advertised') return verdict;
+    let endpoint: OmlxEndpointState = 'unknown';
+    try { endpoint = await probeOmlxEndpoint(deps.endpoint); } catch { /* annotation only */ }
+    return { ...verdict, endpoint };
+  } catch { return null; }
 }
 
 /** The status verb's local-registry clause: names each joined node with its
@@ -256,6 +287,46 @@ function providerSignInLine(signIn: Record<string, ContributorProviderVerdict> |
   return sentences.length === 0 ? '' : ` ${sentences.join(' ')}`;
 }
 
+/** status's local-model lane clause: the sign-in-free compute path's
+ *  readiness, phrased in the join reply's own lane sentences where the
+ *  states overlap. 'advertised' names the picked model and slots behind the
+ *  omlx caps plus what the endpoint probe could prove — 'down' means nothing
+ *  is listening, so the caps cannot serve jobs until `omlx serve` runs.
+ *  'available' names the one command that enables lanes on a supported
+ *  machine with no config; 'held', 'disabled', 'invalid', 'unsupported' and
+ *  'unknown' each carry the plan's or file's own reason. null means the
+ *  probe itself could not run — the clause stays silent like localNodes,
+ *  while --json still reports the field as null. */
+function localLanesLine(verdict: LocalLaneStatusVerdict | null): string {
+  if (verdict === null) return '';
+  switch (verdict.state) {
+    case 'advertised': {
+      const picked = [verdict.model, `${verdict.slots} slot${verdict.slots === 1 ? '' : 's'}`]
+        .filter((p): p is string => p !== null).join(', ');
+      const endpoint = verdict.endpoint === 'down'
+        ? ' No oMLX server answered on this machine — the advertised omlx caps cannot serve jobs until `omlx serve` runs (docs/OMLX-SMALL-MACS.md).'
+        : verdict.endpoint === 'unknown'
+          ? ' The oMLX endpoint check did not complete — the advertised omlx caps stay unverified until `omlx serve` answers (docs/OMLX-SMALL-MACS.md).'
+          : verdict.endpoint === 'up'
+            ? ' oMLX answered on this machine — the advertised omlx caps can serve jobs.'
+            : '';
+      return ` Local-model lanes: this machine's plan advertises ${verdict.caps.join(', ')}${picked ? ` — ${picked}` : ''} — compute with no provider sign-in; the caps merge at \`phm node join\`.${endpoint}`;
+    }
+    case 'held':
+      return ` Local-model lanes are enabled but not advertised: ${verdict.reason}. \`phm node lanes\` shows the plan.`;
+    case 'available':
+      return ` This machine can serve local model lanes with no provider sign-in — \`${verdict.init}\` writes the starter config (docs/OMLX-SMALL-MACS.md).`;
+    case 'disabled':
+      return ` Local-model lanes are off: ${verdict.reason} — \`phm node lanes\` shows the plan.`;
+    case 'invalid':
+      return ` Local-model lanes not planned: ${verdict.error}. ${verdict.fix}`;
+    case 'unsupported':
+      return ` Local-model lanes are unavailable on this platform — ${verdict.reason}.`;
+    case 'unknown':
+      return ` Local-model lane readiness could not be checked: ${verdict.reason ?? 'the lane plan did not complete'}.`;
+  }
+}
+
 export async function cmdNodeContributor(args: string[], deps: ContributorDeps = {}): Promise<number> {
   // Help never acts; cmdNode's dispatcher-level --help normally answers first.
   if (args.includes('--help') || args.includes('-h')) { console.log(CONTRIBUTOR_USAGE); return 0; }
@@ -312,12 +383,20 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
   const providerSignIn = v === 'status'
     ? deps.providerSignIn !== undefined ? deps.providerSignIn() : await readProviderSignIn(deps.cliBinaryDeps ?? {})
     : undefined;
+  // status alone also reads this machine's local-model lane plan — the
+  // sign-in-free compute path: local-lanes.json plus RAM and headroom decide
+  // whether omlx caps could advertise at the next join, with no provider
+  // login involved. The probe is a local file read and totalmem; only an
+  // advertised plan pays the loopback endpoint check. join and leave never
+  // read it.
+  const localLanes = v === 'status' ? await readLocalLanes(deps.localLanes ?? {}) : undefined;
   if (json) console.log(JSON.stringify({ schemaVersion: 1, command: 'contributor', ...answer,
     ...(localNodes === undefined ? {} : { localNodes: localNodes === null ? null : [...localNodes] }),
     ...(installedClis === undefined ? {} : { installedClis: [...installedClis] }),
     ...(ghAuth === undefined ? {} : { ghAuth }),
-    ...(providerSignIn === undefined ? {} : { providerSignIn }) }));
-  else if (v === 'status') console.log(`No contributor enrollment: the public broker is not deployed (enrolled:false).${localNodesLine(localNodes ?? null)}${installedClisLine(installedClis)}${ghAuthLine(ghAuth ?? 'unknown')}${providerSignInLine(providerSignIn)} ${JOIN_FIX}`);
+    ...(providerSignIn === undefined ? {} : { providerSignIn }),
+    ...(localLanes === undefined ? {} : { localLanes }) }));
+  else if (v === 'status') console.log(`No contributor enrollment: the public broker is not deployed (enrolled:false).${localNodesLine(localNodes ?? null)}${installedClisLine(installedClis)}${ghAuthLine(ghAuth ?? 'unknown')}${providerSignInLine(providerSignIn)}${localLanesLine(localLanes ?? null)} ${JOIN_FIX}`);
   else console.log(`Nothing to revoke: no contributor session exists and the public broker is not deployed. ${JOIN_FIX}`);
   return 0;
 }

@@ -182,6 +182,58 @@ export function localLaneJoinReport(probe: LocalLaneProbe | null): LocalLaneJoin
   return null;
 }
 
+/** What `phm node contributor status` reports about this machine's
+ *  local-model lanes — wider than LocalLaneJoinReport, which only needs the
+ *  two states a join receipt can carry. Status answers "could this machine
+ *  serve local models today" for every config and platform state, so the
+ *  verdict adds the states a join stays silent on: 'available' (no config on
+ *  a supported machine — the init command is the fix), 'disabled' (a present
+ *  local-lanes.json with enabled:false), 'unsupported' (a platform oMLX
+ *  cannot run on) and 'unknown' (the plan produced no verdict — e.g.
+ *  unreadable RAM with no config to consult). 'invalid' is the parse
+ *  diagnostic join reports too. 'advertised' may carry `endpoint`, the
+ *  loopback check the CLI annotates after projection: plan-advertised caps
+ *  are unbacked capacity until `omlx serve` answers, so the field never
+ *  reads a configured lane as a serving one. */
+export type LocalLaneStatusVerdict =
+  | { state: 'advertised'; model: string | null; slots: number; caps: string[]; endpoint?: OmlxEndpointState }
+  | { state: 'held'; reason: string }
+  | { state: 'available'; init: string }
+  | { state: 'disabled'; reason: string }
+  | { state: 'invalid'; error: string; fix: string }
+  | { state: 'unsupported'; reason: string }
+  | { state: 'unknown'; reason: string | null };
+
+/** Project a lane probe to status's verdict: the join report's
+ *  'advertised'/'held' pass through unchanged, then the states join omits —
+ *  init-fixable absence, a disabled file, an unsupported platform, an
+ *  unparseable one and the residual the plan cannot verdict. Null only when
+ *  the probe itself failed: unknown stays unknown, never a guessed state. */
+export function localLaneStatusVerdict(probe: LocalLaneProbe | null): LocalLaneStatusVerdict | null {
+  if (probe === null) return null;
+  if (probe.configError !== null) {
+    return { state: 'invalid', error: probe.configError, fix: 'Run: phm node lanes' };
+  }
+  const report = localLaneJoinReport(probe);
+  if (report !== null) return report;
+  if (probe.plan.backoff === 'unsupported-platform') {
+    return { state: 'unsupported', reason: probe.plan.backoffReason ?? 'oMLX lanes run on Apple Silicon macOS only' };
+  }
+  const init = localLaneInitCommand(probe);
+  if (init !== null) return { state: 'available', init };
+  if (probe.config !== null) {
+    // Only an enabled:false config reaches here — an enabled one with no
+    // caps is 'held' via the join report, and the planner never emits
+    // 'disabled' for it. The disabled backoff's reason already names the
+    // file and the enable JSON; any other backoff (unreadable RAM) leaves
+    // the file fact as the verdict's reason.
+    return { state: 'disabled', reason: probe.plan.backoff === 'disabled'
+      ? probe.plan.backoffReason ?? 'local-lanes.json sets "enabled": false'
+      : 'local-lanes.json sets "enabled": false' };
+  }
+  return { state: 'unknown', reason: probe.plan.backoffReason ?? probe.plan.backoff };
+}
+
 /** The local-model caps a cap list carries, sorted — the slice of an
  * advertised profile the lane plan owns. Whether a cap reached the record
  * through the join-time lane merge or an explicit --caps is not recorded;

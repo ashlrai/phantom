@@ -118,7 +118,12 @@ plan from reading as verified capacity. `--json` carries the same verdict as
 advertises caps and reports it under `localLanes` (`state:"advertised"` with
 `model`, `slots`, `caps` and `endpoint`; `state:"held"` with the back-off
 reason when an enabled config cannot serve; `state:"invalid"` for a malformed
-file).
+file). `phm node contributor status --json` reports the same plan more
+widely under `localLanes` — `advertised` and `held` as above plus
+`available` (no config on a supported machine; `init` names
+`phm node lanes --init`), `disabled`, `unsupported` and `unknown` — so a
+machine with no provider sign-in still sees whether it could serve local
+models.
 
 ## Swap backoff
 
