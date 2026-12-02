@@ -279,6 +279,14 @@ function candidateActivity(candidate: SupplyCandidate): SupplyActivity {
 
 /** The public tracker every supply scan reads; issue and pull URLs share it. */
 export const ISSUES_REPO = 'ashlrai/phantom';
+/** The repository's HTTPS URL — the base every fetchable contributor link
+ *  resolves against: the issue pages items already link, the blob URLs
+ *  checkout-local items now carry, and the report's `repoUrl`/`guideUrl`
+ *  fields. The contributor report names it so a --json consumer on a machine
+ *  with no clone resolves the repo-relative `guide` and item refs against the
+ *  tracker instead of guessing which repository they belong to — the same
+ *  repo/repoUrl pair the contributor plan carries for its doc paths. */
+export const SUPPLY_REPO_URL = `https://github.com/${ISSUES_REPO}`;
 // The issue-search endpoint, not /repos/.../issues: that listing mixes pull
 // requests into the same pages, and this repo's open pull requests alone
 // exceed the ten-page scan bound, so the real issues were never reached.
@@ -303,7 +311,12 @@ export interface SupplyContributorItem {
   /** Where the work lives: 'GitHub issue #N', 'ROADMAP.md:N' or a repo file:line. */
   ref: string;
   title: string;
-  /** Issue items only: the issue's page on the tracker the scan read. */
+  /** Where the work lives, fetchable without a clone: the issue's page on
+   *  the tracker the scan read for issue items, the file's blob URL on the
+   *  repository's default branch — `#L<n>` anchored to the ref's line — for
+   *  checkout-local items whose ref parses as a repo path. Absent when the
+   *  source attached no fetchable location: a checkout-local ref that does
+   *  not end in `:<line>` stays a bare pointer. */
   url?: string;
   /** The producing scan's instruction for whoever works the item, carried
    * verbatim — today only issue items carry one: the "Fixes #N" PR-body
@@ -357,6 +370,23 @@ export function isGoodFirstIssueItem(item: SupplyContributorItem): boolean {
   return item.labels?.some(label => label.trim().toLowerCase() === GOOD_FIRST_ISSUE_LABEL) ?? false;
 }
 
+/** The fetchable blob URL for a checkout-local ref on the repository's
+ *  default branch — `<repo path>:<line>` becomes `.../blob/master/<path>#L<line>`,
+ *  the same resolution the contributor plan's `url` fields give doc paths,
+ *  extended to the file:line pointers ROADMAP/TODO sources emit. Only refs
+ *  spelled like repo paths earn a link: the character class admits the
+ *  letters, digits, `_`, `.`, `/`, `\` and `-` real checkout paths carry and
+ *  rejects anything with spaces or `#`, so a malformed ref gets no url rather
+ *  than a fabricated link. Windows `\` separators normalize to `/` in the
+ *  URL while `ref` keeps its emitted spelling, and each path segment is
+ *  percent-encoded. */
+function checkoutItemUrl(ref: string): string | undefined {
+  const match = /^([\w./\\-]+):(\d+)$/.exec(ref);
+  if (match === null) return undefined;
+  const path = match[1]!.replace(/\\/g, '/');
+  return `${SUPPLY_REPO_URL}/blob/master/${path.split('/').map(encodeURIComponent).join('/')}#L${match[2]}`;
+}
+
 /**
  * The contributor view of the supply candidates: the same one-item-per-title
  * dedupe planSupply applies, minus the queue — an outside contributor has no
@@ -366,8 +396,10 @@ export function isGoodFirstIssueItem(item: SupplyContributorItem): boolean {
  * merged pull request needs, the same clause READY lines append — so the
  * item itself teaches the convention that keeps finished work from being
  * re-listed as open supply. Checkout-local refs stay file:line pointers into
- * the phantom checkout. In-flight pull-request marks live on the command's
- * report (`inFlight`), not on the items.
+ * the phantom checkout and now carry the file's blob URL beside them, so
+ * every emitted item resolves on the report's named repo without a clone.
+ * In-flight pull-request marks live on the command's report (`inFlight`),
+ * not on the items.
  *
  * Items carrying the maintainer's 'good first issue' mark list first — the
  * label names small, well-scoped starter work, which is exactly what a
@@ -391,6 +423,11 @@ export function supplyContributorItems(candidates: SupplyCandidate[], n: number)
     const ref = clean(candidate.source);
     const issue = ISSUE_REF.exec(ref);
     const guidance = candidate.guidance ? clean(candidate.guidance) : '';
+    // Every emitted item names a fetchable location on the report's named
+    // repo: issue items link the tracker's issue page, checkout-local items
+    // link the file's blob URL when the ref carries a line — a --json
+    // consumer with no clone never holds a bare repo-relative pointer.
+    const url = issue ? `${SUPPLY_REPO_URL}/issues/${issue[1]}` : checkoutItemUrl(ref);
     // Label names pass through cleaned like title and ref — a control
     // character or blank entry never reaches the printed item — and sorted
     // so the emitted list reads the same however the candidate was built.
@@ -401,11 +438,12 @@ export function supplyContributorItems(candidates: SupplyCandidate[], n: number)
       kind: issue ? 'issue' : ref.startsWith('ROADMAP.md:') ? 'roadmap' : 'todo',
       ref,
       title,
-      ...(issue ? { url: `https://github.com/${ISSUES_REPO}/issues/${issue[1]}` } : {}),
+      ...(url === undefined ? {} : { url }),
       ...(guidance ? { guidance } : {}),
       ...(labels.length > 0 ? { labels } : {}),
-      // The activity triple is tracker metadata — issue items only, like the
-      // URL; checkout-local candidates carry none and emit none.
+      // The activity triple is tracker metadata — issue items only; the URL
+      // every item kind can carry is not. Checkout-local candidates carry
+      // no tracker activity and emit none.
       ...(issue ? candidateActivity(candidate) : {}),
     });
   }

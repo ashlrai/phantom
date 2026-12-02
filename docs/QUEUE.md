@@ -1769,8 +1769,11 @@ which reads `metrics/jobs.jsonl` under the same resolved runs dir.
 instead of an idle lane: `phm fleet supply --contributor [--n <n>] [--json]`
 lists the deduplicated candidates as items — `kind` (`issue`, `roadmap` or
 `todo`), `ref` (the issue number, `ROADMAP.md` line or `file:line`), `title`,
-the producing scan's `guidance` when it attached one, and, for issues only,
-the issue's URL, its `labels` (the issue's own tracker label names,
+the producing scan's `guidance` when it attached one, a fetchable `url`
+(the issue's page for issue items, the file's `blob/master` URL `#L<n>`
+anchored to the ref's line for checkout-local `file:line` refs — absent only
+when a checkout-local ref does not parse as a repo path), and, for issues
+only, the issue's `labels` (the issue's own tracker label names,
 sorted, so the maintainer-applied curation the scan matched on —
 `good first issue`, `help wanted`, `agent-ready` — stays visible on the
 item) and its activity triple `createdAt`/`updatedAt`/`commentCount` (when
@@ -1780,7 +1783,13 @@ fresh, discussed issue reads differently from one untouched since it was
 filed; a field whose tracker value failed validation is absent, never
 guessed) — under
 schema `fleet.supply-contributor.v1`, whose `guide`
-field names `docs/CONTRIBUTE-WITH-AN-AGENT.md`. Issue items carry the same
+field names `docs/CONTRIBUTE-WITH-AN-AGENT.md` and whose `guideUrl` field
+carries that doc's fetchable `blob/master` URL. The report also names the
+tracker every repo-relative string resolves against: `repo` is
+`ashlrai/phantom` and `repoUrl` is `https://github.com/ashlrai/phantom`, the
+same repo/repoUrl pair the contributor plan carries for its doc paths, so a
+`--json` consumer on a machine with no clone never guesses which repository
+the `guide` path and item refs belong to. Issue items carry the same
 `Reference "Fixes #N" in the PR body` instruction the READY lines append, so
 a contributor's merged pull request closes the issue on merge instead of
 leaving completed work listed as open supply. The page is ranked before the
@@ -1827,10 +1836,11 @@ checkout they never ran, so the fix is to run inside the clone; inside one
 a failed read is a file problem. Text mode prints the same fixes under
 the source list, so a bare `unknown` never reads as an empty source.
 Text mode prints one `ref — title` line per item with
-the issue URL, labels, activity dates and guidance beneath it and an
+the item's URL, labels, activity dates and guidance beneath it and an
 `in flight:` line naming the
-claiming PRs when there are any, then the requested/found/gap counts and
-each source's status. It writes nothing: the contributor picks an item and
+claiming PRs when there are any, then the requested/found/gap counts, each
+source's status and a footer naming the repository and the contribution
+flow's fetchable URL. It writes nothing: the contributor picks an item and
 works it on a fork per
 [Contribute with an agent](CONTRIBUTE-WITH-AN-AGENT.md).
 
