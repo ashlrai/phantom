@@ -140,8 +140,17 @@ export function countGroupMatches(room: string, topic: string, after: number,
  * each receipt's `originalEnvelope` because the page rewrites `envelope.ttl`
  * to the remaining budget — so a heartbeat claiming a longer lifetime never
  * reports a member online, no matter how little of that lifetime remains.
+ *
+ * `memberMatch` narrows the fold to the member labels it keeps — the
+ * predicate every other bus read's sender filter supplies, applied to each
+ * heartbeat's `from` label before it can enter the fold. A member the
+ * predicate rejects never enters the map, so its heartbeats cannot report it
+ * online; absent, every member label lists. This is the same "filtered rows
+ * never masquerade as the whole" rule `groupChannelPresence`'s `memberMatch`
+ * applies, kept on the single-topic page walk this read uses.
  */
-export function groupPresence(room: string, topic: string, options: BusInboxOptions = {}) {
+export function groupPresence(room: string, topic: string, options: BusInboxOptions = {},
+  memberMatch?: (member: string) => boolean) {
   const now = (options.now ?? Date.now)();
   const members = new Map<string, { member: string; state: 'online' | 'offline'; receivedAt: number }>();
   let cursor = 0, skipped = 0;
@@ -155,7 +164,8 @@ export function groupPresence(room: string, topic: string, options: BusInboxOpti
       if (body && typeof body === 'object' && !Array.isArray(body) && body.kind === 'group.presence' &&
           (body.state === 'online' || body.state === 'offline') &&
           published !== undefined && published.ttl <= GROUP_PRESENCE_TTL_MS &&
-          MEMBER.test(row.envelope.from)) {
+          MEMBER.test(row.envelope.from) &&
+          (memberMatch === undefined || memberMatch(row.envelope.from))) {
         members.set(row.envelope.from, { member: row.envelope.from, state: body.state, receivedAt: row.receivedAt });
       }
     }
