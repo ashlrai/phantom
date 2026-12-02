@@ -936,7 +936,7 @@ export function agentDocsText(): string {
   lines.push('phantom_spend_budget, phm_context_brief, phm_claim_acquire, phm_claim_release,');
   lines.push('phantom_leader_status, phantom_leader_org, phantom_leader_inbox, phantom_leader_ask,');
   lines.push('phantom_leader_assign, ashlr_comms_agent_status, ashlr_comms_agent_drafts,');
-  lines.push('ashlr_comms_agent_run, ashlr_comms_agent_inbox. Unknown evidence stays unknown and grants no send or spend.');
+  lines.push('ashlr_comms_agent_run, ashlr_comms_agent_inbox, ashlr_comms_agent_intake. Unknown evidence stays unknown and grants no send or spend.');
   lines.push('Self-surface tools: self_snapshot, self_screenshot, self_navigate, self_act, self_check.');
   lines.push('Forum tools: ashlr_forum, ashlr_forum_write.');
   lines.push('Wiki tools (commit-pinned repo knowledge, read-only): phm_wiki_map reads a');
