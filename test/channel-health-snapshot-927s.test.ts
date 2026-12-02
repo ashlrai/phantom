@@ -6,7 +6,11 @@ vi.mock('../src/core/agents/slack-journal.js', () => ({ readSlackJournal: reader
 vi.mock('../src/core/agents/slack-send-receipts.js', () => ({ readSlackSendReceipts: readers.sends }));
 vi.mock('../src/core/agents/slack-network.js', async (importOriginal) => ({
   ...await importOriginal<typeof import('../src/core/agents/slack-network.js')>(),
-  loadAgentNetworkConfig: () => ({ state: 'ok', slack: { botTokenRef: 'ref', appTokenRef: 'ref', map: [{}] } }),
+  loadAgentNetworkConfig: () => ({
+    state: 'ok',
+    slack: { botTokenRef: 'ref', appTokenRef: 'ref', map: [{}] },
+    teamIdentities: [{ channel: 'slack', id: 'U0FAKETEAM' }],
+  }),
 }));
 vi.mock('node:child_process', async (importOriginal) => ({
   ...await importOriginal<typeof import('node:child_process')>(),

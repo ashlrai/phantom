@@ -661,6 +661,114 @@ describe('phm node capacity / route CLI', () => {
     expect(JSON.parse(lines[2]!).error.message).toMatch(/node-capacity\.v1/);
   });
 
+  it('reads every *.json document under --capacity-dir and mixes with --capacity', async () => {
+    const { mkdtempSync, writeFileSync, mkdirSync, rmSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const { cmdNode } = await import('../src/cli/node.js');
+    const dir = mkdtempSync(join(tmpdir(), 'node-route-dir-'));
+    const capsA = join(dir, 'caps-a'), capsB = join(dir, 'caps-b');
+    mkdirSync(capsA); mkdirSync(capsB);
+    const file = (name: string, value: unknown) => { writeFileSync(join(dir, name), JSON.stringify(value)); return join(dir, name); };
+    const costs = file('costs.json', [{ provider: 'grok', model: 'grok-5', harness: 'grok', tokensPerJob: 1e6, minutesPerJob: 20 }]);
+    const jobs = file('jobs.json', [{ id: 'j1' }]);
+    const named = computeNodeCapacity(snap({ node: 'mbp', measuredAtMs: Date.now() }));
+    const droppedA = computeNodeCapacity(snap({ node: 'air', measuredAtMs: Date.now() }));
+    const droppedB = computeNodeCapacity(snap({ node: 'studio', measuredAtMs: Date.now() }));
+    writeFileSync(join(capsA, 'air.json'), JSON.stringify(droppedA));
+    writeFileSync(join(capsB, 'studio.json'), JSON.stringify(droppedB));
+    // Non-.json entries are not capacity inputs: a crashed --out temp file
+    // and a note must neither fail the read nor count as a node.
+    writeFileSync(join(capsA, '.node-capacity-old.tmp'), '{');
+    writeFileSync(join(capsA, 'notes.txt'), 'not json');
+    const lines: string[] = [];
+    const log = console.log;
+    console.log = (line: string) => { lines.push(line); };
+    try {
+      // --capacity still names its documents; each --capacity-dir contributes
+      // its *.json files, and the = spelling parses the same as the space form.
+      expect(await cmdNode(['route', '--capacity', file('named.json', named), '--capacity-dir', capsA, `--capacity-dir=${capsB}`, '--costs', costs, '--jobs', jobs, '--json'])).toBe(0);
+    } finally { console.log = log; rmSync(dir, { recursive: true, force: true }); }
+    const out = JSON.parse(lines[0]!);
+    expect(out.plan[0]).toMatchObject({ jobId: 'j1' });
+    expect(['mbp', 'air', 'studio']).toContain(out.plan[0].nodeId);
+    // fleet_runnable sums every fresh node's measured runnable sessions.
+    const codex = [named, droppedA, droppedB].reduce((sum, d) => sum + (d.agents_runnable_now.codex ?? 0), 0);
+    expect(out.fleet_runnable.codex).toBe(codex);
+  });
+
+  it('refuses --capacity-dir sources that hold no usable capacity documents', async () => {
+    const { mkdtempSync, writeFileSync, mkdirSync, rmSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const { cmdNodeRoute } = await import('../src/cli/node-capacity.js');
+    const dir = mkdtempSync(join(tmpdir(), 'node-route-dir-bad-'));
+    const caps = join(dir, 'caps'), empty = join(dir, 'empty');
+    mkdirSync(caps); mkdirSync(empty);
+    const file = (name: string, value: unknown) => { writeFileSync(join(dir, name), JSON.stringify(value)); return join(dir, name); };
+    const costs = file('costs.json', [{ provider: 'grok', model: 'grok-5', harness: 'grok', tokensPerJob: 1e6, minutesPerJob: 20 }]);
+    const jobs = file('jobs.json', [{ id: 'j1' }]);
+    const doc = computeNodeCapacity(snap({ measuredAtMs: Date.now() }));
+    // A .json file that is not a capacity document fails the read naming the
+    // file — silently dropping it would under-report the fleet.
+    writeFileSync(join(caps, 'bad.json'), JSON.stringify([{ provider: 'grok' }]));
+    writeFileSync(join(caps, 'broken.json'), '{');
+    const lines: string[] = [];
+    const log = console.log;
+    console.log = (line: string) => { lines.push(line); };
+    try {
+      expect(await cmdNodeRoute(['--capacity-dir', caps, '--costs', costs, '--jobs', jobs, '--json'])).toBe(2);
+      // Sorted order reads bad.json first; either refusal names its file.
+      expect(JSON.parse(lines.at(-1)!).error.message).toMatch(/bad\.json is not a phantom\.node-capacity\.v1 document/);
+      lines.length = 0;
+      // An empty drop folder and a non-directory path are usage failures too.
+      expect(await cmdNodeRoute(['--capacity-dir', empty, '--costs', costs, '--jobs', jobs, '--json'])).toBe(2);
+      expect(JSON.parse(lines.at(-1)!).error.message).toContain('holds no *.json files');
+      lines.length = 0;
+      expect(await cmdNodeRoute(['--capacity-dir', costs, '--costs', costs, '--jobs', jobs, '--json'])).toBe(2);
+      expect(JSON.parse(lines.at(-1)!).error.message).toContain('is not a directory');
+      lines.length = 0;
+      expect(await cmdNodeRoute(['--capacity-dir', join(dir, 'missing'), '--costs', costs, '--jobs', jobs, '--json'])).toBe(2);
+      expect(JSON.parse(lines.at(-1)!).error.message).toContain('cannot read');
+      lines.length = 0;
+      // Invalid JSON fails without exposing the file contents.
+      const good = join(dir, 'good');
+      mkdirSync(good);
+      writeFileSync(join(good, 'mbp.json'), JSON.stringify(doc));
+      writeFileSync(join(good, 'broken.json'), '{');
+      expect(await cmdNodeRoute(['--capacity-dir', good, '--costs', costs, '--jobs', jobs, '--json'])).toBe(2);
+      expect(JSON.parse(lines.at(-1)!).error.message).toMatch(/broken\.json is not valid JSON/);
+    } finally { console.log = log; rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  it('refuses oversized capacity directories without producing a partial plan', async () => {
+    const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const { cmdNodeRoute } = await import('../src/cli/node-capacity.js');
+    const dir = mkdtempSync(join(tmpdir(), 'node-route-dir-limit-'));
+    const lines: string[] = [];
+    const log = console.log;
+    console.log = (line: string) => { lines.push(line); };
+    try {
+      const dense = join(dir, 'dense');
+      mkdirSync(dense);
+      for (let i = 0; i < 257; i++) writeFileSync(join(dense, `node-${i}.json`), 'not JSON');
+      const args = ['--costs', 'unused-costs.json', '--jobs', 'unused-jobs.json', '--json'];
+      expect(await cmdNodeRoute(['--capacity-dir', dense, ...args])).toBe(2);
+      expect(JSON.parse(lines.at(-1)!)).toMatchObject({
+        error: { message: expect.stringContaining('256 total directory document limit') },
+      });
+      expect(JSON.parse(lines.at(-1)!)).not.toHaveProperty('plan');
+
+      const sparse = join(dir, 'sparse');
+      mkdirSync(sparse);
+      for (let i = 0; i < 4097; i++) writeFileSync(join(sparse, `note-${i}.txt`), '');
+      expect(await cmdNodeRoute(['--capacity-dir', sparse, ...args])).toBe(2);
+      expect(JSON.parse(lines.at(-1)!).error.message).toContain('4096 directory entries');
+    } finally { console.log = log; rmSync(dir, { recursive: true, force: true }); }
+  });
+
   it('routes from a capacity document captured from capacity --json stdout', async () => {
     const { mkdtempSync, writeFileSync } = await import('node:fs');
     const { tmpdir } = await import('node:os');

@@ -1,6 +1,6 @@
 /** `phm node capacity` and `phm node route` (RQ-NODE-AUTOSCALE-1). Thin: parse argv, delegate to core. */
 import { constants } from 'node:fs';
-import { lstat, open, rename, unlink } from 'node:fs/promises';
+import { lstat, open, opendir, rename, unlink } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { dirname, join, resolve } from 'node:path';
 import { computeNodeCapacity, NODE_CAPACITY_SCHEMA, parseNodeCapacityDoc, type NodeCapacityDoc } from '../core/drive/nodes/capacity-model.js';
@@ -10,19 +10,26 @@ import { nodeFleetListItems } from '../core/drive/nodes/commands.js';
 import { readRouteLaneOutcomes, type RouteLaneOutcomes } from '../core/drive/nodes/route-outcomes.js';
 
 export const NODE_CAPACITY_USAGE = `Usage: phm node capacity [--node <id>] [--out <file>] [--previous <file>] [--json]
-       phm node route --capacity <file> [--capacity <file>...] --costs <file> --jobs <file> [--outcomes <file>] [--outcomes-ledger] [--runs-dir <dir>] [--nodes <file>] [--exhausted <provider[,provider]>] [--json]
+       phm node route (--capacity <file> | --capacity-dir <dir>)... --costs <file> --jobs <file> [--outcomes <file>] [--outcomes-ledger] [--runs-dir <dir>] [--nodes <file>] [--exhausted <provider[,provider]>] [--json]
 
 capacity measures this node (CPU, memory, swap, swap growth, per-harness session footprint)
 and prints agents runnable now per harness. --out writes the document atomically (mode 0600);
 the previous document (default: --out) supplies swap growth and learned footprints.
 route scores (node, provider, model) per job from capacity documents, a cost/latency file
 and lane outcomes, and reports the fleet-wide runnable sessions per harness
-(fleet_runnable). --outcomes is a hand-maintained {provider: {attempts, merged}} file;
+(fleet_runnable). --capacity-dir reads every *.json file in a directory as one
+capacity document each — the drop folder a fleet sync fills with each node's
+capacity --out — and every *.json there must be a phantom.node-capacity.v1
+document. Limits: 4096 entries per directory and 256 directory documents total.
+--capacity and --capacity-dir may mix. --outcomes is a hand-maintained
+{provider: {attempts, merged}} file;
 --outcomes-ledger derives the same tallies from <runs-dir>/metrics/jobs.jsonl
 (default ASHLR_RUNS_DIR, then ~/.ashlr-runs) and usable --outcomes entries win per provider.
 Both are local and read-only apart from --out: no network, no launches.`;
 
 const MAX_INPUT = 1024 * 1024;
+const MAX_CAPACITY_DIR_ENTRIES = 4096;
+const MAX_CAPACITY_DIR_DOCS = 256;
 
 function flagValues(args: string[], name: string): string[] {
   const out: string[] = [];
@@ -74,6 +81,17 @@ async function readJsonFile(path: string): Promise<unknown> {
   } finally { await handle.close(); }
 }
 
+/** The operator-facing reason for an fs error code; shared by the file and
+ * directory reads so both name failures the same way. */
+function fsReason(code: unknown): string {
+  if (typeof code !== 'string') return 'unreadable input';
+  return code === 'ENOENT' ? 'no such file or directory'
+    : code === 'EACCES' || code === 'EPERM' ? 'permission denied'
+    : code === 'EISDIR' ? 'is a directory'
+    : code === 'ENOTDIR' ? 'a path component is not a directory'
+    : code;
+}
+
 /** One route input file read, attributed to the flag that named it. A raw fs
  * error resolves the path to an absolute one the operator never typed, and a
  * JSON.parse SyntaxError can embed a slice of the file's contents while naming
@@ -85,16 +103,54 @@ async function readRouteFile(flag: string, path: string): Promise<unknown> {
   } catch (error) {
     if (error instanceof SyntaxError) throw new Error(`${flag}: ${path} is not valid JSON`);
     const code = (error as { code?: unknown }).code;
-    if (typeof code === 'string') {
-      const reason = code === 'ENOENT' ? 'no such file or directory'
-        : code === 'EACCES' || code === 'EPERM' ? 'permission denied'
-        : code === 'EISDIR' ? 'is a directory'
-        : code === 'ENOTDIR' ? 'a path component is not a directory'
-        : code;
-      throw new Error(`${flag}: cannot read ${path} (${reason})`);
-    }
+    if (typeof code === 'string') throw new Error(`${flag}: cannot read ${path} (${fsReason(code)})`);
     throw new Error(`${flag}: ${error instanceof Error ? error.message : 'unreadable input'}`);
   }
+}
+
+/** Every `*.json` file in a `--capacity-dir`, in sorted-name order, each a
+ * capacity document. A collection surface is still strict: a `.json` file
+ * that is not a `phantom.node-capacity.v1` document fails the read naming the
+ * file, because silently dropping it would under-report the fleet — keep
+ * costs, jobs and outcomes files out of the drop folder or name them without
+ * the `.json` suffix. Non-`.json` entries — a `.tmp` file a crashed
+ * `capacity --out` left behind, notes, locks — are not capacity inputs and
+ * are ignored. */
+async function readCapacityDir(flag: string, dir: string, remaining: number): Promise<NodeCapacityDoc[]> {
+  const info = await lstat(dir).catch((error: unknown) => {
+    throw new Error(`${flag}: cannot read ${dir} (${fsReason((error as { code?: unknown }).code)})`);
+  });
+  if (!info.isDirectory()) throw new Error(`${flag}: ${dir} is not a directory`);
+  const names: string[] = [];
+  let scanned = 0;
+  let problem: string | undefined;
+  try {
+    for await (const entry of await opendir(dir)) {
+      if (++scanned > MAX_CAPACITY_DIR_ENTRIES) {
+        problem = `${dir} exceeds ${MAX_CAPACITY_DIR_ENTRIES} directory entries`;
+        break;
+      }
+      if (!entry.name.endsWith('.json')) continue;
+      if (names.length >= remaining) {
+        problem = `${dir} exceeds the ${MAX_CAPACITY_DIR_DOCS} total directory document limit`;
+        break;
+      }
+      names.push(entry.name);
+    }
+  } catch (error) {
+    throw new Error(`${flag}: cannot read ${dir} (${fsReason((error as { code?: unknown }).code)})`);
+  }
+  if (problem) throw new Error(`${flag}: ${problem}`);
+  names.sort();
+  if (!names.length) throw new Error(`${flag}: ${dir} holds no *.json files`);
+  const docs: NodeCapacityDoc[] = [];
+  for (const name of names) {
+    const path = join(dir, name);
+    const doc = parseNodeCapacityDoc(await readRouteFile(flag, path));
+    if (!doc) throw new Error(`${flag}: ${path} is not a ${NODE_CAPACITY_SCHEMA} document`);
+    docs.push(doc);
+  }
+  return docs;
 }
 
 /** Atomic replace in the target's own directory; never follows a symlink at the target. */
@@ -170,20 +226,32 @@ const strings = (v: unknown): v is string[] => Array.isArray(v) && v.every(s => 
 
 export async function cmdNodeRoute(args: string[]): Promise<number> {
   const json = args.includes('--json');
-  const problem = validate(args, ['--capacity', '--costs', '--jobs', '--outcomes', '--runs-dir', '--nodes', '--exhausted'], ['--json', '--outcomes-ledger'], ['--capacity', '--exhausted']);
+  const problem = validate(args, ['--capacity', '--capacity-dir', '--costs', '--jobs', '--outcomes', '--runs-dir', '--nodes', '--exhausted'], ['--json', '--outcomes-ledger'], ['--capacity', '--capacity-dir', '--exhausted']);
   if (problem) return fail(json, 'route', `${problem}\n${NODE_CAPACITY_USAGE}`);
   const runsDir = flagValues(args, '--runs-dir')[0];
   if (runsDir !== undefined && !args.includes('--outcomes-ledger')) {
     return fail(json, 'route', '--runs-dir only applies with --outcomes-ledger\n' + NODE_CAPACITY_USAGE);
   }
-  const capacity = flagValues(args, '--capacity'), costsPath = flagValues(args, '--costs')[0], jobsPath = flagValues(args, '--jobs')[0];
-  if (!capacity.length || !costsPath || !jobsPath) return fail(json, 'route', `--capacity, --costs and --jobs are required\n${NODE_CAPACITY_USAGE}`);
+  const capacity = flagValues(args, '--capacity'), capacityDirs = flagValues(args, '--capacity-dir'),
+    costsPath = flagValues(args, '--costs')[0], jobsPath = flagValues(args, '--jobs')[0];
+  if ((!capacity.length && !capacityDirs.length) || !costsPath || !jobsPath) {
+    return fail(json, 'route', `--capacity or --capacity-dir, --costs and --jobs are required\n${NODE_CAPACITY_USAGE}`);
+  }
   try {
     const docs = await Promise.all(capacity.map(async p => {
       const doc = parseNodeCapacityDoc(await readRouteFile('--capacity', p));
       if (!doc) throw new Error(`--capacity ${p} is not a ${NODE_CAPACITY_SCHEMA} document`);
       return doc;
     }));
+    // Directories contribute their documents after the named files, each dir
+    // in argv order and each file in sorted-name order; the router still picks
+    // the newest plausible observation per node across every source.
+    let remainingDirDocs = MAX_CAPACITY_DIR_DOCS;
+    for (const dir of capacityDirs) {
+      const dirDocs = await readCapacityDir('--capacity-dir', dir, remainingDirDocs);
+      remainingDirDocs -= dirDocs.length;
+      for (const doc of dirDocs) docs.push(doc);
+    }
     const costs = await readRouteFile('--costs', costsPath), jobs = await readRouteFile('--jobs', jobsPath);
     if (!Array.isArray(costs) || !costs.every(c => record(c) && typeof c.provider === 'string' && typeof c.model === 'string' &&
         typeof c.harness === 'string' && Number.isFinite(c.tokensPerJob) && Number.isFinite(c.minutesPerJob))) {
