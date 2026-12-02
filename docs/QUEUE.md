@@ -1770,10 +1770,15 @@ instead of an idle lane: `phm fleet supply --contributor [--n <n>] [--json]`
 lists the deduplicated candidates as items — `kind` (`issue`, `roadmap` or
 `todo`), `ref` (the issue number, `ROADMAP.md` line or `file:line`), `title`,
 the producing scan's `guidance` when it attached one, and, for issues only,
-the issue's URL and its `labels` (the issue's own tracker label names,
+the issue's URL, its `labels` (the issue's own tracker label names,
 sorted, so the maintainer-applied curation the scan matched on —
 `good first issue`, `help wanted`, `agent-ready` — stays visible on the
-item) — under
+item) and its activity triple `createdAt`/`updatedAt`/`commentCount` (when
+the issue was filed, when it was last touched — every comment, label and
+cross-reference bumps `updated_at` — and how many comments it carries, so a
+fresh, discussed issue reads differently from one untouched since it was
+filed; a field whose tracker value failed validation is absent, never
+guessed) — under
 schema `fleet.supply-contributor.v1`, whose `guide`
 field names `docs/CONTRIBUTE-WITH-AN-AGENT.md`. Issue items carry the same
 `Reference "Fixes #N" in the PR body` instruction the READY lines append, so
@@ -1822,7 +1827,8 @@ checkout they never ran, so the fix is to run inside the clone; inside one
 a failed read is a file problem. Text mode prints the same fixes under
 the source list, so a bare `unknown` never reads as an empty source.
 Text mode prints one `ref — title` line per item with
-the issue URL and guidance beneath it and an `in flight:` line naming the
+the issue URL, labels, activity dates and guidance beneath it and an
+`in flight:` line naming the
 claiming PRs when there are any, then the requested/found/gap counts and
 each source's status. It writes nothing: the contributor picks an item and
 works it on a fork per
