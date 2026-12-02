@@ -15,6 +15,9 @@ import {
   bindPrincipal, ensureForum, inviteHuman, postToForum, readForum, setBridge,
   type ForumDeps, type ForumWakeNotice,
 } from '../src/core/fleet/forum/service.js';
+import { pendingForumPosts } from '../src/core/fleet/forum/pending.js';
+import { emptyState } from '../src/core/fleet/forum/store.js';
+import type { ForumPayload, ForumPost, ForumState } from '../src/core/fleet/forum/types.js';
 import { createChannelReceiver } from '../src/core/fleet/channel-envelope.js';
 import { createForumApi } from '../src/core/verse/forum-api.js';
 
@@ -151,5 +154,60 @@ describe('channels, CLI, and HTTP', () => {
     const posted = await postToForum({ authorId: 'codex', authorKind: 'agent', channelId: 'goals', kind: 'note', body: 'mirrored' }, deps());
     expect(posted.ok && posted.mirror).toBe('sent');
     expect(existsSync(join(root, 'forum.json'))).toBe(true);
+  });
+});
+
+describe('pendingForumPosts', () => {
+  const AT = '2026-11-02T00:00:00.000Z';
+  const post = (id: string, payload: ForumPayload, over: Partial<ForumPost> = {}): ForumPost => ({
+    id, threadId: 't0123456789abcdef', channelId: 'goals', parentId: null,
+    authorId: 'codex', authorKind: 'agent', kind: payload.kind, body: 'body',
+    payload, createdAt: AT, clientId: null, mentions: [], wakes: [], ...over,
+  });
+  const state = (posts: ForumPost[]): ForumState => ({ ...emptyState(AT), posts });
+  // A stored row can carry anything the writer never produced; the cut
+  // must classify it, never trust it.
+  const raw = (value: unknown): ForumPost => value as ForumPost;
+
+  it('keeps open and overdue commitments and open proposals, never settled rows', () => {
+    const cut = pendingForumPosts(state([
+      post('p1111111111111111', { kind: 'commitment', owner: 'devin', deadline: '2026-11-03', summary: 's', status: 'open' }),
+      post('p2222222222222222', { kind: 'commitment', owner: 'devin', deadline: '2026-11-01', summary: 's', status: 'overdue' }),
+      post('p3333333333333333', { kind: 'commitment', owner: 'devin', deadline: '2026-11-01', summary: 's', status: 'done' }),
+      post('p4444444444444444', { kind: 'commitment', owner: 'devin', deadline: '2026-11-01', summary: 's', status: 'reassigned' }),
+      post('p5555555555555555', { kind: 'proposal', title: 't', decision: 'open' }),
+      post('p6666666666666666', { kind: 'proposal', title: 't', decision: 'accepted' }),
+      post('p7777777777777777', { kind: 'proposal', title: 't', decision: 'declined' }),
+      post('p8888888888888888', { kind: 'note' }),
+      post('p9999999999999999', { kind: 'review-request', subject: 's', reviewer: 'codex' }),
+      post('paaaaaaaaaaaaaaaa', { kind: 'blocker', blockedOn: 'x' }),
+      post('pbbbbbbbbbbbbbbbb', { kind: 'retro', period: '2026-11', metrics: { merges: null, mainHealth: 'unknown', releases: null, stars: null, capturedAt: null } }),
+    ]));
+    expect(cut.posts.map(p => p.id)).toEqual(['p1111111111111111', 'p2222222222222222', 'p5555555555555555']);
+    expect(cut.skipped).toBe(0);
+  });
+
+  it('counts rows it cannot classify as skipped — coverage degrades, never silently complete', () => {
+    const cut = pendingForumPosts(state([
+      post('p1111111111111111', { kind: 'commitment', owner: 'devin', deadline: 'd', summary: 's', status: 'open' }),
+      // A lifecycle value this build does not know might still be pending.
+      raw({ ...post('p2222222222222222', { kind: 'note' }), payload: { kind: 'commitment', owner: 'devin', deadline: 'd', summary: 's', status: 'paused' } }),
+      post('p3333333333333333', { kind: 'proposal', title: 't', decision: 'open' }),
+      raw({ ...post('p4444444444444444', { kind: 'note' }), payload: { kind: 'proposal', title: 't', decision: 'maybe' } }),
+      // Kinds with no lifecycle field are board content — never pending, never skipped.
+      post('p5555555555555555', { kind: 'note' }),
+      // A missing or non-object payload cannot be classified at all.
+      raw({ ...post('p6666666666666666', { kind: 'note' }), payload: null }),
+      raw({ ...post('p7777777777777777', { kind: 'note' }), payload: 'open' }),
+      // An id no act command could carry cannot name a stable item.
+      raw({ ...post('p8888888888888888', { kind: 'commitment', owner: 'devin', deadline: 'd', summary: 's', status: 'open' }), id: 'has space' }),
+      raw({ ...post('p9999999999999999', { kind: 'commitment', owner: 'devin', deadline: 'd', summary: 's', status: 'open' }), id: '' }),
+      // A kind this build does not know cannot be proven settled.
+      raw({ ...post('paaaaaaaaaaaaaaaa', { kind: 'note' }), payload: { kind: 'mystery' } }),
+      // A non-object row in the posts array.
+      raw(42),
+    ]));
+    expect(cut.posts.map(p => p.id)).toEqual(['p1111111111111111', 'p3333333333333333']);
+    expect(cut.skipped).toBe(8);
   });
 });

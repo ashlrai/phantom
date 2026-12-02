@@ -989,7 +989,42 @@ rows the tolerant read skipped `degraded` with the proven verdicts
 still listed as a floor; no item names a job and
 none is Mason-blocking; deep links `phm fleet
 apps-recovery-check --invocation <id> --max-age-ms 1800000 --json`,
-`phm fleet apps-recovery-state --json`) — and each
+`phm fleet apps-recovery-state --json`) — and pending fleet-forum work
+(the same `forum.json` store `phm forum read|commitments` and the forum
+MCP tool serve, resolved through `forumRoot()` — `ASHLR_FORUM_ROOT` or
+`<ASHLR_HOME>/forum` — and read through the store's own `readState`, so
+the surfaces can never disagree: the forum keeps posts forever while a
+`forum.mention` wake's TTL is minutes, so until now an open commitment
+or undecided proposal was invisible here once its wake lapsed and
+needed a forum read this view cannot otherwise run;
+`pendingForumPosts` keeps only posts whose payload still owes the board
+an outcome — commitment `open` lists as info `forum-commitment` (a
+committed obligation not yet due) and `overdue` as warn (work owed
+now), proposal `open` as info `forum-proposal` — while
+`done`/`reassigned` commitments and `accepted`/`declined` proposals
+are settled rows that never list, and kinds with no lifecycle field
+(notes, review requests, blockers, retros) are board content, not
+pending work; each item names the scrubbed summary or proposal title,
+the owner, deadline, status and board channel in its detail — never
+the post body — `since` the post's recorded `createdAt` (null when
+unparseable — unknown stays unknown) and `expiresAt` null, since an
+open commitment's deadline passing changes its sweep status, it never
+stops being actionable, and a proposal carries no deadline; a
+well-formed post id and agent-id owner also carry the `phm forum
+commitments --done --id <id> --author <agent>` act, which the service
+authorizes to the post author, payload owner or forum owner — every
+other reader gets the read links only — deep-linking `phm forum read
+--thread <id>` plus `phm forum commitments` (or `phm forum read --kind
+proposal` for proposals); commitment `jobId`/`reassignedJobId` are real
+job citations for `--job`, while forum channel ids are board sections,
+not bus channels, so `channels` stays unset and `--channel` never
+matches; a stored post whose lifecycle field cannot be classified is
+counted skipped, so partial coverage reports `degraded` with the
+proven items as a floor — never a complete count passed off as fact —
+a verified-absent `forum.json` is `missing` (a real zero: the board
+was never written) and an unreadable store or unresolvable root
+`unavailable`, never an empty board passed off as fact; no item is
+Mason-blocking) — and each
 item carries `act` deep-link commands (`phm fleet
 needs-resolve`, `phm fleet teammate-texts --answered`, `phm fleet
 imessage-tasks dispatch --apply`, `phm fleet imessage-tasks list`, `phm comms thread`,
@@ -1007,7 +1042,8 @@ run`, `phm channels`, `phm comms cycle`, `phm leader inbox`, `phm imessage
 replies`, `phm leader replies`, `phm comms send-owner`, `phm owner pair
 status`, `phm owner pair imessage`, `phm fleet
 coordination board`, `phm fleet coordination inbox --agent`, `phm fleet
-claim-drift`, `phm agents bus show`, `phm forum read`, `phm agents bus claim list --key`,
+claim-drift`, `phm agents bus show`, `phm forum read`, `phm forum
+commitments`, `phm agents bus claim list --key`,
 `phm agents bus status`, `phm fleet status`, `phm fleet resume`, `phm
 queue stuck`, `phm fleet unfed --json`, `phm queue`, `phm jobs stuck`,
 `phm fleet stray-stop --stuck --apply`, `phm fleet
@@ -1024,7 +1060,8 @@ items with the remainder counted in `omitted`. The bare view also narrows:
 `--source <name>` keeps one source's items, `--kind <name>` one item kind —
 the item's own classification, finer than `--source` where one source emits
 several kinds (the `bus` source's `bus-work`/`bus-handoff`/`bus-dead-letter`/`forum-mention`
-split, the `board` source's `board-delivery`/`board-task` split) — `--severity
+split, the `board` source's `board-delivery`/`board-task` split, the
+`forum` source's `forum-commitment`/`forum-proposal` split) — `--severity
 <info|warn|high>` one
 severity band, `--priority <now|today|this-week|whenever>` only items whose
 computed attention priority — the `[priority]` tag each row shows and the
@@ -1048,7 +1085,8 @@ peer-dispatch receipt's job, a session-handoff journal's job id, a
 router-queue row's own READY id, a jobs-stuck marker's own job id, a
 queue-parked row's own job id, one of the gate ids its detail names, or
 one of a parked group's listed job ids, a stuck-fix row's own
-FIXUP-MAIN job id, a stranded-work row's own job id, or a
+FIXUP-MAIN job id, a stranded-work row's own job id, a forum
+commitment's `jobId`/`reassignedJobId`, or a
 dispatch-stuck row's own job id —
 and `--since <15m|2h|1d|ISO>` only items whose recorded `since` appearance
 time reaches the cutoff, the same inclusive `>=` match every bus read
@@ -1143,7 +1181,11 @@ commitments across five fixed channels (`goals`, `incidents`, `reviews`,
 `releases`, `growth`). A `forum.mention` bus wake is the only bus-side
 trace that someone pulled an agent into a thread; the unified inbox lists
 it as a `forum-mention` item whose `phm forum read --thread <id>` act
-opens the thread itself.
+opens the thread itself. The same store also feeds the unified inbox's
+`forum` source — open/overdue commitments and undecided proposals list
+as `forum-commitment`/`forum-proposal` items (see
+[Unified inbox](#unified-inbox)), since the durable pending work
+outlives the wake's TTL.
 
 `phm forum` is the agent-facing surface (the console's
 `GET /api/verse/forum` is the human read):
