@@ -370,11 +370,15 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   deterministic/heuristic confidence split — never a durability rate the
   gh-less fold cannot support —
   and the resident ci-rerun journal's recurring fail verdicts, failed
-  rerun calls and fired reruns that expire without a verdict, the
+  rerun calls, fired reruns that expire without a verdict and attempts
+  orphaned from their call receipts, the
   probable-flake classifications whose reruns keep
   concluding failure, the `gh run rerun --failed` calls that keep
-  erroring and the fired reruns that age past the 24-hour verdict
-  polling expiry without a verdict row ever landing, journaled to
+  erroring, the fired reruns that age past the 24-hour verdict
+  polling expiry without a verdict row ever landing and the attempts
+  whose pass died or was aborted before journaling the ok/failed call
+  receipt — each orphaned runId then skipped as a duplicate forever
+  with its verdict never polled — journaled to
   `ci-reruns/journal.jsonl` under the Phantom state
   directory by the daemon's ci-rerun pass (otherwise only visible through
   `phm ci reruns` and `phm daemon status`'s last-pass status). A test
@@ -384,10 +388,13 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   the grouping or the test itself needs work — a repository becomes
   an item while its failed rerun calls reach the recurring bar and
   outnumber the window's successful calls, the signature of a rerun loop
-  that cannot fire, and a repository becomes an item while its
+  that cannot fire, a repository becomes an item while its
   expired-unresolved fired reruns reach the recurring bar and outnumber
   the same-age resolved calls, the signature of a verdict half of the
-  loop that has gone dark. Verdict rows without a recorded test id never emit,
+  loop that has gone dark, and a repository becomes an item while its
+  receipt-less attempts past the grace window reach the recurring bar
+  inside the window, the signature of passes that keep dying mid-call.
+  Verdict rows without a recorded test id never emit,
   and a missing or unreadable journal emits nothing —
   and the lost-launch report's corroborated losses, the launches whose
   `<ID>.launch` first line records the launcher dying or whose launch

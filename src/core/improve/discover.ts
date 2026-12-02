@@ -151,13 +151,18 @@
  *     evidence window (cutoffCaptureBacklogItems below), so cutoff
  *     forensics going dark never becomes work instead of sitting in a
  *     point-in-time status block only `phm fleet status` prints;
- *   - the resident ci-rerun journal's recurring fail verdicts and failed
- *     rerun calls: the probable-flake classifications whose reruns keep
- *     concluding failure and the `gh run rerun` calls that keep erroring,
- *     journaled to ci-reruns/journal.jsonl by the daemon's ci-rerun pass
+ *   - the resident ci-rerun journal's recurring fail verdicts, failed
+ *     rerun calls and receipt-less attempts: the probable-flake
+ *     classifications whose reruns keep concluding failure, the
+ *     `gh run rerun` calls that keep erroring, fired reruns that expire
+ *     without a verdict, and attempts whose pass died before journaling
+ *     the call receipt — each orphaned runId is then skipped as a
+ *     duplicate forever and its verdict is never polled — journaled to
+ *     ci-reruns/journal.jsonl by the daemon's ci-rerun pass
  *     (ciRerunBacklogItems below), so flake evidence the analyzer gets
- *     wrong — and a rerun loop that cannot fire — becomes work instead of
- *     sitting in `phm ci reruns`, a report someone had to run;
+ *     wrong, a rerun loop that cannot fire, and passes that keep dying
+ *     mid-call become work instead of sitting in `phm ci reruns`, a
+ *     report someone had to run;
  *   - the lost-launch report's corroborated losses: launches whose
  *     <ID>.launch first line records the launcher dying, or launches with
  *     no finish/publish row and no open run marker once the grace passed,
@@ -4211,14 +4216,18 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
 
   // CI rerun journal: the resident ci-rerun pass's recorded fail verdicts
   // — probable-flake classifications whose reruns keep concluding failure —
-  // and its recurring failed `gh run rerun` calls become backlog items
-  // too. Until now they only ever reached `phm ci reruns --json` and
-  // `phm daemon status`'s last-pass status, reports someone had to run
-  // and read; the recurring-flake fold's own queue path covers tests that
-  // keep flaking, but a classification that keeps proving wrong — or a
-  // rerun loop that cannot fire at all — never became work. Same bounded
-  // journal tail read; a group emits only at the recurring bar inside the
-  // journal's own 7-day window and only for the repository the rows name.
+  // its recurring failed `gh run rerun` calls, its fired reruns expiring
+  // without verdicts, and its attempts orphaned from their call receipts
+  // become backlog items too. Until now they only ever reached
+  // `phm ci reruns --json` and `phm daemon status`'s last-pass status,
+  // reports someone had to run and read; the recurring-flake fold's own
+  // queue path covers tests that keep flaking, but a classification that
+  // keeps proving wrong, a rerun loop that cannot fire, verdicts that
+  // never land, or passes that keep dying mid-call — each orphaned runId
+  // skipped as a duplicate forever with its verdict unpollable — never
+  // became work. Same bounded journal tail read; a group emits only at
+  // the recurring bar inside the journal's own 7-day window and only for
+  // the repository the rows name.
   await feed('ciRerunBacklogItems', () => ciRerunBacklogItems({ repo }));
 
   // Lost launches: the `phm jobs lost` report's corroborated losses —
