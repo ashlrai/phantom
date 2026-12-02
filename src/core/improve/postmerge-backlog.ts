@@ -7,8 +7,8 @@
  * $ASHLR_HOME/fleet/post-merge-observations.jsonl, keyed by merge commit.
  * `buildFleetEvalReport` (the fold `phm fleet eval-report` prints) joins
  * those rows through metrics/jobs.jsonl into per-lane, per-tier,
- * per-lane+tier and per-repo durability tallies — which parts of the
- * fleet produce work that holds. Until now that answer only ever
+ * per-lane+tier, per-repo and per-model durability tallies — which parts
+ * of the fleet produce work that holds. Until now that answer only ever
  * reached the report itself (and the standing merge pass's internal
  * pacing read): a lane whose merges keep coming back reverted, a tier
  * whose diffs keep needing follow-up fixes, or a repository whose
@@ -37,18 +37,18 @@
  *    followed-up) inside the report window — the fleet's
  *    RECURRING_FAILURES convention applied to realized post-merge
  *    evidence, so one unlucky merge never queues a session.
- *  - Attributed only. Lane, tier and lane+tier items group the report's
- *    own attributed cells — 'unattributed' merges carry no lane or tier
- *    evidence and never emit, and a lane+tier cell with an
- *    'unattributed' side is single-dimension evidence the lane and tier
- *    items already carry, so it never emits either. Repo items match the
- *    group name's last path segment against the backlog target's, the
- *    same rule the fleet-outcome-learning source applies, so adverse
- *    evidence on another repository's merges never lands on this one.
- *    Lane, tier and lane+tier describe this fleet's executor machinery,
- *    so they emit only for the fleet's own repository ('phantom'); a
- *    repository item emits for whichever target the fold's repo name
- *    matches.
+ *  - Attributed only. Lane, tier, lane+tier and model items group the
+ *    report's own attributed cells — 'unattributed' merges carry no
+ *    lane, tier or model evidence and never emit, and a lane+tier cell
+ *    with an 'unattributed' side is single-dimension evidence the lane
+ *    and tier items already carry, so it never emits either. Repo items
+ *    match the group name's last path segment against the backlog
+ *    target's, the same rule the fleet-outcome-learning source applies,
+ *    so adverse evidence on another repository's merges never lands on
+ *    this one. Lane, tier, lane+tier and model describe this fleet's
+ *    executor machinery, so they emit only for the fleet's own
+ *    repository ('phantom'); a repository item emits for whichever
+ *    target the fold's repo name matches.
  *  - The fold's own honesty carries through. The report is built with
  *    no gh export — the same evidence bar the standing merge pass's
  *    evalReport dep applies — so 'stable' is unreachable and the
@@ -105,7 +105,7 @@ export const POSTMERGE_WINDOW_DAYS = 30;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 /** The fleet's own repository label: lane and tier evidence is this repo's machinery. */
-const FLEET_REPO_NAME = 'phantom';
+const FLEET_REPO = 'ashlrai/phantom';
 /** Example pull requests quoted per group inside one prompt. */
 const MAX_EXAMPLES = 3;
 /** Ledger-recorded labels are unbounded text; flatten, scrub and cap before they reach a prompt. */
@@ -135,11 +135,6 @@ export interface PostMergeItemsOptions {
   now?: Date;
 }
 
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
-}
-
 /** Ledger-recorded names are unbounded text; flatten, scrub and cap before use. */
 function fieldText(value: string, max: number = MAX_FIELD_CHARS): string {
   return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
@@ -151,7 +146,7 @@ const isAdverse = (durability: EvalPullRequest['durability']): boolean =>
 const adverseCount = (group: EvalGroupRow): number => group.reverted + group.regressed + group.followedUp;
 
 interface GroupCandidate {
-  dim: 'lane' | 'tier' | 'laneTier' | 'repo';
+  dim: 'lane' | 'tier' | 'laneTier' | 'repo' | 'model';
   /** The fold's recorded group name, verbatim. */
   name: string;
   group: EvalGroupRow;
@@ -168,6 +163,7 @@ function prInGroup(pr: EvalPullRequest, dim: GroupCandidate['dim'], name: string
   if (dim === 'lane') return pr.lane === name;
   if (dim === 'tier') return pr.tier === name;
   if (dim === 'laneTier') return `${pr.lane ?? 'unattributed'}:${pr.tier ?? 'unattributed'}` === name;
+  if (dim === 'model') return pr.model === name;
   return pr.repo === name;
 }
 
@@ -195,7 +191,7 @@ function confidenceSplit(report: FleetEvalReport, dim: GroupCandidate['dim'], na
   return split;
 }
 
-const NO_CHANGE = 'If the pattern no longer reproduces — the window rolled forward, the offending lane/tier/repo changed, or the cause is owner-only (credentials, billing, a protected gate) — report no-change and name the evidence.';
+const NO_CHANGE = 'If the pattern no longer reproduces — the window rolled forward, the offending lane/tier/model/repo changed, or the cause is owner-only (credentials, billing, a protected gate) — report no-change and name the evidence.';
 
 /**
  * How the group's dimension reads inside a sentence. Lane+tier cells are
@@ -234,7 +230,7 @@ function postMergePrompt(candidate: GroupCandidate, report: FleetEvalReport): st
     tally + confidence + exampleLine,
     '',
   ];
-  const evidence = 'The evidence is $ASHLR_HOME/fleet/post-merge-observations.jsonl (signed, observation-only) joined to metrics/jobs.jsonl under the fleet runs directory (~/.ashlr-runs or $ASHLR_RUNS_DIR); `phm fleet eval-report --json` folds the same inputs into per-lane, per-tier, per-lane+tier and per-repo durability tallies.';
+  const evidence = 'The evidence is $ASHLR_HOME/fleet/post-merge-observations.jsonl (signed, observation-only) joined to metrics/jobs.jsonl under the fleet runs directory (~/.ashlr-runs or $ASHLR_RUNS_DIR); `phm fleet eval-report --json` folds the same inputs into per-lane, per-tier, per-lane+tier, per-repo and per-model durability tallies.';
   const body: Record<GroupCandidate['dim'], string> = {
     lane: [
       evidence,
@@ -250,6 +246,11 @@ function postMergePrompt(candidate: GroupCandidate, report: FleetEvalReport): st
       evidence,
       '',
       `A lane+tier cell (the recorded '${label}') whose merges keep coming back adverse is a dispatch pairing that does not hold: this lane's executor at this tier's scope and checks ships work that reverts, regresses or needs follow-up. Find whether the fleet machinery's tier scope budgets, required checks or job-brief templates (src/core/fleet/, queue specs, lane launch paths) assume verification this lane at this tier does not run, or whether the lane's prompt template at this tier lets the recorded failure mode through. Fix the cause in this repository. ${NO_CHANGE}`,
+    ].join('\n'),
+    model: [
+      evidence,
+      '',
+      `A model whose merges keep coming back adverse produces diffs that do not hold under this fleet's verification: find whether the router keeps assigning this model work its checks cannot catch — the model bindings and outcome posteriors in this repository's routing machinery (src/core/routing/, src/core/router/, lane catalogs) — or whether this model needs a stronger required-check profile for the work classes it is losing on. Fix the cause in this repository. ${NO_CHANGE}`,
     ].join('\n'),
     repo: [
       evidence,
@@ -267,6 +268,7 @@ function postMergeItem(candidate: GroupCandidate, report: FleetEvalReport, repo:
     lane: `Fleet lane '${label}' merges keep coming back adverse`,
     tier: `Fleet tier '${label}' merges keep coming back adverse`,
     laneTier: `Fleet lane+tier '${label}' merges keep coming back adverse`,
+    model: `Fleet model '${label}' merges keep coming back adverse`,
     repo: `Merges into '${label}' keep coming back adverse`,
   };
   const id = `postmerge-${dim}-${createHash('sha256').update(`${dim}:${name}`).digest('hex').slice(0, 16)}`;
@@ -289,7 +291,8 @@ export async function postMergeBacklogItems(opts: PostMergeItemsOptions): Promis
   try {
     const repo = opts.repo.trim();
     if (repo === '') return [];
-    const targetIsFleet = fleetRepoName(repo) === FLEET_REPO_NAME;
+    const targetRepo = repo.toLowerCase() === 'phantom' ? FLEET_REPO : repo.toLowerCase();
+    const targetIsFleet = targetRepo === FLEET_REPO;
     const home = opts.homeDir ?? homedir();
     const runsDir = opts.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(home, '.ashlr-runs');
 
@@ -339,10 +342,13 @@ export async function postMergeBacklogItems(opts: PostMergeItemsOptions): Promis
         if (group.name.startsWith('unattributed:') || group.name.endsWith(':unattributed')) continue;
         if (adverseCount(group) >= POSTMERGE_RECURRING) candidates.push({ dim: 'laneTier', name: group.name, group });
       }
+      for (const group of report.byModel) {
+        if (group.name === 'unattributed') continue;
+        if (adverseCount(group) >= POSTMERGE_RECURRING) candidates.push({ dim: 'model', name: group.name, group });
+      }
     }
-    const targetName = fleetRepoName(repo);
     for (const group of report.byRepo) {
-      if (fleetRepoName(group.name) !== targetName) continue;
+      if (group.name.trim().toLowerCase() !== targetRepo) continue;
       if (adverseCount(group) >= POSTMERGE_RECURRING) candidates.push({ dim: 'repo', name: group.name, group });
     }
     // Strongest recorded evidence first; identity fields last so the order is total.

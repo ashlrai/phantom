@@ -75,6 +75,22 @@ describe('projectHarnessOutcomes', () => {
     ]);
   });
 
+  it('excludes recent dispatches and their credits from the advisory cohort only', async () => {
+    const h = 3_600_000;
+    const history = [
+      dispatch({ proposalId: 'mature', harnessVersionId: 'h-1', at: at(72), spentUsd: 2 }),
+      landing('mature', 70),
+      dispatch({ proposalId: 'pending', harnessVersionId: 'h-1', at: at(1), spentUsd: 10 }),
+      dispatch({ proposalId: 'recent', harnessVersionId: null, at: at(71), spentUsd: 20 }),
+      landing('recent', 70),
+    ];
+    const out = await readHarnessOutcomes(NOW, async () => history, 72 * h);
+    expect(out.rows).toEqual([
+      { versionId: 'h-1', dispatches: 1, merges: 1, mergeRate: 1, medianCostUsd: 2, medianWallMs: 2 * h },
+    ]);
+    expect(projectHarnessOutcomes(history, NOW).rows.map(row => row.dispatches)).toEqual([1, 2]);
+  });
+
   it('reads through the journal reader and survives it failing', async () => {
     const seen: number[] = [];
     const ok = await readHarnessOutcomes(NOW, async (since) => { seen.push(since); return rows; });
