@@ -1129,8 +1129,12 @@ No public broker is deployed, so the command is a plan, not a service:
   advertise. This probe too spawns on `status` only. Every verb's
   `--json` answer carries `plan`
   (`phm node contributor --json`), the command whose `today` list names the
-  contribution paths that work now, so a scripted first run never dead-ends
-  on "not deployed".
+  contribution paths that work now, and `workDiscovery`
+  (`phm fleet supply --contributor --json`), the read-only command that lists
+  the open starter issues an outside contributor can pick up — `today` names
+  the contribution flow through doc paths, but a verb-only caller still needs
+  the runnable command that answers "where is the work". A scripted first run
+  never dead-ends on "not deployed".
 
 What works today for an outside machine: a zero-setup first change
 ([first verified change](../examples/first-verified-change/README.md) — Node

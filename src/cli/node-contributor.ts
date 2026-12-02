@@ -1,5 +1,5 @@
 /** `phm node contributor [join|status|leave] [--json]`: planned public compute enrollment. Thin: core/drive/nodes/contributor.ts holds the plan; status alone reads this machine's local-registry nodes, installed agent CLIs, gh sign-in verdict and provider sign-in verdicts. */
-import { CONTRIBUTOR_PLAN_COMMAND, CONTRIBUTOR_SPEC, CONTRIBUTOR_VERBS, contributorLocalNodes, contributorPlan, contributorProviderSignIn, contributorVerbAnswer, type ContributorLocalNode, type ContributorProviderVerdict, type ContributorVerb } from '../core/drive/nodes/contributor.js';
+import { CONTRIBUTOR_PLAN_COMMAND, CONTRIBUTOR_SPEC, CONTRIBUTOR_VERBS, CONTRIBUTOR_WORK_COMMAND, contributorLocalNodes, contributorPlan, contributorProviderSignIn, contributorVerbAnswer, type ContributorLocalNode, type ContributorProviderVerdict, type ContributorVerb } from '../core/drive/nodes/contributor.js';
 import { NODE_PROVIDERS, PROVIDER_LOGIN_COMMANDS, installedAgentClis, type NodeProvider, type ProviderBinaryDeps } from '../core/drive/nodes/provider-binary.js';
 import { probeLocalAuth } from '../core/drive/nodes/auth-probe.js';
 import type { NodeAuth } from '../core/drive/nodes/state.js';
@@ -71,8 +71,13 @@ function planText(): string {
  *  instead of dead-ending on "broker not deployed". */
 const TODAY_PATHS = 'Contribute code via a fork pull request (docs/CONTRIBUTE-WITH-AN-AGENT.md), '
   + 'run this machine as a local node (docs/add-a-computer.md), or join the team pool by invitation (docs/NODES.md).';
+// The work-discovery pointer every verb's text answer carries beside the plan
+// pointer: `today` names the contribution flow through doc paths, but a
+// contributor still needs the command that lists the pickable work itself —
+// status reports readiness, and this is where the work it could take lives.
+const WORK_POINTER = `Pickable work: \`${CONTRIBUTOR_WORK_COMMAND}\` lists the open starter issues an outside contributor can take — read-only, nothing written (docs/CONTRIBUTE-WITH-AN-AGENT.md).`;
 const PLAN_POINTER = `The full plan: ${CONTRIBUTOR_PLAN_COMMAND}`;
-const JOIN_FIX = `${TODAY_PATHS} ${PLAN_POINTER}`;
+const JOIN_FIX = `${TODAY_PATHS} ${WORK_POINTER} ${PLAN_POINTER}`;
 
 export interface ContributorDeps {
   /** Test seam for status's local-registry read: this machine's standalone

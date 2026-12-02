@@ -134,6 +134,16 @@ export function contributorPlan(): ContributorPlan {
 /** The command that prints the full plan, including the paths that work today; every verb answer names it so no --json reply dead-ends on "not deployed". */
 export const CONTRIBUTOR_PLAN_COMMAND = 'phm node contributor --json';
 
+/** The read-only command that lists the open starter work an outside
+ *  contributor can pick up — `phm fleet supply --contributor` scans the public
+ *  issue tracker plus the checkout-local ROADMAP/TODO sources and marks items
+ *  an open pull request already closes in flight and items a merged pull
+ *  request referenced mergedRefs. Every verb answer names it beside `plan`:
+ *  `today` teaches the contribution flow through doc paths, but a contributor
+ *  who only ran `status` or `leave` still needs the command that answers
+ *  "where is the work", not only "how do I contribute". */
+export const CONTRIBUTOR_WORK_COMMAND = 'phm fleet supply --contributor --json';
+
 /** One node record this machine holds in the local standalone registry —
  *  the compute it already contributes through the path that works today,
  *  reported by `phm node contributor status` while the public broker is
@@ -234,14 +244,17 @@ export function contributorVerbAnswer(verb: ContributorVerb): Record<string, unk
   // working-paths list `join`'s fix names in prose, without a second call to
   // `phm node contributor --json` to reach the plan's `today`. `repo` and
   // `repoUrl` ride them too: the paths are repo-relative, so the answer that
-  // carries them names the tracker they resolve against.
+  // carries them names the tracker they resolve against. `workDiscovery` rides
+  // them for the same reason: `today` names the contribution flow through doc
+  // paths, but the command that lists the pickable work itself is a runnable
+  // surface a verb-only caller would otherwise have to dig out of a doc.
   const { repo, repoUrl, today } = contributorPlan();
   switch (verb) {
     case 'join':
-      return { verb, registered: false, broker: 'not-deployed', repo, repoUrl, plan: CONTRIBUTOR_PLAN_COMMAND, today };
+      return { verb, registered: false, broker: 'not-deployed', repo, repoUrl, plan: CONTRIBUTOR_PLAN_COMMAND, workDiscovery: CONTRIBUTOR_WORK_COMMAND, today };
     case 'status':
-      return { verb, enrolled: false, broker: 'not-deployed', repo, repoUrl, plan: CONTRIBUTOR_PLAN_COMMAND, today };
+      return { verb, enrolled: false, broker: 'not-deployed', repo, repoUrl, plan: CONTRIBUTOR_PLAN_COMMAND, workDiscovery: CONTRIBUTOR_WORK_COMMAND, today };
     case 'leave':
-      return { verb, left: false, reason: 'no-contributor-session', broker: 'not-deployed', repo, repoUrl, plan: CONTRIBUTOR_PLAN_COMMAND, today };
+      return { verb, left: false, reason: 'no-contributor-session', broker: 'not-deployed', repo, repoUrl, plan: CONTRIBUTOR_PLAN_COMMAND, workDiscovery: CONTRIBUTOR_WORK_COMMAND, today };
   }
 }

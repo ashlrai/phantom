@@ -521,7 +521,11 @@ advertise), `ghAuth` (the GitHub CLI sign-in `gh auth login` provides
 once — `missing`/`unknown` name the fix in text) and `providerSignIn`
 (the codex/claude sign-in verdicts a bare join advertises lanes from —
 `ok`/`signed-out`/`unknown`/`absent` per provider, with the login fix in
-text). The plan
+text). Every verb's `--json` answer also carries `plan` (the command that
+prints this plan) and `workDiscovery` (`phm fleet supply --contributor
+--json`, the read-only command that lists the pickable starter work), so a
+scripted first run lands on the work, not only the enrollment contract. The
+plan
 names its repository (`repo`/`repoUrl`, with a Repository line in text)
 and every `today` path and the enrollment spec carry their fetchable
 `url`/`specUrl` on the default branch, so an agent on a machine with no
