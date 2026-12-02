@@ -31,6 +31,7 @@ function planText(): string {
   const plan = contributorPlan();
   return [
     'Contributor fleet — planned; no public broker is deployed (executable:false).',
+    `Repository: ${plan.repoUrl} — the doc paths below are repo-relative to it.`,
     '',
     'Enrollment: a short-lived, revocable grant bound to a node key, owner scope,',
     'capabilities, job limit and maximum data class. The server derives eligibility; a worker never supplies',

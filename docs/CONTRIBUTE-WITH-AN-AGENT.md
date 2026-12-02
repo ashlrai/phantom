@@ -508,6 +508,10 @@ explains capabilities, leases and owner scopes.
 open compute fleet: a short-lived, revocable, public-only grant once its
 broker ships. No broker is deployed, so the command prints the plan
 (`--json` emits it as one object) and `join` exits 1 naming the paths
-above — scripts never mistake the stub for a live enrollment. The
+above — scripts never mistake the stub for a live enrollment. The plan
+names its repository (`repo`/`repoUrl`, with a Repository line in text)
+and every `today` path and the enrollment spec carry their fetchable
+`url`/`specUrl` on the default branch, so an agent on a machine with no
+clone resolves them directly. The
 [node router guide](https://github.com/ashlrai/phantom/blob/master/docs/NODE-ROUTER.md)
 has the contract.
