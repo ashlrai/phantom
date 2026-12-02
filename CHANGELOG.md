@@ -3,8 +3,8 @@
 <!-- fresh:begin version-table -->
 | Version source | Version |
 | --- | --- |
-| Source package | 3.30.105 |
-| Latest dated changelog release (2026-11-30) | 3.30.105 |
+| Source package | 3.30.106 |
+| Latest dated changelog release (2026-12-02) | 3.30.106 |
 <!-- fresh:end -->
 
 All notable changes to Phantom are documented in this file.
@@ -168,6 +168,60 @@ Merged after #7384 (#7385 to #7604). Bridge, recovery and release bookkeeping is
 ### Removed
 
 - Remove the disabled observation-only npm admission workflow and the m522 admission test that only read it.
+
+## [3.30.106] - 2026-12-02
+
+
+### Features
+
+* **fleet:** show measured launch pace in admission details ([#11918](https://github.com/ashlrai/phantom/issues/11918)) ([d409ca8](https://github.com/ashlrai/phantom/commit/d409ca847b86ef4c0052b06023b8c82a20f7e4ce))
+* **improve:** consolidate scoped fleet outcome diagnostics ([#11904](https://github.com/ashlrai/phantom/issues/11904)) ([b33810a](https://github.com/ashlrai/phantom/commit/b33810a3197603d2e88bf4bad7df03e0d751c65d))
+* **node:** read bounded local capacity directories in route plans ([#11916](https://github.com/ashlrai/phantom/issues/11916)) ([f6b5f39](https://github.com/ashlrai/phantom/commit/f6b5f395d643afd73a8d200280084e28d94ac061))
+
+
+### Fixes
+
+* **comms:** consolidate channel citation across inbox projections ([#11910](https://github.com/ashlrai/phantom/issues/11910)) ([6730919](https://github.com/ashlrai/phantom/commit/67309190ae13e776eda33589f3db7d4f07892da7))
+* **comms:** keep result evidence on its recorded thread ([#11912](https://github.com/ashlrai/phantom/issues/11912)) ([0bf88e9](https://github.com/ashlrai/phantom/commit/0bf88e90821d1de51ebec577899a225447715cc9))
+* **fleet:** honor shared READY work in starvation autofill ([#11905](https://github.com/ashlrai/phantom/issues/11905)) ([d1b10b6](https://github.com/ashlrai/phantom/commit/d1b10b6211efbbeefd76357d987222acd148de44))
+* **improve:** consolidate scoped shadow and discovery diagnostics ([#11908](https://github.com/ashlrai/phantom/issues/11908)) ([26a53db](https://github.com/ashlrai/phantom/commit/26a53dbf55a526b2736e0672605dfd8055e4f134))
+* **improve:** fence three fleet backlog feeds to the owning repo ([#11901](https://github.com/ashlrai/phantom/issues/11901)) ([755e5ca](https://github.com/ashlrai/phantom/commit/755e5cac1659396af15a38a33d4af85beb4d5aef))
+* **improve:** preserve backend and route trajectory diagnostics ([#11909](https://github.com/ashlrai/phantom/issues/11909)) ([199959b](https://github.com/ashlrai/phantom/commit/199959b665e0d53f8110624412b006735b009bb3))
+
+
+### Changes
+
+* **RQ-DEVINCLOUD-RQ-DVL-BUS-1796183797-N17:** ([#11889](https://github.com/ashlrai/phantom/issues/11889)) ([00adc7b](https://github.com/ashlrai/phantom/commit/00adc7bb32fd2093553c3b6c2f9b5455bf64aec9))
+* **RQ-DEVINCLOUD-RQ-DVL-BUS-1796189032-N17:** ([#11917](https://github.com/ashlrai/phantom/issues/11917)) ([64031ba](https://github.com/ashlrai/phantom/commit/64031bac8ec737fe29ee4cbce469eae459bdf7c1))
+* **RQ-DEVINCLOUD-RQ-DVL-FLEET-1796134751-N17:** ([#11823](https://github.com/ashlrai/phantom/issues/11823)) ([0987432](https://github.com/ashlrai/phantom/commit/098743210a8286fa8b2e2451895d131a5e4d72c6))
+* **RQ-DEVINCLOUD-RQ-DVL-FLEET-1796183227-N17:** ([#11888](https://github.com/ashlrai/phantom/issues/11888)) ([1adcf91](https://github.com/ashlrai/phantom/commit/1adcf91f3e34944aaad159b27e3db6eb766af017))
+* **RQ-DEVINCLOUD-RQ-DVL-FLEET-1796184098-N17:** ([#11895](https://github.com/ashlrai/phantom/issues/11895)) ([1c375ed](https://github.com/ashlrai/phantom/commit/1c375ed1c80052e9e74e8c239b0b71d97a6969be))
+* **RQ-DEVINCLOUD-RQ-DVL-FLEET-1796187028-N17:** ([#11899](https://github.com/ashlrai/phantom/issues/11899)) ([b4f2ec6](https://github.com/ashlrai/phantom/commit/b4f2ec6735b6bbd025e2ca7459b629fbe657e14a))
+* **RQ-DEVINCLOUD-RQ-DVL-RSI-1796169812-N17:** ([#11863](https://github.com/ashlrai/phantom/issues/11863)) ([1de0d56](https://github.com/ashlrai/phantom/commit/1de0d560be306ccfe42de7179fb9268422e3a23d))
+* **RQ-DEVINCLOUD-RQ-DVL-RSI-1796181924-N17:** ([#11891](https://github.com/ashlrai/phantom/issues/11891)) ([9005637](https://github.com/ashlrai/phantom/commit/90056373ad9e69f04aeed2f1de40c8f0dfe5d319))
+* **RQ-DEVINCLOUD-RQ-DVL-RSI-1796185446-N17:** ([#11898](https://github.com/ashlrai/phantom/issues/11898)) ([4e3746e](https://github.com/ashlrai/phantom/commit/4e3746e111f79c6125da0a653d987ba369137636))
+
+
+### Performance
+
+* **comms:** index work-board evidence without changing claim authority ([#11906](https://github.com/ashlrai/phantom/issues/11906)) ([f21f4d2](https://github.com/ashlrai/phantom/commit/f21f4d2c8c18f397b259f2b7fd019bdea7fecdaf))
+
+
+### Documentation
+
+* **community:** make feedback and triage easier to follow ([#11915](https://github.com/ashlrai/phantom/issues/11915)) ([8002084](https://github.com/ashlrai/phantom/commit/80020841270ca13a3e83a2806bda436ac0b7c046))
+
+
+### Tests
+
+* **ci:** isolate iMessage and pool evidence fixtures ([#11914](https://github.com/ashlrai/phantom/issues/11914)) ([a236fed](https://github.com/ashlrai/phantom/commit/a236fed4c9f994f482df0acd4a026628588dd631))
+* **comms:** isolate fresh policy and private thread fixtures ([#11919](https://github.com/ashlrai/phantom/issues/11919)) ([dc93878](https://github.com/ashlrai/phantom/commit/dc93878ceae813fa7879ae969b37763352c4369e))
+* **comms:** model team identity in Slack health snapshot fixture ([#11920](https://github.com/ashlrai/phantom/issues/11920)) ([fd84e4b](https://github.com/ashlrai/phantom/commit/fd84e4b7b91d97060bf224a835361a3b8f25bdbe))
+* **docs:** align local CI guidance checks with selected suites ([#11893](https://github.com/ashlrai/phantom/issues/11893)) ([6a56d22](https://github.com/ashlrai/phantom/commit/6a56d22de6e92f048fdd5c8cd86256069999f7f1))
+* **docs:** verify contributor commands against the current CLI ([#11890](https://github.com/ashlrai/phantom/issues/11890)) ([f9053b3](https://github.com/ashlrai/phantom/commit/f9053b3dc727967d04d187911068e8e358099185))
+* **fleet:** keep unavailable yield counts distinct from zero ([#11897](https://github.com/ashlrai/phantom/issues/11897)) ([df2ebaa](https://github.com/ashlrai/phantom/commit/df2ebaa69277a7987e08f8c5b080c011d7587332))
+* **improve:** pin the self-aware discovery fixture clock ([#11894](https://github.com/ashlrai/phantom/issues/11894)) ([2da6a39](https://github.com/ashlrai/phantom/commit/2da6a39f1dcc76537b74de60c1f8bdc4212f5772))
+* **router:** assert the catalog's active Codex model ([#11903](https://github.com/ashlrai/phantom/issues/11903)) ([97acbbc](https://github.com/ashlrai/phantom/commit/97acbbcb962499e1d9304dbaa38789da9d749cd6))
 
 ## [3.30.105] - 2026-11-30
 
