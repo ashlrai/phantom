@@ -5967,19 +5967,27 @@ verified-absent store), absent only until an ok page first verifies the
 store, so a stream over a partially damaged store never passes as complete
 coverage. `AgentBusFollowRequest` requires `agent` and a
 mandatory bounded `durationMs` (1..`BUS_FOLLOW_MAX_DURATION_MS`), takes
-optional `after`/`intervalMs` (the shared `fleet bus-follow` bounds) and
-the full inbox filter set; `validAgentBusFollowRequest` is the shared
-validator. A page that fills its row cap re-polls without sleeping so a
+optional `after`/`intervalMs` (the shared `fleet bus-follow` bounds),
+`untilReply` and the full inbox filter set; `validAgentBusFollowRequest`
+is the shared validator. `untilReply` is the bounded wait-for-reply — it
+requires the `inReplyTo` filter (without it the request is `invalid`,
+never a widened stream) and ends the stream `replied` on the first page
+that emits a match: under that filter every delivered row already cites
+the awaited id, so one accepted message is the answer arriving, the same
+rule `comms bus watch --until-reply` applies; the `durationMs` deadline
+still bounds a reply that never comes.
+A page that fills its row cap re-polls without sleeping so a
 retained backlog drains inside the same deadline; a short page waits one
 interval, and `retryable` pages pause and re-read rather than ending the
-stream. The result is `expired`/`cancelled` on deadline or abort,
+stream. The result is `expired`/`replied`/`cancelled` on deadline, reply
+or abort,
 `invalid` on a malformed request, `unknown-agent` for an unregistered
 ref, `source-unavailable` when the store cannot be read and
 `output-unavailable` when the output stream rejects a record — an output
-failure ends the stream rather than skipping rows, and an expired stream
-emits one final checkpoint so the last accepted cursor is always on the
-wire. Read-only local observation: routing labels are data, never
-authenticated identity.
+failure ends the stream rather than skipping rows, and an expired or
+replied stream emits one final checkpoint so the last accepted cursor is
+always on the wire. Read-only local observation: routing labels are data,
+never authenticated identity.
 
 `src/core/agents/bus-cli-adapters.ts`: `listBusCliAdapters()`, `getBusCliAdapter(cli)`,
 `detectBusCli(env)`, `attachBusCliSession(input, env, options?)`, `busSelfFromEnv(env, options?)`,

@@ -7,7 +7,9 @@
  * to busy-poll `fleet_agent_inbox`; this tool runs the same bounded
  * follower the CLI stream runs and returns the message records it emitted
  * inside one call, so "watch my inbox for the next N seconds" is one
- * bounded read, not a poll loop.
+ * bounded read, not a poll loop — and `untilReply` is the bounded
+ * wait-for-reply that ends the call `replied` on the awaited answer
+ * instead of riding the full `durationMs`.
  *
  * Every filter validates before the follower runs and maps onto the same
  * page fields the CLI flags and `fleet_agent_inbox` fill, so an MCP client
@@ -58,7 +60,7 @@ export const MAX_FLEET_AGENT_FOLLOW_RECORDS = 200;
 const BUS_LABEL = /^[\x21-\x7e]{1,128}$/;
 
 const FOLLOW_KEYS = new Set([
-  'agent', 'after', 'durationMs', 'intervalMs',
+  'agent', 'after', 'durationMs', 'intervalMs', 'untilReply',
   'thread', 'from', 'excludeFrom', 'with', 'priority', 'kind', 'job', 'since', 'before', 'channel', 'topic', 'contains', 'inReplyTo', 'id', 'bodyKind', 'result',
 ]);
 const LABEL_KEYS = ['thread', 'from', 'excludeFrom', 'with', 'job', 'inReplyTo', 'id', 'bodyKind'] as const;
@@ -72,6 +74,10 @@ export interface FleetAgentFollowArgs {
   durationMs: number;
   /** Poll interval in milliseconds; the follower's own 100..60000 bound applies when omitted. */
   intervalMs?: number;
+  /** Bounded wait-for-reply: the stream ends `replied` on the first page
+   * that emits a match — requires `inReplyTo`, the same rule
+   * `phm agents bus follow --until-reply` applies. */
+  untilReply?: true;
   /** The same page filters `fleet_agent_inbox` takes. */
   filters: FleetAgentInboxFilters;
 }
@@ -101,6 +107,11 @@ export function parseFleetAgentFollowArgs(args: Record<string, unknown>): FleetA
   if (intervalMs !== undefined &&
       (typeof intervalMs !== 'number' || !Number.isInteger(intervalMs) ||
         intervalMs < BUS_FOLLOW_MIN_INTERVAL_MS || intervalMs > BUS_FOLLOW_MAX_INTERVAL_MS)) return null;
+  // --until-reply is the bounded wait-for-reply: `true` is the only value
+  // it takes, and it only means something scoped to the awaited reply's
+  // citation — the same inReplyTo requirement the CLI flag and the core
+  // validator apply, refused here before the follower runs.
+  if (args.untilReply !== undefined && args.untilReply !== true) return null;
 
   const filters: FleetAgentInboxFilters = {};
   for (const key of LABEL_KEYS) {
@@ -151,10 +162,12 @@ export function parseFleetAgentFollowArgs(args: Record<string, unknown>): FleetA
   const contains = busReadContains(args.contains);
   if (contains === null) return null;
   if (contains !== undefined) filters.contains = contains;
+  if (args.untilReply === true && filters.inReplyTo === undefined) return null;
 
   return {
     agent, after, durationMs,
     ...(intervalMs === undefined ? {} : { intervalMs: intervalMs as number }),
+    ...(args.untilReply === true ? { untilReply: true as const } : {}),
     filters,
   };
 }
@@ -206,8 +219,12 @@ const NOTE = 'Bounded addressed-inbox watch only: the message records followAgen
  * accepted-message count, so under `limit` it can exceed `records.length`
  * — the honest "this many were emitted, this bounded slice is what fits".
  * The result keeps the follower's own terminal status — `expired`,
- * `cancelled`, `source-unavailable`, `output-unavailable`, `invalid`,
- * `unknown-agent` — never an invented empty watch.
+ * `replied`, `cancelled`, `source-unavailable`, `output-unavailable`,
+ * `invalid`, `unknown-agent` — never an invented empty watch. `untilReply`
+ * is the bounded wait-for-reply: the call ends `replied` on the first page
+ * that emits a match under the required `inReplyTo` filter instead of
+ * riding the full `durationMs`, the same rule `phm agents bus follow
+ * --until-reply` applies.
  */
 export async function readFleetAgentFollow(
   args: FleetAgentFollowArgs,
@@ -231,6 +248,7 @@ export async function readFleetAgentFollow(
   const request: AgentBusFollowRequest = {
     agent: args.agent, after: args.after, durationMs: args.durationMs,
     ...(args.intervalMs === undefined ? {} : { intervalMs: args.intervalMs }),
+    ...(args.untilReply === true ? { untilReply: true } : {}),
     ...args.filters,
   };
   let result: AgentBusFollowResult;
