@@ -10,6 +10,7 @@ import * as hostFamilies from '../src/core/fleet/host-families.js';
 import { localIso } from '../src/core/fleet/runs-parked-queue.js';
 import * as backlog from '../src/core/release/backlog.js';
 import * as gitLatency from '../src/core/fleet/git-merge-latency.js';
+import * as fleetPace from '../src/core/fleet/pace-verdict.js';
 let dir: string;
 const now = Date.parse('2026-11-21T12:00:00Z'), at = new Date(now).toISOString();
 beforeEach(async () => {
@@ -21,6 +22,45 @@ beforeEach(async () => {
   await mkdir(join(dir, 'queue')); await mkdir(join(dir, 'metrics'));
 });
 afterEach(async () => { vi.restoreAllMocks(); vi.unstubAllEnvs(); await rm(dir, { recursive: true, force: true }); });
+it('reports observed admission without turning missing history into zero or evicting brief rows', async () => {
+  // Pool headroom otherwise resamples host RAM and load on every brief read.
+  // Hold that evidence fixed so only the dispatcher history changes.
+  vi.spyOn(fleetPace, 'readFleetPace').mockResolvedValue(fleetPace.buildFleetPace({
+    generatedAt: at,
+    pools: [{
+      id: 'codex-local', usedPct: null, hoursLeft: null, burnPctPerHour: null, resetAt: null,
+      headroom: { slots: 1, ramBytes: 8 * 1024 ** 3, cpuCores: 4 },
+    }],
+  }, now));
+  const log = join(dir, 'dispatchd.log');
+  const tick = (minutesAgo: number) => localIso(new Date(now - minutesAgo * 60_000)).slice(0, 19).replace('T', ' ') +
+    ' tick run={"codex":0} q=0 launched=0 reap=0 pause=False wall=3s';
+  const read = (host = groupHostFamilies(null)) => readCompactBrief(dir, now, async () => host);
+  expect(await read()).not.toHaveProperty('observedAdmission');
+  await writeFile(log, tick(15) + '\n');
+  expect((await read()).observedAdmission?.startsPerHour).toBeNull();
+  await writeFile(log, [tick(30), tick(15), ''].join('\n'));
+  const sampled = await read();
+  expect(sampled.observedAdmission).toEqual({ startsPerHour: 0, ticksWithLaunch: 0, ticks: 2, windowSeconds: 900 });
+  expect(compactBriefLines(sampled)).toContain('Observed admission: 0.0 starts/hour across 900s; launches on 0/2 ticks.');
+
+  // These two older stamps keep the existing tick-source state and p95 the
+  // same, but are outside the new observation window.
+  const olderLog = [tick(90), tick(75), ''].join('\n');
+  await writeFile(log, olderLog);
+  const host = groupHostFamilies(null);
+  const baseline = await read(host);
+  const fullHost = {
+    ...host,
+    blame: 'x'.repeat(8180 - Buffer.byteLength(JSON.stringify(baseline)) + Buffer.byteLength(host.blame)),
+  };
+  const full = await read(fullHost);
+  expect(Buffer.byteLength(JSON.stringify(full))).toBe(8180);
+  expect(full.pools.map(p => p.pool)).toEqual(['codex-local']);
+  await writeFile(log, [tick(30), tick(15), ''].join('\n'));
+  expect(await read(fullHost)).toEqual(full);
+});
+
 it.each([50, 51])('shows leftover load only above fifty percent: %s', async cpu => {
   const host = groupHostFamilies(`10 1 ${cpu} 1024 00:01 tsgo plainword`, {
     worktreeRoot: '/root', cwds: new Map([[10, '/root/done']]), liveJobs: new Map([['done', false]]),

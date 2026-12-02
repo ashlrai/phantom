@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { appendBusInbox, listBusInboxAfter, type BusInboxPage } from '../src/core/fleet/bus-inbox.js';
+import { appendBusInbox, listBusInboxAfter, scanBusInboxPage, type BusInboxPage } from '../src/core/fleet/bus-inbox.js';
 import { followBusStream, type BusFollowRecord } from '../src/core/fleet/bus-follow-stream.js';
 import { BUS_READ_CONTAINS_MAX } from '../src/core/agents/bus-unified.js';
 import { createAgentChannel, registerAgentIdentity, stableAgentId } from '../src/core/agents/bus-identity.js';
@@ -1120,6 +1120,110 @@ it('filters the CLI stream by --id and --in-reply-to', async () => {
   const rows = emitted.map(line => JSON.parse(line) as BusFollowRecord);
   expect(messages(rows).map(row => row.envelope.id)).toEqual(['reply']);
   expect(rows.at(-1)).toEqual({ type: 'checkpoint', cursor: 3, skipped: 0 });
+});
+
+it('ends --until-reply \'replied\' on the first page that emits the awaited reply', async () => {
+  post('request');
+  post('noise', 'worker-a', { body: { inReplyTo: 'other', text: 'ack' } });
+  post('reply', 'worker-a', { body: { inReplyTo: 'request', text: 'ack' } });
+  const { records, pending } = follow({ inReplyTo: 'request', untilReply: true });
+  const result = await pending;
+  expect(result.status).toBe('replied');
+  expect(result.delivered).toBe(1);
+  expect(messages(records).map(row => row.envelope.id)).toEqual(['reply']);
+  expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 3, skipped: 0 });
+});
+
+it('leaves a first reply returned by a scan at the deadline for the next consumer', async () => {
+  post('reply', 'worker-a', { body: { inReplyTo: 'request', text: 'ack' } });
+  let now = 0;
+  const { records, pending } = follow({ inReplyTo: 'request', untilReply: true }, {
+    clock: () => now,
+    list: (cursor, limit, opts) => {
+      const page = scanBusInboxPage(cursor, limit, opts);
+      now = 5000;
+      return page;
+    },
+  });
+  const result = await pending;
+  expect(result).toMatchObject({ status: 'expired', cursor: 0, delivered: 0, skipped: 0 });
+  expect(records).toEqual([{ type: 'checkpoint', cursor: 0, skipped: 0 }]);
+
+  const resumed = follow({ after: result.cursor, inReplyTo: 'request', untilReply: true });
+  expect(await resumed.pending).toMatchObject({ status: 'replied', cursor: 1, delivered: 1 });
+  expect(messages(resumed.records).map(row => row.envelope.id)).toEqual(['reply']);
+});
+
+it('settles delivery of a reply page that starts before the deadline', async () => {
+  post('reply-a', 'worker-a', { body: { inReplyTo: 'request', text: 'ack' } });
+  post('reply-b', 'worker-a', { body: { inReplyTo: 'request', text: 'done' } });
+  let now = 0;
+  const { records, emit } = collect();
+  const result = await followBusStream({ after: 0, durationMs: 5000, root, inReplyTo: 'request', untilReply: true }, {
+    clock: () => now,
+    emit: async record => {
+      await Promise.resolve();
+      emit(record);
+      now = 5000;
+    },
+  });
+  expect(result).toMatchObject({ status: 'replied', cursor: 2, delivered: 2 });
+  expect(messages(records).map(row => row.envelope.id)).toEqual(['reply-a', 'reply-b']);
+  expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 2, skipped: 0 });
+});
+
+it('expires --until-reply when the awaited reply never arrives inside the window', async () => {
+  post('request');
+  post('noise', 'worker-a', { body: { inReplyTo: 'other', text: 'ack' } });
+  const { records, pending, expire } = follow({ inReplyTo: 'request', untilReply: true });
+  expire();
+  const result = await pending;
+  expect(result.status).toBe('expired');
+  expect(result.delivered).toBe(0);
+  expect(messages(records)).toHaveLength(0);
+  expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 2, skipped: 0 });
+});
+
+it('rejects --until-reply without --in-reply-to as an invalid request', async () => {
+  post('reply', 'worker-a', { body: { inReplyTo: 'request', text: 'ack' } });
+  const { records, pending } = follow({ untilReply: true });
+  const result = await pending;
+  expect(result.status).toBe('invalid');
+  expect(records).toHaveLength(0);
+});
+
+it('filters the CLI stream by --until-reply', async () => {
+  post('request');
+  post('reply', 'worker-a', { body: { inReplyTo: 'request', text: 'ack' } });
+  const emitted: string[] = [];
+  const code = await cmdFleetBusFollow(['--after', '0', '--duration-ms', '5000', '--interval-ms', '100',
+    '--in-reply-to', 'request', '--until-reply', '--root', root, '--json'],
+    { emit: (json: string) => { emitted.push(json); } });
+  expect(code).toBe(0);
+  const rows = emitted.map(line => JSON.parse(line) as BusFollowRecord);
+  expect(messages(rows).map(row => row.envelope.id)).toEqual(['reply']);
+  expect(rows.at(-1)).toEqual({ type: 'checkpoint', cursor: 2, skipped: 0 });
+});
+
+it('exits 1 when --until-reply closes its window without the awaited reply', async () => {
+  post('request');
+  const emitted: string[] = [];
+  const code = await cmdFleetBusFollow(['--after', '0', '--duration-ms', '250', '--interval-ms', '100',
+    '--in-reply-to', 'request', '--until-reply', '--root', root, '--json'],
+    { emit: (json: string) => { emitted.push(json); } });
+  expect(code).toBe(1);
+  const rows = emitted.map(line => JSON.parse(line) as BusFollowRecord);
+  expect(messages(rows)).toHaveLength(0);
+  expect(rows.at(-1)).toEqual({ type: 'checkpoint', cursor: 1, skipped: 0 });
+});
+
+it('rejects --until-reply without --in-reply-to on the CLI', async () => {
+  const emitted: string[] = [];
+  const code = await cmdFleetBusFollow(['--after', '0', '--duration-ms', '250', '--interval-ms', '100',
+    '--until-reply', '--root', root, '--json'],
+    { emit: (json: string) => { emitted.push(json); } });
+  expect(code).toBe(2);
+  expect(emitted.map(line => JSON.parse(line))).toEqual([{ status: 'invalid' }]);
 });
 
 it('owns its help and dispatches through the fleet verb convention', async () => {

@@ -187,6 +187,14 @@ describe('fleet_agent_work argument parsing', () => {
     }
   });
 
+  it('accepts the seats section toggle as a strict boolean', () => {
+    expect(parseFleetAgentWorkArgs({ agent: 'a', seats: true })).toEqual({ agent: 'a', seats: true });
+    expect(parseFleetAgentWorkArgs({ agent: 'a', seats: false })).toEqual({ agent: 'a', seats: false });
+    for (const seats of ['/tmp', 'false', 'yes', 0, 1, null]) {
+      expect(parseFleetAgentWorkArgs({ agent: 'a', seats })).toBeNull();
+    }
+  });
+
   it('accepts the shared since and before grammar and rejects the rest', () => {
     for (const bound of ['15m', '2h', '1d', '1800000000000', '2026-01-01T00:00:00.000Z']) {
       const parsedSince = parseFleetAgentWorkArgs({ agent: 'a', since: bound });
@@ -262,6 +270,17 @@ describe('fleet_agent_work reader', () => {
     expect(seenOptions).toEqual({});
   });
 
+  it('maps seats:false onto the shared read\'s includeSeats opt-out', async () => {
+    const seen: Array<BusWorkMineOptions> = [];
+    const mine = async (_agent: string, options: BusWorkMineOptions): Promise<BusWorkMineResult> => {
+      seen.push(options);
+      return digest();
+    };
+    await readFleetAgentWork(parseFleetAgentWorkArgs({ agent: 'planner', seats: false })!, { mine });
+    await readFleetAgentWork(parseFleetAgentWorkArgs({ agent: 'planner', seats: true })!, { mine });
+    expect(seen).toEqual([{ includeSeats: false }, {}]);
+  });
+
   it.each([
     { status: 'invalid', reason: 'invalid-agent' },
     { status: 'invalid', reason: 'invalid-since' },
@@ -327,6 +346,7 @@ describe('fleet_agent_work MCP tool', () => {
       .toMatchObject({ type: 'string', enum: ['reserved', 'admitted', 'complete', 'failed'] });
     expect(tool?.inputSchema.properties?.['thread'])
       .toMatchObject({ type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$' });
+    expect(tool?.inputSchema.properties?.['seats']).toMatchObject({ type: 'boolean' });
   });
 
   it.each([
@@ -346,6 +366,7 @@ describe('fleet_agent_work MCP tool', () => {
     [{ agent: 'a', result: 'released' }], [{ agent: 'a', result: 'FAILED' }], [{ agent: 'a', result: '' }],
     [{ agent: 'a', result: 5 }],
     [{ agent: 'a', thread: 'has space' }], [{ agent: 'a', thread: '' }], [{ agent: 'a', thread: 5 }],
+    [{ agent: 'a', seats: 'yes' }], [{ agent: 'a', seats: 1 }], [{ agent: 'a', seats: null }],
     [{ agent: 'a', limit: 10 }], [{ agent: 'a', after: 0 }], [{ agent: 'a', matched: true }],
     [{ agent: 'a', extra: 1 }],
   ])('rejects invalid arguments before invoking the reader: %j', async args => {
@@ -365,6 +386,17 @@ describe('fleet_agent_work MCP tool', () => {
       agent: 'planner', job: 'RQ-9', contains: 'parser fix', since: 1800000000000, before: 1900000000000,
       priority: 'P2', channel: 'eng', topic: 'general', from: 'ghost', excludeFrom: 'agent:bots', with: 'agent:peer', id: 'env-1', inReplyTo: 'env-0',
       bodyKind: 'work.result', result: 'failed', thread: 'eng-slice',
+    }));
+    expect(parsed).toEqual(payload);
+  });
+
+  it('passes seats:false through to the reader as the parsed arg', async () => {
+    const payload = digest();
+    const agentWork = vi.fn(async () => payload);
+    const client = await connect({ status: async () => ({}), loop: async () => ({}), agentWork });
+    const { parsed } = await callWork(client, { agent: 'planner', seats: false });
+    expect(agentWork).toHaveBeenCalledWith(expect.objectContaining({
+      agent: 'planner', seats: false,
     }));
     expect(parsed).toEqual(payload);
   });

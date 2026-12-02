@@ -3603,7 +3603,17 @@ own `released`/`completed` outcome, and a `work.result` carrying no
 outcome never match, and a value outside the vocabulary is an invalid
 request, never a widened stream. As with `--to` and `--job`, filtered rows
 still advance checkpoints, so a narrowed stream resumes on the same cursor
-an unfiltered one would. `--since <15m|2h|1d|ISO>` narrows
+an unfiltered one would. `--until-reply` turns an `--in-reply-to`-scoped
+follow into the bounded wait-for-reply `comms bus watch --until-reply`
+provides: the stream ends `replied` on the first page that emits a match —
+under the citation filter every delivered row already names the awaited id,
+so one accepted message is the answer arriving — the `durationMs` deadline
+still bounds a reply that never comes (`expired`), both terminal states emit
+the final resume checkpoint, and the CLI exits 0 on `replied` and 1 when the
+window closes without one. If scanning reaches the deadline before first
+delivery, the reply stays behind the resume cursor; a reply page already
+in delivery is allowed to settle. The flag without `--in-reply-to` is an
+invalid request, never a widened stream. `--since <15m|2h|1d|ISO>` narrows
 `comms bus read|watch` to rows received at or after the cutoff — the same
 inclusive `receivedAt >= since` match `agents bus inbox --since`,
 `channel read --since`, `wakes --since` and `phm messages --since` apply,

@@ -3,7 +3,7 @@ import { parseSince } from '../core/fleet/agent-messages.js';
 import { followBusStream, validBusFollowRequest, type BusFollowRecord, type BusFollowRequest } from '../core/fleet/bus-follow-stream.js';
 import { sanitizePublicJson } from '../core/util/public-json.js';
 
-const usage = 'Usage: ashlr fleet bus-follow --after <nonnegative-safe-cursor> --duration-ms <1..3600000> [--id <id>] [--in-reply-to <id>] [--to <agent-or-topic>] [--with <agent-or-label>] [--channel <name>] [--group-topic <topic>] [--job <id>] [--from <agent-or-label>] [--exclude-from <agent-or-label>] [--priority P0..P3] [--kind <task|result|review|status|question>] [--topic <name|ns.*>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--thread <t>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--interval-ms <100..60000>] [--root <absolute>] --json';
+const usage = 'Usage: ashlr fleet bus-follow --after <nonnegative-safe-cursor> --duration-ms <1..3600000> [--id <id>] [--in-reply-to <id>] [--until-reply] [--to <agent-or-topic>] [--with <agent-or-label>] [--channel <name>] [--group-topic <topic>] [--job <id>] [--from <agent-or-label>] [--exclude-from <agent-or-label>] [--priority P0..P3] [--kind <task|result|review|status|question>] [--topic <name|ns.*>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--thread <t>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--interval-ms <100..60000>] [--root <absolute>] --json';
 
 interface Dependencies {
   /** Receives one scrubbed JSON line per record; resolves when the line is accepted. */
@@ -80,6 +80,11 @@ export async function cmdFleetBusFollow(args: string[], deps: Dependencies = {})
       '--id and --in-reply-to keep only the exact envelope id or bodies replying to it, and --kind and ' +
       '--topic narrow on the protocol-v1 body fields — the same filters comms bus read|watch and ' +
       'fleet_bus_inbox apply to this store; ' +
+      '--until-reply requires --in-reply-to and ends the stream \'replied\' on the first page that ' +
+      'emits a match — the bounded wait-for-reply comms bus watch --until-reply provides, so an agent ' +
+      'holding the stream open for one answer stops on it instead of riding the full --duration-ms; ' +
+      'the deadline still bounds a reply that never comes (\'expired\'), and both terminal states emit ' +
+      'the final resume checkpoint — exit 0 on \'replied\', 1 when the window closes without one; ' +
       '--body-kind keeps only envelopes whose body carries that exact kind discriminator — the v2 kind ' +
       'field, a protocol-v1 protocol.kind or a type/schema notice key, matched exactly like the ' +
       'agents bus inbox --body-kind and phm messages --body-kind reads apply, so a body carrying no ' +
@@ -94,9 +99,10 @@ export async function cmdFleetBusFollow(args: string[], deps: Dependencies = {})
     return 0;
   }
   const values: Record<string, string> = {};
-  let json = false;
+  let json = false, untilReply = false;
   for (let i = 0; i < args.length; i++) {
     if (args[i] === '--json' && !json) { json = true; continue; }
+    if (args[i] === '--until-reply' && !untilReply) { untilReply = true; continue; }
     const match = /^(--after|--duration-ms|--id|--in-reply-to|--to|--with|--channel|--group-topic|--job|--from|--exclude-from|--priority|--kind|--topic|--body-kind|--result|--thread|--since|--before|--contains|--interval-ms|--root)(?:=(.*))?$/.exec(args[i]!);
     if (!match || Object.hasOwn(values, match[1]!)) return invalid();
     const value = match[2] ?? args[++i];
@@ -122,7 +128,7 @@ export async function cmdFleetBusFollow(args: string[], deps: Dependencies = {})
     kind: values['--kind'] as BusFollowRequest['kind'], topic: values['--topic'], bodyKind: values['--body-kind'],
     result: values['--result'] as BusFollowRequest['result'],
     thread: values['--thread'], since: since ?? undefined, before: before ?? undefined, contains: values['--contains'],
-    id: values['--id'], inReplyTo: values['--in-reply-to'], root: values['--root'],
+    id: values['--id'], inReplyTo: values['--in-reply-to'], untilReply: untilReply || undefined, root: values['--root'],
   };
   if (!json || !validBusFollowRequest(request)) return invalid();
   const controller = new AbortController(), stop = (): void => controller.abort();
@@ -137,7 +143,13 @@ export async function cmdFleetBusFollow(args: string[], deps: Dependencies = {})
     const result = await followBusStream(request, {
       emit, list: deps.list, signal: controller.signal, now: deps.now, clock: deps.clock,
     });
-    return result.status === 'expired' || result.status === 'cancelled' ? 0 : result.status === 'invalid' ? 2 : 1;
+    // --until-reply is the bounded wait-for-reply: 'replied' is the awaited
+    // answer landing (exit 0), while 'expired' or a signal closing the
+    // window without one is the wait failing (exit 1) — the same exit split
+    // comms bus watch --until-reply applies. An unflagged follow keeps its
+    // own expired/cancelled exit 0.
+    const clean = result.status === 'expired' || result.status === 'cancelled';
+    return result.status === 'replied' || (clean && untilReply !== true) ? 0 : result.status === 'invalid' ? 2 : 1;
   } finally {
     deps.signal?.removeEventListener('abort', stop);
     process.off('SIGINT', stop); process.off('SIGTERM', stop);
