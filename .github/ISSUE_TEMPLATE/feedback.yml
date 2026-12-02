@@ -1,0 +1,39 @@
+name: Feedback
+description: Tell us what works, what is confusing, or what you wish Phantom did
+title: "[Feedback]: "
+labels: ["feedback", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please remove secrets, tokens, personal paths and other private details.
+        Report vulnerabilities privately using the instructions in [SECURITY.md](https://github.com/ashlrai/phantom/blob/master/SECURITY.md), not in this public form.
+  - type: textarea
+    id: feedback
+    attributes:
+      label: Your feedback
+      description: Describe what happened, what you expected, or what you want to do.
+    validations:
+      required: true
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Kind
+      options:
+        - Something is hard or confusing
+        - Missing feature
+        - Works well
+        - Documentation
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: agent
+    attributes:
+      label: Coding agent you use (optional)
+      description: Any hosted or local coding agent, CLI, or model.
+  - type: input
+    id: version
+    attributes:
+      label: Phantom version (optional)
+      description: Output of `phm --version`
