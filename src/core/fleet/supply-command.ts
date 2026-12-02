@@ -203,6 +203,17 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
       // starter curation ('good first issue', 'help wanted') is what the
       // contributor weighs when picking work, so it stays visible on the item.
       if (item.labels !== undefined && item.labels.length > 0) console.log(`  labels: ${item.labels.join(', ')}`);
+      // The activity triple prints under the labels: filed-at, last-touched
+      // and comment count are the freshness signal that separates live work
+      // from an issue untouched since it was filed — real tracker data the
+      // scan already read, printed only for the fields that validated.
+      if (item.createdAt !== undefined || item.updatedAt !== undefined || item.commentCount !== undefined) {
+        const parts: string[] = [];
+        if (item.createdAt !== undefined) parts.push(`opened ${item.createdAt.slice(0, 10)}`);
+        if (item.updatedAt !== undefined) parts.push(`last activity ${item.updatedAt.slice(0, 10)}`);
+        if (item.commentCount !== undefined) parts.push(`${item.commentCount} comment${item.commentCount === 1 ? '' : 's'}`);
+        console.log(`  ${parts.join(', ')}`);
+      }
       // The scan's instruction rides the item verbatim — the "Fixes #N"
       // closing reference a merged pull request needs — printed before the
       // in-flight caveat so the mark still closes the item block.

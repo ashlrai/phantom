@@ -446,6 +446,26 @@ describe('fleet supply work', () => {
         guidance: 'Reference "Fixes #9" in the PR body so the issue closes on merge. See docs/CONTRIBUTE-WITH-AN-AGENT.md for the contribution flow.',
       }]);
     });
+
+    it('carries the issue row\'s activity triple onto the candidate, dropping malformed values field-by-field', async () => {
+      const issues = await readIssues({
+        fetchImpl: (async () => jsonResponse(page([
+          { ...starterIssue(7), created_at: '2026-11-24T10:00:00Z', updated_at: '2026-11-30T12:34:56Z', comments: 3 },
+          // Each malformed value drops only its own field: 'not a date' and
+          // the zone-less '2026-12-01' fail the ISO wire shape, -1 is not a
+          // count, and a missing row carries nothing at all.
+          { ...starterIssue(8), created_at: 'not a date', updated_at: '2026-12-01', comments: -1 },
+          { ...starterIssue(9), comments: 1.5 },
+        ]))) as unknown as typeof fetch,
+      });
+      expect(issues[0]).toMatchObject({
+        createdAt: '2026-11-24T10:00:00Z', updatedAt: '2026-11-30T12:34:56Z', commentCount: 3,
+      });
+      for (const field of ['createdAt', 'updatedAt', 'commentCount']) {
+        expect(issues[1]).not.toHaveProperty(field);
+        expect(issues[2]).not.toHaveProperty(field);
+      }
+    });
   });
 
   describe('readOpenPrIssueRefs', () => {
@@ -718,7 +738,7 @@ describe('fleet supply work', () => {
       return { code, report: JSON.parse(out[0]!) as {
         schema: string; guide: string; requested: number; emitted: number; gap: number;
         sources: Record<string, { status: string; count: number | null; fix?: string }>;
-        items: { kind: string; ref: string; title: string; url?: string; guidance?: string; labels?: string[] }[];
+        items: { kind: string; ref: string; title: string; url?: string; guidance?: string; labels?: string[]; createdAt?: string; updatedAt?: string; commentCount?: number }[];
         inFlight: { issue: number; prs: number[] }[];
         mergedRefs: { issue: number; prs: number[]; truncated?: boolean }[];
         mergedRefsUnknown: number[];
@@ -831,6 +851,38 @@ describe('fleet supply work', () => {
         const text = out.join('\n');
         expect(text).toContain('labels: bug, good first issue, help wanted');
         expect(text.match(/labels: /g)).toHaveLength(1);
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
+    it('carries the issue activity triple into JSON items and prints it in text', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      try {
+        // The freshness signal an open-issue listing otherwise hides: when
+        // the issue was filed, when it was last touched and how many comments
+        // it carries — real tracker fields the scan already reads.
+        const deps = {
+          ...contributorDeps(root),
+          readIssues: async () => [{
+            title: 'Activity issue', source: 'GitHub issue #9003', dataClass: 'public' as const,
+            createdAt: '2026-11-24T10:00:00Z', updatedAt: '2026-11-30T12:00:00Z', commentCount: 2,
+            guidance: 'Reference "Fixes #9003" in the PR body so the issue closes on merge. See docs/CONTRIBUTE-WITH-AN-AGENT.md for the contribution flow.',
+          }],
+        };
+        const { code, report } = await runContributor(['--contributor', '--json'], deps);
+        expect(code).toBe(0);
+        expect(report.items[0]).toMatchObject({
+          kind: 'issue', ref: 'GitHub issue #9003',
+          createdAt: '2026-11-24T10:00:00Z', updatedAt: '2026-11-30T12:00:00Z', commentCount: 2,
+        });
+        // Checkout-local items carry no tracker activity.
+        expect(report.items.find(i => i.kind === 'roadmap')).not.toHaveProperty('createdAt');
+        const out: string[] = [];
+        vi.spyOn(console, 'log').mockImplementation((s: string) => { out.push(s); });
+        expect(await cmdFleetSupplyWork(['--contributor'], deps)).toBe(0);
+        const text = out.join('\n');
+        expect(text).toContain('opened 2026-11-24, last activity 2026-11-30, 2 comments');
+        // Only the issue item prints the line — roadmap and todo items have none.
+        expect(text.match(/last activity/g)).toHaveLength(1);
       } finally { rmSync(root, { recursive: true, force: true }); }
     });
 
@@ -1257,6 +1309,34 @@ describe('fleet supply work', () => {
       // Control characters never reach the printed ref or title.
       const dirty = supplyContributorItems([{ title: 'Bad\u0007title', source: 'src/dirty.ts:9\u0007' }], 5);
       expect(dirty[0]).toEqual({ kind: 'todo', ref: 'src/dirty.ts:9', title: 'Bad title' });
+    });
+
+    it('supplyContributorItems emits the activity triple on issue items only, re-validated at emit', () => {
+      const items = supplyContributorItems([
+        {
+          title: 'Fresh issue', source: 'GitHub issue #50',
+          createdAt: '2026-12-01T00:00:00Z', updatedAt: '2026-12-02T00:00:00Z', commentCount: 4,
+        },
+        // Checkout-local work never carries tracker activity — even a
+        // hand-built candidate smuggling the fields in emits none.
+        { title: 'Roadmap work', source: 'ROADMAP.md:2', createdAt: '2026-12-01T00:00:00Z', commentCount: 9 },
+        // A malformed value fails validation field-by-field at emit time too:
+        // prose is not a timestamp, an impossible date does not parse, and a
+        // negative count is not a count.
+        {
+          title: 'Bad activity', source: 'GitHub issue #51',
+          createdAt: 'yesterday', updatedAt: '2026-13-99T99:99:99Z', commentCount: -2,
+        },
+      ], 10);
+      expect(items[0]).toMatchObject({
+        kind: 'issue', ref: 'GitHub issue #50',
+        createdAt: '2026-12-01T00:00:00Z', updatedAt: '2026-12-02T00:00:00Z', commentCount: 4,
+      });
+      expect(items[1]).not.toHaveProperty('createdAt');
+      expect(items[1]).not.toHaveProperty('commentCount');
+      for (const field of ['createdAt', 'updatedAt', 'commentCount']) {
+        expect(items[2]).not.toHaveProperty(field);
+      }
     });
 
     it('supplyContributorItems lists good-first-issue items first, stable within each group and bounded after ranking', () => {

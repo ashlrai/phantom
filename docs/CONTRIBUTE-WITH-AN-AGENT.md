@@ -83,6 +83,10 @@ output clean, since `npm run` prints its own banner ahead of it). `--json`
 prints the same list typed for an agent. Items an issue carries the
 `good first issue` label on list first — the maintainer's mark for small,
 well-scoped starter work — with every other item behind them in scan order.
+Each issue item also carries its tracker activity — when it was opened,
+when it was last touched and how many comments it has — so a fresh,
+discussed issue reads differently from one untouched since it was filed;
+check that signal before investing in older-looking items.
 An item an open
 pull request already closes (`Fixes #N`-style reference) is marked
 `in flight` with the claiming PRs, so claimed work does not read as

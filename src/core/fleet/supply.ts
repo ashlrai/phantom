@@ -39,6 +39,20 @@ export interface SupplyCandidate {
    * read it.
    */
   labels?: string[];
+  /**
+   * The issue's tracker activity triple — when it was filed (`created_at`),
+   * when it was last touched (`updated_at`, which every comment, label and
+   * cross-reference bumps) and how many comments it carries (`comments`).
+   * Only the issue scan sets them, straight off the row the search already
+   * returned; the contributor item surfaces them so an outside contributor
+   * can weigh a fresh, discussed issue against one untouched since it was
+   * filed — the staleness signal an open-issue listing otherwise hides.
+   * Absent stays absent: a malformed timestamp or count is dropped, never
+   * guessed, and checkout-local sources carry none.
+   */
+  createdAt?: string;
+  updatedAt?: string;
+  commentCount?: number;
 }
 export type SupplySource = {
   status: 'ok' | 'unknown';
@@ -213,6 +227,56 @@ function issueLabelNames(issue: unknown): string[] {
   return [...names].sort();
 }
 
+/** GitHub's ISO-8601 timestamp shape (`2026-12-02T03:01:14Z`). Date.parse
+ *  alone accepts prose dates, so the wire shape is checked before parsing —
+ *  a value that is not this shape is not a tracker timestamp. */
+const ACTIVITY_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})$/;
+function activityTimestamp(value: unknown): string | undefined {
+  return typeof value === 'string' && ACTIVITY_TIMESTAMP.test(value) && !Number.isNaN(Date.parse(value)) ? value : undefined;
+}
+/** A tracker counter is a non-negative safe integer; anything else is not a count. */
+function activityCount(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+}
+
+/** The freshness triple an issue item carries — filed-at, last-touched and
+ *  comment count — with each field present only when it passed validation. */
+interface SupplyActivity {
+  createdAt?: string;
+  updatedAt?: string;
+  commentCount?: number;
+}
+
+/** The issue row's activity triple, read off the same untrusted search item
+ *  isSupplyIssue matched on. Only fields that pass their checks come back;
+ *  a malformed timestamp or count is dropped, never emitted raw. */
+function issueActivity(issue: unknown): SupplyActivity {
+  if (issue === null || typeof issue !== 'object' || Array.isArray(issue)) return {};
+  const row = issue as Record<string, unknown>;
+  const createdAt = activityTimestamp(row['created_at']);
+  const updatedAt = activityTimestamp(row['updated_at']);
+  const comments = activityCount(row['comments']);
+  return {
+    ...(createdAt === undefined ? {} : { createdAt }),
+    ...(updatedAt === undefined ? {} : { updatedAt }),
+    ...(comments === undefined ? {} : { commentCount: comments }),
+  };
+}
+
+/** The candidate's activity triple re-validated for the emitted item:
+ *  SupplyCandidate is an internal contract, but a hand-built candidate can
+ *  still carry a malformed value — the item emits only what passes. */
+function candidateActivity(candidate: SupplyCandidate): SupplyActivity {
+  const createdAt = activityTimestamp(candidate.createdAt);
+  const updatedAt = activityTimestamp(candidate.updatedAt);
+  const comments = activityCount(candidate.commentCount);
+  return {
+    ...(createdAt === undefined ? {} : { createdAt }),
+    ...(updatedAt === undefined ? {} : { updatedAt }),
+    ...(comments === undefined ? {} : { commentCount: comments }),
+  };
+}
+
 /** The public tracker every supply scan reads; issue and pull URLs share it. */
 export const ISSUES_REPO = 'ashlrai/phantom';
 // The issue-search endpoint, not /repos/.../issues: that listing mixes pull
@@ -252,6 +316,15 @@ export interface SupplyContributorItem {
    * 'help wanted', 'agent-ready') stays visible to the contributor picking
    * work. Absent when the source attached none. */
   labels?: string[];
+  /** Issue items only: the issue's tracker activity — `createdAt` when it was
+   * filed, `updatedAt` when it was last touched (every comment, label and
+   * cross-reference bumps it) and `commentCount` how many comments it
+   * carries — so the contributor can weigh a fresh, discussed issue against
+   * one untouched since it was filed. Absent when the scan attached none or
+   * a value failed validation; checkout-local items never carry them. */
+  createdAt?: string;
+  updatedAt?: string;
+  commentCount?: number;
 }
 
 /** readIssues' source spelling; the captured number builds the issue URL. */
@@ -331,6 +404,9 @@ export function supplyContributorItems(candidates: SupplyCandidate[], n: number)
       ...(issue ? { url: `https://github.com/${ISSUES_REPO}/issues/${issue[1]}` } : {}),
       ...(guidance ? { guidance } : {}),
       ...(labels.length > 0 ? { labels } : {}),
+      // The activity triple is tracker metadata — issue items only, like the
+      // URL; checkout-local candidates carry none and emit none.
+      ...(issue ? candidateActivity(candidate) : {}),
     });
   }
   const starter = items.filter(isGoodFirstIssueItem);
@@ -412,6 +488,10 @@ export async function readIssues(deps: SupplyIssueScanDeps = {}): Promise<Supply
           // item can show the maintainer-applied curation the admission
           // check matched on; absent when the issue carries none.
           ...(labels.length > 0 ? { labels } : {}),
+          // The row's activity triple rides the same way: filed-at,
+          // last-touched and comment count, each only when it validated —
+          // the freshness signal the contributor item surfaces.
+          ...issueActivity(issue),
           // The worker that lands this work must name the issue in its pull
           // request — the same "Fixes #N" convention the improve loop's issue
           // prompts already use — or the merge leaves the issue open and the
