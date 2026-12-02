@@ -3,9 +3,9 @@
  *
  * Read-only analytics (RQ-SWE3-EVALFLEET-1): folds the metrics jobs ledger,
  * an optional gh-shaped merged-PR export and the signed post-merge
- * observation ledger into per-lane/tier revert, follow-up, CI-correlation
- * and time-to-merge rates. Never merges, routes, requeues or releases
- * credit; unknown evidence is reported, never guessed.
+ * observation ledger into per-lane/tier/model revert, follow-up,
+ * CI-correlation and time-to-merge rates. Never merges, routes, requeues
+ * or releases credit; unknown evidence is reported, never guessed.
  */
 import { open } from 'node:fs/promises';
 import { homedir } from 'node:os';
@@ -28,7 +28,7 @@ const usage = `Usage: phm fleet eval-report [--jobs <file>] [--prs <file>]... [-
 Read-only weekly "fleet IQ" report: scores every merged PR for post-merge
 durability (reverted / regressed / followed-up / stable / pending /
 unobserved) and rolls revert, follow-up, CI-correlation and time-to-merge
-rates up by lane, tier, lane+tier and repo. A Community seats section folds
+rates up by lane, tier, lane+tier, repo and model. A Community seats section folds
 the outside-PR outcome journal — merged non-fleet PRs per recorded agent
 convention — as advisory context; outside PRs never enter the fleet cohort.
 
