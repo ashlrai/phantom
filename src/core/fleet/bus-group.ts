@@ -203,8 +203,17 @@ export interface GroupChannelPresenceTopic {
  * `groupPresence` reports — so a consumer can tell how fresh the fold is.
  * An unreadable store answers `unavailable`, a bad room, topic or clock
  * `invalid`; callers must handle failures.
+ *
+ * `memberMatch` narrows the snapshot to the member labels it keeps — the
+ * predicate every other bus read's sender filter supplies, applied to each
+ * topic's online-member list. A topic left with no matching member drops
+ * out entirely rather than reporting an empty `members` list, which would
+ * read as "nobody is online here" while unfiltered members may still be —
+ * the same "filtered rows never masquerade as the whole" rule every other
+ * read keeps. Absent, every online member lists.
  */
-export function groupChannelPresence(room: string, topic: string | undefined, options: BusInboxOptions = {}) {
+export function groupChannelPresence(room: string, topic: string | undefined, options: BusInboxOptions = {},
+  memberMatch?: (member: string) => boolean) {
   if (!NAME.test(room)) return { status: 'invalid' as const };
   let exact: string | undefined;
   if (topic !== undefined) {
@@ -234,6 +243,7 @@ export function groupChannelPresence(room: string, topic: string | undefined, op
   const byTopic = new Map<string, GroupChannelPresenceMember[]>();
   for (const observation of observations.values()) {
     if (observation.state !== 'online') continue;
+    if (memberMatch !== undefined && !memberMatch(observation.member)) continue;
     const members = byTopic.get(observation.topic) ?? [];
     members.push({ member: observation.member, receivedAt: observation.receivedAt });
     byTopic.set(observation.topic, members);

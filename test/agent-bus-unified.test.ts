@@ -455,6 +455,60 @@ describe('channel presence', () => {
     writeFileSync(join(options.root!, 'agent-identities', 'registry.json'), '{broken');
     expect(readAgentChannelPresence('release', {}, options).status).toBe('unavailable');
   });
+
+  it('narrows the snapshot to the labels one member ref resolves to', async () => {
+    const options = setup();
+    register(options, 'atlas', 'nova', 'orion');
+    createAgentChannel({ name: 'release', createdBy: 'atlas', members: ['nova', 'orion'] }, options);
+    await postChannelHeartbeat({ from: 'atlas', channel: 'release', state: 'online', id: 'hb-1' }, options);
+    await postChannelHeartbeat({ from: 'nova', channel: 'release', topic: 'deploy', state: 'online', id: 'hb-2' }, options);
+    await postChannelHeartbeat({ from: 'orion', channel: 'release', topic: 'deploy', state: 'online', id: 'hb-3' }, options);
+    // A legacy comms-bus heartbeat on the same room folds in under its raw label.
+    expect(publishGroupPresence({ room: 'release', topic: 'deploy', id: 'hb-4', member: 'codex', state: 'online' }, options).status)
+      .toBe('posted');
+
+    // A registered ref resolves through the identity labels: `nova` matches
+    // the `agent:nova` heartbeat label on deploy, and general — where only
+    // atlas is online — drops out rather than reporting an empty roster.
+    const nova = readAgentChannelPresence('release', { member: 'nova' }, options);
+    expect(nova).toEqual({ status: 'ok', channel: 'release', asOf: expect.any(String), skipped: 0, topics: [
+      { topic: 'deploy', members: [
+        { member: 'agent:nova', receivedAt: expect.any(Number), memberAgent: 'nova' },
+      ] },
+    ] });
+    // The agent:<handle> address spelling matches the same identity.
+    const addressed = readAgentChannelPresence('release', { member: 'agent:orion' }, options);
+    expect(addressed.status).toBe('ok');
+    if (addressed.status !== 'ok') throw new Error('unreadable');
+    expect(addressed.topics).toEqual([
+      { topic: 'deploy', members: [
+        { member: 'agent:orion', receivedAt: expect.any(Number), memberAgent: 'orion' },
+      ] },
+    ]);
+    // An unregistered ref keeps exact-label matching: `codex` names no
+    // identity, so only the raw `codex` heartbeat label matches — never a
+    // widened identity guess.
+    const codex = readAgentChannelPresence('release', { member: 'codex' }, options);
+    expect(codex.status).toBe('ok');
+    if (codex.status !== 'ok') throw new Error('unreadable');
+    expect(codex.topics).toEqual([
+      { topic: 'deploy', members: [
+        { member: 'codex', receivedAt: expect.any(Number), memberAgent: null },
+      ] },
+    ]);
+    // A ref nothing carries is an honest empty snapshot — the same
+    // filtered-read verdict every other bus surface reports.
+    expect(readAgentChannelPresence('release', { member: 'ghost' }, options))
+      .toEqual({ status: 'ok', channel: 'release', asOf: expect.any(String), skipped: 0, topics: [] });
+    // The member narrow composes with --topic: nova on deploy lists, on
+    // general answers empty.
+    const scoped = readAgentChannelPresence('release', { topic: 'general', member: 'nova' }, options);
+    expect(scoped).toEqual({ status: 'ok', channel: 'release', asOf: expect.any(String), skipped: 0, topics: [] });
+    // Bad member filters are usage errors, never a silently widened read.
+    expect(readAgentChannelPresence('release', { member: '' }, options)).toMatchObject({ status: 'invalid' });
+    expect(readAgentChannelPresence('release', { member: 42 as never }, options)).toMatchObject({ status: 'invalid' });
+    expect(readAgentChannelPresence('release', { member: 'x'.repeat(129) }, options)).toMatchObject({ status: 'invalid' });
+  });
 });
 
 describe('busPageResumeCursor', () => {

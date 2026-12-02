@@ -258,6 +258,37 @@ describe('group bus', () => {
     expect(groupChannelPresence('../team', undefined, { root })).toEqual({ status: 'invalid' });
     expect(groupChannelPresence('team', 'bad topic', { root })).toEqual({ status: 'invalid' });
   });
+  it('narrows the whole-room presence fold to the member labels a predicate keeps', () => {
+    const root = setup();
+    const presence = (id: string, member: string, state: 'online' | 'offline', at: number, topic = 'work') =>
+      publishGroupPresence({ id, room: 'team', topic, member, state }, { root, now: () => at });
+    expect(presence('1', 'devin', 'online', 100).status).toBe('posted');
+    expect(presence('2', 'codex', 'online', 101, 'deploy').status).toBe('posted');
+    expect(presence('3', 'claude', 'online', 102).status).toBe('posted');
+    // devin is online on work only; the member filter keeps its row there and
+    // drops deploy — a topic with no matching member never reports an empty
+    // roster that would read as "nobody is online here".
+    const devin = groupChannelPresence('team', undefined, { root, now: () => 103 }, member => member === 'devin');
+    expect(devin).toEqual({ status: 'ok', asOf: new Date(103).toISOString(), skipped: 0, topics: [
+      { topic: 'work', members: [{ member: 'devin', receivedAt: 100 }] },
+    ] });
+    // A predicate nothing satisfies is an honest empty snapshot, not a
+    // failure — the same "filtered rows never masquerade as the whole" rule.
+    expect(groupChannelPresence('team', undefined, { root, now: () => 103 }, () => false))
+      .toEqual({ status: 'ok', asOf: new Date(103).toISOString(), skipped: 0, topics: [] });
+    // The filter composes with the one-topic narrow: devin never heartbeated
+    // on deploy, so the pair answers an honest empty list.
+    expect(groupChannelPresence('team', 'deploy', { root, now: () => 103 }, member => member === 'devin'))
+      .toEqual({ status: 'ok', asOf: new Date(103).toISOString(), skipped: 0, topics: [] });
+    // A member online on two topics lists under both — the filter narrows
+    // members, never topics the member did not heartbeat.
+    expect(presence('4', 'devin', 'online', 104, 'deploy').status).toBe('posted');
+    const both = groupChannelPresence('team', undefined, { root, now: () => 105 }, member => member === 'devin');
+    expect(both).toEqual({ status: 'ok', asOf: new Date(105).toISOString(), skipped: 0, topics: [
+      { topic: 'deploy', members: [{ member: 'devin', receivedAt: 104 }] },
+      { topic: 'work', members: [{ member: 'devin', receivedAt: 100 }] },
+    ] });
+  });
   it('keeps (topic, member) pairs distinct when their labels could concatenate', () => {
     const root = setup();
     const presence = (id: string, member: string, state: 'online' | 'offline', at: number, topic: string) =>
