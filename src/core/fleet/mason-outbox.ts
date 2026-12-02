@@ -38,9 +38,50 @@ export interface LeaderRepliesV1 {
   replies: LeaderReply[];
   /** Dated plan-log replies only, newest first, with the stable ids `replies sync` posts under. */
   entries: OutboxEntry[];
+  /** Present only when a --contains/--since/--before filter narrowed the
+   * read: per projection, the filtered total the observed window produced
+   * before the limit slice (`matched`) and the rows the slice left out
+   * (`omitted`). A filtered read never passes a truncated slice off as the
+   * whole match set. */
+  filtered?: {
+    replies: { matched: number; omitted: number };
+    entries: { matched: number; omitted: number };
+  };
 }
 
 export const LEADER_REPLY_MAX_CHARS = 1200;
+/** Longest `--contains` needle `phm leader replies` accepts; the same bound
+ * every bus read's text filter uses. */
+export const LEADER_REPLIES_CONTAINS_MAX = 512;
+
+/**
+ * `--contains` validation for `phm leader replies`, the same rule every bus
+ * read's text filter applies: bounded non-blank free text, matched as a
+ * case-insensitive substring with whitespace collapsed on both sides.
+ * Answers the normalized needle, undefined when the filter is absent, and
+ * the null sentinel on invalid input.
+ */
+export function leaderRepliesContains(value: unknown): string | null | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string' || value.trim() === '' || value.length > LEADER_REPLIES_CONTAINS_MAX) return null;
+  return value.toLowerCase().replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * The validated filter `readLeaderReplies` applies to both projections.
+ * `contains` is the normalized needle from `leaderRepliesContains`;
+ * `sinceMs`/`beforeMs` bound each reply's recorded time as the same
+ * [since, before) window every bus read applies — since inclusive, before
+ * exclusive. A reply whose time cannot be read (`at` 'unknown' or empty)
+ * can never be proven inside a bounded window, so a time bound always drops
+ * it; under `--contains` alone it still matches on its text.
+ */
+export interface LeaderRepliesFilter {
+  contains?: string;
+  sinceMs?: number;
+  beforeMs?: number;
+}
+
 /** The plan log is large and grows; the replies reader looks at its end only. */
 export const LEADER_REPLIES_TAIL_BYTES = 200 * 1024;
 const MAX_READ_BYTES = 256 * 1024;
@@ -324,13 +365,40 @@ export function parseLeaderReplies(markdown: string, limit = 10, source: LeaderR
   return newestReplies(rankReplies(source === 'outbox' ? parseOutbox(markdown, Number.MAX_SAFE_INTEGER) : parsePlanLog(markdown), source), limit);
 }
 
+/** The `--contains` text rule every bus read shares, applied to the reply's
+ * own displayed text: case-insensitive substring, whitespace collapsed on
+ * both sides, `needle` already normalized by `leaderRepliesContains`. */
+function replyContainsMatch(text: string, needle: string): boolean {
+  return text.toLowerCase().replace(/\s+/g, ' ').includes(needle);
+}
+
+/** The [since, before) window on a reply's recorded `at`: no bound keeps
+ * every reply; a bound keeps only a readable time strictly inside it — an
+ * unparseable or absent time is unknown, never assumed inside. */
+function replyWindowMatch(at: string, filter: LeaderRepliesFilter): boolean {
+  if (filter.sinceMs === undefined && filter.beforeMs === undefined) return true;
+  const time = replyTime(at);
+  return Number.isFinite(time) &&
+    (filter.sinceMs === undefined || time >= filter.sinceMs) &&
+    (filter.beforeMs === undefined || time < filter.beforeMs);
+}
+
 /**
  * What the leader last told Mason: the end of the plan log plus, unless one
  * file was named, the MASON-OUTBOX beside it. Read only; nothing is sent.
+ * `filter` narrows both projections before the limit slice — `contains` on
+ * each list's own displayed text (the capped reply line for `replies`, the
+ * stored entry body for `entries`), the time bounds on each reply's recorded
+ * `at` — and the read then reports the honest `filtered` matched/omitted
+ * pair per projection, so a capped filtered read never passes a slice off
+ * as the whole match set.
  */
-export async function readLeaderReplies(opts: { limit?: number; file?: string; planLog?: string } = {}): Promise<LeaderRepliesV1> {
+export async function readLeaderReplies(opts: { limit?: number; file?: string; planLog?: string; filter?: LeaderRepliesFilter } = {}): Promise<LeaderRepliesV1> {
   const path = planLogPath(opts.file, opts.planLog);
   const limit = opts.limit ?? 10;
+  const filter = opts.filter;
+  const narrowed = filter !== undefined &&
+    (filter.contains !== undefined || filter.sinceMs !== undefined || filter.beforeMs !== undefined);
   const ranked: RankedReply[] = [];
   let windowed = false;
   if (!opts.file) {
@@ -342,16 +410,47 @@ export async function readLeaderReplies(opts: { limit?: number; file?: string; p
     } catch { /* optional */ }
   }
   let state: Pick<LeaderRepliesV1, 'sourceState' | 'reason'> = { sourceState: 'healthy' };
-  let entries: OutboxEntry[] = [];
+  let parsed: OutboxEntry[] = [];
   try {
     const tail = await readTail(path, LEADER_REPLIES_TAIL_BYTES);
     if (tail.truncated) windowed = true;
-    const parsed = parsePlanLog(tail.text);
+    parsed = parsePlanLog(tail.text);
     // After the outbox, so the plan log's copy wins a tie.
     ranked.push(...rankReplies(parsed, 'plan-log'));
-    entries = datedPlanReplies(parsed, limit).reverse();
   } catch (error) {
     state = planLogFailure(error, path);
   }
-  return { schema: 'leader.replies.v1', version: 1, ...state, ...(windowed ? { windowed: true as const } : {}), replies: newestReplies(ranked, limit), entries };
+  let replies: LeaderReply[];
+  let entries: OutboxEntry[];
+  let filtered: LeaderRepliesV1['filtered'];
+  if (!narrowed) {
+    replies = newestReplies(ranked, limit);
+    entries = datedPlanReplies(parsed, limit).reverse();
+  } else {
+    const f = filter!;
+    // The time bound runs before reply dedupe so an out-of-window newer copy
+    // cannot suppress an in-window older one; --contains then matches the
+    // exact capped text `replies` displays, so a match is always visible in
+    // the row it selects.
+    const replyPool = (f.sinceMs === undefined && f.beforeMs === undefined)
+      ? ranked
+      : ranked.filter(reply => replyWindowMatch(reply.at, f));
+    const deduped = newestReplies(replyPool, Number.MAX_SAFE_INTEGER);
+    const replyMatches = f.contains === undefined
+      ? deduped
+      : deduped.filter(reply => replyContainsMatch(reply.text, f.contains!));
+    replies = limit > 0 ? replyMatches.slice(0, Math.floor(limit)) : [];
+    // `entries` is dated-only and dedupes per date, so filtering the parsed
+    // rows first cannot hide a match the way reply dedupe could.
+    const entryPool = parsed.filter(entry =>
+      (f.contains === undefined || replyContainsMatch(entry.text, f.contains)) && replyWindowMatch(entry.at, f));
+    const dated = datedPlanReplies(entryPool, Number.MAX_SAFE_INTEGER);
+    entries = (limit > 0 ? dated.slice(-Math.floor(limit)) : []).reverse();
+    filtered = {
+      replies: { matched: replyMatches.length, omitted: replyMatches.length - replies.length },
+      entries: { matched: dated.length, omitted: dated.length - entries.length },
+    };
+  }
+  return { schema: 'leader.replies.v1', version: 1, ...state, ...(windowed ? { windowed: true as const } : {}),
+    replies, entries, ...(filtered === undefined ? {} : { filtered }) };
 }

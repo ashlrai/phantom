@@ -617,7 +617,12 @@ A reply in both the outbox and the PLAN-LOG shows once, and an entry with no rea
 keeps `at: null` ("time unknown") and sorts last.
 These journals are read only. `--follow` still streams the in-process Leader
 conversation. For dated PLAN-LOG replies alone, newest first, use
-`phm leader replies --json --limit 20`. Readers check the last 256 KiB of each
+`phm leader replies --json --limit 20`; add `--contains <text>` to keep only
+replies whose text carries the needle, or `--since`/`--before` to keep the
+`[since, before)` window on each reply's recorded time (a reply with no
+readable time never matches a bounded window), and the JSON report then
+carries `filtered` with `matched`/`omitted` per projection. Readers check the
+last 256 KiB of each
 journal; older entries may be omitted. The read says so itself: `windowed`
 names each journal whose tail bound cut older entries (absent when every
 journal fit the window — an unreadable journal's truncation state stays
