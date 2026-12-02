@@ -25,8 +25,9 @@ queue consumer
 and result contract are defined in [CONTRACT.md](../../CONTRACT.md#bounded-peer-work-dispatch-rq-agentnet-dispatch-1).
 The service derives sender, ID, origin and hops.
 The existing bus stores `{kind: "peer.message", peer: {fromAgent, toAgent|channel,
-kind, text, refs, threadId, origin, hopCount}}`, addressed to the callsign or mapped
-channel topic. `peers read` checks private admission digests: raw bus labels,
+kind, text, refs, threadId, origin, hopCount, replyTo?}}`, addressed to the callsign or mapped
+channel topic — `replyTo` is the validated parent envelope id a `replyTo` request
+cited, absent on thread roots. `peers read` checks private admission digests: raw bus labels,
 Slack notes and A2A opt-in metadata cannot authenticate a peer. Claims stay in
 the existing coordination table; replies must carry the preceding message's ID.
 `work.result` replies bypass that ledger, so the read also admits an envelope
@@ -54,7 +55,8 @@ accepts the optional filters `--from`, `--exclude-from`, `--to`, `--with`,
 `--since`,
 `--before`, `--contains`, `--id`, `--kind`, `--body-kind`, `--priority`,
 `--peer-kind`, `--thread` (the
-same flag `send` uses to stamp a thread), `--job` and `--result`; they parse
+same flag `send` uses to stamp a thread), `--reply-to` (the same flag `send`
+uses to stamp the parent citation), `--job` and `--result`; they parse
 through `parsePeerInboxFilters` — the same printable-label bound, `parseSince`
 time grammar, `busReadContains` needle, `BUS_PRIORITIES` band and
 `WORK_RESULT_OUTCOMES` enum every
@@ -71,7 +73,9 @@ is the shared bus reads' spelling of the same filter and the two flags must
 agree when both appear — `priority` the exact P0..P3 envelope band,
 `peerKind`
 the inner kind of a `peer.message` body only, `thread` the `peer.message`
-payload's `threadId` or a note/context body's `thread`, `job` the shared
+payload's `threadId` or a note/context body's `thread`, `replyTo` the
+`peer.message` payload's own `replyTo` parent citation — the exact
+own-field match that answers "who replied to envelope X" — `job` the shared
 `busBodyJobMatch` citation and `result` the `work.result` outcome. Filters are
 a read convenience applied after admission: they never admit an envelope the
 ledger or journal refused, and `nextCursor` still advances over every scanned
@@ -96,8 +100,8 @@ read-only flags that can match a `work.post` proposal — `--from`,
 `--exclude-from`, `--to`, `--since`, `--before`, `--contains`, `--id`,
 `--priority` and `--job` — and applies them through the same
 `parsePeerInboxFilters`/`peerInboxMessageMatches` pair to narrow which admitted
-proposals `consumePeerWork` consumes; the kind/peer-kind/thread/result
-dimensions a `work.post` never carries, `--frame` and `--reply-to`/`--thread`
+proposals `consumePeerWork` consumes; the kind/peer-kind/thread/reply-to/result
+dimensions a `work.post` never carries and `--frame`
 stay refused there. Every other `agentnet` verb refuses the
 read-only flags and `--frame`.
 
