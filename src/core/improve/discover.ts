@@ -3669,6 +3669,30 @@
  *     lower bounds, and items emit only for the fleet's own repository
  *     since the journal describes this install's dispatch machinery
  *     and carries no repo column;
+ *   - the dispatcher's route journal: the ROUTE_STATE_INVALID,
+ *     ROUTE_HOLD, ROUTE, FLEET_REBALANCE and ROUTE_BOOST rows ev()
+ *     appends to the runs-root dispatch-events.log — the hysteresis
+ *     reconciliation's refused (launched/move_cap/minimum_residency)
+ *     and accepted pool moves, the claim-time market overrides
+ *     (resource_fit/preferred_lane_fallback/unknown_preference/
+ *     placement_moved), the once-per-job use-it-all waste/pace tier
+ *     boosts, and the fatal route-state.json validation verdict that
+ *     kills the whole tick (routeJournalBacklogItems below). Until now
+ *     the family had no dedicated reader — the friction fold blends
+ *     three verbs into one wrong-route score, the
+ *     fleet-controller ledger's reroutes carry no reason, and
+ *     work-market.jsonl's route_decision rows reach unfedBacklogItems
+ *     which emits only unknown_preference overrides — so jobs
+ *     oscillating into the move cap, hints systematically mismatching
+ *     market capacity, a corrupt route-state file stalling the fleet
+ *     and a waste policy spending frontier tiers never became work. A
+ *     cell emits only at the recurring bars of distinct jobs (rows for
+ *     the invalid and unrecognized drift cells) across distinct UTC
+ *     days inside the window, bodies outside the pinned grammars or
+ *     vocabularies emit their family's unrecognized cell, truncated
+ *     tails are stated as lower bounds, and items emit only for the
+ *     fleet's own repository since the journal describes this
+ *     install's dispatch machinery and carries no repo column;
  *
  * Items land in the operator backlog (`appendUserBacklogItems`), which dedupes
  * by id and title: running discovery again adds only what is new and
@@ -3979,6 +4003,7 @@ import { tunablesCountBacklogItems } from './tunables-count-backlog.js';
 import { inboxAckBacklogItems } from './inbox-ack-backlog.js';
 import { commsStoreBacklogItems } from './comms-store-backlog.js';
 import { routeShadowStarvationBacklogItems } from './route-shadow-starvation-backlog.js';
+import { routeJournalBacklogItems } from './route-journal-backlog.js';
 
 export interface DiscoverDeps {
   gh?: AutomationGh;
@@ -8835,6 +8860,7 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   await feed('inboxAckBacklogItems', () => inboxAckBacklogItems({ repo }));
   await feed('commsStoreBacklogItems', () => commsStoreBacklogItems({ repo }));
   await feed('routeShadowStarvationBacklogItems', () => routeShadowStarvationBacklogItems({ repo }));
+  await feed('routeJournalBacklogItems', () => routeJournalBacklogItems({ repo }));
   return { items, errors };
 }
 
