@@ -1717,8 +1717,10 @@ Restock also checks semantic goal overlap before admitting READY rows. Within th
 
 Run `phm fleet supply --lane codex-personal --n 5 --json` from the Phantom
 checkout. It suggests READY lines from open TODO issues, issues carrying the
-project's community starter-queue labels (`good first issue`, `help wanted` —
-the maintainer-applied marks CONTRIBUTING.md names for new contributors),
+project's community agent-pickable labels (`good first issue` and
+`help wanted` — the maintainer-applied starter-queue marks CONTRIBUTING.md
+names for new contributors — or `agent-ready`, the triage lane's mark that
+the expected outcome and a way to verify it are clear),
 unchecked root `ROADMAP.md` items and `// TODO(owner)` source comments. The
 checkout-local sources resolve the `@ashlr/phantom` checkout containing the
 working directory — a subdirectory of the checkout works the same — and report
@@ -1769,8 +1771,9 @@ lists the deduplicated candidates as items — `kind` (`issue`, `roadmap` or
 `todo`), `ref` (the issue number, `ROADMAP.md` line or `file:line`), `title`,
 the producing scan's `guidance` when it attached one, and, for issues only,
 the issue's URL and its `labels` (the issue's own tracker label names,
-sorted, so the maintainer-applied starter curation the scan matched on —
-`good first issue`, `help wanted` — stays visible on the item) — under
+sorted, so the maintainer-applied curation the scan matched on —
+`good first issue`, `help wanted`, `agent-ready` — stays visible on the
+item) — under
 schema `fleet.supply-contributor.v1`, whose `guide`
 field names `docs/CONTRIBUTE-WITH-AN-AGENT.md`. Issue items carry the same
 `Reference "Fixes #N" in the PR body` instruction the READY lines append, so

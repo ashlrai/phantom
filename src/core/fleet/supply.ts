@@ -32,10 +32,11 @@ export interface SupplyCandidate {
   /**
    * The issue's own label names, cleaned, deduplicated and sorted — public
    * tracker metadata the contributor view surfaces so the maintainer-applied
-   * starter curation ('good first issue', 'help wanted') stays visible on the
-   * item instead of hiding behind the admission check. Only the issue scan
-   * sets it; checkout-local sources carry no labels. Emitted on contributor
-   * items only — the READY queue lines planSupply emits never read it.
+   * curation ('good first issue', 'help wanted', 'agent-ready') stays visible
+   * on the item instead of hiding behind the admission check. Only the issue
+   * scan sets it; checkout-local sources carry no labels. Emitted on
+   * contributor items only — the READY queue lines planSupply emits never
+   * read it.
    */
   labels?: string[];
 }
@@ -153,19 +154,25 @@ export async function readTodos(root: string): Promise<SupplyCandidate[]> {
 }
 
 /**
- * The community starter-queue labels CONTRIBUTING.md names for new contributors.
- * A maintainer applies them after review; they mark small, well-scoped work a
- * contributor's agent can pick up through `phm fleet supply --lane`. Matched on
- * the label name only (trimmed, case-insensitive), never the title — an issue
- * merely discussing the phrase is not a signal.
+ * The maintainer- or triage-applied labels that mark agent-pickable work on
+ * the public tracker. `good first issue` and `help wanted` are the starter
+ * queue CONTRIBUTING.md names for new contributors — small, well-scoped work.
+ * `agent-ready` is the triage lane's mark (docs/COMMUNITY.md): a clear expected
+ * outcome and a way to verify it, at any size — the signal the fleet pulls
+ * first. All three mark vetted work an agent can pick up through
+ * `phm fleet supply`. Matched on the label name only (trimmed,
+ * case-insensitive), never the title — an issue merely discussing one of the
+ * phrases is not a signal.
  */
-const COMMUNITY_ISSUE_LABELS: ReadonlySet<string> = new Set(['good first issue', 'help wanted']);
+const COMMUNITY_ISSUE_LABELS: ReadonlySet<string> = new Set(['good first issue', 'help wanted', 'agent-ready']);
 
 /**
- * True when an open GitHub issue is fleet-supply work: a TODO marker in the title
- * or a label name, or one of the project's community starter-queue labels. Pull
- * requests and malformed rows never match — the issues API returns PRs with a
- * `pull_request` key and labels as objects carrying `name`.
+ * True when an open GitHub issue is fleet-supply work: a TODO marker in the
+ * title or a label name, or one of the project's agent-pickable community
+ * labels — the starter-queue marks ('good first issue', 'help wanted') or the
+ * triage lane's 'agent-ready'. Pull requests and malformed rows never match —
+ * the issues API returns PRs with a `pull_request` key and labels as objects
+ * carrying `name`.
  */
 export function isSupplyIssue(issue: unknown): issue is { title: string; number: number } {
   if (issue === null || typeof issue !== 'object' || Array.isArray(issue)) return false;
@@ -241,9 +248,9 @@ export interface SupplyContributorItem {
   guidance?: string;
   /** The producing scan's label names, cleaned and sorted — today only issue
    * items carry them: the issue's own tracker labels, so the maintainer-
-   * applied starter curation the admission check matched on ('good first
-   * issue', 'help wanted') stays visible to the contributor picking work.
-   * Absent when the source attached none. */
+   * applied curation the admission check matched on ('good first issue',
+   * 'help wanted', 'agent-ready') stays visible to the contributor picking
+   * work. Absent when the source attached none. */
   labels?: string[];
 }
 
@@ -373,8 +380,8 @@ export async function readIssues(deps: SupplyIssueScanDeps = {}): Promise<Supply
           source: `GitHub issue #${issue.number}`,
           dataClass: 'public',
           // The issue's own labels ride the candidate so the contributor
-          // item can show the maintainer-applied starter curation the
-          // admission check matched on; absent when the issue carries none.
+          // item can show the maintainer-applied curation the admission
+          // check matched on; absent when the issue carries none.
           ...(labels.length > 0 ? { labels } : {}),
           // The worker that lands this work must name the issue in its pull
           // request — the same "Fixes #N" convention the improve loop's issue

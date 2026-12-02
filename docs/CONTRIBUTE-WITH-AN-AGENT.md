@@ -74,8 +74,9 @@ gh issue list --repo ashlrai/phantom --state open --search "<keyword>"
 
 Have no area in mind yet? From inside your clone,
 `npx tsx src/cli/index.ts fleet supply --contributor` lists the open
-starter work as pickable items — `good first issue` and `help wanted`
-issues with their URLs, unchecked `ROADMAP.md` items and `TODO` comments —
+starter work as pickable items — `good first issue`, `help wanted` and
+`agent-ready` issues with their URLs, unchecked `ROADMAP.md` items and
+`TODO` comments —
 read-only, writing nothing (`phm fleet supply --contributor` is the same
 command once Phantom is installed; the `npx tsx` spelling keeps `--json`
 output clean, since `npm run` prints its own banner ahead of it). `--json`
