@@ -62,6 +62,11 @@ describe('node contributor plan', () => {
     // contributor whose only hardware is a small Mac has no provider
     // sign-in to detect, so the oMLX lane guide is their compute route.
     expect(plan.today.map((p: { path: string }) => p.path)).toContain('docs/OMLX-SMALL-MACS.md');
+    // It must also name the intelligence path: contributing is tokens,
+    // compute AND signal, so the feedback loop that turns reports into
+    // agent-ready fleet work belongs beside the code and compute paths.
+    const community = plan.today.find((p: { path: string }) => p.path === 'docs/COMMUNITY.md');
+    expect(community?.does).toContain('phm fleet supply --contributor');
     expect(plan).not.toHaveProperty('enrolled');
     expect(plan).not.toHaveProperty('ready');
     expect(fetch).not.toHaveBeenCalled();

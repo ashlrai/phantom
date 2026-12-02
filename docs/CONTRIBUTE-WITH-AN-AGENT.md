@@ -101,7 +101,12 @@ the checkout-local scans it is running inside the clone.
 
 For a bug fix or a small docs change, go straight to a pull request. For a new
 feature or a larger change, open an issue first with the feature request or bug
-report template so the direction is agreed before the work. Report security
+report template so the direction is agreed before the work. Feedback that is
+not a concrete change — questions, ideas, or where Phantom gets in your way —
+goes through the issue chooser, Discussions or the community chat; the
+[community feedback loop](https://github.com/ashlrai/phantom/blob/master/docs/COMMUNITY.md)
+lists the channels and how reports get triaged into `agent-ready` work.
+Report security
 problems privately as [SECURITY.md](https://github.com/ashlrai/phantom/blob/master/SECURITY.md)
 describes, never in a public issue or pull request. If the change lands on a
 protected path, it waits for the owner's review; see
