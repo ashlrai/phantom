@@ -51,7 +51,6 @@ describe('selectChangedFiles orphanSuites', () => {
       // files and the host-integration subtree alike. (dispatchd.py is
       // covered below: it also selects contrib-mac-fable-metadata.)
       'contrib/mac/batcher.py',
-      'contrib/mac/host-integration/launch.candidate.sh',
       'contrib/mac/host-integration/verify-pool-bridge.sh',
     ]) {
       expect(ids([path], [path])).toEqual(['fleet-sync']);
@@ -118,6 +117,82 @@ describe('selectChangedFiles orphanSuites', () => {
     ]) {
       expect(ids([path], [path])).toEqual(['fleet-sync']);
     }
+  });
+
+  it('maps the test/-tree python unittests to their own suites', () => {
+    expect(ids(['test/pr-tree-triage.test.py'], ['test/pr-tree-triage.test.py']))
+      .toEqual(['test-pr-tree-triage']);
+    expect(ids(['scripts/pr-tree-triage.py'], ['scripts/pr-tree-triage.py']))
+      .toEqual(['test-pr-tree-triage']);
+    expect(ids(['test/test_mason_inbox_append.py'], ['test/test_mason_inbox_append.py']))
+      .toEqual(['test-mason-inbox-append']);
+    expect(ids(['contrib/mac/mason-inbox-append'], ['contrib/mac/mason-inbox-append']))
+      .toEqual(['fleet-sync', 'test-mason-inbox-append']);
+    expect(ids(['test/fixtures/leader-inbox/approved-scrubber.pl'], ['test/fixtures/leader-inbox/approved-scrubber.pl']))
+      .toEqual(['test-mason-inbox-append']);
+    for (const path of [
+      'test/mac/test_host_session_claim_lifecycle.py',
+      'test/mac/test_host_session_disk_cache.py',
+      'test/mac/test_host_session_observation.py',
+      'test/mac/test_host_session_runtime_security.py',
+      'test/mac/test_launch_cost.py',
+      'test/mac/test_native_pressure_dispatch_blocks.py',
+      'test/mac/test_native_pressure_full_dispatch.py',
+    ]) {
+      const selected = ids([path], [path]);
+      expect(selected).toHaveLength(1);
+      expect(selected[0]).toMatch(/^test-mac-/);
+    }
+  });
+
+  it('maps each host-session module to the suites whose import closure reads it', () => {
+    // host_session_observation is the shared leaf: runtime, tick (via
+    // runtime and disk_cache), pressure_admission, launch_cost (via
+    // runtime) and the candidate dispatcher all reach it, so every
+    // test/mac suite plus fleet-sync's contrib namespace selects.
+    expect(ids(['contrib/mac/host_session_observation.py'], ['contrib/mac/host_session_observation.py']))
+      .toEqual(['fleet-sync', 'test-mac-host-session-observation', 'test-mac-host-session-runtime-security',
+        'test-mac-host-session-disk-cache', 'test-mac-host-session-claim-lifecycle', 'test-mac-launch-cost',
+        'test-mac-native-pressure-dispatch-blocks', 'test-mac-native-pressure-full-dispatch']);
+    // runtime pulls observation only; tick and disk_cache stay out.
+    expect(ids(['contrib/mac/host_session_runtime.py'], ['contrib/mac/host_session_runtime.py']))
+      .toEqual(['fleet-sync', 'test-mac-host-session-runtime-security', 'test-mac-host-session-disk-cache',
+        'test-mac-host-session-claim-lifecycle', 'test-mac-launch-cost', 'test-mac-native-pressure-full-dispatch']);
+    expect(ids(['contrib/mac/host_session_tick.py'], ['contrib/mac/host_session_tick.py']))
+      .toEqual(['fleet-sync', 'test-mac-host-session-claim-lifecycle', 'test-mac-native-pressure-full-dispatch']);
+    expect(ids(['contrib/mac/host_session_disk_cache.py'], ['contrib/mac/host_session_disk_cache.py']))
+      .toEqual(['fleet-sync', 'test-mac-host-session-disk-cache', 'test-mac-host-session-claim-lifecycle',
+        'test-mac-native-pressure-full-dispatch']);
+    expect(ids(['contrib/mac/launch_cost.py'], ['contrib/mac/launch_cost.py']))
+      .toEqual(['fleet-sync', 'test-mac-launch-cost']);
+    expect(ids(['contrib/mac/host_pressure_admission.py'], ['contrib/mac/host_pressure_admission.py']))
+      .toEqual(['fleet-sync', 'test-mac-native-pressure-dispatch-blocks', 'test-mac-native-pressure-full-dispatch']);
+  });
+
+  it('maps the host-integration candidate files to both native-pressure suites', () => {
+    for (const path of [
+      'contrib/mac/host-integration/dispatchd.candidate.py',
+      'contrib/mac/host-integration/launch.candidate.sh',
+    ]) {
+      expect(ids([path], [path]))
+        .toEqual(['fleet-sync', 'test-mac-native-pressure-dispatch-blocks', 'test-mac-native-pressure-full-dispatch']);
+    }
+    // The installed (non-candidate) host-integration files stay fleet-sync-only.
+    expect(ids(['contrib/mac/host-integration/launch.sh'], ['contrib/mac/host-integration/launch.sh']))
+      .toEqual(['fleet-sync']);
+    expect(ids(['contrib/mac/host-integration/verify-pool-bridge.sh'], ['contrib/mac/host-integration/verify-pool-bridge.sh']))
+      .toEqual(['fleet-sync']);
+  });
+
+  it('drops a deleted test/-tree suite file — there is no file left to run', () => {
+    expect(ids(['test/pr-tree-triage.test.py'], [])).toEqual([]);
+    expect(ids(['test/test_mason_inbox_append.py'], [])).toEqual([]);
+    expect(ids(['test/mac/test_launch_cost.py'], [])).toEqual([]);
+    // A deleted suite file is not an input of the other test/mac suites.
+    expect(ids(['test/mac/test_native_pressure_full_dispatch.py'], [])).toEqual([]);
+    // The suite files themselves select when modified.
+    expect(ids(['test/mac/test_launch_cost.py'], ['test/mac/test_launch_cost.py']))
+      .toEqual(['test-mac-launch-cost']);
   });
 
   it('maps each root-level contrib/mac python suite to its module', () => {

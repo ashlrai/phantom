@@ -120,8 +120,6 @@ wait
                 self.assertTrue(reads)
                 self.assertEqual(list((root/'run').iterdir()), [])
 
-if __name__ == '__main__': unittest.main()
-
 class FullLauncher(unittest.TestCase):
     def test_full_devin_launcher_with_fake_kernel_and_provider(self):
         import shutil
@@ -163,3 +161,5 @@ else: os.execv('/usr/bin/python3',['/usr/bin/python3']+sys.argv[1:])
                 time.sleep(0.02)
             self.assertEqual(calls.read_text().splitlines(),['called'])
             (runs/'HOLD').write_text('devin\n'); held=invoke(); self.assertIn('HELD: launches paused',held.stdout); self.assertEqual(calls.read_text().splitlines(),['called'])
+
+if __name__ == '__main__': unittest.main()
