@@ -71,7 +71,7 @@ describe('completions offer every dispatched verb', () => {
     models: ['list'],
     notify: ['session'],
     org: ['show', 'join', 'plan', 'init'],
-    team: ['list', 'add', 'show', 'view', 'join', 'invite', 'remove', 'role', 'link', 'approve', 'deny', 'claim', 'release', 'say'],
+    team: ['list', 'add', 'show', 'view', 'join', 'invite', 'remove', 'role', 'link', 'approve', 'deny', 'claim', 'release', 'say', 'export', 'import'],
     onboard: ['--ecosystem', '--rollback', '--yes', '--json', '--locus-firm'],
     map: ['edges', 'replay'],
   };

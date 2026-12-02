@@ -34,7 +34,9 @@ credentials out of messages and context; use Phantom Secrets references.
 
 This protocol is local to `$ASHLR_HOME/teams/<team>` (normally
 `~/.ashlr/teams/<team>`). Matching team ids on separate machines do not sync
-membership, context or approvals. Pulse below shares activity metrics; see
+membership, context or approvals; `phm team export` / `phm team import` is the
+manual file hand-off that carries the log between them until the Phase-2 sync
+service ships. Pulse below shares activity metrics; see
 [the teams architecture](architecture/teams.md) for the protocol and sync roadmap.
 
 ---
@@ -118,12 +120,26 @@ connectors or models. Each person's machine keeps using its own local login.
 ```bash
 # Owner/admin, on the node that holds the team log:
 phm team invite octocat --team acme            # prints a phm-invite-v1.… line
+phm team export --team acme --out acme-team-log.jsonl   # hand the log to the invitee yourself
 # Invited person, on their own node, signed in as that person:
+phm team import --team acme --file acme-team-log.jsonl  # or: --file - to read stdin
 phm team join phm-invite-v1.<paste-the-line>   # team comes from the invite
 phm team view --team acme                      # confirm you are a member
 # Owner/admin, to revoke:
 phm team remove octocat --team acme
 ```
+
+`export` writes this node's copy of the team log (`events.jsonl`) — one event
+per line, the same file `import` reads. With no `--out` it prints that wire
+form on stdout, so `phm team export --team acme | ssh teammate 'phm team
+import --team acme --file -'` works too; `--json` prints the typed event list
+instead. Events that fail the append-time no-secrets check are withheld and
+counted, never relayed. `import` merges by event id, so re-running it is safe;
+it reports how many lines imported, skipped as duplicates, foreign-team or
+unreadable, and refuses a file carrying a credential-shaped payload before
+writing anything. Both are human-terminal commands: `import` replays
+membership and approval events, so it carries the same trust as the file —
+share it only with people you would give the log itself.
 
 Add `--json` to any of these for machine-readable output. Failures print the
 same `phantom.team.v1` envelope with `error` and `refused` on stderr instead of
@@ -136,7 +152,8 @@ remove yourself.
 If `join` says the identity does not match, run it from the invited person's
 account or pin their name in `owner.json` as the message shows. If it says there
 is no live invite, the log has not reached this node (or the invite was revoked):
-get the latest log through your sync service or ask for a fresh `invite`.
+have the owner re-export the latest log and `phm team import` it here, or ask
+for a fresh `invite`.
 
 ### Agent access requests
 
