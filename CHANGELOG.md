@@ -16,6 +16,23 @@ hub (M1–M20). Entries below detail each milestone; dates are merge dates into 
 
 ---
 
+## [3.30.106](https://github.com/ashlrai/phantom/compare/v3.30.105...v3.30.106) (2026-12-02)
+
+
+### Changes
+
+* **RQ-DEVINCLOUD-RQ-DVL-BUS-1796183797-N17:** ([#11889](https://github.com/ashlrai/phantom/issues/11889)) ([00adc7b](https://github.com/ashlrai/phantom/commit/00adc7bb32fd2093553c3b6c2f9b5455bf64aec9))
+* **RQ-DEVINCLOUD-RQ-DVL-FLEET-1796183227-N17:** ([#11888](https://github.com/ashlrai/phantom/issues/11888)) ([1adcf91](https://github.com/ashlrai/phantom/commit/1adcf91f3e34944aaad159b27e3db6eb766af017))
+* **RQ-DEVINCLOUD-RQ-DVL-FLEET-1796184098-N17:** ([#11895](https://github.com/ashlrai/phantom/issues/11895)) ([1c375ed](https://github.com/ashlrai/phantom/commit/1c375ed1c80052e9e74e8c239b0b71d97a6969be))
+* **RQ-DEVINCLOUD-RQ-DVL-RSI-1796181924-N17:** ([#11891](https://github.com/ashlrai/phantom/issues/11891)) ([9005637](https://github.com/ashlrai/phantom/commit/90056373ad9e69f04aeed2f1de40c8f0dfe5d319))
+
+
+### Tests
+
+* **docs:** align local CI guidance checks with selected suites ([#11893](https://github.com/ashlrai/phantom/issues/11893)) ([6a56d22](https://github.com/ashlrai/phantom/commit/6a56d22de6e92f048fdd5c8cd86256069999f7f1))
+* **docs:** verify contributor commands against the current CLI ([#11890](https://github.com/ashlrai/phantom/issues/11890)) ([f9053b3](https://github.com/ashlrai/phantom/commit/f9053b3dc727967d04d187911068e8e358099185))
+* **improve:** pin the self-aware discovery fixture clock ([#11894](https://github.com/ashlrai/phantom/issues/11894)) ([2da6a39](https://github.com/ashlrai/phantom/commit/2da6a39f1dcc76537b74de60c1f8bdc4212f5772))
+
 ## [Unreleased]
 
 ### Since v3.30.40
