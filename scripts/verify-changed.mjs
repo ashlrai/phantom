@@ -283,7 +283,16 @@ const MAX_CHANGED_WEB_TESTS = 25;
  * guard the host-session runtime/disk-cache/observation/tick modules,
  * launch_cost and the host-integration candidate dispatcher — two of
  * which had already drifted red (a stale lsof stub and a tick-lock
- * race) precisely because nothing ran them. Each
+ * race) precisely because nothing ran them. The scripts/ python
+ * unittests are the same orphan class at directory scale:
+ * scripts/mac-bridge/test_*.py (the host queue, lease, failover,
+ * pressure, recovery, snapshot and remote-queue bridge suites —
+ * ~400 tests) and scripts/bridge/test_*.py had no verdict anywhere
+ * either, and three of their cases had already drifted red (a
+ * zombie-group EPERM escaping leader_failover's finally past the
+ * lease release, an int()-floored runtime grant letting the worker's
+ * own timeout mask the drain's deadline verdict, and a renew-window
+ * race in the remote worker suite). Each
  * entry names the suite file verify-changed runs and the changed
  * paths that can break it — the suite file itself always counts as
  * an input, a deleted suite file selects nothing (there is no file
@@ -561,6 +570,31 @@ const ORPHANED_TEST_SUITES = Object.freeze([
       /^contrib\/mac\/host-integration\/(?:dispatchd\.candidate\.py|launch\.candidate\.sh)$/,
       /^test\/mac\/test_native_pressure_full_dispatch\.py$/,
     ],
+  },
+  {
+    id: 'scripts-mac-bridge',
+    name: 'mac bridge python tests',
+    // unittest discover is the suite: every test_*.py under
+    // scripts/mac-bridge is collected, so the directory — not one file —
+    // is the deletion sentinel (a changed path never equals it, keeping
+    // the dropped-suite guard inert for a multi-file suite).
+    file: 'scripts/mac-bridge',
+    exe: 'python3',
+    args: ['-B', '-m', 'unittest', 'discover', '-s', 'scripts/mac-bridge', '-p', 'test_*.py'],
+    timeout: 300,
+    // Every path in the directory is an input: the suites import their
+    // sibling modules by bare name, so a module, helper, fixture or doc
+    // change can move a verdict.
+    inputs: [/^scripts\/mac-bridge\//],
+  },
+  {
+    id: 'scripts-bridge',
+    name: 'scripts bridge python tests',
+    file: 'scripts/bridge',
+    exe: 'python3',
+    args: ['-B', '-m', 'unittest', 'discover', '-s', 'scripts/bridge', '-p', 'test_*.py'],
+    timeout: 180,
+    inputs: [/^scripts\/bridge\//],
   },
 ]);
 
