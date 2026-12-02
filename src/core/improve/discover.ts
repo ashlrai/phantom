@@ -3630,6 +3630,25 @@
  *     unreadable cell, and items emit only for the fleet's own
  *     repository since the ledger describes this install's model
  *     seats;
+ *   - the fleet controller's tighten-only violation journal: the
+ *     FLEET_CTL_VIOLATION rows dispatchd's ev() appends to the
+ *     runs-root dispatch-events.log when post-apply_plan
+ *     verify_tighten_only finds a lane hard_cap rose or unreadable, a
+ *     bound field above hard_cap, or effective_target above the stored
+ *     target — the backstop reverts inline but the restore writes
+ *     slots keys outside SlotWriter's mutation records, so the
+ *     fleet-controller.jsonl ledger never carries it and the journal
+ *     line is the only trace (fleetCtlViolationBacklogItems below).
+ *     Until now nothing read it, so a slots table written outside the
+ *     single-writer discipline — pinned dispatchd/fleet_controller
+ *     drift, a new slots.json writer, an out-of-bound plan value —
+ *     recurred invisibly; a cell emits only at the recurring bars of
+ *     rows across distinct UTC days inside the 7-day window, keyed on
+ *     violation kind and lane (field too for over-cap), bodies outside
+ *     the three pinned shapes emit the unrecognized drift cell,
+ *     truncated tails are stated as lower bounds, and items emit only
+ *     for the fleet's own repository since the journal describes this
+ *     install's dispatch machinery and carries no repo column;
  *
  * Items land in the operator backlog (`appendUserBacklogItems`), which dedupes
  * by id and title: running discovery again adds only what is new and
@@ -3830,6 +3849,7 @@ import { seatShadowEvidenceBacklogItems } from './seat-shadow-evidence-backlog.j
 import { queueRerouteBacklogItems } from './queue-reroute-backlog.js';
 import { backoffSkipBacklogItems } from './backoff-skip-backlog.js';
 import { backoffContainmentBacklogItems } from './backoff-containment-backlog.js';
+import { fleetCtlViolationBacklogItems } from './fleet-ctl-violation-backlog.js';
 import { concurrencyCapBacklogItems } from './concurrency-cap-backlog.js';
 import { evalGateBacklogItems } from './eval-gate-backlog.js';
 import { teammateInboxBacklogItems } from './teammate-inbox-backlog.js';
@@ -6866,6 +6886,27 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // items since the journal describes this install's dispatch
   // machinery.
   await feed('backoffContainmentBacklogItems', () => backoffContainmentBacklogItems({ repo }));
+
+  // Fleet-controller tighten-only violations: the runs-root
+  // dispatch-events.log's FLEET_CTL_VIOLATION rows — dispatchd's
+  // post-apply_plan backstop (fc.verify_tighten_only against the
+  // tick-start caps_snapshot) emitting one line per breach before
+  // reverting inline. Under the pinned writer every in-window
+  // mutation is already bounded, so a violation means the slots
+  // table was written outside the SlotWriter discipline — pinned
+  // dispatchd/fleet_controller drift, a new slots.json writer, or an
+  // out-of-bound plan value — and the restore writes slots keys
+  // directly outside SlotWriter's _note mutations, so the
+  // fleet-controller.jsonl ledger controller-backlog folds never
+  // records it: the journal line is the only trace. Until now nothing
+  // read it — the control loop's own integrity alarm recurred
+  // invisibly. A cell emits only at the recurring bars of rows across
+  // distinct UTC days inside the window, keyed on violation kind and
+  // lane (field too for over-cap), unrecognized bodies keep their own
+  // drift cell, truncated tails are stated as lower bounds, and only
+  // the fleet's own repository inherits the items since the journal
+  // describes this install's dispatch machinery.
+  await feed('fleetCtlViolationBacklogItems', () => fleetCtlViolationBacklogItems({ repo }));
 
   // Adaptive-cap backoff receipts: the jobs ledger's
   // {"event":"concurrency"} rows — dispatchd's AIMD fleet-cap
