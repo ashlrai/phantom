@@ -3719,6 +3719,28 @@
  *     emit only for the fleet's own repository since the journal
  *     describes this install's dispatch machinery and carries no
  *     repo column;
+ *   - the dispatcher's disk-gate launch verdicts: the DISKGUARD rows
+ *     ev() appends to the runs-root dispatch-events.log — the per-tick
+ *     hard_stop "no launches" verdicts while free disk reads under
+ *     DISK_HARD_STOP_GB (env, default 30) and the once-per-job defer
+ *     verdicts while reuse-only mode is active below
+ *     DISK_REUSE_ONLY_GB (env, default 100) for job kinds outside
+ *     FIXUP/LAND/SALVAGE (diskGuardBacklogItems below). Until now the
+ *     family had no reader: disk-backlog folds the host-disk samples
+ *     through the fleet's freeze-line verdicts at a different
+ *     threshold and never names a deferred job, disk-maint-backlog
+ *     folds the scheduled reclaim journals' outcomes, and
+ *     fleet/disk-gate.ts answers only the live reading — so the
+ *     reuse-only band above the freeze line, where every disk report
+ *     can read fine while ready jobs keep being deferred, and
+ *     hard-stop stretches that suppress every launch, never became
+ *     work. A defer cell emits only at the distinct-job bar across
+ *     distinct UTC days, the hard-stop and drift cells at the
+ *     recorded-row bar, bodies outside the two pinned grammars emit
+ *     the unrecognized drift cell, truncated tails are stated as
+ *     lower bounds, and items emit only for the fleet's own
+ *     repository since the journal describes this install's dispatch
+ *     machinery and carries no repo column;
  *
  * Items land in the operator backlog (`appendUserBacklogItems`), which dedupes
  * by id and title: running discovery again adds only what is new and
@@ -4031,6 +4053,7 @@ import { commsStoreBacklogItems } from './comms-store-backlog.js';
 import { routeShadowStarvationBacklogItems } from './route-shadow-starvation-backlog.js';
 import { routeJournalBacklogItems } from './route-journal-backlog.js';
 import { laneCapacityBacklogItems } from './lane-capacity-backlog.js';
+import { diskGuardBacklogItems } from './disk-guard-backlog.js';
 
 export interface DiscoverDeps {
   gh?: AutomationGh;
@@ -8889,6 +8912,25 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   await feed('routeShadowStarvationBacklogItems', () => routeShadowStarvationBacklogItems({ repo }));
   await feed('routeJournalBacklogItems', () => routeJournalBacklogItems({ repo }));
   await feed('laneCapacityBacklogItems', () => laneCapacityBacklogItems({ repo }));
+
+  // Dispatchd disk-gate launch verdicts: the runs-root
+  // dispatch-events.log's DISKGUARD rows — the per-tick hard_stop
+  // "no launches" verdicts while free disk reads under
+  // DISK_HARD_STOP_GB (env, default 30) and the once-per-job defer
+  // verdicts while reuse-only mode is active below
+  // DISK_REUSE_ONLY_GB (env, default 100) for job kinds outside
+  // FIXUP/LAND/SALVAGE. Until now the family had no reader: the disk
+  // trend folds work at the freeze line's different threshold and
+  // never name a deferred job, the maintenance journals fold reclaim
+  // outcomes, and disk-gate.ts answers only the live reading — so the
+  // reuse-only band above the freeze line and hard-stop stretches
+  // that suppress every launch never became work. A defer cell emits
+  // only at the distinct-job bar across distinct UTC days, the
+  // hard-stop and drift cells at the recorded-row bar, truncated
+  // tails are stated as lower bounds, and only the fleet's own
+  // repository inherits the items since the journal describes this
+  // install's dispatch machinery.
+  await feed('diskGuardBacklogItems', () => diskGuardBacklogItems({ repo }));
   return { items, errors };
 }
 
