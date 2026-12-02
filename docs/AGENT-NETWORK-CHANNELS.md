@@ -59,7 +59,10 @@ against the bus store `--root` names (the default store without it), the same
 verdict `agents bus status` reports; an unregistered channel's health stays
 `unknown`. `channels test bus` and `channels test handoff` record one probe
 envelope in the private bus store and return `sent` when the store accepts it.
-They stop when the kill switch is on or communications are paused. Every other
+They stop when the kill switch is on or communications are paused. A probe
+that ran and was refused exits 1 — the same failure signal `channels slack
+probe` and the claim verbs keep — while a channel with no registered probe
+path answers its refused verdict at exit 0 like `channels list`. Every other
 channel stays refused until an adapter is registered. No command contacts the
 network.
 

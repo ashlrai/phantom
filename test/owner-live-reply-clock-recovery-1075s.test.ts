@@ -25,6 +25,7 @@ function fixture() {
   const old = replyHash('Old update');
   const seed = (lastSentAt: number) => writeFileSync(state, JSON.stringify({ lastSentAt, hashes: [old], delivered: { [old]: ['imessage'] } }));
   const run = (text = 'New update', apply = true) => sendLeaderReplyToPhone(options, {
+    readCurrentPolicy: () => ({ settings: options.settings, halted: false, paused: false }),
     apply, halted: false, paused: false, replies: [{ at: '2026-11-21', text, source: 'plan-log' }],
   });
   return { clock, calls, state, seed, run, old, setFail: (value: boolean) => { fail = value; } };

@@ -86,7 +86,7 @@ describe('iMessage on: who gets the reply', () => {
     const { options, sent } = fixture({ ...emptyOwnerSettings(), owners: { imessage: 'mason-handle' }, imessageBridge: 'loopback', confirmed: true, team: [{ channel: 'imessage', id: 'mason-handle' }] });
     const plan = await sendLeaderReplyToPhone(options, { apply: false, replies, ...none });
     expect(plan).toMatchObject({ reason: 'planned', planned: ['imessage'] });
-    const done = await sendLeaderReplyToPhone(options, { apply: true, replies, ...none });
+    const done = await sendLeaderReplyToPhone(options, { apply: true, replies, ...none, readCurrentPolicy: () => ({ settings: options.settings, ...none }) });
     expect(done.sent).toEqual(['imessage']);
     expect(sent).toEqual(['mason-handle']);
   });
