@@ -3693,6 +3693,32 @@
  *     tails are stated as lower bounds, and items emit only for the
  *     fleet's own repository since the journal describes this
  *     install's dispatch machinery and carries no repo column;
+ *   - the dispatcher's lane-capacity journal: the SLOTS rows ev()
+ *     appends to the runs-root dispatch-events.log each adapt pass —
+ *     the claude-api pace-projection moves (paced, pool/need
+ *     context), the rate_limit/usage_limit halvings (… seen (<job>)),
+ *     the free-memory/swap recovery ramps ((free=…% swap=…G), folded
+ *     as context only), the devin non-PR step-downs and the disk-gate
+ *     halve transitions (laneCapacityBacklogItems below). Until now
+ *     the family had no reader — queue/lane-target-changes.log audits
+ *     only the TypeScript writers (dispatchd's own set_target calls
+ *     leave no line there), queue/slots.json holds current state
+ *     with no history, the friction fold counts
+ *     LANE_HOLD/MODEL_CAPACITY_SEEN/PARKED/ROUTE* lines but never
+ *     parses SLOTS, and the concurrency ledger's fleet-wide AIMD cap
+ *     rows are a different scope than these per-lane targets — so a
+ *     lane kept halving on provider limits, the devin seat kept
+ *     stepping down on non-PR finishes, disk-gate crossings kept
+ *     halving targets and the claude-api pace plan kept moving its
+ *     lane without any of it becoming work. A seen-kind cell emits
+ *     only at the distinct-job bar across distinct UTC days, the
+ *     lane-level details and the unrecognized drift cell at the
+ *     recorded-row bar, bodies outside the pinned grammars or the
+ *     closed seen-kind vocabulary emit the family's unrecognized
+ *     cell, truncated tails are stated as lower bounds, and items
+ *     emit only for the fleet's own repository since the journal
+ *     describes this install's dispatch machinery and carries no
+ *     repo column;
  *
  * Items land in the operator backlog (`appendUserBacklogItems`), which dedupes
  * by id and title: running discovery again adds only what is new and
@@ -4004,6 +4030,7 @@ import { inboxAckBacklogItems } from './inbox-ack-backlog.js';
 import { commsStoreBacklogItems } from './comms-store-backlog.js';
 import { routeShadowStarvationBacklogItems } from './route-shadow-starvation-backlog.js';
 import { routeJournalBacklogItems } from './route-journal-backlog.js';
+import { laneCapacityBacklogItems } from './lane-capacity-backlog.js';
 
 export interface DiscoverDeps {
   gh?: AutomationGh;
@@ -8861,6 +8888,7 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   await feed('commsStoreBacklogItems', () => commsStoreBacklogItems({ repo }));
   await feed('routeShadowStarvationBacklogItems', () => routeShadowStarvationBacklogItems({ repo }));
   await feed('routeJournalBacklogItems', () => routeJournalBacklogItems({ repo }));
+  await feed('laneCapacityBacklogItems', () => laneCapacityBacklogItems({ repo }));
   return { items, errors };
 }
 
