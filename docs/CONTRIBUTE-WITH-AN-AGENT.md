@@ -76,7 +76,11 @@ Have no area in mind yet? From inside your clone,
 `phm fleet supply --contributor` lists the open starter work as pickable
 items — `good first issue` and `help wanted` issues with their URLs,
 unchecked `ROADMAP.md` items and `TODO` comments — read-only, writing
-nothing. `--json` prints the same list typed for an agent.
+nothing. `--json` prints the same list typed for an agent. An item an open
+pull request already closes (`Fixes #N`-style reference) is marked
+`in flight` with the claiming PRs, so claimed work does not read as
+untouched supply — still check for in-flight work yourself before starting,
+since the mark only sees closing references.
 
 For a bug fix or a small docs change, go straight to a pull request. For a new
 feature or a larger change, open an issue first with the feature request or bug

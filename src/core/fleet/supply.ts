@@ -169,7 +169,8 @@ export function isSupplyIssue(issue: unknown): issue is { title: string; number:
   });
 }
 
-const ISSUES_REPO = 'ashlrai/phantom';
+/** The public tracker every supply scan reads; issue and pull URLs share it. */
+export const ISSUES_REPO = 'ashlrai/phantom';
 // The issue-search endpoint, not /repos/.../issues: that listing mixes pull
 // requests into the same pages, and this repo's open pull requests alone
 // exceed the ten-page scan bound, so the real issues were never reached.
@@ -177,6 +178,11 @@ const ISSUES_REPO = 'ashlrai/phantom';
 // encoded q value is shared verbatim by the fetch URL and the `gh api`
 // endpoint — both transports decode it the same.
 const ISSUES_QUERY = `q=${encodeURIComponent(`repo:${ISSUES_REPO} is:issue is:open`)}`;
+// The same search endpoint scoped to pull requests: `is:pr` keeps only PRs,
+// so a short page ends the scan the same way. The contributor view reads it
+// for closing references — an issue an open PR already claims is in-flight
+// work, not open supply.
+const PRS_QUERY = `q=${encodeURIComponent(`repo:${ISSUES_REPO} is:pr is:open`)}`;
 const ISSUES_API = 'https://api.github.com/search/issues';
 const ISSUES_ENDPOINT = 'search/issues';
 
@@ -195,6 +201,15 @@ export interface SupplyContributorItem {
 
 /** readIssues' source spelling; the captured number builds the issue URL. */
 const ISSUE_REF = /^GitHub issue #(\d+)$/;
+
+/** The issue number a contributor item's `GitHub issue #N` ref names, or
+ * null for checkout-local refs (ROADMAP.md lines, file:line pointers). The
+ * command layer uses it to join emitted items to the open-PR closing
+ * references readOpenPrIssueRefs reports. */
+export function supplyIssueNumber(ref: string): number | null {
+  const match = ISSUE_REF.exec(ref);
+  return match ? Number(match[1]) : null;
+}
 
 /**
  * The contributor view of the supply candidates: the same one-item-per-title
@@ -261,17 +276,17 @@ function issueItems(data: unknown): unknown[] {
 }
 
 /**
- * One page of issue rows. The anonymous fetch stays the fast path; the
- * first failure latches `anonymousDown` so later pages go straight to gh
- * instead of spending a doomed request each. gh failure propagates — there is
- * no third transport.
+ * One page of search rows for `query` (an already-encoded `q=...` value).
+ * The anonymous fetch stays the fast path; the first failure latches
+ * `anonymousDown` so later pages go straight to gh instead of spending a
+ * doomed request each. gh failure propagates — there is no third transport.
  */
-async function issuePage(page: number, deps: SupplyIssueScanDeps, anonymousDown: { value: boolean }): Promise<unknown[]> {
-  const query = `${ISSUES_QUERY}&per_page=100&page=${page}`;
+async function searchPage(query: string, page: number, deps: SupplyIssueScanDeps, anonymousDown: { value: boolean }): Promise<unknown[]> {
+  const q = `${query}&per_page=100&page=${page}`;
   if (!anonymousDown.value) {
     try {
       const fetchImpl = deps.fetchImpl ?? fetch;
-      const response = await fetchImpl(`${ISSUES_API}?${query}`, {
+      const response = await fetchImpl(`${ISSUES_API}?${q}`, {
         headers: { 'User-Agent': 'phantom-fleet-supply', Accept: 'application/vnd.github+json' },
         signal: AbortSignal.timeout(10000),
       });
@@ -282,14 +297,14 @@ async function issuePage(page: number, deps: SupplyIssueScanDeps, anonymousDown:
     }
   }
   const ghApi = deps.ghApi ?? ghApiDefault;
-  return issueItems(JSON.parse(await ghApi(`${ISSUES_ENDPOINT}?${query}`)));
+  return issueItems(JSON.parse(await ghApi(`${ISSUES_ENDPOINT}?${q}`)));
 }
 
 export async function readIssues(deps: SupplyIssueScanDeps = {}): Promise<SupplyCandidate[]> {
   const results: SupplyCandidate[] = [];
   const anonymousDown = { value: false };
   for (let page = 1; page <= 10; page++) {
-    const data = await issuePage(page, deps, anonymousDown);
+    const data = await searchPage(ISSUES_QUERY, page, deps, anonymousDown);
     for (const issue of data) {
       if (isSupplyIssue(issue)) {
         results.push({
@@ -307,4 +322,73 @@ export async function readIssues(deps: SupplyIssueScanDeps = {}): Promise<Supply
     if (data.length < 100) return results;
   }
   throw new Error('GitHub issue scan exceeded its page limit');
+}
+
+/** What readOpenPrIssueRefs reports: how many open pull requests the scan
+ * read and which issues each one's closing references claim. */
+export interface OpenPrIssueRefs {
+  /** Open PRs the scan read across all pages. */
+  scanned: number;
+  /** Issue number → the open PR numbers whose title or body closes it, ascending. */
+  refs: ReadonlyMap<number, readonly number[]>;
+}
+
+/**
+ * GitHub's closing keywords — the same set that auto-closes an issue on
+ * merge — followed by this repo's issue reference: a bare `#N` (which on an
+ * ashlrai/phantom pull request always means this repo's issue N) or the
+ * explicit `ashlrai/phantom#N` spelling. A `#N` with no closing keyword is a
+ * mention, not a claim, and an `owner/repo#N` for another repo never matches:
+ * only positive closing intent marks an item in-flight. `\b` keeps
+ * "prefixes"/"suffixes"-style substrings from reading as keywords.
+ */
+const CLOSING_ISSUE_REF = /\b(?:fix(?:es|ed)?|close[sd]?|resolve[sd]?)\s+(?:ashlrai\/phantom#|#)(\d+)/gi;
+
+/** The PR row's number and the text its closing references are read from —
+ * title and body, since a one-line PR can carry the reference in either.
+ * Anything without a numeric PR number or the `pull_request` marker the
+ * `is:pr` search guarantees is skipped rather than trusted. */
+function prRefText(item: unknown): { pr: number; text: string } | null {
+  if (item === null || typeof item !== 'object' || Array.isArray(item)) return null;
+  const row = item as Record<string, unknown>;
+  if (row['pull_request'] === null || typeof row['pull_request'] !== 'object') return null;
+  const pr = row['number'];
+  if (typeof pr !== 'number' || !Number.isInteger(pr) || pr <= 0) return null;
+  const title = typeof row['title'] === 'string' ? row['title'] : '';
+  const body = typeof row['body'] === 'string' ? row['body'] : '';
+  return { pr, text: `${title}\n${body}` };
+}
+
+/**
+ * Scan the repo's open pull requests for closing references to its issues —
+ * the in-flight half of the contributor supply view. An issue a `Fixes #N`-
+ * style PR already claims is work somebody is doing, so the contributor
+ * list marks it instead of presenting it as untouched. Shares readIssues'
+ * transports and page bound; any transport failure propagates so the caller
+ * reports the source unknown rather than guessing "nothing in flight".
+ */
+export async function readOpenPrIssueRefs(deps: SupplyIssueScanDeps = {}): Promise<OpenPrIssueRefs> {
+  const byIssue = new Map<number, Set<number>>();
+  let scanned = 0;
+  const anonymousDown = { value: false };
+  for (let page = 1; page <= 10; page++) {
+    const data = await searchPage(PRS_QUERY, page, deps, anonymousDown);
+    for (const item of data) {
+      const pr = prRefText(item);
+      if (pr === null) continue;
+      scanned++;
+      for (const match of pr.text.matchAll(CLOSING_ISSUE_REF)) {
+        const issue = Number(match[1]);
+        let prs = byIssue.get(issue);
+        if (prs === undefined) { prs = new Set(); byIssue.set(issue, prs); }
+        prs.add(pr.pr);
+      }
+    }
+    if (data.length < 100) {
+      const refs = new Map<number, readonly number[]>();
+      for (const [issue, prs] of byIssue) refs.set(issue, [...prs].sort((a, b) => a - b));
+      return { scanned, refs };
+    }
+  }
+  throw new Error('GitHub PR scan exceeded its page limit');
 }

@@ -1770,8 +1770,16 @@ lists the deduplicated candidates as items — `kind` (`issue`, `roadmap` or
 and, for issues only, the issue's URL — under schema
 `fleet.supply-contributor.v1`. It takes no `--lane` (there is no fleet lane to
 hint) and never reads `queue/router-queue.md`, so a missing or oversized queue
-file cannot degrade it; `--n` bounds the page and defaults to 20. Text mode
-prints one `ref — title` line per item with the issue URL beneath it, then the
+file cannot degrade it; `--n` bounds the page and defaults to 20. The report
+also carries `inFlight`: the open pull requests whose title or body closes
+one of the listed issues (`Fixes #N`, `Closes #N`, `Resolves #N` — the same
+closing keywords GitHub itself honors, in either reference spelling), so an
+item somebody already has a PR for reads as claimed work instead of untouched
+supply. `sources.prs` reports that scan's health — `ok` with the number of
+open PRs read, `unknown` when the tracker could not be read, in which case
+`inFlight` stays empty rather than guessing nothing is in flight. Text mode
+prints one `ref — title` line per item with the issue URL beneath it and an
+`in flight:` line naming the claiming PRs when there are any, then the
 requested/found/gap counts and each source's status. It writes nothing: the
 contributor picks an item and works it on a fork per
 [Contribute with an agent](CONTRIBUTE-WITH-AN-AGENT.md).
