@@ -266,6 +266,24 @@ export function supplyIssueNumber(ref: string): number | null {
   return match ? Number(match[1]) : null;
 }
 
+/** The starter-queue label whose meaning includes scope: docs/COMMUNITY.md
+ *  applies 'good first issue' only when the work is also small and well
+ *  scoped, so it is the contributor list's start-here mark — the one label
+ *  whose promotion is the label's own meaning rather than an invented
+ *  ranking. Matched on the emitted label names case-insensitively, the same
+ *  normalization isSupplyIssue's admission check uses. */
+const GOOD_FIRST_ISSUE_LABEL = 'good first issue';
+
+/** True when an emitted contributor item carries the maintainer's
+ *  'good first issue' mark — the starter-queue label docs/COMMUNITY.md
+ *  applies only to small, well-scoped work. Matched on the item's cleaned
+ *  label names case-insensitively, the same normalization isSupplyIssue's
+ *  admission check uses. The command layer reuses it to name the ranking
+ *  once in text mode. */
+export function isGoodFirstIssueItem(item: SupplyContributorItem): boolean {
+  return item.labels?.some(label => label.trim().toLowerCase() === GOOD_FIRST_ISSUE_LABEL) ?? false;
+}
+
 /**
  * The contributor view of the supply candidates: the same one-item-per-title
  * dedupe planSupply applies, minus the queue — an outside contributor has no
@@ -277,12 +295,21 @@ export function supplyIssueNumber(ref: string): number | null {
  * re-listed as open supply. Checkout-local refs stay file:line pointers into
  * the phantom checkout. In-flight pull-request marks live on the command's
  * report (`inFlight`), not on the items.
+ *
+ * Items carrying the maintainer's 'good first issue' mark list first — the
+ * label names small, well-scoped starter work, which is exactly what a
+ * first-time contributor should see at the top of the page. The other
+ * starter signals ('help wanted', 'agent-ready') and the unlabeled
+ * checkout-local items carry no scope order, so inventing one would be
+ * editorial: they keep scan order behind the promoted tier. The partition
+ * is stable and the page bound applies after ranking, so a starter item
+ * that scanned past position n still makes the emitted page instead of
+ * reading as absent supply.
  */
 export function supplyContributorItems(candidates: SupplyCandidate[], n: number): SupplyContributorItem[] {
   const seen = new Set<string>();
   const items: SupplyContributorItem[] = [];
   for (const candidate of candidates) {
-    if (items.length >= n) break;
     const title = clean(candidate.title);
     if (!title) continue;
     const hash = titleHash(title);
@@ -306,7 +333,9 @@ export function supplyContributorItems(candidates: SupplyCandidate[], n: number)
       ...(labels.length > 0 ? { labels } : {}),
     });
   }
-  return items;
+  const starter = items.filter(isGoodFirstIssueItem);
+  const rest = items.filter(item => !isGoodFirstIssueItem(item));
+  return [...starter, ...rest].slice(0, Math.max(0, n));
 }
 
 const GH_TIMEOUT_MS = 15_000;
