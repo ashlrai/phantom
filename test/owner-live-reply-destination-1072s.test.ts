@@ -22,7 +22,7 @@ function fixture(two = false) {
     team: [{ channel: 'imessage' as const, id: 'fake-owner-A' }, ...(two ? [{ channel: 'telegram' as const, id: 'fake-owner-T' }] : [])] };
   const options: OwnerThreadOptions = { runsDir, now: () => clock.t, settings, transports: { imessage: transport, telegram: transport } };
   const state = join(runsDir, 'leader', 'owner-live-reply.json');
-  const run = (apply = true) => sendLeaderReplyToPhone(options, { apply, halted: false, paused: false, replies: [{ at: '2026-11-21', text: 'Reply', source: 'plan-log' }] });
+  const run = (apply = true) => sendLeaderReplyToPhone(options, { readCurrentPolicy: () => ({ settings: options.settings, halted: false, paused: false }), apply, halted: false, paused: false, replies: [{ at: '2026-11-21', text: 'Reply', source: 'plan-log' }] });
   return { settings, state, runsDir, calls, run, advance: () => { clock.t += OWNER_LIVE_REPLY_INTERVAL_MS; },
     bindB: () => { settings.owners.imessage = 'fake-owner-B'; settings.team[0]!.id = 'fake-owner-B'; },
     setFail: (value: boolean) => { fail = value; } };

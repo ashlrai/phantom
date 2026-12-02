@@ -29,7 +29,7 @@ function fixture() {
   };
   const state = join(runsDir, 'leader', 'owner-live-reply.json');
   const run = (text = 'Fake reply', overrides: Partial<{ apply: boolean; halted: boolean; paused: boolean }> = {}) =>
-    sendLeaderReplyToPhone(options, { apply: true, halted: false, paused: false, replies: [{ at: '2026-11-21', text, source: 'plan-log' }], ...overrides });
+    sendLeaderReplyToPhone(options, { readCurrentPolicy: () => ({ settings: options.settings, halted: false, paused: false }), apply: true, halted: false, paused: false, replies: [{ at: '2026-11-21', text, source: 'plan-log' }], ...overrides });
   return { options, clock, keys, state, run, transport, setOutcome: (value: typeof outcome) => { outcome = value; } };
 }
 

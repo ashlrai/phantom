@@ -16,7 +16,7 @@ function fixture() {
   const settings = { ...emptyOwnerSettings(), owners: { imessage: 'fake-owner' }, imessageBridge: 'loopback' as const, confirmed: true, team: [{ channel: 'imessage' as const, id: 'fake-owner' }] };
   const transports = { imessage: { async pull() { return []; }, async deliver() { calls++; return { status: 'sent' as const, reason: 'sent' }; } } };
   const options: OwnerThreadOptions = { runsDir, now: () => 1_700_000_000_000, settings, transports };
-  const run = (apply = true) => sendLeaderReplyToPhone(options, { apply, halted: false, paused: false, replies: [{ at: '2026-11-21', text: 'First reply', source: 'plan-log' }] });
+  const run = (apply = true) => sendLeaderReplyToPhone(options, { readCurrentPolicy: () => ({ settings: options.settings, halted: false, paused: false }), apply, halted: false, paused: false, replies: [{ at: '2026-11-21', text: 'First reply', source: 'plan-log' }] });
   return { thread, state, lock: join(dir, 'owner-live-reply.lock'), run, calls: () => calls };
 }
 
