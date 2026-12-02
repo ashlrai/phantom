@@ -42,6 +42,9 @@ export interface SendPolicyContext {
 const HANDLE = /^phm_[A-Za-z0-9_-]+$/;
 const MAX_TEXT = 64 * 1024;
 const MAX_RECIPIENT = 256;
+/** A subject is a message header, not a body: bound it far below MAX_TEXT so
+ * an unbounded header cannot ride an approved send into a transport. */
+const MAX_SUBJECT = 1024;
 
 export function isCommsTransport(value: string): value is CommsTransport {
   return (COMMS_TRANSPORTS as readonly string[]).includes(value);
@@ -94,6 +97,9 @@ export function decideSend(attempt: SendAttempt, context: SendPolicyContext): De
   if (!recipient) return { status: 'refused', reason: 'Recipient is missing.' };
   if (attempt.text.length > MAX_TEXT || secretShaped(attempt.text) || secretShaped(recipient) || (attempt.subject !== undefined && secretShaped(attempt.subject))) {
     return { status: 'refused', reason: 'Message text is not sendable.' };
+  }
+  if (attempt.subject !== undefined && attempt.subject.length > MAX_SUBJECT) {
+    return { status: 'refused', reason: 'Subject is too long to send.' };
   }
   if (attempt.transport === 'linkedin') {
     const mode = attempt.linkedinMode ?? 'unspecified';
