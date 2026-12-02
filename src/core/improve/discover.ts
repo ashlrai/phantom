@@ -3649,6 +3649,26 @@
  *     truncated tails are stated as lower bounds, and items emit only
  *     for the fleet's own repository since the journal describes this
  *     install's dispatch machinery and carries no repo column;
+ *   - the claim loop's devin preferred-lane scope refusals: the
+ *     DEVIN_ROUTE rows dispatchd's ev() appends to the runs-root
+ *     dispatch-events.log when a ready row whose task-envelope spec
+ *     carries preferred_lane="devin" is claimed onto another lane and
+ *     batch_sessions.devin_route independently refuses the seat —
+ *     repo-not-eligible or size-not-sm, devin_route's closed refusal
+ *     vocabulary (devinRouteBacklogItems below). Until now the line
+ *     had no reader: the market view marks devin unavailable under the
+ *     same why but work-market.jsonl records only the lane-level
+ *     devin_scope_unavailable code, and the claim row's lane_override
+ *     covers market placement moves, not this verdict — so which
+ *     devin-preferring jobs kept missing the seat and which scope
+ *     clause refused never became work. A cell emits only at the
+ *     recurring bars of distinct jobs (rows for the drift cell)
+ *     across distinct UTC days inside the window, bodies outside the
+ *     pinned '<job> <why> -> <lane>' grammar or the refusal vocabulary
+ *     emit the unrecognized drift cell, truncated tails are stated as
+ *     lower bounds, and items emit only for the fleet's own repository
+ *     since the journal describes this install's dispatch machinery
+ *     and carries no repo column;
  *
  * Items land in the operator backlog (`appendUserBacklogItems`), which dedupes
  * by id and title: running discovery again adds only what is new and
@@ -3851,6 +3871,7 @@ import { queueRerouteBacklogItems } from './queue-reroute-backlog.js';
 import { backoffSkipBacklogItems } from './backoff-skip-backlog.js';
 import { backoffContainmentBacklogItems } from './backoff-containment-backlog.js';
 import { fleetCtlViolationBacklogItems } from './fleet-ctl-violation-backlog.js';
+import { devinRouteBacklogItems } from './devin-route-backlog.js';
 import { concurrencyCapBacklogItems } from './concurrency-cap-backlog.js';
 import { evalGateBacklogItems } from './eval-gate-backlog.js';
 import { teammateInboxBacklogItems } from './teammate-inbox-backlog.js';
@@ -6924,6 +6945,25 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // the fleet's own repository inherits the items since the journal
   // describes this install's dispatch machinery.
   await feed('fleetCtlViolationBacklogItems', () => fleetCtlViolationBacklogItems({ repo }));
+
+  // Devin preferred-lane scope refusals: the runs-root
+  // dispatch-events.log's DEVIN_ROUTE rows — dispatchd's claim loop
+  // emits one when a ready row whose task-envelope spec carries
+  // preferred_lane="devin" is claimed onto another lane AND
+  // batch_sessions.devin_route independently refuses the seat on scope
+  // (repo-not-eligible / size-not-sm). Until now the line had no
+  // reader: the market view marks devin unavailable under the same why
+  // but work-market.jsonl records only the lane-level
+  // devin_scope_unavailable code, and the claim row's lane_override
+  // covers market placement moves, not this verdict — so which
+  // devin-preferring jobs kept missing the seat and which scope clause
+  // refused never became work. Same bounded no-follow tail read; cells
+  // key on the refusal reason and emit only at the recurring bars of
+  // distinct jobs across distinct UTC days inside the window (rows for
+  // the unrecognized drift cell), truncated tails are stated as lower
+  // bounds, and only the fleet's own repository inherits the items
+  // since the journal describes this install's dispatch machinery.
+  await feed('devinRouteBacklogItems', () => devinRouteBacklogItems({ repo }));
 
   // Adaptive-cap backoff receipts: the jobs ledger's
   // {"event":"concurrency"} rows — dispatchd's AIMD fleet-cap
