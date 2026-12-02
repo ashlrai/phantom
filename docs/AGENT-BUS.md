@@ -1249,7 +1249,9 @@ to that exact topic component — the same raw-label room/topic match
 decided on the routing label with no registry dependence and validated
 by the strict channel-name grammar — while `--id` keeps only the hop
 whose message id is strictly equal, never a substring. `matched` counts every
-hop the bounded tail accepted before the page slice and `truncated`
+hop the bounded tail accepted before the page slice, `omitted` the matched
+hops beyond the shown `--limit` page — `matched = returnedHops + omitted` on
+every read, the same pair `fleet bus-hops` reports — and `truncated`
 reports the honest cut — older bytes or further matches beyond the
 window or the `--limit` page — so a capped list is never passed off as
 the whole log; `usageSummary` totals the returned rows' token counts

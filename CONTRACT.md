@@ -5615,10 +5615,12 @@ filters apply, decided with no registry dependence and validated by the
 strict channel-name grammar — and `limit` pages the newest matches
 oldest-first, default 20 bounded by `AGENT_BUS_HOPS_MAX_LIMIT` = 50;
 answers `{status:'ok', source:'missing'|'available', hops, matched,
-returnedHops, skippedRows, truncated, usageSummary, asOf}` — `hops` rows
+returnedHops, omitted, skippedRows, truncated, usageSummary, asOf}` — `hops` rows
 carry `{id, from, to, inputTokens, outputTokens}` with null token counts
 where the send recorded no usage, `matched` the filter hits inside the
-bounded tail before the page slice, `truncated` the honest cut beyond
+bounded tail before the page slice, `omitted` the matched hops beyond the
+shown page (`matched = returnedHops + omitted` on every read, the same
+pair `fleet_bus_hops` reports), `truncated` the honest cut beyond
 the window or page, `skippedRows` malformed-row evidence inside the
 window, and `usageSummary` the `summarizeBusHops` token projection over
 the returned rows only (null on a verified-missing log); a verified-absent

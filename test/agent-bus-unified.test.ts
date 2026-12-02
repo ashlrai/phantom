@@ -5041,7 +5041,7 @@ describe('hops read', () => {
   it('reports a verified-missing log as an honest empty read', () => {
     const options = setup();
     expect(readAgentBusHops({}, options)).toMatchObject({ status: 'ok', source: 'missing',
-      hops: [], matched: 0, returnedHops: 0, skippedRows: 0, truncated: false, usageSummary: null });
+      hops: [], matched: 0, returnedHops: 0, omitted: 0, skippedRows: 0, truncated: false, usageSummary: null });
   });
 
   it('reads the tail oldest-first and filters by identity labels, exact id and page', () => {
@@ -5059,6 +5059,7 @@ describe('hops read', () => {
     expect(all.source).toBe('available');
     expect(all.matched).toBe(5);
     expect(all.returnedHops).toBe(5);
+    expect(all.omitted).toBe(0);
     expect(all.hops.map(h => h.id)).toEqual(['h-1', 'h-2', 'h-3', 'h-4', 'h-5']);
     expect(all.hops[0]).toEqual({ id: 'h-1', from: 'agent:atlas', to: 'agent:nova',
       inputTokens: 3, outputTokens: 4 });
@@ -5162,11 +5163,16 @@ describe('hops read', () => {
     if (page.status !== 'ok') throw new Error('unreadable');
     expect(page.matched).toBe(5);
     expect(page.returnedHops).toBe(2);
+    // matched = returnedHops + omitted on every read — the same pair
+    // fleet_bus_hops reports, so the capped page never reads as the whole
+    // match set.
+    expect(page.omitted).toBe(3);
     expect(page.hops.map(h => h.id)).toEqual(['h-4', 'h-5']);
     expect(page.truncated).toBe(true);
     expect(page.usageSummary?.hopCount).toBe(2);
-    // A page covering every match is not truncated.
-    expect(readAgentBusHops({ limit: 5 }, options)).toMatchObject({ truncated: false });
+    // A page covering every match is not truncated and omits nothing.
+    expect(readAgentBusHops({ limit: 5 }, options))
+      .toMatchObject({ truncated: false, omitted: 0 });
   });
 
   it('counts malformed rows as skipped evidence, never activity', () => {
