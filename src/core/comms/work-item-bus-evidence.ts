@@ -40,6 +40,26 @@ export interface BusWorkItemEvidenceResult {
 
 const nonempty = (v: unknown): v is string => typeof v === 'string' && v.trim() !== '';
 
+/** Explicit reply-thread metadata must agree; a missing reference retains
+ * legacy compatibility. This correlation check confers no authority. */
+export function sameBusReplyThread(
+  request: Pick<BusInboxReceipt['envelope'], 'channel' | 'channel_ref'>,
+  reply: Pick<BusInboxReceipt['envelope'], 'channel' | 'channel_ref'>,
+): boolean {
+  const a = request.channel_ref, b = reply.channel_ref;
+  if (a === undefined || b === undefined || a === b) return true;
+  if (request.channel !== 'slack' || reply.channel !== 'slack') return false;
+  // Keep the read-only authority import graph unchanged. Use the bridge's
+  // Slack id/timestamp grammar for the colon form and its legacy slash form.
+  const parse = (ref: string) => /^(?:slack:([TE][A-Z0-9]{2,32}):([CDG][A-Z0-9]{2,32}):|([TE][A-Z0-9]{2,32})\/([CDG][A-Z0-9]{2,32})\/)(\d{1,20})\.(\d{1,10})$/.exec(ref);
+  const left = parse(a), right = parse(b);
+  if (!left || !right || (left[1] ?? left[3]) !== (right[1] ?? right[3]) ||
+    (left[2] ?? left[4]) !== (right[2] ?? right[4])) return false;
+  // Compare decimal representations without rounding 20-digit Slack seconds.
+  return left[5]!.replace(/^0+/, '') === right[5]!.replace(/^0+/, '') &&
+    left[6]!.replace(/0+$/, '') === right[6]!.replace(/0+$/, '');
+}
+
 /** Both aliases, when present, must name the same exact request. */
 function replyTargets(body: Record<string, unknown>, id: string): boolean {
   const camel = Object.hasOwn(body, 'inReplyTo');
@@ -197,6 +217,7 @@ export function deriveBusWorkItemEvidence(
       || row.receivedAt < request.receivedAt) continue;
     // Routing labels correlate replies; they do not authenticate participants.
     if (row.envelope.from !== request.envelope.to || row.envelope.to !== request.envelope.from) continue;
+    if (!sameBusReplyThread(request.envelope, row.envelope)) continue;
     if (isGroupPresenceBody(row.envelope.body)) continue;
     // Match the classifier's private five-minute future-skew boundary; it has
     // no historical TTL. Check Date validity before reply conversion to ISO.
