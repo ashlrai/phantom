@@ -225,6 +225,7 @@ import {
   TICK_PHASE_VISIT_SYNC_MS,
   TICK_PHASE_SWAPOUT_SYNC_MS,
   TICK_PHASE_CI_BOUNDARY_SYNC_MS,
+  TICK_PHASE_EVAL_PRS_EXPORT_MS,
   TICK_BUDGET_MS,
 } from './tick-phases.js';
 import { launchOffTickJob, cancelOffTickJobs, offTickJobsSnapshot } from './off-tick-jobs.js';
@@ -4836,6 +4837,31 @@ export async function tick(
         const { syncSwapoutSamples } = await import('../fleet/swapout-sync.js');
         await syncSwapoutSamples({ signal });
       }, { deadlineMs: TICK_PHASE_SWAPOUT_SYNC_MS, parentSignal: opts.signal, log: phaseLog });
+    }
+    // Merged-PR export producer: refresh <runs>/metrics/eval-prs.json on a
+    // wall-clock interval so dispatchd's eval-report probe always finds a
+    // fresh gh-shaped export (its 900 s mtime bound) and the fleet
+    // controller's post-merge quality weights see 'stable' resolutions,
+    // not only ledger-recorded adverse outcomes. Interval-gated like
+    // ci-rerun; single-flight via launchOffTickJob; writes atomically and
+    // never throws — a failed pass just leaves the previous export for
+    // dispatchd's freshness check to age out honestly.
+    const eps = liveCfg.evalPrsExport;
+    const lastEpsLaunch = offTickJobsSnapshot().find(job => job.name === 'eval-prs-export');
+    if (offTickMaintenance && !stopRequested() && eps?.enabled !== false &&
+        (!lastEpsLaunch || Date.now() - Date.parse(lastEpsLaunch.since) >= Math.max(1, eps?.intervalMinutes ?? 10) * 60_000)) {
+      launchOffTickJob('eval-prs-export', async signal => {
+        const { exportEvalPrs } = await import('../fleet/eval-prs-export.js');
+        const report = await exportEvalPrs({
+          runsDir: process.env.ASHLR_RUNS_DIR || join(homedir(), '.ashlr-runs'),
+          repos: eps?.repos,
+          days: eps?.days,
+          limit: eps?.limit,
+          apply: true,
+          signal,
+        });
+        if (report.state !== 'written') return skipTickPhase(report.detail ?? report.state);
+      }, { deadlineMs: TICK_PHASE_EVAL_PRS_EXPORT_MS, parentSignal: opts.signal, log: phaseLog });
     }
     if (
       stopRequested() ||
