@@ -150,8 +150,8 @@ A head-verified master job that concludes `failure` without a recognized
 failure also makes master evidence incomplete. Recognized failures from
 sibling jobs still count. Passing siblings cannot establish that a failed
 PR test is a probable flake or that a branch update is ready.
-Vitest FAIL lines -- including named-project labels such as `|unit|` or `|console|` --
-identify tests under `test/` and `src/web-ui/`; AssertionError summaries are scrubbed
+Vitest FAIL lines -- including named-project labels such as `|unit|`, `|console|` or `|desktop|` --
+identify tests under `test/`, `src/web-ui/` and `desktop/`; AssertionError summaries are scrubbed
 and capped at 2,000 characters per failure, with at most 100 failures per log.
 A suite that fails to load (transform, parse, or collection error) prints
 `FAIL <file> [ <file> ]` with no test name; these group under the
@@ -164,7 +164,7 @@ JSON report and refuses a case that passed only after a retry -- the
 default reporter shows it green, so the step's only failure output is
 `Test case passed only after a failed attempt (flaky): <file> > <name>`
 on stderr. `<file>` is the report's repo-relative module path under
-`test/` or `src/web-ui/` and `<name>` is the JSON reporter's space-joined
+`test/`, `src/web-ui/` or `desktop/` and `<name>` is the JSON reporter's space-joined
 ancestor titles plus the case title, not the default reporter's ` > `
 chain, so the group keys on the identity the evidence itself printed.
 Because it names a real test, the usual dependency closure and pass
