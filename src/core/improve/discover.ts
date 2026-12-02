@@ -1223,6 +1223,26 @@
  *     bounded no-follow tails with truncation stated as lower bounds,
  *     and items emit only for the fleet's own repository since the
  *     journal describes this install's machinery;
+ *   - the same journal's recurring context-pressure and
+ *     retrieval-degradation cells: the per-run rows' runEventSummary
+ *     .contextSummary — the metadata-only prompt/retrieval/compression
+ *     summary causal.ts bounds at write time and the M264
+ *     elite-context injection (src/core/run/local-context.ts) produces
+ *     — records compression.truncated, droppedLayers, prompt and
+ *     context-window ratios at the cap, retrieval hitCount 0 against
+ *     recorded demand, and hits found but never injected. The outcome
+ *     fold reads only failed/unknown outcomes and `ashlr eval
+ *     attention` is a manual point-in-time roll-up, so a run that
+ *     succeeded while its context was clipped or its retrieval missed
+ *     never became work (agentContextBacklogItems below). Cells keyed
+ *     on actor, kind, action, backend, source, tier, signal and detail
+ *     emit only at the sibling recurring bars — three in-window
+ *     records across two distinct UTC days inside the same 14-day
+ *     window — near-cap yields to the stronger overflow signals so one
+ *     row is never double-counted, outcome never gates the fold since
+ *     a truncated 'ok' run degraded as much as a failed one, partition
+ *     reads are the same bounded no-follow tails, and items emit only
+ *     for the fleet's own repository;
  *   - the same journal's queue-selection blocker tallies: the daemon
  *     loop's recordQueueSelectionAgentAction writes one
  *     kind:'selection' action:'daemon:selection' row per tick that
@@ -3218,6 +3238,29 @@
  *     window, truncated tails are stated as lower bounds, and items
  *     emit only for the fleet's own repository since the ledger
  *     describes this install's host and carries no repo column;
+ *   - the drive.nodes registry state's capacity pressure, stranded
+ *     jobs and serve failures: the nodes.json document
+ *     LocalNodesStore (src/core/drive/nodes/local-store.ts) rewrites
+ *     atomically on every DriveNodes transaction — node sessions,
+ *     leader lease, pool witness fields and the jobs[] records that
+ *     are never removed — whose only readers were operator surfaces
+ *     (`phm node` commands, the pool worker's own transactions), so a
+ *     registry growing monotonically toward the store's own 16 MiB
+ *     bound (past which every pool verb throws), routable jobs
+ *     planRoutes answers nodeId null for, and a document that fails
+ *     the store's own parseState contract never became work
+ *     (nodeStateBacklogItems below). The feed stats the file first —
+ *     an oversized file short-circuits to the capacity item without
+ *     a parse the store itself would refuse — then reads it once
+ *     through readStableRegularFile under the writer's bound and
+ *     judges validity with parseState; capacity emits at the warn
+ *     band or past the bound, unroutable emits at three stranded
+ *     jobs or one past the starvation bar with the router's own fix
+ *     verdicts quoted, corrupt emits on any non-transient serve
+ *     failure, a missing store or torn read stays quiet, items
+ *     assert present-tense state since the document is a snapshot
+ *     not a journal, and only the fleet's own repository inherits
+ *     them since the registry describes this install's node pool;
  *   - the restocker's pick-time park ledger: the
  *     queue/restock-precheck-parked.json document the pinned
  *     restocker (contrib/mac/restock.py) rewrites each non-dry pass —
@@ -3709,6 +3752,7 @@ import { liveConfigBacklogItems } from './live-config-backlog.js';
 import { leaderRepliesBacklogItems } from './leader-replies-backlog.js';
 import { agentDiagnosticsBacklogItems } from './agent-diagnostics-backlog.js';
 import { agentActionsBacklogItems } from './agent-actions-backlog.js';
+import { agentContextBacklogItems } from './agent-context-backlog.js';
 import { selectionBlockersBacklogItems } from './selection-blockers-backlog.js';
 import { deliveryReceiptsBacklogItems } from './delivery-receipts-backlog.js';
 import { wbActionAuditBacklogItems } from './wb-action-audit-backlog.js';
@@ -3733,6 +3777,7 @@ import { landingsBacklogItems } from './landings-backlog.js';
 import { gitContentionBacklogItems } from './git-contention-backlog.js';
 import { guardianRepairBacklogItems } from './guardian-repair-backlog.js';
 import { jobLatencyBacklogItems } from './job-latency-backlog.js';
+import { sessionLeaseBacklogItems } from './session-lease-backlog.js';
 import { jobReissueBacklogItems } from './job-reissue-backlog.js';
 import { shadowRouteBacklogItems } from './shadow-route-backlog.js';
 import { feedbackSubmissionsBacklogItems } from './feedback-submissions-backlog.js';
@@ -3763,6 +3808,7 @@ import { outcomeLedgerBacklogItems } from './outcome-ledger-backlog.js';
 import { resetReleaseBacklogItems } from './reset-release-backlog.js';
 import { nodesOffloadBacklogItems } from './nodes-offload-backlog.js';
 import { nodeBridgeBacklogItems } from './node-bridge-backlog.js';
+import { nodeStateBacklogItems } from './node-state-backlog.js';
 import { sessionFailoverBacklogItems } from './session-failover-backlog.js';
 import { commsRunBacklogItems } from './comms-run-backlog.js';
 import { banditOutcomeBacklogItems } from './bandit-outcome-backlog.js';
@@ -5838,6 +5884,23 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // journal describes this install's machinery.
   await feed('agentActionsBacklogItems', () => agentActionsBacklogItems({ repo }));
 
+  // Same journal, second evidence family: runEventSummary.contextSummary
+  // on the per-run rows — the metadata-only prompt/retrieval/compression
+  // summary the M264 elite-context injection produces — records context
+  // truncation, dropped layers, near-cap prompt ratios, retrieval zero
+  // hits and hits dropped before injection on every dispatched run.
+  // agentActionsBacklogItems reads only failed/unknown outcomes and the
+  // attention eval is a manual point-in-time report, so a run that
+  // succeeded while its context was clipped or its retrieval missed
+  // never became work. agentContextBacklogItems folds the same bounded
+  // partitions into per-(actor, kind, action, backend, source, tier,
+  // signal, detail) cells at the sibling recurring bars — three
+  // in-window records across two distinct UTC days inside the same
+  // 14-day window — emits only for the fleet's own repository, and
+  // states truncated tails and context-carrying row counts as lower
+  // bounds inside each prompt.
+  await feed('agentContextBacklogItems', () => agentContextBacklogItems({ repo }));
+
   // Queue-selection blocker tallies (same journal, different rows):
   // recordQueueSelectionAgentAction's per-tick kind:'selection'
   // action:'daemon:selection' records carry the selection gates'
@@ -6279,6 +6342,26 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // items since the phases describe this install's dispatch, checkout,
   // model, publish, CI and merge path and carry no repo column.
   await feed('jobLatencyBacklogItems', () => jobLatencyBacklogItems({ repo }));
+
+  // Session-pool lease loss: the fleet.session-pool.v1 rows
+  // `phm fleet session run --runner` appends to metrics/jobs.jsonl —
+  // session lifecycle events whose finish outcome is 'completed' or
+  // 'lease-expiry', the latter recorded only when the pool ends with a
+  // task still in flight (abort or held stop, lost claim lease, task
+  // timeout, refused completion, executor error) and the claim
+  // requeues at expiry. The router outcome fold excludes these rows
+  // from outcome attribution and slot-yield/lane-adapt/outcome-metrics
+  // read them for their own metrics, but no fold turned recurring
+  // mid-task lease loss into work — requeue churn and duplicated-work
+  // risk stayed telemetry in a file nobody opened. The fleet cell
+  // emits only at the recurring bars of expiry finishes across
+  // distinct UTC days holding a material share of recorded finishes,
+  // a per-job cell emits when one logical job (`ready:<job>:<attempt>`
+  // normalized) lease-expired at its own recurrence bars, truncated
+  // tails are stated as lower bounds, and only the fleet's own
+  // repository inherits the items since the rows describe this
+  // install's node-pool session machinery and carry no repo column.
+  await feed('sessionLeaseBacklogItems', () => sessionLeaseBacklogItems({ repo }));
 
   // Job-reissue audit ledger: the {at, from, to, lane, tier, file} rows
   // reissueJob appends to queue/job-reissues.jsonl under the fleet runs
@@ -6808,6 +6891,31 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // lower bounds, and only the fleet's own repository inherits the
   // items since the journal carries no repo column.
   await feed('nodeBridgeBacklogItems', () => nodeBridgeBacklogItems({ repo }));
+
+  // Drive.nodes registry state (<ashlrHome>/nodes/nodes.json — the
+  // drive.nodes.v1 document LocalNodesStore rewrites on every
+  // DriveNodes transaction): job records are never removed, so the
+  // file grows monotonically toward the store's own 16 MiB bound
+  // past which every pool verb throws; and planRoutes' nodeId-null
+  // verdicts name routable jobs no live node can execute — evidence
+  // no jobs.jsonl-centric feed can see because node-pool traffic
+  // rides the pool protocol (nodeStateBacklogItems below). Until now
+  // the store's only readers were operator surfaces — `phm node`
+  // status/plan/pull commands and the pool worker's own transactions
+  // — each answering what the registry says now, never whether it is
+  // growing toward its bound, stranding jobs or failing to parse. The
+  // feed reads the file stat-first then once through
+  // readStableRegularFile under the writer's bound, judges validity
+  // with the store's own parseState contract, emits a capacity item
+  // at the warn band or past the bound, an unroutable item at three
+  // stranded jobs or one past the starvation bar, and a corrupt item
+  // on any non-transient serve failure; a missing store, torn read or
+  // foreign repository stays quiet, counts quote current state only
+  // (snapshot semantics, ages from recorded stamps, pre-enqueuedAt
+  // jobs report unknown never zero), and only the fleet's own
+  // repository inherits the items since the registry describes this
+  // install's node pool.
+  await feed('nodeStateBacklogItems', () => nodeStateBacklogItems({ repo }));
 
   // Session-failover advisory journals (metrics/jobs.jsonl and
   // metrics/work-market.jsonl under the runs dir): the

@@ -612,6 +612,7 @@
 /test/improve-action-intents-backlog.test.ts @masonwyatt23
 /test/improve-admission-ranking-backlog.test.ts @masonwyatt23
 /test/improve-agent-actions-backlog.test.ts @masonwyatt23
+/test/improve-agent-context-backlog.test.ts @masonwyatt23
 /test/improve-agent-diagnostics-backlog.test.ts @masonwyatt23
 /test/improve-amplify-backlog.test.ts @masonwyatt23
 /test/improve-anomalies-backlog.test.ts @masonwyatt23
@@ -758,6 +759,7 @@
 /test/improve-nightly-retro-backlog.test.ts @masonwyatt23
 /test/improve-node-bridge-backlog.test.ts @masonwyatt23
 /test/improve-node-capacity-backlog.test.ts @masonwyatt23
+/test/improve-node-state-backlog.test.ts @masonwyatt23
 /test/improve-nodes-offload-backlog.test.ts @masonwyatt23
 /test/improve-northstar-backlog.test.ts @masonwyatt23
 /test/improve-observe-sync.test.ts @masonwyatt23
@@ -848,6 +850,7 @@
 /test/improve-session-failover-backlog.test.ts @masonwyatt23
 /test/improve-session-guidance-backlog.test.ts @masonwyatt23
 /test/improve-session-handoff-backlog.test.ts @masonwyatt23
+/test/improve-session-lease-backlog.test.ts @masonwyatt23
 /test/improve-shadow-decisions-backlog.test.ts @masonwyatt23
 /test/improve-shadow-route-backlog.test.ts @masonwyatt23
 /test/improve-skill-evidence-backlog.test.ts @masonwyatt23
