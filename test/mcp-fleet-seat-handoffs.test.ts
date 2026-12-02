@@ -1,15 +1,18 @@
 /**
  * fleet_seat_handoffs: the fleet-wide bot-seat handoff plan over the
- * isolated fleet MCP server — the same planSeatHandoffs projection
- * `phm bots handoffs`, the unified inbox seats source and
- * `phm agents bus work mine`'s seats section share. fleet_agent_work
- * narrows it per agent and fleet_comms_inbox keeps only eligible seats
- * with pending records as inbox items; this is the whole-roster read, with
- * no arguments accepted and the plan's honesty passed through untouched.
+ * isolated fleet MCP server — the same readSeatHandoffsPlan projection
+ * `phm bots handoffs` serves, with the CLI dry-run filters (`seat`,
+ * `state`, `pending`, `job`, `contains`) as its only arguments. The
+ * unified inbox seats source and `phm agents bus work mine`'s seats
+ * section share the unfiltered planSeatHandoffs projection;
+ * fleet_agent_work narrows it per agent and fleet_comms_inbox keeps only
+ * eligible seats with pending records as inbox items; this is the
+ * whole-roster read, filtered exactly like the CLI and with the plan's
+ * honesty passed through untouched.
  *
  * Hermetic: injected readers, in-memory MCP transports, temp-home seat
- * fixtures; the real-projection test runs planSeatHandoffs against a temp
- * home, never the real `~/.phantom` or `~/.ashlr`.
+ * fixtures; the real-projection test runs readSeatHandoffsPlan against a
+ * temp home, never the real `~/.phantom` or `~/.ashlr`.
  */
 import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -19,8 +22,16 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { createFleetServer, type FleetReaders } from '../src/mcp/fleet-server.js';
 import { FLEET_MCP_TOOL_NAMES } from './support/fleet-mcp-tools.js';
-import { parseFleetSeatHandoffsArgs, readFleetSeatHandoffs } from '../src/mcp/fleet-seat-handoffs.js';
-import { planSeatHandoffs, type QuotaEvidence, type SeatHandoffsPlan } from '../src/core/bots/seats.js';
+import {
+  parseFleetSeatHandoffsArgs,
+  readFleetSeatHandoffs,
+} from '../src/mcp/fleet-seat-handoffs.js';
+import {
+  readSeatHandoffsPlan,
+  type QuotaEvidence,
+  type SeatHandoffsPlan,
+  type SeatHandoffsPlanFilter,
+} from '../src/core/bots/seats.js';
 import { acquireCoordination } from '../src/core/agents/claim-store.js';
 
 const connections: Client[] = [];
@@ -81,38 +92,57 @@ async function callSeatHandoffs(client: Client, args?: Record<string, unknown>) 
 }
 
 describe('fleet_seat_handoffs argument parsing', () => {
-  it('accepts only an empty argument object — every seat, fleet, runs and node root stays server-owned', () => {
+  it('accepts an empty argument object and every CLI filter', () => {
     expect(parseFleetSeatHandoffsArgs({})).toEqual({});
+    expect(parseFleetSeatHandoffsArgs({
+      seat: 'helper', state: 'draining', pending: true, job: 'RQ-JOB-1', contains: ' pr:o/r#20 ',
+    })).toEqual({ seat: 'helper', state: 'draining', pending: true, job: 'RQ-JOB-1', contains: 'pr:o/r#20' });
+    expect(parseFleetSeatHandoffsArgs({ pending: false })).toEqual({ pending: false });
   });
 
-  it('rejects every key before any plan runs', () => {
+  it('rejects caller roots, unknown keys and malformed values before any plan runs', () => {
     for (const bad of [
       { root: '/tmp/fake' }, { path: '/tmp/x' }, { cwd: '/tmp' }, { home: '/tmp' },
-      { seat: 'helper' }, { limit: 1 }, { extra: 1 }, { json: true }, { agent: 'x' },
+      { limit: 1 }, { extra: 1 }, { json: true }, { agent: 'x' },
+      { seat: 'Helper' }, { seat: 'has space' }, { seat: 'x'.repeat(25) }, { seat: 7 },
+      { state: 'paused' }, { state: 'ACTIVE' }, { state: 1 },
+      { pending: 'yes' }, { pending: 1 },
+      { job: '' }, { job: 'has space' }, { job: 'x'.repeat(129) }, { job: 3 },
+      { contains: '' }, { contains: '   ' }, { contains: 'x'.repeat(513) }, { contains: 9 },
     ]) expect(parseFleetSeatHandoffsArgs(bad)).toBeNull();
   });
 });
 
 describe('fleet_seat_handoffs reader', () => {
-  it('runs the shared plan and spreads its seats beside the envelope', async () => {
-    const seen: unknown[][] = [];
-    const read = async () => {
-      seen.push([]);
+  it('runs the shared plan read with the parsed filter and spreads its seats beside the envelope', async () => {
+    const seen: SeatHandoffsPlanFilter[] = [];
+    const read = async (filter: SeatHandoffsPlanFilter) => {
+      seen.push(filter);
       return plan();
     };
-    const result = await readFleetSeatHandoffs({ plan: read });
-    expect(seen).toEqual([[]]);
+    const result = await readFleetSeatHandoffs({ seat: 'helper', pending: true }, { plan: read });
+    expect(seen).toEqual([{ seat: 'helper', pending: true }]);
     expect(result).toMatchObject({
       schemaVersion: 1, snapshotKind: 'local-persisted', authority: 'none',
       schema: 'phantom-bot-handoffs-plan.v1', apply: false,
       seats: [{ seatId: 'helper', participantId: 'helper', state: 'draining', eligible: true }],
     });
     expect(result.generatedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
-    expect((result.seats as SeatHandoffsPlan['seats'])[0]!.handoffs[0]!.work).toEqual({ kind: 'bus-claim', ref: 'pr:o/r#20' });
+    const seats = (result as SeatHandoffsPlan).seats;
+    expect(seats[0]!.handoffs[0]!.work).toEqual({ kind: 'bus-claim', ref: 'pr:o/r#20' });
+  });
+
+  it('defaults to an empty filter — the whole roster plan', async () => {
+    const seen: SeatHandoffsPlanFilter[] = [];
+    const result = await readFleetSeatHandoffs({}, {
+      plan: async (filter: SeatHandoffsPlanFilter) => { seen.push(filter); return plan(); },
+    });
+    expect(seen).toEqual([{}]);
+    expect(result).toMatchObject({ schema: 'phantom-bot-handoffs-plan.v1', apply: false });
   });
 
   it('reports an unreadable plan as unavailable — never an invented empty roster', async () => {
-    const result = await readFleetSeatHandoffs({
+    const result = await readFleetSeatHandoffs({ seat: 'helper' }, {
       plan: async () => { throw new Error('seat store unreadable'); },
     });
     expect(result).toMatchObject({
@@ -122,7 +152,7 @@ describe('fleet_seat_handoffs reader', () => {
     expect('seats' in result).toBe(false);
   });
 
-  it('serves the real planSeatHandoffs projection from a temp home, read-only', async () => {
+  it('serves the real readSeatHandoffsPlan projection from a temp home, filtered and read-only', async () => {
     const { home, root } = await fixture();
     acquireCoordination({
       root: join(home, '.ashlr', 'fleet'), origin: 'resource', key: 'pr:o/r#20', owner: 'helper',
@@ -131,19 +161,37 @@ describe('fleet_seat_handoffs reader', () => {
     await writeFile(join(root, 'seat-state.json'), JSON.stringify({
       helper: { state: 'draining', since: iso(), exhaustedReset: null },
     }));
-    const result = await readFleetSeatHandoffs({
-      plan: () => planSeatHandoffs({ home, now: () => now, readQuota: async () => unknownQuota }),
+    const options = { home, now: () => now, readQuota: async () => unknownQuota };
+    const unfiltered = await readFleetSeatHandoffs({}, {
+      plan: filter => readSeatHandoffsPlan(filter, options),
     });
-    expect(result).toMatchObject({
+    expect(unfiltered).toMatchObject({
       schema: 'phantom-bot-handoffs-plan.v1', apply: false,
       seats: [{ seatId: 'helper', participantId: 'helper', state: 'draining', eligible: true }],
     });
-    const seats = (result as SeatHandoffsPlan).seats;
+    const seats = (unfiltered as SeatHandoffsPlan).seats;
     expect(seats[0]!.handoffs).toHaveLength(1);
     expect(seats[0]!.handoffs[0]).toMatchObject({
       seatId: 'helper', work: { kind: 'bus-claim', ref: 'pr:o/r#20' },
     });
     expect(seats[0]!.handoffs[0]!.handoffId).toBeTruthy();
+    // The same filters the CLI flags apply narrow the identical plan.
+    const bySeat = await readFleetSeatHandoffs({ seat: 'helper' }, {
+      plan: filter => readSeatHandoffsPlan(filter, options),
+    });
+    expect((bySeat as SeatHandoffsPlan).seats.map(s => s.seatId)).toEqual(['helper']);
+    const byMissedSeat = await readFleetSeatHandoffs({ seat: 'other' }, {
+      plan: filter => readSeatHandoffsPlan(filter, options),
+    });
+    expect((byMissedSeat as SeatHandoffsPlan).seats).toEqual([]);
+    const byState = await readFleetSeatHandoffs({ state: 'idle' }, {
+      plan: filter => readSeatHandoffsPlan(filter, options),
+    });
+    expect((byState as SeatHandoffsPlan).seats).toEqual([]);
+    const byPending = await readFleetSeatHandoffs({ pending: true }, {
+      plan: filter => readSeatHandoffsPlan(filter, options),
+    });
+    expect((byPending as SeatHandoffsPlan).seats).toHaveLength(1);
     // Read-only: the plan writes no journal, state file or release.
     expect((await readdir(root)).sort()).toEqual(['seat-state.json', 'seats.json']);
     expect(JSON.parse(await readFile(join(root, 'seat-state.json'), 'utf8'))).toEqual({
@@ -153,7 +201,7 @@ describe('fleet_seat_handoffs reader', () => {
 });
 
 describe('fleet_seat_handoffs MCP tool', () => {
-  it('is advertised read-only beside the bus reads with an empty argument schema', async () => {
+  it('is advertised read-only beside the bus reads with the five filter arguments', async () => {
     const client = await connect();
     const { tools } = await client.listTools();
     expect(tools.map(tool => tool.name)).toEqual([...FLEET_MCP_TOOL_NAMES]);
@@ -162,13 +210,25 @@ describe('fleet_seat_handoffs MCP tool', () => {
       readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false,
     });
     expect(tool?.description).toContain('no caller root, path or cwd is accepted');
-    expect(tool?.description).toContain('planSeatHandoffs');
-    expect(tool?.inputSchema).toMatchObject({ type: 'object', properties: {}, additionalProperties: false });
+    expect(tool?.description).toContain('readSeatHandoffsPlan');
+    expect(tool?.inputSchema).toMatchObject({
+      type: 'object',
+      properties: {
+        seat: { type: 'string' },
+        state: { type: 'string', enum: ['active', 'draining', 'idle'] },
+        pending: { type: 'boolean' },
+        job: { type: 'string' },
+        contains: { type: 'string' },
+      },
+      additionalProperties: false,
+    });
   });
 
   it.each([
     [{ root: '/tmp/fake-root' }], [{ path: '/tmp/x' }], [{ cwd: '/tmp' }],
-    [{ home: '/tmp' }], [{ seat: 'helper' }], [{ limit: 5 }], [{ extra: 1 }],
+    [{ home: '/tmp' }], [{ limit: 5 }], [{ extra: 1 }], [{ agent: 'x' }],
+    [{ seat: 'Bad Seat' }], [{ state: 'paused' }], [{ pending: 'yes' }],
+    [{ job: '' }], [{ contains: '   ' }],
   ])('rejects invalid arguments before invoking the reader: %j', async args => {
     const seatHandoffs = vi.fn();
     const client = await connect({ status: async () => ({}), loop: async () => ({}), seatHandoffs });
@@ -177,7 +237,7 @@ describe('fleet_seat_handoffs MCP tool', () => {
     expect(seatHandoffs).not.toHaveBeenCalled();
   });
 
-  it('calls the injected reader with no arguments and returns its projection', async () => {
+  it('calls the injected reader with the parsed filters and returns its projection', async () => {
     const payload = {
       schemaVersion: 1, snapshotKind: 'local-persisted', authority: 'none',
       generatedAt: '2026-01-01T00:00:00.000Z',
@@ -185,8 +245,8 @@ describe('fleet_seat_handoffs MCP tool', () => {
     };
     const seatHandoffs = vi.fn(async () => payload);
     const client = await connect({ status: async () => ({}), loop: async () => ({}), seatHandoffs });
-    const { parsed } = await callSeatHandoffs(client, {});
-    expect(seatHandoffs).toHaveBeenCalledWith();
+    const { parsed } = await callSeatHandoffs(client, { seat: 'idler', pending: true });
+    expect(seatHandoffs).toHaveBeenCalledWith({ seat: 'idler', pending: true });
     expect(parsed).toEqual(payload);
     const seats = parsed.seats as SeatHandoffsPlan['seats'];
     expect(seats[0]).toMatchObject({ seatId: 'idler', state: 'idle', eligible: false, handoffs: [] });
@@ -196,7 +256,7 @@ describe('fleet_seat_handoffs MCP tool', () => {
     const seatHandoffs = vi.fn(async () => ({ ok: true }));
     const client = await connect({ status: async () => ({}), loop: async () => ({}), seatHandoffs });
     const { parsed } = await callSeatHandoffs(client);
-    expect(seatHandoffs).toHaveBeenCalledWith();
+    expect(seatHandoffs).toHaveBeenCalledWith({});
     expect(parsed).toEqual({ ok: true });
   });
 
