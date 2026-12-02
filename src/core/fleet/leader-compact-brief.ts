@@ -9,7 +9,7 @@ import { ledgerRows, ledgerEventName, ledgerPhase, ledgerPrUrl, ledgerStateToken
 import { collapseFamily } from './family-yield.js';
 import { readGuardianGlance } from './guardian-glance.js';
 import { readFleetPace } from './pace-verdict.js';
-import { parseTickCost } from './tick-cost.js';
+import { observedAdmission, parseTickCost } from './tick-cost.js';
 import { compactMergeLatency, dispatchTick, objectRow } from './compact-brief-evidence.js';
 import { parseLedgerTs } from '../metrics/loop.js';
 import { LIVE_JOBS_FILE, type LiveJobsSnapshot } from './live-jobs.js';
@@ -24,6 +24,9 @@ import { activeFamilyStops, type BriefFamily } from './family-auto-stop.js';
 import { whyIdle } from './why-idle.js';
 import { fleetGhosts } from './ghosts.js';
 import { laneLaunchTarget } from './lane-launch-target.js';
+
+type BriefAdmissionObservation = Pick<NonNullable<ReturnType<typeof observedAdmission>>,
+  'startsPerHour' | 'ticksWithLaunch' | 'ticks' | 'windowSeconds'>;
 
 export const LEADER_COMPACT_FILE = 'queue/leader-brief.json';
 /** router-queue.md is append-mostly Markdown history; same bound the unfed read uses. */
@@ -241,11 +244,21 @@ export async function readCompactBrief(runsDir = runsRoot(), now = Date.now(), h
     if (brief.emptyTokenFamilies && brief.emptyTokenFamilies.length > 3) { brief.emptyTokenFamilies.pop(); brief.omitted++; continue; }
     break;
   }
-  return brief;
+  // Optional telemetry never displaces existing rows in the 8 KiB brief.
+  const result: typeof brief & { observedAdmission?: BriefAdmissionObservation } = brief;
+  const observed = observedAdmission(log?.text ?? null, now);
+  if (observed !== null) {
+    const { startsPerHour, ticksWithLaunch, ticks, windowSeconds } = observed;
+    const field = { startsPerHour, ticksWithLaunch, ticks, windowSeconds };
+    if (Buffer.byteLength(JSON.stringify({ ...brief, observedAdmission: field })) < 8191) {
+      result.observedAdmission = field;
+    }
+  }
+  return result;
 }
 type GeneratedBrief = Awaited<ReturnType<typeof readCompactBrief>>;
 /** Stored briefs written before merge projection recovery or lane-open supply counting remain readable. */
-export type CompactLeaderBrief = Omit<GeneratedBrief, 'mergedPrs' | 'tickWallP95' | 'idleEvidence' | 'openRows'> & Partial<Pick<GeneratedBrief, 'mergedPrs' | 'tickWallP95' | 'idleEvidence' | 'openRows'>>;
+export type CompactLeaderBrief = Omit<GeneratedBrief, 'mergedPrs' | 'tickWallP95' | 'idleEvidence' | 'openRows' | 'observedAdmission'> & Partial<Pick<GeneratedBrief, 'mergedPrs' | 'tickWallP95' | 'idleEvidence' | 'openRows' | 'observedAdmission'>>;
 export async function writeCompactBrief(runsDir: string, now = Date.now(), file = join(runsDir, LEADER_COMPACT_FILE)) {
   const brief = await readCompactBrief(runsDir, now);
   await mkdir(join(file, '..'), { recursive: true, mode: 0o700 });
@@ -266,6 +279,12 @@ export function compactBriefLines(b: CompactLeaderBrief): string[] {
     `Release: ${b.release.due} due, ${b.release.stale} stale, ${b.release.unknown} unknown`,
     mergeLatencyLine(b.mergeLatency), b.hostLoad.blame, ioWaitLine(b.hostLoad), `Stopped: ${b.sources.stops?.state === 'healthy' ? b.stopped.length : 'unknown'}; omitted: ${b.omitted}`,
     `Sources: ${Object.values(b.sources).filter(s => s.state !== 'healthy').length} missing, degraded or bounded`];
+  const observed = b.observedAdmission;
+  if (observed) {
+    const rate = observed.startsPerHour === null ? 'unknown' : observed.startsPerHour.toFixed(1);
+    lines.push('Observed admission: ' + rate + ' starts/hour across ' + observed.windowSeconds +
+      's; launches on ' + observed.ticksWithLaunch + '/' + observed.ticks + ' ticks.');
+  }
   while (lines.length < 10) lines.push('No further data.');
   if (b.hostLoad.leftovers && b.hostLoad.leftovers.cpuPercent > 50) lines.push(`${b.hostLoad.leftovers.processes} leftover processes from finished jobs use ${b.hostLoad.leftovers.cpuPercent}% CPU (the fleet cleans these every 5 min)`);
   return lines;

@@ -21,6 +21,32 @@ beforeEach(async () => {
   await mkdir(join(dir, 'queue')); await mkdir(join(dir, 'metrics'));
 });
 afterEach(async () => { vi.restoreAllMocks(); vi.unstubAllEnvs(); await rm(dir, { recursive: true, force: true }); });
+it('reports observed admission without turning missing history into zero or evicting brief rows', async () => {
+  const log = join(dir, 'dispatchd.log');
+  const tick = (minutesAgo: number) => localIso(new Date(now - minutesAgo * 60_000)).slice(0, 19).replace('T', ' ') +
+    ' tick run={"codex":0} q=0 launched=0 reap=0 pause=False wall=3s';
+  const read = (host = groupHostFamilies(null)) => readCompactBrief(dir, now, async () => host);
+  expect(await read()).not.toHaveProperty('observedAdmission');
+  await writeFile(log, tick(15) + '\n');
+  expect((await read()).observedAdmission?.startsPerHour).toBeNull();
+  await writeFile(log, [tick(30), tick(15), ''].join('\n'));
+  const sampled = await read();
+  expect(sampled.observedAdmission).toEqual({ startsPerHour: 0, ticksWithLaunch: 0, ticks: 2, windowSeconds: 900 });
+  expect(compactBriefLines(sampled)).toContain('Observed admission: 0.0 starts/hour across 900s; launches on 0/2 ticks.');
+
+  // These two older stamps keep the existing tick-source state and p95 the
+  // same, but are outside the new observation window.
+  const olderLog = [tick(90), tick(75), ''].join('\n');
+  await writeFile(log, olderLog);
+  const host = groupHostFamilies(null);
+  const baseline = await read(host);
+  host.blame = 'x'.repeat(8180 - Buffer.byteLength(JSON.stringify(baseline)) + Buffer.byteLength(host.blame));
+  const full = await read(host);
+  expect(Buffer.byteLength(JSON.stringify(full))).toBe(8180);
+  await writeFile(log, [tick(30), tick(15), ''].join('\n'));
+  expect(await read(host)).toEqual(full);
+});
+
 it.each([50, 51])('shows leftover load only above fifty percent: %s', async cpu => {
   const host = groupHostFamilies(`10 1 ${cpu} 1024 00:01 tsgo plainword`, {
     worktreeRoot: '/root', cwds: new Map([[10, '/root/done']]), liveJobs: new Map([['done', false]]),
