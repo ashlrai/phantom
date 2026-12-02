@@ -8,7 +8,7 @@ import { memberRunningJobs } from '../core/teams/running-jobs.js';
 import { shareTotal, TEAM_SCHEMA, toMember } from '../shared/team-directory.js';
 import {
   AgentProcessRefusedError, inviteMember, isAssignableMemberRole, isOpenHandoff, joinWithInvite, localHumanActor, memberIdForGithubUser,
-  normalizeHandle, DEFAULT_TEAM, acquireClaim, appendEvent, decideApproval, describeAccessAction, releaseClaim,
+  normalizeHandle, DEFAULT_TEAM, acquireClaim, appendEvent, decideApproval, describeAccessAction, releaseClaim, teamJoinNext,
   teamState, updateWorkspace, type TeamActor,
 } from '../core/teams/index.js';
 
@@ -44,6 +44,10 @@ exit codes are unchanged. Guide: docs/TEAM.md`;
 /** `join --role` spellings the protocol can express; anything else is refused
  * before it reaches the log. */
 const JOIN_ROLE_REQUESTS: ReadonlySet<string> = new Set(['admin', 'member', 'owner']);
+
+/** The opt-ins a fresh join does not grant, named once so the reply can point
+ * at them without implying membership unlocks them. */
+const JOIN_PARTICIPATION = 'Separate opt-ins on top of membership: this machine\'s compute pool via phm node join (docs/NODES.md); org lane shares declared in org.toml and opted in per member via phm org join (docs/AGENT-NETWORK.md#team-org).';
 
 function flag(args: string[], name: string): string | undefined {
   const i = args.indexOf(name);
@@ -146,7 +150,7 @@ export async function cmdTeam(argv: string[]): Promise<number> {
       case 'join': if (rest[0] && !rest[0].startsWith('-')) {
         const r = joinWithInvite(rest[0]);
         const granted = teamState(r.team).members.find(m => m.id === r.member)?.role;
-        return out({ ...r, grantedRole: granted ?? null }, `${r.alreadyJoined ? 'Already joined' : 'Joined'} ${r.team} as ${r.member}${granted ? ` (${granted})` : ''}. Your own local auth is used; nothing was shared.`);
+        return out({ ...r, grantedRole: granted ?? null }, `${r.alreadyJoined ? 'Already joined' : 'Joined'} ${r.team} as ${r.member}${granted ? ` (${granted})` : ''}. Your own local auth is used; nothing was shared.\nNext: ${r.next}\n${JOIN_PARTICIPATION}`);
       } else {
         const actor = localHumanActor();
         const role = flag(rest, '--role');
@@ -169,7 +173,7 @@ export async function cmdTeam(argv: string[]): Promise<number> {
             ? ' — owner is the first human who joined this log; it cannot be granted later'
             : ` — ${requested} is granted by an owner/admin, not at join: phm team role ${actor.id} ${requested} --team ${team}`
           : '';
-        return out({ ...ev, grantedRole: granted }, `Joined ${team} as ${actor.id} (${granted})${denied}.`);
+        return out({ ...ev, grantedRole: granted, next: teamJoinNext(team) }, `Joined ${team} as ${actor.id} (${granted})${denied}.\nNext: ${teamJoinNext(team)}\n${JOIN_PARTICIPATION}`);
       }
       case 'approve': case 'deny': { const r = decideApproval(team, localHumanActor(), rest[0] ?? '', sub === 'approve' ? 'approve' : 'deny'); return out(r, `${r.approvalId}: ${r.state}${'applied' in r && r.applied ? ` — applied ${r.applied.type} [${r.applied.eventId}]` : ''}`); }
       case 'claim': {
