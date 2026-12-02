@@ -99,7 +99,10 @@ express; the two flags are mutually exclusive), `--id <item-id>` (the item's sta
 the exact-id match `--contains` and `--job` cannot make), `--job <id>`,
 `--since <15m|2h|1d|ISO>`, `--before
 <15m|2h|1d|ISO>` (the exclusive upper bound composing with `--since` into
-one `[since, before)` window) and `--contains
+one `[since, before)` window), `--channel <name>` (only items a bus or
+mailbox `group:<name>:<topic>` address stamped with that channel — the same
+`channels` field `?channel=` and `fleet_comms_inbox`'s `channel` argument
+already filter) and `--contains
 <text>` narrow its items while `sources` keeps
 every store's real unfiltered pending count — `null` when a source could
 not be read, never a fabricated 0. `--limit <1..200>` keeps only the first N
