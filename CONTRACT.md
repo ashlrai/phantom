@@ -4366,25 +4366,34 @@ never a gate, because receiving a handoff checks no claims. Section-level
 section carries the same `skipped` count, and a failed scan reports the
 same `unavailable`/`retryable`/`invalid` status on all three sections.
 `deadLetters` rides the same shared bus scan and lists the transport
-dead-letter reports whose ORIGINAL recipient is the agent — mail the bus
-router proved undeliverable (`exhausted`, `expired` or `no-route`), each
-report addressed to `bus.dead-letter` from `bus-router` with a protocol-v1
-`status` body whose `payload.deadLetter` summary names the lost envelope's
+dead-letter reports whose ORIGINAL mail named the agent on either side.
+A report lists as `direction:'addressed'` when its ORIGINAL recipient
+satisfies the same `agentPendingAddressMatcher` rule `next` applies (the
+literal ref, an identity label or a member channel's
+`group:<channel>:<topic>` address, minus the agent's own posts), and as
+`direction:'sent'` when its ORIGINAL sender is one of the agent's labels
+through the same `agentRefAddressMatcher` identity-label rule — the
+agent's own sends the router proved undeliverable, its failed channel
+posts included (the addressed rule's self-post exclusion keeps those
+out of inbound, which is exactly why the sent side exists); a report
+satisfying both, self-mail, reports `addressed`. Each report is addressed
+to `bus.dead-letter` from `bus-router` with a protocol-v1 `status` body
+whose `payload.deadLetter` summary names the lost envelope's
 `from`/`to`/`kind`/`priority`/`correlationId`, the `reason`,
 `deadLetteredAt` and the `attempts` list, beside `payloadDropped` and the
-kept original transport `envelope` or `null`. A letter lists only when its
-`deadLetter.to` — the routing label the lost mail carried, never the
-letter's own `bus.dead-letter` address — satisfies the same
-`agentPendingAddressMatcher` rule `next` applies (the literal ref, an
-identity label or a member channel's `group:<channel>:<topic>` address,
-minus the agent's own posts); a letter whose report does not parse, whose
-original `to` names nobody the agent can prove, or that a citation filter
-provably cannot satisfy never lists, and a report naming no original
-`from` keeps `from`/`fromAgent` null rather than guessing. Each
-`BusWorkMineDeadLetter` carries the letter envelope's `cursor` and wire
-`id` (the report's own ids — distinct from the original's), `originalId`
+kept original transport `envelope` or `null`. A letter lists only when a
+provable side matches — a report that does not parse, or whose original
+labels name nobody the agent can prove on either side, never lists; a
+`sent` report's `to` stays `null` when the summary lacks the recipient
+(the send itself is the provable fact), a report naming no original
+`from` keeps `from`/`fromAgent` null rather than guessing, and a
+citation filter provably cannot satisfy never lists. Each
+`BusWorkMineDeadLetter` carries `direction`, the letter envelope's
+`cursor` and wire `id` (the report's own ids — distinct from the
+original's), `originalId`
 (the dead-lettered envelope's id, `null` when the report names none), the
-raw `to`/`from` routing labels the lost mail carried, resolved `fromAgent`,
+raw `to`/`from` routing labels the lost mail carried (`to` nullable as
+above), resolved `fromAgent`,
 the original transport `kind`/`reason`/`attempts` count (each `null` when
 the report lacks it), the letter's own `priority`/`ts`/`expiresAt`
 (receipt bounds — when the failure was recorded and when the retained

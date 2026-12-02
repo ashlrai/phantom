@@ -1822,20 +1822,28 @@ each carrying the envelope `id` those verbs take as `--id`, the raw `to`
 routing label they take as `--to` (a channel-addressed handoff matches only
 its literal `group:<channel>:<topic>` label), the body's
 `taskId`, sender and the same tri-state hold evidence — the transport
-dead-letter reports whose ORIGINAL recipient is the agent: mail the bus
+dead-letter reports whose ORIGINAL mail named the agent on either side:
+mail the bus
 router proved undeliverable (`exhausted`, `expired` or `no-route`), kept
 under the reserved `bus.dead-letter` address the "Dead letters" section
 describes, found in the same shared scan and claim order (the first 20
-shown, `matched` the true total, the same `skipped` count). A letter lists only when the `to` its
+shown, `matched` the true total, the same `skipped` count). A letter
+lists as `direction:'addressed'` when the `to` its
 `payload.deadLetter` summary kept — the routing label the lost mail
 carried, never the letter's own `bus.dead-letter` address — satisfies the
-same addressed-to rule `next` applies; a report that does not parse, names
-no original `to`, or names an original `to` the agent cannot prove never
-lists. Each item carries the letter's own envelope `id` (the
+same addressed-to rule `next` applies, and as `direction:'sent'` when the
+summary's `from` is one of the agent's labels — the agent's own
+provably undeliverable sends, failed channel posts included (the
+addressed rule's self-post exclusion keeps those out of inbound, which is
+why the sent side exists); a report satisfying both, self-mail, reports
+`addressed`. A report that does not parse, or whose original labels name
+nobody the agent can prove on either side, never
+lists. Each item carries `direction`, the letter's own envelope `id` (the
 `agents bus show` handle) and `cursor`, `originalId` — the dead-lettered
 envelope's id when the summary names it — the original `to`/`from`
 routing labels with the resolved `fromAgent` (null when the summary names
-no sender or no identity resolves), the original transport `kind`,
+no sender or no identity resolves; `to` is null when the summary names no
+recipient — only a `sent` report can carry that), the original transport `kind`,
 `reason` and attempt count (each null when the report lacks it), the
 letter's own `priority`/`ts`/`expiresAt`, `payloadDropped`, and a scrubbed
 one-line `summary` (`dead letter <reason>: <from> → <to> · N attempts ·

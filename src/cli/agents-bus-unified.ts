@@ -532,7 +532,11 @@ belongs
 to in bus-next order with their hold state, the worker-handoff assignments
 addressed the same way (each item carries the to label handoff-receive and
 handoff-reply take verbatim), the transport dead-letter reports whose
-original recipient is one of its labels — mail the bus router proved
+original mail named one of its labels on either side — addressed to it
+under the pending-address rule next applies, or sent by it under the
+same identity-label rule (the agent's own provably undeliverable sends,
+failed channel posts included, each carrying direction addressed|sent) —
+mail the bus router proved
 undeliverable, each citing the original sender, recipient, kind, reason,
 attempt count and whether the payload survived, never the letter's own
 body — the conversation threads waiting on its
