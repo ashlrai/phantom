@@ -460,7 +460,9 @@ export async function readOpenPrIssueRefs(deps: SupplyIssueScanDeps = {}): Promi
 
 /** Defensive bound on one issue's timeline walk; a hot issue's earliest
  *  cross-references can sit past it, so coverage is a hint, never a claim
- *  that no merged PR ever referenced the issue. */
+ *  that no merged PR ever referenced the issue. A walk that ends on a full
+ *  page at the bound reports `truncated` — the found refs are a lower
+ *  bound, not the reference set. */
 const TIMELINE_MAX_PAGES = 5;
 
 /**
@@ -523,28 +525,46 @@ async function timelinePage(issue: number, page: number, deps: SupplyIssueScanDe
 }
 
 /**
+ * What one issue's merged-reference read reports: the sorted merged PR
+ * numbers found inside the page bound, and whether the walk finished.
+ * `truncated` means every allowed page came back full, so later pages were
+ * never read — `refs` is then a lower bound on the reference set, not the
+ * set itself, and the caller must keep the issue's landed-work verdict
+ * open rather than reading it as verified-clean.
+ */
+export interface IssueMergedRefs {
+  refs: readonly number[];
+  truncated: boolean;
+}
+
+/**
  * The merged pull requests that reference one issue — the landed-work half
  * of the contributor supply marks. An issue stays open whenever its work
  * arrived through a reference that was not a closing keyword (a `#N`
  * mention, a `part of` note, a PR merged before the Fixes convention), so
  * the open-PR scan cannot see it; the issue's own timeline can. Returns the
- * sorted PR numbers, or null when any page of the timeline cannot be read —
- * a partial walk cannot prove the reference set, so the caller reports the
- * mark unknown rather than guessing "nothing merged".
+ * found PR numbers with the walk's completeness, or null when any page of
+ * the timeline cannot be read — a partial walk cannot prove the reference
+ * set, so the caller reports the mark unknown rather than guessing
+ * "nothing merged". A walk stopped at the page bound is partial too: it
+ * returns its finds flagged `truncated`, never as a complete set.
  */
 export async function readIssueMergedRefs(
   issue: number,
   deps: SupplyIssueScanDeps = {},
   anonymousDown: { value: boolean } = { value: false },
-): Promise<readonly number[] | null> {
+): Promise<IssueMergedRefs | null> {
   if (!Number.isInteger(issue) || issue <= 0) return null;
   const found = new Set<number>();
   try {
     for (let page = 1; page <= TIMELINE_MAX_PAGES; page++) {
       const events = await timelinePage(issue, page, deps, anonymousDown);
       for (const n of timelineMergedRefs(events)) found.add(n);
-      if (events.length < 100) break;
+      // A short page ends the walk — every event was read, so the found
+      // set is complete. Only a full page at the bound falls through to
+      // the truncated return below.
+      if (events.length < 100) return { refs: [...found].sort((a, b) => a - b), truncated: false };
     }
   } catch { return null; }
-  return [...found].sort((a, b) => a - b);
+  return { refs: [...found].sort((a, b) => a - b), truncated: true };
 }
