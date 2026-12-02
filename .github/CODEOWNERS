@@ -850,6 +850,7 @@
 /test/improve-seat-shadow-backlog.test.ts @masonwyatt23
 /test/improve-seat-shadow-evidence-backlog.test.ts @masonwyatt23
 /test/improve-selector-picks-backlog.test.ts @masonwyatt23
+/test/improve-selector-run-backlog.test.ts @masonwyatt23
 /test/improve-self-aware-backlog.test.ts @masonwyatt23
 /test/improve-self-aware-work-backlog.test.ts @masonwyatt23
 /test/improve-self-tick-backlog.test.ts @masonwyatt23
