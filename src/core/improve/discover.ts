@@ -3921,6 +3921,7 @@ import { retroSweepBacklogItems } from './retro-sweep-backlog.js';
 import { nightlyRetroBacklogItems } from './nightly-retro-backlog.js';
 import { spendBudgetBacklogItems } from './spend-budget-backlog.js';
 import { telemetryQualityBacklogItems } from './telemetry-quality-backlog.js';
+import { telemetryCaptureBacklogItems } from './telemetry-capture-backlog.js';
 import { mergedPerDayBacklogItems } from './merged-per-day-backlog.js';
 import { mergeBisectBacklogItems, MERGE_BISECT_TAIL_BYTES, redMasterBreakageKeys, RED_MASTER_JOURNAL_RELATIVE } from './merge-bisect-backlog.js';
 import { emptyReadyBacklogItems } from './empty-ready-backlog.js';
@@ -8236,6 +8237,27 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // the fleet's own repository inherits the items since the journal
   // describes this install's agents.
   await feed('telemetryQualityBacklogItems', () => telemetryQualityBacklogItems({ repo }));
+
+  // Agent-quality telemetry capture coverage (same
+  // $ASHLR_HOME/metrics/events.jsonl journal): recordEvent's closed kind
+  // vocabulary was designed for auto-ingest — session lifecycle, usage,
+  // tool.called and the pr.* lifecycle/rating kinds — but the only
+  // in-tree producers are `phm decide` (decision rows) and manual
+  // `phm metrics record`, and the pr.rated raters have no caller
+  // either. telemetryQualityBacklogItems folds the pr.* rows that would
+  // arrive; with none arriving it sees zero shipped merges, so the dead
+  // channel stayed invisible to every feed that only reads rows that DO
+  // land (telemetryCaptureBacklogItems below). The feed tallies
+  // contract-valid events per kind family inside the retained tail and
+  // emits one item naming the families with zero recorded rows; rows
+  // count only under recordEvent's own validInput contract (the same
+  // parseTelemetryQualityText the sibling feed uses), the item needs at
+  // least TELEMETRY_CAPTURE_MIN_ROWS contract-valid rows before absent
+  // kinds mean anything, a missing or non-'read' journal yields nothing
+  // (journal health belongs to the sibling), a truncated tail is stated
+  // as unknown-beyond-the-tail, and only the fleet's own repository
+  // inherits the item since the journal describes this install's agents.
+  await feed('telemetryCaptureBacklogItems', () => telemetryCaptureBacklogItems({ repo }));
 
   // Merge-day measurement journal: `node scripts/merge-queue-loop.mjs
   // metrics` appends one fleet.merged-per-day.v1 row per repo per run to
