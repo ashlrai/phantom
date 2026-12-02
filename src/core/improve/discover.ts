@@ -3829,6 +3829,7 @@ import { commsRequestsBacklogItems } from './comms-requests-backlog.js';
 import { seatShadowEvidenceBacklogItems } from './seat-shadow-evidence-backlog.js';
 import { queueRerouteBacklogItems } from './queue-reroute-backlog.js';
 import { backoffSkipBacklogItems } from './backoff-skip-backlog.js';
+import { backoffContainmentBacklogItems } from './backoff-containment-backlog.js';
 import { concurrencyCapBacklogItems } from './concurrency-cap-backlog.js';
 import { evalGateBacklogItems } from './eval-gate-backlog.js';
 import { teammateInboxBacklogItems } from './teammate-inbox-backlog.js';
@@ -6835,6 +6836,36 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // inherits the items since jobs.jsonl describes this install's
   // dispatch machinery.
   await feed('backoffSkipBacklogItems', () => backoffSkipBacklogItems({ repo }));
+
+  // Wall-scan containment refusals: the runs-root dispatch-events.log's
+  // USAGE_LIMIT_SEEN/AUTH_FAILURE_SEEN 'worktree path refused
+  // (containment), no hold' verdicts — dispatchd's wall scanners matched
+  // a provider wall in a finished job's log tail, then ab_run()'s
+  // ab_contained() rejected the job's .base worktree path before any
+  // git call, so the outcome stayed unknown and NO lane hold was
+  // placed. This is the third disarm class beside backoff-skip's
+  // helper_unavailable (which does write skip metric rows) and the
+  // only one with no metric row at all — the verdict exists solely as
+  // this journal line, once per job because the .autobackoff.seen /
+  // .authfail.seen 'skip' markers cap re-evaluation (and on the auth
+  // side the persisted 'skip' also starves the two-failure streak
+  // bar). Until now the only readers counted the lines
+  // undifferentiated — the incident gate's generic event-usage-limit /
+  // event-auth-failure signals and friction's blended usage/auth
+  // totals cannot tell a survived wall from an unverifiable one — so a
+  // fleet whose worktree provisioning kept producing paths the pinned
+  // containment check refuses looked like ordinary provider churn
+  // with its wall protection silently off (backoffContainmentBacklogItems
+  // below). A cell emits only at the recurring bars of distinct job
+  // ids across distinct UTC days inside the window, keyed on
+  // (scanner family, lane) since the refusal is a property of the
+  // worktree path check rather than the matched pattern, the two
+  // sibling verdicts fold as context only, unrecognized verdict
+  // suffixes keep their own visible cell, truncated tails are stated
+  // as lower bounds, and only the fleet's own repository inherits the
+  // items since the journal describes this install's dispatch
+  // machinery.
+  await feed('backoffContainmentBacklogItems', () => backoffContainmentBacklogItems({ repo }));
 
   // Adaptive-cap backoff receipts: the jobs ledger's
   // {"event":"concurrency"} rows — dispatchd's AIMD fleet-cap
