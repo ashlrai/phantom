@@ -29,7 +29,16 @@ if (tests.status !== 0) {
   process.exit(1);
 }
 
-const diff = run('git', ['diff', '--no-color', '--', 'src']);
+// Record the src/ diff against where this checkout started, not the index:
+// agents routinely `git add` or commit the fix, and a bare `git diff` shows
+// neither. The merge-base with the remote's default branch is that point;
+// with no remote ref (a copy outside git, an unborn HEAD) HEAD is the base,
+// so staged and unstaged edits still record.
+const base = ['origin/HEAD', 'origin/master', 'origin/main']
+  .map((ref) => run('git', ['merge-base', 'HEAD', ref]))
+  .find((r) => r.status === 0 && r.stdout.trim());
+const baseRef = base ? base.stdout.trim() : 'HEAD';
+const diff = run('git', ['diff', '--no-color', baseRef, '--', 'src']);
 const diffText = diff.status === 0 && diff.stdout.trim()
   ? diff.stdout
   : '(no git diff available; attach your changed src/ files instead)\n';
