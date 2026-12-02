@@ -30,7 +30,9 @@ claim key forms. The contract command is read-only. channels list reports which
 adapters are registered and each adapter's health verdict — ok, down or unknown,
 never guessed — read against the bus store --root names (the default store
 without it), the same verdict agents bus status reports. channels test bus and
-channels test handoff record one local probe in the private store. Other
+channels test handoff record one local probe in the private store and exit 0
+on sent, 1 when the probe ran and was refused; a channel with no registered
+probe path answers its refused verdict at exit 0 like channels list. Other
 channels stay refused. No network.
 agents mesh status --frame <cli> prints the same read as one bounded block
 marked untrusted under BEGIN/END UNTRUSTED AGENT BUS MESH markers — observation
@@ -152,7 +154,12 @@ export async function runAgentsCli(
     if (rest.length === 4 && rest[2] === 'test' && CHANNEL_IDS.some(id => id === rest[3])) {
       const result = { id: rest[3], ...(await probeRegisteredChannel(rest[3] as ChannelId, root ? { root } : {})) };
       out(json ? JSON.stringify(result) : `${result.id}: ${result.reason}`);
-      return 0;
+      // A channel with no registered probe path answers its documented refused
+      // verdict at exit 0 like `channels list`; a probe that ran and was
+      // refused — kill switch, comms pause, busy or unavailable store — exits
+      // 1, the same failure signal `channels slack probe` and the claim verbs
+      // keep, so a script gating on $? never reads a dead probe as healthy.
+      return result.dryRun === false && result.status !== 'sent' ? 1 : 0;
     }
   }
   if (rest.length !== 2 || rest[0] !== 'bus' || rest[1] !== 'contract' || root !== undefined || args.filter(arg => arg !== '--json').length !== rest.length) {
