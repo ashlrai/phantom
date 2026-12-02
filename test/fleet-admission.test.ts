@@ -61,7 +61,7 @@ async function run(contents: unknown, args: string[]) {
   const file = await fixture(contents);
   const output = vi.spyOn(console, 'log').mockImplementation(() => undefined);
   const code = await cmdFleetAdmission([...args, '--details'], file.reader);
-  expect(file.reader.mock.calls.map(([path]) => path)).toEqual(['queue/status.json', 'queue/admission-ctl.json', 'metrics/fleet-controller.jsonl'].map(path => join(homedir(), '.ashlr-runs', path)));
+  expect(file.reader.mock.calls.map(([path]) => path)).toEqual(['queue/status.json', 'queue/admission-ctl.json', 'metrics/fleet-controller.jsonl', 'dispatchd.log'].map(path => join(homedir(), '.ashlr-runs', path)));
   expect(await readFile(file.path, 'utf8')).toBe(file.text);
   const printed = String(output.mock.calls[0]?.[0] ?? '');
   expect(printed).not.toContain(SECRET);
@@ -375,4 +375,27 @@ describe('settle advice from recorded load', () => {
     expect(JSON.stringify(output.mock.calls)).not.toContain(SECRET);
     expect([...files]).toEqual(before);
   });
+});
+
+it('details report keeps observed launches distinct from unknown; status and exit are unchanged', async () => {
+  const now = new Date(2026, 11, 2, 12, 0, 0).getTime();
+  const tick = (at: string, launched: number) =>
+    '2026-12-02 ' + at + ' tick run={"' + SECRET + '":0} q=0 launched=' + launched + ' reap=0 pause=False wall=3s';
+  const output = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+  async function report(...lines: string[]) {
+    const code = await cmdFleetAdmission(['--details', '--json'], async (path) => {
+      if (basename(path) === 'status.json') return JSON.stringify(status({ lanes: { codex: lane(1, 3, 9) } }));
+      if (basename(path) === 'dispatchd.log') return lines.join('\n');
+      throw new Error('absent optional source');
+    }, now);
+    const printed = String(output.mock.calls.at(-1)?.[0]);
+    expect(printed).not.toContain(SECRET);
+    expect(code).toBe(1);
+    return JSON.parse(printed);
+  }
+  expect(await report()).not.toHaveProperty('observed');
+  expect((await report(tick('11:30:00', 10))).observed.startsPerHour).toBeNull();
+  expect((await report(tick('11:30:00', 10), tick('11:45:00', 0))).observed.startsPerHour).toBe(0);
+  expect(await report(tick('10:59:00', 500), tick('11:30:00', 10), tick('12:00:00', 3), tick('12:01:00', 500)))
+    .toMatchObject({ status: 'red', observed: { ticks: 2, startsPerHour: 6, ticksWithLaunch: 2, windowSeconds: 1800, medianTickWallSeconds: 3 } });
 });
