@@ -84,7 +84,10 @@ since the mark only sees closing references. An item a merged pull request
 referenced without closing it is marked `mergedRefs`: related work may
 already be on master, so verify the issue's acceptance criteria against
 current `master` before starting — and if they are already satisfied, say
-so on the issue instead of redoing the work.
+so on the issue instead of redoing the work. An item whose landed-work
+check cannot run is named under `mergedRefsUnknown` instead: for those,
+no mark means unverified, not clean — check `master` yourself before
+starting.
 
 For a bug fix or a small docs change, go straight to a pull request. For a new
 feature or a larger change, open an issue first with the feature request or bug

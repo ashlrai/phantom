@@ -710,6 +710,7 @@ describe('fleet supply work', () => {
         items: { kind: string; ref: string; title: string; url?: string; guidance?: string }[];
         inFlight: { issue: number; prs: number[] }[];
         mergedRefs: { issue: number; prs: number[] }[];
+        mergedRefsUnknown: number[];
       } };
     };
 
@@ -751,6 +752,8 @@ describe('fleet supply work', () => {
         // A clean PR scan marks nothing: no open pull request claims these issues.
         expect(report.inFlight).toEqual([]);
         expect(report.mergedRefs).toEqual([]);
+        // Every timeline read succeeded, so no issue's landed-work verdict is unknown.
+        expect(report.mergedRefsUnknown).toEqual([]);
       } finally { rmSync(root, { recursive: true, force: true }); }
     });
 
@@ -880,6 +883,31 @@ describe('fleet supply work', () => {
       } finally { rmSync(root, { recursive: true, force: true }); }
     });
 
+    it('prints the merged-refs unknown caveat under only the items whose timeline read failed', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      try {
+        const out: string[] = [];
+        vi.spyOn(console, 'log').mockImplementation((s: string) => { out.push(s); });
+        expect(await cmdFleetSupplyWork(['--contributor', '--n', '4'], {
+          ...contributorDeps(root),
+          readMergedRefs: async (issue: number) => issue === 8585 ? null : [],
+        })).toBe(0);
+        const text = out.join('\n');
+        // 8585's timeline failed so its item carries the caveat; 8582's read
+        // succeeded with no merged refs, so its item prints no mark at all —
+        // an absent mark there is verified-clean, not unknown.
+        const caveats = text.split('\n').filter(l => l.includes('merged-refs unknown'));
+        expect(caveats).toHaveLength(1);
+        expect(caveats[0]).toContain('check master before starting');
+        const item8585 = text.indexOf('GitHub issue #8585');
+        const item8582 = text.indexOf('GitHub issue #8582');
+        const caveatAt = text.indexOf('merged-refs unknown');
+        expect(item8585).toBeGreaterThanOrEqual(0);
+        expect(caveatAt).toBeGreaterThan(item8585);
+        expect(caveatAt).toBeLessThan(item8582);
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
     it('reports the timeline source unknown and marks nothing when every read fails', async () => {
       const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
       try {
@@ -890,9 +918,12 @@ describe('fleet supply work', () => {
         expect(code).toBe(0);
         // An unverifiable landed-work check is unknown, never a guessed
         // "nothing merged": the items still list, the source says it could
-        // not look, and no item carries a mark it cannot prove.
+        // not look, no item carries a mark it cannot prove, and every issue
+        // whose timeline failed is named so an absent mergedRefs entry is
+        // never mistaken for a verified-clean one.
         expect(report.sources.timelines).toEqual({ status: 'unknown', count: null });
         expect(report.mergedRefs).toEqual([]);
+        expect(report.mergedRefsUnknown).toEqual([8582, 8585]);
         expect(report.emitted).toBe(4);
       } finally { rmSync(root, { recursive: true, force: true }); }
     });
@@ -905,11 +936,14 @@ describe('fleet supply work', () => {
           readMergedRefs: async (issue: number) => issue === 8585 ? null : [777],
         });
         expect(code).toBe(0);
-        // 8585's read failed so it cannot be marked; 8582's succeeded and
-        // carries its merged reference. The count reports coverage, not
-        // success-per-issue.
+        // 8585's read failed so it cannot be marked — and it is named under
+        // mergedRefsUnknown, since an absent mergedRefs entry for it is an
+        // unrun check, not a verified-clean one; 8582's succeeded and
+        // carries its merged reference. The count reports completed reads,
+        // not success-per-issue.
         expect(report.sources.timelines).toEqual({ status: 'ok', count: 1 });
         expect(report.mergedRefs).toEqual([{ issue: 8582, prs: [777] }]);
+        expect(report.mergedRefsUnknown).toEqual([8585]);
       } finally { rmSync(root, { recursive: true, force: true }); }
     });
 
@@ -929,6 +963,7 @@ describe('fleet supply work', () => {
         expect(readMergedRefs).not.toHaveBeenCalled();
         expect(report.sources.timelines).toEqual({ status: 'ok', count: 0 });
         expect(report.mergedRefs).toEqual([]);
+        expect(report.mergedRefsUnknown).toEqual([]);
       } finally { rmSync(root, { recursive: true, force: true }); }
     });
 
