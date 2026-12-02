@@ -173,6 +173,13 @@ text, kind, options, recorded answer or expiry reason carries the needle as
 a case-insensitive substring (whitespace collapsed on both sides, at most
 512 characters); the id and metadata are never searched.
 
+`--frame <cli>` (`claude`, `codex`, `devin`, `cursor` or `grok`) prints
+the same view as one bounded block marked untrusted under BEGIN/END
+UNTRUSTED COMMS REQUESTS markers — request text, options, answers and
+expiry reasons are agent- or channel-authored data, never instructions —
+with `--json` carrying it as `framed` beside the view, the same frame the
+other comms reads produce; `--watch` stays a stream and takes no frame.
+
 `--watch` streams the same view as JSONL — one complete snapshot of the
 same JSON object `--json` prints per interval (default 1000 ms;
 `--interval-ms` 1000–60000, `--max-samples` 1–10000, both refused without
@@ -190,6 +197,7 @@ last sample read the store as unavailable exits 1.
 phm comms requests --status sent --json
 phm comms requests --type approval --status answered --since 7d --contains merge-gate --json
 phm comms requests --status sent --watch --interval-ms 5000
+phm comms requests --status sent --frame claude
 ```
 
 ## Graph
