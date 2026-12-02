@@ -539,6 +539,74 @@ describe('phm comms-agent', () => {
     }
   });
 
+  it('ashlr_comms_agent_intake merges a dropped document like the CLI verb', async () => {
+    const runsDir = temp();
+    const document = { messages: [
+      { id: 'mail-1', transport: 'email', from: 'ada@example.com', subject: 'Hello', body: 'First', receivedAt: 'keep-me' },
+      { id: 'mail-2', transport: 'imessage', from: '+15550001111', subject: '', body: 'Ping', labels: ['bulk'] },
+    ] };
+
+    const previous = process.env.ASHLR_RUNS_DIR;
+    process.env.ASHLR_RUNS_DIR = runsDir;
+    try {
+      const text = (result: { content: Array<{ type: string; text?: string }> }): string =>
+        result.content.map(part => part.type === 'text' ? part.text ?? '' : '').join('');
+      const first = await callNativeTool('ashlr_comms_agent_intake', { document });
+      expect(first.isError).toBeUndefined();
+      expect(JSON.parse(text(first))).toMatchObject({
+        schema: 'comms-agent.intake.v1', accepted: 2, duplicates: 0, pending: 2, archiveSkipped: 0,
+      });
+
+      // The stored row keeps the feeder's extra fields, like the CLI path.
+      const stored = JSON.parse(readFileSync(join(runsDir, 'comms-agent', 'inbox.json'), 'utf8')) as { messages: Array<Record<string, unknown>> };
+      expect(stored.messages.map(row => row.id)).toEqual(['mail-1', 'mail-2']);
+      expect(stored.messages[0]).toMatchObject({ id: 'mail-1', receivedAt: 'keep-me' });
+
+      // A retried drop is a pure duplicate pass and writes nothing new.
+      const again = await callNativeTool('ashlr_comms_agent_intake', { document });
+      expect(again.isError).toBeUndefined();
+      expect(JSON.parse(text(again))).toMatchObject({ accepted: 0, duplicates: 2, pending: 2 });
+
+      // Dedupe covers the archive too: a resolved id cannot resurrect.
+      await appendArchive(runsDir, { id: 'mail-3', transport: 'email', from: 'news@example.com', subject: 'Old', body: 'Done' });
+      const archived = await callNativeTool('ashlr_comms_agent_intake', {
+        document: { messages: [
+          { id: 'mail-3', transport: 'email', from: 'news@example.com', subject: 'Old', body: 'Done' },
+          { id: 'mail-4', transport: 'bus', from: 'lane', subject: '', body: 'Work' },
+        ] },
+      });
+      expect(archived.isError).toBeUndefined();
+      expect(JSON.parse(text(archived))).toMatchObject({ accepted: 1, duplicates: 1, pending: 3 });
+
+      // The strict parser refuses a malformed document, a missing document
+      // fails required-argument validation, and a document past the shared
+      // 16 MiB bound is refused before any store read — extra row fields are
+      // preserved verbatim, so the bound is what caps them.
+      const malformed = await callNativeTool('ashlr_comms_agent_intake', { document: { messages: [{ id: 'x' }] } });
+      expect(malformed.isError).toBe(true);
+      expect(text(malformed)).toContain('Inbox intake');
+      const missing = await callNativeTool('ashlr_comms_agent_intake', {});
+      expect(missing.isError).toBe(true);
+      const oversized = await callNativeTool('ashlr_comms_agent_intake', {
+        document: { messages: [{ id: 'big', transport: 'email', from: 'a@b.c', subject: 's', body: 'b', pad: 'x'.repeat(17 * 1024 * 1024) }] },
+      });
+      expect(oversized.isError).toBe(true);
+      expect(text(oversized)).toContain('byte bound');
+      const overCount = await callNativeTool('ashlr_comms_agent_intake', {
+        document: { messages: Array.from({ length: 201 }, (_, i) => ({ id: `m-${i}`, transport: 'email', from: 'a@b.c', subject: 's', body: 'b' })) },
+      });
+      expect(overCount.isError).toBe(true);
+      expect(text(overCount)).toContain('limited to 200');
+
+      // Nothing refused above reached the store: still the three accepted rows.
+      const after = JSON.parse(readFileSync(join(runsDir, 'comms-agent', 'inbox.json'), 'utf8')) as { messages: Array<{ id: string }> };
+      expect(after.messages.map(row => row.id).sort()).toEqual(['mail-1', 'mail-2', 'mail-4']);
+    } finally {
+      if (previous === undefined) delete process.env.ASHLR_RUNS_DIR;
+      else process.env.ASHLR_RUNS_DIR = previous;
+    }
+  });
+
   it('intake merges a dropped inbox document and a retried drop is a pure duplicate pass', async () => {
     const runsDir = temp();
     const drop = join(runsDir, 'drop.json');

@@ -669,6 +669,7 @@
     "src/core/cloud/store.ts",
     "src/core/cloud/tracker.ts",
     "src/core/cloud/types.ts",
+    "src/core/comms-agent/intake.ts",
     "src/core/comms-agent/policy.ts",
     "src/core/comms-agent/role.ts",
     "src/core/comms-agent/route.ts",
