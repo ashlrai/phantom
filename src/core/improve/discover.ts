@@ -240,6 +240,13 @@
  *     publish (trajectoryGapBacklogItems below), so a join that stops
  *     recording or resolving becomes work instead of sitting in
  *     `phm fleet status`, a report someone had to run;
+ *   - the trajectory projection's per-backend outcome quality: the
+ *     `trajectoryLearning.producerOutcomes` partition that splits the
+ *     learning-eligible population by producing backend and tallies each
+ *     backend's standing post-merge verdicts (trajectoryBackendBacklogItems
+ *     below), so a backend whose merges keep ending reverted or regressed
+ *     becomes work instead of sitting in `phm fleet status`, a report
+ *     someone had to run;
  *   - the precheck-skip ledger's recurring skip evidence: the
  *     `queue/precheck-skips.tsv` rows dispatchd appends for every job
  *     its empty-run precheck or dupcheck gate finishes as DONE-NOOP —
@@ -3617,6 +3624,7 @@ import { diskBacklogItems } from './disk-backlog.js';
 import { controllerBacklogItems } from './controller-backlog.js';
 import { skillOutcomeBacklogItems } from './skill-outcome-backlog.js';
 import { trajectoryGapBacklogItems } from './trajectory-gap-backlog.js';
+import { trajectoryBackendBacklogItems } from './trajectory-backend-backlog.js';
 import { skillEvidenceBacklogItems } from './skill-evidence-backlog.js';
 import { learnedRoutingBacklogItems } from './learned-routing-backlog.js';
 import { precheckSkipBacklogItems } from './precheck-skip-backlog.js';
@@ -4308,6 +4316,18 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // recurring bars inside the window and only for the fleet's own
   // repository.
   await feed('trajectoryGapBacklogItems', () => trajectoryGapBacklogItems({ repo }));
+
+  // Per-backend trajectory outcome quality: the same bounded projection
+  // also partitions the learning-eligible population by producing backend
+  // (`trajectoryLearning.producerOutcomes`), answering which agent
+  // backend's merges hold and which keep ending reverted or regressed.
+  // Until now that partition only reached `phm fleet status`, a report
+  // someone had to run and read, even though a backend whose merges keep
+  // failing the standing post-merge verdicts is recurring evidence the
+  // improvement loop should see as work. Same bounded read; a backend
+  // cell emits only at the recurring bars inside the window and only for
+  // the fleet's own repository.
+  await feed('trajectoryBackendBacklogItems', () => trajectoryBackendBacklogItems({ repo }));
 
   // Learned-skill evidence ledgers: the signed skill-card corpus's own
   // read verdict and current-revision conflicts, plus the skill-use
