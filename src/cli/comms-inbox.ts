@@ -60,7 +60,7 @@ two compose into one [since, before) window and an item exactly on either
 boundary stays out of the excluded side; --contains keeps only items whose scrubbed title or
 detail carries the text as a case-insensitive substring — the same text
 the row shows, never the deep-link commands; --channel <name> keeps only
-items a bus or mailbox group address stamped with that channel — the same
+items with a recorded bus group recipient in that channel — the same
 channel-name grammar every bus read's --channel applies and the same
 dimension GET /api/verse/comms/inbox?channel= and fleet_comms_inbox's
 channel argument already filter, so an item no group address names never

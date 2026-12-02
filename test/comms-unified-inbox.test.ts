@@ -1181,6 +1181,61 @@ describe('forum mentions in the bus source', () => {
   });
 });
 
+describe('unified inbox recorded channel citations', () => {
+  it('filters each bus projection on its recorded recipient, not body labels or the dead-letter sink', async () => {
+    postJob('RQ-CHANNEL-FEED', { to: 'group:ops:alerts' });
+    const handoff = postV2Body({ kind: 'worker-handoff', taskId: 'RQ-CHANNEL-HANDOFF', prompt: 'fake handoff' },
+      { to: 'group:eng:general' });
+    const mention = postV2Body({ type: 'forum.mention', channelId: 'eng', threadId: 't-ch', postId: 'p-ch' },
+      { from: 'forum', to: 'group:ops:general' });
+    const letter = postV2Body({
+      protocol: { version: 1, kind: 'status' },
+      payload: { deadLetter: { id: 'orig-ch', from: 'agent:a', to: 'group:eng:general', kind: 'task', reason: 'exhausted' } },
+    } as BusJsonValue, { from: 'bus-router', to: 'bus.dead-letter' });
+
+    const unfiltered = await read();
+    const eng = await read({ filter: { source: 'bus', channel: 'eng' } });
+    expect(eng.items.map(item => item.id).sort()).toEqual([
+      `bus-dead-letter:${letter}`, `bus-handoff:${handoff}`,
+    ]);
+    const ops = await read({ filter: { source: 'bus', channel: 'ops' } });
+    expect(ops.items.map(item => item.id).sort()).toEqual([
+      'bus-feed:RQ-CHANNEL-FEED', `bus-mention:${mention}`,
+    ]);
+    expect(eng.sources).toEqual(unfiltered.sources);
+    expect(ops.sources).toEqual(unfiltered.sources);
+  });
+
+  it('uses the existing read projections for work-board, peer mail, wakes and conversations', async () => {
+    const room = 'group:eng:general';
+    const isoNow = new Date(now).toISOString();
+    postV2Body({ kind: 'note', text: 'can you review?', thread: 'room-review' }, { from: 'agent:peer', to: room, at: now - 2 });
+    postV2Body({ kind: 'work.status', status: 'blocked', detail: 'waiting on fixture', thread: 'room-review' },
+      { from: 'agent:peer', to: 'group:ops:alerts', at: now - 1 });
+    const inputs = {
+      readPeerInbox: () => ({ state: 'available' as const, truncated: false, messages: [{
+        id: 'room-mail', from: 'agent:a', to: room, priority: 'P2' as const,
+        receivedAt: now, ttl: 60_000, body: { kind: 'note', text: 'fake peer mail' }, admittedFor: ['agent1'],
+      }] }),
+      readWorkBoard: () => ({ items: [{
+        id: 'room-work', channel: 'bus', channelRef: null, receivedAt: isoNow,
+        state: 'RECEIVED' as const, asOf: isoNow, source: 'bus' as const, missing: [],
+        owner: null, claimReceipt: null, to: room,
+      }], inbox: 'ok' as const, truncated: false, claims: 'available' as const, coordination: 'available' as const }),
+      readWakes: () => ({ status: 'ok' as const, scope: 'fleet' as const, matched: 1, truncated: false,
+        wakes: [{ id: 'room-wake', from: 'agent:peer', to: room, kind: 'bus.send' as const, at: now }],
+      }),
+    };
+    const eng = await read({ ...inputs, filter: { channel: 'eng' } });
+    expect(eng.items.map(item => item.source).sort()).toEqual(['conversations', 'peer-inbox', 'wakes', 'work-board']);
+    expect(eng.items.find(item => item.id === 'conversations:room-review')?.channels).toEqual(['eng', 'ops']);
+    const ops = await read({ ...inputs, filter: { channel: 'ops' } });
+    expect(ops.items.map(item => item.id)).toEqual(['conversations:room-review']);
+    const miss = await read({ ...inputs, filter: { channel: 'general' } });
+    expect(miss.items).toEqual([]);
+  });
+});
+
 describe('agent conversation threads in the unified inbox', () => {
   const ask = (text: string, thread: string, extra: { from?: string; to?: string; at?: number } = {}) =>
     postV2Body({ kind: 'note', text, thread }, { from: extra.from ?? 'agent:asker', to: extra.to ?? 'agent:reviewer', at: extra.at });

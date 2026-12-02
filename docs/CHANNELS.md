@@ -1063,11 +1063,15 @@ as new or old; and `--contains <text>` only items whose scrubbed `title` or
 `detail` carries the text as a case-insensitive substring with whitespace
 collapsed — the same text the row shows, so a match is always visible in
 the row it selects, while the `act` deep links (commands, never item
-content) stay out of the match; and `--channel <name>` keeps only items a
-bus or mailbox `group:<name>:<topic>` address stamped with that channel —
+content) stay out of the match; and `--channel <name>` keeps only items with a
+recorded bus `group:<name>:<topic>` recipient in that channel —
 the same channel-name grammar every bus read's `--channel` applies and the
 same `channels` field `?channel=` and `fleet_comms_inbox`'s `channel`
-argument already filter, so an item no group address names never matches.
+argument already filter. A dead letter uses its recorded original recipient,
+not the sink; a feed job uses its announcement recipient; and a conversation
+uses its retained message recipients. Wake, work-board and peer-mail items
+use their own recorded recipients. Items with no recorded group recipient
+never match.
 The dimensions AND together, and `--limit
 <1..200>` keeps only the first N ranked items of the matched view — the same
 slice `GET /api/verse/comms/inbox` and `fleet_comms_inbox` apply, absent
