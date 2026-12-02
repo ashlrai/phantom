@@ -31,7 +31,7 @@ function fixture() {
     expect((await acceptOwnerInbound({ channel: 'slack', senderId: owner, idempotencyKey: key,
       channelRef: ref, text: 'Fake question', at: now }, options)).status).toBe('accepted');
   };
-  const run = () => sendLeaderReplyToPhone(options, { apply: true, halted: false, paused: false,
+  const run = () => sendLeaderReplyToPhone(options, { readCurrentPolicy: () => ({ settings: options.settings, halted: false, paused: false }), apply: true, halted: false, paused: false,
     replies: [{ at: '2026-11-21', text: 'Fake update', source: 'plan-log' }] });
   return { options, calls, bind, ingest, run, advance: () => { now += OWNER_LIVE_REPLY_INTERVAL_MS; },
     setFail: (value: boolean) => { fail = value; } };

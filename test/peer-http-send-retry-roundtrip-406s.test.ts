@@ -76,16 +76,23 @@ it('uses HTTP evidence from broker sends to reconnect at the directed pair bound
     }
     return JSON.parse(text);
   };
-  const request = { toAgent: 'agent1', kind: 'task', text: 'private-message-406s', refs: ['pr:12'] };
+  const request = { toAgent: 'agent1', kind: 'task', text: 'private-message-406s', refs: ['pr:12'], threadId: 'private-thread-406s-retry' };
+  const publicOrigins: string[] = [];
   for (let i = 0; i < PEER_PAIR_LIMIT; i++) {
     now = T0 + i * 10_000;
-    expect(await sendPeerMessage(request, session(0), connect(0).options)).toMatchObject({ status: 'posted', slack: 'sent' });
+    // A default root's threadId equals its public origin. Use explicit,
+    // distinct threads to verify that private thread values are redacted.
+    const sent = await sendPeerMessage({ ...request, threadId: `private-thread-406s-${i}` }, session(0), connect(0).options);
+    expect(sent).toMatchObject({ status: 'posted', slack: 'sent', id: expect.any(String) });
+    if (sent.status !== 'posted' || sent.id === undefined) throw new Error('peer send did not return an origin');
+    publicOrigins.push(sent.id);
   }
   now = T0 + 55_000;
   const limited = await http('agent0', 'agent1');
   expect(limited).toMatchObject({ authority: 'none', status: 'ok', asOf: iso(now),
     selection: { fromAgent: 'agent0', target: 'agent1', match: 'exact' },
     pairs: [{ fromAgent: 'agent0', target: 'agent1', inWindow: PEER_PAIR_LIMIT, remaining: 0, retryAt: iso(T0 + PEER_WINDOW_MS) }] });
+  expect(limited.origins.map((row: { origin: string }) => row.origin).sort()).toEqual(publicOrigins.sort());
   const reversed = await http('agent1', 'agent0');
   expect(reversed).toMatchObject({ authority: 'none', selection: { fromAgent: 'agent1', target: 'agent0', match: 'none' }, pairs: [] });
   const retryAt = Date.parse(limited.pairs[0].retryAt as string);

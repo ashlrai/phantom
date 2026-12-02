@@ -18,6 +18,7 @@ function fixture(deliver: OwnerChannelTransport['deliver']) {
     transports: { imessage: { async pull() { return []; }, deliver } },
   };
   const run = (text = 'First reply', apply = true) => sendLeaderReplyToPhone(options, {
+    readCurrentPolicy: () => ({ settings: options.settings, halted: false, paused: false }),
     apply, halted: false, paused: false, replies: [{ at: '2026-11-21', text, source: 'plan-log' }],
   });
   return { runsDir, clock, run, state: join(runsDir, 'leader', 'owner-live-reply.json'), lock: join(runsDir, 'leader', 'owner-live-reply.lock') };
