@@ -138,6 +138,10 @@ describe('node contributor verbs while the broker is absent', () => {
     // The fs mock leaves existsSync undefined, so the real local-registry read
     // degrades to null — unknown stays unknown, never a fabricated empty list.
     expect(out).toHaveProperty('localNodes', null);
+    // The process/fs mocks leave the default gh probe unable to run, so the
+    // verdict degrades to 'unknown' — the check could not complete, never a
+    // fabricated sign-in state.
+    expect(out).toHaveProperty('ghAuth', 'unknown');
   });
 
   it('status --json reports the injected local-registry nodes verbatim', async () => {

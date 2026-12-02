@@ -98,7 +98,8 @@ describe('contributor CLI surfaces the repository', () => {
   it('verb --json answers carry repo and repoUrl beside the local-registry fields', async () => {
     const { log } = capture();
     const localNodes = vi.fn(async () => []);
-    expect(await cmdNodeContributor(['status', '--json'], { localNodes })).toBe(0);
+    // ghAuth is injected so the status read never spawns a real `gh auth status`.
+    expect(await cmdNodeContributor(['status', '--json'], { localNodes, ghAuth: () => 'ok' })).toBe(0);
     const out = JSON.parse(log.mock.calls[0]![0] as string);
     expect(out).toMatchObject({
       verb: 'status', enrolled: false, repo: 'ashlrai/phantom',

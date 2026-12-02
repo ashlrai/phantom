@@ -6,7 +6,9 @@
  * stays unknown) on a pool config or a corrupt store; `enrolled` stays false
  * — a local node is compute contributed, not a contributor-fleet session.
  * Status also reports `installedClis`, the community agent CLIs --caps could
- * advertise, through the installedClis/cliBinaryDeps seams.
+ * advertise, through the installedClis/cliBinaryDeps seams, and `ghAuth`,
+ * this machine's gh sign-in verdict through the ghAuth seam — the probe is
+ * injected everywhere it runs so no test spawns a real `gh auth status`.
  */
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -27,7 +29,9 @@ const statusJson = async (deps: ContributorDeps = {}) => {
   const lines: string[] = [];
   vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
   try {
-    const code = await cmdNodeContributor(['status', '--json'], deps);
+    // ghAuth defaults to a fixed verdict so no status call spawns a real
+    // `gh auth status`; a test exercising the probe passes its own.
+    const code = await cmdNodeContributor(['status', '--json'], { ghAuth: () => 'ok', ...deps });
     return { code, out: JSON.parse(lines.at(-1)!) as Record<string, unknown> };
   } finally { vi.restoreAllMocks(); }
 };
@@ -162,7 +166,7 @@ describe('phm node contributor status reads the local registry', () => {
     const lines: string[] = [];
     vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
     try {
-      expect(await cmdNodeContributor(['status'], { cliBinaryDeps: { executable: () => false } })).toBe(0);
+      expect(await cmdNodeContributor(['status'], { cliBinaryDeps: { executable: () => false }, ghAuth: () => 'ok' })).toBe(0);
     } finally { vi.restoreAllMocks(); }
     expect(lines.join('\n')).toContain('unverified-caps=aider');
   });
@@ -173,7 +177,7 @@ describe('phm node contributor status reads the local registry', () => {
     const lines: string[] = [];
     vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
     try {
-      expect(await cmdNodeContributor(['status'])).toBe(0);
+      expect(await cmdNodeContributor(['status'], { ghAuth: () => 'ok' })).toBe(0);
     } finally { vi.restoreAllMocks(); }
     const body = lines.join('\n');
     expect(body).toContain('enrolled:false');
@@ -203,7 +207,7 @@ describe('phm node contributor status reads the local registry', () => {
     const lines: string[] = [];
     vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
     try {
-      expect(await cmdNodeContributor(['status'], { installedClis: () => ['aider', 'cursor'] })).toBe(0);
+      expect(await cmdNodeContributor(['status'], { installedClis: () => ['aider', 'cursor'], ghAuth: () => 'ok' })).toBe(0);
     } finally { vi.restoreAllMocks(); }
     const body = lines.join('\n');
     expect(body).toContain('aider, cursor');
@@ -215,7 +219,7 @@ describe('phm node contributor status reads the local registry', () => {
     const lines: string[] = [];
     vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
     try {
-      expect(await cmdNodeContributor(['status'], { installedClis: () => [] })).toBe(0);
+      expect(await cmdNodeContributor(['status'], { installedClis: () => [], ghAuth: () => 'ok' })).toBe(0);
     } finally { vi.restoreAllMocks(); }
     expect(lines.join('\n')).not.toContain('could advertise');
   });
@@ -229,6 +233,46 @@ describe('phm node contributor status reads the local registry', () => {
     try {
       expect(await cmdNodeContributor(['join', '--json'], { installedClis: boom })).toBe(1);
       expect(await cmdNodeContributor(['leave', '--json'], { installedClis: boom })).toBe(0);
+    } finally { vi.restoreAllMocks(); }
+  });
+
+  it('reports ghAuth — this machine\'s gh sign-in verdict — on status --json', async () => {
+    // The dep seam owns the answer verbatim: the same ok/missing/unknown
+    // vocabulary a join reports as ghAuth, so a script reads one field name
+    // across both commands.
+    for (const ghAuth of ['ok', 'missing', 'unknown'] as const) {
+      const { code, out } = await statusJson({ ghAuth: () => ghAuth });
+      expect(code).toBe(0);
+      expect(out).toMatchObject({ verb: 'status', ghAuth });
+    }
+  });
+
+  it('prints the gh clause per verdict in text mode', async () => {
+    const run = async (ghAuth: 'ok' | 'missing' | 'unknown') => {
+      const lines: string[] = [];
+      vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+      try {
+        expect(await cmdNodeContributor(['status'], { ghAuth: () => ghAuth })).toBe(0);
+      } finally { vi.restoreAllMocks(); }
+      return lines.join('\n');
+    };
+    expect(await run('ok')).toContain('gh) is signed in');
+    const missing = await run('missing');
+    expect(missing).toContain('not signed in');
+    expect(missing).toContain('gh auth login');
+    const unknown = await run('unknown');
+    expect(unknown).toContain('could not be checked');
+    expect(unknown).toContain('gh auth login');
+  });
+
+  it('does not run the gh sign-in probe on join or leave', async () => {
+    // ghAuth is a status-only read: the public-session verbs never spawn
+    // `gh auth status`, so a throwing seam would surface if either reached.
+    const boom = () => { throw new Error('ghAuth must not run on join/leave'); };
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      expect(await cmdNodeContributor(['join', '--json'], { ghAuth: boom })).toBe(1);
+      expect(await cmdNodeContributor(['leave', '--json'], { ghAuth: boom })).toBe(0);
     } finally { vi.restoreAllMocks(); }
   });
 });

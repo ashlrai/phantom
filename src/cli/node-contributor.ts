@@ -1,6 +1,8 @@
-/** `phm node contributor [join|status|leave] [--json]`: planned public compute enrollment. Thin: core/drive/nodes/contributor.ts holds the plan; status alone reads this machine's local-registry nodes and installed agent CLIs. */
+/** `phm node contributor [join|status|leave] [--json]`: planned public compute enrollment. Thin: core/drive/nodes/contributor.ts holds the plan; status alone reads this machine's local-registry nodes, installed agent CLIs and gh sign-in verdict. */
 import { CONTRIBUTOR_PLAN_COMMAND, CONTRIBUTOR_SPEC, CONTRIBUTOR_VERBS, contributorLocalNodes, contributorPlan, contributorVerbAnswer, type ContributorLocalNode, type ContributorVerb } from '../core/drive/nodes/contributor.js';
 import { installedAgentClis, type ProviderBinaryDeps } from '../core/drive/nodes/provider-binary.js';
+import { probeLocalAuth } from '../core/drive/nodes/auth-probe.js';
+import type { NodeAuth } from '../core/drive/nodes/state.js';
 
 export const CONTRIBUTOR_USAGE = `Usage: phm node contributor [join|status|leave] [--json]
 
@@ -13,7 +15,8 @@ deployed yet, so the surface is a plan, not a service:
                 custody rules, the proposed verbs and the paths that work today.
   join          Cannot enroll: the broker is not deployed (exit 1).
   status        Reports enrolled:false while no broker exists, plus this
-                machine's local-registry nodes and installed agent CLIs (exit 0).
+                machine's local-registry nodes, installed agent CLIs and gh
+                sign-in verdict (exit 0).
   leave         Reports left:false: there is no contributor session to revoke (exit 0).
 
 What works today instead: code via fork pull request (docs/CONTRIBUTE-WITH-AN-AGENT.md),
@@ -85,6 +88,11 @@ export interface ContributorDeps {
    *  `phm node join` reports as installedClis, the caps `--caps` could
    *  advertise. Default: installedAgentClis over cliBinaryDeps. */
   installedClis?: () => string[];
+  /** Test seam for status's gh sign-in probe — the same exit-code-only
+   *  `gh auth status` verdict `phm node join` reports as ghAuth. Default:
+   *  probeLocalAuth, with a probe that cannot run degrading to 'unknown'.
+   *  Status-only: join and leave never spawn it. */
+  ghAuth?: () => NodeAuth;
 }
 
 /** The live file-presence verdict `phm node status` prints as
@@ -178,6 +186,19 @@ function installedClisLine(installedClis: readonly string[] | undefined): string
   return ` Agent CLIs installed on this machine that \`phm node join --caps\` could advertise: ${installedClis.join(', ')} — installed is not signed in; each CLI still needs its own login.`;
 }
 
+/** status's gh clause: the GitHub CLI sign-in every "works today" code path
+ *  shares — `gh repo fork`, `gh pr create` and the supply scan's authenticated
+ *  fallback all need it, and `gh auth login` is the one-time setup
+ *  CONTRIBUTING names. The verdict is probeLocalAuth's, the same
+ *  ok/missing/unknown a join reports as ghAuth: 'missing' means gh ran and
+ *  reported no login, 'unknown' means the check itself could not complete —
+ *  gh absent or the probe failed — never a verdict either way. */
+function ghAuthLine(ghAuth: NodeAuth): string {
+  if (ghAuth === 'ok') return ' GitHub CLI (gh) is signed in on this machine — the fork pull-request path\'s GitHub setup is done.';
+  if (ghAuth === 'missing') return ' GitHub CLI (gh) is installed but not signed in — run `gh auth login` once on this machine to unlock `gh pr create` and the supply scan\'s authenticated reads.';
+  return ' GitHub CLI (gh) could not be checked — install it if it is missing and run `gh auth login`; the fork pull-request path and the supply scan\'s authenticated fallback need it.';
+}
+
 export async function cmdNodeContributor(args: string[], deps: ContributorDeps = {}): Promise<number> {
   // Help never acts; cmdNode's dispatcher-level --help normally answers first.
   if (args.includes('--help') || args.includes('-h')) { console.log(CONTRIBUTOR_USAGE); return 0; }
@@ -214,10 +235,20 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
   const installedClis = v === 'status'
     ? (deps.installedClis ?? (() => installedAgentClis(deps.cliBinaryDeps ?? {})))()
     : undefined;
+  // status alone also pays the gh sign-in probe a join reports as ghAuth: the
+  // fork pull-request path — the contribution route that needs no Phantom
+  // install at all — dies at `gh pr create` without it, and the supply scan's
+  // authenticated fallback shares the sign-in. A probe that cannot run
+  // degrades to 'unknown', never a crash: status reports, it does not gate.
+  // join and leave never spawn it.
+  const ghAuth = v === 'status'
+    ? (deps.ghAuth ?? (() => { try { return probeLocalAuth(); } catch { return 'unknown' as NodeAuth; } }))()
+    : undefined;
   if (json) console.log(JSON.stringify({ schemaVersion: 1, command: 'contributor', ...answer,
     ...(localNodes === undefined ? {} : { localNodes: localNodes === null ? null : [...localNodes] }),
-    ...(installedClis === undefined ? {} : { installedClis: [...installedClis] }) }));
-  else if (v === 'status') console.log(`No contributor enrollment: the public broker is not deployed (enrolled:false).${localNodesLine(localNodes ?? null)}${installedClisLine(installedClis)} ${JOIN_FIX}`);
+    ...(installedClis === undefined ? {} : { installedClis: [...installedClis] }),
+    ...(ghAuth === undefined ? {} : { ghAuth }) }));
+  else if (v === 'status') console.log(`No contributor enrollment: the public broker is not deployed (enrolled:false).${localNodesLine(localNodes ?? null)}${installedClisLine(installedClis)}${ghAuthLine(ghAuth ?? 'unknown')} ${JOIN_FIX}`);
   else console.log(`Nothing to revoke: no contributor session exists and the public broker is not deployed. ${JOIN_FIX}`);
   return 0;
 }
