@@ -24,7 +24,8 @@ vi.mock('node:child_process', async (importOriginal) => {
 });
 
 import { ingestIMessages, senderIdFor } from '../src/core/comms/imessage-inbox-bridge.js';
-import { TEAMMATE_FINDINGS_TOPIC } from '../src/core/comms/imessage-findings-bridge.js';
+import { bridgeTeammateFindings, TEAMMATE_FINDINGS_TOPIC } from '../src/core/comms/imessage-findings-bridge.js';
+import { registerAgentIdentity } from '../src/core/agents/bus-identity.js';
 import { listBusInboxAfter } from '../src/core/fleet/bus-inbox.js';
 import { readCursor, writeCursor, type IntakeMsg } from '../src/core/integrations/imessage.js';
 import type { AshlrConfig } from '../src/core/types.js';
@@ -42,12 +43,17 @@ let previousHome: string | undefined;
 
 const busRoot = () => join(runsDir, 'bus');
 const ingest = (messages: IntakeMsg[]) =>
-  ingestIMessages(cfg(), { runsDir, busRoot: busRoot(), now, platform: 'darwin', poll: async () => ({ ok: true, messages }) });
+  ingestIMessages(cfg(), {
+    runsDir, busRoot: busRoot(), now, platform: 'darwin', poll: async () => ({ ok: true, messages }),
+    bridgeFindings: (opts) => bridgeTeammateFindings({ ...opts, teammateDeclarations: [] }),
+  });
 const inboxPath = () => join(runsDir, 'leader', 'MASON-INBOX.md');
 const busEnvelopes = () => {
   const page = listBusInboxAfter(0, 100, { root: busRoot(), now: () => now().getTime() });
   return page.status === 'ok' ? page.messages.map((m) => m.envelope) : [];
 };
+// The intentionally absent owner inbox can produce its own operational note.
+const intakeEnvelopes = () => busEnvelopes().filter((envelope) => envelope.id !== 'imessage-owner-inbox-unwritable');
 const teammateRows = () =>
   readFileSync(join(runsDir, 'imessage', 'teammates.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l) as Record<string, unknown>);
 
@@ -79,6 +85,14 @@ describe('teammate intake', () => {
     expect(result.findings).toMatchObject({ posted: 0 });
   });
   it('keeps a teammate text in the local inbox, never in MASON-INBOX.md or the queue', async () => {
+    // A host may have a matching declaration and owner in its registry.
+    // This topic-only intake fixture must not inherit that routing state.
+    const declarations = join(home, '.phantom', 'agents');
+    mkdirSync(declarations, { recursive: true, mode: 0o700 });
+    writeFileSync(join(declarations, 'teammates.json'), JSON.stringify([{ name: 'Dot', handle: TEAMMATE }]), { mode: 0o600 });
+    registerAgentIdentity({ handle: 'imsg-dot', displayName: 'Dot' }, { root: busRoot() });
+    registerAgentIdentity({ handle: 'masbot' }, { root: busRoot() });
+
     const result = await ingest([row(11, TEAMMATE, 'hey ashlr, the gate is red')]);
     expect(result).toMatchObject({ ok: true, state: 'ingested', scanned: 1, accepted: 0, notMason: 1, teammate: 1, cursor: 11 });
     expect(readCursor(runsDir)).toBe(11);
@@ -89,7 +103,9 @@ describe('teammate intake', () => {
 
     // RQ-SWE3-DOTFEED-1: the durable row also mirrors onto the findings topic.
     expect(result.findings).toMatchObject({ state: 'healthy', posted: 1, lastRowid: 11 });
-    const envelopes = busEnvelopes();
+    const health = busEnvelopes().find((e) => e.id === 'imessage-owner-inbox-unwritable');
+    expect(health).toMatchObject({ to: 'mason', body: { kind: 'note' } });
+    const envelopes = intakeEnvelopes();
     expect(envelopes.map((e) => e.id)).toEqual(['imessage-teammate-11']);
     expect(envelopes[0]).toMatchObject({ to: TEAMMATE_FINDINGS_TOPIC, from: senderIdFor(TEAMMATE), channel: 'imessage', body: { kind: 'note', text: 'hey ashlr, the gate is red' } });
     expect(JSON.stringify(envelopes)).not.toContain(TEAMMATE);
@@ -113,7 +129,7 @@ describe('teammate intake', () => {
 
     // Only teammate rows mirror to the findings topic; Mason's text never does.
     expect(result.findings).toMatchObject({ posted: 2, lastRowid: 13 });
-    expect(busEnvelopes().map((e) => e.id)).toEqual(['imessage-teammate-11', 'imessage-teammate-13']);
+    expect(intakeEnvelopes().map((e) => e.id)).toEqual(['imessage-teammate-11', 'imessage-teammate-13']);
   });
 
   it('refuses unsupported intake without polling or writing owner state', async () => {
