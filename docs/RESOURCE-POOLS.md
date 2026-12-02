@@ -118,6 +118,75 @@ when the surface identifies that window (the reset minus five hours). A
 weekly window must not be recorded as a five-hour window.
 There is no automatic desktop or browser session launch.
 
+### Display a scope-bound provider balance
+
+Use this separate display to inspect an operator-supplied observation from
+[OpenAI Credit grants](https://help.openai.com/en/articles/20001626-api-credits-benefit-for-eligible-chatgpt-subscriptions),
+[Claude Console Promotional credits](https://platform.claude.com/docs/en/about-claude/api-credits-for-subscribers),
+or [Devin Settings > Usage & limits](https://docs.devin.ai/admin/billing/self-serve).
+Organization cost, session consumption, and model availability cannot substitute
+for those balances. API promotional credits do not refill signed-in Codex or
+Claude Code subscription limits.
+
+1. On the approved, already signed-in screen, confirm the exact origin, named
+   section, and selected organization for OpenAI or Claude, or the selected
+   personal account for Devin. If a stable account ID or an explicitly labeled
+   balance is not visible, leave it unknown. Use the lower-case SHA-256 of the
+   exact stable ID, not a display name, email address, or credential. Obtain the
+   **expected** digest independently from the intended account, not from the
+   receipt you are checking.
+2. If you are authorized to keep this local observation, atomically write only
+   the sanitized fields below to
+   `<runs>/state/resource-provider-balances.json` in your local, private runs
+   directory. Keep it owner-accessible only (0600 on macOS/Linux). Do not retain
+   raw page content, account IDs, tokens, or cookies. Use the original
+   observation time and only balances and deadlines explicitly shown by the
+   provider. Do not add overlapping grants or make up more precise deadlines.
+
+   Synthetic example (one observation per provider):
+
+   ```json
+   {
+     "schema": "resource-provider-balances.v1",
+     "receipts": [{
+       "provider": "openai-api",
+       "origin": "https://platform.openai.com",
+       "scope": "api-organization",
+       "scope_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+       "section": "credit-grants",
+       "observed_at": "2026-11-20T11:00:00.000Z",
+       "promotional": { "remaining_usd_micros": 0, "expires_on": "2026-12-01" },
+       "purchased": { "remaining_usd_micros": 1250000 }
+     }]
+   }
+   ```
+
+   Use `expires_on` for a date-only grant, or `expires_at` for an exact UTC
+   instant. When the expiry time zone is absent, the date-only observation
+   becomes stale at the earliest possible start of that day (midnight UTC+14).
+   The display retains the date without reporting an exact expiry.
+   Claude uses `provider: "claude-api"`, `origin: "https://platform.claude.com"`,
+   and `section: "promotional-credits"` with the same bucket fields. Devin uses
+   `provider: "devin"`, `origin: "https://app.devin.ai"`, `section: "usage-limits"`,
+   and `scope: "personal-account"`. Record optional `included_daily` and
+   `included_weekly` buckets as `{ "remaining_bps": 2500, "reset_at": "<UTC instant>" }`
+   (2,500 basis points means 25%). If Devin shows only a relative reset,
+   omit `reset_at` instead of guessing an instant. The remaining quota can
+   still be displayed while the observation is fresh. Record optional
+   `on_demand` as `{ "remaining_usd_micros": -1250000 }` if the balance is
+   negative. Negative values are valid only for Devin extra usage. Do not enter
+   shared Teams credits as a personal allowance. Omit any bucket not directly observed.
+3. Read the file with your independently established digest:
+   `phm usage resource-live --show --provider-balance "openai-api=$EXPECTED_SCOPE_SHA256" --json`.
+   Repeat the flag for other providers. No balance requires a legacy resource-live
+   snapshot. A current zero is distinct from an unknown observation, and
+   observations age out after 15 minutes or when their window ends.
+
+This projects an operator-supplied readback, not a signed provider receipt.
+Checking the scope digest guards against a mix-up, not forged input. It
+doesn't browse, authenticate, change funding, or feed fleet admission. The
+existing `resource-evidence.v1` format and bare `--show` are unchanged.
+
 ### Scheduled desktop evidence
 
 On a Mac with the [desktop operator](https://github.com/ashlrai/phantom/blob/master/docs/DESKTOP-OPERATOR.md) set up, create

@@ -3869,6 +3869,7 @@ import { prDeltaBacklogItems } from './pr-delta-backlog.js';
 import { busDeadLetterBacklogItems } from './bus-dead-letter-backlog.js';
 import { jobNotesBacklogItems } from './job-notes-backlog.js';
 import { poolDetectBacklogItems } from './pool-detect-backlog.js';
+import { launchRetryBacklogItems } from './launch-retry-backlog.js';
 import { modelRadarBacklogItems } from './model-radar-backlog.js';
 import { racingOutcomeBacklogItems } from './racing-outcome-backlog.js';
 import { counterfactualCalibrationBacklogItems } from './counterfactual-calibration-backlog.js';
@@ -7625,6 +7626,27 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // repository inherits the items since jobs.jsonl carries no repo
   // column.
   await feed('poolDetectBacklogItems', () => poolDetectBacklogItems({ repo }));
+  // Bounded launch-retry verdicts: dispatchd's launch_failed() path
+  // (RQ-QUEUERECOVERYQ8) appends one {"event":"launch_failed", job,
+  // reason, class, attempt, max_attempts, action, retry_at, lane?}
+  // row per classified solo-launch failure — classify_launch_failure's
+  // fixed reason labels, the retryable/permanent class, and the
+  // bounded retry-or-give-up verdict. Until now the rows' only readers
+  // consumed them for their own purposes — outcome-learning resolves
+  // the attempt as closed non-breakage, the friction fold counts
+  // give_ups inside one blended score, `phm jobs lost` counts only
+  // launches that left NO launch_failed row — so a lane whose
+  // launches kept dying on authentication (permanent: first failure
+  // already gives up), a dark local backend or a flaky provider never
+  // became work. Cells emit only at the recurring bars of distinct
+  // job ids across distinct UTC days, the retry and give-up verdicts
+  // stay separate cells, reason stays inside the producer's
+  // fixed-label shape with unrecognized labels kept visible, lane and
+  // class read as recorded tallies (unrecorded when absent), truncated
+  // tails are stated as lower bounds, and only the fleet's own
+  // repository inherits the items since jobs.jsonl carries no repo
+  // column (launchRetryBacklogItems below).
+  await feed('launchRetryBacklogItems', () => launchRetryBacklogItems({ repo }));
   // Pending model-radar inbox review notes (modelRadarBacklogItems
   // below): the daily `phm models radar --fetch --propose` job files one
   // pending 'note' proposal per fresh high-confidence model addition —

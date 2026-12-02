@@ -115,7 +115,11 @@ shape the store keeps, at most 200 messages and 16 MiB per call — through
 optional arrival-time claim (an ISO-8601 stamp); the parser keeps it only
 as a bounded string, so a value that is not one degrades to absent —
 unknown stays unknown — while the stored row preserves whatever the
-feeder wrote either way. The document is validated by the
+feeder wrote either way. The parser canonicalizes `id` and `from` to
+their trimmed form on the message and the stored row — the identity
+fields every classification, draft recipient and `--from` read consults
+never carry feeder padding — while every other field is preserved as
+dropped. The document is validated by the
 same strict parser the run applies, then merged into the pending inbox
 atomically: a message id already pending or already archived is a
 duplicate and is skipped, so a retried drop can neither duplicate pending

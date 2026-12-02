@@ -669,10 +669,11 @@ export interface CommsInboxFilter {
    * same trimmed `from` identity `classifyMessage` consults for the
    * owner/person split, matched exactly like drafts' `to` recipient:
    * never a case-folded or substring match, so `--from` and `--contains`
-   * answer different questions. The stored row's `from` is compared after
-   * trimming — the canonical form classification already uses — so a
-   * feeder that padded its sender still matches the identity it names,
-   * and a message with an empty sender never matches a non-empty `from`. */
+   * answer different questions. The document parser already canonicalizes
+   * `from` to its trimmed form on the message and the stored row — the
+   * same rule `id` keeps — and this read trims once more so a message
+   * built without the parser still matches the identity it names; a
+   * message with an empty sender never matches a non-empty `from`. */
   from?: string;
   /** Keep only the message whose id strictly equals this value — the same
    * exact-id match `drafts --id` and every bus read's `--id` apply, so an

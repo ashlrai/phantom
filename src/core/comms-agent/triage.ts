@@ -122,9 +122,10 @@ function bounded(value: unknown, max: number): value is string {
 
 export interface ParsedInbox {
   messages: InboxMessage[];
-  /** Original rows, including fields triage does not use; `id` carries the
-   * same canonical trimmed form `messages` reports, so a stored row and its
-   * message can never disagree about identity. */
+  /** Original rows, including fields triage does not use; `id` and `from`
+   * carry the same canonical trimmed form `messages` reports, so a stored
+   * row and its message can never disagree about identity — the sender
+   * label every classification and `--from` read consults. */
   rows: Record<string, unknown>[];
 }
 
@@ -151,13 +152,18 @@ export function parseInboxDocument(value: unknown): ParsedInbox | null {
     messages.push({
       id: row.id.trim(),
       transport: row.transport,
-      from: row.from,
+      // `from` canonicalizes like `id`: the sender label is the identity
+      // every classification, draft recipient and `--from` read consults,
+      // so a feeder's padding never reaches the stored row or a consumer
+      // that forgot the defensive trim. An empty result stays empty —
+      // unknown mail keeps its class either way.
+      from: row.from.trim(),
       subject: row.subject,
       body: row.body,
       ...(labels ? { labels } : {}),
       ...(receivedAt !== undefined ? { receivedAt } : {}),
     });
-    rows.push({ ...row, id: row.id.trim() });
+    rows.push({ ...row, id: row.id.trim(), from: row.from.trim() });
   }
   return { messages, rows };
 }
