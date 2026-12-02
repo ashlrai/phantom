@@ -34,7 +34,12 @@
  * `priority`, `channel`, `topic`, `from`, `excludeFrom`, `with`, `id`,
  * `inReplyTo`, `bodyKind`, `result` and `thread` apply the same rules the
  * `phm agents bus work mine` flags share and are validated before any
- * store read. Read-only: no caller
+ * store read. `seats` is the one non-filter key: `phm agents bus work
+ * mine --no-seats`'s opt-out — `seats: false` maps onto the shared
+ * read's `includeSeats: false`, leaving the `seats` section absent and
+ * skipping the seat plan's roster scan, coordination join and
+ * quota-evidence reads, while absent or true keeps the full digest.
+ * Read-only: no caller
  * root, path or cwd is
  * accepted — the store, registry, hold table, feed, mailbox, board,
  * wake-queue and seat roots stay server-owned — and the tool never
@@ -53,7 +58,7 @@ import { parseSince } from '../core/fleet/agent-messages.js';
 /** The printable-label rule `agent` and `job` share — the same bound every bus read applies. */
 const BUS_LABEL = /^[\x21-\x7e]{1,128}$/;
 
-const WORK_KEYS = new Set(['agent', 'job', 'contains', 'since', 'before', 'priority', 'channel', 'topic', 'from', 'excludeFrom', 'with', 'id', 'inReplyTo', 'bodyKind', 'result', 'thread']);
+const WORK_KEYS = new Set(['agent', 'job', 'contains', 'since', 'before', 'priority', 'channel', 'topic', 'from', 'excludeFrom', 'with', 'id', 'inReplyTo', 'bodyKind', 'result', 'thread', 'seats']);
 
 export interface FleetAgentWorkArgs {
   /** Agent ref — handle, `agent:<handle>`, stable `agt_` id or alias — resolved through the server-side registry. */
@@ -88,6 +93,18 @@ export interface FleetAgentWorkArgs {
   result?: WorkResultOutcome;
   /** Keep only pending items tied to one v2 conversation thread label — the same `--thread` rule every bus read shares. */
   thread?: string;
+  /**
+   * Include the bot-seat handoff section — the same seat plan read
+   * `phm agents bus work mine` runs unless `--no-seats` is passed. Absent
+   * or true keeps the full digest; false maps onto the shared read's
+   * `includeSeats: false`, leaving `seats` absent and skipping the seat
+   * plan's roster scan, coordination join and quota-evidence reads
+   * entirely — the cheaper digest for a caller that does not need
+   * seat-handoff work. Seat handoffs stay reachable through
+   * `fleet_seat_handoffs`, `fleet_bot_seats` and `fleet_comms_inbox`'s
+   * seats source.
+   */
+  seats?: boolean;
 }
 
 /**
@@ -125,6 +142,11 @@ export function parseFleetAgentWorkArgs(args: Record<string, unknown>): FleetAge
   const contains = busReadContains(args.contains);
   if (contains === null) return null;
   if (contains !== undefined) parsed.contains = contains;
+  const seats = args.seats;
+  if (seats !== undefined) {
+    if (typeof seats !== 'boolean') return null;
+    parsed.seats = seats;
+  }
   const since = args.since;
   if (since !== undefined) {
     if (typeof since !== 'string') return null;
@@ -204,5 +226,6 @@ export async function readFleetAgentWork(
     ...(args.bodyKind === undefined ? {} : { bodyKind: args.bodyKind }),
     ...(args.result === undefined ? {} : { result: args.result }),
     ...(args.thread === undefined ? {} : { thread: args.thread }),
+    ...(args.seats === false ? { includeSeats: false } : {}),
   });
 }

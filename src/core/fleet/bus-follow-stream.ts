@@ -180,6 +180,16 @@ export interface BusFollowRequest {
    * checkpoints still advance past filtered rows exactly like every other
    * filter. */
   result?: WorkResultOutcome;
+  /** Bounded wait-for-reply: requires `inReplyTo` — the same rule
+   * `comms bus watch --until-reply` applies to its `--in-reply-to`. The
+   * stream ends `replied` on the first page that emits a match: under the
+   * `inReplyTo` filter every emitted row already cites the awaited id, so a
+   * non-empty emitted page is the answer arriving. The `durationMs`
+   * deadline still bounds a reply that never comes — the stream then ends
+   * `expired` exactly like an unflagged follow — and both terminal states
+   * emit the final resume checkpoint. Without `inReplyTo` the flag is an
+   * invalid request, never a widened stream. */
+  untilReply?: boolean;
   intervalMs?: number;
   /** Selects an existing local store; never creates or mutates inbox files. */
   root?: string;
@@ -210,6 +220,11 @@ export function validBusFollowRequest(request: BusFollowRequest): boolean {
     (request.bodyKind === undefined || label(request.bodyKind)) &&
     (request.result === undefined ||
       (WORK_RESULT_OUTCOMES as readonly string[]).includes(request.result)) &&
+    // --until-reply is the bounded wait-for-reply: it only means something
+    // scoped to the awaited reply's citation, so it requires --in-reply-to
+    // the same way comms bus watch --until-reply requires its own.
+    (request.untilReply === undefined || request.untilReply === true) &&
+    (request.untilReply !== true || request.inReplyTo !== undefined) &&
     (request.intervalMs === undefined || (Number.isSafeInteger(request.intervalMs) &&
       request.intervalMs >= BUS_FOLLOW_MIN_INTERVAL_MS && request.intervalMs <= BUS_FOLLOW_MAX_INTERVAL_MS)) &&
     (request.root === undefined || (isAbsolute(request.root) && !request.root.includes('\0')));
@@ -225,7 +240,7 @@ export type BusFollowRecord =
        * stream that never verified coverage never claims the clean 0. */
       skipped?: number };
 
-export type BusFollowStatus = 'expired' | 'cancelled' | 'source-unavailable' | 'output-unavailable' | 'invalid';
+export type BusFollowStatus = 'expired' | 'replied' | 'cancelled' | 'source-unavailable' | 'output-unavailable' | 'invalid';
 
 export interface BusFollowResult {
   status: BusFollowStatus;
@@ -331,7 +346,7 @@ export async function followBusStream(request: BusFollowRequest, deps: BusFollow
   // so an unverified stream never reports the clean 0 a verified scan does.
   let skipped: number | undefined;
   try {
-    for (;;) {
+    poll: for (;;) {
       if (aborted()) { status = 'cancelled'; break; }
       if (clock() >= deadline) break;
       const page = list(cursor, BUS_INBOX_MAX_READ, options);
@@ -340,6 +355,7 @@ export async function followBusStream(request: BusFollowRequest, deps: BusFollow
       if (page.status !== 'ok' || !sanePage(page, cursor)) { status = 'source-unavailable'; break; }
       skipped = page.skipped;
       let accepted = true;
+      const deliveredBefore = delivered;
       for (const row of page.messages) {
         // Registry-free filters first: a row failing one can never match,
         // whether or not the identity registry is readable.
@@ -369,6 +385,10 @@ export async function followBusStream(request: BusFollowRequest, deps: BusFollow
           if (registry === undefined && holdCursor === undefined) holdCursor = row.cursor;
           continue;
         }
+        // A scan or filter can cross the deadline before the first match
+        // is offered. Keep the previous resume cursor so that match can be
+        // replayed. Once a reply page starts delivery, let the page settle.
+        if (request.untilReply === true && delivered === deliveredBefore && clock() >= deadline) break poll;
         if (!(await emit({ type: 'message', cursor: row.cursor, receivedAt: row.receivedAt, envelope: row.envelope }))) {
           status = aborted() ? 'cancelled' : 'output-unavailable';
           accepted = false;
@@ -387,11 +407,23 @@ export async function followBusStream(request: BusFollowRequest, deps: BusFollow
         }
         checkpointCursor = safeCursor;
       }
+      // The bounded wait-for-reply ends on the first page that emits a
+      // match: under the required --in-reply-to filter every delivered row
+      // already cites the awaited id, so one accepted message is the answer
+      // arriving — the same "non-empty filtered page is the reply" rule
+      // comms bus watch --until-reply applies.
+      if (request.untilReply === true && delivered > deliveredBefore) {
+        status = 'replied';
+        break;
+      }
       if (page.messages.length === BUS_INBOX_MAX_READ) continue;
       await pause();
     }
   } catch { status = 'source-unavailable'; }
-  if (status === 'expired' && !(await emit({ type: 'checkpoint', cursor: checkpointCursor,
+  // 'expired' and 'replied' are the two clean terminal states: both end
+  // with the final resume checkpoint so the consumer always leaves with a
+  // safe at-least-once cursor.
+  if ((status === 'expired' || status === 'replied') && !(await emit({ type: 'checkpoint', cursor: checkpointCursor,
       ...(skipped === undefined ? {} : { skipped }) }))) status = 'output-unavailable';
   return { status, cursor: checkpointCursor, delivered, elapsedMs: Math.max(0, Math.floor(clock() - started)),
     ...(skipped === undefined ? {} : { skipped }) };

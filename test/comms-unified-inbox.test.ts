@@ -1206,6 +1206,18 @@ describe('unified inbox recorded channel citations', () => {
     expect(ops.sources).toEqual(unfiltered.sources);
   });
 
+  it('does not cite a channel from an incomplete or malformed recorded recipient', async () => {
+    const ids = ['group:eng', 'group:eng:', 'group::general', 'group:Eng:general'].map(to =>
+      postV2Body({ kind: 'work', text: 'synthetic invalid room address' }, { to }));
+    const unfiltered = await read();
+    for (const id of ids) {
+      const item = unfiltered.items.find(row => row.id === `bus:${id}`);
+      expect(item).toBeDefined();
+      expect(item).not.toHaveProperty('channels');
+    }
+    expect((await read({ filter: { channel: 'eng' } })).items).toEqual([]);
+  });
+
   it('uses the existing read projections for work-board, peer mail, wakes and conversations', async () => {
     const room = 'group:eng:general';
     const isoNow = new Date(now).toISOString();
@@ -3609,6 +3621,16 @@ describe('legacy phm bus mailbox in the unified inbox', () => {
     expect(inbox.sources.mailbox).toEqual({ state: 'healthy', pending: 4 });
   });
 
+  it('filters legacy mailbox envelopes by their recorded room, not a bare label', async () => {
+    const envelope = { from: 'codex-cmp', priority: 'P2' as const, ttl: 60_000, body: { kind: 'work' } };
+    const room = send({ ...envelope, id: 'mb-room', to: 'group:eng:general' });
+    send({ ...envelope, id: 'mb-label', to: 'eng' });
+    const inbox = await read({ filter: { source: 'mailbox', channel: 'eng' } });
+    expect(inbox.items.map(item => item.id)).toEqual([`mailbox:${room}`]);
+    expect(inbox.items[0]?.channels).toEqual(['eng']);
+    expect(inbox.sources.mailbox).toEqual({ state: 'healthy', pending: 2 });
+  });
+
   it('omits acknowledged and expired mail and reports a missing store honestly', async () => {
     expect((await read()).sources.mailbox).toEqual({ state: 'missing', pending: 0 });
     const mb = mailbox();
@@ -4902,6 +4924,9 @@ describe('phm comms inbox cli', () => {
     // a usage error, never a match.
     expect(await command(['--channel', 'Bad Name', '--json'])).toBe(2);
     expect(await command(['--channel', '--json'])).toBe(2);
+
+    expect(await command(['--channel', 'eng', '--channel', 'ops', '--json'])).toBe(2);
+    expect(await command(['--channel', 'group:eng:general', '--json'])).toBe(2);
 
     // The human view labels the applied channel in the same footer slot.
     expect(await command(['--channel', 'eng'])).toBe(0);
