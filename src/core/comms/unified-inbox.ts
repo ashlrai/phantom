@@ -2,7 +2,7 @@
  * RQ-SWE3-COMMS-DEPTH-1: the unified comms inbox — one prioritized view over
  * every pending comms item, each carrying the deep-link command that acts on it.
  *
- *   readUnifiedInbox(opts) — aggregates forty-five local, read-only sources:
+ *   readUnifiedInbox(opts) — aggregates forty-six local, read-only sources:
  *
  *   needs-you   NEEDS-MASON.md ledger lines still unresolved
  *               (`phm fleet needs`), classified by the same
@@ -943,6 +943,38 @@
  *               job and none is Mason-blocking. Act: `phm fleet
  *               apps-recovery-check --invocation <id> --max-age-ms
  *               1800000 --json`, `phm fleet apps-recovery-state --json`.
+ *   forum       pending fleet-forum work — the durable half of the board a
+ *               `forum.mention` wake only hints at. The forum store
+ *               (`<ASHLR_HOME>/forum/forum.json`, `ASHLR_FORUM_ROOT`
+ *               override — the same root `phm forum read|commitments` and
+ *               the forum MCP tool serve) keeps posts forever while a
+ *               mention wake's TTL is minutes, so an open commitment or
+ *               undecided proposal would otherwise be invisible here
+ *               until someone ran a forum read. `pendingForumPosts` keeps
+ *               only posts whose payload still owes the board an outcome —
+ *               commitment `open`/`overdue` and proposal `open`;
+ *               `done`/`reassigned` commitments and `accepted`/`declined`
+ *               proposals are settled rows that never list, and kinds with
+ *               no lifecycle field (notes, review requests, blockers,
+ *               retros) are board content, not pending work. Each item
+ *               deep-links the thread read plus the commitments rollup (or
+ *               the proposal kind filter); a well-formed post id and
+ *               agent-id owner also carry the `commitments --done` act,
+ *               which the service authorizes to the post author, payload
+ *               owner or forum owner — every other reader gets the read
+ *               links only. `since` is the post's recorded `createdAt`
+ *               (null when unparseable — unknown stays unknown);
+ *               `expiresAt` stays null: an open commitment's deadline
+ *               passing changes its sweep status, it never stops being
+ *               actionable, and a proposal carries no deadline.
+ *               Commitment `jobId`/`reassignedJobId` are real job
+ *               citations for `--job`; forum channel ids are board
+ *               sections, not bus channels, so items never set `channels`
+ *               and `--channel` never matches them. All agent
+ *               coordination, never Mason-blocking. Act: `phm forum
+ *               commitments --done --id <id> --author <agent>`, `phm forum
+ *               read --thread <id>`, `phm forum commitments`, `phm forum
+ *               read --kind proposal`.
  *
  * Ordering is the same deterministic contract the Needs-you surfaces use
  * (decide/needs-you.ts): severity band first, then the pure priority
@@ -1033,6 +1065,11 @@ import { readChannelHealth } from '../fleet/channel-health.js';
 import { readTelegramHealth, telegramEnabled } from '../integrations/telegram.js';
 import { readAppsRecoveryInvocations } from '../fleet/apps-recovery-invocations.js';
 import { appsRecoveryVerdict } from '../fleet/apps-recovery-verdict.js';
+import { isAgentId } from '../fleet/forum/canon.js';
+import { pendingForumPosts } from '../fleet/forum/pending.js';
+import { readState as readForumState } from '../fleet/forum/store.js';
+import { FORUM_CHANNEL_IDS, type ForumPost } from '../fleet/forum/types.js';
+import { forumRoot } from '../fleet/forum/view.js';
 
 export const UNIFIED_INBOX_MAX_ITEMS = 200;
 /** Longest `--contains` needle the unified view accepts; the title/detail text it matches is already bounded far shorter. */
@@ -1054,7 +1091,7 @@ export const UNIFIED_INBOX_SOURCES = [
   'peer-dispatch', 'peer-inbox', 'session-handoff', 'org-outbox', 'subagents', 'gmail', 'linkedin', 'requests', 'email-inbox', 'email-outbox', 'team-approvals', 'proposals', 'slack',
   'slack-sends', 'leader-delivery', 'leader-network', 'leader-replies', 'coordination', 'claim-drift',
   'send-gate', 'router-queue', 'jobs-stuck', 'channel-health', 'queue-parked',
-  'stuck-fixes', 'stranded-work', 'dispatch-stuck', 'apps-recovery',
+  'stuck-fixes', 'stranded-work', 'dispatch-stuck', 'apps-recovery', 'forum',
 ] as const;
 export type UnifiedInboxSource = (typeof UNIFIED_INBOX_SOURCES)[number];
 export const isUnifiedInboxSource = (value: string): value is UnifiedInboxSource =>
@@ -1079,7 +1116,7 @@ export const isUnifiedInboxPriority = (value: string): value is NeedsYouPriority
  * `--kind` filters on. */
 export const UNIFIED_INBOX_KINDS = [
   'needs-you', 'needs-you-delivery', 'teammate-text', 'teammate-task', 'owner-message',
-  'owner-reply-undelivered', 'owner-pair-waiting', 'inbox-ack', 'draft-approval', 'comms-mail', 'bus-work', 'bus-handoff', 'bus-dead-letter', 'forum-mention', 'mailbox-message',
+  'owner-reply-undelivered', 'owner-pair-waiting', 'inbox-ack', 'draft-approval', 'comms-mail', 'bus-work', 'bus-handoff', 'bus-dead-letter', 'forum-mention', 'forum-commitment', 'forum-proposal', 'mailbox-message',
   'board-delivery', 'board-task', 'work-board-received', 'work-board-assigned', 'work-board-blocked',
   'agent-thread', 'wake-hint', 'seat-handoff', 'peer-dispatch-result', 'peer-message', 'session-handoff', 'org-membership', 'subagent-plan', 'gmail-over-target',
   'linkedin-message', 'comms-request', 'email-inbound', 'email-stuck', 'team-approval',
@@ -1414,6 +1451,20 @@ export interface PeerInboxRead {
   truncated: boolean;
 }
 
+/** The resolved forum read: 'missing' a verified-absent `forum.json` (the
+ * board was never written — a real zero), 'available' the classified
+ * pending posts, 'unavailable' any root-resolution or store-read failure —
+ * the pending set is then unknown, never an empty board passed off as
+ * fact. `skipped` counts stored posts that might be pending but could not
+ * be classified (an unreadable payload, an unrecognised lifecycle value
+ * or an id no act command could carry), so partial coverage reports
+ * 'degraded' with the proven items as a floor, never a complete count. */
+export interface ForumPendingRead {
+  state: 'missing' | 'available' | 'unavailable';
+  posts: readonly ForumPost[];
+  skipped: number;
+}
+
 export interface UnifiedInboxOptions {
   /** Shared runs context (`~/.ashlr-runs`): needs-you, teammate text/task and draft stores. */
   runsDir?: string;
@@ -1537,6 +1588,11 @@ export interface UnifiedInboxOptions {
    * `apps-recovery-wait`, `apps-recovery-batch` and `phm fleet glance`
    * serve. */
   readAppsRecovery?: (options: { runsDir?: string; now?: () => number }) => AppsRecoverySourceRead;
+  /** Forum seam; default resolves `forumRoot()` — `ASHLR_FORUM_ROOT` or
+   * `<ASHLR_HOME>/forum`, the same root `phm forum` and the forum MCP tool
+   * serve — reads `forum.json` through `readState` and keeps only
+   * provably-pending posts via `pendingForumPosts`. */
+  readForumPending?: (options: { now?: () => number }) => Promise<ForumPendingRead>;
   /** Channel-health seam; default reads `readChannelHealth` — the same
    * slack/imessage bridge projection `phm fleet channel-health` and
    * `phm channels` serve. */
@@ -5632,6 +5688,107 @@ async function emailOutboxItems(read: NonNullable<UnifiedInboxOptions['readEmail
   return { report: { state: result.state, pending: pendingCount(result.state, items.length) }, items };
 }
 
+/** One pending forum post as an inbox item. Every stored field is
+ * re-checked before it reaches a title, detail or act command — the forum
+ * store validates only the document shell, so a post is data, never a
+ * trusted shape. */
+function forumPendingItem(post: ForumPost): Omit<UnifiedInboxItem, 'priority'> {
+  const payload = post.payload;
+  const postId = typeof post.id === 'string' && FORUM_ACT_ID.test(post.id) ? post.id : null;
+  const threadId = typeof post.threadId === 'string' && FORUM_ACT_ID.test(post.threadId) ? post.threadId : null;
+  const created = typeof post.createdAt === 'string' ? Date.parse(post.createdAt) : Number.NaN;
+  const channel = (FORUM_CHANNEL_IDS as readonly string[]).includes(post.channelId) ? ` · ${post.channelId}` : '';
+  if (payload.kind === 'commitment') {
+    const overdue = payload.status === 'overdue';
+    const owner = typeof payload.owner === 'string' ? payload.owner : '';
+    const deadline = typeof payload.deadline === 'string' ? payload.deadline : '';
+    const summary = typeof payload.summary === 'string' ? payload.summary : '';
+    const jobIds = [payload.jobId, payload.reassignedJobId]
+      .filter((id): id is string => typeof id === 'string' && id !== '');
+    return {
+      id: `forum:${post.id}`,
+      source: 'forum',
+      kind: 'forum-commitment',
+      // Open is a committed obligation not yet due; overdue is work owed now.
+      severity: overdue ? 'warn' : 'info',
+      blocking: false,
+      title: oneLine(summary, TITLE_MAX) || `forum commitment ${post.id}`,
+      detail: oneLine(`commitment · @${owner !== '' ? owner : 'unknown'} · due ${deadline !== '' ? deadline : 'unknown'} · ${overdue ? 'overdue' : 'open'}` +
+        channel +
+        (jobIds.length > 0 ? ` · job ${jobIds[jobIds.length - 1]}` : ''), DETAIL_MAX) || null,
+      since: Number.isFinite(created) ? post.createdAt : null,
+      expiresAt: null,
+      ...jobIdsField(jobIds),
+      act: [
+        // The service authorizes --done to the post author, the payload
+        // owner or the forum owner; every other reader gets the read links.
+        ...(postId !== null && isAgentId(owner) ? [`phm forum commitments --done --id ${postId} --author ${owner}`] : []),
+        ...(threadId !== null ? [`phm forum read --thread ${threadId}`] : []),
+        'phm forum commitments',
+      ],
+    };
+  }
+  // `pendingForumPosts` emits only commitment and open-proposal posts, so
+  // the proposal branch is the sole remaining pending kind; the kind check
+  // keeps a seam-injected post of any other kind from crashing the read.
+  const title = payload.kind === 'proposal' && typeof payload.title === 'string' ? payload.title : '';
+  return {
+    id: `forum:${post.id}`,
+    source: 'forum',
+    kind: 'forum-proposal',
+    severity: 'info',
+    blocking: false,
+    title: oneLine(title, TITLE_MAX) || `forum proposal ${post.id}`,
+    detail: oneLine(`proposal · decision open` + channel, DETAIL_MAX) || null,
+    since: Number.isFinite(created) ? post.createdAt : null,
+    expiresAt: null,
+    act: [
+      ...(threadId !== null ? [`phm forum read --thread ${threadId}`] : []),
+      'phm forum read --kind proposal',
+    ],
+  };
+}
+
+/**
+ * Pending fleet-forum work — the durable half of the board a
+ * `forum.mention` wake only hints at. The forum store keeps posts forever
+ * while a mention wake's TTL is minutes, so an open commitment or
+ * undecided proposal would otherwise be invisible here until someone ran
+ * a forum read. `pendingForumPosts` already kept only posts whose payload
+ * still owes the board an outcome; a read that skipped stored rows it
+ * could not classify reports 'degraded' — the proven items list as a
+ * floor, never a complete count passed off as fact — while a missing
+ * store is a verified-empty board and an unreadable one 'unavailable'.
+ * An 'unavailable' read that still returned posts degrades the same way
+ * the proposals source does: found items are real and list.
+ */
+async function forumItems(read: NonNullable<UnifiedInboxOptions['readForumPending']>, now: () => number): Promise<{ report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] }> {
+  let result: ForumPendingRead;
+  try { result = await read({ now }); } catch { return { report: { state: 'unavailable', pending: null }, items: [] }; }
+  const items = result.posts.map(forumPendingItem);
+  const state: UnifiedInboxSourceState = result.state === 'available'
+    ? (result.skipped > 0 ? 'degraded' : 'healthy')
+    : result.state === 'missing' ? 'missing'
+    : (items.length > 0 ? 'degraded' : 'unavailable');
+  return { report: { state, pending: pendingCount(state, items.length) }, items };
+}
+
+/** Default forum seam: `forumRoot()` — `ASHLR_FORUM_ROOT` (absolute only;
+ * a relative override is a server misconfiguration, 'unavailable', never
+ * a guessed root) or `<ASHLR_HOME>/forum`, the same root `phm forum` and
+ * the forum MCP tool serve — then `forum.json` through `readState`, the
+ * same tolerant document read every forum surface shares. */
+async function readForumPendingSource(options: { now?: () => number } = {}): Promise<ForumPendingRead> {
+  let root: string;
+  try { root = forumRoot(); } catch { return { state: 'unavailable', posts: [], skipped: 0 }; }
+  const nowMs = (options.now ?? Date.now)();
+  const loaded = await readForumState(root, new Date(nowMs).toISOString());
+  if (!loaded.ok) return { state: 'unavailable', posts: [], skipped: 0 };
+  if (!loaded.stored) return { state: 'missing', posts: [], skipped: 0 };
+  const cut = pendingForumPosts(loaded.state);
+  return { state: 'available', posts: cut.posts, skipped: cut.skipped };
+}
+
 /**
  * One read-only pass over every pending comms source. Never throws; a failed
  * source reports its state and the rest still list.
@@ -5689,6 +5846,7 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
   const strandedWork = await strandedWorkItems(options.readStrandedWork ?? readStrandedWorkSource, options);
   const dispatchStuck = await dispatchStuckItems(options.readDispatchStuck ?? readDispatchStuckSource, options);
   const appsRecovery = appsRecoveryItems(options.readAppsRecovery ?? readAppsRecoverySource, options);
+  const forum = await forumItems(options.readForumPending ?? readForumPendingSource, now);
 
   const sources: UnifiedInbox['sources'] = {
     'needs-you': needs.report,
@@ -5736,8 +5894,9 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
     'stranded-work': strandedWork.report,
     'dispatch-stuck': dispatchStuck.report,
     'apps-recovery': appsRecovery.report,
+    forum: forum.report,
   };
-  const pending: Omit<UnifiedInboxItem, 'priority'>[] = [...needs.items, ...needsDelivery.items, ...teammates.items, ...teammateTasks.items, ...ownerThread.items, ...ownerDelivery.items, ...ownerPair.items, ...inboxAcks.items, ...drafts.items, ...commsMail.items, ...bus.items, ...mailbox.items, ...board.items, ...workBoard.items, ...conversations.items, ...wakes.items, ...seats.items, ...peerDispatch.items, ...peerInbox.items, ...sessionHandoffs.items, ...orgOutbox.items, ...subagents.items, ...gmail.items, ...linkedin.items, ...requests.items, ...emailInbox.items, ...emailOutbox.items, ...teamApprovals.items, ...proposals.items, ...slack.items, ...slackSends.items, ...leaderDelivery.items, ...leaderNetwork.items, ...leaderReplies.items, ...coordination.items, ...claimDrift.items, ...sendGate.items, ...routerQueue.items, ...jobsStuck.items, ...channelHealth.items, ...queueParked.items, ...stuckFixes.items, ...strandedWork.items, ...dispatchStuck.items, ...appsRecovery.items];
+  const pending: Omit<UnifiedInboxItem, 'priority'>[] = [...needs.items, ...needsDelivery.items, ...teammates.items, ...teammateTasks.items, ...ownerThread.items, ...ownerDelivery.items, ...ownerPair.items, ...inboxAcks.items, ...drafts.items, ...commsMail.items, ...bus.items, ...mailbox.items, ...board.items, ...workBoard.items, ...conversations.items, ...wakes.items, ...seats.items, ...peerDispatch.items, ...peerInbox.items, ...sessionHandoffs.items, ...orgOutbox.items, ...subagents.items, ...gmail.items, ...linkedin.items, ...requests.items, ...emailInbox.items, ...emailOutbox.items, ...teamApprovals.items, ...proposals.items, ...slack.items, ...slackSends.items, ...leaderDelivery.items, ...leaderNetwork.items, ...leaderReplies.items, ...coordination.items, ...claimDrift.items, ...sendGate.items, ...routerQueue.items, ...jobsStuck.items, ...channelHealth.items, ...queueParked.items, ...stuckFixes.items, ...strandedWork.items, ...dispatchStuck.items, ...appsRecovery.items, ...forum.items];
   const nowMs = now();
   const ranked: RankedAttentionItem<UnifiedInboxItem>[] = pending.map((partial) => {
     const item: UnifiedInboxItem = { ...partial, priority: needsYouPriorityHeuristic(partial, nowMs) };

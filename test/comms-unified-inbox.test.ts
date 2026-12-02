@@ -52,6 +52,8 @@ import type { WorkBoardItem, WorkBoardResult } from '../src/core/comms/work-boar
 import type { InboxAcksRead, InboxAckReportRow } from '../src/core/fleet/inbox-acks-read.js';
 import type { WorkItemState } from '../src/core/comms/work-item-state.js';
 import type { ChannelHealth, ChannelHealthReport } from '../src/core/fleet/channel-health.js';
+import { emptyState, writeState } from '../src/core/fleet/forum/store.js';
+import type { ForumPayload, ForumPost } from '../src/core/fleet/forum/types.js';
 import type { BusEnvelope, BusJsonValue } from '../src/core/fleet/bus-envelope.js';
 import type { AgentWakeRow, AllWakesPage } from '../src/core/agents/bus-unified.js';
 import { inspectBusWorkClaims, mutateBusWorkClaim } from '../src/core/fleet/bus-work-claims.js';
@@ -88,6 +90,11 @@ const read = (extra: Partial<UnifiedInboxOptions> = {}): Promise<UnifiedInbox> =
   // fixtures this suite posts would all list as RECEIVED; pin a verified-empty
   // board so only the dedicated describe block exercises the real projection.
   readWorkBoard: () => ({ items: [], inbox: 'ok', truncated: false, claims: 'available', coordination: 'available' }),
+  // The forum store resolves under the worker-shared ASHLR_HOME, outside this
+  // file's temp dirs; pin a verified-absent read so the suite stays hermetic.
+  // The source has its own describe block below — injected readers plus one
+  // real-store read through ASHLR_FORUM_ROOT.
+  readForumPending: async () => ({ state: 'missing' as const, posts: [], skipped: 0 }),
   ...extra,
 });
 
@@ -166,6 +173,7 @@ describe('readUnifiedInbox sources', () => {
         'email-outbox': { state: 'missing', pending: 0 },
         'team-approvals': { state: 'healthy', pending: 0 },
         proposals: { state: 'healthy', pending: 0 },
+        forum: { state: 'missing', pending: 0 },
       },
     });
   });
@@ -7356,5 +7364,160 @@ describe('readUnifiedInbox subagents', () => {
     // --job never matches, even when the label looks like one.
     const byJob = await read({ ...pending, filter: { job: 'session-123' } });
     expect(byJob.items.filter(i => i.source === 'subagents')).toHaveLength(0);
+  });
+});
+
+describe('fleet forum pending work in the unified inbox', () => {
+  type CommitmentPayload = Extract<ForumPayload, { kind: 'commitment' }>;
+  const forumPost = (id: string, payload: ForumPayload, over: Partial<ForumPost> = {}): ForumPost => ({
+    id, threadId: 't0123456789abcdef', channelId: 'goals', parentId: null,
+    authorId: 'codex', authorKind: 'agent', kind: payload.kind, body: 'forum body text',
+    payload, createdAt: new Date(now - 60_000).toISOString(), clientId: null,
+    mentions: [], wakes: [], ...over,
+  });
+  const commitment = (id: string, status: CommitmentPayload['status'], over: Partial<CommitmentPayload> = {}): ForumPost =>
+    forumPost(id, { kind: 'commitment', owner: 'devin', deadline: '2026-11-08', summary: `ship ${id}`, status, ...over });
+  const proposal = (id: string, decision: 'open' | 'accepted' | 'declined' = 'open'): ForumPost =>
+    forumPost(id, { kind: 'proposal', title: `proposal ${id}`, decision });
+  const seam = (posts: ForumPost[], skipped = 0, state: 'missing' | 'available' | 'unavailable' = 'available') =>
+    ({ readForumPending: async () => ({ state, posts, skipped }) });
+
+  it('reads the real forum store through the default seam', async () => {
+    const forumDir = join(root, 'forum-root');
+    process.env.ASHLR_FORUM_ROOT = forumDir;
+    try {
+      const state = emptyState(new Date(now).toISOString());
+      state.posts.push(
+        commitment('p1111111111111111', 'open'),
+        commitment('p2222222222222222', 'overdue', { jobId: 'JOB-1', reassignedJobId: 'FORUMAB12' }),
+        commitment('p3333333333333333', 'done'),
+        commitment('p4444444444444444', 'reassigned'),
+        proposal('p5555555555555555'),
+        proposal('p6666666666666666', 'accepted'),
+        forumPost('p7777777777777777', { kind: 'note' }),
+        forumPost('p8888888888888888', { kind: 'blocker', blockedOn: 'waiting on CI' }),
+      );
+      await writeState(forumDir, state);
+      // `undefined` overrides the suite's verified-missing pin so the real
+      // default reader resolves ASHLR_FORUM_ROOT like `phm forum` does.
+      const inbox = await read({ readForumPending: undefined });
+      expect(inbox.sources.forum).toEqual({ state: 'healthy', pending: 3 });
+      const items = inbox.items.filter(i => i.source === 'forum');
+      expect(items.map(i => i.id).sort()).toEqual([
+        'forum:p1111111111111111', 'forum:p2222222222222222', 'forum:p5555555555555555',
+      ]);
+      const open = items.find(i => i.id === 'forum:p1111111111111111')!;
+      expect(open).toMatchObject({
+        kind: 'forum-commitment', severity: 'info', blocking: false,
+        title: 'ship p1111111111111111',
+        detail: 'commitment · @devin · due 2026-11-08 · open · goals',
+        since: new Date(now - 60_000).toISOString(), expiresAt: null,
+        act: [
+          'phm forum commitments --done --id p1111111111111111 --author devin',
+          'phm forum read --thread t0123456789abcdef',
+          'phm forum commitments',
+        ],
+      });
+      const overdue = items.find(i => i.id === 'forum:p2222222222222222')!;
+      expect(overdue).toMatchObject({ kind: 'forum-commitment', severity: 'warn' });
+      expect(overdue.jobIds).toEqual(['FORUMAB12', 'JOB-1']);
+      const prop = items.find(i => i.id === 'forum:p5555555555555555')!;
+      expect(prop).toMatchObject({
+        kind: 'forum-proposal', severity: 'info', blocking: false,
+        title: 'proposal p5555555555555555',
+        act: ['phm forum read --thread t0123456789abcdef', 'phm forum read --kind proposal'],
+      });
+      expect(prop.jobIds).toBeUndefined();
+      expect(prop.channels).toBeUndefined();
+    } finally {
+      delete process.env.ASHLR_FORUM_ROOT;
+    }
+  });
+
+  it('maps commitments and proposals with deep links, job citations and filters', async () => {
+    const posts = [
+      commitment('p1111111111111111', 'open', { owner: 'devin', jobId: 'JOB-1' }),
+      commitment('p2222222222222222', 'overdue', { owner: 'not an agent!', reassignedJobId: 'FORUMAB12' }),
+      proposal('p3333333333333333'),
+    ];
+    const inbox = await read(seam(posts));
+    expect(inbox.sources.forum).toEqual({ state: 'healthy', pending: 3 });
+    const byId = new Map(inbox.items.filter(i => i.source === 'forum').map(i => [i.id, i]));
+    const open = byId.get('forum:p1111111111111111')!;
+    expect(open.title).toBe('ship p1111111111111111');
+    expect(open.detail).toContain('@devin');
+    expect(open.detail).toContain('due 2026-11-08');
+    expect(open.detail).toContain('· open');
+    expect(open.detail).toContain('· goals');
+    expect(open.detail).toContain('· job JOB-1');
+    expect(open.since).toBe(new Date(now - 60_000).toISOString());
+    expect(open.expiresAt).toBeNull();
+    expect(open.jobIds).toEqual(['JOB-1']);
+    expect(open.act).toEqual([
+      'phm forum commitments --done --id p1111111111111111 --author devin',
+      'phm forum read --thread t0123456789abcdef',
+      'phm forum commitments',
+    ]);
+    const overdue = byId.get('forum:p2222222222222222')!;
+    expect(overdue).toMatchObject({ kind: 'forum-commitment', severity: 'warn' });
+    expect(overdue.jobIds).toEqual(['FORUMAB12']);
+    // A non-agent owner cannot author --done; the read links remain.
+    expect(overdue.act).toEqual(['phm forum read --thread t0123456789abcdef', 'phm forum commitments']);
+    const prop = byId.get('forum:p3333333333333333')!;
+    expect(prop.title).toBe('proposal p3333333333333333');
+    expect(prop.detail).toContain('decision open');
+    expect(prop.detail).toContain('· goals');
+    expect(prop.jobIds).toBeUndefined();
+    // --job finds the commitment through its real job citation only.
+    const byJob = await read({ ...seam(posts), filter: { job: 'JOB-1' } });
+    expect(byJob.items.filter(i => i.source === 'forum').map(i => i.id)).toEqual(['forum:p1111111111111111']);
+    const bySource = await read({ ...seam(posts), filter: { source: 'forum' } });
+    expect(bySource.items).toHaveLength(3);
+    expect(bySource.items.every(i => i.source === 'forum')).toBe(true);
+    const byKind = await read({ ...seam(posts), filter: { kind: 'forum-proposal' } });
+    expect(byKind.items.filter(i => i.source === 'forum').map(i => i.id)).toEqual(['forum:p3333333333333333']);
+    // A forum channel id is a board section, not a bus channel — --channel never matches.
+    const byChannel = await read({ ...seam(posts), filter: { channel: 'goals' } });
+    expect(byChannel.items.filter(i => i.source === 'forum')).toHaveLength(0);
+  });
+
+  it('keeps malformed stored fields out of titles, details and act commands', async () => {
+    const weird = forumPost('p4444444444444444',
+      { kind: 'commitment', owner: 'devin', deadline: '2026-11-08', summary: 'line one\nline two', status: 'open' },
+      { threadId: 'bad thread id', createdAt: 'not a date' });
+    const inbox = await read(seam([weird]));
+    const item = inbox.items.find(i => i.source === 'forum')!;
+    // Stored text is scrubbed and single-lined like every other source.
+    expect(item.title).toBe('line one line two');
+    // An unparseable createdAt stays unknown, never invented.
+    expect(item.since).toBeNull();
+    // A thread id that fails the act-id shape never reaches a command.
+    expect(item.act).toEqual([
+      'phm forum commitments --done --id p4444444444444444 --author devin',
+      'phm forum commitments',
+    ]);
+  });
+
+  it('reports missing, degraded, unavailable and throwing reads honestly', async () => {
+    const missing = await read(seam([], 0, 'missing'));
+    expect(missing.sources.forum).toEqual({ state: 'missing', pending: 0 });
+    expect(missing.items.filter(i => i.source === 'forum')).toHaveLength(0);
+
+    const degraded = await read(seam([commitment('p1111111111111111', 'open')], 2));
+    expect(degraded.sources.forum).toEqual({ state: 'degraded', pending: 1 });
+    expect(degraded.items.filter(i => i.source === 'forum')).toHaveLength(1);
+
+    const unavailable = await read(seam([], 0, 'unavailable'));
+    expect(unavailable.sources.forum).toEqual({ state: 'unavailable', pending: null });
+    expect(unavailable.items.filter(i => i.source === 'forum')).toHaveLength(0);
+
+    // An unavailable read that still returned posts lists them as a floor.
+    const partial = await read(seam([proposal('p2222222222222222')], 0, 'unavailable'));
+    expect(partial.sources.forum).toEqual({ state: 'degraded', pending: 1 });
+    expect(partial.items.filter(i => i.source === 'forum')).toHaveLength(1);
+
+    const throwing = await read({ readForumPending: async () => { throw new Error('boom'); } });
+    expect(throwing.sources.forum).toEqual({ state: 'unavailable', pending: null });
+    expect(throwing.items.filter(i => i.source === 'forum')).toHaveLength(0);
   });
 });
