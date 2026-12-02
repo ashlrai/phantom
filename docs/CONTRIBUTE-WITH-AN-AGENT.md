@@ -73,10 +73,13 @@ gh issue list --repo ashlrai/phantom --state open --search "<keyword>"
 ```
 
 Have no area in mind yet? From inside your clone,
-`phm fleet supply --contributor` lists the open starter work as pickable
-items — `good first issue` and `help wanted` issues with their URLs,
-unchecked `ROADMAP.md` items and `TODO` comments — read-only, writing
-nothing. `--json` prints the same list typed for an agent. An item an open
+`npx tsx src/cli/index.ts fleet supply --contributor` lists the open
+starter work as pickable items — `good first issue` and `help wanted`
+issues with their URLs, unchecked `ROADMAP.md` items and `TODO` comments —
+read-only, writing nothing (`phm fleet supply --contributor` is the same
+command once Phantom is installed; the `npx tsx` spelling keeps `--json`
+output clean, since `npm run` prints its own banner ahead of it). `--json`
+prints the same list typed for an agent. An item an open
 pull request already closes (`Fixes #N`-style reference) is marked
 `in flight` with the claiming PRs, so claimed work does not read as
 untouched supply — still check for in-flight work yourself before starting,
