@@ -298,6 +298,7 @@ function printUsage(): void {
   console.log('  phm usage live [--json] [--watch] [--browser [--headed]] [--interval <seconds>]');
   console.log('  tracks usage, resets and alerts at 80 and 95 percent; --browser reads the usage pages.');
   console.log('  phm usage resource-live [--json] [--watch] [--force] [--show] [--browser [--headed]] [--runs-dir <abs>]');
+  console.log('  phm usage resource-live --show --provider-balance <provider=scope-sha256> [--json]');
   console.log('  phm usage history --lane <id> [--json] [--runs-dir <abs>]');
   console.log('  writes state/resource-live.json: every allowance with source and observed time, plus the burn-down order.');
   console.log('  phm usage resource-evidence --targets <abs> [--watch] [--runs-dir <abs>]');

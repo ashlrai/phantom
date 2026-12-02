@@ -2,8 +2,7 @@
  * `phm usage resource-live` reads every allowance and writes the sidecar
  * <runs>/state/resource-live.json. One pass by default; `--watch` repeats on
  * the adaptive cadence (about a minute while a lane is active, ten minutes
- * when readings stop changing). `--show` prints the stored sidecar and reads
- * nothing else.
+ * when readings stop changing). `--show` prints only stored evidence.
  */
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
@@ -18,11 +17,13 @@ import { ResourceLiveBusyError, runResourceLiveTick, type ResourceLiveTickResult
 import type { ResourceLiveSources } from '../core/usage/resource-live/source-types.js';
 import { defaultResourceLiveSources } from '../core/usage/resource-live/sources.js';
 import { readResourceLiveFile } from '../core/usage/resource-live/store.js';
+import { parseProviderBalanceScope, readProviderBalances, type ProviderBalanceScope } from '../core/usage/resource-live/provider-balances.js';
 import type { ResourceLiveSidecar } from '../core/usage/resource-live/types.js';
 import { loadConfigReadOnly } from '../core/config.js';
 import { liveSourceOptions } from '../core/usage/resource-live/config.js';
 
-const USAGE = 'Usage: phm usage resource-live [--json] [--watch] [--force] [--show] [--browser [--headed]] [--runs-dir <abs>]';
+const USAGE = 'Usage: phm usage resource-live [--json] [--watch] [--force] [--show] [--browser [--headed]] [--runs-dir <abs>]\n'
+  + '       phm usage resource-live --show --provider-balance <provider=scope-sha256> [--json] [--runs-dir <abs>]';
 
 export interface UsageResourceLiveDeps {
   launch?: typeof playwrightLauncher;
@@ -32,6 +33,15 @@ export interface UsageResourceLiveDeps {
   sources?: ResourceLiveSources;
   /** Stops a --watch loop. Tests use it; the CLI runs until it is signalled. */
   shouldStop?: () => boolean;
+}
+
+function formatBalance(value: number, unit: 'usd-micros' | 'basis-points'): string {
+  const scale = unit === 'usd-micros' ? 6 : 2;
+  const digits = String(Math.abs(value)).padStart(scale + 1, '0');
+  const fraction = digits.slice(-scale).replace(/0+$/, '');
+  const amount = digits.slice(0, -scale) + (fraction ? `.${fraction}` : '');
+  const sign = value < 0 ? '-' : '';
+  return unit === 'usd-micros' ? `${sign}$${amount} USD` : `${sign}${amount}%`;
 }
 
 function printTable(sidecar: Pick<ResourceLiveSidecar, 'readings' | 'burn_down'>): void {
@@ -53,6 +63,7 @@ function printTable(sidecar: Pick<ResourceLiveSidecar, 'readings' | 'burn_down'>
 export async function cmdUsageResourceLive(args: string[], deps: UsageResourceLiveDeps = {}): Promise<number> {
   const home = deps.home ?? homedir();
   let runsDir = absolutePathOrUndefined(process.env['ASHLR_RUNS_DIR']) ?? join(home, '.ashlr-runs');
+  const balanceScopes: ProviderBalanceScope[] = [];
   let json = false, watch = false, force = false, show = false, browser = false, headed = false;
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i];
@@ -63,13 +74,32 @@ export async function cmdUsageResourceLive(args: string[], deps: UsageResourceLi
     else if (arg === '--show') show = true;
     else if (arg === '--browser') browser = true;
     else if (arg === '--headed') headed = true;
-    else if (arg === '--runs-dir') {
+    else if (arg === '--provider-balance') {
+      const scope = parseProviderBalanceScope(args[++i] ?? '');
+      if (!scope || balanceScopes.some(existing => existing.provider === scope.provider)) { console.error(USAGE); return 2; }
+      balanceScopes.push(scope);
+    } else if (arg === '--runs-dir') {
       const value = args[++i];
       if (!value || !isAbsolute(value) || isCodexHomePath(value)) { console.error(USAGE); return 2; }
       runsDir = value;
     } else { console.error(USAGE); return 2; }
   }
-  if ((headed && !browser) || (show && (watch || force || browser))) { console.error(USAGE); return 2; }
+  if ((headed && !browser) || (show && (watch || force || browser)) || (balanceScopes.length > 0 && !show)) {
+    console.error(USAGE); return 2;
+  }
+
+  if (balanceScopes.length > 0) {
+    const provider_balances = readProviderBalances(runsDir, balanceScopes, (deps.now ?? Date.now)());
+    if (json) console.log(JSON.stringify({ provider_balances }));
+    else for (const view of provider_balances) {
+      for (const row of view.balances) {
+        const value = row.remaining === null ? `${row.state} (${row.reason})` : formatBalance(row.remaining, row.unit);
+        const end = row.ends_on === null ? row.ends_at ?? 'unknown' : `${row.ends_on} (date only)`;
+        console.log(`${view.provider} ${row.kind}: ${value} source=${view.source ?? 'none'} observed=${view.observed_at ?? 'unknown'} ends=${end}`);
+      }
+    }
+    return 0;
+  }
 
   if (show) {
     const stored = await readResourceLiveFile(runsDir) as ResourceLiveSidecar | null;
