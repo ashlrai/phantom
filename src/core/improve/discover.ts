@@ -3662,6 +3662,7 @@ import { autopilotBacklogItems } from './autopilot-backlog.js';
 import { selfTickBacklogItems } from './self-tick-backlog.js';
 import { selfTickLogBacklogItems } from './self-tick-log-backlog.js';
 import { batchTuningBacklogItems } from './batch-tuning-backlog.js';
+import { batchLifecycleBacklogItems } from './batch-lifecycle-backlog.js';
 import { emptyStopBacklogItems } from './empty-stop-backlog.js';
 import { selfrunBacklogItems } from './selfrun-backlog.js';
 import { leaderTickBacklogItems } from './leader-tick-backlog.js';
@@ -5079,6 +5080,24 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // Recovery moves silence the lane and malformed receipts are counted
   // as uncertainty instead of evidence.
   await feed('batchTuningBacklogItems', () => batchTuningBacklogItems({ repo }));
+
+  // Batch-session lifecycle journal: the same runs-root
+  // dispatch-events.log's BATCH, BATCH_RELEASED, BATCH_REAPED,
+  // BUNDLE_MEMBER_KEPT and bundle-worktree KEPT lines — the claim,
+  // pre-launch release, per-member reap tallies and worktree-retire
+  // refusals bracketing every RQ-BATCH-* session. Until now none of
+  // these kinds had a reader: batch-tuning folds only the size moves,
+  // a released bundle never reaches tune() at all, and the
+  // unreported/deferred member tallies and kept-worktree receipts
+  // existed only as journal lines, so a batch pipeline forming claims
+  // that die before launch or sessions leaving members unreported
+  // looked like quiet ticks. Same bounded tail read; a cell emits only
+  // at the recurring bars of events or member tasks across distinct
+  // UTC days inside the window, truncated tails are stated as lower
+  // bounds, in-flight bundles are context never evidence of loss, and
+  // only the fleet's own repository inherits the items since the
+  // journal describes this install's dispatcher and queue.
+  await feed('batchLifecycleBacklogItems', () => batchLifecycleBacklogItems({ repo }));
 
   // Empty-stop apply stage: the empty-stop stage inside the planner-tick
   // step commits queue/empty-family-actions.json (jobs.empty.actions.v1)
