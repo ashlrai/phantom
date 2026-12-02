@@ -159,6 +159,22 @@ agents watch the same topic. The token is a bearer lease handle, not an
 identity. Treat it as sensitive: do not log it or paste it into a shared
 channel. A crashed claimant's lease expires on its own.
 
+## Send gate
+
+The write verbs — `post`, `post-batch`, `group publish` and `group
+heartbeat` — consult the same outbound send gate `agents bus` applies
+before `dm`, `post`, `channel post`, `handoff`, `wake` and the work verbs
+append: the kill-switch sentinel and the comms soft-pause flag
+`localWriteGate` reads. While either is engaged a write answers
+`{status:'refused', reason}` and exits 1 without appending, so a pause or
+kill halts agent-posted mail on this surface exactly as it does on the
+unified one. The check sits at the CLI seam, not inside the bus primitives:
+the store, batch and group publishers also carry system bookkeeping that
+must keep writing during a pause, and the read verbs (`read`, `watch`,
+`status`, `peers`, `group read`, `group presence`) and the claim verbs are
+never gated. A refused write reports the gate's fixed reason — never a
+path, file contents or secret.
+
 ## Exit codes
 
 `next` exits 0 for `acquired` or `empty`, 2 for `invalid`, and 1 for any other
