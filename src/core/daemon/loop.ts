@@ -4938,6 +4938,21 @@ export async function tick(
         });
       }
 
+      // ACE judge playbook: the only production writer of 'judge'-section
+      // deltas — distills recurring adverse ship-verdict patterns from the
+      // judge-trace store into the lessons the JUDGE_SYSTEM rubric renders.
+      // The same foundry.acePlaybook flag that renders them gates the pass.
+      if (!stopRequested() && (liveCfg.foundry as Record<string, unknown>)?.['acePlaybook'] === true) {
+        await budget.run('judge-playbook', async (controls) => {
+          try {
+            const { syncJudgePlaybookLessons } = await import('../fleet/judge-playbook.js');
+            await syncJudgePlaybookLessons(liveCfg, controls);
+          } catch (err) {
+            console.warn('[ashlr] daemon:tick judgePlaybook failed:', (err as Error)?.message ?? err);
+          }
+        });
+      }
+
       // M505: Learning-loop sweeps. Each of these was previously unreachable in a
       // live tick — rejection learning sat behind `autoMerge.enabled`, post-merge
       // credit was a stubbed `false`, and reflection was a manual CLI command — so

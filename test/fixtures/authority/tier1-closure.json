@@ -1040,6 +1040,7 @@
     "src/core/fleet/job-tail-words.ts",
     "src/core/fleet/jobs-ledger-dialect.ts",
     "src/core/fleet/judge-decision-metadata.ts",
+    "src/core/fleet/judge-playbook.ts",
     "src/core/fleet/judge-trace.ts",
     "src/core/fleet/landed-closes-read.ts",
     "src/core/fleet/landed-from-git.ts",
