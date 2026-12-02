@@ -12,7 +12,8 @@ public-only jobs over outbound authenticated connections. No public broker is
 deployed yet, so the surface is a plan, not a service:
 
   (no verb)     Print the enrollment plan: broker status, tiers, data boundary,
-                custody rules, the proposed verbs and the paths that work today.
+                custody rules, the proposed verbs, the paths that work today
+                and the read-only command that lists the pickable work.
   join          Cannot enroll: the broker is not deployed (exit 1).
   status        Reports enrolled:false while no broker exists, plus this
                 machine's local-registry nodes, installed agent CLIs, gh
@@ -32,6 +33,22 @@ function usageError(json: boolean, message: string): number {
   else console.error(`${message}\n${CONTRIBUTOR_USAGE}`);
   return 2;
 }
+
+/** The contribution paths that work today while the public broker is absent.
+ *  join's refusal names them, and status/leave name them too, so whichever
+ *  verb a first-time contributor tries first lands on the same real next step
+ *  instead of dead-ending on "broker not deployed". */
+const TODAY_PATHS = 'Contribute code via a fork pull request (docs/CONTRIBUTE-WITH-AN-AGENT.md), '
+  + 'run this machine as a local node (docs/add-a-computer.md), or join the team pool by invitation (docs/NODES.md).';
+// The work-discovery pointer every verb's text answer carries beside the plan
+// pointer: `today` names the contribution flow through doc paths, but a
+// contributor still needs the command that lists the pickable work itself —
+// status reports readiness, and this is where the work it could take lives.
+// The bare plan prints it too: the plan is the first surface a contributor
+// lands on, so "where is the work" is as explicit there as on the verb answers.
+const WORK_POINTER = `Pickable work: \`${CONTRIBUTOR_WORK_COMMAND}\` lists the open starter issues an outside contributor can take — read-only, nothing written (docs/CONTRIBUTE-WITH-AN-AGENT.md).`;
+const PLAN_POINTER = `The full plan: ${CONTRIBUTOR_PLAN_COMMAND}`;
+const JOIN_FIX = `${TODAY_PATHS} ${WORK_POINTER} ${PLAN_POINTER}`;
 
 function planText(): string {
   const plan = contributorPlan();
@@ -60,24 +77,12 @@ function planText(): string {
     'Works today:',
     ...plan.today.map(p => `  ${p.path}: ${p.does}`),
     '',
+    WORK_POINTER,
+    '',
     'When the broker ships:',
     ...plan.steps.map((s, i) => `  ${i + 1}. ${s}`),
   ].join('\n');
 }
-
-/** The contribution paths that work today while the public broker is absent.
- *  join's refusal names them, and status/leave name them too, so whichever
- *  verb a first-time contributor tries first lands on the same real next step
- *  instead of dead-ending on "broker not deployed". */
-const TODAY_PATHS = 'Contribute code via a fork pull request (docs/CONTRIBUTE-WITH-AN-AGENT.md), '
-  + 'run this machine as a local node (docs/add-a-computer.md), or join the team pool by invitation (docs/NODES.md).';
-// The work-discovery pointer every verb's text answer carries beside the plan
-// pointer: `today` names the contribution flow through doc paths, but a
-// contributor still needs the command that lists the pickable work itself —
-// status reports readiness, and this is where the work it could take lives.
-const WORK_POINTER = `Pickable work: \`${CONTRIBUTOR_WORK_COMMAND}\` lists the open starter issues an outside contributor can take — read-only, nothing written (docs/CONTRIBUTE-WITH-AN-AGENT.md).`;
-const PLAN_POINTER = `The full plan: ${CONTRIBUTOR_PLAN_COMMAND}`;
-const JOIN_FIX = `${TODAY_PATHS} ${WORK_POINTER} ${PLAN_POINTER}`;
 
 export interface ContributorDeps {
   /** Test seam for status's local-registry read: this machine's standalone
