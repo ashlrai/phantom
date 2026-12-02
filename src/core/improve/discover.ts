@@ -3741,6 +3741,27 @@
  *     lower bounds, and items emit only for the fleet's own
  *     repository since the journal describes this install's dispatch
  *     machinery and carries no repo column;
+ *   - the dispatcher's ready-queue gate verdicts: the QUEUE_GATE rows
+ *     ev() appends to the runs-root dispatch-events.log each adapt
+ *     tick — allow/depth/target from queue_gate.read_gate with the
+ *     allowance() fallback, where depth counts distinct non-retired
+ *     ready.tsv ids, target is max(8, (5*cap+1)//2) and allow is
+ *     max(0, target - depth) (queueGateBacklogItems below). Until now
+ *     the family had no reader: the empty-gate fold counts
+ *     SKIPPED_EMPTY job outcomes after the fact, the unfed-lane
+ *     reports measure slot starvation downstream, restock.py prints
+ *     its own QUEUE_GATE verdicts to stderr rather than this journal,
+ *     and queue_gate.py --json answers only the live reading with no
+ *     history — so a ready queue that kept running below the gate's
+ *     own minimum buffer, under half its computed target, or gate
+ *     ticks that kept reporting the queue blind never became work.
+ *     Starved, thin and blind cells emit only at the recorded-tick bar
+ *     across distinct UTC days, well-formed open ticks fold as window
+ *     totals quoted as context, bodies outside the pinned grammar emit
+ *     the unrecognized drift cell, truncated tails are stated as lower
+ *     bounds, and items emit only for the fleet's own repository since
+ *     the journal describes this install's dispatch machinery and
+ *     carries no repo column;
  *
  * Items land in the operator backlog (`appendUserBacklogItems`), which dedupes
  * by id and title: running discovery again adds only what is new and
@@ -4054,6 +4075,7 @@ import { routeShadowStarvationBacklogItems } from './route-shadow-starvation-bac
 import { routeJournalBacklogItems } from './route-journal-backlog.js';
 import { laneCapacityBacklogItems } from './lane-capacity-backlog.js';
 import { diskGuardBacklogItems } from './disk-guard-backlog.js';
+import { queueGateBacklogItems } from './queue-gate-backlog.js';
 
 export interface DiscoverDeps {
   gh?: AutomationGh;
@@ -8931,6 +8953,24 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // repository inherits the items since the journal describes this
   // install's dispatch machinery.
   await feed('diskGuardBacklogItems', () => diskGuardBacklogItems({ repo }));
+
+  // Dispatchd ready-queue gate verdicts: the runs-root
+  // dispatch-events.log's QUEUE_GATE rows — the per-tick allow/depth/
+  // target readings queue_gate.read_gate computes (admission.json cap,
+  // ready.tsv depth, router-queue.md RETIRED ids) with dispatchd's
+  // allowance() fallback resolving the blind state before ev(). Until
+  // now the family had no reader: SKIPPED_EMPTY counts job outcomes
+  // after starvation already happened, unfed lanes measure the
+  // downstream symptom, restock.py's own QUEUE_GATE prints go to
+  // stderr not this journal, and queue_gate.py --json has no history —
+  // so queues chronically below the gate's minimum buffer or target,
+  // and ticks where the gate could not see the queue at all, never
+  // became work. A cell emits only at the recorded-tick bar across
+  // distinct UTC days, open ticks fold as quoted totals, truncated
+  // tails are stated as lower bounds, and only the fleet's own
+  // repository inherits the items since the journal describes this
+  // install's dispatch machinery.
+  await feed('queueGateBacklogItems', () => queueGateBacklogItems({ repo }));
   return { items, errors };
 }
 
