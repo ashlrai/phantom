@@ -5890,9 +5890,10 @@ shared validation `GET /api/verse/comms/inbox`
 `kind`, `severity`, `priority` (`now`/`today`/`this-week`/`whenever` — the
 item's computed attention priority, the `[priority]` tag and rank-order
 value, never a bus envelope's `P0..P3` band), `blocking` (`true`/`false`),
-`id`, `job`, `since`,
-`before`
-and `contains`, each at most once — `id` (`UnifiedInboxFilter.id`,
+`id`, `job`, `since`, `before`, `contains` and `channel`, each at most
+once — `channel` requires an exact channel name in the item's `channels`
+citations, derived from recorded bus `group:<name>:<topic>` recipients
+rather than display labels or owner-thread channels — `id` (`UnifiedInboxFilter.id`,
 `comms inbox --id`, `isUnifiedInboxItemId` bounded by
 `UNIFIED_INBOX_ID_MAX`) keeps only the item whose stable `<source>:<ref>`
 id strictly equals the value — the same exact-id match every bus read's

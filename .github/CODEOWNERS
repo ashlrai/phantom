@@ -796,6 +796,7 @@
 /test/improve-promote-redteam.test.ts @masonwyatt23
 /test/improve-prompt-variant-backlog.test.ts @masonwyatt23
 /test/improve-proposal-cost.test.ts @masonwyatt23
+/test/improve-proposal-funnel-backlog.test.ts @masonwyatt23
 /test/improve-proposal-outcome-backlog.test.ts @masonwyatt23
 /test/improve-publish-drip-backlog.test.ts @masonwyatt23
 /test/improve-queue-reroute-backlog.test.ts @masonwyatt23
@@ -873,6 +874,7 @@
 /test/improve-tick-pass-backlog.test.ts @masonwyatt23
 /test/improve-trajectory-backend-backlog.test.ts @masonwyatt23
 /test/improve-trajectory-gap-backlog.test.ts @masonwyatt23
+/test/improve-trajectory-route-diagnostics-backlog.test.ts @masonwyatt23
 /test/improve-tunables-count-backlog.test.ts @masonwyatt23
 /test/improve-typed-route-backlog.test.ts @masonwyatt23
 /test/improve-unfed-backlog.test.ts @masonwyatt23

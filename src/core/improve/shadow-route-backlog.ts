@@ -6,7 +6,7 @@
  * appends one advisory `route.shadow.v1` record per evaluation to
  * <runsDir>/metrics/route.shadow.jsonl through
  * recordShadowPolicyDecision (src/core/router/shadow-policy.ts): the
- * request's repo/task_class/tier, the eligible lane set, the live
+ * request's repo/task_class/work_class/tier, the eligible lane set, the live
  * router's pick (live_lane), the class-failure-avoidance policy's pick
  * (shadow_lane), the support verdict and the per-lane outcome stats the
  * policy ranked on. The record is explicitly advisory — dispatched is
@@ -18,7 +18,7 @@
  * someone had to run and read. The promotion gate inside the report
  * already demands prospective matched evidence before any live routing
  * change, yet recurring divergence between the two routers never
- * became work: a (repo, task_class) cell where the shadow policy keeps
+ * became work: a (repo, task_class, work_class) cell where the shadow policy keeps
  * choosing a different lane than the live router, and the jobs the live
  * router actually ran keep resolving to failures, is exactly the
  * self-improvement signal the backlog exists to carry.
@@ -79,17 +79,18 @@ import { join } from 'node:path';
 
 import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
-import { routeIdSchema } from '../routing/decision-schema.js';
+import { routeIdSchema, routeWorkClassSchema } from '../routing/decision-schema.js';
 import { readLedgerTail, readRouterOutcomes } from '../router/outcomes.js';
 import {
   isShadowPolicyName,
+  type ShadowWorkClass,
   SHADOW_POLICY_LEDGER_LIMIT,
   SHADOW_POLICY_LEDGER_RELATIVE,
   SHADOW_POLICY_RECORD_SCHEMA,
 } from '../router/shadow-policy.js';
 import { scrubSecrets } from '../util/scrub.js';
 
-/** Items one call may emit; (repo, task_class) cells stay well under this on a real fleet. */
+/** Items one call may emit; (repo, task_class, work_class) cells stay well under this on a real fleet. */
 export const SHADOW_ROUTE_MAX_ITEMS = 10;
 const SHADOW_ROUTE_ITEM_HARD_MAX = 25;
 /** Evidence window: the sibling fleet-evidence convention, in milliseconds because the journal stamps ISO `at`. */
@@ -98,7 +99,7 @@ export const SHADOW_ROUTE_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 export const SHADOW_ROUTE_TAIL_BYTES = SHADOW_POLICY_LEDGER_LIMIT;
 /** Future-skew allowance on row timestamps, the sibling folds' convention. */
 const SHADOW_ROUTE_FUTURE_SKEW_MS = 300_000;
-/** Supported disagreements a (repo, task_class) cell needs before it counts as recurring. */
+/** Supported disagreements a (repo, task_class, work_class) cell needs before it counts as recurring. */
 export const SHADOW_ROUTE_MIN_DISAGREEMENTS = 3;
 /** Distinct UTC days the divergence must span — recurring means recorded across days. */
 export const SHADOW_ROUTE_MIN_DAYS = 2;
@@ -159,10 +160,11 @@ interface ShadowDisagreement {
   job: string | null;
 }
 
-/** Per-(repo, task_class) supported-divergence evidence inside the window. */
+/** Per-(repo, task_class, work_class) supported-divergence evidence inside the window. */
 interface ShadowDivergenceCell {
   repo: string;
   task_class: string;
+  work_class: ShadowWorkClass | null;
   /** Supported records whose recomputed live_lane !== shadow_lane. */
   disagreements: number;
   /** The disagreed records awaiting/undergoing the outcome join. */
@@ -177,16 +179,17 @@ export interface ShadowRouteFold {
   records: number;
   /** Retained-tail lines that failed JSON parse or the producer contract. */
   invalidRows: number;
-  /** (repo, task_class) cells carrying supported divergence. */
+  /** (repo, task_class, work_class) cells carrying supported divergence. */
   cells: Map<string, ShadowDivergenceCell>;
 }
 
-const cellKey = (repo: string, taskClass: string): string => `${repo}\u0000${taskClass}`;
+const cellKey = (repo: string, taskClass: string, workClass: ShadowWorkClass | null): string =>
+  workClass === null ? `${repo}\u0000${taskClass}` : JSON.stringify([repo, taskClass, workClass]);
 
 const isLane = (value: unknown): value is string => typeof value === 'string' && routeIdSchema.safeParse(value).success;
 
 /**
- * Pure: fold one journal tail into per-(repo, task_class) supported-
+ * Pure: fold one journal tail into per-(repo, task_class, work_class) supported-
  * divergence cells. Rows outside the window, malformed JSON, wrong
  * schema/advisory/dispatched envelope, unknown policy names, bad
  * routeId shapes, unsupported support_status values and unparseable
@@ -244,10 +247,13 @@ export function foldShadowJournal(text: string, nowMs: number, windowMs: number)
     // insufficient_support echoes the live pick and no_candidates has
     // no shadow pick, so neither is routing evidence.
     if (support !== 'supported' || live === null || shadow === null || live === shadow) continue;
-    const key = cellKey(repo, taskClass);
+    // Legacy rows without a recognized class can recur only with other unknown-class rows.
+    const parsedClass = routeWorkClassSchema.safeParse(row['work_class']);
+    const workClass = parsedClass.success ? parsedClass.data : null;
+    const key = cellKey(repo, taskClass, workClass);
     let cell = fold.cells.get(key);
     if (cell === undefined) {
-      cell = { repo, task_class: taskClass, disagreements: 0, pending: [], days: new Set(), firstMs: null, lastMs: null };
+      cell = { repo, task_class: taskClass, work_class: workClass, disagreements: 0, pending: [], days: new Set(), firstMs: null, lastMs: null };
       fold.cells.set(key, cell);
     }
     cell.disagreements += 1;
@@ -269,11 +275,13 @@ export interface ShadowRouteOutcomeRef {
   merged: boolean | null;
   reverted: boolean | null;
   repo: string | null;
+  work_class?: string | null;
 }
 
 export interface ShadowRouteCell {
   repo: string;
   task_class: string;
+  work_class: ShadowWorkClass | null;
   /** Supported disagreements inside the window. */
   disagreements: number;
   /** Disagreed records whose job resolved to a good or failure outcome. */
@@ -318,7 +326,7 @@ const classifyOutcome = (o: ShadowRouteOutcomeRef): 'good' | 'failure' | null =>
  * differently. `outcomes` is the job-id → outcome map readRouterOutcomes
  * produces; the repo-match guard mirrors buildShadowPolicyReport
  * (a joined outcome with a different recorded repo never counts).
- * Sorted by failures, then disagreements, then repo and task_class —
+ * Sorted by failures, disagreements, then repo, task_class and work_class —
  * deterministic across refreshes.
  */
 export function shadowRouteCells(
@@ -332,7 +340,9 @@ export function shadowRouteCells(
     let resolved = 0, failures = 0, goods = 0, unresolved = 0;
     for (const pending of cell.pending) {
       const joined = pending.job !== null ? outcomes?.get(pending.job) : undefined;
-      const matched = joined !== undefined && (joined.repo === null || joined.repo === cell.repo) ? joined : undefined;
+      const matched = joined !== undefined && (joined.repo === null || joined.repo === cell.repo)
+        && (cell.work_class === null || joined.work_class == null || joined.work_class === cell.work_class)
+        ? joined : undefined;
       const verdict = matched === undefined ? null : classifyOutcome(matched);
       if (verdict === 'failure') { resolved += 1; failures += 1; }
       else if (verdict === 'good') { resolved += 1; goods += 1; }
@@ -340,7 +350,7 @@ export function shadowRouteCells(
     }
     if (failures < SHADOW_ROUTE_MIN_FAILURES || failures * 2 < resolved) continue;
     cells.push({
-      repo: cell.repo, task_class: cell.task_class,
+      repo: cell.repo, task_class: cell.task_class, work_class: cell.work_class,
       disagreements: cell.disagreements, resolved, failures, goods, unresolved,
       days: [...cell.days].sort(),
       firstSeen: isoOrNull(cell.firstMs), lastSeen: isoOrNull(cell.lastMs),
@@ -348,14 +358,15 @@ export function shadowRouteCells(
     });
   }
   return cells.sort((a, b) => b.failures - a.failures || b.disagreements - a.disagreements
-    || a.repo.localeCompare(b.repo) || a.task_class.localeCompare(b.task_class));
+    || a.repo.localeCompare(b.repo) || a.task_class.localeCompare(b.task_class)
+    || (a.work_class ?? '').localeCompare(b.work_class ?? ''));
 }
 
 // ---------------------------------------------------------------------------
 // Item builders
 // ---------------------------------------------------------------------------
 
-const EVIDENCE = 'The evidence is metrics/route.shadow.jsonl under the fleet runs directory (~/.ashlr-runs or $ASHLR_RUNS_DIR): `phm route shadow eval --record` appends one advisory route.shadow.v1 record per evaluation through recordShadowPolicyDecision (src/core/router/shadow-policy.ts) — the request\'s repo/task_class/tier_hint, the eligible lane set, the live router\'s pick, the class-failure-avoidance policy\'s pick, the support verdict and the per-lane outcome stats it ranked on — always dispatched:false, never touching live routing. The journal\'s only readers were buildShadowPolicyReport (`phm route shadow report --json`) and the shadow_comparison inside `phm route explain --json` — reports someone had to run — so recurring divergence never became work.';
+const EVIDENCE = 'The evidence is metrics/route.shadow.jsonl under the fleet runs directory (~/.ashlr-runs or $ASHLR_RUNS_DIR): `phm route shadow eval --record` appends one advisory route.shadow.v1 record per evaluation through recordShadowPolicyDecision (src/core/router/shadow-policy.ts) — the request\'s repo/task_class/work_class/tier_hint, the eligible lane set, the live router\'s pick, the class-failure-avoidance policy\'s pick, the support verdict and the per-lane outcome stats it ranked on — always dispatched:false, never touching live routing. The journal\'s only readers were buildShadowPolicyReport (`phm route shadow report --json`) and the shadow_comparison inside `phm route explain --json` — reports someone had to run — so recurring divergence never became work.';
 
 const NO_CHANGE = 'If the window has rolled forward, the divergence was a one-off experiment burst, the resolved failures trace to causes outside lane choice (a bad prompt, a flaky suite, an owner-side outage), the shadow policy\'s premise no longer holds (the failure-avoidance signal was fixed or removed), or this checkout is not the fleet repository the journal describes — report no-change and name the evidence.';
 
@@ -370,9 +381,9 @@ function shadowPrompt(cell: ShadowRouteCell): string {
   const taskClass = fieldText(cell.task_class, MAX_NAME_CHARS);
   const failureShare = pct(cell.failures, cell.resolved);
   return [
-    `Phantom's route shadow journal records recurring divergence between the live router and the class-failure-avoidance shadow policy for ${repo}/${taskClass} — ${cell.disagreements} supported disagreements inside the 7-day window ${cellDays(cell)}, where the shadow policy picked a different lane than the lane the live router actually chose and the job ran.`,
+    `Phantom's route shadow journal records recurring divergence between the live router and the class-failure-avoidance shadow policy for ${repo}/${taskClass} (work_class ${cell.work_class ?? 'unknown'}) — ${cell.disagreements} supported disagreements inside the 7-day window ${cellDays(cell)}, where the shadow policy picked a different lane than the lane the live router actually chose and the job ran.`,
     '',
-    `On the resolved subset the live lane is failing: ${cell.failures} of ${cell.resolved} resolved disagreed picks ended reverted or closed-unmerged (${failureShare}), against ${cell.goods} that merged${cell.unresolved > 0 ? `, with ${cell.unresolved} still unresolved` : ''}. The shadow pick's own outcome is counterfactual — it was never dispatched — so the evidence shows the live router's choice failing, not that the alternative would have won; what it does show is that the live router keeps choosing lanes the per-(repo, task_class, lane) outcome evidence says fail, which is exactly the signal the shadow policy exists to surface.`,
+    `On the resolved subset the live lane is failing: ${cell.failures} of ${cell.resolved} resolved disagreed picks ended reverted or closed-unmerged (${failureShare}), against ${cell.goods} that merged${cell.unresolved > 0 ? `, with ${cell.unresolved} still unresolved` : ''}. The shadow pick's own outcome is counterfactual — it was never dispatched — so the evidence shows the live router's choice failing, not that the alternative would have won; what it does show is that the live router keeps choosing lanes the per-(repo, work_class, lane) outcome evidence says fail, which is exactly the signal the shadow policy exists to surface.`,
     '',
     `First recorded ${cell.firstSeen ?? 'unknown'}, last ${cell.lastSeen ?? 'unknown'}.${boundNote(cell.lowerBound)}`,
     '',
@@ -383,10 +394,12 @@ function shadowPrompt(cell: ShadowRouteCell): string {
 }
 
 function shadowItem(cell: ShadowRouteCell, repo: string): CloudBacklogItem {
-  const identity = `${cell.repo}:${cell.task_class}`;
+  const identity = cell.work_class === null
+    ? `${cell.repo}:${cell.task_class}`
+    : JSON.stringify([cell.repo, cell.task_class, cell.work_class]);
   return {
     id: `shadow-route-${sha(identity)}`,
-    title: `Live router keeps failing on ${cell.repo}/${cell.task_class} where shadow policy disagrees`.slice(0, MAX_TITLE_CHARS),
+    title: `Live router keeps failing on ${cell.repo}/${cell.task_class} (${cell.work_class ?? 'unknown work class'}) where shadow policy disagrees`.slice(0, MAX_TITLE_CHARS),
     prompt: shadowPrompt(cell),
     area: 'route-shadow',
     priority: 3,
@@ -425,7 +438,7 @@ export async function shadowRouteBacklogItems(opts: ShadowRouteItemsOptions): Pr
     if (!recurring) return [];
     const outcomesRead = await readRouterOutcomes({ runsDir });
     const outcomeMap = new Map<string, ShadowRouteOutcomeRef>(
-      outcomesRead.outcomes.map((o) => [o.job_id, { merged: o.merged, reverted: o.reverted, repo: o.repo }]),
+      outcomesRead.outcomes.map((o) => [o.job_id, { merged: o.merged, reverted: o.reverted, repo: o.repo, work_class: o.work_class }]),
     );
     const cells = shadowRouteCells(fold, outcomeMap, tail.truncated);
     const limit = Math.max(1, Math.min(opts.limit ?? SHADOW_ROUTE_MAX_ITEMS, SHADOW_ROUTE_ITEM_HARD_MAX));

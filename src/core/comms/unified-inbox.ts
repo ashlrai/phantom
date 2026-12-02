@@ -1130,6 +1130,8 @@ export interface UnifiedInboxItem extends AttentionItem {
    * `--job` match rather than being guessed in.
    */
   readonly jobIds?: readonly string[];
+  /** Sorted bus channel names from the recipient addresses this item projects.
+   * Owner-thread channels and unproven addresses are not bus channel citations. */
   readonly channels?: readonly string[];
   /** Deep-link commands that act on this item, most direct first. */
   readonly act: readonly string[];
@@ -2229,6 +2231,7 @@ function busFeedJobItems(options: UnifiedInboxOptions, now: number,
         since: iso(job.updatedAt),
         expiresAt: post ? iso(post.expiresAt) : null,
         jobIds: [job.id],
+        ...channelsField(busAddressChannels(job.to)),
         act: [
           ...(report === undefined ? [] : [`phm agents bus show ${report.id}`]),
           `phm agents bus work feed --job ${job.id} --claims`,
@@ -2274,6 +2277,7 @@ function busFeedJobItems(options: UnifiedInboxOptions, now: number,
           since: iso(job.updatedAt),
           expiresAt: post ? iso(post.expiresAt) : null,
           jobIds: [job.id],
+          ...channelsField(busAddressChannels(job.to)),
           act: [
             ...(jobResult === undefined ? [] : [`phm agents bus show ${jobResult.id}`]),
             ...(report === undefined ? [] : [`phm agents bus show ${report.id}`]),
@@ -2302,6 +2306,7 @@ function busFeedJobItems(options: UnifiedInboxOptions, now: number,
         since: iso(post?.receivedAt ?? job.updatedAt),
         expiresAt: post ? iso(post.expiresAt) : null,
         jobIds: [job.id],
+        ...channelsField(busAddressChannels(job.to)),
         act: [`phm agents bus show ${job.postId}`, `phm agents bus work feed --job ${job.id} --claims`],
       });
       continue;
@@ -2329,6 +2334,7 @@ function busFeedJobItems(options: UnifiedInboxOptions, now: number,
       since: iso(post?.receivedAt ?? job.updatedAt),
       expiresAt: post ? iso(post.expiresAt) : null,
       jobIds: [job.id],
+      ...channelsField(busAddressChannels(job.to)),
       act: [
         `phm agents bus claim acquire --key ${claimKey} --owner <label> --lease-ms ${SUGGESTED_LEASE_MS}`,
         'phm agents bus work feed --claims',
@@ -2505,6 +2511,8 @@ function busItems(options: UnifiedInboxOptions): { report: UnifiedInboxSourceRep
         detail: oneLine(detailParts.join(' · '), DETAIL_MAX) || null,
         since: iso(receipt.receivedAt),
         expiresAt: iso(now + envelope.ttl),
+        // Match the recorded original recipient, not the dead-letter sink.
+        ...channelsField(busAddressChannels(facts?.to ?? undefined)),
         act: [
           `phm agents bus show ${envelope.id}`,
           'phm agents bus dead-letters',
@@ -2554,6 +2562,7 @@ function busItems(options: UnifiedInboxOptions): { report: UnifiedInboxSourceRep
         since: iso(receipt.receivedAt),
         expiresAt: iso(now + envelope.ttl),
         ...jobIdsField(busBodyJobIds(envelope.body)),
+        ...channelsField(busAddressChannels(envelope.to)),
         act: [
           ...(threadId !== null && FORUM_ACT_ID.test(threadId) ? [`phm forum read --thread ${threadId}`] : []),
           `phm agents bus show ${envelope.id}`,
@@ -2581,6 +2590,7 @@ function busItems(options: UnifiedInboxOptions): { report: UnifiedInboxSourceRep
           since: iso(receipt.receivedAt),
           expiresAt: iso(now + envelope.ttl),
           ...jobIdsField(busBodyJobIds(envelope.body)),
+          ...channelsField(busAddressChannels(envelope.to)),
           act: [
             `phm fleet handoff-receive --id ${envelope.id} --to ${envelope.to} --snapshot <abs-json> -- <program> [args...]`,
             `phm agents bus show ${envelope.id}`,
@@ -2863,6 +2873,7 @@ function workBoardItems(read: NonNullable<UnifiedInboxOptions['readWorkBoard']>,
       detail: detail || null,
       since: item.receivedAt,
       expiresAt: null,
+      ...channelsField(busAddressChannels(item.to)),
       act: [`phm fleet work-board --state ${item.state}`, `phm fleet work-trace --id ${item.id}`],
     });
   }
@@ -2920,6 +2931,7 @@ function conversationItems(read: NonNullable<UnifiedInboxOptions['readConversati
     }
     const title = oneLine(thread.subject, TITLE_MAX) || `agent thread ${thread.id}`;
     const count = `${thread.messageCount} message${thread.messageCount === 1 ? '' : 's'}`;
+    const channels = thread.messages.flatMap(message => busAddressChannels(message.to));
     if (thread.state === 'waiting' && thread.waiting !== null) {
       items.push({
         id: `conversations:${thread.id}`,
@@ -2934,6 +2946,7 @@ function conversationItems(read: NonNullable<UnifiedInboxOptions['readConversati
         since: thread.waiting.since,
         expiresAt: null,
         ...jobIdsField(thread.jobs),
+        ...channelsField(channels),
         act,
       });
     } else if (thread.state === 'blocked') {
@@ -2950,6 +2963,7 @@ function conversationItems(read: NonNullable<UnifiedInboxOptions['readConversati
         since: thread.lastAt,
         expiresAt: null,
         ...jobIdsField(thread.jobs),
+        ...channelsField(channels),
         act,
       });
     }
@@ -3032,6 +3046,7 @@ function wakeItems(read: NonNullable<UnifiedInboxOptions['readWakes']>,
       since: iso(newest.at),
       expiresAt: null,
       ...jobIdsField(jobIds),
+      ...channelsField(group.rows.flatMap(wake => busAddressChannels(wake.to))),
       act: [`phm agents bus wakes ${group.label}`, 'phm agents bus wakes --all'],
     };
   });
@@ -3459,6 +3474,7 @@ function peerInboxItems(read: NonNullable<UnifiedInboxOptions['readPeerInbox']>,
         since: iso(message.receivedAt),
         expiresAt,
         ...jobIdsField(busBodyJobIds(message.body)),
+        ...channelsField(busAddressChannels(message.to)),
         act: [
           `phm agentnet peers read --id ${message.id}`,
           `phm agents bus show ${message.id}`,
