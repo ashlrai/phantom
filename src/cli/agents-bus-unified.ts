@@ -949,7 +949,9 @@ every wake-enabled send appends — the same projection fleet_bus_hops
 serves — newest matches oldest-first under --from/--to/--exclude-from/--with
 identity-label filters (with requires --to and keeps only the peer→to
 leg), --id's exact message-id match, --channel/--topic's raw routing-label
-room/topic match and --limit paging; a hop carries routing ids and token
+room/topic match and --limit paging, with matched/omitted reporting the
+page cut (matched = returnedHops + omitted on every read, the same pair
+fleet bus-hops serves); a hop carries routing ids and token
 subtotals only, never a body, so no time, thread, job or text filter can
 honestly apply. --frame <cli> on the registry reads —
 id list, id show and channel list — prints the same lines as one bounded
@@ -1722,7 +1724,7 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
           (h.inputTokens === null && h.outputTokens === null ? '' :
             ` tokens=in:${h.inputTokens ?? 'unknown'} out:${h.outputTokens ?? 'unknown'}`)),
         ...(result.hops.length === 0 ? ['No hops recorded.'] : []),
-        `hops=${result.returnedHops} matched=${result.matched} source=${result.source} ` +
+        `hops=${result.returnedHops} matched=${result.matched} omitted=${result.omitted} source=${result.source} ` +
           `skipped=${result.skippedRows ?? 'unknown'} truncated=${result.truncated ?? 'unknown'} as-of=${result.asOf}`,
       ].join('\n'));
       return 0;

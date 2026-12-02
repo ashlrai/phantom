@@ -2873,6 +2873,11 @@ export type AgentBusHopsResult =
        * fleet-wide total the bounded read cannot prove. */
       matched: number;
       returnedHops: number;
+      /** The matched hops beyond the shown `limit` page inside the scanned
+       * window — `matched = returnedHops + omitted` on every read, the same
+       * honest-truncation pair `fleet_bus_hops` reports, so a capped page
+       * never passes a truncated slice off as the whole match set. */
+      omitted: number;
       /** Malformed, torn or unvalidated rows inside the read window — degraded
        * evidence, never recorded activity; 0 on a verified-missing log. */
       skippedRows: number | null;
@@ -2916,7 +2921,9 @@ export type AgentBusHopsResult =
  * the strict own-id match on the hop's message id. Hops carry no
  * timestamp, priority or body fields, so no time, band, thread, job or
  * text filter can honestly apply — the read is the bounded newest tail,
- * `matched` the filter hits inside it and `truncated` the honest cut
+ * `matched` the filter hits inside it, `omitted` the matched hops beyond
+ * the shown page (`matched = returnedHops + omitted` on every read, the
+ * same pair `fleet_bus_hops` reports) and `truncated` the honest cut
  * beyond it. A verified-missing log answers `ok` with
  * `source:'missing'` and real zeros; an unreadable one is `unavailable`,
  * never an empty page passed off as "no hops".
@@ -2953,7 +2960,7 @@ export function readAgentBusHops(filters: AgentBusHopsFilters = {}, options: Uni
   if (tail.state === 'unreadable') return { status: 'unavailable', reason: 'Bus hop log is unreadable.' };
   if (tail.state === 'missing' || tail.hops === null) {
     return { status: 'ok', source: 'missing', hops: [], matched: 0, returnedHops: 0,
-      skippedRows: 0, truncated: false, usageSummary: null, asOf };
+      omitted: 0, skippedRows: 0, truncated: false, usageSummary: null, asOf };
   }
   // The identity registry is only consulted when a ref filter needs it; an
   // unreadable one degrades every ref matcher to exact-label matching rather
@@ -2969,6 +2976,10 @@ export function readAgentBusHops(filters: AgentBusHopsFilters = {}, options: Uni
     hops: page.map(hop => ({ id: hop.id, from: hop.from, to: hop.to,
       inputTokens: hop.inputTokens, outputTokens: hop.outputTokens })),
     matched: matchedHops.length, returnedHops: page.length,
+    // `omitted` is the matched hops beyond the shown `limit` page inside the
+    // scanned window — matched = returnedHops + omitted on every read, the
+    // same honest-truncation pair `fleet_bus_hops` reports.
+    omitted: matchedHops.length - page.length,
     skippedRows: tail.skippedRows,
     truncated: (tail.truncated ?? false) || matchedHops.length > page.length,
     usageSummary: summarizeBusHops(page), asOf };
