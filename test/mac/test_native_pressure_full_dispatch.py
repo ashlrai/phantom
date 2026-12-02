@@ -5,6 +5,7 @@ requeue, cancellation, registration and fixed-file writer are the actual source.
 No provider, network, active fleet or credential path is accessed.
 """
 import contextlib
+import gc
 import importlib.util
 import io
 import json
@@ -111,6 +112,7 @@ raise RuntimeError('unexpected inspection transport')
                 return original_popen(['/usr/bin/python3',str(self.shim)]+command[1:],*args,**dict(kwargs,env=env))
             if command[:3]==['ashlr','daemon','status']:return ImmediateProcess(json.dumps({'lastTickAt':time.strftime('%Y-%m-%dT%H:%M:%SZ',time.gmtime())}))
             if command[0]=='git':return ImmediateProcess('')
+            if command[0]=='lsof':return ImmediateProcess('p99999999\nfcwd\nn/private/tmp\n')
             raise AssertionError('unexpected executable '+repr(command))
         def run(command, **_):
             if command[0]=='memory_pressure':output='free percentage: 80'
@@ -135,6 +137,11 @@ raise RuntimeError('unexpected inspection transport')
             for k,v in saved.items():
                 sys.modules.pop(k,None)
                 if v is not None:sys.modules[k]=v
+        # The tick's module globals cycle through their own functions, so the
+        # dispatchd.tick.lock file object — and its flock — is released only by
+        # the cyclic collector. Collect before the next tick or its LOCK_NB
+        # claim races the garbage and the tick exits 0 without dispatching.
+        gc.collect()
         for child in self.children:child.wait(timeout=10)
         return json.loads((self.queue/'status.json').read_text())
     def expire_grace(self):

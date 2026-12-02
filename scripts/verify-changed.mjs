@@ -267,14 +267,23 @@ const MAX_CHANGED_WEB_TESTS = 25;
 /**
  * Test suites no lane discovers. vitest projects collect only
  * test/, src/web-ui/ and desktop/; the *.test.mjs node:test selection
- * covers scripts/, tests/ and test/; and mac-python.yml's unittest
- * discover starts inside contrib/mac/tests/ — so the suites below sat
- * orphaned: written and passing, run by nothing, locally or on the
- * gate. A contrib change got the contrib tsc verdict at best and no
- * test ever executed; fleet/tests/test_sync.py — the deploy plane's
- * own regression suite for sync.py and the real manifest — had no
- * verdict anywhere either (test_profile.py is the exception: the
- * vitest wrapper test/fleet-profile.test.ts already runs it). Each
+ * covers scripts/, tests/ and test/; mac-python.yml's unittest
+ * discover starts inside contrib/mac/tests/; and no lane runs the
+ * Python unittests under test/ itself (.test.ts/.test.mjs are the only
+ * collected extensions there) — so the suites below sat orphaned:
+ * written and passing, run by nothing, locally or on the gate. A
+ * contrib change got the contrib tsc verdict at best and no test ever
+ * executed; fleet/tests/test_sync.py — the deploy plane's own
+ * regression suite for sync.py and the real manifest — had no verdict
+ * anywhere either (test_profile.py is the exception: the vitest
+ * wrapper test/fleet-profile.test.ts already runs it). The test/-tree
+ * Python suites are the same orphan class: test/pr-tree-triage.test.py
+ * guards scripts/pr-tree-triage.py, test/test_mason_inbox_append.py
+ * guards the mason-inbox-append sole writer, and test/mac/test_*.py
+ * guard the host-session runtime/disk-cache/observation/tick modules,
+ * launch_cost and the host-integration candidate dispatcher — two of
+ * which had already drifted red (a stale lsof stub and a tick-lock
+ * race) precisely because nothing ran them. Each
  * entry names the suite file verify-changed runs and the changed
  * paths that can break it — the suite file itself always counts as
  * an input, a deleted suite file selects nothing (there is no file
@@ -419,6 +428,138 @@ const ORPHANED_TEST_SUITES = Object.freeze([
     inputs: [
       /^fleet\/(?:sync\.py|manifest\.json|tests\/test_sync\.py)$/,
       /^contrib\/mac\/(?!tests\/|sandbox\/|memguard\/|staged\/|staged-pin\/)/,
+    ],
+  },
+  {
+    id: 'test-pr-tree-triage',
+    name: 'pr tree triage tests',
+    file: 'test/pr-tree-triage.test.py',
+    exe: 'python3',
+    args: ['-B', 'test/pr-tree-triage.test.py'],
+    timeout: 120,
+    // The suite drives scripts/pr-tree-triage.py through real git
+    // fixtures in a temp dir — offline three-way merge evidence by
+    // exact head (docs/PR-TRIAGE.md).
+    inputs: [/^scripts\/pr-tree-triage\.py$/, /^test\/pr-tree-triage\.test\.py$/],
+  },
+  {
+    id: 'test-mason-inbox-append',
+    name: 'mason inbox append tests',
+    file: 'test/test_mason_inbox_append.py',
+    exe: 'python3',
+    args: ['-B', 'test/test_mason_inbox_append.py'],
+    timeout: 120,
+    // The suite copies contrib/mac/mason-inbox-append and the pinned
+    // approved-scrubber fixture into a temp HOME and drives the sole
+    // writer through synthetic receipts — never the installed writer
+    // or a live inbox.
+    inputs: [
+      /^contrib\/mac\/mason-inbox-append$/,
+      /^test\/fixtures\/leader-inbox\/approved-scrubber\.pl$/,
+      /^test\/test_mason_inbox_append\.py$/,
+    ],
+  },
+  {
+    id: 'test-mac-host-session-observation',
+    name: 'host session observation tests',
+    file: 'test/mac/test_host_session_observation.py',
+    exe: 'python3',
+    args: ['-B', 'test/mac/test_host_session_observation.py'],
+    timeout: 120,
+    inputs: [
+      /^contrib\/mac\/host_session_observation\.py$/,
+      /^test\/mac\/test_host_session_observation\.py$/,
+    ],
+  },
+  {
+    id: 'test-mac-host-session-runtime-security',
+    name: 'host session runtime security tests',
+    file: 'test/mac/test_host_session_runtime_security.py',
+    exe: 'python3',
+    args: ['-B', 'test/mac/test_host_session_runtime_security.py'],
+    timeout: 120,
+    // host_session_runtime imports host_session_observation, so an
+    // observation change can break this suite's custody checks.
+    inputs: [
+      /^contrib\/mac\/(?:host_session_runtime|host_session_observation)\.py$/,
+      /^test\/mac\/test_host_session_runtime_security\.py$/,
+    ],
+  },
+  {
+    id: 'test-mac-host-session-disk-cache',
+    name: 'host session disk cache tests',
+    file: 'test/mac/test_host_session_disk_cache.py',
+    exe: 'python3',
+    args: ['-B', 'test/mac/test_host_session_disk_cache.py'],
+    timeout: 120,
+    // The suite loads host_session_disk_cache directly and imports
+    // host_session_runtime (which itself imports host_session_observation).
+    inputs: [
+      /^contrib\/mac\/(?:host_session_disk_cache|host_session_runtime|host_session_observation)\.py$/,
+      /^test\/mac\/test_host_session_disk_cache\.py$/,
+    ],
+  },
+  {
+    id: 'test-mac-host-session-claim-lifecycle',
+    name: 'host session claim lifecycle tests',
+    file: 'test/mac/test_host_session_claim_lifecycle.py',
+    exe: 'python3',
+    args: ['-B', 'test/mac/test_host_session_claim_lifecycle.py'],
+    timeout: 120,
+    // The suite drives host_session_runtime and host_session_tick; the
+    // tick imports runtime and disk_cache, and runtime imports
+    // observation — the whole closure is an input.
+    inputs: [
+      /^contrib\/mac\/(?:host_session_runtime|host_session_tick|host_session_disk_cache|host_session_observation)\.py$/,
+      /^test\/mac\/test_host_session_claim_lifecycle\.py$/,
+    ],
+  },
+  {
+    id: 'test-mac-launch-cost',
+    name: 'launch cost tests',
+    file: 'test/mac/test_launch_cost.py',
+    exe: 'python3',
+    args: ['-B', 'test/mac/test_launch_cost.py'],
+    timeout: 120,
+    // launch_cost imports host_session_runtime, which imports
+    // host_session_observation.
+    inputs: [
+      /^contrib\/mac\/(?:launch_cost|host_session_runtime|host_session_observation)\.py$/,
+      /^test\/mac\/test_launch_cost\.py$/,
+    ],
+  },
+  {
+    id: 'test-mac-native-pressure-dispatch-blocks',
+    name: 'native pressure dispatch block tests',
+    file: 'test/mac/test_native_pressure_dispatch_blocks.py',
+    exe: 'python3',
+    args: ['-B', 'test/mac/test_native_pressure_dispatch_blocks.py'],
+    timeout: 120,
+    // The suite AST-execs host_pressure_admission and reads
+    // host-integration's candidate dispatcher and launcher; the launcher
+    // branch runs under host_session_observation's _bounded.
+    inputs: [
+      /^contrib\/mac\/(?:host_pressure_admission|host_session_observation)\.py$/,
+      /^contrib\/mac\/host-integration\/(?:dispatchd\.candidate\.py|launch\.candidate\.sh)$/,
+      /^test\/mac\/test_native_pressure_dispatch_blocks\.py$/,
+    ],
+  },
+  {
+    id: 'test-mac-native-pressure-full-dispatch',
+    name: 'native pressure full dispatch tests',
+    file: 'test/mac/test_native_pressure_full_dispatch.py',
+    exe: 'python3',
+    args: ['-B', 'test/mac/test_native_pressure_full_dispatch.py'],
+    timeout: 120,
+    // The suite runs whole candidate-dispatcher ticks hermetically: it
+    // copies all five host-session modules into a scratch bin (the tick
+    // shim imports runtime and tick — runtime pulls observation,
+    // tick pulls disk_cache), pressure_admission imports observation,
+    // and the candidate dispatcher imports observation too.
+    inputs: [
+      /^contrib\/mac\/(?:host_pressure_admission|host_session_observation|host_session_runtime|host_session_disk_cache|host_session_tick)\.py$/,
+      /^contrib\/mac\/host-integration\/(?:dispatchd\.candidate\.py|launch\.candidate\.sh)$/,
+      /^test\/mac\/test_native_pressure_full_dispatch\.py$/,
     ],
   },
 ]);
