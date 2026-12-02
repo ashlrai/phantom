@@ -1003,6 +1003,30 @@ export interface LocalLaneNodeReport {
   join: string;
 }
 
+/** What `phm node lanes` learned from the standalone registry: the live
+ * nodes whose advertised local caps differ from the plan, and the join
+ * coverage for a store with no live node at all. */
+export interface LocalLaneCoverage {
+  nodes: LocalLaneNodeReport[];
+  /** The joins that would carry the plan's caps onto a live node. Caps are
+   * join-time state, so a plan that produces caps on a store holding no live
+   * node record advertises them nowhere: `joins` names the first join on a
+   * record-less store, or each expired record's profile-restoring rejoin.
+   * Empty when a live node exists — a matching advertisement needs nothing
+   * and a mismatch already has its own leave+join report — or when the plan
+   * produces no caps. */
+  joins: string[];
+}
+
+/** The first join a lanes plan with caps but no node record is waiting on.
+ * The store's known owner scopes (queued jobs, expired profiles) ride along
+ * the way joinHint names them; an empty store keeps the <scope> placeholder
+ * a first run must fill. */
+function firstLaneJoin(scopes: string[]): string {
+  const command = 'phm node join --owner <scope> --watch';
+  return scopes.length === 0 ? command : `${command} — this store knows: ${scopes.join(', ')}`;
+}
+
 /** `phm node lanes` registry check: advertised caps are join-time state — a
  * beat never rewrites them and a watch-held session never re-derives them —
  * so a node that joined before local-lanes.json changed keeps stale lane
@@ -1010,31 +1034,40 @@ export interface LocalLaneNodeReport {
  * standalone node whose advertised local caps differ from the plan's, with
  * the leave+join that refreshes them. Pool machines skip the check: their
  * nodes live on the primary's witness and the worker re-derives caps at its
- * own join. A missing store file means no node ever joined here; a failed
+ * own join. A missing store file means no node ever joined here — the
+ * coverage answer is the first join itself, which needs no store read (and
+ * creates none: every store transaction writes nodes.json back); a failed
  * read reports nothing rather than failing the plan. */
 export async function localLaneNodeReports(plan: Pick<OmlxLanePlan, 'caps' | 'backoff' | 'backoffReason'>,
-  deps: NodeFleetDeps = {}): Promise<LocalLaneNodeReport[]> {
+  deps: NodeFleetDeps = {}): Promise<LocalLaneCoverage> {
   try {
     const { hasNodePool } = await import('./node-pool.js');
-    if (hasNodePool()) return [];
+    if (hasNodePool()) return { nodes: [], joins: [] };
     const [{ DriveNodes }, { localLaneCaps, localLaneNodeState }, { isLocalModelCap }] = await Promise.all([
       import('../core/drive/nodes/index.js'), import('../core/drive/nodes/local-model-caps.js'),
       import('../core/local-runtime/omlx/models.js')]);
     // The existsSync pre-check keeps a lanes probe on a never-joined machine
     // from creating the store: every store transaction writes nodes.json back.
+    // No file means no records and no scopes — the only coverage answer is
+    // the first join, which the plan's caps make relevant.
     if (deps.store === undefined) {
       const [{ ashlrHome }, { join: joinPath }, { existsSync }] = await Promise.all([
         import('../core/cloud/store.js'), import('node:path'), import('node:fs')]);
-      if (!existsSync(joinPath(ashlrHome(), 'nodes', 'nodes.json'))) return [];
+      if (!existsSync(joinPath(ashlrHome(), 'nodes', 'nodes.json'))) {
+        return { nodes: [], joins: plan.caps.length ? [firstLaneJoin([])] : [] };
+      }
     }
     const drive = new DriveNodes(await standaloneNodesStore(deps), deps.now ? { now: deps.now } : {});
     const state = drive.snapshot();
     // A pool witness store's nodes are remote workers whose caps their own
     // joins manage — a local leave+join hint would be wrong for them.
-    if (state.pool !== undefined) return [];
+    if (state.pool !== undefined) return { nodes: [], joins: [] };
     const out: LocalLaneNodeReport[] = [];
+    const expired: typeof state.nodes = [];
+    let live = 0;
     for (const rec of state.nodes) {
-      if (rec.expiresAt <= state.observedAt) continue;
+      if (rec.expiresAt <= state.observedAt) { expired.push(rec); continue; }
+      live += 1;
       const advertised = localLaneCaps(rec.caps);
       const verdict = localLaneNodeState(advertised, plan);
       if (verdict !== 'differs' && verdict !== 'stale') continue;
@@ -1050,8 +1083,26 @@ export async function localLaneNodeReports(plan: Pick<OmlxLanePlan, 'caps' | 'ba
         join: joinHintCommand(rec.nodeId, { owners: rec.owners, caps: refreshCaps,
           ...(rec.slotsBound === undefined ? {} : { slots: rec.slotsBound }) }, { watch: true }) });
     }
-    return out.sort((a, b) => a.nodeId < b.nodeId ? -1 : a.nodeId > b.nodeId ? 1 : 0);
-  } catch { return []; }
+    // With caps to advertise and no live record to carry them, name the join
+    // that closes the gap: the first join when the store holds no node
+    // records at all (left nodes leave none), or each expired record's
+    // profile-restoring rejoin — the same non-local-cap refresh a live
+    // node's report prescribes, minus the leave an expired session cannot
+    // take.
+    const joins: string[] = [];
+    if (plan.caps.length > 0 && live === 0) {
+      if (expired.length === 0) {
+        joins.push(firstLaneJoin(ownerScopesFromState(state)));
+      } else {
+        for (const rec of expired.sort((a, b) => a.nodeId < b.nodeId ? -1 : a.nodeId > b.nodeId ? 1 : 0)) {
+          const refreshCaps = (rec.caps ?? []).filter(c => !isLocalModelCap(c));
+          joins.push(joinHintCommand(rec.nodeId, { owners: rec.owners, caps: refreshCaps,
+            ...(rec.slotsBound === undefined ? {} : { slots: rec.slotsBound }) }, { watch: true }));
+        }
+      }
+    }
+    return { nodes: out.sort((a, b) => a.nodeId < b.nodeId ? -1 : a.nodeId > b.nodeId ? 1 : 0), joins };
+  } catch { return { nodes: [], joins: [] }; }
 }
 
 export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleetDeps = {}): Promise<number> {

@@ -187,11 +187,14 @@ export async function cmdNode(args: string[], deps: NodeFleetDeps = {}): Promise
     // session never re-derives them — so the plan alone cannot say whether
     // the advertisement is current. The registry check names each live node
     // whose advertised local caps differ, with the leave+join that refreshes
-    // them; a pool machine or a never-joined store reports nothing.
-    const laneNodes = await localLaneNodeReports(probe.plan, deps);
+    // them, and — when the plan produces caps but no live node record exists
+    // — the join that would carry them; a pool machine reports nothing.
+    const laneReport = await localLaneNodeReports(probe.plan, deps);
+    const laneNodes = laneReport.nodes;
     const out: Record<string, unknown> = { schemaVersion: 1, command: 'lanes', configPath, ...(init ? { init } : {}),
       ...(endpoint === null ? {} : { endpoint }), ...probe,
-      ...(laneNodes.length > 0 ? { nodes: laneNodes } : {}) };
+      ...(laneNodes.length > 0 ? { nodes: laneNodes } : {}),
+      ...(laneReport.joins.length > 0 ? { joins: laneReport.joins } : {}) };
     if (args.includes('--json')) { console.log(JSON.stringify(out)); return init?.status === 'error' ? 1 : 0; }
     if (init) {
       console.log(init.status === 'written'
@@ -224,6 +227,13 @@ export async function cmdNode(args: string[], deps: NodeFleetDeps = {}): Promise
         : `node ${n.nodeId}: still advertises ${advertised} but the lane plan produces none (${n.reason ?? 'lane held'}). A re-join drops them:`);
       console.log(`  ${n.leave}`);
       console.log(`  ${n.join}`);
+    }
+    // No live node record means the planned caps are configured but
+    // advertised nowhere — the same join-time-state gap the per-node
+    // refreshes above close for live nodes, closed here by the join itself.
+    if (laneReport.joins.length > 0) {
+      console.log('planned caps are join-time state — no live node on this machine carries them; join to advertise:');
+      for (const cmd of laneReport.joins) console.log(`  ${cmd}`);
     }
     return init?.status === 'error' ? 1 : 0;
   }
