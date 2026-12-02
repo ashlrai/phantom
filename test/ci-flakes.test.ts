@@ -82,6 +82,64 @@ describe('recurringFlakes', () => {
     ]);
   });
 
+  it('counts a multi-test attempt toward each recorded test once per head', () => {
+    const shared = ['test/a.test.ts > suite > flaky case', 'test/b.test.ts > other > flaky case'];
+    const rows = [
+      attempt({ head: HEADS[0], test: null, tests: [...shared] }),
+      attempt({ head: HEADS[1], test: null, tests: [...shared] }),
+      attempt({ head: HEADS[2], test: null, tests: [...shared] }),
+    ];
+    const result = recurringFlakes(rows, { nowMs: NOW });
+    expect(result.map(r => r.test).sort()).toEqual([...shared].sort());
+    for (const flake of result) {
+      expect(flake.attempts).toBe(3);
+      expect(flake.heads).toEqual([HEADS[0], HEADS[1], HEADS[2]]);
+    }
+  });
+
+  it('prefers a recorded test over a tests array so expanded rows never double-count', () => {
+    const a = 'test/a.test.ts > suite > flaky case';
+    const b = 'test/b.test.ts > other > flaky case';
+    const both = [a, b];
+    const rows = [HEADS[0]!, HEADS[1]!, HEADS[2]!].flatMap(head => [
+      attempt({ head, test: a, tests: [...both] }),
+      attempt({ head, test: b, tests: [...both] }),
+    ]);
+    const result = recurringFlakes(rows, { nowMs: NOW });
+    expect(result.map(r => [r.test, r.attempts])).toEqual([
+      [a, 3],
+      [b, 3],
+    ]);
+  });
+
+  it('ignores malformed tests arrays and empty or non-string members', () => {
+    const rows = [
+      ...[HEADS[0]!, HEADS[1]!, HEADS[2]!].map(head => attempt({ head, test: null, tests: [] })),
+      ...[HEADS[0]!, HEADS[1]!, HEADS[2]!].map(head => attempt({ head, test: null, tests: 'not-an-array' as unknown as string[] })),
+      ...[HEADS[0]!, HEADS[1]!, HEADS[2]!].map(head => attempt({ head, test: null, tests: [42, '', null] as unknown as string[] })),
+      ...[HEADS[0]!, HEADS[1]!, HEADS[2]!].map(head => attempt({ head, test: null, tests: ['test/ok.test.ts > x', 'test/ok.test.ts > x', 'test/ok.test.ts > y'] })),
+    ];
+    const result = recurringFlakes(rows, { nowMs: NOW });
+    expect(result).toHaveLength(2);
+    expect(result.every(r => r.attempts === 3)).toBe(true);
+    expect(result.map(r => r.test).sort()).toEqual(['test/ok.test.ts > x', 'test/ok.test.ts > y']);
+  });
+
+  it('keeps a tests-only verdict row in the workflow totals, never per-test', () => {
+    const tests = ['test/a.test.ts > suite > flaky case', 'test/b.test.ts > other > flaky case'];
+    const rows = [
+      ...[HEADS[0]!, HEADS[1]!, HEADS[2]!].map(head => attempt({ head, test: null, tests: [...tests] })),
+      verdict({ test: null, tests: [...tests], verdict: 'pass' }),
+      verdict({ test: null, tests: [...tests], verdict: 'fail' }),
+      verdict({ test: 'test/a.test.ts > suite > flaky case', verdict: 'inconclusive' }),
+    ];
+    const result = recurringFlakes(rows, { nowMs: NOW });
+    expect(result).toHaveLength(2);
+    const byTest = new Map(result.map(f => [f.test, f.verdicts]));
+    expect(byTest.get('test/a.test.ts > suite > flaky case')).toEqual({ pass: 0, fail: 0, inconclusive: 1 });
+    expect(byTest.get('test/b.test.ts > other > flaky case')).toEqual({ pass: 0, fail: 0, inconclusive: 0 });
+  });
+
   it('ignores ok/failed outcome rows, rows without a test id and malformed repos', () => {
     const rows = [
       attempt({ head: HEADS[0] }),
