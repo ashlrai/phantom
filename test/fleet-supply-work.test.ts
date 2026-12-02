@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { lintRestockDocument } from '../src/core/portfolio/restock-lint.js';
 import { cmdFleetSupplyWork } from '../src/core/fleet/supply-command.js';
-import { isSupplyIssue, phantomCheckoutRoot, planSupply, readIssueMergedRefs, readIssues, readOpenPrIssueRefs, readRoadmap, readTodos, supplyContributorItems, supplyIssueNumber } from '../src/core/fleet/supply.js';
+import { isSupplyIssue, phantomCheckoutRoot, planSupply, probeGhPresence, readIssueMergedRefs, readIssues, readOpenPrIssueRefs, readRoadmap, readTodos, supplyContributorItems, supplyIssueNumber } from '../src/core/fleet/supply.js';
 import { readyEnvelopeSpec } from '../src/core/fleet/unfed-market.js';
 import { FLEET_SUBCOMMAND_LOADERS } from '../src/cli/fleet-subcommand-registry.js';
 import { cmdFleet } from '../src/cli/fleet-entry.js';
@@ -465,6 +465,34 @@ describe('fleet supply work', () => {
         expect(issues[1]).not.toHaveProperty(field);
         expect(issues[2]).not.toHaveProperty(field);
       }
+    });
+  });
+
+  describe('probeGhPresence', () => {
+    type Run = NonNullable<Parameters<typeof probeGhPresence>[0]>;
+    const fakeRun = (result: unknown) => (() => result) as unknown as Run;
+    const enoent = { error: Object.assign(new Error('spawn gh ENOENT'), { code: 'ENOENT' }), status: null };
+    const eperm = { error: Object.assign(new Error('spawn gh EPERM'), { code: 'EPERM' }), status: null };
+
+    it('reads ok when gh answers --version, unknown when it runs but fails', () => {
+      expect(probeGhPresence(fakeRun({ error: undefined, status: 0 }))).toBe('ok');
+      // A nonzero exit or a killed probe is a check that could not complete,
+      // never a verdict either way.
+      expect(probeGhPresence(fakeRun({ error: undefined, status: 1 }))).toBe('unknown');
+      expect(probeGhPresence(fakeRun({ error: undefined, status: null }))).toBe('unknown');
+    });
+
+    it('claims absent only after PATH and the allowlisted installs both miss', () => {
+      // ENOENT means PATH found no gh; the allowlist gets the same
+      // executable-file check the node probes pay before 'absent' is claimed,
+      // so a PATH-stripped session does not misreport an installed gh.
+      expect(probeGhPresence(fakeRun(enoent), { executable: () => false })).toBe('absent');
+      expect(probeGhPresence(fakeRun(enoent), { executable: () => true })).toBe('ok');
+    });
+
+    it('reads unknown on a non-ENOENT spawn failure or a throwing probe', () => {
+      expect(probeGhPresence(fakeRun(eperm), { executable: () => false })).toBe('unknown');
+      expect(probeGhPresence((() => { throw new Error('boom'); }) as unknown as Run, { executable: () => false })).toBe('unknown');
     });
   });
 
@@ -1244,6 +1272,105 @@ describe('fleet supply work', () => {
         const fixSection = text.slice(text.indexOf('could not be read — it is not empty:'));
         expect(fixSection).not.toContain('issues: the GitHub');
         expect(fixSection).not.toContain('timelines: the GitHub');
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
+    it('names installing gh in the fix when the machine provably has none', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      try {
+        const ghPresence = vi.fn(() => 'absent' as const);
+        const { code, report } = await runContributor(['--contributor', '--json'], {
+          ...contributorDeps(root),
+          readIssues: async () => { throw new Error('github unavailable'); },
+          readPrRefs: async () => { throw new Error('github unavailable'); },
+          ghPresence,
+        });
+        expect(code).toBe(0);
+        // Every unknown GitHub source names the install before the login —
+        // "sign in to gh" is impossible advice on a machine with no gh — and
+        // the retry survives because the anonymous read needs no gh.
+        for (const name of ['issues', 'prs']) {
+          expect(report.sources[name]!.fix).toContain('gh is not installed on this machine');
+          expect(report.sources[name]!.fix).toContain('install gh and run `gh auth login`');
+          expect(report.sources[name]!.fix).not.toContain('sign in to gh');
+        }
+        // The probe ran once for the whole report, not once per source, and
+        // timelines never ran: no issue items were emitted.
+        expect(ghPresence).toHaveBeenCalledTimes(1);
+        expect(report.sources.timelines).toEqual({ status: 'ok', count: 0 });
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
+    it('applies the gh-absent fix to every unknown GitHub source, timelines included', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      try {
+        const { code, report } = await runContributor(['--contributor', '--json'], {
+          ...contributorDeps(root),
+          readPrRefs: async () => { throw new Error('github unavailable'); },
+          readMergedRefs: async () => null,
+          ghPresence: () => 'absent',
+        });
+        expect(code).toBe(0);
+        expect(report.sources.prs.fix).toContain('gh is not installed on this machine');
+        expect(report.sources.timelines.fix).toContain('gh is not installed on this machine');
+        // The issues scan read fine, so it carries no fix at all.
+        expect(report.sources.issues).toEqual({ status: 'ok', count: 2 });
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
+    it('prints the gh-absent fix in text mode too', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      try {
+        const out: string[] = [];
+        vi.spyOn(console, 'log').mockImplementation((s: string) => { out.push(s); });
+        expect(await cmdFleetSupplyWork(['--contributor', '--n', '4'], {
+          ...contributorDeps(root),
+          readIssues: async () => { throw new Error('github unavailable'); },
+          readPrRefs: async () => { throw new Error('github unavailable'); },
+          ghPresence: () => 'absent',
+        })).toBe(0);
+        const text = out.join('\n');
+        for (const name of ['issues', 'prs']) {
+          expect(text).toContain(`${name}: the GitHub scan could not be read`);
+        }
+        expect(text).toContain('gh is not installed on this machine');
+        expect(text).toContain('install gh and run `gh auth login`');
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
+    it('keeps the generic sign-in fix when gh is installed or the check cannot complete', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      try {
+        for (const presence of ['ok', 'unknown'] as const) {
+          const { code, report } = await runContributor(['--contributor', '--json'], {
+            ...contributorDeps(root),
+            readPrRefs: async () => { throw new Error('github unavailable'); },
+            ghPresence: () => presence,
+          });
+          expect(code).toBe(0);
+          // Installed gh makes "sign in to gh" real advice; an unverifiable
+          // probe claims no absence — both keep the generic fix.
+          expect(report.sources.prs.fix).toContain('sign in to gh');
+          expect(report.sources.prs.fix).not.toContain('not installed');
+        }
+        // A throwing seam degrades the same way: unknown stays unknown.
+        const { report } = await runContributor(['--contributor', '--json'], {
+          ...contributorDeps(root),
+          readPrRefs: async () => { throw new Error('github unavailable'); },
+          ghPresence: () => { throw new Error('probe failed'); },
+        });
+        expect(report.sources.prs.fix).toContain('sign in to gh');
+        expect(report.sources.prs.fix).not.toContain('not installed');
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
+    it('never probes gh when every source reads', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      try {
+        const ghPresence = vi.fn(() => 'absent' as const);
+        const { code } = await runContributor(['--contributor', '--json'], { ...contributorDeps(root), ghPresence });
+        expect(code).toBe(0);
+        expect(ghPresence).not.toHaveBeenCalled();
       } finally { rmSync(root, { recursive: true, force: true }); }
     });
 

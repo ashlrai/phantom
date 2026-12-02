@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import { defaultRunsDir } from './landed-closes-read.js';
 import { readSource } from './runs-parked-queue.js';
-import { ISSUES_REPO, SUPPLY_REPO_URL, isGoodFirstIssueItem, planSupply, phantomCheckoutRoot, readIssueMergedRefs, readIssues, readOpenPrIssueRefs, readRoadmap, readTodos, supplyContributorItems, supplyIssueNumber, type IssueMergedRefs, type SupplyCandidate, type SupplyIssueScanDeps, type SupplySource } from './supply.js';
+import { ISSUES_REPO, SUPPLY_REPO_URL, isGoodFirstIssueItem, planSupply, phantomCheckoutRoot, probeGhPresence, readIssueMergedRefs, readIssues, readOpenPrIssueRefs, readRoadmap, readTodos, supplyContributorItems, supplyIssueNumber, type IssueMergedRefs, type SupplyCandidate, type SupplyGhPresence, type SupplyIssueScanDeps, type SupplySource } from './supply.js';
 
 const usage = 'Usage: phm fleet supply --lane <lane> --n <1-100> [--json]\n'
   + '       phm fleet supply --contributor [--n <1-100>] [--json]';
@@ -33,6 +33,11 @@ const CONTRIBUTOR_GUIDE = 'docs/CONTRIBUTE-WITH-AN-AGENT.md';
 // `gh api` — so a single fix covers issues, prs and timelines. Signing in
 // is the durable fix; a retry covers a rate-limit window that resets.
 const GITHUB_SOURCE_FIX = 'the GitHub scan could not be read — it uses the anonymous REST read or `gh api` under `gh auth login`; retry, or sign in to gh';
+// The same remediation when the gh probe proves the binary is not installed
+// at all: "sign in to gh" is impossible advice there, so the fix names the
+// install before the login. The retry stays — the anonymous REST read needs
+// no gh, and its rate-limit window still resets.
+const GITHUB_SOURCE_FIX_GH_ABSENT = 'the GitHub scan could not be read — it uses the anonymous REST read or `gh api` under `gh auth login`; gh is not installed on this machine — install gh and run `gh auth login`, or retry once an anonymous rate-limit window resets';
 const GITHUB_SOURCES = new Set(['issues', 'prs', 'timelines']);
 
 export interface SupplyWorkDeps {
@@ -45,6 +50,8 @@ export interface SupplyWorkDeps {
   readPrRefs?: typeof readOpenPrIssueRefs;
   /** Per-issue merged-PR reference read behind --contributor's mergedRefs marks: the issue number in, the merged PRs that cross-referenced it plus whether the timeline walk finished inside its page bound, or null when the timeline cannot be read. Default: readIssueMergedRefs over the live transports, one shared anonymous-failure latch across the page. */
   readMergedRefs?: (issue: number) => Promise<IssueMergedRefs | null>;
+  /** This machine's gh presence verdict, read only when a GitHub-backed source reports unknown: 'ok' installed, 'absent' provably not, 'unknown' the check could not complete — which keeps the generic fix rather than claiming an absence it cannot prove. Default: probeGhPresence(). */
+  ghPresence?: () => SupplyGhPresence;
   /** Resolves the phantom checkout containing the working directory; null outside one. Default: phantomCheckoutRoot(process.cwd()). */
   checkoutRoot?: (startDir: string) => Promise<string | null>;
 }
@@ -163,15 +170,28 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
     sources.timelines = issueNumbers.length === 0 || timelinesRead > 0
       ? { status: 'ok', count: timelinesRead }
       : { status: 'unknown', count: null };
+    // An unknown GitHub source's fix depends on whether this machine even
+    // has gh: "sign in to gh" is impossible advice where the binary is
+    // absent, so the presence probe runs once — lazily, only when a GitHub
+    // source actually failed, so an all-ok report never spawns it — and a
+    // probe that cannot complete ('unknown', or a throwing seam) keeps the
+    // generic fix rather than claiming an absence it cannot prove.
+    const githubUnknown = [...GITHUB_SOURCES].some(name => sources[name]?.status === 'unknown');
+    let githubFix = GITHUB_SOURCE_FIX;
+    if (githubUnknown) {
+      let presence: SupplyGhPresence = 'unknown';
+      try { presence = (deps.ghPresence ?? probeGhPresence)(); } catch { /* stays unknown */ }
+      if (presence === 'absent') githubFix = GITHUB_SOURCE_FIX_GH_ABSENT;
+    }
     // An unknown source is a scan that could not be read — never an empty
     // one — so each names what would let it read, in the JSON entry and in
-    // text mode below. The GitHub scans share GITHUB_SOURCE_FIX; the
+    // text mode below. The GitHub scans share the fix picked above; the
     // checkout-local scans split on where they ran: outside a phantom
     // checkout they never ran at all (the fix is to run inside the clone),
     // inside one a failed read is a file problem, not a location problem.
     for (const [name, source] of Object.entries(sources)) {
       if (source.status !== 'unknown') continue;
-      if (GITHUB_SOURCES.has(name)) { source.fix = GITHUB_SOURCE_FIX; continue; }
+      if (GITHUB_SOURCES.has(name)) { source.fix = githubFix; continue; }
       if (name === 'roadmap' || name === 'todos') {
         const what = name === 'roadmap' ? 'ROADMAP.md' : 'the src/ TODO comments';
         source.fix = checkout === null
