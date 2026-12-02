@@ -15,6 +15,7 @@ const count = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 export const routeFailureKindSchema = z.enum(['quota', '5xx', 'timeout', 'near_reset']);
 export const routeCostClassSchema = z.enum(['local', 'included', 'metered']);
 export const routeDataClassSchema = z.enum(['public', 'internal', 'confidential', 'restricted']);
+export const routeWorkClassSchema = z.enum(['bulk', 'standard', 'judgment']);
 
 export const routeRequestSchema = z.object({
   task_class: z.enum(TASK_CLASSES),
@@ -26,6 +27,8 @@ export const routeRequestSchema = z.object({
   min_tier: routeTierSchema.optional(),
   max_cost_class: routeCostClassSchema.optional(),
   data_class: routeDataClassSchema.optional(),
+  /** Declared market work class; routing ignores it — shadow outcome joins group on it. */
+  work_class: routeWorkClassSchema.optional(),
   fallback: z.array(z.object({ lane: routeIdSchema, on: z.array(routeFailureKindSchema).min(1).max(4) }).strict()).max(3)
     .refine(rows => new Set(rows.map(row => row.lane)).size === rows.length, 'Duplicate fallback lane').optional(),
   lane_candidates: z.array(routeIdSchema).max(64),

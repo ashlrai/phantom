@@ -772,6 +772,19 @@
  *     excluded (the daemon's own proposalRepair/sharedQueueMode gate
  *     decides coverage), and are counted again when repair is
  *     disabled or shared-queue mode bypasses handoff minting;
+ *   - the proposal funnel's recorded verdict: the same bounded
+ *     dispatch-production tail `phm fleet status` folds through
+ *     buildProposalFunnelObservability into canonical attempt
+ *     accounting and per-class blocker rates plus one withheld /
+ *     observational verdict — withheldReason, primaryBlocker and
+ *     diagnosticHint, the fleet's own "what is blocking proposals"
+ *     diagnosis (proposalFunnelBacklogItems below). Until now the
+ *     verdict reached only the status report — so a funnel withheld
+ *     on a degraded read, sample-limit overflow or attempt-identity
+ *     failures (canonical accounting blind while the per-outcome feed
+ *     above keeps folding raw rows), and an observational funnel
+ *     whose single dominant blocker class recurs across the whole
+ *     install's deduplicated attempts, never became work;
  *   - the router catalog refresh report series' recurring adverse
  *     evidence: the router.catalog-refresh.v1 reports refreshCatalog
  *     writes one per `phm router catalog refresh` run — the weekly
@@ -1744,7 +1757,7 @@
  *     (shadowRouteBacklogItems below). Until now the journal's only
  *     readers were `phm route shadow report` and the shadow_comparison
  *     inside `phm route explain` — reports someone had to run — so a
- *     (repo, task_class) cell where the two routers kept disagreeing
+ *     (repo, task_class, work_class) cell where the two routers kept disagreeing
  *     and the live lane's resolved picks kept failing never became
  *     work. A cell emits only at the recurring bars of supported
  *     disagreements across distinct UTC days inside the 7-day window
@@ -3738,6 +3751,7 @@ import { desktopErrorBacklogItems } from './desktop-error-backlog.js';
 import { daemonActivityBacklogItems } from './daemon-activity-backlog.js';
 import { repairHandoffBacklogItems } from './repair-handoff-backlog.js';
 import { dispatchProductionBacklogItems } from './dispatch-production-backlog.js';
+import { proposalFunnelBacklogItems } from './proposal-funnel-backlog.js';
 import { catalogRefreshBacklogItems } from './catalog-refresh-backlog.js';
 import { catalogRefreshRunBacklogItems } from './catalog-refresh-run-backlog.js';
 import { automationBacklogItems } from './automation-backlog.js';
@@ -5350,6 +5364,31 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // path itself are counted or hashed, never emitted.
   await feed('dispatchProductionBacklogItems', () => dispatchProductionBacklogItems({ repo }));
 
+  // Proposal funnel verdict: `phm fleet status` folds the same
+  // dispatch-production ledger's bounded 24-hour tail through
+  // buildProposalFunnelObservability into its `proposalFunnel`
+  // partition — canonical attempt accounting (lifecycle rows excluded,
+  // cancelled attempts dropped, duplicate signatures collapsed,
+  // invalid and conflicting attempt identities counted) reduced to
+  // per-class blocker rates plus one recorded verdict: state,
+  // withheldReason, primaryBlocker and diagnosticHint, the fleet's own
+  // "what is blocking proposals" diagnosis. Until now that verdict
+  // reached only the status report — a point-in-time diagnostic nobody
+  // folded — so a funnel withheld on a degraded read, sample-limit
+  // overflow or attempt-identity failures (canonical accounting blind
+  // while dispatch-production-backlog keeps folding raw adverse rows
+  // and only marks truncated tails as lower bounds), and an
+  // observational funnel whose single dominant blocker class recurs
+  // across the whole install's deduplicated attempts, never became
+  // work. Discovery uses the same fold with a separate bounded read and
+  // headroom; its sample-limit verdict is not a status snapshot. It emits
+  // only on the funnel's recorded withheld reasons (source-missing and
+  // insufficient-sample are the clean quiet states) and on a dominant
+  // blocker at the recurring bars of canonical attempts, count and
+  // majority rate, quotes only closed vocabularies and recorded
+  // counters, and emits only for the fleet's own repository.
+  await feed('proposalFunnelBacklogItems', () => proposalFunnelBacklogItems({ repo }));
+
   // Router catalog refresh report series: each `phm router catalog
   // refresh` run — the weekly catalogSchedule unit plus manual runs —
   // writes one router.catalog-refresh.v1 report to
@@ -6414,7 +6453,7 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // `phm route shadow report` and the shadow_comparison inside `phm
   // route explain` — reports someone had to run — so recurring
   // divergence where the live lane's resolved picks kept failing
-  // never became work. A (repo, task_class) cell emits only at the
+  // never became work. A (repo, task_class, work_class) cell emits only at the
   // recurring bars of supported disagreements across distinct UTC
   // days inside the 7-day window with resolved live failures at the
   // adverse bar; the outcome join runs only once a cell is already
