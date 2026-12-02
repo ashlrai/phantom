@@ -126,23 +126,28 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
     // a reference that was never a closing keyword stays open and unclaimed,
     // so the open-PR scan cannot see it — but its timeline records every
     // merged PR that mentioned it. Only the emitted page's issues are read,
-    // a few at a time so a full --n page does not burst the tracker.
+    // a few at a time so a full --n page does not burst the tracker. An issue
+    // whose timeline cannot be read is named in mergedRefsUnknown: without
+    // the mark, "no mergedRefs entry" would read as verified-clean when the
+    // check never ran — unknown stays unknown, per issue.
     const issueNumbers = [...new Set(items.map(item => supplyIssueNumber(item.ref)).filter((n): n is number => n !== null))];
     const readMerged = deps.readMergedRefs ?? defaultMergedRefsReader();
     const mergedByIssue = new Map<number, readonly number[]>();
+    const mergedUnknown: number[] = [];
     let timelinesRead = 0;
     for (let i = 0; i < issueNumbers.length; i += TIMELINE_CONCURRENCY) {
       await Promise.all(issueNumbers.slice(i, i + TIMELINE_CONCURRENCY).map(async issue => {
         const prs = await readMerged(issue).catch(() => null);
-        if (prs === null) return;
+        if (prs === null) { mergedUnknown.push(issue); return; }
         timelinesRead++;
         mergedByIssue.set(issue, prs);
       }));
     }
     // Every emitted issue's timeline read cleanly → ok with the count read;
     // none could be read → unknown, never a guessed "nothing merged". A
-    // partial read still reports ok with the real count — each issue's mark
-    // is decided by its own read, so coverage is visible per source.
+    // partial read still reports ok with the real count of completed reads —
+    // mergedRefsUnknown names the issues whose check never ran, so a missing
+    // mergedRefs entry is never mistaken for a verified-clean one.
     sources.timelines = issueNumbers.length === 0 || timelinesRead > 0
       ? { status: 'ok', count: timelinesRead }
       : { status: 'unknown', count: null };
@@ -150,10 +155,12 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
       const prs = mergedByIssue.get(issue);
       return prs === undefined || prs.length === 0 ? [] : [{ issue, prs: [...prs].sort((a, b) => a - b) }];
     });
-    const report = { schema: 'fleet.supply-contributor.v1', guide: CONTRIBUTOR_GUIDE, requested: limit, emitted: items.length, gap: limit - items.length, sources, items, inFlight, mergedRefs };
+    const mergedUnknownSorted = [...mergedUnknown].sort((a, b) => a - b);
+    const report = { schema: 'fleet.supply-contributor.v1', guide: CONTRIBUTOR_GUIDE, requested: limit, emitted: items.length, gap: limit - items.length, sources, items, inFlight, mergedRefs, mergedRefsUnknown: mergedUnknownSorted };
     if (json) { console.log(JSON.stringify(report)); return 0; }
     const flightByIssue = new Map(inFlight.map(entry => [entry.issue, entry.prs]));
     const landedByIssue = new Map(mergedRefs.map(entry => [entry.issue, entry.prs]));
+    const unknownByIssue = new Set(mergedUnknownSorted);
     for (const item of items) {
       console.log(`${item.ref} — ${item.title}`);
       if (item.url !== undefined) console.log(`  ${item.url}`);
@@ -177,6 +184,13 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
       if (landed !== undefined) {
         const shown = landed.slice(0, 3);
         console.log(`  merged PR ${shown.map(pr => `#${pr} https://github.com/${ISSUES_REPO}/pull/${pr}`).join(', ')}${landed.length > shown.length ? ` +${landed.length - shown.length} more` : ''} references this issue — related work may already be on master; verify the acceptance criteria before starting`);
+      }
+      // A failed timeline read prints its own caveat after the marks: the
+      // issue carries no mergedRefs verdict at all, so landed work can
+      // neither be ruled out nor confirmed — the contributor checks master
+      // themselves rather than trusting an absent mark.
+      if (issue !== null && unknownByIssue.has(issue)) {
+        console.log('  merged-refs unknown: this issue\'s timeline could not be read, so related merged work can be neither confirmed nor ruled out — check master before starting');
       }
     }
     console.log(`Requested ${limit}; found ${items.length}; gap ${limit - items.length}.`);

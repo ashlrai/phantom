@@ -1795,7 +1795,10 @@ landed work from a reference that delivered nothing. `sources.timelines`
 reports that per-issue read — `ok` with the number of issue timelines read,
 `unknown` when none could be read, in which case `mergedRefs` stays empty
 rather than guessing nothing merged; a partial read reports the real
-count. Text mode prints one `ref — title` line per item with
+count. `mergedRefsUnknown` names the listed issues whose timeline read
+failed: for those, the absence of a `mergedRefs` entry is an unrun check,
+not a verified-clean one, and text mode prints a `merged-refs unknown`
+caveat under the item. Text mode prints one `ref — title` line per item with
 the issue URL and guidance beneath it and an `in flight:` line naming the
 claiming PRs when there are any, then the requested/found/gap counts and
 each source's status. It writes nothing: the contributor picks an item and
