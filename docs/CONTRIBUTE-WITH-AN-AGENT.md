@@ -88,8 +88,11 @@ referenced without closing it is marked `mergedRefs`: related work may
 already be on master, so verify the issue's acceptance criteria against
 current `master` before starting — and if they are already satisfied, say
 so on the issue instead of redoing the work. An item whose landed-work
-check cannot run is named under `mergedRefsUnknown` instead: for those,
-no mark means unverified, not clean — check `master` yourself before
+check cannot run to completion — the timeline read failed, or the walk
+hit its scan's page bound — is named under `mergedRefsUnknown` instead:
+for those, no mark means unverified, not clean, and a `mergedRefs` entry
+flagged `truncated` (printed `partial` in text mode) is a lower bound on
+the references found, not the whole set — check `master` yourself before
 starting. A source that cannot be read reports `unknown` — never zero —
 with a `fix` naming what would let it read; for the GitHub scans that is
 `gh auth login` (or a retry once an anonymous rate limit resets), and for

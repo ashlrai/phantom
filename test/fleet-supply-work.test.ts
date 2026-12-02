@@ -576,7 +576,7 @@ describe('fleet supply work', () => {
           null,
         ])) as unknown as typeof fetch,
       });
-      expect(refs).toEqual([8634]);
+      expect(refs).toEqual({ refs: [8634], truncated: false });
     });
 
     it('dedupes and sorts merged PR numbers across events', async () => {
@@ -585,14 +585,14 @@ describe('fleet supply work', () => {
           mergedPrRef(102), mergedPrRef(101), mergedPrRef(102),
         ])) as unknown as typeof fetch,
       });
-      expect(refs).toEqual([101, 102]);
+      expect(refs).toEqual({ refs: [101, 102], truncated: false });
     });
 
     it('returns an empty list, not null, for a readable timeline with no merged refs', async () => {
       const refs = await readIssueMergedRefs(8583, {
         fetchImpl: (async () => jsonResponse([issueRef(1), { event: 'commented' }])) as unknown as typeof fetch,
       });
-      expect(refs).toEqual([]);
+      expect(refs).toEqual({ refs: [], truncated: false });
     });
 
     it('serves the read through gh api when the anonymous read is rate-limited', async () => {
@@ -604,7 +604,7 @@ describe('fleet supply work', () => {
           return JSON.stringify([mergedPrRef(8634)]);
         },
       });
-      expect(refs).toEqual([8634]);
+      expect(refs).toEqual({ refs: [8634], truncated: false });
       expect(ghCalls).toEqual(['repos/ashlrai/phantom/issues/8582/timeline?per_page=100&page=1']);
     });
 
@@ -614,7 +614,7 @@ describe('fleet supply work', () => {
         fetchImpl: (async () => jsonResponse([mergedPrRef(55)])) as unknown as typeof fetch,
         ghApi,
       });
-      expect(refs).toEqual([55]);
+      expect(refs).toEqual({ refs: [55], truncated: false });
       expect(ghApi).not.toHaveBeenCalled();
     });
 
@@ -647,16 +647,19 @@ describe('fleet supply work', () => {
           return JSON.stringify(pageNo === 1 ? fullPage : [mergedPrRef(77)]);
         },
       });
-      expect(refs).toEqual([77]);
+      expect(refs).toEqual({ refs: [77], truncated: false });
       expect(ghCalls).toHaveLength(2);
       expect(ghCalls[1]).toContain('page=2');
     });
 
-    it('stops at the page bound and returns what it found', async () => {
+    it('stops at the page bound and flags the found refs truncated, never complete', async () => {
+      // Five full pages mean later pages were never read: the walk reports
+      // what it found as a lower bound — truncated — so the caller keeps the
+      // issue's landed-work verdict open instead of reading it clean.
       const fullPage = Array.from({ length: 100 }, () => mergedPrRef(88));
       const fetchImpl = vi.fn(async () => jsonResponse(fullPage));
       const refs = await readIssueMergedRefs(4, { fetchImpl: fetchImpl as unknown as typeof fetch });
-      expect(refs).toEqual([88]);
+      expect(refs).toEqual({ refs: [88], truncated: true });
       expect(fetchImpl).toHaveBeenCalledTimes(5);
     });
 
@@ -701,7 +704,7 @@ describe('fleet supply work', () => {
       // per-issue timeline reads: the real readers hit GitHub, and tests
       // stay hermetic like every other source.
       readPrRefs: async () => ({ scanned: 0, refs: new Map<number, readonly number[]>() }),
-      readMergedRefs: async () => [],
+      readMergedRefs: async () => ({ refs: [], truncated: false }),
     });
     const runContributor = async (args: string[], deps: Parameters<typeof cmdFleetSupplyWork>[1]) => {
       const out: string[] = [];
@@ -712,7 +715,7 @@ describe('fleet supply work', () => {
         sources: Record<string, { status: string; count: number | null; fix?: string }>;
         items: { kind: string; ref: string; title: string; url?: string; guidance?: string; labels?: string[] }[];
         inFlight: { issue: number; prs: number[] }[];
-        mergedRefs: { issue: number; prs: number[] }[];
+        mergedRefs: { issue: number; prs: number[]; truncated?: boolean }[];
         mergedRefsUnknown: number[];
       } };
     };
@@ -889,7 +892,7 @@ describe('fleet supply work', () => {
           ...contributorDeps(root),
           readMergedRefs: async (issue: number) => {
             seen.push(issue);
-            return issue === 8585 ? [12099, 12100] : [];
+            return issue === 8585 ? { refs: [12099, 12100], truncated: false } : { refs: [], truncated: false };
           },
         });
         expect(code).toBe(0);
@@ -911,7 +914,7 @@ describe('fleet supply work', () => {
         vi.spyOn(console, 'log').mockImplementation((s: string) => { out.push(s); });
         expect(await cmdFleetSupplyWork(['--contributor', '--n', '4'], {
           ...contributorDeps(root),
-          readMergedRefs: async (issue: number) => issue === 8582 ? [8634] : [],
+          readMergedRefs: async (issue: number) => issue === 8582 ? { refs: [8634], truncated: false } : { refs: [], truncated: false },
         })).toBe(0);
         const text = out.join('\n');
         expect(text).toContain('merged PR #8634 https://github.com/ashlrai/phantom/pull/8634 references this issue');
@@ -929,7 +932,7 @@ describe('fleet supply work', () => {
         vi.spyOn(console, 'log').mockImplementation((s: string) => { out.push(s); });
         expect(await cmdFleetSupplyWork(['--contributor', '--n', '4'], {
           ...contributorDeps(root),
-          readMergedRefs: async (issue: number) => issue === 8585 ? null : [],
+          readMergedRefs: async (issue: number) => issue === 8585 ? null : { refs: [], truncated: false },
         })).toBe(0);
         const text = out.join('\n');
         // 8585's timeline failed so its item carries the caveat; 8582's read
@@ -974,7 +977,7 @@ describe('fleet supply work', () => {
       try {
         const { code, report } = await runContributor(['--contributor', '--json'], {
           ...contributorDeps(root),
-          readMergedRefs: async (issue: number) => issue === 8585 ? null : [777],
+          readMergedRefs: async (issue: number) => issue === 8585 ? null : { refs: [777], truncated: false },
         });
         expect(code).toBe(0);
         // 8585's read failed so it cannot be marked — and it is named under
@@ -988,10 +991,69 @@ describe('fleet supply work', () => {
       } finally { rmSync(root, { recursive: true, force: true }); }
     });
 
+    it('marks a page-bound-truncated timeline as partial mergedRefs and names it unknown', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      try {
+        const { code, report } = await runContributor(['--contributor', '--json'], {
+          ...contributorDeps(root),
+          readMergedRefs: async (issue: number) => issue === 8585
+            ? { refs: [12099], truncated: true }
+            : { refs: [], truncated: false },
+        });
+        expect(code).toBe(0);
+        // The walk found a real merged reference inside the bound, so it
+        // marks — flagged truncated — but pages past the bound were never
+        // read, so the issue joins mergedRefsUnknown like an unreadable one:
+        // the found set is a lower bound, never the whole reference set.
+        // The read still returned, so the source count stays honest.
+        expect(report.mergedRefs).toEqual([{ issue: 8585, prs: [12099], truncated: true }]);
+        expect(report.mergedRefsUnknown).toEqual([8585]);
+        expect(report.sources.timelines).toEqual({ status: 'ok', count: 2 });
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
+    it('names a ref-less truncated timeline under mergedRefsUnknown without a mergedRefs entry', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      try {
+        const { code, report } = await runContributor(['--contributor', '--json'], {
+          ...contributorDeps(root),
+          readMergedRefs: async (issue: number) => issue === 8582
+            ? { refs: [], truncated: true }
+            : { refs: [], truncated: false },
+        });
+        expect(code).toBe(0);
+        // Finding nothing inside the bound is not verified-clean: the
+        // truncated walk never read the pages that could hold a reference,
+        // so the issue carries no mark and is named unknown.
+        expect(report.mergedRefs).toEqual([]);
+        expect(report.mergedRefsUnknown).toEqual([8582]);
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
+    it('prints the partial mark and the unknown caveat for a truncated timeline', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      try {
+        const out: string[] = [];
+        vi.spyOn(console, 'log').mockImplementation((s: string) => { out.push(s); });
+        expect(await cmdFleetSupplyWork(['--contributor', '--n', '4'], {
+          ...contributorDeps(root),
+          readMergedRefs: async (issue: number) => issue === 8585
+            ? { refs: [12099], truncated: true }
+            : { refs: [], truncated: false },
+        })).toBe(0);
+        const text = out.join('\n');
+        // The mark admits its bound, and the caveat keeps the landed-work
+        // verdict open — the contributor checks master either way.
+        expect(text).toContain('references this issue (partial — the timeline check hit its page bound)');
+        expect(text.match(/merged-refs unknown/g)).toHaveLength(1);
+        expect(text).toContain('check master before starting');
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
     it('reads no timelines when the page holds no issue items', async () => {
       const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
       try {
-        const readMergedRefs = vi.fn(async () => [] as const);
+        const readMergedRefs = vi.fn(async () => ({ refs: [] as const, truncated: false }));
         const { code, report } = await runContributor(['--contributor', '--json'], {
           runsDir: root,
           readIssues: async () => [],
@@ -1016,7 +1078,7 @@ describe('fleet supply work', () => {
           readIssues: contributorDeps(root).readIssues,
           checkoutRoot: async () => null,
           readPrRefs: async () => ({ scanned: 0, refs: new Map<number, readonly number[]>() }),
-          readMergedRefs: async () => [],
+          readMergedRefs: async () => ({ refs: [], truncated: false }),
         });
         expect(code).toBe(0);
         // Outside a phantom checkout the checkout-local scans never ran, so

@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import { defaultRunsDir } from './landed-closes-read.js';
 import { readSource } from './runs-parked-queue.js';
-import { ISSUES_REPO, planSupply, phantomCheckoutRoot, readIssueMergedRefs, readIssues, readOpenPrIssueRefs, readRoadmap, readTodos, supplyContributorItems, supplyIssueNumber, type SupplyCandidate, type SupplyIssueScanDeps, type SupplySource } from './supply.js';
+import { ISSUES_REPO, planSupply, phantomCheckoutRoot, readIssueMergedRefs, readIssues, readOpenPrIssueRefs, readRoadmap, readTodos, supplyContributorItems, supplyIssueNumber, type IssueMergedRefs, type SupplyCandidate, type SupplyIssueScanDeps, type SupplySource } from './supply.js';
 
 const usage = 'Usage: phm fleet supply --lane <lane> --n <1-100> [--json]\n'
   + '       phm fleet supply --contributor [--n <1-100>] [--json]';
@@ -20,7 +20,7 @@ const TIMELINE_CONCURRENCY = 8;
 /** The production mergedRefs reader: one anonymous-failure latch shared by
  *  every issue on the page, so a refused anonymous read moves the rest of
  *  the fan-out onto gh instead of spending a doomed request per issue. */
-function defaultMergedRefsReader(): (issue: number) => Promise<readonly number[] | null> {
+function defaultMergedRefsReader(): (issue: number) => Promise<IssueMergedRefs | null> {
   const anonymousDown = { value: false };
   const scanDeps: SupplyIssueScanDeps = {};
   return issue => readIssueMergedRefs(issue, scanDeps, anonymousDown);
@@ -43,8 +43,8 @@ export interface SupplyWorkDeps {
   readTodos?: typeof readTodos;
   /** The open-PR closing-reference scan behind --contributor's in-flight marks. Default: readOpenPrIssueRefs(). */
   readPrRefs?: typeof readOpenPrIssueRefs;
-  /** Per-issue merged-PR reference read behind --contributor's mergedRefs marks: the issue number in, the sorted merged PR numbers that cross-referenced it out, or null when the timeline cannot be read. Default: readIssueMergedRefs over the live transports, one shared anonymous-failure latch across the page. */
-  readMergedRefs?: (issue: number) => Promise<readonly number[] | null>;
+  /** Per-issue merged-PR reference read behind --contributor's mergedRefs marks: the issue number in, the merged PRs that cross-referenced it plus whether the timeline walk finished inside its page bound, or null when the timeline cannot be read. Default: readIssueMergedRefs over the live transports, one shared anonymous-failure latch across the page. */
+  readMergedRefs?: (issue: number) => Promise<IssueMergedRefs | null>;
   /** Resolves the phantom checkout containing the working directory; null outside one. Default: phantomCheckoutRoot(process.cwd()). */
   checkoutRoot?: (startDir: string) => Promise<string | null>;
 }
@@ -133,26 +133,32 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
     // so the open-PR scan cannot see it — but its timeline records every
     // merged PR that mentioned it. Only the emitted page's issues are read,
     // a few at a time so a full --n page does not burst the tracker. An issue
-    // whose timeline cannot be read is named in mergedRefsUnknown: without
-    // the mark, "no mergedRefs entry" would read as verified-clean when the
-    // check never ran — unknown stays unknown, per issue.
+    // whose timeline cannot be read — or whose walk hit the page bound with
+    // pages still unread — is named in mergedRefsUnknown: without the mark,
+    // "no mergedRefs entry" would read as verified-clean when the check
+    // never finished — unknown stays unknown, per issue.
     const issueNumbers = [...new Set(items.map(item => supplyIssueNumber(item.ref)).filter((n): n is number => n !== null))];
     const readMerged = deps.readMergedRefs ?? defaultMergedRefsReader();
-    const mergedByIssue = new Map<number, readonly number[]>();
+    const mergedByIssue = new Map<number, IssueMergedRefs>();
     const mergedUnknown: number[] = [];
     let timelinesRead = 0;
     for (let i = 0; i < issueNumbers.length; i += TIMELINE_CONCURRENCY) {
       await Promise.all(issueNumbers.slice(i, i + TIMELINE_CONCURRENCY).map(async issue => {
-        const prs = await readMerged(issue).catch(() => null);
-        if (prs === null) { mergedUnknown.push(issue); return; }
+        const res = await readMerged(issue).catch(() => null);
+        if (res === null) { mergedUnknown.push(issue); return; }
         timelinesRead++;
-        mergedByIssue.set(issue, prs);
+        mergedByIssue.set(issue, res);
+        // A truncated walk still found real merged references — they mark —
+        // but pages past the bound were never read, so the issue's
+        // landed-work verdict stays open alongside the unreadable ones.
+        if (res.truncated) mergedUnknown.push(issue);
       }));
     }
     // Every emitted issue's timeline read cleanly → ok with the count read;
     // none could be read → unknown, never a guessed "nothing merged". A
-    // partial read still reports ok with the real count of completed reads —
-    // mergedRefsUnknown names the issues whose check never ran, so a missing
+    // partial read still reports ok with the real count of reads that
+    // returned — mergedRefsUnknown names the issues whose check did not
+    // complete (unreadable, or cut off at the page bound), so a missing
     // mergedRefs entry is never mistaken for a verified-clean one.
     sources.timelines = issueNumbers.length === 0 || timelinesRead > 0
       ? { status: 'ok', count: timelinesRead }
@@ -174,14 +180,21 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
       }
     }
     const mergedRefs = issueNumbers.flatMap(issue => {
-      const prs = mergedByIssue.get(issue);
-      return prs === undefined || prs.length === 0 ? [] : [{ issue, prs: [...prs].sort((a, b) => a - b) }];
+      const res = mergedByIssue.get(issue);
+      return res === undefined || res.refs.length === 0 ? [] : [{
+        issue, prs: [...res.refs].sort((a, b) => a - b),
+        // The walk hit its page bound: these PRs are the ones found inside
+        // it, a lower bound on what referenced the issue — the issue is
+        // also named under mergedRefsUnknown so the partial set is never
+        // read as the whole reference set.
+        ...(res.truncated ? { truncated: true as const } : {}),
+      }];
     });
     const mergedUnknownSorted = [...mergedUnknown].sort((a, b) => a - b);
     const report = { schema: 'fleet.supply-contributor.v1', guide: CONTRIBUTOR_GUIDE, requested: limit, emitted: items.length, gap: limit - items.length, sources, items, inFlight, mergedRefs, mergedRefsUnknown: mergedUnknownSorted };
     if (json) { console.log(JSON.stringify(report)); return 0; }
     const flightByIssue = new Map(inFlight.map(entry => [entry.issue, entry.prs]));
-    const landedByIssue = new Map(mergedRefs.map(entry => [entry.issue, entry.prs]));
+    const landedByIssue = new Map(mergedRefs.map(entry => [entry.issue, entry]));
     const unknownByIssue = new Set(mergedUnknownSorted);
     for (const item of items) {
       console.log(`${item.ref} — ${item.title}`);
@@ -205,18 +218,21 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
       }
       // The landed-work mark prints last: merged PRs that referenced the
       // issue without closing it mean related work may already be on master,
-      // so the contributor verifies what remains instead of redoing it.
+      // so the contributor verifies what remains instead of redoing it. A
+      // page-bound-truncated walk found only part of the timeline, so its
+      // list is a lower bound — the unknown caveat below says so.
       const landed = issue === null ? undefined : landedByIssue.get(issue);
       if (landed !== undefined) {
-        const shown = landed.slice(0, 3);
-        console.log(`  merged PR ${shown.map(pr => `#${pr} https://github.com/${ISSUES_REPO}/pull/${pr}`).join(', ')}${landed.length > shown.length ? ` +${landed.length - shown.length} more` : ''} references this issue — related work may already be on master; verify the acceptance criteria before starting`);
+        const shown = landed.prs.slice(0, 3);
+        console.log(`  merged PR ${shown.map(pr => `#${pr} https://github.com/${ISSUES_REPO}/pull/${pr}`).join(', ')}${landed.prs.length > shown.length ? ` +${landed.prs.length - shown.length} more` : ''} references this issue${landed.truncated === true ? ' (partial — the timeline check hit its page bound)' : ''} — related work may already be on master; verify the acceptance criteria before starting`);
       }
-      // A failed timeline read prints its own caveat after the marks: the
-      // issue carries no mergedRefs verdict at all, so landed work can
-      // neither be ruled out nor confirmed — the contributor checks master
-      // themselves rather than trusting an absent mark.
+      // A timeline check that did not complete — unreadable, or cut off at
+      // the page bound — prints its own caveat after the marks: the issue's
+      // landed-work verdict stays open, so merged work can neither be ruled
+      // out nor confirmed — the contributor checks master themselves rather
+      // than trusting an absent or partial mark.
       if (issue !== null && unknownByIssue.has(issue)) {
-        console.log('  merged-refs unknown: this issue\'s timeline could not be read, so related merged work can be neither confirmed nor ruled out — check master before starting');
+        console.log('  merged-refs unknown: this issue\'s timeline check did not complete, so related merged work can be neither confirmed nor ruled out — check master before starting');
       }
     }
     console.log(`Requested ${limit}; found ${items.length}; gap ${limit - items.length}.`);

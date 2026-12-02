@@ -1798,10 +1798,15 @@ landed work from a reference that delivered nothing. `sources.timelines`
 reports that per-issue read — `ok` with the number of issue timelines read,
 `unknown` when none could be read, in which case `mergedRefs` stays empty
 rather than guessing nothing merged; a partial read reports the real
-count. `mergedRefsUnknown` names the listed issues whose timeline read
-failed: for those, the absence of a `mergedRefs` entry is an unrun check,
-not a verified-clean one, and text mode prints a `merged-refs unknown`
-caveat under the item. Each `sources` entry that reports `unknown` also
+count. `mergedRefsUnknown` names the listed issues whose timeline check
+did not complete — the read failed, or the walk hit its page bound with
+later pages unread: for those, the absence of a `mergedRefs` entry is an
+unrun check, not a verified-clean one, and text mode prints a
+`merged-refs unknown` caveat under the item. A walk that found references
+inside the bound before truncating still marks, but its `mergedRefs`
+entry carries `truncated: true` — the found set is a lower bound on what
+referenced the issue, never the whole set — and text mode prints the mark
+as partial. Each `sources` entry that reports `unknown` also
 carries `fix`, naming what would let that scan read — the GitHub scans
 (`issues`, `prs`, `timelines`) need the anonymous REST read or `gh api`
 under `gh auth login`, while the checkout-local scans (`roadmap`, `todos`)
