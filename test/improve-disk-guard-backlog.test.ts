@@ -18,6 +18,7 @@ import { foldDevinRouteEvents } from '../src/core/improve/devin-route-backlog.js
 import { foldLaneCapacityEvents } from '../src/core/improve/lane-capacity-backlog.js';
 import { foldQueueGateEvents } from '../src/core/improve/queue-gate-backlog.js';
 import { foldReadySkipEvents } from '../src/core/improve/ready-skip-backlog.js';
+import { foldDevinStopEvents } from '../src/core/improve/devin-stop-backlog.js';
 import { discoverBacklog } from '../src/core/improve/discover.js';
 import { appendUserBacklogItems, readUserBacklogItems, validBacklogItem } from '../src/core/cloud/backlog.js';
 
@@ -31,6 +32,7 @@ describe('dispatch journal calendar dates', () => {
     ['disk guard', foldDiskGuardEvents, 'DISKGUARD hard_stop 20G < 30G, no launches'],
     ['queue gate', foldQueueGateEvents, 'QUEUE_GATE allow=3 depth=5 target=8 src=dispatchd'],
     ['ready skip', foldReadySkipEvents, 'SKIP_DONE RQ-1 already has a PR'],
+    ['devin stop', foldDevinStopEvents, 'DEVIN_STOP reason=devin_overage job=RQ-1'],
   ] as const;
 
   it.each(fixtures)('%s keeps valid rows around an invalid calendar date', (_label, fold, body) => {
