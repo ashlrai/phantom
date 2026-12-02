@@ -1126,7 +1126,24 @@ No public broker is deployed, so the command is a plan, not a service:
   CLI's own refusal (`codex login` / `claude auth login` is the fix),
   `unknown` means the check could not complete — never a verdict — and
   `absent` means no allowlisted binary exists, so there is no lane to
-  advertise. This probe too spawns on `status` only. Every verb's
+  advertise. This probe too spawns on `status` only. `status` also reports
+  `localLanes`: this machine's local-model lane verdict — the sign-in-free
+  compute path `local-lanes.json` opts into, projected from the same probe
+  `phm node lanes` runs, so a contributor with no provider sign-in still
+  sees whether the machine could serve local models. `advertised` means the
+  plan produces omlx caps (`model`, `slots` and `caps` named, plus
+  `endpoint` — the same loopback check join pays, so `down` means no
+  `omlx serve` is listening and the caps cannot serve jobs yet); `held`
+  means the file enables lanes but the plan backs off, carrying the plan's
+  own reason; `available` means no config exists on a supported machine
+  and `init` names `phm node lanes --init`, the one command that writes the
+  starter; `disabled` means a present file sets `enabled:false`; `invalid`
+  means the file does not parse (`error` and `fix` name the repair);
+  `unsupported` means the platform cannot run oMLX; and `unknown` means
+  the plan produced no verdict — the field is `null` when the probe itself
+  cannot run, never a guessed state. The read is a local file plus
+  `os.totalmem`; it touches the network only when the plan advertises
+  caps, and `join`/`leave` never run it. Every verb's
   `--json` answer carries `plan`
   (`phm node contributor --json`), the command whose `today` list names the
   contribution paths that work now, and `workDiscovery`

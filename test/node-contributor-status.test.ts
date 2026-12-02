@@ -11,7 +11,11 @@
  * `providerSignIn`, the codex/claude sign-in verdicts through the
  * providerSignIn seam — the probes are injected everywhere they run so no
  * test spawns a real `gh auth status`, `codex login status` or
- * `claude auth status`.
+ * `claude auth status`. `localLanes` reports the sign-in-free local-model
+ * lane verdict through the same probe deps `phm node lanes` takes, so the
+ * real localLanePlan + localLaneStatusVerdict run over steered platform,
+ * config and RAM — and only an advertised plan pays the stubbed endpoint
+ * check.
  */
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -333,6 +337,161 @@ describe('phm node contributor status reads the local registry', () => {
     try {
       expect(await cmdNodeContributor(['join', '--json'], { providerSignIn: boom })).toBe(1);
       expect(await cmdNodeContributor(['leave', '--json'], { providerSignIn: boom })).toBe(0);
+    } finally { vi.restoreAllMocks(); }
+  });
+
+  it('reports localLanes — the sign-in-free lane verdict — on status --json', async () => {
+    // The localLanes seam carries the same probe deps `phm node lanes` takes,
+    // so the real localLanePlan + localLaneStatusVerdict run over a steered
+    // platform, config and RAM — an enabled config on a roomy Mac with normal
+    // headroom advertises omlx caps, and the stubbed endpoint answers 'up'.
+    const configPath = join(dir, 'local-lanes.json');
+    writeFileSync(configPath, JSON.stringify({ schemaVersion: 1, enabled: true }));
+    const { code, out } = await statusJson({ localLanes: {
+      platform: 'darwin', totalBytes: () => 64 * 1024 ** 3, configPath,
+      headroom: () => ({ freePercent: 80, swapGb: 0, pressureLevel: 1 }),
+      endpoint: { fetch: async () => new Response(JSON.stringify({ data: [] }), { status: 200 }) },
+    }});
+    expect(code).toBe(0);
+    const lanes = out['localLanes'] as Record<string, unknown>;
+    expect(lanes['state']).toBe('advertised');
+    expect(lanes['endpoint']).toBe('up');
+    expect(lanes['caps']).toContain('omlx');
+    expect(typeof lanes['model']).toBe('string');
+    expect(lanes['slots']).toEqual(expect.any(Number));
+  });
+
+  it('reports endpoint down on advertised lanes when no oMLX server answers', async () => {
+    // Plan-advertised caps are unbacked capacity until `omlx serve` listens —
+    // the same honesty check join pays, so status never reads a configured
+    // lane as a serving one.
+    const configPath = join(dir, 'local-lanes.json');
+    writeFileSync(configPath, JSON.stringify({ schemaVersion: 1, enabled: true }));
+    const { out } = await statusJson({ localLanes: {
+      platform: 'darwin', totalBytes: () => 64 * 1024 ** 3, configPath,
+      headroom: () => ({ freePercent: 80, swapGb: 0, pressureLevel: 1 }),
+      endpoint: { fetch: async () => {
+        throw Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:8000'), { code: 'ECONNREFUSED' });
+      } },
+    }});
+    expect((out['localLanes'] as Record<string, unknown>)['endpoint']).toBe('down');
+  });
+
+  it('reports localLanes held when an enabled config\'s plan backs off', async () => {
+    const configPath = join(dir, 'local-lanes.json');
+    writeFileSync(configPath, JSON.stringify({ schemaVersion: 1, enabled: true }));
+    const { out } = await statusJson({ localLanes: {
+      platform: 'darwin', totalBytes: () => 64 * 1024 ** 3, configPath,
+      headroom: () => ({ freePercent: 80, swapGb: 0, pressureLevel: 2 }),
+    }});
+    const lanes = out['localLanes'] as Record<string, unknown>;
+    expect(lanes['state']).toBe('held');
+    expect(String(lanes['reason'])).toContain('pressure');
+  });
+
+  it('reports localLanes available with the init command when no config exists on a supported machine', async () => {
+    const { out } = await statusJson({ localLanes: {
+      platform: 'darwin', totalBytes: () => 64 * 1024 ** 3,
+      configPath: join(dir, 'absent-local-lanes.json'),
+    }});
+    expect(out['localLanes']).toEqual({ state: 'available', init: 'phm node lanes --init' });
+  });
+
+  it('reports localLanes disabled when a present config sets enabled:false', async () => {
+    const configPath = join(dir, 'local-lanes.json');
+    writeFileSync(configPath, JSON.stringify({ schemaVersion: 1, enabled: false }));
+    const { out } = await statusJson({ localLanes: {
+      platform: 'darwin', totalBytes: () => 64 * 1024 ** 3, configPath,
+    }});
+    const lanes = out['localLanes'] as Record<string, unknown>;
+    expect(lanes['state']).toBe('disabled');
+    expect(String(lanes['reason'])).toContain('Enable with');
+  });
+
+  it('reports localLanes invalid when local-lanes.json does not parse', async () => {
+    const configPath = join(dir, 'local-lanes.json');
+    writeFileSync(configPath, 'not json');
+    const { out } = await statusJson({ localLanes: { platform: 'darwin', configPath } });
+    expect(out['localLanes']).toEqual({
+      state: 'invalid', error: 'local-lanes.json is not valid JSON', fix: 'Run: phm node lanes',
+    });
+  });
+
+  it('reports localLanes unsupported on a platform oMLX cannot run on', async () => {
+    const { out } = await statusJson({ localLanes: {
+      platform: 'linux', totalBytes: () => 64 * 1024 ** 3,
+      configPath: join(dir, 'absent-local-lanes.json'),
+    }});
+    expect(out['localLanes']).toEqual({
+      state: 'unsupported', reason: 'oMLX lanes run on Apple Silicon macOS only',
+    });
+  });
+
+  it('reports localLanes unknown when the plan cannot verdict — never a guessed state', async () => {
+    // Unreadable RAM on a supported machine with no config to consult: the
+    // plan backs off telemetry-unavailable, which is not a lane state a
+    // contributor could act on — unknown stays unknown.
+    const { out } = await statusJson({ localLanes: {
+      platform: 'darwin', totalBytes: () => 0,
+      configPath: join(dir, 'absent-local-lanes.json'),
+    }});
+    expect(out['localLanes']).toEqual({ state: 'unknown', reason: 'Unknown physical RAM' });
+  });
+
+  it('reports localLanes:null when the lane probe itself cannot run', async () => {
+    const { out } = await statusJson({ localLanes: {
+      totalBytes: () => { throw new Error('no telemetry'); },
+    }});
+    expect(out['localLanes']).toBeNull();
+  });
+
+  it('reports a localLanes verdict from the real probe when no seam is given', async () => {
+    // The default read probes this machine's $ASHLR_HOME local-lanes.json —
+    // absent in the scratch home — so the verdict is 'available' on macOS
+    // and 'unsupported' elsewhere; both are real states, never a guess.
+    const { out } = await statusJson();
+    const lanes = out['localLanes'] as { state?: string } | null;
+    expect(lanes).not.toBeNull();
+    expect(['advertised', 'held', 'available', 'disabled', 'invalid', 'unsupported', 'unknown'])
+      .toContain(lanes!.state);
+  });
+
+  it('prints the local-model lane clause in text mode', async () => {
+    const run = async (localLanes: ContributorDeps['localLanes']) => {
+      const lines: string[] = [];
+      vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+      try {
+        expect(await cmdNodeContributor(['status'], { localLanes, ghAuth: () => 'ok', providerSignIn: () => ({}) })).toBe(0);
+      } finally { vi.restoreAllMocks(); }
+      return lines.join('\n');
+    };
+    const available = await run({
+      platform: 'darwin', totalBytes: () => 64 * 1024 ** 3,
+      configPath: join(dir, 'absent-local-lanes.json'),
+    });
+    expect(available).toContain('local model lanes');
+    expect(available).toContain('no provider sign-in');
+    expect(available).toContain('phm node lanes --init');
+    const configPath = join(dir, 'local-lanes.json');
+    writeFileSync(configPath, JSON.stringify({ schemaVersion: 1, enabled: true }));
+    const held = await run({
+      platform: 'darwin', totalBytes: () => 64 * 1024 ** 3, configPath,
+      headroom: () => ({ freePercent: 80, swapGb: 0, pressureLevel: 2 }),
+    });
+    expect(held).toContain('enabled but not advertised');
+    expect(held).toContain('phm node lanes');
+  });
+
+  it('does not run the local-lane probe on join or leave', async () => {
+    // localLanes is a status-only read: the public-session verbs never touch
+    // this machine's lane plan, so a spy on the probe's first dep would
+    // surface if either verb reached for it.
+    const totalBytes = vi.fn(() => 64 * 1024 ** 3);
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      expect(await cmdNodeContributor(['join', '--json'], { localLanes: { totalBytes } })).toBe(1);
+      expect(await cmdNodeContributor(['leave', '--json'], { localLanes: { totalBytes } })).toBe(0);
+      expect(totalBytes).not.toHaveBeenCalled();
     } finally { vi.restoreAllMocks(); }
   });
 });
