@@ -604,6 +604,45 @@ describe('phm comms-agent', () => {
     expect(archived[0]).toMatchObject({ id: 'mail-2', receivedAt: 'keep-me-too' });
   }, 60_000);
 
+  it('canonicalizes a padded sender on the message and the stored row, like id', async () => {
+    const runsDir = temp();
+    mkdirSync(join(runsDir, 'comms-agent'), { recursive: true });
+    // `from` is the sender identity every classification, draft recipient
+    // and `--from` read consults: the parse trims it on the message and the
+    // row exactly like `id`, so a feeder's padding never reaches the store
+    // or a consumer that forgot the defensive trim.
+    writeFileSync(join(runsDir, 'comms-agent', 'inbox.json'), JSON.stringify({ messages: [
+      { id: 'mail-1', transport: 'email', from: '  ada@example.com  ', subject: 'Hi', body: 'Body' },
+      { id: 'mail-2', transport: 'email', from: '   ', subject: 'Blank', body: 'Who?' },
+    ] }), { mode: 0o600 });
+
+    const listed = capture();
+    expect(await cmdCommsAgent(['inbox', '--dir', runsDir, '--json'])).toBe(0);
+    const page = JSON.parse(listed.lines.at(-1) ?? '{}') as {
+      messages: Array<{ id: string; from: string; class: string }>;
+    };
+    listed.restore();
+    const byId = new Map(page.messages.map(row => [row.id, row]));
+    expect(byId.get('mail-1')).toMatchObject({ from: 'ada@example.com', class: 'person' });
+    // A sender that trims to nothing stays empty — unknown mail keeps its
+    // class either way, and the read reports the canonical empty label.
+    expect(byId.get('mail-2')).toMatchObject({ from: '', class: 'unknown' });
+
+    // The run's rewrite persists the canonical row, so the padding does
+    // not survive a pass: both messages stay pending (the person draft is
+    // only drafted without a standing approval, the blank sender is kept
+    // as unknown), and writeInbox stores the parsed rows.
+    const run = capture();
+    expect(await cmdCommsAgent(['run', '--dir', runsDir, '--json'])).toBe(0);
+    run.restore();
+    const stored = JSON.parse(readFileSync(join(runsDir, 'comms-agent', 'inbox.json'), 'utf8')) as {
+      messages: Array<Record<string, unknown>>;
+    };
+    const storedById = new Map(stored.messages.map(row => [row.id, row]));
+    expect(storedById.get('mail-1')).toMatchObject({ from: 'ada@example.com' });
+    expect(storedById.get('mail-2')).toMatchObject({ from: '' });
+  }, 60_000);
+
   it('intake skips ids already pending or archived, including repeats inside one document', async () => {
     const runsDir = temp();
     await writeInbox(runsDir, [
