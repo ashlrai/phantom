@@ -12,7 +12,7 @@ it('distinguishes missing metrics from a measured empty ledger without writing f
     const empty = join(dir, 'empty.jsonl');
     await writeFile(empty, '');
     expect(await cmdFleetYield(['--metrics', missing, '--json'])).toBe(0);
-    expect(JSON.parse(String(log.mock.calls.at(-1)?.[0]))).toMatchObject({ known: false, launches: 0 });
+    expect(JSON.parse(String(log.mock.calls.at(-1)?.[0]))).toMatchObject({ known: false, launches: null });
     expect(await cmdFleetYield(['--metrics', empty, '--json'])).toBe(0);
     expect(JSON.parse(String(log.mock.calls.at(-1)?.[0]))).toMatchObject({ known: true, launches: 0 });
     expect(await readdir(dir)).toEqual(['empty.jsonl']);
