@@ -1216,6 +1216,26 @@
  *     bounded no-follow tails with truncation stated as lower bounds,
  *     and items emit only for the fleet's own repository since the
  *     journal describes this install's machinery;
+ *   - the same journal's recurring context-pressure and
+ *     retrieval-degradation cells: the per-run rows' runEventSummary
+ *     .contextSummary — the metadata-only prompt/retrieval/compression
+ *     summary causal.ts bounds at write time and the M264
+ *     elite-context injection (src/core/run/local-context.ts) produces
+ *     — records compression.truncated, droppedLayers, prompt and
+ *     context-window ratios at the cap, retrieval hitCount 0 against
+ *     recorded demand, and hits found but never injected. The outcome
+ *     fold reads only failed/unknown outcomes and `ashlr eval
+ *     attention` is a manual point-in-time roll-up, so a run that
+ *     succeeded while its context was clipped or its retrieval missed
+ *     never became work (agentContextBacklogItems below). Cells keyed
+ *     on actor, kind, action, backend, source, tier, signal and detail
+ *     emit only at the sibling recurring bars — three in-window
+ *     records across two distinct UTC days inside the same 14-day
+ *     window — near-cap yields to the stronger overflow signals so one
+ *     row is never double-counted, outcome never gates the fold since
+ *     a truncated 'ok' run degraded as much as a failed one, partition
+ *     reads are the same bounded no-follow tails, and items emit only
+ *     for the fleet's own repository;
  *   - the same journal's queue-selection blocker tallies: the daemon
  *     loop's recordQueueSelectionAgentAction writes one
  *     kind:'selection' action:'daemon:selection' row per tick that
@@ -3699,6 +3719,7 @@ import { liveConfigBacklogItems } from './live-config-backlog.js';
 import { leaderRepliesBacklogItems } from './leader-replies-backlog.js';
 import { agentDiagnosticsBacklogItems } from './agent-diagnostics-backlog.js';
 import { agentActionsBacklogItems } from './agent-actions-backlog.js';
+import { agentContextBacklogItems } from './agent-context-backlog.js';
 import { selectionBlockersBacklogItems } from './selection-blockers-backlog.js';
 import { deliveryReceiptsBacklogItems } from './delivery-receipts-backlog.js';
 import { wbActionAuditBacklogItems } from './wb-action-audit-backlog.js';
@@ -5771,6 +5792,23 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // only the fleet's own repository inherits the items since the
   // journal describes this install's machinery.
   await feed('agentActionsBacklogItems', () => agentActionsBacklogItems({ repo }));
+
+  // Same journal, second evidence family: runEventSummary.contextSummary
+  // on the per-run rows — the metadata-only prompt/retrieval/compression
+  // summary the M264 elite-context injection produces — records context
+  // truncation, dropped layers, near-cap prompt ratios, retrieval zero
+  // hits and hits dropped before injection on every dispatched run.
+  // agentActionsBacklogItems reads only failed/unknown outcomes and the
+  // attention eval is a manual point-in-time report, so a run that
+  // succeeded while its context was clipped or its retrieval missed
+  // never became work. agentContextBacklogItems folds the same bounded
+  // partitions into per-(actor, kind, action, backend, source, tier,
+  // signal, detail) cells at the sibling recurring bars — three
+  // in-window records across two distinct UTC days inside the same
+  // 14-day window — emits only for the fleet's own repository, and
+  // states truncated tails and context-carrying row counts as lower
+  // bounds inside each prompt.
+  await feed('agentContextBacklogItems', () => agentContextBacklogItems({ repo }));
 
   // Queue-selection blocker tallies (same journal, different rows):
   // recordQueueSelectionAgentAction's per-tick kind:'selection'
