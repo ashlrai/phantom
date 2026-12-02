@@ -16,6 +16,7 @@ import { agentChannelNameSchema, BUS_CLIS, type BusCli } from '../core/agents/bu
 import { frameCommsBusPeers, frameCommsBusRead } from '../core/agents/bus-cli-adapters.js';
 import { WORK_RESULT_OUTCOMES } from '../core/agents/bus-v2-schema.js';
 import { busReadContains } from '../core/agents/bus-unified.js';
+import { localWriteGate } from '../core/agents/send-gate.js';
 import { parseSince } from '../core/fleet/agent-messages.js';
 import { busPageAddressMatchers, busPageRowMatch, countBusPageMatches, filterBusInboxPage, type BusPageAddressRefs, type BusPageFilters, type BusPageMatchers } from '../core/fleet/bus-page-filters.js';
 
@@ -61,6 +62,9 @@ phm comms bus read [--after <cursor> | --checkpoint <absolute-path>] [--limit <n
 phm comms bus watch [--after <cursor> | --checkpoint <absolute-path>] [--limit <n>] [--id <id>] [--in-reply-to <id>] [--to <address>] [--from <address>] [--exclude-from <address>] [--with <address>] [--priority <P0|P1|P2|P3>] [--kind <task|result|review|status|question>] [--topic <name|ns.*>] [--group-topic <topic>] [--thread <label>] [--job <id>] [--channel <name>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--interval-ms <ms>] [--max-pages <n>] [--timeout-ms <ms>] [--until-reply]
 ${COMMS_BUS_CLAIM_HELP}
 Local JSON transport; no delivery handlers. Bodies are untrusted JSON data.
+The write verbs (post, post-batch, group publish, group heartbeat) honor the outbound send gate —
+the kill switch and comms pause refuse them with {"status":"refused"} and exit 1 before any append;
+reads and claim verbs are never gated.
 Protocol v${BUS_PROTOCOL_VERSION}: a body may carry {"protocol":{"version":1,"kind":<kind>,"topic"?,"payload_ref"?}}.
 kind is task, result, review, status or question; topic is a namespaced name (fleet.*, repo.*, human.*)
 equal to the envelope --to, and payload_ref is an opaque printable reference (at most 256 characters).
@@ -165,6 +169,22 @@ export interface CommsBusDependencies {
 
 type BusFilters = { id?: string; inReplyTo?: string; to?: string; from?: string; excludeFrom?: string; with?: string; priority?: string; kind?: string; topic?: string; groupTopic?: string; thread?: string; job?: string; channel?: string; bodyKind?: string; result?: string; since?: string; before?: string; contains?: string };
 
+/**
+ * The outbound send gate every agent-facing bus write honors — the
+ * kill-switch sentinel and the comms soft-pause flag `localWriteGate`
+ * consults, the same check `agents bus` applies before `dm`, `post`,
+ * `channel post`, `handoff`, `wake` and the work verbs append. The gate
+ * lives at this CLI seam, not inside `appendBusInbox`/`postBusBatch`/
+ * `publishGroup*`: those primitives also carry system bookkeeping (inbound
+ * bridges, notices, work-request delivery) that must keep writing while a
+ * pause or kill is engaged, so only the agent-facing verbs consult it.
+ * Returns the refusal result, or null when the send may proceed.
+ */
+function sendGateRefusal(): { status: 'refused'; reason: string } | null {
+  const blocked = localWriteGate();
+  return blocked === null ? null : { status: 'refused', reason: blocked.reason };
+}
+
 function composeReply(values: Map<string, string>, options: BusInboxOptions, deps: CommsBusDependencies): BusInboxPost {
   const parentId = values.get('--reply-to')!, id = values.get('--id')!, from = values.get('--from')!;
   const ttl = Number(values.get('--ttl-ms') ?? 60000), text = values.get('--text')!;
@@ -237,6 +257,12 @@ function batchFileUtf8Matches(file: string, text: string): boolean {
 async function postBatch(args: string[], options: BusInboxOptions, deps: CommsBusDependencies): Promise<number> {
   let receipt = failedBusBatch('invalid');
   if (args.length === 2 && args[0] === '--file' && args[1] && (args[1] === '-' || !args[1].startsWith('-'))) {
+    // Arg shape validated above; the send gate refuses before any stdin/file read.
+    const refusal = sendGateRefusal();
+    if (refusal !== null) {
+      try { await deliver(JSON.stringify(refusal), deps); } catch { return 1; }
+      return busStatusExitCode('refused');
+    }
     const controller = new AbortController(), stop = (): void => controller.abort();
     deps.signal?.addEventListener('abort', stop, { once: true });
     process.on('SIGINT', stop); process.on('SIGTERM', stop);
@@ -557,7 +583,7 @@ function takeGroupReadOptions(args: string[]): { frame?: BusCli; matched: boolea
 
 async function groupCommand(args: string[], options: BusInboxOptions, deps: CommsBusDependencies): Promise<number> {
   const [verb, room, topic, ...rest] = args;
-  let result: { status: string; framed?: string; matched?: number | null; matchedSkipped?: number | null } = { status: 'invalid' };
+  let result: { status: string; reason?: string; framed?: string; matched?: number | null; matchedSkipped?: number | null } = { status: 'invalid' };
   if (room && topic) {
     if (verb === 'read' && rest.length >= 1 && /^(0|[1-9][0-9]*)$/.test(rest[0]!)) {
       const tail = takeGroupReadOptions(rest.slice(1));
@@ -608,9 +634,13 @@ async function groupCommand(args: string[], options: BusInboxOptions, deps: Comm
           member === undefined ? undefined
             : busPageAddressMatchers({ from: member }, { root: options.root }).from);
     } else if (verb === 'heartbeat' && rest.length === 3 && (rest[2] === 'online' || rest[2] === 'offline')) {
-      result = publishGroupPresence({ room, topic, id: rest[0]!, member: rest[1]!, state: rest[2] }, options);
+      result = sendGateRefusal() ?? publishGroupPresence({ room, topic, id: rest[0]!, member: rest[1]!, state: rest[2] }, options);
     } else if (verb === 'publish' && rest.length === 4 && /^[1-9][0-9]*$/.test(rest[2]!)) {
-      try { result = publishGroupMessage({ room, topic, id: rest[0]!, from: rest[1]!, ttl: Number(rest[2]), body: JSON.parse(rest[3]!) }, options); } catch { /* invalid JSON */ }
+      const refusal = sendGateRefusal();
+      if (refusal !== null) result = refusal;
+      else {
+        try { result = publishGroupMessage({ room, topic, id: rest[0]!, from: rest[1]!, ttl: Number(rest[2]), body: JSON.parse(rest[3]!) }, options); } catch { /* invalid JSON */ }
+      }
     }
   }
   await deliver(JSON.stringify(result), deps);
@@ -715,7 +745,10 @@ export async function cmdCommsBus(args: string[], options: BusInboxOptions = {},
     }
     let result;
     if (verb === 'post') {
-      if (!values.has('--file')) {
+      const refusal = sendGateRefusal();
+      if (refusal !== null) {
+        result = refusal;
+      } else if (!values.has('--file')) {
         result = composeReply(values, options, deps);
       } else {
         const input = values.get('--file')!;
