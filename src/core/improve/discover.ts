@@ -3762,6 +3762,32 @@
  *     bounds, and items emit only for the fleet's own repository since
  *     the journal describes this install's dispatch machinery and
  *     carries no repo column;
+ *   - the dispatcher's dependency-gate park/unpark verdicts: the
+ *     PARKED-DEP and UNPARK rows restock.py's ev() appends to the
+ *     runs-root dispatch-events.log — dep_parks rewriting READY rows
+ *     whose after= deps are not all landed() into PARKED-DEP rows with
+ *     DEPENDENCY GATE prompt ids, the auto-unpark pass restoring a row
+ *     once every gate id holds a jobs.jsonl outcome+MERGED receipt,
+ *     and the merge-rate recovery's MERGERATE unparks of the separate
+ *     PARKED-MERGERATE class (parkedDepBacklogItems below). Until now
+ *     the event stream had no reader — `phm fleet parked --json` is a
+ *     point-in-time ready.tsv projection, autopilot's
+ *     stale-parked-deps gap covers only gates that already merged,
+ *     dep-gate and queue readers answer live questions, and
+ *     restock's parked_diagnostics counters print to stdout without
+ *     being journaled — so deps that finished without landing while
+ *     gating recurring parked jobs, jobs oscillating through
+ *     park/unpark cycles, and journal bodies outside the writer's
+ *     three pinned shapes never became work. Dead-dep cells key on
+ *     the gate id joined to the retained jobs.jsonl tail's terminal
+ *     non-landed latest outcome (no MERGED receipt, no later launch),
+ *     churn cells on the job's completed park→unpark cycles, and the
+ *     unrecognized drift cell on stamped bodies outside the grammar;
+ *     cells emit only at the recorded bars across distinct UTC days,
+ *     truncated tails are stated as lower bounds, an unreadable
+ *     jobs.jsonl yields no dead-dep claims rather than guesses, and
+ *     items emit only for the fleet's own repository since the
+ *     journals describe this install's dispatch machinery;
  *
  * Items land in the operator backlog (`appendUserBacklogItems`), which dedupes
  * by id and title: running discovery again adds only what is new and
@@ -4076,6 +4102,7 @@ import { routeJournalBacklogItems } from './route-journal-backlog.js';
 import { laneCapacityBacklogItems } from './lane-capacity-backlog.js';
 import { diskGuardBacklogItems } from './disk-guard-backlog.js';
 import { queueGateBacklogItems } from './queue-gate-backlog.js';
+import { parkedDepBacklogItems } from './parked-dep-backlog.js';
 
 export interface DiscoverDeps {
   gh?: AutomationGh;
@@ -8971,6 +8998,34 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // repository inherits the items since the journal describes this
   // install's dispatch machinery.
   await feed('queueGateBacklogItems', () => queueGateBacklogItems({ repo }));
+
+  // Restock dependency-gate park/unpark verdicts: the runs-root
+  // dispatch-events.log's PARKED-DEP and UNPARK rows — dep_parks
+  // rewriting READY rows whose after= deps are not all landed() into
+  // PARKED-DEP rows carrying DEPENDENCY GATE prompt ids, the
+  // auto-unpark pass restoring a row once every gate id holds a
+  // jobs.jsonl outcome+MERGED receipt (RQ-QUEUE-AUTOUNPARK-1), and the
+  // merge-rate recovery's MERGERATE unparks of the separate
+  // PARKED-MERGERATE class. Until now the event stream had no reader:
+  // `phm fleet parked --json` is a point-in-time ready.tsv projection,
+  // autopilot's stale-parked-deps gap covers only gates that already
+  // merged, dep-gate and queue readers answer live questions, and
+  // restock's parked_diagnostics counters print to stdout without
+  // being journaled — so deps that finished without landing while
+  // gating recurring parked jobs, jobs oscillating through
+  // park/unpark cycles, and journal bodies outside the writer's three
+  // pinned shapes never became work. Dead-dep cells key on the gate
+  // id joined to the retained jobs.jsonl tail's terminal non-landed
+  // latest outcome (no merged_jobs()-contract MERGED receipt, no
+  // later launch activity), churn cells on the job's completed
+  // park→unpark cycles, and the unrecognized drift cell on stamped
+  // bodies outside the grammar; cells emit only at the recorded bars
+  // across distinct UTC days, truncated tails are stated as lower
+  // bounds, an unreadable jobs.jsonl yields no dead-dep claims rather
+  // than guesses, and only the fleet's own repository inherits the
+  // items since the journals describe this install's dispatch
+  // machinery.
+  await feed('parkedDepBacklogItems', () => parkedDepBacklogItems({ repo }));
   return { items, errors };
 }
 
