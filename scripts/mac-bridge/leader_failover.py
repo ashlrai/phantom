@@ -88,16 +88,19 @@ def lease(args, action, fencing=None, timeout=1, interruptible=True):
 
 def stop_group(child, grace):
     # The unreaped group leader reserves its PID until after all group signals.
+    # killpg on an exited-but-unreaped leader's group raises PermissionError
+    # (EPERM), not ProcessLookupError, on macOS — either OSError means the
+    # group is gone or not ours to signal, and cleanup must not skip release.
     try:
         os.killpg(child.pid, signal.SIGTERM)
-    except ProcessLookupError:
+    except OSError:
         pass
     end = time.monotonic() + grace
     while time.monotonic() < end:
         time.sleep(min(0.02, end - time.monotonic()))
     try:
         os.killpg(child.pid, signal.SIGKILL)
-    except ProcessLookupError:
+    except OSError:
         pass
     child.wait()
 

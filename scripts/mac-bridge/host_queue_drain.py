@@ -8,6 +8,7 @@ inside the worker.
 """
 
 import argparse
+import math
 import os
 from pathlib import Path
 import signal
@@ -97,9 +98,13 @@ def run(args, clock=time.monotonic, sleep=time.sleep, spawn=spawn):
                 stats.paused += 1
                 sleep(min(args.idle, remaining))
                 continue
-            grant = min(args.runtime, int(remaining))
-            if grant < 1:
+            # The per-job runtime grant covers the whole remaining window:
+            # flooring it let the worker's own 'timeout' fire before the
+            # drain's deadline and masked the deadline verdict. Launch only
+            # when at least one whole second remains.
+            if int(remaining) < 1:
                 break  # too little time left to own a job
+            grant = min(args.runtime, math.ceil(remaining))
             argv = [sys.executable, WORKER, '--db', args.db, '--host', args.host,
                     '--lease', str(args.lease), '--runtime', str(grant), '--', *args.command]
             proc = None

@@ -145,6 +145,45 @@ describe('selectChangedFiles orphanSuites', () => {
     }
   });
 
+  it('maps the scripts/ python unittest discovery suites to their directories', () => {
+    // The two discovery entries collect every test_*.py under their
+    // directory, so any path inside it — module, suite, helper or doc —
+    // selects the suite; paths outside stay unselected.
+    for (const path of [
+      'scripts/mac-bridge/host_queue.py',
+      'scripts/mac-bridge/test_host_queue.py',
+      'scripts/mac-bridge/leader_failover.py',
+      'scripts/mac-bridge/test_leader_failover.py',
+      'scripts/mac-bridge/README.md',
+      'scripts/mac-bridge/account-job.ts',
+      'scripts/mac-bridge/reap-orphan-locus-mcp.mjs',
+    ]) {
+      expect(ids([path], [path])).toEqual(['scripts-mac-bridge']);
+    }
+    for (const path of [
+      'scripts/bridge/disk.py',
+      'scripts/bridge/test_disk.py',
+      'scripts/bridge/launch.sh',
+      'scripts/bridge/update-behind.mjs',
+    ]) {
+      expect(ids([path], [path])).toEqual(['scripts-bridge']);
+    }
+    // Sibling scripts/ paths and other trees stay unselected.
+    for (const path of [
+      'scripts/verify-changed.mjs',
+      'scripts/pr-tree-triage.py',
+      'scripts/mac-bridge-other/x.py',
+      'scripts/bridgex/y.py',
+    ]) {
+      expect(ids([path], [path])).toEqual(path === 'scripts/pr-tree-triage.py'
+        ? ['test-pr-tree-triage'] : []);
+    }
+    // A deleted input still selects the discovery suite — it is the
+    // check that catches the breakage.
+    expect(ids(['scripts/mac-bridge/host_queue.py'], [])).toEqual(['scripts-mac-bridge']);
+    expect(ids(['scripts/bridge/disk.py'], [])).toEqual(['scripts-bridge']);
+  });
+
   it('maps each host-session module to the suites whose import closure reads it', () => {
     // host_session_observation is the shared leaf: runtime, tick (via
     // runtime and disk_cache), pressure_admission, launch_cost (via

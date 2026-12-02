@@ -23,16 +23,19 @@ def queue(db, action, **kwargs):
 
 def stop_group(process):
     # The leader may have exited while descendants are still running.
+    # killpg on an exited-but-unreaped leader's group raises PermissionError
+    # (EPERM), not ProcessLookupError, on macOS — either OSError means the
+    # group is gone or not ours to signal.
     try:
         os.killpg(process.pid, signal.SIGKILL)
-    except ProcessLookupError:
+    except OSError:
         pass
     process.wait()
     end = time.monotonic() + 2
     while True:
         try:
             os.killpg(process.pid, 0)
-        except ProcessLookupError:
+        except OSError:
             return True
         if time.monotonic() >= end:
             return False

@@ -129,7 +129,10 @@ class RemoteWorkerTests(unittest.TestCase):
         self.transport(sys.executable, '-c', PROXY, log, STDIO, self.db)
         self.enqueue('one', PAYLOAD)
         result = self.root / 'result'
-        code = ("import sys,pathlib,time; d=sys.stdin.buffer.read(); time.sleep(2.6); "
+        # The payload must outlive the first renew (started + lease/3, ~3.3s
+        # at lease=10) or the renew request is never sent and this test
+        # cannot observe one; 4.5s clears it with margin on a loaded host.
+        code = ("import sys,pathlib,time; d=sys.stdin.buffer.read(); time.sleep(4.5); "
                 "pathlib.Path(sys.argv[1]).write_bytes(d)")
         out = self.finish(self.worker('mac2', [sys.executable, '-c', code, str(result)],
                                       lease=10, runtime=20))
