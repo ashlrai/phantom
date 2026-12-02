@@ -73,8 +73,9 @@ import { hasResetDeadline, opportunityPriority } from '../routing/reset-pressure
 import type { ResourceChoiceCandidate, AccountSchedulingView } from '../routing/scheduling-types.js';
 import type { WorkHistorySample } from '../routing/work-estimates.js';
 import { isAbsolute, join, resolve } from 'node:path';
+import { loadResourceLiveFeed } from '../usage/resource-live/feed.js';
 import { fleetPaceAdvice } from '../usage/sensor-pace.js';
-import { grokManualSensorReadings, parseUsageSensorSnapshot, presentUsageSensors } from '../usage/sensor-reading.js';
+import { parseUsageSensorSnapshot, presentUsageSensors } from '../usage/sensor-reading.js';
 
 import type { AshlrConfig, EngineId, EngineTier, WorkItem } from '../types.js';
 import type { DaemonActivationCapability } from '../daemon/activation-permit.js';
@@ -99,6 +100,7 @@ import { applyStandingOverlay, clampBudgetPolicy, currentStandingPolicy, standin
 import { revokeArmedMerges, type MergeRevocationOutcome } from '../authority/clamp.js';
 import { currentLedgerHead, readLedger } from '../authority/ledger.js';
 import { loadBudgetPolicy, readCapacitySnapshot, recordShadowDecision, type CapacitySnapshot } from '../routing/budget-store.js';
+import { learnedSeatRouteEvidence, type LearnedSeatRouteEvidence } from '../routing/learned-seat-evidence.js';
 import { assessSeat, type SeatCapacity } from '../routing/headroom.js';
 import { DEVIN_SEAT_ID, effectiveSeatPolicy } from '../routing/policy.js';
 import { probeDevinCli, type DevinCliProbe } from '../devin/cli-probe.js';
@@ -116,7 +118,7 @@ import {
   recordHarnessOutcome,
 } from '../learn/harness-registry.js';
 import type { AutonomousBestOfNPlan } from '../run/best-of-n-policy.js';
-import type { MirrorTickPreparation } from './mirrors.js';
+import { MIRROR_TICK_ABORT_GRACE_MS, MIRROR_TICK_PREP_DEADLINE_MS, type MirrorTickPreparation } from './mirrors.js';
 import type { CloudIntakeMirror, CloudIntakeResult } from './cloud-intake.js';
 import type { DevinFleetTickResult } from '../devin/fleet-launcher.js';
 import { overnightRunInProgress } from '../daemon/overnight-status.js';
@@ -206,7 +208,8 @@ import {
 import { repoIdentityOfPath, resolveRepoLabel } from './repo-identity.js';
 import { noteTickPhase } from '../daemon/tick-progress.js';
 import { runTickPhase } from '../daemon/tick-phases.js';
-import { DEVIN_CLI_LANE, FLEET_ENGINES, grantEngineOfLane, type DispatchOutcome, type FleetEngine, type LandingRecord, type RepoHold, type RepoHoldChange, type SetRepoHoldRequest } from './fleet-types.js';
+import { DEVIN_CLI_LANE, FLEET_ENGINES, grantEngineOfLane, type DispatchOutcome, type FleetEngine, type FleetPausedRepoKind, type LandingRecord, type RepoHold, type RepoHoldChange, type SetRepoHoldRequest } from './fleet-types.js';
+import { laneAutoBillingAllows, loadLaneAutoEvidence, readLaneAutoNativeModels, type LaneAutoEvidence } from './lane-auto-model.js';
 
 // ---------------------------------------------------------------------------
 // Dependencies
@@ -302,6 +305,18 @@ export interface LiveHooksDeps {
   subscriptionAllows(engine: EngineId, opts: { maxPercent: number; autonomous: true; budget?: BudgetPolicy }): SubscriptionAllowResult;
   isSubscriptionEngine(engine: EngineId): boolean;
   legacyRoute(item: WorkItem, cfg: AshlrConfig): RouteDecision;
+  laneAutoEvidence?: (cfg: AshlrConfig) => Promise<LaneAutoEvidence | null>;
+  /**
+   * The fleet's own outcome record pooled into seat-router penalties
+   * (routing/learned-seat-evidence.ts): merge/revert/allowance evidence from
+   * the jobs ledger and dispatch event log, cached 15 minutes. The default
+   * dep is the production reader; a dep returning `{ learnedPenalty: {} }`
+   * (or throwing, which the tick treats the same) leaves seat ranking exactly
+   * the weights alone. Optional so tests can pin evidence without touching
+   * ledgers.
+   */
+  learnedSeatEvidence?: (nowMs: number) => LearnedSeatRouteEvidence;
+  laneAutoNativeModels?: typeof readLaneAutoNativeModels;
   localFleetEngine(cfg: AshlrConfig): EngineId | null;
   readTasks(): TaskQueueRead;
   /** Optional release-backed company content lane; absence never blocks fleet work. */
@@ -702,7 +717,7 @@ async function runExperimentDefault(opts: { fleetQueueDepth: () => number; signa
 }
 
 async function insightsDefault(): Promise<ReasoningInsight[]> {
-  const { computeReasoningDigest } = await import('../reasoning/reasoning-api.js');
+  const { computeReasoningDigest } = await import('../reasoning/digest.js');
   const digest = await computeReasoningDigest(14);
   return digest.insights;
 }
@@ -723,7 +738,9 @@ async function loadSchedulerPace(nowMs: number): Promise<{ nowMs: number; killed
       readings = parseUsageSensorSnapshot(JSON.parse(await readFile(path, 'utf8')));
     }
   } catch { readings = []; }
-  return { nowMs, killed, sensorPace: fleetPaceAdvice(presentUsageSensors([...grokManualSensorReadings(nowMs), ...readings], nowMs)) };
+  // Live readings from state/resource-live.json join the snapshot file. The newest reading per lane wins.
+  const live = (await loadResourceLiveFeed(nowMs)).readings;
+  return { nowMs, killed, sensorPace: fleetPaceAdvice(presentUsageSensors([...readings, ...live], nowMs)) };
 }
 
 export function defaultLiveHooksDeps(): LiveHooksDeps {
@@ -756,6 +773,9 @@ export function defaultLiveHooksDeps(): LiveHooksDeps {
     subscriptionAllows: (engine, opts) => subscriptionAllows(engine, opts),
     isSubscriptionEngine: (engine) => isSubscriptionEngine(engine),
     legacyRoute: (item, cfg) => routeBackend(item, cfg),
+    laneAutoEvidence: (cfg) => loadLaneAutoEvidence(process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs'), cfg),
+    learnedSeatEvidence: (nowMs) => learnedSeatRouteEvidence(nowMs),
+    laneAutoNativeModels: readLaneAutoNativeModels,
     localFleetEngine: (cfg) => (localFleetEnabled(cfg) ? LOCAL_FLEET_ENGINE : null),
     readTasks: () => readTaskQueue(),
     syncReleaseArticles: async (signal) => (await import('../release-articles.js')).syncReleaseArticles(undefined, signal),
@@ -1148,7 +1168,7 @@ export function createLiveTickHooks(options: CreateLiveTickHooksOptions = {}): L
       if (!seat || !task || !Object.hasOwn(hints,seatId) || (seat.accountHint ?? null) !== hints[seatId]) return false;
       try {
         const actual = executionForSeat(task,deps.legacyRoute(task,current.cfg),seat,current.router);
-        return actual?.backend === forecast.cohort.engine && (actual.model ?? null) === forecast.cohort.model;
+        return actual?.autoModel?.reason !== 'held' && actual?.backend === forecast.cohort.engine && (actual.model ?? null) === forecast.cohort.model;
       } catch { return false; }
     }));
     const result = taskResetBudget(current.budget, current.capacity, current.policy, current.nowMs, forecasts, {maxPercent,...(deps.executionAccountMatches ? {executionAccountMatches:deps.executionAccountMatches} : {})});
@@ -1395,11 +1415,10 @@ export function createLiveTickHooks(options: CreateLiveTickHooksOptions = {}): L
       const mirrorPaused: { path: string; repo: string; reason: string }[] = [];
       let readyMirrors: MirrorTickPreparation['ready'] = [];
       if (!hookCtx.dryRun) {
-        const { MIRROR_TICK_PREP_DEADLINE_MS, MIRROR_TICK_ABORT_GRACE_MS } = await import('./mirrors.js');
         const mirrorPhase = await runTickPhase('mirror-prep', async (signal) => {
           noteTickPhase('mirror prep', `${policy.repos.length} repo(s)`);
           // Lane observations belong to the running tick, not its completion.
-          // Re-probe while mirror prep waits; never renew an old usage reading.
+          // Re-probe while mirror prep waits, without gating prep on sensor I/O.
           let observing = false;
           let observationClosed = false;
           const observe = async (): Promise<void> => {
@@ -1409,11 +1428,13 @@ export function createLiveTickHooks(options: CreateLiveTickHooksOptions = {}): L
               const at = deps.now();
               const currentPolicy = deps.standingPolicy();
               if (!currentPolicy || currentPolicy.grantId !== policy.grantId) return;
+              const directives = clampLeaderDirectives(deps.directives(), currentPolicy);
               const snapshot = deps.capacitySnapshot();
               const reading = await deps.probeLocalRuntime(cfg, snapshot);
+              if (observationClosed || signal.aborted) return;
               const observed = await planLanes({
                 policy: currentPolicy,
-                directives: clampLeaderDirectives(deps.directives(), currentPolicy),
+                directives,
                 presence: await deps.presence(at),
                 ...(await loadSchedulerPace(at)),
                 localServingSlots: reading.reachable === true ? reading.slots : null,
@@ -1441,15 +1462,16 @@ export function createLiveTickHooks(options: CreateLiveTickHooksOptions = {}): L
             } catch { /* A failed observation expires naturally; no fabricated capacity. */ }
             finally { observing = false; }
           };
-          await observe();
           if (signal.aborted) throw new Error('Mirror preparation cancelled.');
           const laneTimer = setInterval(() => { void observe(); }, 60_000);
           laneTimer.unref?.();
           const stopObserving = (): void => { observationClosed = true; clearInterval(laneTimer); };
           signal.addEventListener('abort', stopObserving, { once: true });
           if (signal.aborted) stopObserving();
-          try { return await deps.prepareMirrors(policy, signal); }
-          finally { stopObserving(); signal.removeEventListener('abort', stopObserving); }
+          void observe();
+          try {
+            return await deps.prepareMirrors(policy, signal);
+          } finally { stopObserving(); signal.removeEventListener('abort', stopObserving); }
         }, {
           deadlineMs: MIRROR_TICK_PREP_DEADLINE_MS + MIRROR_TICK_ABORT_GRACE_MS + 30_000,
           parentSignal: hookCtx.signal,
@@ -1497,93 +1519,97 @@ export function createLiveTickHooks(options: CreateLiveTickHooksOptions = {}): L
         }
       }
 
-      // ── Cloud-PR intake (3.13) ───────────────────────────────────────────
-      // After the mirrors are current and BEFORE this tick's standing merge
-      // pass: a cloud / self-improvement PR on a current mirror becomes a
-      // pending proposal the pass judges through G0–G7 like any other, and a
-      // cloud PR the pass already superseded with its App PR is closed. Bounded
-      // in time; a failure is audited and never holds the tick.
-      if (!hookCtx.dryRun && mirrorProblem === null && readyMirrors.length > 0 && !killActiveFailClosed()) {
-        const intakeRun = deps.ingestCloudPrs(cfg, policy, readyMirrors);
-        intakeRun.catch(() => undefined);
-        try {
-          const intake = await withTimeout(intakeRun, CLOUD_INTAKE_TICK_TIMEOUT_MS);
-          if (intake === 'timeout') {
-            deps.audit({ action: 'daemon:cloud-intake', repo: null, summary: `the cloud-PR intake exceeded ${CLOUD_INTAKE_TICK_TIMEOUT_MS} ms; the tick continues without waiting`, result: 'error' });
-          } else {
-            // Per-head refusals are remembered on the task, so each is audited
-            // once; grant / mirror refusals (no head) would repeat every tick.
-            const notable = intake.outcomes.filter((o) => o.action === 'ingested' || o.action === 'superseded'
-              || (o.action === 'refused' && o.headSha !== undefined) || o.code === 'error');
-            if (notable.length > 0) {
+      const runIntakeAndDevin = async (): Promise<void> => {
+        // ── Cloud-PR intake (3.13) ───────────────────────────────────────────
+        // After the mirrors are current and BEFORE this tick's standing merge
+        // pass: a cloud / self-improvement PR on a current mirror becomes a
+        // pending proposal the pass judges through G0–G7 like any other, and a
+        // cloud PR the pass already superseded with its App PR is closed. Bounded
+        // in time; a failure is audited and never holds the tick.
+        if (!hookCtx.dryRun && mirrorProblem === null && readyMirrors.length > 0 && !killActiveFailClosed()) {
+          const intakeRun = deps.ingestCloudPrs(cfg, policy, readyMirrors);
+          intakeRun.catch(() => undefined);
+          try {
+            const intake = await withTimeout(intakeRun, CLOUD_INTAKE_TICK_TIMEOUT_MS);
+            if (intake === 'timeout') {
+              deps.audit({ action: 'daemon:cloud-intake', repo: null, summary: `the cloud-PR intake exceeded ${CLOUD_INTAKE_TICK_TIMEOUT_MS} ms; the tick continues without waiting`, result: 'error' });
+            } else {
+              // Per-head refusals are remembered on the task, so each is audited
+              // once; grant / mirror refusals (no head) would repeat every tick.
+              const notable = intake.outcomes.filter((o) => o.action === 'ingested' || o.action === 'superseded'
+                || (o.action === 'refused' && o.headSha !== undefined) || o.code === 'error');
+              if (notable.length > 0) {
+                deps.audit({
+                  action: 'daemon:cloud-intake',
+                  repo: null,
+                  summary: `cloud intake: ${intake.ingested} ingested, ${intake.superseded} superseded, ${intake.refused} refused — `
+                    + notable.slice(0, 5).map((o) => `${o.taskId} ${o.code}${o.proposalId ? ` → ${o.proposalId}` : ''}${o.appPr ? ` (#${o.appPr})` : ''}`).join('; '),
+                  result: notable.some((o) => o.code === 'error') ? 'error' : 'ok',
+                });
+              }
+            }
+          } catch (err) {
+            deps.audit({ action: 'daemon:cloud-intake', repo: null, summary: `the cloud-PR intake failed: ${describeError(err)}`, result: 'error' });
+          }
+        }
+
+        // ── Devin fleet launcher (3.15) ──────────────────────────────────────
+        // Only when Mason turned the lane on AND opted the fleet in, never under
+        // KILL, never on a dry run, one step in flight at a time. The step
+        // re-checks KILL, the live grant (its `devin` engine + producer seat),
+        // the budget mode and the ACU budget / fleet caps itself, launches at
+        // most ONE session, and ledgers every decision. Its separately authorized
+        // ACU reservations/accounting do not debit the daemon USD allowance; USD
+        // exhaustion never labels this lane free or removes its ACU gates.
+        // Bounded; a failure is audited and never holds the tick.
+        if (!hookCtx.dryRun && devinInFlight === null && cfg.devin?.enabled === true && cfg.devin?.fleet === true && !killActiveFailClosed()) {
+          const refresh = nowMs - lastDevinRefreshMs >= DEVIN_FLEET_REFRESH_INTERVAL_MS;
+          if (refresh) lastDevinRefreshMs = nowMs;
+          const devinRun = deps.launchDevinFleet({ refresh });
+          devinInFlight = devinRun.finally(() => {
+            devinInFlight = null;
+          }).catch(() => undefined);
+          try {
+            const outcome = await withTimeout(devinRun, DEVIN_FLEET_TICK_TIMEOUT_MS);
+            if (outcome === 'timeout') {
+              deps.audit({ action: 'daemon:devin-fleet', repo: null, summary: `the Devin fleet step exceeded ${DEVIN_FLEET_TICK_TIMEOUT_MS} ms; the tick continues without waiting`, result: 'error' });
+            } else if (outcome.outcome !== 'held') {
               deps.audit({
-                action: 'daemon:cloud-intake',
-                repo: null,
-                summary: `cloud intake: ${intake.ingested} ingested, ${intake.superseded} superseded, ${intake.refused} refused — `
-                  + notable.slice(0, 5).map((o) => `${o.taskId} ${o.code}${o.proposalId ? ` → ${o.proposalId}` : ''}${o.appPr ? ` (#${o.appPr})` : ''}`).join('; '),
-                result: notable.some((o) => o.code === 'error') ? 'error' : 'ok',
+                action: 'daemon:devin-fleet',
+                repo: outcome.repo,
+                summary: outcome.outcome === 'launched'
+                  ? `Devin launched ${outcome.taskId} for backlog item ${outcome.itemId}`
+                  : `Devin launch for backlog item ${outcome.itemId} did not start: ${outcome.reason}`,
+                result: outcome.outcome === 'launched' ? 'ok' : 'refused',
               });
             }
+          } catch (err) {
+            deps.audit({ action: 'daemon:devin-fleet', repo: null, summary: `the Devin fleet step failed: ${describeError(err)}`, result: 'error' });
           }
-        } catch (err) {
-          deps.audit({ action: 'daemon:cloud-intake', repo: null, summary: `the cloud-PR intake failed: ${describeError(err)}`, result: 'error' });
         }
-      }
-
-      // ── Devin fleet launcher (3.15) ──────────────────────────────────────
-      // Only when Mason turned the lane on AND opted the fleet in, never under
-      // KILL, never on a dry run, one step in flight at a time. The step
-      // re-checks KILL, the live grant (its `devin` engine + producer seat),
-      // the budget mode and the ACU budget / fleet caps itself, launches at
-      // most ONE session, and ledgers every decision. Its separately authorized
-      // ACU reservations/accounting do not debit the daemon USD allowance; USD
-      // exhaustion never labels this lane free or removes its ACU gates.
-      // Bounded; a failure is audited and never holds the tick.
-      if (!hookCtx.dryRun && devinInFlight === null && cfg.devin?.enabled === true && cfg.devin?.fleet === true && !killActiveFailClosed()) {
-        const refresh = nowMs - lastDevinRefreshMs >= DEVIN_FLEET_REFRESH_INTERVAL_MS;
-        if (refresh) lastDevinRefreshMs = nowMs;
-        const devinRun = deps.launchDevinFleet({ refresh });
-        devinInFlight = devinRun.finally(() => {
-          devinInFlight = null;
-        }).catch(() => undefined);
-        try {
-          const outcome = await withTimeout(devinRun, DEVIN_FLEET_TICK_TIMEOUT_MS);
-          if (outcome === 'timeout') {
-            deps.audit({ action: 'daemon:devin-fleet', repo: null, summary: `the Devin fleet step exceeded ${DEVIN_FLEET_TICK_TIMEOUT_MS} ms; the tick continues without waiting`, result: 'error' });
-          } else if (outcome.outcome !== 'held') {
-            deps.audit({
-              action: 'daemon:devin-fleet',
-              repo: outcome.repo,
-              summary: outcome.outcome === 'launched'
-                ? `Devin launched ${outcome.taskId} for backlog item ${outcome.itemId}`
-                : `Devin launch for backlog item ${outcome.itemId} did not start: ${outcome.reason}`,
-              result: outcome.outcome === 'launched' ? 'ok' : 'refused',
-            });
+      };
+      const runLeader = async (): Promise<void> => {
+        // ── Leader (B-U8) ────────────────────────────────────────────────────
+        // Before the directives are read: this is what applies class-B actions
+        // whose veto window elapsed and grades moves. A due memo starts in the
+        // background inside leaderTick; the tick itself is bounded here.
+        if (!hookCtx.dryRun && !hookCtx.meteredUsdExhausted && leaderInFlight === null) {
+          const leaderRun = (async () => deps.leaderTick(cfg))();
+          leaderInFlight = leaderRun.finally(() => {
+            leaderInFlight = null;
+          }).catch(() => undefined);
+          try {
+            const outcome = await withTimeout(leaderRun, leaderTimeoutMs);
+            if (outcome === 'timeout') {
+              deps.audit({ action: 'daemon:leader-tick', repo: null, summary: `the Leader tick exceeded ${leaderTimeoutMs} ms; the fleet tick continues without waiting`, result: 'error' });
+            }
+          } catch (err) {
+            // The Leader is an input to the tick, never a reason to hold it.
+            deps.audit({ action: 'daemon:leader-tick', repo: null, summary: `the Leader tick failed: ${describeError(err)}`, result: 'error' });
           }
-        } catch (err) {
-          deps.audit({ action: 'daemon:devin-fleet', repo: null, summary: `the Devin fleet step failed: ${describeError(err)}`, result: 'error' });
         }
-      }
-
-      // ── Leader (B-U8) ────────────────────────────────────────────────────
-      // Before the directives are read: this is what applies class-B actions
-      // whose veto window elapsed and grades moves. A due memo starts in the
-      // background inside leaderTick; the tick itself is bounded here.
-      if (!hookCtx.dryRun && !hookCtx.meteredUsdExhausted && leaderInFlight === null) {
-        const leaderRun = (async () => deps.leaderTick(cfg))();
-        leaderInFlight = leaderRun.finally(() => {
-          leaderInFlight = null;
-        }).catch(() => undefined);
-        try {
-          const outcome = await withTimeout(leaderRun, leaderTimeoutMs);
-          if (outcome === 'timeout') {
-            deps.audit({ action: 'daemon:leader-tick', repo: null, summary: `the Leader tick exceeded ${leaderTimeoutMs} ms; the fleet tick continues without waiting`, result: 'error' });
-          }
-        } catch (err) {
-          // The Leader is an input to the tick, never a reason to hold it.
-          deps.audit({ action: 'daemon:leader-tick', repo: null, summary: `the Leader tick failed: ${describeError(err)}`, result: 'error' });
-        }
-      }
+      };
+      await Promise.all([runIntakeAndDevin(), runLeader()]);
 
       // ── Repo identity ────────────────────────────────────────────────────
       const repoOfPath = new Map<string, string | null>();
@@ -1614,23 +1640,37 @@ export function createLiveTickHooks(options: CreateLiveTickHooksOptions = {}): L
       let entries: LedgerEntry[] = [];
       let ledgerOk = false;
       let ledgerProblem: string | null = null;
-      try {
-        const read = await deps.readLedger({ sinceAt: new Date(sinceMs).toISOString(), kinds: LEDGER_KINDS });
-        if (read.chain === 'broken') {
-          ledgerProblem = `The authority ledger chain is broken${read.brokenAtSeq !== null ? ` at #${read.brokenAtSeq}` : ''}.`;
-        } else {
-          entries = read.entries;
-          ledgerOk = true;
-        }
-      } catch (err) {
-        ledgerProblem = `The authority ledger could not be read (${describeError(err)}).`;
-      }
       let journalRows: FleetJournalRecord[] = [];
-      try {
-        journalRows = await deps.readJournalSince(sinceMs);
-      } catch {
-        journalRows = [];
-      }
+      let waitingVerify: number | null = null;
+      await Promise.all([
+        (async () => {
+          try {
+            const read = await deps.readLedger({ sinceAt: new Date(sinceMs).toISOString(), kinds: LEDGER_KINDS });
+            if (read.chain === 'broken') {
+              ledgerProblem = `The authority ledger chain is broken${read.brokenAtSeq !== null ? ` at #${read.brokenAtSeq}` : ''}.`;
+            } else {
+              entries = read.entries;
+              ledgerOk = true;
+            }
+          } catch (err) {
+            ledgerProblem = `The authority ledger could not be read (${describeError(err)}).`;
+          }
+        })(),
+        (async () => {
+          try {
+            journalRows = await deps.readJournalSince(sinceMs);
+          } catch {
+            journalRows = [];
+          }
+        })(),
+        (async () => {
+          try {
+            waitingVerify = await deps.waitingVerify(enrolled);
+          } catch {
+            waitingVerify = null;
+          }
+        })(),
+      ]);
       const routeIndex = proposalRouteIndex(journalRows);
       const outcomes: OutcomeEvent[] = ledgerOk ? outcomeEventsFromLedger(entries, (id) => routeIndex.get(id) ?? null) : [];
       let ledgerHead: { seq: number; hash: string } | null = null;
@@ -1645,12 +1685,6 @@ export function createLiveTickHooks(options: CreateLiveTickHooksOptions = {}): L
       }
 
       // ── Backpressure ─────────────────────────────────────────────────────
-      let waitingVerify: number | null = null;
-      try {
-        waitingVerify = await deps.waitingVerify(enrolled);
-      } catch {
-        waitingVerify = null;
-      }
       let bpState: BackpressureStateV1;
       try {
         bpState = deps.loadBackpressure();
@@ -1723,28 +1757,28 @@ export function createLiveTickHooks(options: CreateLiveTickHooksOptions = {}): L
       }
 
       // ── Paused repos ─────────────────────────────────────────────────────
-      const pausedReasons = new Map<string, { repo: string; reason: string }>();
-      const pause = (path: string, repo: string, reason: string): void => {
-        if (!pausedReasons.has(resolve(path))) pausedReasons.set(resolve(path), { repo, reason });
+      const pausedReasons = new Map<string, { repo: string; reason: string; kind: FleetPausedRepoKind }>();
+      const pause = (path: string, repo: string, reason: string, kind: FleetPausedRepoKind): void => {
+        if (!pausedReasons.has(resolve(path))) pausedReasons.set(resolve(path), { repo, reason, kind });
       };
-      for (const m of mirrorPaused) pause(m.path, m.repo, m.reason);
+      for (const m of mirrorPaused) pause(m.path, m.repo, m.reason, 'mirror');
       for (const path of enrolled) {
         const nwo = repoOfPath.get(resolve(path)) ?? null;
         if (nwo === null) {
-          pause(path, dirLabel(path), 'It has no GitHub origin the grant can be checked against.');
+          pause(path, dirLabel(path), 'It has no GitHub origin the grant can be checked against.', 'origin');
           continue;
         }
         if (!policyRepos.some((r) => r.toLowerCase() === nwo.toLowerCase())) {
-          pause(path, nwo, "It is not in the grant's current rollout stage.");
+          pause(path, nwo, "It is not in the grant's current rollout stage.", 'stage');
           continue;
         }
         const active = holds.filter((h) => h.repo.toLowerCase() === nwo.toLowerCase());
         if (active.length > 0) {
-          pause(path, nwo, `On ${active.map((h) => h.kind).join(' + ')}: ${active[0]!.reason}`);
+          pause(path, nwo, `On ${active.map((h) => h.kind).join(' + ')}: ${active[0]!.reason}`, 'hold');
           continue;
         }
         const bpReason = Object.entries(bp.pausedRepos).find(([repo]) => repo.toLowerCase() === nwo.toLowerCase())?.[1];
-        if (bpReason) pause(path, nwo, bpReason);
+        if (bpReason) pause(path, nwo, bpReason, 'backpressure');
       }
 
       // ── Seats, budget, lanes ─────────────────────────────────────────────
@@ -1754,28 +1788,25 @@ export function createLiveTickHooks(options: CreateLiveTickHooksOptions = {}): L
       } catch {
         snapshot = null;
       }
-      let local: LocalRuntimeReading;
-      try {
-        local = await deps.probeLocalRuntime(cfg, snapshot);
-      } catch {
-        local = { reachable: null, slots: null, contextPerSlot: null, detail: 'the local runtime probe failed' };
-      }
+      const [local, presence] = await Promise.all([
+        (async (): Promise<LocalRuntimeReading> => {
+          try { return await deps.probeLocalRuntime(cfg, snapshot); }
+          catch { return { reachable: null, slots: null, contextPerSlot: null, detail: 'the local runtime probe failed' }; }
+        })(),
+        (async (): Promise<OperatorPresence> => {
+          if (presenceCache && nowMs - presenceCache.atMs < PRESENCE_TTL_MS) return presenceCache.value;
+          let value: OperatorPresence;
+          try { value = await deps.presence(nowMs); }
+          catch { value = { present: null, reason: 'Presence could not be probed.', evidenceAt: null }; }
+          presenceCache = { atMs: nowMs, value };
+          return value;
+        })(),
+      ]);
       const experimentAtObservation = experiment;
       const capacity: SeatCapacity[] = [
         ...(snapshot?.seats ?? []).filter((s) => s.engine !== 'local'),
         localSeat(local),
       ];
-      let presence: OperatorPresence;
-      if (presenceCache && nowMs - presenceCache.atMs < PRESENCE_TTL_MS) {
-        presence = presenceCache.value;
-      } else {
-        try {
-          presence = await deps.presence(nowMs);
-        } catch {
-          presence = { present: null, reason: 'Presence could not be probed.', evidenceAt: null };
-        }
-        presenceCache = { atMs: nowMs, value: presence };
-      }
       let directives: LeaderDirectivesV1 | null = null;
       try {
         // B-U8: honour codexEnabled only while the grant lists codex, and the
@@ -1990,6 +2021,7 @@ export function createLiveTickHooks(options: CreateLiveTickHooksOptions = {}): L
       if (budget === null) {
         return finish(heldResult(holdProduction ?? 'The budget is unavailable.', enrolled), state);
       }
+      const laneAuto = await deps.laneAutoEvidence?.(cfg).catch(() => null);
       // The loop stopped waiting for this beforeTick (its deadline passed, or
       // the daemon is stopping) and already held production: a context
       // published now would be read by a tick that never asked for it.
@@ -2001,6 +2033,14 @@ export function createLiveTickHooks(options: CreateLiveTickHooksOptions = {}): L
       const routeLaneCaps = Object.fromEntries(FLEET_ENGINES.map((lane) => [
         lane, Math.max(0, lanes[lane].slots - fanoutReserve[lane]),
       ])) as Record<FleetEngine, number>;
+      // The fleet's own outcome record, pooled per seat and cached for
+      // LEARNED_SEAT_EVIDENCE_TTL_MS; {} when the ledgers have no usable
+      // evidence, which leaves the ranking exactly as the weights alone.
+      // Advisory only: a throwing dep degrades to no evidence, never a held tick.
+      let learnedSeat: LearnedSeatRouteEvidence = { learnedPenalty: {} };
+      try {
+        learnedSeat = deps.learnedSeatEvidence?.(nowMs) ?? learnedSeat;
+      } catch { /* advisory evidence never blocks a tick */ }
       ctx = {
         meteredUsdExhausted: hookCtx.meteredUsdExhausted === true,
         dispatchSources: dispatchBudgetSource && dispatchConfigSource ? createHash('sha256').update(JSON.stringify({budget:dispatchBudgetSource,directives,config:dispatchConfigSource})).digest('hex') : null,
@@ -2015,6 +2055,12 @@ export function createLiveTickHooks(options: CreateLiveTickHooksOptions = {}): L
           capacity,
           lanes,
           laneEngines: laneEngines.engines,
+          ...(laneAuto ? { laneAuto } : {}),
+          // Outcome-learning seat penalties beside the λ weights: the same
+          // pooled record the Leader seat and router gateway already rank
+          // by, so fleet dispatch stops being the one routeSeat consumer
+          // blind to it (CONTRACT-OUTCOME-LEARNING.md).
+          ...learnedSeat,
           demotions,
           // Land-first scheduling reads the same reconciled open-PR counts
           // backpressure computed for this tick (null when they could not be
@@ -2149,7 +2195,7 @@ export function createLiveTickHooks(options: CreateLiveTickHooksOptions = {}): L
           // model/context/demotion checks before asking for optional advice.
           const candidateLanes = Object.fromEntries(FLEET_ENGINES.map(lane=>[lane,{...current.lanes[lane],slots:current.routeLaneCaps[lane]}])) as Record<FleetEngine,LanePlan>;
           const execution = executionForSeat(item, legacy, seat, current.router);
-          if (!execution) continue;
+          if (!execution || execution.autoModel?.reason === 'held') continue;
           const forecast = taskForecast(item,execution.backend,execution.model ?? null,history,current.nowMs,seat.seatId,seat.accountHint);
           forecasts[seat.seatId] = forecast; hints[seat.seatId] = seat.accountHint ?? null;
           const taskBudget = budgetForItem(current,item.id,resolveSubscriptionMaxPercent(cfg));
@@ -2340,6 +2386,7 @@ export function createLiveTickHooks(options: CreateLiveTickHooksOptions = {}): L
         ...(decision.model ? { model: decision.model } : {}),
         reason: decision.reason,
         seatDecision: decision.seatDecision,
+        ...(decision.autoModel ? { autoModel: decision.autoModel } : {}),
         ...(decision.selectedAccountHint !== undefined ? {selectedAccountHint:decision.selectedAccountHint} : {}),
         hold: decision.hold,
       };
@@ -2397,6 +2444,20 @@ export function createLiveTickHooks(options: CreateLiveTickHooksOptions = {}): L
       if (selectedCodex && routed && (typeof routed.selectedAccountHint !== 'string' ||
           current.capacity.find(seat => seat.engine === 'codex' && seat.seatId === opts.seatId)?.accountHint !== routed.selectedAccountHint)) {
         return {allowed:false,reason:'The selected Codex account identity changed or is unavailable; a fresh route is required.'};
+      }
+      if (routed?.autoModel) {
+        const selected = current.capacity.filter(seat => seat.seatId === routed.seatDecision?.seatId && laneOfSeat(seat) === lane);
+        const seat = selected.length === 1 ? selected[0] : undefined;
+        if (!seat || !routed.model || (opts.seatId !== undefined && seat.seatId !== opts.seatId)
+          || !laneAutoBillingAllows(seat, current.nowMs)) {
+          return { allowed: false, reason: 'Lane auto no longer has an admitted subscription or local seat.' };
+        }
+        const offered = deps.laneAutoNativeModels
+          ? deps.laneAutoNativeModels(current.cfg, seat)
+          : current.router.laneAuto?.nativeModels(seat);
+        if (offered ? !offered.has(routed.model) : current.router.laneAuto?.nativeModels(seat) != null) {
+          return { allowed: false, reason: 'The lane auto model is no longer confirmed on this seat.' };
+        }
       }
       const taskBudget = budgetForItem(current,opts.itemId,opts.maxPercent);
       if (!current.policy.engines.includes(grantEngineOfLane(lane))) {
@@ -2498,6 +2559,7 @@ export function createLiveTickHooks(options: CreateLiveTickHooksOptions = {}): L
         proposalId: outcome.proposalId,
         spentUsd: outcome.spentUsd,
         seatDecision: cached?.seatDecision ?? null,
+        ...(cached?.autoModel ? { autoModel: cached.autoModel } : {}),
         ...(resetStatus && chosenReset && chosenSeat ? {resetSpending:{...resetStatus,accounts:{[chosenSeat]:chosenReset}}} : {}),
         hold,
         // Only a tick that knew its harness may attribute the run to one.

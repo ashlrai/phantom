@@ -2,13 +2,14 @@
  * Outcome learning: log posteriors, Thompson exploration, usage-before-reset,
  * critical jobs, and the shared desktop/CLI view.
  */
-import { readFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { cmdFleetOutcomes } from '../src/cli/fleet-outcomes.js';
 import { formatOutcomeLearning } from '../desktop/outcome-learning-view.js';
 import {
+  learnFleetOutcomes,
   learnOutcomes,
   learnedSeatPenalty,
   offersFromLearning,
@@ -21,6 +22,7 @@ import {
 import { routeSeat } from '../src/core/routing/router.js';
 import { defaultBudgetPolicy } from '../src/core/routing/policy.js';
 import type { SeatCapacity } from '../src/core/routing/headroom.js';
+import type { MergeQueueEvidence } from '../src/core/router/outcomes.js';
 
 const LOG_PATH = join(import.meta.dirname, 'fixtures/routing/outcome-events.txt');
 const LOG = readFileSync(LOG_PATH, 'utf8');
@@ -108,12 +110,12 @@ describe('outcome learning', () => {
     expect(picked.size).toBeGreaterThan(1);
   });
 
-  it('sends the job to Devin when CMP Codex cannot finish before reset', () => {
-    const learning = learnOutcomes(LOG);
-    const offers = [offer('codex-cmp', 'gpt-5.4', 5, 40), offer('devin', 'swe-2-max', 55, 7 * 24 * 60)];
+  it('sends the job to Devin when personal Codex cannot finish before reset', () => {
+    const learning = learnOutcomes(LOG.replaceAll('codex-cmp', 'codex-personal'));
+    const offers = [offer('codex-personal', 'gpt-5.4', 5, 40), offer('devin', 'swe-2-max', 55, 7 * 24 * 60)];
     const route = routeLearnedJob(learning, PROBE, offers, { nowMs: NOW, explore: false });
     expect(route).toMatchObject({ action: 'dispatch', resource: 'devin', model: 'swe-2-max', explored: false });
-    expect(route.explanation).toBe('Sent to Devin because CMP Codex resets in 40 min with 5% left.');
+    expect(route.explanation).toBe('Sent to Devin because personal Codex resets in 40 min with 5% left.');
   });
 
   it('spends the allowance that resets soon when that resource still ships', () => {
@@ -125,8 +127,8 @@ describe('outcome learning', () => {
   });
 
   it('does not make a critical job wait on an exhausted resource', () => {
-    const learning = learnOutcomes(LOG);
-    const offers = [offer('codex-cmp', 'gpt-5.4', 5, 40)];
+    const learning = learnOutcomes(LOG.replaceAll('codex-cmp', 'codex-personal'));
+    const offers = [offer('codex-personal', 'gpt-5.4', 5, 40)];
     const critical = routeLearnedJob(learning, { ...PROBE, priority: 'critical' }, offers, { nowMs: NOW, explore: false });
     const patient = routeLearnedJob(learning, PROBE, offers, { nowMs: NOW, explore: false });
     expect(critical).toMatchObject({
@@ -134,8 +136,15 @@ describe('outcome learning', () => {
       resource: null,
       explanation: 'No resource can take this critical job right now, so it is not waiting on a reset.',
     });
-    expect(patient).toMatchObject({ action: 'wait', resource: 'codex-cmp' });
-    expect(patient.explanation).toBe('Waiting until CMP Codex resets in 40 min with 5% left, because nothing else can take this job.');
+    expect(patient).toMatchObject({ action: 'wait', resource: 'codex-personal' });
+    expect(patient.explanation).toBe('Waiting until personal Codex resets in 40 min with 5% left, because nothing else can take this job.');
+  });
+
+  it('does not route or wait on a retired offer even with historical evidence', () => {
+    const learning = learnOutcomes(LOG);
+    const offers = [offer('codex-cmp', 'gpt-5.4', 80, 40)];
+    expect(routeLearnedJob(learning, PROBE, offers, { nowMs: NOW, explore: false }))
+      .toMatchObject({ action: 'nowhere', resource: null });
   });
 
   it('feeds posterior means into seat ranking without changing the default sentence', () => {
@@ -193,15 +202,744 @@ describe('outcome learning', () => {
     expect(decision.route.explanation.startsWith('Sent to ')).toBe(true);
     home = mkdtempSync(join(tmpdir(), 'outcome-offers-'));
     const offers = join(home, 'offers.json');
+    const events = join(home, 'events.jsonl');
+    writeFileSync(events, LOG.replaceAll('codex-cmp', 'codex-personal'));
     const at = Date.now();
     writeFileSync(offers, JSON.stringify([
-      { resource: 'codex-cmp', model: 'gpt-5.4', usageLeftPercent: 5, resetAt: new Date(at + 40 * 60_000).toISOString(), slots: 1 },
+      { resource: 'codex-personal', model: 'gpt-5.4', usageLeftPercent: 5, resetAt: new Date(at + 40 * 60_000).toISOString(), slots: 1 },
       { resource: 'devin', model: 'swe-2-max', usageLeftPercent: 55, resetAt: new Date(at + 7 * 24 * 60 * 60_000).toISOString(), slots: 2 },
     ]));
-    const explained = await run(['route', '--events', LOG_PATH, '--repo', 'phantom', '--type', 'code', '--priority', 'critical', '--offers', offers, '--json']);
+    const explained = await run(['route', '--events', events, '--repo', 'phantom', '--type', 'code', '--priority', 'critical', '--offers', offers, '--json']);
     expect(explained.code).toBe(0);
     const critical = JSON.parse(explained.out) as { route: { explanation: string; action: string; resource: string } };
     expect(critical.route).toMatchObject({ action: 'dispatch', resource: 'devin' });
-    expect(critical.route.explanation).toBe('Sent to Devin because CMP Codex resets in 40 min with 5% left.');
+    expect(critical.route.explanation).toBe('Sent to Devin because personal Codex resets in 40 min with 5% left.');
+  });
+
+  describe('jobs ledger outcomes', () => {
+    const LEDGER = [
+      JSON.stringify({ event: 'launch', job: 'J-1', repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T00:00:00+00:00' }),
+      JSON.stringify({ event: 'finish', job: 'J-1', lane: 'devin', tokens_total: 1200, wall_s: 600 }),
+      JSON.stringify({ event: 'launch', job: 'J-2', repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T01:00:00+00:00' }),
+      JSON.stringify({ event: 'finish', job: 'J-2', lane: 'devin', tokens_total: 800, wall_s: 300 }),
+      JSON.stringify({ event: 'launch', job: 'J-3', repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T02:00:00+00:00' }),
+      JSON.stringify({ event: 'concurrency', from: 1, to: 2, reason: 'test', zones: {} }),
+      JSON.stringify({ event: 'publish', source: 'metrics-outcomes-reconciler', jobId: 'J-1', prUrl: 'https://github.com/ashlrai/phantom/pull/1', outcome: 'MERGED', mergedAt: '2026-11-01T00:30:00+00:00', ts: '2026-11-01T00:31:00+00:00' }),
+      JSON.stringify({ event: 'publish', source: 'metrics-outcomes-reconciler', jobId: 'J-2', prUrl: 'https://github.com/ashlrai/phantom/pull/2', outcome: 'CLOSED', closedAt: '2026-11-01T02:00:00+00:00', ts: '2026-11-01T02:01:00+00:00' }),
+      JSON.stringify({ event: 'publish', source: 'metrics-outcomes-reconciler', jobId: 'J-3', prUrl: 'https://github.com/ashlrai/phantom/pull/3', outcome: 'MERGED', mergedAt: '2026-11-01T03:00:00+00:00', ts: '2026-11-01T03:01:00+00:00' }),
+      'not json at all',
+    ].join('\n');
+
+    it('folds launch, finish and reconciler rows into outcome cells', () => {
+      const view = outcomeLearningView(learnFleetOutcomes(null, LEDGER));
+      expect(view.finished).toBe(3);
+      expect(view.malformed).toBe(1);
+      const cell = view.cells.find((c) => c.resource === 'devin' && c.jobType === 'work');
+      // J-3 merged with no finish row: its usage is charged the cell mean (1000), never zeroed.
+      expect(cell).toMatchObject({
+        resource: 'devin', model: 'swe-2-max', jobType: 'work', repo: 'phantom',
+        attempts: 3, merges: 2, goodMerges: 2, censored: 0,
+      });
+      expect(cell?.meanUsage).toBeCloseTo(1000);
+      expect(cell?.meanMinutesToMerge).toBeCloseTo(45);
+    });
+
+    it('counts each recorded dead launch as a failed attempt a relaunch cannot erase', () => {
+      const ledger = [
+        JSON.stringify({ event: 'launch', job: 'J-9', repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T00:00:00+00:00' }),
+        JSON.stringify({ event: 'launch_failed', job: 'J-9', lane: 'devin', reason: 'launcher_exited', action: 'retry', attempt: 1, ts: '2026-11-01T00:05:00+00:00' }),
+        // The sweep emits launch_terminal beside every dead launch; the second
+        // row for the same attempt must not count a second failure.
+        JSON.stringify({ event: 'launch_terminal', job: 'J-9', reason: 'launcher-exited', ts: '2026-11-01T00:05:01+00:00' }),
+        // Requeued relaunch of the same job id: a fresh assign, not an overwrite.
+        JSON.stringify({ event: 'launch', job: 'J-9', repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T01:00:00+00:00' }),
+        JSON.stringify({ event: 'finish', job: 'J-9', lane: 'devin', tokens_total: 700, wall_s: 300 }),
+        JSON.stringify({ event: 'publish', source: 'metrics-outcomes-reconciler', jobId: 'J-9', prUrl: 'https://github.com/ashlrai/phantom/pull/9', outcome: 'MERGED', mergedAt: '2026-11-01T02:00:00+00:00', ts: '2026-11-01T02:01:00+00:00' }),
+        // A spawn failure never wrote a launch row: no assign to resolve, and
+        // the row is operational evidence, not malformed input.
+        JSON.stringify({ event: 'launch_terminal', job: 'J-ORPHAN', reason: 'spawn-failed', ts: '2026-11-01T03:00:00+00:00' }),
+        // A give_up verdict resolves the same way; no relaunch follows.
+        JSON.stringify({ event: 'launch', job: 'J-10', repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T04:00:00+00:00' }),
+        JSON.stringify({ event: 'launch_failed', job: 'J-10', lane: 'devin', reason: 'provider_credits', action: 'give_up', attempt: 3, ts: '2026-11-01T04:10:00+00:00' }),
+      ].join('\n');
+      const view = outcomeLearningView(learnFleetOutcomes(null, ledger));
+      expect(view.finished).toBe(3);
+      expect(view.malformed).toBe(0);
+      const cell = view.cells.find((c) => c.resource === 'devin' && c.jobType === 'work');
+      // Two attempts on J-9 (dead launch + merged relaunch) plus J-10's
+      // give_up: three attempts, one merge — the dead launches are counted,
+      // not erased by the relaunch's assign.
+      expect(cell).toMatchObject({ attempts: 3, merges: 1, goodMerges: 1, censored: 0 });
+      expect(cell?.mergeRate).toBeCloseTo(1 / 3);
+      // The cause is named too: J-9's first attempt and J-10's give_up are
+      // launch deaths; J-9's merged relaunch and the orphan row are not.
+      expect(cell).toMatchObject({ launchDeaths: 2, emptyFailures: 0 });
+      expect(cell?.launchDeathRate).toBeCloseTo(2 / 3);
+      expect(cell?.emptyFailureRate).toBe(0);
+    });
+
+    it('closes an attempt whose finish recorded an empty diff, carrying its spend', () => {
+      const ledger = [
+        // J-E1 finished with nothing publishable: the row is the attempt's own
+        // death certificate — no PR can ever carry a reconciler verdict, so
+        // the open assign resolves now instead of staying invisible.
+        JSON.stringify({ event: 'launch', job: 'J-E1', repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T00:00:00+00:00' }),
+        JSON.stringify({ event: 'finish', job: 'J-E1', lane: 'devin', tokens_total: 400, wall_s: 200, empty: true, empty_class: 'no_diff' }),
+        // J-E2 measured a real diff (empty:false): still open for the
+        // reconciler's CLOSED verdict.
+        JSON.stringify({ event: 'launch', job: 'J-E2', repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T01:00:00+00:00' }),
+        JSON.stringify({ event: 'finish', job: 'J-E2', lane: 'devin', tokens_total: 900, wall_s: 300, empty: false }),
+        JSON.stringify({ event: 'publish', source: 'metrics-outcomes-reconciler', jobId: 'J-E2', prUrl: 'https://github.com/ashlrai/phantom/pull/21', outcome: 'CLOSED', closedAt: '2026-11-01T02:00:00+00:00', ts: '2026-11-01T02:01:00+00:00' }),
+        // J-E3's finish predates the empty field (absent = unmeasured): open
+        // for the MERGED verdict.
+        JSON.stringify({ event: 'launch', job: 'J-E3', repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T03:00:00+00:00' }),
+        JSON.stringify({ event: 'finish', job: 'J-E3', lane: 'devin', tokens_total: 700, wall_s: 300 }),
+        JSON.stringify({ event: 'publish', source: 'metrics-outcomes-reconciler', jobId: 'J-E3', prUrl: 'https://github.com/ashlrai/phantom/pull/22', outcome: 'MERGED', mergedAt: '2026-11-01T04:00:00+00:00', ts: '2026-11-01T04:01:00+00:00' }),
+        // J-E4's empty finish closes attempt one; the requeued relaunch is a
+        // fresh assign whose non-empty finish merges.
+        JSON.stringify({ event: 'launch', job: 'J-E4', repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T05:00:00+00:00' }),
+        JSON.stringify({ event: 'finish', job: 'J-E4', lane: 'devin', tokens_total: 300, wall_s: 100, empty: true }),
+        JSON.stringify({ event: 'launch', job: 'J-E4', repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T06:00:00+00:00' }),
+        JSON.stringify({ event: 'finish', job: 'J-E4', lane: 'devin', tokens_total: 1100, wall_s: 400, empty: false }),
+        JSON.stringify({ event: 'publish', source: 'metrics-outcomes-reconciler', jobId: 'J-E4', prUrl: 'https://github.com/ashlrai/phantom/pull/23', outcome: 'MERGED', mergedAt: '2026-11-01T07:00:00+00:00', ts: '2026-11-01T07:01:00+00:00' }),
+        // J-E5's empty finish names no open assign (its launch fell out of
+        // the window): the usage reading records and nothing resolves.
+        JSON.stringify({ event: 'finish', job: 'J-E5', lane: 'devin', tokens_total: 200, wall_s: 90, empty: true }),
+        // J-E6's non-empty finish still carries failure fields; the diff
+        // published, so only the reconciler verdict may close it.
+        JSON.stringify({ event: 'launch', job: 'J-E6', repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T08:00:00+00:00' }),
+        JSON.stringify({ event: 'finish', job: 'J-E6', lane: 'devin', tokens_total: 500, wall_s: 250, empty: false, failure_class: 'rate_limited', pool_error: 'throttled' }),
+        JSON.stringify({ event: 'publish', source: 'metrics-outcomes-reconciler', jobId: 'J-E6', prUrl: 'https://github.com/ashlrai/phantom/pull/24', outcome: 'MERGED', mergedAt: '2026-11-01T09:00:00+00:00', ts: '2026-11-01T09:01:00+00:00' }),
+        // J-E7's diff metrics were unmeasured (empty:null): not a death
+        // certificate, so the reconciler's MERGED verdict still resolves it.
+        JSON.stringify({ event: 'launch', job: 'J-E7', repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T10:00:00+00:00' }),
+        JSON.stringify({ event: 'finish', job: 'J-E7', lane: 'devin', tokens_total: 600, wall_s: 280, empty: null }),
+        JSON.stringify({ event: 'publish', source: 'metrics-outcomes-reconciler', jobId: 'J-E7', prUrl: 'https://github.com/ashlrai/phantom/pull/25', outcome: 'MERGED', mergedAt: '2026-11-01T11:00:00+00:00', ts: '2026-11-01T11:01:00+00:00' }),
+      ].join('\n');
+      const view = outcomeLearningView(learnFleetOutcomes(null, ledger));
+      expect(view.finished).toBe(7);
+      expect(view.malformed).toBe(0);
+      const cell = view.cells.find((c) => c.resource === 'devin' && c.jobType === 'work');
+      // E1 closed-empty, E2 closed, E3 merged, E4 closed + merged, E6 merged,
+      // E7 merged: seven attempts, four merges — the empty finishes count as
+      // their own failed attempts instead of vanishing.
+      expect(cell).toMatchObject({ attempts: 7, merges: 4, goodMerges: 4, censored: 0 });
+      expect(cell?.mergeRate).toBeCloseTo(4 / 7);
+      // Every resolved attempt carried its own tokens_total: the empty
+      // finishes' spend is recorded, not imputed.
+      expect(cell?.meanUsage).toBeCloseTo(4500 / 7);
+      // Each merged attempt launched one hour before its verdict.
+      expect(cell?.meanMinutesToMerge).toBeCloseTo(60);
+      // None of these empties is infrastructure-dead evidence: E1 is a
+      // recorded no_diff no-op, E4's pre-field row re-derives unknown (no
+      // exit status), and E5's finish names no open assign.
+      expect(cell).toMatchObject({ emptyFailures: 0, launchDeaths: 0 });
+      expect(cell?.emptyFailureRate).toBe(0);
+      expect(cell?.launchDeathRate).toBe(0);
+    });
+
+    it('names infrastructure-dead empty finishes and dead launches as their own evidence', () => {
+      const ledger = [
+        // Three error-class empties in one cell — the recurring threshold
+        // the empty-failure improvement pattern reads. F1 records the
+        // class; F2 and F3 predate empty_class and re-derive it from the
+        // row's own exit_code/pool_error exactly like classify_empty.
+        JSON.stringify({ event: 'launch', job: 'J-F1', repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T00:00:00+00:00' }),
+        JSON.stringify({ event: 'finish', job: 'J-F1', lane: 'devin', tokens_total: 300, wall_s: 120, empty: true, empty_class: 'error', exit_code: 1 }),
+        JSON.stringify({ event: 'launch', job: 'J-F2', repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T01:00:00+00:00' }),
+        JSON.stringify({ event: 'finish', job: 'J-F2', lane: 'devin', tokens_total: 400, wall_s: 140, empty: true, exit_code: 1 }),
+        JSON.stringify({ event: 'launch', job: 'J-F3', repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T02:00:00+00:00' }),
+        JSON.stringify({ event: 'finish', job: 'J-F3', lane: 'devin', tokens_total: 500, wall_s: 160, empty: true, pool_error: 'rate_limited' }),
+        // The exclusions that keep healthy work out of the count: a clean
+        // exit re-derives no_diff, a recorded unknown wins over the fields
+        // beside it, and a non-empty finish never qualifies at all.
+        JSON.stringify({ event: 'launch', job: 'J-F4', repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T03:00:00+00:00' }),
+        JSON.stringify({ event: 'finish', job: 'J-F4', lane: 'devin', tokens_total: 600, wall_s: 180, empty: true, exit_code: 0 }),
+        JSON.stringify({ event: 'launch', job: 'J-F5', repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T04:00:00+00:00' }),
+        JSON.stringify({ event: 'finish', job: 'J-F5', lane: 'devin', tokens_total: 700, wall_s: 200, empty: true, empty_class: 'unknown' }),
+        JSON.stringify({ event: 'launch', job: 'J-F6', repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T05:00:00+00:00' }),
+        JSON.stringify({ event: 'finish', job: 'J-F6', lane: 'devin', tokens_total: 800, wall_s: 220, empty: false, exit_code: 0 }),
+        JSON.stringify({ event: 'publish', source: 'metrics-outcomes-reconciler', jobId: 'J-F6', prUrl: 'https://github.com/ashlrai/phantom/pull/41', outcome: 'CLOSED', closedAt: '2026-11-01T06:00:00+00:00', ts: '2026-11-01T06:01:00+00:00' }),
+        // Three dead launches in the same cell: retry and give_up rows
+        // count alike — the attempt died before producing anything.
+        JSON.stringify({ event: 'launch', job: 'J-L1', repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T07:00:00+00:00' }),
+        JSON.stringify({ event: 'launch_failed', job: 'J-L1', lane: 'devin', reason: 'spawn-failed', action: 'retry', attempt: 1, ts: '2026-11-01T07:05:00+00:00' }),
+        JSON.stringify({ event: 'launch', job: 'J-L2', repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T08:00:00+00:00' }),
+        JSON.stringify({ event: 'launch_terminal', job: 'J-L2', reason: 'launcher-exited', ts: '2026-11-01T08:05:00+00:00' }),
+        JSON.stringify({ event: 'launch', job: 'J-L3', repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T09:00:00+00:00' }),
+        JSON.stringify({ event: 'launch_failed', job: 'J-L3', lane: 'devin', reason: 'provider_credits', action: 'give_up', attempt: 2, ts: '2026-11-01T09:10:00+00:00' }),
+        // One healthy merged attempt keeps the cell from being all-dead.
+        JSON.stringify({ event: 'launch', job: 'J-L4', repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T10:00:00+00:00' }),
+        JSON.stringify({ event: 'finish', job: 'J-L4', lane: 'devin', tokens_total: 1000, wall_s: 400 }),
+        JSON.stringify({ event: 'publish', source: 'metrics-outcomes-reconciler', jobId: 'J-L4', prUrl: 'https://github.com/ashlrai/phantom/pull/42', outcome: 'MERGED', mergedAt: '2026-11-01T11:00:00+00:00', ts: '2026-11-01T11:01:00+00:00' }),
+      ].join('\n');
+      const view = outcomeLearningView(learnFleetOutcomes(null, ledger));
+      expect(view.finished).toBe(10);
+      expect(view.malformed).toBe(0);
+      const cell = view.cells.find((c) => c.resource === 'devin' && c.jobType === 'work');
+      // F1-F3 empty-error, F4-F6 clean closes, L1-L3 dead launches, L4
+      // merged: ten attempts, one merge.
+      expect(cell).toMatchObject({
+        attempts: 10, merges: 1, goodMerges: 1,
+        emptyFailures: 3, launchDeaths: 3,
+      });
+      expect(cell?.emptyFailureRate).toBeCloseTo(3 / 10);
+      expect(cell?.launchDeathRate).toBeCloseTo(3 / 10);
+      // Both named causes reach the improvement backlog; the blunt
+      // low-merge pattern still fires alongside them.
+      const patterns = view.improvementJobs
+        .filter((job) => job.resource === 'devin' && job.repo === 'phantom' && job.jobType === 'work')
+        .map((job) => job.pattern);
+      expect(patterns).toEqual(expect.arrayContaining(['empty-failure', 'launch-death', 'low-merge']));
+      const emptyJob = view.improvementJobs.find((job) => job.pattern === 'empty-failure');
+      const launchJob = view.improvementJobs.find((job) => job.pattern === 'launch-death');
+      expect(emptyJob).toMatchObject({ attempts: 10, resource: 'devin', repo: 'phantom', jobType: 'work' });
+      expect(emptyJob?.rate).toBeCloseTo(3 / 10);
+      expect(launchJob?.rate).toBeCloseTo(3 / 10);
+      expect(emptyJob?.task).toContain('3 of 10');
+      expect(launchJob?.task).toContain('3 of 10');
+    });
+
+    it('folds batch members per line and never the session id', () => {
+      // A typical session id fits ident(): before this fold it opened an
+      // attempt that could never resolve. It must now skip as infrastructure.
+      const bid = 'RQ-BATCH-PHANTOM-CONTRIB-MAC-A1B2C3D4E5F6';
+      const ledger = [
+        JSON.stringify({ event: 'batch_claim', job: 'J-A', batch: bid, repo: 'phantom', lane: 'claude', tier: 'work', area: 'core', model: 'sonnet', ts: '2026-11-01T00:00:00+00:00' }),
+        JSON.stringify({ event: 'batch_claim', job: 'J-B', batch: bid, repo: 'phantom', lane: 'claude', tier: 'work', area: 'core', model: 'sonnet', ts: '2026-11-01T00:00:00+00:00' }),
+        JSON.stringify({ event: 'launch', job: bid, repo: 'phantom', lane: 'claude', tier: 'work', model: 'sonnet', batch_size: 2, ts: '2026-11-01T00:10:00+00:00' }),
+        JSON.stringify({ event: 'finish', job: bid, lane: 'claude', tokens_total: 9000, wall_s: 3600, batch_size: 2 }),
+        // done publishes on its own and resolves on the reconciler verdict;
+        // failed requeues with no publish, so its attempt is dead.
+        JSON.stringify({ event: 'task_outcome', job: 'J-A', batch: bid, lane: 'claude', repo: 'phantom', outcome: 'done', model: 'sonnet', ts: '2026-11-01T01:10:00+00:00' }),
+        JSON.stringify({ event: 'task_outcome', job: 'J-B', batch: bid, lane: 'claude', repo: 'phantom', outcome: 'failed', model: 'sonnet', reason: 'no diff', ts: '2026-11-01T01:10:00+00:00' }),
+        JSON.stringify({ event: 'publish', source: 'metrics-outcomes-reconciler', jobId: 'J-A', prUrl: 'https://github.com/ashlrai/phantom/pull/11', outcome: 'MERGED', mergedAt: '2026-11-01T02:00:00+00:00', ts: '2026-11-01T02:01:00+00:00' }),
+        // J-B requeued and relaunched solo: a fresh attempt, not an overwrite.
+        JSON.stringify({ event: 'launch', job: 'J-B', repo: 'phantom', lane: 'claude', tier: 'work', model: 'sonnet', ts: '2026-11-01T03:00:00+00:00' }),
+        JSON.stringify({ event: 'finish', job: 'J-B', lane: 'claude', tokens_total: 1500, wall_s: 600 }),
+        JSON.stringify({ event: 'publish', source: 'metrics-outcomes-reconciler', jobId: 'J-B', prUrl: 'https://github.com/ashlrai/phantom/pull/12', outcome: 'MERGED', mergedAt: '2026-11-01T04:00:00+00:00', ts: '2026-11-01T04:01:00+00:00' }),
+      ].join('\n');
+      const view = outcomeLearningView(learnFleetOutcomes(null, ledger));
+      expect(view.finished).toBe(3);
+      expect(view.malformed).toBe(0);
+      const cell = view.cells.find((c) => c.resource === 'claude' && c.jobType === 'work');
+      // J-A merged in the batch, J-B's batch attempt died and its solo
+      // relaunch merged: three attempts, two merges. Member usage is
+      // unmeasured (no per-member finish), so the cell mean is imputed.
+      expect(cell).toMatchObject({ attempts: 3, merges: 2, goodMerges: 2, censored: 0 });
+      expect(cell?.meanUsage).toBeCloseTo(1500);
+      // J-A merged 110 min after the session launch; J-B's solo relaunch 60.
+      expect(cell?.meanMinutesToMerge).toBeCloseTo(85);
+    });
+
+    it('closes member attempts when the batch session dies, and counts nothing for a batch that never launched', () => {
+      // Past the 64-char ident bound: the session rows must skip cleanly
+      // rather than count malformed.
+      const dead = 'RQ-BATCH-PHANTOM-CONTRIB-MAC-DISPATCHD-QUEUE-BATCH-SESSIONS-2-A1B2C3D4';
+      const unborn = 'RQ-BATCH-PHANTOM-CONTRIB-MAC-C3D4E5F6A7B8';
+      const ledger = [
+        JSON.stringify({ event: 'batch_claim', job: 'J-C', batch: dead, repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T00:00:00+00:00' }),
+        JSON.stringify({ event: 'batch_claim', job: 'J-D', batch: dead, repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T00:00:00+00:00' }),
+        JSON.stringify({ event: 'launch', job: dead, repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', batch_size: 2, ts: '2026-11-01T00:10:00+00:00' }),
+        // The launcher died before the session reported: both member
+        // attempts close unmerged, like a solo dead launch.
+        JSON.stringify({ event: 'launch_terminal', job: dead, reason: 'launcher-exited', ts: '2026-11-01T00:20:00+00:00' }),
+        // J-C requeued and relaunched solo, then merged.
+        JSON.stringify({ event: 'launch', job: 'J-C', repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T01:00:00+00:00' }),
+        JSON.stringify({ event: 'finish', job: 'J-C', lane: 'devin', tokens_total: 900, wall_s: 400 }),
+        JSON.stringify({ event: 'publish', source: 'metrics-outcomes-reconciler', jobId: 'J-C', prUrl: 'https://github.com/ashlrai/phantom/pull/13', outcome: 'MERGED', mergedAt: '2026-11-01T02:00:00+00:00', ts: '2026-11-01T02:01:00+00:00' }),
+        // Claims for a bundle released before launch (spawn failure writes
+        // launch_terminal with no launch row): no attempt ever opened.
+        JSON.stringify({ event: 'batch_claim', job: 'J-E', batch: unborn, repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T03:00:00+00:00' }),
+        JSON.stringify({ event: 'launch_terminal', job: unborn, reason: 'spawn-failed', ts: '2026-11-01T03:01:00+00:00' }),
+      ].join('\n');
+      const view = outcomeLearningView(learnFleetOutcomes(null, ledger));
+      expect(view.finished).toBe(3);
+      expect(view.malformed).toBe(0);
+      const cell = view.cells.find((c) => c.resource === 'devin' && c.jobType === 'work');
+      // J-C dead-in-batch + J-C merged solo + J-D dead-in-batch = 3 attempts,
+      // 1 merge. J-E's unborn bundle contributes nothing.
+      expect(cell).toMatchObject({ attempts: 3, merges: 1, goodMerges: 1, censored: 0 });
+      expect(cell?.mergeRate).toBeCloseTo(1 / 3);
+      // The dead session's launch_terminal closes its member attempts as
+      // launch deaths; J-C's solo relaunch merge is not one.
+      expect(cell).toMatchObject({ launchDeaths: 2, emptyFailures: 0 });
+      expect(cell?.launchDeathRate).toBeCloseTo(2 / 3);
+    });
+
+    it('keeps jobs-ledger token readings out of the allowance-unit fields', () => {
+      const ledgerView = outcomeLearningView(learnFleetOutcomes(null, LEDGER));
+      const ledgerCell = ledgerView.cells.find((c) => c.resource === 'devin' && c.jobType === 'work');
+      // tokens_total is a different unit: it feeds usage/meanUsage but never
+      // the allowance fields a dispatch-unit consumer like the selector reads.
+      expect(ledgerCell).toMatchObject({ usageAllowance: 0, usageAllowanceKnown: 0 });
+      expect(ledgerCell!.usage).toBeGreaterThan(0);
+      const mixed = outcomeLearningView(learnFleetOutcomes(LOG, LEDGER));
+      const dispatchCell = mixed.cells.find((c) => c.resource === 'devin' && c.model === 'swe-2-max' && c.jobType === 'code');
+      // Every dispatch-log outcome carries a measured allowance reading, so
+      // the allowance sum equals the cell's usage sum and known equals attempts.
+      expect(dispatchCell).toMatchObject({ usageAllowanceKnown: dispatchCell!.attempts });
+      expect(dispatchCell!.usageAllowance).toBeCloseTo(dispatchCell!.usage);
+    });
+
+    it('keeps dispatch-log learning identical when the ledger is absent', () => {
+      const viaFleet = learnFleetOutcomes(LOG, null);
+      const viaPlain = learnOutcomes(LOG);
+      expect(viaFleet).toEqual(viaPlain);
+      expect(learnFleetOutcomes(null, null)).toMatchObject({ finished: 0, malformed: 0, cells: [] });
+    });
+
+    it('counts a merge recorded as reverted as a failed attempt, never a held merge', () => {
+      const ledger = [
+        JSON.stringify({ event: 'launch', job: 'J-R', repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T00:00:00+00:00' }),
+        JSON.stringify({ event: 'finish', job: 'J-R', lane: 'devin', tokens_total: 500, wall_s: 200 }),
+        JSON.stringify({ event: 'publish', source: 'metrics-outcomes-reconciler', jobId: 'J-R', prUrl: 'https://github.com/ashlrai/phantom/pull/21', outcome: 'MERGED', mergedAt: '2026-11-01T01:00:00+00:00', ts: '2026-11-01T01:01:00+00:00' }),
+        // The fleet's own revert record lands after the merge verdict.
+        JSON.stringify({ event: 'revert', job: 'J-R', lane: 'devin', ts: '2026-11-01T05:00:00+00:00' }),
+        // An explicit reverted:false is not evidence: the merge stays held.
+        JSON.stringify({ event: 'launch', job: 'J-K', repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T02:00:00+00:00' }),
+        JSON.stringify({ event: 'publish', source: 'metrics-outcomes-reconciler', jobId: 'J-K', prUrl: 'https://github.com/ashlrai/phantom/pull/22', outcome: 'MERGED', mergedAt: '2026-11-01T03:00:00+00:00', ts: '2026-11-01T03:01:00+00:00', reverted: false }),
+      ].join('\n');
+      const view = outcomeLearningView(learnFleetOutcomes(null, ledger));
+      expect(view.finished).toBe(2);
+      expect(view.malformed).toBe(0);
+      const cell = view.cells.find((c) => c.resource === 'devin' && c.jobType === 'work');
+      // J-R's merge did not hold: one failed attempt that still spent its
+      // 500 recorded tokens; J-K's held merge counts normally.
+      expect(cell).toMatchObject({ attempts: 2, merges: 1, goodMerges: 1, reverted: 1, censored: 0 });
+      expect(cell?.mergeRate).toBeCloseTo(0.5);
+      expect(cell?.meanUsage).toBeCloseTo(500);
+    });
+
+    it('keeps a merge held when the revert evidence predates the verdict', () => {
+      const ledger = [
+        // Revert evidence from an earlier merge era of the same job id.
+        JSON.stringify({ event: 'revert', job: 'J-E', lane: 'devin', ts: '2026-11-01T00:00:00+00:00' }),
+        JSON.stringify({ event: 'launch', job: 'J-E', repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T01:00:00+00:00' }),
+        // A revert recorded after the launch but before this attempt's merge
+        // verdict cannot have undone a merge that did not exist yet.
+        JSON.stringify({ event: 'revert', job: 'J-M', lane: 'devin', reverted_at: '2026-11-01T01:30:00+00:00', ts: '2026-11-01T01:31:00+00:00' }),
+        JSON.stringify({ event: 'launch', job: 'J-M', repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T01:00:00+00:00' }),
+        JSON.stringify({ event: 'publish', source: 'metrics-outcomes-reconciler', jobId: 'J-E', prUrl: 'https://github.com/ashlrai/phantom/pull/23', outcome: 'MERGED', mergedAt: '2026-11-01T02:00:00+00:00', ts: '2026-11-01T02:01:00+00:00' }),
+        JSON.stringify({ event: 'publish', source: 'metrics-outcomes-reconciler', jobId: 'J-M', prUrl: 'https://github.com/ashlrai/phantom/pull/24', outcome: 'MERGED', mergedAt: '2026-11-01T02:30:00+00:00', ts: '2026-11-01T02:31:00+00:00' }),
+      ].join('\n');
+      const view = outcomeLearningView(learnFleetOutcomes(null, ledger));
+      expect(view.finished).toBe(2);
+      const cell = view.cells.find((c) => c.resource === 'devin' && c.jobType === 'work');
+      expect(cell).toMatchObject({ attempts: 2, merges: 2, goodMerges: 2, reverted: 0 });
+    });
+
+    it('counts a relaunch merge after the revert as a fresh held merge', () => {
+      const ledger = [
+        JSON.stringify({ event: 'launch', job: 'J-2A', repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T00:00:00+00:00' }),
+        JSON.stringify({ event: 'publish', source: 'metrics-outcomes-reconciler', jobId: 'J-2A', prUrl: 'https://github.com/ashlrai/phantom/pull/25', outcome: 'MERGED', mergedAt: '2026-11-01T01:00:00+00:00', ts: '2026-11-01T01:01:00+00:00' }),
+        JSON.stringify({ event: 'revert', job: 'J-2A', lane: 'devin', ts: '2026-11-01T02:00:00+00:00' }),
+        // Recut relaunch of the same job id after the revert: a fresh attempt.
+        JSON.stringify({ event: 'launch', job: 'J-2A', repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T03:00:00+00:00' }),
+        JSON.stringify({ event: 'publish', source: 'metrics-outcomes-reconciler', jobId: 'J-2A', prUrl: 'https://github.com/ashlrai/phantom/pull/26', outcome: 'MERGED', mergedAt: '2026-11-01T04:00:00+00:00', ts: '2026-11-01T04:01:00+00:00' }),
+      ].join('\n');
+      const view = outcomeLearningView(learnFleetOutcomes(null, ledger));
+      expect(view.finished).toBe(2);
+      const cell = view.cells.find((c) => c.resource === 'devin' && c.jobType === 'work');
+      // First attempt's merge was reverted; the relaunch's merge post-dates
+      // the revert and stays held.
+      expect(cell).toMatchObject({ attempts: 2, merges: 1, goodMerges: 1, reverted: 1 });
+    });
+
+    it('closes an unresolved attempt as reverted on post-launch revert evidence, and ignores pre-launch evidence', () => {
+      const ledger = [
+        // J-O's merge verdict never reached the window, but its revert did:
+        // the attempt is a recorded failure, not missing data.
+        JSON.stringify({ event: 'launch', job: 'J-O', repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T00:00:00+00:00' }),
+        JSON.stringify({ event: 'finish', job: 'J-O', lane: 'devin', tokens_total: 300, wall_s: 100 }),
+        JSON.stringify({ event: 'revert', job: 'J-O', lane: 'devin', ts: '2026-11-01T01:00:00+00:00' }),
+        // J-P's only revert evidence predates its launch — an earlier era —
+        // so the still-open attempt is untouched.
+        JSON.stringify({ event: 'revert', job: 'J-P', lane: 'devin', ts: '2026-11-01T00:30:00+00:00' }),
+        JSON.stringify({ event: 'launch', job: 'J-P', repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T02:00:00+00:00' }),
+      ].join('\n');
+      const view = outcomeLearningView(learnFleetOutcomes(null, ledger));
+      expect(view.finished).toBe(1);
+      expect(view.malformed).toBe(0);
+      const cell = view.cells.find((c) => c.resource === 'devin' && c.jobType === 'work');
+      expect(cell).toMatchObject({ attempts: 1, merges: 0, goodMerges: 0, reverted: 1 });
+      expect(cell?.meanUsage).toBeCloseTo(300);
+    });
+
+    it('discounts a batch member merge recorded as reverted', () => {
+      const bid = 'RQ-BATCH-PHANTOM-REV-A1B2C3D4';
+      const ledger = [
+        JSON.stringify({ event: 'batch_claim', job: 'J-M1', batch: bid, repo: 'phantom', lane: 'claude', tier: 'work', model: 'sonnet', ts: '2026-11-01T00:00:00+00:00' }),
+        JSON.stringify({ event: 'launch', job: bid, repo: 'phantom', lane: 'claude', tier: 'work', model: 'sonnet', batch_size: 1, ts: '2026-11-01T00:10:00+00:00' }),
+        JSON.stringify({ event: 'task_outcome', job: 'J-M1', batch: bid, lane: 'claude', repo: 'phantom', outcome: 'done', model: 'sonnet', ts: '2026-11-01T01:00:00+00:00' }),
+        JSON.stringify({ event: 'publish', source: 'metrics-outcomes-reconciler', jobId: 'J-M1', prUrl: 'https://github.com/ashlrai/phantom/pull/27', outcome: 'MERGED', mergedAt: '2026-11-01T02:00:00+00:00', ts: '2026-11-01T02:01:00+00:00' }),
+        JSON.stringify({ event: 'revert', job: 'J-M1', lane: 'claude', ts: '2026-11-01T05:00:00+00:00' }),
+      ].join('\n');
+      const view = outcomeLearningView(learnFleetOutcomes(null, ledger));
+      expect(view.finished).toBe(1);
+      const cell = view.cells.find((c) => c.resource === 'claude' && c.jobType === 'work');
+      expect(cell).toMatchObject({ attempts: 1, merges: 0, goodMerges: 0, reverted: 1 });
+    });
+
+    it('discounts merges the standing revert-outcomes keys name through each verdict\'s own PR claim', () => {
+      const ledger = [
+        // J-S1 merged pull/41 — a git-only revert the jobs ledger never
+        // recorded; only the supplied standing keys can discount it.
+        JSON.stringify({ event: 'launch', job: 'J-S1', repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T00:00:00+00:00' }),
+        JSON.stringify({ event: 'finish', job: 'J-S1', lane: 'devin', tokens_total: 500, wall_s: 200 }),
+        JSON.stringify({ event: 'publish', source: 'metrics-outcomes-reconciler', jobId: 'J-S1', prUrl: 'https://github.com/ashlrai/phantom/pull/41', outcome: 'MERGED', mergedAt: '2026-11-01T01:00:00+00:00', ts: '2026-11-01T01:01:00+00:00' }),
+        // J-S2 merged pull/42 with no revert record: stays held.
+        JSON.stringify({ event: 'launch', job: 'J-S2', repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T02:00:00+00:00' }),
+        JSON.stringify({ event: 'publish', source: 'metrics-outcomes-reconciler', jobId: 'J-S2', prUrl: 'https://github.com/ashlrai/phantom/pull/42', outcome: 'MERGED', mergedAt: '2026-11-01T03:00:00+00:00', ts: '2026-11-01T03:01:00+00:00' }),
+        // J-S3 and J-S4 both claim pull/43: a contested claim never discounts.
+        JSON.stringify({ event: 'launch', job: 'J-S3', repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T04:00:00+00:00' }),
+        JSON.stringify({ event: 'launch', job: 'J-S4', repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T04:30:00+00:00' }),
+        JSON.stringify({ event: 'publish', source: 'metrics-outcomes-reconciler', jobId: 'J-S3', prUrl: 'https://github.com/ashlrai/phantom/pull/43', outcome: 'MERGED', mergedAt: '2026-11-01T05:00:00+00:00', ts: '2026-11-01T05:01:00+00:00' }),
+        JSON.stringify({ event: 'publish', source: 'metrics-outcomes-reconciler', jobId: 'J-S4', prUrl: 'https://github.com/ashlrai/phantom/pull/43', outcome: 'CLOSED', closedAt: '2026-11-01T05:30:00+00:00', ts: '2026-11-01T05:31:00+00:00' }),
+        // J-S5's first merge (pull/44) was reverted; its recut relaunch
+        // merged pull/45 — a different PR, so the second merge stays held.
+        JSON.stringify({ event: 'launch', job: 'J-S5', repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T06:00:00+00:00' }),
+        JSON.stringify({ event: 'publish', source: 'metrics-outcomes-reconciler', jobId: 'J-S5', prUrl: 'https://github.com/ashlrai/phantom/pull/44', outcome: 'MERGED', mergedAt: '2026-11-01T07:00:00+00:00', ts: '2026-11-01T07:01:00+00:00' }),
+        JSON.stringify({ event: 'launch', job: 'J-S5', repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T08:00:00+00:00' }),
+        JSON.stringify({ event: 'publish', source: 'metrics-outcomes-reconciler', jobId: 'J-S5', prUrl: 'https://github.com/ashlrai/phantom/pull/45', outcome: 'MERGED', mergedAt: '2026-11-01T09:00:00+00:00', ts: '2026-11-01T09:01:00+00:00' }),
+      ].join('\n');
+      const keys = new Set(['ashlrai/phantom#41', 'ashlrai/phantom#43', 'ashlrai/phantom#44']);
+      const view = outcomeLearningView(learnFleetOutcomes(null, ledger, undefined, keys));
+      expect(view.finished).toBe(6);
+      expect(view.malformed).toBe(0);
+      const cell = view.cells.find((c) => c.resource === 'devin' && c.jobType === 'work');
+      // J-S1 and J-S5's first merge did not hold; J-S2, the contested J-S3
+      // merge and J-S5's relaunch merge stay held; J-S4 closed unmerged.
+      expect(cell).toMatchObject({ attempts: 6, merges: 3, goodMerges: 3, reverted: 2, censored: 0 });
+      // Without the keys the same ledger reads every merge as held.
+      const plain = outcomeLearningView(learnFleetOutcomes(null, ledger));
+      expect(plain.cells.find((c) => c.resource === 'devin' && c.jobType === 'work'))
+        .toMatchObject({ attempts: 6, merges: 5, goodMerges: 5, reverted: 0 });
+      // An empty key set is the same as no join at all.
+      const empty = outcomeLearningView(learnFleetOutcomes(null, ledger, undefined, new Set()));
+      expect(empty.cells.find((c) => c.resource === 'devin' && c.jobType === 'work'))
+        .toMatchObject({ attempts: 6, merges: 5, reverted: 0 });
+    });
+
+    it('surfaces recurring reverted merges as a revert improvement job', () => {
+      const ledger = [
+        // Three merges the fleet's own revert evidence proved did not hold,
+        // beside three held merges: the cell's held-merge rate stays healthy
+        // (low-merge stays quiet) but the undone work is a recurring failure
+        // of its own — the pattern the revert counts existed for.
+        ...[1, 2, 3].flatMap((n) => [
+          JSON.stringify({ event: 'launch', job: `J-V${n}`, repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T00:00:00+00:00' }),
+          JSON.stringify({ event: 'publish', source: 'metrics-outcomes-reconciler', jobId: `J-V${n}`, prUrl: `https://github.com/ashlrai/phantom/pull/${n}`, outcome: 'MERGED', mergedAt: '2026-11-01T01:00:00+00:00', ts: '2026-11-01T01:01:00+00:00' }),
+          JSON.stringify({ event: 'revert', job: `J-V${n}`, lane: 'devin', ts: '2026-11-01T05:00:00+00:00' }),
+        ]),
+        ...[1, 2, 3].flatMap((n) => [
+          JSON.stringify({ event: 'launch', job: `J-H${n}`, repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T02:00:00+00:00' }),
+          JSON.stringify({ event: 'publish', source: 'metrics-outcomes-reconciler', jobId: `J-H${n}`, prUrl: `https://github.com/ashlrai/phantom/pull/${10 + n}`, outcome: 'MERGED', mergedAt: '2026-11-01T03:00:00+00:00', ts: '2026-11-01T03:01:00+00:00' }),
+        ]),
+      ].join('\n');
+      const view = outcomeLearningView(learnFleetOutcomes(null, ledger));
+      const cell = view.cells.find((c) => c.resource === 'devin' && c.jobType === 'work');
+      expect(cell).toMatchObject({ attempts: 6, merges: 3, goodMerges: 3, reverted: 3 });
+      expect(view.improvementJobs).toHaveLength(1);
+      expect(view.improvementJobs[0]).toMatchObject({
+        pattern: 'revert', resource: 'devin', model: 'swe-2-max', jobType: 'work', repo: 'phantom', attempts: 6,
+      });
+      expect(view.improvementJobs[0]!.rate).toBeCloseTo(0.5);
+      expect(view.improvementJobs[0]!.title).toContain('reverted');
+      expect(view.improvementJobs[0]!.task).toContain('did not hold');
+    });
+
+    it('counts merge-queue friction through each verdict\'s own PR claim', () => {
+      const ledger = [
+        // J-Q1 merged pull/61 — recorded conflicts plus a required-check
+        // failure: dirty AND fixup friction on a held merge.
+        JSON.stringify({ event: 'launch', job: 'J-Q1', repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T00:00:00+00:00' }),
+        JSON.stringify({ event: 'finish', job: 'J-Q1', lane: 'devin', tokens_total: 500, wall_s: 200 }),
+        JSON.stringify({ event: 'publish', source: 'metrics-outcomes-reconciler', jobId: 'J-Q1', prUrl: 'https://github.com/ashlrai/phantom/pull/61', outcome: 'MERGED', mergedAt: '2026-11-01T01:00:00+00:00', ts: '2026-11-01T01:01:00+00:00' }),
+        // J-Q2 merged pull/62 — only a non-required check failure and a
+        // plain retry request: queue friction, but neither dirty nor fixup.
+        JSON.stringify({ event: 'launch', job: 'J-Q2', repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T02:00:00+00:00' }),
+        JSON.stringify({ event: 'publish', source: 'metrics-outcomes-reconciler', jobId: 'J-Q2', prUrl: 'https://github.com/ashlrai/phantom/pull/62', outcome: 'MERGED', mergedAt: '2026-11-01T03:00:00+00:00', ts: '2026-11-01T03:01:00+00:00' }),
+        // J-Q3 and J-Q4 both claim pull/63: a contested claim never joins
+        // the PR's conflict evidence to either attempt.
+        JSON.stringify({ event: 'launch', job: 'J-Q3', repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T04:00:00+00:00' }),
+        JSON.stringify({ event: 'launch', job: 'J-Q4', repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T04:30:00+00:00' }),
+        JSON.stringify({ event: 'publish', source: 'metrics-outcomes-reconciler', jobId: 'J-Q3', prUrl: 'https://github.com/ashlrai/phantom/pull/63', outcome: 'MERGED', mergedAt: '2026-11-01T05:00:00+00:00', ts: '2026-11-01T05:01:00+00:00' }),
+        JSON.stringify({ event: 'publish', source: 'metrics-outcomes-reconciler', jobId: 'J-Q4', prUrl: 'https://github.com/ashlrai/phantom/pull/63', outcome: 'CLOSED', closedAt: '2026-11-01T05:30:00+00:00', ts: '2026-11-01T05:31:00+00:00' }),
+        // J-Q5 merged pull/64 — merge-events rows exist only for pull/65,
+        // which no verdict claims: nothing joins.
+        JSON.stringify({ event: 'launch', job: 'J-Q5', repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T06:00:00+00:00' }),
+        JSON.stringify({ event: 'publish', source: 'metrics-outcomes-reconciler', jobId: 'J-Q5', prUrl: 'https://github.com/ashlrai/phantom/pull/64', outcome: 'MERGED', mergedAt: '2026-11-01T07:00:00+00:00', ts: '2026-11-01T07:01:00+00:00' }),
+      ].join('\n');
+      const mq = (over: Partial<MergeQueueEvidence>): MergeQueueEvidence => ({
+        events: 0, blocked_reasons: [], conflicts: 0, check_failures: 0,
+        required_check_failures: 0, check_observations: 0, checks_passed: 0,
+        retries: 0, retry_failures: 0, recuts: 0, auto_merge: null, ...over,
+      });
+      const queue = new Map<string, MergeQueueEvidence>([
+        ['ashlrai/phantom#61', mq({ events: 6, conflicts: 2, recuts: 1, blocked_reasons: ['conflict'], check_failures: 2, required_check_failures: 1, check_observations: 4, retries: 1 })],
+        ['ashlrai/phantom#62', mq({ events: 3, check_failures: 1, check_observations: 2, retries: 1, checks_passed: 1 })],
+        ['ashlrai/phantom#63', mq({ events: 4, conflicts: 3, recuts: 2 })],
+        ['ashlrai/phantom#65', mq({ events: 2, conflicts: 1 })],
+      ]);
+      const view = outcomeLearningView(learnFleetOutcomes(null, ledger, undefined, undefined, queue));
+      expect(view.finished).toBe(5);
+      expect(view.malformed).toBe(0);
+      const cell = view.cells.find((c) => c.resource === 'devin' && c.jobType === 'work');
+      // Friction is additive: J-Q1's merge still counts, and only its own
+      // PR's unambiguous claim contributes dirty/fixup evidence.
+      expect(cell).toMatchObject({ attempts: 5, merges: 4, goodMerges: 4, dirty: 1, fixups: 1, censored: 0 });
+      expect(cell?.dirtyRate).toBeCloseTo(1 / 5);
+      expect(cell?.fixupRate).toBeCloseTo(1 / 5);
+      // Without the join the same ledger records no friction at all.
+      const plain = outcomeLearningView(learnFleetOutcomes(null, ledger));
+      expect(plain.cells.find((c) => c.resource === 'devin' && c.jobType === 'work'))
+        .toMatchObject({ attempts: 5, merges: 4, dirty: 0, fixups: 0 });
+      const empty = outcomeLearningView(learnFleetOutcomes(null, ledger, undefined, undefined, new Map()));
+      expect(empty.cells.find((c) => c.resource === 'devin' && c.jobType === 'work'))
+        .toMatchObject({ attempts: 5, dirty: 0, fixups: 0 });
+    });
+
+    it('surfaces recurring merge-queue friction as dirty and fixup improvement jobs', () => {
+      const ledger = [
+        JSON.stringify({ event: 'launch', job: 'J-R1', repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T00:00:00+00:00' }),
+        JSON.stringify({ event: 'publish', source: 'metrics-outcomes-reconciler', jobId: 'J-R1', prUrl: 'https://github.com/ashlrai/phantom/pull/71', outcome: 'MERGED', mergedAt: '2026-11-01T01:00:00+00:00', ts: '2026-11-01T01:01:00+00:00' }),
+        JSON.stringify({ event: 'launch', job: 'J-R2', repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T02:00:00+00:00' }),
+        JSON.stringify({ event: 'publish', source: 'metrics-outcomes-reconciler', jobId: 'J-R2', prUrl: 'https://github.com/ashlrai/phantom/pull/72', outcome: 'MERGED', mergedAt: '2026-11-01T03:00:00+00:00', ts: '2026-11-01T03:01:00+00:00' }),
+        JSON.stringify({ event: 'launch', job: 'J-R3', repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T04:00:00+00:00' }),
+        JSON.stringify({ event: 'publish', source: 'metrics-outcomes-reconciler', jobId: 'J-R3', prUrl: 'https://github.com/ashlrai/phantom/pull/73', outcome: 'MERGED', mergedAt: '2026-11-01T05:00:00+00:00', ts: '2026-11-01T05:01:00+00:00' }),
+      ].join('\n');
+      const mq = (over: Partial<MergeQueueEvidence>): MergeQueueEvidence => ({
+        events: 0, blocked_reasons: [], conflicts: 0, check_failures: 0,
+        required_check_failures: 0, check_observations: 0, checks_passed: 0,
+        retries: 0, retry_failures: 0, recuts: 0, auto_merge: null, ...over,
+      });
+      // Every merged PR recorded a conflict and a required-check failure:
+      // three dirty and three fixup attempts in one cell — the recurring
+      // threshold the improvement patterns read.
+      const queue = new Map<string, MergeQueueEvidence>([
+        ['ashlrai/phantom#71', mq({ events: 5, conflicts: 1, recuts: 1, required_check_failures: 1, check_failures: 1, check_observations: 3 })],
+        ['ashlrai/phantom#72', mq({ events: 5, conflicts: 2, blocked_reasons: ['conflict'], required_check_failures: 2, check_failures: 2, check_observations: 4, retry_failures: 1 })],
+        ['ashlrai/phantom#73', mq({ events: 4, conflicts: 1, required_check_failures: 1, check_failures: 1, check_observations: 2 })],
+      ]);
+      const view = outcomeLearningView(learnFleetOutcomes(null, ledger, undefined, undefined, queue));
+      const cell = view.cells.find((c) => c.resource === 'devin' && c.jobType === 'work');
+      expect(cell).toMatchObject({ attempts: 3, merges: 3, goodMerges: 3, dirty: 3, fixups: 3 });
+      expect(cell?.dirtyRate).toBe(1);
+      expect(cell?.fixupRate).toBe(1);
+      const patterns = view.improvementJobs.filter((job) => job.resource === 'devin').map((job) => job.pattern);
+      expect(patterns).toEqual(expect.arrayContaining(['dirty', 'fixup']));
+      // The merges still count: friction feeds improvement jobs, never the
+      // merge-rate posterior routing samples.
+      expect(cell?.mergeRate).toBe(1);
+      expect(cell?.goodMergeRate).toBe(1);
+    });
+
+    it('folds merge-events ledger rows into the view through --merge-events', async () => {
+      home = mkdtempSync(join(tmpdir(), 'outcome-mergeq-'));
+      const ledgerPath = join(home, 'jobs.jsonl');
+      writeFileSync(ledgerPath, [
+        JSON.stringify({ event: 'launch', job: 'J-M1', repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T00:00:00+00:00' }),
+        JSON.stringify({ event: 'publish', source: 'metrics-outcomes-reconciler', jobId: 'J-M1', prUrl: 'https://github.com/ashlrai/phantom/pull/81', outcome: 'MERGED', mergedAt: '2026-11-01T01:00:00+00:00', ts: '2026-11-01T01:01:00+00:00' }),
+      ].join('\n'));
+      const mergePath = join(home, 'merge-events.jsonl');
+      writeFileSync(mergePath, [
+        JSON.stringify({ repo: 'ashlrai/phantom', pr: 81, type: 'conflict', at: '2026-11-01T00:20:00+00:00' }),
+        JSON.stringify({ repo: 'ashlrai/phantom', pr: 81, type: 'check_observed', conclusion: 'failure', required: true, at: '2026-11-01T00:25:00+00:00' }),
+        // A row outside the closed vocabulary never folds into evidence.
+        JSON.stringify({ repo: 'ashlrai/phantom', pr: 81, type: 'noise', at: '2026-11-01T00:26:00+00:00' }),
+      ].join('\n'));
+      const res = await run(['--ledger', ledgerPath, '--merge-events', mergePath, '--json']);
+      expect(res.code).toBe(0);
+      const view = JSON.parse(res.out) as { cells: Array<{ resource?: string; dirty?: number; fixups?: number; merges?: number }> };
+      expect(view.cells).toHaveLength(1);
+      expect(view.cells[0]).toMatchObject({ resource: 'devin', merges: 1, dirty: 1, fixups: 1 });
+    });
+
+    it('marks recorded red-master culprits as breakage through each verdict\'s own PR claim', () => {
+      const ledger = [
+        // J-B1 merged pull/91 — a recorded culprit: breakage on a held merge.
+        JSON.stringify({ event: 'launch', job: 'J-B1', repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T00:00:00+00:00' }),
+        JSON.stringify({ event: 'finish', job: 'J-B1', lane: 'devin', tokens_total: 500, wall_s: 200 }),
+        JSON.stringify({ event: 'publish', source: 'metrics-outcomes-reconciler', jobId: 'J-B1', prUrl: 'https://github.com/ashlrai/phantom/pull/91', outcome: 'MERGED', mergedAt: '2026-11-01T01:00:00+00:00', ts: '2026-11-01T01:01:00+00:00' }),
+        // J-B2 merged pull/92 — no culprit record: a clean good merge.
+        JSON.stringify({ event: 'launch', job: 'J-B2', repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T02:00:00+00:00' }),
+        JSON.stringify({ event: 'publish', source: 'metrics-outcomes-reconciler', jobId: 'J-B2', prUrl: 'https://github.com/ashlrai/phantom/pull/92', outcome: 'MERGED', mergedAt: '2026-11-01T03:00:00+00:00', ts: '2026-11-01T03:01:00+00:00' }),
+        // J-B3 and J-B4 both claim pull/93 — a contested claim never marks
+        // either attempt, even though the PR is a recorded culprit.
+        JSON.stringify({ event: 'launch', job: 'J-B3', repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T04:00:00+00:00' }),
+        JSON.stringify({ event: 'launch', job: 'J-B4', repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T04:30:00+00:00' }),
+        JSON.stringify({ event: 'publish', source: 'metrics-outcomes-reconciler', jobId: 'J-B3', prUrl: 'https://github.com/ashlrai/phantom/pull/93', outcome: 'MERGED', mergedAt: '2026-11-01T05:00:00+00:00', ts: '2026-11-01T05:01:00+00:00' }),
+        JSON.stringify({ event: 'publish', source: 'metrics-outcomes-reconciler', jobId: 'J-B4', prUrl: 'https://github.com/ashlrai/phantom/pull/93', outcome: 'CLOSED', closedAt: '2026-11-01T05:30:00+00:00', ts: '2026-11-01T05:31:00+00:00' }),
+        // J-B5 closed pull/94 unmerged — a culprit key on a CLOSED verdict
+        // never counts a breakage: breakage is a property of a merge.
+        JSON.stringify({ event: 'launch', job: 'J-B5', repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T06:00:00+00:00' }),
+        JSON.stringify({ event: 'publish', source: 'metrics-outcomes-reconciler', jobId: 'J-B5', prUrl: 'https://github.com/ashlrai/phantom/pull/94', outcome: 'CLOSED', closedAt: '2026-11-01T06:30:00+00:00', ts: '2026-11-01T06:31:00+00:00' }),
+        // J-B6 merged pull/95 under the pre-rename hub label — the same
+        // repository, so its culprit key marks it too.
+        JSON.stringify({ event: 'launch', job: 'J-B6', repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T07:00:00+00:00' }),
+        JSON.stringify({ event: 'publish', source: 'metrics-outcomes-reconciler', jobId: 'J-B6', prUrl: 'https://github.com/ashlrai/ashlr-hub/pull/95', outcome: 'MERGED', mergedAt: '2026-11-01T08:00:00+00:00', ts: '2026-11-01T08:01:00+00:00' }),
+      ].join('\n');
+      const keys = new Set(['ashlrai/phantom#91', 'ashlrai/phantom#93', 'ashlrai/phantom#94', 'ashlrai/ashlr-hub#95']);
+      const view = outcomeLearningView(learnFleetOutcomes(null, ledger, undefined, undefined, undefined, keys));
+      expect(view.finished).toBe(6);
+      expect(view.malformed).toBe(0);
+      const cell = view.cells.find((c) => c.resource === 'devin' && c.jobType === 'work');
+      // J-B1 and J-B6 broke main on held merges; J-B2 and the contested
+      // J-B3 merge stay good; J-B4 and J-B5 closed unmerged.
+      expect(cell).toMatchObject({ attempts: 6, merges: 4, goodMerges: 2, breakages: 2, censored: 0 });
+      expect(cell?.breakageRate).toBeCloseTo(2 / 6);
+      // Without the keys the same ledger reads every merge as clean.
+      const plain = outcomeLearningView(learnFleetOutcomes(null, ledger));
+      expect(plain.cells.find((c) => c.resource === 'devin' && c.jobType === 'work'))
+        .toMatchObject({ attempts: 6, merges: 4, goodMerges: 4, breakages: 0 });
+      // An empty key set is the same as no join at all.
+      const empty = outcomeLearningView(learnFleetOutcomes(null, ledger, undefined, undefined, undefined, new Set()));
+      expect(empty.cells.find((c) => c.resource === 'devin' && c.jobType === 'work'))
+        .toMatchObject({ attempts: 6, merges: 4, goodMerges: 4, breakages: 0 });
+    });
+
+    it('surfaces recurring red-master breakage as a breakage improvement job', () => {
+      const ledger = [
+        // Three merges the red-master journal recorded as culprits beside
+        // three clean merges: every attempt still reads merged, so only the
+        // breakage evidence can name the recurring failure.
+        ...[1, 2, 3].flatMap((n) => [
+          JSON.stringify({ event: 'launch', job: `J-C${n}`, repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T00:00:00+00:00' }),
+          JSON.stringify({ event: 'publish', source: 'metrics-outcomes-reconciler', jobId: `J-C${n}`, prUrl: `https://github.com/ashlrai/phantom/pull/${n}`, outcome: 'MERGED', mergedAt: '2026-11-01T01:00:00+00:00', ts: '2026-11-01T01:01:00+00:00' }),
+        ]),
+        ...[1, 2, 3].flatMap((n) => [
+          JSON.stringify({ event: 'launch', job: `J-D${n}`, repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T02:00:00+00:00' }),
+          JSON.stringify({ event: 'publish', source: 'metrics-outcomes-reconciler', jobId: `J-D${n}`, prUrl: `https://github.com/ashlrai/phantom/pull/${10 + n}`, outcome: 'MERGED', mergedAt: '2026-11-01T03:00:00+00:00', ts: '2026-11-01T03:01:00+00:00' }),
+        ]),
+      ].join('\n');
+      const keys = new Set(['ashlrai/phantom#1', 'ashlrai/phantom#2', 'ashlrai/phantom#3']);
+      const view = outcomeLearningView(learnFleetOutcomes(null, ledger, undefined, undefined, undefined, keys));
+      const cell = view.cells.find((c) => c.resource === 'devin' && c.jobType === 'work');
+      expect(cell).toMatchObject({ attempts: 6, merges: 6, goodMerges: 3, breakages: 3 });
+      const job = view.improvementJobs.find((j) => j.pattern === 'breakage');
+      expect(job).toMatchObject({
+        pattern: 'breakage', resource: 'devin', model: 'swe-2-max', jobType: 'work', repo: 'phantom', attempts: 6,
+      });
+      expect(job?.rate).toBeCloseTo(0.5);
+      expect(job?.title).toContain('breakage');
+      expect(job?.task).toContain('broke main');
+    });
+
+    it('folds red-master culprit rows into the view through --red-master', async () => {
+      home = mkdtempSync(join(tmpdir(), 'outcome-redmaster-'));
+      const ledgerPath = join(home, 'jobs.jsonl');
+      writeFileSync(ledgerPath, [
+        JSON.stringify({ event: 'launch', job: 'J-RM1', repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T00:00:00+00:00' }),
+        JSON.stringify({ event: 'publish', source: 'metrics-outcomes-reconciler', jobId: 'J-RM1', prUrl: 'https://github.com/ashlrai/phantom/pull/91', outcome: 'MERGED', mergedAt: '2026-11-01T01:00:00+00:00', ts: '2026-11-01T01:01:00+00:00' }),
+      ].join('\n'));
+      const redPath = join(home, 'red-master.jsonl');
+      // One contract row through the writer's own shape: detected, culprit
+      // attributed, fixed forward — the case the reverted join cannot see.
+      writeFileSync(redPath, [
+        JSON.stringify({
+          detected_et: '2026-11-01 02:00:00 EST', culprit_sha: 'a'.repeat(40), culprit_pr: 91,
+          fix_pr: 95, fixed_et: '2026-11-01 04:00:00 EST', minutes_to_fix: 120,
+        }),
+        // An unattributed incident contributes nothing.
+        JSON.stringify({
+          detected_et: '2026-11-01 05:00:00 EST', culprit_sha: null, culprit_pr: null,
+          fix_pr: null, fixed_et: null, minutes_to_fix: null,
+        }),
+      ].join('\n') + '\n');
+      const res = await run(['--ledger', ledgerPath, '--red-master', redPath, '--json']);
+      expect(res.code).toBe(0);
+      const view = JSON.parse(res.out) as { cells: Array<{ resource?: string; merges?: number; goodMerges?: number; breakages?: number; breakageRate?: number }> };
+      expect(view.cells).toHaveLength(1);
+      expect(view.cells[0]).toMatchObject({ resource: 'devin', merges: 1, goodMerges: 0, breakages: 1 });
+      expect(view.cells[0]!.breakageRate).toBeCloseTo(1);
+    });
+
+    it('skips node-pool producer rows instead of counting them malformed or minting attempts', () => {
+      const ledger = [
+        // fleet.session-pool.v1 lifecycle rows: `job` is the per-attempt id
+        // (`<sessionId>:<n>`) and `jobId` the logical ready:* queue id —
+        // neither is a dispatchd assign, so none of these rows may count
+        // malformed or open an attempt. A `launch` row carries the
+        // dispatchd event name but none of the assign fields.
+        JSON.stringify({ schema: 'fleet.session-pool.v1', ts: '2026-11-01T00:00:00+00:00', sessionId: 'sess-a', event: 'session_start', context: 0 }),
+        JSON.stringify({ schema: 'fleet.session-pool.v1', ts: '2026-11-01T00:00:01+00:00', sessionId: 'sess-a', event: 'launch', context: 0, job: 'sess-a:1', jobId: 'ready:RQ-NODE-1:1' }),
+        JSON.stringify({ schema: 'fleet.session-pool.v1', ts: '2026-11-01T00:05:00+00:00', sessionId: 'sess-a', event: 'finish', context: 0, job: 'sess-a:1', jobId: 'ready:RQ-NODE-1:1', outcome: 'completed' }),
+        JSON.stringify({ schema: 'fleet.session-pool.v1', ts: '2026-11-01T00:05:01+00:00', sessionId: 'sess-a', event: 'session_rotate', context: 1, job: 'sess-a:1', jobId: 'ready:RQ-NODE-1:1' }),
+        JSON.stringify({ schema: 'fleet.session-pool.v1', ts: '2026-11-01T00:05:02+00:00', sessionId: 'sess-a', event: 'launch', context: 1, job: 'sess-a:2', jobId: 'ready:RQ-NODE-2:1' }),
+        JSON.stringify({ schema: 'fleet.session-pool.v1', ts: '2026-11-01T00:09:00+00:00', sessionId: 'sess-a', event: 'finish', context: 1, job: 'sess-a:2', jobId: 'ready:RQ-NODE-2:1', outcome: 'lease-expiry' }),
+        JSON.stringify({ schema: 'fleet.session-pool.v1', ts: '2026-11-01T00:09:01+00:00', sessionId: 'sess-a', event: 'session_stop', context: 1 }),
+        // phm-node-runner.v1 finish receipts: the runner's closed verdict
+        // vocabulary, `job` the per-claim id (`<jobId>:<token>`). Execution
+        // evidence the cell fold cannot use — no repo/lane/model/tier — and
+        // must neither count malformed nor key usage on the claim id.
+        JSON.stringify({ schema: 'phm-node-runner.v1', ts: '2026-11-01T00:10:00+00:00', event: 'finish', job: 'ready:RQ-NODE-1:1:4', jobId: 'ready:RQ-NODE-1:1', node: 'muse', pack: 'shell-check', token: 4, leaderToken: 3, outcome: 'succeeded', outputBytes: 4242 }),
+        JSON.stringify({ schema: 'phm-node-runner.v1', ts: '2026-11-01T00:11:00+00:00', event: 'finish', job: 'ready:RQ-NODE-2:1:7', jobId: 'ready:RQ-NODE-2:1', node: 'mini', pack: 'omlx-chat', token: 7, leaderToken: 3, outcome: 'failed' }),
+        JSON.stringify({ schema: 'phm-node-runner.v1', ts: '2026-11-01T00:12:00+00:00', event: 'finish', job: 'ready:RQ-NODE-3:1:2', jobId: 'ready:RQ-NODE-3:1', node: 'studio', pack: 'codex-file', token: 2, leaderToken: 5, outcome: 'fenced' }),
+        // A real dispatchd attempt still folds beside them.
+        JSON.stringify({ event: 'launch', job: 'J-N', repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T01:00:00+00:00' }),
+        JSON.stringify({ event: 'finish', job: 'J-N', lane: 'devin', tokens_total: 700, wall_s: 300 }),
+        JSON.stringify({ event: 'publish', source: 'metrics-outcomes-reconciler', jobId: 'J-N', prUrl: 'https://github.com/ashlrai/phantom/pull/31', outcome: 'MERGED', mergedAt: '2026-11-01T02:00:00+00:00', ts: '2026-11-01T02:01:00+00:00' }),
+      ].join('\n');
+      const view = outcomeLearningView(learnFleetOutcomes(null, ledger));
+      expect(view.finished).toBe(1);
+      expect(view.malformed).toBe(0);
+      expect(view.cells).toHaveLength(1);
+      expect(view.cells[0]).toMatchObject({ resource: 'devin', jobType: 'work', attempts: 1, merges: 1, goodMerges: 1 });
+    });
+
+    it('serves the ledger view through --ledger and the default runs path', async () => {
+      home = mkdtempSync(join(tmpdir(), 'outcome-ledger-'));
+      const ledgerPath = join(home, 'jobs.jsonl');
+      writeFileSync(ledgerPath, LEDGER);
+      const flagged = await run(['--ledger', ledgerPath, '--json']);
+      expect(flagged.code).toBe(0);
+      expect(JSON.parse(flagged.out)).toMatchObject({ schema: 'routing.outcome-learning.v1', finished: 3 });
+      // Default path: <runs>/metrics/jobs.jsonl, runs dir pinned for determinism.
+      const runsDir = join(home, 'runs');
+      const priorRunsDir = process.env['ASHLR_RUNS_DIR'];
+      process.env['ASHLR_RUNS_DIR'] = runsDir;
+      try {
+        mkdirSync(join(runsDir, 'metrics'), { recursive: true });
+        writeFileSync(join(runsDir, 'metrics', 'jobs.jsonl'), LEDGER);
+        const def = await run(['--json']);
+        expect(def.code).toBe(0);
+        expect(JSON.parse(def.out)).toMatchObject({ finished: 3 });
+      } finally {
+        if (priorRunsDir === undefined) delete process.env['ASHLR_RUNS_DIR'];
+        else process.env['ASHLR_RUNS_DIR'] = priorRunsDir;
+      }
+    });
+
+    it('reads standing revert keys from the improve ledger through the CLI', async () => {
+      home = mkdtempSync(join(tmpdir(), 'outcome-revert-'));
+      const ledgerPath = join(home, 'jobs.jsonl');
+      writeFileSync(ledgerPath, [
+        JSON.stringify({ event: 'launch', job: 'J-W1', repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T00:00:00+00:00' }),
+        JSON.stringify({ event: 'publish', source: 'metrics-outcomes-reconciler', jobId: 'J-W1', prUrl: 'https://github.com/ashlrai/phantom/pull/51', outcome: 'MERGED', mergedAt: '2026-11-01T01:00:00+00:00', ts: '2026-11-01T01:01:00+00:00' }),
+      ].join('\n'));
+      const ashlr = process.env['ASHLR_HOME'];
+      expect(ashlr).toBeTruthy();
+      mkdirSync(join(ashlr!, 'improve'), { recursive: true });
+      const revertLedger = join(ashlr!, 'improve', 'revert-outcomes.jsonl');
+      writeFileSync(revertLedger, `${JSON.stringify({
+        v: 1, at: '2026-11-02T00:00:00.000Z',
+        record: {
+          repository: 'ashlrai/phantom', number: 51, pr: 'ashlrai/phantom#51',
+          mergeSha: 'a'.repeat(40), mergedAt: '2026-11-01T01:00:00+00:00',
+          revertedBy: 'b'.repeat(40), revertedAt: '2026-11-01T05:00:00+00:00',
+          revertLatencyMs: 14_400_000, relandedBy: null,
+        },
+      })}\n`);
+      try {
+        const res = await run(['--ledger', ledgerPath, '--json']);
+        expect(res.code).toBe(0);
+        const view = JSON.parse(res.out) as { cells: Array<{ attempts?: number; merges?: number; reverted?: number }> };
+        expect(view.cells).toHaveLength(1);
+        expect(view.cells[0]).toMatchObject({ attempts: 1, merges: 0, reverted: 1 });
+      } finally {
+        rmSync(revertLedger, { force: true });
+      }
+    });
   });
 });

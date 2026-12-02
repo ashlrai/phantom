@@ -4,7 +4,7 @@ import { FLEET_SUBCOMMAND_LOADERS } from './fleet-subcommand-registry.js';
 
 const USAGE = 'Usage: ashlr fleet verbs [--json] [--grep <word>]';
 
-function readVerbSource(verb: string): string | null {
+export function readVerbSource(verb: string): string | null {
   if (!/^[a-z][a-z0-9]*(-[a-z0-9]+)*$/.test(verb)) return null;
   for (const ext of ['js', 'ts']) {
     try { return readFileSync(new URL(`./fleet-${verb}.${ext}`, import.meta.url), 'utf8'); }
@@ -14,6 +14,9 @@ function readVerbSource(verb: string): string | null {
 }
 
 export async function cmdFleetVerbs(args: string[], deps: { verbs?: string[]; readSource?: (verb: string) => string | null } = {}): Promise<number> {
+  // --help/-h anywhere prints usage on stdout and exits 0, the same contract
+  // the other fleet verbs keep; it never reaches the flag parser's exit 2.
+  if (args.includes('--help') || args.includes('-h')) { console.log(USAGE); return 0; }
   let json = false;
   let grep: string | undefined;
   for (let i = 0; i < args.length; i++) {

@@ -44,7 +44,9 @@ import { lstat, open, readdir } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { scrubSecrets } from '../util/scrub.js';
+import { parsePublishResult } from './job-state.js';
 import { listLiveWorkers, type ListLiveWorkersOptions } from './runs-live-workers.js';
+import { ledgerAtMs, ledgerEventName, ledgerJobId, ledgerPrUrl } from './empty-cause.js';
 
 // ---------------------------------------------------------------------------
 // Public types — the fleet.sessions.v1 wire shape.
@@ -104,6 +106,14 @@ export interface FleetSessionV1 {
   /** Finished sessions only: publish/exit outcome. */
   outcome: FleetSessionOutcome | null;
   prUrl: string | null;
+  /** Newest write to the worker's own `<job>.log` (lstat mtime): when the
+   *  agent last printed anything. Null when no regular log file was found.
+   *  Optional only because older servers do not send it. */
+  lastOutputAt?: string | null;
+  /** True when the job's publish record has a RESULT line: the work is done even
+   *  if no exit code or finish marker reached this host (cloud jobs). Optional
+   *  only because older servers do not send it. */
+  published?: boolean;
 }
 
 export interface FleetSessionsDispatcherV1 {
@@ -425,6 +435,7 @@ export interface JobMetricFacts {
   launchTsMs: number | null;
   launchModel: string | null;
   finishTsMs: number | null;
+  retiredFinish?: { repo: string | null; tier: string | null };
   tokensTotal: number | null;
   wallSeconds: number | null;
   diffLines: number | null;
@@ -441,13 +452,6 @@ const emptyFacts = (): JobMetricFacts => ({
   wallSeconds: null, diffLines: null, exitCode: null, empty: null,
   enqueueTsMs: null, claimTsMs: null, publishTsMs: null, prUrl: null,
 });
-
-function parseMetricTs(value: unknown): number | null {
-  if (typeof value !== 'string') return null;
-  // dispatchd writes local time `%Y-%m-%dT%H:%M:%S%z`; Date.parse handles it.
-  const ms = Date.parse(value);
-  return Number.isFinite(ms) ? ms : null;
-}
 
 const nonNegInt = (v: unknown): number | null =>
   typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 ? v : null;
@@ -467,15 +471,15 @@ export function parseSessionMetrics(text: string): { facts: Map<string, JobMetri
       if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) { malformed++; continue; }
       row = parsed as Record<string, unknown>;
     } catch { malformed++; continue; }
-    const job = row.job;
+    const job = ledgerJobId(row);
     // Jobless ledger events (concurrency, pool, …) carry no session facts —
     // they are skipped silently, not counted malformed.
-    if (typeof job !== 'string') continue;
+    if (job === null) continue;
     if (!JOB_ID.test(job)) { malformed++; continue; }
-    const ts = parseMetricTs(row.ts);
+    const ts = ledgerAtMs(row);
     const f = facts.get(job) ?? emptyFacts();
     facts.set(job, f);
-    switch (row.event) {
+    switch (ledgerEventName(row)) {
       case 'enqueue':
         if (ts !== null) f.enqueueTsMs = ts;
         break;
@@ -488,7 +492,13 @@ export function parseSessionMetrics(text: string): { facts: Map<string, JobMetri
         break;
       }
       case 'finish': {
-        if (ts !== null) f.finishTsMs = ts;
+        if (ts !== null) {
+          f.finishTsMs = ts;
+          f.retiredFinish = row.lane === 'codex-cmp' ? {
+            repo: typeof row.repo === 'string' && REPO_ID.test(row.repo) ? cleanField(row.repo) : null,
+            tier: typeof row.tier === 'string' && TIERS.has(row.tier) ? row.tier : null,
+          } : undefined;
+        }
         f.tokensTotal = nonNegInt(row.tokens_total);
         f.wallSeconds = typeof row.wall_s === 'number' && Number.isFinite(row.wall_s) && row.wall_s >= 0
           ? Math.floor(row.wall_s) : null;
@@ -499,7 +509,8 @@ export function parseSessionMetrics(text: string): { facts: Map<string, JobMetri
       }
       case 'publish': {
         if (ts !== null) f.publishTsMs = ts;
-        const url = typeof row.url === 'string' && PR_URL.test(row.url) && scrubSecrets(row.url) === row.url ? row.url : null;
+        const raw = ledgerPrUrl(row);
+        const url = raw !== null && PR_URL.test(raw) && scrubSecrets(raw) === raw ? raw : null;
         if (url) f.prUrl = url;
         break;
       }
@@ -530,7 +541,7 @@ function emptySession(job: string): FleetSessionV1 {
     pid: null, live: 'no', exitCode: null, timedOut: false,
     enqueuedAt: null, claimedAt: null, launchedAt: null, startedAt: null, finishedAt: null,
     elapsedSeconds: null, durationSeconds: null, queueWaitSeconds: null,
-    tokensTotal: null, wallSeconds: null, diffLines: null, outcome: null, prUrl: null,
+    tokensTotal: null, wallSeconds: null, diffLines: null, outcome: null, prUrl: null, lastOutputAt: null,
   };
 }
 
@@ -799,6 +810,7 @@ export async function getFleetSessions(options: FleetSessionsOptions = {}): Prom
     const metaProbe = await probe(join(root, `${draft.job}.base.meta`));
 
     session.model = attemptLaunch?.launchModel ?? null;
+    session.lastOutputAt = logProbe.kind === 'file' && logProbe.mtimeMs !== null ? iso(logProbe.mtimeMs) : null;
     session.exitCode = m!.rc ?? attemptFinish?.exitCode ?? null;
 
     // Timestamps: marker content first (exact epochs), file mtimes next,
@@ -820,7 +832,11 @@ export async function getFleetSessions(options: FleetSessionsOptions = {}): Prom
     const publishText = publishProbe.kind === 'file'
       ? (await readSlice(join(root, `${draft.job}.publish`), PUBLISH_TAIL))?.text ?? null
       : null;
-    const finished = finFresh || attemptFinish !== null
+    // A RESULT PR/EMPTY publish record written for this attempt means done, with or
+    // without an exit code, worktree or local log (Devin cloud jobs have none).
+    const publishedResult = publishText !== null && publishProbe.mtimeMs !== null && publishProbe.mtimeMs >= lineMs - 2000
+      && parsePublishResult(publishText).result !== null;
+    const finished = finFresh || attemptFinish !== null || publishedResult
       || (publishText !== null && m!.rc !== null && !m!.reaping);
 
     // Liveness evidence shared by the requeue guard and status classification:
@@ -831,6 +847,8 @@ export async function getFleetSessions(options: FleetSessionsOptions = {}): Prom
       baseProbe.mtimeMs ?? 0, logProbe.mtimeMs ?? 0, launchProbe.mtimeMs ?? 0, lineMs,
     );
     const dispatchedMs = m!.dispatched !== null ? m!.dispatched * 1000 : lineMs;
+    // A RESULT written before this attempt was dispatched belongs to an earlier attempt.
+    session.published = publishedResult && (publishProbe.mtimeMs ?? 0) >= dispatchedMs;
     const withinGrace = m!.rc === null && nowMs - dispatchedMs <= LAUNCH_GRACE_MS;
     const diskLive = m!.rc === null && diskFreshMs > 0 && nowMs - diskFreshMs <= DISK_ACTIVE_MS;
     const attemptLive = worker !== undefined || m!.reaping || withinGrace || diskLive;
@@ -901,6 +919,23 @@ export async function getFleetSessions(options: FleetSessionsOptions = {}): Prom
       ? Math.max(0, Math.round((Date.parse(session.claimedAt) - Date.parse(session.enqueuedAt)) / 1000)) : null;
     counts[session.status as keyof typeof counts]++;
     sessions.push(session);
+  }
+
+  const evidencedJobs = new Set(drafts.map(draft => draft.job));
+  for (const [job, facts] of metricFacts) {
+    if (!facts.retiredFinish || facts.finishTsMs === null || evidencedJobs.has(job)) continue;
+    const session = emptySession(job);
+    session.lane = 'codex-cmp';
+    session.repo = facts.retiredFinish.repo;
+    session.tier = facts.retiredFinish.tier;
+    session.status = 'finished';
+    session.finishedAt = iso(facts.finishTsMs);
+    session.exitCode = facts.exitCode;
+    session.tokensTotal = facts.tokensTotal;
+    session.wallSeconds = facts.wallSeconds;
+    session.diffLines = facts.diffLines;
+    session.durationSeconds = facts.wallSeconds;
+    recent.push(session);
   }
 
   // Sort: in-flight work first (running → launching → publishing → exited →

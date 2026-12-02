@@ -36,7 +36,7 @@ describe('Leader thread pane reply', () => {
     const readsBefore = net.fetchMock.mock.calls.filter(([url, init]) => String(url).startsWith(runsPath) && init?.method === 'GET').length;
     fireEvent.change(input, { target: { value: '  <b>Hello</b>  \n' } });
     fireEvent.click(screen.getByRole('button', { name: 'Send' }));
-    await waitFor(() => expect(net.posted).toContainEqual({ url: inboxPath, body: { source: 'Phantom desktop', text: '  <b>Hello</b>' } }));
+    await waitFor(() => expect(net.posted).toContainEqual({ url: inboxPath, body: { source: 'Phantom desktop', text: '  <b>Hello</b>', requestId: expect.stringMatching(/^req-/) } }));
     await waitFor(() => expect(input).toHaveValue(''));
     await waitFor(() => expect(net.fetchMock.mock.calls.filter(([url, init]) => String(url).startsWith(runsPath) && init?.method === 'GET').length).toBeGreaterThan(readsBefore));
     await waitFor(() => expect(log.scrollTop).toBe(900));
@@ -56,7 +56,7 @@ describe('Leader thread pane reply', () => {
     const input = await setup();
     fireEvent.change(input, { target: { value: 'Keyboard reply' } });
     fireEvent.keyDown(input, { key: 'Enter', [key]: true });
-    await waitFor(() => expect(net.posted).toContainEqual({ url: inboxPath, body: { source: 'Phantom desktop', text: 'Keyboard reply' } }));
+    await waitFor(() => expect(net.posted).toContainEqual({ url: inboxPath, body: { source: 'Phantom desktop', text: 'Keyboard reply', requestId: expect.stringMatching(/^req-/) } }));
   });
 
   it('asks for the mutation token before sending, preserving the draft on cancel', async () => {
@@ -80,8 +80,29 @@ describe('Leader thread pane reply', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Unlock actions' });
     fireEvent.change(within(dialog).getByLabelText('Mutation token'), { target: { value: 'b'.repeat(64) } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Unlock' }));
-    await waitFor(() => expect(net.posted).toContainEqual({ url: inboxPath, body: { source: 'Phantom desktop', text: 'Unlock and send' } }));
+    await waitFor(() => expect(net.posted).toContainEqual({ url: inboxPath, body: { source: 'Phantom desktop', text: 'Unlock and send', requestId: expect.stringMatching(/^req-/) } }));
     await waitFor(() => expect(input).toHaveValue(''));
+  });
+
+  it('reposts the same request id when a refused send is retried, and mints a new one after a confirmed send', async () => {
+    let refuse = true;
+    const net = serve(url => url === inboxPath && refuse
+      ? new Response(JSON.stringify({ error: 'The Leader is unavailable.' }), { status: 500 })
+      : undefined);
+    const input = await setup();
+    fireEvent.change(input, { target: { value: 'Retry me' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    await screen.findByRole('alert');
+    refuse = false;
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    await waitFor(() => expect(input).toHaveValue(''));
+    const inboxPosts = () => net.posted.filter(post => post.url === inboxPath);
+    await waitFor(() => expect(inboxPosts()).toHaveLength(2));
+    expect(inboxPosts()[0]!.body.requestId).toBe(inboxPosts()[1]!.body.requestId);
+    fireEvent.change(input, { target: { value: 'Another message' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    await waitFor(() => expect(inboxPosts()).toHaveLength(3));
+    expect(inboxPosts()[2]!.body.requestId).not.toBe(inboxPosts()[0]!.body.requestId);
   });
 
   it('disables the reply controls while the send is pending', async () => {

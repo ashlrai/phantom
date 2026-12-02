@@ -5,6 +5,8 @@ import { isProxy } from 'node:util/types';
 import { ashlrHome } from '../cloud/store.js';
 import { scrubSecrets } from '../util/scrub.js';
 import { ensurePrivateDirectory, utf8Prefix } from '../verse/preferences.js';
+import { agentRefAddressMatcher, type AgentRegistry } from '../agents/bus-identity.js';
+import { groupAddressTopicOf } from './bus-group.js';
 
 /** Structural subset of RQ-BUS-1A's envelope; no dependency on an unmerged transport. */
 export interface BusMessageIds { readonly id: string; readonly from: string; readonly to: string }
@@ -208,4 +210,88 @@ export function readBusHoplogTail(limit: number, file?: string): BusHoplogTail {
     };
   } catch { return hoplogTail('unreadable'); }
   finally { closeSync(fd); }
+}
+
+// ---------------------------------------------------------------------------
+// Shared row filters: every filter the bounded tail can honestly decide on
+// the recorded `id`/`from`/`to` routing labels. `fleet_bus_hops`/`readBusHops`
+// and `agents bus hops`/`readAgentBusHops` both serve this one hop log, so
+// the matching rule lives beside the rows it decides on — the two reads can
+// never disagree about what a filter keeps. The registry is passed in
+// already-read; this module never touches the store itself.
+// ---------------------------------------------------------------------------
+
+/**
+ * The address-filter fields both hop reads apply — every filter the bounded
+ * tail can honestly decide on the recorded `from`/`to`/`id` routing labels.
+ * `BusHopsArgs` and the unified `AgentBusHopsFilters` are both supersets of
+ * this shape, so either read's filter object feeds `busHopsFilter` directly.
+ */
+export interface BusHopsFilterSet {
+  /** Sender ref — handle, `agent:<handle>`, stable id or alias — matched against every label of the resolved identity. */
+  from?: string;
+  /** Recipient ref under the same identity-label rule as `from`. */
+  to?: string;
+  /** Sender ref to drop under the same identity-label rule, inverted — it composes with `from` so a sender both included and excluded matches nothing. */
+  excludeFrom?: string;
+  /** Peer ref in the `to`↔peer exchange — requires `to`; keeps only the peer→`to` leg, the hop's `from` matching the peer's labels, composing with `from`/`excludeFrom` like every other sender filter. */
+  with?: string;
+  /** Keep only the hop whose message id is strictly equal to this value — never a substring. */
+  id?: string;
+  /** Keep only hops addressed to `group:<channel>:*` — the room's whole traffic under every topic, the same raw `to`-prefix rule every bus read's `channel` filter applies. */
+  channel?: string;
+  /** Keep only hops addressed to a well-formed `group:<room>:<topic>` label carrying this exact topic component — the same `groupAddressTopicOf` match every bus read's `topic` filter applies, composing with `channel` into one room AND one topic. */
+  topic?: string;
+}
+
+/**
+ * Whether the filter set needs the identity registry — true when any
+ * identity-resolved ref (`from`/`to`/`excludeFrom`/`with`) is present. Both
+ * hop reads gate their registry probe on this so a filter-free read never
+ * touches the registry and an unreadable one degrades every ref matcher to
+ * exact-label matching rather than failing the read.
+ */
+export function busHopsFiltersNeedRegistry(filters: BusHopsFilterSet): boolean {
+  return filters.from !== undefined || filters.to !== undefined ||
+    filters.excludeFrom !== undefined || filters.with !== undefined;
+}
+
+/**
+ * Resolve the address filters into one hop predicate — the single matching
+ * rule `readBusHops` and `readAgentBusHops` share so the fleet and unified
+ * surfaces can never disagree about what a filter means. Each ref resolves
+ * through `agentRefAddressMatcher` against the caller's registry (undefined
+ * keeps exact-label matching, never a widened one): `with` keeps only the
+ * peer→`to` leg — the hop's `from` must satisfy the peer's labels while
+ * `to` keeps its own predicate — `id` is the strict own-id match, and
+ * `channel`/`topic` decide on the raw `to` label through the same
+ * `group:<name>:` prefix and `groupAddressTopicOf` match every bus read's
+ * room/topic filters apply, with no registry dependence: an agent address,
+ * a bare `group:<room>` or a malformed group label simply never matches.
+ */
+export function busHopsFilter(filters: BusHopsFilterSet,
+  registry: AgentRegistry | undefined): (hop: BusHop) => boolean {
+  const from = filters.from === undefined ? undefined : agentRefAddressMatcher(filters.from, registry);
+  const to = filters.to === undefined ? undefined : agentRefAddressMatcher(filters.to, registry);
+  const excludeFrom = filters.excludeFrom === undefined ? undefined : agentRefAddressMatcher(filters.excludeFrom, registry);
+  // `with` keeps only the peer→`to` leg of the named exchange — the same
+  // pairwise rule `fleet bus-follow --with` and `phm fleet edges --with`
+  // apply: the hop's `to` must satisfy the `to` ref's labels (the `to`
+  // conjunct below, guaranteed defined whenever `with` is by the callers'
+  // requires-`to` guards) and its `from` the `with` peer's registered
+  // labels.
+  const withPeer = filters.with === undefined ? undefined : agentRefAddressMatcher(filters.with, registry);
+  // The room and topic filters decide on the hop's own `to` routing label —
+  // the same raw-prefix and groupAddressTopicOf matches every bus read's
+  // channel/topic filters apply — so they need no registry and never widen
+  // on unknown identity state.
+  const channelPrefix = filters.channel === undefined ? undefined : `group:${filters.channel}:`;
+  return hop =>
+    (from === undefined || from(hop.from)) &&
+    (to === undefined || to(hop.to)) &&
+    (excludeFrom === undefined || !excludeFrom(hop.from)) &&
+    (withPeer === undefined || withPeer(hop.from)) &&
+    (filters.id === undefined || hop.id === filters.id) &&
+    (channelPrefix === undefined || hop.to.startsWith(channelPrefix)) &&
+    (filters.topic === undefined || groupAddressTopicOf(hop.to) === filters.topic);
 }

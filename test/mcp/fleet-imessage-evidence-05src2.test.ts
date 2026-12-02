@@ -51,7 +51,7 @@ async function connect(
   await client.connect(clientTransport);
   return client;
 }
-const parse = (result: { content?: unknown }) => JSON.parse((result.content as Array<{ text: string }>)[0]!.text);
+const parse = (result: unknown) => JSON.parse(((result as { content: Array<{ text: string }> }).content)[0]!.text);
 
 /** The real adapters through the real server, pointed at the temp runs dir. */
 function realPathReader(deps: FleetImessagePathDeps = {}): FleetReaders['imessagePath'] {
@@ -227,18 +227,21 @@ describe('fleet_imessage_acks over MCP', () => {
     const client = await connect({ imessageAcks: realAcksReader() });
     let out = parse(await client.callTool({ name: 'fleet_imessage_acks' }));
     expect(out).toMatchObject({ sourceState: 'ok', coverage: ACKS_COVERAGE, limit: 20 });
-    expect(out.ackEvidence).toEqual({ sourceState: 'missing', rows: [], malformedRows: 0, deliveryProof: false });
+    expect(out.ackEvidence).toEqual({ sourceState: 'missing', rows: [], malformedRows: 0, deliveryProof: false,
+      matched: 0, omitted: 0, tailTruncated: false });
 
     writeAcks('');
     out = parse(await client.callTool({ name: 'fleet_imessage_acks' }));
-    expect(out.ackEvidence).toEqual({ sourceState: 'ok', rows: [], malformedRows: 0, deliveryProof: false });
+    expect(out.ackEvidence).toEqual({ sourceState: 'ok', rows: [], malformedRows: 0, deliveryProof: false,
+      matched: 0, omitted: 0, tailTruncated: false });
 
     const file = join(imessageDir(), 'acks.jsonl');
     rmSync(file);
     mkdirSync(file);
     out = parse(await client.callTool({ name: 'fleet_imessage_acks' }));
     expect(out).toMatchObject({ sourceState: 'ok' });
-    expect(out.ackEvidence).toEqual({ sourceState: 'unreadable', rows: [], malformedRows: 0, deliveryProof: false });
+    expect(out.ackEvidence).toEqual({ sourceState: 'unreadable', rows: [], malformedRows: 0, deliveryProof: false,
+      matched: null, omitted: null, tailTruncated: null });
   });
 
   it('projects rows, strips private fields and never claims a send or delivery', async () => {
@@ -252,7 +255,7 @@ describe('fleet_imessage_acks over MCP', () => {
     expect(out).toMatchObject({ sourceState: 'ok', coverage: ACKS_COVERAGE });
     expect(out.ackEvidence).toMatchObject({ sourceState: 'ok', malformedRows: 0, deliveryProof: false });
     expect(out.ackEvidence.rows).toEqual([
-      { timestamp: '2026-01-02T03:04:05.000Z', rowid: 1, status: 'accepted', delivery: 'recorded-not-sent' },
+      { timestamp: '2026-01-02T03:04:05.000Z', rowid: 1, status: 'accepted', delivery: 'unknown' },
       { timestamp: '2026-01-02T03:04:05.000Z', rowid: 2, status: 'duplicate', delivery: 'unknown' },
     ]);
   });
@@ -263,8 +266,12 @@ describe('fleet_imessage_acks over MCP', () => {
     let out = parse(await client.callTool({ name: 'fleet_imessage_acks' }));
     expect(out.limit).toBe(20);
     expect(out.ackEvidence.rows.map((r: { rowid: number }) => r.rowid)).toEqual(Array.from({ length: 20 }, (_, i) => i + 11));
+    // Coverage names what the page hid: 30 valid rows in the window, 10
+    // beyond the default page and 28 beyond an explicit limit of 2.
+    expect(out.ackEvidence).toMatchObject({ matched: 30, omitted: 10, tailTruncated: false });
     out = parse(await client.callTool({ name: 'fleet_imessage_acks', arguments: { limit: 2 } }));
     expect(out.ackEvidence.rows.map((r: { rowid: number }) => r.rowid)).toEqual([29, 30]);
+    expect(out.ackEvidence).toMatchObject({ matched: 30, omitted: 28, tailTruncated: false });
   });
 
   it('counts malformed and torn rows without leaking their content', async () => {

@@ -1,6 +1,8 @@
 /**
  * One Comms pass: route a lane, triage the local inbox, archive bulk and bot
- * mail, and put every reply through the send policy. Delivery uses a
+ * mail, and put every reply through the send policy. A delivered reply also
+ * resolves its inbox message into the archive — never a resend — so pending
+ * depth counts only mail still awaiting a reply. Delivery uses a
  * ChannelAdapter or a sanctioned LinkedIn connector. This module opens no
  * network client of its own.
  */
@@ -9,6 +11,7 @@ import { CHANNEL_IDS, type ChannelAdapter, type ChannelId, type DeliverResult } 
 import { getChannelAdapter, listChannelRegistry } from '../agents/channel-registry.js';
 import { readLocalSendPolicy } from '../agents/send-gate.js';
 import { createDraft } from '../cos/drafts.js';
+import { scrubSecrets } from '../util/scrub.js';
 import { COMMS_AGENT_ROLE } from './role.js';
 import {
   decideSend, readKillState, readPauseState,
@@ -16,10 +19,10 @@ import {
 } from './policy.js';
 import { routeCommsLane } from './route.js';
 import {
-  appendArchive, appendDraft, appendOwnerNotice, appendSendLog, listDrafts, readInbox, readOwnerApprovals, readSendLog, writeInbox,
-  type CommsDraft, type OwnerApprovals,
+  appendArchive, appendDraft, appendOwnerNotice, appendRunRecord, appendSendLog, listDrafts, readInbox, readOwnerApprovals, readOwnerNotices, readRunJournal, readSendLog, writeInbox,
+  type ApprovalsReason, type CommsDraft, type CommsRunRecord, type OwnerApprovals,
 } from './store.js';
-import { triageInbox, type InboxMessage } from './triage.js';
+import { classifyMessage, triageInbox, type InboxMessage, type MailClass, type TriageSummary } from './triage.js';
 
 export interface LinkedInConnector {
   mode: 'official-api' | 'sanctioned-connector';
@@ -57,6 +60,10 @@ export interface CommsRunReport {
   laneReason: string;
   grokRequired: false;
   triage: { kept: number; archived: number; drafted: number; deleted: 0 };
+  /** One entry per inbox message the pass classified — id, mail class and
+   * the scrubbed one-line summary — so the report says which mail was kept,
+   * archived or drafted, not only how many. */
+  summaries: TriageSummary[];
   sends: Array<{ transport: CommsTransport; recipient: string; status: DeliverResult['status']; reason: string }>;
 }
 
@@ -130,10 +137,16 @@ async function rememberDraft(runsDir: string, attempt: SendAttempt, at: string, 
     messageId,
     createdAt: at,
   };
-  await appendDraft(runsDir, draft);
-  await appendOwnerNotice(runsDir, {
-    at, kind: 'draft', draftId: draft.id, transport: draft.transport, recipient: draft.recipient,
-  });
+  // One pending record per unique reply: a repeated pass over the same kept
+  // message must not append a second draft or owner notice. A 'sent' record
+  // does not block a fresh pending draft for the same reply.
+  const recorded = (await listDrafts(runsDir)).drafts;
+  if (!recorded.some(row => row.id === draft.id && row.status === 'pending')) {
+    await appendDraft(runsDir, draft);
+    await appendOwnerNotice(runsDir, {
+      at, kind: 'draft', draftId: draft.id, transport: draft.transport, recipient: draft.recipient,
+    });
+  }
   if (draft.transport === 'email' && EMAIL.test(draft.recipient)) {
     try {
       await createDraft({
@@ -144,6 +157,32 @@ async function rememberDraft(runsDir: string, attempt: SendAttempt, at: string, 
       }, runsDir);
     } catch { /* The Comms draft and owner-thread notice still stand. */ }
   }
+}
+
+/**
+ * A delivered reply resolves its draft record. Bookkeeping never rewrites a
+ * completed send: a store failure leaves the pending record visible rather
+ * than reporting a sent reply as failed. Every delivered reply leaves a
+ * 'sent' record — a reply that was never pending gets one too — so a later
+ * pass over the same kept message resolves it without resending.
+ */
+async function resolveSentDraft(runsDir: string, attempt: SendAttempt, at: string, messageId: string): Promise<void> {
+  try {
+    const id = draftId(attempt);
+    const recorded = (await listDrafts(runsDir)).drafts.find(row => row.id === id);
+    if (recorded?.status === 'sent') return;
+    const draft: CommsDraft = recorded ?? {
+      id,
+      status: 'pending',
+      transport: attempt.transport,
+      recipient: attempt.recipient.trim(),
+      subject: attempt.subject?.slice(0, 300) || (attempt.transport === 'email' ? 'Reply' : `${attempt.transport} reply`),
+      body: attempt.text,
+      messageId,
+      createdAt: at,
+    };
+    await appendDraft(runsDir, { ...draft, status: 'sent', resolvedAt: at });
+  } catch { /* See above: the send already happened. */ }
 }
 
 function gate(options: CommsRunOptions): { kill: KillState; paused: boolean } {
@@ -206,13 +245,20 @@ export async function executeSend(
     if (outcome.status === 'drafted') await rememberDraft(options.runsDir, attempt, at, options.messageId ?? attempt.recipient);
     return outcome;
   }
-  await appendSendLog(options.runsDir, {
-    at,
-    transport: attempt.transport,
-    recipient: attempt.recipient.trim(),
-    credentialHandle: attempt.credentialHandle ?? null,
-    result: 'sent',
-  });
+  // The 'sent' draft record is the per-reply delivery evidence a later pass
+  // dedupes on, so it lands before the audit append. A send-log store failure
+  // is bookkeeping too: it cannot rewrite a completed send, and throwing here
+  // would leave the reply pending and resend it on the next pass.
+  await resolveSentDraft(options.runsDir, attempt, at, options.messageId ?? attempt.recipient);
+  try {
+    await appendSendLog(options.runsDir, {
+      at,
+      transport: attempt.transport,
+      recipient: attempt.recipient.trim(),
+      credentialHandle: attempt.credentialHandle ?? null,
+      result: 'sent',
+    });
+  } catch { /* See above: the send already happened. */ }
   return outcome;
 }
 
@@ -230,6 +276,18 @@ export async function runCommsAgent(options: CommsRunOptions): Promise<CommsRunR
     await appendArchive(options.runsDir, inbox.rows.find(row => row.id === message.id) ?? { ...message });
   }
   await writeInbox(options.runsDir, triage.kept, inbox.rows);
+  // A draft already marked sent — by an approved pass or an earlier run —
+  // resolves its message without another delivery attempt; the sent record
+  // is the only per-reply delivery evidence this store keeps. The read's
+  // `skipped` count is the coverage behind that evidence: a damaged
+  // drafts.jsonl row could be the 'sent' mark a reply dedupes on, so a
+  // journal that cannot be fully read never authorizes a fresh delivery
+  // attempt — an unverified reply waits for a clean pass rather than risk
+  // a second send to a recipient the owner already answered.
+  const draftsStore = await listDrafts(options.runsDir);
+  const sentDraftIds = new Set(draftsStore.drafts
+    .filter(draft => draft.status === 'sent').map(draft => draft.id));
+  const resolved = new Set<string>();
   const sends: CommsRunReport['sends'] = [];
   for (const draft of triage.drafts) {
     const attempt: SendAttempt = {
@@ -239,6 +297,20 @@ export async function runCommsAgent(options: CommsRunOptions): Promise<CommsRunR
       text: draft.body,
       ...(draft.transport === 'linkedin' ? { linkedinMode: 'official-api' as const } : {}),
     };
+    if (sentDraftIds.has(draftId(attempt))) {
+      resolved.add(draft.messageId);
+      sends.push({ transport: attempt.transport, recipient: attempt.recipient, status: 'sent', reason: 'Reply already delivered; resolved without resending.' });
+      continue;
+    }
+    if (draftsStore.skipped > 0) {
+      sends.push({
+        transport: attempt.transport,
+        recipient: attempt.recipient,
+        status: 'refused',
+        reason: 'Drafts journal has unreadable rows; reply delivery state is unproven.',
+      });
+      continue;
+    }
     const outcome = await executeSend(attempt, {
       ...options,
       approvals: options.approvalsSource === 'injected' ? config.approvals : undefined,
@@ -246,8 +318,26 @@ export async function runCommsAgent(options: CommsRunOptions): Promise<CommsRunR
       messageId: draft.messageId,
     });
     sends.push({ transport: attempt.transport, recipient: attempt.recipient, status: outcome.status, reason: outcome.reason });
+    if (outcome.status === 'sent') {
+      resolved.add(draft.messageId);
+      // The sent mark lands inside executeSend, but this pass's snapshot
+      // predates it: without the add, a second inbox row drafting the same
+      // unique reply would deliver it again before the pass ends.
+      sentDraftIds.add(draftId(attempt));
+    }
   }
-  return {
+  // A delivered reply answers its message: the row moves to the archive —
+  // nothing is deleted — and leaves the pending inbox, so `status` depth
+  // counts only mail still awaiting a reply and no later pass resends it.
+  if (resolved.size > 0) {
+    for (const message of triage.kept) {
+      if (resolved.has(message.id)) {
+        await appendArchive(options.runsDir, inbox.rows.find(row => row.id === message.id) ?? { ...message });
+      }
+    }
+    await writeInbox(options.runsDir, triage.kept.filter(message => !resolved.has(message.id)), inbox.rows);
+  }
+  const report: CommsRunReport = {
     ok: true,
     schema: 'comms-agent.run.v1',
     role: COMMS_AGENT_ROLE.id,
@@ -256,46 +346,470 @@ export async function runCommsAgent(options: CommsRunOptions): Promise<CommsRunR
     laneReason: lane.reason,
     grokRequired: false,
     triage: {
-      kept: triage.kept.length,
-      archived: triage.archived.length,
+      kept: triage.kept.filter(message => !resolved.has(message.id)).length,
+      archived: triage.archived.length + resolved.size,
       drafted: sends.filter(send => send.status === 'drafted').length,
       deleted: 0,
     },
+    summaries: triage.summaries,
     sends,
   };
+  // The run journal is the pass's own audit record: `status` reads it to say
+  // when the role last completed a pass. Like the send log, a bookkeeping
+  // failure cannot rewrite a completed pass — the work already happened —
+  // so the append is best-effort and the report still returns.
+  const record: CommsRunRecord = {
+    at: (options.now ?? (() => new Date().toISOString()))(),
+    schema: report.schema,
+    lane: report.lane,
+    laneReason: report.laneReason,
+    triage: report.triage,
+    sends: report.sends,
+    summaries: report.summaries,
+  };
+  try { await appendRunRecord(options.runsDir, record); }
+  catch { /* See above: bookkeeping never rewrites a completed pass. */ }
+  return report;
 }
 
-export async function commsStatus(runsDir: string): Promise<{
+/**
+ * The standing-approvals trust verdict a read reports — the same projection
+ * `commsStatus` serves and `commsInbox` now carries beside its per-message
+ * `class`, so the two surfaces can never disagree about the owner file.
+ * `accepted`/`reason` are the file's own verdict and the counts are the
+ * verified config entries; recipients and owners are handles and never
+ * leave the file. `accepted` true means the owner set is proven — a parsed
+ * file (`ok`) or a verified-absent one (`missing`, which proves no owner is
+ * configured); false means the file is present but untrusted or malformed,
+ * so the empty owner list a classification used is a degraded answer, not
+ * a proven one.
+ */
+export interface CommsStandingApprovals {
+  accepted: boolean;
+  reason: ApprovalsReason;
+  approvalCount: number;
+  ownerCount: number;
+}
+
+/** Project one `readOwnerApprovals` result to the verdict reads report. */
+function standingApprovalsVerdict(found: OwnerApprovals): CommsStandingApprovals {
+  return { accepted: found.accepted, reason: found.reason,
+    approvalCount: found.approvals.length, ownerCount: found.owners.length };
+}
+
+export async function commsStatus(runsDir: string, deps: {
+  /** Standing-approvals reader seam; default reads the fixed owner file. */
+  readApprovals?: () => Promise<OwnerApprovals>;
+} = {}): Promise<{
   ok: true;
   schema: 'comms-agent.status.v1';
   role: typeof COMMS_AGENT_ROLE;
   kill: KillState;
   paused: boolean;
-  drafts: number;
-  sendsLogged: number;
-  adapters: string[];
+  /** Pending inbox messages still awaiting triage; null when the inbox file
+   * cannot be read — an unreadable store is unknown, never an empty inbox. */
+  inbox: number | null;
+  /** Pending drafts; null when the drafts log cannot be read. */
+  drafts: number | null;
+  /** Completed sends logged; null when the send log cannot be read. */
+  sendsLogged: number | null;
+  /** Owner-thread draft notices journaled — one per unique drafted reply;
+   * null when the notice journal cannot be read. */
+  ownerNotices: number | null;
+  /** Registered channel adapters; null when the registry cannot be read. */
+  adapters: string[] | null;
+  /** Standing-approvals file trust verdict — the same read `run` applies
+   * before any send. `approvalCount`/`ownerCount` count config entries only;
+   * recipients and owners are handles and never leave the file. Null when the
+   * owner file cannot be read at all — the verdict is unknown, never guessed. */
+  standingApprovals: CommsStandingApprovals | null;
+  /** The last pass that completed, from the run journal `run` appends to.
+   * `source` is 'missing' when no pass ever completed (a verified-empty
+   * journal), 'available' when a record was read, and 'unavailable' when the
+   * journal cannot be read or holds no readable record — a pass may have run,
+   * the answer is unknown, never reported as never-ran. `run` is null unless
+   * source is 'available'. A pass that failed mid-flight appends nothing, so
+   * a stale `at` is itself the signal that passes are not completing.
+   * `summaries` carries the pass's per-message triage decisions; it is null
+   * on records written before the field existed — those passes recorded
+   * counts only, so the decisions are unknown, never reported as none. */
+  lastRun: {
+    source: 'missing' | 'available' | 'unavailable';
+    run: {
+      at: string;
+      lane: string | null;
+      laneReason: string;
+      kept: number;
+      archived: number;
+      drafted: number;
+      sendOutcomes: { sent: number; drafted: number; refused: number };
+      summaries: TriageSummary[] | null;
+    } | null;
+  };
+  /** Damaged records each tolerant append-only store skipped while the
+   * counts above were read — `drafts` (drafts.jsonl), `sendLog`
+   * (send-log.jsonl), `runJournal` (runs.jsonl) and `ownerNotices`
+   * (owner-thread.jsonl). A nonzero count means
+   * the matching count covers verified rows only — a floor, never the
+   * complete store; null when that store could not be read at all (its
+   * count is already null — unknown stays unknown). */
+  skipped: { drafts: number | null; sendLog: number | null; runJournal: number | null; ownerNotices: number | null };
 }> {
-  const [drafts, sends] = await Promise.all([
-    listDrafts(runsDir).catch(() => []),
-    readSendLog(runsDir).catch(() => []),
+  const [inbox, draftsRead, sendLogRead, ownerNoticesRead, approvals, journal] = await Promise.all([
+    readInbox(runsDir).then(read => read.messages.length).catch(() => null),
+    listDrafts(runsDir).then(read => ({
+      count: read.drafts.filter(draft => draft.status === 'pending').length,
+      skipped: read.skipped,
+    })).catch(() => null),
+    readSendLog(runsDir).then(read => ({ count: read.entries.length, skipped: read.skipped })).catch(() => null),
+    readOwnerNotices(runsDir).then(read => ({ count: read.notices.length, skipped: read.skipped })).catch(() => null),
+    (deps.readApprovals ?? readOwnerApprovals)().then(standingApprovalsVerdict).catch(() => null),
+    readRunJournal(runsDir).then(read => {
+      const skipped = read.skipped;
+      if (read.status === 'missing') return { source: 'missing' as const, run: null, skipped };
+      if (read.record === null) return { source: 'unavailable' as const, run: null, skipped };
+      const record = read.record;
+      const sendOutcomes = { sent: 0, drafted: 0, refused: 0 };
+      for (const send of record.sends) sendOutcomes[send.status] += 1;
+      return { source: 'available' as const, run: {
+        at: record.at,
+        lane: record.lane,
+        laneReason: record.laneReason,
+        kept: record.triage.kept,
+        archived: record.triage.archived,
+        drafted: record.triage.drafted,
+        sendOutcomes,
+        summaries: record.summaries ?? null,
+      }, skipped };
+    }).catch(() => ({ source: 'unavailable' as const, run: null, skipped: null as number | null })),
   ]);
-  let adapters: string[] = [];
+  let adapters: string[] | null = null;
   try { adapters = listChannelRegistry().filter(row => row.adapterRegistered).map(row => row.id); }
-  catch { adapters = []; }
+  catch { adapters = null; }
   return {
     ok: true,
     schema: 'comms-agent.status.v1',
     role: COMMS_AGENT_ROLE,
     kill: readKillState(),
     paused: readPauseState(),
-    drafts: drafts.length,
-    sendsLogged: sends.length,
+    inbox,
+    drafts: draftsRead?.count ?? null,
+    sendsLogged: sendLogRead?.count ?? null,
+    ownerNotices: ownerNoticesRead?.count ?? null,
     adapters,
+    standingApprovals: approvals,
+    lastRun: { source: journal.source, run: journal.run },
+    skipped: {
+      drafts: draftsRead?.skipped ?? null,
+      sendLog: sendLogRead?.skipped ?? null,
+      runJournal: journal.skipped,
+      ownerNotices: ownerNoticesRead?.skipped ?? null,
+    },
   };
 }
 
-export async function commsDrafts(runsDir: string): Promise<{ ok: true; drafts: CommsDraft[] }> {
-  return { ok: true, drafts: await listDrafts(runsDir) };
+/** Status slices the drafts read can select; the default stays `pending`. */
+export const COMMS_DRAFT_STATUSES = ['pending', 'sent', 'all'] as const;
+export type CommsDraftStatusFilter = (typeof COMMS_DRAFT_STATUSES)[number];
+
+/** Longest `--contains` needle the drafts read accepts; the subject/body text it matches is already bounded far shorter. */
+export const COMMS_DRAFTS_CONTAINS_MAX = 512;
+/** Longest `--to` recipient the drafts read accepts — the send policy's own recipient bound. */
+export const COMMS_DRAFTS_TO_MAX = 256;
+/** Largest page `--limit` returns — the unified inbox's own item cap. */
+export const COMMS_DRAFTS_LIMIT_MAX = 200;
+
+export interface CommsDraftsFilter {
+  /** `pending` (default) lists only owner approvals; `sent` lists delivered
+   * replies with their `resolvedAt`; `all` lists both. */
+  status?: CommsDraftStatusFilter;
+  /** Narrow to one transport (`email`, `imessage`, `linkedin`, `bus`,
+   * `slack`, `telegram`, `handoff`). */
+  transport?: CommsTransport;
+  /** Keep only drafts addressed to this exact recipient — the same exact
+   * transport+recipient pairing standing approvals apply, never a
+   * case-folded or substring match. */
+  to?: string;
+  /** Keep only drafts whose scrubbed subject or body carries the needle as a
+   * case-insensitive substring; whitespace collapses on both sides so a
+   * phrase typed across a line break still finds its draft. Transport,
+   * recipient, ids and timestamps are not search text — `transport`, `to`,
+   * `id`, `since` and `before` cover those. */
+  contains?: string;
+  /** Keep only drafts whose `createdAt` stamp is at or after this epoch ms;
+   * `before` is the exclusive upper bound, composing into one
+   * [since, before) window on when the reply was drafted — never on
+   * `resolvedAt`, which only a sent record carries. A record whose
+   * `createdAt` does not parse can prove no window membership, so it drops
+   * out under either bound rather than guessing a time. */
+  since?: number;
+  before?: number;
+  /** Keep only the draft whose id strictly equals this value. */
+  id?: string;
+  /** Keep only drafts answering this exact inbox message id — the
+   * `messageId` citation every draft records for its source mail, so "is
+   * this pending message already drafted" is one filtered read rather
+   * than a full-store match on the citation. Strict equality on the
+   * stored value, never a substring or a case-folded match. */
+  messageId?: string;
+  /** Cap the returned page, oldest first; `matched` still reports the true
+   * filtered total. */
+  limit?: number;
+}
+
+export interface CommsDraftsResult {
+  ok: true;
+  drafts: CommsDraft[];
+  /** The true filtered total before `limit` clipped the page — verified
+   * records only; `skipped` qualifies the coverage behind it. */
+  matched: number;
+  truncated: boolean;
+  /** Damaged drafts.jsonl rows the tolerant fold skipped while reading —
+   * the verified count, 0 on a clean or absent log, so a partial read never
+   * passes as the complete store. */
+  skipped: number;
+}
+
+/**
+ * The `--contains` verdict for one draft: the scrubbed subject and body —
+ * the only free-text fields a draft carries — lowercased with whitespace
+ * collapsed like every shared `--contains` haystack, so a secret-shaped
+ * value stays unfindable even though it sits in the stored record.
+ */
+function commsDraftContainsMatch(draft: CommsDraft, needle: string): boolean {
+  return scrubSecrets(`${draft.subject}\n${draft.body}`)
+    .toLowerCase().replace(/\s+/g, ' ').includes(needle);
+}
+
+/**
+ * The `--contains` verdict for one inbox message: the scrubbed sender,
+ * subject and body lowercased with whitespace collapsed — the same haystack
+ * rule `commsDraftContainsMatch` and every bus `--contains` read apply, so
+ * a secret-shaped value stays unfindable even though it sits in the stored
+ * record the excerpt contract never returns, and a phrase typed across a
+ * line break still finds its message.
+ */
+function commsInboxContainsMatch(message: InboxMessage, needle: string): boolean {
+  return scrubSecrets(`${message.from}\n${message.subject}\n${message.body}`)
+    .toLowerCase().replace(/\s+/g, ' ').includes(needle);
+}
+
+/**
+ * The normalized form of a `contains` filter value: lowercase, whitespace
+ * collapsed, trimmed — the same fold `busReadContainsNeedle` applies. An
+ * absent or blank needle matches everything.
+ */
+function commsContainsNeedle(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined;
+  const needle = value.toLowerCase().replace(/\s+/g, ' ').trim();
+  return needle === '' ? undefined : needle;
+}
+
+export async function commsDrafts(runsDir: string, filter: CommsDraftsFilter = {}): Promise<CommsDraftsResult> {
+  const status = filter.status ?? 'pending';
+  const to = filter.to?.trim();
+  const needle = commsContainsNeedle(filter.contains);
+  const hasWindow = filter.since !== undefined || filter.before !== undefined;
+  const store = await listDrafts(runsDir);
+  const matched = store.drafts.filter(draft => {
+    if (status !== 'all' && draft.status !== status) return false;
+    if (filter.transport !== undefined && draft.transport !== filter.transport) return false;
+    if (to !== undefined && to !== '' && draft.recipient !== to) return false;
+    if (needle !== undefined && !commsDraftContainsMatch(draft, needle)) return false;
+    if (filter.id !== undefined && draft.id !== filter.id) return false;
+    if (filter.messageId !== undefined && draft.messageId !== filter.messageId) return false;
+    if (hasWindow) {
+      const created = Date.parse(draft.createdAt);
+      if (!Number.isFinite(created)
+          || (filter.since !== undefined && created < filter.since)
+          || (filter.before !== undefined && created >= filter.before)) return false;
+    }
+    return true;
+  });
+  const limit = filter.limit;
+  const page = limit === undefined ? matched : matched.slice(0, Math.max(0, limit));
+  return { ok: true, drafts: page, matched: matched.length, truncated: page.length < matched.length, skipped: store.skipped };
+}
+
+/** One pending inbox message as the read reports it: routing identity, the
+ * triage class a pass would file it under, and a scrubbed body excerpt —
+ * never the stored body itself. */
+export interface CommsInboxMessage {
+  id: string;
+  transport: CommsTransport;
+  from: string;
+  subject: string;
+  /** The class `run`'s triage assigns with the owners the standing-approvals
+   * file names — the same classification a pass applies before keeping or
+   * archiving the message. */
+  class: MailClass;
+  labels: readonly string[];
+  /** The feeder's `receivedAt` stamp verbatim when it parses as a date —
+   * the same value the `since`/`before` window filters on — or null when
+   * the message carries no stamp or one that cannot be read as a time.
+   * Null is unknown, never an invented timestamp. */
+  receivedAt: string | null;
+  /** Whitespace-flattened, secret-scrubbed opening of the body — enough to
+   * judge the mail at a glance, never the stored body. */
+  excerpt: string;
+}
+
+/** Longest `--from` sender the inbox read accepts — the stored `from`
+ * field's own bound in the inbox document parser, the same 256-character
+ * ceiling `--to` keeps on a draft's recipient. */
+export const COMMS_INBOX_FROM_MAX = 256;
+
+export interface CommsInboxFilter {
+  /** Narrow to one transport (`email`, `imessage`, `linkedin`, `bus`,
+   * `slack`, `telegram`, `handoff`). */
+  transport?: CommsTransport;
+  /** Keep only messages triage files under this class. */
+  class?: MailClass;
+  /** Keep only messages whose sender strictly equals this value — the
+   * same trimmed `from` identity `classifyMessage` consults for the
+   * owner/person split, matched exactly like drafts' `to` recipient:
+   * never a case-folded or substring match, so `--from` and `--contains`
+   * answer different questions. The stored row's `from` is compared after
+   * trimming — the canonical form classification already uses — so a
+   * feeder that padded its sender still matches the identity it names,
+   * and a message with an empty sender never matches a non-empty `from`. */
+  from?: string;
+  /** Keep only the message whose id strictly equals this value — the same
+   * exact-id match `drafts --id` and every bus read's `--id` apply, so an
+   * agent holding a cited message id (a run's `summaries`, an owner
+   * notice, a draft's `messageId`) re-resolves exactly that message in one
+   * read rather than dumping the whole pending store. Strict equality on
+   * the canonical trimmed id, never a substring or a case-folded match. */
+  id?: string;
+  /** Keep only messages whose scrubbed sender, subject and body carry the
+   * needle as a case-insensitive substring — the same rule `drafts
+   * --contains` applies: whitespace collapses on both sides so a phrase
+   * typed across a line break still finds its message, and a secret-shaped
+   * value stays unfindable even though it sits in the stored record the
+   * excerpt contract never returns. */
+  contains?: string;
+  /** Keep only messages whose feeder-recorded `receivedAt` stamp parses to
+   * at or after this epoch ms; `before` is the exclusive upper bound,
+   * composing into one [since, before) window on when the mail arrived —
+   * the same rule `drafts --since`/`--before` applies to `createdAt`. A
+   * message carrying no `receivedAt`, or one whose stamp does not parse as
+   * a date, can prove no window membership, so it drops out under either
+   * bound rather than guessing a time — unknown stays out, never counted
+   * as recent or old. */
+  since?: number;
+  before?: number;
+  /** Cap the returned page; `pending` still reports the store's full depth
+   * and `matched` the filtered total before the cap, so a clipped page
+   * never passes a truncated slice off as the whole filtered view. */
+  limit?: number;
+}
+
+export interface CommsInboxResult {
+  ok: true;
+  schema: 'comms-agent.inbox.v1';
+  pending: number;
+  matched: number;
+  truncated: boolean;
+  /** The standing-approvals verdict the per-message `class` was computed
+   * under — the same `readOwnerApprovals` read `run`'s triage and `status`
+   * apply, so inbox, run and status can never disagree about the owner
+   * file. `accepted` true means the owner set is proven (a parsed file, or
+   * a verified-absent one which proves no owner is configured); false means
+   * the file is present but untrusted or malformed, so the empty owner list
+   * `class` used is a degraded answer — 'owner' and 'person' cannot be told
+   * apart and `--class owner` matching nothing means "owner set unknown",
+   * never "no owner mail". Null means the owner file could not be read at
+   * all — the verdict is unknown, never guessed. */
+  standingApprovals: CommsStandingApprovals | null;
+  messages: CommsInboxMessage[];
+}
+
+const INBOX_EXCERPT_MAX = 280;
+
+function inboxExcerpt(body: string): string {
+  const flat = scrubSecrets(body).replace(/\s+/g, ' ').trim();
+  return flat.length > INBOX_EXCERPT_MAX ? `${flat.slice(0, INBOX_EXCERPT_MAX - 1)}…` : flat;
+}
+
+/**
+ * The pending inbox read `status` only counts: every message still awaiting
+ * triage, classified exactly as `run` would file it — same inbox document,
+ * same owner file, same `classifyMessage`. `pending` is the store's depth
+ * before the filter and `matched` the filtered total before `limit` clips
+ * the page, with `truncated` marking a clipped page — the same honest-
+ * truncation pair `commsDrafts` reports, so a `--limit` page can never pass
+ * a slice off as the whole filtered view. An absent inbox file is a
+ * verified-empty read, and an unreadable or malformed one throws like every
+ * other private store read — unknown stays an error, never an empty list.
+ * The page scrubs subject, labels and the excerpt; the stored body is not
+ * returned, and `contains` searches only the same scrubbed sender, subject
+ * and body text — never the raw record — under the shared
+ * whitespace-collapsed `--contains` rule. `since`/`before` window the
+ * feeder's `receivedAt` stamp under the same `[since, before)` rule
+ * `commsDrafts` keeps on `createdAt` — a message with no stamp or one
+ * that does not parse as a date proves no membership and stays out, so a
+ * store of unstamped mail answers an honest empty page under a window,
+ * never a guessed one. `standingApprovals` reports the
+ * trust verdict the `class` field was computed under — the same owner-file
+ * read `status` surfaces — so a `person` that could really be `owner`
+ * (untrusted or unreadable owner file) is marked degraded rather than
+ * passed off as a proven classification.
+ */
+export async function commsInbox(
+  runsDir: string,
+  deps: { readApprovals?: () => Promise<OwnerApprovals> } = {},
+  filter: CommsInboxFilter = {},
+): Promise<CommsInboxResult> {
+  // The owner file grounds only the owner-vs-person split; bulk, bot and
+  // unknown classes never consult it. An unreadable owner file therefore
+  // degrades the verdict to null — the same rule `commsStatus` keeps —
+  // rather than failing the whole mail listing over metadata it cannot
+  // prove, and classification falls back to the empty owner set a pass
+  // would apply, marked unproven.
+  const approvals = await (deps.readApprovals ?? readOwnerApprovals)().catch(() => null);
+  const owners = approvals?.owners ?? [];
+  const { messages } = await readInbox(runsDir);
+  const needle = commsContainsNeedle(filter.contains);
+  const from = filter.from?.trim();
+  const hasWindow = filter.since !== undefined || filter.before !== undefined;
+  const matched = messages
+    .map(message => ({ message, mailClass: classifyMessage(message, owners) }))
+    .filter(({ message, mailClass }) => {
+      if (filter.transport !== undefined && message.transport !== filter.transport) return false;
+      if (filter.class !== undefined && mailClass !== filter.class) return false;
+      if (from !== undefined && from !== '' && message.from.trim() !== from) return false;
+      if (filter.id !== undefined && message.id !== filter.id) return false;
+      if (needle !== undefined && !commsInboxContainsMatch(message, needle)) return false;
+      if (hasWindow) {
+        const received = message.receivedAt === undefined ? NaN : Date.parse(message.receivedAt);
+        if (!Number.isFinite(received)
+            || (filter.since !== undefined && received < filter.since)
+            || (filter.before !== undefined && received >= filter.before)) return false;
+      }
+      return true;
+    });
+  const page = filter.limit !== undefined && Number.isInteger(filter.limit) && filter.limit > 0
+    ? matched.slice(0, filter.limit)
+    : matched;
+  return {
+    ok: true,
+    schema: 'comms-agent.inbox.v1',
+    pending: messages.length,
+    matched: matched.length,
+    truncated: page.length < matched.length,
+    standingApprovals: approvals === null ? null : standingApprovalsVerdict(approvals),
+    messages: page.map(({ message, mailClass }) => ({
+      id: message.id,
+      transport: message.transport,
+      from: message.from,
+      subject: scrubSecrets(message.subject),
+      class: mailClass,
+      labels: (message.labels ?? []).map(label => scrubSecrets(label)),
+      receivedAt: message.receivedAt !== undefined && !Number.isNaN(Date.parse(message.receivedAt))
+        ? message.receivedAt : null,
+      excerpt: inboxExcerpt(message.body),
+    })),
+  };
 }
 
 export function preservedIds(before: readonly InboxMessage[], kept: readonly InboxMessage[], archived: readonly InboxMessage[]): boolean {

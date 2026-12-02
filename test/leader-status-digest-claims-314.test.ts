@@ -37,7 +37,7 @@ const FIVE = [
   'App: installed 3.29.15 · published 3.30.32 · update pending',
   'Merges: 3 in the last hour · 41 in the last 24h',
   'Lanes: claude 4/8 · held: codex-cmp (usage limit)',
-  'Needs Mason: 2 hard-limit asks waiting',
+  'Needs the owner: 2 hard-limit asks waiting',
   'Top P0: Phantom status (12m ago)',
 ];
 
@@ -46,12 +46,13 @@ const lane = { lane: 'claude', running: 1, target: 2, held: false, heldReason: n
 const fakes = (): StatusDigestSources => ({
   installedVersion: () => '3.29.15',
   publishedVersion: async () => '3.30.32',
-  mergeFacts: async () => ({ shipped: [{ text: 'ashlrai/phantom#1: a' }], mergeCountUnavailable: false }),
+  mergeFacts: async (_sinceMs: number, nowMs: number) => ({ shipped: [{ at: new Date(nowMs).toISOString(), text: 'ashlrai/phantom#1: a' }], mergeCountUnavailable: false }),
   runsState: async () => ({ runsDirPresent: true, sources: { status: 'healthy' } as never, lanes: [lane] }),
   needs: () => ({ status: 'available', items: [] }),
   inbox: async () => ({ sourceState: 'healthy', entries: [] }),
   workClaims: () => ({ source: 'missing', claims: [] }),
   nodeRuns: undefined, // the Node runs line postdates this suite's line counts
+  mergeLatency: undefined, // so does the time-to-merge line
 });
 
 describe('buildStatusDigest claims line', () => {

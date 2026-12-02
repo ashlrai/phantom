@@ -2,7 +2,8 @@
  * Shared visibility: a compact per-lane brief and claim-before-work.
  * Claims coordinate. They grant no execution authority. Tokens stay in the store.
  */
-import { claimKeysOverlap, parseClaimKey } from './bus-v2-schema.js';
+import { readFile } from 'node:fs/promises';
+import { canonClaimPath, claimKeysOverlap, globMatches, parseClaimKey } from './bus-v2-schema.js';
 import {
   acquireCoordination, listCoordination, releaseLiveClaimByOwner,
   type CoordinationView,
@@ -41,6 +42,11 @@ export interface ContextBrief {
   lane: string;
   bytes: number;
   truncated: boolean;
+  /** Coverage of the coordination read behind `working`: 'missing' is a
+   * verified-empty claims table, 'available' a proven read, 'unavailable'
+   * means live holds are unknown and `working` lists nothing provable —
+   * never a verified-empty set. */
+  claimsSource: 'missing' | 'available' | 'unavailable';
   working: Array<{ claimId: string; lane: string; repo: string | null; pr: number | null; branch: string | null; started: string | null; key: string }>;
   openPrs: Array<{ repo: string; number: number; createdAt: string }>;
   bottlenecks: Array<{ id: string; metric: string; value: number | null }>;
@@ -80,19 +86,75 @@ export function parseOpenWorkPulls(raw: unknown): OpenWorkPull[] {
   return pulls;
 }
 
+export type OpenWorkPullsRead =
+  | { status: 'ok'; pulls: OpenWorkPull[] }
+  | { status: 'unavailable'; reason: 'unreadable' | 'invalid' | 'incomplete' };
+
+/**
+ * Read a `--pulls` export file for the open-pull check. `ok` means the file
+ * parsed as a complete pulls export — a bare row array or `{pulls: [...]}` —
+ * so an empty `pulls` is a verified-empty set, never a failed read.
+ * `unavailable` means coverage is unproven: the file could not be read, is
+ * not JSON, is not a pulls export at all, or the export envelope declares
+ * itself partial (`complete: false` / `truncated: true`, the same markers
+ * `parsePullExport` honors). A claim or brief decided on an unavailable read
+ * would check an open-pull set it cannot prove, so callers must surface the
+ * verdict rather than pass the pulls off as empty.
+ */
+export async function readOpenWorkPullsFile(path: string): Promise<OpenWorkPullsRead> {
+  let text: string;
+  try {
+    text = await readFile(path, 'utf8');
+  } catch {
+    return { status: 'unavailable', reason: 'unreadable' };
+  }
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    return { status: 'unavailable', reason: 'invalid' };
+  }
+  const body = raw !== null && typeof raw === 'object' && !Array.isArray(raw) ? raw as Record<string, unknown> : null;
+  if (!Array.isArray(raw) && !(body !== null && Array.isArray(body['pulls']))) {
+    return { status: 'unavailable', reason: 'invalid' };
+  }
+  if (body !== null && (body['complete'] === false || body['truncated'] === true)) {
+    return { status: 'unavailable', reason: 'incomplete' };
+  }
+  return { status: 'ok', pulls: parseOpenWorkPulls(raw) };
+}
+
 export function pullTouchesKey(pull: OpenWorkPull, key: string): boolean {
   if (pull.state !== 'open') return false;
   const parsed = parseClaimKey(key);
   if (!parsed) return pull.workKey === key;
-  if (parsed.kind === 'pr') return pull.repo === parsed.repo && pull.number === parsed.number;
-  if (parsed.kind === 'repo') return pull.repo === parsed.repo;
+  // Claim repos compare case-insensitively (parseClaimKey lowercases them);
+  // the pull export's own spelling must not dodge the match.
+  const repo = typeof pull.repo === 'string' ? pull.repo.toLowerCase() : pull.repo;
+  // A pull's declared workKey is the export's own statement of the work the
+  // PR implements: when it parses as a claim key, the same overlap rule
+  // claim-vs-claim uses decides whether that declared scope intersects the
+  // requested claim, so a PR whose files list is absent or truncated still
+  // conflicts on the scope it names. Work keys that are not claim keys
+  // (bare queue ids, job labels) stay on the per-kind checks below.
+  if (typeof pull.workKey === 'string' && parseClaimKey(pull.workKey) !== undefined
+      && claimKeysOverlap(pull.workKey, key)) return true;
+  if (parsed.kind === 'pr') return repo === parsed.repo && pull.number === parsed.number;
+  if (parsed.kind === 'repo') return repo === parsed.repo;
   if (parsed.kind === 'queue') return pull.workKey === key || pull.workKey === parsed.queue;
   if (parsed.kind === 'path') {
-    if (pull.repo !== parsed.repo || !pull.files?.length) return false;
-    return pull.files.some((file) => {
-      const other = `path:${parsed.repo}:${file.replace(/^\/+/, '')}`;
-      return parseClaimKey(other) !== undefined && claimKeysOverlap(key, other);
-    });
+    if (repo !== parsed.repo || !pull.files?.length) return false;
+    // A pull file is a concrete subject, not a claim key: match the claim
+    // glob against it directly. Routing the path through parseClaimKey
+    // dropped every file a claim key cannot spell — over 256 chars or
+    // carrying control bytes — letting an open pull miss a claim it touches.
+    // The glob side canonicalizes through the same canonClaimPath
+    // pathGlobsOverlap applies to both claim globs, so a key spelled
+    // `./src/**`, `src//core/**` or `src/./core/**` — forms parseClaimKey
+    // accepts and claim-vs-claim overlap already merges — matches the pull
+    // file its canonical scope covers instead of slipping past it.
+    const glob = canonClaimPath(parsed.glob);
+    return pull.files.some((file) => typeof file === 'string' && globMatches(glob, canonClaimPath(file)));
   }
   return false;
 }
@@ -118,6 +180,41 @@ function holderFromClaim(row: CoordinationView): WorkHolder {
     branch: row.branch,
     started: row.started,
   };
+}
+
+/**
+ * The holder report when the blocking lease's stored row cannot be proven:
+ * the conflict's own key and owner are real, but repo, branch and started
+ * are unknown — nulls, never the acquiring request's declared scope echoed
+ * back as if it described the holder.
+ */
+function unverifiedHolder(holder: { owner: string; key: string }): WorkHolder {
+  return {
+    claimId: holder.key,
+    lane: holder.owner,
+    key: holder.key,
+    repo: null,
+    pr: prNumber(holder.key),
+    branch: null,
+    started: null,
+  };
+}
+
+/**
+ * Resolve the live coordination row behind a conflict's holder report. The
+ * conflict names the blocking lease's key and owner; this re-reads the table
+ * and matches that pair so repo, branch and started describe the actual
+ * claim — including conflicts the caller's own overlap pre-check cannot see
+ * (a `team:` lease, or a row that landed between the pre-check and the
+ * mutation). Undefined when the row is no longer provably live or the table
+ * cannot be read; the caller then reports `unverifiedHolder`, never guessed
+ * fields.
+ */
+function conflictHolder(holder: { owner: string; key: string }, root: string | undefined, now: number): WorkHolder {
+  const listed = listCoordination(root, now);
+  if (listed.source !== 'available') return unverifiedHolder(holder);
+  const row = listed.claims.find(item => item.live && item.key === holder.key && item.owner === holder.owner);
+  return row === undefined ? unverifiedHolder(holder) : holderFromClaim(row);
 }
 
 function holderFromPull(pull: OpenWorkPull, key: string): WorkHolder {
@@ -183,7 +280,7 @@ export function acquireWorkClaim(input: {
   if (acquired.status === 'conflict') {
     return {
       schema: WORK_CLAIM_SCHEMA, status: 'conflict', key, lane: input.lane, reason: 'live-claim',
-      holder: { claimId: acquired.holder.key, lane: acquired.holder.owner, key: acquired.holder.key, repo: input.repo ?? null, pr: input.pr ?? prNumber(acquired.holder.key), branch: input.branch ?? null, started: null },
+      holder: conflictHolder(acquired.holder, input.root, now),
     };
   }
   if (acquired.status !== 'acquired') return { schema: WORK_CLAIM_SCHEMA, status: acquired.status === 'invalid' ? 'invalid' : 'unavailable' };
@@ -201,25 +298,60 @@ export function releaseWorkClaim(input: {
   if (!key || !LANE.test(input.lane) || !['open', 'merge', 'abandon'].includes(input.reason)) {
     return { schema: WORK_CLAIM_SCHEMA, status: 'invalid' };
   }
-  const released = releaseLiveClaimByOwner({ root: input.root, key, owner: input.lane, now: input.now });
+  const released = releaseLiveClaimByOwner({ root: input.root, origin: 'resource', key, owner: input.lane, now: input.now });
   if (released.status === 'released') return { schema: WORK_CLAIM_SCHEMA, status: 'released', key, lane: input.lane, reason: input.reason };
   if (released.status === 'lost') return { schema: WORK_CLAIM_SCHEMA, status: 'missing', key, lane: input.lane, reason: input.reason };
   if (released.status === 'conflict') {
     return {
       schema: WORK_CLAIM_SCHEMA, status: 'conflict', key, lane: input.lane, reason: 'live-claim',
-      holder: { claimId: released.holder.key, lane: released.holder.owner, key: released.holder.key, repo: null, pr: prNumber(released.holder.key), branch: null, started: null },
+      holder: conflictHolder(released.holder, input.root, input.now ?? Date.now()),
     };
   }
   return { schema: WORK_CLAIM_SCHEMA, status: 'unavailable', key, lane: input.lane, reason: input.reason };
+}
+
+/** One bottleneck row as the brief carries it: the observe item's id,
+ * metric name and measured value — unit, owner and before/after deltas stay
+ * in the observe snapshot, out of the 4KB brief. */
+export interface BriefBottleneck {
+  id: string;
+  metric: string;
+  value: number | null;
+}
+
+/** What `worldBriefBottlenecks` accepts: a plain `WorldModel` (which carries
+ * no observe view) or any world read that may — `readWorldModel` returns
+ * `CachedWorld` (WorldModel plus `views.observe`), and injected fixtures may
+ * carry just the bottleneck slice. */
+export type WorldBottleneckCarrier = WorldModel | {
+  views?: { observe?: { bottlenecks?: { top?: readonly BriefBottleneck[] } } };
+};
+
+/** The bottleneck rows a world read already carries, projected to the brief's
+ * compact shape. Every `buildContextBrief` caller shares this projection so
+ * the CLI brief, the MCP brief and the leader office can never disagree
+ * about which observe rows count; a world model without an observe view
+ * (a plain `WorldModel`, or an unreadable/absent bottlenecks.v1 whose `top`
+ * is empty) yields no rows — unknown stays absent, never an invented count. */
+export function worldBriefBottlenecks(world: WorldBottleneckCarrier): BriefBottleneck[] {
+  const views = 'views' in world ? world.views : undefined;
+  return (views?.observe?.bottlenecks?.top ?? []).map((item) => ({
+    id: item.id, metric: item.metric, value: item.value,
+  }));
 }
 
 export interface BriefParts {
   nowMs: number;
   lane: string;
   world: WorldModel;
-  claims: readonly CoordinationView[];
+  /** The coordination read behind `working` — pass the `listCoordination`
+   * result so the brief can report whether the claim set is proven. */
+  claims: {
+    source: 'missing' | 'available' | 'unavailable';
+    claims: readonly CoordinationView[];
+  };
   pulls: readonly OpenWorkPull[];
-  bottlenecks?: readonly { id: string; metric: string; value: number | null }[];
+  bottlenecks?: readonly BriefBottleneck[];
 }
 
 function pacingFor(world: WorldModel, lane: string): ContextBrief['pacing'] {
@@ -237,7 +369,7 @@ function pacingFor(world: WorldModel, lane: string): ContextBrief['pacing'] {
 
 /** Compact brief. The JSON is at most BRIEF_MAX_BYTES. */
 export function buildContextBrief(input: BriefParts): ContextBrief {
-  const working = input.claims.filter((row) => row.live).map((row) => ({
+  const working = input.claims.claims.filter((row) => row.live).map((row) => ({
     claimId: row.sourceId,
     lane: row.owner,
     repo: repoOf(row.key, row),
@@ -259,6 +391,7 @@ export function buildContextBrief(input: BriefParts): ContextBrief {
       lane: input.lane,
       bytes: 0,
       truncated,
+      claimsSource: input.claims.source,
       working,
       openPrs,
       bottlenecks,

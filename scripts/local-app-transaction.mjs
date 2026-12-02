@@ -14,6 +14,16 @@ export const NATIVE_EXECUTABLE = 'ashlr-desktop';
 
 const paths = [PHANTOM_APP_PATH, LEGACY_APP_PATH];
 const fail = (message) => { throw new Error(`Native installation held: ${message}`); };
+const hold = (code, message) => { throw Object.assign(new Error(`Native installation held: ${message}`), {code}); };
+const canonicalLauncherDigests = JSON.parse(readFileSync(new URL('./canonical-launcher-digests.json', import.meta.url), 'utf8'));
+if (!Array.isArray(canonicalLauncherDigests) || canonicalLauncherDigests.length === 0 ||
+  canonicalLauncherDigests.some((digest) => typeof digest !== 'string' || !/^[a-f0-9]{64}$/.test(digest)) ||
+  new Set(canonicalLauncherDigests).size !== canonicalLauncherDigests.length) {
+  throw new Error('canonical launcher digest list is invalid');
+}
+const canonicalLauncherDigestSet = new Set(canonicalLauncherDigests);
+const canonicalLauncherMatches = (actual, expected) => actual.equals(expected) ||
+  canonicalLauncherDigestSet.has(createHash('sha256').update(actual).digest('hex'));
 const call = (io, cmd, argv) => {
   const result = io.exec(cmd, argv);
   if (result.status !== 0) fail(`${cmd} ${argv[0]} failed; no unverified app will be installed`);
@@ -23,6 +33,9 @@ const call = (io, cmd, argv) => {
 /** A successful rename with an unreadable result cannot be treated as an unchanged pointer. */
 export function switchLocalCurrentPointer(path, before, target, temporary, io) {
   if (JSON.stringify(io.readCurrentPointer(path)) !== JSON.stringify(before)) fail('current release changed during staging');
+  const launcherPath = join(target, 'bin/ashlr');
+  const expectedLauncher = io.readLauncher(launcherPath);
+  if (!canonicalLauncherMatches(expectedLauncher, io.readLauncher(join(io.repoRoot, 'bin/ashlr')))) fail('new release launcher identity is unsupported');
   let renamed = false;
   try {
     io.createLink(target, temporary);
@@ -32,6 +45,7 @@ export function switchLocalCurrentPointer(path, before, target, temporary, io) {
       renamed = true;
       const after = io.readCurrentPointer(path);
       if (!after || after.target !== target) fail('the switched pointer is missing or changed');
+      if (!io.readLauncher(join(after.target, 'bin/ashlr')).equals(expectedLauncher)) fail('the switched release launcher changed');
       return after;
     } finally { if (io.exists(temporary)) io.unlink(temporary); }
   } catch (error) {
@@ -100,38 +114,63 @@ function sameApp(expected, io) {
 
 /** Existing Stop intent, strict lease census and exact native/sidecar process evidence. No work is killed. */
 export async function requireLocalQuiescence(io) {
-  const kill = io.lstat(join(io.home, '.ashlr', 'KILL'));
-  if (!kill?.isFile || kill.isSymbolicLink) fail('Stop must already be engaged; drain work with `ashlr authority stop` first');
-  const census = await io.executionLeaseCensus();
-  if (!census || census.unknown !== 0 || !Array.isArray(census.leases) || census.leases.length) fail('execution leases are active or unknown; finish the supported drain before installation');
+  let kill;
+  try { kill = io.lstat(join(io.home, '.ashlr', 'KILL')); } catch { /* No readable Stop intent. */ }
+  if (!kill?.isFile || kill.isSymbolicLink) hold('stop-not-engaged', 'Stop must already be engaged; drain work with `ashlr authority stop` first');
+  let census;
+  try { census = await io.executionLeaseCensus(); } catch { /* No readable lease census. */ }
+  if (!census || census.unknown !== 0 || !Array.isArray(census.leases) || census.leases.length) hold('leases-active', 'execution leases are active or unknown; finish the supported drain before installation');
   if (census.reaped) io.log(`      reaped ${census.reaped} proven-dead execution leases`);
-  const processes = readProcesses(io);
-  for (const {args} of processes.values()) if (paths.some((path) => args.startsWith(`${path}/Contents/MacOS/`))) fail('close Phantom normally before installation; a native app or owned sidecar is still running');
-  const record = readSidecarRecord(io);
-  if (record && (processes.has(record.desktopPid) || processes.has(record.sidecarPid))) fail('recorded native/sidecar process identity is still live or uncertain; close the app and use normal recovery first');
+  let processes;
+  try { processes = readProcesses(io); } catch (error) {
+    if (error?.code === 'process-evidence-unavailable') throw error;
+    hold('process-evidence-unavailable', 'process liveness is unreadable');
+  }
+  for (const {args} of processes.values()) {
+    if (paths.some((path) => {
+      const executable = `${path}/Contents/MacOS/${NATIVE_EXECUTABLE}`;
+      return args === executable || args.startsWith(executable + ' ');
+    })) hold('app-running', 'close Phantom normally before installation; the native app is still running');
+  }
+  let record;
+  try { record = readSidecarRecord(io); } catch (error) {
+    if (error?.code === 'sidecar-evidence-unavailable') throw error;
+    hold('sidecar-evidence-unavailable', 'the desktop ownership record is unreadable or unsafe');
+  }
+  if (record && (processes.has(record.desktopPid) || processes.has(record.sidecarPid))) {
+    hold('sidecar-live', 'recorded native/sidecar process identity is still live or uncertain; close the app and use normal recovery first');
+  }
+  for (const {args} of processes.values()) {
+    if (paths.some((path) => args.startsWith(`${path}/Contents/MacOS/`))) {
+      hold('sidecar-live', 'close Phantom normally before installation; a native app or owned sidecar is still running');
+    }
+  }
   const ashlrRoot = join(io.home, '.ashlr');
   const accountsRoot = join(ashlrRoot, 'account-connections');
   const ledgerRoot = join(accountsRoot, 'ledger');
   for (const path of [ashlrRoot, accountsRoot, ledgerRoot]) {
-    const stat = io.lstat(path);
-    if (stat && (!stat.isDirectory || stat.isSymbolicLink)) fail('quota collector storage is unsafe or uncertain; resolve it before installation');
+    let stat;
+    try { stat = io.lstat(path); } catch { hold('collector-storage-unsafe', 'quota collector storage is unsafe or uncertain'); }
+    if (stat && (!stat.isDirectory || stat.isSymbolicLink)) hold('collector-storage-unsafe', 'quota collector storage is unsafe or uncertain');
   }
   // A closed app is not proof that its native quota child registered or exited.
   // Preserve the collector's own same-boot recovery fence across an app switch.
   for (const name of ['.resource-quota-refresh-pending.json', '.resource-quota-refresh.lock']) {
-    if (io.lstat(join(ledgerRoot, name))) fail('quota collector work or ownership is unresolved; use supported collector recovery before installation');
+    let stat;
+    try { stat = io.lstat(join(ledgerRoot, name)); } catch { hold('collector-storage-unsafe', 'quota collector storage is unsafe or uncertain'); }
+    if (stat) hold('collector-pending', 'quota collector work or ownership is unresolved; use supported collector recovery before installation');
   }
 }
 
 function readProcesses(io) {
   const result = io.exec('/bin/ps', ['-axww', '-o', 'pid=,ppid=,lstart=,args=']);
-  if (result.status !== 0) fail('process liveness is unreadable');
+  if (result.status !== 0) hold('process-evidence-unavailable', 'process liveness is unreadable');
   const processes = new Map();
   for (const line of result.stdout.split('\n').filter((line) => line.trim())) {
     const match = /^\s*(\d+)\s+(\d+)\s+(?:\S+\s+){5}(.+)$/.exec(line);
-    if (!match) fail('process liveness contains an unrecognized record');
+    if (!match) hold('process-evidence-unavailable', 'process liveness contains an unrecognized record');
     const pid = Number(match[1]);
-    if (!Number.isSafeInteger(pid) || pid < 1 || processes.has(pid)) fail('process identity is ambiguous');
+    if (!Number.isSafeInteger(pid) || pid < 1 || processes.has(pid)) hold('process-evidence-unavailable', 'process identity is ambiguous');
     processes.set(pid, {ppid: Number(match[2]), args: match[3]});
   }
   return processes;
@@ -141,13 +180,13 @@ function readSidecarRecord(io) {
   const recordPath = join(io.home, '.ashlr', '.desktop-sidecar.json');
   if (io.exists(recordPath)) {
     const stat = io.lstat(recordPath);
-    if (!stat?.isFile || stat.isSymbolicLink || stat.size > 16_384) fail('the desktop ownership record is unreadable or unsafe');
+    if (!stat?.isFile || stat.isSymbolicLink || stat.size > 16_384) hold('sidecar-evidence-unavailable', 'the desktop ownership record is unreadable or unsafe');
     let record;
-    try { record = JSON.parse(io.readBoundedFile(recordPath, 16_384)); } catch { fail('the desktop ownership record is invalid'); }
+    try { record = JSON.parse(io.readBoundedFile(recordPath, 16_384)); } catch { hold('sidecar-evidence-unavailable', 'the desktop ownership record is invalid'); }
     if (!record || Object.keys(record).sort().join(',') !== 'desktopPid,port,sidecarPath,sidecarPid' ||
         ![record.desktopPid, record.sidecarPid].every((pid) => Number.isSafeInteger(pid) && pid > 1) ||
         !Number.isInteger(record.port) || record.port < 1 || record.port > 65535 ||
-        typeof record.sidecarPath !== 'string' || !record.sidecarPath.startsWith('/')) fail('the desktop ownership record is invalid');
+        typeof record.sidecarPath !== 'string' || !record.sidecarPath.startsWith('/')) hold('sidecar-evidence-unavailable', 'the desktop ownership record is invalid');
     return record;
   }
   return null;
@@ -193,7 +232,7 @@ export function inspectCurrentPointer(path, io) {
     const pkg = JSON.parse(io.readBoundedFile(join(target, 'package.json'), 65536));
     const actual = Buffer.from(io.readBoundedFile(launcher, 65536));
     const expected = Buffer.from(io.readBoundedFile(join(io.repoRoot, 'bin/ashlr'), 65536));
-    if (!['@ashlr/hub', '@ashlr/phantom'].includes(pkg.name) || typeof pkg.version !== 'string' || !/^\d+\.\d+\.\d+(?:[-+][\w.-]+)?$/.test(pkg.version) || !actual.equals(expected)) fail('current release package/canonical launcher identity is unsupported');
+    if (!['@ashlr/hub', '@ashlr/phantom'].includes(pkg.name) || typeof pkg.version !== 'string' || !/^\d+\.\d+\.\d+(?:[-+][\w.-]+)?$/.test(pkg.version) || !canonicalLauncherMatches(actual, expected)) fail('current release package/canonical launcher identity is unsupported');
     const after = io.lstat(path);
     if (!after?.isSymbolicLink || stat.dev !== after.dev || stat.ino !== after.ino || stat.ctimeMs !== after.ctimeMs) fail('current release changed while reading');
     return {target, dev: stat.dev, ino: stat.ino, ctimeMs: stat.ctimeMs, birthtimeMs: stat.birthtimeMs};
@@ -369,6 +408,10 @@ export function createLocalAppTransactionIo({packageRoot, home = homedir(), Refu
   };
   const fileStat = (path) => { try { const stat = lstatSync(path); return { dev: stat.dev, ino: stat.ino, ctimeMs: stat.ctimeMs, birthtimeMs: stat.birthtimeMs, size: stat.size, isFile: stat.isFile(), isDirectory: stat.isDirectory(), isSymbolicLink: stat.isSymbolicLink() }; } catch (error) { if (error.code === 'ENOENT') return null; throw error; } };
   const currentTarget = (path) => inspectCurrentPointer(path, {home: home, repoRoot, validateLocalPath: safeParents, lstat: fileStat, readLink: readlinkSync, readBoundedFile: (file, max) => safeFile(file, max).toString('utf8')});
+  const readLauncher = (path) => {
+    if (path.startsWith(home + '/')) safeParents(path);
+    return safeFile(path, 65536);
+  };
 
   return {
     platform: process.platform,
@@ -393,12 +436,13 @@ export function createLocalAppTransactionIo({packageRoot, home = homedir(), Refu
     exclusiveRenamePreflight: exclusiveRenameAvailable,
     renameExclusive: renamePathExclusive,
     readCurrentPointer: currentTarget,
+    isCanonicalLauncher: (path) => canonicalLauncherMatches(readLauncher(path), readLauncher(join(repoRoot, 'bin/ashlr'))),
     validateLocalPath: safeParents,
     readLink: (path) => {safeParents(path); return readlinkSync(path);},
     linkTargetExists: (path) => { try { return statSync(path).isFile(); } catch {return false;} },
     createAlias: (path, target) => { safeParents(path); mkdirSync(dirname(path), {recursive: true}); safeParents(path); symlinkSync(target, path); },
     removeAlias: (path) => {safeParents(path); unlinkSync(path);},
-    switchCurrentPointer: (path, before, target) => switchLocalCurrentPointer(path, before, target, `${path}.phantom-${randomBytes(8).toString('hex')}`, {readCurrentPointer: currentTarget, createLink: symlinkSync, rename: renameSync, exists: lstatExists, unlink: unlinkSync}),
+    switchCurrentPointer: (path, before, target) => switchLocalCurrentPointer(path, before, target, `${path}.phantom-${randomBytes(8).toString('hex')}`, {repoRoot, readCurrentPointer: currentTarget, readLauncher, createLink: symlinkSync, rename: renameSync, exists: lstatExists, unlink: unlinkSync}),
     restoreCurrentPointer: (path, before, expected) => {
       if (JSON.stringify(currentTarget(path)) !== JSON.stringify(expected)) throw new Refusal('current release changed; rollback held');
       if (before === null) rmSync(path);

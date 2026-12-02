@@ -12,7 +12,8 @@ import { openInterjectDialog } from '../fleet/interject-dialog-store.js';
 import { steerPrefill } from '../fleet/job-sheet-actions.js';
 import type { PaneProps } from '../panes/pane-registry.js';
 import { useDocumentVisible, usePollWhileVisible, useSectionVisible } from '../shell/section-visibility.js';
-import { JOB_ID_RE, jobOptions, logHint, metaLine, pollMs, prLabel, publishFacts, safePrUrl, stateTone } from './worker-log-model.js';
+import { describeJob } from '../../../../core/fleet/job-tail-words.js';
+import { JOB_ID_RE, jobOptions, pollMs, publishFacts, safePrUrl, sessionFacts, stateTone, stepJob, stepLabel } from './worker-log-model.js';
 import { jobDetailQuery } from './worker-log-queries.js';
 import { workerLogMarkdown } from './worker-log-markdown.js';
 import { takeRequestedWorkerLogJob, useRequestedWorkerLogJob } from './worker-log-selection.js';
@@ -20,10 +21,12 @@ import { jobChangesQuery } from './worker-changes-queries.js';
 import { changesHeadline, sortFiles } from './worker-changes-model.js';
 import { findMatches, matchLabel, nextMatch } from './log-find-model.js';
 import { jobTextQuery } from './job-text-queries.js';
-import { jobStopEligible, STOP_CONFIRM_MS, stopConfirmLabel } from './job-stop-action.js';
-import { useJobStop } from './use-job-stop.js';
+import { jobStopEligible } from './job-stop-action.js';
+import { JobControls } from './JobControls.js';
+import { JobNoteBox } from './JobNoteBox.js';
 import { livenessText, livenessTone, newLinesLabel, trackGrowth, type TrackedLog } from './log-liveness-model.js';
 import { JobActivity } from './JobActivity.js';
+import { JobWindowCard } from './JobWindowCard.js';
 import styles from './worker-log.module.css';
 
 const EMPTY_LINES: string[] = [];
@@ -90,16 +93,6 @@ export function WorkerLogPane({ visible }: Pick<PaneProps, 'visible'>) {
     tracked.current.value = { ...tracked.current.value, unseenLines: 0 };
     setLiveness(tracked.current.value);
   };
-  const [armedAt, setArmedAt] = useState<number | null>(null);
-  useEffect(() => { setArmedAt(null); }, [job]);
-  const stop = useJobStop(job);
-  const stopArmed = armedAt !== null && now - armedAt < STOP_CONFIRM_MS;
-  const pressStop = async () => {
-    if (stop.busy) return;
-    if (!stopArmed) { setArmedAt(Date.now()); stop.clear(); return; }
-    setArmedAt(null);
-    if (await stop.run()) { refreshRuns(); if (valid) refreshDetail(); }
-  };
   const [search, setSearch] = useState('');
   const [selectedMatch, setSelectedMatch] = useState<number | null>(null);
   const lines = detail.data?.log?.tail ?? EMPTY_LINES;
@@ -121,17 +114,30 @@ export function WorkerLogPane({ visible }: Pick<PaneProps, 'visible'>) {
   const verdict = backlog.status === 'error' ? null : backlogVerdict(url, backlog.data, now);
   const backlogUnavailable = pr !== null && (backlog.data === null || backlog.data?.source === 'gh-failed' || backlog.status === 'error');
   const { testLine, sensitive } = publishFacts(detail.data?.publish);
-  const meta = detail.data ? metaLine(detail.data, Date.now()).split(' · ') : [];
-  const hint = detail.data ? logHint(detail.data, Date.now()) : null;
+  // The detail does not carry the repo; the running-worker row does, and so does a published PR link.
+  const facts = detail.data ? sessionFacts(detail.data, runs.data?.workers.find(worker => worker.job === job)?.repo ?? pr?.repo, now) : [];
+  const step = (dir: 1 | -1) => { const next = stepJob(options, job, dir); if (next !== null) setSelection(next); };
+  const canStep = stepJob(options, job, 1) !== null;
+  // Same plain words as `phm job tail` (core/fleet/job-tail-words.ts).
+  const words = detail.data ? describeJob({ ...detail.data, job: detail.data.job ?? job }, Date.now()) : null;
   const state = detail.data?.state ?? 'unknown';
 
-  return <div className={styles.pane} aria-label="Worker log">
+  // [ and ] walk the running sessions from anywhere in the pane except a field, where they are typing.
+  return <div className={styles.pane} aria-label="Worker log" tabIndex={-1} onKeyDown={event => {
+    if ((event.key !== '[' && event.key !== ']') || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || (event.target as HTMLElement).closest('input, select, textarea, [contenteditable]:not([contenteditable="false"])')) return;
+    event.preventDefault(); step(event.key === ']' ? 1 : -1);
+  }}>
     <div className={styles.controls}>
       <label>Worker <select aria-label="Worker" value={valid ? job : ''} onChange={event => setSelection(event.target.value)}>
         {!valid && <option value="">Select a worker</option>}
         {retained && <option value={job}>{job}</option>}
         {options.map(option => <option key={option.job} value={option.job}>{option.label}</option>)}
       </select></label>
+      <span className={styles.step} role="group" aria-label="Step through sessions">
+        <button type="button" aria-label="Previous session" title="Previous session ([)" aria-keyshortcuts="[" disabled={!canStep} onClick={() => step(-1)}>‹</button>
+        {valid && <span>{stepLabel(options, job)}</span>}
+        <button type="button" aria-label="Next session" title="Next session (])" aria-keyshortcuts="]" disabled={!canStep} onClick={() => step(1)}>›</button>
+      </span>
       <label>Job ID <input aria-label="Job ID" value={job} onChange={event => setSelection(event.target.value)} aria-invalid={job !== '' && !valid} aria-describedby={job !== '' && !valid ? 'worker-log-id-hint' : undefined} /></label>
       <label className={styles.follow}><input type="checkbox" checked={follow} onChange={event => setFollow(event.target.checked)} /> Follow</label>
       <label>Find in log <input type="search" aria-label="Find in log" value={search} onChange={event => { setSearch(event.target.value); setSelectedMatch(null); }} onKeyDown={event => {
@@ -140,10 +146,7 @@ export function WorkerLogPane({ visible }: Pick<PaneProps, 'visible'>) {
       }} /></label>
       <Button size="sm" variant="subtle" aria-label="Copy as Markdown" disabled={!valid || !detail.data} onClick={() => void copy()}>Copy as Markdown</Button><span role="status">{notice}</span>
       <Button size="sm" variant="subtle" aria-label="Steer this job" disabled={!valid} onClick={() => openInterjectDialog({ prefill: steerPrefill(job, detail.data?.lane ?? runs.data?.workers.find(worker => worker.job === job)?.lane) })}>Steer</Button>
-      {valid && jobStopEligible(state) && <>
-        <Button size="sm" variant="subtle" aria-label="Stop this job" disabled={stop.busy} onClick={() => void pressStop()}>{stopConfirmLabel(job, stopArmed)}</Button>
-        {stop.text !== '' && <span role="status">{stop.text}</span>}
-      </>}
+      {valid && jobStopEligible(state) && <JobControls job={job} lane={detail.data?.lane} onDone={() => { refreshRuns(); refreshDetail(); }} />}
       {verdict && <LogRecut key={`${job}:${url}`} job={job} prUrl={url} lane={detail.data?.lane} verdict={verdict} />}
       <span aria-live="polite">{search ? matchLabel(matches, current) : ''}</span>
       <button type="button" aria-label="Previous" disabled={matches.length === 0} onClick={() => moveMatch(-1)}>↑</button>
@@ -159,27 +162,38 @@ export function WorkerLogPane({ visible }: Pick<PaneProps, 'visible'>) {
     {valid && <JobActivity job={job} enabled={active} pollMs={pollMs(detail.data)} />}
     {valid && detail.data === null && <p>The job detail API has not landed in this build yet.</p>}
     {valid && detail.status === 'error' && <p role="status">Job detail could not refresh.</p>}
+    {valid && <JobWindowCard job={job} detail={detail.data} enabled={active} pollMs={pollMs(detail.data)} />}
+    {valid && <JobNoteBox job={job} open={jobStopEligible(state)} enabled={active} />}
     {valid && detail.data && <>
-      <div className={styles.meta}><StatusBadge status={state} tone={stateTone(state)}>{state}</StatusBadge>
-        {' '}<StatusBadge status="output" tone={livenessTone(liveness?.lastGrowthAt ?? null, state, now)}>{livenessText(liveness?.lastGrowthAt ?? null, state, now)}</StatusBadge>
-        {meta.slice(1).map((part, index) => <span key={`${part}-${index}`}> · {url && index === meta.length - 2 && part === prLabel(url) ? <a href={url} target="_blank" rel="noreferrer">{part}</a> : part}</span>)}
-      </div>
+      <section className={styles.session} aria-label="Session">
+        <div className={styles.sessionTop}>
+          <h3 className={styles.sessionId}>{job}</h3>
+          <StatusBadge status={state} tone={stateTone(state)}>{state}</StatusBadge>
+          <StatusBadge status="output" tone={livenessTone(liveness?.lastGrowthAt ?? null, state, now)}>{livenessText(liveness?.lastGrowthAt ?? null, state, now)}</StatusBadge>
+        </div>
+        <dl className={styles.facts}>{facts.map(fact => <div key={fact.label}>
+          <dt>{fact.label}</dt>
+          {fact.value === null ? <dd data-unknown>{fact.missing}</dd>
+            : <dd>{fact.href ? <a href={fact.href} target="_blank" rel="noreferrer">{fact.value}</a> : fact.at ? <time dateTime={fact.at} title={new Date(fact.at).toLocaleString()}>{fact.value}</time> : fact.value}</dd>}
+        </div>)}</dl>
+      </section>
       {backlogUnavailable && <p role="status">merge backlog unavailable</p>}
       {verdict && <p className={styles.meta}>{verdict.text}</p>}
       {(testLine !== null || sensitive !== null) && <section aria-label="Publish" className={styles.meta}>
         {testLine !== null && <p>Tests: <code>{testLine}</code></p>}
         {sensitive !== null && <p role="note">Touches owner-reviewed paths: {sensitive.join(', ')}</p>}
       </section>}
-      {hint ? <p className={styles.hint}>{hint}</p> : detail.data.log?.source === 'missing' || !detail.data.log ? <p className={styles.hint}>No log yet.</p> :
+      {words?.text && <p className={styles.hint}>{words.text}</p>}
+      {words?.showLog &&
         <div className={styles.logWrap}>
           <div ref={logRef} className={styles.log} role="log" aria-live="polite" onScroll={event => {
             const log = event.currentTarget;
             if (log.scrollTop + log.clientHeight >= log.scrollHeight - 1) clearUnseen();
           }}>{truncated && <>… earlier lines not shown{'\n'}</>}{lines.map((line, index) => <div key={index} className={matchedLines.has(index) ? styles.match : undefined} aria-current={current === index ? 'true' : undefined}>{line}{index < lines.length - 1 && '\n'}</div>)}</div>
-          {!follow && (liveness?.unseenLines ?? 0) > 0 && <button type="button" className={styles.newLines} onClick={() => {
+          {!follow && <button type="button" className={styles.newLines} onClick={() => {
             if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight;
             clearUnseen(); setFollow(true);
-          }}>{newLinesLabel(liveness?.unseenLines ?? 0)} ↓</button>}
+          }}>{(liveness?.unseenLines ?? 0) > 0 ? newLinesLabel(liveness?.unseenLines ?? 0) : 'Jump to latest'} ↓</button>}
         </div>}
       {changes.data && <section aria-label="Changes" className={styles.changes}>
         <div>{changesHeadline(changes.data)}</div>

@@ -136,8 +136,8 @@ describe('board-notify across a KILL halt', { timeout: 60_000 }, () => {
     // Resume, but the transport is down immediately: nothing is ledgered
     // and the item stays pending instead of being consumed.
     pass = await run({ sender: downSender });
-    expect(pass.code).toBe(0);
-    expect(pass.report).toMatchObject({ status: 'completed', transitions: 1, planned: 1, sent: 0, pending: 1 });
+    expect(pass.code).toBe(1);
+    expect(pass.report).toMatchObject({ status: 'notifications-pending', transitions: 1, planned: 1, sent: 0, pending: 1 });
     expect(pass.slack).toHaveBeenCalledTimes(1);
     expect(existsSync(ledger())).toBe(false);
     expect(readBoardNotifySnapshot(dir)).toEqual([expect.objectContaining({ id: ID_A, state: 'RECEIVED' })]);
@@ -174,7 +174,9 @@ describe('board-notify across a KILL halt', { timeout: 60_000 }, () => {
     expect(verified).toMatchObject({ code: 0, result: { outcome: 'posted' } });
     const stateBeforeSecondHalt = tree(dir);
     const busBeforeSecondHalt = tree(root);
-    expect(Object.keys(stateBeforeSecondHalt)).toEqual(['sent.jsonl', 'snapshot.json']);
+    // attempts.jsonl joined the state dir with the outcome journal: the
+    // transport-down pass above recorded its failed send there.
+    expect(Object.keys(stateBeforeSecondHalt)).toEqual(['attempts.jsonl', 'sent.jsonl', 'snapshot.json']);
 
     pass = await run({ killed: true });
     expect(pass.report).toMatchObject({ status: 'halted', planned: 1 });

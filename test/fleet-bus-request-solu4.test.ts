@@ -39,6 +39,41 @@ it('posts once and receives a concurrently produced durable reply', async () => 
   expect(h.rows()).toHaveLength(2);
 }, 30000);
 
+it('frames the replied receipt as bounded untrusted data and refuses bad cli names', async () => {
+  const h = setup();
+  expect(appendBusInbox(request, h.options).status).toBe('posted');
+  expect(appendBusInbox(reply('fake-reply', { inReplyTo: request.id, text: 'frame me' }), h.options).status).toBe('posted');
+  const { code, result } = await h.run(['--file', h.file, '--timeout-ms', '15000', '--interval-ms', '100', '--frame', 'claude']);
+  expect(code).toBe(0);
+  expect(result).toMatchObject({ outcome: 'replied', reply: { envelope: { id: 'fake-reply' } } });
+  expect(result.framed).toContain('BEGIN UNTRUSTED AGENT BUS MESSAGES');
+  expect(result.framed).toContain('END UNTRUSTED AGENT BUS MESSAGES');
+  expect(result.framed).toContain('id=fake-reply');
+  expect(result.framed).toContain('frame me');
+  // A timeout carries no reply, so --frame marks nothing beside the result.
+  const h2 = setup();
+  const timed = await h2.run(['--file', h2.file, '--timeout-ms', '400', '--interval-ms', '100', '--frame', 'claude']);
+  expect(timed.code).toBe(1);
+  expect(timed.result).toMatchObject({ outcome: 'timeout', reply: null });
+  expect(timed.result).not.toHaveProperty('framed');
+  // A cli name outside the session set is a usage error before any bus access.
+  const refused = await h.run(['--file', h.file, '--timeout-ms', '100', '--frame', 'not-a-cli'],
+    { list: vi.fn(listBusInboxAfter), append: vi.fn(appendBusInbox) });
+  expect(refused.code).toBe(2);
+  expect(refused.result).toMatchObject({ outcome: 'invalid-input' });
+}, 30000);
+
+it('counts a replyTo-alias citation as the reply, the same citation every answered surface credits', async () => {
+  const h = setup();
+  const append: typeof appendBusInbox = (input, options) => {
+    const posted = appendBusInbox(input, options);
+    appendBusInbox(reply('alias-reply', { replyTo: request.id, text: 'answered under the alias' }), options);
+    return posted;
+  };
+  const result = await requestBusRoundtrip(request, 5000, 100, h.options, { append });
+  expect(result).toMatchObject({ outcome: 'replied', reply: { envelope: { id: 'alias-reply' } } });
+}, 30000);
+
 it('captures replies written during append and resumes duplicates from retained history', async () => {
   const h = setup();
   const append: typeof appendBusInbox = (input, options) => {
@@ -63,7 +98,8 @@ it('ignores unrelated, wrong-routing and expired replies, without refreshing a d
   const h = setup(); let now = 100;
   const options: BusInboxOptions = { ...h.options, now: () => now };
   expect(appendBusInbox(request, options).status).toBe('posted');
-  for (const item of [reply('unrelated', { inReplyTo: 'other' }), reply('wrong-from', undefined, { from: 'other' }),
+  for (const item of [reply('unrelated', { inReplyTo: 'other' }), reply('alias-unrelated', { replyTo: 'other' }),
+    reply('wrong-from', undefined, { from: 'other' }),
     reply('wrong-to', undefined, { to: 'other' }), reply('nested', { nested: { inReplyTo: request.id } }),
     reply('expired', undefined, { ttl: 10 })]) expect(appendBusInbox(item, options).status).toBe('posted');
   now = 120;

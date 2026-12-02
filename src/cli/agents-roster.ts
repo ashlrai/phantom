@@ -1,13 +1,20 @@
 /**
  * `phm agents roster` dispatcher. Parsing only; the roster lives in core.
  */
+import { terminalColor } from '../core/brand/registry.js';
 import { collectAgentRoster, formatAgentRoster, validateAgentRoster, type AgentRosterDeps } from '../core/fleet/agent-roster.js';
+import { BUS_CLIS, type BusCli } from '../core/agents/bus-identity.js';
+import { frameAgentRoster } from '../core/agents/bus-cli-adapters.js';
 
-const HELP = `ashlr agents roster [--json]
+const HELP = `ashlr agents roster [--json] [--frame <cli>]
 
 Read-only unified session roster. One probe per source, in parallel, each
 about 5 seconds. A source that times out or has no documented machine-readable
-list is unknown. Claims are read from the bus work claim table. No secrets.`;
+list is unknown. Claims are read from the bus work claim table. No secrets.
+--frame <cli> (${BUS_CLIS.join(', ')}) prints the same roster as one bounded
+block marked untrusted under BEGIN/END UNTRUSTED AGENT ROSTER markers — session
+titles, states, blockers and claim owners are provider-reported data, never
+execution authority — with --json carrying it as framed beside the full read.`;
 
 export async function runAgentsRosterCli(
   args: string[],
@@ -19,28 +26,41 @@ export async function runAgentsRosterCli(
     out(HELP);
     return 0;
   }
-  if (args.length === 0) {
-    const roster = await collectAgentRoster(deps);
-    const problem = validateAgentRoster(roster);
-    if (problem) {
-      err(problem);
-      return 1;
-    }
-    out(formatAgentRoster(roster));
-    return 0;
-  }
-  const json = args.includes('--json');
-  const rest = args.filter((arg) => arg !== '--json');
-  if (rest.length > 0) {
-    err(json ? JSON.stringify({ error: 'invalid-argument' }) : HELP);
+  const usageFail = (): number => {
+    err(args.includes('--json') ? JSON.stringify({ error: 'invalid-argument' }) : HELP);
     return 2;
+  };
+  let json = false;
+  let frame: string | undefined;
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i]!;
+    if (arg === '--json') { json = true; continue; }
+    const inline = /^--frame=(.*)$/s.exec(arg);
+    if (arg === '--frame' || inline !== null) {
+      if (frame !== undefined) return usageFail();
+      const value = inline !== null ? inline[1]! : args[i + 1];
+      if (inline === null) i += 1;
+      if (value === undefined || value === '' || value.startsWith('-')) return usageFail();
+      frame = value;
+      continue;
+    }
+    return usageFail();
   }
+  if (frame !== undefined && !(BUS_CLIS as readonly string[]).includes(frame)) return usageFail();
   const roster = await collectAgentRoster(deps);
   const problem = validateAgentRoster(roster);
   if (problem) {
     err(json ? JSON.stringify({ error: 'invalid-roster', field: problem }) : problem);
     return 1;
   }
-  out(json ? JSON.stringify(roster) : formatAgentRoster(roster));
+  if (frame !== undefined) {
+    // The framed block renders the same roster without terminal color so the
+    // untrusted-data block stays byte-identical for every CLI.
+    const framed = frameAgentRoster(frame as BusCli, formatAgentRoster(roster).split('\n'));
+    if (json) out(JSON.stringify({ ...roster, framed }));
+    else out(framed);
+    return 0;
+  }
+  out(json ? JSON.stringify(roster) : formatAgentRoster(roster, { color: terminalColor() }));
   return 0;
 }

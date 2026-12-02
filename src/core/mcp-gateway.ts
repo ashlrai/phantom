@@ -384,10 +384,26 @@ function safeChildBase(): NodeJS.ProcessEnv {
 }
 
 /**
+ * Standalone read-only `phm mcp <subcommand>` servers that never read MCP
+ * configs or spawn downstream servers, so probing or aggregating them cannot
+ * recurse into this gateway.
+ */
+const ISOLATED_MCP_SUBCOMMANDS = new Set(['fleet', 'context', 'docs']);
+
+function isOwnCliEntry(arg: string, executableName: (value: string) => string): boolean {
+  const name = executableName(arg);
+  return name === 'ashlr' || name === 'phm'
+    || resolve(arg) === fileURLToPath(new URL('../../dist/cli/index.js', import.meta.url))
+    || resolve(arg) === fileURLToPath(new URL('../../src/cli/index.ts', import.meta.url));
+}
+
+/**
  * True when a spec resolves to THIS aggregation gateway — i.e. running it as a
  * downstream would recurse (`ashlr mcp install` writes exactly such an entry:
  * name "ashlr", command <bin>/ashlr, args ['mcp']). Recognize installed aliases
- * and Node wrappers without resolving user-controlled executable paths. The
+ * and Node wrappers without resolving user-controlled executable paths. Isolated
+ * read-only subcommands (`phm mcp fleet|context|docs`) do not aggregate and are
+ * allowed through unless masked behind an opaque `ashlr`/`phm` server name. The
  * legacy `phantom` name and executable belong to Phantom Secrets, so neither
  * alone identifies this gateway. Inherited markers cover opaque wrappers.
  */
@@ -399,15 +415,19 @@ export function isSelfGateway(spec: McpServerSpec): boolean {
   const gatewayNames = new Set(['ashlr', 'phm']);
   if (gatewayNames.has(spec.name.toLowerCase())) return true;
   const command = executableName(spec.command);
-  if (command === 'ashlr' || command === 'phm') return true;
+  const afterMcp = spec.args.slice(mcpIndex + 1);
+  const isIsolatedSubcommand =
+    afterMcp.length === 1 && ISOLATED_MCP_SUBCOMMANDS.has(afterMcp[0]!);
+  if (command === 'ashlr' || command === 'phm') {
+    return !(mcpIndex === 0 && isIsolatedSubcommand);
+  }
   // `node /path/bin/phm mcp` must be excluded just like `phm mcp`.
-  return (command === 'node' || command === 'bun' || command === 'tsx')
-    && spec.args.slice(0, mcpIndex).some((arg) => {
-      const name = executableName(arg);
-      return name === 'ashlr' || name === 'phm'
-        || resolve(arg) === fileURLToPath(new URL('../../dist/cli/index.js', import.meta.url))
-        || resolve(arg) === fileURLToPath(new URL('../../src/cli/index.ts', import.meta.url));
-    });
+  const isWrappedOwnCli = (command === 'node' || command === 'bun' || command === 'tsx')
+    && spec.args.slice(0, mcpIndex).some((arg) => isOwnCliEntry(arg, executableName));
+  if (!isWrappedOwnCli) return false;
+  const entryDirectlyBeforeMcp =
+    mcpIndex >= 1 && isOwnCliEntry(spec.args[mcpIndex - 1]!, executableName);
+  return !(entryDirectlyBeforeMcp && isIsolatedSubcommand);
 }
 
 // ---------------------------------------------------------------------------
@@ -635,6 +655,7 @@ interface Downstream {
 export async function startGateway(
   registry: McpRegistry,
   timeoutMs: number = DEFAULT_TIMEOUT_MS,
+  options: { lazy?: boolean } = {},
 ): Promise<void> {
   const startupParent = process.ppid;
   // This also catches aliases and opaque executable wrappers that structural
@@ -667,7 +688,7 @@ export async function startGateway(
     const env = downstreamEnv(spec, gatewayCfg);
     const cachePath = toolCachePath(spec, env);
     const tools = readToolCache(cachePath);
-    return { spec, env, cachePath, lazy: tools !== undefined, client: null, tools: tools ?? [], hasInventory: tools !== undefined, generation: 0, failures: 0, retryAfter: 0 };
+    return { spec, env, cachePath, lazy: options.lazy === true || tools !== undefined, client: null, tools: tools ?? [], hasInventory: tools !== undefined, generation: 0, failures: 0, retryAfter: 0 };
   });
   interface Route { downstream: Downstream; client: Client | null; original: string }
   const routes = new Map<string, Route>();
@@ -684,7 +705,7 @@ export async function startGateway(
     // not silently redirect its previously advertised name to a different peer.
     for (const d of downstreams) for (const tool of d.tools) {
       const key = `${d.spec.name}${NS}${tool.name}`;
-      if (isNativeTool(key) || owners.has(key)) rejectedRoutes.add(key);
+      if ((options.lazy && key === 'ashlr__discover') || isNativeTool(key) || owners.has(key)) rejectedRoutes.add(key);
       else owners.set(key, d);
     }
     for (const d of downstreams) {
@@ -755,7 +776,7 @@ export async function startGateway(
 
   await Promise.all(downstreams.filter((d) => !d.lazy).map((d) => refresh(d, true)));
   rebuildRoutes();
-  const server = new Server({ name: 'ashlr', version: gatewayVersion() }, { capabilities: { tools: {}, resources: {} } });
+  const server = new Server({ name: 'ashlr', version: gatewayVersion() }, { capabilities: { tools: { listChanged: true }, resources: {} } });
   const assertUsable = (): void => {
     refuseSharedJobGateway();
     if (closed) throw new Error('MCP gateway is closed');
@@ -768,6 +789,8 @@ export async function startGateway(
     assertUsable();
     const tools: { name: string; description?: string; inputSchema: unknown }[] = listNativeTools()
       .map((tool) => ({ name: tool.name, description: tool.description, inputSchema: tool.inputSchema }));
+    if (options.lazy && downstreams.length) tools.push({ name: 'ashlr__discover', description: 'Load one server on demand, then list tools again.',
+      inputSchema: { type: 'object', properties: { server: { type: 'string', enum: downstreams.map(d => d.spec.name) } }, required: ['server'], additionalProperties: false } });
     await Promise.all(downstreams.filter((d) => !d.lazy).map((d) => refresh(d)));
     assertUsable();
     // Completion order never changes route precedence or response order.
@@ -790,8 +813,8 @@ export async function startGateway(
         'ashlr/discovery': {
           servers: downstreams.map((d) => ({
             name: d.spec.name,
-            status: d.discoveryError !== undefined ? (d.hasInventory ? 'stale' : 'unavailable') : 'ready',
-            lastKnownToolCount: d.tools.length,
+            status: d.discoveryError !== undefined ? (d.hasInventory ? 'stale' : 'unavailable') : d.hasInventory ? 'ready' : 'deferred',
+            lastKnownToolCount: d.hasInventory ? d.tools.length : null,
             ...(d.discoveryError !== undefined ? { error: d.discoveryError } : {}),
           })),
           rejectedRoutes: [...rejectedRoutes],
@@ -817,6 +840,18 @@ export async function startGateway(
       return { isError: true, content: [{ type: 'text', text: blocked }] };
     }
     audit(requested, 'allow', request.params.arguments);
+    // Discovery is an explicit tool call: cold startup and tools/list spawn nothing.
+    // It follows the same policy/session checks; actual calls keep their own checks.
+    if (options.lazy && requested === 'ashlr__discover') {
+      const args = request.params.arguments ?? {};
+      const matches = downstreams.filter(d => d.spec.name === args.server);
+      if (Object.keys(args).length !== 1 || matches.length !== 1) throw new McpError(ErrorCode.InvalidParams, 'Choose one configured server');
+      const d = matches[0]!;
+      await refresh(d);
+      if (!d.client || d.discoveryError) return { isError: true, content: [{ type: 'text', text: d.discoveryError ?? 'Downstream unavailable' }] };
+      await server.sendToolListChanged();
+      return { content: [{ type: 'text', text: 'Server loaded. List tools again.' }] };
+    }
     let route = routes.get(requested);
     if (route?.downstream.lazy) {
       const d = route.downstream;

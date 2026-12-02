@@ -1,36 +1,85 @@
+import { readFleetEmpties } from '../core/fleet/empties.js';
 /** Isolated MCP adapter: no gateway discovery, forwarding, or mutation tools. */
 import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { CallToolRequestSchema, ListToolsRequestSchema, ErrorCode, McpError } from '@modelcontextprotocol/sdk/types.js';
 import { ashlrHome } from '../core/cloud/store.js';
 import { listWorkBoard, WORK_BOARD_DEFAULT_LIMIT, WORK_BOARD_MAX_LIMIT } from '../core/comms/work-board.js';
+import { WORK_ITEM_STATES, type WorkItemState } from '../core/comms/work-item-state.js';
+import { agentChannelNameSchema } from '../core/agents/bus-identity.js';
 import { readFleetRunsDirState } from '../core/fleet/runs-dir-state.js';
 import { buildSlackBridgeStatus } from '../core/agents/slack-status.js';
 import { defaultTailnetPeersDeps, readTailnetPeers } from '../core/fleet/tailnet-peers.js';
 import { defaultPoolReachDeps, readPoolReach } from '../core/fleet/pool-reach.js';
-import { readFleetBoard, type FleetBoard } from '../core/fleet/coordination.js';
-import { projectCoordinationClaims } from '../core/fleet/coordination-claims-view.js';
-import { projectCoordinationReturns } from '../core/fleet/coordination-returns-view.js';
+import type { CoordinationClaimsFilters } from '../core/fleet/coordination-claims-view.js';
 import { readClaimNoticeView } from '../core/fleet/claim-notice-view.js';
 import { readChannelHealth } from '../core/fleet/channel-health.js';
 import { defaultRuntimeIdentityDeps, readRuntimeIdentity, sanitizeIdentityText } from '../core/fleet/runtime-identity.js';
 import { scrubPrivateText } from '../core/util/scrub.js';
-import { MAX_FLEET_TICKS, MAX_FLEET_BUS_HOPS, readFleetLoop, readFleetStatus, readFleetBusHops } from './fleet.js';
+import { MAX_FLEET_TICKS, MAX_FLEET_BUS_HOPS, readFleetLoop, readFleetStatus, readFleetBusHops,
+  parseFleetBusHopsArgs, type FleetBusHopsArgs } from './fleet.js';
 import {
   MAX_FLEET_BUS_INBOX_READ, parseFleetBusInboxArgs, readFleetBusInbox, type FleetBusInboxArgs,
 } from './fleet-inbox.js';
+import {
+  FLEET_AGENT_INBOX_LIMIT_DEFAULT, FLEET_AGENT_INBOX_LIMIT_MAX,
+  parseFleetAgentInboxArgs, readFleetAgentInbox, type FleetAgentInboxArgs,
+} from './fleet-agent-inbox.js';
+import { parseFleetAgentWorkArgs, readFleetAgentWork, type FleetAgentWorkArgs } from './fleet-agent-work.js';
+import { parseFleetAgentWakesArgs, readFleetAgentWakes, type FleetAgentWakesArgs } from './fleet-agent-wakes.js';
+import { MAX_FLEET_AGENT_FOLLOW_MS,
+  parseFleetAgentFollowArgs, readFleetAgentFollow, type FleetAgentFollowArgs } from './fleet-agent-follow.js';
+import { BUS_FOLLOW_MAX_INTERVAL_MS, BUS_FOLLOW_MIN_INTERVAL_MS } from '../core/fleet/bus-follow-stream.js';
+import { parseFleetAgentMessagesArgs, readFleetAgentMessages, type FleetAgentMessagesArgs } from './fleet-agent-messages.js';
+import { parseFleetAgentChannelsArgs, readFleetAgentChannels, type FleetAgentChannelsArgs } from './fleet-agent-channels.js';
+import { parseFleetAgentIdentityArgs, readFleetAgentIdentity, type FleetAgentIdentityArgs } from './fleet-agent-identity.js';
+import { parseFleetAgentIdentitiesArgs, readFleetAgentIdentities } from './fleet-agent-identities.js';
+import { parseFleetAgentConversationsArgs, readFleetAgentConversations, type FleetAgentConversationsArgs } from './fleet-agent-conversations.js';
+import { parseFleetAgentEdgesArgs, readFleetAgentEdges, type FleetAgentEdgesArgs } from './fleet-agent-edges.js';
+import { parseFleetAgentRosterArgs, readFleetAgentRoster } from './fleet-agent-roster.js';
+import { parseFleetAgentMeshArgs, readFleetAgentMesh } from './fleet-agent-mesh.js';
+import { CONVERSATION_STATES } from '../core/fleet/agent-conversation-model.js';
+import {
+  AGENT_MESSAGE_KINDS, AGENT_MESSAGES_CONTAINS_MAX, AGENT_MESSAGES_DEFAULT_LIMIT, AGENT_MESSAGES_MAX_LIMIT,
+  parseSince,
+} from '../core/fleet/agent-messages.js';
+import {
+  FLEET_BUS_CHANNEL_LIMIT_DEFAULT, FLEET_BUS_CHANNEL_LIMIT_MAX,
+  parseFleetBusChannelArgs, readFleetBusChannel, type FleetBusChannelArgs,
+} from './fleet-bus-channel.js';
+import { parseFleetBusShowArgs, readFleetBusShow, type FleetBusShowArgs } from './fleet-bus-show.js';
+import { parseFleetBusThreadArgs, readFleetBusThread, type FleetBusThreadArgs } from './fleet-bus-thread.js';
+import { parseFleetBusStatusArgs, readFleetBusStatus } from './fleet-bus-status.js';
+import { parseFleetBusClaimsArgs, readFleetBusClaims, type FleetBusClaimsArgs } from './fleet-bus-claims.js';
+import { parseFleetCoordinationClaimsArgs, readFleetCoordinationClaims } from './fleet-coordination-claims.js';
+import { parseFleetCoordinationReturnsArgs, readFleetCoordinationReturns, type FleetCoordinationReturnsArgs } from './fleet-coordination-returns.js';
+import { parseFleetCoordinationInboxArgs, readFleetCoordinationInbox, type FleetCoordinationInboxArgs } from './fleet-coordination-inbox.js';
+import { parseFleetCoordinationBoardArgs, readFleetCoordinationBoard, type FleetCoordinationBoardArgs } from './fleet-coordination-board.js';
+import { parseFleetBusBoardArgs, readFleetBusBoard, type FleetBusBoardArgs } from './fleet-bus-board.js';
+import {
+  FLEET_BUS_DEAD_LETTERS_LIMIT_DEFAULT, FLEET_BUS_DEAD_LETTERS_LIMIT_MAX,
+  parseFleetBusDeadLettersArgs, readFleetBusDeadLetters, type FleetBusDeadLettersArgs,
+} from './fleet-bus-dead-letters.js';
+import { BUS_DEAD_LETTER_REASONS } from '../core/agents/bus-dead-letter.js';
+import { parseFleetSeatHandoffsArgs, readFleetSeatHandoffs } from './fleet-seat-handoffs.js';
+import { parseFleetBotSeatsArgs, readFleetBotSeats } from './fleet-bot-seats.js';
+import { parseFleetChannelsOverviewArgs, readFleetChannelsOverview } from './fleet-channels-overview.js';
 import { parseFleetRuntimeArgs, readFleetRuntime } from './fleet-runtime.js';
 import { SURFACES } from '../core/fleet/surface-owner.js';
 import { NOTE as SESSION_HANDOFF_NOTE, parseFleetSessionHandoffArgs, readFleetSessionHandoff } from './fleet-session-handoff.js';
+import { NOTE as SESSION_HANDOFFS_NOTE, parseFleetSessionHandoffsArgs, readFleetSessionHandoffs } from './fleet-session-handoffs.js';
 import { NOTE as PEER_LEDGER_NOTE, parseFleetPeerLedgerArgs, readFleetPeerLedger, type FleetPeerLedgerArgs } from './fleet-peer-ledger.js';
 import { NOTE as BRIDGE_CHECK_NOTE, parseFleetBridgeCheckArgs, readFleetBridgeCheck } from './fleet-bridge-check.js';
 import { parseFleetSurfaceOwnerArgs, readFleetSurfaceOwner } from './fleet-surface-owner.js';
 import { parseFleetClaimExecutionArgs, readFleetClaimExecution } from './fleet-claim-execution.js';
 import { readFleetLanes } from './fleet-lanes.js';
 import { parseFleetSelfTickLastArgs, readFleetSelfTickLast } from './fleet-self-tick.js';
+import { parseFleetUnfedArgs, readFleetUnfed, type FleetUnfedArgs } from './fleet-unfed.js';
 import { MAX_FLEET_RECHECK_HISTORY, DEFAULT_FLEET_RECHECK_HISTORY, parseFleetRecheckArgs, parseFleetRecheckHistoryArgs,
   readFleetRecheckTool, readFleetRecheckHistoryTool, type FleetRecheckHistoryArgs } from './fleet-recheck.js';
 import { readFleetUsageResets } from './fleet-usage-resets.js';
@@ -86,13 +135,36 @@ import { parseFleetDiskForecastArgs, readFleetDiskForecast } from './fleet-disk-
 import { parseFleetGmailArchivePlanLatestArgs, readFleetGmailArchivePlanLatest, type FleetGmailArchivePlanLatestArgs } from './fleet-gmail-archive-plan-latest.js';
 import { parseFleetGmailTriageLatestArgs, readFleetGmailTriageLatest } from './fleet-gmail-triage-latest.js';
 import { parseFleetCommsInboxArgs, readFleetCommsInbox, type FleetCommsInboxArgs } from './fleet-comms-inbox.js';
+import { FLEET_WORK_FEED_LIMIT_DEFAULT, FLEET_WORK_FEED_LIMIT_MAX, parseFleetWorkFeedArgs,
+  readFleetWorkFeed, type FleetWorkFeedArgs } from './fleet-work-feed.js';
+import { parseFleetWorkTraceArgs, readFleetWorkTrace, type FleetWorkTraceArgs } from './fleet-work-trace.js';
+import { BUS_WORK_FEED_CONTAINS_MAX } from '../core/agents/bus-work-feed-read.js';
+import { PROVIDERS, WORK_RESULT_OUTCOMES, WORK_STATUSES, WORK_TIERS, type WorkResultOutcome } from '../core/agents/bus-v2-schema.js';
+import { COORDINATION_ORIGINS } from '../core/agents/claim-store.js';
+import { BUS_CLAIMS_LIST_LIMIT_MAX } from '../core/agents/bus-claims.js';
+import { HANDOFF_SIGNAL_KINDS, handoffTier } from '../core/agents/session-handoff-schema.js';
+import type { SessionHandoffListFilter } from '../core/agents/session-handoff.js';
+import { UNIFIED_INBOX_CONTAINS_MAX, UNIFIED_INBOX_ID_MAX, UNIFIED_INBOX_KINDS, UNIFIED_INBOX_PRIORITIES, UNIFIED_INBOX_SOURCES } from '../core/comms/unified-inbox.js';
+import { BUS_PRIORITIES, type BusPriority } from '../core/fleet/bus-envelope.js';
+import { BUS_PROTOCOL_KINDS } from '../core/fleet/bus-protocol.js';
+import { BUS_THREAD_READ_LIMIT_MAX } from '../core/fleet/bus-thread-context.js';
+import { BUS_READ_CONTAINS_MAX, INBOX_KINDS, WAKE_REFERENT_STATES, busReadContains } from '../core/agents/bus-unified.js';
 import { parseFleetCommsReadinessArgs, readFleetCommsReadiness } from '../core/mcp/fleet-comms-readiness.js';
+import { parseFleetCommsStatusArgs, readFleetCommsStatus } from './fleet-comms-status.js';
+import { FLEET_COMMS_THREAD_LIMIT_DEFAULT, FLEET_COMMS_THREAD_LIMIT_MAX,
+  parseFleetCommsThreadArgs, readFleetCommsThread, type FleetCommsThreadArgs } from './fleet-comms-thread.js';
+import { FLEET_OWNER_HISTORY_LIMIT_DEFAULT, FLEET_OWNER_HISTORY_LIMIT_MAX,
+  parseFleetOwnerHistoryArgs, readFleetOwnerHistory, type FleetOwnerHistoryArgs } from './fleet-owner-history.js';
+import { parseFleetCommsHealthArgs, readFleetCommsHealth } from './fleet-comms-health.js';
+import { OWNER_CHANNELS } from '../core/comms/leader-mailbox.js';
+import { OWNER_THREAD_CONTAINS_MAX } from '../core/comms/owner-thread.js';
 import { MAX_FLEET_IMESSAGE_ACKS, parseFleetImessageAcksArgs, parseFleetImessagePathArgs,
   readFleetImessageAcks, readFleetImessagePath, type FleetImessageAcksArgs } from './fleet-imessage-evidence.js';
 import { DEFAULT_FLEET_IMESSAGE_TASKS, MAX_FLEET_IMESSAGE_TASKS, parseFleetImessageTasksArgs,
   readFleetImessageTasks, type FleetImessageTasksArgs } from './fleet-imessage-tasks.js';
 import { parseFleetSlackEvidenceArgs, readFleetSlackEvidence,
   type FleetSlackEvidenceArgs } from './fleet-slack-evidence.js';
+import { readFleetSlackStatus } from './fleet-slack-status.js';
 
 import { FLEET_BATCH_LABEL_PATTERN, parseFleetJobPrecheckBatchArgs, readFleetJobPrecheckBatch, type FleetJobPrecheckBatchArgs } from './fleet-job-precheck-batch.js';
 import { JOB_PRECHECK_BATCH_MAX } from '../core/fleet/job-precheck-batch.js';
@@ -119,22 +191,104 @@ export interface FleetWorkBoardArgs {
   limit: number;
   /** Exact channel_ref filter; omitted keeps every channel. */
   thread?: string;
+  /** Classified-state filter; omitted keeps every state. */
+  state?: WorkItemState;
+  /** Epoch-ms floor on the request's recorded receivedAt (inclusive), resolved
+   * from the shared `15m|2h|1d|epoch-ms|ISO` grammar at parse time. */
+  since?: number;
+  /** Epoch-ms ceiling on the request's recorded receivedAt (exclusive),
+   * composing with `since` into one `[since, before)` window. */
+  before?: number;
+  /** Bus channel name whose `group:<name>:*` traffic is kept; every topic. */
+  channel?: string;
+  /** Exact topic component a well-formed `group:<room>:<topic>` `to` must carry. */
+  topic?: string;
+  /** Keep only the request whose own wire id is strictly equal. */
+  id?: string;
+  /** Keep only requests addressed to this agent under the shared
+   * pending-address rule `bus next` claims by. */
+  to?: string;
+  /** Keep only the two-way exchange the `to` agent and this peer name —
+   * either direction on the request's to/from labels, requiring `to`. */
+  with?: string;
+  /** Keep only requests whose `from` label the ref matches under the shared
+   * identity-label rule. */
+  from?: string;
+  /** Drop requests whose `from` label the ref matches under the same rule. */
+  excludeFrom?: string;
+  /** Keep only requests stamped with this exact P0..P3 band. */
+  priority?: BusPriority;
+  /** Keep only requests whose body names this one job (the shared
+   * `busBodyJobMatch` rule). */
+  job?: string;
+  /** Keep only requests whose body carries this exact kind discriminator
+   * (the shared `busBodyKind` own-field match), case-sensitive. */
+  bodyKind?: string;
+  /** Keep only requests whose body is a `work.result` receipt reporting
+   * this one outcome. */
+  result?: WorkResultOutcome;
+  /** Keep only requests whose scrubbed one-line summary carries this
+   * needle as a case-insensitive substring. */
+  contains?: string;
 }
 
-const WORK_BOARD_ARG_KEYS = new Set(['limit', 'thread']);
+const WORK_BOARD_ARG_KEYS = new Set(['limit', 'thread', 'state', 'since', 'before', 'channel', 'topic', 'id',
+  'to', 'with', 'from', 'excludeFrom', 'priority', 'job', 'bodyKind', 'result', 'contains']);
+const WORK_BOARD_ID_PATTERN = /^[\x21-\x7e]{1,128}$/;
 
 /** Runtime argument validation: low-level SDK servers never check the
  * tools/list schema, so unknown keys — including any caller `root` —,
- * out-of-range limits and oversized or non-string threads are rejected
- * before the store is touched. The board always reads the server-owned
- * default fleet root. */
+ * out-of-range limits, oversized or non-string threads, and since/before
+ * values outside the shared time grammar are rejected before the store is
+ * touched. The board always reads the server-owned default fleet root. */
 function parseFleetWorkBoardArgs(args: Record<string, unknown>): FleetWorkBoardArgs | null {
-  const limit = args['limit'] ?? WORK_BOARD_DEFAULT_LIMIT, thread = args['thread'];
+  const limit = args['limit'] ?? WORK_BOARD_DEFAULT_LIMIT, thread = args['thread'], state = args['state'],
+    sinceRaw = args['since'], beforeRaw = args['before'],
+    channel = args['channel'], topic = args['topic'], id = args['id'],
+    to = args['to'], withRef = args['with'], from = args['from'], excludeFrom = args['excludeFrom'],
+    priority = args['priority'], job = args['job'], bodyKind = args['bodyKind'],
+    result = args['result'], containsRaw = args['contains'];
+  const contains = containsRaw === undefined ? undefined : busReadContains(containsRaw);
   if (Object.keys(args).some(key => !WORK_BOARD_ARG_KEYS.has(key)) ||
-    args['limit'] === null || args['thread'] === null ||
+    args['limit'] === null || args['thread'] === null || args['state'] === null ||
+    args['since'] === null || args['before'] === null ||
+    args['channel'] === null || args['topic'] === null || args['id'] === null ||
+    args['to'] === null || args['with'] === null || args['from'] === null || args['excludeFrom'] === null ||
+    args['priority'] === null || args['job'] === null || args['bodyKind'] === null ||
+    args['result'] === null || args['contains'] === null ||
     typeof limit !== 'number' || !Number.isSafeInteger(limit) || limit < 1 || limit > WORK_BOARD_MAX_LIMIT ||
-    thread !== undefined && (typeof thread !== 'string' || thread.length > 512)) return null;
-  return { limit, thread: thread as string | undefined };
+    thread !== undefined && (typeof thread !== 'string' || thread.length > 512) ||
+    state !== undefined && (typeof state !== 'string' || !(WORK_ITEM_STATES as readonly string[]).includes(state)) ||
+    sinceRaw !== undefined && typeof sinceRaw !== 'string' ||
+    beforeRaw !== undefined && typeof beforeRaw !== 'string' ||
+    channel !== undefined && (typeof channel !== 'string' || !agentChannelNameSchema.safeParse(channel).success) ||
+    topic !== undefined && (typeof topic !== 'string' || !agentChannelNameSchema.safeParse(topic).success) ||
+    id !== undefined && (typeof id !== 'string' || !WORK_BOARD_ID_PATTERN.test(id)) ||
+    to !== undefined && (typeof to !== 'string' || !WORK_BOARD_ID_PATTERN.test(to)) ||
+    withRef !== undefined && (typeof withRef !== 'string' || !WORK_BOARD_ID_PATTERN.test(withRef)) ||
+    // `with`+`to` is the exchange read: with no addressed agent there is no
+    // exchange for the peer to pair with — the same rule every bus `--with`
+    // surface enforces before any store read.
+    withRef !== undefined && to === undefined ||
+    from !== undefined && (typeof from !== 'string' || !WORK_BOARD_ID_PATTERN.test(from)) ||
+    excludeFrom !== undefined && (typeof excludeFrom !== 'string' || !WORK_BOARD_ID_PATTERN.test(excludeFrom)) ||
+    priority !== undefined && (typeof priority !== 'string' || !(BUS_PRIORITIES as readonly string[]).includes(priority)) ||
+    job !== undefined && (typeof job !== 'string' || !WORK_BOARD_ID_PATTERN.test(job)) ||
+    bodyKind !== undefined && (typeof bodyKind !== 'string' || !WORK_BOARD_ID_PATTERN.test(bodyKind)) ||
+    result !== undefined && (typeof result !== 'string' || !(WORK_RESULT_OUTCOMES as readonly string[]).includes(result)) ||
+    contains === null) return null;
+  const since = sinceRaw === undefined ? undefined : parseSince(sinceRaw as string);
+  const before = beforeRaw === undefined ? undefined : parseSince(beforeRaw as string);
+  if (since !== undefined && (since === null || !Number.isSafeInteger(since) || since < 0)) return null;
+  if (before !== undefined && (before === null || !Number.isSafeInteger(before) || before < 0)) return null;
+  return { limit, thread: thread as string | undefined, state: state as WorkItemState | undefined,
+    since: since ?? undefined, before: before ?? undefined,
+    channel: channel as string | undefined, topic: topic as string | undefined, id: id as string | undefined,
+    to: to as string | undefined, with: withRef as string | undefined,
+    from: from as string | undefined, excludeFrom: excludeFrom as string | undefined,
+    priority: priority as BusPriority | undefined, job: job as string | undefined,
+    bodyKind: bodyKind as string | undefined, result: result as WorkResultOutcome | undefined,
+    contains: contains ?? undefined };
 }
 
 /** One bounded board read through the canonical listWorkBoard listing — the
@@ -142,29 +296,27 @@ function parseFleetWorkBoardArgs(args: Record<string, unknown>): FleetWorkBoardA
  * invocation clock stamped as `asOf`. */
 async function readFleetWorkBoard(input: FleetWorkBoardArgs) {
   const now = Date.now();
-  const board = listWorkBoard({ root: join(ashlrHome(), 'fleet'), now, limit: input.limit, channelRef: input.thread });
+  const board = listWorkBoard({ root: join(ashlrHome(), 'fleet'), now, limit: input.limit, channelRef: input.thread,
+    state: input.state, ...(input.since === undefined ? {} : { since: input.since }),
+    ...(input.before === undefined ? {} : { before: input.before }),
+    ...(input.channel === undefined ? {} : { channel: input.channel }),
+    ...(input.topic === undefined ? {} : { topic: input.topic }),
+    ...(input.id === undefined ? {} : { id: input.id }),
+    ...(input.to === undefined ? {} : { to: input.to }),
+    ...(input.with === undefined ? {} : { with: input.with }),
+    ...(input.from === undefined ? {} : { from: input.from }),
+    ...(input.excludeFrom === undefined ? {} : { excludeFrom: input.excludeFrom }),
+    ...(input.priority === undefined ? {} : { priority: input.priority }),
+    ...(input.job === undefined ? {} : { job: input.job }),
+    ...(input.bodyKind === undefined ? {} : { bodyKind: input.bodyKind }),
+    ...(input.result === undefined ? {} : { result: input.result }),
+    ...(input.contains === undefined ? {} : { contains: input.contains }) });
   return { ...board, asOf: new Date(now).toISOString() };
 }
 
 /** Same bound as the verse comms-status API uses for the bridge health read. */
 const CHANNEL_HEALTH_TIMEOUT_MS = 5_000;
 const SLACK_REPLIES_TIMEOUT_MS = 5_000;
-
-/** Read only the server-owned default ledger; callers cannot select its location. */
-function readFleetCoordinationClaims() {
-  const now = Date.now();
-  let board: FleetBoard | null;
-  try { board = readFleetBoard(); } catch { board = null; }
-  return projectCoordinationClaims(board, now);
-}
-
-/** Read retained receipts from the server-owned ledger without exposing reader errors. */
-function readFleetCoordinationReturns() {
-  const now = Date.now();
-  let board: FleetBoard | null;
-  try { board = readFleetBoard(); } catch { board = null; }
-  return projectCoordinationReturns(board, now);
-}
 
 /** Runtime identity: host, installed version and fleet-state freshness, sanitized by the reader. */
 async function readFleetRuntimeIdentity() {
@@ -220,8 +372,11 @@ const readFleetPoolReach = (read: () => Promise<unknown> = async () => readPoolR
 /** Slack reply binding: the `replies` section of the offline bridge status plus its `at`. */
 async function readSlackRepliesEvidence() {
   const status = buildSlackBridgeStatus();
-  const { state, answered, unanswered, oldestUnansweredAt, uncertainSends, rejected, futureDated, unansweredSample } = status.replies;
-  return { asOf: status.at, state, answered, unanswered, oldestUnansweredAt, uncertainSends, rejected, futureDated, unansweredSample };
+  const { state, answered, unanswered, oldestUnansweredAt, uncertainSends, unverified, uncertainRequests, rejected, futureDated, unansweredSample, busFailed, busFailedSample, sendsSkipped } = status.replies;
+  return { asOf: status.at, state, answered, unanswered, oldestUnansweredAt, uncertainSends, unverified, uncertainRequests, rejected, futureDated, unansweredSample, busFailed, busFailedSample,
+    ...(status.journal.projectionOmitted === true ? { journalProjectionOmitted: true } : {}),
+    ...(status.journal.skipped !== undefined ? { journalSkipped: status.journal.skipped } : {}),
+    ...(sendsSkipped !== undefined ? { sendsSkipped } : {}) };
 }
 
 /** Bounded Slack-replies read. A throw or timeout is reported as status
@@ -269,25 +424,57 @@ export interface FleetReaders {
   stagingScanner?: StagingScanner;
   stagingInventory?: (input: FleetStagingInventoryArgs) => Promise<unknown>;
   status: () => Promise<unknown>;
+  empties?: (hours: number) => Promise<unknown>;
   loop: (limit: number) => Promise<unknown>;
-  bus?: (limit: number) => Promise<unknown>;
+  bus?: (input: FleetBusHopsArgs) => Promise<unknown>;
   hostRuns?: () => Promise<unknown>;
   busInbox?: (input: FleetBusInboxArgs) => Promise<unknown>;
+  agentInbox?: (input: FleetAgentInboxArgs) => Promise<unknown>;
+  agentWork?: (input: FleetAgentWorkArgs) => Promise<unknown>;
+  agentWakes?: (input: FleetAgentWakesArgs) => Promise<unknown>;
+  agentFollow?: (input: FleetAgentFollowArgs, signal: AbortSignal) => Promise<unknown>;
+  agentMessages?: (input: FleetAgentMessagesArgs) => Promise<unknown>;
+  agentChannels?: (input: FleetAgentChannelsArgs) => Promise<unknown>;
+  agentIdentity?: (input: FleetAgentIdentityArgs) => Promise<unknown>;
+  agentIdentities?: () => Promise<unknown>;
+  agentConversations?: (input: FleetAgentConversationsArgs) => Promise<unknown>;
+  agentEdges?: (input: FleetAgentEdgesArgs) => Promise<unknown>;
+  agentRoster?: () => Promise<unknown>;
+  agentMesh?: () => Promise<unknown>;
+  busChannel?: (input: FleetBusChannelArgs) => Promise<unknown>;
+  busShow?: (input: FleetBusShowArgs) => Promise<unknown>;
+  busThread?: (input: FleetBusThreadArgs) => Promise<unknown>;
+  busStatus?: () => Promise<unknown>;
+  busClaims?: (input: FleetBusClaimsArgs) => Promise<unknown>;
+  coordinationClaims?: (input: CoordinationClaimsFilters, now: number) => unknown;
+  coordinationReturns?: (input: FleetCoordinationReturnsArgs) => unknown;
+  coordinationInbox?: (input: FleetCoordinationInboxArgs) => unknown;
+  coordinationBoard?: (input: FleetCoordinationBoardArgs) => unknown;
+  busBoard?: (input: FleetBusBoardArgs) => Promise<unknown>;
+  busDeadLetters?: (input: FleetBusDeadLettersArgs) => Promise<unknown>;
+  seatHandoffs?: () => Promise<unknown>;
+  botSeats?: () => Promise<unknown>;
+  workFeed?: (input: FleetWorkFeedArgs) => Promise<unknown>;
   workBoard?: (input: FleetWorkBoardArgs) => Promise<unknown>;
+  workTrace?: (input: FleetWorkTraceArgs) => Promise<unknown>;
   runtime?: () => Promise<unknown>;
   peerLedger?: (input: FleetPeerLedgerArgs) => unknown;
   sessionHandoff?: (input: { job: string }) => unknown;
+  sessionHandoffs?: (input: SessionHandoffListFilter) => unknown;
   surfaceOwner?: (surface: string) => Promise<unknown>;
   claimExecution?: () => Promise<unknown>;
   runtimeIdentity?: () => Promise<unknown>;
   channelHealth?: () => Promise<unknown>;
+  channelsOverview?: () => Promise<unknown>;
   tailnetPeers?: () => Promise<unknown>;
   poolReach?: () => Promise<unknown>;
   reviewPick?: (args: FleetReviewPickArgs) => Promise<unknown>;
   orderState?: (args: FleetOrderStateArgs) => Promise<unknown>;
   slackReplies?: () => Promise<unknown>;
+  slackStatus?: () => Promise<unknown>;
   claimNotices?: () => Promise<unknown>;
   lanes?: () => Promise<unknown>;
+  unfed?: (input: FleetUnfedArgs) => Promise<unknown>;
   selfTickLast?: () => Promise<unknown>;
   usageResets?: () => Promise<unknown>;
   resetHistory?: (input: FleetResetHistoryArgs) => Promise<unknown>;
@@ -319,6 +506,10 @@ export interface FleetReaders {
   gmailArchivePlanLatest?: (input: FleetGmailArchivePlanLatestArgs) => Promise<unknown>;
   commsInbox?: (input: FleetCommsInboxArgs) => Promise<unknown>;
   commsReadiness?: () => Promise<unknown>;
+  commsStatus?: () => Promise<unknown>;
+  commsThread?: (input: FleetCommsThreadArgs) => Promise<unknown>;
+  ownerHistory?: (input: FleetOwnerHistoryArgs) => Promise<unknown>;
+  commsHealth?: () => Promise<unknown>;
   imessagePath?: () => Promise<unknown>;
   imessageAcks?: (input: FleetImessageAcksArgs) => Promise<unknown>;
   imessageTasks?: (input: FleetImessageTasksArgs) => Promise<unknown>;
@@ -374,6 +565,13 @@ export function createFleetServer(readers: FleetReaders = { status: readFleetSta
       annotations,
     },
     {
+      name: 'fleet_empties',
+      description: 'Classify EMPTY finishes from the local job metrics and explicitly named result notes, with the empty rate and top five wasted-launch families. Same report as phm fleet empties. No caller paths or writes.',
+      inputSchema: { type: 'object', properties: { hours: { type: 'number', exclusiveMinimum: 0, maximum: 2160, default: 24 } }, additionalProperties: false },
+      annotations,
+    },
+
+    {
       name: 'fleet_loop',
       description: 'Observe loop liveness, current activity, stop controls, budget and recent tick history (oldest first). Never runs a tick. Reads remain available while KILL is engaged.',
       inputSchema: {
@@ -384,9 +582,19 @@ export function createFleetServer(readers: FleetReaders = { status: readFleetSta
     },
     {
       name: 'fleet_bus_hops',
-      description: 'Observe the newest validated cross-agent bus hop metadata (message id, from/to, nullable token usage) in the local hop log, oldest first. A hop is only a recorded send attempt: no bodies, no delivery or lifecycle claims.',
+      description: 'Observe the newest validated cross-agent bus hop metadata (message id, from/to, nullable token usage) in the local hop log, oldest first. A hop is only a recorded send attempt: no bodies, no delivery or lifecycle claims. `from`/`to`/`excludeFrom` narrow sender and recipient routing labels through the same identity-label matching fleet_bus_inbox applies — a ref naming one registered identity matches every label it answers to, an unresolvable ref or unreadable registry keeps exact-label matching, and excludeFrom drops one sender identity so it composes with `from` — while `with` keeps only the peer→`to` leg of the named exchange, the same pairwise rule `fleet bus-follow --with` and `fleet_agent_edges`\'s `with` apply: a hop lists only when its `to` satisfies the `to` ref\'s labels and its `from` the peer\'s registered labels, requires `to` since with no addressed recipient there is no exchange for the pairwise rule to bind, and composes with `from`/`excludeFrom` like every other bus read\'s sender filters; `id` keeps only the hop whose message id is strictly equal. `channel` keeps only hops addressed to `group:<channel>:*` — the room\'s whole traffic under every topic, the same raw `to`-prefix rule every other bus read\'s channel filter applies — and `topic` keeps only hops addressed to a well-formed `group:<room>:<topic>` label carrying that exact topic component through the shared `groupAddressTopicOf` match every bus read\'s topic filter applies, composing with `channel` into one room AND one topic; both decide on the hop\'s own `to` label with no registry dependence, so an agent address, a bare `group:<room>` or a malformed group label never matches, and both take the strict channel-name grammar. The hop log carries no timestamps, so there is no time filter; position in append order is the only ordering the store proves. `matched` reports the filter-matching count inside the bounded tail observation, `omitted` the matched hops beyond the shown page — matched = returnedHops + omitted on every read — and `truncated` stays honest about rows beyond it — a lower bound, never a fleet-wide total the bounded read cannot prove.',
       inputSchema: {
-        type: 'object', properties: { limit: { type: 'integer', minimum: 1, maximum: MAX_FLEET_BUS_HOPS, default: 20 } },
+        type: 'object',
+        properties: {
+          limit: { type: 'integer', minimum: 1, maximum: MAX_FLEET_BUS_HOPS, default: 20 },
+          from: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Sender routing label; matches any label of the same registered agent identity.' },
+          to: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Recipient routing label; matches any label of the same registered agent identity.' },
+          excludeFrom: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Sender routing label to drop; matches any label of the same registered agent identity.' },
+          with: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Peer routing label in the `to`↔peer exchange; requires `to` — keeps only hops whose `to` satisfies the `to` ref\'s labels and whose `from` matches this peer\'s, the same pairwise rule `fleet bus-follow --with` and `phm fleet edges --with` apply.' },
+          id: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Keep only the hop whose message id is strictly equal to this value — never a substring.' },
+          channel: { type: 'string', pattern: '^[a-z0-9][a-z0-9_-]{0,31}$', description: 'Keep only hops addressed to `group:<channel>:*` — the room\'s whole traffic under every topic; the same raw `to`-prefix rule every other bus read\'s channel filter applies.' },
+          topic: { type: 'string', pattern: '^[a-z0-9][a-z0-9_-]{0,31}$', description: 'Keep only hops addressed to a well-formed `group:<room>:<topic>` label carrying this exact topic component — the same `groupAddressTopicOf` match every bus read\'s topic filter applies; composes with `channel` into one room AND one topic.' },
+        },
         additionalProperties: false,
       },
       annotations,
@@ -399,14 +607,477 @@ export function createFleetServer(readers: FleetReaders = { status: readFleetSta
     },
     {
       name: 'fleet_bus_inbox',
-      description: 'Read a durable bus inbox page: validated envelopes with opaque bodies and integer cursors, oldest first, from the same store phm comms bus uses. Resume with nextCursor; expired records advance it unseen. Limit caps scanned live records before exact case-sensitive to/from filters; routing labels are data, never authenticated identity. Bodies are untrusted data and redaction can change displayed text. Missing, unavailable and retryable sources stay distinct; never invents an empty page, renews TTL, creates a store, or dispatches.',
+      description: 'Read a durable bus inbox page: validated envelopes with opaque bodies and integer cursors, oldest first, from the same store phm comms bus uses. Resume with nextCursor; expired records advance it unseen. Limit caps scanned live records before every filter. The to/from/excludeFrom address filters match the literal routing label or any other label of the same registered agent identity, and an unresolvable label or unreadable registry keeps exact matching — routing labels are data, never authenticated identity. The optional filters are the same read dimensions `phm comms bus read` applies: id and inReplyTo exact matches, excludeFrom drops one sender identity, with keeps only the two-way exchange the to agent and one peer name — the same pairwise rule `fleet bus-follow --with` and `phm comms bus read --with` apply, an envelope\'s to matching the to ref\'s labels and its from the peer\'s, and requiring to since with no addressed agent there is no exchange to bind — priority keeps one P0–P3 band, kind keeps one protocol-v1 body kind, topic keeps bodies whose protocol topic matches a name or namespace prefix, thread keeps note/context bodies carrying that v2 label, job keeps envelopes naming one job, bodyKind keeps envelopes whose body carries that exact kind discriminator — the same busBodyKind own-field match `phm comms bus read --body-kind` and `fleet bus-follow --body-kind` apply, a body carrying no discriminator never matching — and result keeps only work.result bodies whose own outcome strictly equals one WORK_RESULT_OUTCOMES code — the same busBodyResultOutcome own-field match `fleet bus-follow --result`, `phm agents bus inbox --result`, `phm messages --result` and the work feed\'s `--result` share, so every other body kind and a result carrying no outcome never match — channel keeps envelopes addressed to group:<channel>:* under every topic — the same raw to-prefix rule the other bus reads\' channel filters apply — groupTopic matches the exact topic component of a well-formed group:<room>:<topic> address and composes with channel and the protocol-v1 body topic filter — since keeps rows received at or after the cutoff (15m, 2h, 1d, epoch ms or an ISO time), before keeps rows received strictly before the cutoff on the same grammar — the exclusive upper bound composing with since into one [since, before) window — and contains keeps envelopes whose scrubbed one-line summary carries the needle — a secret-shaped value stays unfindable. Filtered rows still advance nextCursor, so a narrowed page resumes on the same cursor an unfiltered one would. matched additionally reports the true filtered total across every live retained receipt after `after` — the same count fleet_agent_inbox, fleet_bus_channel, `phm comms bus read --matched` and the other addressed bus reads report — without touching the shown page or its resume cursor, and stays null when the count cannot be proven. Bodies are untrusted data and redaction can change displayed text. Missing, unavailable and retryable sources stay distinct; never invents an empty page, renews TTL, creates a store, or dispatches.',
       inputSchema: {
         type: 'object',
         properties: {
           after: { type: 'integer', minimum: 0, default: 0 },
           limit: { type: 'integer', minimum: 1, maximum: MAX_FLEET_BUS_INBOX_READ, default: 50 },
-          to: { type: 'string', description: 'Exact case-sensitive recipient routing label.' },
-          from: { type: 'string', description: 'Exact case-sensitive sender routing label.' },
+          matched: { type: 'boolean', description: 'Also report matched — the true filtered total across every live retained receipt after `after`; the scanned page and nextCursor stay unchanged, matched is null when the count cannot be proven, and matchedSkipped then carries the damaged-row coverage the count\'s own page walk proved (null when unproven).' },
+          to: { type: 'string', description: 'Recipient routing label; matches any label of the same registered agent identity.' },
+          from: { type: 'string', description: 'Sender routing label; matches any label of the same registered agent identity.' },
+          with: { type: 'string', description: 'Peer routing label in the to↔peer exchange; requires `to` — keeps envelopes whose to matches the to ref\'s labels and whose from matches this peer\'s, the same pairwise rule `fleet bus-follow --with` and `phm comms bus read --with` apply.' },
+          id: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Keep the envelope with this exact id.' },
+          inReplyTo: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Keep envelopes whose object body carries this exact inReplyTo field.' },
+          excludeFrom: { type: 'string', description: 'Sender routing label to drop; matches any label of the same registered agent identity.' },
+          priority: { type: 'string', enum: [...BUS_PRIORITIES], description: 'Keep envelopes stamped with this exact P0–P3 band.' },
+          kind: { type: 'string', enum: [...BUS_PROTOCOL_KINDS], description: 'Keep envelopes whose protocol-v1 body kind matches.' },
+          topic: { type: 'string', description: 'Topic name (fleet.deploy) or namespace prefix (fleet.*) the body protocol topic must match.' },
+          thread: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'v2 thread label; matches note/context bodies only.' },
+          job: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Keep envelopes naming this job id — the same rule `phm comms bus read --job` applies.' },
+          bodyKind: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Keep envelopes whose body carries this exact kind discriminator — the v2 kind field, a worker-handoff assignment, a notice kind, a v1 protocol.kind or a type/schema notice discriminator — the same match `phm comms bus read --body-kind` and `fleet bus-follow --body-kind` apply; a body carrying no discriminator never matches.' },
+          result: { type: 'string', enum: [...WORK_RESULT_OUTCOMES], description: 'Keep only envelopes whose body is a work.result receipt reporting this outcome — the same WORK_RESULT_OUTCOMES vocabulary `fleet bus-follow --result`, `phm agents bus inbox --result`, `phm messages --result` and the work feed\'s --result filter validate; every other body kind and a result carrying no outcome never matches.' },
+          channel: { type: 'string', pattern: '^[a-z0-9][a-z0-9_-]{0,31}$', description: 'Keep envelopes addressed to group:<channel>:* — the room\'s whole traffic under every topic; the same raw to-prefix rule `phm comms bus read --channel` applies.' },
+          groupTopic: { type: 'string', pattern: '^[a-z0-9][a-z0-9_-]{0,31}$', description: 'Match the exact topic component of a well-formed group:<room>:<topic> address. Composes with channel and topic.' },
+          since: { type: 'string', description: 'Keep rows received at or after the cutoff: 15m, 2h, 1d, epoch ms or an ISO time — the same grammar `phm comms bus read --since` takes.' },
+          before: { type: 'string', description: 'Keep rows received strictly before the cutoff: 15m, 2h, 1d, epoch ms or an ISO time — the exclusive upper bound composing with `since` into one [since, before) window; the same grammar `phm comms bus read --before` takes.' },
+          contains: { type: 'string', minLength: 1, maxLength: BUS_READ_CONTAINS_MAX, description: 'Case-insensitive substring over each envelope\'s scrubbed one-line summary.' },
+        },
+        additionalProperties: false,
+      },
+      annotations,
+    },
+    {
+      name: 'fleet_agent_inbox',
+      description: 'Read one agent\'s addressed bus inbox — the same readAgentInbox projection `phm agents bus inbox` and `phm agents bus work mine`\'s inbox section serve, where fleet_bus_inbox only pages the raw durable store by routing label. `agent` is required and takes any ref resolveAgent accepts — a handle, agent:<handle>, stable agt_ id or alias — resolved through the server-owned registry; an unregistered ref answers unknown-agent, never a guessed match. Each row reports its delivery kind (dm, channel, handoff or legacy), the resolved sender handle or null, and for claimable work and worker-handoff bodies the live held/holder evidence — null when a hold store cannot be read, never proven free — plus, on bodies naming a job, the live work-feed state of that job, so pending mail shows where its job stands without a lookup per message. thread keeps note/context bodies carrying that v2 label; from and excludeFrom narrow senders through the same identity-label matching — an unresolvable ref keeps exact-label matching and the two compose so a sender both included and excluded matches nothing; with keeps only the two-way exchange the addressed agent and one peer name — the same pairwise rule `phm messages --with` and `agents conversations --with` apply, so channel posts and channel-addressed handoffs whose to is a room address never match while every dm, legacy and label-addressed handoff the peer sent remains — "our private pending thread" rather than everything the peer said in shared rooms; priority keeps one P0–P3 band; kind keeps one delivery kind; job keeps mail naming one job (a work.post/status/result or wake jobId, a worker-handoff taskId, or a job:<id> thread label); since keeps mail received at or after the cutoff (15m, 2h, 1d, epoch ms or an ISO time); before keeps mail received strictly before its own cutoff on the same grammar — the exclusive upper bound composing with `since` into one [since, before) window on receivedAt; channel keeps mail addressed to group:<name>:* of one registry channel the agent belongs to; topic keeps only mail addressed under that exact topic component of a well-formed group:<room>:<topic> address — the same groupAddressTopicOf match `phm agents bus inbox --topic`, `phm messages --topic`, `agents bus channel read --topic`, `agents bus work feed --topic`, `work claim-next --topic`, `work next --topic`, `dead-letters --topic`, `thread --topic` and `work mine --topic` apply, decided on the row\'s own to label and composing with channel into one room AND one topic — a DM, legacy label or deeper group: label parses to no topic and never matches; contains keeps mail whose scrubbed one-line summary carries the needle as a case-insensitive substring; inReplyTo keeps only mail whose object body cites that envelope id through its own inReplyTo field — the shared own-property exact match `phm agents bus inbox --in-reply-to`, `phm messages --in-reply-to`, `comms bus read|watch --in-reply-to`, `fleet bus-follow --in-reply-to` and `fleet_bus_inbox`\'s inReplyTo apply, never the replyTo alias or a substring, so "which of my pending mail answers envelope X" is one filtered read; `id` keeps only the mail whose own wire id is strictly equal to the value — the same exact-envelope match `phm agents bus inbox --id`, `comms bus read|watch --id`, `fleet bus-follow --id` and `fleet_bus_inbox`\'s `id` apply, never a substring or a body citation, so "is envelope X still pending for me" is one filtered read; `bodyKind` keeps only mail whose body carries that exact kind discriminator — the v2 `kind` field, a `worker-handoff` assignment, a notice kind, a bus-transport v1 `protocol.kind` or a `type`/`schema` notice discriminator, the same discriminator the row summary switches on — matched exactly and case-sensitively, so "which of my pending mail are work results" or "which are wake requests" is one filtered read, a body carrying no discriminator never matching; `result` keeps only mail whose body is a work.result receipt reporting that one outcome — the same WORK_RESULT_OUTCOMES vocabulary `phm agents bus inbox --result` and the work feed\'s --result filter validate, read through the kind-scoped busBodyResultOutcome own-field match so every other body kind (a work.release body\'s own released/completed outcome included) and a work.result carrying no outcome never matches — "which of my pending result receipts failed" is one filtered read, the envelope-level audit trail the feed\'s per-job newest-result --result cannot show. after resumes at a persisted cursor and limit caps returned rows (1–100, default 50); matched additionally reports the true filtered total across the whole retained store while messages still caps at limit and omitted reports the matched rows beyond the shown page, and nextCursor is the honest resume point — under matched it is the newest shown row\'s cursor, never the store\'s end, so resuming never skips an unshown match; skipped counts the damaged retained bus rows the tolerant scan dropped — a partial page never passes as complete. Read-only: routing labels are data, never authenticated identity; a missing or unreadable store, registry or hold table stays unavailable or retryable and held/job stay unknown, never an invented empty inbox; no caller root, path or cwd is accepted, and the tool never claims, acks, replies, posts or renews TTL.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          agent: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Agent ref — handle, agent:<handle>, stable agt_ id or alias — resolved through the server-side registry.' },
+          after: { type: 'integer', minimum: 0, default: 0, description: 'Persisted cursor; rows at or below it are already handled.' },
+          limit: { type: 'integer', minimum: 1, maximum: FLEET_AGENT_INBOX_LIMIT_MAX, default: FLEET_AGENT_INBOX_LIMIT_DEFAULT, description: 'Cap on returned rows after filtering.' },
+          matched: { type: 'boolean', description: 'Also report matched — the true filtered total across the whole retained store.' },
+          thread: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'v2 thread label; matches note/context bodies only.' },
+          from: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Sender ref; matches every label of one registered identity, exact-label fallback when unresolvable.' },
+          excludeFrom: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Sender ref to drop under every label of one registered identity.' },
+          with: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Peer ref — keep only the two-way exchange the addressed agent and this peer name; channel posts and channel-addressed handoffs never match, the same pairwise rule `phm agents bus inbox --with` applies.' },
+          priority: { type: 'string', enum: [...BUS_PRIORITIES], description: 'Keep mail stamped with this exact P0–P3 band.' },
+          kind: { type: 'string', enum: [...INBOX_KINDS], description: 'Keep only this delivery kind — dm, channel, handoff or legacy.' },
+          job: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Keep mail naming this job id — the same rule `phm agents bus inbox --job` applies.' },
+          since: { type: 'string', description: 'Keep mail received at or after the cutoff: 15m, 2h, 1d, epoch ms or an ISO time — the same grammar `phm agents bus inbox --since` takes.' },
+          before: { type: 'string', description: 'Keep mail received strictly before the cutoff: 15m, 2h, 1d, epoch ms or an ISO time — the exclusive upper bound composing with `since` into one [since, before) window, the same grammar `phm agents bus inbox --before` takes.' },
+          channel: { type: 'string', description: 'Keep mail addressed to group:<name>:* of this registry channel the agent belongs to.' },
+          topic: { type: 'string', pattern: '^[a-z0-9][a-z0-9_-]{0,31}$', description: 'Keep only mail addressed under this exact topic component of a well-formed group:<room>:<topic> address — the same groupAddressTopicOf match `phm agents bus inbox --topic` and every other bus read\'s topic filter apply; composes with channel into one room AND one topic.' },
+          contains: { type: 'string', minLength: 1, maxLength: BUS_READ_CONTAINS_MAX, description: 'Case-insensitive substring over each row\'s scrubbed one-line summary.' },
+          inReplyTo: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Keep only mail whose object body cites this envelope id through its own inReplyTo field — the same own-property exact match `phm agents bus inbox --in-reply-to` and the raw bus reads apply.' },
+          id: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Keep only mail whose own wire id is strictly equal to this value — the same exact-envelope match `phm agents bus inbox --id`, `comms bus read|watch --id`, `fleet bus-follow --id` and `fleet_bus_inbox`\'s `id` apply, never a substring or a body citation.' },
+          bodyKind: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Keep only mail whose body carries this exact kind discriminator — the v2 kind field, a worker-handoff assignment, a notice kind, a v1 protocol.kind or a type/schema notice discriminator — the same discriminator `phm agents bus inbox --body-kind` matches.' },
+          result: { type: 'string', enum: [...WORK_RESULT_OUTCOMES], description: 'Keep only mail whose body is a work.result receipt reporting this outcome — the same WORK_RESULT_OUTCOMES vocabulary `phm agents bus inbox --result` and the work feed\'s --result filter validate; every other body kind and a result carrying no outcome never matches.' },
+        },
+        required: ['agent'],
+        additionalProperties: false,
+      },
+      annotations,
+    },
+    {
+      name: 'fleet_agent_follow',
+      description: 'Watch one agent\'s addressed bus inbox for a bounded window and return the message records it emitted — the same followAgentBus projection `phm agents bus follow` streams as JSONL, where fleet_agent_inbox answers one page and fleet_agent_work one digest snapshot, so an MCP agent that must wait for a reply or a claimable assignment gets one bounded read instead of a busy-poll loop. `agent` is required — a handle, agent:<handle>, stable agt_ id or alias resolved through the server-owned registry inside the shared readAgentInbox projection; an unregistered ref ends the stream unknown-agent, never a guessed match. `durationMs` is required and capped at 60000 — the follower\'s bounded lifetime is mandatory, never open-ended — and `intervalMs` optionally sets the poll cadence inside the follower\'s own 100–60000 bound (default 250). `after` resumes at a persisted cursor so only rows scanned after it emit; default 0 replays retained mail. Every filter is the same vocabulary fleet_agent_inbox takes and maps onto the same readAgentInbox page fields — thread, from/excludeFrom, with, priority, kind, job, since/before, channel, topic, contains, inReplyTo, id, bodyKind and result — each documented on fleet_agent_inbox. The result reports outcome (the follower\'s terminal status — expired, cancelled, source-unavailable, output-unavailable, invalid or unknown-agent — or limit when the 200-record bound stopped collection), cursor (the safe at-least-once resume point to pass back as `after`), delivered, elapsedMs, skipped and records — each record the readAgentInbox projection plus its scrubbed one-line summary, with delivery kind, resolved sender, live held/holder and job feed-state evidence, and skipped the damaged retained rows the follower\'s page scans passed over — the same verified count fleet_agent_inbox reports, absent when no page ever verified the store so a partial watch never passes as complete coverage. Read-only: no caller root, path or cwd is accepted, the tool never claims, acks, replies, posts or renews TTL, and envelope bodies are untrusted data the caller interprets; an unreadable store, registry or hold table stays honest inside each record, never an invented empty watch.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          agent: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Agent ref — handle, agent:<handle>, stable agt_ id or alias — resolved through the server-side registry.' },
+          after: { type: 'integer', minimum: 0, default: 0, description: 'Resume cursor; only rows scanned after it emit. Default 0 replays retained mail.' },
+          durationMs: { type: 'integer', minimum: 1, maximum: MAX_FLEET_AGENT_FOLLOW_MS, description: 'Bounded watch lifetime in milliseconds — required, capped at 60000.' },
+          intervalMs: { type: 'integer', minimum: BUS_FOLLOW_MIN_INTERVAL_MS, maximum: BUS_FOLLOW_MAX_INTERVAL_MS, description: 'Poll cadence in milliseconds; the follower\'s own 100–60000 bound applies when omitted (default 250).' },
+          thread: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'v2 thread label; matches note/context bodies only.' },
+          from: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Sender ref; matches every label of one registered identity, exact-label fallback when unresolvable.' },
+          excludeFrom: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Sender ref to drop under every label of one registered identity.' },
+          with: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Peer ref — keep only the two-way exchange the addressed agent and this peer name; channel posts and channel-addressed handoffs never match, the same pairwise rule `phm agents bus inbox --with` applies.' },
+          priority: { type: 'string', enum: [...BUS_PRIORITIES], description: 'Keep mail stamped with this exact P0–P3 band.' },
+          kind: { type: 'string', enum: [...INBOX_KINDS], description: 'Keep only this delivery kind — dm, channel, handoff or legacy.' },
+          job: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Keep mail naming this job id — the same rule `phm agents bus inbox --job` applies.' },
+          since: { type: 'string', description: 'Keep mail received at or after the cutoff: 15m, 2h, 1d, epoch ms or an ISO time — the same grammar `phm agents bus inbox --since` takes.' },
+          before: { type: 'string', description: 'Keep mail received strictly before the cutoff: 15m, 2h, 1d, epoch ms or an ISO time — the exclusive upper bound composing with `since` into one [since, before) window, the same grammar `phm agents bus inbox --before` takes.' },
+          channel: { type: 'string', description: 'Keep mail addressed to group:<name>:* of this registry channel the agent belongs to.' },
+          topic: { type: 'string', pattern: '^[a-z0-9][a-z0-9_-]{0,31}$', description: 'Keep only mail addressed under this exact topic component of a well-formed group:<room>:<topic> address — the same groupAddressTopicOf match `phm agents bus inbox --topic` and every other bus read\'s topic filter apply; composes with channel into one room AND one topic.' },
+          contains: { type: 'string', minLength: 1, maxLength: BUS_READ_CONTAINS_MAX, description: 'Case-insensitive substring over each row\'s scrubbed one-line summary.' },
+          inReplyTo: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Keep only mail whose object body cites this envelope id through its own inReplyTo field — the same own-property exact match `phm agents bus inbox --in-reply-to` and the raw bus reads apply.' },
+          id: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Keep only mail whose own wire id is strictly equal to this value — the same exact-envelope match `phm agents bus inbox --id`, `comms bus read|watch --id`, `fleet bus-follow --id` and `fleet_bus_inbox`\'s `id` apply, never a substring or a body citation.' },
+          bodyKind: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Keep only mail whose body carries this exact kind discriminator — the v2 kind field, a worker-handoff assignment, a notice kind, a v1 protocol.kind or a type/schema notice discriminator — the same discriminator `phm agents bus inbox --body-kind` matches.' },
+          result: { type: 'string', enum: [...WORK_RESULT_OUTCOMES], description: 'Keep only mail whose body is a work.result receipt reporting this outcome — the same WORK_RESULT_OUTCOMES vocabulary `phm agents bus inbox --result` and the work feed\'s --result filter validate; every other body kind and a result carrying no outcome never matches.' },
+        },
+        required: ['agent', 'durationMs'],
+        additionalProperties: false,
+      },
+      annotations,
+    },
+    {
+      name: 'fleet_agent_work',
+      description: 'Read one agent\'s pending-work digest — the same readBusWorkMineWithSeats projection `phm agents bus work mine` serves, where fleet_agent_inbox answers only the addressed-mail slice and fleet_work_feed only the job list. The digest joins every pending surface for the agent in one read: live claims it holds under any of its labels (message-id claims resolved to the retained envelope they lease, each joined to the feed jobs its declared keys block), open and announced work-feed jobs with per-key hold coverage — each blocked key\'s shown holders (owner label, lease expiry, claim class) named inline, so a live worker reads differently from a stale lease without a claim list read — claimable work envelopes and worker-handoff assignments in bus-next order, the conversation threads waiting on its answer, its own unanswered asks, blocked threads it is a party to, wake hints, the next inbox page, legacy `phm bus` mailbox mail, the shared task board digest, the coordination work board\'s requests still needing a decision that involve the agent — addressed to it, sent by it or naming it claim owner, each carrying the board\'s own RECEIVED/ASSIGNED/BLOCKED classification, claim receipt and missing evidence — its registry channels, the fleet\'s open session-handoff checkpoints, the advisory fleet coordination ledger\'s pending surface addressed to or owed by the agent — live messages, assignment proposals and unpublished RESULT intents — and its bot-seat handoff records — each section reporting its own read state, so one unreadable store degrades only its own section and unknown stays unknown, never an empty list passed off as fact. `agent` is required — a handle, agent:<handle>, stable agt_ id or alias resolved through the server-owned registry; an unregistered ref resolves to no identity — agent.handle and agent.identity stay null and every section falls back to exact-label matching under the typed ref, never a guessed match. `job` keeps only pending work provably naming that job id — coordination ledger records carry no job citation, so every coordination class reports an honest empty under it, and work-board items report an honest empty the same way — a request envelope carries no job citation the board projection exposes; `since` keeps only pending items whose recorded time reaches the cutoff (15m, 2h, 1d, epoch ms or an ISO time); `before` keeps only pending items whose recorded time is strictly before its own cutoff on the same grammar — the exclusive upper bound composing with `since` into one [since, before) window on the sections whose stores keep a boundable timestamp — the inbox section applying it on receivedAt and the wakes section on the hint\'s queue time inside its own read, whose strictly-after `since` makes the wakes window (since, before), the sessions section bounding the journal\'s latest revision `at`, the coordination section bounding each ledger record\'s own `at` — while channels and seats carry no per-item historical timestamp and stay unfiltered; `contains` keeps only rows whose scrubbed display text carries the needle as a case-insensitive substring; `priority` keeps only pending items stamped with that exact P0–P3 band on the sections whose items carry a wire band — claims keep only message claims whose resolved leased envelope reports it — work-board requests keeping those whose envelope reports that band — the same envelope.priority equality `phm fleet work-board --priority` applies inside its bounded scan — while feed jobs, announced jobs, thread sections, board rows, channels, sessions, coordination and seats carry no per-item band and stay unfiltered; `channel` keeps only pending items provably addressed to `group:<name>:*` of one bus channel under the strict channel-name grammar — the same room prefix every bus `--channel` read matches — on the sections whose items carry an address, work-board requests keeping those whose `to` carries the prefix (a board item naming no provable `to` never lists), while board rows, channels, sessions, coordination and seats carry no per-item room and stay unfiltered; `topic` keeps only pending items provably addressed under one `group:<room>:<topic>` topic — the same `groupAddressTopicOf` verdict every bus `--topic` read applies, narrower than `channel`\'s room prefix, on the same address-carrying sections — the wakes and inbox sections forwarding it to their delegated reads\' own topic filters (wakes counting it inside the bounded queue-tail match — `matched` exact on a complete tail read, a proven lower bound under `truncated`; inbox reporting the true topic-filtered total its store-wide `matched` scan counts) — while board rows, channels, sessions, coordination and seats carry no per-item topic and stay unfiltered; `from` keeps only pending items provably sent by the named agent ref under the same identity-label matching every bus `--from` read applies — feed jobs and announced jobs keep announcements whose owner resolves to the ref, next/handoffs/mailbox keep envelopes whose from matches, claims keep only message claims whose resolved leased envelope\'s from matches, the thread sections pass the ref into the shared conversations read\'s own from filter, wakes and inbox pass it to their own reads\' sender filters, and board deliveries keep only posts whose sender label matches while board tasks — which record no author — never match, coordination keeping only ledger records whose recorded sender label equals the ref exactly — message `from` fields and return `agent` labels, proposals carrying no sender never matching, the same exact-label rule `phm fleet coordination inbox --from` applies and never resolved through the bus registry — work-board requests keeping those whose `from` label the matcher accepts, a board item naming no provable `from` never listing under either sender filter — with sessions, seats and channels carrying no per-record sender and staying unfiltered; `excludeFrom` inverts the same match — a section keeps an item unless its sender evidence resolves to the excluded ref, so board tasks stay listed under it, coordination drops only ledger records whose recorded sender label equals the excluded value — proposals carrying no sender stay listed — and a sender both included and excluded matches nothing; `id` keeps only pending items that ARE the retained envelope the value names — the same exact-envelope match every bus `--id` read applies — feed jobs and announced jobs keeping the jobs whose cited wire ids (the work.post announcement, newest work.status or work.result receipt the job line prints) equal it, next/handoffs/mailbox keeping envelopes whose own id equals it, claims keeping only message claims whose resolved leased envelope\'s id equals it (a claim naming no resolved message never lists), and inbox/wakes/thread sections passing it to their own reads\' id filters, work-board requests keeping the item whose envelope id equals it, and board, channels, sessions, coordination and seats carry no per-item envelope citation the digest can prove and stay unfiltered; `inReplyTo` keeps only pending items whose body cites that envelope id through its own inReplyTo field — the same own-property exact match every bus `--in-reply-to` read applies, never the replyTo alias or a substring — next/handoffs/mailbox keeping envelopes whose body the citation rule accepts, claims keeping only message claims whose resolved leased envelope\'s own inReplyTo equals it, and inbox/wakes/thread sections passing it to their own reads\' in-reply-to filters while feed jobs, announced jobs, board rows, work-board items — every listed envelope is a request, which by the board\'s own request rule cites no in-reply-to — channels, sessions, coordination and seats carry no retained body citation in their projections and stay unfiltered; `bodyKind` keeps only pending items whose body carries that exact kind discriminator — the same busBodyKind match every bus `--body-kind` read applies — next/handoffs/mailbox keeping envelopes of that kind, claims keeping only message claims whose resolved leased envelope reports it, inbox/wakes/thread sections passing it to their own reads\' body-kind filters, jobs and announced keeping the feed jobs citing a retained receipt of that kind (every job cites its work.post announcement, so work.post keeps them all) — work-board requests keeping those whose body reports that kind — the same busBodyKind own-field match `phm fleet work-board --body-kind` applies inside its bounded scan — while board, channels, sessions, coordination and seats carry no per-item retained body and stay whole; `result` keeps only pending items tied to a `work.result` receipt reporting that one outcome — the same WORK_RESULT_OUTCOMES vocabulary and kind-scoped busBodyResultOutcome own-field match every bus `--result` read applies — jobs and announced keeping the feed jobs whose newest retained work.result citation carries it (a job with no result receipt never matches), next/handoffs/mailbox keeping envelopes whose body is a work.result reporting it (claimable work, task and worker-handoff bodies never match, so those sections are provably empty), claims keeping only message claims whose resolved leased envelope\'s body reports it (a claim naming no resolved message never lists), inbox and wakes passing it to their own reads\' result filters, the thread sections passing it to the shared conversations read\'s member-message result filter — a thread survives when a member message is a work.result reporting that outcome, the same whole-thread member match agents conversations --result applies — work-board requests keeping those whose body is a work.result reporting it — the same busBodyResultOutcome own-field match `phm fleet work-board --result` applies inside its bounded scan, decided on the request envelope body while the item `result` field stays classifier evidence, never a wire outcome citation — while board, channels, sessions, coordination and seats carry no per-item result evidence the digest can prove and stay unfiltered — `thread` keeps only pending items tied to one v2 conversation thread label — the same `busBodyThread` own-field match every bus `--thread` read applies: next/handoffs/mailbox keeping envelopes whose body carries it (claimable work, task and worker-handoff bodies declare none, so those sections are provably empty), claims keeping only message claims whose resolved leased envelope\'s body carries it (a claim naming no resolved message never lists), inbox and wakes passing it to their own reads\' thread filters, and the thread sections passing it to the shared conversations read\'s thread filter — a thread survives on any member message whose declared conversation bucket equals the label, the same whole-thread member match `agents conversations --thread` applies — while jobs, announced, board, channels, work-board items — the board projection exposes no thread label — sessions, coordination and seats carry no per-item thread label the digest can prove and stay unfiltered — the same filters the `phm agents bus work mine` flags share, echoed back in the result. Read-only: routing labels are data, never authenticated identity; claims coordinate scope and grant no execution, claim, merge, push, spend or dispatch authority; a missing or unreadable store, registry, hold table, mailbox, board, wake queue or seat file stays unavailable or unknown inside its own section, never an invented empty digest; no caller root, path or cwd is accepted, and the tool never claims, acks, replies, posts, releases or writes.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          agent: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Agent ref — handle, agent:<handle>, stable agt_ id or alias — resolved through the server-side registry.' },
+          job: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Keep only pending work provably naming this job id — the same rule `phm agents bus work mine --job` applies.' },
+          since: { type: 'string', description: 'Keep only pending items whose recorded time reaches the cutoff: 15m, 2h, 1d, epoch ms or an ISO time — the same grammar `phm agents bus work mine --since` takes.' },
+          before: { type: 'string', description: 'Keep only pending items whose recorded time is strictly before the cutoff: 15m, 2h, 1d, epoch ms or an ISO time — the exclusive upper bound composing with `since` into one [since, before) window (the wakes section\'s own window is (since, before), its since strictly-after), the same grammar `phm agents bus work mine --before` takes.' },
+          contains: { type: 'string', minLength: 1, maxLength: BUS_READ_CONTAINS_MAX, description: 'Case-insensitive substring over each row\'s scrubbed display text.' },
+          priority: { type: 'string', enum: [...BUS_PRIORITIES], description: 'Keep only pending items stamped with this exact P0–P3 band on the sections whose items carry a wire band — the same match `phm agents bus work mine --priority` applies.' },
+          channel: { type: 'string', pattern: '^[a-z0-9][a-z0-9_-]{0,31}$', description: 'Keep only pending items provably addressed to group:<name>:* of this bus channel — the same room prefix `phm agents bus work mine --channel` applies.' },
+          topic: { type: 'string', pattern: '^[a-z0-9][a-z0-9_-]{0,31}$', description: 'Keep only pending items provably addressed under one group:<room>:<topic> topic of a bus channel — the same `phm agents bus work mine --topic` applies.' },
+          from: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Keep only pending items provably sent by this agent ref — the same sender rule `phm agents bus work mine --from` applies.' },
+          excludeFrom: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Keep only pending items NOT provably sent by this agent ref — the inverted `phm agents bus work mine --exclude-from` rule.' },
+          id: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Keep only pending items that ARE the retained envelope this wire id names — the same exact-envelope match `phm agents bus work mine --id` applies.' },
+          inReplyTo: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Keep only pending items whose body cites this envelope id through its own inReplyTo field — the same own-property exact match `phm agents bus work mine --in-reply-to` applies.' },
+          bodyKind: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Keep only pending items whose body carries this exact kind discriminator — the same `busBodyKind` match `phm agents bus work mine --body-kind` applies.' },
+          result: { type: 'string', enum: [...WORK_RESULT_OUTCOMES], description: 'Keep only pending items tied to a work.result receipt reporting this outcome — the same WORK_RESULT_OUTCOMES vocabulary `phm agents bus work mine --result` and every other bus read\'s --result flag validates; a job with no result receipt never matches.' },
+          thread: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Keep only pending items tied to one v2 conversation thread label — the same `busBodyThread` match `phm agents bus work mine --thread` applies; sections without per-item thread evidence stay unfiltered.' },
+          with: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Keep only pending items that ARE the two-way exchange this agent and one peer name — the same pairwise rule `phm agents bus work mine --with` applies; sections without provable exchange endpoints stay unfiltered.' },
+        },
+        required: ['agent'],
+        additionalProperties: false,
+      },
+      annotations,
+    },
+    {
+      name: 'fleet_agent_wakes',
+      description: 'Read wake hints — the same readAgentWakes/readAllWakes projections `phm agents bus wakes [--all]` serves, where fleet_agent_work\'s digest carries only a capped newest slice of the queue tail. `agent` is optional: supplied as a handle, agent:<handle>, stable agt_ id or alias it resolves through the server-owned registry and the read is that identity\'s queue — a ref that resolves to no identity but matches the printable-label rule keeps literal-to matching under scope \'label\', the same fallback the CLI read reports; omitted, the read is fleet-wide — every hint in the bounded queue tail across all addressees, registered identities\' and bare coordination/routing labels\' alike, each row\'s own `to` naming its addressee, reported under scope \'fleet\', the same read `phm agents bus wakes --all` serves, so a leader or comms pass sees who has pending hints in one read instead of one call per identity. Wake hints are the bus\'s notification layer: every bus.send hint resolves the live message it refers to — summary, priority, sender handle, channel, and for claimable work or a job citation the live held/holder plus job feed-state evidence — and every wh-… claim-holder hint re-derives the terminal work.status receipt that woke the holder, so "what should I look at" and "which wake was about X" are one filtered read without shelling out to `phm`. `since` keeps hints recorded strictly after the cutoff (15m, 2h, 1d, epoch ms or an ISO time — the wakes read\'s own boundary); `before` keeps hints recorded strictly before its own cutoff on the same grammar — the exclusive upper bound composing with `since` into the wakes read\'s own (since, before) window on queue time; `job` keeps hints provably naming one job id; `from`/`excludeFrom` narrow hint senders through the same identity-label matching — an unresolvable ref keeps exact-label matching and the two compose so a sender both included and excluded matches nothing; `to` keeps only hints whose own `to` recipient label the ref resolves to under the same identity-label matching — every registered spelling of one identity, exact-label matching when the ref resolves to nothing — the same `phm agents bus wakes --to` rule, so the fleet read narrows to one addressee without a per-identity pass; `channel` keeps only hints addressed to `group:<name>:*` of one channel under the strict channel-name grammar — the same room prefix `phm agents bus wakes --channel` and every other bus read\'s channel filter match, decided on the hint\'s own `to` label so it needs no referent resolution and composes with the addressee scope and every other filter; `topic` keeps only hints whose own `to` label parses to that exact topic component of a well-formed `group:<room>:<topic>` address — the same `groupAddressTopicOf` match `phm agents bus wakes --topic` and every other bus read\'s topic filter apply, decided on the hint\'s own `to` label like `channel` so it composes with `channel` into one room AND one topic and counts in matched inside the queue-tail match with no referent resolution; `priority` keeps hints in one exact P0–P3 band, decided on the resolved referent — the live message a bus.send hint points at or the citing work.status receipt behind a claim-holder wh-… hint, with unresolved or unknown referents never matching; `contains` keeps hints whose resolved referent text carries the needle as a case-insensitive substring; `id` keeps only the hint whose own id is strictly equal to the value — the triggering envelope\'s wire id on a bus.send hint, the wh-… claim-holder id on those — the same exact-id match `phm agents bus wakes --id` applies, decided on the queue row alone inside the queue-tail match so it counts in matched and needs no referent resolution; `thread` keeps only hints whose resolved referent is a note/context body carrying that v2 thread label and `inReplyTo` keeps only hints whose resolved referent body cites that envelope id through its own inReplyTo field — the same own-field matches `phm agents bus wakes --thread`/`--in-reply-to` and the inbox/channel reads apply, decided on the resolved referent so claim-holder wh-… hints and unresolved or unknown referents never match, with an unreadable bus store answering unavailable and matched counting the proven matches on the resolved page; `bodyKind` keeps only hints whose resolved referent body carries that exact kind discriminator — the same `busBodyKind` match `phm agents bus wakes --body-kind` and the inbox/channel reads\' `bodyKind` apply, where a resolved claim-holder wh-… hint\'s citing work.status receipt provably carries work.status so those hints match only that kind, with unresolved or unknown referents never matching under the same unreadable-store/matched rules; `result` keeps only hints whose resolved referent is a work.result body reporting that one outcome — the same WORK_RESULT_OUTCOMES codes and kind-scoped busBodyResultOutcome own-field match `phm agents bus wakes --result` and the inbox/channel reads\' `result` apply, so every other body kind and a result carrying no outcome never matches, a claim-holder wh-… hint\'s citing work.status receipt provably reports no result outcome so those hints never match, and unresolved or unknown referents never match under the same unreadable-store/matched rules. `referent` keeps only hints whose own resolution verdict equals the given state — the same resolved/unresolved match `phm agents bus wakes --referent` applies, so an unreadable store answers unavailable first and unknown is never a value. The page always reports matched — every hint the bounded queue tail accepted before its row cap — truncated when the queue tail or cap cut matches beyond the shown slice, and skipped — the verified damaged-row count inside the observed window — so a capped or partially damaged list is never passed off as the whole queue. Read-only: routing labels are data, never authenticated identity; a wake is a hint to read the inbox and grants no authority; a missing or unreadable store, registry, hold table or wake queue stays unavailable or unknown and referent/held/job evidence degrades to unknown, never an invented empty page or proven-free work; no caller root, path or cwd is accepted, and the tool never claims, acks, replies, posts or renews TTL.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          agent: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Agent ref — handle, agent:<handle>, stable agt_ id or alias — resolved through the server-side registry; an unresolvable printable ref keeps literal-to matching under scope \'label\'. Omit for the fleet-wide read — every hint in the bounded queue tail under scope \'fleet\', the same read `phm agents bus wakes --all` serves.' },
+          since: { type: 'string', description: 'Keep hints recorded strictly after the cutoff: 15m, 2h, 1d, epoch ms or an ISO time — the same grammar `phm agents bus wakes --since` takes.' },
+          before: { type: 'string', description: 'Keep hints recorded strictly before the cutoff: 15m, 2h, 1d, epoch ms or an ISO time — the exclusive upper bound composing with `since` into the wakes read\'s own (since, before) window, the same grammar `phm agents bus wakes --before` takes.' },
+          job: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Keep hints provably naming this job id — the same rule `phm agents bus wakes --job` applies.' },
+          from: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Sender ref; matches every label of one registered identity, exact-label fallback when unresolvable.' },
+          excludeFrom: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Sender ref to drop under every label of one registered identity.' },
+          to: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Recipient ref; matches every label of one registered identity, exact-label fallback when unresolvable — the same `phm agents bus wakes --to` and other bus reads\' `--to`/`--from` rule, so the fleet read narrows to one addressee.' },
+          channel: { type: 'string', pattern: '^[a-z0-9][a-z0-9_-]{0,31}$', description: 'Keep only hints addressed to group:<name>:* of this channel — the same room prefix `phm agents bus wakes --channel` applies.' },
+          topic: { type: 'string', pattern: '^[a-z0-9][a-z0-9_-]{0,31}$', description: 'Keep only hints whose own to label parses to this exact topic component of a well-formed group:<room>:<topic> address — the same groupAddressTopicOf match `phm agents bus wakes --topic` and every other bus read\'s topic filter apply; composes with channel into one room AND one topic.' },
+          priority: { type: 'string', enum: [...BUS_PRIORITIES], description: 'Keep hints in one exact P0–P3 band, decided on the resolved referent — the same match `phm agents bus wakes --priority` applies.' },
+          contains: { type: 'string', minLength: 1, maxLength: BUS_READ_CONTAINS_MAX, description: 'Case-insensitive substring over each hint\'s resolved referent text.' },
+          id: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Keep only the hint whose own id is strictly equal to this value — the triggering envelope\'s wire id on a bus.send hint, the wh-… claim-holder id on those — the same exact-id match `phm agents bus wakes --id` applies.' },
+          thread: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Keep only hints whose resolved referent is a note/context body carrying this v2 thread label — the same match `phm agents bus wakes --thread` applies.' },
+          inReplyTo: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Keep only hints whose resolved referent body cites this envelope id through its own inReplyTo field — the same own-property exact match `phm agents bus wakes --in-reply-to` applies.' },
+          bodyKind: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Keep only hints whose resolved referent body carries this exact kind discriminator — the same `busBodyKind` match `phm agents bus wakes --body-kind` applies; a resolved claim-holder hint\'s citing work.status receipt matches only `work.status`.' },
+          result: { type: 'string', enum: [...WORK_RESULT_OUTCOMES], description: 'Keep only hints whose resolved referent is a work.result body reporting this outcome — the same WORK_RESULT_OUTCOMES codes `phm agents bus wakes --result` validates; a claim-holder hint\'s citing work.status receipt and unresolved/unknown referents never match.' },
+          with: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Keep only hints that ARE the two-way exchange the addressed agent and this peer name — decided on the hint\'s own queue-row to/from, an agent-identity to and a peer from; requires `agent`, and the fleet-wide read (no agent) reports an honest empty match — the same rule `phm agents bus wakes --with` applies.' },
+          referent: { type: 'string', enum: [...WAKE_REFERENT_STATES], description: 'Keep only hints whose own resolution verdict equals this state — resolved when the referent is live evidence, unresolved when the store holds none — the same match `phm agents bus wakes --referent` applies; unknown is not a value because an unreadable store makes the read unavailable first.' },
+        },
+        required: [],
+        additionalProperties: false,
+      },
+      annotations,
+    },
+    {
+      name: 'fleet_agent_messages',
+      description: 'Read the fleet-wide agent-to-agent message timeline — the same readAgentMessages projection `phm messages`, GET /api/verse/agent-bus/messages and the desktop Messages/Org panes serve, where fleet_agent_inbox answers one agent\'s addressed mail, fleet_bus_channel one room\'s transcript and fleet_bus_inbox the raw store page — none lists every classified agent-to-agent message newest-first with its conversation, job and pr links in one read. Every argument is optional and takes the same value rules the `phm messages` flags and API params share: `since` keeps messages received at or after the cutoff (15m, 2h, 1d, epoch ms or an ISO time); `before` keeps messages received strictly before its own cutoff on the same grammar — the exclusive upper bound composing with `since` into one [since, before) window, the same rule every other bus read\'s `--before` applies; `agent` keeps the traffic one agent sent or received, matching through the server-side identity registry with exact-label fallback when a ref resolves to nothing; `with` narrows `agent` to the two-way talk between that agent and one other and requires `agent`; `kind` keeps one classified kind (ask, reply, handoff, status, blocker); `priority` keeps one exact P0–P3 band; `job` keeps the traffic that names one job — a row\'s job link, a live jobState citation or membership in the job:<id> conversation bucket; `thread` keeps only note/context bodies carrying that v2 thread label; `channel` keeps only envelopes addressed to group:<name>:* of one registry channel; `topic` keeps only envelopes addressed to a well-formed group:<room>:<topic> address carrying that exact topic component — the same groupAddressTopicOf match `phm messages --topic`, `agents bus work feed --topic`, `work next --topic`, `inbox --topic`, `channel read --topic` and `comms bus next --topic` apply, composing with `channel` into one room AND one topic while an agent address, a bare group:<room> or a malformed topic never matches; `contains` keeps only messages whose scrubbed one-line summary carries the needle as a case-insensitive substring; `from` keeps only the messages one sender wrote — the same sender-inclusion match `phm messages --from`, `comms bus read|watch --from`, `agents bus inbox|channel read|wakes --from`, `fleet bus-follow --from` and `fleet_agent_inbox`\'s `from` apply, deciding on each row\'s sender only so rows merely addressed to that agent stay out; `excludeFrom` drops mail sent under every registered spelling of one identity; `inReplyTo` keeps only envelopes whose object body cites that envelope id through its own inReplyTo field — the shared own-property exact match `phm messages --in-reply-to`, `comms bus read|watch --in-reply-to`, `fleet bus-follow --in-reply-to`, `fleet_bus_inbox`\'s inReplyTo, `agents bus inbox --in-reply-to` and `agents bus channel read --in-reply-to` apply, never the replyTo alias or a substring, so "who answered envelope X" is one filtered read of the whole fleet timeline; `id` keeps only the envelope whose own wire id is strictly equal to the value — the same exact-envelope match `phm messages --id`, `comms bus read|watch --id`, `fleet bus-follow --id` and `fleet_bus_inbox`\'s `id` apply, never a substring, so "where did envelope X go" is one filtered read of the whole fleet timeline; `bodyKind` keeps only bodies whose own kind discriminator strictly equals the value — the same `busBodyKind` own-field exact match `phm messages --body-kind`, `agents bus inbox --body-kind`, `agents bus channel read --body-kind`, `agents bus wakes --body-kind` and `agents conversations --body-kind` apply, decided on the raw body before projection so a body carrying no discriminator never matches — an unrecognized but printable value is an honest empty page, never an error. `to` keeps only the envelopes addressed to that routing label — the same addressed-to rule `phm messages --to`, `comms bus read|watch --to` and `fleet_bus_inbox`\'s `to` apply through agentRefAddressMatcher, so a handle, agent: address, stable id or alias of one registered identity matches every label of that identity while an unresolvable ref keeps exact-label matching, decided on each row\'s raw to label; `limit` caps returned messages newest-first (1–1024, default 50); `matched` always reports the true filtered total before the cap, `omitted` the matched rows beyond the shown page, `skipped` counts damaged bus rows and `source` keeps missing/unavailable honest — an unreadable store is never an invented empty timeline. Each row reports id, ts, priority, classified kind, resolved from/to name and lane, scrubbed summary, conversation, job and pr links, and jobState feed evidence on bodies citing a job. Read-only: routing labels are data, never authenticated identity; no caller root, path or cwd is accepted, and the tool never posts, claims, acks, replies or renews TTL.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          since: { type: 'string', description: 'Keep messages received at or after the cutoff: 15m, 2h, 1d, epoch ms or an ISO time — the same grammar `phm messages --since` takes.' },
+          before: { type: 'string', description: 'Keep messages received strictly before the cutoff: 15m, 2h, 1d, epoch ms or an ISO time — the exclusive upper bound composing with `since` into one [since, before) window; the same grammar `phm messages --before` takes.' },
+          agent: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Agent ref — handle, agent:<handle>, stable agt_ id or alias — resolved through the server-side registry; matches mail the agent sent or received.' },
+          with: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'The other agent in a two-way talk; requires `agent` — the same rule `phm messages --with` applies.' },
+          kind: { type: 'string', enum: [...AGENT_MESSAGE_KINDS], description: 'Keep only this classified kind — ask, reply, handoff, status or blocker.' },
+          priority: { type: 'string', enum: [...BUS_PRIORITIES], description: 'Keep only messages stamped with this exact P0–P3 band.' },
+          job: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Keep the traffic that names this job id — the same rule `phm messages --job` applies.' },
+          thread: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'v2 thread label; matches note/context bodies only — the same rule `phm messages --thread` applies.' },
+          channel: { type: 'string', pattern: '^[a-z0-9][a-z0-9_-]{0,31}$', description: 'Keep only envelopes addressed to group:<name>:* of this registry channel — the room\'s whole traffic under every topic.' },
+          topic: { type: 'string', pattern: '^[a-z0-9][a-z0-9_-]{0,31}$', description: 'Keep only envelopes addressed to a well-formed group:<room>:<topic> address carrying this topic component — the same groupAddressTopicOf match every bus read\'s topic filter applies; composes with channel into one room and one topic.' },
+          contains: { type: 'string', minLength: 1, maxLength: AGENT_MESSAGES_CONTAINS_MAX, description: 'Case-insensitive substring over each message\'s scrubbed one-line summary.' },
+          from: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Sender ref to keep under every label of one registered identity — the sender-inclusion counterpart of excludeFrom.' },
+          excludeFrom: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Sender ref to drop under every label of one registered identity.' },
+          inReplyTo: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Keep only envelopes whose object body cites this envelope id through its own inReplyTo field — the same own-property exact match `phm messages --in-reply-to` applies.' },
+          id: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Keep only the envelope whose own wire id is strictly equal to this value — the same exact-envelope match `phm messages --id`, `comms bus read|watch --id`, `fleet bus-follow --id` and `fleet_bus_inbox`\'s `id` apply, never a substring.' },
+          bodyKind: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Keep only bodies whose own kind discriminator strictly equals this value — the same `busBodyKind` own-field exact match `phm messages --body-kind` and the other bus reads\' body-kind filter apply; a body carrying no discriminator never matches.' },
+          to: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Keep only envelopes addressed to this routing label — a handle, agent: address, stable id or alias of one registered identity matches every label of that identity; an unresolvable ref keeps exact-label matching — the same addressed-to rule `phm messages --to`, `comms bus read|watch --to` and `fleet_bus_inbox`\'s `to` apply.' },
+          result: { type: 'string', enum: [...WORK_RESULT_OUTCOMES], description: 'Keep only work.result receipts whose own outcome strictly equals this code — the same WORK_RESULT_OUTCOMES vocabulary `phm messages --result` and the work feed\'s --result filter validate; every other body kind and a result carrying no outcome never matches.' },
+          limit: { type: 'integer', minimum: 1, maximum: AGENT_MESSAGES_MAX_LIMIT, default: AGENT_MESSAGES_DEFAULT_LIMIT, description: 'Cap on returned messages, newest first.' },
+        },
+        additionalProperties: false,
+      },
+      annotations,
+    },
+    {
+      name: 'fleet_agent_channels',
+      description: 'Read the agent-bus channel roster — the same listBusChannels projection `phm agents bus channel list [--agent]` serves, where fleet_bus_channel reads one room\'s transcript, fleet_agent_work reports the channels one agent belongs to inside its digest and fleet_agent_messages narrows traffic to one channel\'s group:<name>:* traffic — none answers "which channels exist and who is in them" fleet-wide, the directory an agent needs before posting to a room or picking a channel-scoped `to` address, without shelling out to `phm`. `agent` is optional — a handle, agent:<handle>, stable agt_ id or alias resolved through the server-owned registry; it narrows the roster to the channels that identity belongs to, and a ref that resolves to no identity answers unknown-agent, never a guessed membership. Every channel reports its name, creator, creation time and member handles in join order; members are routing labels that say who may post — not presence, attention or authority. Read-only: no caller root, path or cwd is accepted, and the tool never posts, joins, leaves or renames a channel; source missing is a verified-empty roster while an unreadable registry stays unavailable — never an invented empty list.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          agent: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Agent ref — handle, agent:<handle>, stable agt_ id or alias — resolved through the server-side registry; narrows the roster to the channels the identity belongs to. Omit for the fleet-wide roster.' },
+        },
+        additionalProperties: false,
+      },
+      annotations,
+    },
+    {
+      name: 'fleet_agent_identity',
+      description: 'Resolve one agent ref to its bus identity card — the same busAgentView projection `phm agents bus id show <ref>` serves, where every other bus read resolves refs through the server-owned registry but none answers "what is this ref" in one call: fleet_agent_inbox, fleet_agent_work, fleet_agent_wakes, fleet_agent_messages, fleet_agent_channels, fleet_agent_conversations and fleet_agent_edges each consume a resolved identity inside their own slice, and fleet_bus_status reports the registry\'s health, but an agent that sees a from/to/owner label in a message row, claim owner or channel member list has no read that turns it into the canonical agt_ id, handle, display name, aliases and runtimes — plus the agent:<handle> address mail to it carries and the registry channels whose member list names its handle — without shelling out to `phm`. `agent` is required — a handle, agent:<handle>, stable agt_ id or alias under the printable-label rule every bus read shares — because the shared fleet server has no per-caller PHM_AGENT_ID, so the no-ref self view `agents bus id show` serves would answer for the server, never the caller. A ref that resolves to no identity answers unknown — on a missing registry that is every ref, the same verified-empty verdict the CLI read reports — a malformed one invalid and an unreadable registry unavailable, never a guessed match. Read-only: no caller root, path or cwd is accepted — the registry root stays server-owned — and the tool never registers, aliases, joins channels or writes; an identity is a routing name and the labels it answers to, never authentication, presence or authority.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          agent: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Agent ref — handle, agent:<handle>, stable agt_ id or alias — resolved through the server-side registry; the card answers for exactly this ref.' },
+        },
+        required: ['agent'],
+        additionalProperties: false,
+      },
+      annotations,
+    },
+    {
+      name: 'fleet_agent_identities',
+      description: 'Read the agent-bus identity roster — the same readAgentRegistry + seatParticipants join `phm agents bus id list` serves, where fleet_agent_identity resolves one ref to its card, fleet_agent_channels lists the channel roster, fleet_agent_roster the live session roster and fleet_bot_seats the full seat view — none answers the directory question an agent asks before it addresses anyone: "which identities are registered on this bus, under which handles, aliases and runtimes, and which seat participants answer alongside them" without shelling out to `phm`. Takes no arguments — every store root stays server-owned and any argument is refused — because the shared fleet server has no per-caller scope the roster could narrow to. `identities` reports each registered identity\'s stable agt_ id, handle, display name, aliases, runtimes and creation time; `channels` the registry channel names, creators, creation times and member handles; `participants` the bot-seat participant projection `id list` joins — participantId, provider, displayName, capabilities, wake and status, the routing labels seats answer under, where fleet_bot_seats carries the richer per-seat quota and claim view. `source` keeps registry provenance honest: `missing` is a verified-empty registry while an unreadable one stays `unavailable`, never an invented empty roster; a throwing seat-participant read reports `unavailable` with its own reason rather than an empty participant list passed off as fact. Read-only: no caller root, path or cwd is accepted, and the tool never registers, aliases, joins channels or writes; an identity is a routing name and the labels it answers to — never authentication, presence or authority.',
+      inputSchema: {
+        type: 'object',
+        properties: {},
+        additionalProperties: false,
+      },
+      annotations,
+    },
+    {
+      name: 'fleet_agent_conversations',
+      description: 'Read the shared agent-to-agent conversation threads — the same readAgentConversations projection `phm agents conversations` and GET /api/verse/fleet/control/agent-conversations serve, where fleet_agent_messages lists the flat newest-first timeline, fleet_agent_inbox answers one agent\'s addressed mail and fleet_agent_work carries one agent\'s pending digest — none answers the grouped question "which threads are agents waiting on each other in, who owes whom a reply, which thread is blocked or done, and what moved lately" in one read. Every argument is optional and takes the same value rules the CLI flags and API params share: `agent` keeps the threads one identity is in (handle, agent:<handle>, stable agt_ id or alias resolved through the server-owned registry); `job` keeps the threads that name one job — its job:<id> bucket or a member message citing it; `waitingOn` keeps the waiting threads one agent owes a reply on — its own labels or a group:<channel>:<topic> address of a channel it belongs to, never a thread whose waiting message the agent itself sent; `waiting`/`blocked` are JSON booleans for the --waiting/--blocked shortcuts (false is the same as absent); `state` keeps threads in one of waiting/answered/blocked/done — the general form of the two booleans, which stay conjunctive with it so a contradictory pair is an honest empty list; `since` keeps threads whose last activity reaches the cutoff (15m, 2h, 1d, epoch ms or an ISO time — whole threads, never partial message lists); `before` keeps threads whose last activity is strictly before its own cutoff on the same grammar — the exclusive upper bound composing with `since` into one [since, before) window; `contains` keeps threads where at least one member message\'s scrubbed one-line subject carries the needle as a case-insensitive substring — never the raw body; `inReplyTo` keeps threads where at least one member message\'s body cites that envelope id through its own inReplyTo field — the same own-property exact match every bus read\'s --in-reply-to applies, never the replyTo alias or a substring; `id` keeps only the thread one member message\'s own wire id strictly equals — at most one thread, since every member message sits in exactly one — the same exact-envelope match every other bus read\'s --id applies (`phm messages --id`, `agents bus inbox`/`channel read --id`, `agents bus wakes --id`, `comms bus read|watch --id`, `fleet bus-follow --id` and `fleet_bus_inbox`\'s `id`), never a substring or a thread-key or body citation — so "which thread is envelope X in" is one filtered read returning the whole thread where `phm messages --id` reports only the row; `channel` keeps threads where at least one member message is addressed to group:<channel>:* — the room\'s traffic under every topic, the same raw address prefix every bus read\'s --channel matches; `topic` keeps threads where at least one member message is addressed to a well-formed group:<room>:<topic> label carrying that exact topic component — the same groupAddressTopicOf match every bus read\'s --topic applies, composing with `channel` into one room AND one topic while an agent address, a bare group:<room> or a malformed topic never matches; `priority` keeps threads where at least one member message carries that exact P0..P3 band; `from` keeps threads where at least one member message was sent under that agent\'s labels and `excludeFrom` drops threads where any member message was sent under that agent\'s labels — the same sender rules every bus read\'s --from/--exclude-from apply; `to` keeps threads where at least one member message\'s `to` label the addressed-to ref matches — the same agentRefAddressMatcher rule `phm messages --to`, `agents bus inbox`/`channel read`/`wakes --to`, `comms bus read|watch --to`, `fleet bus-follow --to` and `fleet_bus_inbox`\'s `to` apply, the literal ref or any label of the identity it resolves to; `with` narrows `agent` to the threads holding the two-way exchange between the two named agents — the same pairwise rule `phm messages --agent <a> --with <b>` applies, decided on each member message\'s from/to endpoints in either direction — and means nothing without `agent`, refused the same way the CLI flag is; `thread` keeps only the threads where at least one member message declared that exact conversation bucket — a thread label, threadId, job:<id> or origin key, strictly equal, never a substring or a reply-chain root — the same own-field exact match every bus read\'s --thread applies, so an undeclared chain names no provable thread and never matches; `bodyKind` keeps only the threads where at least one member message\'s body carries that exact kind discriminator — the same busBodyKind own-field exact match every bus read\'s body-kind filter applies, a member body with no discriminator never matching; `result` keeps only the threads where at least one member message is a work.result receipt reporting that one outcome — the same busBodyResultOutcome own-field exact match every bus read\'s --result filter applies, a member body that is no work.result receipt or carries no outcome never matching; `kind` keeps only the threads where at least one member message\'s classified kind is the value — ask, reply, handoff, status or blocker, the same vocabulary `phm messages --kind` filters; `limit` caps returned threads 1–1024, longest-waiting order kept. Each thread reports its participants, scrubbed subject, message count, last activity, state, waiting detail (on whom, for how long), job links, cross-links and member messages; `matched` reports every thread the filters kept before `limit`, `omitted` the matched threads beyond the shown page, `waiting` counts the unfiltered waiting threads, `skipped` counts damaged bus rows and `source` keeps missing/unavailable honest — an unreadable store or registry leaves conversations, matched, omitted and waiting null, never an invented empty list. Read-only: routing labels are data, never authenticated identity; no caller root, path or cwd is accepted — the store and registry roots stay server-owned — and the tool never posts, claims, acks, replies or writes.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          agent: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Agent ref — handle, agent:<handle>, stable agt_ id or alias — resolved through the server-side registry; keeps the threads that identity is in.' },
+          waiting: { type: 'boolean', description: 'Keep only threads waiting for a reply — the `phm agents conversations --waiting` / `?waiting=1` rule.' },
+          blocked: { type: 'boolean', description: 'Keep only threads a blocker or failed report left unanswered — the `--blocked`/`?blocked=1` rule.' },
+          state: { type: 'string', enum: [...CONVERSATION_STATES], description: 'Keep only threads in this one state — the general form of `waiting`/`blocked`, conjunctive with them.' },
+          job: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Keep only threads that name this job id — its job:<id> bucket or a member message citing it.' },
+          waitingOn: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Keep only the waiting threads this agent owes a reply on — its own labels or a channel address it belongs to, never a thread it is itself waiting on.' },
+          since: { type: 'string', description: 'Keep threads whose last activity is at or after the cutoff: 15m, 2h, 1d, epoch ms or an ISO time — the same grammar `phm agents conversations --since` takes.' },
+          before: { type: 'string', description: 'Keep threads whose last activity is strictly before the cutoff: 15m, 2h, 1d, epoch ms or an ISO time — the exclusive upper bound composing with `since` into one [since, before) window; the same grammar `phm agents conversations --before` takes.' },
+          contains: { type: 'string', minLength: 1, maxLength: BUS_READ_CONTAINS_MAX, description: 'Case-insensitive substring over each member message\'s scrubbed one-line subject.' },
+          inReplyTo: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Keep only threads where a member message\'s body cites this envelope id through its own inReplyTo field.' },
+          id: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Keep only the thread one member message\'s own wire id strictly equals — at most one thread — the same exact-envelope match every bus read\'s --id applies.' },
+          channel: { type: 'string', description: 'Keep only threads where a member message is addressed to group:<channel>:* — the strict channel-name grammar.' },
+          topic: { type: 'string', description: 'Keep only threads where a member message is addressed to a well-formed group:<room>:<topic> label carrying this exact topic component — the strict channel-name grammar.' },
+          priority: { type: 'string', enum: [...BUS_PRIORITIES], description: 'Keep only threads where a member message carries this exact P0..P3 band.' },
+          from: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Keep only threads where a member message was sent under this agent\'s labels.' },
+          excludeFrom: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Drop threads where any member message was sent under this agent\'s labels.' },
+          to: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Keep only threads where a member message\'s `to` label the addressed-to ref matches — the same `phm agents conversations --to` rule.' },
+          with: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'The other agent in a two-way exchange; requires `agent` — the same rule `phm agents conversations --with` applies.' },
+          thread: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Keep only threads where a member message declared this exact conversation bucket — a thread label, threadId, job:<id> or origin key — the same `phm agents conversations --thread` rule.' },
+          bodyKind: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Keep only threads where a member message\'s body carries this exact kind discriminator — the same `phm agents conversations --body-kind` rule.' },
+          result: { type: 'string', enum: [...WORK_RESULT_OUTCOMES], description: 'Keep only threads where a member message is a work.result receipt reporting this outcome — the same WORK_RESULT_OUTCOMES vocabulary `phm agents conversations --result` and the work feed\'s --result filter validate; every other body kind and a result carrying no outcome never matches.' },
+          kind: { type: 'string', enum: [...AGENT_MESSAGE_KINDS], description: 'Keep only threads where a member message\'s classified kind is this — ask, reply, handoff, status or blocker, the same `phm agents conversations --kind` rule.' },
+          limit: { type: 'integer', minimum: 1, maximum: 1024, description: 'Cap on returned threads, longest-waiting order kept; `matched` still reports the full filtered count.' },
+        },
+        additionalProperties: false,
+      },
+      annotations,
+    },
+    {
+      name: 'fleet_agent_edges',
+      description: 'Read the agent-to-agent message-link projection — the same readFleetEdges read `phm fleet edges`, `ashlr agents edges` and the Fleet world map serve, where fleet_agent_messages lists every classified agent-to-agent message newest-first, fleet_agent_conversations groups them into threads and fleet_bus_inbox pages the raw store — none answers the topology question "which agents message which, how often and how recently" fleet-wide in one read. Every argument is optional and takes the same value rules the `phm fleet edges` flags share: `windowMinutes` keeps only links whose receipts fall inside the trailing window — an integer 1–1440, the same bound `--window-minutes` and the org map\'s `minutes` parameter apply; `from` keeps only links the named agent\'s identity sent and `to` keeps only links addressed to it, so "who does X reach" and "who reaches X" are one filtered read each — both refs take the same agentRefAddressMatcher rule every bus read\'s sender filter applies, the literal ref plus every label of the identity it resolves to through the server-owned registry, exact-label matching kept on an unresolvable ref or unreadable registry so unknown identity state never widens the filter; `with` narrows `to` to the peer→`to` direction of the named exchange — the same pairwise rule `phm fleet edges --with`, `fleet bus-follow --with` and `fleet bus-hops --with` apply, keeping only links whose `to` satisfies the `to` ref\'s labels and whose `from` the peer\'s registered labels — and requires `to`, refused the same way the CLI flag is since with no addressed recipient there is no exchange for the pairwise rule to bind; `excludeFrom` drops the named sender identity\'s links under the same agentRefAddressMatcher rule `from` resolves — the literal ref plus every label of the identity it resolves to — so "every link except the ones X sent" is one filtered read and a sender both included and excluded matches nothing; `channel` keeps only links whose receipts are addressed to `group:<channel>:*` — the room\'s whole traffic under every topic, the same raw `to`-prefix rule every other bus read\'s `--channel` applies — and `topic` keeps only links whose `to` parses to that exact topic component through the shared `groupAddressTopicOf`, composing with `channel` into one room AND one topic exactly as `phm fleet edges --channel --topic` applies, both taking the strict channel-name grammar — and the shared row-slice vocabulary every other bus read applies before its projection: `since`/`before` keep only links whose receipts fall inside the [since, before) window on receipt time — each the same 15m/2h/1d/epoch-ms/ISO grammar `phm fleet edges --since`/`--before` and every bus read\'s time filter take, `before` the exclusive upper bound composing with `since`; `priority` keeps only links carrying receipts stamped with that exact P0–P3 band; `kind` keeps only links whose receipts classify to that one agent-message kind — ask, reply, handoff, status or blocker, matched case-insensitively, the same classify `phm messages --kind` and `fleet_agent_messages`\' kind filter apply; `job` keeps only links whose receipts name that job — the shared busBodyJobMatch rule `phm fleet edges --job` and every bus read\'s job filter apply; `thread` keeps only links whose receipts are note/context bodies carrying that exact v2 thread label — the same busBodyThread match every bus read\'s `--thread` applies, every other body kind never matching; `bodyKind` keeps only links whose receipts carry that exact kind discriminator — the same busBodyKind own-field match `phm comms bus read --body-kind` and `fleet bus-follow --body-kind` apply, a body carrying no discriminator never matching; `result` keeps only links whose receipts are work.result bodies whose own outcome strictly equals that one WORK_RESULT_OUTCOMES code — the same busBodyResultOutcome own-field match every bus read\'s `--result` shares, every other body kind and a result carrying no outcome never matching; and `contains` keeps only links whose receipts\' scrubbed one-line summaries carry the needle as a case-insensitive substring — the same busReadContainsMatch rule every bus read\'s contains filter applies, so a secret-shaped value stays unfindable. Every filter narrows the receipt set before it aggregates, so counts, lastAt and provider inference describe only the matching traffic; all of them compose with each other and with the window. The result is fleet.edges.v1 plus MCP metadata: `source` keeps missing/unavailable honest — an unreadable store is never an invented empty edge list and `edges` stays null — each edge reports from/to routing labels with provider labels inferred only from sender metadata observed on the filtered receipts (a provider proven only by excluded traffic, a missing or conflicting one stays null — unknown, never guessed), message counts, last-hour counts and lastAt receipt times, sorted newest-first; the read also reports `messages` — the agent-to-agent receipts the filters kept, the traffic the edges aggregate, null when the store could not be read — and `skipped`, the damaged retained rows the tolerant scan dropped instead of failing the whole projection; routing labels are claims, never authenticated identities, and no message bodies are exposed. Read-only: no caller root, path or cwd is accepted — the bus store and registry roots stay server-owned — and the tool never posts, claims, acks, replies or renews TTL.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          windowMinutes: { type: 'integer', minimum: 1, maximum: 1440, description: 'Keep only links whose receipts fall inside this trailing window in minutes — the same bound `phm fleet edges --window-minutes` and the org map\'s `minutes` parameter apply.' },
+          from: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Agent ref — handle, agent:<handle>, stable agt_ id or alias — resolved through the server-owned registry; keeps only links this identity sent.' },
+          to: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Agent ref — handle, agent:<handle>, stable agt_ id or alias — resolved through the server-owned registry; keeps only links addressed to this identity.' },
+          with: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Agent ref — handle, agent:<handle>, stable agt_ id or alias — resolved through the server-owned registry; narrows `to` to the peer→`to` direction of the named exchange and requires `to`, the same pairwise rule `phm fleet edges --with` applies.' },
+          excludeFrom: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Agent ref — handle, agent:<handle>, stable agt_ id or alias — resolved through the server-owned registry under the same identity-label rule `from` applies, inverted; keeps only links this identity did NOT send.' },
+          channel: { type: 'string', pattern: '^[a-z0-9][a-z0-9_-]{0,31}$', description: 'Keep only links whose receipts are addressed to group:<channel>:* — the room\'s whole traffic under every topic; the same raw `to`-prefix rule `phm fleet edges --channel` and every other bus read\'s channel filter apply.' },
+          topic: { type: 'string', pattern: '^[a-z0-9][a-z0-9_-]{0,31}$', description: 'Keep only links whose `to` parses to this exact topic component of a well-formed group:<room>:<topic> address — the same groupAddressTopicOf match every bus read\'s topic filter applies; composes with channel into one room and one topic.' },
+          since: { type: 'string', description: 'Keep only links whose receipts were received at or after the cutoff: 15m, 2h, 1d, epoch ms or an ISO time — the same grammar `phm fleet edges --since` and every bus read\'s since filter take.' },
+          before: { type: 'string', description: 'Keep only links whose receipts were received strictly before the cutoff: 15m, 2h, 1d, epoch ms or an ISO time — the exclusive upper bound composing with `since` into one [since, before) window, the same grammar `phm fleet edges --before` takes.' },
+          priority: { type: 'string', enum: [...BUS_PRIORITIES], description: 'Keep only links carrying receipts stamped with this exact P0–P3 band — the same band match `phm fleet edges --priority` and every bus read\'s priority filter apply.' },
+          kind: { type: 'string', enum: [...AGENT_MESSAGE_KINDS], description: 'Keep only links whose receipts classify to this agent-message kind — ask, reply, handoff, status or blocker, matched case-insensitively; the same classify `phm messages --kind` and `fleet_agent_messages`\' kind filter apply.' },
+          job: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Keep only links whose receipts name this job — the shared busBodyJobMatch rule `phm fleet edges --job` and every bus read\'s job filter apply.' },
+          thread: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Keep only links whose receipts are note/context bodies carrying this exact v2 thread label — the same busBodyThread match `phm fleet edges --thread` and every bus read\'s thread filter apply; every other body kind never matches.' },
+          bodyKind: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Keep only links whose receipts carry this exact kind discriminator — the same busBodyKind own-field match `phm fleet edges --body-kind` and every bus read\'s body-kind filter apply; a body carrying no discriminator never matches.' },
+          result: { type: 'string', enum: [...WORK_RESULT_OUTCOMES], description: 'Keep only links whose receipts are work.result bodies whose own outcome strictly equals this code — the same WORK_RESULT_OUTCOMES vocabulary and busBodyResultOutcome own-field match `phm fleet edges --result` and every bus read\'s result filter apply; every other body kind and a result carrying no outcome never matches.' },
+          contains: { type: 'string', minLength: 1, maxLength: BUS_READ_CONTAINS_MAX, description: 'Keep only links whose receipts\' scrubbed one-line summaries carry this needle as a case-insensitive substring — the same busReadContainsMatch rule every bus read\'s contains filter applies.' },
+        },
+        additionalProperties: false,
+      },
+      annotations,
+    },
+    {
+      name: 'fleet_agent_roster',
+      description: 'Read the unified live session roster — the same collectAgentRoster projection `phm agents roster` and the native `phm_agent_roster` tool serve, where every other fleet_agent_* read answers a question about the bus itself (fleet_agent_inbox addressed mail, fleet_agent_work the pending-work digest, fleet_agent_wakes wake hints, fleet_agent_messages the classified timeline, fleet_agent_channels the channel roster, fleet_agent_identity one card, fleet_agent_conversations the grouped threads, fleet_agent_edges the agent-to-agent link projection) and fleet_bus_status reports the bus stores\' health — none answers the presence question an agent asks before it routes, hands off or waits: "which agent sessions are actually running right now, on which provider, and what is each holding." The roster probes nine sources in parallel — Phantom\'s own live workers, Devin cloud, the Devin Desktop/CLI roster file, Codex, Claude, Cursor, Grok, Ollama and oMLX — each bounded by a short timeout, then joins the live coordination leases every session\'s claims come from. Each source reports its own ok/availability/error: a probe that times out, is missing or returns an unrecognized shape degrades only its own source to unknown with its reason — never an invented empty or populated list — and the result keeps observedAt and latencyMs honest about when and how long the observation took. Session titles, ownership, urls and blockers are scrubbed of secrets and control characters inside the projection and every string is scrubbed again at serialization; fencing tokens never leave the claim store. Takes no arguments — every probe target, store root and clock stays server-owned and any argument is refused. Read-only: probes run fixed read-only argv with a sanitized environment, loopback fetches are restricted to the local Ollama/oMLX status endpoints, the Devin cloud leg is a read-only authenticated session list, and the tool never claims, posts, sends, launches, holds or writes; session ids, titles, urls, orgs and claim owners are routing and observation data — never authenticated identity, presence proof or execution authority; a throwing roster read reports status unavailable, never an invented roster; no caller root, path or cwd is accepted.',
+      inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+      annotations,
+    },
+    {
+      name: 'fleet_agent_mesh',
+      description: 'Read the flat agent mesh — the same readAgentMesh projection `phm agents mesh status [--json]` serves, where fleet_agent_identities lists the registered identities, fleet_agent_identity resolves one ref to its card, fleet_agent_channels the channel roster, fleet_agent_roster the live probed session roster, fleet_agent_edges the message-link topology and fleet_bus_status the bus stores\' health — none answers the bus-native observation question an agent asks before it addresses or waits on anyone: "which registered identities are observable right now, under which direct agent:<handle> address, lane, last-seen, current task and status" without shelling out to `phm`. Takes no arguments — every store root and clock stays server-owned and any argument is refused — because the shared fleet server has no per-caller PHM_AGENT_ID or root the read could narrow to. On ok the result is the projection\'s own agent-mesh.v1 view plus MCP metadata: `asOf` the read clock and `agents` every registered identity joined to its freshest retained fleet.mesh observation — address, lane, lastSeen, currentTask, status and whether the row came from a registry runtime or a bus desktop/cli/imessage observation; unknown providers and unobserved timestamps stay null, stale observations report unknown or offline, and a missing registry is an honest empty agents list — no identities are registered to observe. An unreadable registry or bus store reports its own status with an empty agents list, and a throwing read reports unavailable — never an empty roster passed off as fact. Read-only: the read joins the identity registry and retained bus receipts only — no probes, no network calls, no writes — and the tool never publishes observations, registers identities or mutates claims; routing labels and observations are data, never authenticated identity, presence proof or execution authority; no caller root, path or cwd is accepted.',
+      inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+      annotations,
+    },
+    {
+      name: 'fleet_bus_channel',
+      description: 'Read one agent-bus channel transcript — the same readAgentChannel projection `phm agents bus channel read` serves, where fleet_bus_inbox only pages the raw durable store by routing label and fleet_agent_inbox answers one agent\'s addressed mail, never the room. `channel` is required — a registry channel name; a name no channel carries answers unknown-channel, never a guessed match, and reading needs no identity or membership: membership gates posting only. topic narrows to one group:<channel>:<topic> address; group.presence heartbeats never appear — they are expiring observations with their own read, not messages. from and excludeFrom narrow senders through the same identity-label matching — an unresolvable ref keeps exact-label matching and the two compose so a sender both included and excluded matches nothing; with keeps the peer\'s side of an exchange in the room — the room analog of every other bus read\'s `--with`, since a transcript has no addressed agent for the pairwise to↔peer rule to bind: posts the peer authored under any registered label, plus posts whose body cites through its own inReplyTo field any retained envelope the peer authored, wherever that envelope was addressed, the peer\'s authored-envelope ids collecting across the retained scan ahead of each row so a reply resolves its citation even outside the shown slice or another topic while an expired, never-retained or forward citation, a replyTo alias and a substring never match; thread keeps note/context bodies carrying that v2 label; priority keeps one P0–P3 band; job keeps posts naming one job (a work.post/status/result or wake jobId, a worker-handoff taskId, or a job:<id> thread label); since keeps posts received at or after the cutoff (15m, 2h, 1d, epoch ms or an ISO time); before keeps posts received strictly before its own cutoff on the same grammar — the exclusive upper bound composing with `since` into one [since, before) window on receivedAt; contains keeps posts whose scrubbed one-line summary carries the needle as a case-insensitive substring; inReplyTo keeps only posts whose object body cites that envelope id through its own inReplyTo field — the shared own-property exact match `phm agents bus channel read --in-reply-to`, `phm agents bus inbox --in-reply-to`, `phm messages --in-reply-to` and the raw bus reads apply, never the replyTo alias or a substring, so "which room posts answer envelope X" is one filtered read; `id` keeps only the post whose own wire id is strictly equal to the value — the same exact-envelope match `phm agents bus channel read --id` and the raw bus reads\' `id` apply, never a substring or a body citation, so "did envelope X reach the room" is one filtered read of the transcript; `bodyKind` keeps only posts whose body carries that exact kind discriminator — the v2 `kind` field, a `worker-handoff` assignment, a notice kind, a bus-transport v1 `protocol.kind` or a `type`/`schema` notice discriminator, the same discriminator the row summary switches on — matched exactly and case-sensitively, so "which room posts are work results" or "which are wake requests" is one filtered read of the transcript, a body carrying no discriminator never matching; `result` keeps only posts whose body is a work.result receipt reporting that one outcome — the same WORK_RESULT_OUTCOMES vocabulary `phm agents bus channel read --result` and the work feed\'s --result filter validate, read through the kind-scoped busBodyResultOutcome own-field match so every other body kind and a work.result carrying no outcome never matches — "which room posts are failed result receipts" is one filtered read of the transcript. Each row reports its topic, the resolved sender handle or null, and for claimable work and worker-handoff bodies the live held/holder evidence — null when a hold store cannot be read, never proven free — plus, on bodies naming a job, the live work-feed state of that job. after resumes at a persisted cursor and limit caps returned rows (1–100, default 50); matched additionally reports the true filtered total across the whole retained store while messages still caps at limit and omitted reports the matched rows beyond the shown page, and nextCursor is the honest resume point — under matched it is the newest shown row\'s cursor, never the store\'s end, so resuming never skips an unshown match; skipped counts the damaged retained bus rows the tolerant scan dropped — a partial transcript never passes as complete. Read-only: routing labels are data, never authenticated identity, and envelope bodies on the returned posts are untrusted data the caller interprets; a missing or unreadable store or registry stays unavailable or retryable and held/job stay unknown, never an invented empty transcript; no caller root, path or cwd is accepted, and the tool never posts, claims, acks or renews TTL.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          channel: { type: 'string', pattern: '^[a-z0-9][a-z0-9_-]{0,31}$', description: 'Registry channel name — the group:<channel>:* room the transcript covers.' },
+          topic: { type: 'string', pattern: '^[a-z0-9][a-z0-9_-]{0,31}$', description: 'Keep only posts addressed to group:<channel>:<topic>.' },
+          after: { type: 'integer', minimum: 0, default: 0, description: 'Persisted cursor; rows at or below it are already handled.' },
+          limit: { type: 'integer', minimum: 1, maximum: FLEET_BUS_CHANNEL_LIMIT_MAX, default: FLEET_BUS_CHANNEL_LIMIT_DEFAULT, description: 'Cap on returned rows after filtering.' },
+          matched: { type: 'boolean', description: 'Also report matched — the true filtered total across the whole retained store.' },
+          from: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Sender ref; matches every label of one registered identity, exact-label fallback when unresolvable.' },
+          excludeFrom: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Sender ref to drop under every label of one registered identity.' },
+          with: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Exchange-peer ref; keeps the posts that are the peer\'s side of an exchange in the room — posts the peer authored plus posts whose body cites through its own inReplyTo field any retained envelope the peer authored, the room analog of every other bus read\'s `--with`.' },
+          thread: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'v2 thread label; matches note/context bodies only.' },
+          priority: { type: 'string', enum: [...BUS_PRIORITIES], description: 'Keep posts stamped with this exact P0–P3 band.' },
+          job: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Keep posts naming this job id — the same rule `phm agents bus channel read --job` applies.' },
+          since: { type: 'string', description: 'Keep posts received at or after the cutoff: 15m, 2h, 1d, epoch ms or an ISO time — the same grammar `phm agents bus channel read --since` takes.' },
+          before: { type: 'string', description: 'Keep posts received strictly before the cutoff: 15m, 2h, 1d, epoch ms or an ISO time — the exclusive upper bound composing with `since` into one [since, before) window, the same grammar `phm agents bus channel read --before` takes.' },
+          contains: { type: 'string', minLength: 1, maxLength: BUS_READ_CONTAINS_MAX, description: 'Case-insensitive substring over each post\'s scrubbed one-line summary.' },
+          inReplyTo: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Keep only posts whose object body cites this envelope id through its own inReplyTo field — the same own-property exact match `phm agents bus channel read --in-reply-to` and the raw bus reads apply.' },
+          id: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Keep only the post whose own wire id is strictly equal to this value — the same exact-envelope match `phm agents bus channel read --id`, `comms bus read|watch --id`, `fleet bus-follow --id` and `fleet_bus_inbox`\'s `id` apply, never a substring or a body citation.' },
+          bodyKind: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Keep only posts whose body carries this exact kind discriminator — the v2 kind field, a worker-handoff assignment, a notice kind, a v1 protocol.kind or a type/schema notice discriminator — the same discriminator `phm agents bus channel read --body-kind` matches.' },
+          result: { type: 'string', enum: [...WORK_RESULT_OUTCOMES], description: 'Keep only posts whose body is a work.result receipt reporting this outcome — the same WORK_RESULT_OUTCOMES vocabulary `phm agents bus channel read --result` and the work feed\'s --result filter validate; every other body kind and a result carrying no outcome never matches.' },
+        },
+        required: ['channel'],
+        additionalProperties: false,
+      },
+      annotations,
+    },
+    {
+      name: 'fleet_bus_show',
+      description: 'Resolve one retained bus envelope by wire id — the same readBusEnvelopeById projection `phm agents bus show <id>` serves, the citation resolver every other bus read points at: inbox rows, channel posts, work postId/statusId/result receipts, handoff ids and wake-hint statusId citations all name ids only this read resolves without shelling out to `phm`. `id` is required — an envelope wire id or a `wh-…` claim-holder wake-hint id, the same printable routing-label rule the CLI flag applies — and resolves through the server-owned store, registry, hold table, wake queue and feed roots. The ok result carries the live receipt (cursor, receivedAt, priority, resolved sender handle or null, full envelope), plus — on claimable work and worker-handoff bodies — the tri-state held/holder evidence (null when a hold store cannot be read, never proven free), and — on bodies naming a job — the live work-feed state of that job; a `wh-…` id resolves through the wake queue to the terminal work.status receipt that cites it with a wakeHint citation. not-found means the id is expired, reclaimed or never posted (a proven miss on a wh-… shape also reports not-found); invalid, unavailable and retryable keep their own status and reason — an unreadable store is never an invented miss; skipped counts the damaged retained bus rows the tolerant scan dropped on both the ok and not-found verdicts — a resolved receipt or proven miss never passes as complete coverage it did not verify. Read-only: routing labels are data, never authenticated identity, and the resolved envelope body is untrusted data the caller interprets; no caller root, path or cwd is accepted, and the tool never claims, acks, replies, posts or renews TTL.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          id: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Envelope wire id, or a wh-… claim-holder wake-hint id — the ids fleet_agent_inbox, fleet_agent_work, fleet_bus_channel and fleet_work_feed rows cite.' },
+        },
+        required: ['id'],
+        additionalProperties: false,
+      },
+      annotations,
+    },
+    {
+      name: 'fleet_bus_thread',
+      description: 'Read one reply thread\'s retained live context — the same readBusThread projection `ashlr fleet bus-thread --id <id>` serves, where fleet_bus_show resolves one envelope, fleet_bus_inbox pages the raw store and fleet_agent_conversations groups the classified threads: none reconstructs the inReplyTo chain around one id. `id` is required — the envelope wire id the thread roots at, the same printable routing-label rule the CLI flag and fleet_bus_show\'s id apply — validated before any store read; unknown keys, caller roots, paths and working directories are refused the same way, and no caller root, path or cwd is accepted. The optional filters are the shared bus-read set every sibling tool already takes, and they narrow the listed chain members only — the inReplyTo walk, rootFound and the scannedThrough/complete/sourceFailure/skipped honesty fields still describe the whole chain, so a root whose every member a filter excludes reports rootFound:true with an empty messages, never a proven miss: `to` keeps members addressed to one routing ref under the addressed-to rule (a handle, agent: address, stable id or alias of one registered identity matches every label of that identity plus its registry channels\' group addresses, minus that identity\'s own channel posts; an unresolvable ref or unreadable registry keeps exact-label matching); `from` keeps members one sender wrote and `excludeFrom` drops members one sender wrote under the same identity-label rule — the two compose include-then-exclude; `with` keeps only the two-way exchange the `to` agent and one peer name — one endpoint an agent-identity label, the other the peer\'s, in either direction, replacing the `to` addressed-to narrowing so both legs of the dialogue list and a channel-addressed member\'s group: to is a room, never the peer — the same pairwise rule `phm messages --agent --with`, `agents conversations --with`, `work mine --with` and the v1 claim scan\'s `--with` apply, and it requires `to`: with no addressed agent there is no exchange for the peer to pair with; `channel` keeps members addressed to group:<channel>:* under every topic; `topic` keeps members addressed to a well-formed group:<room>:<topic> label carrying that exact topic component — the same groupAddressTopicOf match every other bus read\'s topic filter applies, composing with `channel` into one room AND one topic while an agent address, a bare group:<room> or a malformed topic never matches; `job` keeps members whose body cites that job id; `priority` keeps one exact P0–P3 band; `thread` keeps note/context bodies carrying that v2 thread label; `inReplyTo` keeps members whose own inReplyTo field cites that envelope id; `bodyKind` keeps bodies whose own kind discriminator strictly equals the value; `result` keeps only work.result bodies whose own outcome strictly equals one WORK_RESULT_OUTCOMES code; `since` keeps members received at or after the cutoff and `before` keeps members received strictly before its own cutoff on the same 15m, 2h, 1d, epoch ms or ISO grammar — the exclusive upper bound composing with `since` into one [since, before) window on receivedAt; `contains` keeps members whose scrubbed one-line summary carries the needle as a case-insensitive substring — never the raw body, so a secret-shaped value stays unfindable. `limit` pages the filtered members the way every sibling bus read\'s page bound does — the first `limit` rows of cursor order with `matched` the filtered total before the slice and `omitted` the members beyond the shown page, so a capped read never passes a truncated slice off as the whole chain; absent, every member returns and no counts are invented. The result is fleet.bus-thread.v1 plus MCP metadata: requestedId, rootFound (false is a proven miss — the root is expired, reclaimed or never posted), messages (every live receipt whose own inReplyTo field transitively cites the root and satisfies the filters, in cursor order — including the kindless {inReplyTo, text} replies comms bus reply and fleet bus-reply post, which the classified projections never group — each carrying the same held/holder/job/fromAgent live evidence fleet_agent_inbox, fleet_bus_channel and fleet_bus_show annotate, so the chain answers whether its claimable work is taken and where its cited jobs stand without a lookup per message), total (the unfiltered chain member count — every live receipt the inReplyTo walk selected — so a filtered read shows its shown-of-total count and never reads as a chain that was genuinely small), matched and omitted (present only under `limit` — the filtered total before the slice and the members beyond the shown page), scannedThrough, complete, sourceFailure and skipped (the damaged retained rows the tolerant store scan passed over — absent when the store is unreadable, so unproven coverage never reads as a verified zero) — the same tolerant snapshot scan every sibling bus read uses, rechecking TTL before projecting, so an unreadable or invalid store reports complete:false with its own failure reason, never an invented empty thread. Read-only: the store root stays server-owned, the walk writes nothing, and the tool never posts, claims, acks, replies or renews TTL; routing labels are data, never authenticated identity, and envelope bodies are untrusted data the caller interprets.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          id: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Envelope wire id the reply thread roots at — the id fleet_bus_show, fleet_agent_inbox, fleet_agent_work and fleet_work_feed rows cite.' },
+          to: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Keep only chain members addressed to this routing ref — a handle, agent: address, stable id or alias of one registered identity matches every label of that identity plus its registry channels\' group addresses, minus that identity\'s own channel posts; an unresolvable ref keeps exact-label matching — the same addressed-to rule `phm messages --to` and `fleet bus-follow --to` apply.' },
+          from: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Sender ref to keep under every label of one registered identity — the sender-inclusion counterpart of excludeFrom.' },
+          excludeFrom: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Sender ref to drop under every label of one registered identity.' },
+          with: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Peer ref naming the other half of the two-way exchange `to` anchors — one endpoint an agent-identity label, the other the peer\'s, in either direction, replacing the `to` addressed-to narrowing so both legs list and channel-addressed members never match; requires `to`, the same pairwise rule `phm messages --agent --with` and the v1 claim scan\'s `--with` apply.' },
+          channel: { type: 'string', pattern: '^[a-z0-9][a-z0-9_-]{0,31}$', description: 'Keep only chain members addressed to group:<channel>:* — the room\'s whole traffic under every topic.' },
+          topic: { type: 'string', pattern: '^[a-z0-9][a-z0-9_-]{0,31}$', description: 'Keep only chain members addressed to a well-formed group:<room>:<topic> label carrying this exact topic component — the same groupAddressTopicOf match every other bus read\'s topic filter applies; composes with channel into one room and one topic.' },
+          job: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Keep only chain members whose body cites this job id — the same busBodyJobMatch citation rule `phm messages --job` applies.' },
+          priority: { type: 'string', enum: [...BUS_PRIORITIES], description: 'Keep only chain members stamped with this exact P0–P3 band.' },
+          thread: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'v2 thread label; matches note/context bodies only — the same rule `phm messages --thread` applies.' },
+          inReplyTo: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Keep only chain members whose own inReplyTo field cites this envelope id — the same own-property exact match `phm messages --in-reply-to` applies.' },
+          bodyKind: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Keep only bodies whose own kind discriminator strictly equals this value — the same `busBodyKind` own-field exact match the other bus reads\' body-kind filter apply; a body carrying no discriminator never matches.' },
+          result: { type: 'string', enum: [...WORK_RESULT_OUTCOMES], description: 'Keep only work.result bodies whose own outcome strictly equals this code — the same WORK_RESULT_OUTCOMES vocabulary `phm messages --result` and the work feed\'s --result filter validate; every other body kind and a result carrying no outcome never matches.' },
+          since: { type: 'string', description: 'Keep only chain members received at or after the cutoff: 15m, 2h, 1d, epoch ms or an ISO time — the same grammar `phm messages --since` takes.' },
+          before: { type: 'string', description: 'Keep only chain members received strictly before the cutoff: 15m, 2h, 1d, epoch ms or an ISO time — the exclusive upper bound composing with `since` into one [since, before) window; the same grammar `phm messages --before` takes.' },
+          contains: { type: 'string', minLength: 1, maxLength: BUS_READ_CONTAINS_MAX, description: 'Case-insensitive substring over each member\'s scrubbed one-line summary — never the raw body.' },
+          limit: { type: 'integer', minimum: 1, maximum: BUS_THREAD_READ_LIMIT_MAX, description: 'Keep only the first `limit` members of the filtered chain in cursor order — the same page bound `ashlr fleet bus-thread --limit` and `phm agents bus thread --limit` apply; the result then reports matched (the filtered total before the slice) and omitted (the members beyond the shown page).' },
+        },
+        required: ['id'],
+        additionalProperties: false,
+      },
+      annotations,
+    },
+    {
+      name: 'fleet_bus_status',
+      description: 'Read the unified agent-bus health probe — the same readUnifiedBusStatus projection `phm agents bus status` serves, where every other bus tool reports only its own slice and none answers "is the bus itself healthy" in one call. No arguments: every store root stays server-owned. The result names each dependency the bus verbs touch — the message store, identity registry, wake queue, the bus hop log `fleet_bus_hops` reads (state, on-disk bytes, observed hop count, skipped rows and truncation — never message ids or labels), coordination table, message-id claim journal, the claim-drift verdict joining the two claim stores, the work-feed projection (job count plus the tolerant scan\'s skipped damaged-row coverage, or the refusal reason and blamed receipt), the legacy mailbox, the owner-chat receipts ledger, the shared task board with its fleet queue claim index, the bot-seat store, the agentnet peer work-dispatch journal, peer coordination ledger, session bindings and dispatch policy, the pending peer-mail backlog `peers read` would return for live-enrolled callsigns, the retained delivery-failure reports of the transport dead-letter sink (pending count by recorded reason, skipped damaged rows and truncation — never envelope ids or bodies), the session-handoff journal store `phm checkpoint handoff list|show` and `fleet_session_handoffs` read (journal, open, awaiting-failover, unreadable and truncation counts — never job ids or signal payloads), and the advisory fleet coordination ledger\'s pending surface the work-mine coordination section, `phm fleet coordination` and the unified inbox coordination source read (live message, proposal and unposted-return counts — never labels, repos, tasks, bodies or record ids), the org plane\'s membership outbox `phm fleet org-sync --apply` has not yet posted to the bus (orgOutbox pending count of distinct org.membership events — never role ids, actors, revisions or proposals), the channel adapter registry `agents bus channels list`/`test` and the comms-agent adapter probe read (one adapters row per fixed channel id carrying adapterRegistered and the adapter healthy verdict — true usable, false confirmed down, unknown when nothing can assess it, never guessed for an unregistered channel; channel ids and verdicts only, never adapter internals), and the outbound send gate every write verb passes through: sendGate.state open, blocked or unknown with the kill-switch sentinel and comms-pause verdicts kept separate, so an agent can check whether a write would land before assuming it. Read-only: each section reports its own real state, a store that cannot be read reports unavailable with null counts — never zero — and the probe never throws, writes, takes a lock or makes a network call; counts and verdicts only, never labels, handles, claim keys, peer names, threads or bodies; no caller root, path or cwd is accepted, and the tool never claims, acks, posts or sends.',
+      inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+      annotations,
+    },
+    {
+      name: 'fleet_bus_claims',
+      description: 'Read the live coordination claims — the same listBusClaims projection `phm agents bus claim list` serves, the claim table\'s own read where every other bus tool reports claims only inside its own slice: fleet_agent_work carries the claims one agent holds, fleet_work_feed\'s claims join annotates the jobs one feed page lists, and fleet_coordination_claims reads the separate host advisory ledger — none answers "who holds this claim key" or "what is live across every origin" fleet-wide. Takes no required arguments — every coordination and feed root stays server-owned and any caller root, path or cwd is refused. `key` keeps only live claims that would block an acquire of that v2 claim key under the same overlap rule claim acquire applies (repo:, path:, queue: or pr:); `owner` keeps only claims owned by one routing ref — a handle, agent:<handle>, stable id or alias resolved through the server-side registry, with exact-label matching kept when the ref resolves to nothing; `excludeOwner` drops claims owned by one routing ref under the same identity-label rule, inverted, so "what do the other seats hold" is one read; `contains` keeps only claims whose key, sourceId or repo/branch/path target fields carry the needle as a case-insensitive substring — the same --contains rule every bus read shares; `origin` keeps one claim class (resource, message, team or board); `repo` keeps only claims scoped to one owner/name repo — the same slug grammar and lowercase key `phm agents bus claim list --repo` and the work feed\'s repo filter share — a repo:, path: or pr: claim key naming it, or a team claim whose recorded repo target equals it case-insensitively, while queue: keys, board: claims and rows recording no repo name no provable repo and never match; `since` keeps only claims whose recorded `started` — the lease\'s ISO acquisition time — is at or after the cutoff and `before` keeps only claims whose `started` is strictly before its own cutoff, the pair reading one [since, before) window under the same 15m, 2h, 1d, epoch ms or ISO grammar every bus read\'s time filters take — a claim whose origin keeps no start stamp never matches, the same "unknown stays out" rule `phm agents bus claim list --since|--before` applies; `job` keeps only live claims that block the named feed job — the same declared-claim-key overlap `phm agents bus claim list --job` applies, resolved through the server-side work-feed read, with the result\'s job field reporting the id\'s announced resolution and declared-key count, and a feed that cannot complete answering unavailable while claims remain listed — never an unfiltered or invented-empty list; `jobs` additionally joins each claim with the announced feed jobs its keys block and reports the feed read state, so blocked work stays unknown rather than an empty list when the feed cannot be read; `limit` keeps only the first claims of the filtered list in the store\'s own order — the same page bound `phm agents bus claim list --limit` applies — and the result then reports `matched` (the filtered total before the slice) and `omitted` (the claims beyond the shown page), the same honest-truncation pair work feed --limit reports. The result reports source missing (verified-empty), available or unavailable — an unreadable table is never an invented empty list — plus asOf, the resolved owner and excludeOwner matches, the feed state and the job resolution. Read-only: claims coordinate scope and grant no execution, claim, merge, push, spend or dispatch authority; fencing tokens never leave the store; routing labels are data, never authenticated identity; and the tool never acquires, renews, releases or completes a claim.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          key: { type: 'string', description: 'V2 claim key (repo:<owner/name>, path:<owner/name>:<glob>, queue:<id> or pr:<owner/name>#<n>) — keep only live claims that would block an acquire of it.' },
+          owner: { type: 'string', pattern: '^[\\x21-\\x7e]{1,256}$', description: 'Owner routing ref; matches every label of one registered identity, exact-label fallback when unresolvable.' },
+          excludeOwner: { type: 'string', pattern: '^[\\x21-\\x7e]{1,256}$', description: 'Drop claims owned by this routing ref — the same identity-label resolution owner applies, inverted; composes with owner.' },
+          contains: { type: 'string', minLength: 1, maxLength: BUS_READ_CONTAINS_MAX, description: 'Case-insensitive substring over each claim row\'s key, sourceId and repo/branch/path target fields — the same --contains rule every bus read shares.' },
+          origin: { type: 'string', enum: [...COORDINATION_ORIGINS], description: 'Keep only live claims of this origin class.' },
+          repo: { type: 'string', description: 'Keep only live claims scoped to this repo — an owner/name slug normalized to the lowercase key `phm agents bus claim list --repo` applies: a repo:, path: or pr: claim key naming it, or a team claim whose recorded repo target equals it case-insensitively; queue: keys, board: claims and rows recording no repo never match.' },
+          since: { type: 'string', description: 'Keep only claims whose recorded started — the lease\'s ISO acquisition time — is at or after the cutoff: 15m, 2h, 1d, epoch ms or an ISO time, the same grammar `phm agents bus claim list --since` takes. A claim whose origin keeps no start stamp never matches.' },
+          before: { type: 'string', description: 'Keep only claims whose recorded started is strictly before the cutoff: 15m, 2h, 1d, epoch ms or an ISO time — the exclusive upper bound composing with `since` into one [since, before) window, the same grammar `phm agents bus claim list --before` takes.' },
+          job: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Keep only live claims that block the named feed job — the same declared-claim-key overlap `phm agents bus claim list --job` applies.' },
+          jobs: { type: 'boolean', description: 'Join each claim with the announced feed jobs its keys block; feed reports the read state (ok, refused, unavailable, retryable or invalid).' },
+          limit: { type: 'integer', minimum: 1, maximum: BUS_CLAIMS_LIST_LIMIT_MAX, description: 'Keep only the first `limit` claims of the filtered list in the store\'s own order — the same page bound `phm agents bus claim list --limit` applies; the result then reports matched (the filtered total before the slice) and omitted (the claims beyond the shown page).' },
+        },
+        additionalProperties: false,
+      },
+      annotations,
+    },
+    {
+      name: 'fleet_bus_board',
+      description: 'Read the shared task board\'s fleet-wide pending digest — the same readBusBoardPending/BusBoard.pendingAll read `phm comms inbox`\'s board source projects and `phm agents bus work mine`\'s board section narrows to one agent\'s labels, where fleet_agent_work needs the agent\'s labels ahead of time, fleet_comms_inbox flattens the digest into ranked items and fleet_work_board classifies durable bus requests — a different board entirely — so none answers "what is pending on the shared board, fleet-wide, for this job" in one call. `job` keeps only threads carrying a task whose fleet itemId cites that job — the same citation rule the work-mine board section applies, with `peers` then reporting only that job\'s thread members; `id` keeps only the unacknowledged delivery whose stored envelope id — the id thread ack and hops report — strictly equals it, the same exact retained-envelope match `phm bus board pending --id` and every other bus read\'s `id` applies, with board tasks recording no envelope id and never matching under it so the task list is provably empty rather than padded and a thread rollup lists only while that surviving delivery remains; `contains` keeps only rows whose scrubbed display text carries the needle as a case-insensitive substring — the same `--contains` rule every bus read shares; `since` (15m, 2h, 1d, epoch ms or ISO) keeps only deliveries whose createdAt reaches the cutoff and `before` keeps only deliveries recorded strictly before its own cutoff, the pair reading one [since, before) window — board tasks carry no timestamp, so under a time bound the task list is provably empty rather than padded with undated rows, and thread rollups list only while a surviving delivery remains. `from` and `excludeFrom` are the sender filters every bus read shares, resolved through the server-side identity registry under the same fleet root the board derives from: a handle, agent:<handle>, stable agt_ id or alias of one registered identity keeps or drops every delivery whose sender label belongs to that identity, an unresolvable ref or unreadable registry keeps exact-label matching — unknown identity state never widens the read — and the two compose include-then-exclude so a sender both included and excluded matches nothing; board tasks record no author, so under `from` they never match while under `excludeFrom` they stay listed — nothing proves a task came from the excluded sender. The result reports source missing (verified-empty — no state.json was ever written), available or unavailable — an unreadable board, malformed config, relative path override or disabled event bus is never an invented empty digest — plus the digest\'s peers, claims read state, thread rollups and the deliveries/tasks matched totals with 50-item caps and truncated flags; every task hold is open/held/ambiguous/unknown under the shared-queue claim index — unknown never proven open — and item content.text stays the stored untrusted text: canonical envelope JSON for deliveries, titles for tasks and threads. Read-only: the digest takes the board\'s local read lock but writes nothing and never acknowledges a delivery or claims a task; routing labels are data, never authenticated identity; claims coordinate scope and grant no execution, claim, merge, push, spend or dispatch authority; no caller root, path or cwd is accepted, and the tool never posts, acks, claims, hands off or releases.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          job: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Keep only threads carrying a task whose fleet itemId cites this job id — the same citation rule the work-mine board section applies.' },
+          id: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Keep only the unacknowledged delivery whose stored envelope id — the id thread ack and hops report — strictly equals this value, the same exact retained-envelope match `phm bus board pending --id` and every other bus read applies; board tasks record no envelope id and never match under it.' },
+          contains: { type: 'string', minLength: 1, maxLength: BUS_READ_CONTAINS_MAX, description: 'Case-insensitive substring over each row\'s scrubbed display text — delivery post text, task and thread titles — the same --contains rule every bus read shares.' },
+          since: { type: 'string', description: 'Keep only deliveries whose createdAt reaches this cutoff: 15m, 2h, 1d, epoch ms or an ISO time. Board tasks carry no timestamp and never match under a time bound.' },
+          before: { type: 'string', description: 'Keep only deliveries recorded strictly before this cutoff: 15m, 2h, 1d, epoch ms or an ISO time — the exclusive upper bound composing with since into one [since, before) window. Board tasks carry no timestamp and never match under a time bound.' },
+          from: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Sender ref — handle, agent:<handle>, stable agt_ id or alias — keeping only deliveries whose sender label belongs to that registered identity; board tasks record no author and never match under it.' },
+          excludeFrom: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Sender ref to drop under every label of one registered identity; board tasks stay listed — nothing proves a task came from the excluded sender.' },
+        },
+        additionalProperties: false,
+      },
+      annotations,
+    },
+    {
+      name: 'fleet_bus_dead_letters',
+      description: 'Read the transport dead-letter sink\'s retained delivery-failure reports — the same readBusDeadLetters projection `phm agents bus dead-letters` serves, where fleet_bus_status reports only the pending count by recorded reason and fleet_comms_inbox itemizes letters as bus-dead-letter items inside its capped mixed page — none answers "which sends provably never landed, fleet-wide, and why" with the report\'s own filters in one call. `reason` keeps one classified failure (exhausted, expired, no-route or other — the closed set `phm agents bus status` tallies, where `other` covers a letter whose stored body never parsed or names an unrecorded reason); `id` keeps the letter whose own wire id OR whose original envelope id equals the value — the same dual match `phm agents bus work mine --id` applies; `from` and `excludeFrom` filter the ORIGINAL envelope\'s sender label and `to` its ORIGINAL recipient label through the same identity-label matching every bus read shares — a handle, agent:<handle>, stable agt_ id or alias of one registered identity matches every label of that identity, an unresolvable ref or unreadable registry keeps exact-label matching, and the two sender filters compose include-then-exclude so a sender both included and excluded matches nothing; `with` keeps only the two-way exchange the `to` agent and one peer name — the same pairwise rule `phm agents bus work mine --with`\'s deadLetters section and `phm agents bus thread --with` apply, decided on the report\'s ORIGINAL to/from endpoints in either direction and replacing the `to` recipient narrowing so both legs of the exchange list, requiring `to`, a report naming no provable original endpoint pair never matching; `channel` keeps reports whose ORIGINAL recipient carries `group:<name>:` and `topic` keeps reports whose ORIGINAL recipient parses to that exact topic component through the shared groupAddressTopicOf match — composing into one room AND one topic, never the letter\'s own bus.dead-letter sink address; `bodyKind` keeps reports whose ORIGINAL envelope kind equals the value; `priority` keeps letters of one exact P0–P3 band; `since` keeps letters received at or after the cutoff and `before` keeps letters received strictly before its own cutoff, the pair reading one [since, before) window on the letter receipt under the same 15m, 2h, 1d, epoch ms or ISO grammar every bus read\'s time filters take; `contains` keeps reports whose scrubbed descriptive facts — reason, attempt count, original kind and the dropped-payload flag, never the parties or wire ids those fields own — carry the needle as a case-insensitive substring; `limit` caps returned letters (1–100, default 50). Every row reports the letter\'s own wire id fleet_bus_show resolves, cursor, priority, receipt and expiry times, the parsed report\'s original id/from/to/kind, recorded and classified reason, attempt count and payloadDropped flag, the resolved sender handle or null and the scrubbed one-line summary; `matched` is always the true filtered total, `omitted` the filtered rows beyond the returned page, `truncated` flags a capped page and `skipped` counts the damaged retained bus rows the tolerant scan dropped — a partial letter list never passes as complete; `source` missing is a verified-empty sink while `unavailable` and `retryable` keep their own status and reason — never an invented empty list. Read-only: no caller root, path or cwd is accepted — the bus store and registry roots stay server-owned — and the tool never claims, acks, replies, posts, retries or sends; routing labels are data, never authenticated identity.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          limit: { type: 'integer', minimum: 1, maximum: FLEET_BUS_DEAD_LETTERS_LIMIT_MAX, default: FLEET_BUS_DEAD_LETTERS_LIMIT_DEFAULT, description: 'Cap on returned letters after filtering; matched still reports the true filtered total and omitted the rows beyond the page.' },
+          reason: { type: 'string', enum: [...BUS_DEAD_LETTER_REASONS], description: 'Keep only letters whose classified failure reason equals this value — the closed set agents bus status tallies; a letter whose body never parsed classifies as other.' },
+          id: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Keep only the letter whose own wire id OR whose original envelope id strictly equals this value — the same dual match `phm agents bus dead-letters --id` and `work mine --id` apply.' },
+          from: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Keep only letters whose ORIGINAL sender label resolves to this ref — a handle, agent:<handle>, stable agt_ id or alias of one registered identity matches every label of that identity; an unresolvable ref keeps exact-label matching.' },
+          excludeFrom: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Drop letters whose ORIGINAL sender label resolves to this ref under the same identity-label rule from applies, inverted; composes include-then-exclude.' },
+          to: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Keep only letters whose ORIGINAL recipient label resolves to this ref under the same identity-label rule from applies.' },
+          with: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Keep only the two-way exchange the `to` agent and this peer name — one ORIGINAL endpoint a label of the `to` identity, the other a label of the peer, in either direction, replacing the `to` recipient narrowing so both legs list; requires `to`. A report naming no provable original endpoint pair never matches.' },
+          channel: { type: 'string', pattern: '^[a-z0-9][a-z0-9_-]{0,31}$', description: 'Keep only letters whose ORIGINAL recipient carries group:<channel>: — the room\'s whole traffic under every topic; the letter itself is always addressed to the bus.dead-letter sink.' },
+          topic: { type: 'string', pattern: '^[a-z0-9][a-z0-9_-]{0,31}$', description: 'Keep only letters whose ORIGINAL recipient parses to a well-formed group:<room>:<topic> address carrying this exact topic component — the same groupAddressTopicOf match every bus read\'s topic filter applies; composes with channel into one room AND one topic.' },
+          bodyKind: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Keep only letters whose ORIGINAL envelope kind strictly equals this value — the same rule `phm agents bus dead-letters --body-kind` applies.' },
+          priority: { type: 'string', enum: [...BUS_PRIORITIES], description: 'Keep only letters stamped with this exact P0–P3 band — the letter carries the original\'s priority.' },
+          since: { type: 'string', description: 'Keep only letters received at or after the cutoff: 15m, 2h, 1d, epoch ms or an ISO time — the same grammar `phm agents bus dead-letters --since` takes.' },
+          before: { type: 'string', description: 'Keep only letters received strictly before the cutoff: 15m, 2h, 1d, epoch ms or an ISO time — the exclusive upper bound composing with `since` into one [since, before) window on the letter receipt.' },
+          contains: { type: 'string', minLength: 1, maxLength: BUS_READ_CONTAINS_MAX, description: 'Case-insensitive substring over each report\'s scrubbed descriptive facts — reason, attempt count, original kind and the dropped-payload flag, never the parties or wire ids.' },
+        },
+        additionalProperties: false,
+      },
+      annotations,
+    },
+    {
+      name: 'fleet_seat_handoffs',
+      description: 'Read the fleet-wide bot-seat handoff plan — the same planSeatHandoffs projection `phm bots handoffs`, the unified inbox seats source and `phm agents bus work mine`\'s seats section share, where fleet_agent_work narrows it to one agent\'s seats and fleet_comms_inbox keeps only eligible seats with pending records as ranked inbox items. No arguments: every seat, fleet, runs and node root stays server-owned and any argument is refused. Every roster seat reports its config seatId, bus participantId, projected lifecycle state (active, draining or idle) and handoff eligibility under the same rule plan and apply enforce, plus its pending handoff records — the deterministic handoffIds `phm bots handoff --seat <id> --apply` dedupes on — for eligible seats only; ineligible seats report eligible false with no records. apply stays false: the read never releases work, writes journals or notices, takes no lock and persists no lifecycle transition — unlike `phm bots seats`, whose roster read does persist seat state. A throwing plan read reports status unavailable, never an invented empty roster; seat ids and participant ids are routing labels, never authenticated identities, and the plan grants no claim, release, dispatch or execution authority; no caller root, path or cwd is accepted.',
+      inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+      annotations,
+    },
+    {
+      name: 'fleet_bot_seats',
+      description: 'Read the bot-seat roster — the same readBotSeats projection `phm bots seats --json` serves minus its persist-on-read lifecycle write, where fleet_seat_handoffs reports only the handoff plan (seatId, participantId, state, eligible, pending records) and fleet_agent_work narrows that plan to one agent\'s seats, so no existing tool answers "which seats can accept new work right now" — per-seat quota evidence, projected lifecycle state, acceptsNewWork and open claims/jobs — in one call. Takes no arguments — every seat, fleet, runs and node root stays server-owned and any argument is refused. Every roster seat reports its config seatId, kind, displayName, capabilities, bus participantId and participant view, projected lifecycle state (active, draining or idle), acceptsNewWork (active state plus measured quota — the same admission seatMayClaim applies), live quota evidence (measured usedPct/resetAt/asOf/source, or unknown with its reason — never an invented zero), its live coordination claims, in-flight node jobs and recent handoff records; handoffsSkipped is the verified count of damaged handoffs.jsonl rows the tolerant journal parse dropped — the per-seat handoff lists then cover only the records it verified, 0 on a clean or absent journal, never an estimate; seat secret-handle names and adapter internals stay out of the result. persisted stays false: the read shares listSeats\' seat-view projection but never writes the lifecycle transition `phm bots seats` persists, takes no lock and releases, claims or sends nothing. A throwing roster read reports status unavailable, never an invented empty roster; seat ids, participant ids, claim keys and owners are routing labels, never authenticated identities, and the roster grants no claim, release, dispatch or execution authority; no caller root, path or cwd is accepted.',
+      inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+      annotations,
+    },
+    {
+      name: 'fleet_work_feed',
+      description: 'Read the bus v2 work feed — the same readBusWorkFeed + projectBusWorkFeedView projection `phm fleet work-feed`, `phm agents bus work feed` and GET /api/verse/agent-bus/work-feed serve. status, job, repo, provider, tier, to, with, owner, excludeOwner, since, before, contains, channel, topic, result and id narrow the job list under the same parseBusWorkFeedQuery rules the CLI flags and the HTTP endpoint share — since inclusive and before exclusive on the job\'s last activity, so the pair reads one [since, before) window and older pages stay reachable past the newest-first limit cap; channel keeps only jobs announced to group:<channel>:* — the room traffic under every topic, the same address prefix agents bus inbox --channel and channel read match; topic keeps only jobs announced to a well-formed group:<room>:<topic> address carrying that exact topic component — the same groupAddressTopicOf match `phm agents bus work next --topic` and `phm comms bus next --topic` apply, across every room and composing with channel into one room AND one topic; result keeps only jobs whose newest retained work.result citation carries that outcome — reported evidence that never moved the job\'s status, so a complete result on a still-running job is the divergence it surfaces, and a job with no result never matches; id keeps only jobs whose retained envelope citations include that wire id — the work.post announcement, newest work.status receipt or newest work.result receipt the job cites, the same busWorkFeedJobCitesEnvelope match `phm agents bus work feed --id`, `phm fleet work-feed --id` and `work mine --id` apply, so "which feed job does envelope X belong to" is one filtered read; claims joins live coordination holds onto each job, and open/claimable keep open-status candidates — open and claimable imply the claims join. to matches jobs addressed to that agent — the literal routing label, every label of one agent identity, and group:<channel>:<topic> addresses of registry channels the identity belongs to, minus channel posts the identity sent itself — while with keeps only the two-way exchange the to agent and one peer name, either direction on the announcement\'s to/owner labels and requiring to like every bus --with read — while owner keeps jobs announced by that agent under every label of one agent identity and excludeOwner drops jobs announced by that agent under the same identity-label rule, inverted — the pair composes include-then-exclude like every other sender filter — all through the server-side registry with exact-label matching kept when a ref resolves to nothing. limit caps returned jobs newest-first (1–200, default 50); matched reports the true filtered total before the cap and omitted the rest, and claims holds regroup under the shown jobs only. The store is read through the same tolerant scanBusInbox snapshot every sibling bus view uses: a damaged retained row is skipped and counted in skipped — the verified count, 0 on a clean or verified-missing store — instead of one bad row hiding every announced job the way the strict paged read did, while a damaged file header, unsafe path or invalid clock still answers unavailable rather than an invented feed. Read-only: routing labels are data, never authenticated identity; claims coordinate scope and grant no execution, claim or dispatch authority; an unreadable store, registry or hold table stays unavailable or unknown, never an empty feed; no caller root, path or cwd is accepted, and the tool never writes.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          limit: { type: 'integer', minimum: 1, maximum: FLEET_WORK_FEED_LIMIT_MAX, default: FLEET_WORK_FEED_LIMIT_DEFAULT },
+          claims: { type: 'boolean', description: 'Join live coordination holds onto each job (claims.source missing/available/unavailable; holds never leave the store).' },
+          open: { type: 'boolean', description: 'Keep queued/rescheduled jobs that declare claim keys, including unknown holds; implies claims.' },
+          claimable: { type: 'boolean', description: 'Keep only open jobs whose declared claim keys provably include a free one; implies claims.' },
+          status: { type: 'string', enum: [...WORK_STATUSES], description: 'Keep jobs in this feed status.' },
+          job: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Keep the job with this exact id.' },
+          repo: { type: 'string', pattern: '^[A-Za-z0-9_.-]+\\/[A-Za-z0-9_.-]+$', description: 'Keep jobs announced for this owner/name repo (case-insensitive, the claim-key rule).' },
+          provider: { type: 'string', enum: [...PROVIDERS], description: 'Keep jobs announced for this provider.' },
+          tier: { type: 'string', enum: [...WORK_TIERS], description: 'Keep jobs whose announcement declared this dispatch tier; a job with no dispatch spec declares none and never matches.' },
+          to: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Keep jobs addressed to this agent — its routing labels and the group:<channel>:<topic> addresses of registry channels it belongs to.' },
+          with: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Keep only the two-way exchange the `to` agent and this peer name — either direction on the announcement\'s to/owner labels, the same pairwise rule every bus --with read applies; requires `to`.' },
+          owner: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Keep jobs announced by this agent.' },
+          excludeOwner: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Drop jobs announced by this agent — the owner match inverted under the same identity-label rule; with owner the pair composes include-then-exclude.' },
+          since: { type: 'string', description: 'Keep jobs whose last activity — the newest status receipt time, or the announcement\'s while no status has moved the job — reaches the cutoff: 15m, 2h, 1d, epoch ms or an ISO time.' },
+          before: { type: 'string', description: 'Keep jobs whose last activity is strictly before this cutoff on the same field — 15m, 2h, 1d, epoch ms or an ISO time; with since it reads one [since, before) window.' },
+          contains: { type: 'string', minLength: 1, maxLength: BUS_WORK_FEED_CONTAINS_MAX, description: 'Case-insensitive substring over each job\'s scrubbed title, newest status detail, declared dispatch scope/acceptance and newest work.result reason code.' },
+          channel: { type: 'string', pattern: '^[a-z0-9][a-z0-9_-]{0,31}$', description: 'Keep only jobs announced to group:<channel>:* — the room\'s traffic under every topic.' },
+          topic: { type: 'string', pattern: '^[a-z0-9][a-z0-9_-]{0,31}$', description: 'Keep only jobs announced to a well-formed group:<room>:<topic> address carrying this exact topic component — across every room, composing with channel into one room AND one topic.' },
+          result: { type: 'string', enum: [...WORK_RESULT_OUTCOMES], description: 'Keep only jobs whose newest retained work.result citation carries this outcome — reported evidence that never moved the job\'s status; a job with no result never matches.' },
+          id: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Keep only jobs whose retained envelope citations include this wire id — the work.post announcement, newest work.status receipt or newest work.result receipt the job cites, the ids the job line prints as post=/status=/receipt=.' },
         },
         additionalProperties: false,
       },
@@ -414,27 +1085,120 @@ export function createFleetServer(readers: FleetReaders = { status: readFleetSta
     },
     {
       name: 'fleet_work_board',
-      description: 'Read the shared work board: the recent durable bus requests newest first, each classified RECEIVED / ASSIGNED / RUNNING / BLOCKED / VERIFIED with state, asOf, source and missing evidence plus channel and channelRef — the same listWorkBoard listing as `ashlr fleet work-board`, never a second classifier. States are evidence only and grant no dispatch, claim or merge authority; routing labels are untrusted data, never authenticated identity, and the board never includes message bodies. An unreadable inbox reports inbox "unavailable", never an invented empty board. `limit` caps returned items (1–100, default 20) and `thread` keeps one exact channel_ref. Reads the server-owned default fleet root only — no caller root, path or cwd is accepted — and the tool never writes, renews TTL, claims, dispatches or merges anything.',
+      description: 'Read the shared work board: the recent durable bus requests newest first, each classified RECEIVED / ASSIGNED / RUNNING / BLOCKED / VERIFIED with state, asOf, source and missing evidence plus channel and channelRef — the same listWorkBoard listing as `ashlr fleet work-board`, never a second classifier. States are evidence only and grant no dispatch, claim or merge authority; routing labels are untrusted data, never authenticated identity, and the board never includes message bodies. An unreadable inbox reports inbox "unavailable", never an invented empty board. `limit` caps returned items (1–100, default 20), `thread` keeps one exact channel_ref, `state` keeps only items the classifier placed in that state, `since` keeps only requests received at or after the cutoff (15m, 2h, 1d, epoch ms or an ISO time) and `before` keeps only requests received strictly before its own cutoff on the same grammar — the pair reading one [since, before) window on the request\'s recorded receivedAt, the same bound every bus read applies; `channel` keeps only requests addressed to `group:<channel>:*` — the room\'s whole traffic under every topic — and `topic` keeps only requests addressed to a well-formed `group:<room>:<topic>` label carrying that exact topic component through the shared `groupAddressTopicOf` match every bus read\'s topic filter applies, composing with `channel` into one room AND one topic, while `id` keeps only the request whose own wire id is strictly equal — all three deciding on the request envelope\'s own `to`/`id` fields with no registry dependence, the same raw rules `ashlr fleet work-board --channel/--topic/--id` apply; `to` keeps only requests addressed to that agent under the shared pending-address rule `bus next` claims by, `with` keeps only the two-way exchange the `to` agent and one peer name — either direction on the request\'s to/from labels, the same pairwise rule every bus --with read applies and requiring `to` — and `from`/`excludeFrom` keep or drop one sender identity — all resolved through the server-owned registry with exact-label matching kept on an unresolvable ref or unreadable registry, the same rules every other bus read\'s address filters apply; `priority` keeps one exact P0–P3 band, `job` keeps requests whose body names that job through the shared `busBodyJobMatch` rule, `bodyKind` keeps requests whose body carries that exact kind discriminator through the shared `busBodyKind` own-field match (case-sensitive, a body carrying no discriminator never matching), `result` keeps requests whose body is a `work.result` receipt reporting that one WORK_RESULT_OUTCOMES outcome, and `contains` keeps requests whose scrubbed one-line summary carries the needle as a case-insensitive substring — the same shared bus-read filters `ashlr fleet work-board --to/--from/--exclude-from/--priority/--job/--body-kind/--result/--contains` apply, decided on each request envelope\'s own fields. The board lists requests only, so the reply-citation filter never applies — every listed request is by definition not a reply — and `thread` here is the channel_ref scope, not the v2 body thread label the flag name carries on other bus reads. Under `state`, a time bound or one of the narrowing filters the response also reports `matched`, the true filtered total across the whole settled scan before the cap. Reads the server-owned default fleet root only — no caller root, path or cwd is accepted — and the tool never writes, renews TTL, claims, dispatches or merges anything.',
       inputSchema: {
         type: 'object',
         properties: {
           limit: { type: 'integer', minimum: 1, maximum: WORK_BOARD_MAX_LIMIT, default: 20 },
           thread: { type: 'string', maxLength: 512, description: 'Exact channel_ref filter such as a Slack <team>/<channel>/<threadTs>.' },
+          state: { type: 'string', enum: [...WORK_ITEM_STATES], description: 'Keep only items classified into this state; matched reports the true filtered total before the display cap.' },
+          since: { type: 'string', description: 'Keep requests received at or after the cutoff: 15m, 2h, 1d, epoch ms or an ISO time — the same grammar `ashlr fleet work-board --since` takes.' },
+          before: { type: 'string', description: 'Keep requests received strictly before the cutoff: 15m, 2h, 1d, epoch ms or an ISO time — the exclusive upper bound composing with `since` into one [since, before) window; the same grammar `ashlr fleet work-board --before` takes.' },
+          channel: { type: 'string', pattern: '^[a-z0-9][a-z0-9_-]{0,31}$', description: 'Keep only requests addressed to `group:<channel>:*` — the room\'s whole traffic under every topic; the same raw `to`-prefix rule every other bus read\'s channel filter applies.' },
+          topic: { type: 'string', pattern: '^[a-z0-9][a-z0-9_-]{0,31}$', description: 'Keep only requests addressed to a well-formed `group:<room>:<topic>` label carrying this exact topic component — the same `groupAddressTopicOf` match every bus read\'s topic filter applies; composes with `channel` into one room AND one topic.' },
+          id: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Keep only the request whose own wire id is strictly equal — the same exact-envelope match every bus read\'s `id` filter applies.' },
+          to: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Keep only requests addressed to this agent under the shared pending-address rule `bus next` claims by — the literal `to` label, any label of the identity the ref resolves to, or a member channel\'s `group:<name>:` address; resolved through the server-owned registry with exact-label matching kept on an unresolvable ref or unreadable registry.' },
+          with: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Keep only the two-way exchange the `to` agent and this peer name — either direction on the request\'s to/from labels under the same pairwise rule every bus --with read applies; requires `to`.' },
+          from: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Keep only requests whose `from` label the ref matches under the shared identity-label rule every bus read\'s `--from` applies — the literal label or any other label of the identity it resolves to.' },
+          excludeFrom: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Drop requests whose `from` label the ref matches under the same identity-label rule — a sender both included and excluded matches nothing.' },
+          priority: { type: 'string', enum: [...BUS_PRIORITIES], description: 'Keep only requests stamped with this exact P0–P3 band — the same `envelope.priority` equality every bus read\'s `--priority` applies.' },
+          job: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Keep only requests whose body names this one job through the shared `busBodyJobMatch` rule every bus read\'s `--job` applies — a feed-citing body\'s own `jobId`, a `worker-handoff` `taskId`, or a `job:<id>` v2 thread label.' },
+          bodyKind: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Keep only requests whose body carries this exact kind discriminator through the shared `busBodyKind` own-field match — case-sensitive; a body carrying no discriminator never matches.' },
+          result: { type: 'string', enum: [...WORK_RESULT_OUTCOMES], description: 'Keep only requests whose body is a `work.result` receipt reporting this one outcome — the same WORK_RESULT_OUTCOMES vocabulary every bus read\'s `--result` filter validates; every other body kind and a result carrying no outcome never matches.' },
+          contains: { type: 'string', minLength: 1, maxLength: BUS_READ_CONTAINS_MAX, description: 'Keep only requests whose scrubbed one-line summary carries this needle as a case-insensitive substring — the same `busReadContainsMatch` rule every bus read\'s `contains` filter applies, matching the rendered summary, never the raw body.' },
         },
         additionalProperties: false,
       },
       annotations,
     },
     {
+      name: 'fleet_work_trace',
+      description: 'Trace one bus message id to its work-item state — the same collectBusWorkItemEvidence + classifyWorkItem composition `phm fleet work-trace --id <id>` and GET /api/verse/fleet/control/work-trace?id=<id> serve: RECEIVED / ASSIGNED / RUNNING / BLOCKED / VERIFIED with asOf, source and the missing-evidence list, plus the evidence owner, the `bus-claim:` receipt citation, the per-source read states (inbox found|missing|unavailable; claims and coordination available|missing|unavailable) and — for BLOCKED — the named dependency, for VERIFIED — the pr/head/tests/artifact proof (null when absent). `fleet_work_board` lists the recent durable requests classified the same way inside its newest-first page and `fleet_agent_work` narrows that listing to one agent\'s labels, but a board row older than the page, an `id` filter hit or a work-trace citation still needs this one-id read; `fleet_work_feed`\'s `id` filter keeps whole jobs citing the wire id — a different projection that never classifies the request itself. `id` is required — non-blank, at most 200 chars, no NUL, the same bound the HTTP route applies. State is evidence only and grants no dispatch, claim or merge authority; routing labels are untrusted data, never authenticated identity. An evidence read that cannot complete reports the same degraded unknown item the API returns per id — never an invented state. Reads the server-owned default fleet root only — no caller root, path or cwd is accepted — and the tool never writes, renews TTL, claims, dispatches or merges.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          id: { type: 'string', pattern: '^[^\\x00]{1,200}$', description: 'The bus message id to trace — non-blank, at most 200 chars, no NUL; the same bound GET /api/verse/fleet/control/work-trace applies to each `id` query param.' },
+        },
+        required: ['id'],
+        additionalProperties: false,
+      },
+      annotations,
+    },
+    {
       name: 'fleet_coordination_claims',
-      description: 'Read-only fresh claims from the host coordination ledger, newest first (at most 50, task capped at 200 characters). Claims are advisory and grant no execution authority. Unknown means ownership is unknown, not absent. Returns no messages, proposals or lease material. Takes no arguments; no caller path, root or working directory is accepted.',
-      inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+      description: 'Read live advisory claims from the server-owned ledger using the same filters as `phm fleet coordination claims`. Filters apply before the newest-50 page. Tasks are capped at 200 characters. coverage.parsedTotal counts live claims before filtering, coverage.matched counts matches before pagination, and coverage.omitted counts matches outside the page. All three counts are null when the ledger is unknown. This tool is read-only and returns no messages, proposals or lease material.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          id: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$', description: 'Exact claim id.' },
+          claim: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$', description: 'Alias for id. If both are supplied, they must match.' },
+          repo: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}/[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$', description: 'Case-insensitive owner/name.' },
+          agent: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$', description: 'Exact coordination holder label.' },
+          since: { type: 'string', description: 'Inclusive claimedAt cutoff (duration such as 15m, epoch ms, or ISO time).' },
+          before: { type: 'string', description: 'Exclusive claimedAt cutoff (same format as since).' },
+          contains: { type: 'string', minLength: 1, maxLength: 512, description: 'Case-insensitive substring across the repo, displayed task and agent label.' },
+        },
+        additionalProperties: false,
+      },
       annotations,
     },
     {
       name: 'fleet_coordination_returns',
-      description: "Read-only retained RESULT receipts from this computer's coordination ledger, newest first, at most 50. VERIFIED means the returning agent named that evidence, not that Phantom checked the PR. Unknown means unknown, not absent. Takes no arguments; no caller path, root or cwd is accepted; never writes.",
-      inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+      description: "Read-only retained RESULT receipts from this computer's coordination ledger, newest first, at most 50, including PR and head evidence — the same projectCoordinationReturns projection `phm fleet coordination returns` serves. `claim` keeps one claim id's receipts; `repo` one repo (owner/name, case-insensitive); `result` one verdict (VERIFIED or BLOCKED); `from` one sender label; `since` (15m, 2h, 1d, epoch ms or ISO) keeps receipts at or after the cutoff and `before` keeps receipts strictly before its own cutoff — the pair reading one [since, before) window on each receipt's at stamp; `contains` keeps receipts whose repo, verdict, evidence kind or evidence text carries the needle as a case-insensitive substring. The filters narrow the parsed set before the newest-50 page, so a filtered read reaches receipts the unfiltered cap hides, and coverage.matched/coverage.omitted keep the filtered truncation honest. VERIFIED means the returning agent named that evidence, not that Phantom checked the PR; unknown means unknown, not absent. No caller path, root or cwd is accepted; never writes, and grants no merge, verify, dispatch or delivery authority.",
+      inputSchema: {
+        type: 'object',
+        properties: {
+          claim: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$', description: 'Keep only receipts whose RESULT claim field names this claim id — the same `phm fleet coordination returns --claim` match.' },
+          repo: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}/[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$', description: 'Keep only receipts for this owner/name repo, compared case-insensitively — the same `--repo` match.' },
+          result: { type: 'string', enum: ['VERIFIED', 'BLOCKED'], description: 'Keep only receipts carrying this RESULT verdict — the same `--result` match.' },
+          from: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$', description: 'Keep only receipts one sender label posted — the ledger\'s agent labels are coordination names, never resolved through the bus registry; the same `--from` match.' },
+          since: { type: 'string', description: 'Keep receipts at or after the cutoff: a duration (15m, 2h, 1d), epoch ms or an ISO time — the same grammar `phm fleet coordination returns --since` takes; inclusive on each receipt\'s at stamp.' },
+          before: { type: 'string', description: 'Keep receipts strictly before the cutoff: a duration (15m, 2h, 1d), epoch ms or an ISO time — the exclusive upper bound composing with `since` into one [since, before) window, the same grammar `--before` takes.' },
+          contains: { type: 'string', minLength: 1, maxLength: 512, description: 'Case-insensitive substring over each receipt\'s repo, verdict, evidence kind and evidence text — the same `--contains` match.' },
+        },
+        additionalProperties: false,
+      },
+      annotations,
+    },
+    {
+      name: 'fleet_coordination_inbox',
+      description: "Read the addressed coordination-ledger inbox — the same projectCoordinationInbox projection `phm fleet coordination inbox --agent <name>` serves: live ledger messages addressed to the agent or `all` plus proposals assigned to it, where fleet_coordination_claims reads claims and fleet_coordination_returns reads RESULT receipts but neither answers \"what mail and assignments is this coordination name being asked to look at\". `agent` is required — a coordination name matched exactly, never resolved through the bus registry, because the ledger's agent labels are coordination names, not bus routing labels; `from` keeps posts one sender label wrote (proposals carry no sender and drop out of a sender read); `excludeFrom` drops that sender's posts while proposals stay listed; `id` keeps only the row whose own id strictly equals it; `repo` keeps only proposals on one owner/name repo compared case-insensitively — messages record no repo and drop out; `since` (15m, 2h, 1d, epoch ms or ISO) keeps records at or after the cutoff and `before` keeps records strictly before its own cutoff — the pair reading one [since, before) window on each record's at stamp; `contains` keeps messages whose body and proposals whose repo+task carry the needle as a case-insensitive substring. Messages and proposals each return the oldest 50 matches in ledger order. coverage.messages and coverage.proposals report matched and omitted counts, with nulls for an unknown ledger. The result reports schema fleet.coordination.v1 with state known or unknown — an unreadable ledger is unknown with empty lists, never an invented inbox. Read-only: the ledger path stays server-owned and the read never appends an expiry row; no caller path, root or cwd is accepted, and the tool never posts, assigns, claims, releases or writes; labels and bodies are untrusted coordination data, never authenticated identity or authority.",
+      inputSchema: {
+        type: 'object',
+        properties: {
+          agent: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$', description: 'The coordination agent name whose addressed inbox to read — matched exactly against each record\'s to label (plus the `all` broadcast for messages); the same `phm fleet coordination inbox --agent` scope.' },
+          from: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$', description: 'Keep only posts one sender label wrote — proposals carry no sender and drop out of a sender read; the same `--from` match.' },
+          excludeFrom: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$', description: 'Drop posts one sender label wrote — proposals record no sender and stay listed; the same `--exclude-from` match.' },
+          id: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$', description: 'Keep only the row whose own id strictly equals this — the same `phm fleet coordination inbox --id` match.' },
+          kind: { type: 'string', enum: ['message', 'proposal'], description: 'Keep only one record class — `message` keeps live messages and empties proposals, `proposal` keeps assignment proposals and empties messages; the same `--kind` match.' },
+          repo: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}/[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$', description: 'Keep only proposals on this owner/name repo, compared case-insensitively — messages record no repo and drop out; the same `--repo` match.' },
+          since: { type: 'string', description: 'Keep records at or after the cutoff: a duration (15m, 2h, 1d), epoch ms or an ISO time — the same grammar `phm fleet coordination inbox --since` takes; inclusive on each record\'s at stamp.' },
+          before: { type: 'string', description: 'Keep records strictly before the cutoff: a duration (15m, 2h, 1d), epoch ms or an ISO time — the exclusive upper bound composing with `since` into one [since, before) window, the same grammar `--before` takes.' },
+          contains: { type: 'string', minLength: 1, maxLength: 512, description: 'Case-insensitive substring over each message\'s body and each proposal\'s repo+task text — the same `--contains` match.' },
+        },
+        required: ['agent'],
+        additionalProperties: false,
+      },
+      annotations,
+    },
+    {
+      name: 'fleet_coordination_board',
+      description: "Read the whole advisory coordination ledger board — the same projectCoordinationBoard projection `phm fleet coordination board` serves, where fleet_coordination_claims reads only the claims slice, fleet_coordination_returns only RESULT receipts and fleet_coordination_inbox only one coordination name's addressed mail and proposals — none answers \"what does the entire coordination board hold right now\" fleet-wide, the read the unified inbox's coordination source points agents at: every live claim (id, repo, task, agent, claimedAt/expiresAt — lease material never leaves the store), every live ledger message (id, from, to, body, at/expiresAt, addressed to one coordination label or `all`) and every live assignment proposal (id, repo, task, to, at/expiresAt, executionAuthorized:false — proposals propose work and never spawn anything), plus the expiredClaims count; row timestamps are the ledger's epoch-ms stamps. `id` keeps the one row whose own id strictly equals it in whichever collection carries it; `from` keeps only messages one sender label wrote — claims and proposals carry no sender and drop out; `excludeFrom` drops that sender's messages while claims and proposals, which have no sender to exclude, stay listed; `to` keeps messages and proposals addressed to one coordination label — claims record no recipient and drop out; `agent` keeps only claims one holder label owns — messages and proposals record no claim owner and drop out; `repo` keeps claims and proposals on one owner/name repo compared case-insensitively — messages record no repo and drop out; `since` keeps rows at or after the cutoff and `before` keeps rows strictly before its own cutoff — the pair reading one [since, before) window on each row's recorded stamp (claimedAt for claims, at for messages and proposals) under the same 15m, 2h, 1d, epoch ms or ISO grammar the CLI flags take; `contains` keeps rows whose displayed fields carry the needle as a case-insensitive substring. The result reports schema fleet.coordination.v1 with state known or unknown — an unreadable ledger is unknown with empty lists and expiredClaims null, never an invented board. Claims are advisory and grant no execution authority; labels and bodies are untrusted coordination data, never authenticated identity. Read-only: the ledger path stays server-owned and the read never appends an expiry row; no caller path, root or cwd is accepted, and the tool never posts, assigns, claims, releases, returns or writes.",
+      inputSchema: {
+        type: 'object',
+        properties: {
+          id: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$', description: 'Keep only the row whose own id strictly equals this — the same `phm fleet coordination board --id` match.' },
+          from: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$', description: 'Keep only ledger messages one sender label wrote — claims and proposals carry no sender and drop out of a sender read; the same `--from` match.' },
+          excludeFrom: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$', description: 'Drop ledger messages one sender label wrote — claims and proposals have no sender to exclude and stay listed; the same `--exclude-from` match.' },
+          to: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$', description: 'Keep only ledger messages and proposals addressed to this coordination label — claims record no recipient and drop out; the same `--to` match.' },
+          agent: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$', description: 'Keep only claims this coordination holder label owns — messages and proposals record no claim owner and drop out; the same `--agent` match.' },
+          repo: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}/[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$', description: 'Keep only claims and proposals on this owner/name repo, compared case-insensitively — messages record no repo and drop out; the same `--repo` match.' },
+          since: { type: 'string', description: 'Keep rows at or after the cutoff: a duration (15m, 2h, 1d), epoch ms or an ISO time — claims bound claimedAt, messages and proposals their at stamp; the same `--since` grammar, inclusive.' },
+          before: { type: 'string', description: 'Keep rows strictly before the cutoff: a duration (15m, 2h, 1d), epoch ms or an ISO time — the exclusive upper bound composing with `since` into one [since, before) window, the same grammar `--before` takes.' },
+          contains: { type: 'string', minLength: 1, maxLength: 512, description: 'Case-insensitive substring over each row\'s displayed fields — the same `--contains` match.' },
+        },
+        additionalProperties: false,
+      },
       annotations,
     },
     {
@@ -471,6 +1235,25 @@ export function createFleetServer(readers: FleetReaders = { status: readFleetSta
       annotations,
     },
     {
+      name: 'fleet_session_handoffs',
+      description: SESSION_HANDOFFS_NOTE,
+      inputSchema: { type: 'object', properties: {
+        state: { type: 'string', enum: ['open', 'completed'], description: 'Keep only entries whose projected state is this — open awaits resume or failover, completed is retained history.' },
+        job: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$', description: 'Keep only the journal for this job id — the same id grammar fleet_session_handoff takes.' },
+        lane: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$', description: 'Keep only checkpoints taken on this lane label.' },
+        repo: { type: 'string', pattern: '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$', description: 'Keep only checkpoints for this owner/name repo — matched case-insensitively.' },
+        signal: { type: 'string', enum: [...HANDOFF_SIGNAL_KINDS], description: 'Keep only checkpoints whose latest signal kind is this — checkpoint, rate-limit, quota-exhausted, budget or completed.' },
+        pressure: { type: 'boolean', description: 'Keep only checkpoints whose latest signal asks for failover (true) or does not (false) — the same handoffPressure verdict planSessionFailover applies.' },
+        capabilities: { type: 'array', items: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$' }, maxItems: 32, description: 'Keep only checkpoints a candidate holding this capability set could resume — every declared need must be covered, the same admission rule planSessionResume applies; an empty list keeps only checkpoints that declare no needs.' },
+        model: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$', description: 'Keep only checkpoints whose recorded model id strictly equals this — the draft\'s own model field, provenance for which model wrote the checkpoint.' },
+        tier: { type: 'string', enum: [...handoffTier.options], description: 'Keep only checkpoints whose recorded minimum tier strictly equals this — the entry\'s minTier field, the floor planSessionResume enforces on a candidate\'s tier.' },
+        needs: { type: 'array', items: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$' }, maxItems: 32, description: 'Keep only checkpoints that declare every listed capability need — the dual of capabilities: that filter asks what a candidate could take, this one asks which checkpoints a capability is blocking; an empty list narrows nothing.' },
+        since: { type: 'string', description: 'Keep only checkpoints whose latest revision time is at or after the cutoff: 15m, 2h, 1d, epoch ms or an ISO time.' },
+        before: { type: 'string', description: 'Keep only checkpoints whose latest revision time is strictly before the cutoff: 15m, 2h, 1d, epoch ms or an ISO time — the exclusive upper bound composing with since into one [since, before) window.' },
+      }, additionalProperties: false },
+      annotations,
+    },
+    {
       name: 'fleet_claim_execution',
       description: 'Read-only sanitized claim execution evidence: which live advisory claims have a matching worker process on this computer. RUNNING requires a matched worker; otherwise CLAIMED_NO_WORKER or UNKNOWN. Grants no dispatch, claim or merge authority. Accepts no arguments and never writes.',
       inputSchema: { type: 'object', properties: {}, additionalProperties: false },
@@ -479,6 +1262,12 @@ export function createFleetServer(readers: FleetReaders = { status: readFleetSta
     {
       name: 'fleet_channel_health',
       description: 'Read Slack and iMessage bridge channel health (LIVE / DEGRADED / BLOCKED / UNKNOWN per channel with proof and asOf) — the same readChannelHealth report as `ashlr fleet channel-health`. Evidence only; it grants no send, dispatch or merge authority. The read is time-bounded: a throw or timeout returns { status: "unknown", reason } and never an invented healthy report. Takes no arguments: no caller root, path or cwd is accepted, and the tool never writes anything.',
+      inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+      annotations,
+    },
+    {
+      name: 'fleet_channels_overview',
+      description: 'Read the owner-channel matrix — the same readChannelsOverview projection `phm channels` and GET /api/channels serve, where fleet_channel_health answers only the Slack/iMessage bridge slice. One row per channel the owner can reach the Leader on (email, Telegram, iMessage, mobile, desktop app, Phantom page, terminal, Slack) reports connected, not-set-up, failing or unknown with last inbound/outbound times, 24 h message counts, verified senders, the one plain next step and a masked address (last four characters at most; reasons and next steps are path- and email-redacted by the projection). A channel whose source cannot be read reports unknown — never a guessed zero — and counts stay measured, so an agent can tell which channels can reach Mason and which are silently down in one call. Takes no arguments — every store root (config, inbox, email-drop, bridge health, remote-device registry) stays server-owned and any argument is refused. Read-only: the projection only joins existing reads, writes nothing and sends nothing; a throwing overview read reports status unavailable, never an invented healthy matrix; no caller root, path or cwd is accepted, and the tool grants no send, pairing, dispatch or merge authority.',
       inputSchema: { type: 'object', properties: {}, additionalProperties: false },
       annotations,
     },
@@ -514,7 +1303,7 @@ export function createFleetServer(readers: FleetReaders = { status: readFleetSta
     },
     {
       name: 'fleet_slack_replies',
-      description: 'Read the Slack reply binding: which ingested Slack requests have a same-thread `sent` receipt (answered) and which do not (unanswered), with state, oldestUnansweredAt, uncertainSends, rejected, futureDated, a capped unansweredSample (channelId, threadTs, messageTs, at) and asOf, from the same replies section as the Slack bridge status. Lets an agent tell RECEIVED from answered. Evidence only; it grants no send, dispatch or merge authority, and an `attempted` send is never counted as an answer. The read is time-bounded: a throw or timeout returns { status: "unknown", reason } and never an invented answered or unanswered count. Takes no arguments: no caller root, path or cwd is accepted, and the tool never writes anything.',
+      description: 'Read the Slack reply binding: which ingested Slack requests have a same-thread `sent` receipt (answered) and which do not (unanswered), with state, oldestUnansweredAt, uncertainSends, rejected, futureDated, a capped unansweredSample (channelId, threadTs, messageTs, at), and asOf. When the send-store parser skips damaged rows, sendsSkipped reports their count and reply binding covers the verified receipts. This is the replies section of Slack bridge status. Lets an agent tell RECEIVED from answered. Evidence only; it grants no send, dispatch or merge authority, and an `attempted` send is never counted as an answer. The read is time-bounded: a throw or timeout returns { status: "unknown", reason } and never an invented answered or unanswered count. Takes no arguments: no caller root, path or cwd is accepted, and the tool never writes anything.',
       inputSchema: { type: 'object', properties: {}, additionalProperties: false },
       annotations,
     },
@@ -535,9 +1324,27 @@ export function createFleetServer(readers: FleetReaders = { status: readFleetSta
       annotations,
     },
     {
+      name: 'fleet_slack_status',
+      description: 'Read the full offline Slack bridge status — the same buildSlackBridgeStatus report `phm channels slack status --json` serves: agent-network config and [slack] section state, bridge ids, phm_ credential reference names (never values), topic-to-channel mappings, team identity counts, comms confirmation, journal state with ignored-reason buckets, reply-binding counters, receipt-backed work items, readiness, the always-unknown transport triple and the next step. fleet_channel_health answers only the LIVE/DEGRADED verdict and fleet_slack_replies only the replies slice; this is the whole report in one call. Offline only — no socket, Web API call or credential read — and `config.path` reports its basename only, never an absolute host path. Unknown stays unknown: a missing or degraded journal stays missing/degraded and unreadable counts stay absent, never an invented zero. The read is bounded to 5 seconds: a throw or timeout returns { status: "unknown", reason } with no counts and no raw exception text. Evidence only; it grants no send, dispatch or merge authority. Takes no arguments (any argument is refused) and accepts no caller root, path or cwd; the tool never writes anything.',
+      inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+      annotations,
+    },
+    {
       name: 'fleet_lanes',
       description: 'Read a persisted per-lane posture: running/target counts, hold state with holder attribution, reason and expiry, plus resource-ledger usage (used percent, credits remaining, reset time, burn rate, window). A persisted observation only — no tool starts, holds, releases, or otherwise changes a lane.',
       inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+      annotations,
+    },
+    {
+      name: 'fleet_unfed',
+      description: 'Read the shared work queue\'s per-resource utilization and unfed capacity — the same readUnfedReport assembly `phm fleet unfed --json` serves, where fleet_lanes reports each lane\'s posture (running/target/hold/usage) and fleet_work_feed lists the jobs themselves but neither answers "which lanes have free slots while runnable rows wait under another lane\'s hint, and why". The result is the fleet.unfed.v1 report: per lane running, target, held, utilization, headroom, readyHinted, waitingElsewhere, unfed, the blocked reason-code counts — disk_guarded names waiting rows the disk reuse-only gate deferred before market selection (the queue/run/*.diskguard marks, live evidence only while diskGate.reuseOnly holds — marks carried on a recovered volume are stale leftovers that record ordinary market codes and can count as feedable) — and feedable (the waiting-elsewhere rows the lane does not reject and the disk gate does not hold — null where per-row eligibility was never evaluated), hintedBlocked (the same per-row verdict for ready rows whose hint names the lane — why hinted work itself did not run there, with the fleet-stop code stamped for hinted rows exactly as blocked stamps elsewhere rows; null where the lane\'s unfed evaluation never ran), plus waiting, invalidRows, diskGuardedRows, diskGate (the measured runs-volume freeGb, reuseOnlyBelowGb and reuseOnly verdict behind the marks), unfedLanes, unfedSlots, feedableLanes, feedableSlots (the subset of unfed headroom that can actually take a waiting row), the fleetStop verdict (admission_stopped, global_admission or null) with fleetStopWhy naming the recorded pause/gate/cap reason when status.json kept one, source (dispatcher or derived), derivedReasons, statusAsOf and statusFresh — a stale or untimestamped snapshot is reported flagged, never hidden. The window folds cover the last windowHours (default 24, at most 168 — the same bound --window enforces): history (unfed ticks, slot-ticks lost and leading blocked reasons per lane), overrides (route decisions that left the hinted lane, by reason and hinted-to-chosen lane), rejections (per-lane refusal codes), claims (jobs.jsonl launches that left their hint — events, not distinct jobs — with unclaimedLaunches counting launch receipts that carry no claim record, so launch activity without override detail reads unknown rather than zero), decisionOutcomes (each decided job joined to its recorded merge outcome by how the hint fared) and reroutes (the Leader\'s queue_reroute re-hints of ready rows toward expiring-quota lanes — receipts the route_decision stream never records). The marketTruncated flag marks market folds that may be incomplete for the requested window. The folds expose available, truncated, jobsAvailable and jobsTruncated flags for their respective evidence — and an absent or unreadable queue/status.json reports { status: "unavailable" }, never an invented all-fed fleet. `windowHours` is the only argument; every store root stays server-owned — no caller root, path, cwd or runsDir is accepted — and the tool never writes, launches, holds, releases, claims or dispatches anything; counts, lane names and reason codes only, never job ids, task text or credentials.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          windowHours: { type: 'number', exclusiveMinimum: 0, maximum: 168, description: 'Fold window in hours for the history/override/claims/outcome/rejection/reroute sections — the same bound `phm fleet unfed --window` enforces; omitted means the 24-hour default.' },
+        },
+        additionalProperties: false,
+      },
       annotations,
     },
     {
@@ -862,8 +1669,76 @@ export function createFleetServer(readers: FleetReaders = { status: readFleetSta
     },
     {
       name: 'fleet_comms_inbox',
-      description: 'Read the ranked unified comms inbox. Read-only; items quote private text.',
-      inputSchema: { type: 'object', properties: { limit: { type: 'integer', minimum: 1, maximum: 200, default: 50 } }, additionalProperties: false },
+      description: 'Read the ranked unified comms inbox — the same readUnifiedInbox projection `phm comms inbox` serves. Optional source, kind, severity, priority, blocking, id, job, since, before and contains narrow the item list with the same rules as the CLI flags; the per-source pending reports stay the unfiltered store truth and an applied filter is echoed on the result. limit caps returned items (1–200, default 50). Read-only; items quote private text.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          limit: { type: 'integer', minimum: 1, maximum: 200, default: 50 },
+          source: { type: 'string', enum: [...UNIFIED_INBOX_SOURCES], description: 'Keep items from one unified-inbox source.' },
+          kind: { type: 'string', enum: [...UNIFIED_INBOX_KINDS], description: 'Keep items of one kind — the item\'s own classification, finer than source where one source emits several kinds (the bus source\'s bus-work/bus-handoff/bus-dead-letter/forum-mention split, the board source\'s board-delivery/board-task split).' },
+          severity: { type: 'string', enum: ['info', 'warn', 'high'], description: 'Keep items of one severity.' },
+          priority: { type: 'string', enum: [...UNIFIED_INBOX_PRIORITIES], description: 'Keep items whose computed attention priority strictly equals this value — now, today, this-week or whenever, the same [priority] tag and rank-order value each row shows; not a bus envelope\'s P0–P3 band.' },
+          blocking: { type: 'boolean', description: 'true keeps only blocking items; false keeps only non-blocking items.' },
+          id: { type: 'string', pattern: '^[\\x21-\\x7e]{1,256}$', maxLength: UNIFIED_INBOX_ID_MAX, description: 'Keep only the item whose stable <source>:<ref> id strictly equals this value — the exact-id match `phm comms inbox --id` applies; --contains searches title/detail only, never the id.' },
+          job: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Keep only items whose citation set names this job id.' },
+          since: { type: 'string', description: 'Keep items whose recorded appearance time reaches the cutoff: a duration (15m, 2h, 1d), epoch ms or an ISO time — the same grammar `phm comms inbox --since` takes.' },
+          before: { type: 'string', description: 'Keep items whose recorded appearance time is strictly before the cutoff: a duration (15m, 2h, 1d), epoch ms or an ISO time — the exclusive upper bound composing with since into one [since, before) window, the same grammar `phm comms inbox --before` takes.' },
+          contains: { type: 'string', minLength: 1, maxLength: UNIFIED_INBOX_CONTAINS_MAX, description: 'Case-insensitive substring over each item\'s scrubbed title and detail.' },
+          channel: { type: 'string', pattern: '^[a-z0-9][a-z0-9_-]{0,31}$', description: 'Keep only items whose citation set names this bus channel (group:<channel>:* room namespace).' },
+        },
+        additionalProperties: false,
+      },
+      annotations,
+    },
+    {
+      name: 'fleet_comms_status',
+      description: 'Read the owner comms status — the same readOwnerCommsStatus projection `phm comms status --json`, the native `ashlr_comms` tool and the owner-thread API serve, where fleet_comms_inbox lists only the pending owner items and none of the fleet reads answers "is the owner reply path alive" in one call. The result reports the kill-switch and comms-pause verdicts the owner-thread adapters answer to (the same gates fleet_bus_status\'s sendGate reports for bus writes, kept as separate verdicts), the live plus archived message count, inbound messages awaiting a recorded reply, recorded replies whose fanout delivery evidence cannot confirm (failed, pending or unknown — never delivered), live messages whose bus mirror still owes a post (retried on the next thread write — the mirror never rolls send evidence back), the per-channel owner adapter rollup (configured, enabled, halted, fixed reason and next step, secret handle names at most — never values), the delivery-receipts tail coverage behind the undelivered-replies count (`receiptsCoverage` — `truncated` or a nonzero `skipped` means a reply\'s \'delivered\' receipt may sit outside the bounded window or inside a damaged row, so the count rests on partial evidence; null when the thread is unreadable) and the teammate reply-gap read. An unreadable thread keeps every count null — unknown stays unknown, never an invented zero — and message text never enters the projection. Takes no arguments — the owner config dir and runs dir resolve the real account home server-side and cannot be retargeted by HOME or ASHLR_* variables, and any argument is refused. Read-only: the projection joins existing reads, writes nothing and sends nothing; a throwing read reports status unavailable, never an invented healthy status; routing and owner labels are untrusted data, and the tool grants no reply, send, pairing, dispatch or delivery authority; no caller root, path or cwd is accepted.',
+      inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+      annotations,
+    },
+    {
+      name: 'fleet_comms_thread',
+      description: 'Read the single owner thread (desktop, Telegram, email, iMessage, Slack) with per-channel delivery receipts — the same readOwnerThread projection `phm comms thread --json`, the native `ashlr_comms_thread` tool and the owner-thread API serve, where fleet_comms_inbox lists only the pending owner items and fleet_comms_status reports counts and adapter states but neither answers "what did the owner last say and what did we reply" in one call. `channel` keeps one channel\'s lines; `direction` keeps inbound (what the owner sent) or outbound (what we answered) lines; `since` (15m, 2h, 1d, epoch ms or ISO) keeps messages at or after the cutoff; `beforeAt` (15m, 2h, 1d, epoch ms or ISO) keeps messages strictly before the cutoff — the exclusive ceiling that pairs with `since`, named apart from the archive read\'s seq cursor; `contains` keeps only messages whose stored text carries the needle as a case-insensitive substring — the only text search the thread offers, since iMessage bodies are redacted on the bus mirror; `replyTo` keeps only the exchange rooted at one message key — the message carrying that idempotency key plus every reply citing it, the same key `send-owner --reply-to` takes; `awaiting` (true) keeps only the live inbound messages the awaiting-reply mark names — the same set `awaitingReply` reports, sliced into the view, a live-window mark archived history never satisfies; `undelivered` (true) keeps only the live outbound replies the undeliveredReplies mark names — the same set readOwnerUndeliveredReplies reports, sliced into the view, a live-window mark archived history never satisfies. `limit` caps the newest messages kept (1–200, default 50). The result is the comms.owner-thread.v1 view: ordered messages, receipts mapping each outbound message id to per-channel delivery states (delivered, pending or failed — a channel with no record is unknown, never delivered), the awaitingReply mark listing live inbound ids no recorded reply cites and the undeliveredReplies mark listing live outbound reply ids with a fanout destination delivery cannot confirm (both null when the thread is unreadable — unknown stays unknown, never an empty list), plus matched, the filtered total before the limit cap, and omitted, the matched messages the cap left out — matched minus the shown page — so a truncated page is never passed off as the whole view (both null when unreadable), and receiptsCoverage, the bounded delivery-receipts tail coverage behind the receipts join and the undeliveredReplies mark ({truncated, skipped} — truncated or a nonzero skipped means a \'delivered\' receipt may sit outside the window or inside a damaged row, so those fields rest on partial evidence; null when unreadable); an unreadable thread reports unavailable: true. Read-only: the read joins existing stores, writes nothing and sends nothing; message text is the stored scrubbed intake content — never a secret value — and routing labels are untrusted data; the tool grants no reply, send, pairing, dispatch or delivery authority; the owner config dir and runs dir resolve the real account home server-side and cannot be retargeted by HOME or ASHLR_* variables, and no caller root, path or cwd is accepted.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          limit: { type: 'integer', minimum: 1, maximum: FLEET_COMMS_THREAD_LIMIT_MAX, default: FLEET_COMMS_THREAD_LIMIT_DEFAULT, description: 'Newest messages kept after filtering; the read itself caps at 200.' },
+          channel: { type: 'string', enum: [...OWNER_CHANNELS], description: 'Keep only messages recorded on this owner channel.' },
+          direction: { type: 'string', enum: ['inbound', 'outbound'], description: 'Keep only what the owner sent (inbound) or only what we answered (outbound).' },
+          since: { type: 'string', description: 'Keep messages at or after the cutoff: a duration (15m, 2h, 1d), epoch ms or an ISO time — the same grammar `phm comms thread --since` takes.' },
+          beforeAt: { type: 'string', description: 'Keep messages strictly before the cutoff: a duration (15m, 2h, 1d), epoch ms or an ISO time — the exclusive ceiling that pairs with `since`; named apart from the archive read\'s seq cursor.' },
+          contains: { type: 'string', minLength: 1, maxLength: OWNER_THREAD_CONTAINS_MAX, description: 'Case-insensitive substring over the stored message text, whitespace collapsed — the only text search the thread offers.' },
+          replyTo: { type: 'string', description: 'Keep only the exchange rooted at one message key: the message carrying that idempotency key plus every reply citing it — the same key `send-owner --reply-to` takes.' },
+          awaiting: { type: 'boolean', description: 'Keep only the live inbound messages the awaiting-reply mark names — the same set `awaitingReply` reports, sliced into the view. A live-window mark: archived history never satisfies it.' },
+          undelivered: { type: 'boolean', description: 'Keep only the live outbound replies the undeliveredReplies mark names — the same set `readOwnerUndeliveredReplies` reports, sliced into the view. A live-window mark: archived history never satisfies it.' },
+        },
+        additionalProperties: false,
+      },
+      annotations,
+    },
+    {
+      name: 'fleet_owner_history',
+      description: 'Read the archived owner-thread history — the same readOwnerThreadHistory projection `phm fleet owner-history` serves: fleet_comms_thread reads only the live thread window, so once rotation moves the oldest messages into owner-thread-archive files beside the live record this is the only read that pages them back — "what did the owner say before the live window" in one call. `before` keeps only archived messages with seq below that sequence number (page back with the oldest seq a previous page returned); `limit` caps the page (1–500, default 50). `channel` keeps one channel\'s archived lines; `direction` keeps inbound (what the owner sent) or outbound (what we answered) lines; `since` (15m, 2h, 1d, epoch ms or ISO) keeps messages at or after the cutoff; `beforeAt` (15m, 2h, 1d, epoch ms or ISO) keeps messages strictly before the cutoff — the exclusive ceiling that pairs with `since`, named apart from `before` which already pages by seq on this read; `contains` keeps only messages whose stored text carries the needle as a case-insensitive substring and `replyTo` keeps only the exchange rooted at one message key — the message carrying that idempotency key plus every reply citing it; both are the same view slice fleet_comms_thread exposes, applied through the shared predicate so a filtered archive read keeps exactly the rows the live read would. The result is the comms.owner-thread-history.v1 view: the page\'s messages, `archives` (retained archive files found), `skipped` (archive files unreadable or invalid — counted, never fatal) and `matched` (the unique archived messages the slice kept inside the page\'s seq window before the `limit` cap — a floor over readable archives when `skipped` is nonzero) with `omitted` (the matched messages the cap left out — `matched` minus the shown page); archive discovery, seq paging, overlap dedupe and per-message secret scrubbing stay the shared read\'s, so overlapping archive records never double-count. Message text is the stored scrubbed intake content — never a secret value — and routing labels are untrusted data; the tool grants no reply, send, pairing, dispatch or delivery authority; the runs dir resolves the real account home server-side and cannot be retargeted by HOME or ASHLR_* variables, no caller root, path or cwd is accepted, and a throwing read reports status unavailable, never an invented empty or healthy history.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          before: { type: 'integer', minimum: 1, description: 'Keep only archived messages with seq below this sequence number — page back with the oldest seq a previous page returned.' },
+          limit: { type: 'integer', minimum: 1, maximum: FLEET_OWNER_HISTORY_LIMIT_MAX, default: FLEET_OWNER_HISTORY_LIMIT_DEFAULT, description: 'Cap on archived messages returned; the read itself clamps at 500.' },
+          channel: { type: 'string', enum: [...OWNER_CHANNELS], description: 'Keep only archived messages recorded on this owner channel.' },
+          direction: { type: 'string', enum: ['inbound', 'outbound'], description: 'Keep only what the owner sent (inbound) or only what we answered (outbound).' },
+          since: { type: 'string', description: 'Keep archived messages at or after the cutoff: a duration (15m, 2h, 1d), epoch ms or an ISO time — the same grammar `phm fleet owner-history --since` takes.' },
+          beforeAt: { type: 'string', description: 'Keep archived messages strictly before the cutoff: a duration (15m, 2h, 1d), epoch ms or an ISO time — the exclusive ceiling that pairs with `since`; named apart from `before` which already pages by seq on this read.' },
+          contains: { type: 'string', minLength: 1, maxLength: OWNER_THREAD_CONTAINS_MAX, description: 'Case-insensitive substring over the stored message text, whitespace collapsed — the only text search the thread offers.' },
+          replyTo: { type: 'string', description: 'Keep only archived messages in the exchange rooted at one message key: the message carrying that idempotency key plus every reply citing it.' },
+        },
+        additionalProperties: false,
+      },
+      annotations,
+    },
+    {
+      name: 'fleet_comms_health',
+      description: 'Read the comms transport health — the same readTelegramHealth projection `phm comms health --json` serves: the Telegram poller\'s last poll and last success timestamps, whether a poll landed inside the seven-minute liveness window (pollerAlive — a recent heartbeat, never delivery proof), the last seen update id, bot-token presence as a boolean (the value never leaves the process) and the Leader tick state (never, started, completed, failed or spawn-failed). fleet_channels_overview reports each channel\'s configured/connected row and fleet_comms_status the owner-thread adapters\' rollup; neither answers "is the Telegram poller actually polling and did the Leader tick last run" in one call. Takes no arguments — the config and comms state resolve under the process home, the same root `phm comms health` reads, and any argument is refused. Read-only: the projection joins existing reads, writes nothing, sends nothing, polls nothing and alters no comms configuration; a throwing read reports status unavailable, never an invented healthy status; a missing health file reports null timestamps and pollerAlive false — never-polled is a fact, not an error — and the tool grants no send, pair, setup, dispatch or delivery authority; no caller root, path or cwd is accepted.',
+      inputSchema: { type: 'object', properties: {}, additionalProperties: false },
       annotations,
     },
     {
@@ -880,7 +1755,7 @@ export function createFleetServer(readers: FleetReaders = { status: readFleetSta
     },
     {
       name: 'fleet_imessage_acks',
-      description: 'Read the bounded tail of recorded iMessage intake acknowledgements through the same readImessageAckEvidence collector as `phm fleet imessage-acks` — never a second reader: the acks.jsonl sourceState (ok, missing, unreadable), at most `limit` newest rows projected to timestamp, rowid, status and delivery, the malformedRows count and deliveryProof:false — never handles, message text, absolute paths or raw exception text. An accepted or duplicate acknowledgement is only a recorded intake receipt and never means a message was sent or delivered. Reads the server-owned runs root only, and a collector failure is fixed unavailable evidence. No caller directory, root, cwd, path or send option is accepted, and the tool never sends, polls, writes a cursor, runs AppleScript or alters comms configuration.',
+      description: 'Read the bounded tail of recorded iMessage intake acknowledgements through the same readImessageAckEvidence collector as `phm fleet imessage-acks` — never a second reader: the acks.jsonl sourceState (ok, missing, unreadable), at most `limit` newest rows projected to timestamp, rowid, status and delivery, the malformedRows count, the matched/omitted/tailTruncated coverage of the scanned window (null when the journal is unreadable, never an invented count) and deliveryProof:false — never handles, message text, absolute paths or raw exception text. An accepted or duplicate acknowledgement is only a recorded intake receipt and never means a message was sent or delivered. Reads the server-owned runs root only, and a collector failure is fixed unavailable evidence. No caller directory, root, cwd, path or send option is accepted, and the tool never sends, polls, writes a cursor, runs AppleScript or alters comms configuration.',
       inputSchema: {
         type: 'object',
         properties: { limit: { type: 'integer', minimum: 1, maximum: MAX_FLEET_IMESSAGE_ACKS, default: 20 } },
@@ -890,11 +1765,14 @@ export function createFleetServer(readers: FleetReaders = { status: readFleetSta
     },
     {
       name: 'fleet_imessage_tasks',
-      description: 'Read the local teammate task ledger through the same listTeammateTasks collector as `phm fleet imessage-tasks list` — never a second store, reader or dispatcher: each row is projected to jobId, peer, resource, state, claimKey, createdAt/attemptedAt/deadline timestamps, the sanitized transport receipt (rowid, sent, delivered, error) and the peer-reported result (rowid, status, at, evidence) — never the envelope token, scope, format, result summary, handles, message bodies or filesystem paths. `jobId` is an optional exact selector applied before `limit` truncation (1–100, default 20, newest matches kept in collector order); an unmatched selector reports matched:false and never another task. Ledger presence is reported separately (present, missing, unavailable) so a missing or corrupt store never poses as a healthy empty assignment, and a collector failure is fixed unavailable evidence without raw exception text. Task states are local ledger states verbatim: queued is never RUNNING, a DONE result is peer-reported and unverified, and a sent receipt is never delivery proof. Reads the server-owned runs root only; no caller directory, root, cwd, path, config, send, enqueue, poll or claim option is accepted, and the tool never sends, enqueues, dispatches, claims, writes or alters comms configuration.',
+      description: 'Read the local teammate task ledger through the same listTeammateTasks collector as `phm fleet imessage-tasks list` — never a second store, reader or dispatcher: each row is projected to jobId, peer, resource, state, claimKey, createdAt/attemptedAt/deadline timestamps, the sanitized transport receipt (rowid, sent, delivered, error) and the peer-reported result (rowid, status, at, evidence) — never the envelope token, scope, format, result summary, handles, message bodies or filesystem paths. `jobId` is an optional exact selector and `peer`, `state` and `kind` are optional exact enum selectors, all ANDed and applied before `limit` truncation (1–100, default 20, newest matches kept in collector order); `matched` reports the true filtered total the selectors admit before truncation — an unmatched selector reports matched:0 and never another task; `omitted` reports the collected rows beyond the shown page — 0 when the page shows them all, null when the collector is unavailable — so a limit-capped read names what it left behind even when matched stays null unfiltered. Ledger presence is reported separately (present, missing, unavailable) so a missing or corrupt store never poses as a healthy empty assignment, and a collector failure is fixed unavailable evidence without raw exception text. Task states are local ledger states verbatim: queued is never RUNNING, a DONE result is peer-reported and unverified, and a sent receipt is never delivery proof. Reads the server-owned runs root only; no caller directory, root, cwd, path, config, send, enqueue, poll or claim option is accepted, and the tool never sends, enqueues, dispatches, claims, writes or alters comms configuration.',
       inputSchema: {
         type: 'object',
         properties: {
           jobId: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$', description: 'Exact job id selector such as RQ-PHX-EXAMPLE-1; applied before limit truncation.' },
+          peer: { type: 'string', enum: ['dot', 'instinct'], description: 'Exact peer selector; ANDed with the other selectors.' },
+          state: { type: 'string', enum: ['queued', 'sending', 'pending', 'replied', 'expired', 'cancelled'], description: 'Exact local ledger-state selector; ANDed with the other selectors.' },
+          kind: { type: 'string', enum: ['research', 'triage', 'report', 'rebase'], description: 'Exact work-kind selector; ANDed with the other selectors.' },
           limit: { type: 'integer', minimum: 1, maximum: MAX_FLEET_IMESSAGE_TASKS, default: DEFAULT_FLEET_IMESSAGE_TASKS },
         },
         additionalProperties: false,
@@ -1018,6 +1896,12 @@ export function createFleetServer(readers: FleetReaders = { status: readFleetSta
       annotations,
     },
     {
+      name: 'fleet_desktop_update_status',
+      description: 'Read the local desktop app’s last native update phase, fixed hold reason and remedy. No arguments; does not check for, apply, or authorize an update.',
+      inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+      annotations,
+    },
+    {
       name: 'fleet_bridge_check',
       description: BRIDGE_CHECK_NOTE,
       inputSchema: { type: 'object', properties: {}, additionalProperties: false },
@@ -1027,7 +1911,14 @@ export function createFleetServer(readers: FleetReaders = { status: readFleetSta
   server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
     const { name, arguments: args = {} } = request.params;
     // Low-level SDK servers do not validate arguments against tools/list schemas.
-    if (name !== 'fleet_staging_inventory' && name !== 'fleet_staging_inventory_retry' && name !== 'fleet_staging_inventory_batch' && name !== 'fleet_status' && name !== 'fleet_loop' && name !== 'fleet_bus_hops' && name !== 'fleet_host_runs' && name !== 'fleet_bus_inbox' && name !== 'fleet_work_board' && name !== 'fleet_coordination_claims' && name !== 'fleet_coordination_returns' && name !== 'fleet_runtime_identity' && name !== 'fleet_runtime' && name !== 'fleet_peer_ledger' && name !== 'fleet_session_handoff' && name !== 'fleet_surface_owner' && name !== 'fleet_claim_execution' && name !== 'fleet_channel_health' && name !== 'fleet_tailnet_peers' && name !== 'fleet_pool_reach' && name !== 'fleet_review_pick' && name !== 'fleet_order_state' && name !== 'fleet_claim_notices' && name !== 'fleet_slack_replies' && name !== 'fleet_slack_evidence' && name !== 'fleet_lanes' && name !== 'fleet_usage_resets' && name !== 'fleet_reset_history' && name !== 'fleet_reset_await' && name !== 'fleet_reset_group_await' && name !== 'fleet_reset_release_await' && name !== 'fleet_reset_follow' && name !== 'fleet_job_history' && name !== 'fleet_job_history_batch' && name !== 'fleet_job_current_batch' && name !== 'fleet_job_current' && name !== 'fleet_job_current_snapshot' && name !== 'fleet_job_patch' && name !== 'fleet_job_overlap' && name !== 'fleet_path_history' && name !== 'fleet_path_cochanges' && name !== 'fleet_job_precheck' && name !== 'fleet_job_precheck_batch' && name !== 'fleet_main_health' && name !== 'fleet_waste_risk' && name !== 'fleet_kept' && name !== 'fleet_trim' && name !== 'fleet_email_outbox' && name !== 'fleet_email_outbox_await' && name !== 'fleet_email_outbox_batch_await' && name !== 'fleet_email_diagnosis' && name !== 'fleet_gmail_triage_latest' && name !== 'fleet_disk_forecast' && name !== 'fleet_gmail_archive_plan_latest' && name !== 'fleet_comms_inbox' && name !== 'fleet_comms_readiness' && name !== 'fleet_imessage_path' && name !== 'fleet_imessage_acks' && name !== 'fleet_imessage_tasks' && name !== 'fleet_ci_resume_inputs' && name !== 'fleet_ci_receipt_await' && name !== 'fleet_ci_receipt_await_batch' && name !== 'fleet_release_candidate' && name !== 'fleet_orchestration_read' && name !== 'fleet_intent_read' && name !== 'fleet_self_tick_last' && name !== 'fleet_recheck' && name !== 'fleet_recheck_history' && name !== 'fleet_bridge_check') {
+    if (name === 'fleet_desktop_update_status') {
+      if (args == null || typeof args !== 'object' || Array.isArray(args) || Object.keys(args).length !== 0) {
+        throw new McpError(ErrorCode.InvalidParams, 'Invalid desktop update status arguments.');
+      }
+      const { readNativeUpdateStatus } = await import('../core/desktop/native-update-status.js');
+      return { content: [{ type: 'text', text: JSON.stringify(readNativeUpdateStatus()) }] };
+    }
+    if (name !== 'fleet_staging_inventory' && name !== 'fleet_staging_inventory_retry' && name !== 'fleet_staging_inventory_batch' && name !== 'fleet_status' && name !== 'fleet_empties' && name !== 'fleet_loop' && name !== 'fleet_bus_hops' && name !== 'fleet_host_runs' && name !== 'fleet_bus_inbox' && name !== 'fleet_agent_inbox' && name !== 'fleet_agent_work' && name !== 'fleet_agent_wakes' && name !== 'fleet_agent_follow' && name !== 'fleet_agent_messages' && name !== 'fleet_agent_channels' && name !== 'fleet_agent_identity' && name !== 'fleet_agent_identities' && name !== 'fleet_agent_conversations' && name !== 'fleet_agent_edges' && name !== 'fleet_agent_roster' && name !== 'fleet_agent_mesh' && name !== 'fleet_bus_channel' && name !== 'fleet_bus_show' && name !== 'fleet_bus_thread' && name !== 'fleet_bus_status' && name !== 'fleet_bus_claims' && name !== 'fleet_bus_board' && name !== 'fleet_bus_dead_letters' && name !== 'fleet_seat_handoffs' && name !== 'fleet_bot_seats' && name !== 'fleet_work_feed' && name !== 'fleet_work_board' && name !== 'fleet_work_trace' && name !== 'fleet_coordination_claims' && name !== 'fleet_coordination_returns' && name !== 'fleet_coordination_inbox' && name !== 'fleet_coordination_board' && name !== 'fleet_runtime_identity' && name !== 'fleet_runtime' && name !== 'fleet_peer_ledger' && name !== 'fleet_session_handoff' && name !== 'fleet_session_handoffs' && name !== 'fleet_surface_owner' && name !== 'fleet_claim_execution' && name !== 'fleet_channel_health' && name !== 'fleet_channels_overview' && name !== 'fleet_tailnet_peers' && name !== 'fleet_pool_reach' && name !== 'fleet_review_pick' && name !== 'fleet_order_state' && name !== 'fleet_claim_notices' && name !== 'fleet_slack_replies' && name !== 'fleet_slack_evidence' && name !== 'fleet_slack_status' && name !== 'fleet_lanes' && name !== 'fleet_unfed' && name !== 'fleet_usage_resets' && name !== 'fleet_reset_history' && name !== 'fleet_reset_await' && name !== 'fleet_reset_group_await' && name !== 'fleet_reset_release_await' && name !== 'fleet_reset_follow' && name !== 'fleet_job_history' && name !== 'fleet_job_history_batch' && name !== 'fleet_job_current_batch' && name !== 'fleet_job_current' && name !== 'fleet_job_current_snapshot' && name !== 'fleet_job_patch' && name !== 'fleet_job_overlap' && name !== 'fleet_path_history' && name !== 'fleet_path_cochanges' && name !== 'fleet_job_precheck' && name !== 'fleet_job_precheck_batch' && name !== 'fleet_main_health' && name !== 'fleet_waste_risk' && name !== 'fleet_kept' && name !== 'fleet_trim' && name !== 'fleet_email_outbox' && name !== 'fleet_email_outbox_await' && name !== 'fleet_email_outbox_batch_await' && name !== 'fleet_email_diagnosis' && name !== 'fleet_gmail_triage_latest' && name !== 'fleet_disk_forecast' && name !== 'fleet_gmail_archive_plan_latest' && name !== 'fleet_comms_inbox' && name !== 'fleet_comms_status' && name !== 'fleet_comms_thread' && name !== 'fleet_owner_history' && name !== 'fleet_comms_health' && name !== 'fleet_comms_readiness' && name !== 'fleet_imessage_path' && name !== 'fleet_imessage_acks' && name !== 'fleet_imessage_tasks' && name !== 'fleet_ci_resume_inputs' && name !== 'fleet_ci_receipt_await' && name !== 'fleet_ci_receipt_await_batch' && name !== 'fleet_release_candidate' && name !== 'fleet_orchestration_read' && name !== 'fleet_intent_read' && name !== 'fleet_self_tick_last' && name !== 'fleet_recheck' && name !== 'fleet_recheck_history' && name !== 'fleet_bridge_check') {
       throw new McpError(ErrorCode.InvalidParams, 'Unknown fleet tool.');
     }
     if (args == null || typeof args !== 'object' || Array.isArray(args)) {
@@ -1038,11 +1929,41 @@ export function createFleetServer(readers: FleetReaders = { status: readFleetSta
     const retry = name === 'fleet_staging_inventory_retry' ? await retryStagingInventory(args, readers.stagingScanner) : null;
     const stagingRoots = name === 'fleet_staging_inventory_batch' ? parseStagingBatchArgs(args) : null;
     const fleetStagingInventory = name === 'fleet_staging_inventory' ? parseFleetStagingInventoryArgs(args) : null;
-    const limited = name === 'fleet_loop' || name === 'fleet_bus_hops';
-    const maxLimit = name === 'fleet_bus_hops' ? MAX_FLEET_BUS_HOPS : MAX_FLEET_TICKS;
+    const limited = name === 'fleet_loop';
+    const maxLimit = MAX_FLEET_TICKS;
     const limit = args['limit'] ?? 20;
+    const emptyHours = args['hours'] === undefined ? 24 : args['hours'];
+    const busHopsArgs = name === 'fleet_bus_hops' ? parseFleetBusHopsArgs(args) : null;
     const inbox = name === 'fleet_bus_inbox' ? parseFleetBusInboxArgs(args) : null;
+    const agentInboxArgs = name === 'fleet_agent_inbox' ? parseFleetAgentInboxArgs(args) : null;
+    const agentWorkArgs = name === 'fleet_agent_work' ? parseFleetAgentWorkArgs(args) : null;
+    const agentWakesArgs = name === 'fleet_agent_wakes' ? parseFleetAgentWakesArgs(args) : null;
+    const agentFollowArgs = name === 'fleet_agent_follow' ? parseFleetAgentFollowArgs(args) : null;
+    const agentMessagesArgs = name === 'fleet_agent_messages' ? parseFleetAgentMessagesArgs(args) : null;
+    const agentChannelsArgs = name === 'fleet_agent_channels' ? parseFleetAgentChannelsArgs(args) : null;
+    const agentIdentityArgs = name === 'fleet_agent_identity' ? parseFleetAgentIdentityArgs(args) : null;
+    const agentIdentitiesArgs = name === 'fleet_agent_identities' ? parseFleetAgentIdentitiesArgs(args) : null;
+    const agentConversationsArgs = name === 'fleet_agent_conversations' ? parseFleetAgentConversationsArgs(args) : null;
+    const agentEdgesArgs = name === 'fleet_agent_edges' ? parseFleetAgentEdgesArgs(args) : null;
+    const agentRosterArgs = name === 'fleet_agent_roster' ? parseFleetAgentRosterArgs(args) : null;
+    const agentMeshArgs = name === 'fleet_agent_mesh' ? parseFleetAgentMeshArgs(args) : null;
+    const busChannelArgs = name === 'fleet_bus_channel' ? parseFleetBusChannelArgs(args) : null;
+    const busShowArgs = name === 'fleet_bus_show' ? parseFleetBusShowArgs(args) : null;
+    const busThreadArgs = name === 'fleet_bus_thread' ? parseFleetBusThreadArgs(args) : null;
+    const busStatusArgs = name === 'fleet_bus_status' ? parseFleetBusStatusArgs(args) : null;
+    const busClaimsArgs = name === 'fleet_bus_claims' ? parseFleetBusClaimsArgs(args) : null;
+    const busBoardArgs = name === 'fleet_bus_board' ? parseFleetBusBoardArgs(args) : null;
+    const busDeadLettersArgs = name === 'fleet_bus_dead_letters' ? parseFleetBusDeadLettersArgs(args) : null;
+    const seatHandoffsArgs = name === 'fleet_seat_handoffs' ? parseFleetSeatHandoffsArgs(args) : null;
+    const botSeatsArgs = name === 'fleet_bot_seats' ? parseFleetBotSeatsArgs(args) : null;
+    const workFeedArgs = name === 'fleet_work_feed' ? parseFleetWorkFeedArgs(args) : null;
     const workBoard = name === 'fleet_work_board' ? parseFleetWorkBoardArgs(args) : null;
+    const workTraceArgs = name === 'fleet_work_trace' ? parseFleetWorkTraceArgs(args) : null;
+    const coordinationClaimsNow = name === 'fleet_coordination_claims' ? Date.now() : 0;
+    const coordinationClaimsArgs = name === 'fleet_coordination_claims' ? parseFleetCoordinationClaimsArgs(args, coordinationClaimsNow) : null;
+    const coordinationReturnsArgs = name === 'fleet_coordination_returns' ? parseFleetCoordinationReturnsArgs(args) : null;
+    const coordinationInboxArgs = name === 'fleet_coordination_inbox' ? parseFleetCoordinationInboxArgs(args) : null;
+    const coordinationBoardArgs = name === 'fleet_coordination_board' ? parseFleetCoordinationBoardArgs(args) : null;
     const reviewPick = name === 'fleet_review_pick' ? parseFleetReviewPickArgs(args) : null;
     const orderState = name === 'fleet_order_state' ? parseFleetOrderStateArgs(args) : null;
     const history = name === 'fleet_reset_history' ? parseFleetResetHistoryArgs(args) : null;
@@ -1065,7 +1986,12 @@ export function createFleetServer(readers: FleetReaders = { status: readFleetSta
     const emailOutboxAwait = name === 'fleet_email_outbox_await' ? parseFleetEmailOutboxAwaitArgs(args) : null;
     const emailOutboxBatchAwait = name === 'fleet_email_outbox_batch_await' ? parseFleetEmailOutboxBatchAwaitArgs(args) : null;
     const commsReadinessArgs = name === 'fleet_comms_readiness' ? parseFleetCommsReadinessArgs(args) : null;
+    const channelsOverviewArgs = name === 'fleet_channels_overview' ? parseFleetChannelsOverviewArgs(args) : null;
     const commsInboxArgs = name === 'fleet_comms_inbox' ? parseFleetCommsInboxArgs(args) : null;
+    const commsStatusArgs = name === 'fleet_comms_status' ? parseFleetCommsStatusArgs(args) : null;
+    const commsThreadArgs = name === 'fleet_comms_thread' ? parseFleetCommsThreadArgs(args) : null;
+    const ownerHistoryArgs = name === 'fleet_owner_history' ? parseFleetOwnerHistoryArgs(args) : null;
+    const commsHealthArgs = name === 'fleet_comms_health' ? parseFleetCommsHealthArgs(args) : null;
     const emailDiagnosisArgs = name === 'fleet_email_diagnosis' ? parseFleetEmailDiagnosisArgs(args) : null;
     const gmailTriageLatestArgs = name === 'fleet_gmail_triage_latest' ? parseFleetGmailTriageLatestArgs(args) : null;
     const diskForecastArgs = name === 'fleet_disk_forecast' ? parseFleetDiskForecastArgs(args) : null;
@@ -1080,20 +2006,26 @@ export function createFleetServer(readers: FleetReaders = { status: readFleetSta
     const orchestrationRead = name === 'fleet_orchestration_read' ? parseFleetOrchestrationReadArgs(args) : null;
     const intentRead = name === 'fleet_intent_read' ? parseFleetIntentReadArgs(args) : null;
     const selfTickLastArgs = name === 'fleet_self_tick_last' ? parseFleetSelfTickLastArgs(args) : null;
+    const unfedArgs = name === 'fleet_unfed' ? parseFleetUnfedArgs(args) : null;
     const sessionHandoffArgs = name === 'fleet_session_handoff' ? parseFleetSessionHandoffArgs(args) : null;
+    const sessionHandoffsArgs = name === 'fleet_session_handoffs' ? parseFleetSessionHandoffsArgs(args) : null;
     const peerLedgerArgs = name === 'fleet_peer_ledger' ? parseFleetPeerLedgerArgs(args) : null;
     const recheckArgs = name === 'fleet_recheck' ? parseFleetRecheckArgs(args) : null;
     const recheckHistory = name === 'fleet_recheck_history' ? parseFleetRecheckHistoryArgs(args) : null;
     const releaseCandidate = name === 'fleet_release_candidate' ? parseFleetReleaseCandidateArgs(args) : null;
-    if (name === 'fleet_review_pick' ? reviewPick === null :
+    if (name === 'fleet_empties' ? Object.keys(args).some(key => key !== 'hours') || typeof emptyHours !== 'number' || !Number.isFinite(emptyHours) || emptyHours <= 0 || emptyHours > 2160 :
+        name === 'fleet_review_pick' ? reviewPick === null :
         name === 'fleet_order_state' ? orderState === null :
         name === 'fleet_work_board' ? workBoard === null :
+        name === 'fleet_work_trace' ? workTraceArgs === null :
         name === 'fleet_orchestration_read' ? orchestrationRead === null :
         name === 'fleet_intent_read' ? intentRead === null :
         name === 'fleet_self_tick_last' ? selfTickLastArgs === null :
+        name === 'fleet_unfed' ? unfedArgs === null :
         name === 'fleet_runtime' ? parseFleetRuntimeArgs(args) === null :
         name === 'fleet_peer_ledger' ? peerLedgerArgs === null :
         name === 'fleet_session_handoff' ? sessionHandoffArgs === null :
+        name === 'fleet_session_handoffs' ? sessionHandoffsArgs === null :
         name === 'fleet_surface_owner' ? surfaceOwner === null :
         name === 'fleet_claim_execution' ? claimExecution === null :
         name === 'fleet_recheck' ? recheckArgs === null :
@@ -1107,6 +2039,7 @@ export function createFleetServer(readers: FleetReaders = { status: readFleetSta
         name === 'fleet_ci_receipt_await' ? ciReceiptAwait === null :
         name === 'fleet_ci_resume_inputs' ? ciResumeInputs === null :
         name === 'fleet_comms_readiness' ? commsReadinessArgs === null :
+        name === 'fleet_channels_overview' ? channelsOverviewArgs === null :
         name === 'fleet_imessage_path' ? imessagePathArgs === null :
         name === 'fleet_imessage_acks' ? imessageAcks === null :
         name === 'fleet_imessage_tasks' ? imessageTasks === null :
@@ -1116,6 +2049,10 @@ export function createFleetServer(readers: FleetReaders = { status: readFleetSta
         name === 'fleet_disk_forecast' ? diskForecastArgs === null :
         name === 'fleet_gmail_archive_plan_latest' ? gmailArchivePlanLatestArgs === null :
         name === 'fleet_comms_inbox' ? commsInboxArgs === null :
+        name === 'fleet_comms_status' ? commsStatusArgs === null :
+        name === 'fleet_comms_thread' ? commsThreadArgs === null :
+        name === 'fleet_owner_history' ? ownerHistoryArgs === null :
+        name === 'fleet_comms_health' ? commsHealthArgs === null :
         name === 'fleet_email_outbox_batch_await' ? emailOutboxBatchAwait === null :
         name === 'fleet_email_outbox_await' ? emailOutboxAwait === null :
         name === 'fleet_email_outbox' ? emailOutbox === null :
@@ -1135,7 +2072,34 @@ export function createFleetServer(readers: FleetReaders = { status: readFleetSta
         name === 'fleet_reset_release_await' ? resetReleaseAwait === null :
         name === 'fleet_reset_follow' ? resetFollow === null :
         name === 'fleet_bus_inbox' ? inbox === null :
+        name === 'fleet_agent_inbox' ? agentInboxArgs === null :
+        name === 'fleet_agent_work' ? agentWorkArgs === null :
+        name === 'fleet_agent_wakes' ? agentWakesArgs === null :
+        name === 'fleet_agent_follow' ? agentFollowArgs === null :
+        name === 'fleet_agent_messages' ? agentMessagesArgs === null :
+        name === 'fleet_agent_channels' ? agentChannelsArgs === null :
+        name === 'fleet_agent_identity' ? agentIdentityArgs === null :
+        name === 'fleet_agent_identities' ? agentIdentitiesArgs === null :
+        name === 'fleet_agent_conversations' ? agentConversationsArgs === null :
+        name === 'fleet_agent_edges' ? agentEdgesArgs === null :
+        name === 'fleet_agent_roster' ? agentRosterArgs === null :
+        name === 'fleet_agent_mesh' ? agentMeshArgs === null :
+        name === 'fleet_bus_channel' ? busChannelArgs === null :
+        name === 'fleet_bus_show' ? busShowArgs === null :
+        name === 'fleet_bus_thread' ? busThreadArgs === null :
+        name === 'fleet_bus_status' ? busStatusArgs === null :
+        name === 'fleet_bus_claims' ? busClaimsArgs === null :
+        name === 'fleet_bus_board' ? busBoardArgs === null :
+        name === 'fleet_bus_dead_letters' ? busDeadLettersArgs === null :
+        name === 'fleet_seat_handoffs' ? seatHandoffsArgs === null :
+        name === 'fleet_bot_seats' ? botSeatsArgs === null :
+        name === 'fleet_work_feed' ? workFeedArgs === null :
+        name === 'fleet_coordination_claims' ? coordinationClaimsArgs === null :
+        name === 'fleet_coordination_returns' ? coordinationReturnsArgs === null :
+        name === 'fleet_coordination_inbox' ? coordinationInboxArgs === null :
+        name === 'fleet_coordination_board' ? coordinationBoardArgs === null :
         name === 'fleet_reset_history' ? history === null :
+        name === 'fleet_bus_hops' ? busHopsArgs === null :
         Object.keys(args).some(key => !limited || key !== 'limit') ||
         (limited && (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > maxLimit)) ||
         args['limit'] === null) {
@@ -1146,18 +2110,23 @@ export function createFleetServer(readers: FleetReaders = { status: readFleetSta
         : name === 'fleet_staging_inventory_retry' ? retry :
         name === 'fleet_staging_inventory_batch' ? await readStagingBatch(stagingRoots as string[], readers.stagingScanner, extra.signal)
         : name === 'fleet_status' ? await readers.status()
+        : name === 'fleet_empties' ? await (readers.empties ?? readFleetEmpties)(emptyHours as number)
         : name === 'fleet_loop' ? await readers.loop(limit as number)
-        : name === 'fleet_bus_hops' ? await (readers.bus ?? readFleetBusHops)(limit as number)
+        : name === 'fleet_bus_hops' ? await (readers.bus ?? readFleetBusHops)(busHopsArgs as FleetBusHopsArgs)
         : name === 'fleet_host_runs' ? await (readers.hostRuns ?? readFleetRunsDirState)()
-        : name === 'fleet_coordination_claims' ? readFleetCoordinationClaims()
-        : name === 'fleet_coordination_returns' ? readFleetCoordinationReturns()
+        : name === 'fleet_coordination_claims' ? await (readers.coordinationClaims ?? readFleetCoordinationClaims)(coordinationClaimsArgs as CoordinationClaimsFilters, coordinationClaimsNow)
+        : name === 'fleet_coordination_returns' ? await (readers.coordinationReturns ?? readFleetCoordinationReturns)(coordinationReturnsArgs as FleetCoordinationReturnsArgs)
+        : name === 'fleet_coordination_inbox' ? await (readers.coordinationInbox ?? readFleetCoordinationInbox)(coordinationInboxArgs as FleetCoordinationInboxArgs)
+        : name === 'fleet_coordination_board' ? await (readers.coordinationBoard ?? readFleetCoordinationBoard)(coordinationBoardArgs as FleetCoordinationBoardArgs)
         : name === 'fleet_runtime' ? await (readers.runtime ?? readFleetRuntime)()
         : name === 'fleet_peer_ledger' ? (readers.peerLedger ?? readFleetPeerLedger)(peerLedgerArgs as FleetPeerLedgerArgs)
         : name === 'fleet_session_handoff' ? (readers.sessionHandoff ?? readFleetSessionHandoff)(sessionHandoffArgs!)
+        : name === 'fleet_session_handoffs' ? (readers.sessionHandoffs ?? readFleetSessionHandoffs)(sessionHandoffsArgs!)
         : name === 'fleet_surface_owner' ? await (readers.surfaceOwner ?? readFleetSurfaceOwner)(surfaceOwner!.surface)
         : name === 'fleet_claim_execution' ? await (readers.claimExecution ?? readFleetClaimExecution)()
         : name === 'fleet_runtime_identity' ? await (readers.runtimeIdentity ?? readFleetRuntimeIdentity)()
         : name === 'fleet_channel_health' ? await readFleetChannelHealth(readers.channelHealth)
+        : name === 'fleet_channels_overview' ? await (readers.channelsOverview ?? readFleetChannelsOverview)()
         : name === 'fleet_tailnet_peers' ? await readFleetTailnetPeers(readers.tailnetPeers)
         : name === 'fleet_pool_reach' ? await readFleetPoolReach(readers.poolReach)
         : name === 'fleet_review_pick' ? await (readers.reviewPick ?? readFleetReviewPick)(reviewPick as FleetReviewPickArgs)
@@ -1165,6 +2134,7 @@ export function createFleetServer(readers: FleetReaders = { status: readFleetSta
         : name === 'fleet_claim_notices' ? await readFleetClaimNotices(readers.claimNotices)
         : name === 'fleet_slack_replies' ? await readFleetSlackReplies(readers.slackReplies)
         : name === 'fleet_lanes' ? await (readers.lanes ?? readFleetLanes)()
+        : name === 'fleet_unfed' ? await (readers.unfed ?? readFleetUnfed)(unfedArgs as FleetUnfedArgs)
         : name === 'fleet_self_tick_last' ? await (readers.selfTickLast ?? (() => readFleetSelfTickLast()))()
         : name === 'fleet_recheck' ? await (readers.recheck ?? (() => readFleetRecheckTool()))()
         : name === 'fleet_recheck_history' ? await (readers.recheckHistory ?? readFleetRecheckHistoryTool)(recheckHistory as FleetRecheckHistoryArgs)
@@ -1199,10 +2169,15 @@ export function createFleetServer(readers: FleetReaders = { status: readFleetSta
         : name === 'fleet_disk_forecast' ? await (readers.diskForecast ?? readFleetDiskForecast)()
         : name === 'fleet_gmail_archive_plan_latest' ? await (readers.gmailArchivePlanLatest ?? (async (a: FleetGmailArchivePlanLatestArgs) => readFleetGmailArchivePlanLatest(a)))(gmailArchivePlanLatestArgs as FleetGmailArchivePlanLatestArgs)
         : name === 'fleet_comms_inbox' ? await (readers.commsInbox ?? readFleetCommsInbox)(commsInboxArgs as FleetCommsInboxArgs)
+        : name === 'fleet_comms_status' ? await (readers.commsStatus ?? readFleetCommsStatus)()
+        : name === 'fleet_comms_thread' ? await (readers.commsThread ?? readFleetCommsThread)(commsThreadArgs as FleetCommsThreadArgs)
+        : name === 'fleet_owner_history' ? await (readers.ownerHistory ?? readFleetOwnerHistory)(ownerHistoryArgs as FleetOwnerHistoryArgs)
+        : name === 'fleet_comms_health' ? await (readers.commsHealth ?? readFleetCommsHealth)()
         : name === 'fleet_imessage_path' ? await (readers.imessagePath ?? readFleetImessagePath)()
         : name === 'fleet_imessage_acks' ? await (readers.imessageAcks ?? readFleetImessageAcks)(imessageAcks as FleetImessageAcksArgs)
         : name === 'fleet_imessage_tasks' ? await (readers.imessageTasks ?? readFleetImessageTasks)(imessageTasks as FleetImessageTasksArgs)
         : name === 'fleet_slack_evidence' ? await (readers.slackEvidence ?? readFleetSlackEvidence)(slackEvidenceArgs as FleetSlackEvidenceArgs)
+        : name === 'fleet_slack_status' ? await readFleetSlackStatus(readers.slackStatus)
         : name === 'fleet_ci_resume_inputs' ? await (readers.ciResumeInputs ?? readFleetCiResumeInputs)(ciResumeInputs as FleetCiResumeInputsArgs)
         : name === 'fleet_ci_receipt_await' ? await (readers.ciReceiptAwait ?? readFleetCiReceiptAwait)(ciReceiptAwait as FleetCiReceiptAwaitArgs, extra.signal)
         : name === 'fleet_ci_receipt_await_batch' ? await (readers.ciReceiptAwaitBatch ?? readFleetCiReceiptAwaitBatch)(ciReceiptAwaitBatch as FleetCiReceiptAwaitBatchArgs, extra.signal)
@@ -1210,6 +2185,29 @@ export function createFleetServer(readers: FleetReaders = { status: readFleetSta
         : name === 'fleet_intent_read' ? await (readers.intentRead ?? readFleetIntent)(intentRead as FleetIntentReadArgs)
         : name === 'fleet_release_candidate' ? await (readers.releaseCandidate ?? readFleetReleaseCandidate)(releaseCandidate as FleetReleaseCandidateArgs)
         : name === 'fleet_work_board' ? await (readers.workBoard ?? readFleetWorkBoard)(workBoard as FleetWorkBoardArgs)
+        : name === 'fleet_work_trace' ? await (readers.workTrace ?? readFleetWorkTrace)(workTraceArgs as FleetWorkTraceArgs)
+        : name === 'fleet_work_feed' ? await (readers.workFeed ?? readFleetWorkFeed)(workFeedArgs as FleetWorkFeedArgs)
+        : name === 'fleet_agent_inbox' ? await (readers.agentInbox ?? readFleetAgentInbox)(agentInboxArgs as FleetAgentInboxArgs)
+        : name === 'fleet_agent_work' ? await (readers.agentWork ?? readFleetAgentWork)(agentWorkArgs as FleetAgentWorkArgs)
+        : name === 'fleet_agent_wakes' ? await (readers.agentWakes ?? readFleetAgentWakes)(agentWakesArgs as FleetAgentWakesArgs)
+        : name === 'fleet_agent_follow' ? await (readers.agentFollow ?? readFleetAgentFollow)(agentFollowArgs as FleetAgentFollowArgs, extra.signal)
+        : name === 'fleet_agent_messages' ? await (readers.agentMessages ?? readFleetAgentMessages)(agentMessagesArgs as FleetAgentMessagesArgs)
+        : name === 'fleet_agent_channels' ? await (readers.agentChannels ?? readFleetAgentChannels)(agentChannelsArgs as FleetAgentChannelsArgs)
+        : name === 'fleet_agent_identity' ? await (readers.agentIdentity ?? readFleetAgentIdentity)(agentIdentityArgs as FleetAgentIdentityArgs)
+        : name === 'fleet_agent_identities' ? await (readers.agentIdentities ?? readFleetAgentIdentities)()
+        : name === 'fleet_agent_conversations' ? await (readers.agentConversations ?? readFleetAgentConversations)(agentConversationsArgs as FleetAgentConversationsArgs)
+        : name === 'fleet_agent_edges' ? await (readers.agentEdges ?? readFleetAgentEdges)(agentEdgesArgs as FleetAgentEdgesArgs)
+        : name === 'fleet_agent_roster' ? await (readers.agentRoster ?? readFleetAgentRoster)()
+        : name === 'fleet_agent_mesh' ? await (readers.agentMesh ?? readFleetAgentMesh)()
+        : name === 'fleet_bus_channel' ? await (readers.busChannel ?? readFleetBusChannel)(busChannelArgs as FleetBusChannelArgs)
+        : name === 'fleet_bus_show' ? await (readers.busShow ?? readFleetBusShow)(busShowArgs as FleetBusShowArgs)
+        : name === 'fleet_bus_thread' ? await (readers.busThread ?? readFleetBusThread)(busThreadArgs as FleetBusThreadArgs)
+        : name === 'fleet_bus_status' ? await (readers.busStatus ?? readFleetBusStatus)()
+        : name === 'fleet_bus_claims' ? await (readers.busClaims ?? readFleetBusClaims)(busClaimsArgs as FleetBusClaimsArgs)
+        : name === 'fleet_bus_board' ? await (readers.busBoard ?? readFleetBusBoard)(busBoardArgs as FleetBusBoardArgs)
+        : name === 'fleet_bus_dead_letters' ? await (readers.busDeadLetters ?? readFleetBusDeadLetters)(busDeadLettersArgs as FleetBusDeadLettersArgs)
+        : name === 'fleet_seat_handoffs' ? await (readers.seatHandoffs ?? readFleetSeatHandoffs)()
+        : name === 'fleet_bot_seats' ? await (readers.botSeats ?? readFleetBotSeats)()
         : await (readers.busInbox ?? readFleetBusInbox)(inbox as FleetBusInboxArgs);
       // Scrub values before serialization: redaction regexes operate on prose
       // and may consume JSON quotes if applied to already serialized bytes.
@@ -1231,4 +2229,24 @@ export function createFleetServer(readers: FleetReaders = { status: readFleetSta
 
 export async function startFleetServer(): Promise<void> {
   await createFleetServer().connect(new StdioServerTransport());
+}
+
+/**
+ * The tools/list inventory without stdio, so `phm mcp fleet --help` prints the
+ * same names the server advertises instead of a hand-maintained subset that
+ * drifts every time a tool lands. Constructing the server and listing tools
+ * touches no store, reader or external transport.
+ */
+export async function listFleetToolNames(): Promise<string[]> {
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  const server = createFleetServer();
+  const client = new Client({ name: 'phantom-fleet-help', version: '0.0.0' });
+  try {
+    await server.connect(serverTransport);
+    await client.connect(clientTransport);
+    const { tools } = await client.listTools();
+    return tools.map(tool => tool.name);
+  } finally {
+    await Promise.allSettled([client.close(), server.close()]);
+  }
 }

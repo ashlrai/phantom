@@ -1,0 +1,118 @@
+/**
+ * `phm node join` gh sign-in honesty: the bare join's sign-in probe always
+ * runs the gh login check, but only an 'ok' verdict advertises the gh lane —
+ * a 'missing' or 'unknown' verdict used to vanish into "no gh sign-ins
+ * detected", hiding that gh is installed but not logged in (the CLI the
+ * contributor flow itself needs for the PR path). The reply now carries
+ * `ghSignIn` for that skipped verdict and names `gh auth login` + rejoin as
+ * the fix, in both --json and text output. gh is the auth lane, not a
+ * provider, so the verdict reports once — under `ghSignIn` — and never also
+ * under `providerSignIn`, where it used to print the same login fix a second
+ * time on the same reply.
+ */
+import { describe, expect, it, vi } from 'vitest';
+import type { NodesState, NodesStore } from '../src/core/drive/nodes/index.js';
+import { emptyState } from '../src/core/drive/nodes/state.js';
+import { cmdNodeFleet } from '../src/cli/node-fleet.js';
+
+class MemoryStore implements NodesStore {
+  state = emptyState();
+  transaction<T>(fn: (state: NodesState) => T): T {
+    const draft = structuredClone(this.state);
+    const result = fn(draft);
+    this.state = draft;
+    return structuredClone(result);
+  }
+}
+
+function capture() {
+  const lines: string[] = [];
+  vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+  vi.spyOn(console, 'error').mockImplementation((line: unknown) => { lines.push(String(line)); });
+  return lines;
+}
+
+describe('standalone join gh sign-in', () => {
+  it('reports ghSignIn missing in --json and names the fix in text when gh is installed but not logged in', async () => {
+    const lines = capture();
+    try {
+      const store = new MemoryStore();
+      // Bare join, no provider sign-ins, gh probe says 'missing' — gh ran and
+      // reported no login, so it is installed but the lane stays unadvertised.
+      const code = await cmdNodeFleet('join', ['--node', 'laptop', '--owner', 'acme', '--json'],
+        { store, phmVersion: () => null, probeAuth: () => 'missing', providerStates: () => [], installedClis: () => [] });
+      expect(code).toBe(0);
+      const out = JSON.parse(lines.at(-1)!);
+      expect(out).toMatchObject({ command: 'join', ghSignIn: 'missing', autoCaps: [] });
+      expect(out['caps']).not.toContain('gh');
+      expect(out).not.toHaveProperty('ghAuth');
+      // gh is not a provider: the skipped verdict reports under ghSignIn
+      // only, never duplicated into the provider sign-in map.
+      expect(out).not.toHaveProperty('providerSignIn');
+
+      lines.length = 0;
+      const text = await cmdNodeFleet('join', ['--node', 'desktop', '--owner', 'acme'],
+        { store, phmVersion: () => null, probeAuth: () => 'missing', providerStates: () => [], installedClis: () => [] });
+      expect(text).toBe(0);
+      expect(lines.at(-1)!).toContain('gh is installed but reports no login');
+      expect(lines.at(-1)!).toContain('gh auth login');
+      expect(lines.at(-1)!).toContain('join again');
+      // One fact, one line: the same `gh auth login` fix must not print twice.
+      expect(lines.at(-1)!.match(/gh auth login/g)).toHaveLength(1);
+    } finally { vi.restoreAllMocks(); }
+  });
+
+  it('reports ghSignIn unknown when the gh login check itself could not complete', async () => {
+    const lines = capture();
+    try {
+      const store = new MemoryStore();
+      const code = await cmdNodeFleet('join', ['--node', 'laptop', '--owner', 'acme', '--json'],
+        { store, phmVersion: () => null, probeAuth: () => 'unknown', providerStates: () => [], installedClis: () => [] });
+      expect(code).toBe(0);
+      const out = JSON.parse(lines.at(-1)!);
+      expect(out).toMatchObject({ command: 'join', ghSignIn: 'unknown' });
+      expect(out['caps']).not.toContain('gh');
+      expect(out).not.toHaveProperty('providerSignIn');
+
+      lines.length = 0;
+      const text = await cmdNodeFleet('join', ['--node', 'desktop', '--owner', 'acme'],
+        { store, phmVersion: () => null, probeAuth: () => 'unknown', providerStates: () => [] });
+      expect(text).toBe(0);
+      expect(lines.at(-1)!).toContain('could not check its gh login');
+      expect(lines.at(-1)!).toContain('gh auth login');
+    } finally { vi.restoreAllMocks(); }
+  });
+
+  it('stays silent when gh sign-in is ok — the lane is advertised and ghAuth carries the verdict', async () => {
+    const lines = capture();
+    try {
+      const store = new MemoryStore();
+      const code = await cmdNodeFleet('join', ['--node', 'laptop', '--owner', 'acme', '--json'],
+        { store, phmVersion: () => null, probeAuth: () => 'ok', providerStates: () => [] });
+      expect(code).toBe(0);
+      const out = JSON.parse(lines.at(-1)!);
+      expect(out).toMatchObject({ command: 'join', ghAuth: 'ok', autoCaps: ['gh'] });
+      expect(out['caps']).toContain('gh');
+      expect(out).not.toHaveProperty('ghSignIn');
+    } finally { vi.restoreAllMocks(); }
+  });
+
+  it('never fires on an explicit --caps join — the lane probe does not run', async () => {
+    const lines = capture();
+    try {
+      const store = new MemoryStore();
+      // An explicit --caps is the complete manual advertisement: no sign-in
+      // probe runs, so there is no skipped gh verdict to report. probeAuth
+      // throws to prove it is never consulted for lane detection.
+      const code = await cmdNodeFleet('join', ['--node', 'laptop', '--owner', 'acme', '--caps', 'build', '--json'],
+        { store, phmVersion: () => null,
+          probeAuth: () => { throw new Error('the sign-in probe must not run'); },
+          providerStates: () => { throw new Error('the provider probe must not run'); } });
+      expect(code).toBe(0);
+      const out = JSON.parse(lines.at(-1)!);
+      expect(out).not.toHaveProperty('ghSignIn');
+      expect(out).not.toHaveProperty('ghAuth');
+      expect(out).not.toHaveProperty('autoCaps');
+    } finally { vi.restoreAllMocks(); }
+  });
+});

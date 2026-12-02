@@ -7,7 +7,7 @@ import { writePrivateFileAtomically } from '../util/private-file-write.js';
 
 export interface UsageReading { pct: number; at: string }
 export interface UsagePool { resetAt: string; readings: UsageReading[] }
-export interface FleetUsageConfig { usage: Record<string, UsagePool>; [key: string]: unknown }
+interface FleetUsageConfig { usage: Record<string, UsagePool>; [key: string]: unknown }
 const HOUR = 3_600_000;
 // Mason's Nov 5, 2026 no-reserve order: use the full subscription pool.
 export const USAGE_PACE_TARGET_PCT = 100;
@@ -55,9 +55,28 @@ export function usagePacing(pool: UsagePool, now = Date.now()) {
   };
 }
 
-export const fleetUsagePath = () => join(homedir(), '.ashlr', 'fleet.json');
+const fleetUsagePath = () => join(homedir(), '.ashlr', 'fleet.json');
 export function readFleetUsage(path = fleetUsagePath()): FleetUsageConfig {
-  const value = JSON.parse(readFileSync(path, 'utf8')) as FleetUsageConfig;
+  let text: string;
+  try {
+    text = readFileSync(path, 'utf8');
+  } catch (error) {
+    // The store is hand-configured (docs/FLEET-USAGE-PACING.md), so an absent
+    // file is an empty pool map — a first run has no pools, not a broken one.
+    // Every other read failure (permissions, a directory at the path) still
+    // throws, and a present-but-malformed file errors below rather than
+    // reading as empty.
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { usage: {} };
+    throw error;
+  }
+  let value: FleetUsageConfig;
+  try {
+    value = JSON.parse(text) as FleetUsageConfig;
+  } catch {
+    // A parse error's own message can embed a slice of the file; the operator
+    // needs the path and the format doc, not file contents echoed back.
+    throw new Error(`fleet.json at ${path} is not valid JSON — fix it by hand or recreate it (docs/FLEET-USAGE-PACING.md)`);
+  }
   if (!value || typeof value !== 'object' || !value.usage || typeof value.usage !== 'object' || Array.isArray(value.usage)) throw new Error('fleet.json must contain a usage pool map');
   for (const pool of Object.values(value.usage)) validate(pool);
   return value;
@@ -72,7 +91,7 @@ export function addFleetUsage(id: string, pct: number, at: string, path = fleetU
   if (!lock) throw new Error('Fleet usage store is busy or unavailable');
   try {
     const config = readFleetUsage(path);
-    if (!Object.hasOwn(config.usage, id)) throw new Error('Unknown usage pool');
+    if (!Object.hasOwn(config.usage, id)) throw new Error(`Unknown usage pool '${id}' — declare it under "usage" in ${path} first (docs/FLEET-USAGE-PACING.md)`);
     const pool = config.usage[id];
     if (timestamp(at) >= timestamp(pool.resetAt)) throw new Error('Update the pool resetAt before recording a new window');
     if (pool.readings.some(r => timestamp(r.at) >= timestamp(at))) throw new Error('Readings must have strictly increasing timestamps');

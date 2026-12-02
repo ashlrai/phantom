@@ -22,6 +22,7 @@ import {
   type ReadObserveOptions,
 } from '../observe/read.js';
 import type { UsageSensorReport } from '../usage/sensor-reading.js';
+import type { LaneHistory } from '../usage/resource-live/types.js';
 import type { AgentRoster } from '../fleet/agent-roster.js';
 import { writeWorldExport } from './export.js';
 import { loadGrowthFacts } from '../growth/read.js';
@@ -91,7 +92,7 @@ async function writeDisk(model: CachedWorld): Promise<void> {
 }
 
 async function readQueue(): Promise<{ ready: number; claimed: number } | null> {
-  const path = join(homedir(), '.ashlr-runs', 'queue', 'queue.v1.json');
+  const path = join(process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs'), 'queue', 'queue.v1.json');
   try {
     const stat = await lstat(path);
     if (stat.isSymbolicLink() || !stat.isFile() || stat.size > MAX_BYTES) return null;
@@ -218,6 +219,8 @@ export async function buildWorldModel(options: WorldReadOptions = {}): Promise<C
     nowMs,
     sensors: isSensorReport(sensors) ? sensors : null,
     sensorRows: isSensorReport(sensors) ? sensors.lanes : [],
+    laneHistory: sensors && typeof sensors === 'object' && 'history' in sensors
+      ? sensors.history as Record<string, LaneHistory> : undefined,
     roster: isRoster(roster) ? roster : null,
     claims,
     claimStore: readClaimStore(nowMs),

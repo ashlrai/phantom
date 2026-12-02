@@ -11,11 +11,30 @@ either name.
 
 ## 1. Working on this repository
 
-`ashlr router rank --tier frontier --routes routes.json --slots codex-cmp=2 --json`
+**Step 0 for every queued job.** Before reading anything else, run
+`phm bets check --from-prompt <prompt-file> --gate --json`. It is offline, calls no model and
+is read-only. Exit 0 means new: go ahead. Exit 2 means partial: build only the `suggestedDelta`.
+Exit 3 means exists: stop and finish with a short note naming the matches. Exit 1 means the
+check itself failed (unreadable file or no task found): say so and continue normally.
+The JSON carries `schema: "bets.check.v1"`, the verdict and `exitCode`.
+
+**Out of work?** Run `phm bets propose --lane <lane> --count <n> --json` to get your own next jobs.
+It reads this checkout's backlog (TODO and FIXME comments, open roadmap items, skipped tests, commands
+no docs page names), drops anything `bets check` says already exists, and ranks the rest: user-facing
+first, smallest size next. Each row has an `id`, `repo`, `size`, `goal` and an `Acceptance:` line
+(`schema: "bets.propose.v1"`). It is read-only and never writes a queue file.
+
+`ashlr router rank --tier frontier --routes routes.json --slots codex-personal=2 --json`
 returns `{schema: "fleet.lane-rank.v1", tier, lanes}` ordered by nearest budget reset.
 `routes.json` maps pool names to existing `routeBackend` decisions, e.g.
-`{"codex-cmp":{"backend":"codex","tier":"frontier","reason":"prior route"}}`.
+`{"codex-personal":{"backend":"codex","tier":"frontier","reason":"prior route"}}`.
 Supply currently free slots; missing routes, slots or usable budgets exclude a lane.
+For the capacity-only `local-omlx` lane, ranking reports the smaller of the
+dispatcher slot count and the observed remaining capacity rounded down to
+whole jobs. The lane is omitted when fewer than one whole slot is available.
+Each observed budget bucket must be at most two hours old. A manual reading
+with a declared reset can qualify until that reset. Spill forecasts still
+require a reading from the last two hours.
 This reads the pool-budget ledger without writes or reservations. Decisions remain
 advisory: the dispatcher must recheck policy, account admission and capacity.
 The command consumes route evidence because invoking the legacy router can publish usage.
@@ -23,20 +42,21 @@ The command consumes route evidence because invoking the legacy router can publi
 | Need | Command |
 | --- | --- |
 | Node version | `>=22.15.0` (`package.json` `engines`) |
-| Install dependencies in a trusted local worktree | `npm run install:worktree` (pnpm 10.28.2; shared same-volume store; see [setup](../CONTRIBUTING.md#shared-installs-for-trusted-local-worktrees)) |
-| Install dependencies in CI or for release packaging | `npm ci` |
+| Install dependencies in a single clone, in CI or for release packaging | `npm ci` |
+| Install dependencies in several trusted local worktrees sharing one store | `npm run install:worktree` (pnpm 10.28.2; same volume; see [setup](../CONTRIBUTING.md#shared-installs-for-trusted-local-worktrees)) |
 | Build `dist/` (CLI, assets, web console, build identity) | `npm run build` |
+| Build web console UI bundle only (`dist/core/web/public/next/`, used by `npm run dev -- verse`) | `npm run build:web` |
 | Run the CLI from source, no build | `npm run dev -- <command>` or `npx tsx src/cli/index.ts <command>` |
 | Run the built CLI | `node bin/ashlr <command>` (shim that imports `dist/cli/index.js`) |
 | Install the source build on `PATH` | `./install.sh` (builds, symlinks `bin/ashlr` into `~/.local/bin`) |
-| Worker pre-PR static checks | `node scripts/verify-changed.mjs` once in the foreground; replaces worker runs of full typecheck and lint |
-| Type check (backend + web) | `npm run typecheck` |
+| Worker pre-PR static checks | `node scripts/verify-changed.mjs` once in the foreground; replaces worker runs of full typecheck and lint, runs the docs link check when the diff touches markdown or deletes files, the quarantine-ledger check when test files or `queue/quarantine.tsv` change, and a syntax check of each changed file by type (Python, shell, Perl, shebang scripts, JSON, XML, Rust, Swift, YAML, TOML, CSS, Vitest snapshots, patch diffs, embedded payloads in HTML files, and scripts in the independently-owned `src/raycast/` and `examples/universe-site/` trees), plus the `contrib/` and `scripts/` program type checks when their inputs change (both run under `tsx`/node and no `tsconfig` project covers them) and file-scoped `tsc` checks of changed `.ts` files under `test/`, `examples/` (outside `examples/universe-site/`) and `benchmarks/`; reference in [verify-changed.md](verify-changed.md) |
+| Type check (backend + web + desktop) | `npm run typecheck` |
 | Fast type check via the native compiler (same projects as `typecheck`) | `npm run typecheck:fast` |
 | Lint (ESLint + real-I/O lane + Phantom console sync-I/O guards) | `npm run lint` |
 | Backend tests | `npm test` (all), `npx vitest run test/<file>.test.ts` (focused) |
 | Fast unit lane with per-file timing | `npm run test:fast` (report: `.ashlr-gate/test-fast-durations.json`) |
 | Backend tests with isolated homes and a runtime cap | `npm run test:ci -- <files>` |
-| Web console tests | `npm run test:web` |
+| Web console and desktop component tests | `npm run test:web` |
 | Safety invariant suites | `npm run test:invariants` |
 | Documentation links and anchors (offline) | `npm run check:docs` |
 | Duplicate test names across `test/` (describe path + title) | `node scripts/check-test-names.mjs` |
@@ -44,35 +64,55 @@ The command consumes route evidence because invoking the legacy router can publi
 | Full gate: complete backend and web suites | `npm run gate:full` |
 | Release-readiness subset | `npm run check:release` |
 
+`npm run dev` prints npm's own `> pkg dev` banner on stdout before the CLI
+runs, so a `--json` command piped to a parser fails on the banner. For
+machine-readable output from a source checkout use
+`npx tsx src/cli/index.ts <command>` or `npm run --silent dev -- <command>`;
+both emit the CLI's stdout alone.
+
 `npm run gate` writes to `.ashlr-gate/` and `dist/`. It selects tests through
-the import graph, so a test that reads a changed file as text is not selected;
-name it explicitly or use `gate:full`. Neither replaces hosted CI or the
+the import graph plus a grep for test files that read a changed path as text,
+so docs, configs and data files get their readers too; `gate:full` remains the
+backstop for readers neither finds. Neither replaces hosted CI or the
 [release guide](RELEASING.md).
 
-**Hosted CI.** A pull request or merge-queue commit runs only the fast gate:
-the secret-shape scan, lane classification, and quick typecheck with
-CODEOWNERS and Tier-1 import-closure drift checks, including docs-only changes,
-all on Ubuntu. `Merge Gate` is the one
-required check and fails unless exactly that selection ran and every full lane
-was skipped. No pull request or merge-queue commit may occupy a macOS or
-Windows runner: the `ci` Ubuntu/Windows matrix, the Mac exhaustive lanes
+**Hosted CI.** A pull request or merge-queue commit, docs-only changes
+included, runs only fast Ubuntu jobs. `Merge Gate` is the one required check.
+It passes only when `Secret-shape scan`, `Secret scan (diff)`,
+`Classify PR site lane`, `Check generated files` and `Fast gate (typecheck + affected tests)` succeed
+and every full lane was skipped. `Quick typecheck` and
+`Check authority drift (hermetic)` (CODEOWNERS and Tier-1 import-closure
+drift) also run but are advisory. Auto-tag and the release gate require
+`Check authority drift (hermetic)` green on the exact commit; fix drift in
+the same pull request. A direct push to master takes the same gate
+without the fast gate. No pull request, merge-queue commit or direct `master`
+push may occupy a macOS or Windows runner: the `ci` Ubuntu/Windows matrix, the
+Mac exhaustive lanes
 (`Mac exhaustive (N/4)`, `Mac exhaustive (isolated)`), the shared-macOS and
-native-broker lanes, and the Windows service authority run only in the daily
-scheduled run on master, on manual dispatch (optionally sliced by `mac_shard`),
-or on the reusable release call — where the caller's push event still defers
-the macOS and Windows-service legs to the daily run while the `ci` matrix,
-including its Windows portability legs, stays the release's native gate
-(`.github/workflows/ci.yml`).
+native-broker lanes, and the Windows service authority run only in the
+scheduled run on master (every six hours), on manual dispatch (optionally
+sliced by `mac_shard`), or on the reusable release call — where the caller's
+push event still defers the macOS and Windows-service legs to the scheduled
+run while the `ci` matrix, including its Windows portability legs, stays the
+release's native gate (`.github/workflows/ci.yml`). The tests the fast gate
+selects are listed in
+[Contribute with an agent](CONTRIBUTE-WITH-AN-AGENT.md#which-tests-the-fast-gate-runs).
 
 **Fast test timing.** `npm run test:fast` runs the unit project with the existing isolated-home watchdog. It records Vitest file elapsed times in milliseconds and flags files over 20 seconds with a suggested split. The budget is advisory; test failures still fail the command. Pass Vitest filters after `--` for a focused run. Each run replaces the local report, so focused runs only contain selected files.
 
-**Tests.** Backend suites live in `test/` and are named after the milestone or
-release that introduced them: `test/m<N>.<topic>.test.ts`, invariant suites
-`test/h<N>.*.test.ts`, and `test/<topic>-<release>.test.ts`. Web tests sit next
+**Tests.** Backend suites live in `test/`. Most are named by topic,
+`test/<topic>.test.ts`, often with a request or release suffix
+(`test/authority-codeowners-310b.test.ts`). Older suites carry the milestone
+that introduced them (`test/m<N>.<topic>.test.ts`), and safety-invariant suites
+are `test/h<N>.*.test.ts`. Web tests sit next
 to their components as `src/web-ui/**/*.test.{ts,tsx}`. Tests that do real I/O
 must be listed in `test/config/realio-lane-membership.mjs` (`npm run lint`
 checks this). Every test runs with an isolated `HOME` (`test/setup/home.ts`),
 and writes under the real `~/.ashlr` fail the test.
+
+**Router outcomes.** `phm router outcomes --json` includes recorded merge and
+revert state alongside CI first-pass results, review findings, cost and wall
+time. See the [CLI reference](CLI-REFERENCE.md) for the command's filters.
 
 **Layout.** `src/cli/` holds thin argv dispatchers, one file per command group;
 `src/core/` holds the logic; `src/web-ui/` the React console; `desktop/` the
@@ -143,27 +183,32 @@ An accepted PR creates one deterministic follow-up asking for the next bounded,
 evidence-supported improvement. Replay is idempotent, even after completion;
 conflicting SHA/time metadata for the same PR is refused.
 
-### Outcome learning
+After independently verifying a PR is conflicted on its base branch, the
+bridge pipes a JSON object to `phm fleet queue conflicted --json` on stdin,
+with exactly these fields:
 
-`phm fleet outcomes --events <log> --json` reads a dispatch event log and
-prints, for each resource, model, job type, and repo, the merge rate, time to
-merge, usage, and breakage rate. It also lists improvement jobs for recurring
-failures. `phm fleet outcomes route` adds the next assignment and a
-plain-language reason. The same types are exported from
-`src/core/routing/outcome-learning.ts` for the desktop app. There is no
-routing setting to tune: the log is the memory. Critical jobs are never held
-for an exhausted resource, and allowance that resets soon is still spent when
-that resource can finish the job.
+```json
+{
+  "v": 1,
+  "state": "CONFLICTING",
+  "prUrl": "https://github.com/ashlrai/phantom/pull/42",
+  "headSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "baseRef": "master",
+  "observedAt": "2026-01-02T00:00:00.000Z"
+}
+```
 
-### Selector
-
-`phm select --json` ranks candidates in `~/.ashlr-runs/selector/candidates.jsonl`
-by value x leverage / (time + usage), using the outcome log for what a candidate
-leaves out. It prints the top five as `READY` lines, appends them with their
-predicted value to `~/.ashlr-runs/selector/picks.jsonl`, and never funds an id
-twice. `--dry-run` writes nothing. `phm select schedule --write` installs the
-hourly launchd agent on the Mac. See
-[the selector contract](contracts/CONTRACT-SELECTOR.md).
+An accepted observation creates one deterministic recut job keyed by
+`(prUrl, headSha)`: re-read the source PR, preserve the intended change,
+rebuild it on the current base branch, run the required checks and affected
+tests, and open exactly one replacement PR through the protected merge path —
+the recut task forbids force pushes, admin bypass and protection/rule edits.
+Replay is idempotent per head: a repeated observation duplicates, a moved
+head supersedes the queued recut for the old one, a stale observation is
+obsolete, and a head that moves back revives its receipt only when the
+observation postdates every other one on record. A recorded merge for the PR
+supersedes every queued recut and blocks new ones. As with merges, this is an
+envelope for verified bridge metadata, not evidence by itself.
 
 `phm fleet queue ask --json` reads one `ask.v1` record on stdin —
 `{schema:"ask.v1",id,tier,pool,priority,repos,task}` — and prints its fanout
@@ -174,13 +219,70 @@ whole. The projection is deterministic, so replayed asks dedupe by job id at
 the queue store, and it mutates nothing: no receipts, queue file or audit log
 are written. `task` stays untrusted prompt data on each emitted job.
 
+### Outcome learning
+
+`phm fleet outcomes --events <log> --json` reads a dispatch event log plus the
+jobs ledger (`metrics/jobs.jsonl`, bounded tail; `--ledger <file>` overrides)
+and prints, for each resource, model, job type, and repo, the merge rate, time
+to merge, usage, and breakage rate. It also lists improvement jobs for
+recurring failures. `phm fleet outcomes route` adds the next assignment and a
+plain-language reason. The same types are exported from
+`src/core/routing/outcome-learning.ts` for the desktop app. There is no
+routing setting to tune: the logs are the memory. Critical jobs are never held
+for an exhausted resource, and allowance that resets soon is still spent when
+that resource can finish the job. In the jobs ledger, `launch` rows open an
+attempt and the reconciler's `MERGED`/`CLOSED` rows close it; a
+`launch_failed`/`launch_terminal` row closes the still-open attempt as an
+unmerged one, so a dead launch the dispatcher requeues and retries counts as
+its own failed attempt rather than disappearing into the relaunch. A `finish`
+row recording `empty: true` — the diff check found nothing publishable —
+closes the attempt the same way and charges the row's recorded `tokens_total`,
+so empty runs count as failed attempts with their real spend instead of
+waiting out the censor horizon; `empty` absent, `false` or `null` stays open
+for the reconciler. The cell names the cause behind both: `launchDeaths`
+counts dead-launch closes and `emptyFailures` counts only infra-class empty
+finishes (`empty_class: 'error'`, or `exit_code`/`pool_error` re-deriving it
+on rows that predate the field — `no_diff` no-ops and `unknown` capture gaps
+never count), and recurring counts feed the `launch-death` and
+`empty-failure` improvement patterns alongside the blunt low-merge one. Batch
+sessions count per member: a `batch_claim` row is the member's dispatch
+record and the session's `launch` row (under its `RQ-BATCH-*` id) opens one
+attempt per member; a requeue-word `task_outcome` or a session-id
+`launch_failed`/`launch_terminal` closes the member attempts it recorded.
+Positive revert evidence (`reverted:true`, a parseable `reverted_at` stamp,
+or a `revert`/`reverted` event or state name — the vocabulary slot-yield and
+the reward feed share) discounts a merge that did not hold: the attempt
+counts as a failure and the cell reports it under `reverted`, never under
+`merges` or `goodMerges`, while a merge recorded after the newest revert
+stays a fresh held merge. A second source covers reverts only git history
+proves: both callers resolve the standing `owner/repo#n` keys recorded in
+`$ASHLR_HOME/improve/revert-outcomes.jsonl` (`phm fleet reverts --record`),
+and a `MERGED` verdict whose own unambiguous PR claim names one resolves
+`reverted` the same way — so a merge the jobs ledger never marked as
+reverted still counts against the cell instead of inflating its merge rate.
+
+### Selector
+
+`phm select --json` ranks candidates in `~/.ashlr-runs/selector/candidates.jsonl`
+by value x leverage / (time + usage), using outcome learning over the dispatch
+log and `metrics/jobs.jsonl` for what a candidate leaves out (`--events` and
+`--ledger` override the sources). It prints the top five as `READY` lines, appends them with their
+predicted value to `~/.ashlr-runs/selector/picks.jsonl`, and never funds an id
+twice. `--dry-run` writes nothing. `phm select schedule --write` installs the
+hourly launchd agent on the Mac. See
+[the selector contract](contracts/CONTRACT-SELECTOR.md).
 `phm fleet queue read --json` returns `{v:1,jobs:[{jobId,repo,prompt}]}`.
 The bridge passes `prompt` only as untrusted model input, never as shell,
 command arguments, configuration, an execution path, or authority. It must
 not copy prompts into `fleet.json` or logs. This command is a snapshot, not a
 worker lease: the existing supervisor must serialize assignment/claim work
 before dispatch. When work finishes, the trusted supervisor acknowledges it
-with `phm fleet queue complete <job-id> --json`.
+with `phm fleet queue complete <job-id> --json`. `phm fleet queue stats --json`
+returns a `{v:1,...}` document measuring queue health over the receipt log:
+outstanding/done/superseded totals and per-kind breakdown (merge follow-ups
+vs conflict recuts), oldest and mean outstanding queue age, mean/max
+event-to-completion latency, mean/max queue residence, and a `latencyUnknown`
+count for receipts written before timing metadata existed.
 
 `router-queue.md` holds JSON data in Markdown job sections. Operators can edit
 task strings; identities, repositories and SHAs must still match durable
@@ -221,7 +323,8 @@ phm verse             # console at http://127.0.0.1:7777/verse/
   A missing Locus or local model is a warning, not a failure. The MCP fix lines
   name `phm mcp install claude` and `phm mcp ecosystem --write`.
 - `phm init [--wire] [--yes] [--json]` is idempotent onboarding. It writes the
-  config, creates `~/.ashlr/genome`, symlinks `ashlr` into `~/.local/bin`, and
+  config, creates `~/.ashlr/genome`, symlinks `phm` and `ashlr` into
+  `~/.local/bin`, and
   with `--wire` registers the MCP gateway in detected editors. `phm init --help`
   prints help and writes nothing. With `--json`, the `ready` field matches the
   exit code. A new `config.json` carries only generic defaults (one tidy keeper,
@@ -297,13 +400,13 @@ never contacts providers.
 ### Local message bus mailbox
 
 `phm bus send|inbox|ack` manages durable local mailboxes. It does not dispatch
-remote work, execute agents or grant authority. `phm bus thread|task` remains
+remote work, execute agents or grant authority. `phm bus thread|task|board` remains
 the separate shared task board (`phm fleet bus ...`). Addresses are routing
 labels accessible to processes running as the same OS user, not authenticated
 principals.
 
 ```sh
-phm bus send --from codex-cmp --to fleet --id task-1 --body '{"task":"review"}' --priority P1 --ttl 60000 --json
+phm bus send --from codex-personal --to fleet --id task-1 --body '{"task":"review"}' --priority P1 --ttl 60000 --json
 phm bus inbox --to fleet --limit 100 --json
 phm bus ack task-1 --to fleet --json
 ```
@@ -316,6 +419,36 @@ unexpired envelopes in priority and acceptance order, with remaining TTL and
 `hasMore` for a truncated result. Reading never acknowledges. Ack checks the
 recipient and is idempotent; unknown IDs refuse.
 
+`phm bus inbox` takes the same read filters every other bus read shares, all
+ANDed: `--from`/`--exclude-from` keep or drop mail one sender label wrote
+(each resolved through the agent identity registry, so a registered identity's
+handle, `agent:` address, id and aliases all match, with exact-label matching
+when the ref resolves to nothing or the registry is unreadable), `--priority`
+keeps one P0..P3 band, `--job` keeps envelopes whose body cites that job,
+`--channel` keeps mail addressed to `group:<name>:*`, `--topic` keeps only
+mail whose `to` is a well-formed `group:<room>:<topic>` address carrying
+that exact topic component (the shared `groupAddressTopicOf` match every
+other bus read's `--topic` applies, composing with `--channel` into one room
+AND one topic), `--since`/`--before` bound the store acceptance time as one
+`[since, before)` window, `--contains`
+keeps envelopes whose scrubbed one-line summary carries the needle, and
+`--in-reply-to`/`--thread` keep bodies citing that envelope id or carrying
+that conversation label. `--kind` keeps only mail whose body carries that
+protocol-v1 kind — task, result, review, status or question — the same
+`protocolOf` kind match `comms bus read --kind` and the shared bus page
+filter apply, so a body with no protocol object never matches and a value
+outside the vocabulary is invalid. `--result` keeps only `work.result` bodies
+reporting that outcome — the same `WORK_RESULT_OUTCOMES` vocabulary the
+work feed's `--result` filter validates. `hasMore` reports truncation of
+the filtered set. `--matched` adds `matched`, the true pending total across
+the whole filtered set — the same count `agents bus inbox --matched` and
+`channel read --matched` report, so a truncated page still answers how much
+mail waits without paging through it. `--frame <cli>` prints the same
+pending page as one bounded block under the BEGIN/END UNTRUSTED AGENT BUS
+MESSAGES markers every other bus read's `--frame` uses — the raw `from`/`to`
+labels stay unauthenticated routing data — and `--json` adds the block as a
+`framed` field beside the page.
+
 State lives under `$ASHLR_HOME/bus-mailbox`, default `~/.ashlr/bus-mailbox`,
 separate from the task board's `$ASHLR_HOME/bus`. Reads create nothing; corrupt,
 unsafe or concurrently changing stores refuse rather than reporting an empty
@@ -326,6 +459,9 @@ traffic needs a new private `ASHLR_HOME`. No history is automatically deleted.
 Credential-shaped payloads refuse; use Phantom Secrets `phm_<name>` references.
 `--json` emits one object on stdout, including errors. Exit codes are 0 success,
 1 operational refusal and 2 bad usage. `phm bus send --help` performs no work.
+Pending (unacked, unexpired) mail also lists in `phm comms inbox` under the
+`mailbox` source — a read-only projection across every recipient label; the
+mailbox stays the store of record and `phm bus ack` still clears each row.
 
 ### Owner Assist
 
@@ -404,7 +540,7 @@ Runtime state uses several roots. The paths below are relative to
 | `logs/` | supervised local-runtime stdout and stderr |
 | `daemon.launchd.out.log`, `daemon.launchd.err.log` (macOS), `daemon.systemd.log` (Linux) | daemon service output |
 | `fleet/mirrors/` | the fleet's own mirror clones (`phm mirror`) |
-| `bus/` | shared task board state (`phm bus thread|task`, `phm fleet bus`) |
+| `bus/` | shared task board state (`phm bus thread|task|board`, `phm fleet bus`) |
 | `bus-mailbox/` | durable local message mailboxes (`phm bus send|inbox|ack`) |
 | `fleet/bus-inbox/` | cursor-based Agent Bus (`phm comms bus`, HTTP and fleet MCP) |
 
@@ -436,8 +572,44 @@ Check each command's root options before comparing evidence from different proce
 | `phm automations ...` | Turn triggers (labels, red CI, schedules, webhooks) into fleet tasks |
 | `phm website status\|auto\|pause\|off` | Inspect or pause automatic phm.dev publication |
 | `phm top [--once] [--json]` | Read-only per-account pool capacity and reset-pressure snapshot; always includes codex-personal. JSON schemaVersion is 1; missing telemetry stays unknown. Local subscription readings are engine-wide, with no account attribution. |
-| `phm resources [--json]`, `phm usage`, `phm usage sensors --json` | Per-backend capacity and usage, read-only. `phm usage sensors --json` prints each lane's reading, age and stale status (`usage.sensors.v1`). A reading at or after `staleAfter` is unknown and its headroom is null. `phm usage sensors --refresh --json` pulls the Devin official daily ACU API and official Codex, Claude and Grok status output. It does not read `~/.codex` or print secret values. |
+| `phm resources [--json]`, `phm usage [--json]`, `phm usage sensors --json` | Per-backend capacity and usage, read-only. `phm usage --json` preserves engine totals and adds `spend`, the desktop Resources snapshot described below. `phm usage sensors --json` prints each lane's reading, age and stale status (`usage.sensors.v1`). A reading at or after `staleAfter` is unknown and its headroom is null. `phm usage sensors --refresh --json` pulls the Devin official daily ACU API and official Codex, Claude and Grok status output. It does not read `~/.codex` or print secret values. |
 | `phm audit [N] [--json]` | Tail the append-only audit trail |
+
+### Desktop pool usage
+
+Resources → Spend down shows used share, reset time, burn per hour and projected
+unused capacity for each pool, with `on pace`, `behind`, `exhausted` or `unknown`.
+`phm spend` prints the same answer in a terminal: one sentence naming the pool
+that will waste the most, then one line per pool. `phm spend --json` and
+`GET /api/usage/spend` return the snapshot (`schema: "usage.spend.v1"`, `v: 1`,
+`asOf`, `headline`, `pools`); `phm usage --json` carries it in `spend`.
+Each row keeps `pool`, `unit`, `usedPercent`, `resetAt`, `hoursLeft`, `burnPerHour`,
+`projectedUnusedPercent`, `projectedUnusedUsd` and the existing `verdict` keys, and
+adds `status`: `on-pace`, `behind`, `exhausted` or `unknown`. Behind pools come
+first, largest projected waste on top. An unknown value is `null`, never zero.
+Percent burn means percentage points per hour; gifts use USD per hour and expiry.
+Missing, stale or malformed status reads produce nulls, displayed as unknown.
+The seven core pools remain visible, including the Claude API gift and local;
+other recorded pools remain supported. Local has no inferred quota or reset.
+
+### Pool runway
+
+Spend down asks whether usage will go unused. Runway also asks whether a pool
+runs dry before reset. `phm pool runway` prints one sentence, then one line per
+pool: used, burn per hour, hours to empty, hours to reset, a state and plain
+advice. The states are:
+
+- `starve`: the pool empties before reset and then sits idle for `idleHours`.
+- `spend`: the pool resets with at least 2% unused.
+- `pace`: the pool is on track.
+- `unknown`: a reading or burn rate is missing. Runway never guesses one.
+
+`phm pool runway --json` and `GET /api/usage/runway` return `pool.runway.v1`.
+The Usage view shows the same data as a Runway strip, with STARVE in red. The
+advisory route ranking (`phm route decide`) reads `burnPerHour` from
+`queue/route-capacity.json`. It sends work below frontier tier to a starving
+pool only when that job kind merges at least 0.3 PRs per launch over the last
+24 hours, as reported by `phm jobs yield`. Such work prefers `spend` pools.
 
 ### Metrics levers
 
@@ -466,7 +638,11 @@ Use the reasons to investigate before changing routing or templates.
 one versioned intent to the operator-provisioned `~/.ashlr/router-queue/actions.jsonl`;
 it does not apply the action. Targets are confined to that queue or
 `~/.ashlr/vision/leader/`, without symlink components. Audit failures fail the
-command; no executor consumes these intents automatically.
+command; no executor consumes these intents automatically. The improvement
+discovery pass does read the journal: recurring proposals — one verb at three
+intents across two UTC days, or five intents across three days spanning verbs —
+become backlog items, since repeated intervention proposals are evidence the
+autonomous machinery needed help it could not provide.
 
 ### Drive routine offload
 
@@ -787,6 +963,7 @@ use [LOCAL-FLEET.md](LOCAL-FLEET.md), `phm models` and `phm local-runtime status
 | `phm resources profile prepare` refuses the executable | The error names the failed check. Install symlinks are refused by design: pass the real path the error prints. The file must be a regular, executable file that is not group- or world-writable, and the profile's parent must be an existing owned mode-0700 directory |
 | `daemon status` reports a state issue | `phm daemon recover-state --dry-run --expected-sha256 <sha256>`, then `--execute --plan-id <uuid> --plan-sha256 <sha256> --authorize <plan-sha256>` to quarantine; resolve the quarantine with `phm daemon resolve-state --dry-run --quarantine-plan-id <uuid> --quarantine-receipt-sha256 <sha256>` (see `phm daemon <sub> --help`) |
 | Daemon claims running but is not | `phm daemon doctor`, then `phm daemon doctor --clear-stale` |
+| Is the fleet on track (merges per day, PR open-to-merge time, launches that merge, default branches green, releases, pools)? | `phm goals` (plain words, behind first) or `phm goals --json` (`fleet.goal-scorecard.v3`: top-level `endState` (one sentence) and per goal `id`, `title`, `why`, `metric`, `unit`, `target`, `current` (null is unknown, never 0), `trend` (up, down, flat or unknown), `updated_at`, `source`, plus `next` (the linked next step, null when none), 24 h and 7 d points and status text such as `unknown: <reason>`); the desktop and phone Goals views show the same cards |
 | Goals stuck in progress with no proposal | `phm goals recover-stale --dry-run` |
 | Leftover sandbox worktrees | `phm sandbox list`, `phm sandbox gc` |
 | Agent worktrees using too much disk | `phm disk` (read-only: each folder's size and lifecycle state, and the bytes safe to reclaim; `phm disk --json` for agents) |
@@ -805,15 +982,15 @@ For more failure modes and their recovery, see
 `phm budget get --json` reads the owner spend budget (`spend.budget.v1`) from the account home. A provider the owner has not named is 0 USD for the month. A stored amount above 0 stays 0 until a Security pin-chain or owner signature root exists in the repo; a ledger note or operator approval does not count. Lowering or zeroing an entry revokes older files. A missing or corrupt file stays 0. `phm budget set --provider claude-api --period month --usd 0 --json` is the explicit owner change from an interactive terminal and appends one audit line. Agent processes and non-TTY calls are refused, and the MCP tool `phantom_spend_budget` can only read. The committed config stays at 0, so pay-per-use lanes stay closed. `phm budget show --json` returns `{ "budgets": ... }`; fleet status includes the
 same `budgets` projection. Its schema is `fleet.budgets.v1`. It is an advisory
 observation ledger, with no dispatch or spending authority. Pools are
-`codex-cmp`, `codex-personal`, `devin`, `claude`, `grok-build`, `local-omlx`, and
+`codex-personal`, `devin`, `claude`, `grok-build`, `local-omlx`, and
 `grok-ultra`. Claude remains `held`; local oMLX reports capacity only.
 
 ```sh
-phm budget add codex-cmp --bucket weeklyPct --remaining 0 --reset-at 2026-11-01T12:00:00Z --json
-phm budget add codex-cmp --bucket credits --remaining 42 --json
+phm budget add codex-personal --bucket weeklyPct --remaining 0 --reset-at 2026-11-01T12:00:00Z --json
+phm budget add codex-personal --bucket credits --remaining 42 --json
 phm budget add devin --bucket acus --remaining 12.5 --json
 phm budget add local-omlx --bucket capacity --remaining 2 --json
-phm budget add codex-cmp --source log --input ./quota.log --json
+phm budget add codex-personal --source log --input ./quota.log --json
 phm budget show --json
 ```
 
@@ -842,7 +1019,9 @@ imports cannot overwrite each other's batches. Unreadable or malformed records
 make the snapshot `unavailable`, with unknown balances. Bucket projections
 include remaining amount, source, timestamp, reset, last-two and trailing-12-hour
 burn per hour, and projected exhaustion. Rates use observations in the current
-uninterrupted window; refills and resets break the series. The 12-hour rate uses
+uninterrupted window. Refills, resets, and transitions between automatic and
+manual readings break the series for both burn estimates and final-hour usage.
+The 12-hour rate uses
 the earliest available reading within that interval, so it can cover less than
 12 hours. Projection uses the last-two rate from the observation timestamp and
 is unknown if exhaustion would occur after reset. Capacity has no burn estimate.
@@ -883,15 +1062,17 @@ readers, no provider calls, no secrets.
 
 Inputs are the existing readers' artifacts. From the router queue directory
 (`~/.ashlr-runs/queue` by default, `--queue-dir` overrides for fixtures):
-`ready.tsv` (queue depth; LAND rows with timestamps count toward merges/hour),
+`ready.tsv` (queue depth; LAND rows with timestamps count toward merges/hour; lane-open rows carrying no lane hint count as `unhinted` in `sources.queue`, never guessed onto a lane),
 `queue.v1.json` (authoritative live jobs plus the job→pool map), `jobs.jsonl`
 (merge outcomes and transitions in the trailing hour), and `usage-readings.log`.
 The merge rate counts a GitHub PR once across repeated observations and jobs;
 legacy transitions without a PR URL deduplicate by job, including LAND rows in
 `ready.tsv`. Rows with neither identifier remain separate observations. Event
 timestamps must include a timezone; the trailing window includes both endpoints
-and uses the event timestamp, not reconciliation time. The bounded ledger is
-read in full because backfilled events need not be ordered by event time. Credit
+and uses the event timestamp, not reconciliation time. An explicit merge time
+after the report time cannot override another receipt or supply its lane.
+The bounded ledger is read in full because backfilled events can arrive out of
+event-time order. Credit
 comes from the pool-budget ledger; a queue-local `budgets/` directory or the
 usage journal fill pools the ledger has not observed.
 
@@ -915,6 +1096,136 @@ excluding pinned checkouts and symlink targets. It does not delete files or
 measure shared repository objects. A bounded or failed scan reports an unknown
 total; reported logical bytes are not a promise of physical disk space freed.
 
+`phm home` answers one question: is the fleet healthy and moving? It prints a
+headline (healthy, stalled when no PR merged in 60 minutes, red main, or unknown),
+merged PRs, median time to merge, main per repo, running jobs per lane, the
+resource most at risk of going unused (with its used percent and burn per
+hour, the reading behind the projection), the last 5 work-log items and unread
+Leader replies (these need `--leader-seen <time>`), and `needsYou`: the open asks
+with the one-word answers each takes. `phm home --json` prints schema `home.v1`
+(the `schema` field is the version): each field is `{state:"ok",value}` or
+`{state:"unknown",reason}`. It is read-only. The desktop app's Home shows this
+summary. The phone's first screen shows exactly four things, top to bottom: one
+line of fleet health from this summary (merges in the last hour, lanes running,
+main green or red), approvals as one-tap buttons (`phm approvals`), a message
+box that posts to the fleet inbox, and what shipped in the last 24 hours
+(`phm shipped --since 1d`).
+
+`phm today` is the phone's Today screen in a terminal: one sentence (PRs merged
+in the last hour, jobs running, the empty pool and when it is back, questions
+waiting), jobs running per lane, the empty pools with their return time, and
+the open asks with the answers each takes (reply with `phm asks answer`, or
+tap on the phone, which uses the same verified route). `phm today --json`
+prints schema `today.v1` and is exactly what the screen shows; a source that
+cannot be read is `null` with a reason in `unknown`, never zero.
+
+`phm mobile check` renders every registered desktop view 390 px wide in the web
+UI's test renderer and reports, per view, content wider than the screen, tap
+targets under 44 px and text under 12 px, worst view first.
+`phm mobile check --json` prints schema `mobile.check.v1` with a `version`
+field. It needs a source checkout; anywhere else, and for any size no stylesheet
+rule states, it says unknown. It exits 1 on measured failures and 3 when a size
+is unknown or the views could not be rendered.
+
+`phm asks` lists what only Mason can do: a password, a 2FA code, a device
+approval or a payment. Each row has a short id, the kind, its age and one plain
+line. `phm asks answer <id> yes|no|done` records the answer once, with its
+source and time, on the existing needs-you ledger and bus; a repeat changes
+nothing. Agents raise one with `phm asks add <kind> "<request>"` and never put
+the secret itself in the request. Any other kind is refused: the fleet decides
+this itself. From Telegram, Mason replies `yes 3f2a` (or `no`, `done`) in his
+own private chat. `--json` prints schemas `asks.v1` and `asks.answer.v1`.
+
+Nobody has to remember to raise the two common asks. `phm asks sync
+[--dry-run] [--json]` (`asks.sync.v1`) reads the resource ledger and raises one
+ask per pool that is blocked on a one-time sign-in (a `password` ask, answered
+`done` or `later`) or whose credit ends unused with its lane set to zero (a
+`payment` ask, `yes` or `no`). Each expires at the pool's reset or expiry. It
+keeps one open ask per pool, so a re-run adds nothing, and it closes the ask when
+the pool clears. A ledger it cannot read is reported as unknown and nothing is
+raised or closed. It never signs in and never spends. The self-tick runs it once
+per tick (the `asksSync` field of the planner-tick report).
+
+The fleet self-tick is a dry run unless told otherwise: pass `--apply`, or set
+`PHM_SELF_TICK_APPLY=1` for a run with no terminal (a host timer); a person at a
+terminal still needs `--apply`. Every run, dry or applied, writes
+`queue/self-tick-last.json` (`fleet.self-tick-record.v1`: start and finish times,
+mode, the autofill, gaps and reap hooks, failed steps with their errors) and
+appends one line to `queue/self-tick.jsonl` (newest 500 kept). A hook that did not
+run reads "skipped" with its reason, never 0. Its `--status` flag reads it.
+
+Two kinds carry more than a word. A `usage` ask (`phm asks add usage "<question>"
+--subject grok-ultra --unblocks "<what it frees>"`) takes a percent: `phm asks
+answer <id> 40` stores a usage reading with `source: mason` and its own time in
+the append-only `asks-ledger.jsonl` beside NEEDS-MASON.md, and a reply like
+"forty" is refused with a plain hint and records nothing. `phm asks usage
+[<pool>] --json` (`asks.usage.v1`) hands the newest reading and its age to the
+usage reader and spend guard, which keep their own freshness limit. An
+`approval` ask takes yes or no and stores an approval record only: no spending
+and no billing call. Every answer appends one `asks.ledger.v1` line (kind,
+subject, reply, channel, source, time) after its `needs_mason.resolved` event.
+The open asks show first on the phone home and in the desktop Leader chat, one
+tap per allowed reply.
+
+`phm approvals` puts every decision only Mason can make first: those asks plus
+an agent's own questions with their own options. An agent raises one with
+`phm approvals ask --question "<one line>" --options "use it,not now"` and may
+add `--expires <iso>` and `--by <name>`. It gets a number, and an identical
+open question is reused. Each row shows the number, the question, the options,
+who asked, the age and the expiry. `phm approvals answer <number> <option>`
+records the option once, with who answered, the channel and the time, on the
+same needs-you ledger and bus; a repeat changes nothing. Only Mason can answer:
+the CLI refuses agent processes (the same local-human check as
+`phm team approve`), Telegram accepts only his own private chat, and the
+desktop and phone need the unlock. From Telegram, `yes 3` answers approval 3,
+and a bare `use it` answers when exactly one open approval offers it; when
+several do, the reply asks which one. An expired approval cannot be answered.
+An answer only records the decision: nothing is paid or sent. The desktop and
+phone Home screens show an Approvals card with one big button per option.
+`--json` prints `approvals.v1`, with the list in `asks`
+(`approvals.asks.v1`); answers print `approvals.answer.v1`.
+
+`phm throughput` shows what the fleet produced, hour by hour: jobs launched, PRs
+published, PRs merged, empty jobs and the median time from publish to merge. It
+prints JSON (schema `throughput.v1`) with `as_of`, a plain `headline` such as
+"38 merged in the last 6 hours, median 2m 50s", `totals`, one entry in `buckets`
+per hour and `groups` by lane. `--hours N` sets the window (1 to 168, default 24),
+`--by repo`, `--by tier` or `--by model` changes the grouping and `--text` prints plain lines.
+A job belongs to the model its launch row names; work whose job record names no
+model is the `unknown` group, never spread over the others.
+It reads `~/.ashlr-runs/metrics/jobs.jsonl` and the main-guardian status, and
+changes nothing. Each PR counts once. A value that was not measured is `null`
+(or "unknown"), never zero; lines that are not JSON are skipped and counted in
+`malformed_lines`. Exit 1 means the metrics file could not be read. The desktop
+Throughput pane shows the same report (`GET /api/verse/fleet/runs/throughput`)
+for 6 hours, 24 hours or 7 days, with launched, published and merged drawn as one flow.
+The Models pane reads it with `by=model` for the work line on each model's card.
+
+`phm fleet launches --json` answers the question that comes before throughput: how
+many jobs the fleet starts per hour and which lanes those starts go to. It prints
+starts per hour, the longest stretch with no start, starts and merged PRs per start
+by lane, and wasted starts (starts on a lane with 10 or more starts in the last 24
+hours that merged under 0.1 per start). It also prints a short list of changes in plain
+words, such as "zai took 21 of 60 starts in 24 h and merged 0; send its rows to
+claude (9% used, 48 h left)". Plan use and reset come from
+`~/.ashlr-runs/queue/resources.json`; without it they read as unknown. `--hours N`
+sets the window (1 to 168, default 24). The desktop Fleet view's "Job starts" card
+shows the same report (`GET /api/verse/fleet/runs/launches`).
+
+`phm metrics` shows how well the self-improving loop is running, in one glance:
+PRs merged per hour over the last 1, 6 and 24 hours, the median time from publish
+to merge, the empty rate, each lane's jobs, merged PRs, empty rate and merge
+rate, merge rate by tier, and spend-down per pool (used, hours to reset,
+projected unused, waste risk). `--hours N` (1 to 168, default 24) sets the period
+for merge time and empty rate; `--json` prints schema `metrics.glance.v1` with
+`version: 1`. Merge numbers come from `~/.ashlr-runs/metrics/jobs.jsonl`; lanes,
+tiers and pools come from `rollup_24h` and `budget.*.use_it_all` in
+`~/.ashlr-runs/queue/status.json`, and are unknown when the dispatcher has not
+ticked for two minutes. A missing or stale value is `null` (or "unknown"), never
+zero, and `sources` says which file was unreadable. It changes nothing. Exit 1
+only when neither file gives a reading. The desktop Metrics pane shows the same
+report (the `glance` field of `GET /api/verse/fleet/runs/metrics`).
+
 `phm fleet repo-rate --json` reads merged PR outcomes from
 `~/.ashlr-runs/metrics/jobs.jsonl` for the last six hours. It reports each repo's
 merge count, median time to merge in seconds, and newest merge time. Each PR
@@ -927,6 +1238,134 @@ target or the ledger could not be read. No work is launched or changed.
 against the newest timestamp in the last 3000 lines of the jobs ledger. Plain
 output shows one line per repository with its count and PR URLs; JSON returns
 the typed `fleet.slow-prs.v1` report. This command only reads the local ledger.
+
+`phm fleet outside-outcomes [--days <n>] [--author <login>] [--agent <product|unattributed>] [--json]` reports outcome metrics for
+merged PRs that are not fleet work (community-scale RSI evidence): on the
+repos running fleet jobs touch plus the workspace checkout, it lists
+recently-merged PRs whose head is not `codex-bridge/*` and whose author is not
+the fleet App, joins each `owner/name#N` against the standing revert ledger
+(`improve/revert-outcomes.jsonl`), and rolls up per-author and per-agent
+merged counts split by revert verdict — `reverted`, `kept` (a 'no'
+standing verdict) and `unknown` (the ledger could not support a verdict,
+never counted as kept; `reverted + kept + unknown === prs`). `--author`
+keeps only one gh login's PRs (case-insensitive; ghost-author rows carry
+no login and never match) and drops other rows before the per-PR evidence
+reads; `--agent` keeps only PRs whose recorded attribution is that product
+— `Claude Code`, `local model` and `local-model` resolve through the same
+aliases the `Agent used:` line uses — or `unattributed` for rows with no
+recorded agent, applied after attribution so declared-agent fills still
+match. Both narrow the rows and every rollup, and `--json` echoes them
+under `filter`. `agent` is
+recorded attribution — the
+head branch's first path segment against known agent branch namespaces
+(`devin/…`, `cursor/…`, `claude/…`, `copilot/…`, …) or a known agent-bot
+author login first, and when neither convention matches, the PR body's
+own `Agent used:` declaration (the template's optional line, read
+through the same bounded per-PR `gh pr view` pass that fetches the
+check rollup — bodies stay out of the light `pr list` read) matched
+against a curated product table; nothing recorded matched stays null
+(an honest unknown, never a guess), and
+`model` is always null since gh records none. Each PR row also carries the
+merge's own evidence — `createdAt` (the PR's open timestamp, so open→merge
+latency is computable) and `reviews` (gh's `latestReviews` count plus its
+computed `reviewDecision`, the same fields the cloud tracker reads for
+fleet outcomes; `null` when gh returned no parseable review fields, and a
+real zero-reviewer list stays a real "merged unreviewed" signal) and `ci`
+(the check-rollup verdict — `success`/`failure`/`pending`/`none`, the same
+vocabulary the cloud tracker reports — read per surviving outside PR
+through a bounded `gh pr view --json statusCheckRollup` pass capped at 120
+reads per run; `null` when gh returned no parseable rollup, an honest
+unknown distinct from a real empty-rollup `none`) and `diff` (gh's
+recorded merge size — `additions`, `deletions` and `changedFiles`,
+frozen at merge; `null` when gh returned no parseable triple, an honest
+unknown distinct from a real empty diff). An
+unreadable revert ledger
+marks every verdict `unknown`, never "not reverted"; a missing `gh` reports
+`sourceState: 'missing'`. Read-only — `gh pr list`, bounded `gh pr view`
+and the local ledger
+only; see
+[core/fleet/outside-pr-outcomes.ts](../src/core/fleet/outside-pr-outcomes.ts).
+The cloud scheduler's hourly improve tick also journals each read into
+`metrics/outside-pr-outcomes.jsonl` (`fleet.outside-pr-outcome.v1` /
+`fleet.outside-pr-closed.v1` / `fleet.outside-pr-scan.v1` rows via
+[core/fleet/outside-outcome-sync.ts](../src/core/fleet/outside-outcome-sync.ts);
+the sync re-journals a PR only when its recorded evidence — verdict, open
+timestamp, review evidence, CI verdict or merge-size triple — changes,
+so steady state costs one scan row
+per pass),
+and `phm improve discover` folds repos whose outside merges keep carrying
+standing revert verdicts into self-targeted backlog items — see
+[core/improve/outside-pr-backlog.ts](../src/core/improve/outside-pr-backlog.ts).
+The same journal is also folded per recorded agent attribution, so an
+agent product whose outside merges recurently revert across repos — too
+spread out for any single repo cell to reach the bar — becomes a
+fleet-repo backlog item; see
+[core/improve/outside-pr-agent-backlog.ts](../src/core/improve/outside-pr-agent-backlog.ts).
+Each row's `ci` field — the bounded per-PR check-rollup verdict — is
+folded per repository too, so outside merges that keep landing without a
+completed green check verdict (failed checks, checks still incomplete, or
+an empty rollup) become self-targeted backlog items; see
+[core/improve/outside-pr-ci-backlog.ts](../src/core/improve/outside-pr-ci-backlog.ts).
+Each row's `reviews` field — gh's `latestReviews` count plus its computed
+`reviewDecision` — is folded per repository as well, so outside merges
+that keep landing with an empty `latestReviews` array (zero recorded
+reviewers, a real "merged unreviewed" signal distinct from a null record's
+missing evidence) become self-targeted backlog items; see
+[core/improve/outside-pr-review-backlog.ts](../src/core/improve/outside-pr-review-backlog.ts).
+The same journal is also folded per attributed agent on its positive
+verdict, so an agent product whose outside merges keep landing clean —
+no standing revert, a `success` check-rollup verdict and at least one
+recorded reviewer — becomes a fleet-repo study item asking which
+conventions its held merges share that contributor guidance does not
+yet name; dependency-automation slugs are excluded as non-study
+subjects. See
+[core/improve/outside-pr-held-backlog.ts](../src/core/improve/outside-pr-held-backlog.ts).
+Each row's `diff` field — gh's recorded merge size (`additions`,
+`deletions` and `changedFiles` frozen at merge) — is folded per
+repository as well, so outside merges that keep landing oversized (a
+changed-lines or changed-files bound either leg can reach) become
+self-targeted backlog items once they recur and are at least half of
+the repo's diff-evidenced merges — the share bar a raw adverse count
+does not need, since a large diff is a pattern only when outside merges
+are routinely oversized; see
+[core/improve/outside-pr-diff-backlog.ts](../src/core/improve/outside-pr-diff-backlog.ts).
+The same sync also runs the sibling closures read
+(`listOutsidePrClosures` in
+[core/fleet/outside-pr-outcomes.ts](../src/core/fleet/outside-pr-outcomes.ts) —
+`gh pr list --state closed`, windowed on `closedAt`) and journals each
+outside PR closed WITHOUT merging as a `fleet.outside-pr-closed.v1` row:
+the outcome the merged scan cannot see, since a contribution that never
+landed leaves no merge, no revert and no fleet-ledger row. gh records
+no who-or-why on a close, so the rows are honest "closed without
+merging" evidence — author-withdrawn, duplicate, superseded and
+maintainer-closed all read the same — and carry the same open/close
+timestamps, review evidence, bounded CI verdict, diff-size triple and
+recorded agent attribution as
+the merged rows (no `mergedAt`, no `reverted`). The closures pass is
+best-effort beside the merged rows: a failed or `missing` closures read
+appends nothing and never costs merged evidence, and an unchanged
+evidence tuple appends nothing so steady state still costs one scan
+row. `phm improve discover` folds repos whose outside PRs keep being
+closed unmerged — at least three inside the window, with closures
+superseded by a same-key merge dropped first — into self-targeted
+backlog items quoting the landed merges as the denominator; see
+[core/improve/outside-pr-closed-backlog.ts](../src/core/improve/outside-pr-closed-backlog.ts).
+The scan receipts themselves — the sync's own per-pass coverage report
+(`sourceState`, the standing revert ledger's read state, and per-repo
+read health) — are folded one level up as well, since the sibling
+feeds only quote the newest receipt inside prompts for cells that
+already cleared their bars: `phm improve discover` emits fleet-repo
+items when coverage keeps degrading across the retained receipts
+(repo discovery or a per-repo `gh pr list` read degraded, or the
+revert ledger reads `unreadable` so every verdict is forced
+`unknown`), when a repo's merged-list reads keep hitting gh's result
+cap, and when the newest receipt ages past the staleness bound — a
+stalled or silent sync writes no receipt at all, so a dead evidence
+plane would otherwise look identical to a healthy one with no outside
+merges. The stale item honors the same deliberate-silence gates the
+scheduler applies (self-improvement disabled or an unattended hold
+means expected silence, not a stall). See
+[core/improve/outside-pr-scan-backlog.ts](../src/core/improve/outside-pr-scan-backlog.ts).
 
 `phm fleet pr-hygiene [--repo <owner/name>] [--stale-days <n>] [--limit <n>] [--json]`
 audits one repo's open PRs and emits the `fleet.pr-hygiene.v1` triage report
@@ -980,3 +1419,28 @@ projects that average forward from the observation time and is compared with
 reset. Zero burn has no exhaustion date; missing observation duration gives
 unknown burn. Expired reset windows and invalid or duplicate evidence degrade
 the metrics slice. Projections are observations and grant no spending authority.
+
+## Gap jobs: drop format and proof
+
+`phm jobs gaps --propose` writes one file per gap into the drop queue the host ingest sweeps. The writer (`src/core/fleet/drop-job-writer.ts`) and the ingest patterns are tested against each other in `test/drop-job-ingest-contract.test.ts` and `test/gap-landing.test.ts`.
+
+| Part | Expected |
+| --- | --- |
+| Drop dir | `<runs dir>/leader/drop/claude/` (the only dir swept for RQ-PHX jobs) |
+| File name | `RQ-PHX-<id>.md`, id is 3 to 40 of A-Z and 0-9 (gap ids are `GAP` plus 10 hex digits, upper case) |
+| Line 1 | `#job repo=<repo> lane=<lane> tier=<tier>`, repo one of the known repos, gap jobs use `lane=claude` (`codex-personal` when the gap names a gh command) and `tier=work` |
+| Size and body | At most 8000 bytes; a body naming `.github/`, `/.codex`, `auth.json` or `CODEOWNERS` is refused |
+| After ingest | File moves to `queue/prompts/`; a row lands in `leader/drop/ingested.tsv`; a launch leaves `<runs dir>/RQ-PHX-<id>.prompt` |
+| Proposer record | `<runs dir>/metrics/gap-proposed.jsonl`, one line per queued gap; a gap proposed in the last 24 h is not proposed again |
+
+`phm doctor supply` prints `Self-supply today: 3 proposed, 2 ingested, 1 launched` (last 24 h; JSON field `selfSupplyToday`). Proposed comes from the record, ingested from gap rows in `ingested.tsv`, launched from the `.prompt` files of those rows. A file that is missing or unreadable reads `unknown` for that count.
+
+## Daily checks
+- `phm metrics loop` (where the loop waits)
+- `phm map replay --since 6h` (what happened while you were away)
+- `phm asks sync` (the few things only Mason can answer)
+- `phm pools --text` (one line per pool: used, hours to reset, and whether it will leave usage unused)
+
+Reading `phm pools`: a `wasteRisk` of `high` means that pool will leave included usage unused, so queue more work for it. `unknown` means there is no current reading. It is never zero and never spare capacity.
+
+After a pool resets, its row shows as refilled but waiting for its first reading: `wasteRisk` is `unknown` with the reason `no reading for the new window`. This is expected. Nobody needs to read it by hand; the next automatic reading fills it in, so do not add a manual `phm budget add` reading.

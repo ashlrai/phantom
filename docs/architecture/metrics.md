@@ -28,7 +28,11 @@ health.
 Append-only JSONL at `$ASHLR_HOME/metrics/events.jsonl` (0600). Invalid event
 kinds, unknown payload fields, credential-shaped values and nonfinite or
 negative usage counts are refused before writing. Reads validate saved records
-and ignore corrupt lines; logs larger than 64 MiB require rotation before reading. JSONL keeps
+and ignore corrupt lines; `recordEvent` self-compacts the journal on append —
+once it passes 32 MiB it is rewritten keeping the newest complete lines within
+16 MiB — so rows written through it stay under the 64 MiB read bound, while a
+file grown past that bound by a foreign writer still requires rotation before
+reading. JSONL keeps
 Phase 1 dependency-free; Phase 2 adds a DuckDB/SQLite projection with the same
 columns. Every event carries attribution:
 
@@ -43,6 +47,7 @@ columns. Every event carries attribution:
 | `session.ended` | `outcome` (success/failure/abandoned), `wallMs` |
 | `usage` | `inputTokens, outputTokens, cachedTokens?, costUsd?, wallMs?` |
 | `tool.called` | `tool, ok, ms?` |
+| `decision` | `choice` (one of the caller's options, or `unknown`), `options` (how many), `confidence` 0..1, `ms`, `attempts`; written by `decide` / `phm decide`, never the question or context |
 | `pr.opened / pr.merged / pr.reverted` | `pr: {repo, number, additions, deletions, files, areas[], userFacing, risk, ciPassedFirstTry, reviewFindings, followUpFixes, coverageDelta, deployedToProduction}` |
 | `pr.rated` | `pr, rater: human/llm-judge, rating 1..5, rubric?` |
 

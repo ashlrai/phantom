@@ -30,8 +30,13 @@ phm fleet config restart-required [--json]
 
 ## Mutable keys
 
-`hard_cap`, `lanes.<lane>.target|floor|ceiling|hard_cap`,
+`hard_cap`, `autofill.off` (1 stops self-tick autofill; see QUEUE.md), `empty_stop.off` (1 stops the hourly empty-family stop in self-tick), `lanes.<lane>.target|floor|ceiling|hard_cap`,
 `compact.lanes.raise_freeze_below_gb`, `compact.lanes.halve_below_gb`.
+`mason.digest.off` (1 stops the hourly owner digest in self-tick).
+The `order-notices` step posts at most once an hour, only when news changes. Run
+`phm fleet mason-digest [--since 1h] [--post] [--json]` or `phm mason digest` for a manual digest;
+without `--post` it only prints the report. Posting records a local owner-thread
+notice at most once an hour and never invokes a channel transport.
 Anything else is refused. Lane `target`/`floor`/`ceiling` writes are checked
 for coherence against the effective sibling values.
 
@@ -68,4 +73,8 @@ Change these by editing the source file as the owner and restarting.
 `value`, `by`, `at`, `reason`. Each change also appends one JSON line to
 `queue/live-config-audit.jsonl` (`schema fleet.config.audit.v1`):
 `{v, at, op, key, from, to, by, reason}`. Read both with
-`phm fleet config audit --json`.
+`phm fleet config audit --json`. `phm improve discover` folds the journal
+too: a mutable key rewritten at the recurring bars inside the 7-day window,
+or audit rows whose keys sit outside the current mutable vocabulary, becomes
+a priority-3 backlog item for the fleet repository — actor and reason text is
+counted or ignored, never emitted.

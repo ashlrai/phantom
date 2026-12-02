@@ -163,6 +163,22 @@ describe('M379 private-storage assurance', () => {
     expect(calls[0]!.maxBuffer).toBe(4 * 1024);
   });
 
+  it('accepts an Administrators-owned item only in inspect-owned mode (elevated tokens)', () => {
+    const calls: PrivateStorageInvocation[] = [];
+    assurePrivateStoragePath('C:\\tmp\\private', 'directory', 'inspect-owned', {
+      platform: 'win32', systemRoot: 'C:\\Windows', anchorPath: 'C:\\tmp',
+      runner: successfulRunner(calls),
+    });
+    const script = Buffer.from(calls[0]!.args.at(-1)!, 'base64').toString('utf16le');
+    // Elevated CI/admin tokens create ~/.ashlr owned by BUILTIN\Administrators.
+    expect(script).toContain(
+      "($request.mode -eq 'inspect-owned' -and $itemOwner -eq $administrators.Value)");
+    expect(script).toContain("-not $ownerOk) { Finish $false 'wrong-owner' }");
+    // The exact-DACL readback still demands the current user as owner.
+    expect(script).toMatch(
+      /GetOwner\(\[System\.Security\.Principal\.SecurityIdentifier\]\)\.Value -ne \$current\.Value\) \{ Finish \$false 'wrong-owner' \}/);
+  });
+
   it('fails closed on process errors, status failures, malformed output, and nonce substitution', () => {
     const base = {
       platform: 'win32' as const, systemRoot: 'C:\\Windows', anchorPath: 'C:\\tmp',

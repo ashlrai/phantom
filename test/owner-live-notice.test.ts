@@ -138,6 +138,23 @@ describe('owner-live notice planning', () => {
     expect(report.skipped.find(row => row.channel === 'telegram')?.reason).toBe('already-replied');
   });
 
+  it('an outbound fanout without a delivery receipt is unknown history, not proof or failure', async () => {
+    const { options } = fixture();
+    await inbound(options, 'imessage', 'fake-imsg-inbound1');
+    const thread = messages(options);
+    const phantom: OwnerThreadMessage = {
+      ...thread[0]!, seq: 2, id: 'fake-phantom-0002', idempotencyKey: 'local-notice-0001',
+      channel: 'imessage', senderId: 'leader', direction: 'outbound',
+      at: new Date(NOW).toISOString(), text: 'a local-only notice', fanout: undefined,
+    };
+    expect(planOwnerLiveNotices([...thread, phantom], adapters(options))).toEqual([
+      { channel: 'imessage', replyTo: 'fake-imsg-inbound1', idempotencyKey: 'leader-live-imessage' },
+    ]);
+    const delivered: OwnerThreadMessage = { ...phantom, fanout: ['imessage'] };
+    expect(planOwnerLiveNotices([...thread, delivered], adapters(options))).toEqual([]);
+    expect(planOwnerLiveNotices([...thread, delivered], adapters(options), { [delivered.id]: { imessage: { state: 'delivered' } } })).toEqual([]);
+  });
+
   it('plans nothing on a channel whose adapter is disabled', async () => {
     const { options } = fixture();
     await inbound(options, 'telegram', 'fake-tg-inbound-01');
@@ -199,7 +216,7 @@ describe('owner-live notice sending', () => {
     const report = await sendOwnerLiveNotices(options, { apply: true });
     expect(report.planned).toEqual(['telegram']);
     expect(report.sent).toEqual([]);
-    expect(report.failed).toEqual([{ channel: 'telegram', reason: 'refused' }]);
+    expect(report.failed).toMatchObject([{ channel: 'telegram', reason: 'disabled' }]);
   });
 
   it('KILL halts every plan and no transport is ever called', async () => {

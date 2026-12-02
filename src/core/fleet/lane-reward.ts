@@ -2,18 +2,23 @@
  * lane-reward.ts — per-lane one-ask reward rollup over a host metrics jobs
  * ledger (`~/.ashlr-runs/metrics/jobs.jsonl` by default). Every job folds
  * into one attempt scored by {@link inspectOneAskReward} at uniform weight 1.
+ * The ledger is append-only, so the read covers its newest bounded tail —
+ * the same window every other jobs-ledger reader uses — never the stale head.
  * Observation only: never writes, never routes, never releases merge credit.
  */
-import { open } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { loadProposal } from '../inbox/store.js';
+import { LEDGER_URL_KEYS } from '../metrics/loop.js';
+import { readLedgerTail } from '../router/outcomes.js';
 import type { Proposal } from '../types.js';
+import { prKeyOf } from './eval-report.js';
 import { inspectOneAskReward, type OneAskReward } from './one-ask-reward.js';
+import { isNodePoolLedgerRow, ledgerEventTs } from './jobs-ledger-dialect.js';
 
-export const LANE_REWARD_SCHEMA = 'fleet.lane-reward.v1' as const;
+const LANE_REWARD_SCHEMA = 'fleet.lane-reward.v1' as const;
 /** Uniform caller weight: every recorded attempt counts the same. */
-export const LANE_REWARD_WEIGHT = 1;
+const LANE_REWARD_WEIGHT = 1;
 
 const JOB_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{2,79}$/, LANE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const LAUNCH_EVENTS = new Set(['launch', 'launched', 'start', 'started']),
@@ -38,6 +43,8 @@ export interface LaneRewardLane {
 }
 export interface LaneRewardV1 {
   schema: typeof LANE_REWARD_SCHEMA; generatedAt: string; source: 'healthy' | 'missing' | 'degraded';
+  /** true when the ledger exceeded the bounded tail window; counts cover recent rows only. */
+  truncated: boolean;
   weight: number; attempts: number; scored: number; unscored: number;
   meanReward: number | null; lanes: LaneRewardLane[];
   /** Fleet-wide measured spend in ledger token units (across every lane). */
@@ -47,8 +54,10 @@ export interface LaneRewardV1 {
   /** Fleet-wide tokens ÷ verified results; null = unknown. */
   tokensPerVerifiedResult: number | null;
 }
+/** What a jobsText dep may return: raw ledger text, or text plus its tail-window flag. */
+export interface LaneRewardLedgerRead { text: string; truncated: boolean }
 export interface LaneRewardDeps {
-  jobsText(path: string): Promise<string | null>; // null = unreadable
+  jobsText(path: string): Promise<string | LaneRewardLedgerRead | null>; // null = unreadable
   proposal(id: string): Proposal | null; // trusted inbox lookup (loadProposal)
   score(input: Parameters<typeof inspectOneAskReward>[0]): OneAskReward; // the inspector
   nowMs(): number;
@@ -56,14 +65,8 @@ export interface LaneRewardDeps {
 
 export const defaultLaneRewardDeps: LaneRewardDeps = {
   async jobsText(path) {
-    try {
-      const file = await open(path, 'r');
-      try {
-        const buffer = Buffer.alloc(16 * 1024 * 1024);
-        const { bytesRead } = await file.read(buffer, 0, buffer.length, 0);
-        return buffer.subarray(0, bytesRead).toString('utf8');
-      } finally { await file.close(); }
-    } catch { return null; }
+    const tail = await readLedgerTail(path);
+    return tail.state === 'read' ? { text: tail.text, truncated: tail.truncated } : null;
   },
   proposal: loadProposal,
   score: inspectOneAskReward,
@@ -73,6 +76,8 @@ export const defaultLaneRewardDeps: LaneRewardDeps = {
 export interface LaneRewardAttempt {
   lane: string | null; tokens: number | null;
   published: boolean; outcome: 'merged' | 'closed' | null; outcomeTsMs: number;
+  /** Set when terminal receipts disagree at the latest recorded outcome time. */
+  outcomeDisputed?: true;
 }
 
 type Row = Record<string, unknown>;
@@ -86,18 +91,42 @@ const pickString = (row: Row, ...names: string[]): string | null => {
 const boundedId = (value: string | null, re: RegExp): string | null =>
   value !== null && re.test(value) ? value : null;
 const jobOf = (row: Row): string | null => boundedId(pickString(row, 'job', 'job_id', 'jobId', 'id'), JOB_ID);
-const laneOf = (row: Row): string | null => boundedId(pickString(row, 'lane', 'pool', 'arm'), LANE_ID);
-const urlOf = (row: Row): string | null => pickString(row, 'url', 'pr_url', 'prUrl', 'pr');
+const laneOf = (row: Row): string | null => {
+  for (const key of ['lane', 'pool', 'arm']) {
+    const lane = boundedId(pickString(row, key), LANE_ID);
+    if (lane !== null && lane.toLowerCase() !== 'unknown') return lane;
+  }
+  return null;
+};
+function prKeysOf(row: Row): Set<string> {
+  const keys = new Set<string>();
+  for (const field of LEDGER_URL_KEYS) {
+    const url = pickString(row, field);
+    if (url !== null) keys.add(prKeyOf(url)?.key ?? url);
+  }
+  return keys;
+}
 const eventOf = (row: Row): string => (pickString(row, 'event', 'type', 'kind') ?? '').toLowerCase();
-const phaseOf = (row: Row): string => (pickString(row, 'state', 'outcome', 'status') ?? '').toUpperCase();
+function phaseOf(row: Row, event: string): string {
+  let published = false;
+  for (const key of ['state', 'outcome', 'status', 'phase', 'result', 'conclusion']) {
+    const phase = pickString(row, key)?.toUpperCase();
+    if (phase === undefined) continue;
+    if (TERMINAL_PHASES.has(phase)) return phase;
+    published ||= phase === 'PUBLISHED';
+  }
+  const eventPhase = event.toUpperCase();
+  if (TERMINAL_PHASES.has(eventPhase)) return eventPhase;
+  return published ? 'PUBLISHED' : '';
+}
 const tokensOf = (row: Row): number | null => {
   const value = row['tokens_total'] ?? row['tokens'] ?? row['total_tokens'];
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && value <= 1_000_000_000 ? value : null;
 };
 
 /** Fold a jobs ledger into attempts; malformed lines are counted, never thrown. */
-export function foldLaneRewardAttempts(text: string): { attempts: Map<string, LaneRewardAttempt>; dropped: number } {
-  const rows: Row[] = [];
+export function foldLaneRewardAttempts(text: string, asOfMs = Infinity): { attempts: Map<string, LaneRewardAttempt>; dropped: number } {
+  const rows: { row: Row; job: string | null; event: string; phase: string; receiptAt: number | null; outcomeAt: number | null; prKeys: Set<string> }[] = [];
   let dropped = 0;
   for (const raw of text.split('\n')) {
     const line = raw.trim();
@@ -105,36 +134,77 @@ export function foldLaneRewardAttempts(text: string): { attempts: Map<string, La
     let row: Row | null;
     try { row = asRow(JSON.parse(line)); } catch { dropped++; continue; }
     if (!row) { dropped++; continue; }
-    rows.push(row);
+    const job = jobOf(row);
+    if (row.launched === false || job?.startsWith('RQ-BATCH-') || isNodePoolLedgerRow(row)) continue;
+    const event = eventOf(row);
+    const phase = phaseOf(row, event);
+    const receiptAt = ledgerEventTs(row, null);
+    const outcomeAt = TERMINAL_PHASES.has(phase) ? ledgerEventTs(row, phase) : null;
+    if ((receiptAt !== null && receiptAt > asOfMs) || (outcomeAt !== null && outcomeAt > asOfMs)) continue;
+    rows.push({ row, job, event, phase, receiptAt, outcomeAt, prKeys: prKeysOf(row) });
   }
-  // Publish rows bind a job to its PR url; outcome rows may carry only the url.
-  const jobByUrl = new Map<string, string>();
-  for (const row of rows) {
-    const job = jobOf(row), url = urlOf(row);
-    if (job && url) jobByUrl.set(url, job);
+  // URL-only rows can resolve only against a unique recorded job.
+  const jobByPr = new Map<string, string | null>();
+  for (const { prKeys, job } of rows) {
+    if (job === null) continue;
+    for (const prKey of prKeys) {
+      const previous = jobByPr.get(prKey);
+      if (previous === undefined) jobByPr.set(prKey, job);
+      else if (previous !== job) jobByPr.set(prKey, null);
+    }
   }
   const attempts = new Map<string, LaneRewardAttempt>();
-  for (const row of rows) {
-    const event = eventOf(row), phase = phaseOf(row);
+  const batchClaimLanes = new Map<string, string>();
+  const usageTimes = new Map<string, number>();
+  const datedOutcomes = new Set<string>();
+  for (const { row, job: explicitJob, event, phase, receiptAt, outcomeAt, prKeys } of rows) {
     const launch = LAUNCH_EVENTS.has(event), finish = FINISH_EVENTS.has(event);
-    if (!launch && !finish && !PUBLISH_EVENTS.has(event) && phase !== 'PUBLISHED' &&
+    const batchClaim = event === 'batch_claim';
+    if (!batchClaim && !launch && !finish && !PUBLISH_EVENTS.has(event) && phase !== 'PUBLISHED' &&
         !OUTCOME_EVENTS.has(event) && !TERMINAL_PHASES.has(phase)) continue;
-    const url = urlOf(row);
-    const job = jobOf(row) ?? (url !== null ? jobByUrl.get(url) ?? null : null);
+    const prKey = prKeys.size === 1 ? prKeys.values().next().value : undefined;
+    const job = explicitJob ?? (prKey === undefined ? null : jobByPr.get(prKey) ?? null);
     if (job === null) continue;
     const attempt = attempts.get(job) ??
       { lane: null, tokens: null, published: false, outcome: null, outcomeTsMs: -1 };
-    attempt.lane = laneOf(row) ?? attempt.lane;
-    if (finish) attempt.tokens = tokensOf(row) ?? attempt.tokens;
-    attempt.published ||= PUBLISH_EVENTS.has(event) || phase === 'PUBLISHED' || url !== null;
+    const lane = laneOf(row);
+    if (batchClaim) {
+      if (lane !== null) batchClaimLanes.set(job, lane);
+    } else {
+      attempt.lane = lane ?? attempt.lane;
+    }
+    if (finish) {
+      const tokens = tokensOf(row);
+      const previousAt = usageTimes.get(job);
+      if (tokens !== null) {
+        if (receiptAt !== null && (previousAt === undefined || receiptAt > previousAt)) {
+          usageTimes.set(job, receiptAt);
+          attempt.tokens = tokens;
+        } else if (previousAt === undefined) {
+          attempt.tokens = tokens;
+        } else if (receiptAt === previousAt && tokens !== attempt.tokens) {
+          attempt.tokens = null;
+        }
+      }
+    }
+    attempt.published ||= PUBLISH_EVENTS.has(event) || phase === 'PUBLISHED' || prKeys.size > 0;
     if (TERMINAL_PHASES.has(phase)) {
-      const tsMs = Date.parse(pickString(row, 'ts', 'timestamp', 'at', 'mergedAt', 'closedAt') ?? '') || 0;
-      if (tsMs >= attempt.outcomeTsMs) {
-        attempt.outcome = phase === 'MERGED' ? 'merged' : 'closed';
-        attempt.outcomeTsMs = tsMs;
+      const outcome = phase === 'MERGED' ? 'merged' : 'closed';
+      if (!datedOutcomes.has(job) || (outcomeAt !== null && outcomeAt > attempt.outcomeTsMs)) {
+        attempt.outcome = outcome;
+        attempt.outcomeTsMs = outcomeAt ?? 0;
+        delete attempt.outcomeDisputed;
+        if (outcomeAt !== null) datedOutcomes.add(job);
+      } else if (outcomeAt === attempt.outcomeTsMs && outcome !== attempt.outcome) {
+        attempt.outcome = null;
+        attempt.outcomeDisputed = true;
       }
     }
     attempts.set(job, attempt);
+  }
+  for (const [job, lane] of batchClaimLanes) {
+    const attempt = attempts.get(job);
+    if (attempt?.lane === null) attempt.lane = lane;
   }
   return { attempts, dropped };
 }
@@ -145,8 +215,11 @@ type ScoredAttempt =
 
 /** Score one folded attempt through the one-ask reward inspector. */
 function scoreAttempt(job: string, attempt: LaneRewardAttempt, deps: LaneRewardDeps): ScoredAttempt {
+  if (attempt.outcomeDisputed) return { scored: false, reason: 'disputed-outcome' };
   const merged = attempt.outcome === 'merged';
-  if (!merged && !attempt.published && attempt.outcome !== 'closed') return { scored: false, reason: 'unresolved' };
+  if (!merged && !attempt.published) {
+    return { scored: false, reason: attempt.outcome === 'closed' ? 'publication-unobserved' : 'unresolved' };
+  }
   const tokens = attempt.tokens;
   if (typeof tokens !== 'number' || !Number.isSafeInteger(tokens) || tokens <= 0)
     return { scored: false, reason: 'invalid-usage' };
@@ -168,22 +241,25 @@ export async function readLaneReward(opts: {
   deps?: Partial<LaneRewardDeps>;
 } = {}): Promise<LaneRewardV1> {
   const deps: LaneRewardDeps = { ...defaultLaneRewardDeps, ...opts.deps };
-  const nowMs = deps.nowMs();
-  // Pin one observation time across every attempt's window inspection.
-  const pinned: LaneRewardDeps = { ...deps, nowMs: () => nowMs };
   const path = resolve(
     opts.jobsPath?.startsWith('~/')
       ? join(homedir(), opts.jobsPath.slice(2))
       : opts.jobsPath ?? join(homedir(), '.ashlr-runs', 'metrics', 'jobs.jsonl'),
   );
-  const text = await deps.jobsText(path);
+  const raw = await deps.jobsText(path);
+  const ledger = raw === null ? null
+    : typeof raw === 'string' ? { text: raw, truncated: false } : raw;
+  const nowMs = deps.nowMs();
+  // Pin one observation time across every attempt's window inspection.
+  const pinned: LaneRewardDeps = { ...deps, nowMs: () => nowMs };
   const base: LaneRewardV1 = { schema: LANE_REWARD_SCHEMA,
     generatedAt: new Date(Number.isFinite(nowMs) ? nowMs : Date.now()).toISOString(), source: 'healthy',
+    truncated: ledger?.truncated ?? false,
     weight: LANE_REWARD_WEIGHT, attempts: 0, scored: 0, unscored: 0, meanReward: null, lanes: [],
     tokensMeasured: 0, verifiedResults: 0, tokensPerVerifiedResult: null };
-  if (text === null) return { ...base, source: 'missing' };
+  if (ledger === null) return { ...base, source: 'missing' };
 
-  const fold = foldLaneRewardAttempts(text);
+  const fold = foldLaneRewardAttempts(ledger.text, nowMs);
   const lanes = new Map<string, LaneRewardLane & { rewardSum: number }>();
   let rewardSum = 0;
   for (const [job, attempt] of fold.attempts) {

@@ -39,7 +39,6 @@
  *     nothing; they only read the Goal record + swarm/inbox state.
  */
 
-import { realpathSync } from 'node:fs';
 import { resolve } from 'node:path';
 import type {
   AdvanceOptions,
@@ -53,8 +52,6 @@ import type {
   SwarmRun,
 } from '../types.js';
 import { assertMayMutate } from '../sandbox/policy.js';
-import { runSwarm } from '../swarm/runner.js';
-import { loadSwarm } from '../swarm/store.js';
 import { loadProposal, listProposals } from '../inbox/store.js';
 import {
   claimGoalMilestoneIfCurrent,
@@ -63,28 +60,8 @@ import {
   resumeMilestone,
 } from './store.js';
 import { proposalCompletesGoalMilestone } from './completion.js';
-// M270: dynamic frontier trio reads the resolved registry so kimi joins when configured.
-import { engineTierOf } from '../run/sandboxed-engine.js';
-import { buildTaskBrief } from '../teams/context.js';
-
-// ---------------------------------------------------------------------------
-// HARD per-advance budget — a goal advance is ALWAYS bounded.
-// ---------------------------------------------------------------------------
-
-/** Default HARD ceiling for a single milestone advance. allowCloud defaults off. */
-const DEFAULT_ADVANCE_BUDGET: RunBudget = {
-  maxTokens: 200_000,
-  maxSteps: 40,
-  allowCloud: false,
-};
-
-function canonicalGoalCorrelationRepo(repo: string): string {
-  try {
-    return realpathSync.native(repo);
-  } catch {
-    return repo;
-  }
-}
+import { DEFAULT_GOAL_RUN_BUDGET, formatGoalError } from './open-goals.js';
+import { canonicalGoalCorrelationRepo } from './project-match.js';
 
 // ---------------------------------------------------------------------------
 // nextActionableMilestone — pure READ seam (no mutation, no swarm).
@@ -158,8 +135,8 @@ const M270_FRONTIER_CANDIDATES: readonly EngineId[] = ['claude', 'codex', 'kimi'
  * checks mergeAuthority config independently — an engine promoted here does NOT
  * gain merge authority.
  */
-function resolveFrontierTrio(cfg: AshlrConfig): EngineId[] {
-  return M270_FRONTIER_CANDIDATES.filter((e) => engineTierOf(e, cfg) === 'frontier');
+function resolveFrontierTrio(cfg: AshlrConfig, resolveEngineSpec: typeof import('../run/engine-registry.js').resolveEngineSpec): EngineId[] {
+  return M270_FRONTIER_CANDIDATES.filter((e) => resolveEngineSpec(e, cfg)?.tier === 'frontier');
 }
 
 /**
@@ -183,14 +160,15 @@ export function _m229ResetRoundRobin(): void {
  * so kimi/nim join the rotation when promoted to tier:'frontier' via config.
  * WORK-ASSIGNMENT only — merge authority is not changed by this function.
  */
-function resolveFrontierEngines(cfg: AshlrConfig): EngineId[] {
+async function resolveFrontierEngines(cfg: AshlrConfig): Promise<EngineId[]> {
   try {
     const allowed = new Set<string>(cfg.foundry?.allowedBackends ?? []);
     // M270: dynamic trio based on resolved engine registry tier.
     // engineInstalled is NOT called here because this function may run in contexts
     // where engines.js is not loaded; the caller guards on an empty result and
     // falls back to the swarm path.
-    return resolveFrontierTrio(cfg).filter((e) => allowed.has(e));
+    const { resolveEngineSpec } = await import('../run/engine-registry.js');
+    return resolveFrontierTrio(cfg, resolveEngineSpec).filter((e) => allowed.has(e));
   } catch {
     return [];
   }
@@ -271,7 +249,7 @@ async function runMilestoneFrontierEngine(
       noMemory: false,
     } as Parameters<typeof runGoal>[2]);
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
+    const msg = formatGoalError(err);
     if (isRateLimitOrServerError(msg)) {
       throw new FrontierRateLimitError(engine, `engine "${engine}" rate-limited: ${msg}`);
     }
@@ -521,7 +499,7 @@ export async function advanceGoal(
   }
 
   const budget: RunBudget = {
-    ...DEFAULT_ADVANCE_BUDGET,
+    ...DEFAULT_GOAL_RUN_BUDGET,
     ...(opts?.budget ?? {}),
     allowCloud: opts?.allowCloud ?? false,
   };
@@ -532,7 +510,7 @@ export async function advanceGoal(
   // load across providers (fixes NIM 429 rate-limit) while keeping all safety
   // invariants intact. Falls back to the builtin swarm if no frontier engines
   // are configured/available.
-  const frontierEngines = opts?.allowCloud ? resolveFrontierEngines(cfg) : [];
+  const frontierEngines = opts?.allowCloud ? await resolveFrontierEngines(cfg) : [];
   const useFrontier = frontierEngines.length > 0;
 
   // SANDBOXED + PROPOSAL-ONLY — these three flags are NON-NEGOTIABLE.
@@ -555,8 +533,9 @@ export async function advanceGoal(
       beforeIds = new Set();
     }
 
-    const milestoneGoal = `${goal.objective} — ${milestone.title}${buildTaskBrief({ repo, title: milestone.title, detail: goal.objective, cfg })}`;
     try {
+      const { buildTaskBrief } = await import('../teams/context.js');
+      const milestoneGoal = `${goal.objective} — ${milestone.title}${buildTaskBrief({ repo, title: milestone.title, detail: goal.objective, cfg })}`;
       run = await dispatchFrontierWithRotation(
         frontierEngines,
         milestoneGoal,
@@ -573,22 +552,12 @@ export async function advanceGoal(
     // Correlate the PENDING proposal filed by runEngineSandboxed.
     // origin:'agent' (not 'swarm') — use the pre-run snapshot diff.
     const proposalId = findProposalForFrontierRun(correlationRepo, beforeIds);
-
-    if (run.status === 'done' && proposalId) {
-      updateMilestoneStatus(goalId, milestone.id, 'proposed', {
-        swarmId: run.id,
-        proposalId,
-      });
-    } else {
-      updateMilestoneStatus(goalId, milestone.id, 'blocked', {
-        swarmId: run.id,
-        proposalId: proposalId ?? null,
-      });
-    }
+    recordMilestoneAdvanceOutcome(goalId, milestone, run.status === 'done', run.id, proposalId);
   } else {
     // BUILTIN-SWARM PATH (flag-off: no allowCloud, or no frontier engines configured).
     // Byte-identical to the pre-M229 behavior.
     try {
+      const { runSwarm } = await import('../swarm/runner.js');
       run = await runSwarm(
         {
           goal: `${goal.objective} — ${milestone.title}`,
@@ -620,22 +589,33 @@ export async function advanceGoal(
     // Correlate the PENDING proposal the swarm emitted (its ONLY sink). We do NOT
     // create it here — runSwarm's propose path did. We only READ to link the id.
     const proposalId = findProposalForSwarm(run.id, correlationRepo);
-
-    if ((run.status === 'done' || run.status === 'needs-approval') && proposalId) {
-      updateMilestoneStatus(goalId, milestone.id, 'proposed', {
-        swarmId: run.id,
-        proposalId,
-      });
-    } else {
-      // Failed / aborted / escalated, or no proposal produced => blocked for a human.
-      updateMilestoneStatus(goalId, milestone.id, 'blocked', {
-        swarmId: run.id,
-        proposalId: proposalId ?? null,
-      });
-    }
+    recordMilestoneAdvanceOutcome(
+      goalId,
+      milestone,
+      run.status === 'done' || run.status === 'needs-approval',
+      run.id,
+      proposalId,
+    );
   }
 
   return run;
+}
+
+function recordMilestoneAdvanceOutcome(
+  goalId: string,
+  milestone: Pick<Milestone, 'id'>,
+  succeeded: boolean,
+  swarmId: string,
+  proposalId: string | null,
+): void {
+  if (succeeded && proposalId) {
+    updateMilestoneStatus(goalId, milestone.id, 'proposed', { swarmId, proposalId });
+  } else {
+    updateMilestoneStatus(goalId, milestone.id, 'blocked', {
+      swarmId,
+      proposalId: proposalId ?? null,
+    });
+  }
 }
 
 /**
@@ -739,6 +719,13 @@ export interface AdvanceCycleResult {
   proposalsFiled: number;
 }
 
+function isGoalDone(goal: Goal | null): boolean {
+  if (!goal) return false;
+  if (goal.status === 'done') return true;
+  const progress = progressOf(goal);
+  return progress.fractionDone >= 1 && progress.total > 0;
+}
+
 /**
  * Advance a goal's next actionable milestone with bounded retry on 'blocked'.
  *
@@ -796,13 +783,9 @@ export async function advanceGoalCycle(
         updateMilestoneStatus(goalId, stuckInProgress.id, 'blocked', { swarmId: run.id });
       }
       // Do not retry on a correlation failure — return a clear non-stuck result.
-      const progress = progressOf(goal);
-      const goalDone =
-        goal.status === 'done' ||
-        (progress.fractionDone >= 1 && progress.total > 0);
       return {
         runs,
-        goalDone,
+        goalDone: isGoalDone(goal),
         milestoneDone: false,
         proposalsFiled,
       };
@@ -817,16 +800,9 @@ export async function advanceGoalCycle(
       advanced.status === 'skipped';
 
     if (milestoneDone) {
-      // A goal is done when: the store rolled it to 'done' (every non-skipped
-      // milestone is 'done'), OR progressOf reports fractionDone === 1 (all
-      // non-skipped milestones are in a done/proposed terminal state).
-      const progress = progressOf(goal);
-      const goalDone =
-        goal.status === 'done' ||
-        (progress.fractionDone >= 1 && progress.total > 0);
       return {
         runs,
-        goalDone,
+        goalDone: isGoalDone(goal),
         milestoneDone: true,
         proposalsFiled,
       };
@@ -843,19 +819,10 @@ export async function advanceGoalCycle(
   }
 
   // Exhausted retries — report what we have.
-  const goal = loadGoal(goalId);
-  const progress = goal ? progressOf(goal) : null;
-  const goalDone =
-    goal?.status === 'done' ||
-    (progress ? progress.fractionDone >= 1 && progress.total > 0 : false);
   return {
     runs,
-    goalDone,
+    goalDone: isGoalDone(loadGoal(goalId)),
     milestoneDone: false,
     proposalsFiled,
   };
 }
-
-// Keep loadSwarm imported as the documented read-only tracking handle the CLI
-// status dashboard may use to surface swarm progress (read-only, never mutates).
-void loadSwarm;

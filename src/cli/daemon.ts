@@ -161,6 +161,7 @@ const DAEMON_SUBCOMMANDS = new Set<DaemonSubcommand>([
 
 const NO_FLAGS = new Set<string>();
 const JSON_FLAG = new Set(['--json']);
+const STATUS_FLAGS = new Set(['--json', '--fast']);
 const DOCTOR_FLAGS = new Set(['--json', '--clear-stale']);
 const INSTALL_FLAGS = new Set(['--no-autostart']);
 const RESOLVE_STATE_VALUE_FLAGS = new Set([
@@ -181,7 +182,7 @@ const DAEMON_USAGE: Record<DaemonSubcommand, string> = {
   stop: 'Usage: ashlr daemon stop',
   pause: 'Usage: ashlr daemon pause',
   resume: 'Usage: ashlr daemon resume',
-  status: 'Usage: ashlr daemon status [--json]',
+  status: 'Usage: ashlr daemon status [--fast] [--json]',
   health: 'Usage: ashlr daemon health [--json]',
   doctor:
     'Usage: ashlr daemon doctor [--clear-stale] [--json]\n' +
@@ -197,7 +198,8 @@ const DAEMON_USAGE: Record<DaemonSubcommand, string> = {
   'resolve-state':
     'Usage: ashlr daemon resolve-state --dry-run --quarantine-plan-id <uuid> --quarantine-receipt-sha256 <sha256> [--json]\n' +
     '   or: ashlr daemon resolve-state --execute --plan-id <uuid> --plan-sha256 <sha256> --authorize <plan-sha256> --confirm <plan-sha256> [--json]',
-  install: 'Usage: ashlr daemon install [--no-autostart] (temporarily unavailable)',
+  install: 'Usage: ashlr daemon install [--no-autostart]\n'
+    + 'On Linux and Windows this registers the per-user daemon. macOS resident install is temporarily unavailable; use ashlr authority resident start.',
   uninstall: 'Usage: ashlr daemon uninstall',
   'service-status': 'Usage: ashlr daemon service-status [--json]',
 };
@@ -209,14 +211,14 @@ Subcommands:
   pause           Halt autonomous dispatch only (your own write tools keep working)
   resume          Lift the pause
   stop            Request an orderly daemon shutdown (WIDE: sets the global kill switch)
-  status          Show daemon state [--json]
+  status          Show daemon state [--fast] [--json]
   health          Show liveness, log freshness, frontier clients and restart recommendation [--json]
   doctor          Prove the daemon is really running; --clear-stale fixes a stale record
   activation-preflight  Verify operator-custodied signed release and rollback evidence (read-only)
   activate        Permit-gated 3.2.7 selection while preserving the exact stopped service state
   recover-state   Preview or explicitly execute one exact state quarantine
   resolve-state   Preview or explicitly resolve one exact quarantine
-  install         Temporarily unavailable (resident service mutation restricted)
+  install         Register the per-user daemon on Linux and Windows
   uninstall       Remove the OS service
   service-status  Show OS service state [--json]
 
@@ -923,7 +925,7 @@ async function cmdDaemonStatus(jsonMode: boolean): Promise<number> {
   // V3.10 (U5): the recorded `running` is a CLAIM (pid 850 said running for
   // three weeks after it died). Liveness is the proof; loaded lazily so a
   // missing module only costs this line, never the command.
-  let liveness: { state: string; alive: boolean | null; reason: string; staleRecord: boolean } | null = null;
+  let liveness: { state: string; alive: boolean | null; reason: string; staleRecord: boolean; tickLoop?: { state: string; summary: string } } | null = null;
   try {
     const mod = await import('../core/daemon/liveness.js');
     // The record this command already read (no second state-file read).
@@ -937,7 +939,13 @@ async function cmdDaemonStatus(jsonMode: boolean): Promise<number> {
           }
         : { running: null, pid: null, startedAt: null, lastTickAt: null },
     });
-    liveness = { state: verdict.state, alive: verdict.alive, reason: verdict.reason, staleRecord: verdict.staleRecord };
+    liveness = {
+      state: verdict.state,
+      alive: verdict.alive,
+      reason: verdict.reason,
+      staleRecord: verdict.staleRecord,
+      ...(verdict.tickLoop ? { tickLoop: verdict.tickLoop } : {}),
+    };
   } catch {
     liveness = null;
   }
@@ -1041,6 +1049,7 @@ async function cmdDaemonStatus(jsonMode: boolean): Promise<number> {
             : null,
           // Additive: the tick in progress right now, or null.
           tickInProgress: tickProgress,
+          ciReruns: (await import('../core/fleet/ci-rerun.js')).readCiRerunStatus(),
           todayDate: stateKnown ? state.todayDate : null,
           todaySpentUsd: stateKnown ? state.todaySpentUsd : null,
           dailyBudgetUsd: dailyCap ?? null,
@@ -1072,6 +1081,11 @@ async function cmdDaemonStatus(jsonMode: boolean): Promise<number> {
   );
   if (stateKnown && state.running && liveness?.staleRecord) {
     console.log('  ' + col.dim('                 clear it with `ashlr daemon doctor --clear-stale`'));
+  }
+  if (liveness?.tickLoop && liveness.tickLoop.state !== 'unknown') {
+    console.log('  ' + col.bold('tick loop:      ') + (liveness.tickLoop.state === 'stalled'
+      ? col.red(liveness.tickLoop.summary)
+      : col.dim(liveness.tickLoop.summary)));
   }
   console.log('  ' + col.bold('state source:   ') +
     (stateKnown ? col.dim(stateSource.reason) : col.yellow(stateSource.reason)));
@@ -1138,20 +1152,33 @@ function describeAgeMs(ms: number | null): string {
 
 async function cmdDaemonHealth(jsonMode: boolean): Promise<number> {
   try {
-    const { readDaemonHealth } = await import('../core/daemon/guard-health.js');
+    const { readDaemonHealth, diagnoseFrontierClients } = await import('../core/daemon/guard-health.js');
     const { listFrontierClients } = await import('../core/generative/invent.js');
+    const { TICK_PHASE_FRONTIER_PROBE_MS } = await import('../core/daemon/tick-phases.js');
     const loadConfig = await importConfig(true, true);
     let clients: import('../core/daemon/guard-health.js').DaemonHealthClient[] | null = null;
+    let frontier: import('../core/daemon/guard-health.js').DaemonHealthFrontierDiagnostics;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let timedOut = false;
     try {
-      if (loadConfig) {
-        clients = (await listFrontierClients(loadConfig()))
-          .filter((client) => client.available)
-          .map(({ id, engine, model }) => ({ id, engine, model }));
-      }
+      if (!loadConfig) throw new Error('config module unavailable');
+      const inventory = await Promise.race([
+        listFrontierClients(loadConfig()),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => { timedOut = true; reject(new Error('frontier probe timeout')); }, TICK_PHASE_FRONTIER_PROBE_MS);
+        }),
+      ]);
+      clients = inventory.filter((client) => client.available).map(({ id, engine, model }) => ({ id, engine, model }));
+      frontier = { unavailable: diagnoseFrontierClients(inventory) };
     } catch {
       // Unknown configuration/availability is not an empty, healthy inventory.
+      // The error text is not reported: configuration errors can quote values.
+      frontier = { unavailable: [], error: clients === null && loadConfig ? 'config or frontier inventory unreadable' : 'config module unavailable' };
+      if (timedOut) frontier.error = `frontier probe timed out after ${TICK_PHASE_FRONTIER_PROBE_MS / 1000} s`;
+    } finally {
+      if (timer) clearTimeout(timer);
     }
-    const health = readDaemonHealth(clients);
+    const health = readDaemonHealth(clients, {}, frontier);
     if (jsonMode) {
       console.log(JSON.stringify(health, null, 2));
     } else {
@@ -1160,6 +1187,10 @@ async function cmdDaemonHealth(jsonMode: boolean): Promise<number> {
       console.log(`Last log write: ${health.lastLogWriteAt ?? 'unknown'} (${health.logState})`);
       console.log(`Frontier clients resolved: ${health.frontierClientsResolved?.map((client) => client.id).join(', ') || 'none or unknown'}`);
       console.log(`Supervisor: ${health.supervisor.reason}; restart recommended: ${health.supervisor.restartRecommended}`);
+      if (health.supervisor.detail) console.log(`Reason: ${health.supervisor.detail}`);
+      for (const client of health.frontierClientsUnavailable ?? []) {
+        console.log(`Frontier ${client.id}: ${client.cause}${client.binaryPath ? ` (${client.binaryPath})` : ''}`);
+      }
     }
     return health.healthy ? 0 : 1;
   } catch {
@@ -1201,6 +1232,10 @@ async function cmdDaemonDoctor(jsonMode: boolean, clearStale: boolean): Promise<
     console.log('  ' + col.bold('activity:  ') + col.dim(verdict.activity
       ? `${verdict.activity.phase ?? 'unknown'} · ${describeAgeMs(verdict.activity.ageMs)} · owner ${verdict.activity.ownerState}`
       : 'none'));
+    if (verdict.tickLoop) {
+      const loopLine = verdict.tickLoop.state === 'stalled' ? col.red(verdict.tickLoop.summary) : col.dim(verdict.tickLoop.summary);
+      console.log('  ' + col.bold('tick loop: ') + loopLine);
+    }
     if (cleared) {
       console.log('  ' + (cleared.ok ? col.green('✓ ') : col.red('✗ ')) + cleared.reason);
     } else if (verdict.staleRecord) {
@@ -1210,6 +1245,7 @@ async function cmdDaemonDoctor(jsonMode: boolean, clearStale: boolean): Promise<
     console.log('');
   }
   if (cleared) return cleared.ok ? 0 : 1;
+  if (verdict.tickLoop?.state === 'stalled') return 1;
   return verdict.state === 'alive' || verdict.state === 'stopped' ? 0 : 1;
 }
 
@@ -1456,6 +1492,7 @@ async function cmdDaemonResolveState(flags: ResolveStateFlags): Promise<number> 
 
 async function importServiceManager(): Promise<{
   install: (opts: ServiceInstallOptions) => Promise<void>;
+  registerPerUserDaemon: (opts: ServiceInstallOptions) => Promise<void>;
   uninstall: (opts: ServiceInstallOptions) => Promise<void>;
   ensureRunning: (opts: ServiceInstallOptions) => Promise<ServiceStatusResult>;
   serviceStatus: (opts: ServiceInstallOptions) => ServiceStatusResult;
@@ -1464,6 +1501,7 @@ async function importServiceManager(): Promise<{
     const mod = await import('../core/daemon/service.js');
     return {
       install: mod.install,
+      registerPerUserDaemon: mod.registerPerUserDaemon,
       uninstall: mod.uninstall,
       ensureRunning: mod.ensureRunning,
       serviceStatus: mod.serviceStatus,
@@ -1477,21 +1515,28 @@ async function importServiceManager(): Promise<{
 // Subcommand: install
 // ---------------------------------------------------------------------------
 
+function perUserDaemonPlatform(platform = process.platform): boolean {
+  return platform === 'linux' || platform === 'win32';
+}
+
 async function cmdDaemonInstall(autostart: boolean): Promise<number> {
   const tty = process.stdout.isTTY === true;
   const col = makeColors(tty);
+  const perUser = perUserDaemonPlatform();
 
-  try {
-    assertResidentServiceInstallAuthorized();
-  } catch (error) {
-    console.error(
-      col.red('error: ')
-      + 'daemon service installation is temporarily unavailable: '
-      + (error instanceof Error ? error.message : String(error))
-      + '. No config or service state was inspected or changed. '
-      + 'Existing services support status and uninstall only.',
-    );
-    return 1;
+  if (!perUser) {
+    try {
+      assertResidentServiceInstallAuthorized();
+    } catch (error) {
+      console.error(
+        col.red('error: ')
+        + 'daemon service installation is temporarily unavailable: '
+        + (error instanceof Error ? error.message : String(error))
+        + '. No config or service state was inspected or changed. '
+        + 'Existing services support status and uninstall only.',
+      );
+      return 1;
+    }
   }
 
   const svcMod = await importServiceManager();
@@ -1519,13 +1564,16 @@ async function cmdDaemonInstall(autostart: boolean): Promise<number> {
   const opts: ServiceInstallOptions = daemonServiceInstallOptions(cfg, { autostart });
 
   try {
-    await svcMod.install(opts);
+    if (perUser) await svcMod.registerPerUserDaemon(opts);
+    else await svcMod.install(opts);
   } catch (e) {
     console.error(col.red('error: ') + 'Service installation failed: ' + (e instanceof Error ? e.message : String(e)));
     return 1;
   }
 
-  const status = autostart ? await svcMod.ensureRunning(opts) : svcMod.serviceStatus(opts);
+  // ensureRunning stays behind the resident-service denial. The per-user
+  // transaction already applied the requested activation state.
+  const status = !perUser && autostart ? await svcMod.ensureRunning(opts) : svcMod.serviceStatus(opts);
   console.log('');
   console.log(col.green('  ✓ daemon service installed') + col.dim(` [${status.platformSpec}]`));
   if (status.serviceFilePath) {
@@ -1652,8 +1700,17 @@ async function cmdDaemonServiceStatus(jsonMode: boolean): Promise<number> {
   }
   console.log('');
   if (!status.installed) {
-    console.log(col.dim('  Resident service installation is temporarily unavailable.'));
-    console.log(col.dim('  One-shot admitted workflows remain available.'));
+    if (perUserDaemonPlatform()) {
+      console.log(col.dim('  Register the per-user daemon with `ashlr daemon install`.'));
+      console.log(col.dim(
+        process.platform === 'linux'
+          ? '  Linux uses systemd --user in your user session.'
+          : '  Windows uses a per-user schtasks logon task (limited, interactive).',
+      ));
+    } else {
+      console.log(col.dim('  Resident service installation is temporarily unavailable.'));
+      console.log(col.dim('  One-shot admitted workflows remain available.'));
+    }
     console.log('');
   }
   return 0;
@@ -1713,7 +1770,9 @@ export async function cmdDaemon(args: string[]): Promise<number> {
   } else {
     const allowed = sub === 'install'
       ? INSTALL_FLAGS
-      : sub === 'status' || sub === 'health' || sub === 'service-status'
+      : sub === 'status'
+        ? STATUS_FLAGS
+        : sub === 'health' || sub === 'service-status'
         ? JSON_FLAG
         : sub === 'doctor'
           ? DOCTOR_FLAGS
@@ -1732,6 +1791,10 @@ export async function cmdDaemon(args: string[]): Promise<number> {
     case 'resume':
       return cmdDaemonPause(false);
     case 'status':
+      if (rest.includes('--fast')) {
+        const { cmdDaemonStatusFast } = await import('./daemon-status-fast.js');
+        return cmdDaemonStatusFast(rest.includes('--json'));
+      }
       return cmdDaemonStatus(rest.includes('--json'));
     case 'health':
       return cmdDaemonHealth(rest.includes('--json'));

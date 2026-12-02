@@ -13,8 +13,9 @@ this guide documents the implemented interfaces and their operational boundaries
 
 The useful unit of progress is an improvement demonstrated in a working environment. A universe should be able to propose alternatives, build them, evaluate their effects, retain useful variants, and use the result to choose its next experiment. As models improve, the same loop can explore more ambitious work.
 
-The current repository is `ashlrai/phantom`. The published canonical 3.26.0 release
-uses `@ashlr/phantom` and `@ashlr/phantom/universe`.
+The current repository is `ashlrai/phantom`. The canonical 3.26.0 release began
+the `@ashlr/phantom` package name and its `@ashlr/phantom/universe` export.
+The source version in `package.json` and dated entries in the [changelog](https://github.com/ashlrai/phantom/blob/master/CHANGELOG.md) describe source and release history; neither proves npm promotion, desktop signing, or the installed version.
 The available 3.25.3 compatibility release uses `@ashlr/hub`. This guide's
 `@ashlr/hub/universe` SDK examples explicitly target that published compatibility
 package. Use `phm universe` or the compatible `ashlr universe` command.
@@ -676,7 +677,7 @@ pauses; this is not a claim of uninterrupted unattended operation.
 
 ### Renew explicitly pinned local model evidence
 
-For an existing local Ollama worker, add `localModelConfigPath` to the private
+For an existing local Ollama or LM Studio worker, add `localModelConfigPath` to the private
 resource runtime. The absolute path points to a private JSON file with this shape:
 
 ```json
@@ -684,21 +685,23 @@ resource runtime. The absolute path points to a private JSON file with this shap
   "schemaVersion": 1,
   "poolDigest": "<the generation's pinned pool-and-bindings digest>",
   "workers": [
-    { "workerId": "local-coder", "modelDigest": "sha256:<64 lowercase hexadecimal characters>" }
+    { "workerId": "local-coder", "modelDigest": "sha256:<64 lowercase hexadecimal characters>" },
+    { "workerId": "studio-coder", "runtime": "lm-studio" }
   ]
 }
 ```
 
-Obtain and verify the intended model digest from your existing local model
+For Ollama, obtain and verify the intended model digest from your existing local
 installation. Each enrolled worker must already be a `local` worker with a
-`local-chat` binding to a numeric-loopback Ollama HTTP endpoint. This option does
+`local-chat` binding to a numeric-loopback HTTP endpoint. This option does
 not create bindings, choose a model, start a service, or install model weights.
 
 Before a new resource task, Universe checks each configured model once through
-Ollama's bounded, redirect-refusing `/api/tags` inventory read. Each read takes at
+Ollama's `/api/tags` or LM Studio's `/v1/models` bounded, redirect-refusing inventory read. Each read takes at
 most five seconds and all reads share the remaining generation deadline (and the
-remaining positive `capacityWaitMs` allowance when configured). A matching digest
-produces a short-lived local observation; it is evidence of inventory availability,
+remaining positive `capacityWaitMs` allowance when configured). An exact Ollama
+digest match or exact LM Studio model ID match produces a short-lived local observation;
+LM Studio's inventory does not verify a content digest. This is evidence of inventory availability,
 not a cryptographic attestation of subsequent inference or a benchmark result.
 The actual task still uses the pinned worker binding and normal atomic admission.
 
@@ -1536,7 +1539,7 @@ from planning.
 `integration evaluate` performs local writes and executes the selected Universe's
 fixed evaluator. It does **not** execute generation variants, contact models,
 change campaign budgets, select an elite, publish Git objects/refs, or deploy.
-Like existing Universe evaluation, it requires macOS with `sandbox-exec`.
+Command evaluators require macOS with `sandbox-exec`, as in ordinary trials.
 
 The evaluation request is separate from the read-only integration definition:
 
@@ -1566,11 +1569,11 @@ node bin/ashlr universe integration evaluate \
 
 The operation holds the acceptance Universe's execution lease, records intent
 before candidate/evaluator work, loads pinned Git blobs without checkout hooks
-or filters, retains a frozen artifact, and invokes the shared confined evaluator.
-The candidate and fixed seed are read-only to the evaluator; only its own scratch
-is writable and network access is denied. Source composition, comparator and
-artifact identity are checked around evaluation. Existing campaign/trial history
-does not gain synthetic runs or selection results.
+or filters, and retains a frozen artifact. Command evaluators run confined:
+the candidate and fixed seed are read-only, only evaluator scratch is writable,
+and network access is denied. Source composition, comparator and artifact
+identity are checked around evaluation. Existing campaign/trial history does
+not gain synthetic runs or selection results.
 
 Results distinguish `passed`, `rejected`, `failed`, `timed-out` and `cancelled`.
 Measured passes and rejections bind the request, acceptance and composition
@@ -1602,6 +1605,43 @@ cancellation, and `2` for invalid arguments or a malformed private manifest.
 The SDK exports `validateUniverseIntegrationEvaluationRequest(request)` and
 `evaluateUniverseIntegration(request, { root, signal })`. Account reserves,
 resource allocation and background fleet activation are unchanged.
+
+#### Sealed downstream checkout acceptance
+
+For the local checkout fixture, the operator can register the acceptance
+Universe with this extra field in its command-style `evaluation` object:
+
+```json
+"integrationScenario": {
+  "id": "checkout-budget-v1",
+  "digest": "e8e7c766b12f668d7044f72791246f70122eb6e6234d3d372c32003ccbadccbd"
+}
+```
+
+This selects the host-owned checkout scenario instead of the command for
+**integration evaluation only**; ordinary trials still use their command.
+The scenario checks the combined fee and budget data as a downstream checkout
+would. It does not execute candidate code, start a subprocess, or use the
+network. Keep the implementing prompt to the task and public branch tests:
+the sealed inputs and expected outcome belong to the evaluator host, not to
+the prompt, candidate tree, or integration request. The checked-in evaluator
+is inspectable in Phantom's source; this is prompt and candidate-artifact
+separation, not secrecy from readers of the evaluator checkout.
+
+The manifest and comparator digests bind the scenario version and its input
+digest to the receipt. A mismatch stops registration, evaluation, replay or
+delivery rather than running different expectations. Rejections record
+`rejected-by-sealed-scenario` and retain the exact frozen artifact. The normal
+local delivery path requires a verified passing receipt from the selected
+acceptance Universe. Changes to the scenario contract or expectations require
+a new scenario version and acceptance Universe.
+
+The hermetic regression in `test/universe-sealed-integration-scenario.test.ts`
+uses two independently green branches, a rejected composition, and a compatible
+composition that can be delivered. This is an opt-in local check, not a fleet-wide
+merge rule. Before expanding it, count combined-change rejections before
+delivery and manual composition repairs per 100 matched deliveries, with
+incumbent false rejections tracked separately. No fleet baseline is claimed.
 
 ### Inspect and deliver an evaluated combination
 

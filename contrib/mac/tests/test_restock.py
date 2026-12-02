@@ -4,7 +4,7 @@ RQ-DEVINROUTEDEFAULTQ7).
 Every case builds a synthetic ~/.ashlr-runs/queue in a temp HOME and invokes
 restock.py as a subprocess; nothing touches the real ~/.ashlr-runs or the live
 router queue. Covers: the >=30% bet=bold READY floor and preference, non-fleet
-repo exclusion (GS_REPOS), hold-list PR exclusion, HOLD-SECURITY parking with the
+signed repo exclusion, hold-list PR exclusion, HOLD-SECURITY parking with the
 [Security pin required] tag, and the DEVIN-LEVERAGE-20261026 defaults: open-pool
 tier=frontier and long-horizon lines route to pool=devin, the devin target
 defaults to 10, and its restock need is clamped at the ceiling 16.
@@ -13,14 +13,18 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
 SCRIPT = Path(__file__).resolve().parents[1] / 'restock.py'
-LANES = ['codex-cmp', 'codex-personal', 'devin', 'codex-local', 'claude-api']
+AUTHORITY_BIN = SCRIPT.parent / 'tests/fixtures/restock-authority'
+LANES = ['codex-personal', 'devin', 'codex-local', 'claude-api']
 
 
 def build(md, repos=('phantom',), running=0, queued=0, slots=None, lanes_status=None):
@@ -48,7 +52,7 @@ def build(md, repos=('phantom',), running=0, queued=0, slots=None, lanes_status=
 
 
 def restock(home, *args):
-    env = {'HOME': str(home), 'PATH': os.environ.get('PATH', '/usr/bin:/bin')}
+    env = {'HOME': str(home), 'PATH': str(AUTHORITY_BIN) + ':' + os.environ.get('PATH', '/usr/bin:/bin')}
     return subprocess.run([sys.executable, '-B', str(SCRIPT), *args],
                           env=env, capture_output=True, text=True, timeout=60)
 
@@ -89,6 +93,61 @@ def line(job, text='routine fix', **attrs):
     p = attrs.pop('P', None)
     toks = ([f'P{p}'] if p is not None else []) + [f'{k}={v}' for k, v in attrs.items()]
     return f'- READY {job} ({", ".join(toks)}): {text}'
+
+
+class FamilyPauseTests(unittest.TestCase):
+    def test_real_yield_suppresses_siblings_keeps_healthy_and_resumes_after_merge(self):
+        jobs = ['CONSOLELAND800', 'CONSOLELAND800B', 'FLEETCORELAND800']
+        tmp = build('\n'.join(line('RQ-PHX-' + j, repo='phantom', tier='work') for j in jobs))
+        self.addCleanup(tmp.cleanup)
+        home, root = Path(tmp.name), SCRIPT.parents[2]
+        tools = home / 'bin'
+        tools.mkdir()
+        cli = [shutil.which('node'), str(root / 'node_modules/tsx/dist/cli.mjs'), str(root / 'src/cli/index.ts')]
+        (tools / 'phm').write_text('#!/bin/sh\nexec ' + shlex.join(cli) + ' "$@"\n')
+        (tools / 'phm').chmod(0o700)
+        now, history = datetime.now(timezone.utc), []
+        def event(job, hours, **fields):
+            return json.dumps(dict(job='RQ-PHX-' + job, ts=(now - timedelta(hours=hours)).isoformat(), **fields))
+        for i, job in enumerate(['CONSOLELAND794', 'CONSOLELAND794B', 'CONSOLELAND795', 'CONSOLELAND795B']):
+            history.extend([event(job, 10-i, event='launch'),
+                            event(job, 9.5-i, event='finish', empty=True, summary='source PR already merged')])
+        history.extend([event('FLEETCORELAND795', 5, event='launch'),
+                        event('FLEETCORELAND795', 4, event='finish', empty=False),
+                        event('FLEETCORELAND795', 3, event='outcome', state='MERGED')])
+        metrics = home / '.ashlr-runs/metrics/jobs.jsonl'
+        metrics.write_text('\n'.join(history))
+        with patch.dict(os.environ, {'PATH': str(tools) + ':' + os.environ['PATH']}):
+            result = restock(home, '--dry-run')
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(dry_ids(result.stdout), ['RQ-PHX-FLEETCORELAND800'])
+            self.assertEqual(result.stderr.count('skip CONSOLELAND: 4 of last 4 empty'), 1)
+            q, parked_rows = home / '.ashlr-runs/queue', []
+            for kind, job in zip(['DEP', 'MERGERATE'], jobs[:2]):
+                prompt = q / 'prompts' / f'RQ-PHX-{job}.md'
+                prompt.write_text('DEPENDENCY GATE: RQ-PHX-DEP\nKeep the merge checks.\n')
+                parked_rows.append(f'PARKED-{kind}.devin\tRQ-PHX-{job}\tdevin\twork\tphantom\t{prompt}\n')
+            ready_before = ''.join(parked_rows)
+            (q / 'ready.tsv').write_text(ready_before)
+            metrics.write_text('\n'.join(history + [event('DEP', 1, event='outcome', state='MERGED')]))
+            (home / '.ashlr-runs/phantom-open-prs').write_text(f'{now.timestamp()} 0\n')
+            parked = restock(home, '--per-lane', '0', '--json')
+            self.assertEqual(parked.returncode, 0, parked.stderr)
+            self.assertEqual(json.loads(parked.stdout)['unpark'], [])
+            self.assertEqual((q / 'ready.tsv').read_text(), ready_before)
+            (q / 'ready.tsv').write_text('')
+            history.extend([event('CONSOLELAND799B', 2, event='launch'),
+                            event('CONSOLELAND799B', 1, event='outcome', state='MERGED')])
+            metrics.write_text('\n'.join(history))
+            resumed = restock(home, '--dry-run')
+            self.assertEqual(resumed.returncode, 0, resumed.stderr)
+            self.assertEqual(set(dry_ids(resumed.stdout)), {'RQ-PHX-' + j for j in jobs})
+            self.assertNotIn('skip CONSOLELAND:', resumed.stderr)
+            metrics.write_text('\n'.join(history[:-2]))
+            (tools / 'phm').write_text('#!/bin/sh\nexit 1\n')
+            unavailable = restock(home, '--dry-run')
+            self.assertEqual(unavailable.returncode, 0, unavailable.stderr)
+            self.assertEqual(set(dry_ids(unavailable.stdout)), {'RQ-PHX-' + j for j in jobs})
 
 
 class MuseLightTests(unittest.TestCase):
@@ -171,8 +230,40 @@ class BoldFloorTests(unittest.TestCase):
 
 
 class ExclusionTests(unittest.TestCase):
+    def test_current_signed_scope_admits_new_checkouts_and_parks_out_of_scope_work(self):
+        rows = [
+            line('RQ-DOCS-FRESHNESS-morphkit-42', repo='AshlrAI/MorphKit'),
+            line('RQ-SITE-FRESHNESS-binshield-42', repo='binshield'),
+            line('RQ-FOREIGN', repo='other/morphkit'),
+            line('RQ-REVOKED', repo='phantom'),
+            line('RQ-NOCHECKOUT', repo='ashlr-md'),
+        ]
+        with build('\n'.join(rows) + '\n', repos=('phantom', 'morphkit', 'binshield')) as tmp:
+            home = Path(tmp)
+            fixture = home / '.fixture-restock-authority.json'
+            policy = {"repos": [
+                {"nameWithOwner": "AshlrAI/MorphKit", "stage": "merge"},
+                {"nameWithOwner": "ashlrai/binshield", "stage": "propose"},
+                {"nameWithOwner": "ashlrai/ashlr-md", "stage": "propose"},
+                {"nameWithOwner": "other/phantom", "stage": "merge"},
+            ]}
+            status = {"v": 1, "kill": False, "effectiveSwitch": "propose", "policy": policy}
+            fixture.write_text(json.dumps(status))
+            result = restock(home, '--dry-run')
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertCountEqual(dry_ids(result.stdout),
+                                  ['RQ-DOCS-FRESHNESS-morphkit-42', 'RQ-SITE-FRESHNESS-binshield-42'])
+            self.assertEqual(skips(result.stdout).get('non-fleet-repo'), 2)
+            self.assertEqual(skips(result.stdout).get('no-repo'), 1)
+            for invalid in ('{', json.dumps(dict(status, policy=None)), json.dumps(dict(status, kill=True))):
+                fixture.write_text(invalid)
+                result = restock(home, '--dry-run')
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(dry_ids(result.stdout), [])
+                self.assertIn('RESTOCK_SCOPE_UNAVAILABLE', result.stderr)
+
     def test_non_fleet_repos_never_selected(self):
-        # measurably and ashlr-landing exist as local dirs but sit outside GS_REPOS.
+        # Local checkouts outside the active signed scope stay ineligible.
         rows = [
             line('RQ-NF-MEAS', P=1, pool='devin', tier='mid', repo='measurably', text='measurably fix'),
             line('RQ-NF-LAND', P=1, pool='devin', tier='mid', repo='ashlr-landing', text='landing fix'),
@@ -200,6 +291,25 @@ class ExclusionTests(unittest.TestCase):
         tmp = build('\n'.join(rows) + '\n')
         self.addCleanup(tmp.cleanup)
         r = restock(Path(tmp.name), '--dry-run', '--per-lane', '4')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(skips(r.stdout).get('hold-list-pr'), 1, r.stdout)
+        self.assertEqual(dry_ids(r.stdout), ['RQ-FREE-PR'])
+
+    def test_hold_with_repo_first_does_not_block_same_pr_number_in_another_repo(self):
+        rows = [
+            '- HOLD RQ-OLD (repo=ashlrai/phantom): PR=124 reason=owner hold',
+            line('RQ-HELD-PR', pool='devin', tier='work', repo='phantom', text='LAND PR=124'),
+            line('RQ-FREE-PR', pool='devin', tier='work', repo='binshield', text='LAND PR=124'),
+        ]
+        tmp = build('\n'.join(rows) + '\n', repos=('phantom', 'binshield'))
+        self.addCleanup(tmp.cleanup)
+        home = Path(tmp.name)
+        (home / '.fixture-restock-authority.json').write_text(json.dumps({
+            'v': 1, 'kill': False, 'effectiveSwitch': 'propose',
+            'policy': {'repos': [{'nameWithOwner': f'ashlrai/{repo}', 'stage': 'propose'}
+                                 for repo in ('phantom', 'binshield')]},
+        }))
+        r = restock(home, '--dry-run', '--per-lane', '4')
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(skips(r.stdout).get('hold-list-pr'), 1, r.stdout)
         self.assertEqual(dry_ids(r.stdout), ['RQ-FREE-PR'])
@@ -312,7 +422,7 @@ class DevinDefaultTests(unittest.TestCase):
     def open_slots(self, **over):
         # codex lanes sit above devin's need so a default pick is never
         # confused with the neediest-GENERAL fallback.
-        s = {'codex-cmp': {'target': 10}, 'codex-personal': {'target': 10},
+        s = {'codex-personal': {'target': 10},
              'devin': {'target': 4}, 'claude-api': {'target': 0}, 'codex-local': {'held': True}}
         s.update(over)
         return s
@@ -331,7 +441,7 @@ class DevinDefaultTests(unittest.TestCase):
         ])
         lanes = dry_lanes(out)
         self.assertEqual(lanes['RQ-D-F1'], ('devin', 'frontier'))
-        self.assertEqual(lanes['RQ-D-W1'], ('codex-cmp', 'work'))   # work still goes neediest GENERAL
+        self.assertEqual(lanes['RQ-D-W1'], ('codex-personal', 'work'))   # work still goes neediest GENERAL
         self.assertEqual(need_of(out)['devin'], 12)               # fixture: devin is not the neediest
 
     def test_frontier_without_pool_attr_defaults_to_devin(self):
@@ -349,7 +459,7 @@ class DevinDefaultTests(unittest.TestCase):
         lanes = dry_lanes(out)
         self.assertEqual(lanes['RQ-D-LH1'], ('devin', 'work'))
         self.assertEqual(lanes['RQ-D-LH2'], ('devin', 'work'))
-        self.assertEqual(lanes['RQ-D-SH'], ('codex-cmp', 'work'))   # not long-horizon: no default
+        self.assertEqual(lanes['RQ-D-SH'], ('codex-personal', 'work'))   # not long-horizon: no default
 
     def test_explicit_pool_beats_the_default(self):
         out = self.pick([
@@ -361,7 +471,7 @@ class DevinDefaultTests(unittest.TestCase):
         out = self.pick([
             line('RQ-D-H1', P=1, pool='any', tier='frontier', repo='phantom', text='frontier probe'),
         ], slots=self.open_slots(devin={'target': 4, 'held': True}))
-        self.assertEqual(dry_lanes(out)['RQ-D-H1'], ('codex-cmp', 'frontier'))
+        self.assertEqual(dry_lanes(out)['RQ-D-H1'], ('codex-personal', 'frontier'))
 
     def test_devin_need_exhausted_falls_back(self):
         # per-lane 1 fills devin with the first frontier line; the next open-pool
@@ -373,8 +483,8 @@ class DevinDefaultTests(unittest.TestCase):
         ], '--per-lane', '1')
         lanes = dry_lanes(out)
         self.assertEqual(lanes['RQ-D-O1'], ('devin', 'frontier'))
-        self.assertEqual(lanes['RQ-D-O2'], ('codex-cmp', 'frontier'))
-        self.assertEqual(lanes['RQ-D-O3'], ('codex-personal', 'work'))   # one slot left on the next GENERAL lane
+        self.assertEqual(lanes['RQ-D-O2'], ('codex-personal', 'frontier'))
+        self.assertNotIn('RQ-D-O3', lanes)   # both eligible lanes have reached their producer limit
 
     def test_devin_need_clamped_at_ceiling_16(self):
         # slots target 30 would ask for 3*30=90 slots; the leverage ceiling 16
@@ -585,6 +695,55 @@ class ReplenishmentDiagnosticsTests(unittest.TestCase):
 class NoopCutTests(unittest.TestCase):
     """RQ-PSEL-4-NOOPCUT: PR/file dedupe and the 2-NOOPs-in-24h park."""
 
+    def test_incident_and_filler_terminal_prechecks_record_noop_without_launch(self):
+        from datetime import datetime, timezone, timedelta
+        from test_dispatchd import build as dispatch_home, held_lanes, devin_slot, launch_stubs, tick
+        task = 'Add one test case in test/example.test.ts'
+        old, filler, real_filler = 'RQ-OLDA123456Q8', 'RQ-COPYA123456Q8', 'RQ-REALA123456Q8'
+        noops = ['INC-d-codex-personal-fixed', 'INC-d-codex-personal-closed', filler, old, 'INC-d-codex-personal-landed']
+        real = ['INC-d-codex-personal-real', 'INC-d-codex-personal-stale', 'INC-d-codex-personal-unknown', real_filler]
+        rows = [line(job, pool='devin', repo='phantom', pr=n, text='Repair target PR')
+                for job, n in zip(noops[:2] + real[:3], range(7, 12))]
+        rows += [line(job, pool='devin', repo='phantom', text=task + (' for invalid input' if job == real_filler else ''))
+                 for job in (old, filler, real_filler)]
+        rows.append(line(noops[-1], pool='devin', repo='phantom'))
+        tmp = dispatch_home(slots={**held_lanes(), 'devin': devin_slot()}, queue_md='\n'.join(rows) + '\n')
+        self.addCleanup(tmp.cleanup); home = Path(tmp.name).resolve()
+        env = launch_stubs(home)
+        runs = home / '.ashlr-runs'; q = runs / 'queue'; metrics = runs / 'metrics/jobs.jsonl'
+        (q / 'admission.json').write_text(json.dumps({'cap': 1000}))
+        now = datetime.now(timezone.utc) - timedelta(seconds=1)
+        records = [dict(event='outcome', state=state, job=f'RQ-PR-{n}', repo='phantom',
+                        url=f'https://github.com/ashlrai/phantom/pull/{n}', ts=(now - timedelta(seconds=age)).isoformat())
+                   for n, state, age in [(7, 'MERGED', 600), (8, 'CLOSED', 0), (9, 'OPEN', 0), (10, 'CLOSED', 600)]]
+        records.append(dict(event='outcome', state='MERGED', job=old, repo='phantom', ts=now.isoformat()))
+        records.append(dict(event='outcome', state='MERGED', job=noops[-1], repo='phantom', ts=now.isoformat()))
+        metrics.write_text(''.join(json.dumps(row) + '\n' for row in records))
+        snapshot = lambda: {str(p): p.read_bytes() for p in runs.rglob('*') if p.is_file()}
+        before = snapshot()
+        dry = restock(home, '--dry-run', '--json')
+        self.assertEqual(dry.returncode, 0, dry.stderr)
+        self.assertEqual(set(json.loads(dry.stdout)['done_noop']), set(noops))
+        self.assertEqual(snapshot(), before)
+        result = restock(home, '--json')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(set(json.loads(result.stdout)['done_noop']), set(noops))
+        self.assertEqual({row.split('\t')[0] for row in (q / 'ready.tsv').read_text().splitlines()}, set(real))
+        outcomes = [json.loads(row) for row in metrics.read_text().splitlines()][len(records):]
+        self.assertEqual({row['job'] for row in outcomes}, set(noops))
+        self.assertTrue(all(row['event'] == 'outcome' and row['state'] == 'DONE-NOOP' and row['launched'] is False for row in outcomes))
+        for job in noops:
+            self.assertIn(f'- DONE-NOOP {job} ', (q / 'router-queue.md').read_text())
+            self.assertFalse((q / f'prompts/{job}.md').exists())
+        with (q / 'router-queue.md').open('a') as stream:
+            stream.write(line('RQ-COPY2A123456Q8', pool='devin', repo='phantom', text=task) + '\n')
+        again = restock(home, '--json')
+        self.assertEqual(json.loads(again.stdout)['done_noop'], ['RQ-COPY2A123456Q8'])
+        launched = tick(home, env)
+        self.assertEqual(launched.returncode, 0, launched.stderr)
+        launches = {row['job'] for row in map(json.loads, metrics.read_text().splitlines()) if row.get('event') == 'launch'}
+        self.assertTrue(launches and launches <= set(real), (launched.stdout, (runs / 'dispatch-events.log').read_text()))
+
     def make(self, rows, precheck_code=None):
         tmp = build('\n'.join(rows) + '\n', slots={
             **{l: {'held': True} for l in LANES}, 'devin': {'target': 6}, 'claude-api': {'target': 0}})
@@ -614,6 +773,26 @@ class NoopCutTests(unittest.TestCase):
         self.assertEqual(sorted(dry_ids(r.stdout)), ['RQ-A', 'RQ-C', 'RQ-D'], r.stdout)
         self.assertEqual(skips(r.stdout).get('dup-pr'), 1)
 
+    def test_rebase_siblings_may_share_a_target_file(self):
+        # RQ-SWE3-REBASEORDER-1: RQ-REBASE jobs naming the same file= are cluster
+        # siblings meant for one batch; both claim. Current restock also permits
+        # distinct non-rebase PRs to share a file.
+        home = self.make([
+            line('RQ-REBASE-phantom-41-aaaaaaa', P=1, pool='devin', repo='phantom',
+                 text='REBASE phantom#41 file=src/a.ts conflicts="src/a.ts" fix'),
+            line('RQ-REBASE-phantom-42-bbbbbbb', P=1, pool='devin', repo='phantom',
+                 text='REBASE phantom#42 file=src/a.ts conflicts="src/a.ts" fix'),
+            line('RQ-REBASE-phantom-43-ccccccc', P=1, pool='devin', repo='phantom',
+                 text='REBASE phantom#43 file=src/b.ts conflicts="src/b.ts" fix'),
+            line('RQ-X-9', P=1, pool='devin', repo='phantom',
+                 text='FIXUP phantom#99 file=src/a.ts fix'),
+        ])
+        r = restock(home, '--dry-run')
+        self.assertEqual(sorted(dry_ids(r.stdout)),
+                         ['RQ-REBASE-phantom-41-aaaaaaa', 'RQ-REBASE-phantom-42-bbbbbbb',
+                          'RQ-REBASE-phantom-43-ccccccc', 'RQ-X-9'], r.stdout)
+        self.assertIsNone(skips(r.stdout).get('dup-file'))
+
     def test_two_noops_park_the_line_for_24h(self):
         row = line('RQ-N', P=1, pool='devin', repo='phantom', text='stale work')
         home = self.make([row], precheck_code=10)
@@ -638,6 +817,8 @@ class NoopCutTests(unittest.TestCase):
     def test_single_noop_does_not_park_and_a_real_run_clears(self):
         row = line('RQ-N', P=1, pool='devin', repo='phantom', text='stale work')
         home = self.make([row], precheck_code=10)
+        (home / '.ashlr-runs/metrics/jobs.jsonl').unlink()
+        (home / '.ashlr-runs/metrics').rmdir()
         restock(home, '--per-lane', '4')
         self.assertEqual(self.state(home)['RQ-N']['n'], 1)
         (home / '.ashlr-runs' / 'bin' / 'precheck.sh').write_text('exit 0\n')   # real work now
@@ -681,7 +862,7 @@ class PrecheckAuthoringTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             out = json.loads(result.stdout)
             self.assertEqual(out['queued'], 1, out)
-            self.assertEqual(out['done_noop'], [])
+            self.assertEqual(out['done_noop'], ['RQ-SATISFIED'])
             self.assertEqual(out['skips'], {'already-merged': 1, 'precheck-parked': 1})
             self.assertIn(f'{job}\tphantom\tdevin\t', (q / 'ready.tsv').read_text())
             self.assertTrue((q / f'prompts/{job}.md').exists())
@@ -831,7 +1012,7 @@ class MergeRateRecoveryTests(unittest.TestCase):
         self.assertEqual(restock(home, '--per-lane', '0').returncode, 0)
         self.assertEqual((q / 'ready.tsv').read_text(), before)
         cache.write_text(f'{time.time()} 148\n')
-        env = {'HOME': str(home), 'PATH': os.environ.get('PATH', '/usr/bin:/bin')}
+        env = {'HOME': str(home), 'PATH': str(AUTHORITY_BIN) + ':' + os.environ.get('PATH', '/usr/bin:/bin')}
         processes = [subprocess.Popen([sys.executable, '-B', str(SCRIPT), '--per-lane', '0'],
                                       env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
                      for _ in range(4)]
@@ -909,7 +1090,7 @@ class MergeRateRecoveryTests(unittest.TestCase):
             rows.append(f'PARKED-MERGERATE.devin\tRQ-RACE-{n}\tdevin\twork\tphantom\t{pf}')
         (q / 'ready.tsv').write_text('\n'.join(rows) + '\n')
         (home / '.ashlr-runs/phantom-open-prs').write_text(f'{time.time()} 149\n')
-        env = {'HOME': str(home), 'PATH': os.environ.get('PATH', '/usr/bin:/bin')}
+        env = {'HOME': str(home), 'PATH': str(AUTHORITY_BIN) + ':' + os.environ.get('PATH', '/usr/bin:/bin')}
         processes = [subprocess.Popen([sys.executable, '-B', str(SCRIPT), '--per-lane', '0'],
                                       env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
                      for _ in range(4)]
@@ -998,6 +1179,31 @@ class QueueDepthGateTests(unittest.TestCase):
                     tmp.cleanup()
 
 class QueueQualityTests(unittest.TestCase):
+    def test_semantic_incident_admission_and_repeated_pass(self):
+        fixture = (SCRIPT.parents[2] / 'test/fixtures/queue-semantic-nov16.md').read_text()
+        tmp = build(fixture)
+        self.addCleanup(tmp.cleanup)
+        home = Path(tmp.name)
+        q = home / '.ashlr-runs/queue'
+        preview = restock(home, '--dry-run', '--per-lane', '20', '--json')
+        self.assertEqual(preview.returncode, 0, preview.stderr)
+        report = json.loads(preview.stdout)
+        self.assertEqual(report['queued'], 2)
+        self.assertEqual(len(report['dedupe']['repeats']), 12)
+        self.assertEqual(report['dedupe']['unknown'], [])
+        self.assertTrue(all(r['reason'] == 'semantic-goal-overlap' and r['jaccard'] >= .5 for r in report['dedupe']['repeats']))
+        self.assertEqual((q / 'router-queue.md').read_text(), fixture)
+        applied = restock(home, '--per-lane', '20', '--json')
+        self.assertEqual(applied.returncode, 0, applied.stderr)
+        self.assertEqual(len((q / 'ready.tsv').read_text().splitlines()), 2)
+        self.assertEqual((q / 'router-queue.md').read_text().count('- DUPLICATE-OF-'), 12)
+        self.assertEqual(json.loads(restock(home, '--per-lane', '20', '--json').stdout)['queued'], 0)
+        new = fixture.splitlines()[1].replace('RQ-GUARDIANROUTINGQ8', 'RQ-LATE')
+        with (q / 'router-queue.md').open('a') as f: f.write(new + '\n')
+        late = json.loads(restock(home, '--per-lane', '20', '--json').stdout)
+        self.assertEqual(late['queued'], 0)
+        self.assertEqual(late['dedupe']['repeats'][0]['repeatOf'], 'RQ-GUARDIANROUTINGQ8')
+
     def test_identical_filler_grouped_at_any_rate_and_distinct_work_kept(self):
         rows = [
             line('RQ-TEST1A123456Q8', pool='codex-personal', tier='work', repo='phantom', text='Add one test case in test/example.test.ts'),

@@ -10,6 +10,8 @@
  * fit a phone, and a horizontal scroll hides the action).
  */
 import { formatMetric } from '../../../components/charts/format-metric.js';
+import { ecosystemBrand } from '../../../../core/brand/ecosystem.js';
+import { EcosystemMark } from '../../../components/brand/EcosystemMark.js';
 import { volumeLimitLabel } from '../../../../core/authority/types.js';
 import type { FleetLiveSnapshotV1, FleetMirrorSummary, FleetRepoRow, RepoHold } from '../../../../core/fleet/fleet-types.js';
 import { Sparkline } from '../../../components/charts/Sparkline.js';
@@ -37,6 +39,11 @@ export function holdText(hold: RepoHold, now: number): string {
 
 function shortRepo(repo: string): string {
   return repo.includes('/') ? repo.split('/')[1]! : repo;
+}
+
+function RepoName({ repo }: { repo: string }) {
+  const [owner, project] = repo.toLowerCase().split('/');
+  return <>{owner === 'ashlrai' && project && <EcosystemMark brand={ecosystemBrand(project)} />}{repo}</>;
 }
 
 function StageBadge({ row }: { row: FleetRepoRow }) {
@@ -80,7 +87,7 @@ function RepoAction({ row, actions }: { row: FleetRepoRow; actions: SurfaceActio
       disabled={disabled}
       aria-label={`Pause ${row.repo}`}
       onClick={() =>
-        actions.act(() => postFleetLive({ action: 'pause-repo', repo: row.repo, reason: 'Paused by Mason from the Fleet surface' }), `Pause ${row.repo}`, {
+        actions.act(() => postFleetLive({ action: 'pause-repo', repo: row.repo, reason: 'Paused by the owner from the Fleet surface' }), `Pause ${row.repo}`, {
           confirm: {
             title: `Pause ${shortRepo(row.repo)}?`,
             body: 'No new fleet work starts there until you resume it. Runs already in flight finish and are watched as usual.',
@@ -134,6 +141,21 @@ export function mirrorsText(mirrors: FleetMirrorSummary | null | undefined): str
   return `Fleet mirrors: ${mirrors.count} working ${mirrors.count === 1 ? 'copy' : 'copies'}${shown ? ` (${shown}${more})` : ''} — the fleet's own clones of the repos above.`;
 }
 
+/**
+ * The repos the last fresh standing tick kept out of production, with the
+ * tick's own reason (mirror not current, on a hold, outside the stage,
+ * backpressure). `undefined` = an older server (say nothing); `null` = no
+ * fresh tick to report (say so — unknown is never "none"); `[]` = the tick
+ * paused nothing (the healthy case, so say nothing).
+ */
+export function pausedReposText(paused: FleetLiveSnapshotV1['pausedRepos']): string | null {
+  if (paused === undefined || (Array.isArray(paused) && paused.length === 0)) return null;
+  if (paused === null) return 'Paused repos: unknown — no fresh standing tick to report them.';
+  const shown = paused.slice(0, 4).map((p) => `${p.repo} — ${p.reason}`).join('; ');
+  const more = paused.length > 4 ? `; and ${paused.length - 4} more` : '';
+  return `Paused this tick: ${shown}${more}`;
+}
+
 const today = (row: FleetRepoRow) => (row.mergesToday === null ? '—' : `${formatMetric(row.mergesToday)}${row.maxMergesPerDay !== null ? ` / ${volumeLimitLabel(row.maxMergesPerDay)}` : ''}`);
 
 export function RepoTable({ read, actions, now, compact }: { read: OptionalRead<FleetLiveSnapshotV1> | undefined; actions: SurfaceActions; now: number; compact: boolean }) {
@@ -152,7 +174,7 @@ export function RepoTable({ read, actions, now, compact }: { read: OptionalRead<
           {rows.map((row) => (
             <li key={row.repo} className={styles.repoCard} id={anchorId(`repo-${row.repo}`)}>
               <div className={styles.repoCardHead}>
-                <span className={styles.repoName}>{row.repo}</span>
+                <span className={styles.repoName}><RepoName repo={row.repo} /></span>
                 <RepoAction row={row} actions={actions} />
               </div>
               <dl className={styles.facts}>
@@ -184,7 +206,7 @@ export function RepoTable({ read, actions, now, compact }: { read: OptionalRead<
             <tbody>
               {rows.map((row) => (
                 <tr key={row.repo} id={anchorId(`repo-${row.repo}`)} data-held={row.holds.length > 0 || undefined}>
-                  <th scope="row" className={styles.repoName}>{row.repo}</th>
+                  <th scope="row" className={styles.repoName}><RepoName repo={row.repo} /></th>
                   <td><StageBadge row={row} /></td>
                   <td>{row.lastMergeAt ? formatRelative(row.lastMergeAt) : '—'}</td>
                   <td className={styles.num}>{today(row)}</td>
@@ -199,6 +221,7 @@ export function RepoTable({ read, actions, now, compact }: { read: OptionalRead<
         </div>
       )}
       {live && mirrorsText(live.mirrors) ? <p className={styles.muted}>{mirrorsText(live.mirrors)}</p> : null}
+      {live && pausedReposText(live.pausedRepos) ? <p className={styles.muted}>{pausedReposText(live.pausedRepos)}</p> : null}
     </Card>
   );
 }

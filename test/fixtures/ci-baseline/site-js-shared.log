@@ -1,0 +1,20 @@
+##[group]Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+with:
+  persist-credentials: false
+##[endgroup]
+##[group]Determining the checkout info
+##[endgroup]
+##[group]Run node --check site/assets/star-history.js && node --check site/assets/ecosystem.js
+node --check site/assets/star-history.js && node --check site/assets/ecosystem.js
+shell: /usr/bin/bash -e {0}
+##[endgroup]
+/home/runner/work/repo/repo/site/assets/ecosystem.js:42
+
+
+
+SyntaxError: Unexpected token '}'
+    at wrapSafe (node:internal/modules/cjs/loader:1742:18)
+    at checkSyntax (node:internal/main/check_syntax:76:3)
+
+Node.js v22.15.0
+##[error]Process completed with exit code 1.

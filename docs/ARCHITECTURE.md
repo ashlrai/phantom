@@ -8,7 +8,7 @@ as the package runtime floor. `phm` and the compatible `ashlr` command share one
 launcher, `bin/ashlr`, which imports the compiled `dist/cli/index.js`. The backend
 primarily uses Node builtins; its declared runtime dependencies (MCP transport via
 `@modelcontextprotocol/sdk`, Markdown via `marked`, archives via `tar`, plus
-`yaml`, `smol-toml`, `jose`, `web-push`, `@simplewebauthn/*` and
+`yaml`, `smol-toml`, `zod`, `jose`, `web-push`, `@simplewebauthn/*` and
 `reflect-metadata`) are all bundled. The manifest and lockfile are the canonical
 inventory, not this overview.
 
@@ -18,7 +18,7 @@ inventory, not this overview.
 |------|----------|
 | `bin/ashlr` | Launcher shim for both `phm` and `ashlr` |
 | `src/cli/` | Command handlers; `src/cli/index.ts` is the argv dispatcher and the canonical command list (`phm help`) |
-| `src/core/` | Subsystems (below); `src/core/types.ts` holds shared types and `src/core/config.ts` the `~/.ashlr` path constants |
+| `src/core/` | Subsystems (below); `src/core/types.ts` re-exports the shared types declared by domain in `src/core/types/`, and `src/core/config.ts` the `~/.ashlr` path constants |
 | `src/api/` | SDK entrypoints exported as `@ashlr/phantom`, `/core`, `/types` and `/plugin`; `/universe` maps to `src/core/universe/index.ts` |
 | `src/web-ui/` | React console built by Vite (`vite.config.web.ts`) into `dist/core/web/public/next/` |
 | `src/tui/` | Terminal dashboard (`phm tui`, alias `dash`) over `src/core/dashboard.ts` |
@@ -28,7 +28,7 @@ inventory, not this overview.
 
 Build and test: `npm run build` (version check, `tsc`, asset copy, web console
 build and release inventory), `npm test` (Vitest), `npm run test:web` (console
-tests), `npm run lint`, `npm run typecheck` and `npm run check:docs`.
+and desktop component tests), `npm run lint`, `npm run typecheck` and `npm run check:docs`.
 `npm run gate` runs the local release gate. See
 [CONTRIBUTING.md](https://github.com/ashlrai/phantom/blob/master/CONTRIBUTING.md).
 
@@ -272,7 +272,7 @@ and evaluator isolation profile. Do not infer one path's confinement from anothe
 
 | File | Responsibility |
 |------|---------------|
-| `store.ts` | `loadGenome`, `appendHubEntry`: aggregate the hub store (`~/.ashlr/genome/hub.jsonl`) with every project's `<repo>/.ashlrcode/genome/`. Append-only; never modifies existing entries. |
+| `store.ts` | `loadGenome`, `appendHubEntry`: aggregate the hub store (`~/.ashlr/genome/hub.jsonl`) with every project's `<repo>/.ashlrcode/genome/`. Append-only; never modifies existing entries. The hub read is a bounded window of the NEWEST entries so recall, playbook synthesis, export and capture dedupe follow the tail of the log as it grows. |
 | `recall.ts` | `recall`: keyword/TF-IDF ranked retrieval, with optional Ollama embedding rerank. Fully offline. |
 | `consolidate.ts` | Periodic consolidation: cluster related entries, synthesize playbooks. |
 | `playbook.ts` | Build structured playbooks from genome entries. |

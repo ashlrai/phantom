@@ -3,18 +3,20 @@
  *   propose  [--team t] [--open-pr --repo <dir>] [--json]   evidence-backed proposals, ranked by realized leverage; draft PRs
  *   register <proposal.json>                                 record a proposal's hypothesis and deterministic metric
  *   measure  <id> --repo <dir> [--repeat N]                  measure the metric at the PR's exact merge base and head
- *   outcomes [--json]                                        measured outcomes and proposer comparison vs the deterministic baseline
- *   sync-backlog                                             register cloud backlog PRs whose item declares a metric
+ *   outcomes [--json]                                        measured outcomes, proposer comparison vs the deterministic baseline, delivery cost and backlog pick-order evidence
+ *   sync-backlog                                             register cloud backlog PRs whose item declares a metric and record checkout-free merge/revert observations
  *   observe  --repo <dir>                                    record merges of registered PRs and reverts that undo them
  *   discover [--repo owner/name] [--dry-run] [--json]        add backlog items from member issues, a red default branch and proposals
  *   promote  <id> --repo <dir> [--queue-merge] [--json]      evaluate the promotion gate; --queue-merge queues auto-merge when admitted
  *   lessons  [--json]                                        lessons trial: cloud runs with lessons vs the holdout without them
+ *   nightly  [--json] [--limit <1-200>]                      read-only report of the nightly self-improvement state
  */
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { gatherProposals, openProposalPr, renderProposal } from '../core/improve/loop.js';
 import { defaultStewardPolicy, runSteward } from '../core/steward/disk.js';
 import { rejectUnknownOptions } from './args.js';
+import type { NightlyReport } from '../core/learn/retro/store.js';
 
 const USAGE = `Usage:
   phm improve propose [--team <id>] [--open-pr --repo <dir>] [--json]
@@ -25,7 +27,8 @@ const USAGE = `Usage:
   phm improve discover [--repo <owner/name>] [--dry-run] [--json]
   phm improve observe --repo <dir>
   phm improve promote <id> --repo <dir> [--queue-merge] [--json]
-  phm improve lessons [--json]`;
+  phm improve lessons [--json]
+  phm improve nightly [--json] [--limit <1-200>]`;
 
 export async function cmdImprove(argv: string[]): Promise<number> {
   const args = [...argv];
@@ -40,6 +43,7 @@ export async function cmdImprove(argv: string[]): Promise<number> {
     case 'discover': return discover(val('--repo'), args.includes('--dry-run'), args.includes('--json'));
     case 'promote': return promote(args[1], val('--repo'), !args.includes('--queue-merge'), args.includes('--json'));
     case 'lessons': return lessons(args.includes('--json'));
+    case 'nightly': return nightly(args.slice(1));
     default: console.error(USAGE); return 2;
   }
 }
@@ -137,18 +141,19 @@ async function measure(id: string | undefined, repo: string | undefined, repeatA
 }
 
 async function syncBacklog(): Promise<number> {
-  const { appendLedger, readLedger } = await import('../core/improve/outcomes.js');
-  const { backlogRegistrations } = await import('../core/improve/backlog-sync.js');
-  const { listCloudTasks } = await import('../core/cloud/store.js');
-  const { readCloudBacklog } = await import('../core/cloud/backlog.js');
   try {
-    const read = readLedger();
-    if (!read.intact) { console.error(`! outcome ledger is not intact: ${read.reasons.join(', ')}`); return 1; }
-    const tasks = listCloudTasks();
-    const events = backlogRegistrations(tasks, readCloudBacklog(tasks, new Date()).items, read.records);
-    for (const e of events) appendLedger(e);
-    const n = events.filter((e) => e.type === 'registered').length;
-    console.log(n ? `ok registered ${n} cloud backlog PR(s); measure them with phm improve measure <id> --repo <dir>` : 'No new cloud backlog PRs with a declared metric.');
+    const { syncCloudBacklogOutcomes } = await import('../core/improve/backlog-sync.js');
+    const res = syncCloudBacklogOutcomes();
+    if (!res.intact) { console.error(`! outcome ledger is not intact: ${res.reasons.join(', ')}`); return 1; }
+    if (res.reason === 'append-failed') { console.error('! could not append to the outcome ledger'); return 1; }
+    if (res.reason === 'source-unavailable') { console.error('! could not read the cloud task store, backlog or outcome ledger'); return 1; }
+    const { syncCloudOutcomeObservations } = await import('../core/improve/observe-sync.js');
+    const obs = syncCloudOutcomeObservations();
+    if (!obs.intact) { console.error(`! outcome ledger is not intact: ${obs.reasons.join(', ')}`); return 1; }
+    if (obs.reason === 'append-failed') { console.error('! could not append to the outcome ledger'); return 1; }
+    if (obs.reason === 'source-unavailable') { console.error('! could not read the cloud task store or outcome ledger'); return 1; }
+    console.log(res.registered ? `ok registered ${res.registered} cloud backlog PR(s); measure them with phm improve measure <id> --repo <dir>` : 'No new cloud backlog PRs with a declared metric.');
+    if (obs.appended > 0) console.log(`ok recorded ${obs.appended} post-merge observation(s) (${obs.merged} merged, ${obs.reverted} reverted)`);
     return 0;
   } catch (err) { console.error(`! ${err instanceof Error ? err.message : String(err)}`); return 1; }
 }
@@ -209,17 +214,65 @@ async function discover(repoArg: string | undefined, dryRun: boolean, json: bool
 }
 
 async function outcomes(json: boolean): Promise<number> {
-  const { readLedger, scoreOutcomes, summarizeBySource } = await import('../core/improve/outcomes.js');
+  const { readLedger, scoreOutcomes, summarizeBySource, kindLeverage } = await import('../core/improve/outcomes.js');
+  const { proposalDeliveryCosts, summarizeProposalCosts } = await import('../core/improve/proposal-cost.js');
+  const { backlogAreaOutcomes, kindPickOrder } = await import('../core/improve/area-outcomes.js');
+  const { BUILTIN_IMPROVEMENT_BACKLOG } = await import('../core/cloud/improvement-backlog.js');
+  const { readUserBacklogItems } = await import('../core/cloud/backlog.js');
   const read = readLedger();
   const scored = scoreOutcomes(read.records);
   const sources = summarizeBySource(scored);
-  if (json) { console.log(JSON.stringify({ intact: read.intact, reasons: read.reasons, outcomes: scored, sources }, null, 2)); return 0; }
+  // Delivery-cost evidence joins each scored proposal to its backlog task
+  // record; an unreadable store degrades to "no cost evidence", never a throw.
+  const [cloudTasks, devinTasks] = await Promise.all([
+    import('../core/cloud/store.js').then((m) => { try { return m.listCloudTasks(Number.MAX_SAFE_INTEGER); } catch { return []; } }),
+    import('../core/devin/store.js').then((m) => { try { return m.listDevinTasks(Number.MAX_SAFE_INTEGER); } catch { return []; } }),
+  ]);
+  const costs = summarizeProposalCosts(scored, proposalDeliveryCosts({ cloud: cloudTasks, devin: devinTasks }));
+  // The pick-order evidence cloud/backlog.ts ranks items on: measured
+  // per-kind leverage plus the merge/revert cells covering kinds the
+  // metric ledger never sees. Both inputs fail closed to "no evidence"
+  // exactly like the ordering's own reads — an unmeasured kind stays
+  // unmeasured here too, never a zeroed row.
+  const leverage = read.intact ? kindLeverage(scored) : new Map<string, number | null>();
+  let cells: ReturnType<typeof backlogAreaOutcomes> = new Map();
+  try {
+    cells = backlogAreaOutcomes([...cloudTasks, ...devinTasks], [...BUILTIN_IMPROVEMENT_BACKLOG, ...readUserBacklogItems()]);
+  } catch { /* unreadable sources contribute no cells */ }
+  const pickOrder = kindPickOrder(leverage, cells);
+  if (json) { console.log(JSON.stringify({ intact: read.intact, reasons: read.reasons, outcomes: scored, sources, costs, pickOrder }, null, 2)); return 0; }
+  const printPickOrder = () => {
+    if (!pickOrder.length) return;
+    const tierLabel = ['proven', 'unmeasured', 'last'] as const;
+    console.log('');
+    console.log('backlog pick order — per-kind evidence the picker ranks on (proven measured kinds first, unmeasured next, flat/negative-or-reverted last):');
+    for (const row of pickOrder) {
+      const lev = row.leverage === null ? 'unmeasured' : `${row.leverage > 0 ? '+' : ''}${row.leverage.toFixed(3)}`;
+      const merges = row.held === null ? '-' : `${row.held} held / ${row.reverted} reverted`;
+      console.log(`  ${row.kind.padEnd(24)} ${tierLabel[row.tier].padEnd(11)} leverage ${lev.padEnd(10)} merges ${merges}`);
+    }
+  };
   if (!read.intact) console.log(`warn ledger not intact: ${read.reasons.join(', ')}`);
-  if (!scored.length) { console.log('No registered proposals yet.'); return 0; }
+  if (!scored.length) { console.log('No registered proposals yet.'); printPickOrder(); return 0; }
   for (const o of scored) console.log(`${o.proposalId}  ${o.status.padEnd(9)} ${o.metric.name}${o.effect !== null ? ` ${o.effect > 0 ? '+' : ''}${o.effect}` : ''}  ${o.title}`);
   console.log('');
   const pct = (v: number | null) => v === null ? 'unknown' : `${Math.round(v * 100)}%`;
   for (const s of sources) console.log(`${s.key}: ${s.measured} measured, ${s.unknown} unknown, improvement rate ${pct(s.improvementRate)}${s.key === 'deterministic' ? ' (baseline)' : `, vs deterministic ${s.versusDeterministic === null ? 'unknown' : `${s.versusDeterministic > 0 ? '+' : ''}${Math.round(s.versusDeterministic * 100)} pts`}`}`);
+  console.log('');
+  console.log('delivery cost (recorded figures only — Devin ACUs are measured session spend, cloud figures are launch-time estimates, never measured spend):');
+  console.log(`  ${costs.priced} of ${scored.length} scored proposals joined to a backlog delivery task`);
+  const fmtAcu = (v: number | null) => v === null ? 'unknown' : `${Math.round(v * 100) / 100} ACU`;
+  const fmtUsd = (v: number | null) => v === null ? 'unknown' : `$${v.toFixed(2)}`;
+  for (const k of costs.kinds) {
+    if (k.priced === 0) continue;
+    const bits: string[] = [];
+    if (k.acusKnown > 0) bits.push(`${fmtAcu(k.acusTotal)} across ${k.acusKnown} devin${k.acusPerNetImprovement !== null ? ` (${fmtAcu(k.acusPerNetImprovement)} per net improvement)` : ''}`);
+    if (k.estUsdKnown > 0) bits.push(`${fmtUsd(k.estUsdTotal)} launch-estimate across ${k.estUsdKnown} cloud${k.estUsdPerNetImprovement !== null ? ` (${fmtUsd(k.estUsdPerNetImprovement)} per net improvement)` : ''}`);
+    const unfigured = k.priced - k.acusKnown - k.estUsdKnown;
+    if (unfigured > 0) bits.push(`${unfigured} priced without a recorded figure`);
+    console.log(`  ${k.kind.padEnd(24)} ${k.priced}/${k.outcomes} priced — ${bits.join('; ') || 'no recorded cost figure'}`);
+  }
+  printPickOrder();
   return 0;
 }
 
@@ -272,11 +325,70 @@ async function promote(id: string | undefined, repo: string | undefined, dryRun:
 async function lessons(json: boolean): Promise<number> {
   const [{ listCloudTasks }, { revertedPrKeys }, trial] = await Promise.all([
     import('../core/cloud/store.js'), import('../core/improve/reverted.js'), import('../core/improve/lesson-trial.js')]);
-  const report = trial.lessonTrial(listCloudTasks(Number.MAX_SAFE_INTEGER), revertedPrKeys());
+  const tasks = listCloudTasks(Number.MAX_SAFE_INTEGER);
+  const report = trial.lessonTrial(tasks, revertedPrKeys(tasks));
   if (json) { console.log(JSON.stringify(report, null, 2)); return 0; }
   console.log(`Lessons trial (holdout ${Math.round(report.holdout * 100)}% of eligible cloud launches run without lessons)`);
   console.log(trial.renderLessonEffect(report.overall));
   for (const e of report.byNote) console.log(`  ${trial.renderLessonEffect(e)}`);
   if (report.excluded.launchFailed || report.excluded.unfinished) console.log(`Not counted: ${report.excluded.launchFailed} launch failure(s), ${report.excluded.unfinished} still running.`);
+  console.log(trial.renderFamilyPromotion(report.byFamily));
   return 0;
+}
+
+const NIGHTLY_USAGE = 'Usage: phm improve nightly [--json] [--limit <1-200>]';
+
+async function nightly(args: string[]): Promise<number> {
+  const bad = rejectUnknownOptions(args, { flags: ['--json'], values: ['--limit'] });
+  const limitRaw = args.includes('--limit') ? args[args.indexOf('--limit') + 1] : undefined;
+  const limit = limitRaw === undefined ? undefined : Number(limitRaw);
+  if (bad) { console.error(bad.message); console.error(NIGHTLY_USAGE); return 2; }
+  if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1 || limit > 200)) {
+    console.error(NIGHTLY_USAGE);
+    return 2;
+  }
+  const { readNightlyReport } = await import('../core/learn/retro/store.js');
+  const report = await readNightlyReport(limit);
+  if (args.includes('--json')) { console.log(JSON.stringify(report, null, 2)); return report.state === 'unreadable' ? 1 : 0; }
+  console.log(nightlyLines(report).join('\n'));
+  return report.state === 'unreadable' ? 1 : 0;
+}
+
+function nightlyLines(report: NightlyReport): string[] {
+  if (report.state !== 'read') {
+    return report.state === 'missing'
+      ? ['nightly self-improvement: no completed run yet', `state ${report.path} absent; the first eligible nightly tick has not completed`]
+      : ['nightly self-improvement: state unreadable or unsafe', `state ${report.path}; last completed night unknown`];
+  }
+  const c = report.counts!;
+  const lines = [
+    `nightly self-improvement completed=${report.completedNight} advisory-only`,
+    `state ${report.path}`,
+    `jobs=${c.jobs} reviews=${c.reviews} priors=${c.priors} lessons=${c.lessons} proposals=${c.proposals}`,
+  ];
+  if (c.proposals > 0) {
+    lines.push(`proposals (${c.proposals}):`);
+    for (const p of report.proposals) {
+      lines.push(`  [${p.status}] ${p.title} (${p.repo})`);
+      lines.push(`    id=${p.id} lesson=${p.lessonId}`);
+      lines.push(`    prompt=${p.prompt}`);
+      lines.push(`    evaluation=${p.evaluation}`);
+      lines.push(`    metric=${p.metric}`);
+    }
+    if (c.proposals > report.proposals.length) lines.push(`  … ${c.proposals - report.proposals.length} more (raise --limit or --json)`);
+  }
+  if (c.lessons > 0) {
+    lines.push(`lessons (${c.lessons} pending):`);
+    for (const l of report.lessons) {
+      lines.push(`  [${l.cause}] ${l.repo}${l.playbook ? ` playbook=${l.playbook}` : ''} — ${l.text}`);
+      lines.push(`    id=${l.id} evidence=${l.evidence.join(', ') || 'none'}`);
+    }
+    if (c.lessons > report.lessons.length) lines.push(`  … ${c.lessons - report.lessons.length} more (raise --limit or --json)`);
+  }
+  if (c.priors > 0) {
+    lines.push(`priors (${c.priors}):`);
+    for (const p of report.priors) lines.push(`  ${p.repo} / ${p.arm}: successes=${p.successes} failures=${p.failures} alpha=${p.alpha} beta=${p.beta}`);
+    if (c.priors > report.priors.length) lines.push(`  … ${c.priors - report.priors.length} more (raise --limit or --json)`);
+  }
+  return lines;
 }

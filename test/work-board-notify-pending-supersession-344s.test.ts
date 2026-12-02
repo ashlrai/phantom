@@ -128,7 +128,7 @@ describe('board-notify pending supersession', { timeout: 60_000 }, () => {
     expect(blocked.result.outcome).toBe('posted');
     senders = failingSenders(); // process restart: fresh caller dependencies
     pass = await runNotify(senders);
-    expect(pass.report).toMatchObject({ status: 'completed', transitions: 1, planned: 1, sent: 0, pending: 1 });
+    expect(pass.report).toMatchObject({ status: 'notifications-pending', transitions: 1, planned: 1, sent: 0, pending: 1 });
     expect(senders.slack).toHaveBeenCalledTimes(1);
     const failedNotice = notice(senders.slack, 0);
     expect(failedNotice).toMatchObject({ itemId: ID_A, state: 'BLOCKED', sourceThread: TS_A });
@@ -203,7 +203,7 @@ describe('board-notify pending supersession', { timeout: 60_000 }, () => {
     expect(replyB.result.outcome).toBe('posted');
     senders = failingSenders();
     pass = await runNotify(senders);
-    expect(pass.report).toMatchObject({ status: 'completed', transitions: 1, planned: 1, sent: 0, pending: 1 });
+    expect(pass.report).toMatchObject({ status: 'notifications-pending', transitions: 1, planned: 1, sent: 0, pending: 1 });
     expect(senders.slack).toHaveBeenCalledTimes(1);
     expect(notice(senders.slack, 0)).toMatchObject({ itemId: ID_B, state: 'VERIFIED', sourceThread: TS_B });
     expect(ledgerRows().filter(r => r.itemId === ID_B)).toHaveLength(0);

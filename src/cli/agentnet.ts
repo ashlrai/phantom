@@ -1,33 +1,171 @@
 import { readPeerInbox, sendPeerMessage, type PeerBusOptions } from '../core/agentnet/peer-bus.js';
-import { listPeers, proposeSlackAction, type PeerSession } from '../core/agentnet/slack-identities.js';
+import { peerInboxMessageMatches, parsePeerInboxFilters, type PeerInboxFilterInput } from '../core/agentnet/peer-inbox.js';
+import { agentnetPaths, listPeers, proposeSlackAction, type PeerSession } from '../core/agentnet/slack-identities.js';
 import { consumePeerWork } from '../core/agentnet/work-dispatch.js';
-const usage = 'phm agentnet peers list|read|send <to|#channel-id> <task|review|handoff|query|social> <text> [--reply-to <id>] [--thread <id>] [--json]\nphm agentnet peers post <to> <work-post-json> [--json]\nphm agentnet peers dispatch [--after <cursor>] [--apply] [--json]\nphm agentnet channels propose <name> [--apply] [--json]\nphm agentnet identity register <callsign> [--json]';
+import { readEnvironmentCredential } from '../core/integrations/secrets.js';
+import { readPeerFleet } from '../core/agentnet/mesh-read.js';
+import { parseBusWorkFeedQuery, type BusWorkFeedQueryInput } from '../core/agents/bus-work-feed-query.js';
+import { BUS_WORK_FEED_LIMIT_MAX, formatBusWorkFeed } from '../core/agents/bus-work-feed-read.js';
+import { BUS_CLIS, type BusCli } from '../core/agents/bus-identity.js';
+import { frameBusWorkFeed, framePeerMail } from '../core/agents/bus-cli-adapters.js';
+import { PROVIDERS, WORK_RESULT_OUTCOMES, WORK_STATUSES, WORK_TIERS } from '../core/agents/bus-v2-schema.js';
+const usage = `phm agentnet peers mesh [--json]
+phm agentnet peers work-feed [--claims] [--open] [--claimable] [--status <${WORK_STATUSES.join('|')}>] [--job <id>] [--repo <owner/name>] [--provider <${PROVIDERS.join('|')}>] [--tier <${WORK_TIERS.join('|')}>] [--to <label>] [--with <peer>] [--owner <agent>] [--exclude-owner <agent>] [--channel <name>] [--topic <topic>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--id <envelope-id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--limit <1-${BUS_WORK_FEED_LIMIT_MAX}>] [--frame <cli>] [--json]
+phm agentnet peers list [--json]
+phm agentnet peers read [--after <cursor>] [--from <callsign>] [--exclude-from <callsign>] [--to <label>] [--with <peer>] [--since <15m|2h|1d|ISO|epoch>] [--before <when>] [--contains <text>] [--id <id>] [--kind <kind>] [--body-kind <kind>] [--priority P0..P3] [--peer-kind <task|review|handoff|query|social>] [--thread <id>] [--job <id>] [--result <reserved|admitted|complete|failed>] [--frame <cli>] [--json]
+phm agentnet peers send <to|#channel-id> <task|review|handoff|query|social> <text> [--reply-to <id>] [--thread <id>] [--json]
+phm agentnet peers post <to> <work-json> [--json]
+phm agentnet peers dispatch [--after <cursor>] [--from <callsign>] [--exclude-from <callsign>] [--to <label>] [--since <15m|2h|1d|ISO|epoch>] [--before <when>] [--contains <text>] [--id <id>] [--priority P0..P3] [--job <id>] [--apply] [--json]
+phm agentnet channels propose <name> [--apply] [--json]
+phm agentnet identity register <callsign> [--json]`;
+/** The read-filter flags `peers read` accepts; every verb outside the read-filter vocabulary refuses them (`peers work-feed` shares the names its query maps). */
+const READ_FILTER_FLAGS = new Set(['--from', '--exclude-from', '--to', '--with', '--since', '--before', '--contains', '--id', '--kind', '--body-kind', '--priority', '--peer-kind', '--job', '--result']);
+/** The value flags only `peers work-feed` accepts beyond the read-filter names it shares (`--to`, `--with`, `--since`, `--before`, `--contains`, `--id`, `--job`, `--result`); every other verb refuses them. */
+const FEED_VALUE_FLAGS = new Set(['--status', '--repo', '--provider', '--tier', '--owner', '--exclude-owner', '--channel', '--topic', '--limit']);
+/** The read-only filter names `peers work-feed` refuses — its query has no sender, kind or thread dimension. */
+const FEED_READ_ONLY_FLAGS = ['--from', '--exclude-from', '--kind', '--body-kind', '--priority', '--peer-kind'] as const;
+/** The read-filter flags `peers dispatch` accepts — the subset that can match an admitted `work.post`
+ * proposal; the kind/peer-kind/thread/result dimensions a work.post never carries stay refused. */
+const DISPATCH_FILTER_FLAGS = new Set(['--from', '--exclude-from', '--to', '--since', '--before', '--contains', '--id', '--priority', '--job']);
+/** Every flag name `peers work-feed` consumes; each maps to the same-named `parseBusWorkFeedQuery` key. */
+const FEED_QUERY_KEYS = ['status', 'job', 'repo', 'provider', 'tier', 'to', 'with', 'owner', 'excludeOwner',
+  'since', 'before', 'contains', 'channel', 'topic', 'result', 'id', 'limit'] as const;
+/** The argv spelling of each feed query key that is not already `--<key>` — kebab-case flags for camelCase query keys. */
+const FEED_FLAG_SPELLING: Partial<Record<(typeof FEED_QUERY_KEYS)[number], string>> = { excludeOwner: '--exclude-owner' };
+/** The `--frame <cli>` vocabulary every bus read applies; anything outside it is a usage error. */
+const frameCli = (value: string): BusCli | undefined =>
+  (BUS_CLIS as readonly string[]).includes(value) ? value as BusCli : undefined;
 export async function cmdAgentnet(args: string[], options: PeerBusOptions = {}, session: PeerSession = {
-  lane: process.env.PHM_AGENTNET_LANE ?? '', sessionId: process.env.PHM_AGENTNET_SESSION_ID ?? '', token: process.env.PHM_AGENTNET_SESSION_TOKEN ?? '',
+  lane: process.env.PHM_AGENTNET_LANE ?? '', sessionId: process.env.PHM_AGENTNET_SESSION_ID ?? '', token: readEnvironmentCredential('PHM_AGENTNET_SESSION_TOKEN') ?? '',
 }): Promise<number> {
-  if (!args.length || args.includes('--help')) { console.log(usage); return 0; }
+  if (!args.length || args.includes('--help') || args.includes('-h')) { console.log(usage); return 0; }
   const positional: string[] = []; let after: number | undefined; let apply = false, replyTo: string | undefined, threadId: string | undefined;
+  let feedClaims = false, feedOpen = false, feedClaimable = false, frame: string | undefined;
+  const readFilters: Record<string, string> = {};
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!;
     if (arg === '--json') continue;
     if (arg === '--after' && after === undefined) { const value = args[++i]; after = Number(value); if (!value || !/^\d+$/.test(value) || !Number.isSafeInteger(after)) return 2; continue; }
     if (arg === '--apply' && !apply) { apply = true; continue; }
+    if (arg === '--claims' && !feedClaims) { feedClaims = true; continue; }
+    if (arg === '--open' && !feedOpen) { feedOpen = true; continue; }
+    if (arg === '--claimable' && !feedClaimable) { feedClaimable = true; continue; }
     if ((arg === '--reply-to' && replyTo === undefined) || (arg === '--thread' && threadId === undefined)) {
       const value = args[++i];
       if (!value || value.startsWith('-')) return 2;
       if (arg === '--reply-to') replyTo = value; else threadId = value;
-    } else if (arg.startsWith('-')) return 2;
-    else positional.push(arg);
+      continue;
+    }
+    if (arg === '--frame' && frame === undefined) {
+      const value = args[++i];
+      if (value === undefined || value.startsWith('-')) return 2;
+      frame = value;
+      continue;
+    }
+    if ((READ_FILTER_FLAGS.has(arg) || FEED_VALUE_FLAGS.has(arg)) && readFilters[arg] === undefined) {
+      const value = args[++i];
+      if (value === undefined || value.startsWith('-')) return 2;
+      readFilters[arg] = value;
+      continue;
+    }
+    if (arg.startsWith('-')) return 2;
+    positional.push(arg);
   }
   const [group, verb, name, kind, text] = positional;
+  const hasReadFilters = Object.keys(readFilters).length > 0;
+  const hasFeedFlags = feedClaims || feedOpen || feedClaimable ||
+    [...FEED_VALUE_FLAGS].some(flag => readFilters[flag] !== undefined);
+  const hasFrame = frame !== undefined;
   try {
     let result: unknown;
-    if (group === 'peers' && verb === 'read' && positional.length === 2 && !apply && !replyTo && !threadId) result = readPeerInbox(session, after ?? 0, options);
-    else if (group === 'peers' && verb === 'dispatch' && positional.length === 2 && !replyTo && !threadId) result = await consumePeerWork(session, { apply, after }, options);
+    if (group === 'peers' && verb === 'read') {
+      // --thread doubles as the read's thread filter; --reply-to stays send-only.
+      if (positional.length !== 2 || apply || replyTo || hasFeedFlags) { console.error(usage); return 2; }
+      const cli = frame === undefined ? undefined : frameCli(frame);
+      if (frame !== undefined && cli === undefined) { console.error(usage); return 2; }
+      const query = parsePeerInboxFilters({
+        from: readFilters['--from'], excludeFrom: readFilters['--exclude-from'], to: readFilters['--to'],
+        with: readFilters['--with'],
+        since: readFilters['--since'], before: readFilters['--before'], contains: readFilters['--contains'],
+        id: readFilters['--id'], kind: readFilters['--kind'], bodyKind: readFilters['--body-kind'],
+        priority: readFilters['--priority'],
+        peerKind: readFilters['--peer-kind'],
+        thread: threadId, job: readFilters['--job'], result: readFilters['--result'],
+      }, (options.now ?? Date.now)());
+      if (!query.ok) return 2;
+      const page = readPeerInbox(session, after ?? 0, options);
+      // `admitted` reports the admitted page's own size — the peer-admitted
+      // messages this bounded scan carried before the query filters narrow
+      // `messages` — so a filtered read answers "N admitted, M shown" rather
+      // than an empty-looking page indistinguishable from a dry one, and
+      // never claims the whole-store total this paged read does not scan.
+      const filtered = page.status === 'ok'
+        ? { ...page, admitted: page.messages.length,
+            messages: page.messages.filter(message => peerInboxMessageMatches(message, query.filters)) }
+        : page;
+      // Peer mail is remote-authored untrusted data — the admitted page's
+      // envelopes carry the same BEGIN/END untrusted block every bus read
+      // frames; a non-ok page carries no messages and never invents one.
+      result = cli !== undefined && filtered.status === 'ok'
+        ? { ...filtered, framed: framePeerMail(cli, filtered.messages.map(message => message.envelope)) }
+        : filtered;
+    }
+    else if (group === 'peers' && verb === 'work-feed') {
+      // The same query phm fleet work-feed, phm agents bus work feed, the
+      // work-feed HTTP route and fleet_work_feed validate — a peer's
+      // filtered feed can never disagree with them about what a value means.
+      if (positional.length !== 2 || apply || replyTo !== undefined || threadId !== undefined ||
+          after !== undefined || FEED_READ_ONLY_FLAGS.some(flag => readFilters[flag] !== undefined)) {
+        console.error(usage); return 2;
+      }
+      const cli = frame === undefined ? undefined : frameCli(frame);
+      if (frame !== undefined && cli === undefined) { console.error(usage); return 2; }
+      const input: BusWorkFeedQueryInput = {};
+      for (const key of FEED_QUERY_KEYS) {
+        const value = readFilters[FEED_FLAG_SPELLING[key] ?? `--${key}`];
+        if (value !== undefined) input[key] = value;
+      }
+      if (feedClaims) input.claims = 'true';
+      if (feedOpen) input.open = 'true';
+      if (feedClaimable) input.claimable = 'true';
+      const parsed = parseBusWorkFeedQuery(input,
+        { root: { ...agentnetPaths(), ...options }.busRoot, now: (options.now ?? Date.now)() });
+      if (!parsed.ok) { console.error(`phm agentnet: ${parsed.error}`); return 2; }
+      const feed = readPeerFleet('work-feed', session, options, parsed);
+      // The feed view frames exactly like phm fleet work-feed — the honest
+      // state line stands in for rows on a refused or unreadable read. Only
+      // the work-feed variant lacks `agents`; the mesh report always carries it.
+      result = cli !== undefined && !('agents' in feed)
+        ? { ...feed, framed: frameBusWorkFeed(cli, formatBusWorkFeed(feed)) }
+        : feed;
+    }
+    else if (group === 'peers' && verb === 'dispatch') {
+      // dispatch accepts only the work.post-matchable read-filter subset; feed flags,
+      // --frame, --reply-to/--thread and the kind/peer-kind/result read filters stay refused.
+      if (positional.length !== 2 || replyTo !== undefined || threadId !== undefined ||
+          hasFeedFlags || hasFrame || !Object.keys(readFilters).every(flag => DISPATCH_FILTER_FLAGS.has(flag))) {
+        console.error(usage); return 2;
+      }
+      const filters: PeerInboxFilterInput = {};
+      for (const [flag, key] of [['--from', 'from'], ['--exclude-from', 'excludeFrom'], ['--to', 'to'],
+        ['--since', 'since'], ['--before', 'before'], ['--contains', 'contains'],
+        ['--id', 'id'], ['--priority', 'priority'], ['--job', 'job']] as const) {
+        const value = readFilters[flag];
+        if (value !== undefined) filters[key] = value;
+      }
+      result = await consumePeerWork(session,
+        { apply, after, ...(Object.keys(filters).length ? { filters } : {}) }, options);
+    }
+    else if (hasReadFilters || hasFeedFlags || hasFrame) return 2;
     else if (after !== undefined) return 2;
+    else if (group === 'peers' && verb === 'mesh' && positional.length === 2 && !apply && !replyTo && !threadId) {
+      result = readPeerFleet('mesh', session, options);
+    }
     else if (group === 'peers' && verb === 'post' && positional.length === 4 && !apply && !replyTo && !threadId) {
       if (kind!.length > 8000) return 2;
-      result = await sendPeerMessage({ toAgent: name, kind: 'task', text: 'Work feed proposal', work: JSON.parse(kind!) }, session, options);
+      const body = JSON.parse(kind!);
+      result = await sendPeerMessage({ toAgent: name, kind: 'task',
+        text: body?.kind === 'work.status' ? 'Work status update' : 'Work feed proposal', work: body }, session, options);
     }
     else if (group === 'peers' && verb === 'send' && positional.length === 5 && !apply) {
       result = await sendPeerMessage({ ...(name!.startsWith('#') ? { channel: name!.slice(1) } : { toAgent: name }), kind, text,

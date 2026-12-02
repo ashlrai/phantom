@@ -1,10 +1,12 @@
+import { receiptOwnerChat } from '../agents/chat-owner-ingress.js';
 /**
- * RQ-IMSG-BRIDGE-1: iMessage → MASON-INBOX.md / chief-of-staff queue (never the agent bus).
+ * RQ-IMSG-BRIDGE-1: private iMessage → local inbox; explicit owner share is separately gated.
  *
  * Third intake channel beside email and Telegram. integrations/imessage.ts reads
  * chat.db read-only and hands back allowlisted messages past a persisted
  * message.ROWID cursor; only the verified Mason handle is receipted as operator
  * input through the shared channel receiver (fleet/channel-envelope.ts):
+ * Known Phantom outbound echoes from that handle advance the cursor without receipt or ack.
  *
  *   imessageChannelMessage(msg)   - pure mapping to channel `imessage`.
  *   ingestIMessages(cfg, deps)    - poll, receipt, advance the cursor.
@@ -19,7 +21,12 @@
  * row to the local agent bus on the `teammate.findings` topic as an untrusted
  * `note` envelope, deduped by rowid. The mirror is best effort and changes no
  * receipt: a store-side failure only leaves `findings.pending` for the next
- * pass. Mason's own texts are never mirrored.
+ * pass. Mason's ordinary texts are never mirrored; an exact agent-chat.share request
+ * after native owner verification can publish only its explicitly selected text.
+ *
+ * Phantom's own pairing text, echoed back by a self-chat as a received row from
+ * the owner handle, is skipped and counted (`selfEcho`) before any receipt; the
+ * cursor still advances past it (phantom-own-texts.ts).
  *
  * Chunked patch transfers (RQ-SWE3-IMSGDEEP-1, imessage-patch-transfer.ts):
  * PATCH-BEGIN/PART/END frames from an allowlisted teammate are consumed by the
@@ -36,6 +43,10 @@
  * accepted envelope through cos/intake.ts). Secret-shaped, empty and oversize
  * bodies are refused there, not stored. iMessage opts out of the agent-bus
  * mirror (`publish: null`): Mason's texts stay in local inbox/queue files.
+ * Each accepted or deduplicated receipt is also copied into the unified owner
+ * thread (comms/owner-thread.ts) — the same record the Telegram, email and
+ * Slack receivers get — as a best-effort step that never changes the receipt,
+ * the cursor or this result.
  *
  * Acknowledgement: the shared ack text (channel-ack-text.ts) is RECORDED to
  * <runs>/imessage/acks.jsonl. Nonduplicate acknowledgements pass through the
@@ -52,7 +63,9 @@
  * retry safe. Never throws.
  */
 
+import { isPhantomOwnText } from './phantom-own-texts.js';
 import { sendIMessageOutbox } from './imessage-outbox.js';
+import { isPhantomOutboundEcho } from './phantom-outbound-echo.js';
 import { recordTeammateText, senderIdFor } from './imessage-teammate-inbox.js';
 import { bridgeTeammateFindings, type FindingsBridgeOptions, type FindingsBridgeReport } from './imessage-findings-bridge.js';
 import { recordPatchFrame, sweepPatchTransfers, type PatchFrameOutcome, type PatchSweepReport } from './imessage-patch-transfer.js';
@@ -63,9 +76,26 @@ import {
   imessageAllowlist, isVerifiedMasonHandle, imessageStateDir, pollInboundSince, readCursor, readMaxRowId, writeCursor,
   type ChatDbState, type IntakeMsg, type IntakePoll,
 } from '../integrations/imessage.js';
-import { createChannelReceiver, OPERATOR_SENDER_ID, type ChannelAck, type ChannelMessage } from '../fleet/channel-envelope.js';
+import { createChannelReceiver, OPERATOR_SENDER_ID, type ChannelAck, type ChannelEnvelope, type ChannelMessage } from '../fleet/channel-envelope.js';
 import { formatChannelAck } from '../fleet/channel-ack-text.js';
+import { inboxWriteHealth } from '../fleet/mason-inbox.js';
+import { appendBusInbox } from '../fleet/bus-inbox.js';
+import { CHANNEL_BUS_TTL_MS } from '../fleet/channel-bus-publish.js';
 import type { AshlrConfig } from '../types.js';
+
+/** Report inbox access without exposing message content or handles. */
+export async function imessageInboxHealth(runsDir?: string, busRoot?: string): Promise<{ inboxHealth?: 'missing' | 'permission-denied' }> {
+  const health = await inboxWriteHealth(runsDir);
+  if (!health) return {};
+  alertInboxPermission(busRoot);
+  return { inboxHealth: health };
+}
+
+function alertInboxPermission(busRoot?: string): void {
+  // Fixed envelope and id make repeated health checks idempotent.
+  appendBusInbox({ id: 'imessage-owner-inbox-unwritable', from: 'imessage', to: 'mason', priority: 'P0',
+    ttl: CHANNEL_BUS_TTL_MS, body: { kind: 'note', text: 'iMessage owner inbox is missing or not writable.' } }, { root: busRoot, reservedHeadroom: true });
+}
 
 /** Fixed owner "status" auto-answer for a verified-Mason short ask; the same
  * contract the Slack adapter injects (agents/slack-leader.ts SlackStatusReply). */
@@ -101,7 +131,7 @@ export interface IMessageIngestDeps {
 }
 
 export type IMessageIngestState =
-  | 'ingested' | 'baselined' | 'disabled' | 'unsupported' | 'error' | Exclude<ChatDbState, 'ok'>;
+  | 'inbox-permission-denied' | 'ingested' | 'baselined' | 'disabled' | 'unsupported' | 'error' | Exclude<ChatDbState, 'ok'>;
 
 export interface IMessageIngestResult {
   ok: boolean;
@@ -109,13 +139,18 @@ export interface IMessageIngestResult {
   scanned: number;
   accepted: number;
   notMason: number;
+  /** Phantom's own pairing text echoed back by a self-chat; skipped, never receipted. */
+  selfEcho: number;
   /** Allowlisted non-Mason texts recorded to the local teammate inbox. */
   teammate: number;
   duplicate: number;
   refused: number;
+  /** Known Phantom outbound payloads skipped in the verified-owner self-chat. */
+  echo?: number;
   /** Stopped early on a transient failure; the rest is retried next poll. */
   deferred: boolean;
   cursor: number | null;
+  inboxHealth?: 'missing' | 'permission-denied';
   /** Findings mirror outcome; null only when the pass ended before the bus stage. */
   findings: FindingsBridgeReport | null;
   /** Patch transfer outcome: this batch's frame tallies merged with the expiry sweep. */
@@ -139,14 +174,20 @@ export interface PatchIngestReport extends PatchSweepReport {
 export { senderIdFor };
 
 // The status composer's digest readers must not join the Tier-1 import
-// closure, so the default seam is resolved at ack time through a lazy,
-// non-literal import; a load failure degrades to the generic ack rather than
-// failing a durable receipt.
-type OwnerStatusReplyModule = typeof import('../agents/owner-status-reply.js');
-const STATUS_REPLY_SPEC = '../agents/owner-status-reply.js';
+// closure, so this module never imports them, and a computed import() is not an
+// option: the compiled sidecar resolves a computed specifier against its
+// virtual FS and always misses (test/sidecar-literal-imports-315.test.ts).
+// The CLI entry (src/cli/index.ts, outside the closure and the entry of every
+// host: CLI, daemon tick, Leader tick, teammate worker, sidecar) publishes a
+// loader built from a literal import under this well-known key. The loader runs
+// on the first ack, so it costs nothing at startup. With no loader the ack
+// degrades to the generic receipt.
+export const IMESSAGE_STATUS_REPLY_LOADER = Symbol.for('ashlr.imessage.statusReplyLoader');
 const loadStatusReply = async (): Promise<IMessageStatusReply | null> => {
-  try { return (await import(STATUS_REPLY_SPEC) as OwnerStatusReplyModule).ownerStatusReply(); }
-  catch { return null; }
+  try {
+    const loader = (globalThis as Record<symbol, unknown>)[IMESSAGE_STATUS_REPLY_LOADER];
+    return typeof loader === 'function' ? await (loader as () => Promise<IMessageStatusReply | null>)() : null;
+  } catch { return null; }
 };
 
 /** Map one allowlisted chat.db row to a canonical channel message. */
@@ -156,6 +197,47 @@ export function imessageChannelMessage(msg: IntakeMsg): ChannelMessage | null {
 }
 
 const TRANSIENT = new Set(['write-failed', 'dedupe-store-unavailable', 'full']);
+
+/**
+ * Best-effort copy of an authenticated owner receipt into the unified owner
+ * thread — the same record receiptLeaderChannel gives the Telegram, email and
+ * Slack receivers. The channel receiver already appended the durable inbox
+ * entry, so the leader mailbox plug is the always-accept stub noteOwnerReceipt
+ * hands the other channels: the thread records the message without a second
+ * MASON-INBOX write. The stored senderId is the configured owner identity
+ * whenever it names the same verified handle — ownerAllowed compares exactly
+ * while intake verifies handles case-insensitively — and owner-thread's own
+ * bus mirror is already redacted for iMessage.
+ * Dynamic imports keep owner-thread's store closure out of this module's
+ * Tier-1 import graph. A miss never changes the receipt, the cursor or result.
+ */
+async function noteImessageOwnerThread(
+  handle: string,
+  envelope: ChannelEnvelope,
+  context: { runsDir: string; busRoot?: string; now: () => Date },
+): Promise<void> {
+  try {
+    const [{ noteOwnerReceipt }, { fixedOwnerConfigDir, loadOwnerThreadSettings }] = await Promise.all([
+      import('./owner-thread.js'),
+      import('./owner-channel.js'),
+    ]);
+    const settings = loadOwnerThreadSettings(fixedOwnerConfigDir());
+    const verified = handle.trim();
+    const configured = settings.owners.imessage?.trim();
+    // ownerAllowed compares exactly while intake verifies handles
+    // case-insensitively; the configured owner id is canonical on a match.
+    const senderId = configured !== undefined && configured.toLowerCase() === verified.toLowerCase() ? configured : verified;
+    const at = Date.parse(envelope.receivedAt);
+    await noteOwnerReceipt({
+      channel: 'imessage', senderId, text: envelope.body, idempotencyKey: envelope.dedupeKey,
+      at: Number.isNaN(at) ? context.now().getTime() : at,
+      ...(envelope.threadId === undefined ? {} : { channelRef: envelope.threadId }),
+    }, {
+      runsDir: context.runsDir, busRoot: context.busRoot, now: () => context.now().getTime(), settings,
+      mailbox: { accept: async () => ({ status: 'accepted' as const }) },
+    });
+  } catch { /* The durable inbox receipt stays authoritative. */ }
+}
 
 function recordAck(ack: ChannelAck, rowid: number, runsDir: string | undefined, at: Date): void {
   try {
@@ -169,10 +251,11 @@ function recordAck(ack: ChannelAck, rowid: number, runsDir: string | undefined, 
 }
 
 export async function ingestIMessages(cfg: AshlrConfig, deps: IMessageIngestDeps = {}): Promise<IMessageIngestResult> {
-  const result: IMessageIngestResult = { ok: false, state: 'error', scanned: 0, accepted: 0, notMason: 0, teammate: 0, duplicate: 0, refused: 0, deferred: false, cursor: null, findings: null, patches: null };
+  const result: IMessageIngestResult = { ok: false, state: 'error', scanned: 0, accepted: 0, notMason: 0, selfEcho: 0, teammate: 0, duplicate: 0, refused: 0, deferred: false, cursor: null, findings: null, patches: null };
   try {
     if (cfg.comms?.enabled !== true || imessageAllowlist(cfg).length === 0) return { ...result, state: 'disabled' };
     if ((deps.platform ?? process.platform) !== 'darwin') return { ...result, state: 'unsupported' };
+    Object.assign(result, await imessageInboxHealth(deps.runsDir, deps.busRoot));
     const now = deps.now ?? (() => new Date());
     // The findings mirror is best effort and local-only: it never changes a
     // receipt, the cursor or this result's ok/state, and it drains any durable
@@ -224,16 +307,26 @@ export async function ingestIMessages(cfg: AshlrConfig, deps: IMessageIngestDeps
       runsDir: deps.runsDir,
       now: deps.now,
       // iMessage bodies are personal texts: they stay in local inbox/queue files and are
-      // never mirrored to the shared agent bus (Textbot handoff #3472).
+      // never automatically mirrored to the shared agent bus (Textbot handoff #3472).
       publish: null,
       acknowledge: async (ack) => {
         recordAck(ack, current, deps.runsDir, now());
-        if (ack.status !== 'duplicate') await sendIMessageOutbox(await ackText(ack), cfg, currentHandle);
+        // A same-channel repeat stays quiet. A duplicate that joined another
+        // channel's entry (entryId) is this channel's first word on the order,
+        // so it gets its own ack quoting the shared receipt.
+        if (ack.status !== 'duplicate' || ack.entryId !== undefined) await sendIMessageOutbox(await ackText(ack), cfg, currentHandle);
       },
     });
     for (const msg of polled.messages) {
       result.scanned++;
       const message = imessageChannelMessage(msg);
+      if (isPhantomOwnText(msg.text)) {
+        // Phantom's own text echoed in a self-chat: handled, not owner input.
+        result.selfEcho++;
+        if (isPhantomOutboundEcho(msg.text)) result.echo = (result.echo ?? 0) + 1;
+        cursor = msg.rowid;
+        continue;
+      }
       if (!isVerifiedMasonHandle(msg.handle, cfg)) {
         result.notMason++;
         // Keep protocol frames out of the teammate findings mirror.
@@ -252,6 +345,8 @@ export async function ingestIMessages(cfg: AshlrConfig, deps: IMessageIngestDeps
           result.deferred = true;
           break;
         }
+      } else if (isPhantomOutboundEcho(msg.text)) {
+        result.echo = (result.echo ?? 0) + 1;
       } else if (message) {
         current = msg.rowid;
         currentHandle = msg.handle;
@@ -259,6 +354,16 @@ export async function ingestIMessages(cfg: AshlrConfig, deps: IMessageIngestDeps
         const got = await receive({ ...message, canonicalSenderId: OPERATOR_SENDER_ID });
         if (got.ok) {
           if (got.ack.status === 'duplicate') result.duplicate++; else result.accepted++;
+          await noteImessageOwnerThread(msg.handle, got.envelope, { runsDir, busRoot: deps.busRoot, now });
+          // Explicit structured share only, after native verified-owner receipt. Ordinary
+          // private traffic remains local. A transient group write must retry this row.
+          const share = receiptOwnerChat(msg, cfg, { runsDir: deps.runsDir, busRoot: deps.busRoot, now: () => now().getTime() });
+          if (share.status === 'retryable') { result.deferred = true; break; }
+          if (share.status === 'refused') result.refused++;
+        } else if (got.reason === 'inbox-permission-denied') {
+          result.inboxHealth = 'permission-denied';
+          alertInboxPermission(deps.busRoot);
+          break;
         } else if (TRANSIENT.has(got.reason)) {
           result.deferred = true;
           break;
@@ -271,7 +376,7 @@ export async function ingestIMessages(cfg: AshlrConfig, deps: IMessageIngestDeps
       cursor = msg.rowid;
     }
     if (cursor !== start) writeCursor(cursor, deps.runsDir, now);
-    return { ...result, ok: !result.deferred, state: 'ingested', cursor, findings: findings(), patches: patches() };
+    return { ...result, ok: !result.deferred && result.inboxHealth !== 'permission-denied', state: result.inboxHealth === 'permission-denied' ? 'inbox-permission-denied' : 'ingested', cursor, findings: findings(), patches: patches() };
   } catch {
     return result;
   }

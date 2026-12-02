@@ -1,4 +1,5 @@
 /** Local wire contract: no dependency on the independently landing backend. */
+import { ageInSeconds, elapsedTime, relativeTime } from '../../../lib/relative-time.js';
 type Check<T> = (value: unknown) => value is T;
 const str: Check<string> = (v): v is string => typeof v === 'string';
 const num: Check<number> = (v): v is number => typeof v === 'number' && Number.isFinite(v);
@@ -17,6 +18,9 @@ const source: Check<'healthy' | 'degraded' | 'missing' | 'not-landed'> = (v): v 
   v === 'healthy' || v === 'degraded' || v === 'missing' || v === 'not-landed';
 const mergeItem: Check<{ repo: string; number: number; title: string; mergedAt?: string | null; openedAt?: string | null }> =
   shape({ repo: str, number: num, title: str, mergedAt: optional(s), openedAt: optional(s) });
+type NotRunningKind = 'held_launch' | 'idle_lane' | 'launched_no_finish' | 'finished_no_publish';
+const notRunningKind: Check<NotRunningKind> = (v): v is NotRunningKind =>
+  v === 'held_launch' || v === 'idle_lane' || v === 'launched_no_finish' || v === 'finished_no_publish';
 const fleetRunsShape = shape({
   v: ((v): v is 1 => v === 1), generatedAt: str,
   sources: shape({ runsDir: source, workers: source, inbox: source, codex: source, merges: source }),
@@ -31,11 +35,12 @@ const fleetRunsShape = shape({
   codexPersonal: nullable(shape({ usedPct: n, resetsAt: s, asOf: s })),
   inbox: array(shape({ at: str, source: str, text: str })),
   drop: nullable(shape({ pending: array(shape({ lane: str, file: str })), done: num })),
+  notRunning: optional(array(shape({ job_or_lane: str, kind: notRunningKind, reason: str, since: s, unblock: str }))),
 });
 const hostShape = nullable(shape({ load1: n, load5: n, load15: n, cores: n, ratio: n }));
 type Host = typeof hostShape extends Check<infer T> ? T : never;
 type BaseFleetRuns = typeof fleetRunsShape extends Check<infer T> ? T : never;
-export type FleetRuns = Omit<BaseFleetRuns, 'claimed'> & { claimed?: BaseFleetRuns['claimed']; host?: Host };
+export type FleetRuns = Omit<BaseFleetRuns, 'claimed' | 'notRunning'> & { claimed?: BaseFleetRuns['claimed']; notRunning?: BaseFleetRuns['notRunning']; host?: Host };
 export const isFleetRuns: Check<FleetRuns> = (v): v is FleetRuns =>
   fleetRunsShape(v) && (!('host' in v) || hostShape(v.host));
 export const countText = (n: number | null): string => n === null ? '—' : String(n);
@@ -46,9 +51,10 @@ export function ageText(seconds: number | null): string {
     : `${String(Math.floor(t / 60)).padStart(2, '0')}:${String(t % 60).padStart(2, '0')}`;
 }
 export function relativeText(at: string | null, now: number): string {
-  if (at === null || !Number.isFinite(Date.parse(at))) return '—';
-  const minutes = Math.round((Date.parse(at) - now) / 60_000);
-  return new Intl.RelativeTimeFormat('en', { numeric: 'auto' }).format(minutes, 'minute');
+  const reading = relativeTime(at, now);
+  if (reading) return reading.seconds < 60 ? 'this minute' : ageInSeconds(reading.seconds, 'words');
+  const futureSeconds = at === null ? NaN : (Date.parse(at) - now) / 1000;
+  return !Number.isFinite(futureSeconds) ? '—' : futureSeconds < 60 ? 'this minute' : `in ${elapsedTime(futureSeconds, 'words')}`;
 }
 export const newest = <T extends { at: string }>(rows: T[], limit: number): T[] =>
   [...rows].sort((a, b) => (Date.parse(b.at) - Date.parse(a.at)) || b.at.localeCompare(a.at)).slice(0, limit);

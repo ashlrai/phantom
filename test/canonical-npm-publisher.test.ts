@@ -4,7 +4,7 @@ import {mkdtempSync, mkdirSync, writeFileSync, rmSync, symlinkSync, readFileSync
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {parse} from 'yaml';
-import {publisherInput, bindAttestedArtifact, acceptPackageIdentity, verifyHandoff, assertRegistryPackage, assertLatestPromotion, verifyCanonicalProvenance, reconcileRegistry, reconcileLatest, installPublishedPackage, installPublishedArgs, INSTALL_ETARGET_ATTEMPTS, INSTALL_ETARGET_DELAY_MS} from '../scripts/canonical-npm-publisher.mjs';
+import {assertWorkflowCurrent, publisherInput, bindAttestedArtifact, acceptPackageIdentity, verifyHandoff, assertRegistryPackage, assertLatestPromotion, verifyCanonicalProvenance, publicationStatus, reconcileRegistry, reconcileLatest, installPublishedPackage, installPublishedArgs, INSTALL_ETARGET_ATTEMPTS, INSTALL_ETARGET_DELAY_MS} from '../scripts/canonical-npm-publisher.mjs';
 import {resolveReleaseSourceRef} from '../scripts/hosted-build-artifact.mjs';
 const hash = (b: Buffer) => createHash('sha256').update(b).digest('hex');
 const env = {GITHUB_REPOSITORY: 'ashlrai/phantom', GITHUB_REPOSITORY_ID: '1263526319', GITHUB_REPOSITORY_OWNER_ID: '258113726',
@@ -104,6 +104,7 @@ describe('canonical npm publication admission', () => {
     expect(workflow.permissions).toEqual({});
     expect(workflow.jobs.admit.permissions['id-token']).toBeUndefined();
     expect(workflow.jobs.publish.needs).toBe('admit');
+    expect(workflow.jobs.consumer.needs).toEqual(['admit', 'publish']);
     const tagCheck = workflow.jobs.admit.steps.find((step: {name?: string}) => step.name === 'Verify release tag before publication');
     expect(tagCheck.run).toContain('scripts/verify-release-policy.mjs --prepublish-tag');
     expect(tagCheck.run).toContain('set -euo pipefail');
@@ -117,10 +118,21 @@ describe('canonical npm publication admission', () => {
     expect(raw).not.toMatch(/\bnpm pack(?:\s|$)/);
     expect(raw).not.toContain('workflow_call');
     expect(workflow.jobs.publish.env.NODE_AUTH_TOKEN).toBe('');
+    // The provenance install must go through the bounded-ETARGET-retry helper, not a bare npm install.
+    const provenance = workflow.jobs.publish.steps.find((step: {name?: string}) => step.name === 'Verify publisher provenance without executing candidate code').run;
+    expect(provenance).toContain('canonical-npm-publisher.mjs" install "$RUNNER_TEMP/phantom-npm-admitted"');
+    expect(provenance).not.toMatch(/^\s*npm install\b/m);
     const promotion = workflow.jobs.promote.steps.find((step: {name?: string}) => step.name === 'Promote accepted package and read back latest').run;
     expect(promotion.match(/npm dist-tag add/g)).toHaveLength(1);
     expect(promotion.indexOf('npm dist-tag add')).toBeLessThan(promotion.indexOf('latest-readback'));
     expect(promotion).not.toContain('Latest readback differs');
+  });
+  it('allows publication only for confirmed absence and verifies the archive before the consumer', () => {
+    const workflow = parse(readFileSync(new URL('../.github/workflows/publish-canonical-npm.yml', import.meta.url), 'utf8'));
+    const steps: {name?: string; run?: string}[] = workflow.jobs.publish.steps;
+    const publish = steps.findIndex(step => step.name === 'Publish original archive once or reconcile public presence');
+    expect(steps[publish].run).toMatch(/publication-status[^\n]*\nif \[\[ "\$status" == 'absent' \]\]; then\n(?: *#[^\n]*\n)? *npm publish[^\n]*\nelif \[\[ "\$status" != 'present' \]\]; then/);
+    expect(steps[publish + 1].run).toContain('canonical-npm-publisher.mjs registry');
   });
   it('initializes runner-local npm configuration after runner assignment', () => {
     const workflow = parse(readFileSync(new URL('../.github/workflows/publish-canonical-npm.yml', import.meta.url), 'utf8'));
@@ -134,6 +146,24 @@ describe('canonical npm publication admission', () => {
       expect(configure.run).toContain('export NPM_CONFIG_GLOBALCONFIG="$RUNNER_TEMP/phantom-global-npmrc"');
       expect(configure.run).toContain('>> "$GITHUB_ENV"');
     }
+  });
+});
+
+describe('workflow currency', () => {
+  const a = 'a'.repeat(40), b = 'b'.repeat(40);
+  const reader = (compare: unknown) => (endpoint: string) => { expect(endpoint).toBe(`repos/ashlrai/phantom/compare/${a}...${b}`); return compare; };
+  it('accepts the tip and an ancestor with only unrelated changes', () => {
+    expect(() => assertWorkflowCurrent('ashlrai/phantom', a, a, () => { throw new Error('no read'); })).not.toThrow();
+    expect(() => assertWorkflowCurrent('ashlrai/phantom', a, b, reader({status: 'ahead', files: [{filename: 'docs/x.md'}, {filename: 'src/core/y.ts'}]}))).not.toThrow();
+  });
+  it.each([
+    {status: 'diverged', files: []}, {status: 'behind', files: []}, {status: 'ahead'},
+    {status: 'ahead', files: [{filename: 'scripts/canonical-npm-publisher.mjs'}]},
+    {status: 'ahead', files: [{filename: '.github/workflows/publish-canonical-npm.yml'}]},
+    {status: 'ahead', files: [{filename: 'docs/moved.md', previous_filename: 'scripts/old.mjs'}]},
+    {status: 'ahead', files: Array.from({length: 300}, (_, i) => ({filename: `docs/${i}.md`}))},
+  ])('refuses %j', compare => {
+    expect(() => assertWorkflowCurrent('ashlrai/phantom', a, b, reader(compare))).toThrow('npm workflow is not current master');
   });
 });
 
@@ -155,6 +185,10 @@ describe('canonical publication recovery', () => {
     const read = (endpoint: string) => endpoint.endsWith('/jobs?per_page=100') ? {total_count: 1, jobs: [{name: 'admit', conclusion: 'success', head_sha: env.GITHUB_SHA}]} : endpoint.endsWith('/attempts/1') ? {...run, id: 9, head_sha: env.GITHUB_SHA, path: '.github/workflows/publish-canonical-npm.yml', head_branch: 'master', conclusion: 'failure'} : {...repo, default_branch: 'master', private: false, visibility: 'public'};
     expect(verifyCanonicalProvenance(accepted, audit, env.GITHUB_SHA, '9', '2', read)).toEqual({runId: '9', runAttempt: '1'});
     expect(() => verifyCanonicalProvenance(accepted, audit, '3'.repeat(40), '9', '2', read)).toThrow();
+    // A later daily run on a newer master re-verifies the already published version.
+    expect(verifyCanonicalProvenance(accepted, audit, null, '10', '1', read)).toEqual({runId: '9', runAttempt: '1'});
+    const driftedRun = (endpoint: string) => endpoint.endsWith('/attempts/1') ? {...read(endpoint), head_sha: '4'.repeat(40)} : read(endpoint);
+    expect(() => verifyCanonicalProvenance(accepted, audit, null, '10', '1', driftedRun)).toThrow();
     const failedAdmission = (endpoint: string) => endpoint.endsWith('/jobs?per_page=100') ? {total_count: 1, jobs: [{name: 'admit', conclusion: 'failure', head_sha: env.GITHUB_SHA}]} : read(endpoint);
     expect(() => verifyCanonicalProvenance(accepted, audit, env.GITHUB_SHA, '9', '2', failedAdmission)).toThrow();
   });
@@ -168,6 +202,38 @@ describe('public registry processing', () => {
     dist: {tarball: `https://registry.npmjs.org/@ashlr/phantom/-/phantom-${accepted.version}.tgz`, integrity: accepted.integrity,
       attestations: {provenance: {predicateType: 'https://slsa.dev/provenance/v1'}}}});
   const installCatalog = (metadata = versionMetadata()) => ({name: accepted.name, versions: {[accepted.version]: metadata}});
+  it('reconciles an already published version after a stale exact-version 404', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'phantom-registry-recovery-'));
+    const metadata = versionMetadata();
+    const read = vi.fn().mockResolvedValueOnce(new Response('', {status: 404}))
+      .mockResolvedValueOnce(Response.json({...installCatalog(metadata), 'dist-tags': {latest: '3.26.1', 'qualified-9-1': accepted.version}}))
+      .mockResolvedValueOnce(Response.json(metadata)).mockResolvedValueOnce(Response.json(installCatalog(metadata)))
+      .mockResolvedValueOnce(new Response(bytes));
+    vi.stubGlobal('fetch', read);
+    try {
+      expect(await publicationStatus(accepted)).toBe('present');
+      await reconcileRegistry(accepted, dir);
+      expect(JSON.parse(readFileSync(join(dir, 'registry-metadata.json'), 'utf8'))).toEqual(metadata);
+      expect(read.mock.calls.map(([url]) => String(url))).toEqual([
+        `https://registry.npmjs.org/@ashlr%2Fphantom/${accepted.version}`,
+        'https://registry.npmjs.org/@ashlr%2Fphantom',
+        `https://registry.npmjs.org/@ashlr%2Fphantom/${accepted.version}`,
+        'https://registry.npmjs.org/@ashlr%2Fphantom',
+        metadata.dist.tarball,
+      ]);
+      for (const [, options] of read.mock.calls) expect(options?.method).toBeUndefined();
+    } finally {vi.unstubAllGlobals(); rmSync(dir, {recursive: true, force: true});}
+  });
+  it.each([
+    [{latest: '3.26.1', 'qualified-9-1': accepted.version}, 'present'],
+    [{latest: '3.26.1'}, 'absent'],
+  ])('only reports absence if neither the packument versions nor its tags mention the version: %j', async (tags, expected) => {
+    const read = vi.fn().mockResolvedValueOnce(new Response('', {status: 404}))
+      .mockResolvedValueOnce(Response.json({name: accepted.name, versions: {}, 'dist-tags': tags}));
+    vi.stubGlobal('fetch', read);
+    try {expect(await publicationStatus(accepted)).toBe(expected);}
+    finally {vi.unstubAllGlobals();}
+  });
   it('reconciles a stale latest read without replaying publication or tag changes', async () => {
     vi.useFakeTimers();
     const read = vi.fn().mockResolvedValueOnce(Response.json(packument('3.26.1')))
@@ -278,7 +344,7 @@ describe('public registry processing', () => {
       }
       const [catalogUrl, catalogOptions] = read.mock.calls.at(-2)!;
       expect(catalogUrl).toBe('https://registry.npmjs.org/@ashlr%2Fphantom');
-      expect(catalogOptions).toEqual({redirect: 'error', signal: expect.any(AbortSignal), headers: {Accept: 'application/vnd.npm.install-v1+json'}});
+      expect(catalogOptions).toEqual({redirect: 'error', signal: expect.any(AbortSignal), headers: {'Cache-Control': 'no-cache', Accept: 'application/vnd.npm.install-v1+json'}});
       const [url, options] = read.mock.calls.at(-1)!;
       expect(String(url)).toBe(metadata.dist.tarball);
       expect(options).toEqual({redirect: 'error', signal: expect.any(AbortSignal)});
@@ -364,7 +430,7 @@ describe('public registry processing', () => {
       await vi.runAllTimersAsync(); await rejected;
       expect(Date.now() - started).toBe(900_000);
       const attempts = [0, 2000, 6000, ...Array.from({length: 178}, (_, index) => 11000 + index * 5000)];
-      expect(catalogTimes).toEqual(attempts); expect(versionTimes).toEqual([...attempts, 900_000]);
+      expect(catalogTimes).toEqual(attempts); expect(versionTimes).toEqual(attempts);
       expect(existsSync(join(dir, 'registry-metadata.json'))).toBe(false); expect(vi.getTimerCount()).toBe(0);
     } finally {log.mockRestore(); vi.useRealTimers(); vi.unstubAllGlobals(); rmSync(dir, {recursive: true, force: true});}
   });
@@ -388,9 +454,39 @@ describe('public registry processing', () => {
     vi.stubGlobal('fetch', read);
     try {
       await reconcileRegistry(accepted, dir);
-      expect(timeout.mock.calls.map(([ms]) => ms)).toEqual([30_000, 10, 30_000]);
+      expect(timeout.mock.calls.map(([ms]) => ms)).toEqual([30_000, 10, 10]);
       expect(read).toHaveBeenCalledTimes(3); expect(vi.getTimerCount()).toBe(0);
     } finally {timeout.mockRestore(); vi.useRealTimers(); vi.unstubAllGlobals(); rmSync(dir, {recursive: true, force: true});}
+  });
+  it('never accepts an archive that finishes reading at the deadline', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'phantom-registry-catalog-'));
+    vi.useFakeTimers(); const started = Date.now();
+    const read = vi.fn().mockResolvedValueOnce(Response.json(versionMetadata()))
+      .mockResolvedValueOnce(Response.json(installCatalog()))
+      .mockImplementationOnce(async () => {vi.setSystemTime(started + 900_000); return new Response(bytes);});
+    vi.stubGlobal('fetch', read);
+    try {
+      await expect(reconcileRegistry(accepted, dir)).rejects.toThrow('Public registry');
+      expect(read).toHaveBeenCalledTimes(3);
+      expect(existsSync(join(dir, 'registry-metadata.json'))).toBe(false);
+    } finally {vi.useRealTimers(); vi.unstubAllGlobals(); rmSync(dir, {recursive: true, force: true});}
+  });
+  it('backs off when headers arrive but the registry response body fails to read', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'phantom-registry-catalog-'));
+    vi.useFakeTimers(); const started = Date.now();
+    const broken = Response.json(versionMetadata());
+    vi.spyOn(broken, 'text').mockRejectedValueOnce(new TypeError('terminated'));
+    const read = vi.fn().mockResolvedValueOnce(broken).mockResolvedValueOnce(Response.json(versionMetadata()))
+      .mockResolvedValueOnce(Response.json(installCatalog())).mockResolvedValueOnce(new Response(bytes));
+    vi.stubGlobal('fetch', read);
+    try {
+      const pending = reconcileRegistry(accepted, dir);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(read).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(2000); await pending;
+      expect(Date.now() - started).toBe(2000);
+      expect(read).toHaveBeenCalledTimes(4);
+    } finally {vi.useRealTimers(); vi.unstubAllGlobals(); rmSync(dir, {recursive: true, force: true});}
   });
   it('refuses malformed install-catalog JSON immediately', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'phantom-registry-catalog-')); vi.useFakeTimers();
@@ -414,7 +510,7 @@ describe('public registry processing', () => {
     } finally {vi.useRealTimers(); vi.unstubAllGlobals(); rmSync(dir, {recursive: true, force: true});}
   });
 
-  it('keeps the fifteen-minute registry deadline with capped waits and logs the final failure', async () => {
+  it('keeps the fifteen-minute registry deadline without reading again at expiry', async () => {
     vi.useFakeTimers();
     const started = Date.now();
     const times: number[] = [];
@@ -427,9 +523,10 @@ describe('public registry processing', () => {
     try {
       const rejected = expect(reconcileRegistry(accepted, 'unused')).rejects.toThrow('Public registry is still processing or unavailable');
       await vi.runAllTimersAsync(); await rejected;
-      expect(times).toEqual([0, 2000, 6000, ...Array.from({length: 178}, (_, index) => 11000 + index * 5000), 900000]);
+      expect(Date.now() - started).toBe(900_000);
+      expect(times).toEqual([0, 2000, 6000, ...Array.from({length: 178}, (_, index) => 11000 + index * 5000)]);
       expect(log).toHaveBeenCalledTimes(times.length);
-      expect(log).toHaveBeenLastCalledWith(`Registry verification attempt ${times.length}: elapsed=900000ms HTTP status=404`);
+      expect(log).toHaveBeenLastCalledWith(`Registry verification attempt ${times.length}: elapsed=896000ms HTTP status=404`);
       expect(vi.getTimerCount()).toBe(0);
     } finally {log.mockRestore(); vi.useRealTimers(); vi.unstubAllGlobals();}
   });

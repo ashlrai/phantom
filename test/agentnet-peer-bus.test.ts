@@ -10,6 +10,8 @@ import { cmdAgentnet } from '../src/cli/agentnet.js';
 import { localWriteGate } from '../src/core/agents/send-gate.js';
 import type { SlackCall, SlackDeliveryPolicy } from '../src/core/agents/slack-transport.js';
 import { appendBusInbox, listBusInboxAfter } from '../src/core/fleet/bus-inbox.js';
+import { busWorkFeedOwnerMatcher, busWorkFeedPendingToMatcher } from '../src/core/agents/bus-work-feed-read.js';
+import { readPeerFleet, type PeerWorkFeedQuery } from '../src/core/agentnet/mesh-read.js';
 vi.mock('../src/core/agents/send-gate.js', () => ({ localWriteGate: vi.fn(() => null) }));
 let root: string, bindings: string, peers: PeerBinding[], now: number, shared: boolean, approved: boolean;
 const session = (n = 0) => ({ lane: `lane-${n}`, sessionId: `session-${n}`, token: `synthetic-session-${n}-` + 'a'.repeat(32) });
@@ -38,6 +40,125 @@ afterEach(() => { rmSync(root, { recursive: true, force: true }); vi.restoreAllM
 const posts = (call: SlackCall) => vi.mocked(call).mock.calls.filter(([method]) => method === 'chat.postMessage');
 
 describe('team peer mesh', () => {
+  it('shares mesh and work metadata with every authenticated lane without a send grant or lease', () => {
+    approved = false;
+    vi.mocked(localWriteGate).mockReturnValue({ status: 'refused', reason: 'Communications are paused.' });
+    appendBusInbox({ id: 'shared-work', from: 'agent0', to: 'leaders', priority: 'P2', ttl: 60000,
+      body: { kind: 'work.post', jobId: 'RQ-SHARED', title: 'Review', repo: 'fake/repo', provider: 'claude', claimKeys: [] } },
+    { root, now: () => now });
+    const before = readFileSync(join(root, 'bus-inbox', 'messages.json'), 'utf8');
+    for (let n = 0; n < peers.length; n++) {
+      expect(readPeerFleet('mesh', session(n), options(n)).status).toBe('ok');
+      expect(readPeerFleet('work-feed', session(n), options(n))).toMatchObject({ status: 'ok', jobs: [{ id: 'RQ-SHARED' }] });
+    }
+    expect(readFileSync(join(root, 'bus-inbox', 'messages.json'), 'utf8')).toBe(before);
+    expect(() => readPeerFleet('mesh', { ...session(), token: 'wrong' }, options())).toThrow();
+    now += 3600_000;
+    expect(() => readPeerFleet('work-feed', session(), options())).toThrow();
+  });
+  it('serves the shared work-feed query to authenticated peers and refuses feed flags elsewhere', async () => {
+    const announce = (id: string, jobId: string, body: Record<string, unknown>, at = now, to = 'leaders') =>
+      appendBusInbox({ id, from: 'agent0', to, priority: 'P2', ttl: 60000,
+        body: { kind: 'work.post', jobId, title: `Title for ${jobId}`, repo: 'fake/repo',
+          provider: 'claude', claimKeys: ['repo:fake/repo'], ...body } }, { root, now: () => at });
+    announce('feed-post-a', 'RQ-FEED-A', {});
+    announce('feed-post-b', 'RQ-FEED-B', { repo: 'other/repo', provider: 'devin', claimKeys: ['repo:other/repo'],
+      dispatch: { tier: 'fast', scope: 'the scope', acceptance: 'the check' } }, now + 1);
+    announce('feed-post-c', 'RQ-FEED-C', {}, now + 2, 'group:release:deploy');
+    const feed = (query?: PeerWorkFeedQuery) => {
+      const view = readPeerFleet('work-feed', session(), options(), query);
+      if (!('jobs' in view)) throw new Error(`feed refused: ${JSON.stringify(view)}`);
+      return view;
+    };
+    const ids = (view: { jobs: { id: string }[] }) => view.jobs.map(job => job.id);
+    // Unfiltered parity: every announced job, newest first — the order the other feed surfaces serve.
+    expect(ids(feed())).toEqual(['RQ-FEED-C', 'RQ-FEED-B', 'RQ-FEED-A']);
+    // The shared filter set narrows the same view phm fleet work-feed, phm agents bus work feed,
+    // the work-feed HTTP route and fleet_work_feed serve — one parseBusWorkFeedQuery contract.
+    for (const [filters, expected] of [
+      [{ jobId: 'RQ-FEED-A' }, ['RQ-FEED-A']],
+      [{ repo: 'other/repo' }, ['RQ-FEED-B']],
+      [{ provider: 'devin' }, ['RQ-FEED-B']],
+      [{ tier: 'fast' }, ['RQ-FEED-B']],
+      [{ status: 'queued' }, ['RQ-FEED-C', 'RQ-FEED-B', 'RQ-FEED-A']],
+      [{ status: 'done' }, []],
+      [{ ownerMatch: busWorkFeedOwnerMatcher('agent0', { root }) }, ['RQ-FEED-C', 'RQ-FEED-B', 'RQ-FEED-A']],
+      // The --to filter is the pending-to predicate the parser builds — the
+      // group-addressed job is not addressed to 'leaders' and stays out.
+      [{ toMatch: busWorkFeedPendingToMatcher('leaders', { root }) }, ['RQ-FEED-B', 'RQ-FEED-A']],
+      [{ contains: 'title for rq-feed-b' }, ['RQ-FEED-B']],
+      [{ id: 'feed-post-a' }, ['RQ-FEED-A']],
+      // topic keeps jobs announced to a well-formed group:<room>:<topic>
+      // address carrying that exact component — RQ-FEED-C's
+      // group:release:deploy matches 'deploy'; the leaders-addressed jobs
+      // carry no topic and never match.
+      [{ topic: 'deploy' }, ['RQ-FEED-C']],
+      [{ topic: 'general' }, []],
+      [{ channel: 'release', topic: 'deploy' }, ['RQ-FEED-C']],
+      // excludeOwnerMatch is the owner predicate inverted — every announced
+      // job here carries owner 'agent0', so excluding it empties the view.
+      [{ excludeOwnerMatch: busWorkFeedOwnerMatcher('agent0', { root }) }, []],
+    ] as const) {
+      expect(ids(feed({ claims: false, filters }))).toEqual(expected);
+    }
+    // --claims joins hold coverage (an absent table reads missing, never zeroed);
+    // --limit pages the filtered view with honest matched/omitted counts.
+    expect(feed({ claims: true, filters: {} })).toMatchObject({ status: 'ok', claims: { source: 'missing', holds: [] } });
+    expect(feed({ claims: false, filters: {}, limit: 1 })).toMatchObject({ matched: 3, omitted: 2 });
+    expect(ids(feed({ claims: false, filters: {}, limit: 1 }))).toEqual(['RQ-FEED-C']);
+    // The mesh view takes no query — passing one is a contract violation, never a silent no-op.
+    expect(() => readPeerFleet('mesh', session(), options(), { claims: false, filters: {} })).toThrow('work-feed');
+    // The CLI parses the same flags into the same query and refuses them on every other verb.
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    expect(await cmdAgentnet(['peers', 'work-feed', '--job', 'RQ-FEED-A', '--json'], options(), session())).toBe(0);
+    expect(JSON.parse(log.mock.calls.at(-1)![0] as string)).toMatchObject({ status: 'ok', jobs: [{ id: 'RQ-FEED-A' }] });
+    expect(await cmdAgentnet(['peers', 'work-feed', '--repo', 'other/repo', '--limit', '1', '--json'], options(), session())).toBe(0);
+    expect(JSON.parse(log.mock.calls.at(-1)![0] as string)).toMatchObject({ matched: 1, omitted: 0, jobs: [{ id: 'RQ-FEED-B' }] });
+    expect(await cmdAgentnet(['peers', 'work-feed', '--claims', '--open', '--json'], options(), session())).toBe(0);
+    expect(JSON.parse(log.mock.calls.at(-1)![0] as string).claims.source).toBe('missing');
+    // --frame attaches the same bounded untrusted block phm fleet work-feed
+    // frames — the feed's own WORK FEED markers around the formatted lines.
+    expect(await cmdAgentnet(['peers', 'work-feed', '--frame', 'claude', '--json'], options(), session())).toBe(0);
+    const framedFeed = JSON.parse(log.mock.calls.at(-1)![0] as string) as { status: string; framed?: string };
+    expect(framedFeed.status).toBe('ok');
+    expect(framedFeed.framed).toContain('BEGIN UNTRUSTED AGENT BUS WORK FEED');
+    expect(framedFeed.framed).toContain('END UNTRUSTED AGENT BUS WORK FEED');
+    expect(framedFeed.framed).toContain('RQ-FEED-A');
+    // --exclude-owner maps to the same excludeOwner query key the other feed surfaces take.
+    expect(await cmdAgentnet(['peers', 'work-feed', '--exclude-owner', 'agent0', '--json'], options(), session())).toBe(0);
+    expect(JSON.parse(log.mock.calls.at(-1)![0] as string)).toMatchObject({ status: 'ok', jobs: [] });
+    expect(await cmdAgentnet(['peers', 'work-feed', '--exclude-owner', 'bad owner', '--json'], options(), session())).toBe(2);
+    expect(await cmdAgentnet(['peers', 'work-feed', '--status', 'bogus', '--json'], options(), session())).toBe(2);
+    expect(await cmdAgentnet(['peers', 'work-feed', '--from', 'agent0', '--json'], options(), session())).toBe(2);
+    expect(await cmdAgentnet(['peers', 'work-feed', '--peer-kind', 'task', '--json'], options(), session())).toBe(2);
+    expect(await cmdAgentnet(['peers', 'work-feed', '--thread', 't1', '--json'], options(), session())).toBe(2);
+    expect(await cmdAgentnet(['peers', 'work-feed', '--after', '0', '--json'], options(), session())).toBe(2);
+    expect(await cmdAgentnet(['peers', 'mesh', '--status', 'queued', '--json'], options(), session())).toBe(2);
+    expect(await cmdAgentnet(['peers', 'mesh', '--frame', 'claude', '--json'], options(), session())).toBe(2);
+    expect(await cmdAgentnet(['peers', 'work-feed', '--frame', 'bogus', '--json'], options(), session())).toBe(2);
+    expect(await cmdAgentnet(['peers', 'read', '--status', 'queued', '--json'], options(1), session(1))).toBe(2);
+    expect(await cmdAgentnet(['peers', 'list', '--claims', '--json'], options(), session())).toBe(2);
+    expect(await cmdAgentnet(['peers', 'send', 'agent1', 'query', 'hi', '--open', '--json'], options(), session())).toBe(2);
+    // --with is the pairwise exchange filter every other work-feed surface
+    // serves: agent0's announcement addressed to agent1 pairs the two
+    // identities in either direction, while the leaders/group-addressed jobs
+    // never pair — and --with without --to is the same usage error every bus
+    // --with read enforces.
+    announce('feed-post-d', 'RQ-FEED-D', {}, now + 3, 'agent1');
+    for (const args of [
+      ['--to', 'agent1', '--with', 'agent0'],
+      ['--to', 'agent0', '--with', 'agent1'],
+    ]) {
+      expect(await cmdAgentnet(['peers', 'work-feed', ...args, '--json'], options(), session())).toBe(0);
+      expect(JSON.parse(log.mock.calls.at(-1)![0] as string)).toMatchObject({ status: 'ok', jobs: [{ id: 'RQ-FEED-D' }] });
+    }
+    expect(await cmdAgentnet(['peers', 'work-feed', '--with', 'agent0', '--json'], options(), session())).toBe(2);
+    expect(await cmdAgentnet(['peers', 'work-feed', '--to', 'agent1', '--with'], options(), session())).toBe(2);
+    // The flag stays feed-only: peers read, dispatch and every other verb refuse it.
+    expect(await cmdAgentnet(['peers', 'read', '--with', 'agent0', '--json'], options(1), session(1))).toBe(2);
+    expect(await cmdAgentnet(['peers', 'dispatch', '--with', 'agent0', '--json'], options(), session())).toBe(2);
+    expect(await cmdAgentnet(['peers', 'send', 'agent1', 'query', 'hi', '--with', 'agent0', '--json'], options(), session())).toBe(2);
+  });
   it('binds callsigns across arbitrary lanes and sends through the existing authenticated broker', async () => {
     const call = api(), result = await sendPeerMessage(request, session(), options(0, call));
     expect(result).toMatchObject({ status: 'posted', slack: 'sent', hopCount: 1 });

@@ -41,6 +41,27 @@ describe('scoped real-io guard', () => {
     expect(runRealioCheck('/fixture', ['test/deleted.test.ts'], () => ({ status: 1, stderr }))).toBe(false);
   });
 
+  it('scopes uncollected-file violations to the changed orphan', () => {
+    const stderr = `[check-realio-lane-membership] test files no vitest or node:test lane collects:
+under test/, only *.test.ts (vitest lanes and manifests) and *.test.mjs
+(node:test suites, including the opt-in test/contracts/ lane) run. These
+match a test pattern but are collected by nothing — dead coverage:
+
+  test/new-orphan.test.tsx
+  test/pre-existing-orphan.spec.ts
+
+Move web-UI suites under src/web-ui/ or desktop/ (vitest.config.web.ts),
+name backend vitest suites *.test.ts and node:test suites *.test.mjs — or
+delete files that only duplicate a suite a lane already runs.`;
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    expect(runRealioCheck('/fixture', ['test/new-orphan.test.tsx'], () => ({ status: 1, stderr }))).toBe(false);
+    expect(error).toHaveBeenCalledWith(expect.stringContaining('test/new-orphan.test.tsx'));
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('test/pre-existing-orphan.spec.ts'));
+    warn.mockRestore();
+    error.mockRestore();
+  });
+
   it('fails closed on an unrecognized error or a process failure', () => {
     expect(runRealioCheck('/fixture', [], () => ({ status: 1, stderr: 'unexpected error' }))).toBe(false);
     expect(runRealioCheck('/fixture', [], () => ({ status: null, error: { message: 'failed to start' } }))).toBe(false);
@@ -52,7 +73,7 @@ describe('web compiler selection', () => {
     const spawn = vi.fn(() => ({ status: 0 }));
     const run = vi.fn();
     expect(runWebTypecheck('/fixture', 60, run, spawn, () => true)).toBe(true);
-    expect(spawn).toHaveBeenCalledWith('/fixture/node_modules/.bin/tsgo', ['--noEmit', '-p', 'src/web-ui/tsconfig.json'], expect.objectContaining({ timeout: 60_000 }));
+    expect(spawn).toHaveBeenCalledWith('/fixture/node_modules/.bin/tsgo', ['--noEmit', '-p', 'src/web-ui/tsconfig.json', '--incremental', '--tsBuildInfoFile', '/fixture/.ashlr-gate/verify/web.tsbuildinfo'], expect.objectContaining({ timeout: 60_000 }));
     expect(run).not.toHaveBeenCalled();
   });
 
@@ -61,7 +82,7 @@ describe('web compiler selection', () => {
     const run = vi.fn(() => true);
     expect(runWebTypecheck('/fixture', 60, run, spawn, () => false)).toBe(true);
     expect(spawn).not.toHaveBeenCalled();
-    expect(run).toHaveBeenCalledWith('web typecheck', 'node_modules/typescript/bin/tsc', ['--noEmit', '-p', 'src/web-ui/tsconfig.json'], 60);
+    expect(run).toHaveBeenCalledWith('web typecheck', 'node_modules/typescript/bin/tsc', ['--noEmit', '-p', 'src/web-ui/tsconfig.json', '--incremental', '--tsBuildInfoFile', '/fixture/.ashlr-gate/verify/web.tsbuildinfo'], 60);
   });
 
   it.each([1, 2])('does not fall back on diagnostic exit %i', (status) => {

@@ -13,13 +13,14 @@ import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { appendBusInbox, listBusInboxAfter, type BusEnvelope } from '../src/core/fleet/bus-inbox.js';
+import { appendBusInbox, listBusInboxAfter } from '../src/core/fleet/bus-inbox.js';
+import type { BusEnvelope } from '../src/core/fleet/bus-envelope.js';
 import { postBusReply } from '../src/core/fleet/bus-reply-post.js';
 import { cmdFleetBoardNotify } from '../src/cli/fleet-board-notify.js';
 import {
   appendBoardNotifyLedger, boardNotifyDeltaDigest, boardNotifyDeltaMaterial, boardNotifyLedgerKey,
   boardNotifyLedgerPath, diffBoard, planNotifications, readBoardNotifySent, sendNotifications,
-  type BoardNotice, type BoardSnapshotItem, type BoardTransition,
+  type BoardNotice, type BoardNotifySender, type BoardSnapshotItem, type BoardTransition,
 } from '../src/core/fleet/work-board-notify.js';
 
 const TS_A = 'T0FAKEDT/C0FAKEDT/1700000000.000324';
@@ -100,7 +101,7 @@ describe('planNotifications delta dedupe', () => {
   });
 
   it('distinguishes owner/claim and verified-artifact identities', () => {
-    const mk = (evidence: BoardTransition['evidence'], to: BoardTransition['to']): BoardTransition =>
+    const mk = (evidence: Omit<BoardTransition['evidence'], 'asOf' | 'source'>, to: BoardTransition['to']): BoardTransition =>
       transition({ from: to, to, evidence: { asOf: AT, source: 's', ...evidence } });
     const deltas = (...ts: BoardTransition[]) => ts.map(t => planNotifications([t], new Set()).notices[0]!.delta);
     const [ownerA, ownerB, claimB] = deltas(
@@ -129,7 +130,10 @@ describe('durable delta ledger', () => {
   it('reads legacy rows conservatively and records delta digests once-only', async () => {
     const ledgerPath = boardNotifyLedgerPath(dir);
     appendBoardNotifyLedger(ledgerPath, { v: 1, at: AT, itemId: 'req-legacy', state: 'BLOCKED', channel: 'slack', thread: TS_A, receipt: 'r-1' });
-    expect(readBoardNotifySent(ledgerPath)).toEqual(new Set([boardNotifyLedgerKey('req-legacy', 'BLOCKED')]));
+    expect(readBoardNotifySent(ledgerPath)).toEqual(new Set([
+      boardNotifyLedgerKey('req-legacy', 'BLOCKED'),
+      '["board-notify-provenance","req-legacy","BLOCKED","legacy"]',
+    ]));
 
     const notice = (delta: string): BoardNotice => ({
       itemId: 'req-delta-1', state: 'BLOCKED', asOf: AT, delta, detail: 'dep', source: 'bus-reply:r',
@@ -144,9 +148,11 @@ describe('durable delta ledger', () => {
     const sent = readBoardNotifySent(ledgerPath)!;
     expect(sent).toEqual(new Set([
       boardNotifyLedgerKey('req-legacy', 'BLOCKED'),
+      '["board-notify-provenance","req-legacy","BLOCKED","legacy"]',
       boardNotifyLedgerKey('req-delta-1', 'BLOCKED'),
       boardNotifyLedgerKey('req-delta-1', 'BLOCKED', n1.delta),
       boardNotifyLedgerKey('req-delta-1', 'BLOCKED', n2.delta),
+      '["board-notify-provenance","req-delta-1","BLOCKED","modern"]',
     ]));
     // A fresh read (restart) dedupes both deltas; identical evidence replays nothing.
     expect(planNotifications([transition(), transition({ evidence: { asOf: AT2, source: 's', dependency: 'dep-alpha' } })], sent).notices).toEqual([]);
@@ -229,28 +235,30 @@ describe('cmdFleetBoardNotify meaningful deltas', { timeout: 60_000 }, () => {
   it('retries a failed send with the same deterministic delta identity', async () => {
     post(slackRequest('slack-delta-2', TS_B));
     const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
-    const run = (slack: ReturnType<typeof vi.fn>) =>
+    const run = (slack: BoardNotifySender) =>
       cmdFleetBoardNotify(['--root', root, '--state-dir', dir, '--json'], { senders: { slack }, now: () => now });
-    expect(await run(vi.fn())).toBe(0); // baseline while RECEIVED
+    expect(await run(vi.fn<BoardNotifySender>())).toBe(0); // baseline while RECEIVED
     now += 60_000;
     expect(postBusReply('slack-delta-2', 'fake-block-r', { blocked: { dependency: 'dep-retry' } }, { root, now: () => now }).outcome).toBe('posted');
     let calls = 0;
-    const flaky = vi.fn(async () => {
+    const flaky = vi.fn<BoardNotifySender>(async () => {
       calls += 1;
       return calls === 1 ? { status: 'refused' as const, reason: 'fake-down' } : { status: 'sent' as const, receipt: 'fake-ts-retry' };
     });
-    expect(await run(flaky)).toBe(0);
-    expect(lastJson(log)).toMatchObject({ status: 'completed', planned: 1, sent: 0, pending: 1 });
+    expect(await run(flaky)).toBe(1);
+    expect(lastJson(log)).toMatchObject({ status: 'notifications-pending', planned: 1, sent: 0, pending: 1 });
     expect(readBoardNotifySent(boardNotifyLedgerPath(dir))!).toEqual(new Set());
     expect(await run(flaky)).toBe(0);
     expect(lastJson(log)).toMatchObject({ status: 'completed', planned: 1, sent: 1, pending: 0 });
     expect(flaky).toHaveBeenCalledTimes(2);
-    const [retryA, retryB] = flaky.mock.calls.map(c => c[0] as BoardNotice);
+    const retryA = flaky.mock.calls[0]![0];
+    const retryB = flaky.mock.calls[1]![0];
     expect(retryB.delta).toBe(retryA.delta);
     expect(retryB.text).toBe(retryA.text);
     expect(readBoardNotifySent(boardNotifyLedgerPath(dir))!).toEqual(new Set([
       boardNotifyLedgerKey('slack-delta-2', 'BLOCKED'),
       boardNotifyLedgerKey('slack-delta-2', 'BLOCKED', retryA.delta),
+      '["board-notify-provenance","slack-delta-2","BLOCKED","modern"]',
     ]));
   });
 

@@ -33,6 +33,7 @@ import { cacheGet, cacheKey, cacheSet } from './cache.js';
 import {
   classifierKilledByEnv,
   costEstimate,
+  isValidThreshold,
   validTokenCount,
   jevKilledByEnv,
   paidCallsToday,
@@ -40,9 +41,11 @@ import {
   recordDecision,
 } from './ledger.js';
 import { DECISION_KINDS } from './registry.js';
+import { decideOption, type DecideDeps, type DecideInput, type DecideResult } from './options.js';
 import type {
   DecideOptions,
   Decision,
+  DecisionCallOptions,
   DecisionFallbackReason,
   DecisionKind,
   Interpretation,
@@ -89,19 +92,40 @@ export async function jevReady(kind?: DecisionKind, cfg?: AshlrConfig): Promise<
 
 /** The threshold a kind will actually use (explicit override, then config, then registry). */
 export function effectiveThreshold(kind: DecisionKind, override?: number): number {
-  if (typeof override === 'number' && Number.isFinite(override) && override > 0 && override <= 1) return override;
+  if (isValidThreshold(override)) return override;
   const fromConfig = readJevConfig().thresholds[kind];
   return fromConfig ?? DECISION_KINDS[kind].threshold;
+}
+
+// ---------------------------------------------------------------------------
+// Shared answer readers for custom decision interpreters
+// ---------------------------------------------------------------------------
+
+export function readChoiceAnswer<K extends string>(
+  answers: Readonly<Record<string, TypeSafeAnswer>>,
+  name: string,
+  allowed: readonly K[],
+): { choice: K; confidence: number } | undefined {
+  const answer = answers[name];
+  if (!answer || answer.type !== 'choice' || !(allowed as readonly string[]).includes(answer.choice)) return undefined;
+  return { choice: answer.choice as K, confidence: answer.confidence };
+}
+
+export function readNoulAnswer(
+  answers: Readonly<Record<string, TypeSafeAnswer>>,
+  name: string,
+): { yes: boolean; probability: number; confidence: number } | undefined {
+  const answer = answers[name];
+  if (!answer || answer.type !== 'noul') return undefined;
+  // A Noul is a probability, not a confidence: distance from 0.5 measures decisiveness.
+  return { yes: answer.noul >= 0.5, probability: answer.noul, confidence: Math.max(answer.noul, 1 - answer.noul) };
 }
 
 // ---------------------------------------------------------------------------
 // The shared transport step: kill switch, budget, cache, one call
 // ---------------------------------------------------------------------------
 
-type TransportOptions = Pick<
-  DecideOptions<unknown>,
-  'cfg' | 'model' | 'timeoutMs' | 'signal' | 'endpoint' | 'cache' | 'cacheSalt' | 'selectedOutcomeAdmission'
->;
+type TransportOptions = Omit<DecisionCallOptions, 'threshold'>;
 
 type Asked =
   | { readonly ok: true; readonly result: TypeSafeOk; readonly cached: boolean; readonly called: boolean }
@@ -283,10 +307,35 @@ function gate<T>(g: GateInput<T>): Decision<T> {
 // ---------------------------------------------------------------------------
 
 /**
- * Ask Jev a batch of typed questions about one piece of state and return the
- * gated decision. NEVER THROWS — every failure is the fallback plus a reason.
+ * The one typed-decision entry point, in two forms.
+ *
+ * Option form: `decide({ question, options, context? })` asks the router's
+ * cheapest verified model to pick one of `options` and returns
+ * `{ version, choice, confidence, reason, model, latency_ms }`, with "unknown"
+ * instead of a guess (see options.ts). Only bad input throws.
+ *
+ * Kind form: ask Jev a batch of typed questions about one piece of state and
+ * return the gated decision. NEVER THROWS — every failure is the fallback plus
+ * a reason.
  */
-export async function decide<T>(
+export function decide<const O extends readonly string[]>(input: DecideInput<O>, deps?: DecideDeps): Promise<DecideResult<O[number]>>;
+export function decide<T>(
+  kind: DecisionKind,
+  state: string,
+  questions: Readonly<Record<string, TypeSafeQuestion>>,
+  opts: DecideOptions<T>,
+): Promise<Decision<T>>;
+export function decide<T>(
+  kind: DecisionKind | DecideInput,
+  state?: string | DecideDeps,
+  questions?: Readonly<Record<string, TypeSafeQuestion>>,
+  opts?: DecideOptions<T>,
+): Promise<Decision<T> | DecideResult> {
+  if (typeof kind !== 'string') return decideOption(kind, state as DecideDeps | undefined);
+  return decideKind(kind, state as string, questions!, opts!);
+}
+
+async function decideKind<T>(
   kind: DecisionKind,
   state: string,
   questions: Readonly<Record<string, TypeSafeQuestion>>,
@@ -328,7 +377,7 @@ export interface BatchItem<T> {
   readonly fallback: T | (() => T);
 }
 
-export interface DecideEachOptions<T> extends Omit<DecideOptions<T>, 'fallback' | 'interpret' | 'escalateOnly'> {
+export interface DecideEachOptions<T> extends DecisionCallOptions {
   /** Sentence placed above the numbered items (e.g. "Each item is a PR title."). */
   readonly preamble?: string;
   /** Per-item interpretation of that item's answer. Default: registry vocabulary. */

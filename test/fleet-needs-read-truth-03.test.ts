@@ -22,13 +22,16 @@ afterEach(() => { vi.restoreAllMocks(); rmSync(dir, { recursive: true, force: tr
 async function check(status: string, items: Array<{ id: string; text: string }>, exit: number) {
   expect(readNeedsMason({ runsDir: dir })).toEqual({ status, items });
   expect(await cmdFleetNeeds(['--runs-dir', dir, '--json'])).toBe(exit);
-  expect(JSON.parse(output.pop()!)).toEqual({ v: 1, status, count: items.length, items });
+  expect(JSON.parse(output.pop()!)).toEqual({
+    v: 1, status, count: items.length, items,
+    replyDeliveries: { status: 'ok', pending: [], unsafe: [], delivered: 0 },
+  });
   expect(await cmdFleetNeeds(['--runs-dir', dir])).toBe(exit);
   if (status === 'unavailable') {
     expect(errors.pop()).toBe('error: fleet needs unavailable\n');
-    expect(output.join(' ')).not.toContain('Nothing needs Mason');
+    expect(output.join(' ')).not.toContain('Nothing needs the owner');
     expect(listNeedsMason({ runsDir: dir })).toEqual([]);
-  } else if (!items.length) expect(output.pop()).toBe('Nothing needs Mason.');
+  } else if (!items.length) expect(output.pop()).toBe('Nothing needs the owner.');
   else expect(output.pop()).toContain(`${items[0]!.id}  ${items[0]!.text}`);
 }
 

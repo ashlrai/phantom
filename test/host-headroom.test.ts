@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
-import { assessHostHeadroom, createHostHeadroomGate, parsePressureLevel, parseSwapUsage, parseVmStat,
-  readMacHostHeadroom } from '../src/core/run/host-headroom.js';
+import { assessHostHeadroom, createHostHeadroomGate, parseLinuxPressureLevel, parsePressureLevel, parseSwapUsage,
+  parseVmStat, parseWindowsMemoryTelemetry, readLinuxHostHeadroom, readMacHostHeadroom,
+  readWindowsHostHeadroom } from '../src/core/run/host-headroom.js';
 
 const vm = readFileSync(new URL('./fixtures/host-headroom/vm_stat.txt', import.meta.url), 'utf8');
 const swap = readFileSync(new URL('./fixtures/host-headroom/swapusage.txt', import.meta.url), 'utf8');
@@ -103,4 +104,101 @@ describe('launch refusal based on kernel pressure', () => {
     'refuses invalid telemetry %j', (reading) => {
       expect(assessHostHeadroom(reading as Parameters<typeof assessHostHeadroom>[0]).allowed).toBe(false);
     });
+});
+
+describe('Linux /proc memory telemetry', () => {
+  const meminfo = 'MemTotal:       16384000 kB\nMemFree:         2048000 kB\nMemAvailable:    8192000 kB\n'
+    + 'Buffers:          512000 kB\nCached:          4096000 kB\nSwapCached:            0 kB\n'
+    + 'SwapTotal:       2097152 kB\nSwapFree:        1048576 kB\n';
+  const pressure = (avg10: string) => `some avg10=${avg10} avg60=0.00 avg300=0.00 total=12345\n`
+    + 'full avg10=0.00 avg60=0.00 avg300=0.00 total=678\n';
+
+  it.each([['0.00', 1], ['9.99', 1], ['10.00', 2], ['29.99', 2], ['30.00', 4], ['100.00', 4]] as const)(
+    'maps PSI some avg10 %s to pressure level %i', (avg10, expected) => {
+      expect(parseLinuxPressureLevel(pressure(avg10))).toBe(expected);
+    });
+
+  it.each([null, '', 'full avg10=0.00 avg60=0.00 avg300=0.00 total=1', pressure('abc'), pressure('-1'),
+    pressure('101'), 'some avg10=', 'some avg10=1.2.3 avg60=0.00 total=1'])(
+    'rejects missing or malformed PSI %j', (text) => {
+      expect(parseLinuxPressureLevel(text)).toBeNull();
+    });
+
+  it('reads MemAvailable share, used swap and PSI level from the /proc files', () => {
+    const read = (path: string) => path === '/proc/meminfo' ? meminfo : pressure('2.50');
+    // MemAvailable 8192000/16384000 kB = 50%; swap used (2097152-1048576) kB = 1 GiB.
+    expect(readLinuxHostHeadroom(read)).toEqual({ freePercent: 50, swapGb: 1, pressureLevel: 1 });
+    const held = (path: string) => path === '/proc/meminfo' ? meminfo : pressure('42.50');
+    expect(readLinuxHostHeadroom(held)?.pressureLevel).toBe(4);
+  });
+
+  it('fails closed when either /proc file is missing or malformed', () => {
+    expect(readLinuxHostHeadroom(() => null)).toBeNull();
+    expect(readLinuxHostHeadroom(path => path === '/proc/meminfo' ? meminfo : null)).toBeNull();
+    expect(readLinuxHostHeadroom(path => path === '/proc/pressure/memory' ? pressure('1.00') : 'garbage')).toBeNull();
+    expect(readLinuxHostHeadroom(() => { throw new Error('private kernel details'); })).toBeNull();
+  });
+});
+
+describe('Windows CIM memory telemetry', () => {
+  const GIB = 1024 ** 3;
+  const telemetry = (fields: Record<string, number> = {}): string => {
+    const f = { totalKB: 16 * GIB / 1024, availMB: 8 * GIB / 1024 ** 2,
+      committedBytes: 12 * GIB, commitLimitBytes: 24 * GIB, pagefileUsedMB: 4 * GIB / 1024 ** 2, ...fields };
+    return `totalKB=${f.totalKB}\navailMB=${f.availMB}\ncommittedBytes=${f.committedBytes}\n`
+      + `commitLimitBytes=${f.commitLimitBytes}\npagefileUsedMB=${f.pagefileUsedMB}\n`;
+  };
+
+  it('parses the five key=value lines into bytes', () => {
+    expect(parseWindowsMemoryTelemetry(telemetry())).toEqual({
+      totalBytes: 16 * GIB, availableBytes: 8 * GIB,
+      committedBytes: 12 * GIB, commitLimitBytes: 24 * GIB,
+      pagefileUsedBytes: 4 * GIB,
+    });
+    expect(parseWindowsMemoryTelemetry(telemetry().replaceAll('\n', '\r\n'))).not.toBeNull();
+  });
+
+  it.each([
+    [''], [null], ['totalKB=1'], [telemetry().replace('availMB=8192', 'availMB=')],
+    [telemetry() + 'availMB=1\n'], [telemetry().replace('totalKB=16777216', 'totalKB=16777216.0')],
+    [telemetry().replace('totalKB=16777216', 'totalKB=-1')], [telemetry({ totalKB: 0 })],
+    [telemetry({ availMB: 32 * 1024 })], [telemetry({ commitLimitBytes: 0 })],
+    [telemetry({ committedBytes: 25 * GIB })], ['warning text\n' + telemetry()],
+    [telemetry({ committedBytes: Number.MAX_SAFE_INTEGER + 1 })],
+  ])('rejects missing, duplicated, malformed or inconsistent telemetry %j', (text) => {
+    expect(parseWindowsMemoryTelemetry(text as string | null)).toBeNull();
+  });
+
+  it('maps committed-bytes share to pressure bands', () => {
+    const read = (committed: number) =>
+      readWindowsHostHeadroom(() => telemetry({ committedBytes: committed, commitLimitBytes: 100 * GIB }), 'C:\\Windows');
+    expect(read(79 * GIB)?.pressureLevel).toBe(1);
+    expect(read(80 * GIB)?.pressureLevel).toBe(2);
+    expect(read(89 * GIB)?.pressureLevel).toBe(2);
+    expect(read(90 * GIB)?.pressureLevel).toBe(4);
+    expect(read(100 * GIB)?.pressureLevel).toBe(4);
+  });
+
+  it('reads available share, pagefile use and level through the fixed PowerShell path', () => {
+    const read = vi.fn<(file: string, args: string[]) => string>(() => telemetry());
+    expect(readWindowsHostHeadroom(read, 'C:\\Windows')).toEqual({ freePercent: 50, swapGb: 4, pressureLevel: 1 });
+    const [file, args] = read.mock.calls[0]!;
+    expect(String(file)).toMatch(/WindowsPowerShell\\v1\.0\\powershell\.exe$/);
+    expect(args.slice(0, 6)).toEqual(['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand']);
+    const script = Buffer.from(String(args[6]), 'base64').toString('utf16le');
+    for (const name of ['Win32_OperatingSystem', 'Win32_PerfFormattedData_PerfOS_Memory', 'Win32_PageFileUsage']) {
+      expect(script).toContain(name);
+    }
+    expect(script).toContain('AvailableMBytes');
+    expect(script).toContain('CommittedBytes');
+    expect(script).toContain('CommitLimit');
+  });
+
+  it('fails closed on command errors, partial output and unusable roots', () => {
+    expect(readWindowsHostHeadroom(() => { throw new Error('private process details'); }, 'C:\\Windows')).toBeNull();
+    expect(readWindowsHostHeadroom(() => 'totalKB=1\n', 'C:\\Windows')).toBeNull();
+    for (const root of ['', '/unix/root', 'C:\\Windows\\evil\n', 'relative\\path']) {
+      expect(readWindowsHostHeadroom(vi.fn(() => telemetry()), root)).toBeNull();
+    }
+  });
 });

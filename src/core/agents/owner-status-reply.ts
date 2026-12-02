@@ -2,6 +2,7 @@
 import { isStatusAsk } from '../fleet/status-ask.js';
 import { buildStatusDigest } from '../leader/status-digest.js';
 import { gatherStatusDigestInput } from '../leader/status-digest-sources.js';
+import { readOwnerDisplayName } from '../owner-display-read.js';
 import { join } from 'node:path';
 import { ashlrHome } from '../cloud/store.js';
 import { listWorkBoard, type WorkBoardResult } from '../comms/work-board.js';
@@ -32,17 +33,20 @@ import { readLaneTargets, type LaneTargetsV1 } from '../fleet/runs-lane-targets.
 import type { LiveJobIds } from '../fleet/order-work-state.js';
 import { defaults as runtimeDefaults, readRuntimeSnapshot, type RuntimeSnapshot } from '../fleet/runtime-snapshot.js';
 import { formatRuntimeStatusLines } from '../fleet/runtime-status-lines.js';
+import { readSlackStatusReceipt } from '../comms/slack-status-receipt.js';
+import type { SlackStatusReply } from './slack-leader.js';
 
 /** The five-line digest from real state; the heading is swapped for the clock below. */
 const digestBrief = async (runsDir: string, now: Date): Promise<string> =>
-  ['Morning leader brief', ...buildStatusDigest(await gatherStatusDigestInput(runsDir, now))].join('\n');
+  ['Morning leader brief', ...buildStatusDigest(await gatherStatusDigestInput(runsDir, now), await readOwnerDisplayName())].join('\n');
 const MAX_REPLY_CHARS = 1500;
-export const OWNER_STATUS_FALLBACK = "Phantom status: the status read failed; your message is in the Leader's inbox and it will answer there.";
-export const OWNER_RECHECK_FALLBACK = "Phantom recheck: the recheck read failed; your message is in the Leader's inbox.";
-export const OWNER_ORDERS_FALLBACK = "Phantom orders: the orders read failed; your message is in the Leader's inbox.";
-export const OWNER_REVIEW_FALLBACK = "Phantom review pick: the read failed; your message is in the Leader's inbox.";
-export const OWNER_BRIDGE_FALLBACK = "Phantom bridge: the bridge check failed; your message is in the Leader's inbox.";
-export const OWNER_OWNERS_FALLBACK = "Phantom owners: the ownership read failed; your message is in the Leader's inbox.";
+export const OWNER_STATUS_FALLBACK = "Phantom status: the status read failed.";
+export const OWNER_RECHECK_FALLBACK = "Phantom recheck: the recheck read failed.";
+export const OWNER_ORDERS_FALLBACK = "Phantom orders: the orders read failed.";
+export const OWNER_REVIEW_FALLBACK = "Phantom review pick: the read failed.";
+export const OWNER_BRIDGE_FALLBACK = "Phantom bridge: the bridge check failed.";
+export const OWNER_EVIDENCE_FALLBACK = "Phantom evidence: the evidence read failed.";
+export const OWNER_OWNERS_FALLBACK = "Phantom owners: the ownership read failed.";
 
 /** Exact short asks only; "status of the release pr #12" is a request for the Leader. */
 export function isOwnerStatusRequest(text: string): boolean {
@@ -82,6 +86,9 @@ export interface OwnerStatusDeps {
   owners?: (now: Date) => Promise<string>;
   /** Live runtime, claims and peer-ledger reachability for a short bridge ask. */
   bridge?: (now: Date) => Promise<string>;
+  /** Sanitized runtime/claims/bridge-owner evidence for a long live-evidence
+   * ask; opt-in from the Slack socket wiring. Absent means no evidence block. */
+  evidence?: (now: Date) => Promise<string>;
 }
 
 const defaultRecordRecheck = (recheck: FleetRecheck): void => { appendRecheckRecord(ashlrHome(), recheck, homedir()); };
@@ -244,7 +251,7 @@ async function snapshotLines(now: Date, deps: OwnerStatusDeps): Promise<string[]
   } catch { return ['Runtime: UNKNOWN (snapshot unavailable)']; }
 }
 
-/** Never throws: a failed read still tells the owner where the ask went.
+/** Never throws: a failed read reports that status is unavailable.
  * The digest has priority: the runtime line sits directly under the heading;
  * work-board lines are dropped last-first, then the runtime line, never the
  * digest. */
@@ -280,8 +287,12 @@ async function composeSlackStatusReply(runsDir: string, now: Date, deps: OwnerSt
  * ask is answered with the recheck verdict, an exact "orders" ask with the
  * per-order reply, an exact "review" ask with the unowned review pick, and
  * every other gated ask with the status digest. */
-export function ownerStatusReply(deps: OwnerStatusDeps = {}): { ask: (text: string) => boolean; compose: (runsDir: string, now: Date, text?: string) => Promise<string>; readonly fallback: string } {
+export function ownerStatusReply(deps: OwnerStatusDeps = {}): SlackStatusReply {
+  const readEvidence = deps.evidence;
   return {
+    receipt: (id, root, now, ask) => isOwnerStatusRequest(ask)
+      ? readSlackStatusReceipt(id, { root: root ?? join(ashlrHome(), 'fleet'), now }).text : '',
+    ...(readEvidence ? { evidence: async (_runsDir: string, now: Date): Promise<string> => { try { return await readEvidence(now); } catch { return OWNER_EVIDENCE_FALLBACK; } } } : {}),
     ask: text => isOwnerStatusRequest(text) || isRecheckAsk(text) || isOrdersAsk(text) || isReviewAsk(text) || isOwnersAsk(text) || isBridgeAsk(text) || isPeersAsk(text),
     compose: (runsDir, now, text) => text !== undefined && isRecheckAsk(text)
       ? composeOwnerRecheckReply(now, deps)

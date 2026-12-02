@@ -25,9 +25,19 @@
  *                        an optional `key=value` TSV row or a positional row
  *                        `status id pool tier repo title` (or `id pool tier
  *                        repo title` when the status column is absent), with
- *                        an optional header line naming the columns. READY
- *                        rows give queue depth; in-flight statuses give live
- *                        jobs; timestamped LAND rows give merges/hour.
+ *                        an optional header line naming the columns. The live
+ *                        dispatcher's own dialect — `job repo lane tier
+ *                        prompt-path [requirements-json]` plus its two
+ *                        PARKED-<reason>[.<lane>] encodings — is recognized
+ *                        natively so the lane column lands on `pool`. The
+ *                        effective hint resolves like work_market.requirements:
+ *                        the requirements' `preferred_lane` wins over the lane
+ *                        cell (explicit null is lane-open), and a row the
+ *                        market would reject counts as dropped, never supply.
+ *                        READY rows the market may place anywhere count as
+ *                        `unhinted`, never guessed onto a lane. READY rows
+ *                        give queue depth; in-flight statuses give live jobs;
+ *                        timestamped LAND rows give merges/hour.
  *   queue.v1.json        DRIVER-1 queue document (schema 'queue.v1', jobs[]
  *                        with id/status/pool). When present it is the
  *                        authoritative in-flight (live) view.
@@ -54,13 +64,24 @@
  * (`phm fleet lanes --queue-dir <abs>`).
  */
 
-import { readFile, stat } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { open, readdir, readFile, stat } from 'node:fs/promises';
+import { scrubSecrets } from '../util/scrub.js';
+import { launchVerdictLine } from './fleet-held.js';
+import { HELD_LOOKBACK_MS, summarizeLaneHeld, type LaneHeld, type LaunchFile } from './lane-held.js';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
 import { readingIsFresh } from '../usage/sensor-reading.js';
 import { readPoolBudgets, poolBudgetDirectory } from './pool-budget-store.js';
 import type { PoolBudgetSnapshot, PoolBudgetView } from './pool-budget.js';
 import { readLaneTargets } from './runs-lane-targets.js';
+import { laneHealthFor, type LaneHealth } from './lane-badge.js';
+import { dispatcherAdmissionHeadroom, laneLaunchTarget } from './lane-launch-target.js';
+import { parseStarvedState, readStarved, STARVED_STATE_FILE, type StarvedRead } from './lane-starved.js';
+import { KNOWN_STATUSES, readyEnvelopeSpec, readySpecCell, resolveReadyMarketRow } from './unfed-market.js';
+import { readLedgerTail } from '../router/outcomes.js';
+import { readTelemetryFile } from '../resources/telemetry.js';
+import { budgetTimestamp } from './resource-reset-evidence.js';
 
 // ---------------------------------------------------------------------------
 // Public types — the fleet.lanes.v1 wire shape.
@@ -98,10 +119,12 @@ export interface FleetLaneCreditView {
   burnPerHour: number | null;
   projectedExhaustionAt: string | null;
   observedAt: string | null;
-  source: 'budget-ledger' | 'usage-journal' | null;
+  source: 'budget-ledger' | 'usage-journal' | 'dispatcher' | null;
 }
 
 export interface FleetLaneView {
+  /** Recent launch-file holds; absent when the newest launch went through. */
+  held?: LaneHeld;
   /** Lane id — a router pool name exactly as written in the queue/usage data. */
   lane: string;
   /** READY jobs queued for this lane (null when ready.tsv was absent/degraded). */
@@ -110,6 +133,8 @@ export interface FleetLaneView {
   liveJobs: number | null;
   /** Unique merged PRs (or legacy job-level merges) in the trailing window per hour. */
   mergesPerHour: number | null;
+  /** Jobs launched in the trailing window (jobs.jsonl `launch` events, one per job); null without launch events. */
+  startsInWindow: number | null;
   credit: FleetLaneCreditView;
   /** The lane's slot target from a healthy lane-targets read; null when it has no row or holds were not healthy. */
   slotTarget: number | null;
@@ -121,24 +146,54 @@ export interface FleetLaneView {
     by: 'autobackoff' | 'manual' | null;
     since: string | null;
   } | null;
+  /** One verdict: ok | held | starved | wasteful | drained, with a plain reason (lane-badge.ts). */
+  health: LaneHealth;
 }
 
 export interface FleetLaneSnapshot {
   schema: 'fleet.lanes.v1';
   generatedAt: string;
   mergeWindowMinutes: number;
+  /** Unique observed merges in the window, including receipts without a lane. */
+  mergesInWindow: number | null;
   holdSource: 'healthy' | 'missing' | 'degraded';
   notes: string[];
   /** Per-source health + counts. Basenames only — absolute paths never leave the host. */
   sources: {
-    queue: { state: FleetLaneSourceState; file: string; rows: number; dropped: number };
+    queue: {
+      state: FleetLaneSourceState; file: string; rows: number; dropped: number;
+      /** READY rows the market may place anywhere: no lane hint in the row or its requirements. */
+      unhinted: number;
+    };
     queueState: { state: FleetLaneSourceState; file: string; jobs: number };
-    ledger: { state: FleetLaneSourceState; file: string; events: number; dropped: number };
+    dispatcher: { state: FleetLaneSourceState; file: string };
+    ledger: {
+      state: FleetLaneSourceState; file: string; events: number; dropped: number;
+      /**
+       * Whether the retained ledger bytes provably cover the whole merge
+       * window: 'complete' = every in-window merge event was observed (a
+       * truncated tail still counts when its first retained event predates
+       * the window and no rows were dropped); 'partial' = merges may be
+       * missing, so a zero count is unknown, not zero; 'absent' = no ledger
+       * file was read at all.
+       */
+      mergeWindow: 'complete' | 'partial' | 'absent';
+    };
     usage: { state: FleetLaneSourceState; files: string[]; pools: number; dropped: number };
     budgets: { state: 'healthy' | 'unavailable' };
   };
   lanes: FleetLaneView[];
+  /** Lanes with free slots and nothing ready to run on them (lane-starved.ts). */
+  starved: StarvedRead;
 }
+
+/**
+ * Supplies the per-lane top EMPTY reason notes for badge tooltips. Display
+ * surfaces inject `fleetLaneEmptyNotes` (src/core/fleet/lane-empty-notes.ts);
+ * lane-console must not import the empty-jobs report cluster itself because
+ * it sits inside the Tier-1 authority import closure.
+ */
+export type LaneEmptyNotesProvider = (runsDir: string, nowMs: number) => Promise<ReadonlyMap<string, string>>;
 
 export interface FleetLaneConsoleOptions {
   /** Router queue directory. Default `~/.ashlr-runs/queue`. Must be absolute when given. */
@@ -151,6 +206,12 @@ export interface FleetLaneConsoleOptions {
   now?: () => Date;
   /** Trailing window for mergesPerHour. Default 60 minutes. */
   mergeWindowMs?: number;
+  /** Per-ledger read bound in bytes. Default 8 MiB; tests inject a small bound to exercise truncation. */
+  ledgerBytes?: number;
+  /** Where the Leader remembers when a lane first looked starved. Default `~/.ashlr/vision/leader`. */
+  starvedStateDir?: string;
+  /** Badge-tooltip notes per lane. Absent means no notes — never an error. */
+  emptyNotes?: LaneEmptyNotesProvider;
 }
 
 // ---------------------------------------------------------------------------
@@ -158,20 +219,17 @@ export interface FleetLaneConsoleOptions {
 // ---------------------------------------------------------------------------
 
 const MAX_QUEUE_FILE_BYTES = 4 * 1024 * 1024;
+const MAX_HOLD_FILE_BYTES = 64 * 1024;
 const MAX_LEDGER_FILE_BYTES = 8 * 1024 * 1024;
+/** router-queue.md is append-mostly Markdown history; give it the same wider bound the other market readers use (unfed-read, runs-parked-queue). */
+const MAX_ROUTER_QUEUE_BYTES = 32 * 1024 * 1024;
 const MAX_ROWS = 50_000;
 const DEFAULT_MERGE_WINDOW_MS = 60 * 60_000;
 
 const LANE_ID = /^[A-Za-z0-9][A-Za-z0-9._@-]{0,63}$/;
 const JOB_ID = /^[A-Za-z0-9][A-Za-z0-9_.:/@-]{0,127}$/;
 
-/** Statuses that make the first bare cell of a positional row a status column. */
-export const KNOWN_STATUSES = new Set([
-  'READY', 'CLAIMED', 'PR-OPEN', 'BLOCKED', 'HOLD', 'DONE', 'PROPOSED', 'LAND',
-  'LANDED', 'MERGED', 'RUNNING', 'STARTING', 'QUEUED', 'WAITING', 'FAILED',
-  'CANCELLED', 'SPLIT-PARENT', 'HELD', 'PUBLISHING', 'PUBLISHED', 'FINISHED',
-  'PUBLISH_UNKNOWN', 'DISPATCHED', 'IN-PROGRESS', 'WORKING',
-]);
+export { KNOWN_STATUSES };
 
 /** In-flight = occupies a lane slot right now. READY is queue, not live. */
 const LIVE_STATUSES = new Set([
@@ -207,6 +265,21 @@ const COLUMN_ALIASES: Readonly<Record<string, keyof FleetLaneQueueRow>> = {
 /** Positional order for bare cells once a leading status word is consumed. */
 const POSITIONAL_FIELDS: readonly (keyof FleetLaneQueueRow)[] = ['id', 'pool', 'tier', 'repo', 'title'];
 
+/** Repo cell in the dispatcher's positional dialect (bare name or owner/name). */
+const REPO_ID = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,119}$/;
+/** dispatchd TIERS plus 'low' and the bets lane's `bet:<tier>` experiment rows. */
+const QUEUE_TIERS = new Set(['frontier', 'work', 'mid', 'fast', 'low']);
+function isQueueTier(cell: string): boolean {
+  const tier = cell.toLowerCase();
+  return QUEUE_TIERS.has(tier) || tier.startsWith('bet:');
+}
+/** PARKED-<reason>[.<lane>] lane marker; also accepts the dotted PARKED.<lane> spelling. */
+const PARKED_MARKER = /^PARKED(?:-[A-Za-z0-9_-]+)?(?:\.([A-Za-z0-9][A-Za-z0-9._@-]{0,63}))?$/i;
+/** The prompt cell is a path or at least a filename with an extension. */
+function promptCell(cell: string): boolean {
+  return cell.includes('/') || /\.[a-z][a-z0-9]{0,9}$/i.test(cell);
+}
+
 // ---------------------------------------------------------------------------
 // Small guards
 // ---------------------------------------------------------------------------
@@ -219,6 +292,15 @@ function record(value: unknown): Record<string, unknown> | null {
 
 function normalizeKey(key: string): string {
   return key.toLowerCase().replace(/[^a-z]/g, '');
+}
+
+/** Recognize the column map for a headered queue export. */
+export function readyTsvHeader(cells: readonly string[]): (keyof FleetLaneQueueRow)[] | null {
+  const mapped = cells.map(cell => COLUMN_ALIASES[normalizeKey(cell)]);
+  return mapped.length >= 2 && mapped.every(field => field !== undefined) &&
+    mapped.some(field => field === 'pool' || field === 'status')
+    ? mapped as (keyof FleetLaneQueueRow)[]
+    : null;
 }
 
 function cleanCell(value: string): string {
@@ -247,16 +329,114 @@ async function readBounded(path: string, maxBytes: number): Promise<string | nul
 interface ParsedTsv {
   rows: FleetLaneQueueRow[];
   dropped: number;
+  /** Dispatcher rows the work market would reject (invalid_requirements): bad spec, invalid preferred_lane or lane cell. Dead work — counted, never supply. */
+  invalid: number;
+  /** Dispatcher rows recognized but carrying no lane hint — open market rows the dispatcher may place on any lane. */
+  unhinted: number;
+  /** The validated job id, repo and tier of each lane-open row. */
+  unhintedRows: { id: string; repo: string; tier: string }[];
+}
+
+/** A recognized dispatcher row: attributed to a lane, lane-open, or market-invalid. */
+type DispatcherRow =
+  | { readonly kind: 'row'; readonly row: FleetLaneQueueRow }
+  | { readonly kind: 'open'; readonly id: string; readonly repo: string; readonly tier: string }
+  | { readonly kind: 'drop' }
+  | null;
+
+/**
+ * dispatchd's own ready.tsv dialects (contrib/mac/dispatchd.py, restock.py),
+ * all headerless. The lane hint sits right of the repo and the tier right of
+ * the lane; parked rows carry a PARKED-<reason>[.<lane>] marker either in the
+ * lane cell or leading the row, and a trailing requirements cell is JSON:
+ *   job repo lane tier prompt [requirements]                     ready row
+ *   job repo PARKED-<reason>[.<lane>] tier prompt [requirements] lane-column parked
+ *   PARKED-<reason>[.<lane>] job lane tier repo prompt [req]     status-first parked
+ * Returns null unless every cell validates — the generic positional reader
+ * then applies its own contract to the line. A ready row's effective lane
+ * hint resolves exactly like work_market.requirements: the requirements'
+ * preferred_lane wins over the lane column (explicit null is the open hint),
+ * the lane cell is the fallback only when the spec names none, and a row the
+ * market would reject is 'drop' — dead work, counted, never supply.
+ */
+function dispatcherQueueRow(cells: string[], routerQueue?: string | null): DispatcherRow {
+  const first = cells[0] ?? '';
+  if (PARKED_MARKER.test(first)) {
+    // Status-first parked: marker, job, lane, tier, repo, prompt[, requirements].
+    if (cells.length !== 6 && cells.length !== 7) return null;
+    const [id, pool, tier, repo, prompt, extra] = [cells[1]!, cells[2]!, cells[3]!, cells[4]!, cells[5]!, cells[6]];
+    if (!JOB_ID.test(id) || !LANE_ID.test(pool) || !isQueueTier(tier) || !REPO_ID.test(repo) || !promptCell(prompt)) return null;
+    if (extra !== undefined && !extra.startsWith('{')) return null;
+    return { kind: 'row', row: { id, status: first.toUpperCase(), pool, tier, repo, title: prompt } };
+  }
+  if (cells.length !== 5 && cells.length !== 6) return null;
+  if (!JOB_ID.test(first) || KNOWN_STATUSES.has(first.toUpperCase())) return null;
+  const extra = cells[5];
+  const laneMarker = PARKED_MARKER.exec(cells[2] ?? '');
+  if (laneMarker) {
+    // Lane-column parked: job, repo, marker, tier, prompt[, requirements].
+    if (extra !== undefined && !extra.startsWith('{')) return null;
+    const [id, repo, tier, prompt] = [cells[0]!, cells[1]!, cells[3]!, cells[4]!];
+    if (!REPO_ID.test(repo) || !isQueueTier(tier) || !promptCell(prompt)) return null;
+    return { kind: 'row', row: { id, status: cells[2]!.toUpperCase(), pool: laneMarker[1] ?? cells[2]!, tier, repo, title: prompt } };
+  }
+  // Ready row: job, repo, lane, tier, prompt[, requirements]. The market's
+  // requirements() gives the spec's preferred_lane precedence over the lane
+  // column — explicit null means lane-open — and validates the whole spec
+  // before the market sees the row. Anything it rejects is invalid_requirements:
+  // dead work the dispatcher never launches, counted here as dropped, never
+  // guessed onto a lane or counted as open supply.
+  const [id, repo, laneCell, tier, prompt] = [cells[0]!, cells[1]!, cells[2]!, cells[3]!, cells[4]!];
+  if (!REPO_ID.test(repo) || isQueueTier(laneCell) || !isQueueTier(tier) || !promptCell(prompt)) return null;
+  // dispatchd's ok-check also requires `"/" not in f[1]`: the repo cell names
+  // a checkout under ~/Projects/ashlrai, so a slash can never launch — dead
+  // work the market never sees, the same invalid verdict readyMarketLine
+  // gives, never supply and never the generic dialect's owner/name repo.
+  if (repo.includes('/')) return { kind: 'drop' };
+  if (extra !== undefined && !extra.startsWith('{')) return { kind: 'drop' };
+  let spec: Record<string, unknown> | 'invalid' | null;
+  if (extra === undefined) {
+    // A five-column row carries no requirements cell: like the market's routed
+    // pass, its spec comes from the matching router-queue.md `(attrs)`
+    // envelope, whose preferred_lane (or explicit open) decides the hint and
+    // leaves the lane cell unread — the dispatcher's routed pass writes the
+    // envelope spec into the requirements cell before launch. With no
+    // envelope the requirements fallback validates the lane cell itself:
+    // invalid_requirements, never supply.
+    const env = readyEnvelopeSpec(routerQueue, id);
+    if (env === 'invalid') return { kind: 'drop' };
+    spec = env;
+  } else {
+    spec = readySpecCell(extra);
+    if (spec === 'invalid') return { kind: 'drop' };
+  }
+  const resolved = resolveReadyMarketRow(cells, spec ?? {});
+  if (resolved === null) return { kind: 'drop' };
+  if (resolved.hint === null) return { kind: 'open', id, repo, tier };
+  return { kind: 'row', row: { id, status: 'READY', pool: resolved.hint, tier, repo, title: prompt } };
 }
 
 /**
  * Tolerant reader for the router's queue TSV. A row yields whatever fields it
  * honestly carries; a row that cannot name its pool is dropped (counted),
- * never attributed to a lane by guessing.
+ * never attributed to a lane by guessing. `routerQueue` is optional
+ * queue/router-queue.md text: given it, a spec-less dispatcher row resolves
+ * its lane through the same `(attrs)` envelope the work market reads.
+ * `uniqueReady` keeps the first valid READY occurrence of each job ID.
  */
-export function parseReadyTsv(text: string): ParsedTsv {
+export function parseReadyTsv(text: string, routerQueue?: string | null, uniqueReady = false): ParsedTsv {
   const rows: FleetLaneQueueRow[] = [];
   let dropped = 0;
+  let invalid = 0;
+  let unhinted = 0;
+  const unhintedRows: ParsedTsv['unhintedRows'] = [];
+  const seenReady = new Set<string>();
+  const keepReady = (id: string | null): boolean => {
+    if (!uniqueReady || id === null) return true;
+    if (seenReady.has(id)) return false;
+    seenReady.add(id);
+    return true;
+  };
   let header: (keyof FleetLaneQueueRow)[] | null = null;
 
   const lines = text.split('\n');
@@ -269,15 +449,25 @@ export function parseReadyTsv(text: string): ParsedTsv {
     if (cells.length === 0 || cells.every(c => c === '')) continue;
 
     // Header row: every cell names a known column, and at least one maps to
-    // pool or status. A header line re-arms the column map (never a job row).
+    // pool or status.
     if (header === null) {
-      const mapped = cells.map(c => COLUMN_ALIASES[normalizeKey(c)]);
-      if (
-        cells.length >= 2 &&
-        mapped.every(m => m !== undefined) &&
-        mapped.some(m => m === 'pool' || m === 'status')
-      ) {
-        header = mapped as (keyof FleetLaneQueueRow)[];
+      header = readyTsvHeader(cells);
+      if (header !== null) continue;
+    }
+
+    // Headerless rows in the dispatcher's own dialect carry the lane hint in
+    // a different column order than the generic positional export; recognize
+    // them before the generic reader can misattribute repo names as lanes.
+    if (header === null) {
+      const dialect = dispatcherQueueRow(cells, routerQueue);
+      if (dialect !== null) {
+        if (dialect.kind === 'open') {
+          if (!keepReady(dialect.id)) continue;
+          unhinted++;
+          unhintedRows.push({ id: dialect.id, repo: dialect.repo, tier: dialect.tier });
+        }
+        else if (dialect.kind === 'drop') { dropped++; invalid++; }
+        else if (dialect.row.status !== 'READY' || keepReady(dialect.row.id)) rows.push(dialect.row);
         continue;
       }
     }
@@ -333,9 +523,9 @@ export function parseReadyTsv(text: string): ParsedTsv {
       dropped++;
       continue;
     }
-    rows.push(row);
+    if (row.status !== 'READY' || PARKED_MARKER.test(row.pool) || keepReady(row.id)) rows.push(row);
   }
-  return { rows, dropped };
+  return { rows, dropped, invalid, unhinted, unhintedRows };
 }
 
 // ---------------------------------------------------------------------------
@@ -424,6 +614,10 @@ export interface LaneLedgerEvent {
   at: string | null;
   pr: string | null;
   merge: boolean;
+  /** Explicit merge time, when the ledger records a readable zoned timestamp. */
+  mergedAt?: string;
+  /** A `launch` event: the job was started. */
+  launch?: boolean;
 }
 
 function prIdentity(value: string | null): string | null {
@@ -433,8 +627,10 @@ function prIdentity(value: string | null): string | null {
 }
 
 // An offset is essential: otherwise Date.parse depends on the host timezone.
+// dispatchd writes basic-format offsets (`-0500`, no colon); both spellings
+// name the same unambiguous zone, so the colon is optional.
 function eventTimestamp(value: string | null | undefined): number | null {
-  if (!value || !/^\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:\d\d)$/i.test(value)) return null;
+  if (!value || !/^\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:?\d\d)$/i.test(value)) return null;
   const timestamp = Date.parse(value);
   return Number.isFinite(timestamp) ? timestamp : null;
 }
@@ -456,7 +652,7 @@ export function parseJobsJsonl(text: string): { events: LaneLedgerEvent[]; dropp
       }
       return null;
     };
-    const job = pick('job', 'id', 'jobId');
+    const job = pick('job', 'job_id', 'jobId', 'id');
     const poolRaw = pick('pool', 'lane', 'account');
     const pool = poolRaw && LANE_ID.test(poolRaw) ? poolRaw : null;
     const at = pick('ts', 'at', 'time', 'timestamp', 'landedAt', 'mergedAt', 'completedAt', 'recordedAt', 'updatedAt');
@@ -466,7 +662,11 @@ export function parseJobsJsonl(text: string): { events: LaneLedgerEvent[]; dropp
       (transition !== null && MERGE_WORDS.has(transition.toLowerCase())) ||
       (eventName !== null && MERGE_WORDS.has(eventName.toLowerCase())) ||
       row['landed'] === true || row['merged'] === true;
-    events.push({ job, pool, at, pr: prIdentity(pick('prUrl', 'pr')), merge });
+    const mergedAt = merge ? pick('mergedAt') : null;
+    events.push({
+      job, pool, at, pr: prIdentity(pick('prUrl', 'pr')), merge, launch: eventName?.toLowerCase() === 'launch',
+      ...(mergedAt !== null && eventTimestamp(mergedAt) !== null ? { mergedAt } : {}),
+    });
   }
   return { events, dropped };
 }
@@ -475,7 +675,7 @@ export function parseJobsJsonl(text: string): { events: LaneLedgerEvent[]; dropp
 // usage-readings.log — latest journal row per pool.
 // ---------------------------------------------------------------------------
 
-interface UsageJournalRow {
+export interface UsageJournalRow {
   pool: string;
   pctUsed: number | null;
   resetAt: string | null;
@@ -491,7 +691,7 @@ interface UsageJournalRow {
  * ({observedAt, status, reason}) parse but contribute nothing. One malformed
  * line degrades the source's state, not its other rows.
  */
-export function parseUsageJournals(texts: readonly string[]): { latest: Map<string, UsageJournalRow>; dropped: number } {
+export function parseUsageJournals(texts: readonly string[], asOfMs = Infinity): { latest: Map<string, UsageJournalRow>; dropped: number } {
   const latest = new Map<string, UsageJournalRow>();
   let dropped = 0;
   const freshness = (row: UsageJournalRow): number => Date.parse(row.observedAt);
@@ -505,6 +705,7 @@ export function parseUsageJournals(texts: readonly string[]): { latest: Map<stri
       if (!row || typeof row.pool !== 'string' || !LANE_ID.test(row.pool)) { dropped++; continue; }
       const observed = row.writtenAt ?? row.fetchedAt ?? row.observedAt;
       if (typeof observed !== 'string' || !validTimestamp(observed)) { dropped++; continue; }
+      if (Date.parse(observed) > asOfMs) continue;
       const pctUsed = typeof row.pctUsed === 'number' && Number.isFinite(row.pctUsed) && row.pctUsed >= 0 && row.pctUsed <= 100
         ? row.pctUsed : null;
       const resetAt = typeof row.resetAt === 'string' && validTimestamp(row.resetAt) ? row.resetAt : null;
@@ -558,7 +759,8 @@ function budgetCredit(view: PoolBudgetView): FleetLaneCreditView {
 }
 
 function usageCredit(row: UsageJournalRow, nowMs: number): FleetLaneCreditView {
-  const fresh = row.pctUsed !== null && readingIsFresh({
+  const windowActive = row.resetAt === null || Date.parse(row.resetAt) > nowMs;
+  const fresh = windowActive && row.pctUsed !== null && readingIsFresh({
     observedAt: row.observedAt, staleAfter: row.staleAfter, nowMs,
   });
   return {
@@ -568,8 +770,8 @@ function usageCredit(row: UsageJournalRow, nowMs: number): FleetLaneCreditView {
     remainingCredits: null,
     creditsUnit: null,
     resetAt: row.resetAt,
-    burnPerHour: row.burnPerHour,
-    projectedExhaustionAt: row.projectedExhaustionAt,
+    burnPerHour: windowActive ? row.burnPerHour : null,
+    projectedExhaustionAt: windowActive ? row.projectedExhaustionAt : null,
     observedAt: row.observedAt,
     source: fresh ? 'usage-journal' : null,
   };
@@ -597,11 +799,30 @@ function creditFor(
   return usageView ?? budget ?? UNKNOWN_CREDIT;
 }
 
+/**
+ * The launch gate's quota verdict for one status.budget entry: work_market
+ * takes min(remaining_pct, credits_remaining) over the lane's known readings
+ * and refuses it at <= 0 (quota_exhausted). The gate applies no freshness
+ * gate of its own — the budget reader owns staleness — so a stale
+ * credits_remaining of 0 still spends the lane. No finite reading, no verdict.
+ */
+export function launchQuotaSpent(budget: unknown): boolean {
+  const row = record(budget);
+  if (row === null) return false;
+  const readings: number[] = [];
+  const used = row.weekly_used_pct;
+  if (typeof used === 'number' && Number.isFinite(used)) readings.push(Math.max(0, 100 - used));
+  const credits = row.credits_remaining;
+  if (typeof credits === 'number' && Number.isFinite(credits)) readings.push(credits);
+  return readings.length > 0 && Math.min(...readings) <= 0;
+}
+
 // ---------------------------------------------------------------------------
 // Snapshot assembly — never throws.
 // ---------------------------------------------------------------------------
 
-function defaultUsageLogPaths(queueDir: string): string[] {
+/** Queue copy first, then the $ASHLR_HOME journal (shared with the Ideas list). */
+export function defaultUsageLogPaths(queueDir: string): string[] {
   const configured = process.env['ASHLR_HOME'];
   const home = typeof configured === 'string' && configured.trim() !== '' && isAbsolute(configured)
     ? configured
@@ -609,28 +830,65 @@ function defaultUsageLogPaths(queueDir: string): string[] {
   return [join(queueDir, 'usage-readings.log'), join(home, 'usage-readings.log')];
 }
 
+const EMPTY_NOTE_TTL_MS = 60_000;
+const emptyNoteCache = new Map<string, { at: number; provider: LaneEmptyNotesProvider; notes: Map<string, string> }>();
+
+/** Top EMPTY reason per lane over the last 24 h, for the badge tooltip. Cached a minute per provider: the snapshot is polled and the provider reads job logs. No provider means no notes; a throwing provider degrades to none — the tooltip is optional. */
+async function laneEmptyNotes(runsDir: string, nowMs: number, provider: LaneEmptyNotesProvider | undefined): Promise<Map<string, string>> {
+  if (!provider) return new Map();
+  const hit = emptyNoteCache.get(runsDir);
+  if (hit && hit.provider === provider && nowMs - hit.at >= 0 && nowMs - hit.at < EMPTY_NOTE_TTL_MS) return hit.notes;
+  let notes = new Map<string, string>();
+  try {
+    notes = new Map(await provider(runsDir, nowMs));
+  } catch { /* the tooltip is optional */ }
+  emptyNoteCache.set(runsDir, { at: nowMs, provider, notes });
+  return notes;
+}
+
 export async function getFleetLaneSnapshot(options: FleetLaneConsoleOptions = {}): Promise<FleetLaneSnapshot> {
   const now = options.now?.() ?? new Date();
   const mergeWindowMs = options.mergeWindowMs ?? DEFAULT_MERGE_WINDOW_MS;
-  const queueDir = options.queueDir ?? join(homedir(), '.ashlr-runs', 'queue');
+  const queueDir = options.queueDir ?? join(process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs'), 'queue');
+  const statusText = await readTelemetryFile(join(queueDir, 'status.json'));
+  const status = (() => {
+    try { return statusText === null ? null : record(JSON.parse(statusText)); } catch { return null; }
+  })();
+  const tick = typeof status?.last_tick === 'string' ? Date.parse(status.last_tick) : NaN;
+  const dispatchEntries = Object.entries(record(status?.lanes) ?? {});
+  const dispatchLanes = new Map(dispatchEntries.filter(([lane]) => LANE_ID.test(lane)));
+  const currentDispatch = now.getTime() >= tick && now.getTime() - tick < 5 * 60_000;
+  const count = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
+  const dispatcherHealthy = currentDispatch && dispatchLanes.size > 0 && dispatchLanes.size === dispatchEntries.length &&
+    [...dispatchLanes.values()].every(fields => count(record(fields)?.running) !== null);
   const sources: FleetLaneSnapshot['sources'] = {
-    queue: { state: 'missing', file: 'ready.tsv', rows: 0, dropped: 0 },
+    queue: { state: 'missing', file: 'ready.tsv', rows: 0, dropped: 0, unhinted: 0 },
     queueState: { state: 'missing', file: 'queue.v1.json', jobs: 0 },
-    ledger: { state: 'missing', file: 'jobs.jsonl', events: 0, dropped: 0 },
+    dispatcher: { state: dispatcherHealthy ? 'healthy' : statusText === null ? 'missing' : 'degraded', file: 'status.json' },
+    ledger: { state: 'missing', file: 'jobs.jsonl', events: 0, dropped: 0, mergeWindow: 'absent' },
     usage: { state: 'missing', files: [], pools: 0, dropped: 0 },
     budgets: { state: 'healthy' },
   };
 
   // ── 1. ready.tsv — queue depth (+ live/merge fallback evidence) ──────────
   let queueRows: FleetLaneQueueRow[] = [];
+  // Lane-open READY rows: open market supply any lane may claim. Null until
+  // ready.tsv parses — an unread queue cannot say whether open work waits.
+  let openQueueRows: number | null = null;
   try {
     const text = await readBounded(join(queueDir, 'ready.tsv'), MAX_QUEUE_FILE_BYTES);
     if (text !== null) {
-      const parsed = parseReadyTsv(text);
+      const routerQueue = await readBounded(join(queueDir, 'router-queue.md'), MAX_ROUTER_QUEUE_BYTES).catch(error => {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+        throw error;
+      });
+      const parsed = parseReadyTsv(text, routerQueue, true);
       queueRows = parsed.rows;
+      openQueueRows = parsed.dropped === 0 ? parsed.unhinted : null;
       sources.queue = {
         state: parsed.dropped > 0 ? 'degraded' : 'healthy',
         file: 'ready.tsv', rows: parsed.rows.length, dropped: parsed.dropped,
+        unhinted: parsed.unhinted,
       };
     }
   } catch (error) {
@@ -650,19 +908,49 @@ export async function getFleetLaneSnapshot(options: FleetLaneConsoleOptions = {}
   }
 
   // ── 3. jobs.jsonl — merge events in the trailing window ──────────────────
-  let ledgerEvents: LaneLedgerEvent[] = [];
+  const cutoff = now.getTime() - mergeWindowMs;
+  const ledgerEvents: LaneLedgerEvent[] = [];
+  let sawLedgerFile = false;
+  let ledgersRead = 0;
+  let mergeWindowGap = false;
   try {
-    const text = await readBounded(join(queueDir, 'jobs.jsonl'), MAX_LEDGER_FILE_BYTES);
-    if (text === null) throw new Error('ledger unavailable');
-    const parsed = parseJobsJsonl(text);
-    ledgerEvents = parsed.events;
-    sources.ledger = {
-      state: parsed.dropped > 0 ? 'degraded' : 'healthy',
-      file: 'jobs.jsonl', events: parsed.events.length, dropped: parsed.dropped,
-    };
+    const ledgerBytes = options.ledgerBytes ?? MAX_LEDGER_FILE_BYTES;
+    const ledgers = await Promise.all([
+      readLedgerTail(join(queueDir, 'jobs.jsonl'), ledgerBytes),
+      readLedgerTail(join(dirname(queueDir), 'metrics', 'jobs.jsonl'), ledgerBytes),
+    ]);
+    for (const ledger of ledgers) {
+      if (ledger.state === 'missing') continue;
+      sawLedgerFile = true;
+      if (ledger.state !== 'read') { sources.ledger.state = 'degraded'; mergeWindowGap = true; continue; }
+      const parsed = parseJobsJsonl(ledger.text);
+      ledgerEvents.push(...parsed.events);
+      sources.ledger.events += parsed.events.length;
+      sources.ledger.dropped += parsed.dropped;
+      sources.ledger.state = parsed.dropped || ledger.truncated || sources.ledger.state === 'degraded' ? 'degraded' : 'healthy';
+      ledgersRead++;
+      // A dropped row could itself be an in-window merge, and a truncated
+      // tail covers the window only when its first retained event still
+      // lands at or before the window's start — otherwise in-window merges
+      // may sit in the unread bytes. Either gap makes a zero count unknown.
+      if (parsed.dropped > 0) mergeWindowGap = true;
+      if (ledger.truncated) {
+        let windowStart: number | null = null;
+        for (const event of parsed.events) {
+          const at = eventTimestamp(event.at);
+          if (at !== null) { windowStart = at; break; }
+        }
+        if (windowStart === null || windowStart > cutoff) mergeWindowGap = true;
+      }
+    }
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') sources.ledger.state = 'degraded';
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+      sources.ledger.state = 'degraded';
+      sawLedgerFile = true;
+      mergeWindowGap = true;
+    }
   }
+  sources.ledger.mergeWindow = !sawLedgerFile ? 'absent' : ledgersRead > 0 && !mergeWindowGap ? 'complete' : 'partial';
 
   // ── 4. usage journals — per-pool window readings ─────────────────────────
   const usagePaths = options.usageLogPaths ?? defaultUsageLogPaths(queueDir);
@@ -677,7 +965,7 @@ export async function getFleetLaneSnapshot(options: FleetLaneConsoleOptions = {}
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') usageFailed = true;
     }
   }
-  const usage = parseUsageJournals(usageTexts);
+  const usage = parseUsageJournals(usageTexts, now.getTime());
   sources.usage = {
     state: usageFiles.length === 0 ? (usageFailed ? 'degraded' : 'missing') : usage.dropped > 0 || usageFailed ? 'degraded' : 'healthy',
     files: usageFiles,
@@ -710,48 +998,108 @@ export async function getFleetLaneSnapshot(options: FleetLaneConsoleOptions = {}
   }
   const notes = holdSource === 'healthy' ? [] : [`holds: ${holdSource}`];
   const holds = new Map(holdRows.map(row => [row.lane, row]));
+  const operatorHolds = new Set<string>();
+  try {
+    const text = await readBounded(join(dirname(queueDir), 'HOLD'), MAX_HOLD_FILE_BYTES);
+    for (const lane of text?.trim().split(/\s+/u) ?? []) {
+      if (lane) operatorHolds.add(lane);
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') notes.push('operator holds: degraded');
+  }
 
   // ── 7. fold into lanes ────────────────────────────────────────────────────
-  const cutoff = now.getTime() - mergeWindowMs;
   const lanes = new Set<string>([
     ...usage.latest.keys(),
     ...queueRows.map(r => r.pool),
     ...(queueState ? queueState.jobPool.values() : []),
     ...ledgerEvents.map(e => e.pool).filter((p): p is string => p !== null),
     ...holds.keys(),
+    ...dispatchLanes.keys(),
   ]);
   for (const pool of Object.keys(budgets.pools)) lanes.add(pool);
 
-  const mergeCounts = new Map<string, number>();
-  const candidates: Array<{ pool: string; job: string | null; pr: string | null }> = [];
-  let sawMergeEvidence = sources.ledger.state !== 'missing';
+  // Merge outcome rows carry no lane; the same job's launch/publish/finish
+  // rows do. Use the last lane in ledger order, excluding future evidence.
+  const ledgerJobPool = new Map<string, string>();
   for (const event of ledgerEvents) {
-    const at = eventTimestamp(event.at);
+    if (event.job === null || event.pool === null) continue;
+    const observedAt = eventTimestamp(event.at);
+    const mergedAt = eventTimestamp(event.mergedAt);
+    if ((observedAt !== null && observedAt > now.getTime()) ||
+        (mergedAt !== null && mergedAt > now.getTime())) continue;
+    ledgerJobPool.set(event.job, event.pool);
+  }
+
+  const mergeCounts = new Map<string, number>();
+  const candidates: Array<{ pool: string | null; job: string | null; pr: string | null }> = [];
+  // Index explicit merge times before filtering by window. Legacy receipts
+  // may arrive much later and must not move the same merge into this window.
+  const timedPrs = new Set<string>();
+  const timedJobs = new Set<string>();
+  const receiptPools = new Map<string, string>();
+  for (const event of ledgerEvents) {
+    const mergedAt = eventTimestamp(event.mergedAt);
+    if (mergedAt !== null && mergedAt > now.getTime()) continue;
+    const identity = event.pr ? `pr:${event.pr}` : event.job ? `job:${event.job}` : null;
+    const receiptAt = mergedAt ?? eventTimestamp(event.at);
+    if (event.merge && identity && event.pool && receiptAt !== null && receiptAt <= now.getTime() && !receiptPools.has(identity)) {
+      receiptPools.set(identity, event.pool);
+    }
+    if (mergedAt === null) continue;
+    if (event.pr !== null) timedPrs.add(event.pr);
+    if (event.job !== null) timedJobs.add(event.job);
+  }
+  for (const event of ledgerEvents) {
+    const hasTimedReceipt = event.pr !== null ? timedPrs.has(event.pr) : event.job !== null && timedJobs.has(event.job);
+    if (event.mergedAt === undefined && hasTimedReceipt) continue;
+    const at = eventTimestamp(event.mergedAt ?? event.at);
     if (!event.merge || at === null || at > now.getTime() || at < cutoff) continue;
-    const pool = event.pool ?? (event.job ? queueState?.jobPool.get(event.job) ?? readyPoolOf(queueRows, event.job) : undefined);
-    if (!pool) continue;
-    candidates.push({ pool, job: event.job, pr: event.pr });
+    const receiptPool = event.mergedAt === undefined ? undefined :
+      (event.pr ? receiptPools.get(`pr:${event.pr}`) : undefined) ?? (event.job ? receiptPools.get(`job:${event.job}`) : undefined);
+    const pool = event.pool ?? receiptPool ?? (event.job ? queueState?.jobPool.get(event.job) ?? readyPoolOf(queueRows, event.job) ?? ledgerJobPool.get(event.job) : undefined);
+    if (!pool && !event.job && !event.pr) continue;
+    candidates.push({ pool: pool ?? null, job: event.job, pr: event.pr });
   }
   // ready.tsv LAND rows with their own timestamps count too — some routers
   // export the whole queue, lands included, in one file.
-  let sawReadyLand = false;
   for (const row of queueRows) {
     const at = eventTimestamp(row.at);
+    if (row.id !== null && timedJobs.has(row.id)) continue;
     if (!MERGE_WORDS.has(row.status.toLowerCase()) || at === null || at > now.getTime() || at < cutoff) continue;
-    sawReadyLand = true;
     candidates.push({ pool: row.pool, job: row.id, pr: null });
   }
   // Prefer PR identity; a legacy job-only observation of that PR is a duplicate.
   const jobsWithPr = new Set(candidates.filter(c => c.pr && c.job).map(c => c.job!));
+  const jobsWithLanePr = new Set(candidates.filter(c => c.pool && c.pr && c.job).map(c => c.job!));
   const seen = new Set<string>();
+  const seenOnLane = new Set<string>();
+  let mergesInWindow = 0;
   for (const candidate of candidates) {
-    if (!candidate.pr && candidate.job && jobsWithPr.has(candidate.job)) continue;
-    const key = candidate.pr ? `pr:${candidate.pr}` : candidate.job ? `job:${candidate.job}` : null;
-    if (key && seen.has(key)) continue;
-    if (key) seen.add(key);
-    mergeCounts.set(candidate.pool, (mergeCounts.get(candidate.pool) ?? 0) + 1);
+    const { pool, job, pr } = candidate;
+    const key = pr ? `pr:${pr}` : job ? `job:${job}` : null;
+    if ((pr || !job || !jobsWithPr.has(job)) && (!key || !seen.has(key))) {
+      if (key) seen.add(key);
+      mergesInWindow++;
+    }
+    // A receipt without a lane cannot replace an attributed observation.
+    if (pool === null || (!pr && job && jobsWithLanePr.has(job)) || (key && seenOnLane.has(key))) continue;
+    if (key) seenOnLane.add(key);
+    mergeCounts.set(pool, (mergeCounts.get(pool) ?? 0) + 1);
   }
-  sawMergeEvidence = sawMergeEvidence || sawReadyLand || mergeCounts.size > 0;
+
+  // Starts = distinct jobs launched in the window, for the wasteful verdict.
+  const startJobs = new Map<string, Set<string>>();
+  for (const event of ledgerEvents) {
+    const at = eventTimestamp(event.at);
+    if (!event.launch || at === null || at > now.getTime() || at < cutoff) continue;
+    const pool = event.pool ?? (event.job ? queueState?.jobPool.get(event.job) ?? readyPoolOf(queueRows, event.job) ?? ledgerJobPool.get(event.job) : undefined);
+    if (!pool) continue;
+    const jobs = startJobs.get(pool) ?? new Set<string>();
+    jobs.add(event.job ?? String(at));
+    startJobs.set(pool, jobs);
+  }
+  const sawLaunch = startJobs.size > 0;
 
   const readyCounts = new Map<string, number>();
   const liveFromTsv = new Map<string, number>();
@@ -760,27 +1108,69 @@ export async function getFleetLaneSnapshot(options: FleetLaneConsoleOptions = {}
     else if (LIVE_STATUSES.has(row.status)) liveFromTsv.set(row.pool, (liveFromTsv.get(row.pool) ?? 0) + 1);
   }
 
+  // ── 8. held launches — `<job>.launch` files beside the queue directory ──
+  const jobLane = new Map<string, string>();
+  for (const row of queueRows) { if (row.id) jobLane.set(row.id, row.pool); }
+  for (const [job, pool] of queueState?.jobPool ?? []) jobLane.set(job, pool);
+  for (const [job, pool] of ledgerJobPool) jobLane.set(job, pool);
+  const heldByLane = summarizeLaneHeld({
+    launches: await readLaunchFiles(dirname(queueDir), now.getTime()),
+    laneOf: job => jobLane.get(job) ?? null,
+    meterObservedAt: lane => {
+      const at = creditFor(lane, budgets, usage.latest, now.getTime()).observedAt;
+      return at ? Date.parse(at) : null;
+    },
+    now: now.getTime(),
+  });
+  for (const lane of heldByLane.keys()) lanes.add(lane);
+
+  const statusBudget = record(status?.budget);
+  const quotaSpentLanes = new Set([...lanes].filter(lane => launchQuotaSpent(statusBudget?.[lane])));
+
   const views: FleetLaneView[] = [...lanes].map(lane => {
-    const queueDepth = sources.queue.state !== 'missing'
-      ? readyCounts.get(lane) ?? 0
-      : queueState !== null ? queueState.ready.get(lane) ?? 0 : null;
-    const liveJobs = queueState !== null
+    const dispatch = currentDispatch ? record(dispatchLanes.get(lane)) : null;
+    const queueDepth = count(dispatch?.queued) ?? (sources.queue.state !== 'missing'
+      ? readyCounts.get(lane) ?? (sources.queue.state === 'healthy' ? 0 : null)
+      : queueState !== null ? queueState.ready.get(lane) ?? 0 : null);
+    const liveJobs = count(dispatch?.running) ?? (queueState !== null
       ? queueState.live.get(lane) ?? 0
       : sources.queue.state === 'healthy' || sources.queue.state === 'degraded'
-        ? liveFromTsv.get(lane) ?? 0
-        : null;
+        ? liveFromTsv.get(lane) ?? (sources.queue.state === 'healthy' && liveFromTsv.size > 0 ? 0 : null)
+        : null);
     const mergeCount = mergeCounts.get(lane) ?? 0;
-    const mergesPerHour = !sawMergeEvidence ? null
+    const mergesPerHour = mergeCount === 0 && sources.ledger.mergeWindow !== 'complete' ? null
       : Math.round((mergeCount / (mergeWindowMs / 3_600_000)) * 100) / 100;
     const row = holds.get(lane);
-    const hold: FleetLaneView['hold'] = row ? {
+    // Either source can observe a hold before the other catches up.
+    const operatorHeld = operatorHolds.has(lane);
+    const hold: FleetLaneView['hold'] = row && (row.held || (!operatorHeld && dispatch?.held !== true)) ? {
       held: row.held,
       reason: row.heldReason,
       until: row.heldUntil,
       by: !row.held ? null : row.heldReason?.startsWith('autobackoff') ? 'autobackoff' : 'manual',
       since: row.lastChange,
-    } : null;
-    return { lane, queueDepth, liveJobs, mergesPerHour, credit: creditFor(lane, budgets, usage.latest, now.getTime()), slotTarget: row?.target ?? null, hold };
+    } : operatorHeld ? { held: true, reason: 'operator HOLD file', until: null, by: 'manual', since: null }
+      : typeof dispatch?.held === 'boolean' ? { held: dispatch.held, reason: null, until: null, by: null, since: null } : null;
+    const budget = record(statusBudget?.[lane]);
+    const observedAt = budgetTimestamp(budget?.observed_at) ?? budgetTimestamp(budget?.as_of);
+    const resetAt = budgetTimestamp(budget?.reset_at);
+    const credit = creditFor(lane, budgets, usage.latest, now.getTime());
+    const used = budget?.weekly_used_pct;
+    const remainingPct = budget?.estimated !== true && budget?.stale !== true && typeof used === 'number' && used >= 0 && used <= 100 &&
+      readingIsFresh({ observedAt, nowMs: now.getTime() }) && (resetAt === null || Date.parse(resetAt) > now.getTime()) ? 100 - used : null;
+    const dispatchCredit: FleetLaneCreditView = { ...UNKNOWN_CREDIT, resetAt, observedAt,
+      ...(remainingPct === null ? {} : { remainingPct, state: 'observed', label: `${remainingPct}% weekly`, source: 'dispatcher' }) };
+    const startsInWindow = sawLaunch ? startJobs.get(lane)?.size ?? 0 : null;
+    const effectiveTarget = count(dispatch?.effective_target);
+    const dispatchTarget = count(dispatch?.target);
+    const launchTarget = dispatchTarget === null ? effectiveTarget : laneLaunchTarget(dispatchTarget, effectiveTarget);
+    // A lower configured target takes effect immediately. A raise must wait for the dispatcher.
+    const slotTarget = row?.target == null ? launchTarget : laneLaunchTarget(row.target, launchTarget);
+    // Placeholder verdict; replaced once the starved read below has run.
+    return { lane, queueDepth, liveJobs, mergesPerHour, startsInWindow, health: { state: 'ok' as const, reason: 'ok', number: null },
+      credit: credit.state === 'unknown' && (observedAt !== null || credit.observedAt === null) ? dispatchCredit : credit,
+      slotTarget, hold,
+      ...(heldByLane.has(lane) ? { held: heldByLane.get(lane)! } : {}) };
   });
 
   // Lanes doing something sort first; alphabetical inside each tier.
@@ -790,15 +1180,92 @@ export async function getFleetLaneSnapshot(options: FleetLaneConsoleOptions = {}
     return score(b) - score(a) || a.lane.localeCompare(b.lane);
   });
 
+  // Starved = free slots and no ready rows. A held lane is waiting, not starved; a drained one cannot run what it is given.
+  // Lane-open rows suppress starvation for executors that accept open work.
+  let stateText: string | null = null;
+  try { stateText = await readBounded(join(options.starvedStateDir ?? join(homedir(), '.ashlr', 'vision', 'leader'), STARVED_STATE_FILE), 16 * 1024); } catch { /* no record yet */ }
+  const freshAdmission = tick <= now.getTime() && now.getTime() - tick <= 60_000;
+  const paused = status?.paused === true || (typeof status?.paused === 'string' && status.paused.trim().length > 0);
+  const headroom = freshAdmission
+    ? paused ? 0 : dispatcherAdmissionHeadroom(status?.admission, status?.last_tick)
+    : null;
+  const starved = readStarved(views.map(view => {
+    const { slotTarget, liveJobs } = view;
+    let target = slotTarget;
+    if (headroom === 0) target = 0;
+    else if (headroom !== null && slotTarget !== null && liveJobs !== null) {
+      target = Math.min(slotTarget, liveJobs + headroom);
+    }
+    return {
+      lane: view.lane,
+      target,
+      running: liveJobs,
+      ready: openQueueRows === null ? null : readyCounts.get(view.lane) ?? 0,
+      held: view.hold?.held === true,
+      drained: (view.credit.remainingPct !== null && view.credit.remainingPct <= 0) || quotaSpentLanes.has(view.lane),
+    };
+  }), parseStarvedState(stateText).since, now.getTime(), openQueueRows);
+
+  const emptyNotes = await laneEmptyNotes(dirname(queueDir), now.getTime(), options.emptyNotes);
+  for (const view of views) {
+    const row = starved.lanes[view.lane];
+    view.health = laneHealthFor({
+      lane: view.lane,
+      remainingPct: view.credit.remainingPct,
+      drained: quotaSpentLanes.has(view.lane),
+      held: view.hold?.held === true,
+      heldReason: view.hold?.reason ?? null,
+      slotTarget: view.slotTarget,
+      starved: row?.starved === true,
+      freeSlots: row?.free_slots ?? null,
+      readyRows: row?.ready_rows ?? null,
+      starvedSince: row?.starved_since ?? null,
+      starts: view.startsInWindow,
+      // Merges are per hour over the window; convert back to a count.
+      merged: view.mergesPerHour === null ? null : Math.round(view.mergesPerHour * (mergeWindowMs / 3_600_000)),
+      windowMinutes: Math.round(mergeWindowMs / 60_000),
+      liveJobs: view.liveJobs,
+    }, now.getTime());
+    const note = emptyNotes.get(view.lane);
+    if (note) view.health.emptyNote = note;
+  }
+
   return {
     schema: 'fleet.lanes.v1',
     generatedAt: now.toISOString(),
     mergeWindowMinutes: Math.round(mergeWindowMs / 60_000),
+    mergesInWindow: sources.ledger.mergeWindow === 'complete' ? mergesInWindow : null,
     holdSource,
     notes,
     sources,
     lanes: views,
+    starved,
   };
+}
+
+/** Read recent regular launch files through a capped, no-follow descriptor. */
+async function readLaunchFiles(runsDir: string, nowMs: number): Promise<LaunchFile[]> {
+  let names: string[];
+  try { names = await readdir(runsDir); } catch { return []; }
+  const jobs = names.filter(n => /^[A-Za-z0-9][A-Za-z0-9_.@-]{0,127}\.launch$/.test(n));
+  const found: LaunchFile[] = [];
+  for (let i = 0; i < jobs.length; i += 64) {
+    await Promise.all(jobs.slice(i, i + 64).map(async name => {
+      const file = await open(join(runsDir, name), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch(() => null);
+      if (!file) return;
+      try {
+        const info = await file.stat();
+        if (!info.isFile() || info.size > 4096 || info.mtimeMs > nowMs || nowMs - info.mtimeMs > HELD_LOOKBACK_MS) return;
+        const buffer = Buffer.alloc(4096);
+        const { bytesRead } = await file.read(buffer, 0, buffer.length, 0);
+        const line = launchVerdictLine(buffer.toString('utf8', 0, bytesRead));
+        const verdict = scrubSecrets(line).replace(/(?:~\/|\/)[^\s"'<>]*/g, '[path]').slice(0, 300);
+        found.push({ job: name.slice(0, -7), atMs: info.mtimeMs, verdict });
+      } catch { /* A record removed mid-scan is not a launch. */ }
+      finally { await file.close(); }
+    }));
+  }
+  return found;
 }
 
 function readyPoolOf(rows: readonly FleetLaneQueueRow[], job: string): string | undefined {

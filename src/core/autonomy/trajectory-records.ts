@@ -35,7 +35,18 @@ import type {
   OutcomeRecordsDetailedResult,
   OutcomeRecordSourceQuality,
 } from './outcome-records.js';
-import { listOutcomeRecordsDetailed } from './outcome-records.js';
+import {
+  attachSourceQuality as attachReadQuality,
+  combineAutonomySourceState,
+  coverageMetric as metric,
+  failedOutcomeRecordsRead,
+  isDerivedWorkTrajectory,
+  latestActivityTime,
+  listOutcomeRecordsDetailed,
+  parseEventMs,
+  safeArray,
+  safeValue,
+} from './outcome-records.js';
 import { loadProposal } from '../inbox/store.js';
 import { hasRealizedMergeEvidence } from '../inbox/realized-merge.js';
 import type {
@@ -69,6 +80,7 @@ const DEFAULT_WINDOW_HOURS = 24;
 const DEFAULT_LIMIT = 200;
 const MAX_TRACE_EVENTS = 8;
 export const MIN_SKILL_OBSERVED_TRAJECTORIES = 3;
+const MAX_SKILL_OUTCOME_ROWS = 64;
 
 export type TrajectoryTimelineKind = 'dispatch' | 'proposal' | 'evidence' | 'decision' | 'post-merge' | 'agent-action';
 export type TrajectoryTerminalOutcome =
@@ -199,6 +211,65 @@ export interface TrajectorySkillObservationSummary {
   stageCounts?: Record<SkillUseStage, number>;
 }
 
+/** Outcome attribution for one skill revision across joined trajectories. */
+export interface TrajectorySkillOutcomeRow {
+  /** Bounded opaque skill identifier; never card content. */
+  skillId: string;
+  skillRevision: number;
+  /** Recorded digest when all contributing observations identify the same content. */
+  skillContentHash?: string;
+  /** Distinct trajectories where this skill revision was observed in use. */
+  selections: number;
+  /** Terminal outcomes of those trajectories (sparse: observed keys only). */
+  outcomes: Partial<Record<TrajectoryTerminalOutcome, number>>;
+  /** Deterministic post-merge outcomes observed on merged selections. */
+  realized?: Partial<Record<TrajectoryRealizedOutcome, number>>;
+}
+
+/**
+ * Per-skill outcome attribution for shadow skill observations. Present only
+ * when the skill-observation sample gate passes (`sampleState: 'observed'`);
+ * withheld otherwise so small samples never publish exact per-skill counts.
+ */
+export interface TrajectorySkillOutcomeSummary {
+  /** Distinct skill ids with at least one joined selection observation. */
+  skills: number;
+  /** Total skill-trajectory selection observations. */
+  selections: number;
+  /** Bounded per-skill rows, most selections first. */
+  perSkill: TrajectorySkillOutcomeRow[];
+}
+
+/** Outcome attribution for one producing backend across learning-eligible trajectories. */
+export interface TrajectoryProducerOutcomeRow {
+  /**
+   * The backend recorded on the trajectories (`EngineId` or the ledger's own
+   * string). Trajectories whose records carried no backend — absent, null or
+   * blank — group under the literal `'unknown'`, never a guessed engine.
+   */
+  backend: string;
+  /** Learning-eligible trajectories attributed to this backend. */
+  trajectories: number;
+  /** Sparse terminal-outcome tally over those trajectories. */
+  terminalOutcomes: Partial<Record<TrajectoryTerminalOutcome, number>>;
+  /** Sparse realized post-merge outcomes observed on merged trajectories. */
+  realizedOutcomes?: Partial<Record<TrajectoryRealizedOutcome, number>>;
+}
+
+/**
+ * Trajectory outcomes split by the producing backend each record carried.
+ * The same learning-eligible population `terminalOutcomes` counts, partitioned
+ * by recorded producer instead of pooled — "which agent backend's runs merge,
+ * and which revert or regress after merge" is answerable without replaying the
+ * recent list. Counts are tallies of already-published records, so no sample
+ * gate applies; the `'unknown'` row keeps the partition complete when records
+ * carried no backend.
+ */
+export interface TrajectoryProducerOutcomeSummary {
+  /** Per-backend rows, most trajectories first. */
+  backends: TrajectoryProducerOutcomeRow[];
+}
+
 export interface TrajectoryRouteDiagnosticSummary {
   trajectories: number;
   reasonCounts: Record<GeneratedRepairRouteReason, number>;
@@ -260,8 +331,9 @@ export function suppressDegradedSkillObservation(
   eventState: 'none' | 'present',
 ): TrajectoryLearningStatus {
   const { skillUse: _skillUseCoverage, ...coverage } = status.coverage;
+  const { skillOutcomes: _skillOutcomes, ...rest } = status;
   return {
-    ...status,
+    ...rest,
     coverage,
     skillObservation: { eventState, sampleState: 'unavailable' },
     ...(status.recent ? { recent: status.recent.map((record) => {
@@ -292,6 +364,13 @@ export interface TrajectoryLearningStatus {
   };
   terminalOutcomes?: TrajectoryTerminalOutcomeCounts;
   realizedOutcomes?: Record<TrajectoryRealizedOutcome, number>;
+  /**
+   * The same outcome tallies partitioned by recorded producing backend.
+   * Withheld together with `terminalOutcomes` when terminal evidence is
+   * unavailable, and each row's `realizedOutcomes` withheld with
+   * `realizedOutcomes` — the same source-health rules apply.
+   */
+  producerOutcomes?: TrajectoryProducerOutcomeSummary;
   coverage: PublishedCoverageMetrics;
   routeSpine: Partial<{
     dispatchToDecision: TrajectoryCoverageMetric;
@@ -302,6 +381,8 @@ export interface TrajectoryLearningStatus {
   routeDiagnostics?: TrajectoryRouteDiagnosticSummary;
   /** Observational skill telemetry, sample-gated separately from outcome eligibility. */
   skillObservation: TrajectorySkillObservationSummary;
+  /** Per-skill outcome attribution; emitted only at the observed sample gate. */
+  skillOutcomes?: TrajectorySkillOutcomeSummary;
   /** Capped, opaque, metadata-only route-to-outcome traces for operators. */
   traces: TrajectoryTraceSummary;
   gaps: Array<{ kind: keyof TrajectoryRecordCoverage; count: number; sampleRefs: string[] }>;
@@ -327,6 +408,8 @@ export interface TrajectoryRecordReadDeps {
 export interface TrajectoryRecordListOptions {
   windowHours?: number;
   limit?: number;
+  /** Report time in epoch milliseconds. Defaults to the current time. */
+  asOfMs?: number;
   deps?: TrajectoryRecordReadDeps;
 }
 
@@ -395,9 +478,22 @@ interface SkillObservationCounts {
   stageCounts: Record<SkillUseStage, number>;
 }
 
+interface TrajectorySkillSelection {
+  skillId: string;
+  skillRevision: number;
+  contentHash?: string;
+}
+
+/** A skill revision observed in use on one trajectory, with its resolved outcome. */
+interface TrajectorySkillSelectionOutcome extends TrajectorySkillSelection {
+  terminalOutcome: TrajectoryTerminalOutcome;
+  realizedOutcome?: TrajectoryRealizedOutcome;
+}
+
 const skillObservationByRecords = new WeakMap<TrajectoryRecord[], SkillObservationCounts>();
 const dispatchTraceReadStateByRecords = new WeakMap<TrajectoryRecord[], TrajectoryTraceSummary['state']>();
 const skillObservationByRecord = new WeakMap<TrajectoryRecord, SkillObservationCounts>();
+const skillSelectionOutcomesByRecord = new WeakMap<TrajectoryRecord, TrajectorySkillSelectionOutcome[]>();
 const skillObservationDiagnosticsByRecord = new WeakMap<
   TrajectoryRecord,
   Pick<SkillObservationCounts, 'unjoined' | 'conflicting'>
@@ -429,39 +525,13 @@ function bounded(value: unknown, max: number, fallback = ''): string {
   return scrubbed.length > max ? `${scrubbed.slice(0, max - 3)}...` : scrubbed;
 }
 
-function safeArray<T>(read: () => T[] | undefined): T[] {
-  try {
-    const value = read();
-    return Array.isArray(value) ? value : [];
-  } catch {
-    return [];
-  }
-}
-
-function safeValue<T>(read: () => T): T | undefined {
-  try {
-    return read();
-  } catch {
-    return undefined;
-  }
-}
-
 function eventMs(ts: string | undefined): number {
-  const parsed = Date.parse(ts ?? '');
-  return Number.isFinite(parsed) ? parsed : 0;
+  return parseEventMs(ts) ?? 0;
 }
 
-function activityTime(...values: Array<string | undefined>): string {
-  let newestMs = Number.NEGATIVE_INFINITY;
-  let newest = '';
-  for (const value of values) {
-    const ms = eventMs(value);
-    if (ms > newestMs) {
-      newestMs = ms;
-      newest = value ?? '';
-    }
-  }
-  return newest || new Date(0).toISOString();
+function postMergeObservedInWindow(observedAt: string, sinceMs: number, asOfMs: number): boolean {
+  const observedMs = Date.parse(observedAt);
+  return observedMs >= sinceMs && observedMs <= asOfMs;
 }
 
 function firstTime(...values: Array<string | undefined>): string {
@@ -475,10 +545,6 @@ function firstTime(...values: Array<string | undefined>): string {
     }
   }
   return oldest || new Date(0).toISOString();
-}
-
-function isDerivedWorkTrajectory(value: string | undefined): boolean {
-  return typeof value === 'string' && value.startsWith('work:');
 }
 
 function cleanId(value: unknown, max = 240): string | undefined {
@@ -587,13 +653,6 @@ function betterRealizedOutcome(
     reverted: 3,
   };
   return current === undefined || rank[next] >= rank[current] ? next : current;
-}
-
-function metric(count: number, denominator: number): TrajectoryCoverageMetric {
-  return {
-    count,
-    rate: denominator > 0 ? count / denominator : 0,
-  };
 }
 
 function trajectoryRef(record: TrajectoryRecord): string {
@@ -1120,7 +1179,7 @@ function noteTimeline(record: MutableTrajectoryRecord, event: TrajectoryTimeline
   } as TrajectoryTimelineEvent;
   record.timeline.push(sanitized);
   record.startedAt = firstTime(record.startedAt, sanitized.ts);
-  record.latestAt = activityTime(record.latestAt, sanitized.ts);
+  record.latestAt = latestActivityTime([record.latestAt, sanitized.ts], new Date(0).toISOString());
 }
 
 function decisionSourceQualityRank(
@@ -1156,10 +1215,10 @@ function fillRecordMetadata(
   if (!record.learningEpoch && meta.learningEpoch) record.learningEpoch = bounded(meta.learningEpoch, 120);
 }
 
-function evidenceEvent(evidence: OutcomeRecordEvidence, proposalId: string, tsFallback: string): TrajectoryTimelineEvent {
+function evidenceEvent(evidence: OutcomeRecordEvidence, proposalId: string): TrajectoryTimelineEvent {
   const verification = evidence.verification;
   return {
-    ts: evidence.generatedAt || tsFallback,
+    ts: evidence.generatedAt,
     kind: 'evidence',
     outcome: verification.passed ? 'passed' : 'failed',
     proposalId,
@@ -1188,7 +1247,12 @@ function evidenceEvent(evidence: OutcomeRecordEvidence, proposalId: string, tsFa
 }
 
 export function listTrajectoryRecords(opts?: TrajectoryRecordListOptions): TrajectoryRecord[] {
-  return listTrajectoryRecordsAt(opts, Date.now());
+  return listTrajectoryRecordsAt(opts, opts?.asOfMs ?? Date.now());
+}
+
+/** Budget for UTC day partitions, including both ends of the read window. */
+export function trajectoryWindowMaxFiles(windowHours: number): number {
+  return Math.min(31, Math.max(3, Math.ceil(windowHours / 24) + 1));
 }
 
 /** Reconstruct against one caller-owned clock sample so nested snapshots share a cutoff. */
@@ -1201,10 +1265,12 @@ function listTrajectoryRecordsAt(
   const sinceMs = asOfMs - windowHours * 60 * 60 * 1000;
   const deps = opts?.deps ?? {};
 
+  const maxFiles = trajectoryWindowMaxFiles(windowHours);
   const dispatchReadOptions = {
     sinceMs,
+    asOfMs,
     limit: Math.max(limit * 6, 200),
-    maxFiles: 3,
+    maxFiles,
   };
   let dispatchReadQuality: TrajectoryTraceReadQuality | undefined;
   let dispatchEvents: DispatchProductionEvent[];
@@ -1231,6 +1297,7 @@ function listTrajectoryRecordsAt(
   }
   const dispatches = dispatchEvents
     .filter((event) =>
+      Date.parse(event.ts) <= asOfMs &&
       event.basis !== 'repair-lifecycle-candidate' && event.basis !== 'repair-lifecycle-outcome'
     )
     .slice(0, Math.max(limit * 3, 100));
@@ -1258,13 +1325,15 @@ function listTrajectoryRecordsAt(
     const read = deps.readAgentActions
       ? deps.readAgentActions({
         sinceMs,
+        asOfMs,
         limit: Math.max(limit * 4, 200),
-        maxFiles: 3,
+        maxFiles,
       })
       : readAgentActions({
         sinceMs,
+        asOfMs,
         limit: Math.max(limit * 4, 200),
-        maxFiles: 3,
+        maxFiles,
         requireComplete: true,
       });
     actions = Array.isArray(read) ? read : [];
@@ -1284,8 +1353,9 @@ function listTrajectoryRecordsAt(
   const skillUses = safeArray(() =>
     (deps.readSkillUseEvents ?? readSkillUseEvents)({
       sinceMs,
+      asOfMs,
       limit: Math.max(limit * 8, 400),
-      maxFiles: 3,
+      maxFiles,
     }),
   );
 
@@ -1441,6 +1511,7 @@ function listTrajectoryRecordsAt(
     });
 
     for (const evidence of outcome.evidencePacks) {
+      if (!evidencePackObserved(evidence, asOfMs)) continue;
       record.coverage.evidence = true;
       fillRecordMetadata(record, {
         trajectoryId: evidence.trajectoryId,
@@ -1452,10 +1523,11 @@ function listTrajectoryRecordsAt(
         routerPolicyVersion: evidence.routerPolicyVersion,
         learningEpoch: evidence.learningEpoch,
       });
-      noteTimeline(record, evidenceEvent(evidence, proposal.id, proposal.createdAt));
+      noteTimeline(record, evidenceEvent(evidence, proposal.id));
     }
 
     for (const decision of outcome.decisions) {
+      if (!(Date.parse(decision.ts) <= asOfMs)) continue;
       record.coverage.decision = true;
       fillRecordMetadata(record, {
         itemId: decision.workItemId,
@@ -1502,6 +1574,7 @@ function listTrajectoryRecordsAt(
     }
 
     for (const observation of outcome.postMergeObservations ?? []) {
+      if (!postMergeObservedInWindow(observation.observedAt, sinceMs, asOfMs)) continue;
       if (observation.confidence === 'deterministic') {
         record.realizedOutcome = betterRealizedOutcome(record.realizedOutcome, observation.outcome);
       }
@@ -1613,12 +1686,12 @@ function listTrajectoryRecordsAt(
   // stream so cross-ledger bridges cannot change meaning with read order.
   const causalEvents = [
     ...dispatches.map((event) => ({ ts: event.ts, rank: 0, apply: () => processDispatch(event) })),
-    ...outcomes.map((outcome) => ({
+    ...outcomes.filter((outcome) => Date.parse(outcome.proposal.createdAt) <= asOfMs).map((outcome) => ({
       ts: outcome.proposal.createdAt,
       rank: 1,
       apply: () => processOutcome(outcome),
     })),
-    ...actions.map((action) => ({ ts: action.ts, rank: 2, apply: () => processAction(action) })),
+    ...actions.filter((action) => Date.parse(action.ts) <= asOfMs).map((action) => ({ ts: action.ts, rank: 2, apply: () => processAction(action) })),
   ].sort((a, b) => eventMs(a.ts) - eventMs(b.ts) || a.rank - b.rank);
   for (const event of causalEvents) event.apply();
 
@@ -1637,7 +1710,13 @@ function listTrajectoryRecordsAt(
   const skillObservation = emptySkillObservationCounts();
   const selectionKeysByRecord = new Map<string, Set<string>>();
   const skillObservationByRecordId = new Map<string, SkillObservationCounts>();
+  const skillSelectionsByRecordId = new Map<string, Map<string, TrajectorySkillSelection>>();
   for (const event of skillUses) {
+    const observedMs = Date.parse(event.ts);
+    if (!Number.isFinite(observedMs) || observedMs < sinceMs || observedMs > asOfMs) continue;
+    // A selection stamped after the snapshot is not yet evidence, even when
+    // the receipt's event time is already inside the window.
+    if (event.selectedAt !== undefined && eventMs(event.selectedAt) > asOfMs) continue;
     const aliases = aliasesFromIds({
       trajectoryId: cleanId(event.trajectoryId, 240),
       runId: cleanId(event.runId, 160),
@@ -1662,6 +1741,17 @@ function listTrajectoryRecordsAt(
       skillObservation.unjoined++;
       continue;
     }
+    // An unmatched alias is compatible only if the trajectory has no
+    // recorded identity in that namespace.
+    const contradictsRecord = aliases.some((candidate) => {
+      if (record.aliases.has(candidate)) return false;
+      const namespace = candidate.slice(0, candidate.indexOf(':') + 1);
+      return [...record.aliases].some((known) => known.startsWith(namespace));
+    });
+    if (contradictsRecord) {
+      skillObservation.conflicting++;
+      continue;
+    }
     const selectionIdentity = skillSelectionIdentity(event);
     const selectionKeys = selectionKeysByRecord.get(record.id) ?? new Set<string>();
     if (selectionKeys.has(selectionIdentity)) continue;
@@ -1676,6 +1766,15 @@ function listTrajectoryRecordsAt(
     recordObservation.modeCounts[event.mode]++;
     recordObservation.stageCounts[event.stage]++;
     skillObservationByRecordId.set(record.id, recordObservation);
+    // Collapse lifecycle stages, but retain distinct hashes so the outcome
+    // summary can detect a revision linked to different card contents.
+    const { skillId, skillRevision, contentHash } = event;
+    const selectionKey = JSON.stringify([skillId, skillRevision, contentHash]);
+    const selections = skillSelectionsByRecordId.get(record.id) ?? new Map<string, TrajectorySkillSelection>();
+    if (!selections.has(selectionKey)) {
+      selections.set(selectionKey, { skillId, skillRevision, contentHash });
+      skillSelectionsByRecordId.set(record.id, selections);
+    }
   }
 
   const result = includedRecords
@@ -1700,6 +1799,17 @@ function listTrajectoryRecordsAt(
         resultRecord,
         skillObservationByRecordId.get(record.id) ?? emptySkillObservationCounts(),
       );
+      const selections = skillSelectionsByRecordId.get(record.id);
+      if (selections && selections.size > 0) {
+        skillSelectionOutcomesByRecord.set(
+          resultRecord,
+          [...selections.values()].map((selection) => ({
+            ...selection,
+            terminalOutcome: resultRecord.terminalOutcome,
+            ...(resultRecord.realizedOutcome ? { realizedOutcome: resultRecord.realizedOutcome } : {}),
+          })),
+        );
+      }
       skillObservationDiagnosticsByRecord.set(resultRecord, {
         unjoined: skillObservation.unjoined,
         conflicting: skillObservation.conflicting,
@@ -1746,62 +1856,6 @@ function failedAgentActionJoinRead(): AgentActionsReadResult {
   };
 }
 
-function failedOutcomeJoinRead(): OutcomeRecordsDetailedResult {
-  const missing = { sourceState: 'degraded' as const, sourcePresent: false, complete: false };
-  return {
-    records: [],
-    sourceQuality: {
-      ...missing,
-      sources: {
-        proposals: {
-          ...missing,
-          stopReasons: ['io-error'],
-          filesDiscovered: 0,
-          filesRead: 0,
-          bytesRead: 0,
-          invalidFiles: 0,
-          unreadableFiles: 1,
-        },
-        decisions: {
-          ...missing,
-          stopReasons: ['io-error'],
-          filesRead: 0,
-          bytesRead: 0,
-          rowsScanned: 0,
-          invalidRows: 0,
-          unreadableFiles: 1,
-        },
-        evidence: {
-          ...missing,
-          filesRead: 0,
-          bytesRead: 0,
-          invalidFiles: 0,
-          unreadableFiles: 1,
-          limitExceeded: false,
-        },
-        postMerge: {
-          ...missing,
-          stopReasons: ['io-error'],
-          filesRead: 0,
-          bytesRead: 0,
-          physicalRows: 0,
-          invalidRows: 0,
-          conflictingEvents: 0,
-          duplicateRows: 0,
-          supersededRows: 0,
-          limitExceeded: false,
-        },
-      },
-    },
-  };
-}
-
-function attachReadQuality<T, Q>(values: T[], quality: Q): T[] {
-  const copy = [...values];
-  Object.defineProperty(copy, 'sourceQuality', { value: quality, enumerable: false });
-  return copy;
-}
-
 function joinSourceHealthy(source: {
   sourceState: 'missing' | 'healthy' | 'degraded';
   complete: boolean;
@@ -1816,11 +1870,7 @@ function combinedJoinSourceQuality(
 ): TrajectoryJoinSourceQuality {
   const sources = { dispatch, outcomes, agentActions };
   const values = Object.values(sources);
-  const sourceState = values.some((source) => source.sourceState === 'degraded' || !source.complete)
-    ? 'degraded'
-    : values.some((source) => source.sourceState === 'missing')
-      ? 'missing'
-      : 'healthy';
+  const sourceState = combineAutonomySourceState(values);
   return {
     sourceState,
     sourcePresent: values.every((source) => source.sourcePresent),
@@ -1921,10 +1971,35 @@ function aliasMatches(index: Map<string, Set<number>>, aliases: string[]): Set<n
   return matches;
 }
 
-function verificationStates(outcome: OutcomeRecord): Set<boolean> {
+function evidencePackObserved(evidence: OutcomeRecordEvidence, asOfMs: number): boolean {
+  return Date.parse(evidence.generatedAt) <= asOfMs;
+}
+
+function outcomeActiveInWindow(outcome: OutcomeRecord, sinceMs: number, asOfMs: number): boolean {
+  const createdMs = Date.parse(outcome.proposal.createdAt);
+  if (!(createdMs <= asOfMs)) return false;
+  const latestMs = eventMs(outcome.lastActivityAt);
+  if (latestMs <= asOfMs) return latestMs >= sinceMs;
+
+  // A future maximum can hide earlier, in-window activity in the same record.
+  const inWindow = (ts: string | undefined) => {
+    const ms = ts === undefined ? NaN : Date.parse(ts);
+    return ms >= sinceMs && ms <= asOfMs;
+  };
+  return createdMs >= sinceMs || inWindow(outcome.proposal.decidedAt)
+    || outcome.decisions.some((row) => inWindow(row.ts))
+    || outcome.judgeTraces.some((row) => inWindow(row.ts) || inWindow(row.outcomeAt))
+    || outcome.evidencePacks.some((row) => inWindow(row.generatedAt))
+    || outcome.workedEvents.some((row) => inWindow(row.ts))
+    || (outcome.postMergeObservations ?? []).some((row) => inWindow(row.observedAt));
+}
+
+function verificationStates(outcome: OutcomeRecord, asOfMs: number): Set<boolean> {
   const states = new Set<boolean>();
   if (outcome.proposal.verifyResult) states.add(outcome.proposal.verifyResult.passed);
-  for (const evidence of outcome.evidencePacks) states.add(evidence.verification.passed);
+  for (const evidence of outcome.evidencePacks) {
+    if (evidencePackObserved(evidence, asOfMs)) states.add(evidence.verification.passed);
+  }
   return states;
 }
 
@@ -1948,12 +2023,14 @@ export function listTrajectoryJoinQuality(
   const sinceMs = asOfMs - windowHours * 60 * 60 * 1000;
   const deps = opts.deps ?? {};
 
+  const maxFiles = trajectoryWindowMaxFiles(windowHours);
   let dispatchRead: DispatchProductionEventsReadResult;
   try {
     dispatchRead = (deps.readDispatchProductionEventsDetailed ?? readDispatchProductionEventsDetailed)({
       sinceMs,
+      asOfMs,
       limit: Math.max(limit * 6, 200),
-      maxFiles: 3,
+      maxFiles,
     });
   } catch {
     dispatchRead = failedDispatchJoinRead();
@@ -1965,15 +2042,16 @@ export function listTrajectoryJoinQuality(
       limit: Math.max(limit * 3, 100),
     });
   } catch {
-    outcomeRead = failedOutcomeJoinRead();
+    outcomeRead = failedOutcomeRecordsRead();
   }
 
   let actionRead: AgentActionsReadResult;
   try {
     actionRead = (deps.readAgentActionsDetailed ?? readAgentActionsDetailed)({
       sinceMs,
+      asOfMs,
       limit: Math.max(limit * 4, 200),
-      maxFiles: 3,
+      maxFiles,
       inspectionOnly: true,
     });
   } catch {
@@ -1983,11 +2061,17 @@ export function listTrajectoryJoinQuality(
   const dispatchQuality = (({ events: _events, ...quality }) => quality)(dispatchRead);
   const actionQuality = (({ events: _events, ...quality }) => quality)(actionRead);
   const outcomesInWindow = outcomeRead.records.filter(
-    (outcome) => eventMs(outcome.lastActivityAt) >= sinceMs,
+    (outcome) => outcomeActiveInWindow(outcome, sinceMs, asOfMs),
   );
-  const dispatches = attachReadQuality(dispatchRead.events, dispatchQuality);
+  const dispatches = attachReadQuality(
+    dispatchRead.events.filter((event) => Date.parse(event.ts) <= asOfMs),
+    dispatchQuality,
+  );
   const outcomes = attachReadQuality(outcomesInWindow, outcomeRead.sourceQuality);
-  const actions = attachReadQuality(actionRead.events, actionQuality);
+  const actions = attachReadQuality(
+    actionRead.events.filter((action) => Date.parse(action.ts) <= asOfMs),
+    actionQuality,
+  );
   const records = listTrajectoryRecordsAt({
     windowHours,
     limit,
@@ -2011,7 +2095,7 @@ export function listTrajectoryJoinQuality(
   );
 
   const dispatchToProposal = emptyJoinEdge();
-  for (const event of dispatchRead.events) {
+  for (const event of dispatches) {
     if (event.proposalCreated !== true && event.proposalId === undefined) continue;
     const aliases = joinAliases(event);
     const matches = aliasMatches(proposalIndex, aliases);
@@ -2026,7 +2110,7 @@ export function listTrajectoryJoinQuality(
   const proposalToVerification = emptyJoinEdge();
   const verifiedOutcomes: OutcomeRecord[] = [];
   for (const outcome of outcomesInWindow) {
-    const states = verificationStates(outcome);
+    const states = verificationStates(outcome, asOfMs);
     noteJoin(
       proposalToVerification,
       states.size,
@@ -2060,7 +2144,9 @@ export function listTrajectoryJoinQuality(
 
   const realizedMergeToPostMerge = emptyJoinEdge();
   for (const outcome of protectedRealizedOutcomes) {
-    const outcomes = new Set((outcome.postMergeObservations ?? []).map((row) => row.outcome));
+    const outcomes = new Set((outcome.postMergeObservations ?? [])
+      .filter((row) => postMergeObservedInWindow(row.observedAt, sinceMs, asOfMs))
+      .map((row) => row.outcome));
     noteJoin(
       realizedMergeToPostMerge,
       outcomes.size,
@@ -2075,7 +2161,7 @@ export function listTrajectoryJoinQuality(
 
   const agentActions = emptyJoinEdge();
   let excludedIdentityFree = 0;
-  for (const action of actionRead.events) {
+  for (const action of actions) {
     const aliases = joinAliases(action);
     if (aliases.length === 0) {
       excludedIdentityFree++;
@@ -2189,10 +2275,31 @@ export function summarizeTrajectoryLearning(
   let dispatchToDecision = 0;
   let dispatchToEvidence = 0;
   let dispatchToMerge = 0;
+  const producerRows = new Map<string, {
+    trajectories: number;
+    terminalOutcomes: Partial<Record<TrajectoryTerminalOutcome, number>>;
+    realizedOutcomes: Partial<Record<TrajectoryRealizedOutcome, number>>;
+  }>();
 
   for (const record of productionRecords) {
     terminalOutcomes[record.terminalOutcome]++;
     if (record.realizedOutcome) realizedOutcomes[record.realizedOutcome]++;
+    const backend = typeof record.backend === 'string' && record.backend.trim() !== ''
+      ? record.backend
+      : 'unknown';
+    const producer = producerRows.get(backend) ?? {
+      trajectories: 0,
+      terminalOutcomes: {},
+      realizedOutcomes: {},
+    };
+    producer.trajectories += 1;
+    producer.terminalOutcomes[record.terminalOutcome] =
+      (producer.terminalOutcomes[record.terminalOutcome] ?? 0) + 1;
+    if (record.realizedOutcome) {
+      producer.realizedOutcomes[record.realizedOutcome] =
+        (producer.realizedOutcomes[record.realizedOutcome] ?? 0) + 1;
+    }
+    producerRows.set(backend, producer);
     for (const key of Object.keys(coverageCounts) as Array<keyof TrajectoryRecordCoverage>) {
       if (record.coverage[key]) {
         coverageCounts[key]++;
@@ -2261,14 +2368,64 @@ export function summarizeTrajectoryLearning(
       ? 'insufficient-sample'
       : 'observed';
   const publishSkillMetrics = sampleState === 'observed';
-  const observedTrajectoryCoverage = publishSkillMetrics
-    ? rawObservedTrajectoryCoverage
-    : metric(0, observedProductionRecords.length);
+  const publishSkillOutcomes = productionRecords.filter((record) => record.coverage.skillUse).length
+    >= MIN_SKILL_OBSERVED_TRAJECTORIES;
   const { skillUse: _privateSkillCoverage, ...publishedCoverage } = coverage;
   const diagnosticRecords = records.filter(isActionOnlyPreclaimRoute);
   const routeReasonCounts = emptyRouteReasonCounts();
   for (const record of diagnosticRecords) {
     routeReasonCounts[generatedRepairRouteReason(record.routeSnapshot?.reason)]++;
+  }
+
+  const skillOutcomeRows = new Map<string, Omit<TrajectorySkillOutcomeRow, 'realized'> & {
+    realized: Partial<Record<TrajectoryRealizedOutcome, number>>;
+  }>();
+  const skillOutcomeSkillIds = new Set<string>();
+  let skillOutcomeSelections = 0;
+  if (publishSkillOutcomes) {
+    const hashesByRevision = new Map<string, string>();
+    const unidentifiedRevisions = new Set<string>();
+    const disputedRevisions = new Set<string>();
+    for (const record of observedProductionRecords) {
+      for (const selection of skillSelectionOutcomesByRecord.get(record) ?? []) {
+        const key = JSON.stringify([selection.skillId, selection.skillRevision]);
+        if (!selection.contentHash) {
+          unidentifiedRevisions.add(key);
+          continue;
+        }
+        const previousHash = hashesByRevision.get(key);
+        if (previousHash && previousHash !== selection.contentHash) disputedRevisions.add(key);
+        hashesByRevision.set(key, selection.contentHash);
+      }
+    }
+    for (const record of productionRecords) {
+      const countedRevisions = new Set<string>();
+      for (const selection of skillSelectionOutcomesByRecord.get(record) ?? []) {
+        const key = JSON.stringify([selection.skillId, selection.skillRevision]);
+        if (disputedRevisions.has(key) || countedRevisions.has(key)) continue;
+        countedRevisions.add(key);
+        let row = skillOutcomeRows.get(key);
+        if (!row) {
+          const skillContentHash = hashesByRevision.get(key);
+          row = {
+            skillId: selection.skillId,
+            skillRevision: selection.skillRevision,
+            ...(skillContentHash && !unidentifiedRevisions.has(key) ? { skillContentHash } : {}),
+            selections: 0,
+            outcomes: {},
+            realized: {},
+          };
+          skillOutcomeRows.set(key, row);
+        }
+        row.selections += 1;
+        skillOutcomeSelections += 1;
+        skillOutcomeSkillIds.add(selection.skillId);
+        row.outcomes[selection.terminalOutcome] = (row.outcomes[selection.terminalOutcome] ?? 0) + 1;
+        if (selection.realizedOutcome) {
+          row.realized[selection.realizedOutcome] = (row.realized[selection.realizedOutcome] ?? 0) + 1;
+        }
+      }
+    }
   }
 
   return {
@@ -2278,6 +2435,18 @@ export function summarizeTrajectoryLearning(
     population,
     terminalOutcomes,
     realizedOutcomes,
+    producerOutcomes: {
+      backends: [...producerRows.entries()]
+        .sort((a, b) => b[1].trajectories - a[1].trajectories || a[0].localeCompare(b[0]))
+        .map(([backend, row]) => ({
+          backend,
+          trajectories: row.trajectories,
+          terminalOutcomes: row.terminalOutcomes,
+          ...(Object.keys(row.realizedOutcomes).length > 0
+            ? { realizedOutcomes: row.realizedOutcomes }
+            : {}),
+        })),
+    },
     coverage: publishSkillMetrics
       ? { ...coverage, skillUse: rawObservedTrajectoryCoverage }
       : publishedCoverage,
@@ -2297,13 +2466,26 @@ export function summarizeTrajectoryLearning(
           joined: skillObservation.joined,
           unjoined: skillObservation.unjoined,
           conflicting: skillObservation.conflicting,
-          observedTrajectoryCoverage,
+          observedTrajectoryCoverage: rawObservedTrajectoryCoverage,
           modeCounts: { ...skillObservation.modeCounts },
           stageCounts: { ...skillObservation.stageCounts },
           eventState,
           sampleState,
         }
       : { eventState, sampleState },
+    ...(publishSkillOutcomes ? {
+      skillOutcomes: {
+        skills: skillOutcomeSkillIds.size,
+        selections: skillOutcomeSelections,
+        perSkill: [...skillOutcomeRows.values()]
+          .sort((a, b) => b.selections - a.selections || a.skillId.localeCompare(b.skillId) || a.skillRevision - b.skillRevision)
+          .slice(0, MAX_SKILL_OUTCOME_ROWS)
+          .map(({ realized, ...row }) => ({
+            ...row,
+            ...(Object.keys(realized).length > 0 ? { realized } : {}),
+          })),
+      },
+    } : {}),
     traces: projectTrajectoryTraces(records),
     gaps,
     recent: productionRecords.slice(0, 8).map((record) => ({

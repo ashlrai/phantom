@@ -21,7 +21,8 @@ beforeEach(() => {
   runsDir = join(home, 'runs');
   busRoot = join(home, 'bus');
   mkdirSync(join(runsDir, 'queue'), { recursive: true });
-  mkdirSync(busRoot, { recursive: true });
+  // Bus roots must be exact-private (0700) per assertPrivateBusPath; the default 0755 fails the dry-run.
+  mkdirSync(busRoot, { recursive: true, mode: 0o700 });
   vi.stubEnv('ASHLR_RUNS_DIR', join(home, 'notify-runs'));
 });
 afterEach(() => { vi.unstubAllEnvs(); rmSync(home, { recursive: true, force: true }); });
@@ -45,7 +46,7 @@ it('passes --dry-run and --json, never --runs-dir, unless --apply', async () => 
 });
 
 it('omits --root when no busRoot dep is set', async () => {
-  const boardNotify = vi.fn(async () => 0);
+  const boardNotify = vi.fn(async (_argv: string[]) => 0);
   await cmdFleetSelfTick(['--json', '--runs-dir', runsDir], { home, now, steps: others, boardNotify, output: () => {} });
   expect(boardNotify.mock.calls[0]![0]).toEqual(['--json', '--dry-run']);
 });

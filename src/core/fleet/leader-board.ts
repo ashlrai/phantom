@@ -10,13 +10,10 @@
  * landing, whether conflicting PRs are piling up, and what is blocked on
  * Mason.
  *
- * RECOVERY STATUS. This restores the #4070 writer path only — the protected
- * leader.ts tick hook and CLI dialect were not recovered, so nothing calls
- * this at runtime yet; wiring the tick is an explicit owner follow-up.
+ * The leader tick records this board; reading it never changes the queue.
  *
- * LOOPBACK-SAFE AND BOUNDED. Every input is a local file under the runs dir
- * (queue/ready.tsv, queue/jobs.jsonl, NEEDS-MASON.md) through the same
- * capped readers the fleet verbs use — no gh, no network, no model. Nothing
+ * LOOPBACK-SAFE AND BOUNDED. Reads fleet files and the same capacity evidence
+ * as the resource planner — no gh or model calls. Nothing
  * here grants or revokes authority: the board describes, it never acts.
  * `recordLeaderBoard` never throws so a broken source can never break the
  * tick that produced it.
@@ -33,24 +30,43 @@ import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 
-import { parseReadyTsv } from './lane-console.js';
-import { readSource } from './runs-parked-queue.js';
+import { isQueueTier } from '../drive/queue-tier.js';
+import { KNOWN_STATUSES, parseReadyTsv, readyTsvHeader } from './lane-console.js';
+import { readSource, ROUTER_QUEUE_MAX_BYTES } from './runs-parked-queue.js';
 import { getLaneQueueCounts } from './queue-counts.js';
 import { readNeedsMason, type NeedsMasonItem } from './needs-mason-resolve.js';
 import { sanitizePublicJson } from '../util/public-json.js';
+import { readFleetResourcePlan } from '../usage/resource-live/fleet-plan.js';
+import type { FleetBoardV1 } from './leader-journal.js';
 
 export const LEADER_BOARD_SCHEMA = 'fleet.leader-board.v1' as const;
-export const LEADER_BOARD_FILE = 'leader-board.json';
+const LEADER_BOARD_FILE = 'leader-board.json';
 
 const MAX_READY_BYTES = 2 * 1024 * 1024;
 const MAX_BOARD_BYTES = 256 * 1024;
 /** Rolling conflict observations kept on the board (a few hours of ticks). */
 const MAX_HISTORY = 96;
 const MAX_NEEDS_ITEMS = 10;
-const MAX_TIER_KEYS = 16;
-const TIER_RE = /^[a-z][a-z0-9-]{0,15}$/;
-/** RQ-REBASE-<REPO>-<pr number>-<head sha7> from queuegen (queuegen.rebaseId), anywhere in a queue row. */
-const REBASE_JOB_RE = /RQ-REBASE-([A-Z0-9][A-Z0-9-]*)-(\d{1,7})-[0-9a-f]{7,40}/i;
+/** Legacy depth bucket the ready-queue reader still counts. Not a router-queue writer tier. */
+const LEGACY_DEPTH_TIERS = new Set(['low']);
+/** RQ-REBASE-<REPO>-<pr number>-<head sha7> from queuegen (queuegen.rebaseId). <REPO> takes the job-id charset: letters, digits, '.', '_' and '-'. */
+const REBASE_JOB_RE = /^RQ-REBASE-(?!BATCH-)([A-Za-z0-9][A-Za-z0-9._-]*)-(\d{1,7})-(?:[0-9a-f]{7,40}|u[0-9a-f]{6})$/i;
+/**
+ * Batch members share a repo and end with a six-character hash. The repo
+ * anchor is greedy over the full job-id charset and members require at least
+ * two numbers — the same grammar merge-plan's titleOrigins uses — so a repo
+ * short name containing digit segments (svc-2) is not split into phantom PRs.
+ */
+const REBASE_BATCH_RE = /^RQ-REBASE-BATCH-([A-Za-z0-9][A-Za-z0-9._-]*)-((?:\d{1,7}-)+\d{1,7})-[0-9a-f]{6}$/i;
+/** Degenerate one-member batch ids still name their PR. */
+const REBASE_BATCH_ONE_RE = /^RQ-REBASE-BATCH-([A-Za-z0-9][A-Za-z0-9._-]*)-(\d{1,7})-[0-9a-f]{6}$/i;
+/** queuegen retries a failed dirty rebase as `<base id>-retry<N>`; the suffix is attempt noise. */
+const RETRY_SUFFIX_RE = /-retry\d+$/i;
+const KEYED_JOB_ID = /^(?:id|job|job[._-]?id|task|name)=\s*/i;
+const KEYED_STATUS = /^(?:status|state)=\s*/i;
+/** Queued conflict rows. In-flight and historical statuses stay out; a row
+ * with no status cell is still a queued export. Parked rows always count. */
+const QUEUED_CONFLICT_STATUSES = new Set(['READY', 'QUEUED', 'WAITING', 'BLOCKED', 'HOLD', 'HELD']);
 
 export interface LeaderBoardLane {
   lane: string;
@@ -72,12 +88,13 @@ export interface LeaderBoardV1 {
   schema: typeof LEADER_BOARD_SCHEMA;
   generatedAt: string;
   lanes: LeaderBoardLane[];
-  /** READY rows by queue tier; 'unknown' covers rows naming no/invalid tier. null when ready.tsv was unreadable. */
+  resourcePlan?: FleetBoardV1['resourcePlan'];
+  /** READY jobs by queue tier. 'unknown' covers missing or invalid tiers. Null when queue evidence is unreadable. */
   queueDepthByTier: Record<string, number> | null;
   /** Unique merged jobs/PRs in the trailing hour across lanes; null without a healthy merge ledger. */
   mergesLastHour: number | null;
   conflictingPrs: {
-    /** Distinct PRs with an RQ-REBASE row queued; null when ready.tsv was unreadable. */
+    /** Distinct PRs covered by queued rebase singles or batches; null when ready.tsv was unreadable. */
     count: number | null;
     /** count minus the previous recorded sample; null without one. */
     delta: number | null;
@@ -126,15 +143,10 @@ function parkedCell(cell: string | undefined): boolean {
 /** READY depth per tier. Unknown/invalid/missing tiers fold into 'unknown'. */
 export function queueDepthByTier(rows: readonly { status: string; tier?: string }[]): Record<string, number> {
   const byTier: Record<string, number> = {};
-  let keys = 0;
   for (const row of rows) {
     if (row.status !== 'READY') continue;
     const raw = (row.tier ?? '').trim().toLowerCase();
-    const tier = TIER_RE.test(raw) ? raw : 'unknown';
-    if (byTier[tier] === undefined) {
-      if (keys >= MAX_TIER_KEYS) { byTier['unknown'] = (byTier['unknown'] ?? 0) + 1; continue; }
-      keys++;
-    }
+    const tier = isQueueTier(raw) || LEGACY_DEPTH_TIERS.has(raw) ? raw : 'unknown';
     byTier[tier] = (byTier[tier] ?? 0) + 1;
   }
   return byTier;
@@ -147,26 +159,56 @@ export function queueDepthByTier(rows: readonly { status: string; tier?: string 
  * depth — left in, a PARKED cell lands in the positional id or pool slot and
  * would inflate the READY count.
  */
-export function readyRowsForDepth(text: string): ReturnType<typeof parseReadyTsv>['rows'] {
+export function readyRowsForDepth(text: string, routerQueue?: string): { status: string; tier?: string }[] {
   const kept = text.split('\n').filter((line) => {
     if (!line.trim() || line.trimStart().startsWith('#')) return true;
     const cells = line.split('\t');
     return !parkedCell(cells[0]) && !parkedCell(cells[2]);
   });
-  return parseReadyTsv(kept.join('\n')).rows;
+  const { rows, unhintedRows } = parseReadyTsv(kept.join('\n'), routerQueue, true);
+  return [...rows, ...unhintedRows.map(({ tier }) => ({ status: 'READY', tier }))];
 }
 
 /**
- * Distinct PRs named by RQ-REBASE rows in raw ready.tsv text — see the header
- * for why this is the conflict proxy. A raw scan, not parsed rows: the two
- * parked-row encodings and statuses parseReadyTsv drops all still count —
- * a parked rebase job is still a PR sitting in conflicts.
+ * Distinct PRs named by job IDs in ready.tsv. A parked rebase job still
+ * counts even when the row lacks the lane required by parseReadyTsv.
+ * queuegen's `<base id>-retry<N>` rebase retries count toward the base
+ * job's PRs — a retry is the same conflict, not a new one.
  */
 export function conflictingPrIds(readyTsvText: string): Set<string> {
   const prs = new Set<string>();
+  let idColumn: number | null = null;
+  let statusColumn = -1;
   for (const raw of readyTsvText.split('\n')) {
     if (!raw.trim() || raw.trimStart().startsWith('#')) continue;
-    const match = REBASE_JOB_RE.exec(raw);
+    const cells = raw.trimEnd().split('\t').map(cell => cell.trim());
+    const header = readyTsvHeader(cells);
+    if (header !== null) {
+      idColumn = header.indexOf('id');
+      statusColumn = header.indexOf('status');
+      continue;
+    }
+    const first = cells[0] ?? '';
+    const positionalStatus = KNOWN_STATUSES.has(first.toUpperCase()) || parkedCell(first);
+    const keyed = first.includes('=');
+    const status = idColumn !== null ? (statusColumn >= 0 ? cells[statusColumn] : undefined)
+      : keyed ? cells.find(cell => KEYED_STATUS.test(cell))?.replace(KEYED_STATUS, '')
+      : positionalStatus ? first : undefined;
+    // A later draft counted only READY. That drops waiting, blocked and held
+    // rows an earlier draft still requires, so those queued statuses stay.
+    if (status && !QUEUED_CONFLICT_STATUSES.has(status.toUpperCase()) && !parkedCell(status)) continue;
+    const id = idColumn !== null ? cells[idColumn]
+      : keyed ? cells.find(cell => KEYED_JOB_ID.test(cell))
+      : positionalStatus ? cells[1]
+      : first;
+    const jobId = (id?.replace(KEYED_JOB_ID, '') ?? '').replace(RETRY_SUFFIX_RE, '');
+    const batch = REBASE_BATCH_RE.exec(jobId) ?? REBASE_BATCH_ONE_RE.exec(jobId);
+    if (batch) {
+      const repo = batch[1]!.toUpperCase();
+      for (const pr of batch[2]!.split('-')) prs.add(`${repo}-${pr}`);
+      continue;
+    }
+    const match = REBASE_JOB_RE.exec(jobId);
     if (match) prs.add(`${match[1]!.toUpperCase()}-${match[2]!}`);
   }
   return prs;
@@ -221,13 +263,17 @@ export async function readLeaderBoard(opts: { runsDir?: string } = {}): Promise<
   }
 }
 
-/** The prior conflict history on disk — validated, never trusted past shape and bound. */
-function previousHistory(board: LeaderBoardV1 | null): LeaderBoardConflictSample[] {
+/** Recover distinct prior observations that strictly precede this tick. */
+function previousHistory(board: LeaderBoardV1 | null, nowMs: number): LeaderBoardConflictSample[] {
   if (!board || !Array.isArray(board.conflictingPrs?.history)) return [];
-  return board.conflictingPrs.history
-    .filter((s): s is LeaderBoardConflictSample =>
-      s !== null && typeof s === 'object' && typeof s.at === 'string'
-      && Number.isFinite(Date.parse(s.at)) && Number.isSafeInteger(s.count) && s.count >= 0)
+  const byTime = new Map<number, LeaderBoardConflictSample>();
+  for (const sample of board.conflictingPrs.history) {
+    if (sample === null || typeof sample !== 'object' || typeof sample.at !== 'string'
+      || !Number.isSafeInteger(sample.count) || sample.count < 0) continue;
+    const timestamp = Date.parse(sample.at);
+    if (Number.isFinite(timestamp) && timestamp < nowMs) byTime.set(timestamp, sample);
+  }
+  return [...byTime.entries()].sort(([a], [b]) => a - b).map(([, sample]) => sample)
     .slice(-MAX_HISTORY);
 }
 
@@ -235,10 +281,12 @@ function previousHistory(board: LeaderBoardV1 | null): LeaderBoardConflictSample
 // Build + write
 // ---------------------------------------------------------------------------
 
-async function buildLeaderBoard(runsDir: string, nowMs: number, previous: LeaderBoardConflictSample[]): Promise<LeaderBoardV1> {
+async function buildLeaderBoard(runsDir: string, nowMs: number, previous: LeaderBoardConflictSample[],
+  capacity: ReturnType<typeof readFleetResourcePlan>): Promise<LeaderBoardV1> {
   const at = new Date(nowMs);
-  const [readySource, counts, needs] = await Promise.all([
+  const [readySource, routerQueue, counts, needs, plan] = await Promise.all([
     readSource(join(runsDir, 'queue', 'ready.tsv'), MAX_READY_BYTES, false),
+    readSource(join(runsDir, 'queue', 'router-queue.md'), ROUTER_QUEUE_MAX_BYTES, false),
     getLaneQueueCounts({ runsDir, now: () => at }).then(
       (report) => ({ state: 'ok' as const, report }),
       () => ({ state: 'unavailable' as const, report: null }),
@@ -246,9 +294,11 @@ async function buildLeaderBoard(runsDir: string, nowMs: number, previous: Leader
     Promise.resolve().then(() => {
       try { return readNeedsMason({ runsDir }); } catch { return { status: 'unavailable' as const, items: [] }; }
     }),
+    capacity.catch(() => null),
   ]);
 
-  const depthRows = readySource.state === 'healthy' ? readyRowsForDepth(readySource.text) : null;
+  const depthRows = readySource.state === 'healthy' && routerQueue.state !== 'degraded'
+    ? readyRowsForDepth(readySource.text, routerQueue.text) : null;
   const lanes: LeaderBoardLane[] = (counts.report?.lanes ?? []).map((row) => ({
     lane: row.lane,
     ready: row.ready,
@@ -257,9 +307,17 @@ async function buildLeaderBoard(runsDir: string, nowMs: number, previous: Leader
     mergesLastHour: row.merges,
     oldestWaitSeconds: row.oldestWaitSeconds,
   }));
+  for (const row of plan?.lanes ?? []) {
+    const lane = lanes.find(lane => lane.lane === row.lane);
+    if (lane) lane.running = row.running ?? lane.running;
+    else if (row.running !== null) lanes.push({ lane: row.lane, ready: null, parked: null, running: row.running, mergesLastHour: null, oldestWaitSeconds: null });
+  }
 
   const conflictCount = readySource.state === 'healthy' ? conflictingPrIds(readySource.text).size : null;
-  const history = [...previous, ...(conflictCount === null ? [] : [{ at: at.toISOString(), count: conflictCount }])].slice(-MAX_HISTORY);
+  const history = conflictCount === null ? previous : [
+    ...previous.filter(sample => Date.parse(sample.at) < nowMs),
+    { at: at.toISOString(), count: conflictCount },
+  ].slice(-MAX_HISTORY);
   // An unmeasured count reports unknown — never a trend computed on stale samples.
   const { delta, trend } = conflictCount === null ? { delta: null, trend: 'unknown' as const } : conflictTrend(history);
 
@@ -267,6 +325,17 @@ async function buildLeaderBoard(runsDir: string, nowMs: number, previous: Leader
     schema: LEADER_BOARD_SCHEMA,
     generatedAt: at.toISOString(),
     lanes,
+    resourcePlan: plan && {
+      lanes: plan.lanes.map(({ lane, running, target_concurrency }) => ({ lane, running, target_concurrency })),
+      deadlines: [
+        ...plan.allowances.flatMap(({ id, label, lane, unit, deadline_at, projected_waste_at_deadline }) =>
+          deadline_at === null ? [] : [{ id, label, lane, unit, deadline_at, projected_waste_at_deadline }]),
+        ...(plan.reset_bank_deadlines ?? []).map(({ count, kind, expires_at }, index) => ({
+          id: `codex-reset-bank-${index}`, label: `Codex reset bank · ${count} × ${kind}`, lane: 'codex-personal',
+          unit: 'resets', deadline_at: expires_at, projected_waste_at_deadline: null,
+        })),
+      ].sort((a, b) => Date.parse(a.deadline_at) - Date.parse(b.deadline_at)),
+    },
     queueDepthByTier: depthRows === null ? null : queueDepthByTier(depthRows),
     mergesLastHour: counts.report?.totals.merges ?? null,
     conflictingPrs: { count: conflictCount, delta, trend, history },
@@ -284,14 +353,14 @@ async function buildLeaderBoard(runsDir: string, nowMs: number, previous: Leader
  * trend), builds, then writes atomically (0600 temp + rename into a 0700
  * coordination dir). Never throws: a failure degrades this sample only.
  */
-export async function recordLeaderBoard(opts: { runsDir?: string; nowMs?: number } = {}): Promise<LeaderBoardRecordResult> {
+export async function recordLeaderBoard(opts: { runsDir?: string; nowMs?: number; readCapacity?: typeof readFleetResourcePlan } = {}): Promise<LeaderBoardRecordResult> {
   const runsDir = opts.runsDir ?? defaultRunsDir();
   const path = leaderBoardPath(runsDir);
   try {
     if (!isAbsolute(runsDir)) return { wrote: false, path, reason: 'runs dir is not absolute' };
     const nowMs = opts.nowMs ?? Date.now();
-    const previous = previousHistory((await readLeaderBoard({ runsDir })).board);
-    const board = await buildLeaderBoard(runsDir, nowMs, previous);
+    const previous = previousHistory((await readLeaderBoard({ runsDir })).board, nowMs);
+    const board = await buildLeaderBoard(runsDir, nowMs, previous, (opts.readCapacity ?? readFleetResourcePlan)(runsDir, nowMs));
     const dir = join(runsDir, 'coordination');
     await mkdir(dir, { recursive: true, mode: 0o700 });
     const temp = `${path}.${randomUUID()}.tmp`;

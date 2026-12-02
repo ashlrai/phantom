@@ -91,16 +91,14 @@ describe('expired owner cannot return or release the replacement claim', () => {
     expect(before.json.claims).toEqual([expect.objectContaining({ id: claimA.claim.id, agent: AGENT_A })]);
     expect(before.json.expiredClaims).toBe(0);
 
-    // At the exact expiry instant the board read itself reaps the lease and records it.
+    // At expiry the read-only board hides the claim and reports it as expired.
     at(TTL_A_MS);
-    const reaped = await board();
-    expect(reaped.code).toBe(0);
-    expect(reaped.json).toMatchObject({ state: 'known', claims: [], expiredClaims: 1 });
-    expect(ledgerEvents().filter(event => event['kind'] === 'reap')).toEqual([
-      expect.objectContaining({ id: claimA.claim.id, owner: AGENT_A, state: 'RELEASED', reason: 'lease-expired', at: t0 + TTL_A_MS }),
-    ]);
+    const expired = await board();
+    expect(expired.code).toBe(0);
+    expect(expired.json).toMatchObject({ state: 'known', claims: [], expiredClaims: 1 });
+    expect(ledgerEvents().map(event => event['kind'])).toEqual(['claim']);
 
-    // A successor acquires the identical repo/task one millisecond past expiry.
+    // The successor's mutation reaps the lease and acquires the same work.
     at(TTL_A_MS + 1);
     const claimB = await claim(AGENT_B, TTL_B_MS);
     expect(claimB.claim.id).not.toBe(claimA.claim.id);
@@ -172,17 +170,17 @@ describe('expired owner cannot return or release the replacement claim', () => {
     expect(finalReturns.json.returns[0].evidence).toContain('waiting on upstream coordination claim');
 
     // Board and returns never expose a lease or leaseHash.
-    for (const text of [before.text, reaped.text, live.text, receipts.text, stillLive.text, finalBoard.text, finalReturns.text]) {
+    for (const text of [before.text, expired.text, live.text, receipts.text, stillLive.text, finalBoard.text, finalReturns.text]) {
       expectNoLeaseMaterial(text, [claimA.lease, claimB.lease]);
     }
 
-    // The durable ledger proves the lifecycle: claim, reap, claim, release, post.
+    // The durable ledger proves the lifecycle: claim, reap, claim, return, post.
     const events = ledgerEvents();
-    expect(events.map(event => event['kind'])).toEqual(['claim', 'reap', 'claim', 'release', 'post']);
+    expect(events.map(event => event['kind'])).toEqual(['claim', 'reap', 'claim', 'return', 'post']);
     expect(events[0]).toMatchObject({ kind: 'claim', claim: { id: claimA.claim.id, agent: AGENT_A, repo: REPO, task: TASK } });
-    expect(events[1]).toMatchObject({ kind: 'reap', id: claimA.claim.id, owner: AGENT_A, state: 'RELEASED', reason: 'lease-expired', at: t0 + TTL_A_MS });
+    expect(events[1]).toMatchObject({ kind: 'reap', id: claimA.claim.id, owner: AGENT_A, state: 'RELEASED', reason: 'lease-expired', at: t0 + TTL_A_MS + 1 });
     expect(events[2]).toMatchObject({ kind: 'claim', claim: { id: claimB.claim.id, agent: AGENT_B, repo: REPO, task: TASK } });
-    expect(events[3]).toMatchObject({ kind: 'release', id: claimB.claim.id });
+    expect(events[3]).toMatchObject({ kind: 'return', id: claimB.claim.id });
     expect(events[4]).toMatchObject({ kind: 'post', message: { id: `return-${claimB.claim.id}`, from: AGENT_B, to: 'all' } });
     const raw = readFileSync(ledgerPath, 'utf8');
     expect(raw).not.toContain(claimA.lease);
@@ -221,7 +219,7 @@ describe('expired owner cannot return or release the replacement claim', () => {
       claimId: claimB.claim.id, repo: REPO, result: 'BLOCKED', evidenceKind: 'dependency', from: AGENT_B,
     })]);
     const events = ledgerEvents();
-    expect(events.map(event => event['kind'])).toEqual(['claim', 'reap', 'claim', 'release', 'post']);
+    expect(events.map(event => event['kind'])).toEqual(['claim', 'reap', 'claim', 'return', 'post']);
     expect(events[1]).toMatchObject({ kind: 'reap', id: claimA.claim.id, owner: AGENT_A, reason: 'lease-expired', at: t0 + TTL_A_MS });
     const raw = readFileSync(ledgerPath, 'utf8');
     expect(raw).not.toContain(claimA.lease);

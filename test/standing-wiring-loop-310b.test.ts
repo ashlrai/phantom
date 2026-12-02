@@ -13,6 +13,8 @@
  *  - A9: master's path logs a SeatRouter shadow decision beside its real
  *    dispatch (from the published capacity snapshot).
  */
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../src/core/daemon/activation-permit.js', async (importOriginal) => {
@@ -73,6 +75,8 @@ import type { HarnessEffort, HarnessSampling } from '../src/core/learn/harness-t
 import type { FleetEngine } from '../src/core/fleet/fleet-types.js';
 import { DEFAULT_TICK_HOOKS, type TickHooks, type TickRouteDecision } from '../src/core/daemon/tick-hooks.js';
 import { readShadowDecisions, writeCapacitySnapshot } from '../src/core/routing/budget-store.js';
+import type { SeatCapacity } from '../src/core/routing/headroom.js';
+import { resetLearnedSeatEvidenceCacheForTests } from '../src/core/routing/learned-seat-evidence.js';
 import type { DaemonActivationCapability } from '../src/core/daemon/activation-permit.js';
 import type { AutonomousBestOfNPlan } from '../src/core/run/best-of-n-policy.js';
 import type { AshlrConfig, EngineId, WorkItem } from '../src/core/types.js';
@@ -412,6 +416,88 @@ describe('A9 — a SeatRouter shadow beside master\'s real dispatch', () => {
     }
     expect(rows.length).toBeGreaterThan(0);
     expect(rows[0]).toMatchObject({ source: 'daemon', actual: { engine: 'builtin', seatId: null } });
+  });
+
+  it('folds the fleet outcome record into the shadow pick, like the Leader path', async () => {
+    fx.makeRepo().enroll();
+    // jobs-ledger evidence under the fixture's runs dir: 'devin' merges hold
+    // while 'codex-cmp' closes never do, so the pooled penalty demotes
+    // codex-cmp. Seat ids name the same resources the ledger records.
+    const metricsDir = join(fx.home, '.ashlr-runs', 'metrics');
+    mkdirSync(metricsDir, { recursive: true });
+    const launch = (job: string, lane: string) => JSON.stringify({ event: 'launch', job, repo: 'phantom', lane, tier: 'work', model: 'm', ts: '2026-11-01T00:00:00+00:00' });
+    const finish = (job: string, lane: string) => JSON.stringify({ event: 'finish', job, lane, tokens_total: 500, wall_s: 600 });
+    const verdict = (job: string, pr: number, outcome: 'MERGED' | 'CLOSED', at: string) => JSON.stringify({
+      event: 'publish', source: 'metrics-outcomes-reconciler', jobId: job,
+      prUrl: `https://github.com/ashlrai/phantom/pull/${pr}`, outcome, ...(outcome === 'MERGED' ? { mergedAt: at } : { closedAt: at }), ts: at,
+    });
+    writeFileSync(join(metricsDir, 'jobs.jsonl'), [
+      launch('J-D1', 'devin'), finish('J-D1', 'devin'), verdict('J-D1', 1, 'MERGED', '2026-11-01T01:00:00+00:00'),
+      launch('J-D2', 'devin'), finish('J-D2', 'devin'), verdict('J-D2', 2, 'MERGED', '2026-11-01T03:00:00+00:00'),
+      launch('J-C1', 'codex-cmp'), finish('J-C1', 'codex-cmp'), verdict('J-C1', 3, 'CLOSED', '2026-11-01T01:00:00+00:00'),
+      launch('J-C2', 'codex-cmp'), finish('J-C2', 'codex-cmp'), verdict('J-C2', 4, 'CLOSED', '2026-11-01T03:00:00+00:00'),
+    ].join('\n'));
+    const seat = (seatId: string): SeatCapacity => ({
+      seatId, engine: 'local', label: seatId, free: true, windows: [], signedOut: false, reachable: true,
+      contextWindow: 65_536, observedAt: new Date().toISOString(), spentTodayUsd: null,
+    });
+    writeCapacitySnapshot([seat('codex-cmp'), seat('devin')]);
+    resetLearnedSeatEvidenceCacheForTests();
+    await tick(cfgFor(), { dryRun: false });
+    expect(mockRunSwarm).toHaveBeenCalledTimes(1);
+    let rows = readShadowDecisions(10);
+    for (let i = 0; i < 50 && rows.length === 0; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      rows = readShadowDecisions(10);
+    }
+    const daemon = rows.find((row) => row.source === 'daemon');
+    expect(daemon).toBeDefined();
+    // Without the outcome fold the weights alone rank codex-cmp first; the
+    // learned penalty moves devin ahead and stamps the provenance note.
+    expect(daemon!.decision.candidates[0]).toBe('devin');
+    expect(daemon!.decision.why).toContain('Fleet outcome learning');
+  });
+
+  it('scores the shadow with the fleet\'s learned seat penalty, like the router\'s other surfaces', async () => {
+    resetLearnedSeatEvidenceCacheForTests();
+    // The fleet's own outcome record under the fixture's ~/.ashlr-runs:
+    // devin merges twice, codex-cmp closes twice — the pooled penalty must
+    // reorder the shadow exactly as the Leader route and budget shadow
+    // already do, or every learned flip would read as a
+    // router-vs-actual disagreement that never happened.
+    const runsDir = join(fx.home, '.ashlr-runs');
+    mkdirSync(join(runsDir, 'metrics'), { recursive: true });
+    const t0 = '2026-11-01T00:00:00+00:00';
+    const t1 = '2026-11-01T01:00:00+00:00';
+    const launch = (job: string, lane: string) => JSON.stringify({ event: 'launch', job, repo: 'phantom', lane, tier: 'work', model: 'm', ts: t0 });
+    const finish = (job: string, lane: string) => JSON.stringify({ event: 'finish', job, lane, tokens_total: 500, wall_s: 600 });
+    const merged = (job: string, pr: number) => JSON.stringify({ event: 'publish', source: 'metrics-outcomes-reconciler', jobId: job, prUrl: `https://github.com/ashlrai/phantom/pull/${pr}`, outcome: 'MERGED', mergedAt: t1, ts: t1 });
+    const closed = (job: string, pr: number) => JSON.stringify({ event: 'publish', source: 'metrics-outcomes-reconciler', jobId: job, prUrl: `https://github.com/ashlrai/phantom/pull/${pr}`, outcome: 'CLOSED', closedAt: t1, ts: t1 });
+    writeFileSync(join(runsDir, 'metrics', 'jobs.jsonl'), [
+      launch('J-D1', 'devin'), finish('J-D1', 'devin'), merged('J-D1', 1),
+      launch('J-D2', 'devin'), finish('J-D2', 'devin'), merged('J-D2', 2),
+      launch('J-C1', 'codex-cmp'), finish('J-C1', 'codex-cmp'), closed('J-C1', 3),
+      launch('J-C2', 'codex-cmp'), finish('J-C2', 'codex-cmp'), closed('J-C2', 4),
+    ].join('\n') + '\n');
+    fx.makeRepo().enroll();
+    const seat = (seatId: string) => ({
+      seatId, engine: 'local' as const, label: seatId, free: true, windows: [], signedOut: false, reachable: true,
+      contextWindow: 65_536, observedAt: new Date().toISOString(), spentTodayUsd: null,
+    });
+    // Identical seats tie on the weights; codex-cmp sits first so the
+    // weights-alone ranking picks it and only the learned penalty flips.
+    writeCapacitySnapshot([seat('codex-cmp'), seat('devin')]);
+    await tick(cfgFor(), { dryRun: false });
+    expect(mockRunSwarm).toHaveBeenCalledTimes(1);
+    let rows = readShadowDecisions(10);
+    for (let i = 0; i < 50 && rows.length === 0; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      rows = readShadowDecisions(10);
+    }
+    expect(rows.length).toBeGreaterThan(0);
+    expect(rows[0]!.decision.seatId).toBe('devin');
+    expect(rows[0]!.decision.candidates.slice(0, 2)).toEqual(['devin', 'codex-cmp']);
+    expect(rows[0]!.decision.why).toContain('Fleet outcome learning');
   });
 
   it('logs nothing when no capacity was ever published, or when turned off', async () => {

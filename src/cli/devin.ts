@@ -11,6 +11,8 @@
  *   ashlr devin launch "<task>" [--repo owner/name] [--base branch] [--title t] [--json]
  *   ashlr devin list [--all] [--json]
  *   ashlr devin refresh [--json]
+ *   ashlr devin review <pr-url|#n> [--repo owner/name] [--head sha] [--apply] [--dry-run] [--json]
+ *   ashlr devin signals [--json]
  *   ashlr devin message <task-id> "<text>"
  *   ashlr devin budget [--acu N] [--spent N] [--per-session N] [--per-day N] [--reserve N]
  *                      [--pause-at PCT] [--usd-per-acu N] [--max-concurrent N] [--max-per-day N]
@@ -22,21 +24,29 @@
  * var — and goes straight to the Keychain. Output is for people; `--json`
  * prints the service's shapes. Exit codes: 0 ok, 1 error / refused, 2 usage.
  */
-import type {
-  DevinBudgetUpdate,
-  DevinBudgetV1,
-  DevinBudgetView,
-  DevinLaunchRequest,
-  DevinLaunchResponse,
-  DevinStatus,
-  DevinTaskState,
-  DevinTaskV1,
+import {
+  formatDevinAcu as acu,
+  redactDevinKeys,
+  type DevinBudgetUpdate,
+  type DevinBudgetV1,
+  type DevinBudgetView,
+  type DevinLaunchRequest,
+  type DevinLaunchResponse,
+  type DevinRefreshResult,
+  type DevinStatus,
+  type DevinTaskSourceState,
+  type DevinTaskState,
+  type DevinTaskV1,
 } from '../core/devin/types.js';
 import type { DevinConnectResult, DevinMessageResult } from '../core/devin/service.js';
+import type { DevinTaskInventory } from '../core/devin/store.js';
 import { localWhen, readOriginRepo } from './cloud.js';
 import { isTty } from './ui.js';
 import { rejectUnknownOptions } from './args.js';
 import type { DevinBusRequest } from '../core/fleet/bus-adapters/devin.js';
+import type { DevinLandRequest, DevinLandResult } from '../core/devin/land.js';
+import type { DevinReviewSignalReport } from '../core/improve/devin-review-signal-report.js';
+import type { DevinAutolandRequest, DevinAutolandResult } from '../core/devin/autoland.js';
 
 const USAGE = `ashlr devin — Devin (Cognition) sessions that deliver PRs through the standing gates
 
@@ -62,8 +72,19 @@ Usage:
   ashlr devin list [--all] [--json]
   ashlr devin refresh [--json]
       Read each live session's status and ACUs, and ask GitHub for its PR.
+  ashlr devin review <pr-url|#n> [--repo owner/name] [--head sha] [--apply] [--dry-run] [--json]
+      Plan a Devin Review (default), or request an advisory review with --apply.
+  ashlr devin signals [--json]
+      Aggregate the merge-autopilot's review-observation journal (review-signals.jsonl):
+      per-producer and per-repo Devin review findings load, gate refusals and fetch failures.
   ashlr devin message <task-id> "<text>"
       Reply to a Devin session that is waiting for you.
+  ashlr devin land --session <devin-session-id> [--repo phantom] [--base branch] [--job id] [--bundle name] [--apply] [--json]
+      Land a session's attached <slug>.bundle and <slug>.pr.md through ~/.ashlr-runs/bin/publish.sh (fork-only PR),
+      then turn on auto-merge unless publish.sh withheld it. Dry run by default; --apply acts. publish.sh's repos only.
+  ashlr devin autoland [--apply] [--cap N] [--json]
+  ashlr devin autoland pause|resume [--json]
+      Land finished sessions owned by the connected key, or pause/resume resident passes.
   ashlr devin bus --inbox <file> --outbox <file> [--cwd <dir>] [--model <id>]
                   [--stall-window-ms <ms>] [--timeout-ms <ms>]
       Reply to one untrusted inbox using the local Devin CLI. Requires current native free-model admission.
@@ -81,6 +102,8 @@ Dollar figures are estimates; ACUs come from Devin's own readings.`;
 // ---------------------------------------------------------------------------
 
 export interface DevinCliDeps {
+  autoland?: (request: DevinAutolandRequest) => Promise<DevinAutolandResult>;
+  land?: (request: DevinLandRequest) => Promise<DevinLandResult>;
   runBus?: (request: DevinBusRequest) => Promise<{ bytes: number }>;
   connect: (input: { key: string; orgId: string | null }) => Promise<DevinConnectResult>;
   disconnect: () => Promise<{ removedKey: boolean }>;
@@ -89,14 +112,16 @@ export interface DevinCliDeps {
   status: () => Promise<DevinStatus>;
   launch: (req: DevinLaunchRequest) => Promise<DevinLaunchResponse>;
   listTasks: (limit?: number) => DevinTaskV1[];
-  refresh: () => Promise<import('../core/devin/types.js').DevinRefreshResult>;
-  taskInventory?: () => import('../core/devin/store.js').DevinTaskInventory;
+  refresh: () => Promise<DevinRefreshResult>;
+  taskInventory?: () => DevinTaskInventory;
   message: (taskId: string, text: string) => Promise<DevinMessageResult>;
   readBudget: () => DevinBudgetV1;
   updateBudget: (update: DevinBudgetUpdate) => DevinBudgetV1;
-  budgetView: (tasks: readonly DevinTaskV1[], budget: DevinBudgetV1, now: Date, sourceState?: import('../core/devin/types.js').DevinTaskSourceState) => DevinBudgetView;
+  budgetView: (tasks: readonly DevinTaskV1[], budget: DevinBudgetV1, now: Date, sourceState?: DevinTaskSourceState) => DevinBudgetView;
   /** Hidden terminal input (raw mode, no echo). */
   readSecret: (prompt: string) => Promise<string>;
+  /** Review-signal journal aggregate; tests inject a fixture, production lazy-loads the reader. */
+  reviewSignals?: () => Promise<DevinReviewSignalReport>;
   /** Host platform; the Devin key store (core/devin/secret.ts) is macOS Keychain only. */
   platform?: NodeJS.Platform;
   originRepo: (cwd: string) => string | null;
@@ -114,6 +139,8 @@ async function defaultDeps(): Promise<DevinCliDeps> {
     import('../core/devin/tracker.js'),
   ]);
   return {
+    land: async (request) => (await import('../core/devin/land.js')).landDevinSession(request),
+    autoland: async (request) => (await import('../core/devin/autoland.js')).runDevinAutoland(request),
     runBus: async (request) => (await import('../core/fleet/bus-adapters/devin.js')).runDevinBusAdapter(request),
     connect: (input) => service.connectDevin(input),
     disconnect: () => service.disconnectDevin(),
@@ -218,8 +245,6 @@ function json(deps: DevinCliDeps, value: unknown): void {
   deps.out(JSON.stringify(value, null, 2));
 }
 
-const acu = (n: number): string => `${Math.round(n * 100) / 100} ACU${Math.round(n * 100) / 100 === 1 ? '' : 's'}`;
-
 const STATE_WORDS: Readonly<Record<DevinTaskState, string>> = {
   queued: 'queued',
   launching: 'starting',
@@ -233,7 +258,7 @@ const STATE_WORDS: Readonly<Record<DevinTaskState, string>> = {
 };
 
 /** Recent or unfinished tasks unless `all`. */
-export function devinTasksToList(tasks: readonly DevinTaskV1[], now: Date, all: boolean): DevinTaskV1[] {
+function devinTasksToList(tasks: readonly DevinTaskV1[], now: Date, all: boolean): DevinTaskV1[] {
   if (all) return [...tasks];
   const cutoff = now.getTime() - 3 * 24 * 60 * 60 * 1000;
   return tasks.filter((task) => !['merged', 'closed', 'failed', 'expired'].includes(task.state) || Date.parse(task.updatedAt) >= cutoff);
@@ -376,6 +401,122 @@ async function cmdLaunch(deps: DevinCliDeps, args: string[]): Promise<number> {
   if (task.sessionUrl) deps.out(`  Open in Devin: ${task.sessionUrl}`);
   deps.out(`  It delivers a PR from branch ${task.branch} into ${task.baseBranch} on ${task.repo}; capped at ${acu(task.maxAcu)}.`);
   deps.out('  Track it with: ashlr devin list');
+  return 0;
+}
+
+async function cmdLand(deps: DevinCliDeps, args: string[]): Promise<number> {
+  const asJson = takeFlag(args, '--json');
+  const apply = takeFlag(args, '--apply');
+  const sessionId = takeOption(args, '--session');
+  const repo = takeOption(args, '--repo');
+  const base = takeOption(args, '--base');
+  const job = takeOption(args, '--job');
+  const bundle = takeOption(args, '--bundle');
+  rejectLeftovers(args);
+  if (!sessionId) throw new UsageError('Name the session: ashlr devin land --session <devin-session-id>.');
+  if (!deps.land) throw new Error('Landing is unavailable in this build.');
+  const req: DevinLandRequest = { sessionId, apply };
+  if (repo !== null) req.repo = repo;
+  if (base !== null) req.base = base;
+  if (job !== null) req.job = job;
+  if (bundle !== null) req.bundle = bundle;
+  const result = await deps.land(req);
+  if (asJson) {
+    json(deps, JSON.parse(clean(JSON.stringify(result))));
+    return result.ok ? 0 : 1;
+  }
+  const say = (line: string) => deps.out(clean(line));
+  if (result.bundle && result.base) {
+    say(`Session ${result.sessionId}: ${result.commitCount} commit${result.commitCount === 1 ? '' : 's'} in ${result.bundle.name} on top of origin/${result.base.branch} (merge-base ${result.mergeBase?.slice(0, 12)}).`);
+    for (const commit of result.commits ?? []) say(`  ${commit.sha.slice(0, 12)} ${commit.subject}`);
+  }
+  if (result.prMd) say(`PR title: ${result.prMd.title}`);
+  say(result.mode === 'dry-run' ? (result.ok ? 'Dry run. With --apply this would:' : 'Dry run.') : 'Did:');
+  for (const step of result.steps) say(`  - ${step}`);
+  if (result.publish) say(`publish.sh: ${result.publish.result || 'no RESULT line'}`);
+  if (result.publish?.pr) say(`PR: ${result.publish.pr}`);
+  if (result.autoMerge) say(`Auto-merge: ${result.autoMerge.armed ? 'on' : 'off'} (${result.autoMerge.detail})`);
+  if (!result.ok) {
+    deps.err(`Not landed: ${clean(result.error ?? 'the landing failed.')}`);
+    return 1;
+  }
+  return 0;
+}
+
+async function cmdReview(deps: DevinCliDeps, args: string[]): Promise<number> {
+  const asJson = takeFlag(args, '--json');
+  const apply = takeFlag(args, '--apply');
+  const dry = takeFlag(args, '--dry-run');
+  const repo = takeOption(args, '--repo') ?? deps.originRepo(deps.cwd());
+  let head = takeOption(args, '--head');
+  if ((apply && dry) || args.length !== 1 || args[0]!.startsWith('--')) throw new UsageError('Expected one PR reference and valid review options.');
+  const review = await import('../core/devin/pr-review.js');
+  const ref = review.parseDevinPrRef(args[0]!, repo);
+  if (!ref) { deps.err('invalid-pr'); return 1; }
+  if (!apply) {
+    json(deps, review.planDevinPrReview(ref, null));
+    return 0;
+  }
+  if (!head) {
+    const host = await import('../core/fleet/host-merge.js');
+    const pr = await host.readPr(ref.repo, ref.number, host.defaultHostMergeDeps());
+    if (typeof pr === 'string') { deps.err('invalid-pr'); return 1; }
+    head = pr.headSha;
+  }
+  const result = await review.triggerDevinPrReviewOnce({ ...ref, headSha: head, origin: 'cli' });
+  if (asJson) json(deps, result); else deps.out(result.ok ? 'triggered' : `${result.reason}: ${result.detail}`);
+  return result.ok ? 0 : 1;
+}
+
+/** 'unknown' for a null producer/reason field — the record carried no attribution. */
+const signalField = (value: string | null): string => value === null ? 'unknown' : value;
+
+const signalProducerLabel = (p: { engine: string | null; model: string | null; family: string | null; seatId: string | null }): string =>
+  [p.engine, p.model, p.family, p.seatId].map(signalField).join('/');
+
+const SIGNAL_TEXT_GROUPS = 5;
+
+async function cmdSignals(deps: DevinCliDeps, args: string[]): Promise<number> {
+  const asJson = takeFlag(args, '--json');
+  rejectLeftovers(args);
+  const read = deps.reviewSignals ?? (await import('../core/improve/devin-review-signal-report.js')).readDevinReviewSignalReport;
+  const report = await read();
+  if (asJson) {
+    json(deps, report);
+    return 0;
+  }
+  const journal = report.journal;
+  if (journal.state !== 'read' || report.totals === null) {
+    deps.out(`Devin review signals: ${journal.state} — the review-observation journal could not be read.`);
+    return 0;
+  }
+  const t = report.totals;
+  const span = t.firstSeen !== null && t.lastSeen !== null
+    ? t.firstSeen === t.lastSeen ? ` on ${t.firstSeen.slice(0, 10)}` : ` ${t.firstSeen.slice(0, 10)} → ${t.lastSeen.slice(0, 10)}`
+    : '';
+  deps.out(`Devin review signals — ${t.observations} observation(s)${span}: ${t.triggered} triggered, ${t.refused} refused.`);
+  const flags: string[] = [];
+  if (journal.truncated) flags.push('journal truncated — counts are a lower bound over the retained tail');
+  if (journal.invalidRows > 0) flags.push(`${journal.invalidRows} off-contract line(s) skipped`);
+  if (flags.length > 0) deps.out(`  ${flags.join(' · ')}`);
+  deps.out(`  Findings: ${t.findingsRows} head(s) with devin-bot findings (${t.findingsTotal} items recorded) · ${t.clean} clean · ${t.findingsUnknown} findings fetch(es) failed.`);
+  if (report.refusals.length > 0) {
+    deps.out(`  Refusals: ${report.refusals.map((r) => `${signalField(r.reason)} ×${r.rows}`).join(', ')}`);
+  }
+  if (report.producers.length > 0) {
+    deps.out('  Producers (findings evidence first):');
+    for (const p of report.producers.slice(0, SIGNAL_TEXT_GROUPS)) {
+      deps.out(`    ${signalProducerLabel(p)} — ${p.observations} obs · ${p.findingsRows} findings · ${p.findingsTotal} items · ${p.prs} PR(s)${p.findingsUnknown > 0 ? ` · ${p.findingsUnknown} fetch failed` : ''}`);
+    }
+    if (report.producerTotal > SIGNAL_TEXT_GROUPS) deps.out(`    … ${report.producerTotal - SIGNAL_TEXT_GROUPS} more producer(s) in --json`);
+  }
+  if (report.repos.length > 0) {
+    deps.out('  Repos:');
+    for (const r of report.repos.slice(0, SIGNAL_TEXT_GROUPS)) {
+      deps.out(`    ${r.repo} — ${r.observations} obs · ${r.findingsRows} findings · ${r.findingsTotal} items · ${r.prs} PR(s)`);
+    }
+    if (report.repoTotal > SIGNAL_TEXT_GROUPS) deps.out(`    … ${report.repoTotal - SIGNAL_TEXT_GROUPS} more repo(s) in --json`);
+  }
   return 0;
 }
 
@@ -538,13 +679,14 @@ function isComplete(deps: Partial<DevinCliDeps>): deps is DevinCliDeps {
 function clean(text: string): string {
   const home = process.env['HOME'];
   const noHome = home && home.length > 1 ? text.split(home).join('~') : text;
-  return noHome.replace(/\bcog_[A-Za-z0-9_-]+/g, '[REDACTED]');
+  return redactDevinKeys(noHome);
 }
 
 const HELP_VALUE_OPTIONS = new Set([
   '--acu', '--fleet-concurrent', '--fleet-per-day', '--max-concurrent', '--max-per-day', '--pause-at', '--per-day',
   '--per-session', '--reserve', '--spent', '--usd-per-acu', '--base', '--email', '--org', '--repo', '--title',
   '--inbox', '--outbox', '--cwd', '--model', '--stall-window-ms', '--timeout-ms',
+  '--session', '--job', '--bundle', '--head',
 ]);
 
 function wantsHelp(args: readonly string[]): boolean {
@@ -565,7 +707,7 @@ export async function runDevinCli(argv: string[], injected?: Partial<DevinCliDep
     (sub ? print : printErr)(USAGE);
     return sub ? 0 : 2;
   }
-  const known = ['connect', 'disconnect', 'seat', 'enable', 'disable', 'fleet', 'status', 'launch', 'list', 'ls', 'refresh', 'message', 'budget', 'bus'];
+  const known = ['connect', 'disconnect', 'seat', 'enable', 'disable', 'fleet', 'status', 'launch', 'list', 'ls', 'refresh', 'message', 'budget', 'bus', 'land', 'autoland', 'review', 'signals'];
   if (!known.includes(sub)) {
     printErr(`Unknown devin command "${sub}".\n\n${USAGE}`);
     return 2;
@@ -588,6 +730,8 @@ export async function runDevinCli(argv: string[], injected?: Partial<DevinCliDep
   const deps: DevinCliDeps = injected && isComplete(injected) ? injected : { ...(await defaultDeps()), ...injected };
   try {
     switch (sub) {
+      case 'review': return await cmdReview(deps, args);
+      case 'signals': return await cmdSignals(deps, args);
       case 'bus': return await cmdBus(deps, args);
       case 'connect': return await cmdConnect(deps, args);
       case 'disconnect': return await cmdDisconnect(deps, args);
@@ -597,6 +741,25 @@ export async function runDevinCli(argv: string[], injected?: Partial<DevinCliDep
       case 'fleet': return cmdFleet(deps, args);
       case 'status': return await cmdStatus(deps, args);
       case 'launch': return await cmdLaunch(deps, args);
+      case 'land': return await cmdLand(deps, args);
+      case 'autoland': {
+        const asJson = takeFlag(args, '--json');
+        if (args[0] === 'pause' || args[0] === 'resume') {
+          const paused = args.shift() === 'pause';
+          rejectLeftovers(args);
+          (await import('../core/devin/autoland.js')).setDevinAutolandPaused(paused);
+          if (asJson) json(deps, { ok: true, paused }); else deps.out(paused ? 'Autoland paused.' : 'Autoland resumed.');
+          return 0;
+        }
+        const apply = takeFlag(args, '--apply');
+        const cap = takeOption(args, '--cap');
+        rejectLeftovers(args);
+        if (!deps.autoland) throw new Error('Autoland is unavailable in this build.');
+        const result = await deps.autoland({ apply, ...(cap !== null ? { cap: Number(cap) } : {}) });
+        if (asJson) json(deps, result);
+        else for (const row of result.decisions) deps.out(clean(`${row.sessionId ?? 'Pass'}: ${row.decision} — ${row.reason}${row.commitCount !== undefined ? ` (${row.commitCount} commits)` : ''}${row.pr ? ` ${row.pr}` : ''}`));
+        return result.ok ? 0 : 1;
+      }
       case 'list':
       case 'ls': return cmdList(deps, args);
       case 'refresh': return await cmdRefresh(deps, args);

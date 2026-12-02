@@ -12,16 +12,26 @@ import { assurePrivateStoragePath } from '../util/private-storage.js';
 import { readStableRegularFile } from '../util/stable-file-read.js';
 import { writePrivateFileAtomically } from '../util/private-file-write.js';
 import { ensurePrivateDirectory } from '../verse/preferences.js';
-import { WORK_STATUSES, claimKeysOverlap, parseClaimKey } from './bus-v2-schema.js';
+import { WORK_STATUSES, canonClaimPath, claimKeysOverlap, parseClaimKey } from './bus-v2-schema.js';
 import { acquireLocalStoreLockWithOutcome, releaseLocalStoreLock } from '../fleet/local-store-lock.js';
 
 export const COORDINATION_MAX_ROWS = 1024;
+/** The statuses registry's own row bound — half the shared table budget, so
+ * live claims always keep the majority of rows and bytes. Statuses are
+ * best-effort per-jobId history, not leases: when they outgrow this share
+ * the newest `updatedAt` rows survive and the oldest drop first, under both
+ * this cap and the byte share the claims leave. Without the bound a chatty
+ * job history grew the table past the shared 1024-row/512KB budget, after
+ * which every coordination write — claim acquire/renew/release, board and
+ * team leases, message claims — answered 'full' or 'unavailable' forever. */
+export const COORDINATION_STATUS_MAX_ROWS = 512;
 const MAX_BYTES = 512 * 1024;
 const TEAM_MAX_LEASE_MS = 24 * 60 * 60 * 1000;
 const RESOURCE_MAX_LEASE_MS = 3_600_000;
 const LABEL = /^[\x21-\x7e]{1,256}$/;
 
-export type CoordinationOrigin = 'resource' | 'message' | 'team' | 'board';
+export const COORDINATION_ORIGINS = ['resource', 'message', 'team', 'board'] as const;
+export type CoordinationOrigin = (typeof COORDINATION_ORIGINS)[number];
 export type CoordinationState = 'live' | 'released' | 'completed';
 
 interface StoredClaim {
@@ -79,7 +89,7 @@ export interface CoordinationHolder { owner: string; key: string; leaseUntil: nu
 export type CoordinationResult =
   | { status: 'acquired' | 'renewed' | 'released' | 'completed'; token?: string; leaseUntil?: number }
   | { status: 'conflict'; holder: CoordinationHolder }
-  | { status: 'mismatched-token' | 'expired' | 'lost' | 'invalid' | 'unavailable' | 'full' };
+  | { status: 'mismatched-token' | 'stale' | 'expired' | 'lost' | 'invalid' | 'unavailable' | 'full' };
 
 export interface CoordinationAcquire {
   root?: string;
@@ -101,7 +111,16 @@ export function coordinationRoot(root?: string): string {
   return root ?? join(ashlrHome(), 'fleet');
 }
 
-function teamTargetOf(row: StoredClaim): ClaimTarget | null {
+interface OverlapRow {
+  origin: CoordinationOrigin | 'queue';
+  key: string;
+  repo: string | null;
+  branch: string | null;
+  path: string | null;
+  live: boolean;
+}
+
+function teamTargetOf(row: { repo: string | null; branch: string | null; path: string | null }): ClaimTarget | null {
   if (!row.repo) return null;
   return { repo: row.repo, ...(row.branch ? { branch: row.branch } : {}), ...(row.path ? { path: row.path } : {}) };
 }
@@ -110,18 +129,49 @@ function live(row: StoredClaim, now: number): boolean {
   return row.state === 'live' && now < row.leaseUntil;
 }
 
+/** The same canonical repo-relative form `claimKeysOverlap` compares under —
+ * `.`/empty segments dropped so `a/./b` and `a//b` scope like `a/b`. */
 function normPath(path: string): string {
-  return path.replace(/^\.?\/+/, '').replace(/\/+$/, '');
+  return canonClaimPath(path);
 }
 
 function pathsOverlap(teamPath: string, glob: string): boolean {
   const left = normPath(teamPath);
   const right = normPath(glob);
-  if (!left || !right || left.split('/').includes('..') || right.split('/').includes('..')) return false;
-  const wild = (value: string) => /[*?[{]/.test(value);
-  if (!wild(left) && !wild(right)) return left === right || left.startsWith(`${right}/`) || right.startsWith(`${left}/`);
+  // A team path canonicalizing to nothing is the repo root: claimsOverlap's
+  // `pa === ''` rule scopes it across the whole repo, so it overlaps every
+  // path glob — returning false here let a live team lease on `.`/`/` slip
+  // past every `path:` conflict.
+  if (!left) return true;
+  // A bus glob canonicalizing to nothing names only the root entry `.`,
+  // which no concrete team prefix covers.
+  if (!right) return false;
+  // `..` segments cannot be resolved against the bus side — claim keys
+  // reject them — so coverage is unprovable; err toward a conflict, never
+  // a miss.
+  if (left.split('/').includes('..') || right.split('/').includes('..')) return true;
+  // `globMatches` wildcards are `*`/`?` only — `[`, `{` and friends are
+  // literal characters, so a team path like `src/[id]` is still a concrete
+  // prefix claim and must keep its `/**` subtree coverage below. With no
+  // wildcards on either side the bus glob names exactly one path — the same
+  // exact-glob rule `claimKeysOverlap` applies between two bus claims — so
+  // the pair overlaps only when that literal path is the team path itself
+  // or beneath it. A team path strictly deeper than the bus literal guards
+  // a subtree the bus claim never reaches (two bus claims on `src/core` and
+  // `src/core/agents/x` never conflict either), so it is disjoint, not a
+  // conflict.
+  const wild = (value: string) => /[*?]/.test(value);
+  if (!wild(left) && !wild(right)) return left === right || right.startsWith(`${left}/`);
   const sampleRepo = 'o/n';
-  return claimKeysOverlap(`path:${sampleRepo}:${left}`, `path:${sampleRepo}:${right}`);
+  const leftKey = `path:${sampleRepo}:${left}`;
+  const rightKey = `path:${sampleRepo}:${right}`;
+  // A team path is a prefix claim — `claimsOverlap` covers the path itself
+  // and everything beneath it — whether or not it carries `*`/`?` filename
+  // characters. The pair overlaps when the bus glob matches the bare path
+  // or any path under it, so the subtree joins the intersection as
+  // `left/**`. Checking only the bare globs let a bus glob covering the
+  // subtree slip past a live team claim.
+  return claimKeysOverlap(leftKey, rightKey) || claimKeysOverlap(`${leftKey}/**`, rightKey);
 }
 
 function teamHitsKey(target: ClaimTarget, key: string): boolean {
@@ -134,8 +184,8 @@ function teamHitsKey(target: ClaimTarget, key: string): boolean {
   return false;
 }
 
-function overlaps(a: StoredClaim, b: StoredClaim, now: number): boolean {
-  if (!live(a, now) || !live(b, now)) return false;
+function overlapRows(a: OverlapRow, b: OverlapRow): boolean {
+  if (!a.live || !b.live) return false;
   if (a.origin === 'team' && b.origin === 'team') {
     const left = teamTargetOf(a);
     const right = teamTargetOf(b);
@@ -152,13 +202,21 @@ function overlaps(a: StoredClaim, b: StoredClaim, now: number): boolean {
   return a.key === b.key || claimKeysOverlap(a.key, b.key);
 }
 
+function overlaps(a: StoredClaim, b: StoredClaim, now: number): boolean {
+  const shape = (row: StoredClaim): OverlapRow => ({
+    origin: row.origin, key: row.key, repo: row.repo, branch: row.branch, path: row.path,
+    live: live(row, now),
+  });
+  return overlapRows(shape(a), shape(b));
+}
+
 function validLease(origin: CoordinationOrigin, leaseMs: number): boolean {
   const max = origin === 'team' || origin === 'board' ? TEAM_MAX_LEASE_MS : RESOURCE_MAX_LEASE_MS;
   return integer(leaseMs) && leaseMs >= 1 && leaseMs <= max;
 }
 
 function validAcquire(input: CoordinationAcquire, now: number): boolean {
-  if (!['resource', 'message', 'team', 'board'].includes(input.origin)) return false;
+  if (!COORDINATION_ORIGINS.includes(input.origin)) return false;
   if (!LABEL.test(input.key) || !LABEL.test(input.owner) || !LABEL.test(input.sourceId)) return false;
   if (!validLease(input.origin, input.leaseMs) || !integer(input.leaseUntil) || input.leaseUntil <= now) return false;
   if (input.leaseUntil - now > input.leaseMs) return false;
@@ -172,6 +230,34 @@ function validAcquire(input: CoordinationAcquire, now: number): boolean {
 function tokensMatch(stored: string, presented: string): boolean {
   if (!/^[a-f0-9]{64}$/.test(stored) || !/^[a-f0-9]{64}$/.test(presented)) return false;
   return timingSafeEqual(Buffer.from(stored), Buffer.from(presented));
+}
+
+type TokenAddressed =
+  | { status: 'ok'; row: StoredClaim; index: number }
+  | { status: 'lost' | 'expired' | 'mismatched-token' };
+
+/**
+ * Resolve the one live row a fencing token names among the claims sharing an
+ * origin and key. The same owner may hold several live rows on one key — the
+ * team-claim exemption in acquireCoordination admits them — so store order
+ * cannot pick the lease: only the token can. With a single candidate the
+ * original check order is kept (expiry before token); with several, the token
+ * selects the row first so a valid token on a later row still resolves, an
+ * expired row it names answers 'expired', and a token no row holds answers
+ * 'mismatched-token'.
+ */
+function claimForToken(data: StoreFile, origin: CoordinationOrigin, key: string, token: string, now: number): TokenAddressed {
+  const candidates = data.claims
+    .map((item, index) => ({ item, index }))
+    .filter(({ item }) => item.origin === origin && item.key === key && item.state === 'live');
+  if (candidates.length === 0) return { status: 'lost' };
+  const held = candidates.length === 1 ? candidates[0]! :
+    candidates.find(({ item }) => tokensMatch(item.token, token));
+  if (!held) return { status: 'mismatched-token' };
+  const row = held.item;
+  if (!live(row, now)) return { status: 'expired' };
+  if (!tokensMatch(row.token, token)) return { status: 'mismatched-token' };
+  return { status: 'ok', row, index: held.index };
 }
 
 function privateDirectory(path: string, anchor: string): void {
@@ -198,7 +284,7 @@ function directoryFor(root: string): string {
 function claimOk(row: unknown): row is StoredClaim {
   if (!row || typeof row !== 'object') return false;
   const value = row as StoredClaim;
-  return (['resource', 'message', 'team', 'board'] as const).includes(value.origin) &&
+  return COORDINATION_ORIGINS.includes(value.origin) &&
     (['live', 'released', 'completed'] as const).includes(value.state) &&
     LABEL.test(value.key) && LABEL.test(value.owner) && /^[a-f0-9]{64}$/.test(value.token) &&
     LABEL.test(value.sourceId) && validLease(value.origin, value.leaseMs) && integer(value.leaseUntil) &&
@@ -238,9 +324,44 @@ function readStore(root: string): { directory: string; file: string; data: Store
   return { directory, file, data };
 }
 
+/**
+ * Trim the statuses registry to its own share of the store. Newest
+ * `updatedAt` wins, with store position breaking ties so later-appended rows
+ * survive same-millisecond writes, and a row is kept only while both the
+ * dedicated row cap and the byte share the serialized claims leave have
+ * room, so statuses yield to live claims under either pressure. Survivors
+ * keep their original store order. Runs only on the over-cap/over-byte
+ * path, never on a healthy write.
+ */
+function boundStatuses(data: StoreFile): void {
+  const rows = data.statuses;
+  if (rows.length === 0) return;
+  const claimsBytes = Buffer.byteLength(JSON.stringify({ version: 1, claims: data.claims, statuses: [] }));
+  const budget = MAX_BYTES - claimsBytes;
+  const kept = new Set<StoredStatus>();
+  let bytes = 0;
+  // Newest updatedAt first; a store-position tiebreak keeps later-appended rows
+  // ahead of earlier ones when timestamps tie, so same-millisecond writes
+  // still evict oldest-first.
+  const ordered = rows.map((row, index) => ({ row, index }))
+    .sort((a, b) => b.row.updatedAt - a.row.updatedAt || b.index - a.index);
+  for (const { row } of ordered) {
+    if (kept.size >= COORDINATION_STATUS_MAX_ROWS) break;
+    const cost = Buffer.byteLength(JSON.stringify(row)) + 1;
+    if (bytes + cost > budget) continue;
+    kept.add(row);
+    bytes += cost;
+  }
+  data.statuses = rows.filter(row => kept.has(row));
+}
+
 function persist(root: string, directory: string, file: string, data: StoreFile, now: number): void {
   data.claims = data.claims.filter(row => live(row, now));
-  const json = JSON.stringify(data);
+  let json = JSON.stringify(data);
+  if (data.statuses.length > COORDINATION_STATUS_MAX_ROWS || Buffer.byteLength(json) > MAX_BYTES) {
+    boundStatuses(data);
+    json = JSON.stringify(data);
+  }
   if (data.claims.length > COORDINATION_MAX_ROWS || data.statuses.length > COORDINATION_MAX_ROWS ||
     Buffer.byteLength(json) > MAX_BYTES) throw new Error('Full');
   const pending = join(directory, '.pending');
@@ -310,6 +431,18 @@ export function listCoordination(root?: string, now = Date.now()): {
   }
 }
 
+/**
+ * Read-only: would acquiring `key` conflict with this coordination row? Applies
+ * the same overlap rule acquireCoordination uses, including team targets, over
+ * already-listed rows. `row.live` is the view's own lease state; queue
+ * observations are never live and never block. Claim tokens never leave the store.
+ */
+export function coordinationRowBlocks(row: CoordinationView, key: string): boolean {
+  return overlapRows(
+    { origin: row.origin, key: row.key, repo: row.repo, branch: row.branch, path: row.path, live: row.live },
+    { origin: 'resource', key, repo: null, branch: null, path: null, live: true });
+}
+
 export function coordinationSummary(root?: string, now = Date.now()): {
   source: 'missing' | 'available' | 'unavailable';
   liveClaims: number | null;
@@ -360,11 +493,27 @@ export function acquireCoordination(input: CoordinationAcquire): CoordinationRes
     started: input.started ?? null,
   };
   const outcome = withStore(input.root, now, data => {
+    // A team lease is the soft coordination class: the same owner's other
+    // claims never block it and it never blocks the same owner's claims.
+    // The exemption must see the team row on either side — scoping it to
+    // `drafted.origin === 'team'` alone made the pair's outcome depend on
+    // which claim landed first, so a resource claim was refused by a live
+    // team lease its own owner held while the reverse order acquired both.
     const conflict = data.claims.find(row => overlaps(row, drafted, now) &&
       !(row.origin === drafted.origin && row.sourceId === drafted.sourceId) &&
-      !(drafted.origin === 'team' && row.owner === drafted.owner));
+      !(row.owner === drafted.owner && (drafted.origin === 'team' || row.origin === 'team')));
     if (conflict) return { status: 'conflict' as const, holder: { owner: conflict.owner, key: conflict.key, leaseUntil: conflict.leaseUntil } };
     const index = data.claims.findIndex(row => row.origin === drafted.origin && row.sourceId === drafted.sourceId);
+    const held = index >= 0 ? data.claims[index] : undefined;
+    // A source id names one operation, so only its owner may retry it into a new
+    // row; the same id presented by a different owner is a conflict, never a
+    // silent takeover that kills the holder's fencing token. Board leases are
+    // entity upserts — a task handoff deliberately moves itemId to a new owner —
+    // so that origin keeps last-writer-wins. An expired row is dead weight either
+    // way and stays replaceable, as the seat-handoff fencing tests rely on.
+    if (held && drafted.origin !== 'board' && held.owner !== drafted.owner && live(held, now)) {
+      return { status: 'conflict' as const, holder: { owner: held.owner, key: held.key, leaseUntil: held.leaseUntil } };
+    }
     if (index >= 0) data.claims[index] = drafted;
     else data.claims.push(drafted);
     return { status: 'acquired' as const, token: drafted.token, leaseUntil: drafted.leaseUntil };
@@ -372,16 +521,22 @@ export function acquireCoordination(input: CoordinationAcquire): CoordinationRes
   return outcome as CoordinationResult;
 }
 
+/**
+ * Renew one live lease addressed by claim key and fencing token. `origin`
+ * names the claim class the caller owns — the row lookup never crosses it,
+ * so a v2 `resource` verb aimed at a `queue:` key held by a `message` claim
+ * or a `board` lease answers `lost` instead of mutating a row whose owning
+ * journal would drift out of agreement.
+ */
 export function renewCoordination(input: {
-  root?: string; key: string; token: string; leaseUntil: number; now?: number;
+  root?: string; origin: CoordinationOrigin; key: string; token: string; leaseUntil: number; now?: number;
 }): CoordinationResult {
   const now = input.now ?? Date.now();
   if (!LABEL.test(input.key) || !integer(input.leaseUntil) || input.leaseUntil <= now) return { status: 'invalid' };
   const outcome = withStore(input.root, now, data => {
-    const row = data.claims.find(item => item.key === input.key && item.state === 'live');
-    if (!row) return { status: 'lost' as const };
-    if (!live(row, now)) return { status: 'expired' as const };
-    if (!tokensMatch(row.token, input.token)) return { status: 'mismatched-token' as const };
+    const held = claimForToken(data, input.origin, input.key, input.token, now);
+    if (held.status !== 'ok') return { status: held.status };
+    const row = held.row;
     if (input.leaseUntil - now > row.leaseMs) return { status: 'invalid' as const };
     row.leaseUntil = input.leaseUntil;
     return { status: 'renewed' as const, leaseUntil: row.leaseUntil };
@@ -389,32 +544,42 @@ export function renewCoordination(input: {
   return outcome as CoordinationResult;
 }
 
+/**
+ * Settle one live lease addressed by claim key and fencing token. `origin`
+ * scopes the row lookup to the caller's own claim class — the same rule
+ * `renewCoordination` applies — so settling a `queue:` key never splices a
+ * `message` journal partner or a `board` lease the caller does not own.
+ */
 export function settleCoordination(input: {
-  root?: string; key: string; token: string; outcome: 'released' | 'completed'; now?: number;
+  root?: string; origin: CoordinationOrigin; key: string; token: string; outcome: 'released' | 'completed'; now?: number;
 }): CoordinationResult {
   const now = input.now ?? Date.now();
   if (!LABEL.test(input.key) || (input.outcome !== 'released' && input.outcome !== 'completed')) return { status: 'invalid' };
   const outcome = withStore(input.root, now, data => {
-    const index = data.claims.findIndex(item => item.key === input.key && item.state === 'live');
-    const row = index >= 0 ? data.claims[index] : undefined;
-    if (!row) return { status: 'lost' as const };
-    if (!live(row, now)) return { status: 'expired' as const };
-    if (!tokensMatch(row.token, input.token)) return { status: 'mismatched-token' as const };
-    data.claims.splice(index, 1);
+    const held = claimForToken(data, input.origin, input.key, input.token, now);
+    if (held.status !== 'ok') return { status: held.status };
+    data.claims.splice(held.index, 1);
     return { status: input.outcome };
   });
   return outcome as CoordinationResult;
 }
 
 export function releaseCoordinationBySource(input: {
-  root?: string; origin: CoordinationOrigin; sourceId: string; now?: number;
+  root?: string; origin: CoordinationOrigin; sourceId: string; owner: string; leaseUntil?: number; now?: number;
 }): CoordinationResult {
   const now = input.now ?? Date.now();
-  if (!LABEL.test(input.sourceId)) return { status: 'invalid' };
+  if (!LABEL.test(input.sourceId) || !LABEL.test(input.owner) ||
+    (input.leaseUntil !== undefined && !integer(input.leaseUntil))) return { status: 'invalid' };
   const outcome = withStore(input.root, now, data => {
-    const before = data.claims.length;
-    data.claims = data.claims.filter(row => !(row.origin === input.origin && row.sourceId === input.sourceId));
-    return before === data.claims.length ? { status: 'lost' as const } : { status: 'released' as const };
+    const index = data.claims.findIndex(row => row.origin === input.origin && row.sourceId === input.sourceId);
+    const row = index >= 0 ? data.claims[index] : undefined;
+    if (!row) return { status: 'lost' as const };
+    if (row.owner !== input.owner || (input.leaseUntil !== undefined && row.leaseUntil !== input.leaseUntil)) {
+      return { status: 'stale' as const };
+    }
+    if (!live(row, now)) return { status: 'expired' as const };
+    data.claims.splice(index, 1);
+    return { status: 'released' as const };
   });
   return outcome as CoordinationResult;
 }
@@ -438,17 +603,23 @@ export function upsertBoardLease(input: {
   });
 }
 
-export function clearBoardLease(sourceId: string, root?: string, now = Date.now()): CoordinationResult {
-  const result = releaseCoordinationBySource({ root, origin: 'board', sourceId, now });
+export function clearBoardLease(sourceId: string, owner: string, root?: string, now = Date.now()): CoordinationResult {
+  const result = releaseCoordinationBySource({ root, origin: 'board', sourceId, owner, now });
   return result.status === 'lost' ? { status: 'released' } : result;
 }
 
-/** Drop one live lease when the caller is the owner. A different holder is a conflict. The token stays in the store. */
-export function releaseLiveClaimByOwner(input: { root?: string; key: string; owner: string; now?: number }): CoordinationResult {
+/**
+ * Drop one live lease when the caller is the owner. A different holder is a
+ * conflict. The token stays in the store. `origin` scopes the lookup to the
+ * caller's own claim class, so an owner label that also names a `message` or
+ * `board` row's holder can never splice a lease whose owning journal would
+ * drift out of agreement.
+ */
+export function releaseLiveClaimByOwner(input: { root?: string; origin: CoordinationOrigin; key: string; owner: string; now?: number }): CoordinationResult {
   const now = input.now ?? Date.now();
   if (!LABEL.test(input.key) || !LABEL.test(input.owner)) return { status: 'invalid' };
   const outcome = withStore(input.root, now, data => {
-    const index = data.claims.findIndex(row => row.key === input.key && live(row, now));
+    const index = data.claims.findIndex(row => row.origin === input.origin && row.key === input.key && live(row, now));
     const row = index >= 0 ? data.claims[index] : undefined;
     if (!row) return { status: 'lost' as const };
     if (row.owner !== input.owner) {

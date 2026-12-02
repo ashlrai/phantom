@@ -9,11 +9,35 @@ exports[`MCP CLI JSON inventory > keeps the inventory fields and native classifi
   ],
   "native": [
     {
+      "name": "intent_add",
+      "safety": "append",
+    },
+    {
+      "name": "intent_update",
+      "safety": "append",
+    },
+    {
+      "name": "intent_list",
+      "safety": "read",
+    },
+    {
+      "name": "intent_get",
+      "safety": "read",
+    },
+    {
       "name": "intent_link",
       "safety": "append",
     },
     {
       "name": "intent_ship",
+      "safety": "append",
+    },
+    {
+      "name": "intent_stale",
+      "safety": "append",
+    },
+    {
+      "name": "intent_import",
       "safety": "append",
     },
     {
@@ -313,6 +337,38 @@ exports[`MCP CLI JSON inventory > keeps the inventory fields and native classifi
       "safety": "append",
     },
     {
+      "name": "self_snapshot",
+      "safety": "read",
+    },
+    {
+      "name": "self_screenshot",
+      "safety": "read",
+    },
+    {
+      "name": "self_navigate",
+      "safety": "append",
+    },
+    {
+      "name": "self_act",
+      "safety": "append",
+    },
+    {
+      "name": "self_check",
+      "safety": "append",
+    },
+    {
+      "name": "phm_wiki_map",
+      "safety": "read",
+    },
+    {
+      "name": "phm_wiki_ecosystem",
+      "safety": "read",
+    },
+    {
+      "name": "phm_wiki_brain",
+      "safety": "read",
+    },
+    {
       "name": "ashlr_comms_agent_status",
       "safety": "read",
     },
@@ -321,7 +377,19 @@ exports[`MCP CLI JSON inventory > keeps the inventory fields and native classifi
       "safety": "read",
     },
     {
+      "name": "ashlr_comms_agent_inbox",
+      "safety": "read",
+    },
+    {
       "name": "ashlr_comms_agent_run",
+      "safety": "append",
+    },
+    {
+      "name": "ashlr_forum",
+      "safety": "read",
+    },
+    {
+      "name": "ashlr_forum_write",
       "safety": "append",
     },
     {
@@ -381,6 +449,126 @@ exports[`MCP CLI JSON inventory > keeps the inventory fields and native classifi
 
 exports[`native MCP tool inventory > preserves the complete input schema contract for every listed tool 1`] = `
 [
+  {
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "owner": {
+          "type": "string",
+        },
+        "partial": {
+          "type": "boolean",
+        },
+        "rq": {
+          "items": {
+            "type": "string",
+          },
+          "type": "array",
+        },
+        "source": {
+          "type": "string",
+        },
+        "staleAfterMs": {
+          "maximum": 31536000000,
+          "minimum": 60000,
+          "type": "integer",
+        },
+        "status": {
+          "type": "string",
+        },
+        "title": {
+          "type": "string",
+        },
+        "verbatim": {
+          "type": "boolean",
+        },
+      },
+      "required": [
+        "title",
+        "source",
+      ],
+      "type": "object",
+    },
+    "name": "intent_add",
+  },
+  {
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "evidence": {
+          "type": "string",
+        },
+        "id": {
+          "type": "string",
+        },
+        "owner": {
+          "type": "string",
+        },
+        "partial": {
+          "type": "boolean",
+        },
+        "rq": {
+          "items": {
+            "type": "string",
+          },
+          "type": "array",
+        },
+        "source": {
+          "type": "string",
+        },
+        "status": {
+          "type": "string",
+        },
+        "title": {
+          "type": "string",
+        },
+      },
+      "required": [
+        "id",
+      ],
+      "type": "object",
+    },
+    "name": "intent_update",
+  },
+  {
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "status": {
+          "enum": [
+            "proposed",
+            "queued",
+            "in-progress",
+            "merged",
+            "shipped",
+            "verified",
+            "superseded",
+            "closed",
+            "unknown",
+          ],
+          "type": "string",
+        },
+      },
+      "type": "object",
+    },
+    "name": "intent_list",
+  },
+  {
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,80}$",
+          "type": "string",
+        },
+      },
+      "required": [
+        "id",
+      ],
+      "type": "object",
+    },
+    "name": "intent_get",
+  },
   {
     "inputSchema": {
       "additionalProperties": false,
@@ -461,6 +649,37 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
       "type": "object",
     },
     "name": "intent_ship",
+  },
+  {
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "apply": {
+          "type": "boolean",
+        },
+      },
+      "type": "object",
+    },
+    "name": "intent_stale",
+  },
+  {
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "paths": {
+          "items": {
+            "type": "string",
+          },
+          "minItems": 1,
+          "type": "array",
+        },
+      },
+      "required": [
+        "paths",
+      ],
+      "type": "object",
+    },
+    "name": "intent_import",
   },
   {
     "inputSchema": {
@@ -2166,8 +2385,43 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
   {
     "inputSchema": {
       "properties": {
+        "awaiting": {
+          "type": "boolean",
+        },
+        "beforeAt": {
+          "type": "string",
+        },
+        "channel": {
+          "enum": [
+            "desktop",
+            "telegram",
+            "email",
+            "imessage",
+            "slack",
+          ],
+          "type": "string",
+        },
+        "contains": {
+          "type": "string",
+        },
+        "direction": {
+          "enum": [
+            "inbound",
+            "outbound",
+          ],
+          "type": "string",
+        },
         "limit": {
           "type": "number",
+        },
+        "replyTo": {
+          "type": "string",
+        },
+        "since": {
+          "type": "string",
+        },
+        "undelivered": {
+          "type": "boolean",
         },
       },
       "type": "object",
@@ -2284,6 +2538,10 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
         "app": {
           "description": "<description>",
           "type": "string",
+        },
+        "include_image": {
+          "description": "<description>",
+          "type": "boolean",
         },
         "window": {
           "description": "<description>",
@@ -2410,9 +2668,99 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
     "inputSchema": {
       "additionalProperties": false,
       "properties": {},
+      "required": [],
       "type": "object",
     },
-    "name": "ashlr_comms_agent_status",
+    "name": "self_snapshot",
+  },
+  {
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "include_image": {
+          "description": "<description>",
+          "type": "boolean",
+        },
+      },
+      "required": [],
+      "type": "object",
+    },
+    "name": "self_screenshot",
+  },
+  {
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "anchor": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "section": {
+          "type": "string",
+        },
+      },
+      "required": [
+        "section",
+      ],
+      "type": "object",
+    },
+    "name": "self_navigate",
+  },
+  {
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "enum": [
+            "click",
+            "focus",
+          ],
+          "type": "string",
+        },
+        "test_id": {
+          "type": "string",
+        },
+      },
+      "required": [
+        "test_id",
+      ],
+      "type": "object",
+    },
+    "name": "self_act",
+  },
+  {
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "update_baseline": {
+          "description": "<description>",
+          "type": "boolean",
+        },
+      },
+      "required": [],
+      "type": "object",
+    },
+    "name": "self_check",
+  },
+  {
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "focus": {
+          "maxLength": 1200,
+          "type": "string",
+        },
+        "repo": {
+          "maxLength": 255,
+          "type": "string",
+        },
+      },
+      "required": [
+        "repo",
+      ],
+      "type": "object",
+    },
+    "name": "phm_wiki_map",
   },
   {
     "inputSchema": {
@@ -2420,7 +2768,131 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
       "properties": {},
       "type": "object",
     },
+    "name": "phm_wiki_ecosystem",
+  },
+  {
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "focus": {
+          "maxLength": 1200,
+          "type": "string",
+        },
+        "repo": {
+          "maxLength": 255,
+          "type": "string",
+        },
+      },
+      "required": [
+        "repo",
+      ],
+      "type": "object",
+    },
+    "name": "phm_wiki_brain",
+  },
+  {
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {},
+      "type": "object",
+    },
+    "name": "ashlr_comms_agent_status",
+  },
+  {
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "before": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "contains": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "id": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "limit": {
+          "description": "<description>",
+          "maximum": 200,
+          "minimum": 1,
+          "type": "integer",
+        },
+        "messageId": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "since": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "status": {
+          "enum": [
+            "pending",
+            "sent",
+            "all",
+          ],
+          "type": "string",
+        },
+        "to": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "transport": {
+          "type": "string",
+        },
+      },
+      "type": "object",
+    },
     "name": "ashlr_comms_agent_drafts",
+  },
+  {
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "before": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "class": {
+          "enum": [
+            "owner",
+            "person",
+            "bulk",
+            "bot",
+            "unknown",
+          ],
+          "type": "string",
+        },
+        "contains": {
+          "type": "string",
+        },
+        "from": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "id": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "limit": {
+          "maximum": 200,
+          "minimum": 1,
+          "type": "integer",
+        },
+        "since": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "transport": {
+          "type": "string",
+        },
+      },
+      "type": "object",
+    },
+    "name": "ashlr_comms_agent_inbox",
   },
   {
     "inputSchema": {
@@ -2433,6 +2905,152 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
       "type": "object",
     },
     "name": "ashlr_comms_agent_run",
+  },
+  {
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "author": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "before": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "channel": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "contains": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "kind": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "limit": {
+          "description": "<description>",
+          "type": "number",
+        },
+        "mentions": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "op": {
+          "description": "<description>",
+          "enum": [
+            "channels",
+            "read",
+            "commitments",
+          ],
+          "type": "string",
+        },
+        "since": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "thread": {
+          "description": "<description>",
+          "type": "string",
+        },
+      },
+      "required": [
+        "op",
+      ],
+      "type": "object",
+    },
+    "name": "ashlr_forum",
+  },
+  {
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "adapter": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "author": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "body": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "channel": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "clientId": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "done": {
+          "description": "<description>",
+          "type": "boolean",
+        },
+        "enabled": {
+          "description": "<description>",
+          "type": "boolean",
+        },
+        "id": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "kind": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "member": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "metrics": {
+          "description": "<description>",
+          "type": "object",
+        },
+        "op": {
+          "description": "<description>",
+          "enum": [
+            "post",
+            "reply",
+            "commitments",
+            "invite",
+            "bridge",
+            "sweep",
+            "standup",
+            "tick",
+          ],
+          "type": "string",
+        },
+        "parent": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "payload": {
+          "description": "<description>",
+        },
+        "signature": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "thread": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "title": {
+          "description": "<description>",
+          "type": "string",
+        },
+      },
+      "required": [
+        "op",
+      ],
+      "type": "object",
+    },
+    "name": "ashlr_forum_write",
   },
   {
     "inputSchema": {

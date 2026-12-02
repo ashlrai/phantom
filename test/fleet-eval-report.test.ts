@@ -1,19 +1,23 @@
+import { mkdtempSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { homedir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   buildFleetEvalReport,
   foldJobsLedger,
   formatFleetEvalReport,
   parseGhPullRequests,
-  FLEET_EVAL_OBSERVATION_WINDOW_MS,
   type EvalObservationRow,
   type FleetEvalReport,
 } from '../src/core/fleet/eval-report.js';
 import { cmdFleetEvalReport } from '../src/cli/fleet-eval-report.js';
 import { FLEET_SUBCOMMAND_LOADERS } from '../src/cli/fleet-subcommand-registry.js';
 import type { PostMergeObservationReadResult } from '../src/core/fleet/post-merge-observations.js';
+import type {
+  CommunitySeatOutcome,
+  OutsidePrCommunitySeatsRead,
+} from '../src/core/router/community-seats.js';
 
 const NOW = Date.parse('2026-11-07T12:00:00Z');
 const FIXTURES = join(__dirname, 'fixtures', 'fleet-eval-report');
@@ -22,6 +26,27 @@ const prsFixture = () => readFile(join(FIXTURES, 'prs.json'), 'utf8');
 
 const observations = (rows: EvalObservationRow[]): NonNullable<Parameters<typeof buildFleetEvalReport>[0]['observations']> =>
   ({ sourceState: 'healthy', rows });
+
+const SEAT: CommunitySeatOutcome = {
+  agent: 'cursor', model: null, repos: 2, prs: 2, reverted: 1, kept: 1, unknown: 0,
+  closed: 1, closed_ttc_known: 1, closed_ttc_minutes_mean: 45,
+  ttm_known: 2, ttm_minutes_mean: 30.5,
+  reviews_known: 1, reviewed: 1, unreviewed: 0, approved: 1, changes_requested: 0, review_required: 0,
+  ci_known: 2, ci_passed: 1, ci_failed: 1, ci_pending: 0, ci_none: 0,
+  diff_known: 2, diff_lines_mean: 100.5, diff_files_mean: 3,
+};
+
+const seatsRead = (over: Partial<OutsidePrCommunitySeatsRead> = {}): OutsidePrCommunitySeatsRead => ({
+  state: 'read',
+  path: '/runs/metrics/outside-pr-outcomes.jsonl',
+  truncated: false,
+  ignored_rows: 0,
+  window_days: 7,
+  since: '2026-10-31T12:00:00.000Z',
+  seats: [SEAT],
+  coverage: { source_state: 'healthy', revert_ledger: 'read', degraded_repos: [] },
+  ...over,
+});
 
 const OBS: EvalObservationRow[] = [
   // Loses to the deterministic gh revert of PR #100 (reverted > followed-up).
@@ -45,7 +70,7 @@ const lane = (report: FleetEvalReport, name: string) => report.byLane.find((g) =
 const tier = (report: FleetEvalReport, name: string) => report.byTier.find((g) => g.name === name);
 const repo = (report: FleetEvalReport, name: string) => report.byRepo.find((g) => g.name === name);
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); });
 
 describe('foldJobsLedger', () => {
   it('folds dispatchd rows into jobs, url-keyed outcomes and attributed activity', async () => {
@@ -60,10 +85,45 @@ describe('foldJobsLedger', () => {
     expect(finished).toHaveLength(3);
     expect(finished.filter((a) => a.failed)).toHaveLength(1);
     expect(finished.filter((a) => a.empty)).toHaveLength(1);
-    // Publish rows borrow the producing job's latest route even when missing fields.
+    // Publish rows borrow the producing job's route when fields are missing.
     expect(fold.activity.filter((a) => a.kind === 'publish' && a.lane === 'devin')).toHaveLength(3);
     // Out-of-window launch (RQ-OLD) is not an activity event.
     expect(fold.activity.filter((a) => a.kind === 'launch')).toHaveLength(6);
+  });
+
+  it('attributes activity to routes known at its timestamp, regardless of ledger order', () => {
+    const job = 'RQ-RETRY';
+    const text = [
+      { event: 'finish', job, ts: '2026-11-05T00:00:00Z' },
+      { event: 'finish', job, lane: 'explicit', ts: '2026-11-05T03:00:00Z' },
+      { event: 'launch', job, lane: 'retry', tier: 'frontier', ts: '2026-11-05T03:00:00Z' },
+      { event: 'publish', job, ts: '2026-11-05T02:00:00Z' },
+      { event: 'launch', job, lane: 'first', tier: 'work', ts: '2026-11-05T01:00:00Z' },
+    ].map((row) => JSON.stringify(row)).join('\n');
+
+    const fold = foldJobsLedger(text, NOW - 7 * 86_400_000, NOW);
+    expect(fold.activity.filter((event) => event.kind !== 'launch')).toMatchObject([
+      { kind: 'finish', lane: null, tier: null },
+      { kind: 'finish', lane: 'explicit', tier: 'frontier' },
+      { kind: 'publish', lane: 'first', tier: 'work' },
+    ]);
+  });
+
+  it('reads alias timestamp fields and prefers mergedAt on terminal rows', () => {
+    const since = NOW - 7 * 86_400_000;
+    const text = [
+      JSON.stringify({ event: 'launch', job: 'RQ-T1', lane: 'devin', tier: 'work', recordedAt: '2026-11-05T00:00:00Z' }),
+      JSON.stringify({ event: 'finish', job: 'RQ-T1', lane: 'devin', exit_code: 0, updatedAt: '2026-11-05T01:00:00Z' }),
+      JSON.stringify({ event: 'publish', job: 'RQ-T1', url: 'https://github.com/ashlrai/phantom/pull/200', time: '2026-11-05T01:10:00Z' }),
+      // MERGED prefers mergedAt: the row stamp sits outside the window, the merge inside.
+      JSON.stringify({ event: 'outcome', job: 'RQ-T1', url: 'https://github.com/ashlrai/phantom/pull/200', state: 'MERGED', ts: '2026-10-20T00:00:00Z', mergedAt: '2026-11-05T10:00:00Z' }),
+    ].join('\n');
+    const fold = foldJobsLedger(text, since, NOW);
+    expect(fold.activity.filter((a) => a.kind === 'launch')).toHaveLength(1);
+    expect(fold.activity.filter((a) => a.kind === 'finish')).toHaveLength(1);
+    expect(fold.activity.filter((a) => a.kind === 'publish')).toHaveLength(1);
+    expect(fold.activity.filter((a) => a.kind === 'merged')).toHaveLength(1);
+    expect(fold.outcomes.get('https://github.com/ashlrai/phantom/pull/200')).toMatchObject({ state: 'MERGED' });
   });
 });
 
@@ -132,8 +192,8 @@ describe('buildFleetEvalReport', () => {
     expect(lane(report, 'devin')!.durability.resolved).toBe(1);
     expect(lane(report, 'codex')).toMatchObject({ launched: 1, failedFinishes: 1, merged: 1, followedUp: 1 });
     expect(lane(report, 'claude-api')).toMatchObject({ merged: 1, regressed: 1 });
-    expect(lane(report, 'stack')).toMatchObject({ merged: 1, unobserved: 1 });
-    expect(tier(report, 'work')).toMatchObject({ launched: 4, merged: 4, reverted: 1, regressed: 1, pending: 1, unobserved: 1 });
+    expect(lane(report, 'stack')).toMatchObject({ merged: 1, unobserved: 1, revertRate: null, followUpRate: null });
+    expect(tier(report, 'work')).toMatchObject({ launched: 4, merged: 4, reverted: 1, regressed: 1, pending: 1, unobserved: 1, revertRate: 0.5, followUpRate: 0.5 });
     expect(tier(report, 'mid')).toMatchObject({ launched: 1, closed: 1, merged: 0 });
     expect(repo(report, 'ashlrai/phantom')).toMatchObject({ merged: 6, stable: 2, reverted: 2, regressed: 1, followedUp: 1 });
     expect(repo(report, 'ashlrai/phantom')!.durability.rate).toBeCloseTo(2 / 6);
@@ -149,6 +209,73 @@ describe('buildFleetEvalReport', () => {
     expect(report.ci).toMatchObject({
       measured: 0, unknown: 8, clean: { merged: 0 }, failedChecks: { merged: 0 },
       jobFinishFailed: { merged: 1, adverse: 1 }, direction: 'insufficient-data',
+    });
+  });
+
+  it('requires dated routing and finish evidence by merge time', async () => {
+    const url = 'https://github.com/ashlrai/phantom/pull/300';
+    const job = 'RQ-T1';
+    const mergedAt = '2026-11-05T10:00:00Z';
+    const rows = [
+      { event: 'launch', job, lane: 'undated', tier: 'fast' },
+      { event: 'finish', job, exit_code: 1 },
+      { event: 'outcome', job, url, state: 'MERGED', mergedAt },
+      { event: 'launch', job, lane: 'later', tier: 'frontier', ts: '2026-11-05T11:00:00Z' },
+      { event: 'finish', job, exit_code: 1, ts: '2026-11-05T12:00:00Z' },
+    ];
+    const reportFor = (events: object[]) => build({
+      jobsText: events.map((row) => JSON.stringify(row)).join('\n'), prsTexts: [],
+    });
+    const unknown = await reportFor(rows);
+    expect(pr(unknown, '/pull/300')).toMatchObject({
+      jobId: job, lane: null, tier: null, jobFinishFailed: null, ttm_s: null,
+    });
+    expect(lane(unknown, 'unattributed')?.merged).toBe(1);
+    expect(unknown.ci.jobFinishFailed.merged).toBe(0);
+
+    const observed = await reportFor([
+      ...rows,
+      { event: 'launch', job, lane: 'observed', tier: 'work', ts: '2026-11-05T09:00:00Z' },
+      { event: 'finish', job, exit_code: 0, ts: mergedAt },
+    ]);
+    expect(pr(observed, '/pull/300')).toMatchObject({
+      lane: 'observed', tier: 'work', jobFinishFailed: false, ttm_s: 3600,
+    });
+    expect(lane(observed, 'observed')?.merged).toBe(1);
+  });
+
+  it('uses only resolved outcomes in required-check adverse rates and comparisons', async () => {
+    const rows = JSON.parse(await prsFixture());
+    const head = 'a'.repeat(40);
+    const withChecks = (includeRevert: boolean) => JSON.stringify(rows.map((row: {
+      number: number; mergedAt?: string;
+    }) => {
+      if (row.number !== 50 && row.number !== 104 && !(includeRevert && row.number === 100)) return row;
+      return {
+        ...row,
+        headRefOid: head,
+        requiredChecks: ['gate'],
+        statusCheckRollup: [{
+          name: 'gate', status: 'COMPLETED', headSha: head,
+          conclusion: row.number === 104 ? 'FAILURE' : 'SUCCESS',
+          completedAt: row.mergedAt,
+        }],
+      };
+    }));
+    const observed = await build({ prsTexts: [withChecks(true)] });
+    expect(observed.ci).toMatchObject({
+      measured: 3,
+      clean: { merged: 2, resolved: 1, adverse: 1, adverseRate: 1 },
+      failedChecks: { merged: 1, resolved: 1, adverse: 0, adverseRate: 0 },
+      direction: 'clean-more-adverse',
+    });
+    expect(formatFleetEvalReport(observed)).toContain('clean 100.0% adverse (1/2 resolved)');
+
+    const pending = await build({ prsTexts: [withChecks(false)] });
+    expect(pending.ci).toMatchObject({
+      measured: 2,
+      clean: { merged: 1, resolved: 0, adverseRate: null },
+      direction: 'insufficient-data',
     });
   });
 
@@ -184,6 +311,7 @@ describe('buildFleetEvalReport', () => {
     expect(pr(noGh, '/pull/9')!.durability).toBe('unobserved');
     expect(pr(noGh, '/pull/100')!.durability).toBe('followed-up');
     expect(noGh.merges.unobserved).toBe(2);
+    expect(noGh.ci.jobFinishFailed).toEqual({ merged: 1, resolved: 0, adverse: 0, adverseRate: null });
     const noObs = await build({ observations: null });
     expect(noObs.sources.observations.state).toBe('disabled');
     // Without the ledger, PR #103 is stable (window elapsed, gh row present).
@@ -209,6 +337,53 @@ describe('buildFleetEvalReport', () => {
     const report = await build({ prsTexts: [await prsFixture(), '{broken'] });
     expect(report.sources.pullRequests).toMatchObject({ files: 2, rows: 8, ignored: 1, state: 'degraded' });
   });
+
+  it('carries a bounded jobs tail through sources.jobs.truncated', async () => {
+    const clean = `${JSON.stringify({
+      state: 'MERGED', mergedAt: '2026-11-06T00:00:00Z',
+      url: 'https://github.com/ashlrai/phantom/pull/900', job: 'RQ-TAIL',
+    })}\n`;
+    const report = await build({ jobsText: { text: clean, truncated: true }, prsTexts: [] });
+    expect(report.sources.jobs).toMatchObject({ state: 'healthy', truncated: true, rows: 1 });
+    expect(report.merges.total).toBe(1);
+    expect(report.merges.attributed).toBe(1);
+    expect(formatFleetEvalReport(report)).toContain('jobs healthy (truncated)');
+    // A bare string stays a complete, untruncated read.
+    const full = await build({ jobsText: clean, prsTexts: [] });
+    expect(full.sources.jobs.truncated).toBe(false);
+    expect(formatFleetEvalReport(full)).not.toContain('(truncated)');
+  });
+
+  it('reports community-seat tallies as advisory context, never cohort evidence', async () => {
+    const seats = seatsRead({ truncated: true, ignored_rows: 2 });
+    const report = await build({ communitySeats: seats });
+    expect(report.sources.communitySeats).toEqual({ state: 'read', truncated: true, ignored: 2 });
+    expect(report.communitySeats).toEqual({
+      windowDays: 7, since: seats.since, seats: seats.seats, coverage: seats.coverage,
+    });
+    // Outside merges never enter the merged cohort, groups or rankings.
+    expect(report.merges.total).toBe(8);
+    expect(report.merges.unattributed).toBe(3);
+    expect(report.pullRequests).toHaveLength(8);
+    expect(report.ranked.every((r) => r.name !== 'cursor')).toBe(true);
+  });
+
+  it('marks communitySeats unreported without a read and null on degraded states', async () => {
+    const bare = await build();
+    expect(bare.sources.communitySeats).toEqual({ state: 'unreported', truncated: false, ignored: null });
+    expect(bare.communitySeats).toBeNull();
+    const missing = await build({
+      communitySeats: seatsRead({ state: 'missing', ignored_rows: null, seats: [], coverage: null }),
+    });
+    expect(missing.sources.communitySeats.state).toBe('missing');
+    expect(missing.communitySeats).toBeNull();
+    const unreadable = await build({ communitySeats: seatsRead({ state: 'unreadable' }) });
+    expect(unreadable.sources.communitySeats.state).toBe('unreadable');
+    expect(unreadable.communitySeats).toBeNull();
+    // A 'read' journal with no in-window outside merges is a real empty section.
+    const empty = await build({ communitySeats: seatsRead({ seats: [], coverage: null }) });
+    expect(empty.communitySeats).toMatchObject({ seats: [], coverage: null });
+  });
 });
 
 describe('formatFleetEvalReport', () => {
@@ -219,6 +394,35 @@ describe('formatFleetEvalReport', () => {
     expect(text).toContain('By lane');
     expect(text).toContain('devin: 2 merged');
     expect(text).toContain('Most durable');
+    expect(text).toContain('community-seats unreported');
+    expect(text).not.toContain('Community seats');
+  });
+
+  it('renders the community-seat section with honest denominators and coverage', async () => {
+    const text = formatFleetEvalReport(await build({
+      communitySeats: seatsRead({
+        truncated: true, ignored_rows: 3,
+        coverage: { source_state: 'degraded', revert_ledger: 'unreadable', degraded_repos: ['ashlrai/other'] },
+      }),
+    }));
+    expect(text).toContain('Community seats (outside-PR outcome journal, 7d');
+    expect(text).toContain('cursor: 2 merged (1 kept/1 reverted/0 unknown), 1 closed-unmerged, closed-ttc 45m mean over 1, 2 repos');
+    expect(text).toContain('ttm 30.5m mean over 2');
+    expect(text).toContain('1 reviewed/0 unreviewed/1 approved/0 changes-requested/0 review-required over 1');
+    expect(text).toContain('1 green/1 red/0 pending/0 no-checks over 2');
+    expect(text).toContain('100.5 lines/3 files mean over 2');
+    expect(text).toContain('retained tail only');
+    expect(text).toContain('3 journal lines failed validation');
+    expect(text).toContain("sourceState 'degraded'");
+    expect(text).toContain("revert ledger read as 'unreadable'");
+    expect(text).toContain('partial repo reads: ashlrai/other');
+    expect(text).toContain('community-seats read (truncated)');
+  });
+
+  it('renders an honest empty community-seat section', async () => {
+    const text = formatFleetEvalReport(await build({ communitySeats: seatsRead({ seats: [] }) }));
+    expect(text).toContain('Community seats');
+    expect(text).toContain('no outside merges or closures journaled inside the window');
   });
 });
 
@@ -232,12 +436,13 @@ describe('cmdFleetEvalReport', () => {
     observations: () => ({
       sourceState: 'healthy', observations: OBS.map((o) => ({ ...o })),
     }) as unknown as PostMergeObservationReadResult,
+    communitySeats: async () => seatsRead(),
     now: () => NOW,
   });
 
   it('prints JSON, wires args, and registers the verb', async () => {
     const out = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
-    const err = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
     const deps = await depsFor();
     expect(await cmdFleetEvalReport(['--json', '--prs', 'prs.json'], deps)).toBe(0);
     const report = JSON.parse(String(out.mock.calls[0]![0])) as FleetEvalReport;
@@ -262,5 +467,129 @@ describe('cmdFleetEvalReport', () => {
     expect(await cmdFleetEvalReport(['--prs', 'missing.json'], deps)).toBe(0);
     expect(String(err.mock.lastCall![0])).toContain('1 --prs file(s) unreadable');
     expect(out).toHaveBeenCalled();
+  });
+
+  it('wires --community/--days/--until into the seats read and --no-community skips it', async () => {
+    const out = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    const calls: { journalPath?: string; windowDays?: number; now?: Date }[] = [];
+    const deps = {
+      ...(await depsFor()),
+      communitySeats: async (opts: { journalPath?: string; windowDays?: number; now?: Date }) => {
+        calls.push(opts);
+        return seatsRead();
+      },
+    };
+    expect(await cmdFleetEvalReport(['--json', '--days', '3', '--until', '2026-11-06T00:00:00Z', '--community', 'journal.jsonl'], deps)).toBe(0);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatchObject({ journalPath: 'journal.jsonl', windowDays: 3 });
+    expect(calls[0]!.now).toEqual(new Date(Date.parse('2026-11-06T00:00:00Z')));
+    const report = JSON.parse(String(out.mock.calls[0]![0])) as FleetEvalReport;
+    expect(report.communitySeats?.seats).toEqual([SEAT]);
+    expect(report.sources.communitySeats.state).toBe('read');
+
+    // --no-community skips the read entirely: 'unreported', never 'missing'.
+    calls.length = 0;
+    expect(await cmdFleetEvalReport(['--json', '--no-community'], deps)).toBe(0);
+    expect(calls).toHaveLength(0);
+    const skipped = JSON.parse(String(out.mock.lastCall![0])) as FleetEvalReport;
+    expect(skipped.communitySeats).toBeNull();
+    expect(skipped.sources.communitySeats.state).toBe('unreported');
+
+    // A thrown read degrades to 'unreadable', never a command failure.
+    const throwing = {
+      ...(await depsFor()),
+      communitySeats: async () => { throw new Error('boom'); },
+    };
+    expect(await cmdFleetEvalReport(['--json'], throwing)).toBe(0);
+    const degraded = JSON.parse(String(out.mock.lastCall![0])) as FleetEvalReport;
+    expect(degraded.sources.communitySeats.state).toBe('unreadable');
+    expect(degraded.communitySeats).toBeNull();
+  });
+
+  it('folds a real outside-PR outcome journal through --community', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'eval-community-'));
+    const journal = join(dir, 'outside-pr-outcomes.jsonl');
+    const outcome = (over: Record<string, unknown>) => JSON.stringify({
+      v: 1, kind: 'fleet.outside-pr-outcome.v1', at: '2026-11-06T00:00:00Z',
+      repo: 'ashlrai/phantom', number: 501, title: 'outside fix', author: 'ext',
+      agent: null, model: null, mergedAt: '2026-11-05T10:00:00Z',
+      createdAt: '2026-11-01T10:00:00Z', reviews: null, ci: null, diff: null,
+      reverted: 'unknown', ...over,
+    });
+    const scan = JSON.stringify({
+      v: 1, kind: 'fleet.outside-pr-scan.v1', at: '2026-11-06T01:00:00Z',
+      sourceState: 'healthy', windowDays: 30, since: '2026-10-08T00:00:00Z',
+      revertLedger: 'read',
+      repos: [{ repo: 'ashlrai/phantom', state: 'healthy', listed: 4, hitLimit: false, prs: 2 }],
+    });
+    writeFileSync(journal, [
+      outcome({ agent: 'cursor', reverted: 'no', ci: 'success', reviews: { decision: 'APPROVED', latest: 1 }, diff: { additions: 80, deletions: 20, changedFiles: 3 } }),
+      outcome({ number: 502, agent: 'devin', reverted: 'yes' }),
+      outcome({ number: 503, agent: null, reverted: 'unknown' }),
+      scan,
+      'not json{',
+    ].join('\n') + '\n');
+    const out = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    // No communitySeats dep: the default readOutsidePrCommunitySeats runs.
+    // Pin the runs root to an empty dir so the ambient ASHLR_RUNS_DIR (or a
+    // real ~/.ashlr-runs) can never leak journal evidence into the baseline.
+    vi.stubEnv('ASHLR_RUNS_DIR', join(dir, 'runs'));
+    const deps = {
+      read: async (path: string) => {
+        if (path === join(homedir(), '.ashlr-runs', 'metrics', 'jobs.jsonl')) return jobsFixture();
+        return null;
+      },
+      observations: () => ({ sourceState: 'healthy', observations: [] }) as unknown as PostMergeObservationReadResult,
+      now: () => NOW,
+    };
+    // Baseline without the journal: the default runs-root path is absent in
+    // the hermetic home, so the section reports 'missing' with no tallies.
+    expect(await cmdFleetEvalReport(['--json', '--days', '30'], deps)).toBe(0);
+    const baseline = JSON.parse(String(out.mock.calls[0]![0])) as FleetEvalReport;
+    expect(baseline.sources.communitySeats.state).toBe('missing');
+    expect(baseline.communitySeats).toBeNull();
+
+    expect(await cmdFleetEvalReport(['--json', '--days', '30', '--community', journal], deps)).toBe(0);
+    const report = JSON.parse(String(out.mock.calls[1]![0])) as FleetEvalReport;
+    expect(report.sources.communitySeats).toMatchObject({ state: 'read', ignored: 1 });
+    expect(report.communitySeats?.windowDays).toBe(30);
+    expect(report.communitySeats?.coverage).toEqual({ source_state: 'healthy', revert_ledger: 'read', degraded_repos: [] });
+    const byAgent = new Map((report.communitySeats?.seats ?? []).map((s) => [s.agent, s]));
+    expect(byAgent.get('cursor')).toMatchObject({ prs: 1, kept: 1, reverted: 0, unknown: 0, ci_passed: 1 });
+    expect(byAgent.get('devin')).toMatchObject({ prs: 1, kept: 0, reverted: 1 });
+    expect(byAgent.get(null)).toMatchObject({ prs: 1, unknown: 1 });
+    // Community merges are advisory context: cohort, groups and rankings
+    // are identical with and without the journal read.
+    expect(report.merges).toEqual(baseline.merges);
+    expect(report.pullRequests).toEqual(baseline.pullRequests);
+    expect(report.byLane).toEqual(baseline.byLane);
+    expect(report.ranked).toEqual(baseline.ranked);
+  });
+
+  it('reads the newest bounded tail of an oversized jobs ledger', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'eval-report-tail-'));
+    const file = join(dir, 'jobs.jsonl');
+    // Append-only ledger larger than the 16 MiB tail window: the head sentinel
+    // must fall outside the window and the newest outcome row must still fold.
+    const limit = 16 * 1024 * 1024;
+    const recent = JSON.stringify({
+      state: 'MERGED', mergedAt: '2026-11-06T00:00:00Z',
+      url: 'https://github.com/ashlrai/phantom/pull/901', job: 'RQ-TAIL',
+    });
+    writeFileSync(file, 'HEAD-SENTINEL\n' + 'A'.repeat(limit) + '\n' + recent + '\n');
+    const out = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    const deps = {
+      observations: () => ({ sourceState: 'healthy', observations: [] }) as unknown as PostMergeObservationReadResult,
+      now: () => NOW,
+    };
+    expect(await cmdFleetEvalReport(['--jobs', file, '--json'], deps)).toBe(0);
+    const report = JSON.parse(String(out.mock.calls[0]![0])) as FleetEvalReport;
+    expect(report.sources.jobs).toMatchObject({ state: 'healthy', truncated: true, rows: 1 });
+    expect(report.merges.total).toBe(1);
+    expect(report.merges.attributed).toBe(1);
+    // Human output names the bounded window.
+    expect(await cmdFleetEvalReport(['--jobs', file], deps)).toBe(0);
+    expect(String(out.mock.lastCall![0])).toContain('jobs healthy (truncated)');
   });
 });

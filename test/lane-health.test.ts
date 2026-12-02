@@ -19,9 +19,9 @@ afterEach(() => vi.restoreAllMocks());
 
 it('counts calls, error rate and latency over the window, unknown when unmeasured', () => {
   const h = computeLaneHealth(snap([
-    run({ id: '1', startedAt: at(60), endedAt: at(50), outcome: 'merged', phase: 'watching' }),
-    run({ id: '2', startedAt: at(40), endedAt: at(20), outcome: 'failed', phase: 'producing' }),
-    run({ id: '3', startedAt: at(30), endedAt: at(29), outcome: 'merged', phase: 'watching' }),
+    run({ id: '1', startedAt: at(60), phaseStartedAt: at(50), endedAt: at(50), outcome: 'merged', phase: 'watching' }),
+    run({ id: '2', startedAt: at(40), phaseStartedAt: at(40), endedAt: at(20), outcome: 'failed', phase: 'producing' }),
+    run({ id: '3', startedAt: at(30), phaseStartedAt: at(29), endedAt: at(29), outcome: 'merged', phase: 'watching' }),
     run({ id: '4', startedAt: at(13 * 60), endedAt: at(12.9 * 60), outcome: 'failed', phase: 'watching' }),
   ]));
   const codex = h.lanes.find((l) => l.lane === 'codex')!;
@@ -34,10 +34,61 @@ it('counts calls, error rate and latency over the window, unknown when unmeasure
   expect(laneHealthLine(computeLaneHealth(snap([], null)).lanes[0]!)).toContain('commit unknown');
 });
 
+it('counts only runs started inside the window: a future stamp is not a call', () => {
+  const future = new Date(NOW + 30 * 60_000).toISOString();
+  const h = computeLaneHealth(snap([
+    run({ id: 'in', startedAt: at(10), endedAt: at(5), outcome: 'merged', phase: 'watching' }),
+    run({ id: 'edge', startedAt: new Date(NOW).toISOString(), phase: 'producing' }),
+    run({ id: 'future', startedAt: future, endedAt: future, outcome: 'failed', phase: 'producing' }),
+  ]));
+  const codex = h.lanes.find((l) => l.lane === 'codex')!;
+  expect(codex.calls).toBe(2);
+  expect(codex.errorRate).toBe(0);
+  expect(codex.latencyP50Ms).toBe(5 * 60_000);
+});
+
+it('requires valid completion evidence for error rate and latency', () => {
+  const incomplete = [
+    run({ id: 'malformed', endedAt: 'invalid', outcome: 'failed' }),
+    run({ id: 'reversed', endedAt: at(6), outcome: 'failed' }),
+    run({ id: 'future-end', endedAt: at(-1), outcome: 'failed' }),
+    run({ id: 'missing-end', outcome: 'failed' }),
+    run({ id: 'missing-outcome', endedAt: at(1) }),
+  ];
+  expect(computeLaneHealth(snap(incomplete)).lanes[0]).toMatchObject({
+    calls: 5, errorRate: null, latencyP50Ms: null, latencyP95Ms: null,
+  });
+  const finished = [
+    run({ id: 'instant-failure', endedAt: at(5), outcome: 'failed' }),
+    run({ id: 'at-cutoff', endedAt: at(0), outcome: 'merged' }),
+  ];
+  expect(computeLaneHealth(snap([...incomplete, ...finished])).lanes[0]).toMatchObject({
+    calls: 7, errorRate: 0.5, latencyP50Ms: 0, latencyP95Ms: 300_000,
+  });
+});
+
+it('excludes an end before the current phase from completion metrics', () => {
+  const beforePhase = run({
+    id: 'before-phase', startedAt: at(65), phaseStartedAt: at(50), endedAt: at(60), outcome: 'failed',
+  });
+  expect(computeLaneHealth(snap([beforePhase])).lanes[0]).toMatchObject({
+    calls: 1, errorRate: null, latencyP50Ms: null, latencyP95Ms: null,
+    stuck: [{ runId: 'before-phase' }],
+  });
+
+  const finished = [
+    run({ id: 'at-phase-start', phaseStartedAt: at(2), endedAt: at(2), outcome: 'merged' }),
+    run({ id: 'no-phase-timing', phaseStartedAt: null, endedAt: at(1), outcome: 'merged' }),
+  ];
+  expect(computeLaneHealth(snap([beforePhase, ...finished])).lanes[0]).toMatchObject({
+    calls: 3, errorRate: 0, latencyP50Ms: 180_000, latencyP95Ms: 240_000,
+  });
+});
+
 it('flags a run past its phase timeout with phase age, not one within it or one that waits by design', () => {
   const h = computeLaneHealth(snap([
-    run({ id: 'hung', phaseStartedAt: at(47) }),
-    run({ id: 'fine', phaseStartedAt: at(44) }),
+    run({ id: 'hung', startedAt: at(47), phaseStartedAt: at(47) }),
+    run({ id: 'fine', startedAt: at(44), phaseStartedAt: at(44) }),
     run({ id: 'watch', phase: 'watching', phaseStartedAt: at(600) }),
     run({ id: 'unknown-age', phaseStartedAt: null, startedAt: null }),
     run({ id: 'done', phaseStartedAt: at(90), endedAt: at(1), outcome: 'merged' }),
@@ -46,4 +97,49 @@ it('flags a run past its phase timeout with phase age, not one within it or one 
   expect(codex.stuck).toEqual([{ runId: 'hung', repo: 'a/b', phase: 'producing', phaseAgeMs: 47 * 60_000, timeoutMs: 45 * 60_000 }]);
   expect(stuckBadge(codex)).toBe('stuck · producing 47m');
   expect(stuckBadge(h.lanes[1]!)).toBeNull();
+});
+
+it('checks phase chronology while allowing queued runs without a run start', () => {
+  const h = computeLaneHealth(snap([
+    run({ id: 'before-start', startedAt: at(5), phaseStartedAt: at(47) }),
+    run({ id: 'future-start', startedAt: at(-1), phaseStartedAt: at(47) }),
+    run({ id: 'future-phase', startedAt: at(5), phaseStartedAt: at(-1) }),
+    run({ id: 'queued', phase: 'queued', startedAt: null, phaseStartedAt: at(31) }),
+  ]));
+  expect(h.lanes[0]).toMatchObject({ calls: 2, stuck: [
+    { runId: 'queued', repo: 'a/b', phase: 'queued', phaseAgeMs: 31 * 60_000, timeoutMs: 30 * 60_000 },
+  ] });
+});
+
+it('requires an end timestamp within the current phase to suppress a stuck alert', () => {
+  const h = computeLaneHealth(snap([
+    run({ id: 'malformed-end', startedAt: at(60), phaseStartedAt: at(50), endedAt: 'invalid' }),
+    run({ id: 'future-end', startedAt: at(60), phaseStartedAt: at(50), endedAt: at(-1) }),
+    run({ id: 'prior-phase-end', startedAt: at(60), phaseStartedAt: at(50), endedAt: at(55) }),
+    run({ id: 'ended-now', startedAt: at(60), phaseStartedAt: at(50), endedAt: at(0) }),
+    run({ id: 'ended-at-phase-start', startedAt: at(60), phaseStartedAt: at(50), endedAt: at(50) }),
+  ]));
+  expect(h.lanes[0]!.stuck.map(({ runId }) => runId)).toEqual(['malformed-end', 'future-end', 'prior-phase-end']);
+});
+
+it('keeps owner-lane handoffs out of stuck alerts while still flagging overdue automated landings', () => {
+  const h = computeLaneHealth(snap([
+    run({ id: 'handed-off', phase: 'landing', startedAt: at(30), phaseStartedAt: at(20), outcome: 'owner-lane' }),
+    run({ id: 'overdue', phase: 'landing', startedAt: at(30), phaseStartedAt: at(20) }),
+  ]));
+  expect(h.lanes[0]).toMatchObject({ calls: 2, errorRate: null, latencyP50Ms: null, stuck: [
+    { runId: 'overdue', repo: 'a/b', phase: 'landing', phaseAgeMs: 20 * 60_000, timeoutMs: 10 * 60_000 },
+  ] });
+});
+
+it('requires a readable current-phase start before flagging an old run as stuck', () => {
+  const h = computeLaneHealth(snap([
+    run({ id: 'missing', phase: 'verifying', startedAt: at(90), phaseStartedAt: null }),
+    run({ id: 'invalid', phase: 'verifying', startedAt: at(90), phaseStartedAt: 'invalid' }),
+    run({ id: 'recent', phase: 'verifying', startedAt: at(90), phaseStartedAt: at(5) }),
+    run({ id: 'overdue', phase: 'verifying', startedAt: at(90), phaseStartedAt: at(25) }),
+  ]));
+  expect(h.lanes[0]).toMatchObject({ calls: 4, stuck: [
+    { runId: 'overdue', phase: 'verifying', phaseAgeMs: 25 * 60_000, timeoutMs: 20 * 60_000 },
+  ] });
 });

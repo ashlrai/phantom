@@ -20,17 +20,21 @@ import { isAbsolute } from 'node:path';
 import { sanitizePublicJson } from '../core/util/public-json.js';
 import {
   ALL_CLASSES, GATED_CLASSES, planDiskMaint,
-  resolveMaintRoots, type DiskMaintPlan, type MaintClassId, type MaintDeps, type MaintPolicy,
-  type MaintRoots,
+  type DiskMaintPlan, type MaintClassId, type MaintDeps, type MaintPolicy,
 } from '../core/disk-maint/plan.js';
 import { applyDiskMaint, type ApplyDeps } from '../core/disk-maint/apply.js';
+import { resolveMaintRoots, type MaintRoots } from '../core/disk-maint/protect.js';
+import { bytesToGb } from '../core/disk-maint/removal-plan.js';
 import { diskMaintSchedule } from '../core/disk-maint/schedule.js';
+import { isWorktreeJobId } from '../core/disk-maint/worktrees.js';
+import { buildDiskInventory, formatDiskInventory } from '../core/disk-maint/inventory.js';
 import { installScheduleUnits } from './steward.js';
 
 const USAGE =
-  'usage: phm disk-maint [--apply] [--json] [--only <class>]... [--allow <class>]... ' +
-  '[--compress-days N] [--prune-days N]\n' +
-  '       phm disk-maint schedule [--install] [--apply] [--hour 0-23]\n' +
+  'usage: phm disk-maint [--apply] [--json] [--inventory] [--only <class>]... [--allow <class>]... ' +
+  '[--compress-days N] [--prune-days N] [--worktree <job-id>] [--worktree-failed-hours N]\n' +
+  '       phm disk-maint --inventory [--json] [--only <class>]... [--allow <class>]...\n' +
+  '       phm disk-maint schedule [--install] [--apply] [--hour 0-23 | --worktrees]\n' +
   `classes: ${ALL_CLASSES.join(', ')}  (gated: ${[...GATED_CLASSES].join(', ')})`;
 
 type Output = { log: (message: string) => void; error: (message: string) => void };
@@ -41,11 +45,11 @@ export interface DiskMaintCliDeps extends ApplyDeps {
   phmPath?: string;
   built?: () => boolean;
   /** Plan-side injections (tests): jobs ledger, pins, free-space, measure. */
-  plan?: Omit<MaintDeps, 'roots' | 'only' | 'allow' | 'policy' | 'now' | 'deadlineMs'>;
+  plan?: Omit<MaintDeps, 'roots' | 'only' | 'allow' | 'policy' | 'now' | 'deadlineMs' | 'worktree'>;
   deadlineMs?: number;
 }
 
-const gb = (bytes: number): string => `${Math.round((bytes / 1e9) * 10) / 10} GB`;
+const gb = (bytes: number): string => `${bytesToGb(bytes)} GB`;
 
 function schedule(argv: string[], deps: DiskMaintCliDeps): number {
   const out = deps.output ?? { log: console.log, error: console.error };
@@ -53,7 +57,7 @@ function schedule(argv: string[], deps: DiskMaintCliDeps): number {
   const flags = new Set<string>();
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!;
-    if (!['--hour', '--install', '--apply'].includes(arg) || flags.has(arg)) {
+    if (!['--hour', '--install', '--apply', '--worktrees'].includes(arg) || flags.has(arg)) {
       out.error(`error: unknown or repeated argument: ${arg}\n${USAGE}`);
       return 2;
     }
@@ -67,9 +71,14 @@ function schedule(argv: string[], deps: DiskMaintCliDeps): number {
       hour = Number(value);
     }
   }
+  const worktrees = flags.has('--worktrees');
+  if (worktrees && hour !== undefined) {
+    out.error('error: --worktrees runs every 30 minutes and cannot be combined with --hour');
+    return 2;
+  }
   try {
     const phmPath = deps.phmPath ?? fileURLToPath(new URL('../../bin/ashlr', import.meta.url));
-    const units = diskMaintSchedule({ phmPath, apply: flags.has('--apply'), hour, platform: deps.platform });
+    const units = diskMaintSchedule({ phmPath, apply: flags.has('--apply'), hour, worktrees, platform: deps.platform });
     if (!flags.has('--install')) {
       for (const unit of units) out.log(`# ${unit.path}\n${unit.contents}`);
       out.log('Re-run with --install to enable (report-only unless --apply).');
@@ -78,9 +87,9 @@ function schedule(argv: string[], deps: DiskMaintCliDeps): number {
     if (process.getuid?.() === 0) throw new Error('Install disk-maint as a regular user, not root.');
     const built = deps.built ?? (() => existsSync(fileURLToPath(new URL('../../dist/cli/index.js', import.meta.url))));
     if (!built()) throw new Error('Compiled CLI missing; run npm run build before installing the schedule.');
-    const code = installScheduleUnits(units, { logName: 'disk-maint.jsonl' });
+    const code = installScheduleUnits(units, { logName: worktrees ? 'disk-maint-worktrees.jsonl' : 'disk-maint.jsonl' });
     if (code !== 0) return code;
-    out.log(`disk-maint scheduled daily (${flags.has('--apply') ? 'apply' : 'report-only'}).`);
+    out.log(`disk-maint scheduled ${worktrees ? 'every 30 minutes, worktrees only' : 'daily'} (${flags.has('--apply') ? 'apply' : 'report-only'}).`);
     return 0;
   } catch (error) {
     out.error(`error: ${(error as Error).message}`);
@@ -100,6 +109,12 @@ export function formatDiskMaint(plan: DiskMaintPlan, applied?: Awaited<ReturnTyp
     const tag = cls.gated && !cls.enabled ? ` - gated, ${cls.note ?? 'off'}` : '';
     const freed = result ? ` - freed ${gb(result.freedBytes)}${result.failures ? `, ${result.failures} failed` : ''}${result.refusals ? `, ${result.refusals} refused` : ''}` : '';
     lines.push(`${cls.id}: ${cls.candidates.length} items, ${gb(cls.bytes)}${cls.complete ? '' : ' (partial scan)'}${tag}${freed}`);
+    if (cls.reapReasons && cls.protectReasons) {
+      const reasons = (counts: Record<string, number>) => Object.entries(counts).sort().map(([reason, count]) => `${reason}=${count}`).join(', ');
+      lines.push(`  scanned: ${cls.scanned}; reapable: ${cls.reapable}; protected: ${cls.protected}`);
+      lines.push(`  reap reasons: ${reasons(cls.reapReasons) || 'none'}`);
+      lines.push(`  protect reasons: ${reasons(cls.protectReasons) || 'none'}`);
+    }
     for (const r of result?.results ?? []) {
       if (r.status === 'done') lines.push(`  done: ${r.path} - ${gb(r.freedBytes)}${r.detail ? ` (${r.detail})` : ''}`);
       else if (r.status === 'failed') lines.push(`  FAILED: ${r.path} - ${r.detail ?? 'error'}`);
@@ -108,7 +123,11 @@ export function formatDiskMaint(plan: DiskMaintPlan, applied?: Awaited<ReturnTyp
   }
   if (plan.refused.length) lines.push(`protect-list refusals during scan: ${plan.refused.length}`);
   if (applied) lines.push(`freed: ${gb(applied.totals.freedBytes)} total${applied.totals.failures ? ` (${applied.totals.failures} failures)` : ''}`);
-  else lines.push(`reclaimable: ${gb(plan.totals.bytes)} across ${plan.totals.candidates} items${plan.totals.complete ? '' : ' (partial scan - byte counts are floors)'} - re-run with --apply`);
+  else {
+    lines.push(`reclaimable: ${gb(plan.totals.bytes)} across ${plan.totals.candidates} items${plan.totals.complete ? '' : ' (partial scan - byte counts are floors)'} - re-run with --apply`);
+    lines.push(plan.reclaimAdvice.message);
+    lines.push('Advice covers listed archived job results only; logical bytes are not promised physical savings.');
+  }
   return lines;
 }
 
@@ -123,7 +142,11 @@ export async function cmdDiskMaint(args: string[], deps: DiskMaintCliDeps = {}):
       'staging and recovery dirs, and removes merged worktrees via git.\n' +
       'Never touches ~/.codex*, model weights, Docker, client trees,\n' +
       '~/Documents, git internals, auth or secrets - no flag unprotects them.\n' +
-      '`schedule` prints or installs the daily launchd/systemd timer.');
+      '`schedule` prints or installs the daily launchd/systemd timer.\n' +
+      '--inventory is the read-only view: every reclaimable artifact with its\n' +
+      'age, its owner (job, lane, project or fleet) and its size, plus the\n' +
+      'active worktrees and protected paths that were excluded. It deletes\n' +
+      'nothing and refuses --apply.');
     return 0;
   }
   const [sub, ...rest] = args;
@@ -131,6 +154,8 @@ export async function cmdDiskMaint(args: string[], deps: DiskMaintCliDeps = {}):
   const argv = args;
   let apply = false;
   let json = false;
+  let worktree: string | undefined;
+  let inventory = false;
   const only = new Set<MaintClassId>();
   const allow = new Set<string>();
   const policy: Partial<MaintPolicy> = {};
@@ -145,7 +170,15 @@ export async function cmdDiskMaint(args: string[], deps: DiskMaintCliDeps = {}):
     if (seen.has(arg)) { out.error(`error: duplicate option: ${arg}\n${USAGE}`); return 2; }
     seen.add(arg);
     if (arg === '--apply') apply = true;
+    else if (arg === '--inventory') inventory = true;
     else if (arg === '--json') json = true;
+    else if (arg === '--worktree') {
+      worktree = argv[++i];
+      if (!worktree || !isWorktreeJobId(worktree)) {
+        out.error('error: --worktree requires a job id, not a path');
+        return 2;
+      }
+    }
     else if (arg === '--only' || arg === '--allow') {
       const value = argv[++i];
       if (!value) { out.error(`error: ${arg} needs a class name\n${USAGE}`); return 2; }
@@ -158,11 +191,14 @@ export async function cmdDiskMaint(args: string[], deps: DiskMaintCliDeps = {}):
           only.add(name as MaintClassId);
         }
       }
-    } else if (arg === '--compress-days' || arg === '--prune-days') {
+    } else if (arg === '--compress-days' || arg === '--prune-days' || arg === '--worktree-failed-hours') {
       const value = argv[++i];
-      if (!value || !/^\d{1,4}$/.test(value) || Number(value) < 1) { out.error(`error: ${arg} needs a positive day count\n${USAGE}`); return 2; }
+      if (!value || !/^\d{1,4}$/.test(value) || Number(value) < 1) {
+        out.error(`error: ${arg} needs a positive ${arg === '--worktree-failed-hours' ? 'hour' : 'day'} count\n${USAGE}`); return 2;
+      }
       if (arg === '--compress-days') policy.compressAfterDays = Number(value);
-      else policy.deleteAfterDays = Number(value);
+      else if (arg === '--prune-days') policy.deleteAfterDays = Number(value);
+      else policy.worktreeFailedAgeHours = Number(value);
     } else if (ROOT_FLAGS[arg]) {
       const value = argv[++i];
       if (!value || !isAbsolute(value)) { out.error(`error: ${arg} needs an absolute path\n${USAGE}`); return 2; }
@@ -176,14 +212,33 @@ export async function cmdDiskMaint(args: string[], deps: DiskMaintCliDeps = {}):
     out.error('error: --compress-days must be below --prune-days');
     return 2;
   }
+  if (worktree && (allow.size || [...only].some(id => id !== 'worktrees-runs' && id !== 'worktrees-jobs'))) {
+    out.error('error: --worktree may only select worktree classes');
+    return 2;
+  }
+  if (inventory && apply) {
+    out.error('error: --inventory is read-only; drop --apply\n' + USAGE);
+    return 2;
+  }
   const roots = deps.roots ?? resolveMaintRoots(rootOverrides);
-  const plan = await planDiskMaint({
-    ...deps.plan, roots, only: only.size ? only : undefined, allow, policy, now: deps.now,
+  const maintDeps = {
+    readJobs: deps.readJobs, readWorktreeProcesses: deps.readWorktreeProcesses, worktreeHasUnpushed: deps.worktreeHasUnpushed,
+    lookupWorktreePulls: deps.lookupWorktreePulls, readWorktreeBridgeCommits: deps.readWorktreeBridgeCommits,
+    ...deps.plan, roots, only: only.size ? only : undefined, worktree, allow, policy, now: deps.now,
     deadlineMs: deps.deadlineMs,
-  });
-  const applied = apply ? await applyDiskMaint(plan, { roots, runner: deps.runner, now: deps.now, readJobs: deps.readJobs, freeBytes: deps.freeBytes }) : undefined;
+  };
+  if (inventory) {
+    const report = await buildDiskInventory(maintDeps);
+    if (json) out.log(JSON.stringify(sanitizePublicJson(report), null, 2));
+    else for (const line of formatDiskInventory(report)) out.log(line);
+    return 0;
+  }
+  const plan = await planDiskMaint(maintDeps);
+  const applied = apply ? await applyDiskMaint(plan, {
+    ...deps, roots, worktreeFailedAgeHours: policy.worktreeFailedAgeHours, readWorktreeBridgeCommits: deps.readWorktreeBridgeCommits ?? deps.plan?.readWorktreeBridgeCommits,
+  }) : undefined;
   if (json) {
-    out.log(JSON.stringify(sanitizePublicJson({ ...plan, apply, ...(applied ? { freeGb: applied.freeGb, results: applied.classes, totals: { ...plan.totals, freedBytes: applied.totals.freedBytes, failures: applied.totals.failures } } : {}) }), null, 2));
+    out.log(JSON.stringify(sanitizePublicJson({ ...plan, apply, ...(applied ? { reclaimAdvice: null, freeGb: applied.freeGb, results: applied.classes, totals: { ...plan.totals, freedBytes: applied.totals.freedBytes, failures: applied.totals.failures } } : {}) }), null, 2));
   } else {
     for (const line of formatDiskMaint(plan, applied)) out.log(line);
   }

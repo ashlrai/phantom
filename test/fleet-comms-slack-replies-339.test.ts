@@ -10,17 +10,21 @@ import { createFleetCommsStatusApi, VERSE_FLEET_COMMS_STATUS_PATH as PATH } from
 import type { VerseApiContext } from '../src/core/verse/verse-api.js';
 
 type Replies = SlackBridgeStatus['replies'];
+type SlackRepliesSeam = { replies: Replies; journalProjectionOmitted?: boolean };
 
-async function call(slackReplies: () => Replies) {
+async function call(slackReplies: () => Replies | SlackRepliesSeam) {
   const api = createFleetCommsStatusApi({
     runsDir: await mkdtemp(join(tmpdir(), 'slack-replies-')),
     now: () => new Date('2026-11-13T12:00:00.000Z'),
     channelHealth: async () => ({ schemaVersion: 1, asOf: '2026-11-13T12:00:00.000Z', channels: [] }),
-    slackReplies,
+    slackReplies: () => {
+      const value = slackReplies();
+      return 'replies' in value ? value : { replies: value };
+    },
   });
   let status = 404, text = '';
   const res = { writeHead(code: number) { status = code; return this; }, end(body: string) { text = body; } } as unknown as ServerResponse;
-  await api({ cfg: {}, allowDispatch: true } as VerseApiContext, new PassThrough() as IncomingMessage, res, PATH, 'GET');
+  await api({ cfg: {}, allowDispatch: true } as VerseApiContext, new PassThrough() as unknown as IncomingMessage, res, PATH, 'GET');
   return { status, body: JSON.parse(text), text };
 }
 
@@ -30,7 +34,8 @@ const row = (n: number) => ({
 });
 const replies = (over: Partial<Replies>): Replies => ({
   state: 'ok', answered: 0, unanswered: 0, oldestUnansweredAt: null, uncertainSends: 0,
-  rejected: 0, futureDated: 0, unansweredSample: [], ...over,
+  unverified: 0, uncertainRequests: 0, rejected: 0, futureDated: 0, unansweredSample: [],
+  busFailed: 0, busFailedSample: [], ...over,
 });
 
 it('carries counts, oldest time and sample rows without messageTs', async () => {
@@ -40,6 +45,7 @@ it('carries counts, oldest time and sample rows without messageTs', async () => 
   expect(status).toBe(200);
   expect(body.slackReplies).toEqual({
     state: 'ok', answered: 1, unanswered: 2, oldestUnansweredAt: row(1).at, uncertainSends: 1,
+    unverified: 0, uncertainRequests: 0, busFailed: 0, busFailedSample: [],
     sample: [
       { channelId: 'C0FAKE0001', threadTs: row(1).threadTs, at: row(1).at },
       { channelId: 'C0FAKE0001', threadTs: row(2).threadTs, at: row(2).at },
@@ -76,4 +82,21 @@ it('passes state missing through unchanged', async () => {
   const { body } = await call(() => replies({ state: 'missing' }));
   expect(body.slackReplies).toMatchObject({ state: 'missing', answered: 0, unanswered: 0, sample: [] });
   expect(body.sources.slackReplies).toBe('healthy');
+});
+
+it('degrades the source and flags the payload when the journal projection omitted rows', async () => {
+  const { body } = await call(() => ({ replies: replies({ answered: 3, unanswered: 1 }), journalProjectionOmitted: true }));
+  expect(body.slackReplies).toMatchObject({ answered: 3, unanswered: 1, journalProjectionOmitted: true });
+  expect(body.sources.slackReplies).toBe('degraded');
+});
+
+it('passes unverified, uncertain and bus-failed evidence through without messageTs or malformed rows', async () => {
+  const bad = { ...row(3), channelId: '/Users/someone/secret' };
+  const { body, text } = await call(() => replies({
+    unverified: 3, uncertainRequests: 2, busFailed: 2, busFailedSample: [row(1), bad],
+  }));
+  expect(body.slackReplies).toMatchObject({ unverified: 3, uncertainRequests: 2, busFailed: 2,
+    busFailedSample: [{ channelId: 'C0FAKE0001', threadTs: row(1).threadTs, at: row(1).at }] });
+  expect(text).not.toContain('messageTs');
+  expect(text).not.toContain('/Users/someone/secret');
 });

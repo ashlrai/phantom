@@ -1,5 +1,6 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { evictAll } from '../../data/cache.js';
 import { FleetHealthStrip } from './FleetHealthStrip.js';
 
@@ -10,9 +11,9 @@ const SNAPSHOT = {
   holdSource: 'healthy',
   notes: [],
   sources: {
-    queue: { state: 'healthy', file: 'ready.tsv', rows: 12, dropped: 0 },
+    queue: { state: 'healthy', file: 'ready.tsv', rows: 12, dropped: 0, unhinted: 0 },
     queueState: { state: 'healthy', file: 'queue.v1.json', jobs: 14 },
-    ledger: { state: 'healthy', file: 'jobs.jsonl', events: 40, dropped: 0 },
+    ledger: { state: 'healthy', file: 'jobs.jsonl', events: 40, dropped: 0, mergeWindow: 'complete' },
     usage: { state: 'healthy', files: ['u.jsonl'], pools: 3, dropped: 0 },
     budgets: { state: 'healthy' },
   },
@@ -86,5 +87,16 @@ describe('FleetHealthStrip', () => {
     vi.stubGlobal('fetch', mockFetch('unavailable', 500));
     render(<FleetHealthStrip />);
     await waitFor(() => expect(screen.getByRole('alert')).toBeInTheDocument());
+  });
+
+  it('makes chips keyboard-reachable with arrow keys and a full-sentence name', async () => {
+    vi.stubGlobal('fetch', mockFetch(SNAPSHOT));
+    const user = userEvent.setup();
+    render(<FleetHealthStrip />);
+    const first = await screen.findByRole('listitem', { name: /^codex-personal: 12\/32 live/ });
+    first.focus();
+    await user.keyboard('{ArrowRight}');
+    expect(screen.getByRole('listitem', { name: /^zai:/ })).toHaveFocus();
+    expect(screen.getByRole('listitem', { name: /^gemini:.*held — autobackoff/ })).toHaveAttribute('data-held', 'true');
   });
 });

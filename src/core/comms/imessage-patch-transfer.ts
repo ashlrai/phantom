@@ -258,13 +258,21 @@ const removeOpen = (id: string, runsDir?: string): void => {
   try { unlinkSync(openPath(id, runsDir)); } catch { /* already gone */ }
 };
 
-const listOpenIds = (runsDir?: string): string[] => {
+/**
+ * Open-transfer ids under `open/`, sorted. A missing directory is a
+ * verified-empty listing — no open file can exist without it — while any
+ * other listing failure returns null so callers never pass an unread
+ * directory off as zero open transfers or an under-cap proof.
+ */
+const listOpenIds = (runsDir?: string): string[] | null => {
   try {
     return readdirSync(openDir(runsDir))
       .map((name) => /^(.*)\.json$/.exec(name)?.[1])
       .filter((id): id is string => typeof id === 'string' && ID_RE.test(id))
       .sort();
-  } catch { return []; }
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ENOENT' ? [] : null;
+  }
 };
 
 /**
@@ -354,7 +362,11 @@ export function recordPatchFrame(
         if (open.parts === frame.parts && open.sha256 === frame.sha256 && open.senderId === sender) return done('consumed', frame.id);
         return done(finish(open, 'rejected', 'conflict', opts.runsDir, dir, at), frame.id);
       }
-      if (listOpenIds(opts.runsDir).length >= PATCH_MAX_OPEN) return done('refused', frame.id);
+      const openIds = listOpenIds(opts.runsDir);
+      // The cap proof needs the whole listing: an unread open dir defers the
+      // frame like any other ledger failure instead of passing for empty.
+      if (openIds === null) return { handled: true, outcome: 'unavailable', id: frame.id };
+      if (openIds.length >= PATCH_MAX_OPEN) return done('refused', frame.id);
       writeOpen({ v: 1, id: frame.id, parts: frame.parts, sha256: frame.sha256, senderId: sender, beganAt: at.toISOString(), rowids: [msg.rowid], chunks: {} }, opts.runsDir, dir);
       return done('consumed', frame.id);
     }
@@ -424,7 +436,11 @@ export function sweepPatchTransfers(opts: {
     const state = readState(opts.runsDir);
     if (state === null) return { ...report, state: 'unavailable' };
     report.lastRowid = state.lastRowid;
-    const ids = listOpenIds(opts.runsDir).slice(0, PATCH_MAX_OPEN * 4);
+    const openIds = listOpenIds(opts.runsDir);
+    // An unread open dir leaves the open set unknown: report unavailable
+    // rather than a healthy pass that examined a listing it never got.
+    if (openIds === null) return { ...report, state: 'unavailable' };
+    const ids = openIds.slice(0, PATCH_MAX_OPEN * 4);
     report.examined = ids.length;
     for (const id of ids) {
       const open = readOpen(id, opts.runsDir);

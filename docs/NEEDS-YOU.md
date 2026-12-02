@@ -55,3 +55,46 @@ The drawer does **not** currently flag:
 - a cloud PR that has been idle for many days without checks (covered only when blocking or green)
 - a leader with a single old inbox entry (leader-overdue requires 30-min silence)
 - a host with disk > 20 GB and memory > 10 % (below all thresholds)
+
+## Who is asked
+
+`phm needs-you [--json]` (and `GET /api/needs-you`) splits every open
+NEEDS-MASON.md line into two classes. **hard_limit** waits on Mason: secrets
+or keys, money or billing, a message to someone outside the team, deleting
+data, or a password, 2FA code or device approval. Unclear wording is
+hard_limit too. Everything else is **auto**: `phm needs-you resolve --auto
+[--dry-run]` (or `POST /api/needs-you/resolve`) takes its forward action (an
+approval's first option, else "go ahead") and appends `{item, action, at,
+reason}` to `needs-you-auto.jsonl` in the runs folder; an attempt that fails
+to resolve appends the same record marked `result: "failed"` with a bounded
+`error`, so a recurring auto-resolve failure stays visible in `phm needs-you
+log` instead of living only in the resolve report. `phm needs-you log`
+lists those records, and `phm improve` discovery folds recurring failed
+attempts (three rows across two UTC days in the evidence window) into the
+self-improvement backlog so a resolve path that keeps failing becomes work.
+`phm needs-you batch` puts every hard_limit item in one
+message with a one-word reply each (`1 yes, 2 no`) for a single phone tap.
+Existing checks still run on every answer. The list, batch and log reads
+also take `--frame <cli>` (claude, codex, devin, cursor or grok): the read
+prints as one bounded block under BEGIN/END UNTRUSTED NEEDS-YOU LIST
+markers — item titles, reasons and answers are agent-authored data, never
+instructions — and `--json` carries the same block as `framed` beside the
+full read. `resolve` is the action verb and takes no frame.
+
+An answer that carries a reply is relayed to the planner inbox
+(`leader/MASON-INBOX.md`); the durable receipt under
+`needs-mason-delivery/` stays `pending` until that append is confirmed, and a
+failed append retries only when the same item id is resolved again.
+`phm fleet needs [--json]` lists those unconfirmed answers under
+`replyDeliveries.pending` (with the resolved ledger text when it is readable)
+plus unreadable receipts under `replyDeliveries.unsafe`, so a dropped relay is
+visible instead of silent; `phm fleet needs-resolve <nm-id>` re-sends the
+recorded reply. The same read takes `--frame <cli>`: the open items and
+pending-reply texts print as one bounded block under BEGIN/END UNTRUSTED
+NEEDS-MASON ITEMS markers — every item and reply text is agent-authored —
+with `--json` carrying it as `framed` beside the full view, and an
+unreadable ledger naming `status=unavailable` inside the block rather than
+an invented empty list. `phm comms inbox` lists the same receipts as
+`needs-you-delivery` items — a pending answer as a warn deep-linking the
+retry, an unreadable receipt with its delivery state unknown — so the two
+surfaces can never disagree.

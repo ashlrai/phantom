@@ -69,6 +69,70 @@ it('answers two requests in reverse order and keeps input order with correct cor
   expect(h.rows().map(row => row.envelope.id).sort()).toEqual(['reply-a', 'reply-b', 'req-a', 'req-b']);
 });
 
+it('frames every replied receipt as one bounded untrusted block and refuses bad cli names', async () => {
+  const a = envelope('req-a', 'agent-a'), b = envelope('req-b', 'agent-b');
+  const h = setup([a, b]);
+  const stop = h.respondWhen(['req-a', 'req-b'], () => {
+    expect(appendBusInbox(replyFor(a, 'reply-a'), h.options).status).toBe('posted');
+    expect(appendBusInbox(replyFor(b, 'reply-b'), h.options).status).toBe('posted');
+  });
+  const { code, report } = await h.run(['--file', h.file, '--apply', '--timeout-ms', '15000', '--concurrency', '2', '--frame', 'claude', '--json']);
+  stop();
+  expect(code).toBe(0);
+  expect(report.status).toBe('all-replied');
+  expect(report.framed).toContain('BEGIN UNTRUSTED AGENT BUS MESSAGES');
+  expect(report.framed).toContain('END UNTRUSTED AGENT BUS MESSAGES');
+  expect(report.framed).toContain('id=reply-a');
+  expect(report.framed).toContain('id=reply-b');
+  // Rows without a reply contribute nothing to the block.
+  const partial = setup([envelope('req-c', 'agent-c'), envelope('req-d', 'agent-d')]);
+  const stopPartial = partial.respondWhen(['req-c'], () => {
+    expect(appendBusInbox(replyFor(envelope('req-c', 'agent-c'), 'reply-c'), partial.options).status).toBe('posted');
+  });
+  const mixed = await partial.run(['--file', partial.file, '--apply', '--timeout-ms', '12000', '--concurrency', '2', '--frame', 'claude', '--json']);
+  stopPartial();
+  expect(mixed.report.status).toBe('partial');
+  expect(mixed.report.framed).toContain('id=reply-c');
+  expect(mixed.report.framed).not.toContain('id=reply-req-d');
+  // A cli name outside the session set is invalid input before any write.
+  const output = vi.fn();
+  expect(await cmdFleetBusScatter(['--file', h.file, '--apply', '--frame', 'not-a-cli'], h.options, { output })).toBe(2);
+  expect(JSON.parse(String(output.mock.lastCall![0])).status).toBe('invalid-input');
+}, 120_000);
+
+it('appends the framed reply block after the text report', async () => {
+  const a = envelope('req-a', 'agent-a');
+  const h = setup([a]);
+  const stop = h.respondWhen(['req-a'], () => {
+    expect(appendBusInbox(replyFor(a, 'reply-a'), h.options).status).toBe('posted');
+  });
+  const output = vi.fn();
+  const code = await cmdFleetBusScatter(['--file', h.file, '--apply', '--timeout-ms', '15000', '--concurrency', '1',
+    '--frame', 'claude'], h.options, { output });
+  stop();
+  expect(code).toBe(0);
+  const text = String(output.mock.lastCall![0]);
+  expect(text).toContain('bus-scatter all-replied: 1/1 replied');
+  expect(text).toContain('reply=reply-a');
+  expect(text).toContain('BEGIN UNTRUSTED AGENT BUS MESSAGES');
+  expect(text).toContain('id=reply-a');
+}, 120_000);
+
+it('counts a replyTo-alias citation per row, the same citation the roundtrip credits', async () => {
+  const a = envelope('req-a', 'agent-a'), b = envelope('req-b', 'agent-b');
+  const h = setup([a, b]);
+  const stop = h.respondWhen(['req-a', 'req-b'], () => {
+    expect(appendBusInbox({ ...replyFor(a, 'reply-a-alias'), body: { replyTo: a.id, note: 'done' } }, h.options).status).toBe('posted');
+    expect(appendBusInbox(replyFor(b, 'reply-b'), h.options).status).toBe('posted');
+  });
+  const { code, report } = await h.run();
+  stop();
+  expect(code).toBe(0);
+  expect(report).toMatchObject({ status: 'all-replied', counts: { total: 2, attempted: 2, replied: 2, failed: 0, notAttempted: 0 } });
+  expect(report.requests.map((row: { outcome: string }) => row.outcome)).toEqual(['replied', 'replied']);
+  expect(report.requests[0].result.reply.envelope.id).toBe('reply-a-alias');
+});
+
 it('never exceeds the concurrency bound and gives every request one shared deadline', async () => {
   const requests = Array.from({ length: 6 }, (_, i) => envelope(`req-${i}`));
   const h = setup(requests);

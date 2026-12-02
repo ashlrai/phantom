@@ -23,12 +23,10 @@
  * route that any holder of the mutation token could call must never be able
  * to (re)start the resident daemon.
  */
-import type { IncomingMessage, ServerResponse } from 'node:http';
-
 import type { RemoteDeviceStore } from '../web/remote-device-store.js';
 import type { ApiModule } from './api-modules.js';
-import type { VerseApiContext } from './verse-api.js';
-import { passesMutationGate, readBody, sendJson } from '../web/api.js';
+import { hasNoQuery, readMutationBody, sendInvalid } from './api-http.js';
+import { sendJson } from '../web/api-http-helpers.js';
 import {
   FleetControlError,
   applyFleetControlAction,
@@ -41,7 +39,6 @@ import {
   type FleetControlDeps,
 } from '../fleet/fleet-control.js';
 import { readDropJobFates } from '../fleet/drop-job-fate.js';
-export type { DropJobFatesV1 } from '../fleet/drop-job-fate.js';
 import type {
   appendSessionGuidance,
   listSessionGuidance,
@@ -102,52 +99,6 @@ async function guidanceIo(): Promise<{
   };
 }
 
-function sendInvalid(res: ServerResponse, message: string): void {
-  sendJson(res, 400, { code: 'VERSE_INVALID', error: message });
-}
-
-function noQuery(req: IncomingMessage, res: ServerResponse): boolean {
-  let params: URLSearchParams;
-  try {
-    params = new URL(req.url ?? '/', 'http://localhost').searchParams;
-  } catch {
-    sendInvalid(res, 'invalid query string');
-    return false;
-  }
-  for (const key of params.keys()) {
-    sendInvalid(res, `unknown query parameter: ${key}`);
-    return false;
-  }
-  return true;
-}
-
-async function readMutationBody(ctx: VerseApiContext, req: IncomingMessage, res: ServerResponse): Promise<Record<string, unknown> | null> {
-  if (!ctx.allowDispatch) {
-    sendJson(res, 404, { error: 'not found' });
-    return null;
-  }
-  if (!passesMutationGate(req, res, ctx.token)) return null;
-  let raw: string;
-  try {
-    raw = await readBody(req);
-  } catch {
-    sendJson(res, 413, { code: 'VERSE_TOO_LARGE', error: 'request body too large' });
-    return null;
-  }
-  let parsed: unknown;
-  try {
-    parsed = raw.length === 0 ? {} : (JSON.parse(raw) as unknown);
-  } catch {
-    sendInvalid(res, 'invalid JSON body');
-    return null;
-  }
-  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-    sendInvalid(res, 'body must be a JSON object');
-    return null;
-  }
-  return parsed as Record<string, unknown>;
-}
-
 /** Bound reads separately from the visible Mac confirmation wait. */
 async function remoteCommand(input: unknown, timeout: number): Promise<Record<string, unknown>> {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -176,11 +127,29 @@ export const handleFleetControlApi: ApiModule = async (ctx, req, res, path, meth
     || path === '/api/verse/fleet/control/remote-pairing') {
     const pairing = path.endsWith('/remote-pairing');
     if (method !== (pairing ? 'POST' : 'GET')) { sendJson(res, 405, { error: 'method not allowed' }); return true; }
-    if (!noQuery(req, res)) return true;
+    if (!hasNoQuery(req, res)) return true;
     try {
       if (pairing) {
         const body = await readMutationBody(ctx, req, res);
         if (!body) return true;
+        if (body.action === 'invite') {
+          if (req.headers.origin !== `http://${req.headers.host}`) {
+            sendJson(res, 403, { error: 'Same-origin pairing required' });
+            return true;
+          }
+          if (typeof body.subject !== 'string' || !/^[A-Za-z0-9_-]{8,256}$/.test(body.subject)
+            || (body.scope !== 'read' && body.scope !== 'act')) {
+            sendInvalid(res, 'invalid invitation subject or scope');
+            return true;
+          }
+          const result = await remoteCommand({ action: 'invite', subject: body.subject, scope: body.scope }, 70_000);
+          if (typeof result.code !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(result.code)
+            || typeof result.expiresAt !== 'number' || !Number.isSafeInteger(result.expiresAt) || result.expiresAt <= Date.now()) {
+            throw new Error('Invalid invitation response');
+          }
+          sendJson(res, 200, { v: 1, code: result.code, expiresAt: result.expiresAt });
+          return true;
+        }
         if ((body.action !== 'approve' && body.action !== 'deny') || typeof body.id !== 'string'
           || !/^[0-9a-f-]{36}$/.test(body.id)) { sendInvalid(res, 'invalid pairing action or id'); return true; }
         const result = await remoteCommand({ action: body.action, id: body.id }, 70_000);
@@ -221,7 +190,7 @@ export const handleFleetControlApi: ApiModule = async (ctx, req, res, path, meth
   }
   if (path === '/api/verse/fleet/control/remote-devices') {
     if (method !== 'GET') { sendJson(res, 405, { error: 'method not allowed' }); return true; }
-    if (!noQuery(req, res)) return true;
+    if (!hasNoQuery(req, res)) return true;
     try {
       const { createRemoteDeviceStore } = await import('../web/remote-device-store.js');
       let sourceState: 'healthy' | 'missing' = 'healthy';
@@ -257,7 +226,7 @@ export const handleFleetControlApi: ApiModule = async (ctx, req, res, path, meth
     try {
       const { readLaneTargets, setLaneTarget, parseLaneTargetAction, LaneTargetError } = await import('../fleet/runs-lane-targets.js');
       if (method === 'GET') {
-        if (noQuery(req, res)) sendJson(res, 200, await readLaneTargets());
+        if (hasNoQuery(req, res)) sendJson(res, 200, await readLaneTargets());
       } else if (method === 'POST') {
         const body = await readMutationBody(ctx, req, res);
         if (!body) return true;
@@ -284,7 +253,7 @@ export const handleFleetControlApi: ApiModule = async (ctx, req, res, path, meth
     try {
       const { readRunsSwitches, setRunsSwitch, parseSwitchAction } = await import('../fleet/runs-switches.js');
       if (method === 'GET') {
-        if (noQuery(req, res)) sendJson(res, 200, await readRunsSwitches());
+        if (hasNoQuery(req, res)) sendJson(res, 200, await readRunsSwitches());
       } else if (method === 'POST') {
         const body = await readMutationBody(ctx, req, res);
         if (!body) return true;
@@ -319,7 +288,7 @@ export const handleFleetControlApi: ApiModule = async (ctx, req, res, path, meth
   }
   if (path === VERSE_FLEET_CONTROL_STRAY_SLOTS_PATH) {
     if (method !== 'GET') { sendJson(res, 405, { error: 'method not allowed' }); return true; }
-    if (!noQuery(req, res)) return true;
+    if (!hasNoQuery(req, res)) return true;
     try {
       const { readStraySlots, defaultStrayReaders } = await import('../fleet/stray-slots.js');
       const report = await readStraySlots(deps?.strayReaders ?? defaultStrayReaders);
@@ -338,11 +307,49 @@ export const handleFleetControlApi: ApiModule = async (ctx, req, res, path, meth
   if (path === '/api/verse/fleet/control/disk-runway') {
     return (await import('./fleet-disk-runway-api.js')).handleFleetDiskRunwayApi(ctx, req, res, path, method);
   }
+  // The Ideas view: ranked bottlenecks and suggested jobs (GET), and "Queue it" (POST, gated in the module).
+  if (path === '/api/verse/fleet/control/ideas' || path === '/api/verse/fleet/control/ideas/queue' || path === '/api/verse/fleet/control/ideas/bets') {
+    return (await import('./fleet-ideas-api.js')).handleFleetIdeasApi(ctx, req, res, path, method);
+  }
+  // The Models panel: registry list and check (GET), and "Verify" (POST, gated in the module).
+  if (path === '/api/verse/fleet/control/models' || path === '/api/verse/fleet/control/models/check' || path === '/api/verse/fleet/control/models/verify') {
+    return (await import('./models-api.js')).handleModelsApi(ctx, req, res, path, method);
+  }
   if (path === '/api/verse/fleet/control/merge-graph') {
     return (await import('./fleet-merge-graph-api.js')).handleFleetMergeGraphApi(ctx, req, res, path, method);
   }
   if (path === '/api/verse/fleet/control/sessions') {
     return (await import('./fleet-sessions-map-api.js')).handleFleetSessionsMapApi(ctx, req, res, path, method);
+  }
+  if (path === '/api/verse/fleet/control/map') {
+    return (await import('./fleet-org-map-api.js')).handleFleetOrgMapApi(ctx, req, res, path, method);
+  }
+  // Literal paths: the whole-fleet graph behind `phm map` and the Map pane, and its message edges (`phm map edges`) and messages (`phm agents messages`).
+  if (path === '/api/verse/fleet/control/live-map' || path === '/api/verse/fleet/control/map-edges' || path === '/api/verse/fleet/control/agent-messages' || path === '/api/verse/fleet/control/agent-conversations' || path === '/api/verse/fleet/control/map-replay') {
+    return (await import('./fleet-live-map-api.js')).handleFleetLiveMapApi(ctx, req, res, path, method);
+  }
+  if (path === '/api/verse/fleet/control/org-groups') {
+    return (await import('./fleet-org-groups-api.js')).handleFleetOrgGroupsApi(ctx, req, res, path, method);
+  }
+  // Every running agent session, behind `phm sessions` and the Sessions pane.
+  if (path === '/api/verse/fleet/control/live-sessions') {
+    return (await import('./fleet-live-sessions-api.js')).handleFleetLiveSessionsApi(ctx, req, res, path, method);
+  }
+  // One session as a conversation, behind `phm sessions thread <id>`.
+  if (path === '/api/verse/fleet/control/session-thread') {
+    return (await import('./fleet-session-thread-api.js')).handleFleetSessionThreadApi(ctx, req, res, path, method);
+  }
+  // Every session as a short conversation, behind `phm sessions threads`.
+  if (path === '/api/verse/fleet/control/session-threads') {
+    return (await import('./fleet-session-threads-api.js')).handleFleetSessionThreadsApi(ctx, req, res, path, method);
+  }
+  // Words looked for in every session's whole conversation, behind `phm sessions find`.
+  if (path === '/api/verse/fleet/control/session-find') {
+    return (await import('./fleet-session-find-api.js')).handleFleetSessionFindApi(ctx, req, res, path, method);
+  }
+  // The joined Macs as one pool, behind `phm nodes pool` and the Machines card on Home.
+  if (path === '/api/verse/fleet/control/nodes-pool') {
+    return (await import('./fleet-nodes-pool-api.js')).handleFleetNodesPoolApi(ctx, req, res, path, method);
   }
   if (path === '/api/verse/fleet/control/claim-notices') {
     return (await import('./fleet-claim-notices-api.js')).handleFleetClaimNoticesApi(ctx, req, res, path, method);
@@ -356,6 +363,8 @@ export const handleFleetControlApi: ApiModule = async (ctx, req, res, path, meth
   if (path === '/api/verse/fleet/control/slack-trace') {
     return (await import('./fleet-slack-trace-api.js')).handleFleetSlackTraceApi(ctx, req, res, path, method);
   }
+  if (path === '/api/verse/fleet/control/interject-pr-check') return (await import('./fleet-interject-pr-check-api.js')).handleFleetInterjectPrCheckApi(ctx, req, res, path, method);
+  if (path === '/api/verse/fleet/control/work-trace') return (await import('./fleet-work-trace-api.js')).handleFleetWorkTraceApi(ctx, req, res, path, method);
   if (path === '/api/verse/fleet/control/compute') {
     return (await import('./fleet-compute-api.js')).handleFleetComputeApi(ctx, req, res, path, method);
   }
@@ -378,7 +387,7 @@ export const handleFleetControlApi: ApiModule = async (ctx, req, res, path, meth
         sendJson(res, 405, { error: 'method not allowed' });
         return true;
       }
-      if (!noQuery(req, res)) return true;
+      if (!hasNoQuery(req, res)) return true;
       sendJson(res, 200, await io.list());
       return true;
     }
@@ -433,7 +442,7 @@ export const handleFleetControlApi: ApiModule = async (ctx, req, res, path, meth
   if (!isRoot && !isQueue && !isRunLog) return false;
   try {
     if (method === 'GET') {
-      if (!noQuery(req, res)) return true;
+      if (!hasNoQuery(req, res)) return true;
       const d = await currentDeps();
       if (isRoot) {
         sendJson(res, 200, await readFleetControlState(d));

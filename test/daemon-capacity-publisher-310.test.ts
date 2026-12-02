@@ -24,6 +24,7 @@ import { publishCapacitySnapshotFrom, setBudgetCapacitySourceForTest } from '../
 import { readCapacitySnapshot, writeCapacitySnapshot, type CapacitySnapshot } from '../src/core/routing/budget-store.js';
 import type { VerseAccountCollector } from '../src/core/verse/accounts.js';
 import type { AshlrConfig } from '../src/core/types.js';
+import * as liveEngine from '../src/core/usage/resource-live/engine.js';
 
 const cfg = {} as AshlrConfig;
 
@@ -80,6 +81,48 @@ function harness(): Harness {
 const foreign = (h: Harness, ageMs: number): CapacitySnapshot => ({ v: 1, publishedAt: new Date(h.clock.now - ageMs).toISOString(), seats: [] });
 
 describe('daemon capacity publisher (c8)', () => {
+  it('refreshes the rail while dormant, single-flights and logs repeated failures only once', async () => {
+    const h = harness();
+    h.snapshot.current = foreign(h, 0);
+    let release!: () => void;
+    const refresh = vi.fn(() => new Promise<void>(resolve => { release = resolve; }));
+    h.deps.refreshResourceLive = refresh;
+    const pub = createDaemonCapacityPublisher(cfg, h.deps);
+    const first = pub.cycle();
+    expect(pub.cycle()).toBe(first);
+    await vi.waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
+    release(); await first;
+    h.deps.refreshResourceLive = async () => { throw new Error('private details'); };
+    await pub.cycle(); await pub.cycle();
+    expect(h.logs.filter(s => s.includes('resource usage'))).toEqual([
+      'daemon resource usage refresh failed; existing readings retain their original expiration',
+    ]);
+    h.deps.refreshResourceLive = async () => { throw new liveEngine.ResourceLiveBusyError(); };
+    expect((await pub.cycle()).state).toBe('dormant');
+  });
+
+  it('default wiring builds the configured bounded tick and refuses tests/non-daemons', async () => {
+    const next = '2026-12-01T23:15:35.000Z';
+    const sidecar = { readings: [{ id: 'antigravity', execution_context: 'gui-resident' }],
+      poll: { antigravity: { next_poll_at: next } } } as liveEngine.ResourceLiveTickResult['sidecar'];
+    const tick = vi.spyOn(liveEngine, 'runResourceLiveTick').mockResolvedValue({ sidecar } as liveEngine.ResourceLiveTickResult);
+    const deps = defaultDaemonCapacityPublisherDeps();
+    expect(deps.refreshResourceLive).toBeTypeOf('function');
+    await deps.refreshResourceLive!(cfg);
+    expect(tick).not.toHaveBeenCalled();
+    try {
+      vi.stubEnv('ASHLR_IN_DAEMON', '1'); vi.stubEnv('VITEST', ''); vi.stubEnv('NODE_ENV', '');
+      vi.stubEnv('ASHLR_DAEMON_CAPACITY_PUBLISHER', '1');
+      expect(await deps.refreshResourceLive!({ ...cfg, usage: { liveSources: { operatorPageFallback: true } } })).toBe(Date.parse(next));
+      expect(tick).toHaveBeenCalledWith(expect.objectContaining({ deadlineMs: 20_000,
+        sources: expect.objectContaining({ 'claude-weekly': expect.arrayContaining([expect.objectContaining({ tier: 'visible-window' })]) }) }));
+      sidecar.readings[0]!.execution_context = 'ssh';
+      expect(await deps.refreshResourceLive!(cfg)).toBeUndefined();
+      delete sidecar.readings[0]!.execution_context;
+      sidecar.poll.antigravity!.reset_checks = [next];
+      expect(await deps.refreshResourceLive!(cfg)).toBe(Date.parse(next));
+    } finally { vi.unstubAllEnvs(); vi.restoreAllMocks(); }
+  });
   it.each(['failure', 'lease'] as const)('idles repeated cycles after %s until the retry deadline', async (condition) => {
     const h = harness();
     h.refreshingReads = 0;
@@ -122,6 +165,28 @@ describe('daemon capacity publisher (c8)', () => {
     expect(h.published).toHaveLength(1);
   });
 
+  it('samples instead of deferring to a future-dated Verse snapshot', async () => {
+    const h = harness();
+    h.snapshot.current = foreign(h, -60_000);
+    h.deps.recordHistory = vi.fn(() => null);
+    const pub = createDaemonCapacityPublisher(cfg, h.deps);
+    expect((await pub.cycle()).state).toBe('published');
+    expect(h.started).toBe(1);
+    expect(h.deps.recordHistory).toHaveBeenCalledExactlyOnceWith(h.snapshot.current);
+  });
+
+  it('resamples its own future-dated snapshot after the clock moves backward', async () => {
+    const h = harness();
+    const pub = createDaemonCapacityPublisher(cfg, h.deps);
+    const first = await pub.cycle();
+    h.clock.now -= 60_000;
+    const second = await pub.cycle();
+    expect(second.state).toBe('published');
+    expect(second.lastPublishedAt).toBe(new Date(h.clock.now).toISOString());
+    expect(second.lastPublishedAt).not.toBe(first.lastPublishedAt);
+    expect(h.started).toBe(2);
+  });
+
   it('re-samples its own snapshot only every SAMPLE_EVERY_MS (well inside the 15-minute staleness limit)', async () => {
     const h = harness();
     const pub = createDaemonCapacityPublisher(cfg, h.deps);
@@ -155,6 +220,18 @@ describe('daemon capacity publisher (c8)', () => {
     expect(h.published).toHaveLength(0);
     expect(h.closed).toBe(1);
     expect(h.snapshot.current).toBeNull(); // cold ⇒ readers fail closed
+  });
+
+  it('an unconfigured node reports its own first-run state, never a phantom lease conflict', async () => {
+    const h = harness();
+    h.mode = 'unconfigured';
+    const pub = createDaemonCapacityPublisher(cfg, h.deps);
+    const status = await pub.cycle();
+    expect(status.state).toBe('unconfigured');
+    expect(status.reason).toContain('accounts are unconfigured');
+    expect(h.published).toHaveLength(0);
+    expect(h.closed).toBe(1);
+    expect(h.snapshot.current).toBeNull();
   });
 
   it('a sample that never completes publishes nothing (no half-sampled readings) and releases the lease', async () => {
@@ -353,6 +430,30 @@ describe('publishCapacitySnapshotFrom (c8)', () => {
 
 
 describe('capacity background scheduling and safe failures', () => {
+  it('wakes Resource Live between capacity ticks and cancels future wakes on stop', async () => {
+    vi.useFakeTimers();
+    const h = harness();
+    vi.setSystemTime(h.clock.now);
+    h.deps.nowMs = Date.now;
+    h.snapshot.current = foreign(h, 0);
+    const refresh = vi.fn().mockImplementation(async () => Date.now() + 12_345);
+    h.deps.refreshResourceLive = refresh;
+    const pub = createDaemonCapacityPublisher(cfg, h.deps);
+    try {
+      pub.start();
+      await pub.cycle();
+      expect(refresh).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(12_344);
+      expect(refresh).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(refresh).toHaveBeenCalledTimes(2);
+      expect(h.started).toBe(0);
+      pub.stop();
+      await vi.advanceTimersByTimeAsync(CHECK_EVERY_MS);
+      expect(refresh).toHaveBeenCalledTimes(2);
+    } finally { pub.stop(); vi.useRealTimers(); }
+  });
+
   it('samples at startup and on its own timer without overlapping cycles', async () => {
     vi.useFakeTimers();
     const h = harness();

@@ -24,7 +24,7 @@ import {
 } from './types.js';
 // The read path (projection, board root, validated reads) lives in view.js;
 // this write path delegates to it instead of carrying a second copy.
-import { forumRoot, projectForum, readForum as readForumView, type ForumView } from './view.js';
+import { forumRoot, projectForum, readForum as readForumView, type ForumQuery, type ForumView } from './view.js';
 
 export { forumRoot };
 export type { ForumView };
@@ -308,7 +308,7 @@ export async function ingestVerifiedHuman(message: { channel: string; verifiedSe
   return result.ok ? result : result.reason === 'not-human' ? { ok: true, skipped: true } : result;
 }
 
-export async function readForum(query: { channelId?: string; threadId?: string; limit?: number }, deps: ForumDeps): Promise<ForumResult<{ view: ForumView }>> {
+export async function readForum(query: ForumQuery, deps: ForumDeps): Promise<ForumResult<{ view: ForumView }>> {
   return readForumView(query, { root: deps.root, now: deps.now });
 }
 

@@ -2,6 +2,7 @@ import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi, type Mock } from 'vitest';
+import { BUS_INBOX_MAX_MESSAGES } from '../src/core/fleet/bus-inbox.js';
 
 const roots: string[] = [];
 afterEach(() => {
@@ -73,6 +74,7 @@ it('resumes a saved cursor in a fresh invocation and reads only the live remaind
     status: 'ok',
     messages: [receipt(1, envelopes[0]), receipt(2, envelopes[1])],
     nextCursor: 2,
+    skipped: 0,
   });
   writeFileSync(checkpoint, JSON.stringify({ nextCursor: page.nextCursor }), { mode: 0o600 });
   const persisted = readFileSync(file, 'utf8');
@@ -88,9 +90,10 @@ it('resumes a saved cursor in a fresh invocation and reads only the live remaind
     status: 'ok',
     messages: [receipt(4, envelopes[3], 9_900), receipt(5, envelopes[4], 9_900)],
     nextCursor: 5,
+    skipped: 0,
   });
   expect(await after(['read', '--after', String(remainder.nextCursor)], RESUMED_AT))
-    .toEqual({ status: 'ok', messages: [], nextCursor: 5 });
+    .toEqual({ status: 'ok', messages: [], nextCursor: 5, skipped: 0 });
 
   // Reads are pure: the durable store keeps every retained row, expired included.
   expect(readFileSync(file, 'utf8')).toBe(persisted);
@@ -98,7 +101,7 @@ it('resumes a saved cursor in a fresh invocation and reads only the live remaind
   expect(Array.isArray(stored) ? stored : stored.rows).toEqual(envelopes.map((envelope, index) => receipt(index + 1, envelope)));
   expect(await after(['status'], RESUMED_AT)).toEqual({
     source: 'available', retainedCount: 5, retainedBytes: statSync(file).size,
-    maxMessages: 1024, maxBytes: 1024 * 1024, liveCount: 4, expiredCount: 1,
+    maxMessages: BUS_INBOX_MAX_MESSAGES, maxBytes: 1024 * 1024, liveCount: 4, expiredCount: 1, skipped: 0,
   });
 }, 60_000);
 
@@ -114,7 +117,7 @@ it('advances the saved cursor through limited remainder pages that skip the expi
   await seed(before, dir);
 
   const page = await before(['read', '--limit', '1'], POSTED_AT);
-  expect(page).toEqual({ status: 'ok', messages: [receipt(1, envelopes[0])], nextCursor: 1 });
+  expect(page).toEqual({ status: 'ok', messages: [receipt(1, envelopes[0])], nextCursor: 1, skipped: 0 });
   writeFileSync(checkpoint, String(page.nextCursor), { mode: 0o600 });
 
   const resumedCli = await restart(first);
@@ -128,11 +131,12 @@ it('advances the saved cursor through limited remainder pages that skip the expi
     status: 'ok',
     messages: [receipt(2, envelopes[1], 9_900), receipt(4, envelopes[3], 9_900)],
     nextCursor: 4,
+    skipped: 0,
   });
   const last = await after(['read', '--after', String(middle.nextCursor), '--limit', '2'], RESUMED_AT);
-  expect(last).toEqual({ status: 'ok', messages: [receipt(5, envelopes[4], 9_900)], nextCursor: 5 });
+  expect(last).toEqual({ status: 'ok', messages: [receipt(5, envelopes[4], 9_900)], nextCursor: 5, skipped: 0 });
   expect(await after(['read', '--after', String(last.nextCursor), '--limit', '2'], RESUMED_AT))
-    .toEqual({ status: 'ok', messages: [], nextCursor: 5 });
+    .toEqual({ status: 'ok', messages: [], nextCursor: 5, skipped: 0 });
 
   // The restarted invocation can still append: the ordinal cursor never resets.
   const extra = join(dir, 'envelope-extra.json');
@@ -140,6 +144,6 @@ it('advances the saved cursor through limited remainder pages that skip the expi
   expect(await after(['post', '--file', extra], RESUMED_AT))
     .toEqual({ status: 'posted', id: 'fake-after-restart', cursor: 6 });
   expect(await after(['read', '--after', '5'], RESUMED_AT)).toEqual({
-    status: 'ok', messages: [receipt(6, { ...envelopes[0], id: 'fake-after-restart' }, 10_000, RESUMED_AT)], nextCursor: 6,
+    status: 'ok', messages: [receipt(6, { ...envelopes[0], id: 'fake-after-restart' }, 10_000, RESUMED_AT)], nextCursor: 6, skipped: 0,
   });
 }, 60_000);

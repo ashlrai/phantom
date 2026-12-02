@@ -1,10 +1,15 @@
 # Comms agent
 
 The Comms role sits under the Leader. It triages email, iMessage and LinkedIn:
-classify, summarize, archive bulk and bot mail, and draft replies. It never
-deletes mail. The router and its bandit choose the lane from the lanes that
-are actually available. The role names no lane and does not require Grok. When
-Grok is one of the available lanes, the router may select it.
+classify, summarize, archive bulk and bot mail, and draft replies. Mail
+reaches its inbox only through `phm comms-agent intake`, which merges a
+dropped inbox document into the pending store; `run` never invents mail.
+It never deletes mail. A delivered reply resolves its inbox message into the archive,
+so pending depth counts only mail still awaiting a reply and a later pass
+never resends an answered message. The router and its bandit choose the lane
+from the lanes that are actually available. The role names no lane and does
+not require Grok. When Grok is one of the available lanes, the router may
+select it.
 
 This role reuses the channel adapter interface (`ChannelAdapter`) and the
 registered bus and handoff adapters. It does not open a second transport.
@@ -23,12 +28,63 @@ The policy is code, not prompt text. A prompt cannot approve a recipient.
   read from the file handle opened with no-follow.
 - Everyone else, including a novel recipient, becomes a draft for the owner.
   Email drafts are also copied into `phm drafts` so the desktop drafts card
-  can show them. Every draft is recorded on the local owner thread.
+  can show them. Every draft is recorded once per unique reply on the local
+  owner thread; a delivered reply resolves its draft to `sent` — every send
+  leaves that mark, not only one that was once pending — and resolves the
+  inbox message into the archive without resending. Two inbox rows that draft
+  the same unique reply in one pass also deliver once: the second resolves on
+  the first's sent mark. Pending drafts list in
+  `phm comms-agent drafts` and the `phm comms inbox` drafts
+  source (a Comms email draft already mirrored into `phm drafts` lists only
+  there, so one pending reply is one item). `phm comms-agent drafts
+  --status sent` (or `all`) reads the resolved half of the same store —
+  delivered replies with their `resolvedAt` stamp — and `--transport`
+  narrows either slice to one channel; the default stays pending-only.
+  `--to` keeps only drafts addressed to one exact recipient — the same
+  exact transport+recipient pairing standing approvals apply — `--contains`
+  keeps drafts whose scrubbed subject or body carries the needle as a
+  case-insensitive substring, `--since`/`--before` keep drafts whose
+  `createdAt` stamp falls inside one [since, before) window on the shared
+  `15m|2h|1d|ISO|epoch` grammar (never `resolvedAt`, and a record whose
+  `createdAt` does not parse drops out rather than guessing a time),
+  `--id` keeps only the draft whose id strictly equals the value,
+  `--message-id` keeps only drafts answering one exact inbox message id —
+  the `messageId` citation every draft records for its source mail, so
+  "is this pending message already drafted" is one filtered read — and
+  `--limit` caps the page oldest-first while `matched` still reports the
+  true filtered total; every filter applies to the `drafts` verb only.
+  `matched` and the page cover verified records only: `skipped` counts the
+  damaged `drafts.jsonl` rows the tolerant read could not use (unparseable
+  JSON or a row failing the draft contract), so a partial store never
+  passes as the complete one — 0 on a clean or absent log.
+  `--frame <cli>` (`claude`, `codex`, `devin`, `cursor` or `grok`) prints
+  the same page as one bounded block marked untrusted under
+  `BEGIN`/`END UNTRUSTED COMMS AGENT DRAFTS` markers — every row is stored
+  draft data, recipients and message text included, data only and never
+  execution authority — with the honest `matched`/`shown`/`truncated`/
+  `skipped` counts inside the block, the 32 KiB clip stating its cut,
+  `--json` carrying it as `framed` beside the full read. The same flag on
+  `inbox` frames the pending-mail page under its own
+  `BEGIN`/`END UNTRUSTED COMMS AGENT INBOX` markers — one row per message
+  with its class, transport, sender, id, feeder `receivedAt` stamp
+  (`unknown` when unproven), subject and scrubbed excerpt, plus the
+  `pending`/`matched`/`shown`/`truncated` counts and the `approvals`
+  verdict the class labels were computed under — and the flag applies to
+  the `drafts` and `inbox` verbs only like the shared filters.
 - KILL and the comms pause refuse every send. Both are read from the account
   home (`os.userInfo().homedir`), so a process with a relocated `$HOME` still
   sees `~/.ashlr/KILL` and `~/.ashlr/comms/pause.json`.
-- Every completed send is appended to the send log. The log stores a Phantom
-  Secrets handle (`phm_…`) when one was named, never a credential value.
+- Every completed send is appended to the send log once its `sent` draft
+  record has landed; a send-log store failure cannot rewrite a completed
+  send into a resend. The log stores a Phantom Secrets handle (`phm_…`) when
+  one was named, never a credential value.
+- The `sent` draft record is the only per-reply delivery evidence a later
+  pass dedupes on, so a pass refuses fresh delivery attempts while
+  `drafts.jsonl` has unreadable rows — partial coverage can never prove a
+  reply was not already sent. A verified `sent` mark still resolves its
+  message without resending; a refused reply stays pending and retries on
+  the next pass once the journal reads clean, and `status`'s `skipped.drafts`
+  count names the damaged rows behind the refusals.
 - A raw credential is refused.
 
 ## Commands
@@ -36,18 +92,148 @@ The policy is code, not prompt text. A prompt cannot approve a recipient.
 ```sh
 phm comms-agent status --json
 phm comms-agent run --lanes claude,local --json
+phm comms-agent inbox --json
+phm comms-agent inbox --class bulk --transport email --limit 20 --json
+phm comms-agent inbox --from known@example.com --json
+phm comms-agent inbox --since 2h --json
 phm comms-agent drafts --json
+phm comms-agent drafts --status sent --transport email --json
+phm comms-agent drafts --to known@example.com --contains "invoice" --since 2h --json
+phm comms-agent drafts --message-id mail-1 --json
+phm comms-agent inbox --id mail-1 --json
+phm comms-agent drafts --status pending --frame claude
+phm comms-agent inbox --class person --frame claude
+phm comms-agent intake --file drop.json --json
+cat drop.json | phm comms-agent intake --file - --json
 ```
 
+`intake` is the write path into the inbox `run` triages: a mail bridge, the
+owner or another agent drops one inbox document — the same
+`{"messages":[{"id","transport","from","subject","body","labels"?,"receivedAt"?}]}`
+shape the store keeps, at most 200 messages and 16 MiB per call — through
+`--file <path>` or `--file -` for stdin. `receivedAt` is the feeder's
+optional arrival-time claim (an ISO-8601 stamp); the parser keeps it only
+as a bounded string, so a value that is not one degrades to absent —
+unknown stays unknown — while the stored row preserves whatever the
+feeder wrote either way. The document is validated by the
+same strict parser the run applies, then merged into the pending inbox
+atomically: a message id already pending or already archived is a
+duplicate and is skipped, so a retried drop can neither duplicate pending
+mail nor resurrect a resolved or bulk-archived message, and an intake that
+accepts nothing writes nothing. The report counts `accepted`, `duplicates`
+and the resulting `pending` depth — never message contents — plus
+`archiveSkipped`, the damaged `archive.jsonl` rows the dedupe read could
+not verify: nonzero means `duplicates` covers verified archive ids only,
+so a skipped row could hide an archived id and the dedupe verdict is a
+floor, never proven complete. KILL and the
+comms pause gate sends only; intake is local record-keeping and is not
+gated by them.
+
 `--lanes` is the candidate set. Omit it and the run reports no lane rather
-than picking one. `--dir` selects an isolated runs directory.
+than picking one. `laneReason` on the run report, the run journal and
+`status`'s `lastRun` carries the router's own rationale for the pick —
+bounded and secret-scrubbed — names the lane the router wanted when that
+pick fell outside `--lanes`, and states plainly when no lane could be
+chosen or the router itself failed. The run report lists each inbox
+message's mail class and
+scrubbed one-line summary under `summaries`, and the same per-message
+decisions are appended to the run journal `status` reads. `--dir` selects
+an isolated runs directory. `drafts`
+takes `--status pending|sent|all` (default `pending`), `--transport`
+(one of the Comms transports), `--to`, `--contains`, `--since`, `--before`,
+`--id` and `--limit` (1–200) to narrow the read; those filters apply to the
+`drafts` verb, and `ashlr_comms_agent_drafts` accepts the same set. `inbox`
+lists the mail still awaiting triage — the depth `status` counts as `inbox` —
+with each message's id, transport, sender, subject, the class a pass would
+file it under (`owner`, `person`, `bulk`, `bot` or `unknown`), labels and a
+scrubbed body excerpt, never the stored body. `--transport` narrows drafts
+and inbox to one channel, `--class` and `--from` are inbox-only — `--from`
+keeps only messages whose sender strictly equals the value, matched on the
+same trimmed sender identity classification consults and under the same
+exact-match rule `drafts --to` applies to a recipient, never a case-folded
+or substring match — `--message-id` is
+drafts-only — it keeps only drafts answering that exact inbox message id —
+and `--id`, `--contains` and `--limit` narrow both reads: on `drafts` `--id`
+is the draft id, on `inbox` the message id, each read's own record under
+the same strict-equality rule, so a cited id re-resolves in one read.
+`--since` and `--before` window both reads too — drafts on `createdAt`,
+inbox on the feeder's `receivedAt` stamp, each reading one
+`[since, before)` window where a record whose stamp is absent or does not
+parse as a date proves no membership and stays out rather than being
+guessed in; each row reports its stamp (`receivedAt` on inbox messages,
+null when unproven) so a filtered page shows the time it matched on.
+`ashlr_comms_agent_inbox` accepts the same set. Inbox's `--contains` keeps
+messages whose
+scrubbed sender, subject or body carries the needle under the same rule
+drafts keeps, so whitespace collapses on both sides and a secret-shaped
+value stays unfindable even though it sits in the stored record. `pending`
+still reports the store's full depth, `matched` the filtered total before
+`--limit` clips the page and `truncated` marks a clipped page — the same
+honest-truncation pair `drafts` reports, so a paged read never passes a
+slice off as the whole filtered view. A filter flag
+on the wrong verb is a usage error. The read writes nothing: an absent
+inbox file is a verified-empty read and an unreadable or malformed one
+is an error, never an empty list. `standingApprovals` reports the same
+owner-file trust verdict `status` surfaces — `accepted`, the fixed `reason`
+and the config counts — because it is the read the per-message `class`
+was computed under. `accepted` true means the owner set is proven (a parsed
+file, or a verified-absent one which proves no owner is configured);
+`accepted` false means the file is present but untrusted or malformed, so
+the empty owner list `class` used is a degraded answer and 'owner' cannot
+be told from 'person' — `--class owner` matching nothing then means "owner
+set unknown", never "no owner mail". `standingApprovals` is `null` when the
+owner file cannot be read at all — the verdict is unknown, never guessed —
+and the listing still returns, since bulk, bot and unknown classes never
+consult the owner file.
 
-MCP tools: `ashlr_comms_agent_status`, `ashlr_comms_agent_drafts`, and
-`ashlr_comms_agent_run`.
+`status` reports the pending inbox depth as `inbox`: a real count of
+messages still awaiting a reply — unanswered mail only, since a delivered
+reply resolves its message into the archive — or `null` when the inbox file
+cannot be read — an unreadable store is unknown, never reported as an empty
+inbox. `drafts`, `sendsLogged`, `ownerNotices` and `adapters` follow the
+same rule: a real
+count or list, or `null` when the drafts log, send log, owner-notice
+journal or channel registry
+cannot be read. `ownerNotices` counts the verified
+`owner-thread.jsonl` records — one per unique drafted reply — the journal
+`run` appends beside each new pending draft. `skipped` reports the damaged records each tolerant
+append-only store dropped while those counts were read — `drafts`
+(`drafts.jsonl`), `sendLog` (`send-log.jsonl`), `runJournal`
+(`runs.jsonl`) and `ownerNotices` (`owner-thread.jsonl`): a nonzero count means the matching count covers verified
+rows only, a floor rather than the complete store, and `null` when that
+store could not be read at all. `standingApprovals` reports the trust verdict `run` applies
+before any send — `accepted`, the fixed `reason` (`ok`, `missing`,
+`malformed`, `symlink`, `mode`, `owner`, `not-file`) and the counts of
+granted approvals and owner identities. The approval and owner lists
+themselves never leave the file: recipients and owners are handles.
+`standingApprovals` is `null` when the owner file cannot be read at all —
+the verdict is unknown, never guessed. `lastRun` reports the last pass that
+completed, read from the run journal `run` appends to `runs.jsonl`: `source`
+is `missing` when no pass ever completed (a verified-empty journal),
+`available` when a record was read — `run` then carries the completion
+time, lane, triage depth, per-status send outcome counts and the pass's
+per-message triage decisions (`summaries`: each inbox message's id, mail
+class and scrubbed one-line summary, so the journal says which mail was
+kept, archived or drafted — `null` on records written before the field
+existed, since those passes recorded counts only and the decisions are
+unknown, never reported as none) — and
+`unavailable` when the journal cannot be read or holds no readable record,
+so a pass may have run and the answer stays unknown rather than reported as
+never-ran. A pass that fails mid-flight appends nothing, so a stale `at` is
+itself the signal that passes are not completing.
 
-The inbox, archive and send log live under `~/.ashlr-runs/comms-agent/`
+MCP tools: `ashlr_comms_agent_status`, `ashlr_comms_agent_drafts`,
+`ashlr_comms_agent_inbox`, and `ashlr_comms_agent_run`.
+
+The inbox, archive, send log, owner-thread notices and run journal live under
+`~/.ashlr-runs/comms-agent/`
 (or `--dir`). Those files must not be symlinks. The inbox is rewritten
-atomically. Standing approvals stay at the fixed owner path:
+atomically by `intake` and by each `run` pass; the append-only logs
+(`drafts.jsonl`, `send-log.jsonl`, `runs.jsonl`, `archive.jsonl`,
+`owner-thread.jsonl`) read
+tolerantly — a damaged row is skipped and counted in the read's `skipped`
+coverage rather than failing the whole store or passing silently. Standing
+approvals stay at the fixed owner path:
 
 ```json
 { "owners": ["you@example.com"], "approvals": [{ "transport": "email", "recipient": "known@example.com" }] }

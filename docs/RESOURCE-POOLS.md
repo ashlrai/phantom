@@ -45,6 +45,266 @@ prove that no provider work occurred. Native Windows workers report
 `worker-kill-cancellation-unsupported` before launch because owned cancellation
 is not implemented there; the local HTTP worker remains supported.
 
+## Live resource inventory and evidence
+
+`phm usage resource-live --json` collects readings into
+`<runs>/state/resource-live.json`; `phm usage resource-live --show --json`
+reads the last snapshot. The Resources sidebar and bar show the measured
+balance, reset or expiry, source and freshness. Burn rate and projected waste
+stay unknown until there are at least two observations of the same deadline.
+The burn-down order is advisory: measured unused capacity goes first by
+deadline; a measured Antigravity window or promotional grant with a deadline
+and capacity left can be prioritized before a burn rate is available.
+This does not enroll a worker, authorize overage, or reserve spend.
+
+| Resource | Evidence used by Phantom | Provider source and limitations |
+| --- | --- | --- |
+| Claude Max (Code CLI and desktop) | Official weekly status observation, then recorded own-call or signed-in display | [Claude Code status-line rate limits](https://code.claude.com/docs/en/statusline) and [Claude Code interactive commands](https://code.claude.com/docs/en/interactive-mode). Desktop shares Max, not a second allowance. |
+| Claude promotional API credit | Official cost inputs combined with an explicitly configured grant; alternatively recorded grant or agent check | [Anthropic Usage and Cost API](https://platform.claude.com/docs/en/build-with-claude/usage-cost-api) and the [credit balance console](https://platform.claude.com/settings/billing). Costs do not enumerate grants; only configure `usage.liveSources.anthropicCost.expiresAt` with a verified expiry, matching grant scope and window start. A grant-store cutoff may be conservative when only an expiry date is known. |
+| ChatGPT / Codex personal | Official native App Server reading on an explicitly configured pool home, then capacity receipts or signed-in display | [Codex App Server account limits](https://developers.openai.com/codex/app-server#account), [Codex slash commands](https://developers.openai.com/codex/cli/slash-commands) (`/status`). Not the OpenAI API balance. |
+| OpenAI promotional API credit | Agent check of the signed-in credit-grant view | [OpenAI organization usage and costs](https://developers.openai.com/api/reference/resources/admin/subresources/organization/subresources/usage) reports consumption, not promotional grant expiry. Verify the grant in [OpenAI billing](https://platform.openai.com/settings/organization/billing/credit-grants); do not use undocumented billing endpoints or infer grant balance from organization spend. |
+| OpenAI Dot (iMessage) | Agent check only when a numeric quota is actually visible | No documented quota source established. The desktop operator denies Messages; use a separately available quota-only Dot display if one exists, or leave it unknown. Do not send messages or use Codex's quota as a proxy. |
+| Google AI Ultra (personal Antigravity) | Official Antigravity `cli-status` in the user's macOS GUI login session | [Antigravity `/usage` (`/quota`)](https://antigravity.google/docs/cli/commands/usage) reports remaining fractions and reset times by model group and window. Phantom does not invoke `/credits`. |
+| Google Workspace Business (Antigravity) | Separate agent check of the signed-in Workspace starter quota | [Antigravity for Workspace](https://antigravity.google/docs/workspace) describes starter access but not a paid-plan refresh entitlement. Do not copy the Ultra window to this account. |
+| Cursor | Agent check of personal usage and cycle | [Cursor Dashboard](https://cursor.com/dashboard?tab=usage); the [Cursor Admin API](https://cursor.com/docs/account/teams/admin-api) documents team usage and is not proof of this personal entitlement. |
+| Grok Bot desktop | Agent check of the separate Bot allowance and reset | [Grok Bot FAQ](https://docs.x.ai/grok-bot/faq). Do not copy the Grok Build allowance or assume a link grants a Bot balance. |
+| Devin Cloud / Devin CLI SWE-2 Flash | Official org usage and sessions, and a separate native model catalog reading for the CLI preview | [Devin API overview](https://docs.devin.ai/api-reference/overview) and [Devin CLI models](https://docs.devin.ai/cli/models). Preview availability is not a Cloud ACU balance. |
+| Z.ai GLM Coding Lite | Derived from the lane's own recorded calls; signed-in page fallback | [GLM Coding Plan](https://docs.z.ai/devpack/overview) and [subscription management](https://z.ai/manage-apikey/subscription). |
+| LM Studio and Ollama | Official loopback model inventories | [LM Studio `GET /v1/models`](https://lmstudio.ai/docs/developer/openai-compat/models) and [Ollama `GET /api/tags`](https://docs.ollama.com/api/tags). Model counts, not token caps; no request generates model output. |
+
+The resident reader runs only `agy -p "/usage" --output-format json`, with a
+30-second timeout and a zero-turn, zero-token response requirement. Evidence
+records `execution_context` as `gui-resident`, `ssh`, or `unknown`. SSH or
+unconfirmed GUI contexts do not run the CLI and report `non_gui_context`.
+The model list must include `usage.liveSources.antigravityModel` (default
+`gemini-4-neon`, with effort suffixes ignored). A response listing only
+Hydrogen and Flash cannot verify a Neon resource: it reports
+`identity_mismatch` with unknown quota. Model descriptions are used for
+validation only; raw CLI output and account identifiers are not kept.
+
+`phm resources` and `phm resources plan` show 0–1 remaining fractions and
+provider reset times for each bucket. When current evidence shows that every
+group is exhausted, the planner reports an advisory target of zero with
+`quota_exhausted_until_reset` until the first group could reopen. A reset
+does not prove the next balance, and a partially exhausted response does not
+zero the lane. AI credits remain metered and opt-in.
+
+The resident capacity publisher refreshes official Antigravity quota without
+the desktop evidence watcher. In the GUI session it checks two minutes before
+and at each reported bucket reset, with checks at most ten minutes apart while
+the reset schedule is known. Missing or failed readings remain unknown and
+retry within five minutes; a failed check does not turn the prior schedule
+into current quota. SSH and unconfirmed sessions never invoke `agy`.
+
+For an agent check, give the operator or a designated agent one read-only task:
+inspect only the named, already signed-in usage surface (or use the
+[desktop operator's read action](https://github.com/ashlrai/phantom/blob/master/docs/DESKTOP-OPERATOR.md)), then record only the
+measured allowance and UTC observation time. Don't sign in, switch the active
+dispatch account, send messages, capture credentials or make purchases. Stop if
+the account, model group or numbers cannot be established. A quota shown as
+percent remaining is recorded as `100 - remaining` with limit `100`.
+
+Write observations atomically to `<runs>/state/resource-evidence.json` as
+`{"schema":"resource-evidence.v1","readings":{…}}`, keyed by `antigravity`,
+`google-workspace`, `dot`, `cursor`, `grok-bot`, `claude-api`, or `openai-api`.
+Each reading contains only `used`, `limit`, `observed_at`, and `reset_at`
+(UTC ISO timestamp or null for unknown reset). API credits use USD and require
+`expires_at`; all other keys use percent. Missing, expired, future or
+over-15-minute-old agent-check evidence is not used as a current measurement.
+Refresh from the actual surface rather than changing only the timestamp.
+The Antigravity operator-entry key remains available for the swarm five-hour
+probe, separately from official Resource Live quota. Record `window_start` alongside the reset
+when the surface identifies that window (the reset minus five hours). A
+weekly window must not be recorded as a five-hour window.
+There is no automatic desktop or browser session launch.
+
+### Scheduled desktop evidence
+
+On a Mac with the [desktop operator](https://github.com/ashlrai/phantom/blob/master/docs/DESKTOP-OPERATOR.md) set up, create
+a private targets file and run `phm usage resource-evidence --targets /absolute/path/to/resource-evidence-targets.json --watch`.
+Omit `--watch` for a single pass. Only configured targets are checked; the
+collector does not start automatically. Leave the exact, already signed-in,
+quota-only windows open. Do not configure a login, API-key or chat window,
+or a browser window that will be reused for other pages. In particular, do not
+target Messages or republish conversation contents to make Dot readable.
+
+```json
+{
+  "schema": "resource-evidence-targets.v1",
+  "targets": {
+    "cursor": {
+      "app": "Safari",
+      "window": "Cursor Usage",
+      "heading": "Included usage"
+    }
+  }
+}
+```
+
+The app, exact window title and unique in-window heading above are examples;
+use the names actually displayed on your Mac. Target keys are `antigravity`,
+`dot`, `cursor`, `grok-bot`, `claude-api`, `openai-api` and `codex-personal-resets`. Use a heading
+specific to the enrolled account's quota, five-hour model group or promotional
+grant, not a general billing summary. The collector uses the same read path as
+`phm desktop read`, including its bounded in-memory OCR fallback, with no
+separate screenshot file. It does not click, type, navigate, launch, contact a
+model or send the text to an agent. Only numeric and UTC timestamp fields are
+stored for these targets; no window text, screenshots or credentials are saved.
+
+The parser accepts unambiguous visible labels such as `Used: 42%` or
+`58% remaining`, and `Resets at: 2026-12-01T17:00:00Z`. Antigravity requires
+a `5-hour` heading and a visible absolute reset; it does not estimate one from
+a countdown. A credit reading needs a promotional heading, one `Grant total`
+and a `Used` or `Remaining` USD amount, plus a visible UTC `Expires at`
+timestamp for the same grant. Localized dates, aggregates, ambiguous labels
+and missing data remain unknown. The collector does not establish that a given
+provider currently exposes those fields; verify the target against the actual
+surface before relying on it.
+
+The watch loop refreshes at most ten minutes apart during a measured window,
+checks two minutes before a known reset or expiry, and checks again at the
+boundary. Unavailable or unparseable readings store null usage and retry in
+five minutes. Unconfigured rows, including custom resources and Workspace,
+are preserved; don't use a separate writer for the same configured keys.
+
+### Banked ChatGPT and Codex resets
+
+The personal App Server reader separates the 300-minute and 10,080-minute
+windows using the provider's duration, not their position or which one is fuller.
+The weekly row can also use a fresh non-estimated
+`queue/budget-overrides.json` weekly reading from the personal App Server
+reader. Five-hour usage is not inferred from the weekly window.
+
+The Codex App Server's
+[`account/rateLimits/read` response schema](https://github.com/openai/codex/blob/rust-v0.172.0/codex-rs/app-server-protocol/schema/json/v2/GetAccountRateLimitsResponse.json)
+exposes `rateLimitResetCredits` separately from usage windows and reloadable
+credits. With an explicit personal pool home configured (`codexPersonalHome`
+or `PHANTOM_SENSOR_CODEX_PERSONAL_HOME`), the existing Resource Live poll reads
+the bank in the same request as the usage windows. A complete list of distinct,
+available `codexRateLimits` grants with future expiries is recorded as full
+resets; an explicit empty list with count zero records an empty bank. Missing,
+partial or ambiguous details do not overwrite evidence or imply zero. Phantom
+does not store provider credit IDs or call a reset redemption method.
+If the field is absent and the App Server reports a version older than 0.172.0,
+the bank is unknown with reason `codex-cli-too-old (<0.172.0)`. If the version
+cannot be read, the reason is `codex-cli-version-unknown`. After the Resource Live
+poll records an old-CLI result, `phm resources`, `phm resources plan` and
+`phm doctor` suggest upgrading Codex; Phantom does not upgrade it automatically.
+Fresh desktop or manual bank evidence remains usable.
+Record the count and each separately expiring grant with the local CLI:
+
+```sh
+phm resources evidence record --resource codex-personal --resets 2 \
+  --expires 2026-12-01T22:31:00Z,2026-12-12T22:26:00Z \
+  --observed-at 2026-11-26T04:45:00Z --source owner-screenshot --json
+```
+
+Use the actual observation time for a saved screenshot; omit `--observed-at`
+only for a current observation. Use one UTC expiry per grant and omit
+`--expires` for an explicitly observed empty bank. The command defaults to full
+resets; `--kind 5h` or `--kind weekly` declares a bank of that kind. It
+uses the same private, atomic evidence writer as the scheduled collector.
+
+If your App Server does not report a complete bank, configure the
+`codex-personal-resets` desktop target with
+the exact quota-only ChatGPT Settings → Usage window and unique
+`Usage limit resets` heading. The collector needs a single `Available` count
+and matching `Full reset expires`, `5-hour reset expires` or
+`Weekly reset expires` lines with UTC timestamps or unambiguous English
+month/day, time and EST/EDT. If it cannot read a complete bank, it retries
+without overwriting an existing observation or inferring zero.
+
+Evidence is stored as `readings["codex-personal-resets"]` in the private
+`resource-evidence.v1` file.
+For example, a ChatGPT Settings → Usage observation at 23:45 ET on
+November 25 displayed 55% weekly quota left and two full resets (separate
+from the 0 reloadable credits). The reset evidence for that example is:
+
+```json
+{
+  "observed_at": "2026-11-26T04:45:00Z",
+  "count": 2,
+  "grants": [
+    {"kind":"full","count":1,"expires_at":"2026-12-01T22:31:00Z","source":"chatgpt-settings-usage"},
+    {"kind":"full","count":1,"expires_at":"2026-12-12T22:26:00Z","source":"chatgpt-settings-usage"}
+  ]
+}
+```
+
+A grant kind is `full`, `5h` or `weekly`. Do not reuse example values
+or refresh a timestamp without a new observation. Old evidence is unknown,
+not zero. `phm usage resource-live --json` reports the bank and at most
+one `use-reset-now` proposal. It requires a fresh ready count for the
+personal Codex lane, at least 90% used, and measured burn in that same
+window indicating the grant will expire before projected exhaustion, which
+must itself precede the natural reset. It never issues a provider reset,
+and the assistant setting does not replace the required explicit request.
+The Fleet resource bar shows fresh advisor targets, allowance waste estimates at
+their deadlines and the reset proposal from `phm resources plan`. These are
+read-only; the reset chip does not spend a grant.
+The live plan uses eligible ready rows for demand. If the eligible queue cannot
+be read, admission is closed, or a lane is absent from the eligible queue view,
+its demand stays unknown and cannot justify extra slots or a reset proposal.
+A readable eligible lane with no matching rows reports zero queued jobs.
+When the resource planner has an eligibility scan, it uses that scan for
+lane demand and the personal Codex reset proposal. A scanned lane with no
+eligible jobs has zero demand. A lane absent from the scan has unknown demand
+and supplies no scale-up or reset recommendation from raw dispatcher counts.
+
+### Custom resources
+
+Add or remove entries in `$ASHLR_HOME/custom-resources.json` (default
+`~/.ashlr/custom-resources.json`, up to 32 entries). For example:
+
+```json
+{
+  "schema": "custom-resources.v1",
+  "resources": [{
+    "id": "studio",
+    "name": "Studio agents",
+    "provider": "Example AI",
+    "kind": "subscription",
+    "unit": "points",
+    "limit": 100,
+    "window_hours": 5,
+    "source": "cli-status"
+  }]
+}
+```
+
+Kinds are `subscription`, `promo-credit`, `metered`, `local`, and `bot`.
+Provider names resolve to a bundled logo when known or a monogram otherwise.
+Supported units are `percent`, `acu`, `usd`, `points`, and `models`.
+Optional `limit`, `window_hours`, `reset_at`, and `expires_at` describe
+the allowance; window length alone never implies a reset timestamp.
+
+An operator-controlled adapter runs the official API or CLI and writes an
+observation, or an agent check supplies one when no official source exists.
+Choose `official-endpoint`, `cli-status`, or `agent-check` as the source.
+Using the example registry, add this entry to the existing evidence readings:
+
+```json
+{
+  "custom:studio": {
+    "source": "cli-status",
+    "used": 21,
+    "limit": 100,
+    "observed_at": "2026-11-25T15:15:00.000Z",
+    "reset_at": "2026-11-25T20:00:00.000Z"
+  }
+}
+```
+
+Use current timestamps and include `expires_at` on promotional credit if
+not set in the registry. Missing or rejected observations keep usage unknown.
+Run `phm usage resource-live --force` to refresh the sidecar without waiting
+for the normal poll. The registry is read-only to Phantom: it does not
+execute command strings, fetch configured URLs, or store adapter credentials.
+Registered resources appear in both Resources views and the burn-down plan.
+Metered entries are held unless marked `metered_opt_in: true`, and still rank
+as reserve when opted in. Registration alone does not enroll a dispatch
+executor or authorize purchases.
+
 ## Account and worker capacity
 
 Pool membership has no fixed account or worker count ceiling. All enrolled
@@ -2701,10 +2961,38 @@ Provider rules and models can change.
   not a blanket determination that every multi-account deployment is permitted.
   [Claude authentication](https://code.claude.com/docs/en/authentication#credential-management),
   [credential-use requirements](https://code.claude.com/docs/en/legal-and-compliance#authentication-and-credential-use).
-- The proposed separate monthly Agent SDK credit change was paused. The current
-  notice says native print/SDK usage still draws from subscription limits. Do not
-  implement the superseded table below that notice as a new resource balance.
-  [Claude SDK plan notice](https://support.claude.com/en/articles/15036540-use-the-claude-agent-sdk-with-your-claude-plan).
+- Claude Platform monthly API credits are a shared, separate billing pool for
+  the linked Console organization. Anthropic lists Messages, Message Batches,
+  Playground, Managed Agents and the Agent SDK as eligible. Agent SDK and
+  `claude -p` use the API credit only when run with a key from the linked
+  organization; plan sign-in still uses subscription quota. Interactive Claude
+  Code, IDE/desktop and GitHub Action sessions are not API-credit lanes.
+  [Monthly credit coverage](https://support.claude.com/en/articles/17154008-monthly-api-credits-for-max-ultra-and-team-plans),
+  [SDK authentication and billing](https://support.claude.com/en/articles/15036540-use-the-claude-agent-sdk-with-your-claude-plan).
+- Provider eligibility does not enable an execution path. The first-party
+  Messages path is evidence-gated and is not proof of a live grant or a
+  commissioned worker. Keep each of the following behind that same
+  organization/credential binding and promotion-only budget boundary:
+  - **Messages:** bounded synchronous calls for time-sensitive classification
+    and review. Reserve a worst-case amount before sending a request.
+  - **Message Batches:** a candidate for non-blocking evals and backlog
+    classification. Reserve across the entire batch, reconcile per-item
+    outcomes, and do not immediately replay a submission with an unknown
+    acknowledgement.
+    [Batch processing](https://platform.claude.com/docs/en/build-with-claude/batch-processing).
+  - **Agent SDK:** a candidate tool-capable worker. Verify that it is using the
+    linked organization key, not the native subscription session, and cap its
+    permitted tools and turns.
+  - **Managed Agents:** a candidate hosted worker, with a bounded session and a
+    verified session/usage receipt. Account for runtime and billable tools in
+    addition to tokens.
+    [Managed Agents pricing](https://platform.claude.com/docs/en/about-claude/pricing#claude-managed-agents-pricing).
+  - **Playground:** a human-facing prototyping surface, not an autonomous fleet
+    worker. Bring validated prompts or eval cases back through reviewed repo
+    artifacts, not browser automation.
+  No surface should silently spend purchased credit or enable automatic reload
+  when the promotional grant is exhausted. See
+  [credit evidence and admission](RESOURCE-EVIDENCE.md#claude-api-promotional-grants).
 - On Max, Fable 5/5.1 can use up to 50% of the **same** weekly allowance, not an
   additional allowance. Continued Fable use after that limit can involve paid
   credits. Phantom neither enables such credits nor guarantees the owner has disabled

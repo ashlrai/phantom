@@ -125,9 +125,33 @@ it is labelled as an independent local host, without guessing a primary/Muse ali
 Worker beats now include optional `--host-stats <JSON>`: a closed numeric schema
 of sample time, uptime, CPU counters, load averages, RAM and free disk. Older nodes
 stay visible with unknown host metrics. These observations never influence admission.
-The local host uses Node OS counters and statfs, with no shell or network probes.
-RAM used here means physical total minus OS free, rather than working-set attribution.
+The local host uses Node OS counters, statfs and one bounded memory probe
+(`memory_pressure -Q` on macOS, `/proc/meminfo` on Linux); there are no network
+probes. RAM used here means physical total minus memory the OS reports as available
+to new work — the macOS reclaimable-inclusive free percentage or Linux MemAvailable,
+falling back to OS free pages when the probe is unreadable — rather than
+working-set attribution.
 Pressure and memguard state are available only from a fresh existing machine sample.
+
+Quota verdicts, admission fields and the 24-hour publish count require a readable
+dispatcher tick at or before report time and at most 60 seconds old. For other
+ticks these fields are `null`. `dispatcherAt` keeps the readable observation time,
+and lane hard caps show the last reported configuration. When an embedded admission
+record supplies `ts`, it must match `last_tick`. Older records without `ts` use the
+enclosing tick for freshness and leave `admission.observedAt` unknown.
+
+Node pool capacity. Each node also carries its advertised `caps` (null when none were
+reported). The payload adds `hosts` and `pool`, a rollup from `src/core/fleet/compute-hosts.ts`
+that groups workers per physical Mac (mbp-w1 + mbp-w2) and sums advertised slots of
+live (ready) workers per host and fleet-wide next to the slots the host's RAM alone would
+allow, so oversubscription is visible. Node records carry no hostname, so grouping uses
+evidence two Macs cannot share: identical RAM total, identical core count and a boot time
+(sample time minus uptime) within 10 seconds. Nodes with no host-stats are not placed on
+any host; they are counted as `unplacedNodes`. A sum with any live worker's slots
+unreported is `null` (rendered unknown), never zero. A live worker advertising zero slots
+is shown as held; the held reason (memory-pressure, disk-pressure, ...) is not stored in
+the node record, so the view says "reason not recorded" instead of guessing. Both fields are
+optional: older servers omit them and the map says the rollup is unavailable.
 
 Per-core sparklines retain up to 32 observations in the view. The first sample,
 reboots, reordered counters and gaps over 90 seconds cannot establish utilization.

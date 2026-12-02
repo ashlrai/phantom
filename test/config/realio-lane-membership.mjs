@@ -43,11 +43,48 @@ export const REAL_IO_LANE_TIMEOUT_MS = 60_000;
  * lane by default instead of silently rejoining the flaky pile.
  */
 export const REAL_IO_TEST_FILES = [
+  'test/claim-notice-return-burst-490s.test.ts', // 55 real claim acquisitions/returns, durable ledger writes and restart replay.
+  'test/update-release-directory.test.ts', // Extracts real archives and smoke-tests a candidate executable.
+  'test/channel-health-ingress-failure-322s.test.ts', // Spawns real ingress health probes.
+  'test/comms-confirm-http-original-264s.test.ts', // Runs confirmation transport child processes.
+  'test/email-outbox-crash-batch-103.test.ts', // Restarts real outbox processes after crashes.
+  'test/fleet-channel-health-proof-320s.test.ts', // Spawns real channel health proof processes.
+  'test/gmail-archive-plan-concurrent-104.test.ts', // Exercises concurrent archive planner subprocesses.
+  'test/handoff-api-response-contract-10ssl2.test.ts', // Binds a real local handoff API server.
+  'test/imessage-teammate-dispatch.test.ts', // Runs real teammate dispatch child processes.
+  'test/recut-desk-s0-c205.test.ts', // Binds a real loopback API server.
+  'test/recut-n1r4200s92.test.ts', // Runs real recut child processes.
+  'test/recut-top-a59.test.ts', // Binds a real loopback API server.
+  'test/recut-check.test.ts', // Builds a real git repo to prove refContained sees applied hunks.
+  'test/repo-tracked-artifacts.test.ts', // Inspects tracked artifacts through real Git subprocesses.
+  'test/ui-settings-recut-c196.test.ts', // Binds a real settings API server.
+  'test/ui-settings-recut-c206.test.ts', // Binds a real settings API server.
+  'test/ui-settings.test.ts', // Binds a real settings API server.
+  'test/web-ui-redfix-5262.test.ts', // Binds a real web API server.
+  'test/work-trace-restart-proof-319s.test.ts', // Restarts real work trace child processes.
+  'test/auto-tag-gate-split.test.ts', // Executes the auto-tag workflow step in real Bash children.
+  'test/channel-health-slack-binding-338.test.ts', // Spawns real Slack process fixtures and reads private durable stores.
+  'test/lane-placement-recut509.test.ts', // Runs Python lane-placement and process-snapshot regression suites.
+  'test/first-verified-change-sample.test.ts', // Spawns node --test and the sample's evidence check in temp copies.
+  'test/fleet-profile.test.ts', // Runs Python against fake package and login binaries.
+  'test/m30.ci.test.ts', // Runs real Bash workflow checks and native tsgo compiler children.
+  'test/mcp/fleet-job-current-snapshot-04-sqc1.test.ts', // Creates real Git history for MCP snapshot replay reads.
+  'test/no-stray-source-artifacts-373.test.ts', // Runs git ls-files to inspect tracked source artifacts.
+  'test/recut-scripts-c497.test.ts', // Runs the desktop performance script in a real Node child.
+  'test/release-notes.test.ts', // Creates real Git merge history and invokes the release CLI through tsx.
+  'test/release-status.test.ts', // Creates real Git tags and remote refs for release status reads.
+  'test/release-git-backlog.test.ts', // Creates temporary Git tags, remote refs and shallow clones for the leader brief fallback.
+  'test/verify-changed-master-overlay.test.ts', // Creates real Git branches and materializes master overlay fixtures.
+  'test/acp-seat-client.test.ts', // Real hermetic ACP stdio fixture subprocesses.
+  'test/agents-app-adapters.test.ts', // Real fake-CLI shell subprocesses and session-record files.
+  'test/pr-resolve-conflicts.test.ts', // Creates real git histories/worktrees and imports verified supersede bundles.
+  'test/fleet-republish.test.ts', // publish-log filesystem fixtures
   'test/orchestration-e2e.test.ts', // Real queue/bus ledgers, disposable Git and checker subprocesses through proof and learning.
   'test/route-explain.test.ts', // Runs the Python controller against TypeScript eval-report fixtures and reads persisted receipts.
   'test/owner-assist.test.ts', // private state, real runtime fixture and queue integration
   'test/fleet-proof-envelope.test.ts', // Real Git trees, artifact files and the publisher capture CLI hook.
   'test/agentnet-peer-bus.test.ts', // Real private ledgers and OS lock/ACL probes across 8 hops; measured 21s under fleet load.
+  'test/agent-mesh.test.ts', // Real private identity/bus ledgers and OS storage checks.
   'test/fleet-orchestrate.test.ts', // Real roster, authenticated peer and owner-thread ledgers across repeated cycles.
   'test/queue.test.ts', // Real Python dispatcher ticks in disposable homes for the shared work market.
   'test/delegation-scope-prompts.test.ts', // real Python and shell prompt builders plus isolated restock fixture subprocesses
@@ -62,6 +99,7 @@ export const REAL_IO_TEST_FILES = [
   'test/fleet-coordination.test.ts', // Spawns tsx children that contend for the coordination lock.
   'test/coordination-return-durable-retry-378s.test.ts', // Spawns a tsx child racing a concurrent owner return on the coordination lock.
   'test/release-articles.test.ts', // Real temporary Git repositories driven through git children.
+  'test/release-status.test.ts', // Local publication fixtures use real Git repositories and child processes.
   'test/real-home-child.test.ts', // Spawns a Node child to prove the test preload keeps KILL and enrollment inside HOME.
   'test/release-train.test.ts', // Spawns node --experimental-strip-types against the release-train guard.
   'test/main-blame.test.ts', // Spawns git bisect children against a real temporary repository.
@@ -495,6 +533,7 @@ export const REAL_IO_TEST_FILES = [
   'test/universe-controller-not-started-integration.test.ts', // post-intent cancellation, verified no-call settlement and restart without replay
   'test/universe-campaign-owned.test.ts', // exact private execution leases and campaign admission authority
   'test/universe-integration-evaluate.test.ts', // real private candidate artifacts with injected evaluation and ledger faults
+  'test/universe-sealed-integration-scenario.test.ts', // real Git composition, acceptance receipts, and local publication
   'test/universe-delivery-review.test.ts', // independent Git provenance and historical receipt review
   'test/universe-graph-reader.test.ts', // targeted real Git/private-ledger graph observation
   'test/local-pack-universe-smoke.test.ts', // installed SDK/CLI contract with real Git fixtures
@@ -513,6 +552,7 @@ export const REAL_IO_TEST_FILES = [
   'test/universe-resource-quota-integration.test.ts', // inert native metadata capture before confined Universe generation
   'test/universe-capacity-wait-integration.test.ts', // parallel inert campaigns sharing collector and worker capacity
   'test/universe-local-refresh-integration.test.ts', // inert inventory and local-chat campaign lifecycle
+  'test/swarm-pilot-mac.test.ts', // disposable Git seed and real fixed shell oracles without provider contact
   'test/universe-campaign-readiness.test.ts', // immutable private campaign and evaluator readback
   'test/universe-supervision-integration.test.ts', // confined multi-campaign supervision and owned cleanup
   'test/universe-campaign-supervisor-restart.test.ts', // real campaign ledgers, admission and leases across foreground reinvocations
@@ -544,6 +584,7 @@ export const REAL_IO_TEST_FILES = [
   'test/improve-promote-redteam.test.ts', // measures a metric in a real temp git repo with a tracked hooks dir, and diffs real commits
   'test/improve-outcomes.test.ts', // measures a metric at two commits of a real temp git repo through real git worktrees and node
   'test/improve-observe.test.ts', // finds a revert in the log of a real temp git repo
+  'test/improve-measure-sync.test.ts', // real temp git checkouts and a real safe-git fetch/merge-base for the measurement pass
   'test/h2.swarm-resume.test.ts', // real swarm resume fixture (hermetic H-suite) — 4.1s slowest test in the quiet baseline
   'test/m233.partial-diff-on-timeout.test.ts', // real diff/timeout subprocess interaction — 3.3s slowest test in the quiet baseline
   'test/m482.release-artifact-contract.test.ts', // real npm pack/install release artifact contract (68.1s single test — keeps its own 180s override below) — 68.1s slowest test in the quiet baseline
@@ -621,7 +662,6 @@ export const REAL_IO_TEST_FILES = [
   'test/m46.fleet.test.ts', // real subprocess/fs work (marker-detected or measured) — 3.2s slowest test in the quiet baseline
   'test/h5.leak-containment.test.ts', // real subprocess/fs work (marker-detected or measured) — 30.6s slowest test in the quiet baseline
   'test/m518.goal-timestamp-repair-faults.test.ts', // real subprocess/fs work (marker-detected or measured) — 3.5s slowest test in the quiet baseline
-  'test/m522.production-promotion-admission.test.ts', // spawns a real Node child to validate immutable promotion admission
   'test/m523.github-stable-release-finalization.test.ts', // executes the privileged Bash/jq effect with file-backed fake transports
 
   // --- special cases: fast on a quiet machine but genuinely real I/O, so still contention-prone ---
@@ -714,6 +754,8 @@ export const REAL_IO_TEST_FILES = [
   'test/verse-agents-api-316.test.ts', // 3.16: real git worktree per agent behind /api/verse/agents (temp HOME + temp repo)
   'test/verse-retro-sweep-close-315.test.ts', // 3.15: real loopback startServer bind; close() stops the retro sweep schedule
   'test/devin-api-315.test.ts', // 3.15: real loopback http server bind for the /api/verse/devin routes
+  'test/devin-land.test.ts', // real git repos, bundles, worktrees and a stub publish.sh subprocess
+  'test/devin-autoland.test.ts', // hermetic autoland journal and git bundle integration
   'test/automations-api-315.test.ts', // 3.15: real loopback http server bind for the /api/verse/automations routes
   'test/cloud-pr-actions.test.ts', // 3.13: real loopback http server bind for the Needs-you land/close/update-branch routes
   'test/devin-evidence-triage-315.test.ts', // 3.15: real loopback http server bind for the Devin previews / close-with-reason / timeline routes
@@ -801,6 +843,7 @@ export const REAL_IO_TEST_FILES = [
   'test/wiki-generate-315.test.ts', // real h1-fixture repos + a real commit per staleness case (repo wiki build/refresh)
   'test/wiki-ask-315.test.ts', // real h1-fixture repos, wiki + knowledge-index builds per case (repo wiki Ask)
   'test/wiki-api-315.test.ts', // binds a real loopback HTTP server over a real built wiki (Verse wiki routes)
+  'test/wiki-system-map.test.ts', // real git object reads, diffs and commit-pinned refreshes
   'test/verse-computer-api-315.test.ts', // 3.15: real loopback http server bind for the /api/verse/computer routes (desktop-control relay)
   'test/verse-browser-api-315.test.ts', // 3.15: real loopback http server bind for the /api/verse/browser routes (incl. the grant-authenticated MCP endpoint)
   'test/verse-agent-tools-api-315.test.ts', // 3.15 agent tools: real loopback http server bind for /api/verse/agent-tools (bearer MCP endpoint + stdio bridge relay)
@@ -833,7 +876,9 @@ export const REAL_IO_TEST_FILES = [
   'test/planner-cycle-single-01solc5.test.ts', // spawnSync runs a real node child for the single-cycle planner fixture
   'test/test-changed.test.ts', // real Git repositories and npm child processes for changed-test selection
   'test/verify-changed-dedupe.test.ts', // spawnSync node scripts/verify-changed.mjs and execFileSync git in real temp repos
+  'test/verify-changed-syntax-worker.test.ts', // spawnSync node scripts/verify-changed.mjs --syntax-worker and execFileSync git in real temp repos
   'test/fleet-guardian-head-manifest-01.test.ts', // execFileSync builds real git repo fixtures; the module execFiles real git reads
   'test/recut-n4r2000s79.test.ts', // execFileSync builds a real temp git repo for the recovered guardian-head module
   'test/leader-relay-process-preservation-10srt1.test.ts', // spawnSync runs the real `leader replies sync` CLI child
+  'test/node-ready-bridge.test.ts', // spawns python3 flock holders and contrib/mac/batch_sessions.py against real temp queue dirs
 ];

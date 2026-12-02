@@ -7,7 +7,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -16,8 +16,9 @@ import {
 import { markTeammateTextsAnswered, recordTeammateText, senderIdFor } from '../src/core/comms/imessage-teammate-inbox.js';
 import { acquireLocalStoreLockWithOutcome, releaseLocalStoreLock } from '../src/core/fleet/local-store-lock.js';
 import { listBusInboxAfter } from '../src/core/fleet/bus-inbox.js';
-import { validateBusEnvelope } from '../src/core/fleet/bus-envelope.js';
+import { validateBusEnvelope, type BusEnvelope } from '../src/core/fleet/bus-envelope.js';
 import { busBodySchema } from '../src/core/agents/bus-v2-schema.js';
+import { registerAgentIdentity } from '../src/core/agents/bus-identity.js';
 
 const HANDLE = '+15550000002';
 const SENDER = senderIdFor(HANDLE);
@@ -27,7 +28,7 @@ let runsDir = '';
 let busRoot = '';
 const dir = () => join(runsDir, 'imessage');
 const busMessages = () => {
-  const page = listBusInboxAfter(0, 100, { root: busRoot });
+  const page = listBusInboxAfter(0, 100, { root: busRoot, now: () => NOW.getTime() });
   return page.status === 'ok' ? page.messages : [];
 };
 const seed = (rowid: number, text: string, at = NOW) =>
@@ -82,6 +83,51 @@ describe('teammateFindingEnvelope', () => {
 });
 
 describe('bridgeTeammateFindings', () => {
+  it('routes declared teammates to owners and leaves unknown senders on findings', () => {
+    registerAgentIdentity({ handle: 'imsg-dot', displayName: 'Dot', aliases: ['dot'] }, { root: busRoot });
+    registerAgentIdentity({ handle: 'imsg-instinct', displayName: 'Instinct', aliases: ['instinct'] }, { root: busRoot });
+    registerAgentIdentity({ handle: 'masbot' }, { root: busRoot });
+    registerAgentIdentity({ handle: 'eo' }, { root: busRoot });
+    const instinct = '+15550000003';
+    const unknown = '+15550000004';
+    seed(11, 'dot reply');
+    recordTeammateText({ rowid: 12, handle: instinct, text: 'instinct reply' }, runsDir, NOW);
+    recordTeammateText({ rowid: 13, handle: unknown, text: 'unknown finding' }, runsDir, NOW);
+    const declarations = [{ name: 'Dot', handle: HANDLE }, { name: 'Instinct', handle: instinct, owner: 'eo' }];
+    expect(bridge({ teammateDeclarations: declarations })).toMatchObject({ pending: 0, lastRowid: 13 });
+    expect(busMessages().map(m => [m.envelope.id, m.envelope.to]).sort()).toEqual([
+      ['imessage-teammate-11', 'teammate.findings'],
+      ['imessage-teammate-11-agent-masbot', 'agent:masbot'],
+      ['imessage-teammate-12', 'teammate.findings'],
+      ['imessage-teammate-12-agent-eo', 'agent:eo'],
+      ['imessage-teammate-13', 'teammate.findings'],
+    ]);
+  });
+
+  it('prioritizes recent teammate messages while older findings remain pending', () => {
+    registerAgentIdentity({ handle: 'imsg-dot', displayName: 'Dot', aliases: ['dot'] }, { root: busRoot });
+    registerAgentIdentity({ handle: 'masbot' }, { root: busRoot });
+    seed(1, 'old finding', new Date(NOW.getTime() - 2 * 86400_000));
+    seed(2, 'recent reply');
+    const seen: string[] = [];
+    const append = (env: BusEnvelope, opts: { reservedHeadroom?: boolean }) => {
+      seen.push(`${env.id}:${String(opts.reservedHeadroom)}`);
+      return opts.reservedHeadroom ? { status: 'posted' as const, id: env.id, cursor: 1 } : { status: 'full' as const };
+    };
+    const report = bridge({ maxBatch: 1, teammateDeclarations: [{ name: 'Dot', handle: HANDLE }], append });
+    expect(report).toMatchObject({ state: 'pending', pending: 2, lastRowid: 0, priorityPosted: 2 });
+    expect(seen).toContain('imessage-teammate-2:true');
+    expect(seen).toContain('imessage-teammate-2-agent-masbot:true');
+  });
+
+  it('uses the operator address for Instinct without a declared owner and skips expired rows', () => {
+    registerAgentIdentity({ handle: 'imsg-instinct', displayName: 'Instinct' }, { root: busRoot });
+    recordTeammateText({ rowid: 1, handle: HANDLE, text: 'old' }, runsDir, new Date(NOW.getTime() - 8 * 86400_000));
+    recordTeammateText({ rowid: 2, handle: HANDLE, text: 'new' }, runsDir, NOW);
+    expect(bridge({ teammateDeclarations: [{ name: 'Instinct', handle: HANDLE }] })).toMatchObject({ refused: 1, lastRowid: 2 });
+    expect(busMessages().map(m => m.envelope.id).sort()).toEqual(['imessage-teammate-2', 'imessage-teammate-2-mason']);
+  });
+
   it('reports missing when no teammate inbox exists', () => {
     expect(bridge()).toMatchObject({ state: 'missing', examined: 0, posted: 0, lastRowid: 0 });
     expect(busMessages()).toHaveLength(0);
@@ -193,6 +239,32 @@ describe('bridgeTeammateFindings', () => {
     seed(12, 'finding two');
     expect(bridge()).toMatchObject({ state: 'degraded', posted: 2, lastRowid: 12 });
     expect(busMessages()).toHaveLength(2);
+  });
+
+  it('reports degraded when a tail-windowed read may have skipped rows past the watermark', () => {
+    // A windowed read leaves rows older than the 8 MiB cap unobserved: a row
+    // between the watermark and the oldest observed rowid could have aged out
+    // unseen — it can never become a candidate and the watermark passes it.
+    const texts = [5000, 5001].map(rowid => ({ at: NOW.toISOString(), rowid, senderId: SENDER, text: `finding ${rowid}`, ageMinutes: 0 }));
+    const readTexts = () => ({ sourceState: 'healthy' as const, texts, windowed: true as const });
+    expect(bridge({ readTexts })).toMatchObject({ state: 'degraded', posted: 2, lastRowid: 5001 });
+    expect(busMessages().map(m => m.envelope.id)).toEqual(['imessage-teammate-5000', 'imessage-teammate-5001']);
+    // Once the watermark reaches the observed floor every owed rowid is
+    // provably inside the window, so the same windowed read is healthy again.
+    expect(bridge({ readTexts })).toMatchObject({ state: 'healthy', examined: 0, posted: 0, lastRowid: 5001 });
+  });
+
+  it('keeps healthy on a windowed read when the watermark reaches the observed floor', () => {
+    mkdirSync(dir(), { recursive: true, mode: 0o700 });
+    writeFileSync(join(dir(), 'findings-bridge.json'), JSON.stringify({ v: 1, lastRowid: 4999, at: NOW.toISOString() }), { mode: 0o600 });
+    const texts = [{ at: NOW.toISOString(), rowid: 5000, senderId: SENDER, text: 'finding', ageMinutes: 0 }];
+    const readTexts = () => ({ sourceState: 'healthy' as const, texts, windowed: true as const });
+    expect(bridge({ readTexts })).toMatchObject({ state: 'healthy', posted: 1, lastRowid: 5000 });
+  });
+
+  it('reports degraded on a windowed read that observed no text rows', () => {
+    const readTexts = () => ({ sourceState: 'healthy' as const, texts: [], windowed: true as const });
+    expect(bridge({ readTexts })).toMatchObject({ state: 'degraded', examined: 0, posted: 0 });
   });
 
   it('reports busy when another pass holds the lock and never double-posts', () => {

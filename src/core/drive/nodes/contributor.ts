@@ -1,0 +1,184 @@
+import { isVersionCap } from './phm-version.js';
+import { nodeCanAcceptWork, openJobsForNode } from './router.js';
+import type { NodeAuth, NodeCapacitySample, NodesState } from './state.js';
+
+/**
+ * Contributor fleet surface (docs/strategy/RECURSIVE-SELF-IMPROVEMENT-AND-OPEN-FLEET-2026-11.md,
+ * "Open contributor fleet: public work, local custody").
+ *
+ * Planning only: no public broker, enrollment service or shared queue exists
+ * yet, so every verb answers executable:false — `join` cannot enroll, `status`
+ * reports enrolled:false and `leave` has nothing to revoke. The plan names the
+ * enrollment contract the broker will enforce and the contribution paths that
+ * work today, so an outside machine's agent gets a truthful answer instead of
+ * "unknown command". Pure: no I/O, no credentials, no network, nothing throws.
+ */
+
+/** Repo-relative spec the plan points at; kept as a path so docs moves stay visible. */
+export const CONTRIBUTOR_SPEC = 'docs/strategy/RECURSIVE-SELF-IMPROVEMENT-AND-OPEN-FLEET-2026-11.md';
+
+export const CONTRIBUTOR_VERBS = ['join', 'status', 'leave'] as const;
+export type ContributorVerb = (typeof CONTRIBUTOR_VERBS)[number];
+
+export interface ContributorTier {
+  name: 'guest' | 'verified-community' | 'enrolled-team';
+  contribution: string;
+  boundary: string;
+}
+
+export interface ContributorPath {
+  path: string;
+  does: string;
+}
+
+export interface ContributorPlan {
+  schemaVersion: 1;
+  dryRun: true;
+  executable: false;
+  broker: {
+    status: 'not-deployed';
+    spec: string;
+    enrollment: string;
+    transport: string;
+    receipt: string;
+  };
+  dataBoundary: string;
+  custody: string;
+  tiers: ContributorTier[];
+  verbs: Record<ContributorVerb, string>;
+  today: ContributorPath[];
+  steps: string[];
+}
+
+/** The enrollment contract and boundaries, verbatim in spirit from the spec. */
+export function contributorPlan(): ContributorPlan {
+  return {
+    schemaVersion: 1,
+    dryRun: true,
+    executable: false,
+    broker: {
+      status: 'not-deployed',
+      spec: CONTRIBUTOR_SPEC,
+      enrollment: 'A short-lived, revocable grant bound to a contributor principal, node key, owner scope, capabilities, job limit and maximum data class. The server derives eligibility from grants; a worker never supplies its own owner or capability strings.',
+      transport: 'Workers make outbound authenticated connections only; the private node store and trusted SSH endpoints are never exposed to the public path.',
+      receipt: 'fleet.contribution.v1: a signed receipt after trusted acceptance, once per job and fence — offered capacity is reported separately from verified work.',
+    },
+    dataBoundary: 'Public-only jobs: the whole job — prompt, commit, dependencies, artifact destinations, cache and provider eligibility — is classified, and unclassified work fails closed on the public path. No private repositories, credentials, merge ability or protected held-out corpus reaches a community node.',
+    custody: 'Contributors bring their own compute: a local model, permitted subscription capacity or their own metered credits, with explicit limits, pause/leave and a quota circuit breaker. Provider sign-in stays on the contributor\'s own machine; jobs carry secret NAMES, never values, and community nodes get no merge credential.',
+    tiers: [
+      { name: 'guest', contribution: 'Local smoke job or bounded public fixture/replay.',
+        boundary: 'Synthetic or explicitly public data only; no publication or privileged judging.' },
+      { name: 'verified-community', contribution: 'Public builds, benchmarks and candidate patches after reproducible accepted work.',
+        boundary: 'Explicitly public only, still untrusted output; no private repos, shared shells, deploy keys, merge ability or protected held-out corpus.' },
+      { name: 'enrolled-team', contribution: 'Separately enrolled team work and independent verification.',
+        boundary: "Only that owner's permitted data classes; confidential and restricted stay on authorized owner infrastructure, never the public broker." },
+    ],
+    verbs: {
+      join: 'Enroll this machine\'s node key into a public-only scope. Not deployed: exits 1 today.',
+      status: 'Show this principal\'s own scope, limits and liveness. Not deployed: reports enrolled:false.',
+      leave: 'Retire the local session and drop its leases. Not deployed: reports left:false.',
+    },
+    today: [
+      { path: 'examples/first-verified-change/README.md',
+        does: 'Zero-setup first change: Node 18+ and Git only — no Phantom install, account or API key; fix the pinned failing test in the sample with the coding agent already in use, then npm run verify writes the EVIDENCE.md the community Discord asks contributors to share.' },
+      { path: 'docs/CONTRIBUTE-WITH-AN-AGENT.md',
+        does: 'Contribute code and intelligence: fork, one focused branch, local checks once, pull request through Merge Gate; phm fleet supply --contributor lists the open starter work to pick from.' },
+      { path: 'docs/add-a-computer.md',
+        does: 'Run this machine as a node in a local owner scope it creates itself; single-host, no shared queue.' },
+      { path: 'docs/OMLX-SMALL-MACS.md',
+        does: 'Serve a measured local model on an Apple Silicon Mac as omlx lane caps the node advertises at join — compute with no provider sign-in or token.' },
+      { path: 'docs/NODES.md',
+        does: 'Multi-Mac compute pool for enrolled team machines over trusted SSH aliases; not open enrollment.' },
+    ],
+    steps: [
+      'Verify the published, version-pinned package and coordinator.',
+      'Enroll a node key into a public-only scope: phm node contributor join --json.',
+      'Choose local compute or an allowed provider with a hard local budget; sign in locally and never share auth.',
+      'Run one signed smoke fixture, then check liveness and the fleet.contribution.v1 verification receipt.',
+      'phm node contributor leave --json revokes the session; the output shows what stops and what receipt data remains.',
+    ],
+  };
+}
+
+/** The command that prints the full plan, including the paths that work today; every verb answer names it so no --json reply dead-ends on "not deployed". */
+export const CONTRIBUTOR_PLAN_COMMAND = 'phm node contributor --json';
+
+/** One node record this machine holds in the local standalone registry —
+ *  the compute it already contributes through the path that works today,
+ *  reported by `phm node contributor status` while the public broker is
+ *  absent. `sessionLive` is the store's own expiry verdict (an unexpired
+ *  session at the snapshot's observedAt), not a heartbeat-freshness claim;
+ *  `lanes` is the advertised caps minus the `phm-<version>` build marker —
+ *  the same projection `phm node status` reports. The admission fields carry
+ *  the rest of that status's honesty: `sessionLive` alone can overstate
+ *  readiness, so `routingLive` applies the router's own freshness rule and
+ *  `held`/`slots`/`auth` report the last measured capacity sample, the
+ *  advertised admission bound and the local-auth verdict a beat recorded. */
+export interface ContributorLocalNode {
+  nodeId: string;
+  owners: string[];
+  lanes: string[];
+  session: number;
+  sessionLive: boolean;
+  /** The router's own liveness verdict: an unexpired session whose heartbeat
+   *  meets the freshness rule `planRoutes` applies. A session kept alive only
+   *  by claim renewals (`renew --watch` re-arms `expiresAt` without touching
+   *  `heartbeatAt`) reads `sessionLive:true` here while `routingLive:false` —
+   *  the same live/routingLive split `phm node status` prints. */
+  routingLive: boolean;
+  /** Routable jobs in the node's owner scopes carrying no cap, auth or
+   *  decline fence — the same `open` count `phm node beat` and `pull` report.
+   *  Eligibility, not a slot reservation: routing and free capacity still
+   *  decide which job a pull takes, and the count does not depend on this
+   *  node's own liveness. */
+  openJobs: number;
+  /** The advertised admission bound (`--slots` at join or a beat's `--slots`);
+   *  absent when the node never reported one — legacy unbounded routing,
+   *  not a measured zero. */
+  slots?: number;
+  /** The last measured capacity hold ('memory-pressure', ...), null when the
+   *  last sample measured no hold. Present only when a beat reported a
+   *  capacity sample — absent means never measured, which stays unknown
+   *  rather than reading as an all-clear. */
+  held?: NodeCapacitySample['held'];
+  /** The local-auth verdict the last join profile or heartbeat reported;
+   *  absent when none did. `gh` work routes only while this reads 'ok'. */
+  auth?: NodeAuth;
+}
+
+/** Project a node-store snapshot to the contributor status rows: every record
+ *  the machine holds, live or expired, sorted by node id. Pure — the CLI's
+ *  store read supplies the state, so a caller that cannot read the registry
+ *  reports unknown rather than an empty list. */
+export function contributorLocalNodes(state: NodesState): ContributorLocalNode[] {
+  const now = state.observedAt;
+  return state.nodes.map(n => ({
+    nodeId: n.nodeId,
+    owners: [...(n.owners ?? [])],
+    lanes: (n.caps ?? []).filter(c => !isVersionCap(c)),
+    session: n.session,
+    sessionLive: n.expiresAt > now,
+    routingLive: nodeCanAcceptWork(n, now),
+    openJobs: openJobsForNode(state, n),
+    ...(n.slots === undefined ? {} : { slots: n.slots }),
+    ...(n.auth === undefined ? {} : { auth: n.auth }),
+    ...(n.capacity === undefined ? {} : { held: n.capacity.held }),
+  })).sort((a, b) => a.nodeId < b.nodeId ? -1 : a.nodeId > b.nodeId ? 1 : 0);
+}
+
+/** Per-verb answer while the broker is absent. `join` is the only mutating verb, so it is the only refusal. */
+export function contributorVerbAnswer(verb: ContributorVerb): Record<string, unknown> {
+  // `today` rides every verb answer, not only the plan command's own reply: a
+  // --json caller that tries `status` or `leave` first gets the same
+  // working-paths list `join`'s fix names in prose, without a second call to
+  // `phm node contributor --json` to reach the plan's `today`.
+  const today = contributorPlan().today;
+  switch (verb) {
+    case 'join':
+      return { verb, registered: false, broker: 'not-deployed', plan: CONTRIBUTOR_PLAN_COMMAND, today };
+    case 'status':
+      return { verb, enrolled: false, broker: 'not-deployed', plan: CONTRIBUTOR_PLAN_COMMAND, today };
+    case 'leave':
+      return { verb, left: false, reason: 'no-contributor-session', broker: 'not-deployed', plan: CONTRIBUTOR_PLAN_COMMAND, today };
+  }
+}

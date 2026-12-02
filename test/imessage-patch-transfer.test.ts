@@ -9,7 +9,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -58,7 +58,7 @@ const ingest = (messages: IntakeMsg[], now = NOW) =>
 const bridge = (options: Parameters<typeof bridgeTeammateFindings>[0] = {}) =>
   bridgeTeammateFindings({ runsDir, busRoot, now: () => NOW, ...options });
 const busEnvelopes = () => {
-  const page = listBusInboxAfter(0, 100, { root: busRoot });
+  const page = listBusInboxAfter(0, 100, { root: busRoot, now: () => NOW.getTime() });
   return page.status === 'ok' ? page.messages.map((m) => m.envelope) : [];
 };
 const receipt = (id: string): PatchReceipt =>
@@ -208,6 +208,23 @@ describe('recordPatchFrame', () => {
     }
     expect(frame(99, `PATCH-BEGIN open-x 1 ${SHA}`)).toMatchObject({ outcome: 'refused' });
   });
+
+  it('defers a begin when the open-transfer listing cannot be read', () => {
+    // A writable-but-unreadable open dir is the one listing failure that
+    // still lets writes land, so it is the case that proves the cap check
+    // fails closed; chmod cannot restrict root or Windows, so the case
+    // cannot be produced there and the test returns without asserting.
+    if (process.platform === 'win32' || (typeof process.getuid === 'function' && process.getuid() === 0)) return;
+    expect(frame(1, `PATCH-BEGIN seed-1 1 ${SHA}`)).toMatchObject({ outcome: 'consumed' });
+    const openPath = join(patches(), 'open');
+    chmodSync(openPath, 0o333);
+    try {
+      expect(frame(2, `PATCH-BEGIN cap-1 1 ${SHA}`)).toMatchObject({ handled: true, outcome: 'unavailable', id: 'cap-1' });
+      expect(existsSync(join(openPath, 'cap-1.json'))).toBe(false);
+    } finally { chmodSync(openPath, 0o700); }
+    // The deferred row was never marked handled: the same frame retries cleanly.
+    expect(frame(2, `PATCH-BEGIN cap-1 1 ${SHA}`)).toMatchObject({ outcome: 'consumed' });
+  });
 });
 
 describe('sweepPatchTransfers', () => {
@@ -230,12 +247,32 @@ describe('sweepPatchTransfers', () => {
     expect(sweepPatchTransfers({ runsDir, now: () => NOW })).toMatchObject({ state: 'healthy', expired: 1, open: 0 });
     expect(receipt('t-1')).toMatchObject({ outcome: 'rejected', reason: 'corrupt-state' });
   });
+
+  it('reports unavailable when the open-transfer listing cannot be read', () => {
+    recordPatchFrame(msg(1, `PATCH-BEGIN t-1 1 ${SHA}`), { runsDir, now: () => NOW });
+    // A non-directory where open/ belongs fails the listing on every platform.
+    rmSync(join(patches(), 'open'), { recursive: true });
+    writeFileSync(join(patches(), 'open'), 'not a directory');
+    expect(sweepPatchTransfers({ runsDir, now: () => NOW }))
+      .toMatchObject({ state: 'unavailable', examined: 0, expired: 0, open: 0 });
+  });
+
+  it('treats a missing open dir as a verified-empty listing', () => {
+    recordPatchFrame(msg(1, `PATCH-BEGIN t-2 1 ${SHA}`), { runsDir, now: () => NOW });
+    rmSync(join(patches(), 'open'), { recursive: true });
+    expect(sweepPatchTransfers({ runsDir, now: () => NOW }))
+      .toMatchObject({ state: 'healthy', examined: 0, expired: 0, open: 0 });
+  });
 });
 
 describe('ingestIMessages patch intake', () => {
   beforeEach(() => {
     mkdirSync(join(home, 'Library', 'Messages'), { recursive: true });
     writeFileSync(join(home, 'Library', 'Messages', 'chat.db'), '');
+    // The owner-inbox health probe alerts on a missing MASON-INBOX.md; these
+    // fixtures assume the writable inbox file a real install already has.
+    mkdirSync(join(runsDir, 'leader'), { recursive: true });
+    writeFileSync(join(runsDir, 'leader', 'MASON-INBOX.md'), '', { mode: 0o600 });
     writeCursor(10, runsDir, () => NOW);
   });
 
@@ -245,7 +282,7 @@ describe('ingestIMessages patch intake', () => {
       row(15, 'the gate is red on lane work'),
     ];
     const result = await ingest(rows);
-    expect(result).toMatchObject({ ok: true, state: 'ingested', scanned: 5, teammate: 5, cursor: 15 });
+    expect(result).toMatchObject({ ok: true, state: 'ingested', scanned: 5, teammate: 1, cursor: 15 });
     expect(readCursor(runsDir)).toBe(15);
 
     // Artifact verified and written; the rowids are spent.
@@ -254,7 +291,7 @@ describe('ingestIMessages patch intake', () => {
 
     // Frames are protocol traffic: the mirror skipped them (protocol count),
     // posted the finding row, and announced the verified artifact.
-    expect(result.findings).toMatchObject({ state: 'healthy', posted: 1, protocol: 4, announced: 1, lastRowid: 15 });
+    expect(result.findings).toMatchObject({ state: 'healthy', posted: 1, protocol: 0, announced: 1, lastRowid: 15 });
     const envelopes = busEnvelopes();
     expect(envelopes.map((e) => e.id)).toEqual(['imessage-teammate-15', 'imessage-patch-fix-9']);
     expect(envelopes[1]).toMatchObject({ to: TEAMMATE_FINDINGS_TOPIC, channel: 'imessage', channel_ref: 'imessage:patches:fix-9', body: { kind: 'note', thread: senderIdFor(TEAMMATE) } });
@@ -273,7 +310,7 @@ describe('ingestIMessages patch intake', () => {
     ];
     const result = await ingest(rows);
     expect(result.patches).toMatchObject({ frames: 3, completed: 0, rejected: 1 });
-    expect(result.findings).toMatchObject({ posted: 1, protocol: 3, announced: 0 });
+    expect(result.findings).toMatchObject({ posted: 1, protocol: 0, announced: 0 });
     expect(busEnvelopes().map((e) => e.id)).toEqual(['imessage-teammate-14']);
     expect(receipt('fail-1')).toMatchObject({ outcome: 'rejected', reason: 'hash-mismatch' });
   });

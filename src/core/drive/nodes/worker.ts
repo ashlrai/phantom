@@ -1,35 +1,99 @@
+import { validNodeTask } from './task.js';
 import { spawn, spawnSync } from 'node:child_process';
 import { lstatSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import { checkDriveExecutable } from '../script-bridge.js';
 import type { JobClaim } from './index.js';
 import { probeLocalModelCaps, type LocalLaneProbeDeps } from './local-model-caps.js';
 import { callPool, type PoolConfig } from './pool-host.js';
-import { isHostStats, validId } from './state.js';
-import { readNodeCapacity } from './capacity.js';
+import { NODE_HEARTBEAT_MS, isHostStats, validId } from './state.js';
+import { nodeRamSlots, readNodeCapacity, type NodeCapacity } from './capacity.js';
+import { nodeBeatCapacity } from './capacity-sample.js';
+import { hostSlots, type HostSlotLease } from './host-slots.js';
 import { localPhmVersion, versionCap } from './phm-version.js';
 import { lightRecipe, restockLight } from './light.js';
 import { probeLocalAuth } from './auth-probe.js';
+import { NODE_PROVIDERS, isNodeProvider, providerSessionEnv, resolveProviderBinary, type NodeProvider, type ProviderBinaries, type ProviderBinaryDeps } from './provider-binary.js';
+import { probeRunnerPacks } from './runner-packs.js';
 import type { JobView } from './index.js';
 import { sampleHostStats } from './capacity.js';
 
-/** Native sign-in checks plus the local oMLX lane plan. No auth-file reads, API tokens or output retention. */
-export function probeNodeLanes(run: typeof spawnSync = spawnSync, localDeps: LocalLaneProbeDeps = {}): string[] {
-  const providers = ([['codex', ['login', 'status']], ['claude', ['auth', 'status', '--json']]] as const)
-    .filter(([command, args]) => {
-      const result = run(command, [...args], { timeout: 5000, stdio: 'ignore',
-        env: { PATH: process.env['PATH'], HOME: homedir() } });
-      return !result.error && result.status === 0;
-    }).map(([command]) => command);
-  // Local model caps are planned, not probed: enabled config + RAM class + live headroom.
-  return [...providers, ...probeLocalModelCaps(localDeps)];
+/** The per-provider verdict the bare join's reply names: `ok` the CLI's own
+ * status command exited 0; `failed` it ran to a nonzero exit — a real signed-out
+ * verdict; `unknown` it could not be spawned, was killed or timed out — never a
+ * verdict; `absent` no allowlisted binary exists, so the check never ran. */
+export type ProviderSignIn = 'ok' | 'failed' | 'unknown' | 'absent';
+export interface ProviderProbe {
+  provider: NodeProvider;
+  /** The resolved absolute binary the check ran against; null when absent. */
+  binary: string | null;
+  signIn: ProviderSignIn;
 }
 
-/** Missing sentinels mean open; unreadable/unsafe control paths hold admission. */
+/** Exit-code-only sign-in state of each provider's one resolved absolute binary —
+ * the detailed form of probeProviderBinaries: same allowlist, same status
+ * commands, same timeout and env, but keeps every provider's verdict instead of
+ * dropping each non-ok lane. The join reply uses it to name a CLI that is
+ * installed but not signed in (the most common first-run gap) instead of letting
+ * "no sign-ins detected" read as "nothing installed". */
+export function probeProviderStates(run: typeof spawnSync = spawnSync, binaryDeps: ProviderBinaryDeps = {}): ProviderProbe[] {
+  const statusArgs: Record<NodeProvider, string[]> = { codex: ['login', 'status'], claude: ['auth', 'status', '--json'] };
+  return NODE_PROVIDERS.map(provider => {
+    const binary = resolveProviderBinary(provider, binaryDeps);
+    if (binary === null) return { provider, binary: null, signIn: 'absent' as const };
+    const result = run(binary, statusArgs[provider], { timeout: 5000, stdio: 'ignore', shell: false,
+      env: providerSessionEnv() });
+    const signIn: ProviderSignIn = result.error || result.status === null ? 'unknown'
+      : result.status === 0 ? 'ok' : 'failed';
+    return { provider, binary, signIn };
+  });
+}
+
+/** Exit-code-only sign-in check of each provider's one resolved absolute binary. No PATH lookup or auth-file reads. */
+export function probeProviderBinaries(run: typeof spawnSync = spawnSync, binaryDeps: ProviderBinaryDeps = {}): ProviderBinaries {
+  const found: ProviderBinaries = {};
+  for (const probe of probeProviderStates(run, binaryDeps)) {
+    if (probe.signIn === 'ok' && probe.binary !== null) found[probe.provider] = probe.binary;
+  }
+  return found;
+}
+
+/** Native sign-in checks plus the local oMLX lane plan. No auth-file reads, API tokens or output retention. */
+export function probeNodeLanes(run: typeof spawnSync = spawnSync, localDeps: LocalLaneProbeDeps = {}, binaryDeps: ProviderBinaryDeps = {}): string[] {
+  // Local model caps are planned, not probed: enabled config + RAM class + live headroom.
+  return [...Object.keys(probeProviderBinaries(run, binaryDeps)), ...probeLocalModelCaps(localDeps)];
+}
+
+/** Two consecutive error results for one pack decline that pack for the rest of the session. */
+export const PACK_FAILURE_LIMIT = 2;
+export type RunnerErrorReason = 'pack-error' | 'codex-error' | 'runner-exit-nonzero';
+
+/** Classifies a closed runner reply. Fenced runs stay `stopped`; error replies are never completions. */
+export function classifyRunnerReply(code: number | null, fenced: boolean, stdout: string):
+  { kind: 'ok'; resultRef: string } | { kind: 'error'; reason: RunnerErrorReason } | { kind: 'stopped' } {
+  if (fenced) return { kind: 'stopped' };
+  let reply: Record<string, unknown> | null = null;
+  try {
+    const parsed = JSON.parse(stdout) as unknown;
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) reply = parsed as Record<string, unknown>;
+  } catch { /* unstructured output is not a result */ }
+  if (reply && reply['packError'] !== undefined && reply['packError'] !== null && reply['packError'] !== false) return { kind: 'error', reason: 'pack-error' };
+  if (reply && reply['codex'] === 'error') return { kind: 'error', reason: 'codex-error' };
+  if (code !== 0) return { kind: 'error', reason: 'runner-exit-nonzero' };
+  return reply && validId(reply['resultRef']) ? { kind: 'ok', resultRef: reply['resultRef'] as string } : { kind: 'stopped' };
+}
+
+/** Missing sentinels mean open; unreadable/unsafe control paths hold admission.
+ * The runs root honors the fleet-wide ASHLR_RUNS_DIR override (absolute paths
+ * only) — the same resolution the pause reader, fleet switches and the node
+ * bridge's readiness check apply — so a relocated fleet's PAUSE/KILL still
+ * reaches this gate instead of only the default home's copies. */
 export function nodeStopped(): boolean {
+  const override = process.env['ASHLR_RUNS_DIR'];
+  const root = override !== undefined && isAbsolute(override) ? override : join(homedir(), '.ashlr-runs');
   for (const name of ['PAUSE', 'KILL']) {
-    try { lstatSync(join(homedir(), '.ashlr-runs', name)); return true; }
+    try { lstatSync(join(root, name)); return true; }
     catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') return true; }
   }
   return false;
@@ -47,9 +111,14 @@ export async function runNodeWorker(config: PoolConfig, runner: string, light = 
   const capacity = capacityNow();
   if (capacity.held) return { held: capacity.held, capacity };
   const auth = light ? probeLocalAuth() : undefined;
-  const lanes = light ? ['light', 'comms', ...(auth === 'ok' ? ['gh'] : [])] : probeNodeLanes();
+  const binaries: ProviderBinaries = light ? {} : probeProviderBinaries();
+  const lanes = light ? ['light', 'comms', ...(auth === 'ok' ? ['gh'] : [])] : [...Object.keys(binaries), ...probeLocalModelCaps()];
+  // Consecutive error results per pack in this session; a success resets the pack.
+  const packFailures = new Map<string, number>();
   if (!lanes.length) return { held: 'no-local-provider-login' };
-  const joined = callPool(config, 'join', ['--node', config.node, '--caps', [...lanes, versionCap(localPhmVersion())].filter(Boolean).join(','), '--slots', String(capacity.slots)]);
+  const runnerPacks = light ? [] : probeRunnerPacks(runner);
+  const capabilities = [...lanes, ...runnerPacks];
+  const joined = callPool(config, 'join', ['--node', config.node, '--caps', [...capabilities, versionCap(localPhmVersion())].filter(Boolean).join(','), '--slots', String(capacity.slots)]);
   const session = joined.result['session'];
   if (!Number.isSafeInteger(session)) return { held: 'node-already-live' };
   const identity = ['--node', config.node, '--session', String(session)];
@@ -61,25 +130,79 @@ export async function runNodeWorker(config: PoolConfig, runner: string, light = 
     } catch { return []; }
   };
   let active = 0;
+  const activeClaims = new Map<string, string>();
+  const syncReplica = () => {
+    void import('../../fleet/fleet-replica.js')
+      .then(({ syncFleetReplica }) => syncFleetReplica({ claims: [...activeClaims.values()] }))
+      .catch(() => undefined);
+  };
+  // Router slots include this session's active claims, not just the host's free slots.
+  // A lease this attempt already owns is counted in both terms, so it is subtracted once.
+  const routerSlots = (observed: NodeCapacity, owned = 0) => observed.held ? 0 : Math.min(capacity.slots, active + observed.slots - owned);
+  // The pool's capacity sample does not accept CPU or host-slot holds yet. Those beats omit the
+  // sample, so the router shows this host as unknown instead of refusing the whole heartbeat.
+  const capacityReport = (observed: NodeCapacity, slots: number) => {
+    const report = nodeBeatCapacity({ ...observed, slots });
+    return report.sample ? ['--capacity', JSON.stringify(report.sample)] : [];
+  };
   const usage = () => String(Math.min(1000, Math.round(active / capacity.slots * 1000)));
   const attempt = async (): Promise<Record<string, unknown>> => {
     const admission = capacityNow();
+    const advertised = routerSlots(admission);
+    callPool(config, 'beat', [...identity, ...telemetry(), ...capacityReport(admission, advertised), '--usage', usage(), '--slots', String(advertised), ...(auth ? ['--auth', auth] : [])]);
     if (admission.held) return { held: admission.held };
-    callPool(config, 'beat', [...identity, ...telemetry(), '--usage', usage(), '--slots', String(admission.slots), ...(auth ? ['--auth', auth] : [])]);
+    let hostLease: HostSlotLease | null;
+    try { hostLease = hostSlots().acquire(nodeRamSlots(admission.ramBytes)); }
+    catch { return { slots: 0, held: 'host-slots-unmeasured' }; }
+    if (!hostLease) return { slots: 0, held: 'host-slots-exhausted' };
+    try { return await runAttempt(hostLease); }
+    finally { hostLease.release(); }
+  };
+  const runAttempt = async (hostLease: HostSlotLease): Promise<Record<string, unknown>> => {
     const pulled = callPool(config, 'pull', identity);
     if (pulled.demoted || !pulled.result['pulled']) return { pulled: false };
     const claim = pulled.result['claim'] as JobClaim;
     const job = pulled.result['job'] as JobView;
-    if (!validId(job?.id) || !Array.isArray(job.requires) || !job.requires.some(c => lanes.includes(c)) ||
-        job.requires.some(c => !lanes.includes(c)) || job.secrets.length || (light && !lightRecipe(job)) || nodeStopped() || capacityNow().held) return { held: 'unsupported-job' };
+    const jobCapacity = () => readNodeCapacity(light, { ...(job.pack ? { pack: job.pack } : {}), lease: hostLease });
     const lease = [...identity, '--job', claim.jobId, '--token', String(claim.token), '--leader-token', String(claim.leaderToken)];
+    // A claim we will not run is handed back at once; stranding it until expiry shows the job
+    // as running while nothing executes. Only a permanent inability (`decline`) bars this session from
+    // the job; transient holds (capacity, stop, lease-lost) leave it retryable. Best effort: an older
+    // primary without `release` just expires.
+    const refuse = (held: string, decline: boolean, extra: Record<string, unknown> = {}): Record<string, unknown> => {
+      let released = false;
+      try { released = callPool(config, 'release', decline ? [...lease, '--decline'] : lease).result['released'] === true; } catch { /* expiry fences it */ }
+      return { held, ...extra, released };
+    };
+    if (job?.task !== undefined && (job.pack !== 'codex-file' || !validNodeTask(job.task))) return refuse('invalid-task', true);
+    if (!validId(job?.id) || !Array.isArray(job.requires) || !job.requires.some(c => lanes.includes(c)) ||
+        job.requires.some(c => !capabilities.includes(c)) || job.secrets.length || (light && !lightRecipe(job))) return refuse('unsupported-job', true);
+    // A non-empty `packs` reply is the runner's own authoritative list: a job
+    // pack it does not serve is a permanent inability, so decline now instead
+    // of spawning a runner that can only answer pack-error (two strikes before
+    // the session declines the pack). An empty probe stays ambiguous — an old
+    // runner or a failed probe may still serve it — so the runner itself
+    // remains the authority there.
+    if (typeof job.pack === 'string' && job.pack.length > 0 && runnerPacks.length > 0 &&
+        !runnerPacks.includes(`pack:${job.pack}`)) return refuse('unsupported-job', true);
+    // A stopping node cannot run anything right now, but another session or a restart can: retryable.
+    if (nodeStopped()) return refuse('unsupported-job', false);
+    const packCapacity = jobCapacity();
+    if (packCapacity.held) return refuse(packCapacity.held, false, { capacity: packCapacity });
     // Check immediately before spawn as well as throughout execution.
     const renewed = callPool(config, 'renew', lease);
-    if (!renewed.result['expiresAt'] || renewed.demoted || capacityNow().held) return { held: 'lease-lost' };
-    active++;
-    const resultRef = await new Promise<string | null>(resolve => {
+    if (!renewed.result['expiresAt'] || renewed.demoted || jobCapacity().held) return refuse('lease-lost', false);
+    const packKey = typeof job.pack === 'string' && job.pack ? job.pack : `job:${job.id}`;
+    if ((packFailures.get(packKey) ?? 0) >= PACK_FAILURE_LIMIT) return refuse('pack-declined', true, { reason: 'pack-declined' });
+    // Lane receipt: the exact absolute binary the probe signed in with, never a command.
+    const providerBinaries = Object.fromEntries(job.requires.filter(isNodeProvider)
+      .flatMap(provider => binaries[provider] ? [[provider, binaries[provider]]] : []));
+    const reply = await new Promise<ReturnType<typeof classifyRunnerReply>>(resolve => {
       const child = spawn(runner, ['run'], { shell: false, detached: true,
-        env: { PATH: process.env['PATH'], HOME: homedir() }, stdio: ['pipe', 'pipe', 'ignore'] });
+        env: providerSessionEnv(), stdio: ['pipe', 'pipe', 'ignore'] });
+      active++;
+      const lane = job.requires.find(cap => lanes.includes(cap));
+      if (lane) activeClaims.set(claim.jobId, lane);
       let fenced = false;
       const output: Buffer[] = [];
       let bytes = 0;
@@ -99,30 +222,45 @@ export async function runNodeWorker(config: PoolConfig, runner: string, light = 
       process.once('SIGTERM', stop);
       const timer = setInterval(() => {
         try {
-          if (nodeStopped() || capacityNow().held) return stop();
-          callPool(config, 'beat', [...identity, ...telemetry(), '--usage', usage(), '--slots', String(capacityNow().slots)]);
+          if (nodeStopped()) return stop();
+          const observed = jobCapacity();
+          if (observed.held) stop();
+          const slots = routerSlots(observed, 1);
+          callPool(config, 'beat', [...identity, ...telemetry(), ...capacityReport(observed, slots), '--usage', usage(), '--slots', String(slots)]);
+          if (observed.held) return;
           const current = callPool(config, 'renew', lease);
           if (current.demoted || !current.result['expiresAt']) stop();
         } catch { stop(); }
-      }, 3000);
+      }, NODE_HEARTBEAT_MS);
       const deadline = setTimeout(stop, 30 * 60_000);
       child.on('error', () => { fenced = true; });
       child.stdin.on('error', stop);
       child.on('close', code => {
         clearInterval(timer); clearTimeout(deadline);
         process.off('SIGINT', stop); process.off('SIGTERM', stop);
-        try {
-          const result = JSON.parse(Buffer.concat(output).toString('utf8')) as { resultRef?: unknown };
-          resolve(code === 0 && !fenced && validId(result.resultRef) ? result.resultRef : null);
-        } catch { resolve(null); }
+        resolve(classifyRunnerReply(code, fenced, Buffer.concat(output).toString('utf8')));
       });
-      child.stdin.end(JSON.stringify({ protocol: 'phm-node-worker/v1', job: pulled.result['job'], claim }));
+      try { child.stdin.end(JSON.stringify({ protocol: 'phm-node-worker/v1', job: pulled.result['job'], claim,
+        ...(Object.keys(providerBinaries).length ? { providerBinaries } : {}) })); }
+      catch { stop(); } // Retain the host slot until close even if writing stdin fails synchronously.
     });
     active--;
-    if (!resultRef) return { completed: false, held: 'runner-stopped' };
-    const completed = callPool(config, 'complete', [...lease, '--result', resultRef]);
+    activeClaims.delete(claim.jobId);
+    if (reply.kind === 'stopped') return { completed: false, held: 'runner-stopped' };
+    if (reply.kind === 'error') {
+      // An error result returns the job to pending; the second consecutive failure hands it to another node.
+      const failures = (packFailures.get(packKey) ?? 0) + 1;
+      packFailures.set(packKey, failures);
+      const decline = failures >= PACK_FAILURE_LIMIT;
+      return { jobId: claim.jobId, completed: false, ...refuse('runner-error', decline, { reason: reply.reason, pack: packKey, failures }), declined: decline };
+    }
+    packFailures.delete(packKey);
+    const completed = callPool(config, 'complete', [...lease, '--result', reply.resultRef]);
     return { jobId: claim.jobId, completed: completed.result['completed'] === true };
   };
+  syncReplica();
+  const replicaTimer = setInterval(syncReplica, 30_000);
+  replicaTimer.unref();
   try {
     // A short light batch may finish between restock ticks. Fill its isolated slice
     // after joining too, so recurring workers do not depend on that race.
@@ -132,10 +270,17 @@ export async function runNodeWorker(config: PoolConfig, runner: string, light = 
       return reply.result;
     }, true);
     // Keep one fenced node session until every slot settles; never leave while a sibling runs.
-    const settled = await Promise.allSettled(Array.from({ length: capacity.slots }, () => attempt()));
+    // A retryable runner error gets one more pull in this session, so a repeat failure can decline.
+    const slot = async (): Promise<Record<string, unknown>> => {
+      const first = await attempt();
+      if (first['held'] !== 'runner-error' || first['declined'] === true || first['released'] !== true) return first;
+      return { ...await attempt(), previous: first };
+    };
+    const settled = await Promise.allSettled(Array.from({ length: capacity.slots }, () => slot()));
     const attempts = settled.map(result => result.status === 'fulfilled' ? result.value : { held: 'attempt-unavailable' });
     return attempts.length === 1 ? attempts[0]! : { slots: capacity.slots, attempts };
   } finally {
+    clearInterval(replicaTimer);
     try { callPool(config, 'leave', identity); } catch { /* expiry fences uncertain sessions */ }
   }
 }

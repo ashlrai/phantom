@@ -19,6 +19,7 @@ beforeEach(async () => {
 afterEach(async () => {
   vi.useRealTimers();
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
   await rm(root, { recursive: true, force: true });
 });
 
@@ -88,6 +89,25 @@ it('reports a missing ready.tsv as an empty queue, exit 0', async () => {
   expect(log).toHaveBeenCalledWith('queue: missing (ready.tsv)');
 });
 
+it('answers --json with the report shape when ready.tsv is missing or unreadable', async () => {
+  const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+  const err = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  // Missing source: still exit 0, but the reply is the v1 report, not prose.
+  expect(await cmdFleetQueueShape(['--queue-dir', queueDir, '--json'])).toBe(0);
+  expect(JSON.parse(String(log.mock.calls.at(-1)![0]))).toEqual({
+    v: 1, sourceState: 'missing', totalReady: 0, openReady: 0, openRepos: [],
+    totalTarget: 0, lanes: [], overDeep: [],
+  });
+  // Unreadable source (ready.tsv is a directory): degraded report, exit 1.
+  await mkdir(join(queueDir, 'ready.tsv'));
+  log.mockClear();
+  expect(await cmdFleetQueueShape(['--queue-dir', queueDir, '--json'])).toBe(1);
+  expect(JSON.parse(String(log.mock.calls.at(-1)![0]))).toMatchObject({
+    v: 1, sourceState: 'degraded', totalReady: 0, openReady: 0, lanes: [], overDeep: [],
+  });
+  expect(err).toHaveBeenCalledWith('queue: unreadable (ready.tsv)');
+});
+
 it('keeps working when slots.json is absent or corrupt; basenames only', async () => {
   await writeFile(join(queueDir, 'ready.tsv'), ready('j-1', 'devin', 'example/side-repo'));
   const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
@@ -114,9 +134,81 @@ it('rejects bad arguments with exit 2 and answers --help', async () => {
     ['--queue-dir', 'relative/path'], ['--queue-dir'], ['--bogus'], ['--json', '--json'],
   ]) expect(await cmdFleetQueueShape(args)).toBe(2);
   expect(err).toHaveBeenCalled();
-  // No args reads the default ~/.ashlr-runs/queue (absent under the test home).
+  // No args reads the default queue under the runs root (absent here).
+  vi.stubEnv('ASHLR_RUNS_DIR', join(root, 'empty-runs'));
   expect(await cmdFleetQueueShape([])).toBe(0);
   expect(log).toHaveBeenCalledWith('queue: missing (ready.tsv)');
+});
+
+it('reads <ASHLR_RUNS_DIR>/queue by default; --queue-dir still wins', async () => {
+  const runsDir = join(root, 'runs');
+  const envQueue = join(runsDir, 'queue');
+  await mkdir(envQueue, { recursive: true });
+  await writeFile(join(envQueue, 'ready.tsv'), ready('j-1', 'devin', 'example/side-repo'));
+  await writeFile(join(envQueue, 'slots.json'), JSON.stringify({ devin: slot(2) }));
+  vi.stubEnv('ASHLR_RUNS_DIR', runsDir);
+  const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+  expect(await cmdFleetQueueShape([])).toBe(0);
+  const out = log.mock.calls.map(call => String(call[0]));
+  expect(out).toContain('devin  ready 1 / target 2 (0.5x)  top: example/side-repo 100%');
+  // An explicit --queue-dir overrides the env default.
+  expect(await cmdFleetQueueShape(['--queue-dir', queueDir])).toBe(0);
+  expect(log).toHaveBeenCalledWith('queue: missing (ready.tsv)');
+  // A relative ASHLR_RUNS_DIR is not honored; the default runs root applies.
+  vi.stubEnv('ASHLR_RUNS_DIR', 'relative/runs');
+  log.mockClear();
+  expect(await cmdFleetQueueShape([])).toBe(0);
+  expect(log).toHaveBeenCalledWith('queue: missing (ready.tsv)');
+});
+
+it('counts lane-open ready rows as open supply, never a lane depth', async () => {
+  await writeFile(join(queueDir, 'ready.tsv'), [
+    'RQ-HINT-1\tphantom\tdevin\twork\tprompts/a.md',
+    'RQ-OPEN-1\tphantom\t\twork\tprompts/b.md',
+    'RQ-OPEN-2\tstack\tclaude\twork\tprompts/c.md\t{"preferred_lane":null}',
+    'RQ-BAD-1\tphantom\tdevin\twork\tprompts/d.md\t{"preferred_lane":"CLAUDE!"}',
+  ].join('\n'));
+  await writeFile(join(queueDir, 'slots.json'), JSON.stringify({ devin: slot(2) }));
+  const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+  expect(await cmdFleetQueueShape(['--queue-dir', queueDir, '--json'])).toBe(0);
+  const report = JSON.parse(String(log.mock.calls.at(-1)![0]));
+  // The spec-null row is open even though its lane cell names claude; the
+  // invalid spec row is dead work the market rejects — neither is supply.
+  expect(report).toMatchObject({ v: 1, openReady: 2, totalReady: 3 });
+  expect(report.openRepos).toEqual([
+    { repo: 'phantom', ready: 1, share: 0.5 },
+    { repo: 'stack', ready: 1, share: 0.5 },
+  ]);
+  expect(report.lanes).toEqual([
+    expect.objectContaining({ lane: 'devin', ready: 1, target: 2, ratio: 0.5, overDeep: false }),
+  ]);
+  log.mockClear();
+  expect(await cmdFleetQueueShape(['--queue-dir', queueDir])).toBe(0);
+  const out = log.mock.calls.map(call => String(call[0]));
+  expect(out.some(line => line.startsWith('devin  ready 1 / target 2 (0.5x)'))).toBe(true);
+  expect(out).toContain('open  ready 2  lane-open, any capable lane may claim  top: phantom 50%, stack 50%');
+});
+
+it('resolves spec-less envelopes when router-queue.md outgrows the old read bound', async () => {
+  await writeFile(join(queueDir, 'ready.tsv'), 'RQ-OPEN-DEEP\tphantom\tcodex\twork\tprompts/deep.md\n');
+  const pad = `# ${'y'.repeat(1024)}\n`.repeat(4300);
+  await writeFile(join(queueDir, 'router-queue.md'), pad +
+    '- READY phantom RQ-OPEN-DEEP (preferred_lane=claude): hinted work\n');
+  const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+  expect(await cmdFleetQueueShape(['--queue-dir', queueDir, '--json'])).toBe(0);
+  const report = JSON.parse(String(log.mock.calls.at(-1)![0]));
+  expect(report.lanes).toEqual([
+    expect.objectContaining({ lane: 'claude', ready: 1 }),
+  ]);
+});
+
+it('never calls a queue holding only lane-open rows empty', async () => {
+  await writeFile(join(queueDir, 'ready.tsv'), 'RQ-OPEN-1\tphantom\t\twork\tprompts/b.md\n');
+  const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+  expect(await cmdFleetQueueShape(['--queue-dir', queueDir])).toBe(0);
+  const out = log.mock.calls.map(call => String(call[0]));
+  expect(out).not.toContain('queue: empty (no lanes)');
+  expect(out).toContain('open  ready 1  lane-open, any capable lane may claim  top: phantom 100%');
 });
 
 it('loads through the fleet subcommand registry', async () => {

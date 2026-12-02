@@ -9,7 +9,10 @@
  * and `armed`/`nowMs`/`listHolds` are injected — no network, no real env.
  */
 import { describe, expect, it, vi } from 'vitest';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 
+import { devinHome } from '../src/core/devin/store.js';
 import {
   classifyMergeAutopilotPr,
   firstFailingRequiredCheck,
@@ -431,13 +434,71 @@ describe('runMergeAutopilot --apply', () => {
       },
     }));
     enqueue.mockClear();
-    const fixup = await runMergeAutopilot({ repo: redRepo, apply: true, deps: deps(redHost.host, { enqueue }) });
+    const devinReview = vi.fn(async () => ({ state: 'triggered' as const, findings: { count: 1, items: [{ path: 'x.ts', line: 1, body: 'Inspect the edge case' }] } }));
+    const dry = await runMergeAutopilot({ repo: redRepo, deps: deps(redHost.host, { enqueue, devinReview }) });
+    expect(dry.prs[0]!.devinReview).toEqual({ state: 'planned' });
+    expect(devinReview).not.toHaveBeenCalled();
+    const fixup = await runMergeAutopilot({ repo: redRepo, apply: true, deps: deps(redHost.host, { enqueue, devinReview }) });
+    expect(fixup.prs[0]!.devinReview?.state).toBe('triggered');
     expect(fixup.prs[0]!.class).toBe('red-required');
     expect(fixup.prs[0]!.firstFailingCheck).toBe('ci');
     expect(fixup.prs[0]!.action).toMatchObject({ kind: 'fixup-task', status: 'applied' });
     expect(enqueue).toHaveBeenCalledTimes(1);
     expect(enqueue.mock.calls[0]![0].title).toContain('ci');
     expect(enqueue.mock.calls[0]![0].detail).toContain('ci');
+    expect(enqueue.mock.calls[0]![0].detail).toContain('Advisory Devin Review findings (not gating): x.ts:1 Inspect the edge case');
+  });
+
+  it('journals each apply-mode review observation to review-signals.jsonl with producer attribution', async () => {
+    const repo = nextRepo();
+    const record = mkRecord(repo, 12);
+    record.producer = { engine: 'grok-cli', model: 'grok-4', family: 'xai', seatId: 'seat-9' };
+    expect(writeFleetMergeState(record)).toBe(true);
+    const host = fakeHost(repo, greenRoutes(repo, {
+      [`GET /commits/${HEAD}/check-runs?per_page=100&page=1`]: {
+        status: 200,
+        body: {
+          check_runs: [{ id: 3, name: 'ci', app: { id: 4242 }, status: 'completed', conclusion: 'failure' }],
+          total_count: 1,
+        },
+      },
+      'GET /rules/branches/main?per_page=100': {
+        status: 200,
+        body: [{ type: 'required_status_checks', parameters: { required_status_checks: [{ context: 'ci' }] } }],
+      },
+    }));
+    const devinReview = vi.fn(async () => ({
+      state: 'triggered' as const,
+      findings: { count: 6, items: [{ path: 'x.ts', line: 1, body: 'Finding body stays out of the journal' }] },
+    }));
+    // Dry-run predicts but never calls the gate — nothing is journaled.
+    await runMergeAutopilot({ repo, deps: deps(host.host, { devinReview }) });
+    const signalPath = join(devinHome(), 'review-signals.jsonl');
+    const before = await readFile(signalPath, 'utf8').catch(() => '');
+    expect(before.split('\n').filter((l) => l.includes(`"repo":"${repo}"`))).toHaveLength(0);
+
+    const fixup = await runMergeAutopilot({ repo, apply: true, deps: deps(host.host, { devinReview }) });
+    expect(fixup.prs[0]!.devinReview?.state).toBe('triggered');
+    const rows = (await readFile(signalPath, 'utf8')).trim().split('\n')
+      .map((l) => JSON.parse(l) as Record<string, unknown>)
+      .filter((r) => r['repo'] === repo);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      v: 1,
+      repo,
+      number: 12,
+      headSha: HEAD,
+      key: `${repo}#12@${HEAD}`,
+      state: 'triggered',
+      findingsCount: 6,
+      findingsSampled: 1,
+      engine: 'grok-cli',
+      model: 'grok-4',
+      family: 'xai',
+      seatId: 'seat-9',
+    });
+    expect(JSON.stringify(rows[0])).not.toContain('Finding body stays out of the journal');
+    expect(rows[0]!['at']).toBe(new Date(NOW).toISOString());
   });
 
   it('per-PR cap: a 4th action inside 24 h is skipped and nothing is touched', async () => {

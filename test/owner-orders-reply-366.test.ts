@@ -46,7 +46,7 @@ describe('composeOwnerOrdersReply', () => {
   it('returns the fixed fallback when the orders read throws', async () => {
     const reply = await composeOwnerOrdersReply(NOW, { orders: async () => { throw new Error('synthetic orders failure'); } });
     expect(reply).toBe(OWNER_ORDERS_FALLBACK);
-    expect(OWNER_ORDERS_FALLBACK).toBe("Phantom orders: the orders read failed; your message is in the Leader's inbox.");
+    expect(OWNER_ORDERS_FALLBACK).toBe('Phantom orders: the orders read failed.');
   });
 });
 

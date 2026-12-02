@@ -21,6 +21,7 @@ import {
   handleFleetLiveApi,
   needsYouItems,
   needsYouSourceState,
+  pausedReposOf,
   proposalProgressFromLedger,
   resetFleetLiveApiForTest,
   setFleetLiveDepsForTest,
@@ -30,6 +31,7 @@ import {
 import { isNeedsYouItem } from '../src/core/verse/workbench-types.js';
 import type { DaemonLivenessV1 } from '../src/core/daemon/liveness.js';
 import type { EffectivePolicy, LedgerEntry, LedgerReadResult } from '../src/core/authority/types.js';
+import { STALE_STANDING_TICK_REASON } from '../src/core/fleet/fleet-types.js';
 import type { FleetLiveSnapshotV1, LandingRecord, RepoHold, RepoHoldChange, SetRepoHoldRequest } from '../src/core/fleet/fleet-types.js';
 import type { FleetJournalRecord, FleetTickStateV1 } from '../src/core/fleet/fleet-runtime-journal.js';
 import type { AshlrConfig } from '../src/core/types.js';
@@ -261,6 +263,7 @@ describe('GET /api/verse/fleet/live — states', () => {
     expect(res.body.darkSince).toBe('2026-09-01T19:10:00.000Z');
     expect(res.body.darkSince).toBe(res.body.lastActivityAt);
     expect(res.body.lanes.every((l) => l.slots === 0 && l.capReason !== null)).toBe(true);
+    expect((await buildFleetLiveSnapshot()).laneSlotsObserved).toBe(false);
     // The ledger was readable and empty: zero is a measurement here, not a default.
     expect(res.body.summary).toMatchObject({ mergedToday: 0, merged7d: 0, revertsToday: 0, postMergeGreenPct7d: null, cycleTimeP50Ms7d: null });
   });
@@ -338,11 +341,68 @@ describe('GET /api/verse/fleet/live — states', () => {
     })]);
     expect(body.repos[0]!.greenTrend).toHaveLength(14);
     tick.at = iso(45 * MIN);
-    expect((await buildFleetLiveSnapshot()).snapshot.lanes.every(lane => lane.slots === 0)).toBe(true);
+    const stale = await buildFleetLiveSnapshot();
+    expect(stale.snapshot.lanes.every(lane => lane.slots === 0 && lane.capReason === STALE_STANDING_TICK_REASON)).toBe(true);
+    expect(stale.laneSlotsObserved).toBe(false);
     tick.at = iso(0); // A new observation while the old tick is still preparing mirrors.
-    expect((await buildFleetLiveSnapshot()).snapshot.lanes.find(lane => lane.lane === 'local')?.slots).toBe(2);
+    const fresh = await buildFleetLiveSnapshot();
+    expect(fresh.snapshot.lanes.find(lane => lane.lane === 'local')?.slots).toBe(2);
+    expect(fresh.laneSlotsObserved).toBe(true);
     tick.at = iso(-MIN);
-    expect((await buildFleetLiveSnapshot()).snapshot.lanes.every(lane => lane.slots === 0)).toBe(true);
+    const future = await buildFleetLiveSnapshot();
+    expect(future.snapshot.lanes.every(lane => lane.slots === 0 && lane.capReason === STALE_STANDING_TICK_REASON)).toBe(true);
+    expect(future.laneSlotsObserved).toBe(false);
+  });
+});
+
+describe('pausedReposOf — the last fresh standing tick\'s paused repos', () => {
+  const tickWith = (at: string, pausedRepos: unknown): FleetTickStateV1 => ({
+    v: 1, at, capabilityKind: 'resident-standing', dryRun: false, standing: null,
+    lanes: [], presence: { present: null, reason: '', evidenceAt: null }, holdProduction: null,
+    pausedRepos, waitingVerify: null, openPrsByRepo: null, ledgerHead: null, held: [],
+    watch: { available: false, reason: null },
+  } as FleetTickStateV1);
+
+  it('passes fresh entries through with kind, and reports unknown as null', () => {
+    expect(pausedReposOf(null, NOW)).toBeNull();
+    expect(pausedReposOf(tickWith(iso(11 * MIN), []), NOW)).toBeNull();
+    expect(pausedReposOf(tickWith(iso(-MIN), []), NOW)).toBeNull();
+    expect(pausedReposOf(tickWith('not a time', []), NOW)).toBeNull();
+    // A record without the array (pre-field tick.json) is unknown, not "none".
+    expect(pausedReposOf({ ...tickWith(iso(MIN), []), pausedRepos: undefined } as unknown as FleetTickStateV1, NOW)).toBeNull();
+    expect(pausedReposOf(tickWith(iso(MIN), []), NOW)).toEqual([]);
+    expect(pausedReposOf(tickWith(iso(MIN), [
+      { repo: REPO, reason: 'Its mirror is not current (fetch failed).', kind: 'mirror' },
+      { repo: 'ashlrai/other', reason: 'On quarantine: red post-merge', kind: 'hold' },
+      { repo: 'old/record', reason: 'It is not in the grant\'s current rollout stage.' },
+      { repo: 42, reason: 'malformed' },
+      null,
+    ]), NOW)).toEqual([
+      { repo: REPO, reason: 'Its mirror is not current (fetch failed).', kind: 'mirror' },
+      { repo: 'ashlrai/other', reason: 'On quarantine: red post-merge', kind: 'hold' },
+      { repo: 'old/record', reason: 'It is not in the grant\'s current rollout stage.' },
+    ]);
+    // An unrecognized kind is dropped, never passed through.
+    expect(pausedReposOf(tickWith(iso(MIN), [{ repo: 'a/b', reason: 'r', kind: 'bogus' }]), NOW)).toEqual([{ repo: 'a/b', reason: 'r' }]);
+  });
+
+  it('lands on the live snapshot only while the tick is fresh', async () => {
+    policy = policyFixture();
+    alive = true;
+    tick = {
+      v: 1, at: iso(MIN), capabilityKind: 'resident-standing', dryRun: false,
+      standing: { grantId: 'g', stageId: '2a', switch: 'autonomous' },
+      lanes: [], presence: { present: null, reason: '', evidenceAt: null }, holdProduction: null,
+      pausedRepos: [{ repo: REPO, reason: 'Its mirror is not current (fetch failed).', kind: 'mirror' }],
+      waitingVerify: null, openPrsByRepo: null, ledgerHead: null, held: [], watch: { available: false, reason: null },
+    };
+    expect((await buildFleetLiveSnapshot()).snapshot.pausedRepos).toEqual([
+      { repo: REPO, reason: 'Its mirror is not current (fetch failed).', kind: 'mirror' },
+    ]);
+    tick.at = iso(45 * MIN);
+    expect((await buildFleetLiveSnapshot()).snapshot.pausedRepos).toBeNull();
+    tick = null;
+    expect((await buildFleetLiveSnapshot()).snapshot.pausedRepos).toBeNull();
   });
 });
 

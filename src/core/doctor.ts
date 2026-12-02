@@ -36,9 +36,11 @@ import {
   readGitLockHealth,
   SANDBOX_ORPHAN_WARN_THRESHOLD,
 } from './readiness.js';
+import { checkIngestDrift, INGEST_MISSING, type IngestDriftReport } from './fleet/ingest-drift.js';
 import { describeStaleGitLocks } from './sandbox/stale-git-locks.js';
 import { evalBudget } from './observability/budget-alert.js';
 import { findDoctorExecutable } from '../doctor/executable.js';
+import { NODE_RUNTIME_MIN, nodeRuntimeSupported } from './util/node-runtime.js';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -54,6 +56,17 @@ function check(
   const c: DoctorCheck = { id, label, status, detail };
   if (fix !== undefined) c.fix = fix;
   return c;
+}
+
+async function checkCodexResetBank(): Promise<DoctorCheck | null> {
+  try {
+    const [{ readBankedResets, codexResetBankUpgradeHint }, { defaultResourceLiveRunsDir }] = await Promise.all([
+      import('./usage/resource-live/banked-resets.js'), import('./usage/resource-live/feed.js'),
+    ]);
+    const { unknown_reason } = await readBankedResets(defaultResourceLiveRunsDir(), Date.now());
+    return unknown_reason ? check('codex-reset-bank', 'Codex reset bank', 'warn', unknown_reason,
+      codexResetBankUpgradeHint(unknown_reason)) : null;
+  } catch { return null; }
 }
 
 /** Keep process startup off the critical path shared with network probes. */
@@ -334,24 +347,22 @@ function checkSpendBudget(
   return check('budget-spend', 'Spend budget', 'pass', budget.message);
 }
 
-/** Stable Node.js >= 22.15.0, matching package.json engines.node. */
+/** Stable Node.js >= the engines floor, matching package.json engines.node
+ * (the shared rule lives in util/node-runtime.ts; join enforces it too). */
 function checkNodeVersion(): DoctorCheck {
   try {
     const ver = process.version;
-    // Reject unknown/prerelease versions rather than reporting unsupported
-    // runtimes as ready. Major-only checks miss early Node 22 releases.
-    const stable = /^v(\d+)\.(\d+)\.(\d+)$/.exec(ver);
-    const major = Number(stable?.[1]);
-    const minor = Number(stable?.[2]);
-    if (stable && (major > 22 || (major === 22 && minor >= 15))) {
-      return check('node', 'Node.js version', 'pass', `${ver} (>= 22.15.0 required)`);
+    // Unknown/prerelease spellings fail the shared predicate rather than
+    // reporting unsupported runtimes as ready.
+    if (nodeRuntimeSupported(ver)) {
+      return check('node', 'Node.js version', 'pass', `${ver} (>= ${NODE_RUNTIME_MIN} required)`);
     }
     return check(
       'node',
       'Node.js version',
       'fail',
-      `${ver} — need stable Node.js >= 22.15.0`,
-      'Install Node.js 22.15.0+ from https://nodejs.org',
+      `${ver} — need stable Node.js >= ${NODE_RUNTIME_MIN}`,
+      `Install Node.js ${NODE_RUNTIME_MIN}+ from https://nodejs.org`,
     );
   } catch (err) {
     return check('node', 'Node.js version', 'fail', String(err));
@@ -620,6 +631,27 @@ export function checkReceiptVerify(
     return check('receipt-verify', title, 'warn', `newest receipt ${s.latest.runId} does NOT verify (${s.latest.reason ?? 'unknown'})`, `phm receipt timeline ${s.latest.runId}`);
   } catch (err) {
     return check('receipt-verify', title, 'warn', `Could not read receipts: ${err instanceof Error ? err.name : 'error'}`);
+  }
+}
+
+/**
+ * Host ingest drift. Our drop-job contract copies three things from
+ * `~/.ashlr-runs/bin/orch-ingest.py`; this says whether they still match.
+ * Detail is exactly `match`, `drift: <field>` or `unknown: <reason>`. A host
+ * with no ingest file is simply unknown (pass); a drift or an unrecognised
+ * file warns. Read-only.
+ */
+export function checkIngestDriftDoctor(report: () => IngestDriftReport = checkIngestDrift): DoctorCheck {
+  const title = 'Host ingest contract';
+  try {
+    const { verdict } = report();
+    if (verdict === 'match') return check('ingest-drift', title, 'pass', verdict);
+    if (verdict.startsWith('drift:')) {
+      return check('ingest-drift', title, 'warn', verdict, 'Review the host contract change before updating the accepted drop-job contract');
+    }
+    return check('ingest-drift', title, verdict === INGEST_MISSING ? 'pass' : 'warn', verdict);
+  } catch {
+    return check('ingest-drift', title, 'warn', 'unknown: could not compare');
   }
 }
 
@@ -1488,7 +1520,7 @@ export async function runDoctor(cfg: AshlrConfig): Promise<DoctorReport> {
   // plugin check and the loopback local-inference probe run here too so their
   // imports and bounded waits overlap the rest of the wave instead of sitting
   // in a serial tail; results land at their original position in `checks`.
-  const [mcpRegistry, toolsRegistry, budgetRollup, genomeHealth, identity, governance, telemetrySinkInfo, poolCliChecks, receiptMod, reaperMod, pluginsCheck, localInferenceCheck] = await Promise.all([
+  const [mcpRegistry, toolsRegistry, budgetRollup, genomeHealth, identity, governance, telemetrySinkInfo, poolCliChecks, receiptMod, reaperMod, pluginsCheck, localInferenceCheck, codexResetBank] = await Promise.all([
     tryDiscoverMcpServers(),
     tryGetToolsRegistry(),
     tryGetBudgetAlert(cfg),
@@ -1501,6 +1533,7 @@ export async function runDoctor(cfg: AshlrConfig): Promise<DoctorReport> {
     import('./inbox/temp-worktree-reaper.js').catch(() => null),
     checkPlugins(cfg),
     checkLocalInference(cfg),
+    checkCodexResetBank(),
   ]);
 
   // --- Synchronous checks ---
@@ -1509,6 +1542,7 @@ export async function runDoctor(cfg: AshlrConfig): Promise<DoctorReport> {
     'pool-cli', 'Pool CLI versions', 'warn',
     'Pool CLI version checks unavailable — rerun phm doctor',
   )]));
+  if (codexResetBank) checks.push(codexResetBank);
   checks.push(await git);
   const phm = await phmPath;
   checks.push(checkLocalBin(phm));
@@ -1563,6 +1597,7 @@ export async function runDoctor(cfg: AshlrConfig): Promise<DoctorReport> {
     throw new Error('worktree storage module unavailable');
   })));
   checks.push(checkGitLocks());
+  checks.push(checkIngestDriftDoctor());
 
   // --- M33: plugin layer (read-only; discovery never executes plugin code) ---
   checks.push(pluginsCheck);

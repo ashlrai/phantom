@@ -47,7 +47,7 @@ async function connect(
   await client.connect(clientTransport);
   return client;
 }
-const parse = (result: { content?: unknown }) => JSON.parse((result.content as Array<{ text: string }>)[0]!.text);
+const parse = (result: unknown) => JSON.parse(((result as { content: Array<{ text: string }> }).content)[0]!.text);
 
 /** The real adapter through the real server, pointed at the temp runs dir. */
 function realTasksReader(deps: FleetImessageTasksDeps = {}): FleetReaders['imessageTasks'] {
@@ -125,6 +125,9 @@ describe('fleet_imessage_tasks over MCP', () => {
       type: 'object',
       properties: {
         jobId: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$', description: 'Exact job id selector such as RQ-PHX-EXAMPLE-1; applied before limit truncation.' },
+        peer: { type: 'string', enum: ['dot', 'instinct'], description: 'Exact peer selector; ANDed with the other selectors.' },
+        state: { type: 'string', enum: ['queued', 'sending', 'pending', 'replied', 'expired', 'cancelled'], description: 'Exact local ledger-state selector; ANDed with the other selectors.' },
+        kind: { type: 'string', enum: ['research', 'triage', 'report', 'rebase'], description: 'Exact work-kind selector; ANDed with the other selectors.' },
         limit: { type: 'integer', minimum: 1, maximum: MAX_FLEET_IMESSAGE_TASKS, default: DEFAULT_FLEET_IMESSAGE_TASKS },
       },
       additionalProperties: false,
@@ -160,13 +163,13 @@ describe('fleet_imessage_tasks over MCP', () => {
     expect(out).toMatchObject({
       schemaVersion: 1, snapshotKind: 'local-persisted', authority: 'none',
       sourceState: 'ok', ledgerState: 'present', coverage: COVERAGE,
-      limit: 20, jobId: null, matched: null,
+      limit: 20, jobId: null, matched: null, omitted: 0,
     });
     expect(typeof out.generatedAt).toBe('string');
     expect(out.tasks).toHaveLength(4);
     const ALLOWED_KEYS = [
       'jobId', 'peer', 'resource', 'state', 'claimKey', 'createdAt', 'attemptedAt',
-      'deadline', 'transportReceipt', 'result',
+      'deadline', 'transportReceipt', 'result', 'queueBinding', 'queueClaim',
     ];
     for (const row of out.tasks) {
       for (const key of Object.keys(row)) expect(ALLOWED_KEYS).toContain(key);
@@ -205,27 +208,30 @@ describe('fleet_imessage_tasks over MCP', () => {
     const selected = parse(await client.callTool({
       name: 'fleet_imessage_tasks', arguments: { jobId: 'RQ-PHX-BULK-000', limit: 5 },
     }));
-    expect(selected).toMatchObject({ jobId: 'RQ-PHX-BULK-000', matched: true, sourceState: 'ok', ledgerState: 'present' });
+    expect(selected).toMatchObject({ jobId: 'RQ-PHX-BULK-000', matched: 1, omitted: 0, sourceState: 'ok', ledgerState: 'present' });
     expect(selected.tasks.map((row: { jobId: string }) => row.jobId)).toEqual(['RQ-PHX-BULK-000']);
-    // Unfiltered reads keep the newest `limit` rows in collector order.
+    // Unfiltered reads keep the newest `limit` rows in collector order, and
+    // omitted still names the collected rows the cap left behind even though
+    // matched stays null without a selector.
     const page = parse(await client.callTool({ name: 'fleet_imessage_tasks', arguments: { limit: 5 } }));
+    expect(page).toMatchObject({ matched: null, omitted: 20 });
     expect(page.tasks.map((row: { jobId: string }) => row.jobId))
       .toEqual(['RQ-PHX-BULK-020', 'RQ-PHX-BULK-021', 'RQ-PHX-BULK-022', 'RQ-PHX-BULK-023', 'RQ-PHX-BULK-024']);
     // An unknown selector is an explicit no-match, never another task.
     const miss = parse(await client.callTool({
       name: 'fleet_imessage_tasks', arguments: { jobId: 'RQ-PHX-BULK-999' },
     }));
-    expect(miss).toMatchObject({ jobId: 'RQ-PHX-BULK-999', matched: false, sourceState: 'ok', tasks: [] });
+    expect(miss).toMatchObject({ jobId: 'RQ-PHX-BULK-999', matched: 0, omitted: 0, sourceState: 'ok', tasks: [] });
   });
 
   it('distinguishes a missing ledger from a healthy empty assignment', async () => {
     const client = await connect({ imessageTasks: realTasksReader() });
     const out = parse(await client.callTool({ name: 'fleet_imessage_tasks' }));
-    expect(out).toMatchObject({ sourceState: 'ok', ledgerState: 'missing', matched: null, tasks: [] });
+    expect(out).toMatchObject({ sourceState: 'ok', ledgerState: 'missing', matched: null, omitted: 0, tasks: [] });
     const selected = parse(await client.callTool({
       name: 'fleet_imessage_tasks', arguments: { jobId: 'RQ-PHX-TQ-1' },
     }));
-    expect(selected).toMatchObject({ sourceState: 'ok', ledgerState: 'missing', matched: false, tasks: [] });
+    expect(selected).toMatchObject({ sourceState: 'ok', ledgerState: 'missing', matched: 0, omitted: 0, tasks: [] });
   });
 
   it('reports a corrupt ledger as fixed unavailable evidence, never an empty page', async () => {
@@ -238,7 +244,7 @@ describe('fleet_imessage_tasks over MCP', () => {
     expect(serialized).not.toContain('Teammate task state');
     expect(parse(result)).toMatchObject({
       schemaVersion: 1, snapshotKind: 'local-persisted', authority: 'none',
-      sourceState: 'unavailable', ledgerState: 'present', matched: null, tasks: null,
+      sourceState: 'unavailable', ledgerState: 'present', matched: null, omitted: null, tasks: null,
     });
   });
 
@@ -250,7 +256,7 @@ describe('fleet_imessage_tasks over MCP', () => {
     const result = await client.callTool({ name: 'fleet_imessage_tasks' });
     expect(result.isError).not.toBe(true);
     expect(JSON.stringify(result)).not.toContain('private-collector-detail');
-    expect(parse(result)).toMatchObject({ sourceState: 'unavailable', tasks: null });
+    expect(parse(result)).toMatchObject({ sourceState: 'unavailable', matched: null, omitted: null, tasks: null });
   });
 
   it('returns a generic tool error when the reader itself throws', async () => {

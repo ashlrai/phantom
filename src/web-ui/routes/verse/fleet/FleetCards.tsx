@@ -7,7 +7,7 @@
  * a source can be missing (not landed, unrecognised, dark) — never empty axes.
  */
 import { useEffect, type ReactNode } from 'react';
-import type { FleetLaneState, FleetLiveSnapshotV1 } from '../../../../core/fleet/fleet-types.js';
+import type { FleetLiveLaneState, FleetLiveSnapshotV1 } from '../../../../core/fleet/fleet-types.js';
 import { WORLD_CACHE_TTL_MS } from '../../../../core/world/types.js';
 import type { SeatDecision } from '../../../../core/routing/types.js';
 import type { BudgetView } from '../../../../core/routing/policy.js';
@@ -16,7 +16,10 @@ import type { ChartStatus } from '../../../components/charts/ChartFrame.js';
 import { Funnel } from '../../../components/charts/Funnel.js';
 import { Swimlane } from '../../../components/charts/Swimlane.js';
 import { EngineMarker } from '../../../components/primitives/Tag.js';
+import { apiGet } from '../../../data/client.js';
 import { useQuery } from '../../../data/hooks.js';
+import type { QueryDef } from '../../../data/queries.js';
+import type { FleetMachines } from '../../../../core/web/fleet-machines-route.js';
 import { formatRelative } from '../autonomy/format.js';
 import type { OptionalFleetRead } from '../autonomy/fleet-contract.js';
 import type { OvernightStatus } from '../autonomy/overnight-contract.js';
@@ -51,6 +54,7 @@ export function fleetStatus(read: OptionalRead<FleetLiveSnapshotV1> | undefined,
   if (!read) return { kind: 'loading' };
   const live = read.value;
   if (!live) return { kind: 'unknown', reason: read.reason ?? 'the live fleet view did not answer.' };
+  if (live.source?.stale) return { kind: 'unknown', reason: live.source.reason ?? 'the leader snapshot is unavailable.' };
   if (live.state === 'dark' && !hasData) return fleetDarkStatus(live);
   return hasData ? { kind: 'ready' } : { kind: 'empty', message: empty };
 }
@@ -60,7 +64,7 @@ export function fleetStatus(read: OptionalRead<FleetLiveSnapshotV1> | undefined,
 // ---------------------------------------------------------------------------
 
 /** "Local · off" — the chip is the lane and its slots; its why is one line below the strip (and its title). */
-function LaneChip({ lane, runs, readAt, now, children }: { lane: FleetLaneState; runs: readonly FallbackRunsLane[] | null; readAt: string | null; now: number; children?: ReactNode }) {
+function LaneChip({ lane, runs, readAt, now, children }: { lane: FleetLiveLaneState; runs: readonly FallbackRunsLane[] | null; readAt: string | null; now: number; children?: ReactNode }) {
   const text = laneChipText(lane);
   // The server uses zero slots when the last standing lane observation is
   // stale. That is unknown capacity, not an observed disabled lane. Keep the
@@ -68,7 +72,7 @@ function LaneChip({ lane, runs, readAt, now, children }: { lane: FleetLaneState;
   // unless dispatchd's fresher figures can stand in for the missing tick.
   const capacityUnknown = lane.slots === 0 && lane.capReason === STALE_STANDING_LANES;
   const slots = laneFallback(lane, runs, readAt, now)?.slots ?? (capacityUnknown
-    ? `${lane.busy > 0 ? `${lane.busy} working · ` : ''}capacity unknown`
+    ? `${(lane.busy ?? 0) > 0 ? `${lane.busy} working · ` : ''}capacity unknown`
     : text.slots);
   return (
     <li className={styles.lane} data-off={lane.slots === 0 && !capacityUnknown || undefined} title={laneReason(lane) ?? undefined}>
@@ -102,6 +106,39 @@ function LaneHealthRows({ health }: { health: LaneHealthV1 }) {
   );
 }
 
+const machinesQuery: QueryDef<FleetMachines> = {
+  key: 'verse-fleet-machines',
+  fetch: (signal) => apiGet<FleetMachines>('/api/fleet/machines', signal),
+};
+
+const peerState = (online: unknown): 'online' | 'offline' | 'unknown' => (online === true ? 'online' : online === false ? 'offline' : 'unknown');
+const peerAge = (age: unknown) => (typeof age === 'number' ? formatRelative(new Date(Date.now() - age * 1000).toISOString()) : 'unknown');
+
+/** Which computer answers and which tailnet peers it sees; unknown stays "unknown". */
+function MachinesRow() {
+  const { data, error } = useQuery(machinesQuery);
+  if (!data) return error ? <p className={styles.muted}>machines: unavailable</p> : null;
+  const a = data.answering;
+  return (
+    <ul className={styles.laneHealth} aria-label="Machines">
+      <li className={styles.laneHealthRow}>
+        <span className={styles.laneName}>answering: {a.host} v{a.installedVersion}</span>
+        {a.versionDrift === true ? <span className={styles.laneStuck} role="status">version drift (source v{a.sourceVersion})</span> : null}
+      </li>
+      {data.peers.map((p) => {
+        const state = peerState(p.online);
+        return (
+          <li key={p.name} className={styles.laneHealthRow}>
+            <span aria-hidden="true">{state === 'online' ? '●' : state === 'offline' ? '○' : '◌'}</span>
+            <span className={styles.laneName}>{p.name}</span>
+            <span className={styles.laneSlots}>{state} · last seen {peerAge(p.ageSeconds)}</span>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
 export function LanesStrip({ live }: { live: FleetLiveSnapshotV1 | null }) {
   const timestamp = live?.generatedAt;
   useEffect(() => {
@@ -128,6 +165,7 @@ export function LanesStrip({ live }: { live: FleetLiveSnapshotV1 | null }) {
         <CloudLaneChip classes={{ lane: styles.lane, name: styles.laneName, sep: styles.laneSep, slots: styles.laneSlots }} />
       </ul>
       <LaneHealthRows health={health} />
+      <MachinesRow />
       {notes.length > 0 ? (
         <ul className={styles.laneNotes} aria-label="Why lanes are limited">
           {notes.map((n) => (

@@ -13,7 +13,9 @@
  *   - the metrics jobs ledger (`~/.ashlr-runs/metrics/jobs.jsonl`):
  *     dispatchd's enqueue/claim/launch/finish/publish/outcome rows. Outcome
  *     rows keyed by PR URL carry `state` MERGED|CLOSED|OPEN, `mergedAt` and
- *     `ttm_s`; publish rows bind a job to its PR URLs.
+ *     `ttm_s`; publish rows bind a job to its PR URLs. The ledger is
+ *     append-only, so readers take its newest bounded tail; a cut window is
+ *     reported via `sources.jobs.truncated`, never implied complete.
  *   - optional gh-shaped merged-PR exports (`gh pr list --state merged
  *     --json ...` / `gh search prs --json ...`, a JSON array or JSONL):
  *     mergeCommit sha (the join key to the observation ledger),
@@ -21,6 +23,11 @@
  *     overlapping-fix evidence.
  *   - the signed post-merge observation ledger rows (already resolved by the
  *     caller): adverse outcomes keyed by mergeCommit.
+ *   - an optional caller-supplied community-seat read of the outside-PR
+ *     outcome journal (<runs>/metrics/outside-pr-outcomes.jsonl, folded by
+ *     router/community-seats.ts): merged non-fleet PRs per attributed agent.
+ *     Advisory context only — outside PRs carry no lane/work_class, so they
+ *     never enter the merged cohort, the group rollups or the rankings.
  *
  * Honesty rules (same stance as one-ask-reward and job-latency):
  *   - 'stable' requires the 72h observation window elapsed AND an evidence
@@ -37,6 +44,14 @@
 
 import { wilsonInterval } from '../eval/router-eval.js';
 import { ONE_ASK_REWARD_WINDOW_MS } from './one-ask-reward.js';
+// Type-only: the caller supplies the already-folded read, so this leaf pulls
+// in no router/outcomes runtime closure for every eval-report importer.
+import type {
+  CommunitySeatOutcome,
+  CommunitySeatsCoverage,
+  CommunitySeatsState,
+  OutsidePrCommunitySeatsRead,
+} from '../router/community-seats.js';
 
 export const FLEET_EVAL_REPORT_SCHEMA = 'fleet.eval-report.v1' as const;
 /** Adverse post-merge observation window; shared with the one-ask reward. */
@@ -57,13 +72,25 @@ export interface EvalObservationRow {
   confidence?: 'deterministic' | 'heuristic';
 }
 
+/** What a jobsText input may carry: raw ledger text, or the newest bounded
+ * tail plus its cut flag (`truncated` true exactly when older bytes were not
+ * read). A bare string is a complete, untruncated read. */
+export interface EvalReportJobsRead { text: string; truncated: boolean }
+
 export interface FleetEvalReportInput {
-  /** metrics/jobs.jsonl contents; null when the ledger is absent/unreadable. */
-  jobsText: string | null;
+  /** metrics/jobs.jsonl contents — full text or the newest bounded tail; null when the ledger is absent/unreadable. */
+  jobsText: string | EvalReportJobsRead | null;
   /** gh-shaped merged-PR exports; each entry is a JSON array or JSONL text. */
   prsTexts?: readonly string[];
   /** Observation ledger rows and source health, or null to skip the channel. */
   observations?: { sourceState: 'healthy' | 'missing' | 'degraded'; rows: readonly EvalObservationRow[] } | null;
+  /**
+   * Outside-PR community-seat read — the readOutsidePrCommunitySeats result
+   * for the outside-PR outcome journal, windowed on the same look-back.
+   * Advisory context: outside PRs carry no lane/work_class and never enter
+   * the cohort or group rollups. Null/undefined reports 'unreported'.
+   */
+  communitySeats?: OutsidePrCommunitySeatsRead | null;
   /** Report timestamp. */
   nowMs: number;
   /** Look-back length for the merged cohort and activity counters. */
@@ -126,14 +153,29 @@ export interface EvalGroupRow {
   checks: { clean: number; failedChecks: number; adverseWithClean: number; adverseWithFailedChecks: number };
 }
 
+interface EvalCiBucket {
+  merged: number;
+  resolved: number;
+  adverse: number;
+  adverseRate: number | null;
+}
+
 export interface FleetEvalReport {
   schema: typeof FLEET_EVAL_REPORT_SCHEMA;
   generatedAt: string;
   window: { days: number; since: string; until: string };
   sources: {
-    jobs: { state: 'healthy' | 'missing' | 'degraded'; rows: number; events: number; ignored: number };
+    jobs: { state: 'healthy' | 'missing' | 'degraded'; truncated: boolean; rows: number; events: number; ignored: number };
     pullRequests: { state: 'absent' | 'healthy' | 'degraded'; files: number; rows: number; mergedRows: number; ignored: number };
     observations: { state: 'disabled' | 'healthy' | 'missing' | 'degraded'; rows: number };
+    /**
+     * Health of the outside-PR outcome journal behind `communitySeats`
+     * (<runs>/metrics/outside-pr-outcomes.jsonl). 'unreported' means the
+     * caller supplied no read — distinct from 'missing' (no journal yet)
+     * and the degraded states. `truncated` marks a cut tail; `ignored`
+     * counts rejected journal lines (null unless state==='read').
+     */
+    communitySeats: { state: CommunitySeatsState | 'unreported'; truncated: boolean; ignored: number | null };
   };
   jobs: {
     launched: number;
@@ -164,9 +206,9 @@ export interface FleetEvalReport {
   ci: {
     measured: number;
     unknown: number;
-    clean: { merged: number; adverse: number; adverseRate: number | null };
-    failedChecks: { merged: number; adverse: number; adverseRate: number | null };
-    jobFinishFailed: { merged: number; adverse: number; adverseRate: number | null };
+    clean: EvalCiBucket;
+    failedChecks: EvalCiBucket;
+    jobFinishFailed: EvalCiBucket;
     direction: 'failed-checks-more-adverse' | 'clean-more-adverse' | 'even' | 'insufficient-data';
   };
   byLane: EvalGroupRow[];
@@ -176,6 +218,22 @@ export interface FleetEvalReport {
   /** Groups with resolved merges, ranked by Wilson lower bound (most durable first). */
   ranked: { kind: 'lane' | 'tier' | 'lane+tier' | 'repo'; name: string; resolved: number; durabilityRate: number; lowerBound: number }[];
   pullRequests: EvalPullRequest[];
+  /**
+   * Community-seat outcome tallies from the outside-PR outcome journal —
+   * non-fleet PRs per attributed agent inside the report window, with
+   * merged kept/reverted/unknown verdicts, closed-without-merge counts
+   * (superseded close→reopen→merge closures excluded) and honest
+   * ttm/ttc/review/CI/diff denominators ('unknown' never counts as kept
+   * or reverted). Null unless the community-seats read state is 'read';
+   * `seats: []` then means no outside merges or closures were journaled
+   * inside the window, a real measurement.
+   */
+  communitySeats: {
+    windowDays: number;
+    since: string;
+    seats: CommunitySeatOutcome[];
+    coverage: CommunitySeatsCoverage | null;
+  } | null;
 }
 
 // ---------------------------------------------------------------------------
@@ -210,8 +268,22 @@ const ts = (row: Row, ...names: string[]): number | null => {
   return null;
 };
 
+/**
+ * jobs.jsonl timestamp dialect: ts|timestamp|at|time|mergedAt|closedAt|
+ * recordedAt|updatedAt, with mergedAt/closedAt preferred on terminal rows —
+ * the same field set dispatchd `_vc_pick` and metrics/loop accept.
+ */
+const LEDGER_TS_KEYS = ['ts', 'timestamp', 'at', 'time', 'mergedAt', 'closedAt', 'recordedAt', 'updatedAt'] as const;
+
+/** First parseable ledger stamp for a row in the given phase; MERGED prefers mergedAt, CLOSED closedAt. */
+const ledgerTs = (row: Row, phase: string): number | null => {
+  const preferred = phase === 'MERGED' ? 'mergedAt' : phase === 'CLOSED' ? 'closedAt' : null;
+  const keys = preferred === null ? LEDGER_TS_KEYS : [preferred, ...LEDGER_TS_KEYS.filter(k => k !== preferred)];
+  return ts(row, ...keys);
+};
+
 const EVENT = (row: Row): string => (str(row, 'event', 'type', 'kind') ?? '').toLowerCase();
-const PHASE = (row: Row): string => (str(row, 'state', 'outcome', 'status') ?? '').toUpperCase();
+const PHASE = (row: Row): string => (str(row, 'state', 'outcome', 'status', 'phase', 'result', 'conclusion') ?? '').toUpperCase();
 const PR_URL_RE = /^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/pull\/(\d+)\/?$/;
 
 /** Canonical join key for a GitHub PR URL; null when the value is not one. */
@@ -294,38 +366,34 @@ export function foldJobsLedger(text: string, sinceMs: number, untilMs: number): 
   }
   const jobs = new Map<string, JobFold>();
   const outcomes = new Map<string, OutcomeRow>();
-  const activity: ActivityEvent[] = [];
+  const activity: { event: ActivityEvent; atMs: number }[] = [];
   const jobFold = (id: string): JobFold => {
     let fold = jobs.get(id);
     if (!fold) { fold = { routes: [], finishes: [], urls: new Set() }; jobs.set(id, fold); }
     return fold;
   };
-  /** Lane/tier for rows that do not carry them (publish/outcome): the job's latest routing row. */
-  const routeOf = (jobId: string | null): { lane: string | null; tier: string | null } => {
-    if (!jobId) return { lane: null, tier: null };
-    const foldJob = jobs.get(jobId);
-    if (!foldJob || foldJob.routes.length === 0) return { lane: null, tier: null };
-    const latest = [...foldJob.routes].sort((a, b) => a.atMs - b.atMs).at(-1)!;
-    return { lane: latest.lane, tier: latest.tier };
+  const recordActivity = (atMs: number, event: ActivityEvent): void => {
+    activity.push({ event, atMs });
   };
   for (const row of parsed) {
     const event = EVENT(row);
     const phase = PHASE(row);
-    const atMs = ts(row, 'ts', 'timestamp', 'at', 'mergedAt', 'closedAt');
+    const atMs = ledgerTs(row, phase);
     const inWindow = atMs !== null && atMs >= sinceMs && atMs < untilMs;
     const job = jobOf(row);
     const pr = prUrlOf(row);
     const outcomeRow = OUTCOME_EVENTS.has(event) || (event === '' && ['MERGED', 'CLOSED', 'OPEN'].includes(phase));
     if (ROUTING_EVENTS.has(event)) {
       counts.events++;
+      if (atMs === null) continue;
       const route = {
-        atMs: atMs ?? 0,
-        lane: str(row, 'lane', 'pool'), tier: str(row, 'tier'),
+        atMs,
+        lane: str(row, 'lane', 'pool', 'arm'), tier: str(row, 'tier'),
         repo: str(row, 'repo'), model: str(row, 'model'),
       };
       if (job) jobFold(job).routes.push(route);
       if (inWindow && event === 'launch') {
-        activity.push({ kind: 'launch', jobId: job, lane: route.lane, tier: route.tier, failed: false, empty: false });
+        recordActivity(atMs, { kind: 'launch', jobId: job, lane: route.lane, tier: route.tier, failed: false, empty: false });
       }
       continue;
     }
@@ -335,9 +403,9 @@ export function foldJobsLedger(text: string, sinceMs: number, untilMs: number): 
       const failed = typeof code === 'number' && Number.isFinite(code) ? code !== 0
         : typeof row['pool_error'] === 'string' && row['pool_error'] !== '';
       const empty = row['empty'] === true;
-      if (job) jobFold(job).finishes.push({ atMs: atMs ?? 0, failed, empty });
+      if (job && atMs !== null) jobFold(job).finishes.push({ atMs, failed, empty });
       if (inWindow) {
-        activity.push({ kind: 'finish', jobId: job, lane: str(row, 'lane', 'pool'), tier: str(row, 'tier'), failed, empty });
+        recordActivity(atMs, { kind: 'finish', jobId: job, lane: str(row, 'lane', 'pool', 'arm'), tier: str(row, 'tier'), failed, empty });
       }
       continue;
     }
@@ -345,7 +413,7 @@ export function foldJobsLedger(text: string, sinceMs: number, untilMs: number): 
       counts.events++;
       if (job && pr) jobFold(job).urls.add(pr.key);
       if (inWindow) {
-        activity.push({ kind: 'publish', jobId: job, lane: str(row, 'lane', 'pool'), tier: str(row, 'tier'), failed: false, empty: false });
+        recordActivity(atMs, { kind: 'publish', jobId: job, lane: str(row, 'lane', 'pool', 'arm'), tier: str(row, 'tier'), failed: false, empty: false });
       }
       continue;
     }
@@ -367,22 +435,27 @@ export function foldJobsLedger(text: string, sinceMs: number, untilMs: number): 
         });
       }
       if (inWindow && (phase === 'MERGED' || phase === 'CLOSED')) {
-        activity.push({ kind: phase === 'MERGED' ? 'merged' : 'closed', jobId: job ?? (pr ? jobByUrl.get(pr.key) ?? null : null), lane: str(row, 'lane', 'pool'), tier: str(row, 'tier'), failed: false, empty: false });
+        recordActivity(atMs, { kind: phase === 'MERGED' ? 'merged' : 'closed', jobId: job ?? (pr ? jobByUrl.get(pr.key) ?? null : null), lane: str(row, 'lane', 'pool', 'arm'), tier: str(row, 'tier'), failed: false, empty: false });
       }
       continue;
     }
     // Unrecognized event kinds are valid ledger rows, just not ours.
   }
-  // Rows that do not carry lane/tier (finish tier, publish, outcome) borrow the
-  // producing job's latest routing row — resolved post-pass so routes written
-  // later in the ledger still attribute.
-  for (const a of activity) {
-    if (a.lane !== null && a.tier !== null) continue;
-    const route = routeOf(a.jobId);
-    a.lane ??= route.lane;
-    a.tier ??= route.tier;
+  // Resolve after reading the ledger so late-arriving routes can still supply
+  // attribution, provided their timestamps do not postdate the activity.
+  const latestRoutes = new Map<string, RoutingRow[]>();
+  for (const { event, atMs } of activity) {
+    if (!event.jobId || (event.lane !== null && event.tier !== null)) continue;
+    let routes = latestRoutes.get(event.jobId);
+    if (!routes) {
+      routes = [...(jobs.get(event.jobId)?.routes ?? [])].sort((a, b) => a.atMs - b.atMs).reverse();
+      latestRoutes.set(event.jobId, routes);
+    }
+    const route = routes.find((row) => row.atMs <= atMs);
+    event.lane ??= route?.lane ?? null;
+    event.tier ??= route?.tier ?? null;
   }
-  return { jobByUrl, jobs, outcomes, activity, counts };
+  return { jobByUrl, jobs, outcomes, activity: activity.map(({ event }) => event), counts };
 }
 
 // ---------------------------------------------------------------------------
@@ -592,8 +665,8 @@ function finishGroup(group: GroupAcc): EvalGroupRow {
     rate: resolved > 0 ? group.stable / resolved : null,
     ci95: wilsonInterval(group.stable, resolved),
   };
-  group.revertRate = group.merged > 0 ? group.reverted / group.merged : null;
-  group.followUpRate = group.merged > 0 ? (group.regressed + group.followedUp) / group.merged : null;
+  group.revertRate = resolved > 0 ? group.reverted / resolved : null;
+  group.followUpRate = resolved > 0 ? (group.regressed + group.followedUp) / resolved : null;
   const t = timeStats(group._ttm);
   group.ttm = { measured: t.measured, median_s: t.median_s, p90_s: t.p90_s };
   const l = timeStats(group._lead);
@@ -612,8 +685,11 @@ export function buildFleetEvalReport(input: FleetEvalReportInput): FleetEvalRepo
   const windowDays = Math.min(MAX_EVAL_DAYS, Math.max(1, Math.floor(input.windowDays ?? DEFAULT_EVAL_DAYS) || DEFAULT_EVAL_DAYS));
   const sinceMs = untilMs - windowDays * 86_400_000;
 
-  const fold = input.jobsText !== null
-    ? foldJobsLedger(input.jobsText, sinceMs, untilMs)
+  const jobsRead = input.jobsText === null ? null
+    : typeof input.jobsText === 'string' ? { text: input.jobsText, truncated: false }
+    : input.jobsText;
+  const fold = jobsRead !== null
+    ? foldJobsLedger(jobsRead.text, sinceMs, untilMs)
     : { jobByUrl: new Map<string, string>(), jobs: new Map<string, JobFold>(),
         outcomes: new Map<string, OutcomeRow>(), activity: [] as ActivityEvent[],
         counts: { rows: 0, events: 0, ignored: 0 } };
@@ -701,11 +777,11 @@ export function buildFleetEvalReport(input: FleetEvalReportInput): FleetEvalRepo
     let route: RoutingRow | null = null;
     if (foldJob && foldJob.routes.length > 0) {
       const sorted = [...foldJob.routes].sort((a, b) => a.atMs - b.atMs);
-      route = [...sorted].reverse().find((r) => merged.mergedAtMs === null || r.atMs <= merged.mergedAtMs) ?? sorted[0]!;
+      route = sorted.reverse().find((r) => merged.mergedAtMs !== null && r.atMs <= merged.mergedAtMs) ?? null;
     }
     const finish = foldJob && foldJob.finishes.length > 0
       ? [...foldJob.finishes].sort((a, b) => a.atMs - b.atMs)
-          .reverse().find((f) => merged.mergedAtMs === null || f.atMs <= merged.mergedAtMs) ?? null
+          .reverse().find((f) => merged.mergedAtMs !== null && f.atMs <= merged.mergedAtMs) ?? null
       : null;
 
     // Durability. The worst evidence across channels wins: a deterministic
@@ -838,12 +914,18 @@ export function buildFleetEvalReport(input: FleetEvalReportInput): FleetEvalRepo
   const merges = { total: entries.length, attributed: 0, unattributed: 0, stable: 0, reverted: 0, regressed: 0, followedUp: 0, pending: 0, unobserved: 0 };
   const ttmLedger: number[] = [];
   const lead: number[] = [];
+  const tallyCi = (bucket: Omit<EvalCiBucket, 'adverseRate'>, durability: MergeDurability): void => {
+    bucket.merged++;
+    const adverse = adverseOf(durability);
+    if (adverse || durability === 'stable') bucket.resolved++;
+    if (adverse) bucket.adverse++;
+  };
   const ci = {
     measured: 0,
     unknown: 0,
-    clean: { merged: 0, adverse: 0 },
-    failedChecks: { merged: 0, adverse: 0 },
-    jobFinishFailed: { merged: 0, adverse: 0 },
+    clean: { merged: 0, resolved: 0, adverse: 0 },
+    failedChecks: { merged: 0, resolved: 0, adverse: 0 },
+    jobFinishFailed: { merged: 0, resolved: 0, adverse: 0 },
   };
   for (const { pr } of entries) {
     if (pr.jobId) merges.attributed++; else merges.unattributed++;
@@ -858,12 +940,10 @@ export function buildFleetEvalReport(input: FleetEvalReportInput): FleetEvalRepo
     if (pr.checkState !== 'unknown') {
       ci.measured++;
       const bucket = pr.checkState === 'clean' ? ci.clean : ci.failedChecks;
-      bucket.merged++;
-      if (adverseOf(pr.durability)) bucket.adverse++;
+      tallyCi(bucket, pr.durability);
     } else ci.unknown++;
     if (pr.jobFinishFailed === true) {
-      ci.jobFinishFailed.merged++;
-      if (adverseOf(pr.durability)) ci.jobFinishFailed.adverse++;
+      tallyCi(ci.jobFinishFailed, pr.durability);
     }
   }
   const jobsCounts = { launched: 0, finished: 0, failedFinishes: 0, emptyFinishes: 0, published: 0, merged: 0, closed: 0 };
@@ -877,10 +957,12 @@ export function buildFleetEvalReport(input: FleetEvalReportInput): FleetEvalRepo
 
   const resolved = merges.stable + merges.reverted + merges.regressed + merges.followedUp;
   const rate = (a: number, n: number): number | null => (n > 0 ? a / n : null);
+  const cleanRate = rate(ci.clean.adverse, ci.clean.resolved);
+  const failedRate = rate(ci.failedChecks.adverse, ci.failedChecks.resolved);
   const direction: FleetEvalReport['ci']['direction'] =
-    ci.clean.merged === 0 || ci.failedChecks.merged === 0 ? 'insufficient-data'
-    : ci.failedChecks.adverse / ci.failedChecks.merged > ci.clean.adverse / ci.clean.merged ? 'failed-checks-more-adverse'
-    : ci.failedChecks.adverse / ci.failedChecks.merged < ci.clean.adverse / ci.clean.merged ? 'clean-more-adverse'
+    cleanRate === null || failedRate === null ? 'insufficient-data'
+    : failedRate > cleanRate ? 'failed-checks-more-adverse'
+    : failedRate < cleanRate ? 'clean-more-adverse'
     : 'even';
 
   const ranked = (['lane', 'tier', 'laneTier', 'repo'] as const).flatMap((dim) =>
@@ -895,11 +977,14 @@ export function buildFleetEvalReport(input: FleetEvalReportInput): FleetEvalRepo
       })))
     .sort((a, b) => b.lowerBound - a.lowerBound || b.resolved - a.resolved || a.name.localeCompare(b.name));
 
-  const jobsSource = input.jobsText === null ? 'missing'
+  const jobsSource = jobsRead === null ? 'missing'
     : fold.counts.ignored > 0 ? 'degraded' : 'healthy';
   const prsState = (input.prsTexts ?? []).length === 0 ? 'absent'
     : ghIgnored > 0 ? 'degraded' : 'healthy';
   const obsSource = input.observations == null ? 'disabled' : input.observations.sourceState;
+  const seatsRead = input.communitySeats ?? null;
+  const seatsSource: FleetEvalReport['sources']['communitySeats']['state'] =
+    seatsRead === null ? 'unreported' : seatsRead.state;
 
   return {
     schema: FLEET_EVAL_REPORT_SCHEMA,
@@ -910,12 +995,17 @@ export function buildFleetEvalReport(input: FleetEvalReportInput): FleetEvalRepo
       until: new Date(untilMs).toISOString(),
     },
     sources: {
-      jobs: { state: jobsSource, rows: fold.counts.rows, events: fold.counts.events, ignored: fold.counts.ignored },
+      jobs: { state: jobsSource, truncated: jobsRead?.truncated ?? false, rows: fold.counts.rows, events: fold.counts.events, ignored: fold.counts.ignored },
       pullRequests: {
         state: prsState, files: (input.prsTexts ?? []).length,
         rows: ghRows.length, mergedRows: ghMerged.length, ignored: ghIgnored,
       },
       observations: { state: obsSource, rows: input.observations?.rows.length ?? 0 },
+      communitySeats: {
+        state: seatsSource,
+        truncated: seatsRead?.truncated ?? false,
+        ignored: seatsRead?.ignored_rows ?? null,
+      },
     },
     jobs: jobsCounts,
     merges: {
@@ -929,9 +1019,9 @@ export function buildFleetEvalReport(input: FleetEvalReportInput): FleetEvalRepo
     ci: {
       measured: ci.measured,
       unknown: ci.unknown,
-      clean: { ...ci.clean, adverseRate: rate(ci.clean.adverse, ci.clean.merged) },
-      failedChecks: { ...ci.failedChecks, adverseRate: rate(ci.failedChecks.adverse, ci.failedChecks.merged) },
-      jobFinishFailed: { ...ci.jobFinishFailed, adverseRate: rate(ci.jobFinishFailed.adverse, ci.jobFinishFailed.merged) },
+      clean: { ...ci.clean, adverseRate: cleanRate },
+      failedChecks: { ...ci.failedChecks, adverseRate: failedRate },
+      jobFinishFailed: { ...ci.jobFinishFailed, adverseRate: rate(ci.jobFinishFailed.adverse, ci.jobFinishFailed.resolved) },
       direction,
     },
     byLane: sortedGroups('lane'),
@@ -940,6 +1030,17 @@ export function buildFleetEvalReport(input: FleetEvalReportInput): FleetEvalRepo
     byRepo: sortedGroups('repo'),
     ranked,
     pullRequests: entries.map((e) => e.pr).sort((a, b) => a.url.localeCompare(b.url)),
+    // The section reports only a 'read' journal: 'missing'/'unreadable'/
+    // 'not-file' carry no tallies, and 'unreported' means the caller never
+    // supplied a read — sources.communitySeats.state keeps the distinction.
+    communitySeats: seatsRead !== null && seatsRead.state === 'read'
+      ? {
+          windowDays: seatsRead.window_days,
+          since: seatsRead.since,
+          seats: seatsRead.seats,
+          coverage: seatsRead.coverage,
+        }
+      : null,
   };
 }
 
@@ -959,8 +1060,8 @@ export function formatFleetEvalReport(report: FleetEvalReport): string {
   lines.push(`Time to merge: ${report.timeToMerge.measured ? `median ${report.timeToMerge.median_s}s, p90 ${report.timeToMerge.p90_s}s (${report.timeToMerge.measured} measured)` : 'no ledger ttm samples'}; ` +
     `merge lead: ${report.mergeLead.measured ? `median ${report.mergeLead.median_s}s, p90 ${report.mergeLead.p90_s}s` : 'unmeasured'}`);
   const ci = report.ci;
-  lines.push(`CI correlation: ${ci.measured ? `clean ${pct(ci.clean.adverseRate)} adverse (${ci.clean.merged}), failed-checks ${pct(ci.failedChecks.adverseRate)} adverse (${ci.failedChecks.merged}) — ${ci.direction}` : 'no check data'}; unknown ${ci.unknown}; ` +
-    `job-finish-failed ${pct(ci.jobFinishFailed.adverseRate)} adverse (${ci.jobFinishFailed.merged})`);
+  lines.push(`CI correlation: ${ci.measured ? `clean ${pct(ci.clean.adverseRate)} adverse (${ci.clean.resolved}/${ci.clean.merged} resolved), failed-checks ${pct(ci.failedChecks.adverseRate)} adverse (${ci.failedChecks.resolved}/${ci.failedChecks.merged} resolved) — ${ci.direction}` : 'no check data'}; unknown ${ci.unknown}; ` +
+    `job-finish-failed ${pct(ci.jobFinishFailed.adverseRate)} adverse (${ci.jobFinishFailed.resolved}/${ci.jobFinishFailed.merged} resolved)`);
   for (const [label, rows] of [['By lane', report.byLane], ['By tier', report.byTier]] as const) {
     if (rows.length === 0) continue;
     lines.push(label + ':');
@@ -974,6 +1075,46 @@ export function formatFleetEvalReport(report: FleetEvalReport): string {
     lines.push('Most durable (Wilson lower bound): ' +
       report.ranked.slice(0, 5).map((r) => `${r.name} ${pct(r.durabilityRate)} n=${r.resolved}`).join(', '));
   }
-  lines.push(`Sources: jobs ${report.sources.jobs.state}, gh export ${report.sources.pullRequests.state}, observations ${report.sources.observations.state}`);
+  const seats = report.communitySeats;
+  if (seats !== null) {
+    lines.push(`Community seats (outside-PR outcome journal, ${seats.windowDays}d — non-fleet merges and unmerged closures per recorded agent attribution; 'unknown' never counts as kept or reverted):`);
+    if (seats.seats.length === 0) {
+      lines.push('  no outside merges or closures journaled inside the window');
+    } else {
+      for (const s of seats.seats) {
+        const ttm = s.ttm_known === 0 ? 'unknown' : `${s.ttm_minutes_mean}m mean over ${s.ttm_known}`;
+        const reviews = s.reviews_known === 0 ? 'unknown'
+          : `${s.reviewed} reviewed/${s.unreviewed} unreviewed/${s.approved} approved/${s.changes_requested} changes-requested/${s.review_required} review-required over ${s.reviews_known}`;
+        const seatCi = s.ci_known === 0 ? 'unknown'
+          : `${s.ci_passed} green/${s.ci_failed} red/${s.ci_pending} pending/${s.ci_none} no-checks over ${s.ci_known}`;
+        const diff = s.diff_known === 0 ? 'unknown'
+          : `${s.diff_lines_mean} lines/${s.diff_files_mean} files mean over ${s.diff_known}`;
+        const ttc = s.closed === 0 ? ''
+          : `, closed-ttc ${s.closed_ttc_known === 0 ? 'unknown' : `${s.closed_ttc_minutes_mean}m mean over ${s.closed_ttc_known}`}`;
+        lines.push(`  ${s.agent ?? 'unattributed'}: ${s.prs} merged (${s.kept} kept/${s.reverted} reverted/${s.unknown} unknown), ` +
+          `${s.closed} closed-unmerged${ttc}, ${s.repos} repos, ttm ${ttm}, reviews ${reviews}, ci ${seatCi}, diff ${diff}`);
+      }
+    }
+    const seatSrc = report.sources.communitySeats;
+    if (seatSrc.truncated) {
+      lines.push('  community-seat coverage: retained tail only; seat counts cover the newest bytes');
+    }
+    if ((seatSrc.ignored ?? 0) > 0) {
+      lines.push(`  community-seat coverage: ${seatSrc.ignored} journal lines failed validation and were not joined`);
+    }
+    const coverage = seats.coverage;
+    if (coverage !== null) {
+      if (coverage.source_state !== 'healthy') {
+        lines.push(`  community-seat coverage: newest scan row reports sourceState '${coverage.source_state}'`);
+      }
+      if (coverage.revert_ledger !== 'read') {
+        lines.push(`  community-seat coverage: the standing revert ledger read as '${coverage.revert_ledger}' — 'unknown' verdicts never count toward kept or reverted`);
+      }
+      if (coverage.degraded_repos.length > 0) {
+        lines.push(`  community-seat coverage: partial repo reads: ${coverage.degraded_repos.join(', ')}`);
+      }
+    }
+  }
+  lines.push(`Sources: jobs ${report.sources.jobs.state}${report.sources.jobs.truncated ? ' (truncated)' : ''}, gh export ${report.sources.pullRequests.state}, observations ${report.sources.observations.state}, community-seats ${report.sources.communitySeats.state}${report.sources.communitySeats.truncated ? ' (truncated)' : ''}`);
   return lines.join('\n');
 }

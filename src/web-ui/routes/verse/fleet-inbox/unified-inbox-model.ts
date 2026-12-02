@@ -1,4 +1,5 @@
 /** The unified comms inbox for the Inbox pane (GET /api/verse/comms/inbox). Read only; narrowing is defensive, never repairing. */
+import { relativeTime } from '../../../lib/relative-time.js';
 export const UNIFIED_INBOX_PATH = '/api/verse/comms/inbox?limit=20';
 /** Every pending item, for the expanded Waiting list. */
 export const UNIFIED_INBOX_ALL_PATH = '/api/verse/comms/inbox?limit=200';
@@ -6,8 +7,8 @@ const DETAIL_MAX = 300;
 /** The CLI twin of this card. */
 export const UNIFIED_INBOX_COMMAND = 'phm comms inbox';
 
-const SOURCES = ['needs-you', 'imessage', 'drafts', 'bus', 'gmail', 'linkedin'] as const;
-const KINDS = ['needs-you', 'teammate-text', 'draft-approval', 'bus-work', 'gmail-over-target', 'linkedin-message'] as const;
+const SOURCES = ['needs-you', 'needs-you-delivery', 'imessage', 'teammate-tasks', 'owner-thread', 'owner-delivery', 'owner-pair', 'inbox-acks', 'drafts', 'comms-mail', 'bus', 'mailbox', 'board', 'work-board', 'conversations', 'wakes', 'seats', 'peer-dispatch', 'peer-inbox', 'session-handoff', 'org-outbox', 'subagents', 'gmail', 'linkedin', 'requests', 'email-inbox', 'email-outbox', 'team-approvals', 'proposals', 'slack', 'slack-sends', 'leader-delivery', 'leader-network', 'leader-replies', 'coordination', 'claim-drift', 'send-gate', 'router-queue', 'jobs-stuck', 'channel-health', 'queue-parked', 'stuck-fixes', 'stranded-work', 'dispatch-stuck', 'apps-recovery'] as const;
+const KINDS = ['needs-you', 'needs-you-delivery', 'teammate-text', 'teammate-task', 'owner-message', 'owner-reply-undelivered', 'owner-pair-waiting', 'inbox-ack', 'draft-approval', 'comms-mail', 'bus-work', 'bus-handoff', 'bus-dead-letter', 'forum-mention', 'mailbox-message', 'board-delivery', 'board-task', 'work-board-received', 'work-board-assigned', 'work-board-blocked', 'agent-thread', 'wake-hint', 'seat-handoff', 'peer-dispatch-result', 'peer-message', 'session-handoff', 'org-membership', 'subagent-plan', 'gmail-over-target', 'linkedin-message', 'comms-request', 'email-inbound', 'email-stuck', 'team-approval', 'inbox-proposal', 'slack-request', 'slack-send-unconfirmed', 'leader-message-undelivered', 'leader-request', 'leader-request-incomplete', 'leader-reply-unconfirmed', 'leader-digest-unconfirmed', 'leader-reply-failed', 'leader-reply-orphaned', 'coordination-message', 'coordination-assignment', 'coordination-return-unposted', 'claim-drift-bus', 'claim-drift-coordination', 'claim-drift-owner', 'send-gate-kill', 'send-gate-pause', 'router-queue-job', 'stuck-ghost', 'stuck-job', 'channel-blocked', 'channel-degraded', 'channel-unknown', 'parked-dep-waiting', 'parked-dep-stale', 'parked-group', 'stuck-fix', 'stranded-worktree', 'dispatch-stuck', 'apps-recovery-retrying', 'apps-recovery-silent', 'apps-recovery-failed'] as const;
 const SEVERITIES = ['info', 'warn', 'high'] as const;
 const STATES = ['healthy', 'missing', 'degraded', 'unavailable'] as const;
 const EXPIRES_SOON_MS = 30 * 60_000;
@@ -32,8 +33,9 @@ export interface UnifiedInboxEntry {
 }
 
 export interface UnifiedInboxSources {
-  /** null: the source was absent from the response. */
-  [source: string]: { state: InboxSourceState; pending: number } | null;
+  /** null: the source was absent from the response. `pending` is null when
+   * the source could not be read — its pending total is unknown, never 0. */
+  [source: string]: { state: InboxSourceState; pending: number | null } | null;
 }
 
 export type UnifiedInboxView =
@@ -65,15 +67,16 @@ export function readUnifiedInboxView(data: unknown): UnifiedInboxView | null {
   const sources: UnifiedInboxSources = {};
   for (const source of SOURCES) {
     const report = (data.sources as Record<string, unknown>)[source];
-    sources[source] = isRecord(report) && oneOf(STATES, report.state) && isCount(report.pending)
+    sources[source] = isRecord(report) && oneOf(STATES, report.state) &&
+      (report.pending === null || isCount(report.pending))
       ? { state: report.state, pending: report.pending } : null;
   }
   const items = data.items.map(readEntry).filter((e): e is UnifiedInboxEntry => e !== null);
   return { total: data.total, omitted: data.omitted, sources, items };
 }
 
-const SOURCE_NAMES: Record<InboxSource, string> = { 'needs-you': 'Needs you', imessage: 'iMessage', drafts: 'Drafts', bus: 'Bus', gmail: 'Gmail', linkedin: 'LinkedIn' };
-const ITEM_LABELS: Record<InboxSource, string> = { 'needs-you': 'Needs you', imessage: 'Teammate text', drafts: 'Draft', bus: 'Bus work', gmail: 'Gmail inbox', linkedin: 'LinkedIn message' };
+const SOURCE_NAMES: Record<InboxSource, string> = { 'needs-you': 'Needs you', 'needs-you-delivery': 'Needs-you delivery', imessage: 'iMessage', 'teammate-tasks': 'Teammate tasks', 'owner-thread': 'Owner thread', 'owner-delivery': 'Owner delivery', 'owner-pair': 'Owner pair', 'inbox-acks': 'Inbox acks', drafts: 'Drafts', 'comms-mail': 'Comms mail', bus: 'Bus', mailbox: 'Mailbox', board: 'Board', 'work-board': 'Work board', conversations: 'Conversations', wakes: 'Wakes', seats: 'Seats', 'peer-dispatch': 'Peer dispatch', 'peer-inbox': 'Peer inbox', 'session-handoff': 'Session handoff', 'org-outbox': 'Org outbox', subagents: 'Subagents', gmail: 'Gmail', linkedin: 'LinkedIn', requests: 'Requests', 'email-inbox': 'Email inbox', 'email-outbox': 'Email outbox', 'team-approvals': 'Team approvals', proposals: 'Proposals', slack: 'Slack', 'slack-sends': 'Slack sends', 'leader-delivery': 'Leader delivery', 'leader-network': 'Leader network', 'leader-replies': 'Leader replies', coordination: 'Coordination', 'claim-drift': 'Claim drift', 'send-gate': 'Send gate', 'router-queue': 'Router queue', 'jobs-stuck': 'Jobs stuck', 'channel-health': 'Channel health', 'queue-parked': 'Queue parked', 'stuck-fixes': 'Stuck fixes', 'stranded-work': 'Stranded work', 'dispatch-stuck': 'Dispatch stuck', 'apps-recovery': 'Apps recovery' };
+const ITEM_LABELS: Record<InboxSource, string> = { 'needs-you': 'Needs you', 'needs-you-delivery': 'Needs-you delivery', imessage: 'Teammate text', 'teammate-tasks': 'Teammate task', 'owner-thread': 'Owner message', 'owner-delivery': 'Undelivered reply', 'owner-pair': 'Owner pair', 'inbox-acks': 'Inbox ack', drafts: 'Draft', 'comms-mail': 'Comms mail', bus: 'Bus work', mailbox: 'Mailbox mail', board: 'Board item', 'work-board': 'Work board item', conversations: 'Agent thread', wakes: 'Wake hint', seats: 'Seat handoff', 'peer-dispatch': 'Peer result', 'peer-inbox': 'Peer mail', 'session-handoff': 'Session handoff', 'org-outbox': 'Org membership', subagents: 'Subagent', gmail: 'Gmail inbox', linkedin: 'LinkedIn message', requests: 'Comms request', 'email-inbox': 'Inbound email', 'email-outbox': 'Stuck reply', 'team-approvals': 'Team approval', proposals: 'Proposal', slack: 'Slack request', 'slack-sends': 'Slack send', 'leader-delivery': 'Leader message', 'leader-network': 'Leader network', 'leader-replies': 'Leader reply', coordination: 'Coordination', 'claim-drift': 'Claim drift', 'send-gate': 'Send gate', 'router-queue': 'Router job', 'jobs-stuck': 'Stuck job', 'channel-health': 'Channel', 'queue-parked': 'Parked job', 'stuck-fixes': 'Stuck fix', 'stranded-work': 'Stranded work', 'dispatch-stuck': 'Dispatch job', 'apps-recovery': 'App recovery' };
 
 /** "Needs you 3 · iMessage 1 · Drafts 0 · Bus degraded 2"; a missing source shows "—", never 0. */
 export function sourceSummary(sources: UnifiedInboxSources): string {
@@ -81,16 +84,12 @@ export function sourceSummary(sources: UnifiedInboxSources): string {
     const report = sources[source] ?? null;
     if (report === null || report.state === 'missing') return `${SOURCE_NAMES[source]} —`;
     const state = report.state === 'healthy' ? '' : ` ${report.state}`;
-    return `${SOURCE_NAMES[source]}${state} ${report.state === 'unavailable' ? '—' : report.pending}`;
+    return `${SOURCE_NAMES[source]}${state} ${report.pending === null || report.state === 'unavailable' ? '—' : report.pending}`;
   }).join(' · ');
 }
 
 function relativeAge(iso: string, nowMs: number): string {
-  const seconds = Math.max(0, Math.floor((nowMs - Date.parse(iso)) / 1000));
-  if (seconds < 60) return `${seconds}s ago`;
-  if (seconds < 3600) return `${Math.floor(seconds / 60)}m ago`;
-  if (seconds < 86400) return `${Math.floor(seconds / 3600)}h ago`;
-  return `${Math.floor(seconds / 86400)}d ago`;
+  return relativeTime(iso, nowMs)?.text ?? 'time unknown';
 }
 
 export function itemLine(item: UnifiedInboxEntry, nowMs: number): { label: string; title: string; age: string | null } {
@@ -104,8 +103,16 @@ export function itemLine(item: UnifiedInboxEntry, nowMs: number): { label: strin
 }
 
 const SOURCE_COMMANDS: Record<InboxSource, string> = {
-  'needs-you': 'phm fleet needs', imessage: 'phm fleet teammate-texts', drafts: 'phm drafts list --status pending',
-  bus: 'phm fleet bus-claim', gmail: 'phm fleet gmail-archive-plan', linkedin: 'phm drafts list --status pending',
+  'needs-you': 'phm fleet needs', 'needs-you-delivery': 'phm fleet needs', imessage: 'phm fleet teammate-texts', 'teammate-tasks': 'phm fleet imessage-tasks list', 'owner-thread': 'phm comms thread', 'owner-delivery': 'phm comms thread', 'owner-pair': 'phm owner pair status', 'inbox-acks': 'phm fleet inbox-acks',
+  drafts: 'phm drafts list --status pending', 'comms-mail': 'phm comms-agent run', bus: 'phm fleet bus-claim', mailbox: 'phm bus inbox', board: 'phm bus board pending', 'work-board': 'phm fleet work-board', conversations: 'phm agents conversations',
+  wakes: 'phm agents bus wakes --all',
+  seats: 'phm bots handoffs', 'peer-dispatch': 'phm agentnet peers dispatch --apply', 'peer-inbox': 'phm agentnet peers read', 'session-handoff': 'phm checkpoint handoff list', 'org-outbox': 'phm fleet org-sync --apply', subagents: 'phm subagent list --parent <parent-id>', gmail: 'phm fleet gmail-archive-plan', linkedin: 'phm drafts list --status pending', requests: 'phm comms status',
+  'email-inbox': 'phm comms email-cycle', 'email-outbox': 'phm fleet email-outbox', 'team-approvals': 'phm approvals', proposals: 'phm inbox', slack: 'phm fleet slack-trace', 'slack-sends': 'phm channels slack status',
+  'leader-delivery': 'phm channels', 'leader-network': 'phm leader inbox', 'leader-replies': 'phm imessage replies', coordination: 'phm fleet coordination board',
+  'claim-drift': 'phm fleet claim-drift', 'send-gate': 'phm agents bus status',
+  'router-queue': 'phm queue stuck', 'jobs-stuck': 'phm jobs stuck', 'channel-health': 'phm fleet channel-health',
+  'queue-parked': 'phm fleet queue-parked', 'stuck-fixes': 'phm fleet stuck-fixes', 'stranded-work': 'phm fleet stranded',
+  'dispatch-stuck': 'phm fleet stuck', 'apps-recovery': 'phm fleet apps-recovery-state',
 };
 const STATE_MEANINGS: Record<Exclude<InboxSourceState, 'healthy'>, string> = {
   missing: 'not set up on this Mac', degraded: 'read partly; some items may be missing', unavailable: 'could not be read',

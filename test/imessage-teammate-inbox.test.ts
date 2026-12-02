@@ -77,12 +77,17 @@ describe('readTeammateTexts', () => {
     expect(got.texts[1]!.ageMinutes).toBe(5);
   });
 
-  it('skips malformed lines and reports degraded', () => {
+  it('skips malformed lines, reports degraded and counts them as skipped', () => {
     recordTeammateText({ rowid: 1, handle: HANDLE, text: 'fine' }, runsDir, NOW);
-    appendFileSync(file(), 'this is not json\n{"v":1,"rowid":"oops"}\n');
+    appendFileSync(file(), 'this is not json\n{"v":1,"rowid":"oops"}\nnull\n[1,2]\n\n{"v":1,"answered":999,"at":"2026-11-04T23:00:00Z"}\n');
     const got = readTeammateTexts({ runsDir, now: () => NOW_MS });
     expect(got.sourceState).toBe('degraded');
     expect(got.texts.map((t) => t.rowid)).toEqual([1]);
+    // Four damaged rows: the unparseable line, the wrong-shape object and
+    // the two non-object JSON values. Blank lines and the valid answered
+    // marker are not damaged records, so they never count.
+    expect(got.skipped).toBe(4);
+    expect(got.windowed).toBeUndefined();
   });
 
   it('filters by sinceMs against now', () => {
@@ -92,15 +97,34 @@ describe('readTeammateTexts', () => {
     expect(got.texts.map((t) => t.rowid)).toEqual([2]);
   });
 
-  it('bounds the read: a journal past the cap reports degraded and keeps the newest rows', () => {
+  it('bounds the read: a journal past the cap keeps the newest rows and reports windowed', () => {
     mkdirSync(dir());
     // Junk rows past the 8×1024×1024-byte tail cap, then one live row at the tail.
     const junk = `{"v":1,"at":"${NOW.toISOString()}","rowid":1,"senderId":"${senderIdFor(HANDLE)}","text":"${'x'.repeat(1024)}"}\n`.repeat(9000);
     appendFileSync(file(), junk);
     recordTeammateText({ rowid: 777, handle: HANDLE, text: 'live tail row' }, runsDir, NOW);
     const got = readTeammateTexts({ runsDir, now: () => NOW_MS });
-    expect(got.sourceState).toBe('degraded');
+    // Every retained row parses cleanly, so the source stays healthy — but
+    // the file held more than the tail window, so older records were never
+    // observed and `windowed` says the pending set is a proven floor.
+    expect(got.sourceState).toBe('healthy');
+    expect(got.windowed).toBe(true);
+    expect(got.skipped).toBeUndefined();
     expect(got.texts.map((t) => t.rowid)).toContain(777);
+    expect(got.texts.some((t) => t.rowid === 1 && t.text.length > 1024)).toBe(false);
+  });
+
+  it('reports windowed without degraded on a clean truncated tail', () => {
+    mkdirSync(dir());
+    // A file just over the cap whose retained window is entirely valid rows:
+    // coverage is partial (windowed) but nothing observed is damaged.
+    const row = `{"v":1,"at":"${NOW.toISOString()}","rowid":9,"senderId":"${senderIdFor(HANDLE)}","text":"${'y'.repeat(60000)}"}\n`;
+    appendFileSync(file(), row.repeat(140));
+    const got = readTeammateTexts({ runsDir, now: () => NOW_MS });
+    expect(got.windowed).toBe(true);
+    expect(got.sourceState).toBe('healthy');
+    expect(got.texts.length).toBeGreaterThan(0);
+    expect(got.texts.every((t) => t.rowid === 9)).toBe(true);
   });
 });
 

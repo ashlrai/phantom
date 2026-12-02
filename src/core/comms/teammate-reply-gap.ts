@@ -40,12 +40,23 @@ export function teammateReplyGap(events: readonly ReplyGapEvent[] | null, now: n
 /**
  * Reads the local teammate inbox. An answered marker records no time, so an
  * answered text counts as an outbound at its own receipt time (a lower bound
- * that can only under-report lateness, never invent it).
+ * that can only under-report lateness, never invent it). Only a fully
+ * readable store proves the per-teammate verdicts: a missing, degraded or
+ * tail-windowed read drops rows — the 8 MiB tail cap leaves older records
+ * unobserved — so a surviving 'ok' could hide a late inbound and a
+ * surviving 'late' could be an answered text whose marker was lost — both
+ * report 'unknown', the same no-provable-evidence shape `teammateReplyGap`
+ * gives a null event source.
  */
 export function teammateReplyGapFromInbox(now: number, runsDir?: string, labels: Readonly<Record<string, string>> = {}): TeammateReplyGap[] {
   const all = readTeammateTexts({ runsDir, includeAnswered: true, now: () => now });
-  if (all.sourceState === 'missing') return teammateReplyGap(null, now);
-  const open = new Set(readTeammateTexts({ runsDir, now: () => now }).texts.map(text => text.rowid));
+  const openRead = readTeammateTexts({ runsDir, now: () => now });
+  const partial = (read: { windowed?: true; skipped?: number }): boolean =>
+    read.windowed === true || (read.skipped ?? 0) > 0;
+  if (all.sourceState !== 'healthy' || openRead.sourceState !== 'healthy' || partial(all) || partial(openRead)) {
+    return teammateReplyGap(null, now);
+  }
+  const open = new Set(openRead.texts.map(text => text.rowid));
   const events = all.texts.flatMap((text): ReplyGapEvent[] => {
     const teammate = Object.hasOwn(labels, text.senderId) ? labels[text.senderId]! : 'Teammate';
     const at = Date.parse(text.at);

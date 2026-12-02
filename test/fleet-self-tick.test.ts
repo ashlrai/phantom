@@ -6,7 +6,7 @@
  * and a hold a person placed is never released.
  */
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { EventEmitter } from 'node:events';
@@ -95,6 +95,7 @@ class FakeChild extends EventEmitter {
 interface Deps {
   steps?: Partial<Record<SelfTickStepName, SelfTickStep>>;
   spawn?: SpawnLike;
+  loadSnapshot?: (runsDir: string) => Promise<unknown>;
 }
 const run = async (args: string[], deps: Deps = {}) => {
   const out: string[] = [], err: string[] = [];
@@ -168,6 +169,17 @@ describe('fleet self-tick', () => {
     expect(report!.steps.map((s) => s.step)).toEqual(rec.order);
     expect(report!.steps.every((s) => s.state === 'ok' && s.exitCode === 0
       && (s.report as { ok: string }).ok === s.step)).toBe(true);
+  });
+
+  it('takes one host-load snapshot on --apply only, and a failing snapshot changes nothing', async () => {
+    const seen: string[] = [];
+    const snap = async (dir: string) => { seen.push(dir); };
+    expect((await run(['--json', '--runs-dir', runsDir], { steps: recording().steps, loadSnapshot: snap })).code).toBe(0);
+    expect(seen).toEqual([]);
+    expect((await run(['--json', '--apply', '--runs-dir', runsDir], { steps: recording().steps, loadSnapshot: snap })).code).toBe(0);
+    expect(seen).toEqual([runsDir]);
+    const boom = async () => { throw new Error('ps unreadable'); };
+    expect((await run(['--json', '--apply', '--runs-dir', runsDir], { steps: recording().steps, loadSnapshot: boom })).code).toBe(0);
   });
 
   it('a throwing first step still runs the later two and exits 1', async () => {
@@ -261,6 +273,70 @@ describe('fleet self-tick', () => {
     expect(report!.steps[4]!.report).toMatchObject({ outcome: 'ran', verdict: 'productive' });
   });
 
+  it('planner-tick first fills each starved lane through the autofill sub-stage, and stays quiet when none is starved', async () => {
+    const fill = vi.fn(async (o: { lane: string; limit?: number }) => ({
+      schema: 'queue.autofill.v1' as const, lane: o.lane, min: 6, running: 0, target: 6, queued: 0, applied: true, summary: 'ok', skipped: [],
+      drafted: [{ id: 'RQ-FIXTURE-1', repo: 'phantom', tier: 'work', goal: 'g', acceptance: 'a', why: 'w' }],
+    }));
+    const starved = { readLanes: async () => ({ lanes: [{ lane: 'claude', running: 0, target: 6, queued: 0, held: false, remainingPct: 68 }] }), readOff: async () => false, fill };
+    const { report } = await run(['--apply', '--json', '--runs-dir', runsDir], { autofill: starved, ...quietSweep });
+    const planner = report!.steps.find(step => step.step === 'planner-tick')!.report as { autofill: { supply: { lane: string; added: number }[] } };
+    expect(planner.autofill.supply).toMatchObject([{ lane: 'claude', added: 1 }]);
+    expect(fill).toHaveBeenCalledOnce();
+    expect(await readFile(join(runsDir, 'queue/router-queue.md'), 'utf8')).toMatch(/- READY RQ-FIXTURE-1 .*pool=claude/);
+
+    fill.mockClear();
+    const none = { readLanes: async () => ({ lanes: [] }), readOff: async () => false, fill };
+    const quiet = await run(['--apply', '--json', '--runs-dir', runsDir], { autofill: none, ...quietSweep });
+    expect(fill).not.toHaveBeenCalled();
+    expect((quiet.report!.steps.find(step => step.step === 'planner-tick')!.report as { autofill: { reason: string } }).autofill.reason).toBe('No lane is starved.');
+  });
+
+  it('planner-tick runs one asks sync per tick, as a dry run without --apply', async () => {
+    const out = (dryRun: boolean) => ({ schema: 'asks.sync.v1' as const, asOf: 'now', dryRun, status: 'ok' as const, reason: null, raised: [], kept: [], resolved: [], unknown: [] });
+    const asksSync = vi.fn(async (o: { dryRun?: boolean }) => out(o.dryRun === true));
+    const applied = await run(['--apply', '--json', '--runs-dir', runsDir], { asksSync, ...quietSweep });
+    expect((applied.report!.steps.find(step => step.step === 'planner-tick')!.report as { asksSync: { dryRun: boolean } }).asksSync.dryRun).toBe(false);
+    expect(asksSync).toHaveBeenCalledOnce();
+    await run(['--json', '--runs-dir', runsDir], { asksSync, ...quietSweep });
+    expect(asksSync).toHaveBeenLastCalledWith(expect.objectContaining({ dryRun: true }));
+  });
+
+  it('planner-tick runs the feedback scan sub-stage, projecting counts and ids', async () => {
+    const feedbackScan = vi.fn(async (o: { apply?: boolean }) => ({
+      schema: 'fleet.feedback.v1', applied: o.apply === true, sources: { issues: 'ok' },
+      candidates: [{ kind: 'bug' }, { kind: 'ignore' }], queued: ['RQ-PHX-FB1'], deferred: ['RQ-PHX-FB2'], errors: [],
+    }));
+    const applied = await run(['--apply', '--json', '--runs-dir', runsDir], { feedbackScan, ...quietSweep });
+    const planner = applied.report!.steps.find(step => step.step === 'planner-tick')!.report as { feedbackScan: Record<string, unknown> };
+    expect(planner.feedbackScan).toEqual({ schema: 'fleet.feedback.v1', applied: true, sources: { issues: 'ok' }, candidates: 2, queued: ['RQ-PHX-FB1'], deferred: 1, errors: [] });
+    expect(feedbackScan).toHaveBeenCalledWith(expect.objectContaining({ command: 'scan', apply: true, days: 7, runsDir, now: NOW_MS }));
+    await run(['--json', '--runs-dir', runsDir], { feedbackScan, ...quietSweep });
+    expect(feedbackScan).toHaveBeenLastCalledWith(expect.objectContaining({ apply: false }));
+  });
+
+  it('planner-tick skips the feedback scan inside its hourly cadence', async () => {
+    const feedbackScan = vi.fn(async () => ({ schema: 'fleet.feedback.v1', applied: false, sources: {}, candidates: [], queued: [], deferred: [], errors: [] }));
+    const marker = join(runsDir, 'feedback', 'cycle');
+    await mkdir(join(runsDir, 'feedback'), { recursive: true });
+    await writeFile(marker, '');
+    const fresh = new Date(NOW_MS - 30 * 60_000);
+    await utimes(marker, fresh, fresh);
+    const skipped = await run(['--apply', '--json', '--runs-dir', runsDir], { feedbackScan, ...quietSweep });
+    expect(feedbackScan).not.toHaveBeenCalled();
+    expect((skipped.report!.steps.find(step => step.step === 'planner-tick')!.report as { feedbackScan: { reason: string } }).feedbackScan.reason).toContain('60 minutes');
+    const stale = new Date(NOW_MS - 2 * 60 * 60_000);
+    await utimes(marker, stale, stale);
+    await run(['--apply', '--json', '--runs-dir', runsDir], { feedbackScan, ...quietSweep });
+    expect(feedbackScan).toHaveBeenCalledOnce();
+  });
+
+  it('planner-tick skips the feedback scan on a custom runs dir without the seam', async () => {
+    const { report } = await run(['--apply', '--json', '--runs-dir', runsDir], quietSweep);
+    const planner = report!.steps.find(step => step.step === 'planner-tick')!.report as { feedbackScan: { state: string; reason: string } };
+    expect(planner.feedbackScan).toMatchObject({ state: 'skipped', reason: 'custom-runs-dir-no-feedback-scan' });
+  });
+
   it('a held lock reports busy, exits 0 and runs no step', async () => {
     const held = acquireLocalStoreLockWithOutcome(LOCK(), 0, { anchorPath: runsDir, exactPrivateStorage: true });
     expect(held.state).toBe('acquired');
@@ -280,7 +356,7 @@ describe('fleet self-tick', () => {
 
   it('the lock is released even when a step throws', async () => {
     const { code } = await run(['--json', '--runs-dir', runsDir], {
-      steps: { 'reset-release': async () => { throw new Error('boom'); } },
+      steps: { ...quietSweep.steps, 'reset-release': async () => { throw new Error('boom'); } },
     });
     expect(code).toBe(1);
     expect(existsSync(LOCK())).toBe(false);

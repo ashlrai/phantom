@@ -46,7 +46,7 @@
 import { FrictionFeedback } from './feedback/FrictionFeedback.js';
 import { PRODUCT_NAME } from '../../app/product-brand.js';
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type ComponentType } from 'react';
-import { reportThemeToShell, subscribeShellCommands, isDesktopShell } from '../../app/desktop-shell.js';
+import { trackThemeForShell, subscribeShellCommands, isDesktopShell } from '../../app/desktop-shell.js';
 import { RouteErrorBoundary } from '../../components/primitives/RouteErrorBoundary.js';
 import { Tooltip } from '../../components/primitives/Tooltip.js';
 import { useToast } from '../../components/primitives/Toast.js';
@@ -61,7 +61,7 @@ import { useGuardState } from './shell/guard-store.js';
 import { gearUpdateSpoken } from './shell/gear-update-dot.js';
 import type { RailBadge } from './shell/RailStatus.js';
 import { subscribeAnchorRequests } from './shell/anchor-requests.js';
-import { executeCatalogCommand, useShellCommands } from './shell/run-command.js';
+import { runCatalogCommand, useLazyShellCommands } from './shell/run-command-lazy.js';
 import { SectionVisibilityProvider, usePollWhileVisible } from './shell/section-visibility.js';
 import { FLEET_CI_RUNS_POLL_MS, fleetCiRunsQuery } from './shell/fleet-ci-runs-query.js';
 import { ciNeedsYouCount } from './shell/ci-runs-facts.js';
@@ -77,7 +77,7 @@ import { setHomeChoice, useHomeView } from './shell/home-view-store.js';
 import type { UnreadCounts } from './shell/unread-counts.js';
 import type { WarmupOptions } from './shell/warmup.js';
 import { useVerseUi } from './useVerseUi.js';
-import { useLayoutMode } from './layout-mode.js';
+import { useLayoutMode } from './use-layout-mode.js';
 import { useFocusMode } from './shell/focus-mode.js';
 import { openPaneInChat } from './dock/dock-store.js';
 // Only the event name: validation and the handler are the lazy open-terminal chunk.
@@ -323,7 +323,9 @@ function openWorkbenchLink(sessionId: string | null, paneId: string | null): voi
 
 /** Pointer navigation to Fleet shares the menu's map target, including repeat visits. */
 function navigateSection(section: VerseSectionId): void {
-  if (section === 'fleet') executeCatalogCommand('surface.fleet', { via: 'button' });
+  // Home pressed while a landing view is already showing goes back to the Home summary.
+  if (section === 'live' && getVerseUiState().section === 'live') setHomeChoice('home');
+  if (section === 'fleet') runCatalogCommand('surface.fleet', { via: 'button' });
   else setVerseSection(section);
 }
 
@@ -332,6 +334,7 @@ const HomeSurface = lazy(() => import('./shell/HomeSurface.js').then((m) => ({ d
 const ShellUpdates = lazy(() => import('./shell/ShellUpdates.js'));
 const WindowTitle = lazy(() => import('./shell/WindowTitle.js'));
 const HomeUnread = lazy(() => import('./shell/WindowTitle.js').then((m) => ({ default: m.HomeUnread })));
+const SidebarBrandMark = lazy(() => import('../../components/brand/SidebarBrandMark.js').then((m) => ({ default: m.SidebarBrandMark })));
 const NO_UNREAD: UnreadCounts = { leader: 0, feed: 0 };
 
 export function PhantomApp() {
@@ -392,7 +395,7 @@ export function PhantomApp() {
   }, []);
 
   // ── the global commands the shell serves, and run-command's toasts ─────
-  useShellCommands();
+  useLazyShellCommands();
 
   // ── global keys ─────────────────────────────────────────────────────────
   useEffect(() => {
@@ -408,7 +411,7 @@ export function PhantomApp() {
       // keeps one press from running two handlers. stopPropagation is not
       // used — other listeners still see the event, they just know it is taken.
       event.preventDefault();
-      executeCatalogCommand(command.id, { via: 'key' });
+      runCatalogCommand(command.id, { via: 'key' });
     }
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
@@ -436,7 +439,7 @@ export function PhantomApp() {
         // focus (and every key) for itself. The drawer opener, the theme and
         // Settings leave overlays alone — open-needs-you REPLACES the overlay.
         if (command.name === 'new-chat' || command.name === 'focus-composer' || command.name === 'open-fleet') closeVerseOverlay();
-        executeCatalogCommand(command.commandId, { via: 'menu' });
+        runCatalogCommand(command.commandId, { via: 'menu' });
       }),
     [],
   );
@@ -472,7 +475,7 @@ export function PhantomApp() {
   useEffect(() => subscribeAnchorRequests(VERSE_ANCHOR_EVENT), []);
   // Report the PAINTED theme so the native window pre-paints its background
   // on the next cold launch instead of flashing white. No-op in a browser.
-  useEffect(() => { reportThemeToShell(theme.theme); }, [theme.theme]);
+  useEffect(() => trackThemeForShell(theme.theme), [theme.theme]);
 
   // ── one-time announcements ──────────────────────────────────────────────
   useEffect(() => {
@@ -518,7 +521,7 @@ export function PhantomApp() {
   // and the page's name, since one gear stands for three pages), not only
   // through the data-active styling.
   const currentPage = sectionEntry(ui.section);
-  // The landing view (Leader by default) replaces the Home section; below 720
+  // The landing view (the Home summary by default) replaces the Home section; below 720
   // the compact strip carries navigation and, above the phone layout, the rail steps aside on it.
   const homePane = home.view === 'live' ? null : HOME_PANE_IDS[home.view];
   const homeShowing = ui.section === 'live' && homePane !== null;
@@ -563,7 +566,7 @@ export function PhantomApp() {
         <span className={styles.railDragStrip} data-app-region="drag" aria-hidden="true" />
         <Tooltip label={PRODUCT_NAME} placement="right" disabled={expanded}>
           <span className={styles.mark}>
-            <VerseMark size={36} />
+            <Suspense fallback={<VerseMark size={36} />}><SidebarBrandMark size={36} /></Suspense>
             <span className="visually-hidden">{PRODUCT_NAME}</span>
           </span>
         </Tooltip>
@@ -609,7 +612,7 @@ export function PhantomApp() {
               aria-label={needsYouCount === null ? 'Needs you' : `Needs you, ${needsYouCount}`}
               aria-expanded={ui.overlay === 'needs-you'}
               data-needs-you={needsYouCount ?? undefined}
-              onClick={() => executeCatalogCommand('needs-you.open', { via: 'button' })}
+              onClick={() => runCatalogCommand('needs-you.open', { via: 'button' })}
             >
               <span className={styles.railIcon}>
                 <NeedsYouIcon />
@@ -623,7 +626,7 @@ export function PhantomApp() {
               <ResourcesRailButton expanded={expanded} buttonClass={styles.railButton} iconClass={styles.railIcon} labelClass={styles.railLabel} />
             </Suspense>
           )}
-          {/* 3.11.1: the always-on resource bar (logos + batteries) replaces the
+          {/* 3.11.1: the always-on resource bar (logos + usage bars) replaces the
               single capacity ring while it is on; off brings the ring back. */}
           {compact ? null : resources.bar ? (
             <Suspense fallback={null}>

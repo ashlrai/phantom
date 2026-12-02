@@ -128,7 +128,7 @@ describe('board-notify dry-run recovery of a pending transition', { timeout: 60_
     expect(boardItem(ID_A)).toMatchObject({ state: 'BLOCKED' });
     senders = refusingSenders(); // process restart: fresh caller dependencies
     pass = await runNotify([], senders);
-    expect(pass.report).toMatchObject({ status: 'completed', transitions: 1, planned: 1, sent: 0, pending: 1 });
+    expect(pass.report).toMatchObject({ status: 'notifications-pending', transitions: 1, planned: 1, sent: 0, pending: 1 });
     expect(senders.slack).toHaveBeenCalledTimes(1);
     expect(notice(senders.slack, 0)).toMatchObject({ itemId: ID_A, state: 'BLOCKED', sourceThread: TS_A });
     expect(readBoardNotifySent(boardNotifyLedgerPath(dir))!.size).toBe(0);

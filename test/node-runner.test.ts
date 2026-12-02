@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough, Readable } from 'node:stream';
@@ -69,6 +69,20 @@ describe('reference node runner', () => {
     expect(() => parseNodeRunnerRequest(JSON.stringify(r))).toThrow('Invalid node runner request');
     expect(ports.exec).not.toHaveBeenCalled();
   });
+  it('accepts only an allowlisted absolute lane receipt for a required provider', () => {
+    const ok = { ...request(), providerBinaries: { codex: '/opt/homebrew/bin/codex' } };
+    expect(parseNodeRunnerRequest(JSON.stringify(ok)).providerBinaries).toEqual({ codex: '/opt/homebrew/bin/codex' });
+    for (const providerBinaries of [{ codex: 'codex' }, { codex: '/tmp/codex' }, { claude: '/opt/homebrew/bin/claude' },
+      { codex: '/opt/homebrew/bin/codex', gh: '/opt/homebrew/bin/gh' }, {}, ['codex'], { codex: 'rm -rf /' }])
+      expect(() => parseNodeRunnerRequest(JSON.stringify({ ...request(), providerBinaries }))).toThrow('Invalid node runner request');
+  });
+  it('refuses a lane receipt that disagrees with its own resolver before any work', async () => {
+    const r = { ...request(), providerBinaries: { codex: '/opt/homebrew/bin/codex' } };
+    await expect(runNodeRunner(r, { resolveBinary: () => null })).rejects.toThrow('receipt mismatch');
+    await expect(runNodeRunner(r, { resolveBinary: () => '/usr/local/bin/codex' })).rejects.toThrow('receipt mismatch');
+    expect(ports.exec).not.toHaveBeenCalled();
+    expect(await runNodeRunner(r, { resolveBinary: () => '/opt/homebrew/bin/codex' })).toEqual({ resultRef: 'node-results:job-1' });
+  });
   it('bounds, parses and times out stdin', async () => {
     expect(await readNodeRunnerRequest(Readable.from([JSON.stringify(request())]))).toMatchObject({ protocol: 'phm-node-worker/v1' });
     await expect(readNodeRunnerRequest(Readable.from([' '.repeat(16 * 1024 + 1)]))).rejects.toThrow('too large');
@@ -132,7 +146,7 @@ describe('reference node runner', () => {
     const rpc = (verb: string, args: string[]) => executePool(store, { origin: 'primary', action: 'execute', verb, args }, 'mason');
     const session = String(rpc('join', ['--node', 'muse', '--caps', 'codex']).result.session);
     const identity = ['--node', 'muse', '--session', session];
-    rpc('beat', identity);
+    rpc('beat', [...identity, '--capacity', JSON.stringify({ hostId: 'mac', sampledAtMs: Date.now(), ramBytes: 8 * 1024 ** 3, slots: 1, held: null })]);
     rpc('enqueue', ['--job', 'job-1', '--requires', 'codex', '--pack', 'shell-check']);
     const pulled = rpc('pull', identity).result;
     const r = parseNodeRunnerRequest(JSON.stringify({ protocol: 'phm-node-worker/v1', job: pulled.job, claim: pulled.claim }));
@@ -158,7 +172,7 @@ describe('reference node runner', () => {
     symlinkSync(home, join(home, '.ashlr-runs'));
     await expect(runNodeRunner(request())).rejects.toThrow();
     expect(ports.exec).not.toHaveBeenCalled();
-    rmSync(join(home, '.ashlr-runs'));
+    unlinkSync(join(home, '.ashlr-runs'));
     await runNodeRunner(request());
     const ledger = join(home, '.ashlr-runs/metrics/jobs.jsonl'); rmSync(ledger);
     symlinkSync(resultPath(), ledger);
@@ -188,14 +202,17 @@ describe('reference node runner', () => {
   });
   it('routes the CLI, preserves stdout for success only, and rejects command flags', async () => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
-    vi.spyOn(console, 'error').mockImplementation(() => {});
-    vi.spyOn(process, 'stdin', 'get').mockReturnValue(Readable.from([JSON.stringify(request())]) as NodeJS.ReadStream);
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(process, 'stdin', 'get').mockReturnValue(Readable.from([JSON.stringify(request())]) as typeof process.stdin);
     expect(await cmdNode(['run-once', '--json'])).toBe(0);
     expect(log).toHaveBeenCalledExactlyOnceWith('{"resultRef":"node-results:job-1"}');
     log.mockClear();
     expect(await cmdNode(['run-once', '--command', 'anything'])).toBe(2);
-    vi.spyOn(process, 'stdin', 'get').mockReturnValue(Readable.from(['{}']) as NodeJS.ReadStream);
+    vi.spyOn(process, 'stdin', 'get').mockReturnValue(Readable.from(['{}']) as typeof process.stdin);
     expect(await cmdNode(['run-once'])).toBe(1);
     expect(log).not.toHaveBeenCalled();
+    // stderr is the only diagnostic a hand-run caller gets: it names which
+    // boundary refused instead of the old three-cause guess.
+    expect(err).toHaveBeenCalledWith(expect.stringContaining('Invalid node runner request'));
   });
 });

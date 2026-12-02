@@ -1,0 +1,1074 @@
+/**
+ * Agent Bus v2 resource claims (docs/AGENT-BUS.md, "Claim protocol").
+ * `work.claim` and `work.release` bodies are operations, not mail: they run
+ * against the one coordination table (claim-store.ts) so overlap with
+ * message-id, team and board leases is decided in one place. Claims coordinate
+ * only; they grant no execution authority. The 64-hex fencing token is returned
+ * to its acquirer and never appears in a conflict holder.
+ */
+import { createHash, randomUUID } from 'node:crypto';
+import { performance } from 'node:perf_hooks';
+import { setTimeout as delay } from 'node:timers/promises';
+import type { z } from 'zod';
+import { acquireCoordination, COORDINATION_MAX_ROWS, COORDINATION_ORIGINS, coordinationRowBlocks, listCoordination, renewCoordination, settleCoordination, type CoordinationOrigin, type CoordinationView } from './claim-store.js';
+import { CLAIM_MAX_LEASE_MS, parseClaimKey, providerSchema, WORK_RESULT_OUTCOMES, WORK_TIERS,
+  workClaimBodySchema, workReleaseBodySchema,
+  type Participant, type WorkDispatch, type WorkJob, type WorkResultOutcome } from './bus-v2-schema.js';
+import { agentChannelNameSchema, readAgentRegistry, resolveAgent, type AgentRegistry } from './bus-identity.js';
+import { busReadContains, busReadContainsMatch } from './bus-unified.js';
+import { BUS_FEED_OPEN_STATUSES, busWorkFeedExchangeMatcher, busWorkFeedOwnerMatcher, busWorkFeedPendingToMatcher, busWorkFeedRepoKey,
+  BUS_WORK_FEED_CONTAINS_MAX, projectBusWorkFeedView, readBusWorkFeed,
+  type BusWorkFeedJob, type BusWorkFeedReadResult } from './bus-work-feed-read.js';
+
+export interface BusClaimOptions {
+  /** Coordination store root; defaults to the shared fleet root. */
+  root?: string;
+  /** Injectable clock for tests; defaults to Date.now(). */
+  now?: number;
+}
+
+export interface BusClaimsListOptions {
+  /** Coordination store root; defaults to the shared fleet root. */
+  root?: string;
+  /** Injectable clock for tests; defaults to Date.now(). */
+  now?: number;
+  /** When set, only live claims that would block an acquire of this key. */
+  key?: string;
+  /**
+   * When set, only live claims owned by this routing ref — a handle,
+   * `agent:<handle>`, stable id or alias. A ref that resolves through the
+   * identity registry matches every label of that identity; an unresolvable
+   * ref, or an unreadable registry, matches the exact owner label only.
+   */
+  owner?: string;
+  /**
+   * When set, drop live claims owned by this routing ref — the same
+   * identity-label resolution `owner` applies, inverted: a handle,
+   * `agent:<handle>`, stable id or alias that resolves through the identity
+   * registry excludes every label of that identity; an unresolvable ref or
+   * unreadable registry excludes the exact owner label only. Composes with
+   * `owner` — a holder both included and excluded lists nothing.
+   */
+  excludeOwner?: string;
+  /**
+   * When set, keep only live claims whose row text carries this needle — the
+   * same `busReadContains`/`busReadContainsMatch` rule every bus read's
+   * `--contains` applies, matched over the claim fields the list renders:
+   * `key`, `sourceId` and the `repo`/`branch`/`path` target fields, so a
+   * match is always visible in the row it selects.
+   */
+  contains?: string;
+  /**
+   * When set, keep only live claims whose recorded `started` — the lease's
+   * ISO acquisition time, stable across renewals — is at or after this
+   * epoch-ms cutoff: the same inclusive `>=` rule every bus read's `--since`
+   * applies and the same field `work mine`'s claims section bounds. A claim
+   * whose `started` is null or unparseable is unknown and never matches —
+   * the same "unknown stays out" rule every other section's missing
+   * timestamp follows.
+   */
+  since?: number;
+  /**
+   * When set, keep only live claims whose recorded `started` is strictly
+   * before this epoch-ms cutoff — the exclusive upper bound composing with
+   * `since` into one `[since, before)` window, the same rule every bus
+   * read's `--before` applies. A null or unparseable `started` never
+   * matches, and a claim still held but started inside the window stays
+   * listed.
+   */
+  before?: number;
+  /**
+   * When set, only live claims of this origin class — `resource` for v2
+   * work.claim leases, `message` for bus message-id claims, `team` for
+   * team leases and `board` for board task claims. Queue path
+   * observations are never live and never list. Anything outside
+   * `COORDINATION_ORIGINS` answers `invalid`.
+   */
+  origin?: CoordinationOrigin;
+  /**
+   * When set, keep only live claims scoped to this repo — an `owner/name`
+   * slug normalized through `busWorkFeedRepoKey`, the same lowercase key
+   * the work feed's `--repo` and `work claim-next --repo` filters apply:
+   * a `repo:`, `path:` or `pr:` claim key naming it, or a `team` claim
+   * whose recorded repo target equals it case-insensitively — the same
+   * comparison `teamHitsKey` applies between a team target and a bus
+   * claim key. `queue:` keys, `board:` keys and claims recording no repo
+   * name no provable repo and never match — a claim whose scope cannot be
+   * proven to sit inside the repo stays out rather than being guessed in.
+   * A value that is not an `owner/name` slug answers `invalid`.
+   */
+  repo?: string;
+  /**
+   * When true, join each returned claim with the announced work-feed jobs its
+   * keys block (the reverse of `work feed --claims`). Read-only; an
+   * unreadable feed reports its state and leaves `jobs` absent — blocked work
+   * stays unknown, never an empty list.
+   */
+  jobs?: boolean;
+  /**
+   * When set, keep only live claims that block the named feed job — the same
+   * `coordinationRowBlocks` overlap the feed's holds join and `key` apply,
+   * decided over every claim key the job's `work.post` announcement declared.
+   * The job's declared scope resolves through the same work-feed read `jobs`
+   * performs, and the read's state is always reported as `feed` when `job` is
+   * given. A feed read that cannot complete leaves the job's scope unknown:
+   * while claims remain listed the read answers `unavailable` with `feed`
+   * carrying the feed's own state — never an unfiltered list or an invented
+   * empty one — and a claim table already empty keeps its proven-empty list
+   * under the reported `feed` state. A feed that reads ok but announces no
+   * such job leaves the list provably empty (`job.announced:false`) — nothing
+   * announced declares no scope a claim could block.
+   */
+  job?: string;
+  /**
+   * When set, keep only the first `limit` claims of the filtered list in the
+   * store's own order — the same page bound every other bus list read's
+   * `--limit` applies. `matched` then reports the filtered total before the
+   * slice and `omitted` the claims beyond the shown page, so a cut page
+   * never passes a truncated slice off as the whole table. Absent means the
+   * whole filtered list, exactly as before.
+   */
+  limit?: number;
+}
+
+/**
+ * The largest `limit` page `claim list` accepts: the coordination table's own
+ * row bound, so a page can always cover the whole live claim set — the same
+ * "page bound never smaller than the store" rule the other bus reads keep.
+ */
+export const BUS_CLAIMS_LIST_LIMIT_MAX = COORDINATION_MAX_ROWS;
+
+export type BusClaimResult =
+  | { v: 2; status: 'acquired'; claim: { claimKey: string; owner: string; leaseMs: number; token: string; leaseUntil: number } }
+  | { v: 2; status: 'renewed'; claim: { claimKey: string; leaseUntil: number } }
+  | { v: 2; status: 'released' | 'completed'; claimKey: string }
+  | { v: 2; status: 'conflict'; holder: { owner: string; claimKey: string; leaseUntil: number } }
+  | { v: 2; status: 'mismatched-token' | 'expired' | 'lost' | 'invalid' | 'unavailable' | 'full' };
+
+type WorkClaimBody = z.infer<typeof workClaimBodySchema>;
+type AcquireBody = Extract<WorkClaimBody, { op: 'acquire' }>;
+type RenewBody = Extract<WorkClaimBody, { op: 'renew' }>;
+type ReleaseBody = z.infer<typeof workReleaseBodySchema>;
+
+/**
+ * Deterministic lease source id: a retried operation on the same claim key
+ * replaces its own row instead of conflicting with it, while the same operation
+ * id reused on a different key cannot silently relocate the first lease. The
+ * store binds that row to the acquiring owner, so a different owner presenting
+ * the same id conflicts with the live holder rather than replacing it.
+ */
+function sourceIdFor(opId: string, claimKey: string): string {
+  const digest = createHash('sha256').update(claimKey, 'utf8').digest('hex').slice(0, 16);
+  return `agentbus:${opId}:${digest}`;
+}
+
+function acquire(body: AcquireBody, opId: string, options: BusClaimOptions, now: number): BusClaimResult {
+  const gate = acquireCoordination({
+    root: options.root, origin: 'resource', key: body.claimKey, owner: body.owner,
+    leaseMs: body.leaseMs, leaseUntil: now + body.leaseMs,
+    sourceId: sourceIdFor(opId, body.claimKey), now,
+    started: Number.isFinite(now) ? new Date(now).toISOString() : null,
+  });
+  if (gate.status === 'acquired' && gate.token !== undefined && gate.leaseUntil !== undefined) {
+    return { v: 2, status: 'acquired', claim: { claimKey: body.claimKey, owner: body.owner,
+      leaseMs: body.leaseMs, token: gate.token, leaseUntil: gate.leaseUntil } };
+  }
+  if (gate.status === 'conflict') {
+    return { v: 2, status: 'conflict', holder: { owner: gate.holder.owner,
+      claimKey: gate.holder.key, leaseUntil: gate.holder.leaseUntil } };
+  }
+  if (gate.status === 'invalid' || gate.status === 'full' || gate.status === 'unavailable') {
+    return { v: 2, status: gate.status };
+  }
+  return { v: 2, status: 'unavailable' };
+}
+
+function renew(body: RenewBody, options: BusClaimOptions, now: number): BusClaimResult {
+  const gate = renewCoordination({ root: options.root, origin: 'resource', key: body.claimKey, token: body.token,
+    leaseUntil: now + body.leaseMs, now });
+  if (gate.status === 'renewed' && gate.leaseUntil !== undefined) {
+    return { v: 2, status: 'renewed', claim: { claimKey: body.claimKey, leaseUntil: gate.leaseUntil } };
+  }
+  if (gate.status === 'mismatched-token' || gate.status === 'expired' || gate.status === 'lost' ||
+      gate.status === 'invalid' || gate.status === 'unavailable') {
+    return { v: 2, status: gate.status };
+  }
+  return { v: 2, status: 'unavailable' };
+}
+
+function release(body: ReleaseBody, options: BusClaimOptions, now: number): BusClaimResult {
+  const gate = settleCoordination({ root: options.root, origin: 'resource', key: body.claimKey, token: body.token,
+    outcome: body.outcome, now });
+  if (gate.status === 'released' || gate.status === 'completed') {
+    return { v: 2, status: gate.status, claimKey: body.claimKey };
+  }
+  if (gate.status === 'mismatched-token' || gate.status === 'expired' || gate.status === 'lost' ||
+      gate.status === 'invalid' || gate.status === 'unavailable') {
+    return { v: 2, status: gate.status };
+  }
+  return { v: 2, status: 'unavailable' };
+}
+
+/**
+ * Execute one envelope body as a v2 claim operation. Returns undefined for any
+ * other body kind so opaque v1 mail still appends unchanged. `opId` is the
+ * envelope id (or a caller-chosen operation id) and only feeds lease source
+ * ids; renew and release are addressed by claim key and fencing token.
+ */
+export function executeBusClaimBody(body: unknown, opId: string, options: BusClaimOptions = {}): BusClaimResult | undefined {
+  if (body === null || typeof body !== 'object' || Array.isArray(body)) return undefined;
+  const kind = (body as { kind?: unknown }).kind;
+  if (kind !== 'work.claim' && kind !== 'work.release') return undefined;
+  const now = options.now ?? Date.now();
+  if (kind === 'work.release') {
+    const parsed = workReleaseBodySchema.safeParse(body);
+    return parsed.success ? release(parsed.data, options, now) : { v: 2, status: 'invalid' };
+  }
+  const parsed = workClaimBodySchema.safeParse(body);
+  if (!parsed.success) return { v: 2, status: 'invalid' };
+  return parsed.data.op === 'acquire' ? acquire(parsed.data, opId, options, now) : renew(parsed.data, options, now);
+}
+
+/** HTTP status for each claim result; the conflict holder shape is the v2 contract. */
+export const BUS_CLAIM_HTTP_STATUS: Record<BusClaimResult['status'], number> = {
+  acquired: 201, renewed: 200, released: 200, completed: 200,
+  conflict: 409, 'mismatched-token': 409, expired: 409, lost: 404,
+  invalid: 400, unavailable: 503, full: 507,
+};
+
+/** CLI exit code: success 0, invalid arguments 2, every other refusal 1. */
+export function busClaimExitCode(result: BusClaimResult): number {
+  return result.status === 'acquired' || result.status === 'renewed' ||
+    result.status === 'released' || result.status === 'completed' ? 0
+    : result.status === 'invalid' ? 2 : 1;
+}
+
+/** Fresh operation id for CLI callers that do not pass --id. */
+export function newBusClaimOpId(): string {
+  return `busclaim-${randomUUID()}`;
+}
+
+/** How an `owner` filter resolved, so a label match is never mistaken for identity proof. */
+export interface BusClaimsOwnerMatch {
+  /** The routing ref exactly as passed. */
+  ref: string;
+  /** Stable id the ref resolved to; null means claims matched the exact owner label only. */
+  identity: string | null;
+  /** Registry state behind the resolution; 'unavailable' means same-identity labels may be missed. */
+  registry: 'missing' | 'available' | 'unavailable';
+}
+
+/** An announced work-feed job a claim's keys overlap; the job's own status and title, never a guess. */
+export interface BusClaimJobRef { id: string; owner: string; status: WorkJob['status']; title: string;
+  /** The feed job's newest status detail, when it carries one. */
+  detail?: string;
+  /** Wire id of the `work.post` receipt that announced the job — `agents bus show <postId>` reads it. */
+  postId: string;
+  /** Wire id of the newest accepted `work.status` receipt; null while no status has moved the job. */
+  statusId: string | null }
+
+/** A live claim plus, when `jobs` was requested and the feed read ok, the jobs it blocks. */
+export type BusClaimsListClaim = CoordinationView & { jobs?: BusClaimJobRef[] };
+
+/**
+ * The claim-view projection of one announced feed job: id, announcer,
+ * status, title and newest detail plus the retained `postId`/`statusId`
+ * receipt citations — shared by `claim list --jobs` and `work mine`'s
+ * claims section so both name the same `agents bus show` handles.
+ */
+export function busClaimJobRef(job: BusWorkFeedJob): BusClaimJobRef {
+  return { id: job.id, owner: job.owner, status: job.status, title: job.title,
+    ...(job.detail === undefined ? {} : { detail: job.detail }),
+    postId: job.postId, statusId: job.statusId };
+}
+
+/** Feed read state behind a `jobs` or `job` request; a non-ok state means blocked jobs are unknown, not absent. */
+export type BusClaimsFeedState = 'ok' | 'refused' | 'unavailable' | 'retryable' | 'invalid';
+
+/** How a `job` filter resolved the named feed job once the feed read completed. */
+export interface BusClaimsJobMatch {
+  /** The job id the filter named. */
+  id: string;
+  /** false: the feed read ok but announces no job with this id — the filtered list is then provably empty. */
+  announced: boolean;
+  /** How many claim keys the job's announcement declared — the scope the filter matched against; 0 when unannounced. */
+  claimKeys: number;
+}
+
+/**
+ * Read-side companion to `executeBusClaimBody`: the live coordination claims
+ * every bus participant shares, before it acquires or checks overlap. `source`
+ * keeps the store state honest — `missing` is a verified-empty table,
+ * `unavailable` means holds are unknown, not free. Expired rows are not holds.
+ * Fencing tokens never leave the store. With `key`, the list narrows through
+ * the same overlap rule an acquire applies, so it previews current blockers.
+ * With `owner`, the list narrows to one holder: a ref that resolves through
+ * the identity registry matches every label of that identity, while an
+ * unresolvable ref or unreadable registry falls back to the exact owner label.
+ * With `origin`, the list narrows to one claim class — the same rows the
+ * claim's own `origin` field reports — so "which message-id claims do I
+ * hold" is one filtered read instead of paging every team's leases and
+ * board claims. With `repo`, the list narrows to claims scoped to one
+ * repo — the same lowercase `owner/name` key the work feed's `--repo`
+ * filter applies, matched against each claim's own scope: a `repo:`,
+ * `path:` or `pr:` claim key naming it, or a team claim whose recorded
+ * repo target equals it case-insensitively, while `queue:` keys, `board:`
+ * keys and claims recording no repo name no provable repo and never
+ * match. With `excludeOwner`, the list drops one holder under the
+ * same identity-label rule `owner` applies, inverted — "what do the other
+ * seats hold" is one read. With `contains`, the list keeps claims whose
+ * rendered fields carry the needle under the shared bus `--contains` rule.
+ * With `since`/`before`, the list keeps claims whose recorded `started`
+ * lands inside the `[since, before)` window — the same inclusive/exclusive
+ * bounds every bus read's time filters apply, on the same field
+ * `work mine`'s claims section already bounds — so "which claims started
+ * lately" or "what was held before time T" is one filtered read of the
+ * claim table itself. With `jobs`, each claim also names the announced feed jobs
+ * it blocks and `feed` reports the read state; a non-ok feed leaves
+ * `jobs` absent. With `job`, the list narrows to the live claims that block
+ * the one named feed job and `job` reports how the id resolved; the same
+ * feed read serves both, so `feed` reports its state whenever either was
+ * requested, and a feed that cannot complete while claims remain listed
+ * answers `unavailable` — the job's declared scope, and so the filtered
+ * list, stays unknown rather than guessed. Whenever that feed read ran far
+ * enough to prove its scan coverage the result also carries `feedSkipped`,
+ * the tolerant scan's verified damaged-row count (0 on a clean or
+ * verified-missing store) — a `job`/`jobs` resolution decided on partial
+ * coverage, where a skipped `work.post`/`work.status` could have changed
+ * the answer, says how complete its verdict was; a feed that never scanned
+ * leaves it absent, never an invented zero. With `limit`, the list keeps
+ * the first claims of the filtered order in the store's own sequence and
+ * reports `matched` (the filtered total before the slice) and `omitted`
+ * (the claims beyond the shown page) — the same honest-truncation pair
+ * the work feed's page bound reports, so a cut never passes a truncated
+ * slice off as the whole table.
+ */
+export type BusClaimsListResult =
+  | { status: 'ok'; source: 'missing' | 'available'; claims: BusClaimsListClaim[]; asOf: string;
+      owner?: BusClaimsOwnerMatch; excludeOwner?: BusClaimsOwnerMatch; feed?: BusClaimsFeedState;
+      /** The work-feed scan's verified damaged-row count behind the `feed`/`job`/`jobs` resolution — present whenever the feed read ran far enough to prove one (an ok or refused scan, 0 on a clean or verified-missing store); absent when no feed read ran or the scan could not finish, so a scope resolved on partial coverage never passes as complete. */
+      feedSkipped?: number;
+      /** Claims the filters kept before a `limit` page — present only when `limit` was given. */
+      matched?: number;
+      /** Matched claims beyond the shown page — present only when `limit` was given. */
+      omitted?: number;
+      /** Present when `job` was given and the feed read completed: how the named job resolved. */
+      job?: BusClaimsJobMatch }
+  | { status: 'invalid' | 'unavailable'; asOf: string; feed?: BusClaimsFeedState; feedSkipped?: number };
+
+const OWNER_LABEL = /^[\x21-\x7e]{1,256}$/;
+/** The printable routing-label bound job ids share — the feed `--job` grammar: 1-128 chars. */
+const JOB_LABEL = /^[\x21-\x7e]{1,128}$/;
+
+/** The claim fields `contains` searches: the row's own rendered text, never a field the list hides. */
+function busClaimRowContains(row: CoordinationView, needle: string): boolean {
+  return busReadContainsMatch(row.key, needle) ||
+    busReadContainsMatch(row.sourceId, needle) ||
+    (row.repo !== null && busReadContainsMatch(row.repo, needle)) ||
+    (row.branch !== null && busReadContainsMatch(row.branch, needle)) ||
+    (row.path !== null && busReadContainsMatch(row.path, needle));
+}
+
+/**
+ * The `repo` filter's verdict for one claim row: true when the claim's own
+ * scope provably sits inside the named repo — a `repo:`/`path:`/`pr:` claim
+ * key whose parsed repo equals the normalized slug (`parseClaimKey` already
+ * lowercases it), or a team claim whose recorded `repo` target equals it
+ * case-insensitively, the same comparison `teamHitsKey` applies between a
+ * team target and a bus claim key. `queue:` keys, `board:` keys and claims
+ * recording no repo name no provable repo and never match.
+ */
+function busClaimRepoMatch(row: CoordinationView, repo: string): boolean {
+  const parsed = parseClaimKey(row.key);
+  if (parsed !== undefined && parsed.kind !== 'queue' && parsed.repo === repo) return true;
+  return row.repo !== null && row.repo.toLowerCase() === repo;
+}
+
+export function listBusClaims(options: BusClaimsListOptions = {}): BusClaimsListResult {
+  const now = options.now ?? Date.now();
+  const asOf = new Date(now).toISOString();
+  const key = options.key;
+  if (key !== undefined && parseClaimKey(key) === undefined) return { status: 'invalid', asOf };
+  const owner = options.owner;
+  if (owner !== undefined && !OWNER_LABEL.test(owner)) return { status: 'invalid', asOf };
+  const excludeOwner = options.excludeOwner;
+  if (excludeOwner !== undefined && !OWNER_LABEL.test(excludeOwner)) return { status: 'invalid', asOf };
+  const containsNeedle = busReadContains(options.contains);
+  if (containsNeedle === null) return { status: 'invalid', asOf };
+  const origin = options.origin;
+  if (origin !== undefined && !COORDINATION_ORIGINS.includes(origin)) return { status: 'invalid', asOf };
+  const repo = options.repo === undefined ? undefined : busWorkFeedRepoKey(options.repo);
+  if (options.repo !== undefined && repo === undefined) return { status: 'invalid', asOf };
+  const job = options.job;
+  if (job !== undefined && !JOB_LABEL.test(job)) return { status: 'invalid', asOf };
+  const since = options.since;
+  if (since !== undefined && (!Number.isSafeInteger(since) || since < 0)) return { status: 'invalid', asOf };
+  const before = options.before;
+  if (before !== undefined && (!Number.isSafeInteger(before) || before < 0)) return { status: 'invalid', asOf };
+  const limit = options.limit;
+  if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1 || limit > BUS_CLAIMS_LIST_LIMIT_MAX)) {
+    return { status: 'invalid', asOf };
+  }
+  const listed = listCoordination(options.root, now);
+  if (listed.source === 'unavailable') return { status: 'unavailable', asOf };
+  let live = listed.claims.filter(row => row.live);
+  let ownerMatch: BusClaimsOwnerMatch | undefined;
+  let excludeOwnerMatch: BusClaimsOwnerMatch | undefined;
+  // One registry read serves both owner filters; each reports how its ref resolved.
+  const registryRead = owner === undefined && excludeOwner === undefined ? undefined : readAgentRegistry({ root: options.root });
+  const registry: AgentRegistry | undefined = registryRead?.status === 'ok' ? registryRead.registry : undefined;
+  const registryState = registryRead === undefined ? 'missing' : registryRead.status === 'ok' ? registryRead.source : 'unavailable';
+  const resolved = new Map<string, string | undefined>();
+  const ownerId = (label: string): string | undefined => {
+    if (!resolved.has(label)) resolved.set(label, registry === undefined ? undefined : resolveAgent(registry, label)?.id);
+    return resolved.get(label);
+  };
+  // A ref that resolves through the registry matches every label of that
+  // identity; an unresolvable ref or unreadable registry keeps exact-label
+  // matching, so unknown identity state never widens or narrows a filter.
+  const identityOf = (ref: string): string | undefined =>
+    registry === undefined ? undefined : resolveAgent(registry, ref)?.id;
+  if (owner !== undefined) {
+    const identity = identityOf(owner);
+    ownerMatch = { ref: owner, identity: identity ?? null, registry: registryState };
+    live = live.filter(row => identity === undefined ? row.owner === owner : ownerId(row.owner) === identity);
+  }
+  if (excludeOwner !== undefined) {
+    const identity = identityOf(excludeOwner);
+    excludeOwnerMatch = { ref: excludeOwner, identity: identity ?? null, registry: registryState };
+    live = live.filter(row => !(identity === undefined ? row.owner === excludeOwner : ownerId(row.owner) === identity));
+  }
+  if (origin !== undefined) live = live.filter(row => row.origin === origin);
+  if (repo !== undefined) live = live.filter(row => busClaimRepoMatch(row, repo));
+  if (containsNeedle !== undefined) live = live.filter(row => busClaimRowContains(row, containsNeedle));
+  if (since !== undefined || before !== undefined) {
+    // A claim lists under a time window only when its recorded start lands
+    // inside it — `started` is the lease's ISO acquisition time, and a null
+    // or unparseable start is unknown, never a match: the same "unknown
+    // stays out" rule work mine's claims section and every other section's
+    // missing timestamp follow. A claim first taken before the window stays
+    // live but is not new; a claim still held but started inside it lists.
+    live = live.filter(row => {
+      if (row.started === null) return false;
+      const startedAt = Date.parse(row.started);
+      if (!Number.isFinite(startedAt)) return false;
+      return (since === undefined || startedAt >= since) && (before === undefined || startedAt < before);
+    });
+  }
+  const claims = key === undefined ? live : live.filter(row => coordinationRowBlocks(row, key));
+  let feed: BusClaimsFeedState | undefined;
+  let feedSkipped: number | undefined;
+  let jobMatch: BusClaimsJobMatch | undefined;
+  let filtered = claims;
+  let feedJobs: BusWorkFeedJob[] | undefined;
+  if (options.jobs === true || job !== undefined) {
+    let result: ReturnType<typeof readBusWorkFeed>;
+    try { result = readBusWorkFeed({ root: options.root, now: () => now }); }
+    catch { result = { status: 'unavailable', asOf }; }
+    feed = result.status;
+    // The feed scan's verified damaged-row count rides every outcome the
+    // scan reached — ok and refused both carry it; a feed that never scanned
+    // (unavailable, retryable, invalid) proves no count and leaves it absent,
+    // so a job-scope resolution decided on partial coverage says so.
+    if (result.status === 'ok' || result.status === 'refused') feedSkipped = result.skipped;
+    if (result.status === 'ok') feedJobs = result.jobs;
+    if (job !== undefined) {
+      if (result.status !== 'ok') {
+        // The job's declared scope is unknown, so the job-scoped list is too —
+        // unless the claim table already proved empty under the other filters.
+        if (claims.length > 0) return { status: 'unavailable', asOf, feed,
+          ...(feedSkipped === undefined ? {} : { feedSkipped }) };
+      } else {
+        const announced = result.jobs.find(entry => entry.id === job);
+        jobMatch = { id: job, announced: announced !== undefined,
+          claimKeys: announced?.claimKeys.length ?? 0 };
+        filtered = announced === undefined ? [] : claims.filter(row =>
+          announced.claimKeys.some(claimKey => coordinationRowBlocks(row, claimKey)));
+      }
+    }
+  }
+  let annotated: BusClaimsListClaim[] = filtered;
+  if (options.jobs === true && feedJobs !== undefined) {
+    const jobsFeed = feedJobs;
+    annotated = filtered.map(row => ({
+      ...row,
+      jobs: jobsFeed
+        .filter(entry => entry.claimKeys.some(claimKey => coordinationRowBlocks(row, claimKey)))
+        .map(busClaimJobRef),
+    }));
+  }
+  // The page bound applies last, over the fully filtered and joined list, so
+  // `matched`/`omitted` count exactly what the other filters kept — the same
+  // honest-truncation pair the work feed's `sliceBusWorkFeedView` reports.
+  const page = limit === undefined ? { claims: annotated } :
+    { claims: annotated.slice(0, limit), matched: annotated.length, omitted: annotated.length - Math.min(limit, annotated.length) };
+  return { status: 'ok', source: listed.source, claims: page.claims, asOf,
+    ...(page.matched === undefined ? {} : { matched: page.matched, omitted: page.omitted }),
+    ...(feedSkipped === undefined ? {} : { feedSkipped }),
+    ...(ownerMatch === undefined ? {} : { owner: ownerMatch }),
+    ...(excludeOwnerMatch === undefined ? {} : { excludeOwner: excludeOwnerMatch }),
+    ...(feed === undefined ? {} : { feed }),
+    ...(jobMatch === undefined ? {} : { job: jobMatch }) };
+}
+
+// ─── Job-level claims ───────────────────────────────────────────────
+
+/** The announced feed job a claim targets, echoed on every outcome that found it. */
+export interface BusWorkJobClaimRef {
+  id: string;
+  owner: string;
+  repo: string;
+  title: string;
+  status: WorkJob['status'];
+  /** The feed job's newest status detail, when it carries one. */
+  detail?: string;
+  /** Wire id of the `work.post` receipt that announced the job — `agents bus show <postId>` reads it. */
+  postId: string;
+  /** Wire id of the newest accepted `work.status` receipt; null while no status has moved the job. */
+  statusId: string | null;
+  /** Routing label the `work.post` announcement addressed — the sink, topic or agent label the job was announced for. */
+  to: string;
+  /** Provider the feed resolved for the job — the post's own value or the announcer's newest runtime. */
+  provider: Participant['provider'];
+  /** Every claim key the announcement declared, in declared order — the full scope set, not only the key this claim took. */
+  claimKeys: readonly string[];
+  /** The dispatch spec the announcement declared (tier, scope, acceptance); absent when the post carried none. */
+  dispatch?: WorkDispatch;
+  /** Receipt time of the job's newest accepted status, or of the `work.post` while no status has moved it. */
+  updatedAt: number;
+}
+
+export interface BusWorkJobClaimOptions extends BusClaimOptions {
+  /** Work-feed job id to claim. */
+  job: string;
+  /** Lease owner routing label; claims coordinate, never authenticate. */
+  owner: string;
+  /** Lease length in milliseconds; the same 1..CLAIM_MAX_LEASE_MS bound as claim acquire. */
+  leaseMs: number;
+  /**
+   * Declared claim key to take. The default prefers `queue:<jobId>` when the
+   * job declares it, else the job's first declared key; an explicit key must
+   * be one of the job's claimKeys — a key the announcement never declared is
+   * refused rather than claimed outside the feed's view of the job.
+   */
+  key?: string;
+  /** Operation id feeding the lease source id; default a fresh bus claim op id. */
+  id?: string;
+}
+
+/** A live coordination hold blocking one of a job's declared claim keys other than the one a claim targeted. */
+export interface BusWorkJobKeyHold {
+  claimKey: string;
+  owner: string;
+  leaseUntil: number;
+}
+
+/**
+ * The live holds across a claimed job's declared claim keys — the scope
+ * conflicts a single-key acquire cannot see, so a worker learns at claim
+ * time that a sibling `repo:`/`path:`/`pr:` scope is already held instead of
+ * discovering it on a later feed or claim-list read. On `acquired`/`conflict`
+ * the targeted key is excluded because its state is already reported by
+ * `claim`/`holder`; on every other outcome that resolved the job no key's
+ * state is separately reported, so `holds` covers every declared claim key —
+ * the full hold map a claimant needs to see who already works (or is stuck
+ * on) the job. `source` keeps the
+ * coordination read honest: `unavailable` means holds are unknown, never an
+ * empty free set; `missing` is a verified-empty table. Fencing tokens never
+ * leave the store.
+ */
+export interface BusWorkJobClaimScope {
+  source: 'missing' | 'available' | 'unavailable';
+  holds: BusWorkJobKeyHold[];
+}
+
+/**
+ * The feed scan's damaged-row coverage behind one job claim: `skipped` is
+ * the verified count of retained rows the tolerant `scanBusInbox` read
+ * dropped before projecting — 0 on a clean or verified-missing store — so a
+ * claim decided on partial coverage says so instead of passing a truncated
+ * feed off as complete. It is required on `acquired`/`conflict`, which only
+ * exist after an ok feed read that always proves the count, and optional on
+ * the failure variant: present whenever the feed read proved one (ok or
+ * refused scans ran before either verdict), absent when coverage is
+ * unknown — a malformed argument rejected before any read, or a feed that
+ * could not be scanned at all.
+ */
+export type BusWorkJobClaimResult =
+  | { status: 'acquired'; job: BusWorkJobClaimRef; scope: BusWorkJobClaimScope;
+      claim: { claimKey: string; owner: string; leaseMs: number; token: string; leaseUntil: number };
+      skipped: number }
+  | { status: 'conflict'; job: BusWorkJobClaimRef; scope: BusWorkJobClaimScope;
+      holder: { owner: string; claimKey: string; leaseUntil: number };
+      skipped: number }
+  | { status: 'invalid' | 'refused' | 'unavailable' | 'retryable' | 'full'; reason: string;
+      job?: BusWorkJobClaimRef; scope?: BusWorkJobClaimScope;
+      skipped?: number };
+
+function jobClaimRef(job: BusWorkFeedJob): BusWorkJobClaimRef {
+  return { ...busClaimJobRef(job), repo: job.repo, to: job.to, provider: job.provider,
+    claimKeys: [...job.claimKeys],
+    ...(job.dispatch === undefined ? {} : { dispatch: job.dispatch }), updatedAt: job.updatedAt };
+}
+
+/**
+ * Claim one declared key of an announced work-feed job in a single step — the
+ * job-level companion to `claim acquire --key`. The live feed verifies the
+ * job is shown and still open for a worker, the key resolves from the job's
+ * own claimKeys (never reconstructed by the caller), and the lease lands in
+ * the same coordination table through the same acquire path, so overlap with
+ * every other claim origin still decides in one place. Claims coordinate
+ * scope only; they grant no execution authority. A feed that cannot be read
+ * refuses rather than claiming against a guessed job, and a non-open status,
+ * empty or undeclared key set refuses before any lease is attempted. Every
+ * outcome the feed read produced also carries `skipped` — the tolerant
+ * scan's verified damaged-row count — so a claim decided on partial
+ * coverage (a skipped `work.status` could have moved the job out of the
+ * open set) says how complete its verdict was; a refused feed carries the
+ * same count, and a feed or argument that never scanned carries none.
+ * The fencing token returns only inside the acquired claim, to its
+ * acquirer.
+ * `acquired` and `conflict` also carry `scope`: the live holds on the job's
+ * other declared claim keys, read through the same `coordinationRowBlocks`
+ * overlap the feed's `--claims` join applies, so a sibling scope already held
+ * by another participant is visible in the claim result itself. Every other
+ * outcome that resolved the job carries `scope` too — over every declared
+ * claim key, since no key's state is separately reported — so a
+ * `job-not-open` or `undeclared-key` refusal already names who holds the
+ * job's scopes instead of sending the claimant to a second claim-list read.
+ */
+export function claimBusWorkJob(options: BusWorkJobClaimOptions): BusWorkJobClaimResult {
+  const now = options.now ?? Date.now();
+  if (!JOB_LABEL.test(options.job)) return { status: 'invalid', reason: 'invalid-job' };
+  if (!JOB_LABEL.test(options.owner)) return { status: 'invalid', reason: 'invalid-owner' };
+  if (!Number.isSafeInteger(options.leaseMs) || options.leaseMs < 1 || options.leaseMs > CLAIM_MAX_LEASE_MS) {
+    return { status: 'invalid', reason: 'invalid-lease' };
+  }
+  if (options.key !== undefined && parseClaimKey(options.key) === undefined) {
+    return { status: 'invalid', reason: 'invalid-key' };
+  }
+  let feed: BusWorkFeedReadResult;
+  try { feed = readBusWorkFeed({ root: options.root, now: () => now }); }
+  catch { feed = { status: 'unavailable', asOf: new Date(now).toISOString() }; }
+  if (feed.status !== 'ok') {
+    return { status: feed.status, reason: `work-feed-${feed.status === 'refused' ? feed.reason : feed.status}`,
+      ...(feed.status === 'refused' ? { skipped: feed.skipped } : {}) };
+  }
+  // The tolerant scan's damaged-row count rides every outcome the ok feed
+  // produced: a job that still projected may sit on partial coverage — a
+  // skipped work.status could have moved it out of the open set the claim
+  // just verified — so the claim says how complete that verdict was.
+  const skipped = feed.skipped;
+  const job = feed.jobs.find(entry => entry.id === options.job);
+  if (job === undefined) return { status: 'invalid', reason: 'unknown-job', skipped };
+  const ref = jobClaimRef(job);
+  const listed = listCoordination(options.root, now);
+  const holdsOn = (keys: string[]): BusWorkJobKeyHold[] =>
+    listed.source === 'available'
+      ? keys.flatMap(claimKey =>
+          listed.claims.filter(row => coordinationRowBlocks(row, claimKey))
+            .map(row => ({ claimKey, owner: row.owner, leaseUntil: row.leaseUntil })))
+      : [];
+  // Every outcome that is not acquired/conflict targeted no reported key, so
+  // its scope covers all declared claim keys — the full hold map, queue key
+  // included.
+  const fullScope: BusWorkJobClaimScope = { source: listed.source, holds: holdsOn(job.claimKeys) };
+  if (!BUS_FEED_OPEN_STATUSES.has(job.status)) return { status: 'refused', reason: 'job-not-open', job: ref, scope: fullScope, skipped };
+  if (job.claimKeys.length === 0) return { status: 'refused', reason: 'no-claim-keys', job: ref, scope: fullScope, skipped };
+  const queueKey = `queue:${job.id}`;
+  const key = options.key ?? (job.claimKeys.includes(queueKey) ? queueKey : job.claimKeys[0]!);
+  if (!job.claimKeys.includes(key)) return { status: 'refused', reason: 'undeclared-key', job: ref, scope: fullScope, skipped };
+  const scope: BusWorkJobClaimScope = {
+    source: listed.source,
+    holds: holdsOn(job.claimKeys.filter(claimKey => claimKey !== key)),
+  };
+  const result = executeBusClaimBody(
+    { kind: 'work.claim', op: 'acquire', jobId: job.id, claimKey: key, owner: options.owner, leaseMs: options.leaseMs },
+    options.id ?? newBusClaimOpId(), { root: options.root, now });
+  if (result === undefined) return { status: 'unavailable', reason: 'claim-unexpected', job: ref, scope: fullScope, skipped };
+  if (result.status === 'acquired') return { status: 'acquired', job: ref, scope, claim: result.claim, skipped };
+  if (result.status === 'conflict') return { status: 'conflict', job: ref, scope, holder: result.holder, skipped };
+  if (result.status === 'invalid') return { status: 'invalid', reason: 'claim-invalid', job: ref, scope: fullScope, skipped };
+  if (result.status === 'unavailable') return { status: 'unavailable', reason: 'claim-unavailable', job: ref, scope: fullScope, skipped };
+  if (result.status === 'full') return { status: 'full', reason: 'claim-full', job: ref, scope: fullScope, skipped };
+  return { status: 'unavailable', reason: 'claim-unexpected', job: ref, scope: fullScope, skipped };
+}
+
+// ─── Next-job claims ────────────────────────────────────────────────
+
+/**
+ * The `work feed` view filters `claimNextBusWorkJob` narrows its candidate
+ * set with — every field the feed read serves except the implied
+ * open-plus-claimable pair (a next-claim only ever considers provably
+ * claimable open jobs) and `status`/`limit`, which a claim cannot use.
+ * `repo` takes the same `owner/name` slug `busWorkFeedRepoKey` normalizes;
+ * `to`/`announcer`/`excludeAnnouncer` are routing refs resolved through the
+ * same matchers the feed's `--to`/`--owner`/`--exclude-owner` flags build —
+ * `announcer` feeds the view's `ownerMatch` and `excludeAnnouncer` its
+ * `excludeOwnerMatch`, so the negative announcer filter narrows inside the
+ * shared projection exactly like every other feed consumer's exclusion;
+ * `id` is the retained-envelope citation wire id `busWorkFeedJobCitesEnvelope`
+ * matches. Every dim therefore applies through the one `projectBusWorkFeedView`
+ * filter set, never a parallel post-view predicate.
+ */
+export interface BusWorkJobNextFilters {
+  /** Keep only the job with this exact id — the feed `--job` filter. */
+  jobId?: string;
+  /** `owner/name` repo slug, normalized through `busWorkFeedRepoKey` like the feed `--repo`. */
+  repo?: string;
+  /** Keep only jobs announced for this provider — the feed `--provider` filter. */
+  provider?: Participant['provider'];
+  /** Keep only jobs whose announcement declared this dispatch tier — the feed `--tier` filter. */
+  tier?: WorkDispatch['tier'];
+  /**
+   * Keep only jobs whose announcement `to` addresses this agent under the
+   * pending-work rule — the literal label, every label of the identity it
+   * resolves to, and `group:<channel>:<topic>` addresses of registry
+   * channels it belongs to, minus the identity's own channel posts. This is
+   * the `work next [<agent>]` positional's meaning on the feed side.
+   */
+  to?: string;
+  /**
+   * Keep only jobs announced by this routing ref — the feed `--owner`
+   * filter under a name that cannot collide with the lease `owner`: a ref
+   * resolving through the identity registry matches every label of that
+   * identity, an unresolvable ref or unreadable registry keeps
+   * exact-label matching.
+   */
+  announcer?: string;
+  /**
+   * Drop jobs announced by this routing ref — the negative counterpart of
+   * `announcer`, fed to the view's `excludeOwnerMatch` through the same
+   * `busWorkFeedOwnerMatcher` identity-label rule the feed `--exclude-owner`
+   * filter and every bus read's `--exclude-from` share, so "claim the next
+   * job X did not announce" is one step instead of a filtered read followed
+   * by a manual skip. It composes with `announcer` inside the shared
+   * projection: a job whose owner both matches and is excluded drops out,
+   * and an unresolvable ref or unreadable registry keeps exact-label
+   * matching so unknown identity state never widens the claim.
+   */
+  excludeAnnouncer?: string;
+  /** Keep only jobs announced to `group:<channel>:*` — the feed `--channel` filter. */
+  channel?: string;
+  /** Keep only jobs announced to a `group:<room>:<topic>` address carrying this topic — the feed `--topic` filter. */
+  topic?: string;
+  /**
+   * Keep only the two-way exchange the `to` agent and one peer name — the
+   * feed `--with` filter through the same `busWorkFeedExchangeMatcher`
+   * pairwise rule every bus read's `--with` applies: the announcement's
+   * `to` address and `owner` (the work.post sender) label must pair one
+   * agent identity's labels with the peer's, in either direction, so both
+   * legs of the exchange are claim candidates exactly like the filtered
+   * feed read shows them. It replaces the `to` addressed-to narrowing the
+   * way the feed view's `withMatch` does, requires `to` — with no
+   * addressed agent there is no exchange for the peer to bind — and an
+   * unresolvable ref or unreadable registry keeps exact-label matching,
+   * never widening on unknown state.
+   */
+  with?: string;
+  /** Keep only jobs whose newest retained `work.result` citation carries this outcome — the feed `--result` filter. */
+  result?: WorkResultOutcome;
+  /**
+   * Keep only jobs whose retained envelope citations include this wire id —
+   * the feed `--id` filter. On `claim-next` this is the citation filter,
+   * never a claim operation id: each call mints its own op id internally.
+   */
+  id?: string;
+  /** Keep only jobs whose `updatedAt` is at or after this epoch-ms cutoff — the feed `--since` filter. */
+  since?: number;
+  /** Keep only jobs whose `updatedAt` is strictly before this epoch-ms cutoff — the feed `--before` filter. */
+  before?: number;
+  /** Keep only jobs whose descriptive text carries this needle — the feed `--contains` filter. */
+  contains?: string;
+}
+
+export interface BusWorkJobNextOptions extends BusClaimOptions, BusWorkJobNextFilters {
+  /** Lease owner routing label; claims coordinate, never authenticate. */
+  owner: string;
+  /** Lease length in milliseconds; the same 1..CLAIM_MAX_LEASE_MS bound as claim acquire. */
+  leaseMs: number;
+}
+
+/**
+ * The largest number of key-level acquire attempts one `claimNextBusWorkJob`
+ * walk makes before answering `capped`. Every attempt runs the full
+ * `claimBusWorkJob` path — a fresh work-feed scan, a coordination-table
+ * read and a writer-locked acquire that persists even on conflict — so an
+ * unbounded walk over a large contended backlog could block the caller for
+ * minutes and overshoot any `--wait-ms` deadline by more than one poll.
+ * The bound keeps one walk to a few seconds of store reads; a backlog
+ * deeper than the budget answers `capped` — an honest "looked at the
+ * newest slice, found nothing claimable in it" — rather than silently
+ * passing a truncated walk off as the proven-dry `empty`.
+ */
+export const BUS_WORK_JOB_NEXT_MAX_ATTEMPTS = 32;
+
+/**
+ * The outcome of `claimNextBusWorkJob`. `acquired` is the `claimBusWorkJob`
+ * acquired shape plus `attempted` — the number of key-level acquire calls
+ * made across all candidates before the successful one. `empty` means no
+ * candidate could be claimed this pass: `candidates` counts the filtered
+ * open jobs with declared claim keys the claims-joined feed showed —
+ * `held` counts the candidates whose declared keys are all held, either
+ * proven by complete hold coverage at scan time or observed when every
+ * tried key answered `conflict` — a live claim on that key, possibly the
+ * requester's own — and `attempted` the total key attempts, so
+ * `candidates - held` names candidates that failed for other reasons: a
+ * job that went non-open or vanished mid-claim, or a store-level refusal.
+ * All counts are observed over the filtered scan, never estimated. `capped`
+ * shares the `empty` shape but is the honest early stop, not the proven dry
+ * well: the walk spent `BUS_WORK_JOB_NEXT_MAX_ATTEMPTS` key attempts
+ * without acquiring, so candidates beyond the tried prefix are untried —
+ * `candidates`, `held` and `attempted` still report only what was observed.
+ * Every other status is an honest failure: `invalid` rejects malformed
+ * arguments before any read, and `refused`/`unavailable`/`retryable`/`full`
+ * pass through the feed or coordination store's own state — a feed that
+ * cannot be read never produces a guessed claim. `skipped` is the
+ * claims-joined candidate scan's verified damaged-row count — required on
+ * `acquired`, `empty` and `capped`, which only exist after an ok scan that
+ * always proves it, and optional on the failure variant: present whenever a
+ * scan proved a count (ok or refused reads ran before either verdict) and
+ * absent when coverage is unknown — malformed arguments rejected before any
+ * read, or a feed that could not be scanned — so an `empty` well or a
+ * picked "next" job says how complete the candidate set was: a skipped
+ * `work.post` could have announced work the scan never saw.
+ */
+export type BusWorkJobNextResult =
+  | { status: 'acquired'; job: BusWorkJobClaimRef; scope: BusWorkJobClaimScope;
+      claim: { claimKey: string; owner: string; leaseMs: number; token: string; leaseUntil: number };
+      attempted: number; skipped: number }
+  | { status: 'empty' | 'capped'; candidates: number; held: number; attempted: number; skipped: number }
+  | { status: 'invalid' | 'refused' | 'unavailable' | 'retryable' | 'full'; reason: string; attempted: number;
+      skipped?: number };
+
+/**
+ * The keys one candidate tries, `queue:<jobId>` first like `claimBusWorkJob`'s
+ * default, ordered by the claims join's per-key hold evidence. Complete
+ * coverage computes the provably-free set, so only those keys are tried. Under
+ * truncated coverage a shown hold is real but unseen holds are not: keys with
+ * no shown hold outrank provably-held ones, which are retried last in case the
+ * hold expired between the scan and the attempt — never dropped, since a shown
+ * hold can be stale by claim time. Unknown coverage proves nothing per key, so
+ * every declared key stays in claim order and the attempt itself decides.
+ */
+function nextJobClaimKeys(job: BusWorkFeedJob): string[] {
+  const queueKey = `queue:${job.id}`;
+  const queueFirst = (keys: readonly string[]): string[] =>
+    keys.includes(queueKey) ? [queueKey, ...keys.filter(key => key !== queueKey)] : [...keys];
+  if (job.freeKeys !== null && job.freeKeys !== undefined && job.freeKeys.length > 0) {
+    return queueFirst(job.freeKeys);
+  }
+  if (job.heldKeys !== null && job.heldKeys !== undefined) {
+    const held = new Set(job.heldKeys);
+    return [...queueFirst(job.claimKeys.filter(key => !held.has(key))),
+      ...queueFirst(job.claimKeys.filter(key => held.has(key)))];
+  }
+  return queueFirst(job.claimKeys);
+}
+
+/**
+ * Claim the next claimable work-feed job — the job-level companion
+ * to `claimNextBusWork`, the same find-then-claim-in-one-step the v1
+ * `work next` envelope claim provides. The candidate set is the
+ * claims-joined feed view filtered by the `BusWorkJobNextFilters` dims,
+ * narrowed to open jobs (`queued`/`rescheduled`) with declared claim keys —
+ * the feed `--open` rule minus its complete-coverage exclusion, so a job
+ * whose every key is provably held still counts as a held candidate rather
+ * than vanishing from the scan. Candidates keep the feed view's
+ * newest-first `updatedAt` order.
+ *
+ * Each candidate then runs the same `claimBusWorkJob` path — a fresh feed
+ * and coordination read per attempt, so a job that moved between the scan
+ * and its turn refuses rather than claiming stale state. A candidate whose
+ * `claimable` is provably false counts as held with no attempt spent
+ * re-learning what complete hold coverage already proved; otherwise its
+ * keys are tried in `queue:<jobId>`-first order over the provably-free set
+ * when the join computed one, else under truncated coverage keys with no
+ * shown hold before provably-held ones, and under unknown coverage every
+ * declared key — a conflict on one key still lets a sibling free key take
+ * the lease, and only a candidate whose every tried key conflicts counts as
+ * `held`. `refused`/`invalid`
+ * per-attempt outcomes (job-not-open, unknown-job, …) mark the candidate
+ * stale and move to the next job; `unavailable`/`retryable`/`full` stop
+ * the walk and return their own status. The walk itself is bounded:
+ * `BUS_WORK_JOB_NEXT_MAX_ATTEMPTS` key attempts per call, after which the
+ * result is `capped` — the same observed totals as `empty` but an honest
+ * early stop, since candidates beyond the tried prefix were never
+ * attempted — so a deep contended backlog cannot stall the caller or
+ * overshoot a wait's deadline by more than one bounded pass. Claims
+ * coordinate scope only; they grant no execution authority.
+ */
+export function claimNextBusWorkJob(options: BusWorkJobNextOptions): BusWorkJobNextResult {
+  const invalid = (reason: string): BusWorkJobNextResult => ({ status: 'invalid', reason, attempted: 0 });
+  if (!JOB_LABEL.test(options.owner)) return invalid('invalid-owner');
+  if (!Number.isSafeInteger(options.leaseMs) || options.leaseMs < 1 || options.leaseMs > CLAIM_MAX_LEASE_MS) {
+    return invalid('invalid-lease');
+  }
+  const repo = options.repo === undefined ? undefined : busWorkFeedRepoKey(options.repo);
+  if (options.repo !== undefined && repo === undefined) return invalid('invalid-repo');
+  if (options.provider !== undefined && !providerSchema.safeParse(options.provider).success) return invalid('invalid-provider');
+  if (options.tier !== undefined && !(WORK_TIERS as readonly string[]).includes(options.tier)) return invalid('invalid-tier');
+  if (options.result !== undefined && !(WORK_RESULT_OUTCOMES as readonly string[]).includes(options.result)) return invalid('invalid-result');
+  for (const [flag, value] of [['job', options.jobId], ['to', options.to], ['announcer', options.announcer],
+    ['excludeAnnouncer', options.excludeAnnouncer], ['with', options.with], ['id', options.id]] as const) {
+    if (value !== undefined && !JOB_LABEL.test(value)) return invalid(`invalid-${flag}`);
+  }
+  // `with` pairs the exchange with the addressed agent: with no `to` there
+  // is no exchange for the peer to bind — the same rule the feed query
+  // parser and every bus `--with` surface enforces.
+  if (options.with !== undefined && options.to === undefined) return invalid('invalid-with');
+  if (options.channel !== undefined && !agentChannelNameSchema.safeParse(options.channel).success) return invalid('invalid-channel');
+  if (options.topic !== undefined && !agentChannelNameSchema.safeParse(options.topic).success) return invalid('invalid-topic');
+  if (options.since !== undefined && (!Number.isSafeInteger(options.since) || options.since < 0)) return invalid('invalid-since');
+  if (options.before !== undefined && (!Number.isSafeInteger(options.before) || options.before < 0)) return invalid('invalid-before');
+  if (options.contains !== undefined &&
+      (options.contains.trim() === '' || options.contains.length > BUS_WORK_FEED_CONTAINS_MAX)) {
+    return invalid('invalid-contains');
+  }
+  const now = options.now ?? Date.now();
+  let feed: BusWorkFeedReadResult;
+  try { feed = readBusWorkFeed({ root: options.root, now: () => now, claims: true }); }
+  catch { feed = { status: 'unavailable', asOf: new Date(now).toISOString() }; }
+  if (feed.status !== 'ok') {
+    return { status: feed.status, reason: `work-feed-${feed.status === 'refused' ? feed.reason : feed.status}`, attempted: 0,
+      ...(feed.status === 'refused' ? { skipped: feed.skipped } : {}) };
+  }
+  // The candidate scan's damaged-row count rides every outcome it produced:
+  // `empty` is only a proven dry well over the rows the tolerant scan
+  // verified, and `acquired` picked its "next" job over the same partial
+  // view — a skipped work.post could have announced work never seen.
+  const skipped = feed.skipped;
+  const view = projectBusWorkFeedView(feed, {
+    jobId: options.jobId, repo, provider: options.provider, tier: options.tier,
+    since: options.since, before: options.before, contains: options.contains,
+    channel: options.channel, topic: options.topic, result: options.result, id: options.id,
+    toMatch: options.to === undefined ? undefined : busWorkFeedPendingToMatcher(options.to, { root: options.root }),
+    // `with` swaps the addressed-to predicate for the pairwise exchange the
+    // feed `--with` filter builds — the same withMatch the feed CLIs and
+    // the work-feed query parser pass, so claim-next draws candidates from
+    // exactly the exchange `work feed --to <agent> --with <peer>` lists.
+    withMatch: options.with === undefined || options.to === undefined ? undefined
+      : busWorkFeedExchangeMatcher(options.to, options.with, { root: options.root }),
+    ownerMatch: options.announcer === undefined ? undefined : busWorkFeedOwnerMatcher(options.announcer, { root: options.root }),
+    excludeOwnerMatch: options.excludeAnnouncer === undefined ? undefined
+      : busWorkFeedOwnerMatcher(options.excludeAnnouncer, { root: options.root }),
+  });
+  if (view.status !== 'ok') return { status: 'unavailable', reason: 'work-feed-view', attempted: 0, skipped };
+  // The candidate set is every filtered open job with declared claim keys —
+  // the feed `--open` rule minus its complete-coverage exclusion, so a job
+  // whose every key is provably held still counts as a held candidate the
+  // way `work next`'s drained `empty` reports held work rather than a dry
+  // well. Non-open jobs and keyless jobs can never be claimed, so they are
+  // not candidates at all.
+  const candidates = view.jobs.filter(job => BUS_FEED_OPEN_STATUSES.has(job.status) && job.claimKeys.length > 0);
+  const opId = newBusClaimOpId();
+  let attempted = 0, held = 0;
+  for (const job of candidates) {
+    // Complete hold coverage already proved every declared key held: the
+    // candidate counts as held with no attempt spent re-learning it.
+    if (job.claimable === false) { held += 1; continue; }
+    let conflicted = false, stale = false;
+    for (const key of nextJobClaimKeys(job)) {
+      // The attempt budget bounds the whole walk: each try re-reads the
+      // feed and coordination stores, so a backlog deeper than the budget
+      // answers capped — never a proven-dry empty over untried candidates.
+      if (attempted >= BUS_WORK_JOB_NEXT_MAX_ATTEMPTS) {
+        return { status: 'capped', candidates: candidates.length, held, attempted, skipped };
+      }
+      attempted += 1;
+      const result = claimBusWorkJob({ job: job.id, owner: options.owner, leaseMs: options.leaseMs,
+        key, root: options.root, now, id: opId });
+      if (result.status === 'acquired') {
+        return { status: 'acquired', job: result.job, scope: result.scope, claim: result.claim, attempted, skipped };
+      }
+      if (result.status === 'conflict') { conflicted = true; continue; }
+      if (result.status === 'unavailable' || result.status === 'retryable' || result.status === 'full') {
+        return { status: result.status, reason: result.reason, attempted, skipped };
+      }
+      // refused/invalid: the job moved between the scan and this attempt —
+      // unknown-job, job-not-open or a claim-layer refusal. Job-level stale:
+      // its remaining keys cannot rescue it, so the walk moves on.
+      stale = true;
+      break;
+    }
+    if (conflicted && !stale) held += 1;
+  }
+  return { status: 'empty', candidates: candidates.length, held, attempted, skipped };
+}
+
+// ─── Wait-for-work claims ───────────────────────────────────────────
+
+/** The `--wait-ms` bound every bus claim wait shares — the same 1..300000
+ * window `fleet bus-wait-claim` polls under, so a unified-surface wait can
+ * never outlive the fleet primitive's own cap. */
+export const BUS_WORK_JOB_WAIT_MAX_MS = 300_000;
+
+export interface BusWorkJobNextWaitOptions extends BusWorkJobNextOptions {
+  /** Milliseconds to keep polling for a claimable job before answering
+   * `timeout`; the same 1..BUS_WORK_JOB_WAIT_MAX_MS bound
+   * `validBusWaitClaimRequest` applies to the envelope-side wait. */
+  waitMs: number;
+}
+
+/** `claimNextBusWorkJob`'s union plus the two terminal states only a wait
+ * can produce: `timeout` when the deadline expires with nothing claimable
+ * and `cancelled` when the caller's signal aborts. Neither carries scan
+ * totals — the last poll's `empty` counts describe a moment that has
+ * already passed, so the wait reports its own honest end state instead of
+ * re-serving stale numbers. `skipped` is the exception: it is not a work
+ * count but the last completed poll's proven damaged-row coverage, still
+ * fact about the store when the wait ends — present whenever a poll
+ * finished a scan that proved one, absent when no poll did (an abort
+ * before the first scan, or scans that never completed). */
+export type BusWorkJobNextWaitResult = BusWorkJobNextResult | { status: 'timeout' | 'cancelled'; skipped?: number };
+
+export function validBusWorkJobNextWaitOptions(options: BusWorkJobNextWaitOptions): boolean {
+  return Number.isSafeInteger(options.waitMs) && options.waitMs >= 1 && options.waitMs <= BUS_WORK_JOB_WAIT_MAX_MS;
+}
+
+/**
+ * The blocking companion to `claimNextBusWorkJob` — the job-level
+ * counterpart of `waitClaimBusWork`, which already wraps the v1 envelope
+ * claim for `fleet bus-wait-claim`. Each poll runs the full
+ * `claimNextBusWorkJob` scan, so every filter dim applies identically on
+ * every pass and a job announced mid-wait becomes claimable the moment it
+ * lands. `empty`, `capped` and `retryable` are the only retryable
+ * outcomes: a dry well, an attempt-budget early stop or a momentary store
+ * hiccup keeps polling until the deadline — a `capped` poll re-walks the
+ * same bounded prefix each pass, so it costs one bounded scan, never the
+ * unbounded walk the budget exists to prevent — while `acquired`,
+ * `invalid`, `refused`, `unavailable` and `full` return on the spot — an
+ * unreadable feed or hold table never becomes a guessed claim no matter
+ * how long the wait runs. Claims coordinate scope only; they grant no
+ * execution authority.
+ */
+export async function waitClaimNextBusWorkJob(
+  request: BusWorkJobNextWaitOptions, signal?: AbortSignal): Promise<BusWorkJobNextWaitResult> {
+  if (!validBusWorkJobNextWaitOptions(request)) {
+    return { status: 'invalid', reason: 'invalid-wait', attempted: 0 };
+  }
+  const deadline = performance.now() + request.waitMs;
+  // The freshest proven damaged-row count any completed poll reported rides
+  // the wait's own end states: timeout/cancelled stay bare of work totals,
+  // but the coverage of the last finished scan is still store fact.
+  let lastSkipped: number | undefined;
+  const end = (status: 'timeout' | 'cancelled'): BusWorkJobNextWaitResult =>
+    ({ status, ...(lastSkipped === undefined ? {} : { skipped: lastSkipped }) });
+  for (;;) {
+    if (signal?.aborted) return end('cancelled');
+    const result = claimNextBusWorkJob(request);
+    // A successful claim always wins, even if cancellation arrived during the call.
+    if (result.status !== 'empty' && result.status !== 'capped' && result.status !== 'retryable') return result;
+    if (result.skipped !== undefined) lastSkipped = result.skipped;
+    if (signal?.aborted) return end('cancelled');
+    const remaining = deadline - performance.now();
+    if (remaining <= 0) return end('timeout');
+    try { await delay(Math.min(250, remaining), undefined, { signal }); }
+    catch (error) {
+      if (signal?.aborted) return end('cancelled');
+      throw error;
+    }
+    if (signal?.aborted) return end('cancelled');
+    if (performance.now() >= deadline) return end('timeout');
+  }
+}

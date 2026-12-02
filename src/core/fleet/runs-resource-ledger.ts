@@ -1,5 +1,5 @@
-/** Read-only projection of dispatchd's resource ledger and API spend tail. */
-import { quotaEvidence, type QuotaEvidence, type QuotaMeasurement } from './resource-reset-evidence.js';
+/** Projection of dispatchd's resource ledger and API spend tail. Read-only unless `recordHistory` is set. */
+import { budgetTimestamp, quotaEvidence, type QuotaEvidence, type QuotaMeasurement } from './resource-reset-evidence.js';
 import { constants } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { homedir } from 'node:os';
@@ -14,6 +14,11 @@ export interface ResourceLaneRow {
   lane: string; running: number | null; target: number | null; held: boolean | null;
   window: 'weekly' | 'credits' | 'none';
   usedPct: number | null; creditsRemaining: number | null; resetAt: string | null;
+  /** Set when `creditsRemaining` is a gift credit in US dollars (status `budget.<lane>.gift` or `.pools.gift`). */
+  creditUnit?: 'usd';
+  /** For gift credit, the last balance reading time (null when never dated) and whether the lane's grant is closed. */
+  creditAsOf?: string | null;
+  creditClosed?: boolean;
   burnPctPerHour: number | null; tokensPerHour6h: number | null; projectedExhaustion: string | null;
   source: string | null; deadSignal: LaneDeadSignal | null;
   quotaEvidence?: QuotaEvidence;
@@ -40,6 +45,29 @@ const number = (v: unknown): number | null => typeof v === 'number' && Number.is
 const timestamp = (v: unknown): string | null => typeof v === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:?\d\d)$/.test(v) && Number.isFinite(Date.parse(v)) ? v : null;
 const safeName = (v: string): boolean => /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(v) && scrubPrivateText(v) === v;
 const missing = (e: unknown): boolean => object(e) && e.code === 'ENOENT';
+const GIFT_MAX_AGE_MS = 24 * 3_600_000;
+/**
+ * The gift credit a lane's budget reports, in USD, merged from `gift` ({usd_remaining, as_of, expires_at}) and
+ * `pools.gift` ({balance, expires_at, open}); the first block that has a field wins. The balance is kept while it is
+ * fresh (under a day) or the credit has not yet expired, so an old reading still shows as "last reading <date>" and is
+ * never 0. With no capture time, or once expired and old, it is unknown (null). `open: false` marks the lane closed;
+ * it does not hide the balance. The expiry is kept whenever it is a real date.
+ */
+function giftCredit(budget: Obj, lastTick: unknown, now: number): { present: boolean; usd: number | null; expires: string | null; asOf: string | null; closed: boolean } {
+  const pools = object(budget.pools) ? budget.pools : {};
+  const blocks = [budget.gift, pools.gift].filter(object);
+  if (!blocks.length) return { present: false, usd: null, expires: null, asOf: null, closed: false };
+  const pick = <T,>(read: (g: Obj) => T | null): T | null => { for (const g of blocks) { const v = read(g); if (v !== null) return v; } return null; };
+  const asOf = pick(g => timestamp(g.as_of));
+  const seenAt = asOf ?? timestamp(lastTick);
+  const seen = Date.parse(String(seenAt ?? ''));
+  const dated = Number.isFinite(seen) && seen <= now + 60_000;
+  const expires = pick(g => timestamp(g.expires_at));
+  const live = expires !== null && Date.parse(expires) > now;
+  const usd = pick(g => number(g.usd_remaining ?? g.balance));
+  return { present: true, usd: dated && (now - seen <= GIFT_MAX_AGE_MS || live) ? usd : null, expires, asOf: seenAt,
+    closed: blocks.some(g => g.open === false) };
+}
 const STATUS_MAX = 1024 * 1024;
 const SPEND_TAIL = 512 * 1024;
 const MODEL_USAGE_MAX = 100;
@@ -118,8 +146,12 @@ export function summarizeApiSpend(lines: string, nowMs: number, tzOffsetMinutes 
   return parseSpend(lines, nowMs, tzOffsetMinutes).summary;
 }
 
-export async function readResourceLedger(opts: { runsDir?: string; now?: () => number; personalCodexHome?: string } = {}): Promise<ResourceLedgerV1> {
-  const root = opts.runsDir ?? join(homedir(), '.ashlr-runs');
+/**
+ * `recordHistory` appends this reading to metrics/usage-history.json (see
+ * usage-history.ts). Off by default: most callers only read.
+ */
+export async function readResourceLedger(opts: { runsDir?: string; now?: () => number; personalCodexHome?: string; recordHistory?: boolean } = {}): Promise<ResourceLedgerV1> {
+  const root = opts.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
   const now = (opts.now ?? Date.now)();
   const result: ResourceLedgerV1 = { v: 1, generatedAt: new Date(now).toISOString(), sources: { status: 'missing', apiSpend: 'missing', jobs: 'missing' }, asOf: null, lanes: [], apiSpend: null, jobsMalformedRows: null };
   // A controller tick republishes cached quotas; it never recaptures them.
@@ -137,12 +169,14 @@ export async function readResourceLedger(opts: { runsDir?: string; now?: () => n
           if (!safeName(lane)) { result.sources.status = 'degraded'; continue; }
           const l = object(data.lanes[lane]) ? data.lanes[lane] : {};
           const b = object(budget[lane]) ? budget[lane] : {};
-          statusQuotaObservedAt.set(lane, timestamp(b.observed_at));
+          statusQuotaObservedAt.set(lane, b.estimated === true || b.stale === true ? null : budgetTimestamp(b.observed_at) ?? budgetTimestamp(b.as_of));
           if ((lane in data.lanes && !object(data.lanes[lane])) || (lane in budget && !object(budget[lane]))) result.sources.status = 'degraded';
-          const credits = number(b.credits_remaining);
+          const gift = giftCredit(b, data.last_tick, now);
+          const credits = number(b.credits_remaining) ?? gift.usd;
           result.lanes.push({ lane, running: number(l.running), target: number(l.target), held: typeof l.held === 'boolean' ? l.held : null,
-            window: lane === 'claude' || lane.startsWith('codex-') ? 'weekly' : credits !== null ? 'credits' : 'none',
-            usedPct: number(b.weekly_used_pct), creditsRemaining: credits, resetAt: timestamp(b.reset_at),
+            window: lane === 'claude' || lane.startsWith('codex-') ? 'weekly' : credits !== null || gift.present ? 'credits' : 'none',
+            usedPct: number(b.weekly_used_pct), creditsRemaining: credits, resetAt: budgetTimestamp(b.reset_at) ?? gift.expires,
+            ...(gift.present ? { creditUnit: 'usd' as const, creditAsOf: gift.asOf, creditClosed: gift.closed } : {}),
             burnPctPerHour: number(b.burn_pct_per_hour), tokensPerHour6h: number(b.tokens_per_hour_6h), projectedExhaustion: timestamp(b.projected_exhaustion),
             source: typeof b.source === 'string' ? redactHomePaths(scrubPrivateText(b.source, { emails: true })).replace(/\p{Cc}/gu, ' ').slice(0, 160) : null, deadSignal: null });
         }
@@ -178,17 +212,21 @@ export async function readResourceLedger(opts: { runsDir?: string; now?: () => n
   if (isAbsolute(personalHome) && personalHome === personalHome.trim() && personalHome.length <= 4096 &&
       !/\p{Cc}/u.test(personalHome) && resolve(personalHome) !== parse(personalHome).root &&
       !personalHome.split(/[\\/]+/).some(part => part === '.codex' || part === '..')) {
-    const usages = collectCodexSessionUsages({ env: { CODEX_HOME: personalHome, CODEX_HOME_ALT: personalHome }, homeDir: homedir() });
+    const usages = collectCodexSessionUsages({ env: { CODEX_HOME: process.env.CODEX_HOME, CODEX_HOME_ALT: personalHome }, homeDir: homedir() });
     const report = buildCodexResourceReport(usages.map(usage => ({ ...usage, accountId: 'codex-personal', slot: 'secondary' as const })), [], now);
     const personal = report.resources[0];
     const observed = personal?.observedAt ? Date.parse(personal.observedAt) : NaN;
     let lane = result.lanes.find(row => row.lane === 'codex-personal');
-    const quotaAt = statusMeasurements.get('codex-personal')?.observedAt;
+    const statusQuota = statusMeasurements.get('codex-personal') ?? null;
+    const quotaAt = statusQuota?.observedAt;
     const statusAt = quotaAt ? Date.parse(quotaAt) : NaN;
+    const statusHasDatedReading = statusQuota?.usedPct != null && statusAt <= now &&
+      (statusQuota.resetAt === null || Date.parse(statusQuota.resetAt) > now);
     if (personal?.weekly?.usedPct != null &&
         (personal.weekly.windowMinutes === null || personal.weekly.windowMinutes > 315) &&
+        (personal.weekly.resetsAt === null || Date.parse(personal.weekly.resetsAt) > now) &&
         Number.isFinite(observed) && observed <= now &&
-        (!lane || !Number.isFinite(statusAt) || statusAt > now || observed > statusAt)) {
+        (!statusHasDatedReading || observed > statusAt)) {
       if (!lane) {
         lane = { lane: 'codex-personal', running: null, target: null, held: null,
           window: 'weekly', usedPct: null, creditsRemaining: null, resetAt: null,
@@ -199,7 +237,7 @@ export async function readResourceLedger(opts: { runsDir?: string; now?: () => n
       const measured: QuotaMeasurement = { lane: lane.lane, window: 'weekly',
         usedPct: personal.weekly.usedPct, resetAt: personal.weekly.resetsAt,
         source: 'codex-personal-sessions', observedAt: personal.observedAt };
-      lane.quotaEvidence = quotaEvidence(statusMeasurements.get(lane.lane) ?? null, measured, lane.held, now);
+      lane.quotaEvidence = quotaEvidence(statusQuota, measured, lane.held, now);
       lane.usedPct = personal.weekly.usedPct;
       lane.resetAt = personal.weekly.resetsAt;
       lane.burnPctPerHour = personal.weekly.burnPctPerHour;
@@ -209,10 +247,14 @@ export async function readResourceLedger(opts: { runsDir?: string; now?: () => n
       lane.observation = { source: 'codex-personal-sessions', asOf: personal.observedAt! };
     }
   }
-  // Native Claude weekly usage. The status value is hand-typed and ticks never refresh it,
-  // so a fresh bounded reading wins without a last_tick comparison. Invalid input changes nothing.
+  // A newer dispatcher capture wins only while its weekly window is current.
   const claude = usableClaudeWeekly(await readClaudeQuotaReading(root), now);
-  if (claude) {
+  const claudeStatus = statusMeasurements.get('claude');
+  const claudeStatusAt = Date.parse(claudeStatus?.observedAt ?? '');
+  const newerClaudeStatus = claude && claudeStatus?.usedPct != null &&
+    (claudeStatus.resetAt === null || Date.parse(claudeStatus.resetAt) > now) &&
+    claudeStatusAt <= now && claudeStatusAt > Date.parse(claude.observedAt);
+  if (claude && !newerClaudeStatus) {
     let lane = result.lanes.find(row => row.lane === 'claude');
     if (!lane) {
       lane = { lane: 'claude', running: null, target: null, held: null,
@@ -223,7 +265,7 @@ export async function readResourceLedger(opts: { runsDir?: string; now?: () => n
     }
     const measured: QuotaMeasurement = { lane: 'claude', window: 'weekly', usedPct: claude.weekly.usedPct,
       resetAt: claude.weekly.resetAt, source: 'claude-native-usage', observedAt: claude.observedAt };
-    lane.quotaEvidence = quotaEvidence(statusMeasurements.get('claude') ?? null, measured, lane.held, now);
+    lane.quotaEvidence = quotaEvidence(claudeStatus ?? null, measured, lane.held, now);
     lane.usedPct = claude.weekly.usedPct;
     lane.resetAt = claude.weekly.resetAt;
     lane.source = 'claude-native-usage';
@@ -234,5 +276,6 @@ export async function readResourceLedger(opts: { runsDir?: string; now?: () => n
     const byLane = new Map((signals as ReturnType<typeof laneDeadSignals>).lanes.map(signal => [signal.lane, signal]));
     for (const lane of result.lanes) lane.deadSignal = byLane.get(lane.lane) ?? { lane: lane.lane, lastFinishes: 0, emptyFailures: 0, state: 'ok' };
   }
+  if (opts.recordHistory) await (await import('./usage-history.js')).recordLedgerUsage(root, result, now);
   return result;
 }

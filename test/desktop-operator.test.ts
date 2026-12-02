@@ -21,6 +21,7 @@ import {
   ACCESSIBILITY_PANE,
   ACCESSIBILITY_SETTINGS_URL,
   COMPUTER_DENIED_SETTINGS_TITLES,
+  DESKTOP_OPERATOR_BUILD,
   DESKTOP_WRITE_BUNDLE_IDS,
   OPERATOR_ROSTER,
   SCREEN_RECORDING_PANE,
@@ -124,10 +125,28 @@ describe('desktop operator policy reuses computer-use rules', () => {
     const writable = /let writableBundles = \[([\s\S]*?)\]/.exec(swift)?.[1] ?? '';
     const ids = [...writable.matchAll(/"([^"]+)"/g)].map((match) => match[1]);
     expect(ids).toEqual([...DESKTOP_WRITE_BUNDLE_IDS]);
-    expect(ids).not.toContain('ai.ashlr.desktop');
+    expect(ids).toContain('ai.ashlr.desktop');
   });
 
-  it('allows Cursor typing by exact bundle id, and keeps Phantom, mail, chat, browsers and terminals read-only', () => {
+  it('never reads a fullscreen app through its title-bar strip', () => {
+    // A native-fullscreen Phantom owns 1920x30 companion windows that come
+    // first in z-order. Taking the first window captured a 1280x21 sliver and
+    // reported a healthy app as hollow. The helper's own `self-test` op runs
+    // the selection; this pins that every caller goes through it.
+    const root = fileURLToPath(new URL('..', import.meta.url));
+    const swift = readFileSync(join(root, 'tools/desktop-operator/main.swift'), 'utf8');
+    const requireWindow = /func requireWindow\([\s\S]*?\n}\n/.exec(swift)?.[0] ?? '';
+    expect(requireWindow).toContain('contentWindow(');
+    expect(requireWindow).toContain('onScreenOnly: false');
+    expect(requireWindow).not.toMatch(/rows\.first\b(?!\()/);
+    expect(swift).toMatch(/case "windows":[\s\S]*?!isChromeStrip\(\$0\)/);
+    // Role names alone are not text: an unpublished webview tree must reach OCR.
+    expect(swift).toMatch(/case "read":[\s\S]*?if tree\.content == 0 \{/);
+    // The macOS 15 SDK refuses the window-capture call without an older target.
+    expect(DESKTOP_OPERATOR_BUILD).toContain('-target arm64-apple-macos13.0');
+  });
+
+  it('allows Cursor typing by exact bundle id, and Phantom by its exact bundle id, and keeps mail, chat, browsers and terminals read-only', () => {
     expect(operatorDenyReason({ name: 'Cursor', bundleId: 'com.todesktop.230313mzl4w4u92', verb: 'type' })).toBeNull();
     expect(operatorDenyReason({ name: 'Codex', bundleId: 'com.openai.codex', verb: 'click' })).toBeNull();
     expect(operatorDenyReason({ name: 'Codex', bundleId: 'com.openai.codex.helper', verb: 'type' })).toEqual(expect.any(String));
@@ -135,7 +154,7 @@ describe('desktop operator policy reuses computer-use rules', () => {
     expect(operatorDenyReason({ name: 'Phantom', bundleId: 'ai.ashlr.desktop', verb: 'screenshot' })).toBeNull();
     expect(operatorDenyReason({ name: 'Ashlr', bundleId: null, verb: 'read' })).toBeNull();
     for (const verb of ['type', 'click', 'focus', 'scroll'] as const) {
-      expect(operatorDenyReason({ name: 'Phantom', bundleId: 'ai.ashlr.desktop', verb })).toEqual(expect.any(String));
+      expect(operatorDenyReason({ name: 'Phantom', bundleId: 'ai.ashlr.desktop', verb })).toBeNull();
       expect(operatorDenyReason({ name: 'Ashlr', bundleId: null, verb })).toEqual(expect.any(String));
       expect(operatorDenyReason({ name: 'Mail', bundleId: 'com.apple.mail', verb })).toEqual(expect.any(String));
       expect(operatorDenyReason({ name: 'Slack', bundleId: 'com.tinyspeck.slackmacgap', verb })).toEqual(expect.any(String));
@@ -168,6 +187,31 @@ describe('runDesktopOperator', () => {
     }
     expect(read).toMatchObject({ ok: true, verb: 'read', data: { text: 'hello from Cursor', source: 'ax', untrusted: true } });
     expect(order).toEqual(['permissions', 'list', 'permissions', 'list', 'read']);
+  });
+
+  it('distinguishes app policy from a global input hold without acting on apps', async () => {
+    for (const [kill, paused, inputHold] of [
+      [false, false, null],
+      [false, true, 'comms_paused'],
+      [true, true, 'killed'],
+    ] as const) {
+      const order: string[] = [];
+      const surface = mockSurface({ order, apps: [
+        cursor, phantom, terminal, keychain, { ...cursor, name: 'Cursor preview', bundleId: null },
+      ] });
+      const result = await runDesktopOperator({ verb: 'list-apps' },
+        deps(surface, { killed: () => kill, commsPaused: () => paused }));
+      expect(result).toMatchObject({ ok: true, data: { inputHold } });
+      if (!result.ok) throw new Error('Expected desktop list');
+      expect(result.data['apps']).toMatchObject([
+        { name: 'Cursor', operable: true, appPolicy: { readAllowed: true, inputVerbs: ['focus', 'scroll', 'type', 'click'] } },
+        { name: 'Phantom', operable: true, appPolicy: { readAllowed: true, inputVerbs: ['focus', 'scroll', 'type', 'click'] } },
+        { name: 'Terminal', operable: true, appPolicy: { readAllowed: true, inputVerbs: [] } },
+        { name: 'Keychain Access', operable: false, appPolicy: { readAllowed: false, inputVerbs: [] } },
+        { name: 'Cursor preview', operable: false, appPolicy: { readAllowed: false, inputVerbs: [] } },
+      ]);
+      expect(order).toEqual(['permissions', 'list']);
+    }
   });
 
   it('returns permission_required with the Accessibility pane and does not list apps', async () => {
@@ -247,7 +291,7 @@ describe('runDesktopOperator', () => {
     expect(read.ok).toBe(true);
   });
 
-  it('denies Phantom type and click, and still reads Phantom', async () => {
+  it('drives Phantom by its exact bundle id under the bus, KILL and comms-pause gates, and still reads it', async () => {
     const order: string[] = [];
     const surface = mockSurface({ order });
     const posted: unknown[] = [];
@@ -257,10 +301,15 @@ describe('runDesktopOperator', () => {
         return { status: 'posted' };
       },
     });
-    expect(await runDesktopOperator({ verb: 'type', app: 'Phantom', text: 'approve' }, base)).toMatchObject({ ok: false, code: 'denied' });
-    expect(await runDesktopOperator({ verb: 'click', app: 'Phantom', x: 10, y: 10 }, base)).toMatchObject({ ok: false, code: 'denied' });
-    expect(posted).toEqual([]);
-    expect(order.filter((step) => step === 'type' || step === 'click')).toEqual([]);
+    expect(await runDesktopOperator({ verb: 'click', app: 'Phantom', x: 10, y: 10 }, base)).toMatchObject({ ok: true });
+    expect(posted).toHaveLength(1);
+    expect(await runDesktopOperator({ verb: 'click', app: 'Phantom', x: 10, y: 10 }, { ...base, killed: () => true })).toMatchObject({ ok: false, code: 'killed' });
+    expect(await runDesktopOperator({ verb: 'type', app: 'Phantom', text: 'x' }, { ...base, commsPaused: () => true })).toMatchObject({ ok: false, code: 'comms_paused' });
+    expect(await runDesktopOperator({ verb: 'click', app: 'Phantom', x: 10, y: 10 }, { ...base, postIntent: () => ({ status: 'unavailable' }) })).toMatchObject({ ok: false, code: 'intent_not_posted' });
+    // A display name alone never unlocks a write.
+    const unnamed = deps(mockSurface({ apps: [{ name: 'Phantom', bundleId: null, pid: 40 }] }), { postIntent: () => ({ status: 'posted' }) });
+    expect(await runDesktopOperator({ verb: 'click', app: 'Phantom', x: 1, y: 1 }, unnamed)).toMatchObject({ ok: false, code: 'denied' });
+    expect(order.filter((step) => step === 'click')).toHaveLength(1);
     const read = await runDesktopOperator({ verb: 'read', app: 'Phantom' }, deps(surface));
     expect(read.ok).toBe(true);
   });

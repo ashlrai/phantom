@@ -21,6 +21,17 @@ if (leadership?.nodeId === session.nodeId) {
 
 Call `heartbeat(session)` periodically, comfortably within both the node and
 leader TTLs (defaults: 30 seconds and 10 seconds). Every live node participates:
+when the recorded leader's lease lapses, its own next heartbeat revives the
+lease with the same fencing token while its session is still live — a lapsed
+lease is pending renewal, not a fence. Only a leader whose session also lapsed,
+or a different session's election, replaces it, and acquisition allocates a
+larger token. `renewClaim` extends a current claim (default 30 seconds) and
+carries the holder's session — plus the leader lease when the holder is the
+recorded leader — forward, so a renewing worker needs no separate heartbeat.
+An expired session must `join` again. Duplicate live node IDs are refused.
+`leave` revokes the session immediately and enables failover without waiting
+for expiry.
+leader TTLs (both default to 30 seconds). Every live node participates:
 a follower heartbeat acquires leadership automatically when the old leader
 expires. Leader renewal preserves its token; acquisition allocates a larger
 one. `renewClaim` extends a current claim (default 30 seconds). An expired
@@ -37,11 +48,13 @@ state before retrying. Completion is terminal and a repeated completion returns
 false. Enqueue deduplicates job IDs, including completed jobs.
 
 The authority compares the stored session, leader epoch, claim token and expiry
-inside the same transaction that completes the job. A leader transition fences
-all claims from its previous epoch immediately, even if their own TTL remains.
-A stale worker cannot renew or complete; a live leader can reassign its job with
-a higher token. Caller-provided expiry never grants authority. Tokens are
-internal concurrency identifiers, not authentication credentials.
+inside the same transaction that completes the job. A leader transition — a new
+election's different token — fences all claims from its previous epoch
+immediately, even if their own TTL remains; a merely lapsed lease whose token
+is still unchallenged does not. A stale worker cannot renew or complete; a live
+leader can reassign its job with a higher token. Caller-provided expiry never
+grants authority. Tokens are internal concurrency identifiers, not
+authentication credentials.
 
 Fencing guarantees one accepted completion, not exactly-once execution of
 arbitrary external effects. A paused worker can resume after failover. Executors
@@ -51,7 +64,7 @@ effects and infer safety from a lease check before the effect.
 
 `queue-v1.ts` is the explicitly provisional `queue.v1` interface for
 RQ-PHANTOM-DRIVER-1-QUEUE, which is absent from this checkout. Its adapter here
-owns queue status in the same transaction as lease state. When the real queue
+owns queue status in the same transaction as lease state. Routing and pull require a matching owner scope; a live leader may deliberately assign a foreign or ownerless job with `claim`. Direct assignment still checks declined sessions, required capabilities and local `gh` auth. When the real queue
 lands, replace the stub only with an adapter that atomically checks the fence
 and commits queue completion at its authority. Calling a remote completion API
 after releasing the local lock would violate this contract.

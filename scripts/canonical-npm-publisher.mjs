@@ -55,13 +55,34 @@ export function bindAttestedArtifact(input, run, artifact) {
   return artifact;
 }
 
+// Trust-bearing code: the workflow, its scripts and the release policies.
+const TRUST_PATHS = ['.github/', 'scripts/'];
+const COMPARE_FILE_CAP = 300;
+
+// Master advances every few minutes, so a dispatched run can start after the
+// tip moved. The run is still current when its sha is a strict ancestor of the
+// tip and nothing the publisher executes or trusts changed in between. Any
+// other drift (diverged, behind, truncated file list, trust path touched) fails.
+export function assertWorkflowCurrent(repository, workflowSha, masterSha, read) {
+  if (workflowSha === masterSha) return;
+  const compare = read(`repos/${repository}/compare/${workflowSha}...${masterSha}`);
+  assert.equal(compare?.status, 'ahead', 'npm workflow is not current master');
+  const files = compare.files;
+  assert.ok(Array.isArray(files) && files.length < COMPARE_FILE_CAP, 'npm workflow is not current master');
+  for (const file of files) {
+    for (const name of [file.filename, file.previous_filename]) {
+      assert.ok(name === undefined || !TRUST_PATHS.some(prefix => name.startsWith(prefix)), 'npm workflow is not current master');
+    }
+  }
+}
+
 export function prepare(env = process.env, read = api) {
   const input = publisherInput(env);
   assert.equal(git('rev-parse', 'HEAD'), env.GITHUB_SHA);
   assert.equal(git('status', '--porcelain', '--untracked-files=normal'), '');
   requireRepositoryMetadata(REPO, read(`repos/${REPO}`));
   const masterSha = assertEffectiveManualProtection(REPO, read(`repos/${REPO}/branches/master`), read(`repos/${REPO}/rules/branches/master`));
-  assert.equal(masterSha, env.GITHUB_SHA, 'npm workflow is not current master');
+  assertWorkflowCurrent(REPO, env.GITHUB_SHA, masterSha, read);
   resolveReleaseSourceRef({ read, repository: REPO, masterSha, attestorSha: input.attestorSha, candidateSha: input.revision, version: input.version });
   bindAttestedArtifact(input, read(`repos/${REPO}/actions/runs/${input.attestorRun}/attempts/${input.attestorAttempt}`), read(`repos/${REPO}/actions/artifacts/${input.artifactId}`));
   const directory = fs.mkdtempSync(join(fs.realpathSync(env.RUNNER_TEMP), 'phantom-npm-')); fs.chmodSync(directory, 0o700);
@@ -161,26 +182,33 @@ export function verifyCanonicalProvenance(record, audit, revision, currentRun, c
   assert.equal(invocations.size, 1, 'ambiguous npm publisher invocation');
   const uri = [...invocations][0], match = /\/runs\/(\d+)\/attempts\/(\d+)$/.exec(uri);
   const runId = match[1], runAttempt = match[2]; integer(runId); integer(runAttempt);
-  verifyNpmReleaseProvenance({audit, packageName: record.name, version: record.version, integrity: record.integrity,
-    repository: 'https://github.com/ashlrai/phantom', workflowPath: '.github/workflows/publish-canonical-npm.yml',
-    ref: 'refs/heads/master', revision, runId, runAttempt, eventName: 'workflow_dispatch'});
   const base = `repos/${REPO}`;
   requireRepositoryMetadata(REPO, read(base));
   const observed = read(`${base}/actions/runs/${runId}/attempts/${runAttempt}`);
   requireRepositoryReference(REPO, observed.repository);
+  // A null revision means "the publisher run that produced this version": a
+  // later daily run on a newer master re-verifies an already published version,
+  // so the current GITHUB_SHA is not the commit the provenance was built from.
+  // GitHub's own record of that exact run supplies it, and the checks below bind it.
+  const expectedRevision = revision ?? observed.head_sha;
+  verifyNpmReleaseProvenance({audit, packageName: record.name, version: record.version, integrity: record.integrity,
+    repository: 'https://github.com/ashlrai/phantom', workflowPath: '.github/workflows/publish-canonical-npm.yml',
+    ref: 'refs/heads/master', revision: expectedRevision, runId, runAttempt, eventName: 'workflow_dispatch'});
   assert.equal(observed.id, Number(runId)); assert.equal(observed.run_attempt, Number(runAttempt));
-  assert.equal(observed.head_sha, revision); assert.equal(observed.head_branch, 'master');
+  assert.equal(observed.head_sha, expectedRevision); assert.equal(observed.head_branch, 'master');
   assert.equal(observed.path, '.github/workflows/publish-canonical-npm.yml'); assert.equal(observed.event, 'workflow_dispatch');
   if (runId !== currentRun || runAttempt !== currentAttempt) assert.equal(observed.status, 'completed');
   const jobs = read(`${base}/actions/runs/${runId}/attempts/${runAttempt}/jobs?per_page=100`);
   assert.ok(Array.isArray(jobs.jobs) && jobs.total_count === jobs.jobs.length && jobs.jobs.length <= 100);
   const admissions = jobs.jobs.filter(job => job.name === 'admit');
   assert.equal(admissions.length, 1); assert.equal(admissions[0].conclusion, 'success');
-  assert.equal(admissions[0].head_sha, revision);
+  assert.equal(admissions[0].head_sha, expectedRevision);
   return {runId, runAttempt};
 }
 
 class RegistryReadPending extends Error {}
+const registryPackageUrl = 'https://registry.npmjs.org/@ashlr%2Fphantom';
+const uncached = {'Cache-Control': 'no-cache'};
 async function registryFetch(url, timeoutMs = 30_000, {headers, onStatus} = {}) {
   let response;
   try {response = await fetch(url, {redirect: 'error', signal: AbortSignal.timeout(timeoutMs), ...(headers ? {headers} : {})});}
@@ -193,31 +221,62 @@ async function registryFetch(url, timeoutMs = 30_000, {headers, onStatus} = {}) 
   return response;
 }
 
+async function readRegistryBody(read) {
+  try {return await read();}
+  catch {throw new RegistryReadPending('Public registry response unavailable');}
+}
+
+async function registryJson(response) {
+  return JSON.parse(await readRegistryBody(() => response.text()));
+}
+
+/** A stale exact-version miss alone is not evidence that publishing is safe. */
+export async function publicationStatus(record) {
+  let status;
+  try {
+    await registryFetch(`${registryPackageUrl}/${record.version}`, 30_000, {headers: uncached, onStatus: value => {status = value;}});
+    return 'present';
+  } catch (error) {
+    if (!(error instanceof RegistryReadPending) || status !== 404) throw error;
+  }
+  const packument = await registryJson(await registryFetch(registryPackageUrl, 30_000, {headers: {...uncached, Accept: 'application/json'}}));
+  assert.equal(packument.name, record.name, 'Public registry package differs');
+  const tags = packument['dist-tags'];
+  const versions = packument.versions;
+  assert.ok(tags && typeof tags === 'object' && !Array.isArray(tags), 'Malformed public registry tags');
+  assert.ok(versions && typeof versions === 'object' && !Array.isArray(versions), 'Malformed public registry versions');
+  return Object.hasOwn(versions, record.version) || Object.values(tags).includes(record.version) ? 'present' : 'absent';
+}
+
 async function registry(record, directory, onStatus, deadline) {
-  const response = await registryFetch(`https://registry.npmjs.org/@ashlr%2Fphantom/${record.version}`, 30_000, {headers: {'Cache-Control': 'no-cache'}, onStatus});
-  const metadata = await response.json();
+  const withinBudget = (message = 'Public registry is still processing or unavailable') => {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) throw new RegistryReadPending(message);
+    return Math.min(30_000, remaining);
+  };
+  const response = await registryFetch(`${registryPackageUrl}/${record.version}`, withinBudget(), {headers: uncached, onStatus});
+  const metadata = await registryJson(response);
   assertRegistryMetadata(record, metadata);
   const url = new URL(metadata.dist?.tarball);
   assert.equal(url.origin, 'https://registry.npmjs.org');
   assert.equal(url.pathname, `/@ashlr/phantom/-/phantom-${record.version}.tgz`);
   // npm install consumes this abbreviated catalog, which may lag the version
   // endpoint. Check it before downloading the archive on every pending read.
-  const remaining = deadline - Date.now();
-  if (remaining <= 0) throw new RegistryReadPending('Public install catalog is still processing or unavailable');
-  const catalogResponse = await registryFetch('https://registry.npmjs.org/@ashlr%2Fphantom', Math.min(30_000, remaining),
-    {headers: {Accept: 'application/vnd.npm.install-v1+json'}, onStatus});
-  const catalog = await catalogResponse.json();
+  const catalogPending = 'Public install catalog is still processing or unavailable';
+  const catalogResponse = await registryFetch(registryPackageUrl, withinBudget(catalogPending),
+    {headers: {...uncached, Accept: 'application/vnd.npm.install-v1+json'}, onStatus});
+  const catalog = await registryJson(catalogResponse);
   assert.equal(catalog.name, record.name, 'Public install catalog package differs');
   assert.ok(catalog.versions && typeof catalog.versions === 'object' && !Array.isArray(catalog.versions), 'Malformed public install catalog');
-  if (!Object.hasOwn(catalog.versions, record.version)) throw new RegistryReadPending('Public install catalog is still processing or unavailable');
+  if (!Object.hasOwn(catalog.versions, record.version)) throw new RegistryReadPending(catalogPending);
   const version = catalog.versions[record.version];
   assert.equal(version?.name, record.name, 'Public install catalog package differs');
   assert.equal(version?.version, record.version, 'Public install catalog version differs');
   assert.equal(version?.dist?.integrity, record.integrity, 'Public install catalog integrity differs');
   assert.equal(version?.dist?.tarball, url.href, 'Public install catalog archive differs');
-  if (Date.now() >= deadline) throw new RegistryReadPending('Public install catalog is still processing or unavailable');
-  const archive = await registryFetch(url);
-  const bytes = Buffer.from(await archive.arrayBuffer());
+  const archive = await registryFetch(url, withinBudget(catalogPending), {onStatus});
+  const bytes = Buffer.from(await readRegistryBody(() => archive.arrayBuffer()));
+  withinBudget();
   assertRegistryPackage(record, metadata, bytes);
   fs.writeFileSync(join(directory, 'registry-metadata.json'), JSON.stringify(metadata), {mode: 0o600});
 }
@@ -241,6 +300,7 @@ export async function reconcileRegistry(record, directory) {
       const remaining = deadline - Date.now();
       if (!(error instanceof RegistryReadPending) || remaining <= 0) throw error;
       await new Promise(done => setTimeout(done, Math.min(delay, remaining)));
+      if (Date.now() >= deadline) throw error;
       delay = Math.min(delay * 2, 5000);
     }
   }
@@ -359,6 +419,9 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   else if (command === 'handoff') {
     const record = verifyHandoff(directory, process.env.ADMISSION_SHA256, process.env.PACKAGE_SHA256);
     fs.appendFileSync(process.env.GITHUB_OUTPUT, `version=${record.version}\nfilename=${record.filename}\nintegrity=${record.integrity}\n`);
+  } else if (command === 'publication-status') {
+    const record = verifyHandoff(directory, process.env.ADMISSION_SHA256, process.env.PACKAGE_SHA256);
+    console.log(await publicationStatus(record));
   } else if (command === 'registry') {
     const record = verifyHandoff(directory, process.env.ADMISSION_SHA256, process.env.PACKAGE_SHA256);
     await reconcileRegistry(record, process.env.RUNNER_TEMP);
@@ -367,7 +430,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     await installPublishedPackage(record, process.argv[4]);
   } else if (command === 'provenance') {
     const record = verifyHandoff(directory, process.env.ADMISSION_SHA256, process.env.PACKAGE_SHA256);
-    console.log(JSON.stringify(verifyCanonicalProvenance(record, readBoundedJson(join(process.env.RUNNER_TEMP, 'phantom-signatures.json')), process.env.GITHUB_SHA, process.env.GITHUB_RUN_ID, process.env.GITHUB_RUN_ATTEMPT)));
+    console.log(JSON.stringify(verifyCanonicalProvenance(record, readBoundedJson(join(process.env.RUNNER_TEMP, 'phantom-signatures.json')), null, process.env.GITHUB_RUN_ID, process.env.GITHUB_RUN_ATTEMPT)));
   } else if (command === 'latest') {
     const record = verifyHandoff(directory, process.env.ADMISSION_SHA256, process.env.PACKAGE_SHA256);
     const packument = readBoundedJson(join(process.env.RUNNER_TEMP, 'phantom-packument.json'));

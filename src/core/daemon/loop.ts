@@ -102,7 +102,8 @@ import { resolveManagerSessionTargets } from '../verse/manager-scope.js';
 import { OutcomeManagerDispatch, isOutcomeManagerWorkItem, outcomeManagerWorkItems, readOutcomeManagerWorkItemContext, readOutcomeManagerPrompt, reconcileOutcomeManagerTerminals } from './outcome-manager.js';
 import { managerConversation, managerHostAdmission } from './outcome-manager-host.js';
 import type { OutcomeManagerRoute } from '../goals/outcome-manager-types.js';
-import { buildBacklog, loadBacklog } from '../portfolio/backlog.js';
+import { buildBacklog, loadBacklog, type BacklogScanInvalidation } from '../portfolio/backlog.js';
+import { createBacklogScanSnapshot } from '../portfolio/scan-snapshot.js';
 import { loadQueuedAutonomyItems } from '../portfolio/queued-autonomy.js';
 import {
   acquireDaemonLock,
@@ -173,6 +174,10 @@ import { fleetLaneOf, routingRequestFor } from '../fleet/dispatch-router.js';
 import { routeSeat } from '../routing/router.js';
 import { readCapacitySnapshot } from '../routing/budget-store.js';
 import { engineOfSeatId } from '../routing/policy.js';
+// Type-only: erased at compile time. The value import stays lazy inside
+// shadowSeatRouteBeside so the evidence module loads only when a shadow
+// actually fires (same pattern as the budget-store import there).
+import type { LearnedSeatRouteEvidence } from '../routing/learned-seat-evidence.js';
 // Type-only: erased at compile time, so this does NOT eagerly load
 // self-improve.js/post-merge-credit.js at module init (those are still
 // reached only via the lazy `await import(...)` calls in
@@ -206,13 +211,23 @@ import {
   tickPhasesSnapshot,
   TICK_PHASE_BACKLOG_REFRESH_MS,
   TICK_PHASE_CAPACITY_MS,
+  TICK_PHASE_NODE_BRIDGE_MS,
   TICK_PHASE_DISPATCH_PLAN_MS,
   TICK_PHASE_FRONTIER_PROBE_MS,
   TICK_PHASE_GRACE_MS,
   TICK_PHASE_INVENT_MS,
   TICK_PHASE_MAINTENANCE_MS,
   TICK_PHASE_REFLECTION_MS,
+  TICK_PHASE_CI_RERUN_MS,
+  TICK_PHASE_REWARD_SYNC_MS,
+  TICK_PHASE_SKILL_NUDGE_MS,
+  TICK_PHASE_EMPTY_TAG_SYNC_MS,
+  TICK_PHASE_VISIT_SYNC_MS,
+  TICK_PHASE_SWAPOUT_SYNC_MS,
+  TICK_PHASE_CI_BOUNDARY_SYNC_MS,
+  TICK_BUDGET_MS,
 } from './tick-phases.js';
+import { launchOffTickJob, cancelOffTickJobs, offTickJobsSnapshot } from './off-tick-jobs.js';
 import {
   consumeDaemonActivationPermit,
   isDaemonActivationCapability,
@@ -294,10 +309,13 @@ import {
   MAX_BEST_OF_N_CANDIDATE_SPECS_INSPECTED,
   resolveBestOfNCount,
 } from '../run/best-of-n-policy.js';
-import { runSelfHealCycle, runSelfHealCycleForRepos } from '../fleet/self-heal.js';
+import { runSelfHealCycle, runSelfHealCycleForRepos, type SelfHealCycleResult } from '../fleet/self-heal.js';
+import { startTickLoopWatchdog, writeTickLoopBeacon, type TickLoopBeaconV1, type TickLoopStage, type TickLoopWatchdog } from './tick-loop.js';
+import { IDLE_BACKOFF_BASE_MS, IDLE_BACKOFF_MAX_MS, OWNERSHIP_POLL_MS, idleParkMs } from './idle-park.js';
 import { runInventCycle } from '../generative/invent-cycle.js'; // M186
 import { resolvePlanningClient } from '../generative/invent.js';
 import { runCounterfactualReplay } from '../fleet/counterfactual.js'; // M187
+import { createAncillaryObservationBudget } from '../fleet/ancillary-budget.js';
 import { detectRegression, bisectAndRevert } from '../fleet/regression-sentinel.js'; // M189
 import { observePostMergeStability } from '../fleet/post-merge-stability-observer.js';
 import {
@@ -355,6 +373,7 @@ import { productionAttemptLearningLabelFromSignals } from '../learning/attempt-s
 import { mintRoutingAssignmentReceipt } from '../learning/routing-assignment-receipt.js';
 import { readSkillCards } from '../fleet/skill-records.js';
 import { observeShadowSkills } from '../fleet/skill-shadow-observer.js';
+import { withVerifiedSkillGuidance } from '../fleet/skill-inject.js';
 // worked-ledger is used transitively via LocalWorkQueueCoordinator (selectWorkQueueCoordinator).
 import { selectWorkQueueCoordinator } from '../seams/work-queue-coordinator.js';
 import type { QueueClaimCooldownPolicy } from '../fleet/shared-store.js';
@@ -378,6 +397,9 @@ import {
 } from '../fleet/proposal-matching.js';
 import { loadConfig, resolveSubscriptionMaxPercent } from '../config.js';
 import { homedir, hostname as osHostname } from 'node:os';
+import { spawn as spawnChildProcess } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { ashlrHome } from '../cloud/store.js';
 import {
   buildResourceStrategyReport,
   fleetStatusForDirection,
@@ -414,6 +436,7 @@ import {
 } from '../fleet/generated-repair-lifecycle.js';
 import { generatedRepairLifecycleAttemptHash } from '../fleet/generated-repair-identity.js';
 import {
+  childRuntimeArgs,
   scheduleResolutionObserverChild,
   type ScheduledResolutionObserverChild,
 } from './resolution-observer-scheduler.js';
@@ -431,7 +454,7 @@ import { readStableRegularFile } from '../util/stable-file-read.js';
 import { fsyncDirectory } from '../util/durability.js';
 import { withApprovedKnowledge, knowledgeBlockFor } from '../learn/retro/inject.js';
 import { revertedPrKeys } from '../improve/reverted.js';
-import { recordKnowledgeHits } from '../learn/retro/store.js';
+import { recordKnowledgeHits, recordKnowledgeRuns } from '../learn/retro/store.js';
 import { withFleetPlaybook, prepareFleetPlaybook, type PreparedFleetPlaybook } from '../playbooks/lanes.js';
 import { recordPlaybookUse } from '../playbooks/store.js';
 import { ROUTING_SESSION_OVERHEAD_TOKENS } from '../fleet/dispatch-router.js';
@@ -1268,11 +1291,14 @@ const MAX_DIAGNOSTIC_RESLICE_DRAIN_LIMIT = 50;
 type TickItemOutcome = { item: WorkItem; spentUsd: number; dispatched: boolean; dispatch?: DaemonDispatchTrace };
 type BestOfNRunResult = Awaited<ReturnType<typeof runBestOfN>>;
 interface TickOptions {
+  offTickMaintenance?: boolean;
   dryRun: boolean;
   activationCapability?: DaemonActivationCapability;
   drain?: DaemonDrainMode;
   drainLimit?: number;
   signal?: AbortSignal;
+  /** Whole-tick phase budget (tick-phases.ts). Absent = TICK_BUDGET_MS. */
+  tickBudgetMs?: number;
   /** Resident ownership fence for asynchronous state callbacks. */
   ownerLock?: DaemonLock;
   onOwnershipLost?: () => void;
@@ -1378,6 +1404,40 @@ const SEAT_SHADOW_MAX_IN_FLIGHT = 2;
  * make it Tier-1 code. No snapshot ⇒ no shadow (nothing honest to compare).
  * `foundry.seatRouterShadow: false` turns it off. Never throws, never awaited.
  */
+/**
+ * One `node-bridge` pass in a child spawned by path, not imported: the bridge and node router
+ * stay out of this module's Tier-1 import closure. Abort sends SIGTERM, then SIGKILL after 2 s.
+ */
+function runNodeBridgeChild(signal: AbortSignal): Promise<Record<string, unknown> | TickPhaseSkipped> {
+  if (signal.aborted) return Promise.reject(signal.reason);
+  const entry = fileURLToPath(new URL(import.meta.url.endsWith('.ts')
+    ? '../drive/nodes/ready-bridge-child.ts' : '../drive/nodes/ready-bridge-child.js', import.meta.url));
+  return new Promise((resolveChild, rejectChild) => {
+    const child = spawnChildProcess(process.execPath, [...childRuntimeArgs(), entry],
+      { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
+    let out = '';
+    let hardKill: ReturnType<typeof setTimeout> | undefined;
+    child.stdout?.setEncoding('utf8').on('data', (chunk: string) => { if (out.length < 65_536) out += chunk; });
+    const abort = () => {
+      child.kill('SIGTERM');
+      hardKill = setTimeout(() => child.kill('SIGKILL'), 2_000);
+      hardKill.unref();
+    };
+    signal.addEventListener('abort', abort, { once: true });
+    const done = () => { signal.removeEventListener('abort', abort); if (hardKill) clearTimeout(hardKill); };
+    child.once('error', (error) => { done(); rejectChild(error); });
+    child.once('close', (code) => {
+      done();
+      if (signal.aborted) return rejectChild(signal.reason);
+      let summary: unknown = null;
+      try { summary = JSON.parse(out); } catch { /* reported below */ }
+      if (code !== 0 || !summary || typeof summary !== 'object') return rejectChild(new Error(`node-bridge child exited ${code}`));
+      const inert = (summary as Record<string, unknown>)['inert'];
+      resolveChild(typeof inert === 'string' ? skipTickPhase(inert) : summary as Record<string, unknown>);
+    });
+  });
+}
+
 function shadowSeatRouteBeside(cfg: AshlrConfig, item: WorkItem, backend: string): void {
   if ((cfg.foundry as Record<string, unknown> | undefined)?.['seatRouterShadow'] === false) return;
   if (seatShadowInFlight >= SEAT_SHADOW_MAX_IN_FLIGHT) return;
@@ -1388,7 +1448,22 @@ function shadowSeatRouteBeside(cfg: AshlrConfig, item: WorkItem, backend: string
       const snapshot = store.readCapacitySnapshot();
       if (!snapshot) return;
       const request = routingRequestFor(item);
-      const decision = routeSeat(request, snapshot.seats, store.loadBudgetPolicy(), { nowMs: Date.now() });
+      const nowMs = Date.now();
+      // The seat router's evidence-bearing surfaces — the Leader route and
+      // the budget preview/shadow calls — already rank with the fleet's
+      // pooled outcome penalty. This shadow must score the same
+      // configuration: weights alone would record every learned reordering
+      // as a router-vs-actual disagreement that never happened. The
+      // evidence is cached upstream and fail-closed; a failure degrades to
+      // the weights-alone ranking rather than skipping the shadow.
+      let seatEvidence: LearnedSeatRouteEvidence | undefined;
+      try {
+        const { learnedSeatRouteEvidence } = await import('../routing/learned-seat-evidence.js');
+        seatEvidence = learnedSeatRouteEvidence(nowMs);
+      } catch {
+        seatEvidence = undefined;
+      }
+      const decision = routeSeat(request, snapshot.seats, store.loadBudgetPolicy(), { nowMs, ...(seatEvidence ?? {}) });
       store.recordShadowDecision({ source: 'daemon', request, decision, actual: { engine: backend, seatId: null } });
     } catch {
       // observation only
@@ -3705,7 +3780,9 @@ function resolveCfg(cfg: AshlrConfig): DaemonConfig & ReturnType<typeof resolveD
     maxConcurrent: counts.maxConcurrent,
     concurrency: counts.concurrency,
     idleBackoffMs: typeof o.idleBackoffMs === 'number' && o.idleBackoffMs > 0
-      ? o.idleBackoffMs : 5_000,
+      ? o.idleBackoffMs : IDLE_BACKOFF_BASE_MS,
+    idleBackoffMaxMs: typeof o.idleBackoffMaxMs === 'number' && o.idleBackoffMaxMs > 0
+      ? o.idleBackoffMaxMs : IDLE_BACKOFF_MAX_MS,
   };
 }
 
@@ -3996,8 +4073,9 @@ export async function tick(
   // stage below appends {name,status,durationMs,error}; recordTick stamps the
   // ledger onto the record and the resident loop persists it onto state even
   // when the tick is abandoned at the runDaemon deadline.
-  beginTickPhases();
+  beginTickPhases({ budgetMs: opts.tickBudgetMs ?? TICK_BUDGET_MS });
   const phaseLog = (line: string): void => console.warn('[ashlr] daemon:tick', line);
+  const offTickMaintenance = opts.offTickMaintenance === true && !opts.dryRun;
   // RQ-DAEMONTICK-UNBLOCK: one funnel for every awaited tick stage — bounded
   // wait + AbortSignal + ledger record + log on failure. A phase that times
   // out is cancelled and left detached; the tick continues and completes.
@@ -4009,7 +4087,26 @@ export async function tick(
   ) => runTickPhase(name, run, {
     deadlineMs, parentSignal: opts.signal, log: phaseLog,
     ...(graceMs !== undefined ? { graceMs } : {}),
+    ...(name === 'dispatch' || name === 'dispatch-hook' ? { budgetExempt: true } : {}),
   });
+  const runMaintenancePhase = async (name: 'self-heal' | 'ancillary', run: (signal: AbortSignal) => Promise<void>): Promise<void> => {
+    await runPhase(name, TICK_PHASE_MAINTENANCE_MS, run);
+  };
+  // A backlog refresh that timed out is still running detached; starting a
+  // second scan over it in the same tick only stacks work. Later refreshes
+  // this tick are skipped and the next tick resumes the scan.
+  let backlogRefreshTimedOut = false;
+  const backlogScanSnapshot = createBacklogScanSnapshot();
+  const runBacklogRefreshPhase = async (invalidate?: BacklogScanInvalidation): Promise<WorkItem[]> => {
+    if (backlogRefreshTimedOut) {
+      await runPhase('backlog-refresh', TICK_PHASE_BACKLOG_REFRESH_MS,
+        async () => skipTickPhase('an earlier backlog refresh this tick timed out'));
+      return [];
+    }
+    const refreshed = await runPhase('backlog-refresh', TICK_PHASE_BACKLOG_REFRESH_MS, (signal) => refreshBacklogForTick(signal, invalidate));
+    if (refreshed.status === 'timeout') backlogRefreshTimedOut = true;
+    return refreshed.value ?? [];
+  };
   const now = new Date().toISOString();
   // receipt.v1 R6: later[] entries from ledger events this process writes (idempotent, best effort).
   try { installReceiptLaterHooks(registerLedgerAppendObserver); } catch { /* never blocks the tick */ }
@@ -4321,6 +4418,7 @@ export async function tick(
   let zeroDollarOnlyTick = false;
   let meteredUsdExhaustedForMaintenance = false;
   let selfHealMaintenanceRan = false;
+  let selfHealMaintenanceResult: SelfHealCycleResult | undefined;
   let inventMaintenanceRan = false;
   let ancillaryMaintenanceRan = false;
   let proposalRepairMaintenanceRan = false;
@@ -4575,6 +4673,7 @@ export async function tick(
           postMergeCreditReleased: postMergeCreditSweepResult.released,
           postMergeCreditSkipped: postMergeCreditSweepResult.skipped,
           postMergeCreditSourceComplete: postMergeCreditSweepResult.sourceComplete,
+          postMergeCreditSkippedByReason: postMergeCreditSweepResult.skippedByReason,
         }
         : {}),
       ...(producerMaintenanceSkippedByCadence ? { skippedByCadence: true } : {}),
@@ -4605,9 +4704,9 @@ export async function tick(
     try {
       const healOpts = phaseSignal ? { signal: phaseSignal } : {};
       if (targetRepos && targetRepos.length > 0) {
-        await runSelfHealCycleForRepos(targetRepos, liveCfg, healOpts);
+        selfHealMaintenanceResult = await runSelfHealCycleForRepos(targetRepos, liveCfg, healOpts);
       } else {
-        await runSelfHealCycle(liveCfg, healOpts);
+        selfHealMaintenanceResult = await runSelfHealCycle(liveCfg, healOpts);
       }
     } catch (err) {
       // Best-effort — self-heal must never crash the tick.
@@ -4705,49 +4804,163 @@ export async function tick(
       settleObservation(observationOutcome, enqueued === undefined ? undefined : { backlogItems: enqueued });
     }
   };
-  const runAncillaryMaintenance = async (): Promise<void> => {
+  // Lessons whose every cited PR was reverted are withheld, and the
+  // skill-nudge fold discounts merges the standing set proves did not
+  // hold; the reverted set is read at most once a minute. Declared before
+  // runReflectionMaintenance: the off-tick jobs it launches can run before
+  // later const declarations in this scope initialize.
+  let revertedCache: { at: number; keys: ReadonlySet<string> } | null = null;
+  const revertedKeys = (): ReadonlySet<string> => {
+    const now = Date.now();
+    if (!revertedCache || now - revertedCache.at > 60_000) revertedCache = { at: now, keys: revertedPrKeys() };
+    return revertedCache.keys;
+  };
+  const runReflectionMaintenance = async (): Promise<void> => {
+    const ci = liveCfg.ciRerun;
+    const lastCiLaunch = offTickJobsSnapshot().find(job => job.name === 'ci-rerun');
+    if (offTickMaintenance && !stopRequested() && ci?.enabled !== false && ci?.repos?.length &&
+        (!lastCiLaunch || Date.now() - Date.parse(lastCiLaunch.since) >= Math.max(1, ci.intervalMinutes ?? 10) * 60_000)) {
+      launchOffTickJob('ci-rerun', async signal => {
+        const { runCiRerunMaintenance } = await import('../fleet/ci-rerun.js');
+        await runCiRerunMaintenance({ repos: ci.repos!, maxPerHour: ci.maxPerHour, signal });
+      }, { deadlineMs: TICK_PHASE_CI_RERUN_MS, parentSignal: opts.signal, log: phaseLog });
+    }
+    // Host memory samples: fold the bridge's latest memstat.json reading
+    // into metrics/swapout-rate.jsonl — the tuning ledger MEMORY_GUARD's
+    // constants name but nothing wrote. One small file plus a bounded
+    // ledger tail per resident tick; dedup by sampled_at keeps appends at
+    // the bridge's own cadence. Best-effort and single-flight; writes only
+    // under the runs dir.
+    if (offTickMaintenance && !stopRequested()) {
+      launchOffTickJob('swapout-sync', async signal => {
+        const { syncSwapoutSamples } = await import('../fleet/swapout-sync.js');
+        await syncSwapoutSamples({ signal });
+      }, { deadlineMs: TICK_PHASE_SWAPOUT_SYNC_MS, parentSignal: opts.signal, log: phaseLog });
+    }
+    if (
+      stopRequested() ||
+      (liveCfg.foundry as Record<string, unknown>)?.['selfImprove'] !== true ||
+      state.ticks.length % 20 !== 0
+    ) return;
+    const run = async (signal: AbortSignal): Promise<void> => {
+      const { runReflectionCycle } = await import('../learn/reflect.js');
+      await runReflectionCycle(liveCfg, { signal });
+    };
+    if (offTickMaintenance) {
+      launchOffTickJob('reflection', run, {
+        deadlineMs: TICK_PHASE_REFLECTION_MS,
+        parentSignal: opts.signal,
+        log: phaseLog,
+      });
+      // Reward substrate producer: fold the jobs-ledger tail into
+      // reward-signals.jsonl on the same self-improvement cadence, with the
+      // standing revert set so a merge git history proves did not hold never
+      // counts as held. The sync is best-effort and append-only;
+      // launchOffTickJob keeps it single-flight.
+      launchOffTickJob('reward-sync', async signal => {
+        const { syncRewardSignalsFromJobsLedger } = await import('../metrics/reward-feed.js');
+        await syncRewardSignalsFromJobsLedger({ signal, revertedPrKeys: revertedKeys() });
+      }, { deadlineMs: TICK_PHASE_REWARD_SYNC_MS, parentSignal: opts.signal, log: phaseLog });
+      // Shadow skill learning: fold the same jobs-ledger tail into candidate
+      // recovery skill cards, with the standing revert set so a merge that
+      // did not hold never seeds a "recovery" draft. Best-effort and
+      // deduplicated by skill id; launchOffTickJob keeps it single-flight.
+      launchOffTickJob('skill-nudge', async signal => {
+        const { syncSkillNudgesFromJobsLedger } = await import('../fleet/skill-nudge.js');
+        await syncSkillNudgesFromJobsLedger({ signal, revertedPrKeys: revertedKeys() });
+      }, { deadlineMs: TICK_PHASE_SKILL_NUDGE_MS, parentSignal: opts.signal, log: phaseLog });
+      // Empty-job evidence: fold the same tail into empty-tags.jsonl and the
+      // dupcheck outcome rows `phm jobs empty --record` used to write only
+      // when run by hand. Best-effort and deduplicated by job id;
+      // launchOffTickJob keeps it single-flight.
+      launchOffTickJob('empty-tag-sync', async signal => {
+        const { syncEmptyTagsFromJobsLedger } = await import('../fleet/empty-tag-sync.js');
+        await syncEmptyTagsFromJobsLedger({ signal });
+      }, { deadlineMs: TICK_PHASE_EMPTY_TAG_SYNC_MS, parentSignal: opts.signal, log: phaseLog });
+      // Queue station visits: fold the same jobs-ledger tail plus live READY
+      // rows into visits.jsonl, the journal `phm queue stats` and
+      // /api/queue/stats read. Best-effort and idempotent — planVisitSync
+      // refuses regressions and dedups against the journal; an unreadable
+      // journal skips the append rather than risking duplicates.
+      // launchOffTickJob keeps it single-flight.
+      launchOffTickJob('visit-sync', async signal => {
+        const { syncQueueVisits } = await import('../queue/visit-sync.js');
+        await syncQueueVisits({ signal });
+      }, { deadlineMs: TICK_PHASE_VISIT_SYNC_MS, parentSignal: opts.signal, log: phaseLog });
+      // CI boundary producer: poll each published job's PR check suite via
+      // gh and append the real ci_start/ci_complete rows job-latency,
+      // visit-sync and reward-feed already read. Best-effort, deduplicated
+      // by state file plus ledger tail; launchOffTickJob keeps it single-flight.
+      launchOffTickJob('ci-boundary-sync', async signal => {
+        const { syncCiBoundaries } = await import('../fleet/ci-boundary-sync.js');
+        await syncCiBoundaries({ signal });
+      }, { deadlineMs: TICK_PHASE_CI_BOUNDARY_SYNC_MS, parentSignal: opts.signal, log: phaseLog });
+    } else {
+      await runPhase('reflection', TICK_PHASE_REFLECTION_MS, run);
+    }
+  };
+  const runAncillaryMaintenance = async (signal: AbortSignal): Promise<void> => {
     if (meteredUsdExhaustedForMaintenance || proposalOnlyActivation || opts.dryRun || stopRequested() || ancillaryMaintenanceRan) return;
     ancillaryMaintenanceRan = true;
 
-    // M187: Counterfactual replay — low-cadence judge calibration.
-    if (
-      !stopRequested() &&
-      (liveCfg.foundry as Record<string, unknown>)?.counterfactual === true &&
-      state.ticks.length % 20 === 0
-    ) {
-      try { await runCounterfactualReplay(liveCfg); } catch (err) { console.warn('[ashlr] daemon:tick runCounterfactualReplay failed:', (err as Error)?.message ?? err); }
-    }
-
-    // Outcome findings remain signed observation-only evidence. They are not
-    // allowed to rewrite judge labels or skill lifecycle state while cohort
-    // enumeration is incomplete.
-    if (!stopRequested() && (liveCfg.foundry as Record<string, unknown>)?.['outcomeWatcher'] !== false) {
-      try {
-        const { scanRealWorldOutcomes } = await import('../fleet/outcome-watcher.js');
-        await scanRealWorldOutcomes(liveCfg, { enrolledRepos: enrolled });
-      } catch (err) {
-        console.warn('[ashlr] daemon:tick outcomeWatcher failed:', (err as Error)?.message ?? err);
+    const budget = createAncillaryObservationBudget({
+      signal,
+      onSkip: (stage, reason) => {
+        if (stage === 'counterfactual-replay') state.counterfactualReplayPending = true;
+        noteTickPhase('ancillary', `${stage} skipped: ${reason}`);
+        audit({ action: 'daemon:ancillary-skip', repo: null, sandboxId: null, summary: `${stage} skipped: ${reason}`, result: 'error' });
+      },
+    });
+    try {
+      // M187: Counterfactual replay — low-cadence judge calibration.
+      if (
+        !stopRequested() &&
+        (liveCfg.foundry as Record<string, unknown>)?.counterfactual === true &&
+        (state.counterfactualReplayPending === true || state.ticks.length % 20 === 0)
+      ) {
+        await budget.run('counterfactual-replay', async (controls) => {
+          state.counterfactualReplayPending = false;
+          try { await runCounterfactualReplay(liveCfg, controls); } catch (err) { console.warn('[ashlr] daemon:tick runCounterfactualReplay failed:', (err as Error)?.message ?? err); }
+        });
       }
-    }
 
-    // M505: Learning-loop sweeps. Each of these was previously unreachable in a
-    // live tick — rejection learning sat behind `autoMerge.enabled`, post-merge
-    // credit was a stubbed `false`, and reflection was a manual CLI command — so
-    // the fleet observed every run and learned from none of them.
-    if (!stopRequested() && (liveCfg.foundry as Record<string, unknown>)?.['selfImprove'] === true) {
-      try {
-        const { sweepRejectionLearning } = await import('../fleet/self-improve.js');
-        const result = sweepRejectionLearning(liveCfg);
-        rejectionLearningSweepResult = result;
-        if (result.scanned > 0 || result.written > 0) {
-          console.warn(
-            `[ashlr] daemon:tick sweepRejectionLearning: scanned=${result.scanned} ` +
-            `written=${result.written} skipped=${result.skipped} sourceComplete=${result.sourceComplete}`,
-          );
-        }
-      } catch (err) {
-        console.warn('[ashlr] daemon:tick sweepRejectionLearning failed:', (err as Error)?.message ?? err);
+      // Outcome findings remain signed observation-only evidence. They are not
+      // allowed to rewrite judge labels or skill lifecycle state while cohort
+      // enumeration is incomplete.
+      if (!stopRequested() && (liveCfg.foundry as Record<string, unknown>)?.['outcomeWatcher'] !== false) {
+        await budget.run('outcome-watcher', async (controls) => {
+          try {
+            const { scanRealWorldOutcomes } = await import('../fleet/outcome-watcher.js');
+            await scanRealWorldOutcomes(liveCfg, { enrolledRepos: enrolled, ...controls });
+          } catch (err) {
+            console.warn('[ashlr] daemon:tick outcomeWatcher failed:', (err as Error)?.message ?? err);
+          }
+        });
       }
+
+      // M505: Learning-loop sweeps. Each of these was previously unreachable in a
+      // live tick — rejection learning sat behind `autoMerge.enabled`, post-merge
+      // credit was a stubbed `false`, and reflection was a manual CLI command — so
+      // the fleet observed every run and learned from none of them.
+      if (!stopRequested() && (liveCfg.foundry as Record<string, unknown>)?.['selfImprove'] === true) {
+        await budget.run('rejection-learning', async (controls) => {
+          try {
+            const { sweepRejectionLearning } = await import('../fleet/self-improve.js');
+            const result = sweepRejectionLearning(liveCfg, controls);
+            rejectionLearningSweepResult = result;
+            if (result.scanned > 0 || result.written > 0) {
+              console.warn(
+                `[ashlr] daemon:tick sweepRejectionLearning: scanned=${result.scanned} ` +
+                `written=${result.written} skipped=${result.skipped} sourceComplete=${result.sourceComplete}`,
+              );
+            }
+          } catch (err) {
+            console.warn('[ashlr] daemon:tick sweepRejectionLearning failed:', (err as Error)?.message ?? err);
+          }
+        });
+      }
+    } finally {
+      budget.dispose();
     }
 
     // Credit is released only by the M505 protocol's own fail-closed checks
@@ -4769,19 +4982,7 @@ export async function tick(
       }
     }
 
-    // Low cadence, matching the counterfactual-replay pattern above: reflection
-    // persists a snapshot and distills playbooks, and does not need every tick.
-    // Its own bounded phase — a wedged distillation must not hold ancillary.
-    if (
-      !stopRequested() &&
-      (liveCfg.foundry as Record<string, unknown>)?.['selfImprove'] === true &&
-      state.ticks.length % 20 === 0
-    ) {
-      await runTickPhase('reflection', async (phaseSignal) => {
-        const { runReflectionCycle } = await import('../learn/reflect.js');
-        await runReflectionCycle(liveCfg, { signal: phaseSignal });
-      }, { deadlineMs: TICK_PHASE_REFLECTION_MS, parentSignal: opts.signal, log: phaseLog });
-    }
+    await runReflectionMaintenance();
 
     // M189: Regression sentinel — detect regressions introduced by auto-merge and bisect/revert.
     const regressionSentinel = (liveCfg.foundry as Record<string, unknown>)?.regressionSentinel;
@@ -4983,19 +5184,23 @@ export async function tick(
     return resolveNativeSeatLaunch({ accountsRoot: resolveAccountsRoot(routingCfg), provider, seatId: route.seatId,
       ...(provider === 'claude' ? { requireClaudeBrokerSafety: true } : {}) }).ok;
   };
-  // Lessons whose every cited PR was reverted are withheld; the reverted set is read at most once a minute.
-  let revertedCache: { at: number; keys: ReadonlySet<string> } | null = null;
-  const revertedKeys = (): ReadonlySet<string> => {
-    const now = Date.now();
-    if (!revertedCache || now - revertedCache.at > 60_000) revertedCache = { at: now, keys: revertedPrKeys() };
-    return revertedCache.keys;
-  };
+  // Verified skill cards for prompt injection, loaded once per tick below in
+  // the dispatch section (same gate as shadow observation). Declared here so
+  // producerGoalWithGuidance can consult it; stays empty when the block below
+  // does not run or the skillLibrary gate is off.
+  let shadowSkillCards: readonly SkillCard[] = [];
   const producerGoalWithGuidance = (prompt: string, item: WorkItem, runId: string, preview = false): string => {
     const harnessGoal = standingTick ? withHarnessProducerPrompt(prompt, hooks) : prompt;
     const baseGoal = withFleetPlaybook(harnessGoal, item, runId, { recordUse: !preview });
-    return withApprovedKnowledge(baseGoal,
+    const guided = withApprovedKnowledge(baseGoal,
       { repo: item.repo, paths: [], kind: null, text: `${item.title}\n${item.detail}` },
-      { fromLeader: item.tags.includes('fleet-source:leader'), recordHits: !preview, revertedPrKeys: revertedKeys });
+      { fromLeader: item.tags.includes('fleet-source:leader'), recordHits: !preview,
+        trajectoryId: `run:${runId}`, revertedPrKeys: revertedKeys });
+    // Verified learned skills ride only real launches: manager candidates keep
+    // their prepared prompt byte-identical (no block, no events) so the
+    // admission digest check still holds, and read-only previews record nothing.
+    return preview ? guided : withVerifiedSkillGuidance(guided, item, shadowSkillCards, runId,
+      { trajectoryId: `run:${runId}` });
   };
   // Per-tick private prompt bytes, never persisted in the backlog, tags or trace.
   // A context tag carries only the existing conservative routing forecast.
@@ -5020,7 +5225,7 @@ export async function tick(
     const current = readPreparedManagerPrompt(item);
     return !!prepared && !!current && outcomeDigest(prepared) === outcomeDigest(current);
   };
-  const refreshBacklogForTick = async (): Promise<WorkItem[]> => {
+  const refreshBacklogForTick = async (signal: AbortSignal, invalidate?: BacklogScanInvalidation): Promise<WorkItem[]> => {
     if (stopRequested()) return [];
     const settleObservation = beginTickStageObservation('backlog-refresh');
     let observationOutcome: 'ok' | 'failed' = 'ok';
@@ -5083,7 +5288,7 @@ export async function tick(
           }
         }
       }
-      const backlog = await buildBacklog({ repos: enrolled });
+      const backlog = await buildBacklog({ repos: enrolled, snapshot: backlogScanSnapshot, signal, invalidate });
       backlogSnapshotAt = backlog.generatedAt;
       backlogSnapshotId = backlog.snapshotId;
       const resolution = resolveDiagnosticResliceParents([...backlog.items, ...managerItems]);
@@ -5099,6 +5304,8 @@ export async function tick(
       settleObservation(observationOutcome);
     }
   };
+  const refreshAfterSelfHeal = (touchedRepos?: string[]): Promise<WorkItem[]> =>
+    runBacklogRefreshPhase({ repos: touchedRepos ?? enrolled, scanners: ['queued-autonomy'] });
   const prunableSelfHealRepos = (items: WorkItem[]): string[] => {
     const seen = new Set<string>();
     const out: string[] = [];
@@ -5410,8 +5617,13 @@ export async function tick(
   // -------------------------------------------------------------------------
   // 5. Build / refresh backlog for ENROLLED repos only.
   // -------------------------------------------------------------------------
+  if (offTickMaintenance) {
+    preDispatchAutoMergePassResult =
+      (await runPhase('auto-merge', TICK_PHASE_MAINTENANCE_MS, () => runAutoMergeMaintenancePass())).value ?? null;
+    preDispatchAutoMergePassRan = true;
+  }
   let backlogItems: WorkItem[] =
-    (await runPhase('backlog-refresh', TICK_PHASE_BACKLOG_REFRESH_MS, () => refreshBacklogForTick())).value ?? [];
+    await runBacklogRefreshPhase();
   const proposalRepairResult =
     (await runPhase('proposal-repair', TICK_PHASE_MAINTENANCE_MS, () => runProposalRepairMaintenance())).value ?? null;
   if (
@@ -5419,7 +5631,7 @@ export async function tick(
     (proposalRepairResult?.dispatchRepairPruned ?? 0) > 0
   ) {
     backlogItems =
-      (await runPhase('backlog-refresh', TICK_PHASE_BACKLOG_REFRESH_MS, () => refreshBacklogForTick())).value ?? [];
+      await runBacklogRefreshPhase({ scanners: ['queued-autonomy'] });
   }
   for (const key of proposalRepairResult?.blockedItemKeys ?? []) blockedRepairKeys.add(key);
   for (const key of proposalRepairResult?.blockedRootKeys ?? []) blockedRepairRootKeys.add(key);
@@ -5462,7 +5674,7 @@ export async function tick(
   }
 
   if (backlogItems.length === 0) {
-    const autoMergePassResult =
+    const autoMergePassResult = preDispatchAutoMergePassRan ? preDispatchAutoMergePassResult :
       (await runPhase('auto-merge', TICK_PHASE_MAINTENANCE_MS, () => runAutoMergeMaintenancePass())).value ?? null;
     preDispatchAutoMergePassResult = autoMergePassResult;
     preDispatchAutoMergePassRan = true;
@@ -5471,18 +5683,17 @@ export async function tick(
 
     if (!opts.dryRun && shouldRunProducerMaintenance(state)) {
       producerMaintenanceBeforeSelection = true;
-      await runPhase('self-heal', TICK_PHASE_MAINTENANCE_MS, (signal) => runSelfHealMaintenance(undefined, signal));
-      backlogItems = filterGeneratedRepairDispatch(
-        (await runPhase('backlog-refresh', TICK_PHASE_BACKLOG_REFRESH_MS, () => refreshBacklogForTick())).value ?? []);
+      await runMaintenancePhase('self-heal', (signal) => runSelfHealMaintenance(undefined, signal));
+      backlogItems = filterGeneratedRepairDispatch(await refreshAfterSelfHeal(selfHealMaintenanceResult?.checkedRepos));
       if (backlogItems.length > 0) {
         skipInventAfterSelfHealRefill = true;
       } else {
         const invented =
           (await runPhase('invent', TICK_PHASE_INVENT_MS, (signal) => runInventMaintenance(signal))).value === true;
         if (invented) backlogItems = filterGeneratedRepairDispatch(
-          (await runPhase('backlog-refresh', TICK_PHASE_BACKLOG_REFRESH_MS, () => refreshBacklogForTick())).value ?? []);
+          await runBacklogRefreshPhase({ repos: enrolled }));
       }
-      await runPhase('ancillary', TICK_PHASE_MAINTENANCE_MS, () => runAncillaryMaintenance());
+      await runMaintenancePhase('ancillary', runAncillaryMaintenance);
     }
 
     if (backlogItems.length > 0) {
@@ -5537,17 +5748,16 @@ export async function tick(
     shouldRunProducerMaintenance(state)
   ) {
     producerMaintenanceBeforeSelection = true;
-    await runPhase('self-heal', TICK_PHASE_MAINTENANCE_MS, (signal) => runSelfHealMaintenance(selfHealReposBeforeSelection, signal));
-    backlogItems = filterGeneratedRepairDispatch(
-      (await runPhase('backlog-refresh', TICK_PHASE_BACKLOG_REFRESH_MS, () => refreshBacklogForTick())).value ?? []);
+    await runMaintenancePhase('self-heal', (signal) => runSelfHealMaintenance(selfHealReposBeforeSelection, signal));
+    backlogItems = filterGeneratedRepairDispatch(await refreshAfterSelfHeal(selfHealMaintenanceResult?.checkedRepos));
     const invented =
       (await runPhase('invent', TICK_PHASE_INVENT_MS, (signal) => runInventMaintenance(signal))).value === true;
     if (invented) backlogItems = filterGeneratedRepairDispatch(
-      (await runPhase('backlog-refresh', TICK_PHASE_BACKLOG_REFRESH_MS, () => refreshBacklogForTick())).value ?? []);
-    await runPhase('ancillary', TICK_PHASE_MAINTENANCE_MS, () => runAncillaryMaintenance());
+      await runBacklogRefreshPhase({ repos: enrolled }));
+    await runMaintenancePhase('ancillary', runAncillaryMaintenance);
 
     if (backlogItems.length === 0) {
-      const autoMergePassResult =
+      const autoMergePassResult = preDispatchAutoMergePassRan ? preDispatchAutoMergePassResult :
         (await runPhase('auto-merge', TICK_PHASE_MAINTENANCE_MS, () => runAutoMergeMaintenancePass())).value ?? null;
       preDispatchAutoMergePassResult = autoMergePassResult;
       preDispatchAutoMergePassRan = true;
@@ -6351,9 +6561,9 @@ export async function tick(
   // guard so queued work discovery and regression watches do not extend an
   // in-flight accounting guard for selected dispatches.
   if (!producerMaintenanceBeforeSelection && shouldRunProducerMaintenance(state)) {
-    await runPhase('self-heal', TICK_PHASE_MAINTENANCE_MS, (signal) => runSelfHealMaintenance(undefined, signal));
+    await runMaintenancePhase('self-heal', (signal) => runSelfHealMaintenance(undefined, signal));
     await runPhase('invent', TICK_PHASE_INVENT_MS, (signal) => runInventMaintenance(signal));
-    await runPhase('ancillary', TICK_PHASE_MAINTENANCE_MS, () => runAncillaryMaintenance());
+    await runMaintenancePhase('ancillary', runAncillaryMaintenance);
   }
 
   if (!stillOwnsTick()) {
@@ -6382,7 +6592,7 @@ export async function tick(
   }
 
   const shadowSkillSelectedAt = new Date().toISOString();
-  let shadowSkillCards: readonly SkillCard[] = [];
+  shadowSkillCards = [];
   if (routingCfg.foundry?.skillLibrary !== false) {
     try {
       shadowSkillCards = Object.freeze([...readSkillCards({ complete: true })]);
@@ -6458,6 +6668,16 @@ export async function tick(
   const batchParallelCeiling = dcfg.mode !== 'continuous' &&
     typeof liveCfg.daemon?.parallel === 'number' && Number.isSafeInteger(liveCfg.daemon.parallel) && liveCfg.daemon.parallel > 0
     ? liveCfg.daemon.parallel : null;
+  // RQ-NODE-BRIDGE-1: offload eligible ready.tsv rows to idle node-router workers.
+  if (!opts.dryRun && existsSync(join(ashlrHome(), 'node-bridge.json'))) {
+    if (offTickMaintenance) {
+      launchOffTickJob('node-bridge', runNodeBridgeChild, {
+        deadlineMs: TICK_PHASE_NODE_BRIDGE_MS, graceMs: 0, parentSignal: opts.signal, log: phaseLog,
+      });
+    } else {
+      await runPhase('node-bridge', TICK_PHASE_NODE_BRIDGE_MS, runNodeBridgeChild, 0);
+    }
+  }
   const fleetMonitor = localFleetMonitor();
   const localFleet: LocalFleetSettings = readLocalFleetSettings(routingCfg);
   fleetMonitor.setSettings(localFleet);
@@ -7342,6 +7562,11 @@ export async function tick(
         assignmentReason = routed.reason;
         assignedBy = 'router';
         if (backend !== 'builtin' && !withinLimit(backend, routingCfg)) {
+          if (routed.autoModel) return { item, spentUsd: 0, dispatched: false, dispatch: dispatchTrace(item, {
+            backend, tier: backendTier, model: selectedModel, assignedBy: 'router',
+            reason: 'The selected lane auto model is at its engine quota; no fallback was used.',
+            dispatched: false, runId: attemptId, trajectoryId: `run:${attemptId}`, skipReason: 'throttled',
+          }) };
           assignmentReason = `${assignmentReason}; quota fallback to builtin`;
           assignedBy = 'quota-fallback';
           backend = 'builtin';
@@ -7920,7 +8145,7 @@ export async function tick(
         // threshold from the harness / Leader routing weights). The config's
         // own bestOfN / bestOfNCandidates never apply there: they were not
         // written against the grant's lanes and reserves. No plan ⇒ one attempt.
-        const standingBonPlan = standingTick && !managerCandidate && !isTrustedGeneratedRepairItem(item)
+        const standingBonPlan = standingTick && !standingRoute?.autoModel && !managerCandidate && !isTrustedGeneratedRepairItem(item)
           ? standingBestOfNPlan(hooks, item, resolveSubscriptionMaxPercent(routingCfg))
           : null;
         // Critic/candidate paths are not uniformly provable zero-dollar here.
@@ -8258,7 +8483,10 @@ export async function tick(
               // no second resolution can substitute guidance or attribution.
               const prepared = preparedManagerPrompts.get(item.id)!;
               if (prepared.playbookUse) void recordPlaybookUse({ lane: 'fleet', key: attemptId, ...prepared.playbookUse });
-              if (prepared.knowledgeNoteIds.length) void recordKnowledgeHits(prepared.knowledgeNoteIds);
+              if (prepared.knowledgeNoteIds.length) {
+                void recordKnowledgeHits(prepared.knowledgeNoteIds);
+                void recordKnowledgeRuns(`run:${attemptId}`, prepared.knowledgeNoteIds);
+              }
             }
             recordUse(backend!);
             return { kind: 'started' as const, run };
@@ -10413,9 +10641,12 @@ async function runDaemonInEnrollmentScope(
   );
   process.once('SIGINT', requestSigint);
   process.once('SIGTERM', requestSigterm);
+  // KILL is one lstat every 50 ms; the lock read + parse runs once a second.
+  const ownershipEvery = Math.max(1, Math.round(OWNERSHIP_POLL_MS / KILL_SWITCH_POLL_MS));
+  let killPolls = 0;
   const killSwitchPoll = setInterval(() => {
     if (killSwitchOn()) requestShutdown();
-    else if (!daemonLockOwned(daemonLock)) requestOwnershipLoss();
+    else if (++killPolls % ownershipEvery === 0 && !daemonLockOwned(daemonLock)) requestOwnershipLoss();
   }, KILL_SWITCH_POLL_MS);
   killSwitchPoll.unref?.();
 
@@ -10435,6 +10666,9 @@ async function runDaemonInEnrollmentScope(
   // Stopped in the shutdown block below (see startResidentCapacityPublisher).
   const residentPublisherRun = { dryRun: opts.dryRun, once: opts.once, standing: standing !== null };
   await startResidentCapacityPublisher(activationCfg, residentPublisherRun);
+  if (!opts.dryRun && !opts.once) {
+    try { (await import('../devin/autoland-timer.js')).ensureDevinAutolandTimer(); } catch { /* Optional resident maintenance. */ }
+  }
 
   // Refresh independently of dispatch ticks; a slow GitHub call cannot overlap itself.
   let factsBusy = false;
@@ -10583,6 +10817,7 @@ async function runDaemonInEnrollmentScope(
   }
 
   let terminalFailure: string | undefined;
+  let tickLoopWatchdog: TickLoopWatchdog | null = null;
   /**
    * M-WINDOW: why a bounded run ended, when it ended on its own terms.
    *
@@ -10666,6 +10901,67 @@ async function runDaemonInEnrollmentScope(
       let cyclesLeft = opts.maxCycles ?? Infinity;
       // M-PAUSE: transition tracking so a park audits once, not once per poll.
       let parkedByPause = false;
+
+      // Tick-loop beacon + watchdog (see tick-loop.ts): the loop records every
+      // move with when it expects to move next; a loop that stops moving while
+      // the process is alive is woken, then restarted under launchd.
+      let loopIntervalMs = dcfg.intervalMs;
+      let loopTicks = 0;
+      let loopRecoveries = 0;
+      let loopBeacon: TickLoopBeaconV1 | null = null;
+      let loopWake = new AbortController();
+      let consecutiveIdleTicks = 0;
+      const noteLoop = (stage: TickLoopStage, reason: string | null, expectedInMs: number): void => {
+        const nowMs = Date.now();
+        loopBeacon = {
+          v: 1,
+          pid: process.pid,
+          at: new Date(nowMs).toISOString(),
+          stage,
+          reason,
+          expectedBy: new Date(nowMs + Math.max(0, expectedInMs)).toISOString(),
+          intervalMs: loopIntervalMs,
+          ticks: loopTicks,
+          recoveries: loopRecoveries,
+        };
+        if (!ownershipLost) writeTickLoopBeacon(loopBeacon);
+      };
+      /** Park the loop; a watchdog wake ends the park early. False only on shutdown. */
+      const loopSleep = async (ms: number, reason: string): Promise<boolean> => {
+        noteLoop('park', reason, ms);
+        const wake = loopWake;
+        await sleep(ms, AbortSignal.any([shutdown.signal, wake.signal]));
+        if (wake.signal.aborted) loopWake = new AbortController();
+        return !shutdown.signal.aborted;
+      };
+      if (!opts.dryRun) {
+        tickLoopWatchdog = startTickLoopWatchdog({
+          current: () => loopBeacon,
+          wake: (assessment) => {
+            loopRecoveries++;
+            audit({
+              action: 'daemon:tick-loop-stalled',
+              repo: null,
+              sandboxId: null,
+              summary: `${assessment.summary} Waking the loop.`,
+              result: 'error',
+            });
+            loopWake.abort();
+          },
+          restart: (assessment) => {
+            loopRecoveries++;
+            terminalFailure ??= 'daemon-tick-loop-stalled';
+            audit({
+              action: 'daemon:tick-loop-stalled',
+              repo: null,
+              sandboxId: null,
+              summary: `${assessment.summary} A wake did not restart it; stopping for a supervised restart.`,
+              result: 'error',
+            });
+            requestShutdown('SIGTERM');
+          },
+        });
+      }
       // Same discipline for the serving runtime: audit the transition, not
       // every poll, so a runtime that is down for an hour writes two lines.
       let localFleetRuntimeDownAudited = false;
@@ -10768,8 +11064,9 @@ async function runDaemonInEnrollmentScope(
        * Returns false only when the sleep was aborted, matching `sleep()`.
        */
       const parkWithinWindow = async (ms: number): Promise<boolean> => {
-        if (runWindow === null) return sleep(ms, shutdown.signal);
+        if (runWindow === null) return loopSleep(ms, 'interval');
         const wakeAtMs = Date.now() + Math.max(0, ms);
+        noteLoop('park', 'interval', ms);
         while (true) {
           const nowMs = Date.now();
           if (nowMs >= wakeAtMs) return true;
@@ -10874,7 +11171,7 @@ async function runDaemonInEnrollmentScope(
               result: 'ok',
             });
           }
-          if (!(await sleep(DAEMON_PAUSE_PARK_MS, shutdown.signal))) break;
+          if (!(await loopSleep(DAEMON_PAUSE_PARK_MS, 'paused'))) break;
           continue;
         }
         if (parkedByPause) {
@@ -10889,6 +11186,7 @@ async function runDaemonInEnrollmentScope(
         }
 
         const liveCfg = reloadLiveConfigForDaemon(cfg);
+        loopIntervalMs = resolveCfg(liveCfg).intervalMs;
 
         const currentLoaded = loadDaemonStateStrict();
         if (!currentLoaded.ok) {
@@ -10931,7 +11229,7 @@ async function runDaemonInEnrollmentScope(
                 result: 'refused',
               });
             }
-            if (!(await sleep(STANDING_WITHDRAWN_PARK_MS, shutdown.signal))) break;
+            if (!(await loopSleep(STANDING_WITHDRAWN_PARK_MS, `authority-withdrawn: ${minted.reason}`))) break;
             continue;
           }
           if (standingWithdrawnReason !== null) {
@@ -10949,6 +11247,9 @@ async function runDaemonInEnrollmentScope(
         const standingHeadSeq = standing ? standing.headSeq() : null;
 
         transitionActivity('tick');
+        loopTicks++;
+        // The bounded tick settles by its deadline plus the abort grace.
+        noteLoop('tick', null, (opts.tickDeadlineMs ?? DAEMON_TICK_DEADLINE_MS) + 60_000);
         // RQ-DAEMONTICK-UNBLOCK: bounded + guaranteed-persisted — a tick that
         // throws or never settles still advances lastTickAt with an outcome.
         const tickResult = await runResidentBoundedTick(
@@ -10956,6 +11257,7 @@ async function runDaemonInEnrollmentScope(
           () => tick(liveCfg, {
             dryRun: opts.dryRun,
             ...(standingCapability && standing ? { activationCapability: standingCapability, hooks: standing.hooks } : {}),
+            offTickMaintenance: true,
             // Test/integrator seam — standing ticks always take the live hooks.
             ...(standingCapability !== null && standing ? {} : opts.hooks ? { hooks: opts.hooks } : {}),
             ...(opts.drain ? { drain: opts.drain } : {}),
@@ -10968,6 +11270,8 @@ async function runDaemonInEnrollmentScope(
         );
         noteAdaptiveThroughput(tickResult === null);
         completedTicks++;
+        // Post-tick stages carry their own bounds; give them one tick deadline.
+        noteLoop('post-tick', null, opts.tickDeadlineMs ?? DAEMON_TICK_DEADLINE_MS);
         if (tickResult === null) {
           // Thrown / timed-out / refused-open tick: the outcome is already
           // persisted. Park like an idle cycle so an abandoned-then-detached
@@ -10977,7 +11281,7 @@ async function runDaemonInEnrollmentScope(
           const parkMs = parkCfg.mode === 'continuous'
             ? (parkCfg.idleBackoffMs ?? 5_000)
             : parkCfg.intervalMs;
-          if (!(await sleep(parkMs, shutdown.signal))) break;
+          if (!(await loopSleep(parkMs, 'interval'))) break;
           if (!ownsDaemonLock() || killSwitchOn() || shutdown.signal.aborted) break;
           continue;
         }
@@ -11023,6 +11327,7 @@ async function runDaemonInEnrollmentScope(
         // an immediate 'no-landing'. The suite only runs when a head moved.
         if (postMergeHaltEnabled && !opts.dryRun && ownsDaemonLock()) {
           let postMerge: PostMergeGateResult | null = null;
+          noteLoop('post-tick', 'post-merge-gate', opts.tickDeadlineMs ?? DAEMON_TICK_DEADLINE_MS);
           try {
             postMerge = await runPostMergeGate(
               headsBeforeTick,
@@ -11148,6 +11453,7 @@ async function runDaemonInEnrollmentScope(
             summary: 'daily budget exhausted; daemon sleeping until the next UTC budget day',
             result: 'ok',
           });
+          noteLoop('park', 'budget-exhausted', nextUtcBudgetDayStartMs() - Date.now() + 60_000);
           if (!(await sleepUntilNextUtcBudgetDay(daemonLock, shutdown.signal))) break;
           continue;
         }
@@ -11180,7 +11486,7 @@ async function runDaemonInEnrollmentScope(
               result: 'ok',
             });
           }
-          if (!(await sleep(fleetHealth.backoffMs, shutdown.signal))) break;
+          if (!(await loopSleep(fleetHealth.backoffMs, `local-runtime-${fleetHealth.state}`))) break;
           continue;
         }
         if (fleetHealth !== null && fleetHealth.state === 'healthy' && localFleetRuntimeDownAudited) {
@@ -11203,7 +11509,11 @@ async function runDaemonInEnrollmentScope(
         };
         if (afterLoopCfg.mode === 'continuous') {
           if (noWorkDispatched) {
-            if (!(await parkWithinWindow(resetParkDelay(afterLoopCfg.idleBackoffMs ?? 5_000)))) break;
+            consecutiveIdleTicks++;
+            const idleMs = idleParkMs(afterLoopCfg.idleBackoffMs, consecutiveIdleTicks, afterLoopCfg.idleBackoffMaxMs);
+            if (!(await parkWithinWindow(resetParkDelay(idleMs)))) break;
+          } else {
+            consecutiveIdleTicks = 0;
           }
         } else {
           if (!(await parkWithinWindow(resetParkDelay(afterLoopCfg.intervalMs)))) break;
@@ -11227,10 +11537,15 @@ async function runDaemonInEnrollmentScope(
   closeLocalWorkObservation();
   transitionToStopping();
   clearInterval(killSwitchPoll);
+  tickLoopWatchdog?.stop();
   if (factsTimer) clearInterval(factsTimer);
   // Also stops a publisher the standing pass started in a one-shot run:
   // nothing publishes for a daemon that is no longer running.
   if (!opts.dryRun) await stopResidentCapacityPublisher();
+  if (!opts.dryRun && !opts.once) {
+    try { (await import('../devin/autoland-timer.js')).stopDevinAutolandTimer(); } catch { /* Nothing to stop. */ }
+  }
+  await cancelOffTickJobs();
   await cancelDaemonPostTickChildren(
     scheduledResolutionObserver,
     scheduledCutoffCapture,

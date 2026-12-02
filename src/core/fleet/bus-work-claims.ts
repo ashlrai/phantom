@@ -5,7 +5,7 @@ import { ashlrHome } from '../cloud/store.js';
 import { assurePrivateStoragePath } from '../util/private-storage.js';
 import { readStableRegularFile } from '../util/stable-file-read.js';
 import { writePrivateFileAtomically } from '../util/private-file-write.js';
-import { BusInboxChurnError, listBusInboxAfter, type BusInboxReceipt } from './bus-inbox.js';
+import { BusInboxChurnError, findBusInboxReceipt, scanBusInbox, type BusInboxReceipt } from './bus-inbox.js';
 import { acquireLocalStoreLockWithOutcome, releaseLocalStoreLock } from './local-store-lock.js';
 import { acquireCoordination, renewCoordination, settleCoordination } from '../agents/claim-store.js';
 
@@ -16,7 +16,7 @@ interface Row {
   id: string; cursor: number; receivedAt: number; ttl: number; token: string; owner: string;
   leaseMs: number; leaseUntil: number; completedAt: number | null;
 }
-export interface BusClaimResult { status: string; token?: string; leaseUntil?: number }
+export interface BusClaimResult { status: string; token?: string; leaseUntil?: number; skipped?: number }
 const label = (s: unknown): s is string => typeof s === 'string' && /^[\x21-\x7e]{1,128}(?![\s\S])/.test(s);
 const token = (s: unknown): s is string => typeof s === 'string' && /^[a-f0-9]{64}(?![\s\S])/.test(s);
 const integer = (n: unknown): n is number => Number.isSafeInteger(n) && Number(n) >= 0;
@@ -83,25 +83,31 @@ export function inspectBusWorkClaims(root?: string): BusWorkClaimsInspection {
   } catch { return { source: 'unavailable', claims: [] }; }
 }
 function receipt(id: string, root: string): BusInboxReceipt | undefined {
-  // At zero, the reader returns original TTL, including expired retained receipts.
-  let after = 0;
-  for (let page = 0; page < 11; page++) {
-    const result = listBusInboxAfter(after, 100, { root, now: () => 0 });
-    if (result.status === 'retryable') throw new BusInboxChurnError('Bus inbox changed during read');
-    if (result.status !== 'ok') throw new Error('Unavailable');
-    const found = result.messages.find(r => r.envelope.id === id);
-    if (found) return found;
-    if (result.nextCursor === after) return undefined;
-    after = result.nextCursor;
-  }
-  throw new Error('Unavailable');
+  // One strict snapshot read reaches the receipt anywhere in the retained
+  // store, expired rows included with their original TTL — the bounded page
+  // walk this replaced stopped after ~1100 rows, so on a busy bus a claim,
+  // renewal, release or completion on newer retained mail answered
+  // 'unavailable' for work the store still held.
+  return findBusInboxReceipt(id, { root });
+}
+/** One strict inbox read failed inside a claim mutation. The tolerant
+ * `scanBusInbox` probe names the retained damaged-row count when it can prove
+ * one — the strict receipt read stays the claim gate, so `skipped` reports
+ * coverage rather than claiming the well was clean; it stays absent when the
+ * probe cannot read the store, because coverage is then unknown. */
+function inboxClaimFailure(error: unknown, root: string): BusClaimResult {
+  const status = error instanceof BusInboxChurnError ? 'retryable' : 'unavailable';
+  const scan = scanBusInbox({ root });
+  return scan.source === 'unavailable' ? { status } : { status, skipped: scan.skipped };
 }
 export function mutateBusWorkClaim(request: BusClaimRequest): BusClaimResult {
   if (!validBusClaimRequest(request)) return { status: 'invalid' };
   try {
     const root = request.root ?? join(ashlrHome(), 'fleet');
     // The inbox must already exist; invalid/missing messages never create a root.
-    const first = receipt(request.id, root);
+    let first: BusInboxReceipt | undefined;
+    try { first = receipt(request.id, root); }
+    catch (error) { return inboxClaimFailure(error, root); }
     if (!first) return { status: 'missing' };
     const directory = join(root, 'bus-work-claims'), file = join(directory, 'claims.json');
     privatePath(root, 'directory', root);
@@ -110,7 +116,11 @@ export function mutateBusWorkClaim(request: BusClaimRequest): BusClaimResult {
     const lock = acquireLocalStoreLockWithOutcome(join(directory, 'writer.lock'), 0, { anchorPath: root, exactPrivateStorage: true });
     if (lock.state !== 'acquired') return { status: lock.state === 'contended' ? 'retryable' : 'unavailable' };
     try {
-      const rows = load(file, root), current = receipt(request.id, root), now = Date.now();
+      const rows = load(file, root);
+      let current: BusInboxReceipt | undefined;
+      try { current = receipt(request.id, root); }
+      catch (error) { return inboxClaimFailure(error, root); }
+      const now = Date.now();
       if (!current) return { status: 'lost' };
       const { cursor, receivedAt, envelope } = current;
       if (!integer(now) || now < receivedAt) return { status: 'invalid' };
@@ -152,7 +162,7 @@ export function mutateBusWorkClaim(request: BusClaimRequest): BusClaimResult {
         if (row.leaseUntil <= now) return { status: 'expired' };
         if (request.action === 'renew') {
           const leaseUntil = now + Math.min(row.leaseMs, remaining);
-          const gate = renewCoordination({ root, key: claimKey, token: request.token!, leaseUntil, now });
+          const gate = renewCoordination({ root, origin: 'message', key: claimKey, token: request.token!, leaseUntil, now });
           if (gate.status !== 'renewed' || gate.leaseUntil === undefined) {
             return { status: gate.status === 'mismatched-token' || gate.status === 'expired' || gate.status === 'lost' ? gate.status : 'unavailable' };
           }
@@ -160,7 +170,7 @@ export function mutateBusWorkClaim(request: BusClaimRequest): BusClaimResult {
         }
         if (request.action === 'release' || request.action === 'complete') {
           const outcome = request.action === 'release' ? 'released' : 'completed';
-          const gate = settleCoordination({ root, key: claimKey, token: request.token!, outcome, now });
+          const gate = settleCoordination({ root, origin: 'message', key: claimKey, token: request.token!, outcome, now });
           if (gate.status !== outcome) {
             return { status: gate.status === 'mismatched-token' || gate.status === 'expired' || gate.status === 'lost' ? gate.status : 'unavailable' };
           }
@@ -183,6 +193,74 @@ export function mutateBusWorkClaim(request: BusClaimRequest): BusClaimResult {
       catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e; }
       writePrivateFileAtomically(pending, file, json, { anchorPath: root, label: 'Bus claims' });
       return result;
+    } finally { releaseLocalStoreLock(lock.lock); }
+  } catch (error) { return { status: error instanceof BusInboxChurnError ? 'retryable' : 'unavailable' }; }
+}
+
+/**
+ * Owner-authorized release of one journaled claim — the administrative settle
+ * a seat handoff needs when the claim's owner is draining. mutateBusWorkClaim's
+ * release demands the fencing token only the holder kept; a handoff knows the
+ * owner label and the lease coordinates the coordination row's sourceId
+ * `<id>:<cursor>:<receivedAt>` carries, so this variant authorizes on the
+ * stored row's owner under the same writer lock and runs the same
+ * coordination settle + journal splice + dead-row sweep, keeping the two
+ * stores in agreement the way a bare releaseCoordinationBySource cannot —
+ * that path drops only the coordination row and leaves this journal lease
+ * live, which blocks re-acquire and reports claim drift forever. The token
+ * never leaves the module.
+ *
+ * The input names the exact receipt coordinates, never "whatever row is
+ * live": a re-delivered message's newer claim is untouched. 'released'
+ * settled the journal row and its coordination partner — a missing or dead
+ * partner is spliced anyway because that orphan is exactly the drift this
+ * release clears. 'lost' means no journal row for that owner at those
+ * coordinates; 'expired' the lease lapsed; 'completed' was already settled.
+ * 'mismatched-token' means a live coordination row under the same queue key
+ * belongs to a different lease — genuine disagreement, refused rather than
+ * spliced over. 'invalid', 'unavailable', 'retryable' and 'full' are honest
+ * failures the caller must not treat as settled.
+ */
+export function releaseBusWorkClaimForOwner(input: {
+  id: string; cursor: number; receivedAt: number; owner: string; root?: string; now?: number;
+}): BusClaimResult {
+  if (!label(input.id) || !label(input.owner) || !integer(input.cursor) || input.cursor < 1 ||
+    !integer(input.receivedAt) ||
+    (input.root !== undefined && (typeof input.root !== 'string' || !isAbsolute(input.root) || input.root.includes('\0')))) {
+    return { status: 'invalid' };
+  }
+  const now = input.now ?? Date.now();
+  if (!integer(now)) return { status: 'invalid' };
+  try {
+    const root = input.root ?? join(ashlrHome(), 'fleet');
+    const directory = join(root, 'bus-work-claims'), file = join(directory, 'claims.json');
+    privatePath(root, 'directory', root);
+    try { mkdirSync(directory, { mode: 0o700 }); } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e; }
+    privatePath(directory, 'directory', root);
+    const lock = acquireLocalStoreLockWithOutcome(join(directory, 'writer.lock'), 0, { anchorPath: root, exactPrivateStorage: true });
+    if (lock.state !== 'acquired') return { status: lock.state === 'contended' ? 'retryable' : 'unavailable' };
+    try {
+      const rows = load(file, root);
+      const row = rows.find(r => r.id === input.id && r.cursor === input.cursor &&
+        r.receivedAt === input.receivedAt && r.owner === input.owner);
+      if (!row) return { status: 'lost' };
+      if (row.completedAt !== null) return { status: 'completed' };
+      if (row.leaseUntil <= now) return { status: 'expired' };
+      const gate = settleCoordination({ root, origin: 'message', key: `queue:${input.id}`, token: row.token, outcome: 'released', now });
+      if (gate.status !== 'released' && gate.status !== 'lost' && gate.status !== 'expired') {
+        return { status: gate.status === 'mismatched-token' ? gate.status : 'unavailable' };
+      }
+      rows.splice(rows.indexOf(row), 1);
+      const retained = rows.filter(r => now < r.receivedAt || now - r.receivedAt < r.ttl);
+      const json = JSON.stringify(retained);
+      if (retained.length > CLAIM_MAX_ROWS || Buffer.byteLength(json) > CLAIM_MAX_BYTES) return { status: 'full' };
+      const pending = join(directory, '.pending');
+      // With the writer lock held, a leftover stage belongs to a vanished writer.
+      // Canonical state was validated above; an incomplete stage is never promoted.
+      try { privatePath(pending, 'file', root); unlinkSync(pending); }
+      catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e; }
+      writePrivateFileAtomically(pending, file, json, { anchorPath: root, label: 'Bus claims' });
+      return { status: 'released' };
     } finally { releaseLocalStoreLock(lock.lock); }
   } catch (error) { return { status: error instanceof BusInboxChurnError ? 'retryable' : 'unavailable' }; }
 }

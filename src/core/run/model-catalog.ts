@@ -14,6 +14,12 @@
  */
 
 import type { EngineId } from '../types.js';
+import { MODEL_MODE_TIERS, type ModelModeTier } from './model-mode-data.js';
+
+export function modelModeTier(model: string): ModelModeTier | null {
+  const tag = Object.hasOwn(MODEL_MODE_TIERS, model) ? model : model.slice(model.indexOf(':') + 1);
+  return Object.hasOwn(MODEL_MODE_TIERS, tag) ? MODEL_MODE_TIERS[tag]! : null;
+}
 
 /**
  * HTTP API version, independent of the Anthropic SDK major version.
@@ -128,10 +134,12 @@ export const GROK_CLI_FAST_MODEL = 'grok-4.7-build-fast';
 // ---------------------------------------------------------------------------
 
 export interface ModelEntry {
+  /** Company-neutral capability/cost class; fusion is a pairing, never a model. */
+  modeTier: ModelModeTier;
   /** Unique catalog id: `<engine>:<model-tag>`. */
   id: string;
-  /** The fleet engine this model runs on. */
-  engine: EngineId;
+  /** The fleet engine or explicit cloud provider this model runs on. */
+  engine: EngineId | 'gemini';
   /**
    * Broad tier used to align model selection with engine tier.
    *  'small'   -- <=7B or dedicated fast/cheap cloud tier (haiku, gpt-mini)
@@ -141,6 +149,8 @@ export interface ModelEntry {
   tier: 'small' | 'mid' | 'large';
   /** USD per million input tokens (0 for local/free). */
   costPerMTokIn: number;
+  /** USD per million cached input tokens when published. */
+  costPerMTokCachedIn?: number;
   /** USD per million output tokens (0 for local/free). */
   costPerMTokOut: number;
   /** What this model is good at. */
@@ -176,6 +186,7 @@ export interface ModelEntry {
   explicitOnly?: true;
   /** Published API limits and tool transport; native seat limits can differ. */
   apiContextWindow?: number;
+  apiMaxOutputTokens?: number;
   toolApi?: 'responses';
   /** Exact historical lookup remains valid; not offered for automatic new work. */
   historical?: true;
@@ -198,14 +209,47 @@ export type ModelRoutingTier = 'fast' | 'mid' | 'computer' | 'work' | 'frontier'
 
 /** Current native defaults, verified against installed catalogs on 2026-10-09. */
 export const DEFAULT_CLAUDE_MODEL_ID = 'claude-opus-5-5';
-export const DEFAULT_CODEX_MODEL_ID = 'gpt-6.1-sol';
+export const DEFAULT_CODEX_MODEL_ID = 'gpt-6.2-sol';
 export const CODEX_TERRA_MODEL_ID = 'gpt-6.1-terra';
-export const CODEX_ASTRA_MODEL_ID = 'gpt-6-astra';
+export const CODEX_ASTRA_MODEL_ID = 'gpt-6.2-astra';
+export const CODEX_LUNA_MODEL_ID = 'gpt-6-luna';
+export const CLAUDE_SONNET_MODEL_ID = 'claude-sonnet-5-5';
+const CLAUDE_HAIKU_MODEL_ID = 'claude-haiku-5-5';
 export const DEFAULT_FABLE_MODEL_ID = 'claude-fable-5-1';
 /** Registered for lookup only until its subscription admission safeguards are wired. */
-export const FABLE_52_MODEL_ID = 'claude-fable-5-2';
+const FABLE_52_MODEL_ID = 'claude-fable-5-2';
+export const MODEL_DEFAULTS_BY_TIER = {
+  codex: { frontier: CODEX_ASTRA_MODEL_ID, work: DEFAULT_CODEX_MODEL_ID, mid: DEFAULT_CODEX_MODEL_ID, fast: CODEX_LUNA_MODEL_ID },
+  claude: { frontier: DEFAULT_CLAUDE_MODEL_ID, work: DEFAULT_CLAUDE_MODEL_ID, mid: CLAUDE_SONNET_MODEL_ID, fast: CLAUDE_HAIKU_MODEL_ID },
+  gemini: { frontier: 'gemini-4-carbon', work: 'gemini-4-neon', mid: 'gemini-4-hydrogen', fast: 'gemini-3.5-flash-lite' },
+  agy: { frontier: 'gemini-4-carbon-high', work: 'gemini-4-neon-xhigh', mid: 'gemini-4-hydrogen-high', fast: 'gemini-4-hydrogen-medium' },
+} as const satisfies Record<string, Record<Exclude<ModelRoutingTier, 'computer'>, string>>;
+export const GEMINI_API_DEFAULT_MODEL = MODEL_DEFAULTS_BY_TIER.gemini.work;
 
-export const KNOWN_MODELS: readonly ModelEntry[] = [
+const MODEL_ENTRIES: readonly Omit<ModelEntry, 'modeTier'>[] = [
+  {
+    id: `gemini:${GEMINI_API_DEFAULT_MODEL}`, engine: 'gemini', tier: 'large',
+    costPerMTokIn: 3, costPerMTokCachedIn: 0.15, costPerMTokOut: 15,
+    capabilities: ['fast', 'general', 'coder', 'reasoning', 'long-context'],
+    minEffort: 2, apiModelId: GEMINI_API_DEFAULT_MODEL, explicitOnly: true,
+    apiContextWindow: 1_048_576, contextWindowTokens: 1_048_576, apiMaxOutputTokens: 65_536,
+    reasoningEfforts: ['low', 'medium', 'high', 'xhigh'],
+  },
+  {
+    id: 'gemini:gemini-4-carbon', engine: 'gemini', tier: 'large',
+    costPerMTokIn: 4, costPerMTokCachedIn: 0.20, costPerMTokOut: 20,
+    capabilities: ['general', 'coder', 'reasoning', 'long-context'],
+    minEffort: 4, apiModelId: 'gemini-4-carbon', explicitOnly: true,
+    apiContextWindow: 1_048_576, contextWindowTokens: 1_048_576, apiMaxOutputTokens: 65_536,
+  },
+  {
+    id: 'gemini:gemini-4-hydrogen', engine: 'gemini', tier: 'small',
+    costPerMTokIn: 1.50, costPerMTokCachedIn: 0.075, costPerMTokOut: 7.50,
+    capabilities: ['fast', 'general', 'coder', 'reasoning', 'long-context'],
+    minEffort: 1, apiModelId: 'gemini-4-hydrogen', explicitOnly: true,
+    apiContextWindow: 1_048_576, contextWindowTokens: 1_048_576, apiMaxOutputTokens: 65_536,
+    reasoningEfforts: ['low', 'medium', 'high', 'xhigh'],
+  },
   // Concrete current IDs stay distinct from the old aliases used by signed grants.
   // Public API sticker prices are estimates, never native allowance/billing proof:
   // platform.claude.com/docs/en/models/overview; developers.openai.com/api/docs/models/gpt-6.1-sol.
@@ -229,20 +273,17 @@ export const KNOWN_MODELS: readonly ModelEntry[] = [
     minEffort: 5, apiModelId: DEFAULT_FABLE_MODEL_ID, qualityRank: 5,
   },
   {
-    id: `codex:${DEFAULT_CODEX_MODEL_ID}`, engine: 'codex', tier: 'large',
+    id: 'codex:gpt-6.1-sol', engine: 'codex', tier: 'large',
     costPerMTokIn: 2, costPerMTokOut: 10,
     capabilities: ['general', 'coder', 'reasoning', 'long-context'],
-    minEffort: 2, apiModelId: DEFAULT_CODEX_MODEL_ID,
+    minEffort: 2, apiModelId: 'gpt-6.1-sol',
     relativeSpeed: 1, planAllowanceWeight: 1,
   },
   {
     // https://openai.com/index/introducing-gpt-6-1-terra/
     // API prices are published. Speed is workload-dependent; allowance is a
     // conservative policy prior, never a replacement for subscriptionAllows.
-    // Single merged entry: the API transport fields (apiContextWindow, toolApi)
-    // used to live on a second 'codex:gpt-6.1-terra' literal that every id
-    // lookup shadowed. Terra stays implicitly pickable — catalogFor, pickModel
-    // preferCheap, banditCandidateArms and codexArmPriors all rely on that.
+    // Keep the legacy transport and experiment identity available for exact lookup.
     id: `codex:${CODEX_TERRA_MODEL_ID}`, engine: 'codex', tier: 'mid',
     costPerMTokIn: 1, costPerMTokOut: 5,
     capabilities: ['fast', 'general', 'coder', 'reasoning', 'long-context'],
@@ -252,11 +293,32 @@ export const KNOWN_MODELS: readonly ModelEntry[] = [
     relativeSpeed: 3, planAllowanceWeight: 0.5,
   },
   {
-    id: `codex:${CODEX_ASTRA_MODEL_ID}`, engine: 'codex', tier: 'large',
+    id: 'codex:gpt-6-astra', engine: 'codex', tier: 'large',
     costPerMTokIn: 10, costPerMTokOut: 50,
     capabilities: ['general', 'coder', 'reasoning', 'long-context'],
-    minEffort: 4, apiModelId: CODEX_ASTRA_MODEL_ID,
+    minEffort: 4, apiModelId: 'gpt-6-astra',
     relativeSpeed: 1, planAllowanceWeight: 5,
+  },
+  {
+    id: `codex:${CODEX_ASTRA_MODEL_ID}`, engine: 'codex', tier: 'large',
+    costPerMTokIn: 8, costPerMTokOut: 40,
+    capabilities: ['general', 'coder', 'reasoning', 'long-context'],
+    minEffort: 4, apiModelId: 'gpt-6.2-astra', apiContextWindow: 1_050_000, toolApi: 'responses',
+    reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+    relativeSpeed: 1, planAllowanceWeight: 5,
+  },
+  {
+    id: `codex:${DEFAULT_CODEX_MODEL_ID}`, engine: 'codex', tier: 'large',
+    costPerMTokIn: 2, costPerMTokOut: 10,
+    capabilities: ['general', 'coder', 'reasoning', 'long-context'],
+    minEffort: 2, apiModelId: 'gpt-6.2-sol', apiContextWindow: 1_050_000, toolApi: 'responses',
+    reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+    relativeSpeed: 1, planAllowanceWeight: 1,
+  },
+  {
+    id: `codex:${CODEX_LUNA_MODEL_ID}`, engine: 'codex', tier: 'small',
+    costPerMTokIn: 0, costPerMTokOut: 0, seatRouted: true, explicitOnly: true,
+    capabilities: ['fast', 'general', 'coder'], minEffort: 1,
   },
   // Current concrete Haiku entry; preserve legacy aliases for exact lookup.
   // Pricing is a routing estimate, not account admission or spending authority.
@@ -573,6 +635,12 @@ export const KNOWN_MODELS: readonly ModelEntry[] = [
 // Helpers
 // ---------------------------------------------------------------------------
 
+export const KNOWN_MODELS: readonly ModelEntry[] = MODEL_ENTRIES.map(entry => {
+  const modeTier = modelModeTier(entry.id.slice(entry.id.indexOf(':') + 1));
+  if (!modeTier) throw new Error(`Missing model mode classification: ${entry.id}`);
+  return { ...entry, modeTier };
+});
+
 /**
  * Current automatic entries for a specific engine. KNOWN_MODELS also preserves historical lookups.
  */
@@ -617,6 +685,7 @@ export function pickModel(opts: {
   const excluded = opts.excludeIds ?? CLAUDE5_CATALOG_IDS;
   let pool = KNOWN_MODELS.filter((m) => {
     if (m.historical || m.explicitOnly || excluded.has(m.id)) return false;
+    if (m.engine === 'codex' && m.apiModelId !== DEFAULT_CODEX_MODEL_ID && m.apiModelId !== CODEX_ASTRA_MODEL_ID) return false;
     if (opts.engine && m.engine !== (opts.engine as EngineId)) return false;
     // V3.10: a seat-routed entry is reachable only by naming its engine.
     if (m.seatRouted && !opts.engine) return false;
@@ -701,9 +770,9 @@ export function fableEnabled(cfg?: Claude5Cfg): boolean {
  * claude5 off ⇒ optional Sonnet/Fable entries excluded;
  * fable off ⇒ current and historical Fable entries excluded; otherwise nothing excluded.
  */
-export function claude5ExcludeIds(cfg?: Claude5Cfg): ReadonlySet<string> {
+export function claude5ExcludeIds(cfg?: Claude5Cfg, cappedModels: readonly string[] = []): ReadonlySet<string> {
   if (!claude5Enabled(cfg)) return CLAUDE5_CATALOG_IDS;
-  if (!fableEnabled(cfg)) return FABLE_ONLY_EXCLUDES;
+  if (!fableEnabled(cfg) || cappedModels.includes('fable')) return FABLE_ONLY_EXCLUDES;
   return EMPTY_EXCLUDES;
 }
 

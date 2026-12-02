@@ -9,32 +9,38 @@ Read first, in this order:
 - [docs/AGENT-OPERATIONS.md](docs/AGENT-OPERATIONS.md): setup and operation.
 - [CONTRIBUTING.md](CONTRIBUTING.md): conventions, tests, contracts.
 - [CONSTITUTION.md](CONSTITUTION.md).
+- [docs/CONTRIBUTE-WITH-AN-AGENT.md](docs/CONTRIBUTE-WITH-AN-AGENT.md): for
+  outside contributors, the path from clone to auto-merge (upstream as
+  `origin`, push to your fork, what `Merge Gate` requires).
 
 ## Commands
 
 ```bash
 npm ci                    # install
 npm run build             # full build to dist/
-npm run dev -- <command>  # run the CLI from source
+npm run dev -- <command>  # run the CLI from source (npx tsx src/cli/index.ts <command> for clean --json stdout)
 node scripts/verify-changed.mjs # automated workers: run once, foreground, do not poll
-npm run typecheck         # optional full backend + web check for humans
+npm run typecheck         # optional full backend + web + desktop check for humans
 npm run typecheck:fast    # same projects via tsgo (native); what gate phase A runs
 npm run lint              # optional full ESLint + lane lints for humans
 npm run check:docs        # documentation link and anchor check
 npx vitest run test/<file>.test.ts   # one backend suite
-npm run test:web          # src/web-ui suites
+npm run test:web          # src/web-ui + desktop suites
 npm run test:ci           # backend lanes with isolated HOME/ASHLR_HOME
 npm run gate              # build, static checks and related tests together
 ```
 
 Before a PR, automated workers run `node scripts/verify-changed.mjs` once in
 the foreground instead of full lint and typecheck; do not poll it. Also run the
-documentation check and affected tests. Merge Gate stays the full check.
+documentation check and affected tests. Local checks do not replace Merge Gate,
+the one required hosted check; on a pull request it runs the fast gate, and the
+full suites run on the scheduled `master` run. Run local lint and documentation
+checks; PR checks do not run ESLint or `check:docs`.
 
 ## Companion tools
 
 The repo config `.mcp.json` declares `phantom-secrets`, `locus`, `lexicon`,
-`stack`, `ashlr`. These are companion servers, distinct from the Phantom MCP
+`stack`, `context7`, `ashlr`. These are companion servers, distinct from the Phantom MCP
 gateway started by `phm mcp`. See [the toolchain guide](docs/AGENT-TOOLCHAIN.md)
 for limits and approval requirements. Server registration does not prove readiness.
 
@@ -53,7 +59,9 @@ for limits and approval requirements. Server registration does not prove readine
 - `test/doc-facts.test.ts` checks every `phm`/`ashlr` command, verb and flag
   shown in README, the ecosystem map and the agent docs against the CLI. When
   you rename or drop one, fix the doc line it names. It also compares companion
-  server lists with `.mcp.json` and documented npm scripts with `package.json`.
+  server lists with `.mcp.json`, documented npm scripts with `package.json`,
+  and every `node <path>` script the docs name against the checkout
+  (`dist/` build output exempt).
 - When running the CLI by hand, prefer `--help` with HOME set to a scratch
   directory; many commands act on `~/.ashlr`. `--help` and `-h` print usage
   and exit 0 without acting. For parseable output use `--json` where a command

@@ -10,17 +10,28 @@
  * classify every listed item from one settled inbox read plus one claims
  * inspection instead of rescanning both stores per item. Nothing is cached
  * across calls. */
-import { listBusInboxAfter, BUS_INBOX_MAX_MESSAGES, BUS_INBOX_MAX_READ,
-  type BusInboxReceipt } from '../fleet/bus-inbox.js';
+import { scanBusInbox, type BusInboxReceipt } from '../fleet/bus-inbox.js';
 import { inspectBusWorkClaims, type BusWorkClaimView } from '../fleet/bus-work-claims.js';
+import { isGroupPresenceBody } from '../fleet/bus-group.js';
+import { listCoordination } from '../agents/claim-store.js';
 import { RUNNING_FRESH_MS, type WorkItemEvidence } from './work-item-state.js';
 
 export interface BusWorkItemSources {
   /** 'found' when the message id was read; 'missing' when a settled scan did
-   * not contain it; 'unavailable' when a page could not be read. */
+   * not contain it; 'unavailable' when the store could not be read. */
   inbox: 'found' | 'missing' | 'unavailable';
+  /** Damaged retained rows the settled inbox scan skipped and counted —
+   * present only when the scan settled (`inbox` 'found'/'missing'), the
+   * verified count so partial coverage never passes as complete; absent
+   * when the store was unreadable (coverage unknown, never a verified
+   * zero). */
+  inboxSkipped?: number;
   /** Straight from inspectBusWorkClaims: table state, never evidence. */
   claims: 'available' | 'missing' | 'unavailable';
+  /** The coordination lease table's read state behind the claim veto:
+   * 'unavailable' means journal claims could not be verified against the
+   * shared lease authority and stand as the journal reports them. */
+  coordination: 'missing' | 'available' | 'unavailable';
 }
 export interface BusWorkItemEvidenceResult {
   evidence: WorkItemEvidence;
@@ -29,6 +40,14 @@ export interface BusWorkItemEvidenceResult {
 
 const nonempty = (v: unknown): v is string => typeof v === 'string' && v.trim() !== '';
 
+/** Both aliases, when present, must name the same exact request. */
+function replyTargets(body: Record<string, unknown>, id: string): boolean {
+  const camel = Object.hasOwn(body, 'inReplyTo');
+  const snake = Object.hasOwn(body, 'in_reply_to');
+  return (camel || snake) && (!camel || body['inReplyTo'] === id) &&
+    (!snake || body['in_reply_to'] === id) && id !== '';
+}
+
 /** A reply names its request through the `inReplyTo` key that
  * bus-reply-post.ts stamps (`in_reply_to` is accepted for peer-protocol
  * bodies). Only a `verified` object carrying pr+head, tests or an artifact is
@@ -36,7 +55,7 @@ const nonempty = (v: unknown): v is string => typeof v === 'string' && v.trim() 
 function replyVerifiedEvidence(row: BusInboxReceipt, id: string): WorkItemEvidence['verified'] {
   const body = row.envelope.body;
   if (body === null || typeof body !== 'object' || Array.isArray(body)) return undefined;
-  if (body['inReplyTo'] !== id && body['in_reply_to'] !== id) return undefined;
+  if (!replyTargets(body, id)) return undefined;
   const verified = body['verified'];
   if (verified === null || verified === undefined || typeof verified !== 'object' || Array.isArray(verified)) return undefined;
   const pr = typeof verified['pr'] === 'number' && Number.isInteger(verified['pr']) && verified['pr'] > 0 ? verified['pr'] : undefined;
@@ -53,7 +72,7 @@ function replyVerifiedEvidence(row: BusInboxReceipt, id: string): WorkItemEviden
 function replyBlockedEvidence(row: BusInboxReceipt, id: string): WorkItemEvidence['blocker'] {
   const body = row.envelope.body;
   if (body === null || typeof body !== 'object' || Array.isArray(body)) return undefined;
-  if (body['inReplyTo'] !== id && body['in_reply_to'] !== id) return undefined;
+  if (!replyTargets(body, id)) return undefined;
   const blocked = body['blocked'];
   if (blocked === null || blocked === undefined || typeof blocked !== 'object' || Array.isArray(blocked)) return undefined;
   const dep = blocked['dependency'];
@@ -83,29 +102,78 @@ function claimEvidence(evidence: WorkItemEvidence, claims: BusWorkClaimView[], r
   }
 }
 
+/**
+ * The coordination lease table's live message-claim set — the shared
+ * authority every claim origin coordinates through. Seat handoffs,
+ * work-visibility releases and session-handoff settles mutate it
+ * directly, never the `bus-work-claims` journal, so a journal row can
+ * outlive the lease it recorded. `liveSourceIds` carries each live
+ * message-origin row's `<id>:<cursor>:<receivedAt>` sourceId — the same
+ * coordinates the journal claim and its `bus-claim:` receipt encode —
+ * and is null only when the table itself could not be read, so an
+ * unreadable authority never vetoes journal evidence it cannot check.
+ */
+export interface BusClaimAuthority {
+  source: 'missing' | 'available' | 'unavailable';
+  liveSourceIds: ReadonlySet<string> | null;
+}
+
+export function readBusClaimAuthority(root: string, now: number): BusClaimAuthority {
+  const listed = listCoordination(root, now);
+  if (listed.source === 'unavailable') return { source: 'unavailable', liveSourceIds: null };
+  const liveSourceIds = new Set<string>();
+  for (const row of listed.claims) {
+    if (row.origin === 'message' && row.live) liveSourceIds.add(row.sourceId);
+  }
+  return { source: listed.source, liveSourceIds };
+}
+
+/**
+ * The journal claims the coordination authority still backs. Only a claim
+ * asserting a currently valid lease (`completedAt` unset and `leaseUntil`
+ * in the future) can be vetoed: it stands only while a live message-origin
+ * coordination row carries its `<id>:<cursor>:<receivedAt>` sourceId —
+ * released through any bypass path it drops out and the work reads
+ * claimable again, the same verdict `claim list`, `work mine` and the
+ * unified inbox already reach through the coordination table. Completed
+ * and already-expired journal rows are durable history the settled
+ * coordination row legitimately no longer lists, so they always stand.
+ * `authority` undefined or unreadable keeps every journal claim: unknown
+ * lease state never erases recorded evidence.
+ */
+export function authoritativeBusClaims(
+  claims: readonly BusWorkClaimView[], authority: BusClaimAuthority | undefined, now: number,
+): BusWorkClaimView[] {
+  if (authority === undefined || authority.liveSourceIds === null) return [...claims];
+  const live = authority.liveSourceIds;
+  return claims.filter(claim => claim.completedAt !== null || claim.leaseUntil <= now ||
+    live.has(`${claim.id}:${claim.cursor}:${claim.receivedAt}`));
+}
+
 export interface BusInboxEvidenceRead {
   /** 'ok' only when the bounded scan settled; 'unavailable' carries no
    * receipts, so a partial scan is never mistaken for evidence. */
   status: 'ok' | 'unavailable';
   receipts: BusInboxReceipt[];
+  /** Damaged retained rows the tolerant scan skipped and counted — present
+   * only on 'ok' (0 on a clean or verified-missing store), absent on
+   * 'unavailable' where coverage is unknown, never a verified zero. */
+  skipped?: number;
 }
 
 /** One bounded inbox scan shared by the single-item collector and the work
- * board. Same paging as bus-work-claims.ts receipt(): a zero clock returns
- * the original TTL so retained-but-expired receipts still count as evidence.
- * Any failed or churning page fails the whole read — callers report
- * 'unavailable', never a verified partial read. */
+ * board. The tolerant `scanBusInbox` snapshot read replaces the strict page
+ * walk: it keeps every retained receipt in cursor order with the stored TTL
+ * unrewritten — a zero clock counts every retained row live, so
+ * retained-but-expired receipts still count as evidence exactly as the page
+ * read's zero clock did — skips and counts damaged rows instead of letting
+ * one bad row hide every reply the way the paged read did, and answers
+ * unavailable only when the store itself cannot be read. A verified-missing
+ * store scans to the same empty read the page walk settled on. */
 export function readBusInboxEvidence(root: string): BusInboxEvidenceRead {
-  const receipts: BusInboxReceipt[] = [];
-  let after = 0, settled = false;
-  for (let page = 0; page <= Math.ceil(BUS_INBOX_MAX_MESSAGES / BUS_INBOX_MAX_READ); page++) {
-    const result = listBusInboxAfter(after, BUS_INBOX_MAX_READ, { root, now: () => 0 });
-    if (result.status !== 'ok') break;
-    receipts.push(...result.messages);
-    if (result.nextCursor === after) { settled = true; break; }
-    after = result.nextCursor;
-  }
-  return settled ? { status: 'ok', receipts } : { status: 'unavailable', receipts: [] };
+  const scan = scanBusInbox({ root, now: () => 0 });
+  if (scan.source === 'unavailable') return { status: 'unavailable', receipts: [] };
+  return { status: 'ok', receipts: scan.rows, skipped: scan.skipped };
 }
 
 export interface BusWorkItemDerived {
@@ -115,42 +183,80 @@ export interface BusWorkItemDerived {
 }
 
 /** Pure derivation of one item's evidence from an already-read inbox scan
- * and one claims inspection: the request receipt, every in-reply verified or
- * blocked body, and the claim bound to the exact receipt coordinates. */
+ * and one claims inspection: the request receipt, its newest valid structured
+ * result, and the claim bound to the exact receipt coordinates. */
 export function deriveBusWorkItemEvidence(
   id: string, receipts: BusInboxReceipt[], claims: BusWorkClaimView[], now: number,
+  authority?: BusClaimAuthority,
 ): BusWorkItemDerived {
   const evidence: WorkItemEvidence = { id };
-  let request: BusInboxReceipt | undefined;
+  const request = receipts.find(row => row.envelope.id === id);
+  let resultCursor = -Infinity;
   for (const row of receipts) {
-    if (row.envelope.id === id) request = row;
+    if (!request || row.cursor <= request.cursor || row.cursor <= resultCursor
+      || row.receivedAt < request.receivedAt) continue;
+    // Routing labels correlate replies; they do not authenticate participants.
+    if (row.envelope.from !== request.envelope.to || row.envelope.to !== request.envelope.from) continue;
+    if (isGroupPresenceBody(row.envelope.body)) continue;
+    // Match the classifier's private five-minute future-skew boundary; it has
+    // no historical TTL. Check Date validity before reply conversion to ISO.
+    if (!Number.isFinite(new Date(row.receivedAt).getTime()) ||
+      !(row.receivedAt - now <= 5 * 60 * 1000)) continue;
+    // Verification wins when both result kinds are valid on the same receipt.
     const verified = replyVerifiedEvidence(row, id);
-    if (verified) evidence.verified = verified;
-    // Newest blocked reply wins; a later reply without `blocked` does not
-    // clear it (no "unblocked" semantics yet).
+    if (verified) {
+      evidence.verified = verified;
+      delete evidence.blocker;
+      resultCursor = row.cursor;
+      continue;
+    }
     const blocker = replyBlockedEvidence(row, id);
-    if (blocker) evidence.blocker = blocker;
+    if (blocker) {
+      evidence.blocker = blocker;
+      delete evidence.verified;
+      resultCursor = row.cursor;
+    }
   }
   if (request) {
     evidence.receivedAt = new Date(request.receivedAt).toISOString();
-    claimEvidence(evidence, claims, request, now);
+    claimEvidence(evidence, authoritativeBusClaims(claims, authority, now), request, now);
   }
   return { evidence, inbox: request ? 'found' : 'missing' };
 }
 
-export function collectBusWorkItemEvidence(id: string, opts: { root: string; now: number }): BusWorkItemEvidenceResult {
-  const sources: BusWorkItemSources = { inbox: 'unavailable', claims: 'missing' };
+export interface BusWorkItemReaders {
+  inbox: typeof readBusInboxEvidence;
+  claims: typeof inspectBusWorkClaims;
+  coordination: typeof readBusClaimAuthority;
+}
+
+/** One observation per call; the three stores are not an atomic transaction. */
+export function collectBusWorkItemEvidenceBatch(
+  ids: readonly string[], opts: { root: string; now: number },
+  readers: BusWorkItemReaders = { inbox: readBusInboxEvidence, claims: inspectBusWorkClaims, coordination: readBusClaimAuthority },
+): BusWorkItemEvidenceResult[] {
   const now = Number.isSafeInteger(opts.now) && opts.now >= 0 ? opts.now : 0;
   let read: BusInboxEvidenceRead = { status: 'unavailable', receipts: [] };
-  try { read = readBusInboxEvidence(opts.root); } catch { /* stays unavailable */ }
+  try { read = readers.inbox(opts.root); } catch { /* stays unavailable */ }
   let claims: BusWorkClaimView[] = [];
+  let claimsSource: BusWorkItemSources['claims'] = 'unavailable';
   try {
-    const inspection = inspectBusWorkClaims(opts.root);
-    sources.claims = inspection.source;
+    const inspection = readers.claims(opts.root);
+    claimsSource = inspection.source;
     claims = inspection.claims;
-  } catch { sources.claims = 'unavailable'; }
-  const derived = deriveBusWorkItemEvidence(id, read.receipts, claims, now);
-  sources.inbox = read.status === 'ok' ? derived.inbox : 'unavailable';
-  // Blockers come only from in-reply bus replies (replyBlockedEvidence), never invented.
-  return { evidence: derived.evidence, sources };
+  } catch { /* stays unavailable */ }
+  let authority: BusClaimAuthority = { source: 'unavailable', liveSourceIds: null };
+  try { authority = readers.coordination(opts.root, now); } catch { /* stays unavailable */ }
+  return ids.map(id => {
+    const derived = deriveBusWorkItemEvidence(id, read.receipts, claims, now, authority);
+    return { evidence: derived.evidence, sources: {
+      inbox: read.status === 'ok' ? derived.inbox : 'unavailable',
+      ...(read.status === 'ok' && read.skipped !== undefined ? { inboxSkipped: read.skipped } : {}),
+      claims: claimsSource, coordination: authority.source,
+    } };
+  });
+}
+
+export function collectBusWorkItemEvidence(id: string, opts: { root: string; now: number }): BusWorkItemEvidenceResult {
+  return collectBusWorkItemEvidenceBatch([id], opts)[0]!;
 }

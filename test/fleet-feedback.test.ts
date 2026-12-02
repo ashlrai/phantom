@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { triageFeedback, type FeedbackSignal } from '../src/core/fleet/feedback-triage.js';
 import { feedbackIngestDeps, ingestFeedback, type FeedbackSnapshot } from '../src/core/fleet/feedback-ingest.js';
-import { feedbackDigest, runFeedback } from '../src/core/fleet/feedback-cycle.js';
+import { feedbackDigest, lastFeedbackScanAt, runFeedback } from '../src/core/fleet/feedback-cycle.js';
 import { cmdFleetFeedback } from '../src/cli/fleet-feedback.js';
 
 const signal = (text = 'Bug: export crashes', refs: string[] = []): FeedbackSignal => ({ source: 'self-report', text, refs });
@@ -117,11 +117,22 @@ describe('feedback scan and digest', () => {
     s.coverageComplete = false;
     expect((await runFeedback({ ...options(), apply: true }, deps(s))).queued).toEqual([]);
     await utimes(join(root, 'feedback/cycle'), new Date(0), new Date(0));
-    await mkdir(join(root, 'queue/prompts'), { recursive: true });
-    await Promise.all(Array.from({ length: 40 }, (_, i) => writeFile(join(root, `queue/prompts/RQ-PHX-JOB${i}.md`), '')));
+    await mkdir(join(root, 'queue'), { recursive: true });
+    const rows = Array.from({ length: 40 }, (_, i) => `RQ-PHX-JOB${i}\tphantom\tclaude\twork\tprompts/RQ-PHX-JOB${i}.md`);
+    await writeFile(join(root, 'queue', 'ready.tsv'), rows.join('\n'));
     expect((await runFeedback({ ...options(), apply: true }, deps())).queued).toEqual([]);
     const unavailable = { ...deps(), read: async () => { throw new Error('private failure'); } };
     expect((await runFeedback({ ...options(), apply: true }, unavailable)).errors).toContain('coverage-incomplete');
+  });
+  it('reports the last applied scan time from the cycle marker', async () => {
+    expect(await lastFeedbackScanAt(root)).toBeNull();
+    await runFeedback({ ...options(), apply: true }, deps());
+    const at = await lastFeedbackScanAt(root);
+    expect(at).not.toBeNull();
+    expect(Math.abs(Date.now() - (at as number))).toBeLessThan(60_000);
+    // A dry scan reserves no cycle: the marker still reports the applied one.
+    await runFeedback(options(), deps());
+    expect(await lastFeedbackScanAt(root)).toBe(at);
   });
   it('refuses a symlinked feedback store and preserves its target', async () => {
     const target = join(root, 'target'); await mkdir(target); await symlink(target, join(root, 'feedback'));
@@ -134,9 +145,13 @@ describe('feedback scan and digest', () => {
     const d = { ingest: async () => s };
     const out = await runFeedback({ ...options(), apply: true }, d);
     expect(out.sources.queue).toBe('ok'); expect(out.candidates[0]?.kind).toBe('regression'); expect(out.queued).toHaveLength(5);
+    // Queueing now records submissions in metrics/jobs.jsonl; drop it to read a missing job history.
+    await rm(join(root, 'metrics/jobs.jsonl'), { force: true });
     const digest = await runFeedback({ ...options(), command: 'digest' }, d);
     expect(digest.sources.jobs).toBe('unavailable');
     expect('digest' in digest && digest.digest).toMatchObject({ needsReview: null, failures: null, stillRunning: null });
+    const out = await runFeedback({ ...options(), apply: true }, d);
+    expect(out.sources.queue).toBe('ok'); expect(out.candidates[0]?.kind).toBe('regression'); expect(out.queued).toHaveLength(5);
   });
   it('folds unordered outcomes without calling a finished job shipped or alive', () => {
     const s = snapshot(); s.shipped = [{ ref: `${url}/pull/3`, at: now - 1000 }, { ref: `${url}/pull/4`, at: now - 86400000 }];
@@ -151,6 +166,91 @@ describe('feedback scan and digest', () => {
       { event: 'outcome', url: `${url}/pull/3`, state: 'MERGED', ts: now }, { job: 'DONE', event: 'publish', url: `${url}/pull/3`, ts: now - 1 },
     ].map(r => JSON.stringify(r)).join('\n');
     expect(feedbackDigest(s, partial, now)).toMatchObject({ needsReview: [], failures: [], stillRunning: [] });
+  });
+  it('distinguishes absent job history, an empty ledger and actual history with wiki telemetry', async () => {
+    const d = { ingest: async () => snapshot() };
+    const read = () => runFeedback({ ...options(), command: 'digest', now }, d);
+    expect(await read()).toMatchObject({ sources: { jobs: 'unavailable' }, digest: { failures: null } });
+    await mkdir(join(root, 'metrics'));
+    const path = join(root, 'metrics/jobs.jsonl');
+    await writeFile(path, '');
+    expect(await read()).toMatchObject({ sources: { jobs: 'ok' }, digest: { failures: [] } });
+    await writeFile(path, [
+      { job: 'DONE', event: 'wiki_slice', repo: 'phantom', ts: now - 2000 },
+      { job: 'DONE', event: 'finish', repo: 'phantom', ts: now - 1000, exit_code: 1 },
+    ].map(row => JSON.stringify(row)).join('\n'));
+    expect(await read()).toMatchObject({ sources: { jobs: 'ok' }, digest: { failures: ['DONE'] } });
+  });
+  it('reads jobs-ledger dialect spellings in the digest ledger', () => {
+    const s = snapshot();
+    const ledger = [
+      JSON.stringify({ type: 'finish', job_id: 'DONE', recordedAt: now, exit_code: 0, repo: 'phantom' }),
+      JSON.stringify({ event: 'outcome', jobId: 'M2', conclusion: 'MERGED', updatedAt: now, repo: 'phantom' }),
+    ].join('\n');
+    expect(feedbackDigest(s, ledger, now)).toMatchObject({ needsReview: ['DONE'], invalidRows: 0 });
+  });
+  it('journals each queued submission and reports it queued until the ledger resolves it', async () => {
+    const s = snapshot([signal('Bug: export crashes', [`${url}/issues/7`])]);
+    const d = { ingest: async () => s, read: async () => '' };
+    const applied = await runFeedback({ ...options(), apply: true }, d);
+    expect(applied.queued).toHaveLength(1);
+    const job = applied.queued[0]!;
+    const lines = (await readFile(join(root, 'feedback/feedback-queued.jsonl'), 'utf8')).trim().split('\n');
+    expect(lines).toHaveLength(1);
+    expect(JSON.parse(lines[0]!)).toEqual({ at: expect.any(String), job, source: 'self-report',
+      ref: `${url}/issues/7`, kind: 'bug' });
+    const digest = await runFeedback({ ...options(), command: 'digest' }, d);
+    expect('digest' in digest && digest.digest).toMatchObject({ submissions: [{ job, request: `${url}/issues/7`,
+      source: 'self-report', kind: 'bug', state: 'queued', pr: null }] });
+    expect(digest.sources['feedback-queued']).toBe('ok');
+  });
+  it('folds FB ledger rows into action-required, under-review, merged and shipped states', () => {
+    const s = snapshot();
+    s.shipped = [{ ref: `${url}/pull/11`, at: now - 1000 }];
+    const fb = (c: string) => `RQ-PHX-FB${c.repeat(24)}`;
+    const [shipped, merged, review, failed, gaveUp, running, skipped, finished] =
+      ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'].map(fb);
+    const ledger = [
+      { job: shipped, event: 'publish', url: `${url}/pull/11`, ts: now - 5000 },
+      { job: shipped, event: 'outcome', state: 'MERGED', ts: now - 4000 },
+      { job: merged, event: 'publish', url: `${url}/pull/12`, ts: now - 5000 },
+      { job: merged, event: 'outcome', state: 'MERGED', ts: now - 4000 },
+      { job: review, event: 'publish', url: `${url}/pull/13`, ts: now - 5000 },
+      { job: failed, event: 'finish', ts: now - 3000, exit_code: 1 },
+      { job: gaveUp, event: 'launch_failed', action: 'give_up', ts: now - 3000 },
+      { job: running, event: 'launch', ts: now - 3000 },
+      { job: skipped, event: 'precheck_skip', ts: now - 3000 },
+      { job: finished, event: 'finish', ts: now - 3000, exit_code: 0 },
+      { job: 'RQ-PHX-OTHER1', event: 'finish', ts: now - 3000, exit_code: 1 },
+    ].map(r => JSON.stringify(r)).join('\n');
+    const entries = [shipped, merged, review, failed, gaveUp, running, skipped, finished]
+      .map((job, i) => ({ at: new Date(now - 6000 - i).toISOString(), job, source: 'github-issue',
+        ref: `${url}/issues/${i + 1}`, kind: 'bug' }));
+    const out = feedbackDigest(s, ledger, now, entries);
+    const byJob = new Map(out.submissions.map(x => [x.job, x]));
+    expect(byJob.get(shipped)).toMatchObject({ state: 'shipped', pr: `${url}/pull/11` });
+    expect(byJob.get(merged)).toMatchObject({ state: 'merged', pr: `${url}/pull/12` });
+    expect(byJob.get(review)).toMatchObject({ state: 'under-review', pr: `${url}/pull/13` });
+    expect(byJob.get(failed)?.state).toBe('action-required');
+    expect(byJob.get(gaveUp)?.state).toBe('action-required');
+    expect(byJob.get(skipped)?.state).toBe('action-required');
+    expect(byJob.get(finished)?.state).toBe('action-required');
+    expect(byJob.get(running)?.state).toBe('queued');
+    expect(byJob.has('RQ-PHX-OTHER1')).toBe(false);
+    expect(out.submissions.every(x => x.request !== null)).toBe(true);
+  });
+  it('keeps ledger-only FB jobs visible with unknown provenance and degrades on an unreadable journal', async () => {
+    const s = snapshot();
+    const job = `RQ-PHX-FB${'C'.repeat(24)}`;
+    const ledger = JSON.stringify({ job, event: 'outcome', state: 'CLOSED', ts: now - 1000 });
+    const direct = feedbackDigest(s, ledger, now, null);
+    expect(direct.submissions).toEqual([{ job, request: null, source: null, kind: null,
+      state: 'action-required', pr: null, at: new Date(now - 1000).toISOString() }]);
+    await mkdir(join(root, 'feedback/feedback-queued.jsonl'), { recursive: true });
+    const digest = await runFeedback({ ...options(), command: 'digest' },
+      { ingest: async () => s, read: async (_r, p) => p === 'metrics/jobs.jsonl' ? ledger : '' });
+    expect('digest' in digest && digest.digest).toMatchObject({ submissions: [{ job, state: 'action-required', request: null }] });
+    expect(digest.sources['feedback-queued']).toBe('unavailable');
   });
   it('CLI validates before calling dependencies and emits bounded operational errors', async () => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => {}); vi.spyOn(console, 'error').mockImplementation(() => {});

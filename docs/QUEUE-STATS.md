@@ -1,7 +1,8 @@
 # Queue statistics
 
 `phm queue stats --json` reads the local metadata journal at
-`$ASHLR_HOME/queue/visits.jsonl` (default `~/.ashlr/queue/visits.jsonl`) and
+`$ASHLR_HOME/queue/visits.jsonl` when `ASHLR_HOME` is an absolute path, otherwise
+`~/.ashlr/queue/visits.jsonl`, and
 returns station and pool aggregates for sliding
 1 hour, 24 hour and 7 day windows. `--window <seconds>` selects one window.
 The command is read-only and requires no service or credentials. Missing journals
@@ -19,7 +20,73 @@ All snapshots for a visit must retain the same arrival time, station and pool;
 the last appended snapshot wins. A retry or station transfer gets a new visit ID.
 Do not put prompts, credentials or task descriptions in these labels. Existing
 fleet events do not contain these timestamps: producers must record visits before
-the estimator can report them. The journal currently has no automatic retention.
+the estimator can report them. The journal keeps itself bounded: every
+`visits-sync` pass (the daemon off-tick job and `--apply`) compacts it once it
+exceeds 4 MiB, rewriting to the latest snapshot per (station, pool, id) — the
+only form every reader folds to — while keeping open visits, visits completed
+within the last 30 days, and every key still derivable from the jobs-ledger
+tail or live queue. Completed visits older than that whose jobs have left
+every evidence window are dropped; stats windows never reach them, and a visit
+id is never reused so nothing can append against a dropped key.
+
+`phm queue visits-sync` is the fleet producer: it folds `metrics/jobs.jsonl`
+and the live `- READY` rows of `queue/router-queue.md` into visits and appends
+new or progressed snapshots to the journal. Dry run by default; `--apply`
+writes, `--json` prints a `queue.visits-sync.v1` report, and `--jobs`,
+`--queue`, `--journal` override the default paths. The resident daemon runs
+the same fold (`syncQueueVisits` in `src/core/queue/visit-sync.ts`) as a
+`visit-sync` off-tick job on the self-improvement cadence, so the journal
+stays fed without a manual pass; it reads the newest bounded tail of the jobs
+ledger like the sibling evidence syncs and reports its health in the tick's
+off-tick job list. Re-running is idempotent:
+a visit appends again only when it gains a transition, and a candidate less
+complete than the journal's latest snapshot is refused.
+
+Station mapping (visit id `<job>:a<attempt>`, pool = the launch lane):
+
+- **READY** — queue dwell. Arrival is the earliest `enqueue`/`queued` stamp,
+  `launch_failed` receipt with `action=retry`, or `launch_terminal` receipt
+  before the attempt's launch — dispatchd requeues the line on every ending
+  but `give_up` and the worktree skip, so a terminal is re-arrival evidence;
+  the terminal right after a `give_up` receipt belongs to the dropped stint
+  and does not count. Departure is the `launch` stamp, with
+  `startedAt === completedAt` because
+  dispatch service is instantaneous. Jobs still listed `- READY` in
+  router-queue.md produce open visits: first-stint jobs take the ledger
+  enqueue stamp or the line's `enq=` epoch-seconds token, while a re-queued
+  job (recorded launches) admits only an `enq=` stamp that postdates its
+  last launch and numbers as the next attempt. A job resolved `DONE-NOOP`
+  before any launch completes its READY visit at the outcome stamp.
+- **claimed** — `launch` to the first of `finish`, `publish`, the attempt's
+  own `launcher-exited` `launch_terminal` or a matched
+  terminal outcome; service starts at launch (dedicated worker), so `wait` is
+  zero and `rho` measures mean concurrency. A deferred or failed attempt
+  leaves no finish row; its terminal receipt is the observed end of the
+  slot, while a `spawn-failed` terminal belongs to the next attempt's
+  failed claim and never closes this one.
+- **publish** — `finish` to `publish` (or an outcome `PUBLISHED` row); a
+  finish without publish stays open as publisher-slot WIP.
+- **pr-ci** — `publish` to `ci_complete`, a matched `MERGED`/`CLOSED` outcome,
+  or stays open; `ci_start` is the service start when the ledger carries it,
+  otherwise the whole dwell reports as wait.
+- **merge-queue** — `ci_complete` to `MERGED`/`CLOSED`; needs the CI boundary,
+  otherwise absent.
+- **merged** — zero-dwell marker at the merge stamp for throughput.
+
+`ci_start`/`ci_complete` rows are produced by the daemon's
+`ci-boundary-sync` off-tick job, which polls each published job's PR
+check suite and stamps the checks' own `startedAt`/`completedAt`
+envelope; jobs whose suites never resolved simply lack the boundary and
+stay unknown.
+
+Known gaps stay unknown: `planned`, `released`, `fix-main`, review and release
+stations have no ledger boundaries; a re-queued attempt whose re-arrival left
+no `enqueue`/`queued`/`launch_failed`-retry/`launch_terminal` stamp and no
+fresh `enq=` token on
+its READY line still has no recorded re-arrival, so that READY wait is not
+emitted; `checkout`, `model` and check phases inside claimed/pr-ci are
+not split. URL-bearing outcomes match the attempt that published that PR;
+URL-less outcomes follow the dispatcher's current-attempt rule.
 
 Windows are half-open `[now - window, now)`. Arrivals divided by window seconds
 are `lambda`; `mu` is completed visits divided by their total service seconds

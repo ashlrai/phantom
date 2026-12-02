@@ -10,6 +10,9 @@
  *     <imessageStateDir>/teammates.jsonl, dir 0700, file 0600.
  *   readTeammateTexts(opts)          - unanswered texts, newest last, each with
  *     its age in minutes; malformed lines flag `degraded`, never an error.
+ *     The bounded tail read also reports `skipped` (damaged rows dropped)
+ *     and `windowed` (older records beyond the cap unobserved), so a
+ *     partial read never passes as the store's whole pending set.
  *   markTeammateTextsAnswered(rowids) - append `{answered:<rowid>}` markers to
  *     the same file; readTeammateTexts hides them unless includeAnswered.
  *   senderIdFor(handle)              - `imessage:<sha256-16>`; the raw handle is
@@ -62,22 +65,43 @@ function isActionableRequest(text: string): boolean {
     && !/\b(?:is|was|looks?)\s+(?:ready|done|complete|good)\b/i.test(target);
 }
 
+/** Transfer frames, artifact chunks, diffs and task `RESULT <job> <token>` lines are protocol, never conversation. */
+function isProtocolText(text: string): boolean {
+  return isPatchFrameText(text) || /^.{0,80}\b(?:patch|artifact|chunk)\s+\d+\/\d+\b/i.test(text)
+    || /^(?:diff --git |--- [ab/] |```)/.test(text) || /^\s*RESULT\s+\S+\s+\S+/.test(text);
+}
+
+/**
+ * A statement worth one short confirmation: a handoff, authorization, receipt,
+ * blocker, claim or coordination note. Short status lines and bare
+ * acknowledgements are too thin to answer.
+ */
+function isSubstantiveUpdate(text: string): boolean {
+  const body = text.trim();
+  if (isProtocolText(body) || body.length < 48 || body.split(/\s+/).length < 8) return false;
+  return /\b(?:hand(?:ing|ed)?[ -]?off|handoff|handover|authori[sz]\w*|receipt|received|delivered|block(?:ed|er|ers|ing)|claim(?:ed|ing|s)?|taking over|picked up|coordinat\w*|waiting on|depends on|released?)\b/i.test(body);
+}
+
 /** Pure acknowledgements cannot cause agent-to-agent acknowledgement loops. */
 export function teammateNeedsReply(text: string): boolean {
   // Code chunks often contain question marks/requests as source literals. They are
   // artifacts to retain, never conversation requests to answer once per chunk.
   // PATCH-BEGIN/PART/END frames are transfer protocol, never conversation.
-  if (isPatchFrameText(text)) return false;
-  if (/^.{0,80}\b(?:patch|artifact|chunk)\s+\d+\/\d+\b/i.test(text) || /^(?:diff --git |--- [ab/] |```)/.test(text)) return false;
+  if (isProtocolText(text)) return false;
+  // Task protocol belongs to the fleet task ledger. Malformed, unmatched or quoted
+  // TASK/RESULT frames must never become model replies or jobs; the check is
+  // case-sensitive so lowercase prose such as "task list?" stays conversation.
+  if (/^[\s>]*(?:RESULT|TASK)(?:\s|:|$)/m.test(text)) return false;
   return !/^\s*(ack(?:nowledged)?|thanks|thank you|received|noted|got it|ok(?:ay)?|👍)[.!\s]*$/i.test(text)
     && (/\?|\b(?:please|can you|could you|request(?:ing)?|need you|probe)\b/i.test(text) || isActionableRequest(text));
 }
 
 /** Dispatch explicit artifact work; keep privileged requests for leader review. */
-export function classifyTeammateIntent(text: string, dispatchWork: true): 'ignore' | 'reply' | 'leader' | 'actionable';
+export function classifyTeammateIntent(text: string, dispatchWork: true): 'ignore' | 'reply' | 'leader' | 'actionable' | 'acknowledge';
 export function classifyTeammateIntent(text: string, dispatchWork?: false): 'ignore' | 'reply' | 'leader';
-export function classifyTeammateIntent(text: string, dispatchWork = false): 'ignore' | 'reply' | 'leader' | 'actionable' {
-  if (!teammateNeedsReply(text)) return 'ignore';
+export function classifyTeammateIntent(text: string, dispatchWork = false): 'ignore' | 'reply' | 'leader' | 'actionable' | 'acknowledge' {
+  // `acknowledge` is worker-only, like `actionable`: observers still see `ignore`.
+  if (!teammateNeedsReply(text)) return dispatchWork && isSubstantiveUpdate(text) ? 'acknowledge' : 'ignore';
   if (/\b(?:approve|approval|authorize|authorise|permission|decision|decide|escalat\w*|leader|mason)\b/i.test(text)
       || /\b(?:deploy|ship|merge|delete|pay|buy|execute)\b/i.test(text)
       || /\b(?:to|then|and)\s+(?:release|remove|change)\b/i.test(text)) return 'leader';
@@ -115,14 +139,17 @@ const isTextRow = (r: TeammateRow): r is TextRow =>
 /** Rows are ~200-2500 bytes each; 8 MiB keeps many thousand of the newest. */
 const STORE_READ_BYTES = 8 * 1024 * 1024;
 
-export function readRows(runsDir?: string): { rows: TeammateRow[]; state: TeammateSourceState } {
+export function readRows(runsDir?: string): { rows: TeammateRow[]; state: TeammateSourceState; skipped?: number; windowed?: true } {
   const read = readPrivateFileTailCapped(file(runsDir), STORE_READ_BYTES);
   if (read === null) return { rows: [], state: 'missing' };
   let raw = read.text;
   let degraded = false;
+  let skipped = 0;
   if (read.truncated) {
     // Torn first line is dropped; the newest rows (the only ones rowid
-    // dedupe and unanswered-text reads ever need) live at the tail.
+    // dedupe and unanswered-text reads ever need) live at the tail. The
+    // window itself is reported as `windowed` below — older records were
+    // never observed, so coverage is partial even on a clean tail.
     const firstBreak = raw.indexOf('\n');
     if (firstBreak < 0) degraded = true;
     raw = firstBreak < 0 ? '' : raw.slice(firstBreak + 1);
@@ -135,13 +162,16 @@ export function readRows(runsDir?: string): { rows: TeammateRow[]; state: Teamma
       if (row && typeof row === 'object' && !Array.isArray(row)) {
         const entry = row as TeammateRow;
         if (isTextRow(entry) || validRowid(entry.answered)) rows.push(entry);
-        else degraded = true;
-      } else degraded = true;
+        else { degraded = true; skipped += 1; }
+      } else { degraded = true; skipped += 1; }
     } catch {
       degraded = true;
+      skipped += 1;
     }
   }
-  return { rows, state: degraded ? 'degraded' : 'healthy' };
+  return { rows, state: degraded ? 'degraded' : 'healthy',
+    ...(skipped > 0 ? { skipped } : {}),
+    ...(read.truncated ? { windowed: true as const } : {}) };
 }
 
 function appendLines(lines: string[], runsDir?: string): void {
@@ -178,16 +208,16 @@ export function recordTeammateText(
   }
 }
 
-/** Unanswered teammate texts, newest last. Never throws; missing file is `missing`, bad lines are `degraded`. */
+/** Unanswered teammate texts, newest last. Never throws; missing file is `missing`, bad lines are `degraded`. `skipped` counts the damaged rows the bounded read dropped and `windowed` marks a tail read that left older records unobserved — both absent on a clean, complete read, so `texts` is then the store's whole pending set. */
 export function readTeammateTexts(opts: {
   runsDir?: string;
   sinceMs?: number;
   includeAnswered?: boolean;
   now?: () => number;
-} = {}): { sourceState: TeammateSourceState; texts: TeammateText[] } {
+} = {}): { sourceState: TeammateSourceState; texts: TeammateText[]; skipped?: number; windowed?: true } {
   try {
     const now = opts.now ?? (() => Date.now());
-    const { rows, state } = readRows(opts.runsDir);
+    const { rows, state, skipped, windowed } = readRows(opts.runsDir);
     const answered = new Set<number>();
     for (const r of rows) if (validRowid(r.answered)) answered.add(r.answered);
     const texts: TeammateText[] = [];
@@ -202,7 +232,9 @@ export function readTeammateTexts(opts: {
       });
     }
     texts.sort((a, b) => Date.parse(a.at) - Date.parse(b.at) || a.rowid - b.rowid);
-    return { sourceState: state, texts };
+    return { sourceState: state, texts,
+      ...(skipped !== undefined ? { skipped } : {}),
+      ...(windowed !== undefined ? { windowed } : {}) };
   } catch {
     return { sourceState: 'degraded', texts: [] };
   }

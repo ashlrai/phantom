@@ -27,6 +27,7 @@
  */
 import type { CSSProperties, ReactNode } from 'react';
 import { formatDecimalMetric, formatMetric } from '../../../components/charts/format-metric.js';
+import { BrandMark } from '../../../components/primitives/BrandMark.js';
 import { StatusBadge, type Tone } from '../../../components/primitives/StatusBadge.js';
 import { ENGINE_LABEL } from '../verse-model.js';
 import { nativeCreditBalanceTitle } from '../resources/codex-credit-value.js';
@@ -73,8 +74,11 @@ export function AccountCard({
   expanded = false,
   triggerId,
   detailId,
+  nowMs,
 }: {
   card: AccountCardModel;
+  /** The section's clock, for the time-gone mark on each window. Omitted = no mark. */
+  nowMs?: number | undefined;
   /** Omitted when there is nothing to open — the head then stays inert text. */
   onOpen?: ((id: string) => void) | undefined;
   expanded?: boolean;
@@ -88,7 +92,7 @@ export function AccountCard({
 
   const head = (
     <>
-      <span className={styles.cardLabel}>{card.label}</span>
+      <span className={styles.cardLabel}><BrandMark brand={card.engine} size={14} inline />{card.label}</span>
       <StatusBadge status={card.verdict.state} tone={VERDICT_TONE[card.verdict.state]}>
         {card.verdict.headline}
       </StatusBadge>
@@ -138,14 +142,14 @@ export function AccountCard({
       {card.binding ? (
         <>
           <span className={styles.bindingLabel}>{historical ? 'Last reported window' : 'Binding constraint'}</span>
-          <WindowMeter view={card.binding} ariaPrefix={card.label} prominent historical={historical} />
+          <WindowMeter view={card.binding} ariaPrefix={card.label} prominent historical={historical} nowMs={nowMs} />
         </>
       ) : null}
 
       {card.others.length > 0 ? (
         <div className={styles.windows}>
           {card.others.map((w) => (
-            <WindowMeter key={w.id} view={w} ariaPrefix={card.label} historical={historical} />
+            <WindowMeter key={w.id} view={w} ariaPrefix={card.label} historical={historical} nowMs={nowMs} />
           ))}
         </div>
       ) : null}

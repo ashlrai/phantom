@@ -25,7 +25,7 @@ async function request(api: Api, options: {
   let wire: unknown;
   const res = {
     headersSent: false,
-    writeHead(code: number) { status = code; this.headersSent = true; },
+    writeHead(this: { headersSent: boolean }, code: number) { status = code; this.headersSent = true; },
     end(text: string) { wire = JSON.parse(text); },
   } as unknown as ServerResponse;
   const handled = await api({ token: TOKEN, allowDispatch: options.allowDispatch ?? false } as VerseApiContext, req, res, INBOX, method);
@@ -53,7 +53,7 @@ describe('fleet inbox bounded source window', () => {
       handled: true, status: 200, wire: { sourceState: 'healthy', source: 'Telegram', limit: 1, dropped: 0,
         entries: [{ source: 'Telegram', text: 'fake older telegram' }] },
     });
-    expect(readInbox).toHaveBeenCalledWith(200);
+    expect(readInbox).toHaveBeenCalledWith(Number.MAX_SAFE_INTEGER);
   });
 
   it('uses the default result limit after filtering and preserves append order for timestamp ties', async () => {
@@ -65,13 +65,22 @@ describe('fleet inbox bounded source window', () => {
     const wire = result.wire as { entries: Array<{ text: string; at: string }> };
     expect(wire.entries.map(entry => entry.text)).toEqual(Array.from({ length: 50 }, (_, i) => `fake telegram ${i + 5}`));
     expect(new Set(wire.entries.map(entry => entry.at)).size).toBe(1);
-    expect(readInbox).toHaveBeenCalledWith(200);
+    expect(readInbox).toHaveBeenCalledWith(Number.MAX_SAFE_INTEGER);
   });
 
-  it('does not search beyond the 200-entry tail', async () => {
-    await seed([['Telegram', 'fake outside window'], ...Array.from({ length: 200 }, (_, i): [string, string] => ['Phantom desktop', `fake desktop ${i}`])]);
+  it('searches the whole bounded window before the result limit and reports the filtered coverage', async () => {
+    await seed([['Telegram', 'fake older telegram'], ...Array.from({ length: 200 }, (_, i): [string, string] => ['Phantom desktop', `fake desktop ${i}`])]);
     const { api } = harness();
-    expect(await request(api, { search: '?source=Telegram&limit=1' })).toMatchObject({ status: 200, wire: { sourceState: 'healthy', entries: [] } });
+    // A reader-side page cap would hide the older Telegram match; the read
+    // filters the whole observed window now, so it is found — and a filtered
+    // set larger than the page reports matched/omitted instead of silently
+    // slicing it.
+    expect(await request(api, { search: '?source=Telegram&limit=1' })).toMatchObject({
+      status: 200, wire: { sourceState: 'healthy', entries: [{ source: 'Telegram', text: 'fake older telegram' }] },
+    });
+    expect(await request(api, { search: '?limit=50' })).toMatchObject({
+      status: 200, wire: { matched: 201, omitted: 151 },
+    });
   });
 
   it('retains reader state and counts invalid entries throughout the examined window', async () => {

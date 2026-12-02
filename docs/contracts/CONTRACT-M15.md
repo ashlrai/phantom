@@ -129,12 +129,62 @@ export function buildForecast(window: '7d' | '30d', cfg: AshlrConfig): CostForec
 export async function cmdModels(args: string[]): Promise<number>;
 ```
 
-- `ashlr models` (no args): list local models via `listLocalModels`, marking
+- `ashlr models` (no args): list the model registry (`listModelRegistry`, the
+  `registry` key in `--json`), then local models via `listLocalModels`, marking
   active/default. Reuse `cli/ui.ts`.
+- `ashlr models check [--json] [--diff <file>]`: `checkModels` in
+  `src/core/fleet/model-check.ts`, returning `ModelCheckReport` (`models.check.v1`,
+  `version: 1`). Read-only; exit 0 only when `ok`.
+  `checkModelsAgainstDocs(registry, docs)` in `src/core/fleet/model-verify.ts`
+  is the pure comparison with provider docs; `readDocsRecords` reads the
+  `models.docs.v1` list plus bundled targeted notices (which do not imply
+  full provider coverage), and `selectVerifiedModel(models, registry, docs?)`
+  skips a model the docs call retired or do not name.
+  If `models.json` contains `auto` and the runs directory contains
+  `bin/dispatchd.py`, the report summary warns that the Mac launcher
+  needs a Security re-pin.
+- `ashlr models radar [--json] [--from <folder>] [--fetch [--propose]]`: `runModelRadar` in
+  `src/core/fleet/model-radar.ts`, returning `ModelRadarReport` (`models.radar.v1`,
+  `version: 1`). `scanModelReleaseNotes(docs, registry)` is the pure scan
+  (`new_models`, `retired_models`, `renamed`, `unchanged_count`, `providers`) and
+  `proposeRegistryPatch(scan)` builds the `models.registry-patch.v1` proposal,
+  which nothing applies. Live findings carry `source_url` and `retrieved_on`;
+  `router_choices` and `lane_notices` join configured models to check verdicts
+  or scan mentions. `MODEL_RADAR_SOURCES` and
+  `fetchModelRadarDocs(folder, fetchPage?, onSaved?, now?)`
+  in `src/core/fleet/model-radar-fetch.ts` are the page table and the fetch
+  behind `--fetch`. Without `--propose`, exit 0 only when `ok`.
+  `--propose` requires a live fetch and uses the existing inbox to file
+  evidence and an unapplied patch as pending notes, deduplicated by candidate.
+  Notes cover every finding class: patch additions, retirements and renames
+  (each quoting its fetched page), and configured lanes whose model the
+  provider-docs check flags or release notes mention retiring. It returns
+  `proposals: { filed, existing, failed }` and exits 1 only on a run
+  or write failure. `ashlr models radar schedule [--install] [--hour <hour>]`
+  previews daily user units unless explicitly installed.
+- `ashlr models verify <id> --source <url>`: `markModelVerified`; see
+  [the router gateway guide](../ROUTER-GATEWAY.md#model-verification).
 - `ashlr models pull <name>`: EXPLICIT management. Confirm (large download),
   then `pullModel`. Honor `--yes` to skip the prompt.
 - `ashlr models start`: `startOllama` (best-effort, local installed only).
 - Returns a process exit code. Register in `src/cli/index.ts`.
+
+Resident lane auto: `readLaneModelConfig(runsDir)` reads the bounded flat
+lane model map. `executionForSeat` and the resident `TickRouteDecision`
+can include an additive `autoModel` receipt (`route.lane-auto.v1`), also
+written on the resident dispatch journal row. The receipt records lane,
+tier, matching key, concrete model (or null on hold), minimum samples,
+candidate outcomes, and chosen reason. The chooser ranks by held-merge
+rate, then uses first-pass CI and USD per held merge as tie-breakers only
+when every candidate still tied has the corresponding rate. For launch,
+`seatAllows` rechecks the selected model and
+current account billing boundary. The optional `onRecordedWorkClasses`
+callback on `readRouterOutcomes` receives the work-market class by exact
+job ID without changing the outcome report.
+Lane auto compares metrics across the remaining candidates as a group.
+First-pass CI and USD per held merge each break ties when every candidate
+still tied has a measured value. The receipt preserves null for unknown
+rates or costs.
 
 ## `src/core/run/orchestrator.ts` (EDIT — orchestrator agent)
 

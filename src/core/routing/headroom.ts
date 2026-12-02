@@ -25,9 +25,9 @@
  *  - `reservePercent` keeps that share of the LONG (weekly / billing-period)
  *    window for Mason: autonomy stops at `100 − reserve` used. A seat that
  *    reports only a short window applies the reserve to that one.
- *  - `maxSessionWindowPercent` is the ceiling on the SHORT (5-hour) window, so
- *    a live interactive session is never starved ("never touch Claude while
- *    its 5-hour window is above 70%").
+ *  - `maxSessionWindowPercent` is the ceiling on the SHORT (5-hour) window.
+ *    The balanced default is 100, so the included window can be used fully.
+ *    On-demand billing stays blocked at every reserve, including zero.
  *  - The binding window is whichever of the two leaves autonomy LESS room.
  *
  * BROWSER-SAFE and PURE: type-only imports, no clock reads (callers pass
@@ -301,7 +301,7 @@ function peak(rows: ClassedWindow[]): ClassedWindow | null {
 }
 
 /**
- * When EVERY spent window in `rows` has reset — the seat is blocked until the
+ * When EVERY blocking window in `rows` has reset — the seat is blocked until the
  * last of them does, so this is the latest reset. Null unless every row has a
  * machine-readable reset (one unknown reset makes the reopening unknown).
  */
@@ -410,7 +410,6 @@ export function assessSeat(capacity: SeatCapacity, policy: SeatBudgetPolicy, opt
   const bindingRow = bindingWindow === 'weekly' ? weeklyPeak : bindingWindow === 'session' ? sessionPeak : null;
 
   // Blockers, most fundamental first. Every one gets a plain sentence.
-  let reopensAt: string | null = null;
   const spentRows = account.filter((row) => isSpent(row.window));
   const exhausted = spentRows.length > 0;
   const unknownUsage = !hasReading || stale || nullWindow !== undefined;
@@ -431,7 +430,6 @@ export function assessSeat(capacity: SeatCapacity, policy: SeatBudgetPolicy, opt
       });
     }
     details.push(...spentDetails);
-    reopensAt = lastReset(spentRows);
   }
 
   if (!hasReading) {
@@ -453,6 +451,14 @@ export function assessSeat(capacity: SeatCapacity, policy: SeatBudgetPolicy, opt
       kind: 'unknown-usage',
       text: `The ${windowName(capacity.engine, nullWindow.window, nullWindow.cls)} carried no percentage — `
         + 'unknown usage is not headroom.',
+    });
+  }
+
+  const paidOverage = capacity.onDemandEnabled === true;
+  if (paidOverage) {
+    details.push({
+      kind: 'spend-cap',
+      text: 'On-demand billing is paid overage. A seat reserve, including zero, does not authorize it.',
     });
   }
 
@@ -487,8 +493,11 @@ export function assessSeat(capacity: SeatCapacity, policy: SeatBudgetPolicy, opt
         ...resetOf(bindingRow.window),
       });
     }
-    reopensAt = bindingRow.window.resetsAt;
   }
+
+  const blockingRows = account.filter(({ window, cls }) => isSpent(window) ||
+    (window.usedPercent !== null && window.usedPercent >= (cls === 'session' ? sessionLimit : reserveCeiling)));
+  const reopensAt = reserveCeiling === 0 ? null : lastReset(blockingRows);
 
   // Model-scoped windows are facts worth showing, never blockers.
   for (const row of classed) {
@@ -500,7 +509,7 @@ export function assessSeat(capacity: SeatCapacity, policy: SeatBudgetPolicy, opt
     }
   }
 
-  const eligible = policy.enabled && !capacity.signedOut && !exhausted && !unknownUsage && !overUsd
+  const eligible = policy.enabled && !capacity.signedOut && !exhausted && !unknownUsage && !overUsd && !paidOverage
     && room !== null && room > 0;
   if (eligible && bindingRow) {
     const name = windowName(capacity.engine, bindingRow.window, bindingRow.cls);
@@ -523,7 +532,7 @@ export function assessSeat(capacity: SeatCapacity, policy: SeatBudgetPolicy, opt
     },
     // A seat that is merely switched off, signed out, or unknown has no
     // known reopening — only a window reset is a date we can name.
-    reopensAt: !policy.enabled || capacity.signedOut || unknownUsage || overUsd ? null : reopensAt,
+    reopensAt: !policy.enabled || capacity.signedOut || unknownUsage || overUsd || paidOverage ? null : reopensAt,
     exhausted,
     unknownUsage,
     spentReasons: reasonSentences(spentDetails),

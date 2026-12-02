@@ -110,6 +110,7 @@ trailing context tag such as `[1m]` is ignored.
 | Claude Fable 5.1 | same | `claude-fable-5-1`, `fable-5-1` |
 | Claude Fable 5 | same | `claude-fable-5`, `fable-5` |
 | Claude Sonnet 5 | same | `claude-sonnet-5`, `sonnet-5` |
+| GPT-6.2 Astra / Sol | `codex`, `openai` | Exact `gpt-6.2-astra`, `gpt-6.2-sol`; older model-specific grants do not imply these versions |
 | GPT-6 Astra / Sol / Luna | `codex`, `openai`, `devin-cli` | `gpt-6-astra`, `gpt-6-sol`, `gpt-6-luna`, each also with `-minimal`, `-low`, `-medium`, `-high`, `-xhigh` or `-max` |
 | Grok 4.7 | `grok-cli` | `grok-4.7`, `grok-4.7-build-fast` |
 | Grok 4.6 | `grok-cli` | `grok-4.6`, `grok-4.6-build` |
@@ -188,7 +189,7 @@ The limits that remain are:
   not skip rollout stages or grant class C authority.
 - **Change volume.** Explicit edits can sign larger file, line and daily merge limits, or **No volume cap**, using `merge.volumePolicy: "operator-signed"`. The protocol accepts positive safe integers for files and lines, and nonnegative safe integers for daily merges; No volume cap is represented by `Number.MAX_SAFE_INTEGER`. Config may still tighten the signed limits. Existing grants without the marker retain 10 files / 300 lines / 24 merges per repo per day, and the legacy local 4 / 150 / 4 limits. Plain renewal or reapproval keeps their effective scope.
 - **Risk.** Medium is the highest mergeable risk. Local-authored work and local-enforcement repositories stay at low risk. Larger volume does not bypass CI, account isolation, spending limits, protected paths, Stop or revocation.
-- **Signing an edit.** The scope editor shows the selected change before Touch ID. CLI edits use `ashlr authority re-approve --max-files N|none --max-lines N|none --repo-max-merges-per-day owner/name=N|none`; use only flags for the limits you intend to change. The new marker requires an upgraded root-owned custody helper. Review and install that helper before signing; an older helper refuses the new contract.
+- **Signing an edit.** The scope editor shows the selected change before Touch ID. CLI edits use `ashlr authority re-approve --max-files N|none --max-lines N|none --repo-max-merges-per-day owner/name=N|none --reserve-floor N --session-window N|none`; use only flags for the limits you intend to change. A reserve of 0 uses included allowance and does not authorize paid overage. Session window 100 uses the included window. The new marker requires an upgraded root-owned custody helper. Review and install that helper before signing; an older helper refuses the new contract.
 - **Standalone inbox automerge.** Its explicitly configured file/line limits can now exceed the former 10/300 preset. This path uses its existing manager and verification contract; it does not acquire resident fleet authority. Previously refused larger standalone configurations can become valid after this release. Defaults remain disabled and conservative. Resident work always applies the signed effective policy described above.
 - **Claude as a producer.** The default grant gives the Claude seat judge and
   leader roles only, keeping it in reserve for you. Opus and Fable produce
@@ -372,10 +373,11 @@ installed plist has drifted from config.
    judge call with a real token. Verify both in the Phase 1 shadow.
 5. **Ad-hoc signing ties the Keychain access list to one exact build.** Every
    changed helper build can require renewed trust for an existing credential.
-   Helper 1.2.0 provides `/usr/local/libexec/ashlr-custody reauthorize github-app`
+   Helper 1.3.0 provides `/usr/local/libexec/ashlr-custody reauthorize github-app`
    and, separately if needed, `reauthorize claude-token`. Run one yourself in
-   your login Terminal, without sudo or an agent. Touch ID/login-password
-   presence is followed by the OS's own Keychain access-change authorization.
+   your login Terminal, without sudo or an agent. It renews both the decrypt
+   app trust and the partition list, then asks once for the login Keychain
+   password after the existing Touch ID presence step.
    The command requires the root-owned, signed installed helper and exactly
    one existing legacy item. It changes only a supported single-helper
    decryption ACL, preserving the credential, label, other attributes and

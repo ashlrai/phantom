@@ -1,0 +1,35 @@
+##[group]Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+with:
+  persist-credentials: false
+##[endgroup]
+##[group]Run actions/setup-python@83679a892e2d95755f2dac6acb0bfd1e9ac5d548
+with:
+  python-version: '3.12'
+##[endgroup]
+##[group]Run actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+with:
+  node-version: '22.22.3'
+##[endgroup]
+##[group]Run npm ci --ignore-scripts --no-audit --no-fund
+npm ci --ignore-scripts --no-audit --no-fund
+shell: /usr/bin/bash -e {0}
+##[endgroup]
+added 418 packages in 9s
+##[group]Run python3 -B -m unittest discover -v
+python3 -B -m unittest discover -v
+shell: /bin/bash -e {0}
+working-directory: contrib/mac/tests
+##[endgroup]
+test_reservation (test_pool_bridge_reservation.PoolBridgeReservationTests) ... ok
+test_supervise (test_pool_bridge_reservation.PoolBridgeReservationTests) ... ok
+
+----------------------------------------------------------------------
+Ran 2 tests in 0.041s
+
+OK
+##[group]Run /bin/bash contrib/mac/host-integration/verify-pool-bridge.sh
+/bin/bash contrib/mac/host-integration/verify-pool-bridge.sh
+shell: /bin/bash -e {0}
+##[endgroup]
+{"schema":"mac-pool-bridge-verify.v1","mode":"macos","ok":false,"profileSha256s":{"zai":"9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08","agent":"60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752"},"checks":{"zaiInside":true,"zaiOutsideBlocked":true,"agentInside":false,"agentOutsideBlocked":false,"groupCancelled":true}}
+##[error]Process completed with exit code 1.

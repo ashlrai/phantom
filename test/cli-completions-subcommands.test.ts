@@ -53,11 +53,15 @@ afterEach(() => {
 describe('completions offer every dispatched verb', () => {
   const expected: Record<string, string[]> = {
     app: ['update', 'status', 'steer', '--text', 'restart', '--json'],
+    desktop: ['install', '--upgrade', '--rollback', '--require-app', '--to', '--apply'],
     mirror: ['release'],
     devin: ['seat'],
     inbox: ['submit'],
     authority: ['resident'],
     daemon: ['pause', 'resume', 'doctor'],
+    fleet: ['bus-hops', 'stray-slots', 'stray-stop', 'stranded', 'kept-worktrees', 'pace', 'lane-truth', 'queue-parked', 'guardian-compact', 'guardian-retry', 'main-repair-time', 'intent-sweep', 'guidance'],
+    graph: ['node', 'neighbors', 'export', 'cycles', 'path'],
+    nodes: ['offload', '--discover'],
     universe: [
       'controller', 'console', 'resources', 'firm', 'preparation-measurement',
       'preparation-measurement-capture', 'preparation-measurement-compare',
@@ -66,6 +70,10 @@ describe('completions offer every dispatched verb', () => {
     mcp: ['ecosystem', 'run'],
     models: ['list'],
     notify: ['session'],
+    org: ['show', 'join', 'plan', 'init'],
+    team: ['list', 'add', 'show', 'view', 'join', 'invite', 'remove', 'role', 'link', 'approve', 'deny', 'claim', 'release', 'say'],
+    onboard: ['--ecosystem', '--rollback', '--yes', '--json', '--locus-firm'],
+    map: ['edges', 'replay'],
   };
 
   it.each(Object.entries(expected))('bash completes `phm %s` verbs', async (cmd, verbs) => {
@@ -78,6 +86,7 @@ describe('completions offer every dispatched verb', () => {
     expect(text).toMatch(/mirror\) _values 'subcommand' [^;]*'release'/);
     expect(text).toMatch(/devin\) _values 'subcommand' [^;]*'seat'/);
     expect(text).toMatch(/inbox\) _values 'subcommand' [^;]*'submit'/);
+    expect(text).toMatch(/fleet\) _values 'subcommand' [^;]*'bus-hops'/);
   });
 
   it.each([

@@ -3,9 +3,25 @@
 //
 //   node scripts/merge-queue-loop.mjs cycle [--dry-run] [--queue PATH]
 //        [--hold-file PATH] [--state-file PATH] [--via-locus]
+//        [--events PATH] [--no-events]
 //     One enqueue/rebase/conflict pass over the seven approved repos
 //     (src/core/drive/merge-queue-loop.ts). `gh` must already be authorized;
 //     --via-locus runs it as `locus exec -- gh`. Prints the JSON summary.
+//     Each real cycle also appends the merge-queue state transitions it
+//     sampled to the merge-events ledger (default
+//     ~/.ashlr-runs/metrics/merge-events.jsonl, the file `phm fleet
+//     merge-latency` and the router's merge_queue outcome join read);
+//     --events picks another path, --no-events disables recording, and a
+//     dry run never writes.
+//     A cycle with event recording also runs the bounded merge-retry sweep
+//     (mergeRetrySweep below): the same `phm fleet merge-retry` pass, so a
+//     transient queue-attributed auto-merge drop is re-armed on the
+//     pipeline's own cadence instead of waiting for an operator. The
+//     command's own bounds apply (<=3 requests per run, <=3 retries per PR
+//     ever, live head/hold/conflict re-checks); a dry run previews without
+//     --apply, --no-events skips the sweep because the ledger dedupe is
+//     what makes the retry bound honest, and a sweep failure reports
+//     mergeRetry.ok=false without failing the cycle.
 //
 //   node scripts/merge-queue-loop.mjs metrics --repo OWNER/NAME=CLONE_DIR ...
 //        [--ref REF] [--day YYYY-MM-DD] [--out PATH]
@@ -25,7 +41,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const USAGE = [
-  'node scripts/merge-queue-loop.mjs cycle [--dry-run] [--queue PATH] [--hold-file PATH] [--state-file PATH] [--via-locus]',
+  'node scripts/merge-queue-loop.mjs cycle [--dry-run] [--queue PATH] [--hold-file PATH] [--state-file PATH] [--via-locus] [--events PATH] [--no-events]',
   'node scripts/merge-queue-loop.mjs metrics --repo OWNER/NAME=CLONE_DIR ... [--ref REF] [--day YYYY-MM-DD] [--out PATH]',
 ].join('\n');
 const RUNS = join(homedir(), '.ashlr-runs');
@@ -48,9 +64,15 @@ const SNAPSHOT_QUERY = `query($name: String!, $cursor: String) {
     }
   }
 }`;
-const ENQUEUE = `mutation($id: ID!, $oid: GitObjectID!) {
-  enqueuePullRequest(input: { pullRequestId: $id, expectedHeadOid: $oid }) { mergeQueueEntry { id } }
-}`;
+export const enqueueMergeQueuePr = (gh, repo, pr) => gh([
+  'pr', 'merge', String(pr.number), '--repo', repo, '--auto', '--match-head-commit', pr.headSha,
+]);
+export const dequeueMergeQueuePr = (gh, _repo, pr) => {
+  const payload = gh(['api', 'graphql', '-H', 'GraphQL-Features: merge_queue',
+    '-f', 'query=mutation($id: ID!) { dequeuePullRequest(input: { id: $id }) { clientMutationId } }',
+    '-f', `id=${pr.id}`]);
+  if (payload?.errors || !payload?.data?.dequeuePullRequest) throw new Error('dequeue refused');
+};
 // MERGE method only: a base merge commit on top of the head, never a rewrite.
 const UPDATE = `mutation($id: ID!, $oid: GitObjectID!) {
   updatePullRequestBranch(input: { pullRequestId: $id, expectedHeadOid: $oid, updateMethod: MERGE }) { pullRequest { number } }
@@ -118,11 +140,12 @@ function makeGh(viaLocus) {
   return (args) => {
     const [cmd, argv] = viaLocus ? ['locus', ['exec', '--', 'gh', ...args]] : ['gh', args];
     try {
-      return JSON.parse(execFileSync(cmd, argv, {
+      const output = execFileSync(cmd, argv, {
         encoding: 'utf8', timeout: GH_TIMEOUT_MS, maxBuffer: 32 * 1024 * 1024,
         stdio: ['ignore', 'pipe', 'ignore'],
         env: { ...process.env, GH_PROMPT_DISABLED: '1', GH_PAGER: 'cat', NO_COLOR: '1' },
-      }));
+      });
+      return args[0] === 'api' ? JSON.parse(output) : undefined;
     } catch {
       // Provider text may carry credentials; callers see a constant error only.
       throw new Error('gh failed');
@@ -130,10 +153,91 @@ function makeGh(viaLocus) {
   };
 }
 
+/**
+ * CloudGh-shaped adapter for the merge-retry sweep's REST calls (`gh pr
+ * list|view|merge`): same binary, timeout and prompt-free env as makeGh, but
+ * resolves {ok, stdout, stderr} instead of a parsed graphql payload, and a
+ * failed call resolves ok:false rather than throwing — merge-retry records
+ * its own retry_failed event for a refused submission. --via-locus wraps it
+ * identically. Provider stderr is never surfaced.
+ */
+function makeGhRest(viaLocus) {
+  return async (args) => {
+    const [cmd, argv] = viaLocus ? ['locus', ['exec', '--', 'gh', ...args]] : ['gh', args];
+    try {
+      const stdout = execFileSync(cmd, argv, {
+        encoding: 'utf8', timeout: GH_TIMEOUT_MS, maxBuffer: 32 * 1024 * 1024,
+        stdio: ['ignore', 'pipe', 'ignore'],
+        env: { ...process.env, GH_PROMPT_DISABLED: '1', GH_PAGER: 'cat', NO_COLOR: '1' },
+      });
+      return { ok: true, stdout, stderr: '' };
+    } catch (error) {
+      return { ok: false, stdout: typeof error?.stdout === 'string' ? error.stdout : '', stderr: '' };
+    }
+  };
+}
+
+/**
+ * One bounded merge-retry sweep over the merge-events ledger: invokes the
+ * same `phm fleet merge-retry` command the CLI exposes, so dropped
+ * auto-merges attributed to a transient queue failure are re-armed through
+ * ordinary head-pinned auto-merge on the pipeline's cadence — the merge
+ * queue's own enqueue path only re-arms PRs it classifies 'enqueue', while
+ * a queue-dropped PR can sit 'blocked' until a person runs the command.
+ * The command keeps every bound: at most MAX_REQUESTS_PER_RUN merge
+ * requests per sweep, MAX_QUEUE_RETRIES distinct retries per PR ever,
+ * live re-reads of state/holds/mergeability and the predicted-conflict
+ * skip; required checks, reviews and the merge queue stay enforced.
+ *
+ * `apply` false previews the plan without --apply (the command then makes
+ * no gh calls and records nothing). The sweep always targets `eventsPath`
+ * — the same ledger the cycle records to — because retry_requested /
+ * retry_failed rows are the dedupe that makes the per-PR bound honest; a
+ * cycle run with --no-events must not sweep at all (the caller skips it).
+ * Never throws: an unreadable ledger, a missing dist build or a failed
+ * invocation reports {ok:false, known:false} and the cycle continues.
+ * `run` is injectable for tests: (args, deps) => exit code, with the JSON
+ * report delivered through deps.output.
+ */
+export async function mergeRetrySweep({ gh, eventsPath, apply = true, now, run } = {}) {
+  const failed = { ok: false, known: false, dryRun: apply !== true, queue_wait: null, actions: {} };
+  if (typeof eventsPath !== 'string' || eventsPath === '') return failed;
+  const invoke = run ?? (async (args, deps) => {
+    const { cmdFleetMergeRetry } = await import('../dist/cli/fleet-merge-retry.js');
+    return cmdFleetMergeRetry(args, deps);
+  });
+  const args = ['--events', eventsPath, '--json', ...(apply === true ? ['--apply'] : [])];
+  let text = '';
+  try {
+    const code = await invoke(args, {
+      ...(gh === undefined ? {} : { gh }),
+      ...(now === undefined ? {} : { now }),
+      output: (chunk) => { text += chunk; },
+    });
+    const report = JSON.parse(text);
+    if (!report || typeof report !== 'object' || Array.isArray(report)) return failed;
+    const actions = {};
+    for (const row of Array.isArray(report.rows) ? report.rows : []) {
+      const action = typeof row?.action === 'string' && row.action ? row.action : 'unknown';
+      actions[action] = (actions[action] ?? 0) + 1;
+    }
+    return {
+      ok: code === 0 && report.ok === true,
+      known: report.known === true,
+      dryRun: report.dryRun === true,
+      queue_wait: report.queue_wait && typeof report.queue_wait === 'object' && !Array.isArray(report.queue_wait)
+        ? report.queue_wait : null,
+      actions,
+    };
+  } catch {
+    return failed;
+  }
+}
+
 const CHECKS = new Set(['SUCCESS', 'PENDING', 'EXPECTED', 'FAILURE', 'ERROR']);
 const MERGEABLE = new Set(['MERGEABLE', 'CONFLICTING']);
 
-function readSnapshot(gh, repo) {
+export function readSnapshot(gh, repo, claims = []) {
   const name = repo.split('/')[1];
   const prs = [];
   let cursor = null;
@@ -165,6 +269,7 @@ function readSnapshot(gh, repo) {
         reviewDecision: typeof node.reviewDecision === 'string' ? node.reviewDecision : null,
         inMergeQueue: node.isInMergeQueue === true,
         autoMerge: Boolean(node.autoMergeRequest),
+        activeOwner: claims.some(c => c.live && [`pr:${repo}#${node.number}`, `repo:${repo}`].includes(c.key.toLowerCase())),
         files,
         filesTruncated: Number(node.files?.totalCount ?? 0) > files.length,
       });
@@ -182,19 +287,28 @@ function readSnapshot(gh, repo) {
 
 async function cycle(args) {
   const flags = parseFlags(args, {
-    '--dry-run': 'bool', '--via-locus': 'bool', '--queue': 'value', '--hold-file': 'value', '--state-file': 'value',
+    '--dry-run': 'bool', '--via-locus': 'bool', '--no-events': 'bool',
+    '--queue': 'value', '--hold-file': 'value', '--state-file': 'value', '--events': 'value',
   });
   const queue = resolve(flags['--queue'] ?? join(RUNS, 'queue', 'router-queue.md'));
   const holdFile = resolve(flags['--hold-file'] ?? join(RUNS, 'queue', 'hold-list.txt'));
   const stateFile = resolve(flags['--state-file'] ?? `${queue}.mergeq-state.json`);
+  const eventsPath = flags['--no-events'] === true ? null
+    : resolve(flags['--events'] ?? join(RUNS, 'metrics', 'merge-events.jsonl'));
   const { runMergeQueueCycle, normalizeMergeQueueState } = await import('../dist/core/drive/merge-queue-loop.js');
+  const { claimBoard } = await import('../dist/core/agents/claim-store.js');
   const gh = makeGh(flags['--via-locus'] === true);
   const run = (query, pr) => gh(['api', 'graphql', '-H', 'GraphQL-Features: merge_queue',
     '-f', `query=${query}`, '-f', `id=${pr.id}`, '-f', `oid=${pr.headSha}`]);
   const ensureOk = (payload) => { if (payload?.errors) throw new Error('refused'); };
   const summary = runMergeQueueCycle({
-    readSnapshot: (repo) => readSnapshot(gh, repo),
-    enqueue: (_repo, pr) => ensureOk(run(ENQUEUE, pr)),
+    readSnapshot: (repo) => {
+      const owners = claimBoard();
+      if (owners.source === 'unavailable') throw new Error('owners unavailable');
+      return readSnapshot(gh, repo, owners.claims);
+    },
+    enqueue: (repo, pr) => enqueueMergeQueuePr(gh, repo, pr),
+    dequeue: (repo, pr) => dequeueMergeQueuePr(gh, repo, pr),
     updateBranch: (_repo, pr) => ensureOk(run(UPDATE, pr)),
     readQueueIds: () => readQueueIds(queue),
     appendQueueLine: (line) => {
@@ -205,9 +319,27 @@ async function cycle(args) {
     loadState: () => (existsSync(stateFile)
       ? normalizeMergeQueueState(JSON.parse(readFileSync(stateFile, 'utf8'))) : undefined),
     saveState: (state) => atomicWrite(stateFile, `${JSON.stringify(state)}\n`),
+    ...(eventsPath === null ? {} : {
+      recordEvents: (events) => {
+        mkdirSync(dirname(eventsPath), { recursive: true, mode: 0o700 });
+        appendFileSync(eventsPath, events.map((event) => `${JSON.stringify(event)}\n`).join(''), { mode: 0o600 });
+      },
+    }),
     log: (line) => console.error(line),
     now: () => Date.now(),
   }, { dryRun: flags['--dry-run'] === true });
+  // The cycle flushed this pass's sampled transitions before returning, so
+  // the sweep reads a ledger that already knows them. --no-events skips the
+  // sweep: without the ledger the retry bound cannot dedupe honestly.
+  if (eventsPath !== null) {
+    const retry = await mergeRetrySweep({
+      gh: makeGhRest(flags['--via-locus'] === true),
+      eventsPath,
+      apply: flags['--dry-run'] !== true,
+    });
+    summary.mergeRetry = retry;
+    console.error(`MERGEQ_RETRY ok=${retry.ok ? 1 : 0} known=${retry.known ? 1 : 0} dryRun=${retry.dryRun ? 1 : 0}`);
+  }
   console.log(JSON.stringify(summary));
   return summary.repoErrors > 0 || summary.failed > 0 ? 1 : 0;
 }

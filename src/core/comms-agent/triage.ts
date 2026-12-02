@@ -5,7 +5,8 @@
 import { scrubSecrets } from '../util/scrub.js';
 import { isCommsTransport, type CommsTransport } from './policy.js';
 
-export type MailClass = 'owner' | 'person' | 'bulk' | 'bot' | 'unknown';
+export const MAIL_CLASSES = ['owner', 'person', 'bulk', 'bot', 'unknown'] as const;
+export type MailClass = (typeof MAIL_CLASSES)[number];
 
 export interface InboxMessage {
   id: string;
@@ -14,6 +15,12 @@ export interface InboxMessage {
   subject: string;
   body: string;
   labels?: readonly string[];
+  /** The feeder's optional arrival-time claim — an ISO-8601 or otherwise
+   * date-parseable stamp when one was dropped with the message. It is
+   * untrusted metadata like `from`: a value that does not parse as a date
+   * is no timestamp at all, so time-window reads treat it as unknown and
+   * the stored row keeps whatever the feeder wrote either way. */
+  receivedAt?: string;
 }
 
 export interface ReplyDraft {
@@ -56,6 +63,18 @@ export function summarizeMessage(message: InboxMessage, mailClass: MailClass): s
   return scrubSecrets(text) === text ? text : `${mailClass}: [redacted]`;
 }
 
+/**
+ * The deliverable reply stub names the subject being answered — scrubbed
+ * like every summary — and never the internal mail class. That label is
+ * triage metadata for the owner-facing `summaries` record; it must not
+ * reach a recipient through `draft.body`, which becomes the sent text.
+ */
+function replyStub(message: InboxMessage): string {
+  const subject = message.subject.replace(/\s+/g, ' ').trim().slice(0, 160);
+  if (subject === '') return 'Draft reply.';
+  return `Draft reply.\n\n${scrubSecrets(subject) === subject ? subject : '[redacted]'}`;
+}
+
 export function triageInbox(messages: readonly InboxMessage[], ownerIds: readonly string[]): TriageResult {
   const kept: InboxMessage[] = [];
   const archived: InboxMessage[] = [];
@@ -78,7 +97,7 @@ export function triageInbox(messages: readonly InboxMessage[], ownerIds: readonl
           transport: message.transport,
           recipient: message.from.trim(),
           subject: `Re: ${message.subject}`.replace(/\s+/g, ' ').trim().slice(0, 300),
-          body: `Draft reply.\n\n${summary}`,
+          body: replyStub(message),
         });
         break;
       case 'unknown':
@@ -103,7 +122,9 @@ function bounded(value: unknown, max: number): value is string {
 
 export interface ParsedInbox {
   messages: InboxMessage[];
-  /** Original rows, including fields triage does not use. */
+  /** Original rows, including fields triage does not use; `id` carries the
+   * same canonical trimmed form `messages` reports, so a stored row and its
+   * message can never disagree about identity. */
   rows: Record<string, unknown>[];
 }
 
@@ -121,6 +142,12 @@ export function parseInboxDocument(value: unknown): ParsedInbox | null {
       if (!Array.isArray(row.labels) || row.labels.length > 16 || row.labels.some(label => !bounded(label, 64))) return null;
       labels = row.labels;
     }
+    // `receivedAt` is an optional read hint, not load-bearing mail data like
+    // labels: a value that is not a bounded string degrades to absent —
+    // unknown stays unknown — rather than refusing the whole document over
+    // a stamp no triage decision consults. The stored row keeps the raw
+    // field regardless, so nothing the feeder wrote is lost.
+    const receivedAt = row.receivedAt !== undefined && bounded(row.receivedAt, 64) ? row.receivedAt : undefined;
     messages.push({
       id: row.id.trim(),
       transport: row.transport,
@@ -128,8 +155,9 @@ export function parseInboxDocument(value: unknown): ParsedInbox | null {
       subject: row.subject,
       body: row.body,
       ...(labels ? { labels } : {}),
+      ...(receivedAt !== undefined ? { receivedAt } : {}),
     });
-    rows.push({ ...row });
+    rows.push({ ...row, id: row.id.trim() });
   }
   return { messages, rows };
 }

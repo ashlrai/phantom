@@ -70,20 +70,21 @@ export async function readJobRows(runsDir: string, io: JobLogIo = { open }): Pro
 export interface ReaderOptions {
   runsDir: string;
   /** Explicit personal-pool Codex HOME. Absent means codex-personal has no sanctioned reader (never ~/.codex). */
-  codexHome?: string;
+  codexPersonalHome?: string;
   nowMs: () => number;
   /** Loopback oMLX models URL. Fixed host; nothing else is ever fetched. */
   omlxUrl?: string;
   fetchImpl?: typeof fetch;
 }
 
-export function defaultReaders(o: ReaderOptions): Partial<Record<SelfLane, SanctionedReader>> {
+function defaultReaders(o: ReaderOptions): Partial<Record<SelfLane, SanctionedReader>> {
   const readers: Partial<Record<SelfLane, SanctionedReader>> = {
     // Claude: Phantom's own parsed `/usage` reading, else its sanitized stream-json rate_limit_event store.
     claude: async () => {
       const now = o.nowMs();
       const weekly = usableClaudeWeekly(await readClaudeQuotaReading(o.runsDir), now);
-      if (weekly) return { pctUsed: weekly.weekly.usedPct, resetAt: weekly.weekly.resetAt, source: 'claude-usage-reading' };
+      if (weekly) return { pctUsed: weekly.weekly.usedPct, resetAt: weekly.weekly.resetAt, source: 'claude-usage-reading',
+        ...(weekly.accountId ? { account_id: weekly.accountId } : {}) };
       const ev = parseClaudeUsage(readLatestClaudeRateLimitEvent({ nowMs: now }), now);
       return ev.pctUsed === null ? null : { pctUsed: ev.pctUsed, resetAt: ev.resetAt, source: 'claude-rate-limit-event' };
     },
@@ -115,11 +116,12 @@ export function defaultReaders(o: ReaderOptions): Partial<Record<SelfLane, Sanct
       return n > 0 ? { pctUsed: null, resetAt: null, creditsRemaining: n, source: 'omlx-loopback-models' } : null;
     },
   };
-  if (o.codexHome) {
-    const home = o.codexHome;
+  if (o.codexPersonalHome) {
+    const home = o.codexPersonalHome;
     readers['codex-personal'] = async () => {
-      const r = await readCodexUsage({ home });
-      return r.pctUsed === null ? null : { pctUsed: r.pctUsed, resetAt: r.resetAt, source: 'codex-app-server-rate-limits' };
+      const r = await readCodexUsage({ personalHome: home });
+      const weekly = r.windows?.weekly;
+      return weekly ? { ...weekly, source: 'codex-app-server-rate-limits-weekly' } : null;
     };
   }
   return readers;

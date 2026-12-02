@@ -12,12 +12,16 @@
  */
 import { OWNER_CHANNELS, type OwnerChannel } from './leader-mailbox.js';
 import type { OwnerAdapterStatus } from './owner-channel.js';
+import type { LeaderReply } from '../fleet/mason-outbox.js';
+import { sendLeaderReplyToPhone, type OwnerLiveReplyReport } from './owner-live-reply.js';
+import { readOwnerLiveStatus, type PhoneChannel } from './owner-live-status.js';
 import {
   readOwnerCommsStatus,
   readOwnerThread,
   sendOwnerReply,
   type OwnerThreadMessage,
   type OwnerThreadOptions,
+  type OwnerThreadReceipts,
 } from './owner-thread.js';
 
 /** The fixed text every newly-live channel carries once. */
@@ -31,15 +35,24 @@ export interface OwnerLiveNoticePlan {
   idempotencyKey: string;
 }
 
+function deliveryHistory(messages: readonly OwnerThreadMessage[], receipts: OwnerThreadReceipts, channel: OwnerChannel): 'delivered' | 'unknown' | 'failed' | 'none' {
+  const candidates = messages.filter(message => message.direction === 'outbound' &&
+    (message.fanout?.includes(channel) || receipts[message.id]?.[channel] !== undefined));
+  if (candidates.some(message => receipts[message.id]?.[channel]?.state === 'delivered')) return 'delivered';
+  if (candidates.some(message => receipts[message.id]?.[channel]?.state !== 'failed')) return 'unknown';
+  return candidates.length ? 'failed' : 'none';
+}
+
 /**
  * Pure plan over the recorded thread and adapter status. A channel earns one
  * notice when its adapter is enabled, the owner has written at least once on
- * it, and no outbound has landed there yet (an existing outbound means the
- * channel already proved itself live). Desktop is never planned.
+ * it, and a receipt proves no outbound has landed there. Missing receipts
+ * are unknown, including when the caller omits the optional snapshot.
  */
 export function planOwnerLiveNotices(
   messages: readonly OwnerThreadMessage[],
   statusAdapters: readonly OwnerAdapterStatus[],
+  receipts: OwnerThreadReceipts = {},
 ): OwnerLiveNoticePlan[] {
   const plans: OwnerLiveNoticePlan[] = [];
   for (const adapter of statusAdapters) {
@@ -47,7 +60,8 @@ export function planOwnerLiveNotices(
     if (channel === 'desktop' || adapter.enabled !== true) continue;
     const inbound = messages.find(message => message.direction === 'inbound' && message.channel === channel);
     if (!inbound) continue;
-    if (messages.some(message => message.direction === 'outbound' && message.channel === channel)) continue;
+    const history = deliveryHistory(messages, receipts, channel);
+    if (history === 'delivered' || history === 'unknown') continue;
     plans.push({ channel, replyTo: inbound.idempotencyKey, idempotencyKey: `leader-live-${channel}` });
   }
   return plans;
@@ -59,6 +73,8 @@ export type OwnerLiveNoticeReason =
 export interface OwnerLiveNoticeSkip {
   channel: OwnerChannel;
   reason: OwnerLiveNoticeReason;
+  /** Plain words: why, and the one step that changes it. Ids and tokens never appear. */
+  detail?: string;
 }
 
 export interface OwnerLiveNoticeReport {
@@ -67,12 +83,14 @@ export interface OwnerLiveNoticeReport {
   halted: boolean;
   /** Channels the planner selected this run (sent only under apply). */
   planned: OwnerChannel[];
-  /** Planned channels whose sendOwnerReply returned sent, duplicate or partial. */
+  /** Planned channels whose own delivery was sent or duplicate. */
   sent: OwnerChannel[];
   /** Planned channels whose sendOwnerReply refused, halted or went unavailable. */
   failed: OwnerLiveNoticeSkip[];
   /** Channels never planned, with why. Carries no owner message text. */
   skipped: OwnerLiveNoticeSkip[];
+  /** The hourly newest-leader-reply send; absent when the caller passed no replies. */
+  reply?: OwnerLiveReplyReport;
 }
 
 /**
@@ -82,11 +100,12 @@ export interface OwnerLiveNoticeReport {
  */
 export async function sendOwnerLiveNotices(
   options: OwnerThreadOptions,
-  send: { apply: boolean },
+  send: { apply: boolean; replies?: readonly LeaderReply[] },
 ): Promise<OwnerLiveNoticeReport> {
   const status = readOwnerCommsStatus(options);
-  const messages = readOwnerThread(options).messages;
-  const plans = planOwnerLiveNotices(messages, status.adapters);
+  const thread = readOwnerThread(options);
+  const messages = thread.messages;
+  const plans = planOwnerLiveNotices(messages, status.adapters, thread.receipts);
   const sent: OwnerChannel[] = [];
   const failed: OwnerLiveNoticeSkip[] = [];
   if (send.apply) {
@@ -96,31 +115,39 @@ export async function sendOwnerLiveNotices(
         replyTo: plan.replyTo,
         idempotencyKey: plan.idempotencyKey,
       }, options);
-      if (result.status === 'sent' || result.status === 'duplicate' || result.status === 'partial') {
+      const delivery = result.deliveries?.find(row => row.channel === plan.channel);
+      if (delivery?.status === 'sent' || delivery?.status === 'duplicate') {
         sent.push(plan.channel);
       } else {
-        failed.push({ channel: plan.channel, reason: result.status });
+        const reason = delivery?.status ?? (result.status === 'halted' || result.status === 'unavailable' ? result.status : 'refused');
+        failed.push({ channel: plan.channel, reason, ...(delivery?.reason || result.reason ? { detail: delivery?.reason ?? result.reason } : {}) });
       }
     }
   }
   const planned = new Set(plans.map(plan => plan.channel));
   const adapters = new Map(status.adapters.map(adapter => [adapter.id, adapter]));
   const skipped: OwnerLiveNoticeSkip[] = [];
+  const live = new Map(readOwnerLiveStatus(options.settings, { halted: status.kill, paused: status.paused }).channels.map(c => [c.channel as OwnerChannel, c]));
   for (const channel of OWNER_CHANNELS) {
     if (channel === 'desktop' || planned.has(channel)) continue;
     const adapter = adapters.get(channel);
     // A comms pause disables every adapter without flagging `halted`; report
     // both holds as 'halted' so the skip reason matches the report's `halted`.
     const held = adapter?.halted === true || status.paused;
+    const why = live.get(channel as PhoneChannel);
     skipped.push({
       channel,
-      reason: adapter?.enabled !== true
+      ...(adapter?.enabled !== true && why ? { detail: why.nextStep ? `${why.reason} Next: ${why.nextStep}` : why.reason }
+        : deliveryHistory(messages, thread.receipts, channel) === 'unknown' ? { detail: 'Prior outbound delivery history is unknown; automatic notice withheld.' } : {}),
+      reason: 'unavailable' in thread ? 'unavailable' : adapter?.enabled !== true
         ? (held ? 'halted' : 'disabled')
         : messages.some(message => message.direction === 'inbound' && message.channel === channel)
-          ? 'already-replied'
+          ? (deliveryHistory(messages, thread.receipts, channel) === 'unknown' ? 'unavailable' : 'already-replied')
           : 'no-inbound',
     });
   }
+  const reply = send.replies === undefined ? undefined
+    : await sendLeaderReplyToPhone(options, { apply: send.apply, replies: send.replies, halted: status.kill, paused: status.paused });
   return {
     v: 1,
     halted: status.kill || status.paused,
@@ -128,5 +155,6 @@ export async function sendOwnerLiveNotices(
     sent,
     failed,
     skipped,
+    ...(reply ? { reply } : {}),
   };
 }

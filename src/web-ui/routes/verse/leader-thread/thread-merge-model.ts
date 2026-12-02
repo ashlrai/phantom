@@ -5,6 +5,7 @@
  * leader's own MASON-OUTBOX.md answers, so an answer sits under the words it
  * answered. Pure; the tests feed the shapes.
  */
+import { isPairingInviteEcho } from './pairing-echo.js';
 import { isFlagOnlyText, isStatusAskText } from './thread-noise-model.js';
 import { classifyOutboxText, type OutboxKind } from '../../../../core/fleet/outbox-kind.js';
 import type { FleetRunsV1 } from '../../../../core/verse/fleet-runs-types.js';
@@ -64,6 +65,7 @@ export function mergeThread(thread: readonly ThreadPostShape[], inbox: FleetRuns
   inbox.forEach((entry, index) => {
     if (isFlagOnlyText(entry.text)) { hiddenNoise++; return; }
     if (relayed.has(entry.text.trim())) return;
+    if (isPairingInviteEcho(entry.text, entry.source)) return;
     push({ at: inboxMs(entry.at, nowMs), who: 'mason', source: entry.source, text: entry.text, id: `inbox-${index}`, quiet: isStatusAskText(entry.text) ? 'status-ask' : undefined, ack: entry.source === 'system' ? null : ackFor(index) });
   });
   // The leader's file answers read like its posts: same clock parsing, and on
@@ -71,9 +73,19 @@ export function mergeThread(thread: readonly ThreadPostShape[], inbox: FleetRuns
   outbox.forEach((entry, index) => {
     push({ at: inboxMs(entry.at, nowMs), who: 'leader', source: 'outbox', text: entry.text, id: `outbox-${index}`, ack: null, kind: classifyOutboxText(entry.text) });
   });
-  const fileTexts = new Set(outbox.map(entry => `${entry.at.slice(0, 10)}:${entry.text.trim()}`));
+  // A file answer and its thread copy show once. The server's `leader-file-*`
+  // projection reads the same journals, so its text alone matches; a posted
+  // copy also needs the same UTC day (a "22:55 ET" wall time is the next UTC
+  // day, so the outbox time is compared as an instant, not a string prefix).
+  const outboxTexts = new Set(outbox.map(entry => entry.text.trim()));
+  const fileTexts = new Set(outbox.map(entry => {
+    const ms = inboxMs(entry.at, nowMs);
+    return `${Number.isFinite(ms) ? new Date(ms).toISOString().slice(0, 10) : entry.at.slice(0, 10)}:${entry.text.trim()}`;
+  }));
   for (const message of thread) {
-    if (message.from === 'leader' && fileTexts.has(`${message.at.slice(0, 10)}:${message.text.trim()}`)) continue;
+    if (message.from === 'leader' && (message.id.startsWith('leader-file-')
+      ? outboxTexts.has(message.text.trim())
+      : fileTexts.has(`${message.at.slice(0, 10)}:${message.text.trim()}`))) continue;
     // Only attribute a relayed entry when its text identifies exactly one inbox row.
     const matches = message.from === 'mason' && message.channel !== 'system'
       ? inbox.flatMap((entry, index) => entry.text.trim() === message.text.trim() ? [index] : []) : [];

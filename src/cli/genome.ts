@@ -467,6 +467,8 @@ export async function cmdLearn(args: string[]): Promise<number> {
     return 0;
   }
 
+  if (args[0] === 'propose') return (await import('./learn-propose.js')).cmdLearnPropose(args.slice(1));
+
   const parsed = parseLearnArgs(args);
 
   if (parsed.usageError) {
@@ -1286,6 +1288,7 @@ function printLearnHelp(): void {
   out('  ' + bold('Usage:'));
   out('');
   out(`    phm learn ${cyan('"<text>"')} [options]`);
+  out('    phm learn propose [--json] [--apply]   ' + dim('propose harness config experiments from 7 days of fleet outcomes (dry run by default)'));
   out('');
   out('  ' + bold('Options:'));
   out('');

@@ -1,10 +1,11 @@
 import { createHash } from 'node:crypto';
-import { readFileSync, writeFileSync } from 'node:fs';
-import { appendFile, mkdir, open } from 'node:fs/promises';
+import { lstatSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFile, mkdir, open, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { scrubSecrets } from '../util/scrub.js';
-import { INBOX_CHANNEL_LINE } from './inbox-channel-line.js';
+import { readPrivateFileTailCapped } from '../verse/preferences.js';
+import { INBOX_CHANNEL_LINE, isOwnPairEcho } from './inbox-channel-line.js';
 import type { RecentInboxEntry } from './cross-channel-dedupe.js';
 import { inboxChannelSlug } from './inbox-channel-slug.js';
 import { INBOX_ATTACH_MAX_CHARS, INBOX_ATTACH_SUMMARY_CHARS, inboxAttachmentRelPath, parseInboxAttachmentPointer, summariseForInbox, writeInboxAttachment } from './inbox-attachment.js';
@@ -32,7 +33,7 @@ export interface InboxAppendOptions {
 
 export type InboxAppendResult =
   | { ok: true; at: string; bytes: number; id: string; attachment?: string }
-  | { ok: false; reason: 'empty' | 'flag-only' | 'too-long' | 'secret-shaped' | 'write-failed' };
+  | { ok: false; reason: 'empty' | 'flag-only' | 'too-long' | 'secret-shaped' | 'write-failed' | 'inbox-permission-denied' };
 
 export const INBOX_MAX_CHARS = 6000;
 const MAX_READ_BYTES = 256 * 1024;
@@ -145,8 +146,32 @@ export function parseInbox(markdown: string, limit = 20): InboxEntry[] {
   return entries.reverse().slice(0, Math.floor(limit));
 }
 
+/** Read-only check of the existing owner inbox, including mode bits when run as root. */
+export async function inboxWriteHealth(runsDir?: string): Promise<'missing' | 'permission-denied' | null> {
+  const file = join(runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs'), 'leader', 'MASON-INBOX.md');
+  const failure = await probeInboxWrite(file);
+  return failure === 'write-failed' ? 'permission-denied' : failure;
+}
+
+async function probeInboxWrite(file: string): Promise<'missing' | 'permission-denied' | 'write-failed' | null> {
+  let handle: Awaited<ReturnType<typeof open>> | undefined;
+  try {
+    if (!(await stat(file)).isFile()) return 'write-failed';
+    // r+ does not create a missing file or write any content.
+    handle = await open(file, 'r+');
+    const info = await handle.stat();
+    if (!info.isFile()) return 'write-failed';
+    return (info.mode & 0o200) !== 0 ? null : 'permission-denied';
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === 'ENOENT') return 'missing';
+    return code === 'EACCES' || code === 'EPERM' ? 'permission-denied' : 'write-failed';
+  } finally { await handle?.close().catch(() => undefined); }
+}
+
 export async function appendInboxEntry(text: string, opts: InboxAppendOptions = {}): Promise<InboxAppendResult> {
   const clean = normaliseText(text);
+  if (!clean) return { ok: false, reason: 'empty' };
   if (isFlagOnlyInboxText(clean)) return { ok: false, reason: 'flag-only' };
   // Long messages become attachments, but only within a bound on what is stored.
   if (clean.length > INBOX_ATTACH_MAX_CHARS || text.length > INBOX_ATTACH_MAX_CHARS) return { ok: false, reason: 'too-long' };
@@ -166,10 +191,20 @@ export async function appendInboxEntry(text: string, opts: InboxAppendOptions = 
     const { entry } = formatChannelEntry(long ? summariseForInbox(clean, INBOX_ATTACH_SUMMARY_CHARS, id, text.length) : clean, source, now, clean);
     const result = { ok: true as const, at, id, bytes: Buffer.byteLength(entry, 'utf8'), ...(attachment ? { attachment } : {}) };
     if (opts.dryRun === true) return result;
+    const leaderDir = join(runsDir, 'leader');
+    const file = join(leaderDir, 'MASON-INBOX.md');
+    const failure = await probeInboxWrite(file);
+    if (failure === 'write-failed') return { ok: false, reason: failure };
+    if (failure === 'permission-denied') return { ok: false, reason: 'inbox-permission-denied' };
     // Exclusive create first: a collision fails the append rather than overwriting or pointing at foreign content.
     if (attachment) await writeInboxAttachment(runsDir, id, text);
-    await mkdir(join(runsDir, 'leader'), { recursive: true });
-    await appendFile(join(runsDir, 'leader', 'MASON-INBOX.md'), entry, { encoding: 'utf8', flag: 'a' });
+    await mkdir(leaderDir, { recursive: true });
+    try {
+      await appendFile(file, entry, { encoding: 'utf8', flag: 'a' });
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      return { ok: false, reason: code === 'EACCES' || code === 'EPERM' ? 'inbox-permission-denied' : 'write-failed' };
+    }
     // The inbox owns acceptance; the dispatch event is only observational.
     await appendFile(join(runsDir, 'dispatch-events.log'), `${eventTimestamp} INBOX new entry from ${source}\n`, { encoding: 'utf8', flag: 'a' }).catch(() => undefined);
     return result;
@@ -178,7 +213,26 @@ export async function appendInboxEntry(text: string, opts: InboxAppendOptions = 
   }
 }
 
-export async function readInboxEntries(opts: { runsDir?: string; limit?: number } = {}): Promise<{ sourceState: 'healthy' | 'missing' | 'degraded'; entries: InboxEntry[] }> {
+export interface InboxEntriesRead {
+  sourceState: 'healthy' | 'missing' | 'degraded';
+  entries: InboxEntry[];
+  /** Present (true) only when MASON-INBOX.md exceeded the bounded 256 KiB
+   * tail read and older entries were never observed — the same
+   * `tailTruncated` signal `readInboxAcks` reports for this store. Absent
+   * on a healthy read means the whole file fit the window; a missing or
+   * degraded read carries no claim — `sourceState` already reports the
+   * failure and the unseen count stays unknown rather than an invented 0. */
+  tailTruncated?: true;
+  /** Present together with `omitted` only when the `limit` slice dropped
+   * parsed rows: the entries the observed window produced before the
+   * slice — a floor while `tailTruncated`, since older entries were never
+   * parsed. Absent means the shown page is the whole observed window. */
+  matched?: number;
+  /** Parsed entries the `limit` slice left out: `matched - entries.length`. */
+  omitted?: number;
+}
+
+export async function readInboxEntries(opts: { runsDir?: string; limit?: number } = {}): Promise<InboxEntriesRead> {
   let handle: Awaited<ReturnType<typeof open>> | undefined;
   try {
     const runsDir = opts.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
@@ -198,7 +252,17 @@ export async function readInboxEntries(opts: { runsDir?: string; limit?: number 
       const firstNewline = markdown.indexOf('\n');
       markdown = firstNewline < 0 ? '' : markdown.slice(firstNewline + 1);
     }
-    return { sourceState: 'healthy', entries: parseInbox(markdown, opts.limit) };
+    // Parse the whole observed window, then apply the caller's limit the
+    // same way parseInbox does — the pre-slice count is the coverage the
+    // matched/omitted pair reports when the slice actually drops rows.
+    const parsed = parseInbox(markdown, Number.MAX_SAFE_INTEGER)
+      .filter((entry) => !(entry.channel === 'imessage' && isOwnPairEcho(entry.text)));
+    const limit = opts.limit === undefined ? 20 : opts.limit;
+    const entries = !Number.isFinite(limit) || limit <= 0 ? [] : parsed.slice(0, Math.floor(limit));
+    const omitted = parsed.length - entries.length;
+    return { sourceState: 'healthy', entries,
+      ...(offset > 0 ? { tailTruncated: true as const } : {}),
+      ...(omitted > 0 ? { matched: parsed.length, omitted } : {}) };
   } catch (error) {
     const missing = !handle && (error as NodeJS.ErrnoException).code === 'ENOENT';
     return { sourceState: missing ? 'missing' : 'degraded', entries: [] };
@@ -247,14 +311,45 @@ export function addInboxSource(entryId: string, channel: string, opts: { runsDir
   }
 }
 
-/** Channel-line entries from the last `sinceMs` before `nowMs`, with all attributed sources. senderId is left for the caller to prove. */
-export function readRecentChannelEntries(runsDir: string, nowMs: number, sinceMs: number): RecentInboxEntry[] {
-  let markdown: string;
-  try {
-    const buffer = readFileSync(join(runsDir, 'leader', 'MASON-INBOX.md'));
-    markdown = buffer.subarray(Math.max(0, buffer.length - MAX_READ_BYTES)).toString('utf8').replace(/\r\n/g, '\n');
-  } catch {
-    return [];
+/** The recent channel-line read's honest coverage — the same
+ * `sourceState`/`tailTruncated` pair `readInboxEntries` reports for this
+ * file, so a partial or unreadable window is named rather than passed off
+ * as the complete recent set. */
+export interface RecentChannelEntriesRead {
+  /** 'healthy': the bounded tail was read and parsed. 'missing': no inbox
+   * file exists — a verified-empty recent window. 'degraded': the file or
+   * a parent could not be read — `entries` is then empty but is NOT a
+   * proven empty, so callers must not treat it as "no entries". */
+  sourceState: 'healthy' | 'missing' | 'degraded';
+  entries: RecentInboxEntry[];
+  /** `true` when MASON-INBOX.md exceeded the bounded tail read — channel
+   * entries older than the window were never observed, so `entries` covers
+   * only the recent slice (a floor over the since-window), never all of
+   * it. Absent on a complete read and on missing/degraded, where
+   * `sourceState` already reports the coverage. */
+  tailTruncated?: true;
+}
+
+/** Channel-line entries from the last `sinceMs` before `nowMs`, with all attributed sources. senderId is left for the caller to prove. `untilMs`, when given, is the exclusive recorded-time ceiling — entries at or after it never list, so a caller can read one `[since, until)` window instead of everything up to now. The file is read through the same bounded tail window `readInboxEntries` uses — never the whole file — and the read reports `sourceState`/`tailTruncated`, so a merge or thread view built on it knows when its coverage is partial. */
+export function readRecentChannelEntries(runsDir: string, nowMs: number, sinceMs: number, untilMs?: number): RecentChannelEntriesRead {
+  const file = join(runsDir, 'leader', 'MASON-INBOX.md');
+  // The bounded tail helper answers null for a missing file and an
+  // unreadable one alike; lstat first so a verified-absent inbox is
+  // 'missing' while every other failure stays 'degraded' — unknown is
+  // never reported as a proven-empty window.
+  try { lstatSync(file); } catch (error) {
+    return { sourceState: (error as NodeJS.ErrnoException).code === 'ENOENT' ? 'missing' : 'degraded', entries: [] };
+  }
+  const read = readPrivateFileTailCapped(file, MAX_READ_BYTES);
+  if (read === null) return { sourceState: 'degraded', entries: [] };
+  let markdown = read.text.replace(/\r\n/g, '\n');
+  // The tail cut can land mid-line: the first retained line may be torn, so
+  // it is dropped — the same rule readInboxEntries and every JSONL tail
+  // reader applies — rather than risk a partial channel line parsing as a
+  // shorter entry than the real one.
+  if (read.truncated) {
+    const firstBreak = markdown.indexOf('\n');
+    markdown = firstBreak < 0 ? '' : markdown.slice(firstBreak + 1);
   }
   const out: RecentInboxEntry[] = [];
   let current: { entry: RecentInboxEntry; body: string[] } | undefined;
@@ -264,7 +359,7 @@ export function readRecentChannelEntries(runsDir: string, nowMs: number, sinceMs
     if (m) {
       flush();
       const receivedAt = Date.parse(m[1]!);
-      if (!Number.isFinite(receivedAt) || nowMs - receivedAt >= sinceMs) continue;
+      if (!Number.isFinite(receivedAt) || nowMs - receivedAt >= sinceMs || (untilMs !== undefined && receivedAt >= untilMs)) continue;
       const also = ALSO_TAG.exec(m[4]!);
       current = {
         entry: { id: m[3]!, text: '', receivedAt, channels: [m[2]!, ...(also?.[1]?.split(',') ?? [])] },
@@ -274,5 +369,6 @@ export function readRecentChannelEntries(runsDir: string, nowMs: number, sinceMs
     else current?.body.push(line);
   }
   flush();
-  return out;
+  return { sourceState: 'healthy', entries: out,
+    ...(read.truncated ? { tailTruncated: true as const } : {}) };
 }

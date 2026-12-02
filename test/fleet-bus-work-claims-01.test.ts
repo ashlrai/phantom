@@ -149,4 +149,45 @@ describe('fleet bus work claims through exported CLI and real stores', () => {
     expect(child('acquire', ['--owner', 'second', '--lease-ms', '1000'])).toEqual({ code: 1, status: 'completed' });
     expect(readFileSync(join(root, 'bus-inbox', 'messages.json'), 'utf8')).toBe(inbox);
   }, 60_000);
+  it('claims and settles a receipt retained past the first page window', async () => {
+    // The claim lookup once stopped after ~1100 retained rows, so on a busy
+    // bus the newest mail — the work agents actually claim — answered
+    // 'unavailable'. Seed a store deeper than that window and drive the
+    // whole lifecycle on its tail.
+    const inboxPath = join(root, 'bus-inbox', 'messages.json');
+    const filler = Array.from({ length: 1200 }, (_, i) => ({
+      cursor: i + 1, receivedAt: now,
+      envelope: { id: `fill-${i}`, from: 'fake', to: 'shared', priority: 'P3', ttl: 60_000, body: 'fill' },
+    }));
+    const target = { cursor: 1201, receivedAt: now,
+      envelope: { id: 'deep-target', from: 'fake', to: 'shared', priority: 'P1', ttl: 60_000, body: 'PRIVATE_BODY' } };
+    writeFileSync(inboxPath, JSON.stringify({ version: 2, highWater: 1201, rows: [...filler, target] }), { mode: 0o600 });
+    const claim = await command('acquire', ['--owner', 'worker', '--lease-ms', '1000'], 'deep-target');
+    expect(claim).toMatchObject({ status: 'acquired', code: 0 });
+    expect(await command('complete', ['--token', claim.token!], 'deep-target')).toMatchObject({ status: 'completed', code: 0 });
+    expect(readFileSync(state(), 'utf8')).not.toContain('PRIVATE_BODY');
+  }, 60_000);
+  it('reports the verified damaged-row count when the strict receipt read fails', async () => {
+    // One malformed retained row fails the strict findBusInboxReceipt the claim
+    // verbs gate on, while the tolerant scan still proves the store and counts
+    // the dropped row — the refusal must carry that coverage, not a bare
+    // 'unavailable' that reads like a dead well.
+    const inboxPath = join(root, 'bus-inbox', 'messages.json');
+    writeFileSync(inboxPath, JSON.stringify({ version: 2, highWater: 2, rows: [
+      { cursor: 1, receivedAt: now,
+        envelope: { id: 'message', from: 'fake', to: 'shared', priority: 'P1', ttl: 60_000, body: 'PRIVATE_BODY' } },
+      { cursor: 2, receivedAt: now, envelope: null },
+    ] }), { mode: 0o600 });
+    expect(await acquire()).toMatchObject({ status: 'unavailable', skipped: 1, code: 1 });
+    // The failed read never reached the claims journal: no row was written.
+    expect(() => readFileSync(state(), 'utf8')).toThrow();
+  }, 60_000);
+  it('leaves skipped absent when the store cannot be read at all', async () => {
+    // A corrupt snapshot fails the tolerant probe too, so coverage is unknown —
+    // the result reports 'unavailable' with no invented skipped count.
+    writeFileSync(join(root, 'bus-inbox', 'messages.json'), '{broken', { mode: 0o600 });
+    const result = await acquire();
+    expect(result).toMatchObject({ status: 'unavailable', code: 1 });
+    expect(result).not.toHaveProperty('skipped');
+  }, 60_000);
 });

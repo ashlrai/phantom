@@ -46,9 +46,9 @@ it('posts, resumes and reports contention and conflicts with separate streams', 
     expect(output()).toEqual({ status: 'retryable' });
   } finally { releaseLocalStoreLock(lock); }
   expect(await cmdCommsBus(['read', '--after', '0', '--to', 'fake-other'], options)).toBe(0);
-  expect(output()).toEqual({ status: 'ok', messages: [], nextCursor: 1 });
+  expect(output()).toEqual({ status: 'ok', messages: [], nextCursor: 1, skipped: 0 });
   expect(await cmdCommsBus(['read', '--after', '1'], options)).toBe(0);
-  expect(output()).toEqual({ status: 'ok', messages: [], nextCursor: 1 });
+  expect(output()).toEqual({ status: 'ok', messages: [], nextCursor: 1, skipped: 0 });
   expect(await cmdCommsBus(['read', '--limit', '0'], options)).toBe(2);
   expect(output()).toEqual({ status: 'invalid' });
   expect(stderr).toBe('');
@@ -77,7 +77,7 @@ it('distinguishes missing inbox evidence, stdin post, and usage errors', async (
   expect(output()).toMatchObject({ ok: true, ack: { channel: 'cli', status: 'accepted' } });
   const ack = output().ack;
   expect(ack.dedupeKey).toMatch(/^[0-9a-f]{64}$/);
-  const [entry] = readRecentChannelEntries(join(root, 'runs'), Date.now(), 60_000);
+  const [entry] = readRecentChannelEntries(join(root, 'runs'), Date.now(), 60_000).entries;
   expect(entry).toMatchObject({ text: 'Fake handoff.', channels: ['cli'] });
   const id = `cli-${createHash('sha256').update(new Date(entry!.receivedAt).toISOString() + 'Fake handoff.').digest('hex').slice(0, 16)}`;
   expect(entry!.id).toBe(id);

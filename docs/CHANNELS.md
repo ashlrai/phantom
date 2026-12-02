@@ -69,7 +69,12 @@ from the paired address stays plain language. See [operator glance](OPERATOR-GLA
 
 Sent from the desktop composer; source string is `"Phantom desktop"`
 ([`mason-inbox.ts`](../src/core/fleet/mason-inbox.ts) default source).  No
-separate verification gate — the source is the channel label.
+separate verification gate — the source is the channel label.  Each compose
+carries a client-minted `requestId` (the same grammar as the fleet inbox
+route): a resent compose — a retry after a lost response or a double submit —
+reuses the id and lands once across the network route, the bus inbox and the
+owner thread, while the same id under changed text is refused as a conflict,
+never a silent second message.
 
 ### Mobile
 
@@ -96,6 +101,52 @@ verification — the page source is the channel label.
 - **Ack timeout** — 2 000 ms per [`CHANNEL_ACK_TIMEOUT_MS`](../src/core/fleet/channel-envelope.ts);
   the transport is best-effort and never unwrites a durable receipt.
 
+## Is each channel working?
+
+`phm channels` prints one row per channel you reach the Leader on: email,
+Telegram, iMessage, mobile, the desktop app, the Phantom page, the terminal
+and Slack. Each row says `connected`, `not set up`, `failing` or
+`unknown: <reason>`, when the channel last carried a message in and out, how
+many messages arrived in the last 24 h, how many senders are verified, the
+channel's address (masked to its last four characters) and, when it is not
+connected, the one next step. Failing channels come first.
+
+```sh
+phm channels          # the table
+phm channels --json   # schema phantom.channels.v1, same as GET /api/channels
+```
+
+The desktop app's **Channels** pane (⌘K → "Open pane: Channels") draws the
+same JSON as one card per channel. A value no source can prove reads
+`unknown`, never a guessed zero; last outbound is the newest proven send —
+the channel's own reply records merged with the owner-thread delivery
+receipts `phm comms thread` joins — and stays `unknown` only where no
+receipt source exists (mobile, the Phantom page, the terminal). The
+receipt journal is a bounded tail like the inbox's: when it is larger than
+the retained window or holds a damaged row, a channel the fold does not
+name may still have a newer proven outbound the read never saw, so the row
+then carries `lastOutboundReceiptsPartial: true` in `--json` (the table
+prints a `note: delivery-receipts tail partial` line) — the shown time is
+the newest proven send, not a verified latest, and channels with no
+owner-channel receipts never carry the flag. A
+`~/.ashlr/config.json` that
+exists but cannot be read makes the facts it feeds — Telegram's setup state
+and the iMessage verified-sender count — read `unknown` as well, never a
+guessed "not set up" or 0; the iMessage count itself is the size of the
+`comms.imessageAllow`/`imessageHandle` allowlist, not just the handle. The
+24 h counts read the same bounded tail of `MASON-INBOX.md` as
+`phm comms inbox read`: when the file is larger than that tail the retained
+window may not reach back the whole day, and the row then carries
+`messages24hFloor: true` in `--json` (the table and pane mark the count
+`≥n`) — a proven floor, never a complete total passed off as fact. When the
+oldest retained entry already predates the window the count stays exact and
+the flag stays absent; Slack and iMessage count their own relay stores and
+are never floored by the inbox tail. Their bounded inbound projections can
+still omit observations of their own — a Slack journal or iMessage ack read
+that dropped rows the retained window cannot prove outside the 24 h span
+marks the row `messages24hFloor: true` the same way, while a retained
+observation that already predates the window keeps the count exact.
+
 ## Setup and status from the CLI
 
 `phm channels` is the one path: `add` writes a channel's config and nothing
@@ -112,14 +163,33 @@ phm channels status --json
 `phm comms setup-telegram` still discovers the chat id. `status` reports each
 channel's `configured`/`credential`/`paired` state plus `received`,
 `pendingOutbound`, and `lastSeenAt` — measured numbers, or `"unknown"` when a
-source cannot be read. `cli`, `desktop`, and `page` need no setup and always
-report ready; `mobile` needs the `~/.ashlr/verse-remote.json` gateway file
-([REMOTE-PHONE.md](REMOTE-PHONE.md)).
+source cannot be read. `received` counts the bounded inbox tail; when the
+inbox file is larger than that tail the report carries
+`inboxTailTruncated: true` and every `received` is a proven floor of the
+observed window (the table marks it `≥n`), while `lastSeenAt` stays exact —
+the tail always holds the newest entries. Pairing stores follow the same rule: a missing
+`queue/telegram-pair.json` or `queue/email-paired.json` is a measured
+unpaired/zero, while an unreadable or malformed record reports `"unknown"` —
+never a guessed "not paired". `cli`, `desktop`, and `page` need no setup and
+always report ready; `mobile` needs the `~/.ashlr/verse-remote.json` gateway
+file ([REMOTE-PHONE.md](REMOTE-PHONE.md)). An email drop config saved with
+`enabled:false` keeps the row `configured` but reports `ready:false` (and
+`paused` in `--json`) — the same pause `phm comms cycle` honors — so the
+overview reads `failing` with the resume step, never `connected`. The
+`imessage` row reads
+`comms.enabled`/`comms.imessageHandle` for `configured`, the
+`imessageAllow`/`imessageHandle` allowlist for `paired`, a chat.db probe for
+`ready`, and the `imessage.teammate-tasks.v1` ledger (queued + sending only)
+for `pendingOutbound` — `phm imessage doctor` is its next step when not
+ready. `phm channels add imessage` refuses: iMessage setup needs macOS Full
+Disk Access and handle detection a config write cannot grant.
 
 ## Where to watch it
 
-- **Desktop console** — the Channels pane (top-level navigation) and the Inbox pane.
-- **CLI** — `phm channels status [--json]` rolls all six kinds up;
+- **Desktop console** — the Channels pane (one card per channel), the
+  Channel activity pane (inbox traffic per channel) and the Inbox pane.
+- **CLI** — `phm channels [--json]` shows every channel's state;
+  `phm channels status [--json]` rolls the seven inbox kinds up;
   `phm comms bus read` shows every accepted bus envelope;
   `phm comms inbox read` reads the inbox file directly.
 - **API** — the `GET /api/verse/fleet/runs/inbox` route exposes the inbox in JSON.
@@ -128,23 +198,961 @@ report ready; `mobile` needs the `~/.ashlr/verse-remote.json` gateway file
 
 `phm comms status --json`, `phm comms thread --json` and `phm comms send-owner --text "<reply>" --json` are the single owner thread across desktop, Telegram, email, iMessage and Slack. Inbound messages from the configured owner land in one ordered thread. A reply goes back to that channel and to the desktop thread, and nowhere else. Adapters stay disabled until configured. Secret fields are Phantom Secrets handle names. KILL and the comms pause halt every adapter. See [Owner thread](OWNER-THREAD.md).
 
+## Send each update to the right channel
+
+`phm notify rules` shows which channel each kind of update goes to, and
+`phm notify rules set <type> <channel>` changes one. The Rules card in the
+desktop Channels pane shows and edits the same rows through
+`GET`/`POST /api/notify/rules` (`phantom.notify.rules.v1`).
+
+| Update | Default channel | When |
+| --- | --- | --- |
+| `decision` (decisions and approvals) | iMessage | Now; reply YES or NO |
+| `incident` | iMessage | Now |
+| `texts-digest` (a digest whose `source` is `texts`) | iMessage | Once a day |
+| `digest` (email and LinkedIn digests) | Email | When the digest is ready |
+| `shipped` | Email | Next digest |
+| `fyi` | Desktop app | Now |
+
+Every update is also shown in the desktop app. Rules live in
+`~/.ashlr/comms/notify-rules.json`; with no file, or one that cannot be used,
+the defaults above apply and the view says why.
+
+`phm notify route <update.json> --json` classifies one update and prints its
+delivery plan (`phantom.notify.plan.v1`). It never sends: the owner-thread
+adapters do. The update is a JSON object with optional `id`, `type`, `source`,
+`text`, `status` and `to`. A named `type` wins (`approval`, `merged` and
+`status` are older names for `decision`, `shipped` and `fyi`); without one the
+text decides. An unrecognized type is `unknown` and goes to the desktop app
+only. `status` keeps RECEIVED, ASSIGNED, RUNNING, BLOCKED or VERIFIED exactly;
+any other word is `unknown`. Every step carries the one `owner` thread id, so a
+reply on any channel lands in the same thread. A `to` outside the `[mason]` and
+`[team]` identities in `~/.ashlr/agent-network.toml` makes every step a
+`draft`, never a `send`.
+
+## Preview an update route
+
+`phm notify route approval` prints a JSON plan by default. Add `--text` for
+plain words. `--dry-run` is always on: this command never sends, queues,
+records a reply, reads credentials, or changes the shared owner thread.
+
+| Update type | Preferred channel | Fallback | When |
+| --- | --- | --- | --- |
+| `decision` | iMessage | Desktop | Now; reply YES or NO |
+| `approval` | iMessage | Desktop | Now; reply YES or NO |
+| `digest` | Email | Desktop | Now, for an already prepared digest |
+| `incident` | iMessage | Desktop | Now |
+| `merged` | Email | Desktop | Next digest |
+| `status` | Desktop | Email | Now on desktop; next digest if using email |
+
+The typed table and planner live in [`owner-channel.ts`](../src/core/comms/owner-channel.ts).
+Every plan names the existing `owner` thread. No second inbox or outbox is created.
+Availability is a supplied scenario, not a live probe: omitted channels stay
+`unknown`, including `wouldSendNow` for an immediate route with unknown health.
+Use `--unavailable imessage --available desktop` to preview an iMessage outage.
+These flags may repeat for different channels; contradictory or duplicate entries
+are refused. If both channels are unavailable, the channel is `null`, delivery is
+`blocked`, and `wouldSendNow` is false. Batched updates also report false.
+
+Decision and approval plans specify a one-word `YES` or `NO` reply and reference
+the existing `ownerAllowed` check, which accepts only the exact configured owner ID.
+The existing `acceptOwnerInbound` receiver enforces that check before recording
+messages. Availability flags never verify an identity or authorize sending.
+This preview does not wire one-word replies into approval execution or schedule
+digests. Actual adapters still enforce owner verification, KILL, pause and send policy.
+
 ## Unified inbox
 
-`phm comms inbox [--json]`
+`phm comms inbox [--source <name>] [--kind <name>] [--severity <info|warn|high>] [--priority <now|today|this-week|whenever>] [--blocking|--non-blocking] [--id <item-id>] [--job <id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--channel <name>] [--limit <1..200>] [--watch [--new-only] [--interval-ms <1000..60000>] [--max-samples <1..10000>]] [--frame <cli>] [--json]`
 ([`unified-inbox.ts`](../src/core/comms/unified-inbox.ts)) is the read-only
 roll-up of everything still pending, ranked the way Needs-you ranks: severity
 band, then priority, then expiry, then newest. It aggregates local sources
-— unresolved `NEEDS-MASON.md` items, unanswered allowlisted teammate texts,
-outbound drafts awaiting approval, and live bus `kind:"work"` envelopes with no
-live claim — plus Gmail archive-plan overages and LinkedIn messages saved as
+— unresolved `NEEDS-MASON.md` items classified by the same
+`classifyNeedsYou` verdict `phm needs-you` reports (only a hard-limit item —
+secrets, money, an outside send, destroyed data, a sign-in, or unclear
+wording — blocks Mason; an auto item is ordinary work the fleet clears with
+`phm needs-you resolve --auto`, so it lists non-blocking), needs-you answers
+whose planner-inbox
+relay is not confirmed — the same `readNeedsMasonReplyDeliveries` receipts
+`phm fleet needs` reports as `replyDeliveries`, so the two surfaces can never
+disagree; each pending receipt lists as a warn whose retry resolves the same
+id again (the recorded reply is reused, never re-asked) and each receipt that
+failed validation lists as unreadable with its delivery state unknown —
+unanswered allowlisted teammate texts, unsettled Dot/Instinct teammate
+tasks (the same `imessage.teammate-tasks.v1` ledger `phm fleet
+imessage-tasks list` serves: queued, sending, pending, replied and expired
+rows the drain still owes work on — cancelled and settled rows never list,
+a replied task's RESULT text stays under this source rather than listing
+twice, `expiresAt` is the task's real deadline while it is still the peer's
+obligation and null once replied or expired, and each item deep-links
+`phm fleet imessage-tasks dispatch --apply` and `list --job`),
+live owner-thread inbound messages no recorded outbound reply cites (the same
+awaiting-reply mark `phm comms status` counts, each item deep-linking
+`phm comms thread` and `phm comms send-owner --reply-to`), recorded owner
+replies whose channel fanout is not fully delivered — the delivery side of the
+same mark, which counts a reply answered even when every channel refused it
+(each `owner-delivery` item names the unconfirmed destinations as failed,
+pending or unknown and deep-links the resend that retries only them),
+a live iMessage owner-pairing wait — the one pairing text `phm owner pair
+imessage` or the owner-live self-tick sent to the owner's own handles still
+inside its YES window (`readOwnerPairPending`, the same
+`comms/owner-pair.json` `phm owner pair status` reads, minus the handles —
+only the sent count ever leaves the store; the first own handle answering
+YES binds and anything else binds nothing, so the wait is the owner's own
+step and lists as warn `owner-pair-waiting` with `since` the send time and
+`expiresAt` the real deadline the record keeps; an expired window is a
+closed wait, a bound owner makes any leftover record inert residue, a
+verified-absent state file is `missing` and a file that cannot be read or
+parsed `unavailable` — never an empty wait passed off as fact; deep links
+`phm owner pair status --json` and `phm owner pair imessage`, which checks
+a waiting pair first so re-running it after the YES finishes the binding;
+the pairing commands read the same file through `readPairState`, which
+reports a damaged file `unavailable` — `pair`, `unpair` and the self-tick
+refuse rather than reset an unseen pending wait or auto-invite guard, and
+`pair status` answers `unknown`),
+MASON-INBOX.md entries still owed a channel ack — the `pending` rows of
+the same bounded read `phm fleet inbox-acks` serves (the 256 KiB inbox
+tail, the `queue/inbox-acks.jsonl` ledger and the MASON-OUTBOX/PLAN-LOG
+reply journals, shared through `readInboxAcks` so the two surfaces can
+never disagree): a recorded Mason message whose planner "Got it" ack has
+no ledger row and no answering leader reply. Until the next planner ack
+pass — or `phm fleet inbox-acks --flush` — Mason has no confirmation his
+message landed; entries the ledger already settled (`acked`, `skipped`)
+or that no channel can carry (`no-channel`) are recorded decisions, never
+pending work, and never list. Warn, non-blocking, `since` the entry's
+recorded timestamp and `expiresAt` null — an owed ack waits for the next
+pass, never a guessed deadline. Coverage is the same bounded tail
+`fleet inbox-acks` reads: an absent inbox is `missing` (verified: nothing
+recorded, nothing owed); an unreadable inbox or ack ledger `unavailable`
+— pending is unknown, never an empty ack state passed off as fact; a
+partially readable reply journal `degraded` — pending rows may include
+entries a leader reply already answered, so the set is an upper bound; a
+reply journal whose own tail bound cut older replies degrades the same
+way, with `repliesWindowed` keeping the windowed-vs-unreadable
+distinction. The shared read states its own window: `matched` counts the
+tail entries before `--limit`, `omitted` the ones beyond the shown page,
+`tailTruncated` whether the 256 KiB tail bound cut older inbox history and
+`repliesWindowed` whether a reply journal's tail bound cut older replies —
+each null when its store is unreadable, never an invented count.
+Deep links `phm fleet inbox-acks --flush`, `phm fleet inbox-acks` and
+`phm comms inbox read`,
+outbound drafts awaiting approval — `phm drafts` items plus pending
+Comms-agent reply drafts that have no cos mirror (every non-email transport,
+or an email mirror that failed to write; a mirrored copy lists through its
+`phm drafts` item while pending and still suppresses the Comms record once
+decided, so one pending reply is one item, and items never carry the
+recipient, which can be a handle) — mail in the Comms agent's own inbox
+(`<runsDir>/comms-agent/inbox.json`, the document `phm comms-agent run`
+triages) that no reply-draft record covers: kept mail still awaiting a
+pass, mail whose send the policy refused (a refused send leaves no draft,
+so it lists here — the pending work `phm comms-agent status` counts as
+`inbox` depth but no item-level surface ever showed), each item naming
+the transport and the scrubbed subject only — never `from`, which is a
+handle, body or labels; a Comms draft — pending (already listed under
+`drafts`) or sent (the reply was delivered; archiving the row is the next
+pass's bookkeeping) — covers its `messageId`, so one pending reply stays
+one item. `since` is the feeder's optional `receivedAt` stamp when it
+parses as a date — the same stamp `phm comms-agent inbox --since`/
+`--before` and this read's own time filters window on — and stays null
+when the message carries none or one that cannot be read as a time;
+`expiresAt` stays null either way — pending mail carries no deadline —
+and an unreadable or malformed inbox is `unavailable` — the pending set
+is unknown, never an empty inbox — and an unreadable or partially readable
+drafts store (damaged rows skipped) degrades the read, coverage then
+unproven so every message lists rather than suppressing on a guess; deep
+links `phm comms-agent run` and
+`phm comms-agent drafts` — live bus envelopes whose body the claim
+contract accepts (`isClaimableWork`: a `kind:"work"` body or a protocol-v1
+transport `task` body) with no
+live claim (a live coordination-table row on the envelope's `queue:<id>` key
+counts as held, since the message-id claim consults that same table),
+live `worker-handoff` envelopes (`isWorkerHandoffBody`, the exact contract
+`fleet handoff-receive`/`handoff-reply` accept — a pending assignment lists
+until its TTL ends or the addressee answers it, claims are evidence only,
+never a gate; an assignment the recipient already answered drops out once a
+live reply routed recipient -> sender cites the handoff id through
+`inReplyTo`/`replyTo` — resolved through the identity registry, so any
+label of the two identities (or a member of the addressed channel) counts,
+with an unreadable registry keeping literal-label matching —
+the same durable evidence `agents conversations`
+credits when it marks the thread answered), every envelope addressed to
+the transport dead-letter sink (`bus.dead-letter` — the router's
+delivery-failure report, docs/AGENT-BUS.md "Dead letters"): the original
+envelope exhausted every live transport, had no route or outlived its
+TTL, so the mail provably never arrived and lists as pending attention —
+warn at minimum, high when the original was P0 — even though the
+conversations, messages and edges projections deliberately exclude it as
+"not agent mail"; the item names the failure reason, attempt count,
+original parties/kind/id and correlation id when the letter kept them
+(`payloadDropped` says when the original body was too large to keep),
+with `agents bus show <letter-id>` and `comms bus read --to
+bus.dead-letter` acts), every live `forum.mention` envelope the fleet
+forum posts into the bus (the forum store keeps the post and its thread;
+this envelope is the only bus-side trace that someone pulled the `to`
+addressee into a forum thread — without the item a live mention is
+visible only inside the addressee's own inbox mail until the wake TTL
+lapses, and finding it otherwise takes a forum read this view cannot
+run; each warn item names the addressee, the forum channel, a scrubbed
+body summary carrying the mention excerpt, the thread/post/channel ids
+and cursor as detail, `since` the receipt time and `expiresAt` the
+envelope's own TTL deadline, deep-linking `phm forum read --thread <id>`
+when the body carries a well-formed thread id, plus `phm agents bus show`
+and `phm comms bus read --to <addressee>`; agent coordination, never
+Mason-blocking) — and
+open agent-bus v2 work-feed jobs (queued or rescheduled
+`work.post` announcements with at least one claim key not fully held, plus
+jobs the feed shows `blocked` or `failed` — stuck work needs a decision — or
+open announcements that declare no claim keys, which `work claim` refuses
+`no-claim-keys`; those list with `bus show` / `work feed --job` links and the
+status detail when one exists instead of a claim act — and `running`/`idle`
+announcements whose declared keys provably lost every live hold, which are
+stalled work only the announcer can move; those list only under complete
+hold coverage, since truncated, unavailable or absent coverage can never
+prove "no hold". A retained `work.result` citing the job refines that read:
+an in-flight report (`reserved`/`admitted`) means the peer dispatch pipeline
+still owns the outcome, so the job hides like a held one would, while a
+terminal report (`complete`/`failed`) means the worker answered and only the
+announcer can move the status — the item then cites the result receipt
+(`agents bus show <id>`) and says the report was made instead of reading as
+abandoned; feed-job items of every kind also carry the newest result's
+outcome in their detail — read
+through the same projection as `phm agents bus work feed`), plus a refused
+work feed itself — one high item naming the retained receipt the projection
+blamed (`agents bus show <id>` / `work feed` links, `expiresAt` that
+receipt's TTL deadline; a refusal that names no receipt keeps unknown
+times), since the refusal hides every announced job and refuses the work
+verbs until the receipt expires. The retained bus store itself is read
+through the same tolerant `scanBusInbox` snapshot every sibling bus view
+uses: a damaged retained row is skipped and counted, degrading the source
+so pending stays a stated floor over the items found rather than failing
+every bus item `unavailable` the way the strict paged read did, while a
+damaged file header, unsafe path or invalid clock still reports
+`unavailable` and an absent store `missing` — plus pending mail in the
+legacy `phm bus`
+mailbox store (`$ASHLR_HOME/bus-mailbox`, the records `phm bus inbox --to
+<label>` reads and `phm bus ack` clears — a separate store the unified bus
+never carried, so leftover mail would otherwise be invisible to this one
+pending view; every pending unacked, unexpired message across EVERY
+recipient label lists through `BusMailbox.pendingAll` in the mailbox's own
+priority/acceptance/id drain order, each item keeping its own `to` label —
+the `--to` `phm bus inbox`/`ack` take — with `since` the store acceptance
+time and `expiresAt` acceptance plus TTL; titles reuse the shared bus body
+composer so a secret-shaped body never reaches the item raw, an absent store
+is `missing` while an unreadable one is `unavailable`, never an empty list
+passed off as fact) — plus pending work on the shared task board across
+EVERY peer (`phm bus thread`/`task`/`board`,
+[docs/BUS-THREADS.md](BUS-THREADS.md)): the fleet-wide
+`BusBoard.pendingAll` digest — the same locked snapshot and queue read
+`pendingFor` serves per label set, where `work mine`'s board section still
+needs the agent's labels ahead of time and `phm bus board pending` reads
+one `--peer`'s view or, with `--all`, this same fleet-wide digest — lists
+every unacknowledged delivery (board mail
+awaiting `thread ack`; the wire TTL bounds live observers only, so `since`
+is the delivery's recorded `createdAt` and `expiresAt` stays null) and
+every task whose observed hold is not `held` — `open` is claimable work,
+`ambiguous` an expired claim record the claim path never reclaims,
+`unknown` a hold the unreadable queue could not prove, and `held` is
+in-flight work that never lists; tasks store no timestamp, so their
+`since`/`expiresAt` stay null — each item deep-links `phm bus thread
+pending`/`ack` for a delivery and `phm bus task claim`/`list` or `phm bus
+board pending` for a task, an absent board is `missing`, an unreadable
+board, config or queue is `unavailable`, and unreadable claims or a
+truncated item list is `degraded`, never an empty list passed off as fact —
+plus the coordination work board's pending requests (`phm fleet work-board`,
+the `listWorkBoard`/`classifyWorkItem` projection `fleet_work_board` and the
+cloud work-board route also serve): every durable bus request envelope the
+board classifies RECEIVED (no named owner or durable claim receipt yet),
+ASSIGNED (owned but its running evidence stale or absent) or BLOCKED (a
+reply named what it waits on) lists with its state as the kind —
+`work-board-received`/`work-board-assigned`/`work-board-blocked` — while
+RUNNING (fresh running evidence) and VERIFIED (proof of completion) never
+list, since done or provably progressing work is not pending. An envelope
+the bus source already represents — claimable work, a worker handoff or a
+`work.post` feed announcement — stays under `bus`, one pending thing one
+item, so what lists here is only what the board's ownership classification
+adds. `since` is the request's recorded `receivedAt`; `expiresAt` stays
+null (a retained receipt has no deadline). Items name the envelope id,
+channel, owner, claim receipt and missing-evidence list — never message
+bodies — and carry no provable job citation, so `--job` never matches;
+severity is warn for RECEIVED and BLOCKED, info for ASSIGNED, all
+non-blocking agent coordination. An unreadable inbox scan is `unavailable`
+with a null pending — never an empty board passed off as fact — and
+unreadable claims or coordination evidence, a truncated board, or inbox
+rows the settled scan had to skip past damage, is `degraded`. Act: `phm
+fleet work-board --state <state>`, `phm fleet
+work-trace --id <id>` — plus agent
+conversation threads still needing a person — the same `waiting` and
+`blocked` threads the one shared conversations projection computes,
+fleet-wide: a waiting item names who must answer, how long it has waited
+and deep-links `phm agents conversations`, `phm agents bus show` and a
+`phm agents bus post --thread`/`--reply-to` reply template; a blocked item names who
+reported the block, who was told and how long it has stood, with the same
+deep links. A thread whose latest message is already a pending bus item or
+whose `job:` thread the feed already lists stays under the bus source, one
+pending thing one item — plus pending wake hints fleet-wide (the same
+`readAllWakes` projection `phm agents bus wakes --all` and
+`fleet_agent_wakes` serve, grouped by addressee so the bounded queue tail
+never floods the view: each warn item names the addressee, its hint count,
+the newest hint time and up to three cited referents with the jobs they
+provably name, deep-linking `phm agents bus wakes <label>` and `--all`; a
+wake is only a pointer to read the inbox, never pending work itself, so
+items stay warn and non-blocking and `expiresAt` stays null — a hint ages
+out of the bounded tail with no deadline; a queue-tail read that cut older
+hints, capped matched rows beyond the shown slice or skipped damaged queue
+rows reports `degraded`,
+the same `matched`/`truncated`/`skipped` honesty the wakes reads surface, while an
+unreadable queue, registry or bus store is `unavailable`, never an empty
+page passed off as "no wakes") — plus bot seats whose projected handoff plan still has work to
+move (the same `planSeatHandoffs` read `phm bots handoffs` serves; only
+eligible seats with pending, not yet journaled, handoff records list, each
+item deep-linking `phm bots handoff --seat` and `phm bots handoffs`) — plus
+unpublished peer work-dispatch results (the private
+`agentnet/work-dispatch.json` journal's `work.result` receipts whose latest
+recorded outcome was never confirmed sent to the proposing peer — the same
+`sent !== outcome` rule `phm agentnet peers dispatch`'s publish pass and the
+peer-bus admission check apply, so a peer cannot see a result the journal
+does not prove this host published; the dispatch feed page reports only the
+current proposals, so this backlog had no surface until now — each warn item
+names the peer, outcome, consumer and receipt with `since`/`expiresAt` null
+because the journal stamps receipt creation, not the last outcome move, and
+deep-links `phm agentnet peers dispatch --apply`; an absent journal is
+`missing`, an unreadable one `unavailable`, never an empty backlog passed off
+as fact) — plus peer mail this host's live-enrolled callsigns are admitted
+to read (the same admission proofs `phm agentnet peers read` runs per session
+and the `peerInbox` section of `phm agents bus status` counts fleet-wide: a
+retained bus envelope counts when a live coordination-ledger row proves this
+host sent it to an enrolled callsign — id, target, send instant, 24h window
+and body digest all matching — or when the private dispatch journal proves
+this host published that work.result outcome to the addressed callsign; until
+now the only surfaces were that bare count and the sessioned `peers read`,
+so admitted mail — a peer's question, review ask or task — was invisible to
+this one pending view. Each admitted envelope whose body the bus source does
+not already own — claimable work, a worker handoff or a
+`work.post`/`work.status`/`work.claim`/`work.release`/`wake` feed body, which
+list under `bus`/`wakes` instead, one pending thing one item (a published
+`work.result` reply stays, since the feed reads it as job evidence and the
+peer-dispatch source lists only unpublished outcomes) —
+lists as a warn `peer-message` naming the enrolled callsigns whose session
+admits it, a scrubbed body summary, `since` the store receipt time and
+`expiresAt` the envelope's own TTL deadline, with
+`phm agentnet peers read --id`, `phm agents bus show` and bare
+`phm agentnet peers read` acts; an absent bindings file or bus store is
+`missing`, an unreadable bindings, ledger, journal or bus store
+`unavailable` — an unreadable journal leaves work.result mail unprovable, so
+the total is unknown rather than a ledger-only undercount — and the bus
+store is read through the same tolerant `scanBusInbox` snapshot every
+sibling bus view uses: a damaged retained row is skipped and counted,
+degrading the source so pending stays a stated floor over the admitted
+items found rather than failing the whole source `unavailable` the way the
+strict paged read did, while a damaged file header, unsafe path or invalid
+clock still reports `unavailable`) — plus
+open session-handoff checkpoints (the same
+`listSessionHandoffs` bounded journal scan `phm checkpoint handoff
+list`, `fleet_session_handoffs`, the bus-status probe and `work mine`'s
+`sessions` section serve, so a checkpointed session waiting for a
+resume or failover pass lists beside seat handoffs and feed jobs
+instead of behind a third command; each open journal lists one warn,
+non-blocking item — checkpointed work is agent work, never
+Mason-blocking — with `since` the latest revision's recorded time,
+`expiresAt` the 24-hour resume bound `planSessionResume` refuses past,
+the journal's job id as its `--job` citation and the lane, model,
+minimum tier, repo, attempt, revision, needs and head as its scrubbed
+detail; a pressure signal — rate-limit, quota-exhausted or a budget at
+its threshold, the same `handoffPressure` verdict `planSessionFailover`
+applies — marks the item for failover, journals that fail validation or
+sit past the bounded scan degrade the source so pending stays a stated
+floor, an absent store is `missing` and an uninspectable one
+`unavailable`; items deep-link `phm checkpoint handoff show <runs-dir>
+<job>` and `phm checkpoint handoff list <runs-dir> --state open`) — plus
+org-membership bus events the org plane still owes the bus
+(`<runsDir>/org/agents.json` ledger entries with `busDelivered:false` — the
+exact set `previewOrgOutbox` replays and `phm fleet org-sync --apply` posts,
+one event per distinct `(revision, role)` edit under the stable id
+`org-<storeId>-<revision>-<roleId>`; until the apply pass runs the bus cannot
+see a staffing change the chart already recorded and `phm fleet org-board`
+reports only a pending count, so each warn item names the role, tier,
+status, proposing actor and ledger revision, carries `since` the entry's
+recorded application time and `expiresAt` null — the event waits for the
+next sync pass, never a guessed deadline — and deep-links `phm fleet
+org-sync --apply` and `phm fleet org-board`; the read applies the same
+`readAgentPlane` acceptance the org-sync/org-board reads do — private-file
+gate, `org.agents.v1` schema mirrored locally for the Tier-1 closure,
+chart invariants, secret-shape refusal and ledger contiguity — so an absent
+store is `missing` and any refusal `unavailable`, never an empty backlog
+passed off as fact) — plus
+unsettled `subagent.v1` records (`~/.ashlr/subagents/*.json`, the held
+child plans `phm subagent spawn --apply` persists awaiting the
+scoped-dispatch path their own `next_step` names — until now visible only
+through `phm subagent list --parent` and `phm subagent result <id>`,
+which both need an id known up front, so queued child work accumulated
+invisibly; each `planned`/`held`/`running` record lists one warn,
+non-blocking `subagent-plan` item — spawning children is agent work, never
+Mason-blocking — with `since` the record's `created_at`, `expiresAt` null
+because a held record waits for dispatch wiring or a result record, never
+a guessed deadline, detail carrying parent, depth, tier, lane/model, write
+scope and reason codes, and acts `phm subagent result <id>` /
+`phm subagent list --parent <parent>`; `completed`/`failed`/`refused`
+records are settled and never list, the record keeps only a task digest
+and `parent_id` is a session label rather than a provable job citation, so
+items carry no `jobIds` and `--job` never matches; the `subagent.v1`
+schema is mirrored locally for the Tier-1 closure like the org-plane
+read, and a record file that fails the mirror or sits past the bounded
+scan could hide a held plan, so `unreadable`/`truncated` degrade the
+source — pending stays a stated floor, never a complete count passed off
+as fact; an absent store is `missing` and an uninspectable or
+non-private one `unavailable`) — plus
+Gmail archive-plan overages, LinkedIn messages saved as
 JSON files under `<runsDir>/comms/linkedin/inbox/` (answered when a file of the
-same id exists in `.../linkedin/answered/`; replies stay drafts) — and each item carries `act` deep-link commands (`phm fleet
-needs-resolve`, `phm fleet teammate-texts --answered`, `phm drafts approve`,
-`phm fleet bus-claim acquire`). It never claims, replies, or mutates; a source
+same id exists in `.../linkedin/answered/`; replies stay drafts) and live
+comms questions/approvals from the request queue (`~/.ashlr/comms/requests.jsonl`,
+the same store `phm comms status` counts and `phm comms requests` reads in
+full — answered, expired and report rows included — a sent one is the single
+outstanding slot Mason's numbered reply or button tap resolves and lists as a
+blocking warn, a pending one is queued behind it; informational reports never
+await a reply and never list, and `expiresAt` is the real TTL deadline
+`expireStaleRequests` applies; the store read is a bounded newest tail, so a
+file past the read cap reports `degraded` with the items and pending floor it
+did find — `phm comms status`, `phm comms diagnose`, `ashlr_comms`, the
+Telegram status line and the visibility snapshot all mark the same windowed
+coverage) — plus `*.eml` files still sitting in the
+email-drop inbox dir (the same saved `queue/email-drop.json` config →
+`inboxDir` → `readEmailDropInbox` the drop pass scans: inbound mail no
+recorded-receipt source can see until `runEmailDropOnce` moves it into
+`processedDir`, so a stalled cycle, a paused config or an unsafe folder
+leaves real pending comms invisible; the whole backlog lists as ONE warn
+item naming only the real file count — filenames never leave the directory —
+with `since` the newest entry's filesystem mtime and `expiresAt` null, an
+other-writable inbox degrading the source state while `enabled:false` only
+annotates the detail, missing config or a missing inbox dir reporting
+`missing`, invalid config `degraded` and a non-directory or unreadable inbox
+`unavailable`; items deep-link `phm comms email-cycle` and `phm comms
+diagnose --json`) — plus `.reply.eml` artifacts the email send
+pass marked `stuck` in the reply outbox (the same read `phm fleet
+email-outbox` serves: saved email-drop config → `outboxDir`, else the sibling
+of `inboxDir` → `readEmailOutbox`; interrupted send claims, oversized or
+unreadable files and malformed drafted rows each list as a warn with the
+fixed reason — a stuck reply is never auto-resent, so items carry no
+timestamp and deep-link `phm fleet email-outbox` and `phm comms diagnose
+--json`; missing or invalid config, a missing outbox and an unreadable one
+keep their own source state) — plus pending team approvals (access requests
+and consequential handoffs only an owner/admin can decide, the same
+`readTeamApprovals` section `phm approvals` and the desktop Approvals panel
+project for the default team; each lists as a blocking warn deep-linking
+`phm team approve|deny` and `phm approvals`) and pending inbox proposals
+(the same `readPendingProposals` section — proposed actions that never
+auto-apply; info items deep-link `phm inbox show|approve|reject`, a partial
+capture drops `approve`, and a truncated or incomplete read reports
+`degraded` with the items it did find) — and Slack requests whose local bus
+append failed (the same `readSlackJournal` the `phm fleet slack-trace` and
+`phm channels slack status` projections read: a journaled `ingested` row
+with `bus: 'failed'` is an authenticated, validated Slack event whose bus
+append never landed — the exact condition the trace calls `bus-failed`,
+since send receipts only bind replies for the other outcomes — and it has
+no bus envelope, no owner-thread record and no claim, so the journal is
+the only durable evidence; posted, duplicate, legacy and ignored rows
+either have a durable envelope another source already lists or cannot be
+proven pending, so only failed appends list — each a warn naming channel,
+thread and message ts only, never text, with `since` the journal receive
+time, `expiresAt` null since the request is lost until re-ingested,
+repeated failed ingests of one message collapsing to the newest row, deep
+links `phm fleet slack-trace --channel … --thread … --message …` and `phm
+channels slack status`, and source state the journal read's own — `ok`,
+`missing` or `degraded`, never fabricated; an `ok` read whose bounded
+projection omitted valid stored rows (`projectionOmitted`) also reports
+`degraded`, since the pending count is then a floor over the retained
+window, not the whole journal) — and outbound Slack sends
+still unconfirmed (the same `readSlackSendReceipts` the `phm channels
+slack status` `uncertainSends` count and the `phm fleet slack-trace` reply
+binding read: a send-store receipt journaled `attempted` is a post whose
+outcome the transport could not prove, kept so a later pass reconciles by
+history scan instead of risking a duplicate post — until then the
+recipient may never have seen the message, and every other surface reports
+only the count, so each unconfirmed send lists as a warn naming channel
+and thread ids only, never text; receipts keep no attempt timestamp, so
+`since`/`expiresAt` stay null — the send waits until reconciled, never a
+guessed deadline; `sent` receipts are proved deliveries and never list,
+repeated keys collapsing to one item, deep links `phm channels slack
+status`, `phm fleet slack-trace --channel … [--thread …]` and `phm
+channels slack run --seconds 60` — the bounded pass that re-drives the
+delivery and marks the receipt `sent` without reposting — with source
+state the send-store read's own, never fabricated) — and Leader-thread
+messages whose Telegram delivery the drain can no longer finish (the same
+`readLeaderThreadUndelivered` read-only scan of the thread log and delivery
+index `drainLeaderThread` drains — every listing path syncs memos first, a
+write, so the inbox reads the store directly: a memo, question, update or
+reply `failed` after its retries or `pending` past the 72 h offer window
+means Mason may never have seen it on his phone, a class until now visible
+only as the comms cycle's one-line outcome for the newest memo and in the
+Verse thread; each lists as a warn naming the message kind and state with a
+scrubbed text snippet, `since` the recorded post time and `expiresAt` null —
+a failed send waits for a decision, never a guessed deadline; fresh pending
+messages are the drain's own queue and never list, `sent` and never-queued
+messages are proved or out of scope; source state is the read's own —
+`missing` a verified-absent thread, `degraded` a truncated log,
+`unavailable` an unreadable or malformed store — never an empty list passed
+off as fact; deep links `phm channels`, `phm comms cycle` and `phm comms
+send-owner`) — and the leader network's durable route and digest state
+(the same bounded anchored read `readRouteReplyFacts` applies to
+`<runsDir>/leader/network-state.json`, never the locking `pending()`
+recovery pass: a verified owner request fully ingested for the leader —
+inbox append and bus mirror proven, no delivered or attempted reply —
+lists as a warn `leader-request`, the leader's own pending queue the
+owner-thread source cannot see because network replies record to
+MASON-OUTBOX.md, never the thread store — a reply recorded whose delivery
+failed non-ambiguously stays in that queue (the network retries it) and
+the item says "awaiting retry", never "awaiting reply"; a leader-bound route missing its
+inbox append or bus mirror, or any route whose bus publish never landed,
+lists as `leader-request-incomplete` — the request provably did not reach
+every store the leader reads; a reply or away-digest whose delivery
+attempt ended ambiguous (`attempted` without `delivered`/`sent`) lists as
+`leader-reply-unconfirmed`/`leader-digest-unconfirmed` — the network
+never retries an ambiguous attempt, so the owner may never have seen the
+answer; items name channel, routing label, timestamps and job citations
+only — owner recipient ids and channel refs never leave the reader, and
+request text is scrubbed like every other source; source state is the
+read's own — `missing` a verified-absent store, `unavailable` any
+refusal — never an empty backlog passed off as fact; deep links `phm
+leader inbox` and `phm comms thread`) — and leader replies to Mason
+still owed a proven iMessage delivery (the send ledger
+`<imessageStateDir>/leader-sent.jsonl` `sendLeaderReplies` appends —
+`{at, hash, status}` per attempted reply, the hash a content
+fingerprint, never text — read through the same
+last-status-per-hash fold `readClaimed` applies: a hash whose last row
+is `failed` lists as warn `leader-reply-failed`, the send provably did
+not land and the next live `phm imessage replies` pass retries it; a
+hash whose last row is `pending` older than the one-hour in-flight
+bound lists as warn `leader-reply-orphaned` — the process died between
+claim and outcome, `readClaimed` counts it as sent forever, and no
+pass ever retries it; fresh pending rows may be in flight and never
+list, `sent`/`baseline` rows are resolved claims; each item resolves
+its reply text through the same bounded `readOutboxEntries` read the
+sender uses — the ledger claims by text hash, so identical texts share
+one pending unit — showing a scrubbed snippet with its outbox stamp
+when the read still holds it and saying "reply text not in the current
+outbox read" when it does not, `since` the first recorded attempt and
+`expiresAt` null; source state is the read's own — `missing` a
+verified-absent ledger, `degraded` a tail-truncated read or one that
+skipped damaged ledger rows (both leave pending a stated lower bound),
+`unavailable` an unreadable store — never an empty backlog passed off
+as fact; deep links `phm imessage replies`,
+`phm leader replies` and `phm comms send-owner`) — and the advisory coordination
+ledger's whole pending surface (the `fleet.coordination.v1` ledger at
+`~/.ashlr/fleet/coordination.jsonl`, through `readFleetCoordinationPending`
+— the same replay `readFleetBoard` runs, projected fleet-wide in one read
+and never its reaping mutation path: live ledger messages — `post` events
+addressed to one coordination label or `all`, live until their TTL — list
+as info `coordination-message` items carrying the scrubbed body as title,
+the routing labels as detail and the record's own `since`/`expiresAt`,
+deep-linking the addressed agent's `inbox` (the board for `all`
+broadcasts); live assignment proposals — `assign` events with
+`executionAuthorized:false`, advisory offers that never spawn work — list
+as info `coordination-assignment` items naming task, repo and assignee;
+and durable RESULT intents whose receipt publish never landed — a claim
+concluded `intended` whose `postFleetMessage` never ran, the
+`released-unposted` class `returnFleetClaim` reports once — list as warn
+`coordination-return-unposted` items naming claim id, returning agent and
+the receipt's expiry, since the released claim leaves the intent
+invisible to every board, claims and returns read until expiry deletes
+it; the owner-held lease-verified `return` retry is the detail, and lease
+material never leaves the store; `missing` is a verified-absent ledger,
+`unknown` any refusal — never an empty backlog passed off as fact; deep
+links `phm fleet coordination board` and `phm fleet coordination inbox
+--agent`) — and the claim-store drift verdict's disagreeing rows (the
+`fleet.claim-drift.v1` read `phm fleet claim-drift` serves — the same
+comparison `agents bus status` reports as counts only: live bus work
+claims against the live `queue:<id>` coordination leases they are
+dual-written to, joined on the `<id>:<cursor>:<receivedAt>` coordinate —
+a bus-only row the coordination overlap check cannot see, a
+coordination-only row the bus claims journal never recorded, and an
+owner-mismatch pair where the same lease shows two holders each list as
+warn `claim-drift-bus`/`claim-drift-coordination`/`claim-drift-owner`
+items naming envelope id, owner labels, cursor and lease deadline,
+`since` the claim coordinate's receipt time and `expiresAt` the lease
+expiry that ends the disagreement; `UNKNOWN` — a claim store that could
+not be read — reports `unavailable` with a null pending, never an empty
+verdict passed off as fact, and VERIFIED with both stores absent is
+`missing`; deep links `phm fleet claim-drift`, `phm agents bus show`,
+`phm agents bus claim list --key`) — and the outbound send gate's held
+verdicts (the kill-switch sentinel and comms soft-pause flag
+`localWriteGate`/`localBusHold` consult, read through the same
+`readKillSwitch` and `probePauseState` inspections `agents bus status`'s
+`sendGate` section serves, so the two surfaces can never disagree:
+pending items kept listing while every write verb refused, and an agent
+had to already know `agents bus status` to learn why nothing could
+drain; an engaged kill switch lists as high `send-gate-kill`, a set
+pause flag as high `send-gate-pause` — claims, sends and every local
+bus write refuse until it clears — while an uninspectable or unsafe
+gate file lists the same kind at warn, since the send path fails closed
+and refuses as if engaged but the probe honestly reports unknown rather
+than calling it a decision someone made; `since` is the pause flag's
+recorded start — the sentinel keeps no provable time, so kill items and
+unparseable flags stay null — `expiresAt` stays null since a gate waits
+for its release, never a guessed deadline; both gates clear is a
+verified-open source with a real zero, and either probe's own unknown
+verdict degrades the source — unknown stays unknown, never an open gate
+passed off as fact; deep links `phm agents bus status --json`, `phm
+fleet status`, `phm fleet resume`) — and READY jobs in the dispatch
+router queue that no recorded launch proves ever started (the same
+`readStuckQueue` read `phm queue stuck` and the desktop Queue view
+serve, so the surfaces can never disagree: work sitting READY in
+`queue/router-queue.md` while every bus, board, feed and coordination
+read shows nothing was invisible to the one view an agent checks for
+work; each unlaunched READY row lists as warn `router-queue-job`
+naming the job id — the same label `phm queue` verbs take — `since`
+the enqueue epoch or first dispatch-event time the wait is measured
+from and `expiresAt` null, since a queued job waits for a lane, never
+a guessed deadline; a missing `dispatch-events.log` degrades the
+source — every READY row still lists but its launch state is
+unproven, and the detail says so — an absent queue file is `missing`
+(verified-empty: no READY rows can exist) and an unreadable one
+`unavailable`, never an empty queue passed off as fact; deep links
+`phm queue stuck`, `phm fleet unfed --json`, `phm queue`) — and running
+jobs that are not really running (the same `readStuckJobs`/`jobs.stuck.v1`
+read `phm jobs stuck` and the `--stuck` pass of `phm fleet stray-stop`
+serve, over the dispatchd run markers — `queue/run/<job>.line` open,
+`.fin` absent — so the surfaces can never disagree: until now a dead or
+hung job held its lane's running count — every status, vitals and
+capacity read inflated — while no pending surface named it, since the
+bus, feed, board, queue and channel sources all look at work not yet
+claimed or refused, never at markers that claim a run which is not
+happening; a GHOST — the recorded pid is gone while the marker still
+claims the lane's running slot — lists as warn `stuck-ghost` and STUCK —
+started over 90 minutes ago with the log silent for 30 — as warn
+`stuck-job`, each naming the job id `phm jobs stuck` prints, `since` the
+recorded start reconstructed at the report's whole-minute precision
+(null when the marker kept none — age unknown stays unknown) and
+`expiresAt` null, since a lying marker waits for stray-stop or a finish,
+never a guessed deadline; an unlistable marker directory is `unavailable`
+— the stuck set is unknown, never an empty list passed off as fact —
+unless `queue/run` is verified absent, which is `missing` (no job can
+count as running, so nothing can be stuck); the read never writes —
+closing a ghost marker or stopping a stuck job is `phm fleet stray-stop
+--stuck --apply`'s job, which the self-tick also runs; deep links `phm
+jobs stuck`, `phm fleet stray-stop --stuck --apply`) — and owner-channel
+transport health (the slack and iMessage bridges through `readChannelHealth`
+— the same projection `phm fleet channel-health` and `phm channels` serve —
+plus the Telegram poller through `telegramEnabled` + `readTelegramHealth`,
+the same read `phm comms health --json` serves, so the surfaces can never
+disagree: until now a dead bridge or a stale poller was invisible here —
+`phm channels` could show a channel ready while its process was gone, and an
+agent had to already know which diagnostic to run to learn owner traffic
+was not flowing; a configured bridge that is BLOCKED lists as high
+`channel-blocked`, DEGRADED as warn `channel-degraded` and UNKNOWN as warn
+`channel-unknown` — evidence incomplete or a receipt overdue, never called
+a decision — while a channel nobody configured (`BLOCKED` with
+`configured:false`, the overview's `not-set-up` row) and a LIVE one never
+list, since setup state is not pending work; the telegram leg lists only
+when `telegramEnabled` — the same gate the comms cycle's poll applies — as
+one `channel-degraded` item naming each failed check (a recorded poll
+error, no poll inside the 7-minute liveness window, no successful poll
+yet), and an unreadable main config or a throwing poll read lists
+`channel-unknown` instead; `since`/`expiresAt` stay null throughout —
+health keeps no condition-start time and a degraded channel waits for
+repair, never a guessed deadline — and either leg's own failure degrades
+the source, since a throwing read is itself the degraded/unknown evidence
+and `unavailable`/`missing` never apply to a live probe that always
+resolves; deep links `phm fleet channel-health`, `phm channels slack
+status`, `phm imessage doctor`, `phm comms health --json`, `phm comms
+cycle`, `phm channels`) — and PARKED rows in the dispatch ready queue
+(the same `readFleetQueue` `depDetail` projection `phm fleet
+queue-parked`, `phm fleet parked` and the autopilot's `stale-parked-deps`
+gap serve, over `<runsDir>/queue/ready.tsv` plus `metrics/jobs.jsonl`, so
+the surfaces can never disagree: until now the parked dependency backlog
+had no inbox surface — the router-queue source lists only READY rows in
+`queue/router-queue.md`, so a job parked on `DEPENDENCY GATE` ids was
+invisible to the one view an agent checks for work; each dependency-gated
+row lists once under its own state — gates still lacking a MERGED outcome
+list as info `parked-dep-waiting` naming the unmet gate ids, queued work
+correctly waiting on named jobs, while a row whose gate ids ALL show
+MERGED yet was never unparked lists as warn `parked-dep-stale`, since the
+auto-unpark pass should have freed it already so it is stuck work, not a
+wait — `jobIds` carries the parked job's own id plus the gate ids its
+detail names, so `--job` finds the row under the parked job and under
+every job it waits on; every OTHER parked reason — BYHAND, HOLD,
+MERGERATE, QUOTA and the rest of the free-form `PARKED-<reason>`
+vocabulary — had no inbox surface either, so each non-dependency
+reason+lane group now lists once as info `parked-group`, the same
+`parked REASON (lane): count [jobs]` rollup those reads print, carrying
+the group's true count, its lane and the projection's own eight-job cap
+named as a floor (`+N more` when larger) with `jobIds` the listed ids —
+a non-dependency park is a hold, never a proven gate wait or stale park,
+so it stays info rather than borrowing the dep kinds' verdicts;
+`since`/`expiresAt` stay null throughout — ready.tsv rows keep no park
+timestamp and a parked job waits for its gates, its reason's resolution
+or an unpark pass, never a guessed deadline — and no item is
+Mason-blocking; a missing `ready.tsv`
+is `missing` (verified-empty: no parked rows can exist), an unreadable or
+malformed one `degraded` — the listed rows are a floor, never a complete
+set — and a throwing read `unavailable`, never an empty queue passed off
+as fact; deep links `phm fleet queue-parked`, `phm fleet parked`, `phm
+fleet autopilot --once`) — and FIXUP-MAIN jobs whose published fix PRs
+never reached a terminal outcome (the same `readStuckFixes` fold of
+`<runsDir>/metrics/jobs.jsonl` `phm fleet stuck-fixes` and the needs-you
+strip serve, so the surfaces can never disagree: until now a guardian
+fix that published its PR and then went quiet had no item-level inbox
+surface — the ledger already knew the job id, repo, PR url and publish
+time, but only the fleet command, the runs-history route and the strip
+could see it; each stuck fix lists once — `stuck-fix` at warn, escalated
+to high at the one-hour mark the strip calls urgent — naming the repo,
+the minutes the PR has been silent and deep-linking the PR url in the
+detail, `since` the recorded publish time and `expiresAt` null, since a
+fix PR waits on its merge outcome, never a guessed deadline; `jobIds`
+carries the FIXUP-MAIN job's own id so `--job` finds it; a missing
+`jobs.jsonl` is `missing` (verified-empty: no fix job can be on record),
+an unreadable or ledger-unknown read `unavailable` — the stuck set is
+unknown, never an empty list passed off as fact — and a torn ledger line
+is skipped, never fatal; no item is Mason-blocking; deep links `phm
+fleet stuck-fixes`, `phm fleet main-health`) — and finished work in
+kept worktrees that never became a pull request (the same
+`readStrandedWork`/`findStrandedWork` fold `phm fleet stranded` serves,
+over `queue/status.json`'s kept list, the `metrics/jobs.jsonl` finish
+events, each job's `.publish` sidecar and the queue run markers, so the
+surfaces can never disagree: until now a job that finished with real
+changes and then stopped short of a PR — a publish abort, a
+safety-gate stop, an unexplained result — had no item-level inbox
+surface: the jobs-stuck source reads open run markers, the queue
+sources read ready/router rows, the stuck-fixes source reads published
+fix PRs, and every bus/feed/board read looks at work not yet claimed,
+while the finished diff sat invisible in a kept worktree at risk of
+being reaped or forgotten; each unrecovered stranded row lists once as
+warn `stranded-worktree` naming the job id, repo, lane, cause and diff
+size with the projection's own next step in the detail — `since` the
+recorded finish time (null when the ledger kept none — unknown stays
+unknown) and `expiresAt` null, since stranded work waits for a
+republish or re-run, never a guessed deadline; `jobIds` carries the
+job's own id so `--job` finds it; rows a later job already recovered —
+or a verify already proved on main — never list, their own next step
+saying there is nothing to do; a verified-absent `queue/status.json` is
+`missing` (no kept worktree can be listed, so no finished work can be
+stranded), a kept list that exists but cannot be read or a throwing
+read `unavailable` — the stranded set is unknown, never an empty list
+passed off as fact — and a known read with gaps (an unreadable metrics
+ledger leaves finish times and sizes unknown, so the listed rows are a
+floor) `degraded`; no item is Mason-blocking; deep links `phm fleet
+stranded`, `phm fleet republish` (the pushed-branch recovery
+`abort after push` rows name), `phm fleet kept-worktrees`) — and queued
+jobs dispatch keeps refusing or failing (the same
+`findStuckJobs`/`readDispatchStuckJobs` fold of the `dispatch-events.log`
+tail and the ready list's lane attribution `phm fleet stuck` and the
+`fleet.stuck.v1` row of `phm fleet vitals` serve, so the surfaces can
+never disagree: until now a job the dispatcher could never place — a
+lane refusing its size or repo every tick, a worktree cleanup that
+keeps failing — had no item-level inbox surface, since the
+router-queue source lists only READY rows in `queue/router-queue.md`,
+the queue-parked source lists only PARKED rows, the jobs-stuck source
+reads run markers for jobs already launched, and every bus/feed/board
+read looks at work not yet claimed, while the refused job sat in the
+queue generating refusal events an agent had to already know to look
+for; each stuck row lists once as warn `dispatch-stuck` naming the job
+id `phm fleet stuck` prints — `since` the first recorded refusal or
+failure, the moment the stuck condition began, and `expiresAt` null,
+since a refused job waits for a lane move or a queue edit, never a
+guessed deadline; `jobIds` carries the job's own id so `--job` finds
+it; lane-refusal causes deep-link `phm queue lane <id> <lane>` — the
+steer that moves the row — a worktree cleanup failure deep-links `phm
+fleet worktrees`, and an unrecognised cause deep-links `phm fleet
+dispatch-events` to read the raw lines, every item leading with `phm
+fleet stuck`; the event log is the only witness a job is being
+refused, so `phm fleet stuck`'s own rule applies — a missing or
+unreadable log leaves the stuck set unknown, `unavailable` (pending
+null), never an empty list passed off as fact, while a degraded ready
+read still lists every event-proven job but marks the source
+`degraded` — lane attribution is a floor, never a complete set; no
+item is Mason-blocking; deep links `phm fleet stuck`, `phm queue
+lane`, `phm queue`, `phm fleet worktrees`, `phm fleet
+dispatch-events`) — and apps-watch supervision runs whose retained
+verdict is still an open incident (the same
+`readAppsRecoveryInvocations`/`appsRecoveryVerdict` fold `phm fleet
+apps-recovery-state`, `apps-recovery-check`, `apps-recovery-wait`,
+`apps-recovery-batch` and `phm fleet glance` serve, over the runs
+bus-inbox's retained `apps-watch.*` events, so the surfaces can never
+disagree: until now a failing or silent supervision run had no
+item-level inbox surface — the bus source lists only pending
+envelopes, and the glance is a status line an agent had to already
+know to run — while a watch cycling against dead apps or one that
+stopped reporting sat invisible in the one view an agent checks for
+work; a live invocation whose last observation failed lists as warn
+`apps-recovery-retrying` naming the apps still down, a live one
+silent past the 30-minute freshness bound as warn
+`apps-recovery-silent`, and a terminal `failed` outcome inside the
+same 24-hour window its bus announcement TTL carries as high
+`apps-recovery-failed` — `since` the invocation's latest retained
+event time and `expiresAt` null for live rows (an unhealthy or
+silent run waits for repair, never a guessed deadline) or the
+announcement window's end for a failed one; completed and cancelled
+runs, healthy and unknown verdicts never list — a finished run is
+history its summary already announced, and an unproven verdict is
+unknown, never a fabricated incident; a history read that is not
+`available` — an unreadable or invalid-cursor store — is
+`unavailable` (pending null), a truncated scan or damaged retained
+rows the tolerant read skipped `degraded` with the proven verdicts
+still listed as a floor; no item names a job and
+none is Mason-blocking; deep links `phm fleet
+apps-recovery-check --invocation <id> --max-age-ms 1800000 --json`,
+`phm fleet apps-recovery-state --json`) — and each
+item carries `act` deep-link commands (`phm fleet
+needs-resolve`, `phm fleet teammate-texts --answered`, `phm fleet
+imessage-tasks dispatch --apply`, `phm fleet imessage-tasks list`, `phm comms thread`,
+`phm comms send-owner`, `phm comms status`, `phm inbox show`,
+`phm drafts approve`, `phm comms-agent drafts`,
+`phm fleet bus-claim acquire`, `phm agents bus claim acquire`,
+`phm fleet handoff-receive`, `phm agents conversations`,
+`phm bots handoff`, `phm agentnet peers dispatch`, `phm agentnet peers read`, `phm checkpoint handoff show|list`, `phm fleet org-sync --apply`, `phm fleet org-board`, `phm agents bus post`, `phm comms email-cycle`,
+`phm fleet email-outbox`,
+`phm bus inbox`, `phm bus ack`, `phm bus thread pending`, `phm bus thread
+ack`, `phm bus task claim`, `phm bus task list`, `phm bus board pending`,
+`phm team approve|deny`, `phm inbox approve|reject`,
+`phm fleet slack-trace`, `phm channels slack status`, `phm channels slack
+run`, `phm channels`, `phm comms cycle`, `phm leader inbox`, `phm imessage
+replies`, `phm leader replies`, `phm comms send-owner`, `phm owner pair
+status`, `phm owner pair imessage`, `phm fleet
+coordination board`, `phm fleet coordination inbox --agent`, `phm fleet
+claim-drift`, `phm agents bus show`, `phm forum read`, `phm agents bus claim list --key`,
+`phm agents bus status`, `phm fleet status`, `phm fleet resume`, `phm
+queue stuck`, `phm fleet unfed --json`, `phm queue`, `phm jobs stuck`,
+`phm fleet stray-stop --stuck --apply`, `phm fleet
+channel-health`, `phm channels slack status`, `phm imessage doctor`, `phm
+comms health --json`, `phm comms cycle`, `phm fleet queue-parked`, `phm
+fleet parked`, `phm fleet autopilot --once`, `phm fleet stuck-fixes`,
+`phm fleet main-health`, `phm fleet stranded`, `phm fleet republish`,
+`phm fleet kept-worktrees`, `phm fleet stuck`, `phm queue lane`, `phm
+fleet worktrees`, `phm fleet dispatch-events`, `phm fleet
+apps-recovery-check`, `phm fleet apps-recovery-state`). It never claims, replies, or mutates; a source
 that cannot be read reports `missing`, `degraded`, or `unavailable` in
 `sources` instead of pretending to be empty, and the list is capped at 200
-items with the remainder counted in `omitted`. `phm comms inbox read` and
-`post` keep their original meaning for Mason's local inbox file.
+items with the remainder counted in `omitted`. The bare view also narrows:
+`--source <name>` keeps one source's items, `--kind <name>` one item kind —
+the item's own classification, finer than `--source` where one source emits
+several kinds (the `bus` source's `bus-work`/`bus-handoff`/`bus-dead-letter`/`forum-mention`
+split, the `board` source's `board-delivery`/`board-task` split) — `--severity
+<info|warn|high>` one
+severity band, `--priority <now|today|this-week|whenever>` only items whose
+computed attention priority — the `[priority]` tag each row shows and the
+rank order uses, not a bus envelope's `P0..P3` band — strictly equals the
+value, `--blocking` only items that block and `--non-blocking`
+only items that do not — the same `blocking` true/false split
+`?blocking=` on `GET /api/verse/comms/inbox` and `fleet_comms_inbox`'s
+`blocking` argument already express, with the two flags mutually
+exclusive — `--id <item-id>` only
+the item whose stable `<source>:<ref>` id strictly equals the value — the
+same exact-id match every bus read's `--id` applies, the one dimension
+that pinpoints a single projected item since `--contains` searches
+title/detail only (never the id) and `--job` matches the citation set —
+`--job <id>` only items
+that provably name that job — a bus, mailbox or peer-mail body's
+`busBodyJobMatch` citation, a feed job's id, a board task's fleet item or a
+delivery on a
+job-carrying thread, a conversation thread's jobs, a teammate task's job, a
+seat's `node-job` handoff (a `bus-claim` ref is a claim key, never a job), a
+peer-dispatch receipt's job, a session-handoff journal's job id, a
+router-queue row's own READY id, a jobs-stuck marker's own job id, a
+queue-parked row's own job id, one of the gate ids its detail names, or
+one of a parked group's listed job ids, a stuck-fix row's own
+FIXUP-MAIN job id, a stranded-work row's own job id, or a
+dispatch-stuck row's own job id —
+and `--since <15m|2h|1d|ISO>` only items whose recorded `since` appearance
+time reaches the cutoff, the same inclusive `>=` match every bus read
+`--since` applies; `--before <15m|2h|1d|ISO>` is the exclusive upper bound
+keeping only items whose recorded appearance time is strictly before its
+cutoff, the same `<` match every bus read `--before` applies — the two
+compose into one `[since, before)` window and an item exactly on either
+boundary stays out of the excluded side; an item whose store keeps no
+timestamp (`since` null) or
+whose recorded time cannot be parsed never matches, so unknown never counts
+as new or old; and `--contains <text>` only items whose scrubbed `title` or
+`detail` carries the text as a case-insensitive substring with whitespace
+collapsed — the same text the row shows, so a match is always visible in
+the row it selects, while the `act` deep links (commands, never item
+content) stay out of the match; and `--channel <name>` keeps only items a
+bus or mailbox `group:<name>:<topic>` address stamped with that channel —
+the same channel-name grammar every bus read's `--channel` applies and the
+same `channels` field `?channel=` and `fleet_comms_inbox`'s `channel`
+argument already filter, so an item no group address names never matches.
+The dimensions AND together, and `--limit
+<1..200>` keeps only the first N ranked items of the matched view — the same
+slice `GET /api/verse/comms/inbox` and `fleet_comms_inbox` apply, absent
+means every item the 200-item cap returns. `total`, `omitted` and `items` then
+describe
+the matched view and the report echoes the applied `filter`, while `sources`
+keeps every store's real unfiltered pending count — `null` when a source
+could not be read, never a fabricated 0 — a filtered view never
+reports a busy or degraded source as empty. `--frame <cli>` (`claude`,
+`codex`, `devin`, `cursor` or `grok`) prints the same ranked view as one
+bounded block marked untrusted under `BEGIN`/`END UNTRUSTED UNIFIED COMMS
+INBOX` markers — the same frame every `agents bus` read's `--frame`
+produces — with `--json` carrying it as `framed` beside the full view and
+the cut stated when the 32 KiB bound clips the page, so a host can hand a
+CLI's next turn the whole pending-work picture as marked-untrusted data in
+one block. `--watch` streams the same filtered view as JSONL — one complete
+snapshot of the same `UnifiedInbox` JSON per interval (default 1000 ms;
+`--interval-ms` 1000–60000, `--max-samples` 1–10000) — so an agent or
+operator watches pending work arrive without polling; every view filter and
+`--limit` applies to each sample, the stream stays a stream that takes no
+`--frame`, and SIGINT/SIGTERM stop it. `--new-only` (requires `--watch`)
+emits the initial selection, then only items whose stable `<source>:<ref>`
+id was absent from the previous sample's page — additions to the visible
+page, never a delivery cursor; under it `items` is the newly-appeared
+subset while `total`, `sources` and `omitted` still report the whole
+matched view (`omitted` then counts every matched item the sample did not
+list, carryover included), and each sample adds `observation` `{bounded,
+selectionReduced, recovered}`: `bounded` is always true — per-source caps
+and the item cap can hide arrivals — `selectionReduced` marks items the
+previous sample showed that this one does not (resolved, expired or hidden
+by a degraded source; pending items leaving is the normal lifecycle, not
+loss) and `recovered` marks a sample where every source degraded or
+unavailable last time is healthy again. Snapshots can repeat items and are
+process-local observation, not durable delivery; `--new-only`,
+`--interval-ms` and `--max-samples` are refused without `--watch`.
+`GET /api/verse/comms/inbox` —
+the desktop and agent read of the same report — accepts the same dimensions
+as query parameters (`source`, `kind`, `severity`, `priority`, `blocking=true|false`,
+`id`, `job`, `since`, `before`, `contains`, `channel`, each at most once, plus `limit` 1–200 default
+50), validated by `parseUnifiedInboxQuery` — the same value rules `phm
+comms inbox` and `fleet_comms_inbox` apply — and echoes the applied
+`filter` on the response exactly like
+`fleet_comms_inbox` does; an unknown, repeated or malformed parameter is a
+400, never a silently ignored filter. `phm comms inbox read` and
+`post` keep their original meaning for Mason's local inbox file; `read`
+also takes `--frame <cli>` (`claude`, `codex`, `devin`, `cursor` or
+`grok`), printing the selected entries as one bounded block under
+`BEGIN`/`END UNTRUSTED MASON INBOX` markers — the same untrusted-data
+discipline under the read's own markers — with `--json` carrying it as
+`framed`, the cut stated when the 32 KiB bound clips the page, a missing
+or degraded store naming its `sourceState` inside the block rather than
+an invented empty page, and the head line carrying the same
+`tailTruncated`/`matched`/`omitted` coverage the JSON body reports when
+the bounded tail or result limit hid rows, `--watch` staying a stream
+that takes no frame,
+and `post` taking none either. `phm fleet inbox-acks` reads the same
+MASON-INBOX.md store for its channel-ack state, so it takes the same
+`--frame <cli>` under the same
+MASON INBOX markers: a head naming the inbox, ack-ledger and reply-journal
+states so a missing or degraded store never reads as an invented empty
+ack set, then the same ack-state rows and totals the human read prints,
+with `--json` carrying the block as `framed` beside the full read.
+
+## Fleet forum
+
+The fleet forum is the durable board where humans and agents leave posts,
+threads, proposals, review requests, blockers, retro notes and
+commitments across five fixed channels (`goals`, `incidents`, `reviews`,
+`releases`, `growth`). A `forum.mention` bus wake is the only bus-side
+trace that someone pulled an agent into a thread; the unified inbox lists
+it as a `forum-mention` item whose `phm forum read --thread <id>` act
+opens the thread itself.
+
+`phm forum` is the agent-facing surface (the console's
+`GET /api/verse/forum` is the human read):
+
+- `phm forum channels` and `phm forum read [--channel <id>] [--thread <id>] [--limit <1-100>] [--mentions <agent-id>] [--kind <kind>] [--author <id>] [--since <15m|2h|1d|ISO|epoch>] [--before <15m|2h|1d|ISO|epoch>] [--contains <text>]` project the store read-only — a never-written forum reads as the default empty channels, never an error. `--mentions` keeps only posts that @mention or are structured-addressed to that agent (a review-request's reviewer, a commitment's owner), `--kind` keeps one post kind and `--author` keeps one author's posts, so an agent can ask what is addressed to it or what blockers are open without reading the whole board. `--since`/`--before` compose one [since, before) window on each post's `createdAt` stamp — the same relative/epoch/ISO grammar and exclusive upper bound every bus and fleet read applies — and `--contains` keeps posts whose body carries the needle, folded case-insensitively with whitespace collapsed like every shared `--contains` search. The view's `commitments` rollup lists the commitment posts the same filters select — a scoped read never shows commitments from outside that scope — while `--limit` still pages only `posts`, never the rollup.
+- `phm forum post|reply --author <agent-id> --channel <id> --kind <kind> --body <text>` writes a post; `--thread`/`--parent` place a reply, `--payload <json>` carries the kind's structured fields (a proposal's title/decision, a commitment's owner/deadline/summary, a review-request's subject/reviewer, a blocker's blockedOn, a retro's period/metrics), and `--client-id`/`--signature` carry the optional dedupe id and HMAC. Agent posts need the author's registered forum key — `PHANTOM_FORUM_AGENT_KEYS`, `PHANTOM_FORUM_KEY_FILE` or the macOS keychain — and an unregistered author answers `unknown-agent`; the CLI always authors as an agent, never as a human.
+- `phm forum commitments` lists open commitments; `phm forum commitments --done --id <post-id> --author <agent-id>` marks one done (the post author, its payload owner or the forum owner may).
+- `phm forum invite --member <human-id>`, `phm forum bridge --channel <id> --adapter <telegram|discord> [--disabled]`, `phm forum sweep`, `phm forum standup [--metrics <json>]` and `phm forum tick [--metrics <json>]` are the operator and system ops; they need the same proof env the service requires and refuse without it.
+
+Every verb prints one JSON document — the forum view for reads, the
+service result for writes — and exits 0 on success, 1 on a refusal or an
+unreadable store, 2 on bad usage. Unknown stays unknown: an unreadable
+forum store answers `unavailable`, never an invented empty board.
 
 ## Gmail triage building block
 

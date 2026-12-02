@@ -11,6 +11,9 @@ import {
 } from '../src/cli/fleet-starved.js';
 
 const SECRET = 'status-file-secret-do-not-print';
+const TICK = '2026-11-24T14:00:00.000Z';
+/** Sixty seconds after TICK: inside the two-minute freshness window. */
+const TEST_NOW = Date.parse('2026-11-24T14:01:00.000Z');
 const dirs: string[] = [];
 
 afterEach(async () => {
@@ -20,8 +23,8 @@ afterEach(async () => {
 
 const lane = (running: number, target: number, queued: number) => ({ running, target, queued, held: false, note: SECRET });
 
-function status(patch: { running?: number; cap?: number; reason?: string | null; lanes?: Record<string, unknown> } = {}) {
-  return {
+function status(patch: { running?: number; cap?: number; reason?: string | null; lanes?: Record<string, unknown>; last_tick?: string | null } = {}) {
+  const doc: Record<string, unknown> = {
     schema: 'dispatchd.status.v1',
     unrelated: SECRET,
     admission: {
@@ -33,6 +36,8 @@ function status(patch: { running?: number; cap?: number; reason?: string | null;
     },
     lanes: patch.lanes ?? {},
   };
+  if (patch.last_tick !== null) doc.last_tick = patch.last_tick ?? TICK;
+  return doc;
 }
 
 async function fixture(contents: unknown) {
@@ -45,10 +50,10 @@ async function fixture(contents: unknown) {
   return { path, text, reader };
 }
 
-async function run(contents: unknown, args: string[]) {
+async function run(contents: unknown, args: string[], now = TEST_NOW) {
   const file = await fixture(contents);
   const output = vi.spyOn(console, 'log').mockImplementation(() => undefined);
-  const code = await cmdFleetStarved(args, file.reader);
+  const code = await cmdFleetStarved(args, file.reader, async () => ({ lanes: {}, waiting_elsewhere: 0, open_rows: null }), now);
   expect(file.reader).toHaveBeenCalledExactlyOnceWith(join(homedir(), '.ashlr-runs', 'queue', 'status.json'));
   expect(await readFile(file.path, 'utf8')).toBe(file.text);
   const printed = String(output.mock.calls[0]?.[0] ?? '');
@@ -110,6 +115,29 @@ describe('explainFleetStarved', () => {
       { lane: 'full', running: 2, target: 2, queued: 9, starved: false, backlogged: false },
       { lane: 'zero', running: 0, target: 0, queued: 3, starved: false, backlogged: false },
     ]);
+  });
+
+  it('measures starved against the launch target after an effective_target shed', () => {
+    const view = explainFleetStarved(status({
+      reason: 'at_cap running 18 >= cap 18',
+      lanes: {
+        shedFull: { ...lane(2, 4, 9), effective_target: 2 },
+        shedRoom: { ...lane(1, 4, 9), effective_target: 2 },
+      },
+    }));
+    expect(view.lanes).toEqual([
+      { lane: 'shedFull', running: 2, target: 2, queued: 9, starved: false, backlogged: false },
+      { lane: 'shedRoom', running: 1, target: 2, queued: 9, starved: true, backlogged: false },
+    ]);
+  });
+
+  it('reports snapshot freshness against the evaluation clock, unknown without one', () => {
+    const doc = status({ lanes: { codex: lane(0, 4, 3) } });
+    expect(explainFleetStarved(doc, null, TEST_NOW)).toMatchObject({ statusAsOf: TICK, statusFresh: true });
+    expect(explainFleetStarved(doc, null, TEST_NOW + 120_001)).toMatchObject({ statusAsOf: TICK, statusFresh: false });
+    expect(explainFleetStarved(doc)).toMatchObject({ statusAsOf: TICK, statusFresh: null });
+    expect(explainFleetStarved(status({ last_tick: 'soon', lanes: {} }), null, TEST_NOW))
+      .toMatchObject({ statusAsOf: null, statusFresh: false });
   });
 });
 
@@ -178,7 +206,55 @@ describe('ashlr fleet starved', () => {
         { lane: 'codex', running: 0, target: 4, queued: 15, starved: true, backlogged: true },
         { lane: 'devin', running: 2, target: 2, queued: 1, starved: false, backlogged: false },
       ],
+      starved_lanes: [],
+      waiting_elsewhere: 0,
+      open_rows: null,
+      statusAsOf: TICK,
+      statusFresh: true,
     });
+  });
+
+  it('flags a stale dispatcher tick, keeps the last published counts and exits 2', async () => {
+    const stale = '2026-11-24T13:00:00.000Z';
+    const { code, printed } = await run(status({
+      last_tick: stale,
+      reason: 'at_cap running 18 >= cap 18',
+      lanes: { codex: lane(0, 4, 12) },
+    }), []);
+    expect(code).toBe(2);
+    expect(printed).toBe([
+      'codex: 0 of 4 running, 12 queued starved',
+      'admission: 18 running of cap 18, reason: at_cap running 18 >= cap 18',
+      `Status snapshot is stale: last dispatcher tick ${stale}; counts above are the last published state, not live.`,
+    ].join('\n'));
+    const json = await run(status({ last_tick: stale, lanes: { codex: lane(0, 4, 12) } }), ['--json']);
+    expect(json.code).toBe(2);
+    const view = JSON.parse(json.printed);
+    expect(view.status).toBe('red');
+    expect(view.statusAsOf).toBe(stale);
+    expect(view.statusFresh).toBe(false);
+  });
+
+  it('treats a missing or unparseable last_tick as unknown age and exits 2', async () => {
+    const missing = await run(status({ last_tick: null, lanes: { codex: lane(0, 4, 3) } }), []);
+    expect(missing.code).toBe(2);
+    expect(missing.printed).toContain('Status snapshot age unknown: status.json has no readable last_tick; counts above are the last published state.');
+    const bad = await run(status({ last_tick: 'not a tick', lanes: { codex: lane(0, 4, 3) } }), ['--json']);
+    expect(bad.code).toBe(2);
+    const view = JSON.parse(bad.printed);
+    expect(view.statusAsOf).toBeNull();
+    expect(view.statusFresh).toBe(false);
+  });
+
+  it('rejects a future last_tick and holds the freshness boundary at two minutes', async () => {
+    const future = await run(status({ last_tick: '2026-11-24T14:02:00.000Z', lanes: { codex: lane(0, 4, 3) } }), []);
+    expect(future.code).toBe(2);
+    const edge = new Date(TEST_NOW - 120_000).toISOString();
+    const fresh = await run(status({ last_tick: edge, lanes: { codex: lane(0, 4, 3) } }), []);
+    expect(fresh.code).toBe(0);
+    expect(fresh.printed).not.toContain('Status snapshot');
+    const over = await run(status({ last_tick: new Date(TEST_NOW - 120_001).toISOString(), lanes: { codex: lane(0, 4, 3) } }), []);
+    expect(over.code).toBe(2);
   });
 
   it('keeps every line plain when a lane name or reason carries control characters', async () => {
@@ -208,16 +284,30 @@ describe('ashlr fleet starved', () => {
       status({ reason: 4 as unknown as string }),
       status({ running: -1 }),
     ];
+    const statusPath = join(homedir(), '.ashlr-runs', 'queue', 'status.json');
     for (const contents of samples) {
       const file = await fixture(contents);
       expect(await cmdFleetStarved(['--json'], file.reader)).toBe(2);
       const body = JSON.parse(String(output.mock.calls.at(-1)![0]));
-      expect(body).toEqual({ schema: FLEET_STARVED_SCHEMA, readOnly: true, error: 'Queue status is unreadable or invalid.' });
+      expect(body).toEqual({
+        schema: FLEET_STARVED_SCHEMA, readOnly: true,
+        error: `Cannot read queue status: ${statusPath} is not a valid dispatchd status document.`,
+      });
       expect(JSON.stringify(body)).not.toContain(SECRET);
       expect(await readFile(file.path, 'utf8')).toBe(file.text);
     }
+    // A non-ENOENT reader failure is 'unreadable'; ENOENT is 'missing'. Neither
+    // echoes the thrown error's text, and missing names the probed path plus fix.
     expect(await cmdFleetStarved([], async () => { throw new Error(SECRET); })).toBe(2);
-    expect(output.mock.calls.at(-1)![0]).toBe('Queue status is unreadable or invalid.');
+    const unreadable = String(output.mock.calls.at(-1)![0]);
+    expect(unreadable).toBe(`Cannot read queue status: ${statusPath} exists but cannot be read.`);
+    expect(unreadable).not.toContain(SECRET);
+    const enoent = Object.assign(new Error(SECRET), { code: 'ENOENT' });
+    expect(await cmdFleetStarved([], async () => { throw enoent; })).toBe(2);
+    const missing = String(output.mock.calls.at(-1)![0]);
+    expect(missing).toContain(`No dispatcher status at ${statusPath}`);
+    expect(missing).toContain('run it on a node running the fleet');
+    expect(missing).not.toContain(SECRET);
   });
 
   it('prints help and rejects unknown flags before reading', async () => {

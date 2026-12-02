@@ -10,18 +10,18 @@
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
-import {
-  BUS_INBOX_MAX_MESSAGES,
-  BUS_INBOX_MAX_READ,
-  listBusInboxAfter,
-  type BusInboxOptions,
-  type BusInboxReceipt,
-} from './bus-inbox.js';
+import type { BusInboxOptions } from './bus-inbox.js';
 import { validateBusEnvelope } from './bus-envelope.js';
+import { isWorkerHandoffBody } from './handoff-body.js';
 import { readStableRegularFile } from '../util/stable-file-read.js';
 import { scrubPrivateText } from '../util/scrub.js';
-import { isFleetJobId } from './runs-job-detail.js';
-import { HANDOFF_RECEIVE_BEGIN, HANDOFF_RECEIVE_END } from './handoff-bus-receive.js';
+import {
+  findLiveHandoffReceipt,
+  HANDOFF_RECEIVE_BEGIN,
+  HANDOFF_RECEIVE_END,
+  handoffRecipientMatches,
+  type HandoffReceiptLookup,
+} from './handoff-bus-receive.js';
 import {
   runContextReplyDelivery,
   type ContextDeliverRunResult,
@@ -29,50 +29,14 @@ import {
 } from './context-reply-spool.js';
 import type { ContextWorkerIO } from './context-worker-run.js';
 
-/** Bounded scan of the durable inbox, the same page cap the receiver uses. */
-const MAX_PAGES = Math.ceil(BUS_INBOX_MAX_MESSAGES / BUS_INBOX_MAX_READ) + 1;
 const SNAPSHOT_MAX_BYTES = 1024 * 1024;
 const TIMEOUT_MAX_MS = 3600000;
 
 const record = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
-const keys = (value: Record<string, unknown>, allowed: string[]): boolean =>
-  Object.keys(value).every(key => allowed.includes(key));
 /** Same printable-ASCII token rule the envelope applies to id/from/to. */
 const token = (value: unknown): value is string =>
   typeof value === 'string' && /^[\x21-\x7e]{1,128}$/.test(value);
-
-interface WorkerHandoffBody { taskId: string; prompt: string }
-
-/** Exact body schema emitted by `ashlr fleet handoff-send --apply`. */
-function isWorkerHandoffBody(body: unknown): body is WorkerHandoffBody {
-  return record(body) && keys(body, ['kind', 'taskId', 'prompt']) &&
-    body.kind === 'worker-handoff' &&
-    typeof body.taskId === 'string' && isFleetJobId(body.taskId) &&
-    typeof body.prompt === 'string' && body.prompt.trim().length > 0;
-}
-
-type Found = { status: 'ok'; receipt: BusInboxReceipt }
-  | { status: 'unavailable' | 'not-found' | 'ambiguous' };
-
-/** Exactly one live receipt for `id`, paged through the bounded inbox reader. */
-function findLiveReceipt(id: string, options: BusInboxOptions): Found {
-  const matches: BusInboxReceipt[] = [];
-  let cursor = 0;
-  for (let page = 0; page < MAX_PAGES; page += 1) {
-    const result = listBusInboxAfter(cursor, BUS_INBOX_MAX_READ, options);
-    if (result.status !== 'ok') return { status: 'unavailable' };
-    for (const row of result.messages) {
-      if (row.envelope.id === id) matches.push(row);
-    }
-    if (!Number.isSafeInteger(result.nextCursor) || result.nextCursor <= cursor) break;
-    cursor = result.nextCursor;
-  }
-  if (matches.length > 1) return { status: 'ambiguous' };
-  return matches.length === 1
-    ? { status: 'ok', receipt: matches[0]! }
-    : { status: 'not-found' };
-}
 
 /** Check and retain the same snapshot bytes that the worker runner will read. */
 function matchingSnapshot(path: string, taskId: string): string | null {
@@ -94,7 +58,8 @@ function matchingSnapshot(path: string, taskId: string): string | null {
 export interface HandoffBusReplyOptions {
   /** Envelope id to locate in the local inbox. */
   id: string;
-  /** The exact address the retained envelope must be addressed to. */
+  /** The recipient the retained envelope must be addressed to; any routing
+   * label of the same agent identity matches (see handoffRecipientMatches). */
   to: string;
   /** Absolute path to a NodeContextPackInput JSON whose node.jobId equals the body taskId. */
   snapshot: string;
@@ -138,18 +103,20 @@ export async function replyHandoffBus(opts: HandoffBusReplyOptions,
       !opts.argv[0] || opts.argv.some(arg => typeof arg !== 'string' || arg.includes('\0'))) {
     return refuse('invalid input', 2);
   }
-  let found: Found;
+  let found: HandoffReceiptLookup;
   try {
-    found = findLiveReceipt(opts.id, options);
+    found = findLiveHandoffReceipt(opts.id, options);
   } catch {
-    found = { status: 'unavailable' };
+    found = { status: 'unavailable', skipped: 0 };
   }
   if (found.status === 'unavailable') return refuse('bus inbox unavailable', 1);
   if (found.status !== 'ok') {
-    return refuse(found.status === 'ambiguous' ? 'ambiguous handoff id' : 'no live handoff with that id', 1);
+    return refuse(found.status === 'ambiguous' ? 'ambiguous handoff id'
+      : `no live handoff with that id${found.skipped > 0
+        ? ` (${found.skipped} damaged record${found.skipped === 1 ? '' : 's'} skipped)` : ''}`, 1);
   }
   const envelope = found.receipt.envelope;
-  if (envelope.to !== opts.to) return refuse('handoff is not addressed to this recipient', 1);
+  if (!handoffRecipientMatches(envelope.to, opts.to, options)) return refuse('handoff is not addressed to this recipient', 1);
   if (!isWorkerHandoffBody(envelope.body)) return refuse('unexpected handoff body', 1);
   if (opts.replyId === envelope.id) return refuse('reply id must differ from the handoff id', 1);
   const { taskId, prompt } = envelope.body;

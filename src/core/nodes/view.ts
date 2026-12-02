@@ -1,13 +1,16 @@
-import { readFileSync } from 'node:fs';
+import { lstatSync } from 'node:fs';
 import { join } from 'node:path';
 import { ashlrHome } from '../cloud/store.js';
 import { parseState, type NodeAuth } from '../drive/nodes/state.js';
 import { NODE_OFFLINE_MS } from '../drive/nodes/router.js';
 import type { NodeProfile } from '../drive/nodes/profiles.js';
+import { readStableRegularFile } from '../util/stable-file-read.js';
 
 export const NODES_SCHEMA = 'phantom.nodes.v1';
 export const NODE_STALE_MS = 90_000;
 export const NODE_DOWN_MS = NODE_OFFLINE_MS;
+/** Same ceiling LocalNodesStore enforces on nodes.json writes. */
+const MAX_INVENTORY_BYTES = 16 * 1024 * 1024;
 
 /** `offline` is only ever reported for a declared profile node that never joined or has gone quiet. */
 export type NodeStatus = 'ready' | 'stale' | 'down' | 'unknown' | 'offline';
@@ -58,16 +61,27 @@ function containsSecret(value: unknown): boolean {
 export function buildNodesSnapshot(deps: { dir?: string; nowMs?: number; profiles?: readonly NodeProfile[] } = {}): NodesSnapshot {
   const now = deps.nowMs ?? Date.now();
   const profiles = deps.profiles ?? [];
-  const file = join(deps.dir ?? join(ashlrHome(), 'nodes'), 'nodes.json');
+  const dir = deps.dir ?? join(ashlrHome(), 'nodes');
+  const file = join(dir, 'nodes.json');
   const base: Pick<NodesSnapshot, 'schema' | 'generatedAt' | 'sourcePath'> = { schema: NODES_SCHEMA, generatedAt: new Date(now).toISOString(), sourcePath: file };
   const offlineRow = (p: NodeProfile): NodeRow => ({ id: p.id, role: 'worker', owners: [...p.owners].sort(), caps: [], status: 'offline',
     heartbeatAt: null, heartbeatAgeMs: null, liveJobs: [], ghAuth: 'unknown', leader: false, source: 'profile', profile: profileView(p) });
   // A declared host is always listed, even when the inventory cannot be read, so the roster never hides it.
   const failed = (error: string): NodesSnapshot => ({ ...base, observedAt: null, leaderId: null, nodes: profiles.map(offlineRow), error });
-  let text: string;
-  try { text = readFileSync(file, 'utf8'); } catch (error) {
+  // The inventory is the same nodes.json LocalNodesStore guards on write:
+  // O_NOFOLLOW, owner-only perms and a 16 MiB ceiling. This read-only view
+  // applies the same bound through the stable reader — a symlinked, oversized
+  // or world-writable file is 'unreadable', never followed or buffered whole —
+  // because GET /api/nodes and the metrics loop serve it per request. The
+  // lstat probe keeps the missing/unreadable distinction the CLI prints.
+  try { lstatSync(file); } catch (error) {
     return failed((error as NodeJS.ErrnoException).code === 'ENOENT' ? 'inventory missing' : 'inventory unreadable');
   }
+  const read = readStableRegularFile(file, {
+    anchorPath: dir, maxFileBytes: MAX_INVENTORY_BYTES, remainingBytes: MAX_INVENTORY_BYTES,
+  });
+  if (!read.ok) return failed('inventory unreadable');
+  const text = read.text;
   let raw: unknown;
   try { raw = JSON.parse(text); } catch {
     return failed('inventory is not valid JSON');
@@ -83,7 +97,9 @@ export function buildNodesSnapshot(deps: { dir?: string; nowMs?: number; profile
     const age = n.heartbeatAt > 0 ? Math.max(0, now - n.heartbeatAt) : null;
     const status = age === null || n.heartbeatAt > now ? 'unknown' : n.expiresAt <= now || age >= NODE_DOWN_MS ? 'down' : age > NODE_STALE_MS ? 'stale' : 'ready';
     const role = n.nodeId === leaderId ? 'leader' : n.nodeId === state.pool?.backup || n.nodeId === lease?.nodeId ? 'standby' : 'worker';
-    const liveJobs = state.jobs.filter(j => j.state === 'running' && j.claim?.nodeId === n.nodeId && j.claim.session === n.session && j.claim.expiresAt > now).map(j => j.id).sort();
+    // A claim counts only while this record is unexpired — the router's
+    // actionableClaim rule — so a fenced claim frees a dead node's slots.
+    const liveJobs = n.expiresAt <= now ? [] : state.jobs.filter(j => j.state === 'running' && j.claim?.nodeId === n.nodeId && j.claim.session === n.session && j.claim.expiresAt > now).map(j => j.id).sort();
     const profile = profiles.find(p => p.id === n.nodeId);
     const offline = !!profile && (status === 'down' || status === 'unknown');
     return { id: n.nodeId, role, owners: [...(n.owners ?? [])].sort(), caps: [...(n.caps ?? [])].sort(), status: offline ? 'offline' : status, heartbeatAt: n.heartbeatAt ? new Date(n.heartbeatAt).toISOString() : null, heartbeatAgeMs: age, liveJobs, ghAuth: n.auth ?? 'unknown', leader: n.nodeId === leaderId, source: 'registry', ...(profile ? { profile: profileView(profile) } : {}) };
