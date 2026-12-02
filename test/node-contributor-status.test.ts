@@ -8,9 +8,10 @@
  * Status also reports `installedClis`, the community agent CLIs --caps could
  * advertise, through the installedClis/cliBinaryDeps seams, `git`, this
  * machine's git verdict through the git seam, `ghAuth`,
- * this machine's gh sign-in verdict through the ghAuth seam, and
+ * this machine's gh sign-in verdict through the ghAuth seam,
  * `providerSignIn`, the codex/claude sign-in verdicts through the
- * providerSignIn seam — the probes are injected everywhere they run so no
+ * providerSignIn seam, and `runtime`, the Node.js engines-floor verdict
+ * through the nodeVersion seam — the probes are injected everywhere they run so no
  * test spawns a real `git --version`, `gh auth status`, `codex login status`
  * or `claude auth status`.
  */
@@ -240,6 +241,60 @@ describe('phm node contributor status reads the local registry', () => {
     try {
       expect(await cmdNodeContributor(['join', '--json'], { installedClis: boom })).toBe(1);
       expect(await cmdNodeContributor(['leave', '--json'], { installedClis: boom })).toBe(0);
+    } finally { vi.restoreAllMocks(); }
+  });
+
+  it('reports runtime — this machine\'s Node.js floor verdict — on status --json', async () => {
+    // The dep seam owns the spelling; supported is nodeRuntimeSupported's
+    // verdict on it — the engines floor package.json declares and `phm node
+    // join` refuses below, so an all-green status on an older runtime would
+    // still dead-end at the first mutating step. The floor boundary itself
+    // passes; one minor under and a prerelease spelling do not.
+    for (const [version, supported] of [
+      ['v22.15.0', true], ['v24.1.0', true], ['v22.14.0', false], ['v20.11.0', false],
+      ['v23.0.0-pre', false],
+    ] as const) {
+      const { code, out } = await statusJson({ nodeVersion: () => version });
+      expect(code).toBe(0);
+      expect(out).toMatchObject({ verb: 'status', runtime: { version, supported } });
+    }
+  });
+
+  it('defaults runtime to the real process.version — always known, never unknown', async () => {
+    // No probe can fail: process.version is the running runtime, so the
+    // field is always present on status with a definitive verdict — unlike
+    // git/ghAuth there is no 'unknown' state to degrade to.
+    const { out } = await statusJson();
+    expect(out['runtime']).toEqual({ version: process.version, supported: expect.any(Boolean) });
+  });
+
+  it('prints the runtime clause per verdict in text mode', async () => {
+    const run = async (version: string) => {
+      const lines: string[] = [];
+      vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+      try {
+        expect(await cmdNodeContributor(['status'], {
+          nodeVersion: () => version, ghAuth: () => 'ok', providerSignIn: () => ({}),
+        })).toBe(0);
+      } finally { vi.restoreAllMocks(); }
+      return lines.join('\n');
+    };
+    const ok = await run('v22.15.0');
+    expect(ok).toContain('Node.js v22.15.0 meets the stable Node.js 22.15.0+ floor');
+    const old = await run('v20.11.0');
+    expect(old).toContain('Node.js v20.11.0 is not a supported runtime');
+    expect(old).toContain('stable Node.js 22.15.0 or newer');
+    expect(old).toContain('phm node join');
+  });
+
+  it('does not read the runtime on join or leave', async () => {
+    // runtime is a status-only read: the public-session verbs never consult
+    // it, so a throwing seam would surface if either reached.
+    const boom = () => { throw new Error('nodeVersion must not run on join/leave'); };
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      expect(await cmdNodeContributor(['join', '--json'], { nodeVersion: boom })).toBe(1);
+      expect(await cmdNodeContributor(['leave', '--json'], { nodeVersion: boom })).toBe(0);
     } finally { vi.restoreAllMocks(); }
   });
 

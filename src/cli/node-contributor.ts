@@ -1,6 +1,7 @@
-/** `phm node contributor [join|status|leave] [--json]`: planned public compute enrollment. Thin: core/drive/nodes/contributor.ts holds the plan; status alone reads this machine's local-registry nodes, installed agent CLIs, git presence, gh sign-in verdict and provider sign-in verdicts. */
+/** `phm node contributor [join|status|leave] [--json]`: planned public compute enrollment. Thin: core/drive/nodes/contributor.ts holds the plan; status alone reads this machine's Node.js runtime verdict, local-registry nodes, installed agent CLIs, git presence, gh sign-in verdict and provider sign-in verdicts. */
 import { spawnSync } from 'node:child_process';
-import { CONTRIBUTOR_PLAN_COMMAND, CONTRIBUTOR_SPEC, CONTRIBUTOR_VERBS, CONTRIBUTOR_WORK_COMMAND, contributorLocalNodes, contributorPlan, contributorProviderSignIn, contributorVerbAnswer, type ContributorGitVerdict, type ContributorLocalNode, type ContributorProviderVerdict, type ContributorVerb } from '../core/drive/nodes/contributor.js';
+import { CONTRIBUTOR_PLAN_COMMAND, CONTRIBUTOR_SPEC, CONTRIBUTOR_VERBS, CONTRIBUTOR_WORK_COMMAND, contributorLocalNodes, contributorPlan, contributorProviderSignIn, contributorRuntime, contributorVerbAnswer, type ContributorGitVerdict, type ContributorLocalNode, type ContributorProviderVerdict, type ContributorRuntime, type ContributorVerb } from '../core/drive/nodes/contributor.js';
+import { NODE_RUNTIME_MIN } from '../core/util/node-runtime.js';
 import { NODE_PROVIDERS, PROVIDER_LOGIN_COMMANDS, binaryCandidates, executableFile, installedAgentClis, type NodeProvider, type ProviderBinaryDeps } from '../core/drive/nodes/provider-binary.js';
 import { probeLocalAuth } from '../core/drive/nodes/auth-probe.js';
 import type { NodeAuth } from '../core/drive/nodes/state.js';
@@ -17,9 +18,9 @@ deployed yet, so the surface is a plan, not a service:
                 and the read-only command that lists the pickable work.
   join          Cannot enroll: the broker is not deployed (exit 1).
   status        Reports enrolled:false while no broker exists, plus this
-                machine's local-registry nodes, installed agent CLIs, git
-                presence, gh sign-in verdict and provider (codex/claude)
-                sign-in verdicts (exit 0).
+                machine's Node.js runtime verdict, local-registry nodes,
+                installed agent CLIs, git presence, gh sign-in verdict and
+                provider (codex/claude) sign-in verdicts (exit 0).
   leave         Reports left:false: there is no contributor session to revoke (exit 0).
 
 What works today instead: code via fork pull request (docs/CONTRIBUTE-WITH-AN-AGENT.md),
@@ -117,6 +118,10 @@ export interface ContributorDeps {
    *  a probe that cannot run degrading every provider to 'unknown'.
    *  Status-only: join and leave never spawn it. */
   providerSignIn?: () => Record<string, ContributorProviderVerdict>;
+  /** Test seam for status's runtime verdict — the `process.version`
+   *  spelling the engines floor is checked against. Default: the real
+   *  running runtime. Status-only: join and leave never read it. */
+  nodeVersion?: () => string;
 }
 
 /** The live file-presence verdict `phm node status` prints as
@@ -202,6 +207,22 @@ function probeGit(deps: ProviderBinaryDeps): ContributorGitVerdict {
     const executable = deps.executable ?? executableFile;
     return binaryCandidates('git', deps).some(executable) ? 'ok' : 'missing';
   } catch { return 'unknown'; }
+}
+
+/** status's runtime clause: the Node.js floor is the one prerequisite no
+ *  spawn probe can miss — `npm ci` warns below it, the test suites assume
+ *  it and `phm node join` refuses under it — so an all-green status on an
+ *  unsupported runtime would still dead-end at the first mutating step.
+ *  Supported reads as the floor met; anything else names the upgrade. The
+ *  verdict needs no probe (`process.version` is the running runtime), so
+ *  unlike the other clauses it is never 'unknown' — undefined only when a
+ *  non-status verb reaches the shared renderer, which never happens. */
+function runtimeLine(runtime: ContributorRuntime | undefined): string {
+  if (runtime === undefined) return '';
+  if (runtime.supported) {
+    return ` Node.js ${runtime.version} meets the stable Node.js ${NODE_RUNTIME_MIN}+ floor package.json declares and \`phm node join\` enforces.`;
+  }
+  return ` Node.js ${runtime.version} is not a supported runtime — Phantom requires stable Node.js ${NODE_RUNTIME_MIN} or newer; upgrade Node.js before \`npm ci\`, the test suites or \`phm node join\`.`;
 }
 
 /** The status verb's local-registry clause: names each joined node with its
@@ -322,8 +343,9 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
     else console.error(`Contributor enrollment is not available: the public broker is not deployed, so this command cannot enroll a node.\nFix: ${JOIN_FIX}`);
     return 1;
   }
-  // status alone reads this machine's local-registry nodes, installed agent
-  // CLIs, git presence, gh sign-in and provider sign-ins: join and leave are
+  // status alone reads this machine's Node.js runtime verdict,
+  // local-registry nodes, installed agent CLIs, git presence, gh sign-in
+  // and provider sign-ins: join and leave are
   // about the public session, which does not exist — but "what compute does
   // this machine already contribute, and what could it offer" is exactly what
   // status answers, and the standalone registry plus the local probes are
@@ -337,7 +359,9 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
   // rides beside the sign-in probes that can all pass on a machine with no
   // git. providerSignIn is the codex/claude verdict map a bare join
   // auto-advertises lanes from — every probed provider keeps its verdict,
-  // 'ok' and 'absent' included.
+  // 'ok' and 'absent' included. runtime is the engines-floor verdict every
+  // path assumes — always known, since process.version is the running
+  // runtime and needs no probe.
   const localNodes = v === 'status' ? await (deps.localNodes ?? (() => readLocalNodes(deps.cliBinaryDeps ?? {})))() : undefined;
   const installedClis = v === 'status'
     ? (deps.installedClis ?? (() => installedAgentClis(deps.cliBinaryDeps ?? {})))()
@@ -367,13 +391,23 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
   const providerSignIn = v === 'status'
     ? deps.providerSignIn !== undefined ? deps.providerSignIn() : await readProviderSignIn(deps.cliBinaryDeps ?? {})
     : undefined;
+  // status alone also reads this machine's Node.js runtime — the engines
+  // floor package.json declares and `phm node join` refuses below, which
+  // `npm ci`, the test suites and every documented path assume. There is no
+  // probe to run: process.version is the running runtime, so the verdict is
+  // always known — supported or not, never 'unknown'. join and leave never
+  // read it.
+  const runtime = v === 'status'
+    ? contributorRuntime((deps.nodeVersion ?? (() => process.version))())
+    : undefined;
   if (json) console.log(JSON.stringify({ schemaVersion: 1, command: 'contributor', ...answer,
     ...(localNodes === undefined ? {} : { localNodes: localNodes === null ? null : [...localNodes] }),
     ...(installedClis === undefined ? {} : { installedClis: [...installedClis] }),
     ...(git === undefined ? {} : { git }),
     ...(ghAuth === undefined ? {} : { ghAuth }),
-    ...(providerSignIn === undefined ? {} : { providerSignIn }) }));
-  else if (v === 'status') console.log(`No contributor enrollment: the public broker is not deployed (enrolled:false).${localNodesLine(localNodes ?? null)}${installedClisLine(installedClis)}${gitLine(git ?? 'unknown')}${ghAuthLine(ghAuth ?? 'unknown')}${providerSignInLine(providerSignIn)} ${JOIN_FIX}`);
+    ...(providerSignIn === undefined ? {} : { providerSignIn }),
+    ...(runtime === undefined ? {} : { runtime }) }));
+  else if (v === 'status') console.log(`No contributor enrollment: the public broker is not deployed (enrolled:false).${runtimeLine(runtime)}${localNodesLine(localNodes ?? null)}${installedClisLine(installedClis)}${gitLine(git ?? 'unknown')}${ghAuthLine(ghAuth ?? 'unknown')}${providerSignInLine(providerSignIn)} ${JOIN_FIX}`);
   else console.log(`Nothing to revoke: no contributor session exists and the public broker is not deployed. ${JOIN_FIX}`);
   return 0;
 }

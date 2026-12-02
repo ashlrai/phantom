@@ -1110,6 +1110,15 @@ No public broker is deployed, so the command is a plan, not a service:
   previews what compute the machine could offer before the mutating join.
   File presence only: installed is never signed in, and the list is `[]`
   when no community CLI resolves at the checked install paths. `status` also
+  reports `runtime`: this machine's Node.js verdict — `{version, supported}`
+  where `supported` is the same stable `>=22.15.0` floor package.json's
+  engines declares and `phm node join` refuses below, so an all-green
+  readiness read on an older runtime still names the upgrade before the
+  first mutating step (`npm ci`, the test suites and the join itself all
+  assume the floor). Unlike the spawn probes it needs no check at all —
+  `process.version` is the running runtime — so the field is always present
+  on `status` and never `unknown`, and join and leave never read it.
+  `status` also
   reports `git`: this machine's git verdict — the one tool every contribution
   path shares, since the documented flow starts at `git clone` and the
   pull-request path needs branch, commit and push, yet the sign-in and CLI
