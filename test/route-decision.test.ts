@@ -67,7 +67,7 @@ describe('company-neutral mode tiers', () => {
   });
 
   it('rejects a legacy backend choice that would strand nearer-reset allowance', async () => {
-    const job = { ...request('normal'), mode: undefined };
+    const job = routeRequestSchema.parse({ ...request('normal'), mode: undefined });
     const s = sources();
     const distant = enumerateRouteCandidates(job, s).find(c => c.lane === 'api')!;
     const backend = { name: 'local-fast' as const, ask: vi.fn().mockResolvedValue(candidateDecision(distant)) };
@@ -144,6 +144,9 @@ describe('typed route schema and candidates', () => {
     expect(routeRequestSchema.safeParse({ ...request, tier_hint: 'standard' }).success).toBe(false);
     expect(routeRequestSchema.safeParse({ ...request, repo: 'private\ntext' }).success).toBe(false);
     expect(routeRequestSchema.safeParse({ ...request, machine_state: { admit: true } }).success).toBe(false);
+    // work_class uses the market vocabulary (bulk/standard/judgment), never task_class words.
+    expect(routeRequestSchema.safeParse({ ...request, work_class: 'bulk' }).success).toBe(true);
+    expect(routeRequestSchema.safeParse({ ...request, work_class: 'bug-fix' }).success).toBe(false);
   });
 
   it('resolves pool, family and tier overrides in launcher order, preserving effort', () => {
@@ -229,8 +232,7 @@ describe('bounded local-first decisions', () => {
   it('validates tuple membership even when a model produces individually valid fields', async () => {
     const fast = backend('local-fast', { ...selected(), effort: 'low' });
     const result = await decideRoute(request, sources(), { backends: [fast] });
-    expect(result.path).toBe('fallback');
-    expect(result.effort).toBe('high');
+    expect(result).toMatchObject({ path: 'fallback', effort: 'high' });
     expect(result.reason_codes).toContain('schema-invalid');
   });
 
@@ -241,6 +243,7 @@ describe('bounded local-first decisions', () => {
     const reversed = { ...request, lane_candidates: [...request.lane_candidates].reverse() };
     const second = await decideRoute(reversed, sources(), { backends: [fast] });
     expect(first).toMatchObject({ path: 'fallback', reason_codes: ['backend-unavailable', 'deterministic-fallback'] });
+    if (!('lane' in first) || !('lane' in second)) throw new Error('expected single-route decisions');
     expect(second.lane).toBe(first.lane);
     expect(JSON.stringify(first)).not.toContain('untrusted');
     expect(cheap.ask).not.toHaveBeenCalled();

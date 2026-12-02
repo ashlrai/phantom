@@ -6,7 +6,7 @@
  * appends one advisory `route.shadow.v1` record per evaluation to
  * <runsDir>/metrics/route.shadow.jsonl through
  * recordShadowPolicyDecision (src/core/router/shadow-policy.ts): the
- * request's repo/task_class/tier, the eligible lane set, the live
+ * request's repo/task_class/work_class/tier, the eligible lane set, the live
  * router's pick (live_lane), the class-failure-avoidance policy's pick
  * (shadow_lane), the support verdict and the per-lane outcome stats the
  * policy ranked on. The record is explicitly advisory — dispatched is
@@ -355,7 +355,7 @@ export function shadowRouteCells(
 // Item builders
 // ---------------------------------------------------------------------------
 
-const EVIDENCE = 'The evidence is metrics/route.shadow.jsonl under the fleet runs directory (~/.ashlr-runs or $ASHLR_RUNS_DIR): `phm route shadow eval --record` appends one advisory route.shadow.v1 record per evaluation through recordShadowPolicyDecision (src/core/router/shadow-policy.ts) — the request\'s repo/task_class/tier_hint, the eligible lane set, the live router\'s pick, the class-failure-avoidance policy\'s pick, the support verdict and the per-lane outcome stats it ranked on — always dispatched:false, never touching live routing. The journal\'s only readers were buildShadowPolicyReport (`phm route shadow report --json`) and the shadow_comparison inside `phm route explain --json` — reports someone had to run — so recurring divergence never became work.';
+const EVIDENCE = 'The evidence is metrics/route.shadow.jsonl under the fleet runs directory (~/.ashlr-runs or $ASHLR_RUNS_DIR): `phm route shadow eval --record` appends one advisory route.shadow.v1 record per evaluation through recordShadowPolicyDecision (src/core/router/shadow-policy.ts) — the request\'s repo/task_class/work_class/tier_hint, the eligible lane set, the live router\'s pick, the class-failure-avoidance policy\'s pick, the support verdict and the per-lane outcome stats it ranked on — always dispatched:false, never touching live routing. The journal\'s only readers were buildShadowPolicyReport (`phm route shadow report --json`) and the shadow_comparison inside `phm route explain --json` — reports someone had to run — so recurring divergence never became work.';
 
 const NO_CHANGE = 'If the window has rolled forward, the divergence was a one-off experiment burst, the resolved failures trace to causes outside lane choice (a bad prompt, a flaky suite, an owner-side outage), the shadow policy\'s premise no longer holds (the failure-avoidance signal was fixed or removed), or this checkout is not the fleet repository the journal describes — report no-change and name the evidence.';
 
@@ -372,7 +372,7 @@ function shadowPrompt(cell: ShadowRouteCell): string {
   return [
     `Phantom's route shadow journal records recurring divergence between the live router and the class-failure-avoidance shadow policy for ${repo}/${taskClass} — ${cell.disagreements} supported disagreements inside the 7-day window ${cellDays(cell)}, where the shadow policy picked a different lane than the lane the live router actually chose and the job ran.`,
     '',
-    `On the resolved subset the live lane is failing: ${cell.failures} of ${cell.resolved} resolved disagreed picks ended reverted or closed-unmerged (${failureShare}), against ${cell.goods} that merged${cell.unresolved > 0 ? `, with ${cell.unresolved} still unresolved` : ''}. The shadow pick's own outcome is counterfactual — it was never dispatched — so the evidence shows the live router's choice failing, not that the alternative would have won; what it does show is that the live router keeps choosing lanes the per-(repo, task_class, lane) outcome evidence says fail, which is exactly the signal the shadow policy exists to surface.`,
+    `On the resolved subset the live lane is failing: ${cell.failures} of ${cell.resolved} resolved disagreed picks ended reverted or closed-unmerged (${failureShare}), against ${cell.goods} that merged${cell.unresolved > 0 ? `, with ${cell.unresolved} still unresolved` : ''}. The shadow pick's own outcome is counterfactual — it was never dispatched — so the evidence shows the live router's choice failing, not that the alternative would have won; what it does show is that the live router keeps choosing lanes the per-(repo, work_class, lane) outcome evidence says fail, which is exactly the signal the shadow policy exists to surface.`,
     '',
     `First recorded ${cell.firstSeen ?? 'unknown'}, last ${cell.lastSeen ?? 'unknown'}.${boundNote(cell.lowerBound)}`,
     '',

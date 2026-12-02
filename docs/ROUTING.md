@@ -83,10 +83,14 @@ receipt is permission to spend, install or launch. Explain exposes nullable
 `fallback_chain` and the last three matching job receipts as `fallback_used`.
 
 The request requires `task_class`, `repo`, `tier_hint`, `lane_candidates`,
-`quota_state` and `machine_state`, with optional `mode`. Task classes use the existing
+`quota_state` and `machine_state`, with optional `mode`, `job`, `needs`,
+`min_tier`, `max_cost_class`, `data_class`, `work_class` and `fallback`.
+Task classes use the existing
 [Jev vocabulary](JEV-INTEGRATION.md). Tiers are `frontier`, `work`, `mid`,
-`fast`. Unknown fields, malformed identifiers and unknown tiers are rejected.
-At most 64 lane candidates and 32 KiB of input are accepted.
+`fast`. `work_class` is the market vocabulary (`bulk`, `standard`,
+`judgment`) and is inert for live routing — the shadow policy joins outcome
+evidence on it. Unknown fields, malformed identifiers and unknown tiers are
+rejected. At most 64 lane candidates and 32 KiB of input are accepted.
 
 Quota entries are `available`, `exhausted` or `unknown`. Only `available`
 candidates qualify. Machine state requires a boolean `admit` and an explicit
@@ -1610,14 +1614,22 @@ on the same request and eligible candidates. The live decision is unchanged;
 `--record` appends an advisory `route.shadow.v1` record (`dispatched: false`)
 to `metrics/route.shadow.jsonl` without dispatching or altering routing. The
 default policy (`class-failure-avoidance`) groups prior resolved outcomes
-strictly by `(repo, task_class, lane)` without crossing repo boundaries or
+strictly by `(repo, work_class, lane)` without crossing repo boundaries or
 escalating cost/speed tier, and marks sparse cells `insufficient_support`.
+Outcome `work_class` values come from jobs-ledger fields and work-market
+`route_decision` receipts, whose vocabulary is `bulk`/`standard`/`judgment` —
+never the request's `task_class`. Each record carries the `work_class` it
+joined on: a declared `work_class` on the request wins, else the tier
+default the market itself derives (`frontier`→`judgment`, `fast`/`mid`→`bulk`,
+`work`→`standard`), so a job whose spec declared a class or sits at P0 names
+it explicitly rather than joining the tier default's cohort.
 
 `phm route shadow report [--policy <name>] [--root <directory>] --json` returns
 a `route.shadow-report.v1` comparison joining recorded shadow decisions with
 `metrics/jobs.jsonl` outcomes by job within the same repo. Unknown outcomes
-stay `null`. Disagreements, insufficient support, per-`(repo, task_class)`
-summaries and off-policy IPS/SNIPS/ESS estimates (with unsupported rows counted
-separately) are reported alongside a `promotion_gate` requiring prospective
+stay `null`. Disagreements, insufficient support, per-`(repo, task_class,
+work_class)` summaries and off-policy IPS/SNIPS/ESS estimates (with
+unsupported rows counted separately) are reported alongside a
+`promotion_gate` requiring prospective
 matched evidence before any live routing change. When `metrics/route.shadow.jsonl`
 exists, `phm route explain --json` exposes the same report as `shadow_comparison`.
