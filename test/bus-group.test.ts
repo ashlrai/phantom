@@ -90,6 +90,34 @@ describe('group bus', () => {
     expect(folded.members).toEqual([]);
     expect(folded.asOf).toBe(new Date(100 + GROUP_PRESENCE_TTL_MS + 1000).toISOString());
   });
+  it('narrows the single-topic presence fold to the member labels a predicate keeps', () => {
+    const root = setup();
+    const presence = (id: string, member: string, state: 'online' | 'offline', at: number, topic = 'work') =>
+      publishGroupPresence({ id, room: 'team', topic, member, state }, { root, now: () => at });
+    expect(presence('1', 'devin', 'online', 100).status).toBe('posted');
+    expect(presence('2', 'codex', 'online', 101).status).toBe('posted');
+    expect(presence('3', 'claude', 'online', 102).status).toBe('posted');
+    // The predicate keeps only devin's heartbeat: codex and claude never enter
+    // the fold, so their online rows cannot report them — the same "filtered
+    // rows never masquerade as the whole" rule groupChannelPresence applies.
+    const devin = groupPresence('team', 'work', { root, now: () => 103 }, member => member === 'devin');
+    expect(devin).toEqual({ status: 'ok', asOf: new Date(103).toISOString(), skipped: 0,
+      members: [{ member: 'devin', state: 'online', receivedAt: 100 }] });
+    // A predicate nothing satisfies is an honest empty snapshot, not a failure.
+    expect(groupPresence('team', 'work', { root, now: () => 103 }, () => false))
+      .toEqual({ status: 'ok', asOf: new Date(103).toISOString(), skipped: 0, members: [] });
+    // A matching member's own offline still removes it — the filter narrows
+    // which members fold, never the online/offline verdict a kept member earns.
+    expect(presence('4', 'devin', 'offline', 104).status).toBe('posted');
+    expect(groupPresence('team', 'work', { root, now: () => 105 }, member => member === 'devin'))
+      .toEqual({ status: 'ok', asOf: new Date(105).toISOString(), skipped: 0, members: [] });
+    // Absent the predicate every online member lists in heartbeat order,
+    // exactly as before — devin's offline dropped it, codex and claude stay.
+    expect(groupPresence('team', 'work', { root, now: () => 105 }))
+      .toEqual({ status: 'ok', asOf: new Date(105).toISOString(), skipped: 0,
+        members: [{ member: 'codex', state: 'online', receivedAt: 101 },
+          { member: 'claude', state: 'online', receivedAt: 102 }] });
+  });
   it('counts the room+topic matched total the page cannot report on its own', () => {
     const root = setup();
     const at = { root, now: () => 100 };
@@ -415,6 +443,40 @@ it('applies the peer exchange filter to comms bus group read --with', async () =
   expect(await cmdCommsBus(['group', 'read', 'team', 'work', '0', '--with', 'bad label'], { root, now: () => 101 }, deps)).toBe(2);
   expect(await cmdCommsBus(['group', 'read', 'team', 'work', '0', '--with='], { root, now: () => 101 }, deps)).toBe(2);
   expect(await cmdCommsBus(['group', 'read', 'team', 'work', '0', '--with', 'codex', '--with', 'claude'], { root, now: () => 101 }, deps)).toBe(2);
+});
+
+it('filters comms bus group presence by --member through the identity-label rule', async () => {
+  const { cmdCommsBus } = await import('../src/cli/comms-bus.js');
+  const root = setup();
+  const output: string[] = [];
+  const deps = { emit: (value: string) => { output.push(value); } };
+  const at = { root, now: () => 100 };
+  expect(await cmdCommsBus(['group', 'heartbeat', 'team', 'work', 'h1', 'devin', 'online'], at, deps)).toBe(0);
+  expect(await cmdCommsBus(['group', 'heartbeat', 'team', 'work', 'h2', 'codex', 'online'], at, deps)).toBe(0);
+  expect(await cmdCommsBus(['group', 'heartbeat', 'team', 'work', 'h3', 'claude', 'online'], at, deps)).toBe(0);
+  const presence = async (args: string[]) => {
+    expect(await cmdCommsBus(['group', 'presence', 'team', 'work', ...args], { root, now: () => 101 }, deps)).toBe(0);
+    return JSON.parse(output.at(-1)!) as { status: string; members: { member: string }[] };
+  };
+  const members = (page: { members: { member: string }[] }) => page.members.map(m => m.member);
+  // No --member lists every online member in heartbeat order, exactly as before.
+  expect(members(await presence([]))).toEqual(['devin', 'codex', 'claude']);
+  // --member keeps only the matching member's online row, in either spelling.
+  expect(members(await presence(['--member', 'codex']))).toEqual(['codex']);
+  expect(members(await presence(['--member=devin']))).toEqual(['devin']);
+  // A member nothing matches is an honest empty list, never a failure.
+  expect(members(await presence(['--member', 'nobody']))).toEqual([]);
+  // Once bot is registered, --member resolves the handle to every label of the
+  // identity — the agent:bot heartbeat label the bare handle never wrote, the
+  // same identity-label rule --from applies on group read.
+  expect(registerAgentIdentity({ handle: 'bot' }, { root }).status).toBe('created');
+  expect(await cmdCommsBus(['group', 'heartbeat', 'team', 'work', 'h4', 'agent:bot', 'online'], at, deps)).toBe(0);
+  expect(members(await presence(['--member', 'bot']))).toEqual(['agent:bot']);
+  // Invalid spellings are argument errors, never a widened read.
+  for (const args of [['--member'], ['--member='], ['--member', 'bad label'],
+    ['--member', '--matched'], ['--member', 'a', '--member', 'b'], ['--matched'], ['extra']]) {
+    expect(await cmdCommsBus(['group', 'presence', 'team', 'work', ...args], { root, now: () => 101 }, deps)).toBe(2);
+  }
 });
 
 it('reports the room+topic matched total under comms bus group read --matched', async () => {

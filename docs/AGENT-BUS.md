@@ -716,8 +716,8 @@ only speak for its author. `--state` is required and takes `online` or
 `offline`; the row deduplicates on `--id` like every bus post and never
 wakes. `phm agents bus channel presence <name> [--topic <t>] [--member
 <agent>]` is the matching read — the unified-surface counterpart of
-`comms bus group presence <room> <topic>` the transcript's own docs
-pointed at: it folds
+`comms bus group presence <room> <topic> [--member <label>]` the
+transcript's own docs pointed at: it folds
 every live heartbeat under `group:<name>:*` (or the one `--topic`) with
 the same rules `groupPresence` applies — latest heartbeat per (topic,
 member) wins, `offline` removes the member until a later `online`,
@@ -738,7 +738,10 @@ retained row the scan bypassed, so a partial snapshot never passes as
 complete. Reading needs no identity and no membership (membership gates
 posting only); an unknown channel is `unknown-channel`, an unreadable
 registry or store is reported — never an empty snapshot passed off as
-"nobody is here".
+"nobody is here". `comms bus group presence --member` resolves its label
+through the same identity-label rule on the room read's own page walk, so
+a room that is not a registered channel answers "is this member online"
+with the same filter the channel read applies.
 Presence stays what it always was: an untrusted, expiring observation —
 never proof of identity, membership or authority.
 

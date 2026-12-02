@@ -20,7 +20,7 @@ import { parseSince } from '../core/fleet/agent-messages.js';
 import { busPageAddressMatchers, busPageRowMatch, countBusPageMatches, filterBusInboxPage, type BusPageAddressRefs, type BusPageFilters, type BusPageMatchers } from '../core/fleet/bus-page-filters.js';
 
 const HELP = `phm comms bus group read <room> <topic> <cursor> [--frame <cli>] [--matched] [--from <address>] [--exclude-from <address>] [--with <address>] [--id <id>] [--in-reply-to <id>] [--priority <P0|P1|P2|P3>] [--kind <task|result|review|status|question>] [--thread <label>] [--job <id>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>]
-phm comms bus group presence <room> <topic>
+phm comms bus group presence <room> <topic> [--member <label>]
 phm comms bus group heartbeat <room> <topic> <id> <member> <online|offline>
 phm comms bus group publish <room> <topic> <id> <from> <ttl-ms> <json-body>
 Group labels are local routing labels, not identities; group read advances the shared bus cursor.
@@ -48,7 +48,11 @@ comms bus read --matched reports, scoped to the subscription's own address — p
 matchedSkipped, the damaged-row coverage the count's own page walk proved. Like read's
 --matched it is a pure addition: it never alters the page, nextCursor still resumes the scan,
 and an unprovable count reports null, never an invented 0. presence, heartbeat and publish
-take no --matched.
+take no --matched. presence takes --member <label> to keep only the online members one
+sender label resolves to — the same identity-label rule every bus read's --from applies,
+an unresolvable ref or unreadable registry keeping exact-label matching — so "is this
+member online in the room" is one filtered read on a room that need not be a registered
+channel; heartbeat and publish take no --member.
 phm comms bus post --file <envelope.json|->
 phm comms bus post --reply-to <id> --id <new-id> --from <address> --text <text> [--ttl-ms <ms>]
 phm comms bus post-batch --file <batch.json|->
@@ -579,8 +583,30 @@ async function groupCommand(args: string[], options: BusInboxOptions, deps: Comm
         result = { ...result, matched: count.status === 'ok' ? count.matched : null,
           matchedSkipped: count.status === 'ok' ? count.skipped ?? null : null };
       }
-    } else if (verb === 'presence' && rest.length === 0) {
-      result = groupPresence(room, topic, options);
+    } else if (verb === 'presence') {
+      // presence takes one optional --member <label> filter; every other
+      // spelling — a bare positional, a valued or repeated --member, any
+      // other flag — is an argument error, never a silently ignored option.
+      let member: string | undefined, memberBad = false;
+      for (let i = 0; i < rest.length; i++) {
+        const token = rest[i]!;
+        const inline = /^--member=(.*)$/s.exec(token);
+        if (token !== '--member' && inline === null) { memberBad = true; break; }
+        if (member !== undefined) { memberBad = true; break; }
+        const value = inline !== null ? inline[1]! : rest[++i];
+        // The same value rule parseGroupReadFilters applies: empty is missing,
+        // and a separate-token value that itself starts with '--' is a flag,
+        // never a member label.
+        if (value === undefined || value === '' || (inline === null && value.startsWith('--')) ||
+            !validateBusEnvelope({ id: value, from: value, to: value, priority: 'P3', ttl: 1, body: null }).ok) {
+          memberBad = true; break;
+        }
+        member = value;
+      }
+      result = memberBad ? { status: 'invalid' }
+        : groupPresence(room, topic, options,
+          member === undefined ? undefined
+            : busPageAddressMatchers({ from: member }, { root: options.root }).from);
     } else if (verb === 'heartbeat' && rest.length === 3 && (rest[2] === 'online' || rest[2] === 'offline')) {
       result = publishGroupPresence({ room, topic, id: rest[0]!, member: rest[1]!, state: rest[2] }, options);
     } else if (verb === 'publish' && rest.length === 4 && /^[1-9][0-9]*$/.test(rest[2]!)) {
