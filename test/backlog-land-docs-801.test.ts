@@ -35,7 +35,7 @@ describe('PR #9699 contributor setup preservation', () => {
     const commands = new Set<string>();
     for (const path of paths) {
       const doc = read(path);
-      for (const match of doc.matchAll(/(?<![\w/])(?:phm|ashlr)[ \t]+([a-z][a-z0-9-]*)(?:[ \t]+([a-z][a-z0-9-]*))?/g)) {
+      for (const match of doc.matchAll(/(?<![\w/])(?:phm|ashlr|npx tsx src\/cli\/index\.ts)[ \t]+([a-z][a-z0-9-]*)(?:[ \t]+([a-z][a-z0-9-]*))?/g)) {
         const [, command, verb] = match;
         commands.add(command);
         const sourcePath = `src/cli/${command}.ts`;
@@ -50,10 +50,20 @@ describe('PR #9699 contributor setup preservation', () => {
         }
         if (command === 'node') {
           expect(registry, `${path}: node ${verb}`).toContain(`phm node ${verb}`);
-          expect(read('src/cli/node-fleet-usage.ts')).toContain(`phm node ${verb} --owner <scope>`);
+          if (verb === 'contributor') {
+            expect(read(sourcePath)).toContain("if (args[0] === 'contributor')");
+            expect(read(sourcePath)).toContain("import('./node-contributor.js')");
+          } else {
+            expect(read('src/cli/node-fleet-usage.ts')).toContain(`phm node ${verb} --owner <scope>`);
+          }
+        }
+        if (command === 'fleet') {
+          expect(verb).toBe('supply');
+          expect(read('src/cli/fleet-subcommand-registry.ts')).toContain("'supply': () => import('./fleet-supply.js')");
+          expect(read('src/cli/fleet-supply.ts')).toContain('fleet supply --contributor');
         }
       }
     }
-    expect([...commands].sort()).toEqual(['caps', 'node', 'publish', 'verify-safety']);
+    expect([...commands].sort()).toEqual(['caps', 'fleet', 'node', 'publish', 'verify-safety']);
   });
 });
