@@ -3788,6 +3788,28 @@
  *     jobs.jsonl yields no dead-dep claims rather than guesses, and
  *     items emit only for the fleet's own repository since the
  *     journals describe this install's dispatch machinery;
+ *   - the dispatcher's ready-queue skip verdicts: the SKIP_RETIRED_CHECK
+ *     / SKIP_RETIRED / SKIP_DONE / SKIP_BATCHED rows ev() appends to the
+ *     runs-root dispatch-events.log as it rebuilds ready.tsv each adapt
+ *     tick — the fail-closed 'router-queue.md unreadable' holds, the
+ *     queue/RETIRED and router-queue RETIRED drops, the <job>.publish
+ *     RESULT PR / drain-target RESULT EMPTY drops and the <job>.batched
+ *     bundle-lease drops (readySkipBacklogItems below). Until now the
+ *     family had no reader: the empty-gate fold counts jobs.jsonl
+ *     skipped_empty outcomes (SKIPPED_EMPTY's ledger twin), the
+ *     launch-verdict fold owns LAUNCH_DEFERRED/LAUNCH_SKIPPED, the
+ *     queue-gate fold owns the depth readings, batch-lifecycle owns
+ *     the bundle verdicts and worktree-retire owns REAP_SKIP — so a
+ *     router-queue.md that kept reading unreadable (a fleet-wide launch
+ *     freeze), producers that kept re-minting retired or finished ids
+ *     and ready lines that kept colliding with live batch leases never
+ *     became work. Cells emit only at the recorded-row bar across
+ *     distinct UTC days, per-cell context quotes distinct jobs,
+ *     re-minted jobs and the recorded reason/owner tallies, bodies
+ *     outside the pinned grammars emit the unrecognized drift cell,
+ *     truncated tails are stated as lower bounds, and items emit only
+ *     for the fleet's own repository since the journal describes this
+ *     install's dispatch machinery and carries no repo column;
  *
  * Items land in the operator backlog (`appendUserBacklogItems`), which dedupes
  * by id and title: running discovery again adds only what is new and
@@ -4103,6 +4125,7 @@ import { laneCapacityBacklogItems } from './lane-capacity-backlog.js';
 import { diskGuardBacklogItems } from './disk-guard-backlog.js';
 import { queueGateBacklogItems } from './queue-gate-backlog.js';
 import { parkedDepBacklogItems } from './parked-dep-backlog.js';
+import { readySkipBacklogItems } from './ready-skip-backlog.js';
 
 export interface DiscoverDeps {
   gh?: AutomationGh;
@@ -9026,6 +9049,26 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // items since the journals describe this install's dispatch
   // machinery.
   await feed('parkedDepBacklogItems', () => parkedDepBacklogItems({ repo }));
+
+  // Dispatchd ready-queue skip verdicts: the runs-root
+  // dispatch-events.log's SKIP_RETIRED_CHECK / SKIP_RETIRED /
+  // SKIP_DONE / SKIP_BATCHED rows — the per-candidate skip verdicts
+  // the adapt tick's ready.tsv rewrite records: the fail-closed
+  // 'router-queue.md unreadable' holds, the queue/RETIRED and
+  // router-queue RETIRED drops, the <job>.publish RESULT PR /
+  // drain-target RESULT EMPTY drops and the <job>.batched bundle-lease
+  // drops. Until now the family had no reader — the empty-gate fold
+  // counts the jobs.jsonl skipped_empty twin, the launch-verdict fold
+  // owns LAUNCH_DEFERRED/LAUNCH_SKIPPED, the queue-gate fold owns the
+  // depth readings, batch-lifecycle owns the bundle verdicts and
+  // worktree-retire owns REAP_SKIP — so a persistently unreadable
+  // router-queue.md freezing every launch, producers re-minting
+  // retired or finished ids and ready lines colliding with live batch
+  // leases never became work. A cell emits only at the recorded-row
+  // bar across distinct UTC days, truncated tails are stated as lower
+  // bounds, and only the fleet's own repository inherits the items
+  // since the journal describes this install's dispatch machinery.
+  await feed('readySkipBacklogItems', () => readySkipBacklogItems({ repo }));
   return { items, errors };
 }
 
