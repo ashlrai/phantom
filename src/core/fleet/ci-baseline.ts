@@ -728,6 +728,23 @@ const STATIC_FAILURE_INPUTS: Record<string, readonly string[]> = {
   // definition is a direct input alongside the script's import closure
   // (node builtins only, so the closure adds nothing).
   '.github/scripts/ci-unrelated-recover.mjs': ['.github/workflows/unrelated-pr-recover.yml'],
+  // ci-qualification-lane.mjs spawns `npm run test:web` /
+  // `npm run test:ci:sharded` rather than importing the suite, so its
+  // import closure adds nothing beyond the script itself; the reports
+  // it validates are shaped by the workflow step, the package script
+  // definitions, the vitest configs and the test-ci wrappers that
+  // produce them — all seeded here, mirroring the runner input lists.
+  '.github/scripts/ci-qualification-lane.mjs': [
+    '.github/workflows/ci.yml',
+    'package.json', 'package-lock.json', 'tsconfig.json',
+    'vitest.config.ts', 'vitest.config.mock-compat.ts', 'vitest.config.web.ts',
+    'scripts/test-ci.mjs', 'scripts/test-ci-sharded.mjs', 'scripts/test-shard-plan.mjs',
+    'scripts/vitest-progress-reporter.mjs', 'src/core/run/tool-path.ts',
+    'test/setup/home.ts', 'test/setup/home-isolation-guard.ts',
+    'test/config/realio-lane-membership.mjs', 'test/config/serial-cpu-lane-membership.mjs',
+    'test/config/weighted-sequencer.mjs',
+    'test/helpers/test-durations.json',
+  ],
   // The memory benchmark gate runs `tsx scripts/benchmark-memory.ts`
   // (npm run bench:memory -- --check): its import closure covers the
   // benchmark, its floors file and the whole src/core/memory
@@ -1566,6 +1583,7 @@ const CI_SCRIPT_GATES: Record<string, string> = {
   // result the upstream job's own log already reports.
   'ci-os-paths.mjs': '(os-paths)',
   'ci-os-typecheck.mjs': '(os-typecheck)',
+  'ci-qualification-lane.mjs': '(qualification-lane)',
   // release-flow-metrics.yml's weekly "Record the window" step is a
   // single `node .github/scripts/ci-release-metrics.mjs --write ...`
   // invocation on master schedule/dispatch runs: its assert and gh-api
@@ -1701,11 +1719,8 @@ function parseCiScriptGateFailures(log: string): Failure[] {
         phase = 'idle'; gate = null; suppressed = false; recent = [];
         continue;
       }
-      // tsc diagnostics are owned the same way: ci-os-typecheck's whole
-      // job is running the compiler, so its real type errors already
-      // group per file under '(typecheck)' and the coarse gate group
-      // would only duplicate them.
-      if (FAIL_LINE.test(line) || SUITE_FAIL_LINE.test(line) || /^not ok\b/.test(line) || TSC_ERROR_LINE.test(line)) suppressed = true;
+      if (FAIL_LINE.test(line) || SUITE_FAIL_LINE.test(line) || /^not ok\b/.test(line) || TSC_ERROR_LINE.test(line) ||
+          (gate?.names === '(qualification-lane)' && (TEST_CI_VERDICT.test(line) || TEST_CI_SHARDED_VERDICT.test(line) || QUALIFICATION_FLAKY_LINE.test(line)))) suppressed = true;
       if (line !== '') { recent.push(line); if (recent.length > 4) recent.shift(); }
     }
   }
@@ -2685,6 +2700,7 @@ function parseTestRunnerFailures(log: string): Failure[] {
   }
   return out;
 }
+
 
 // The scheduled companion-smoke workflow (.github/workflows/
 // companion-smoke.yml) builds the ref and runs
@@ -3942,6 +3958,8 @@ function parseUnittestFailures(log: string): Failure[] {
   }
   return out.length === expected ? out : [];
 }
+
+
 
 export function parseBaselineFailures(log: string, repo?: string, auditExceptions: readonly DependencyAuditException[] | null = []): Failure[] {
   const result: Failure[] = [];
