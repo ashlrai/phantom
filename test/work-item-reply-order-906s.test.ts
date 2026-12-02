@@ -11,7 +11,8 @@ const id = 'fake-request';
 const request: BusInboxReceipt = { cursor: 2, receivedAt: now - 1000,
   envelope: { id, from: 'fake-peer', to: 'fake-lane', priority: 'P1', ttl: 10_000_000, body: {} } };
 const reply = (cursor: number, receivedAt: number, body: Record<string, unknown>): BusInboxReceipt => ({
-  cursor, receivedAt, envelope: { ...request.envelope, id: `fake-reply-${cursor}`, body: { inReplyTo: id, ...body } },
+  cursor, receivedAt, envelope: { ...request.envelope, id: `fake-reply-${cursor}`,
+    from: request.envelope.to, to: request.envelope.from, body: { inReplyTo: id, ...body } },
 });
 const derive = (rows: BusInboxReceipt[]) => deriveBusWorkItemEvidence(id, rows, [], now);
 const classify = (rows: BusInboxReceipt[]) => classifyWorkItem(derive(rows).evidence, new Date(now).toISOString());
