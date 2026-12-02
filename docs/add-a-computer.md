@@ -448,9 +448,11 @@ one host; joining does not connect separate computers over a network. The
 `join` reply says the same — `"registry":"local"` in `--json` and a plain-words
 line in text — so a first-time node never mistakes this for a shared fleet.
 It also names the planned public enrollment under `contributorFleet` in
-`--json` (`phm node contributor`, broker `not-deployed`) and in a plain-words
-line — the honest answer for a machine that wants shared work beyond the SSH
-pool's computers-you-control scope (see
+`--json` (`phm node contributor`, broker `not-deployed`, `workDiscovery` the
+read-only `phm fleet supply --contributor --json` that lists the pickable
+starter work — the same field the plan and every verb answer carry) and in a
+plain-words line naming both commands — the honest answer for a machine that
+wants shared work beyond the SSH pool's computers-you-control scope (see
 [The open contributor fleet](#the-open-contributor-fleet-planned) above).
 See the [node router guide](NODE-ROUTER.md) for routing, leases, and this
 limit.

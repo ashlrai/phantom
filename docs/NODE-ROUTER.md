@@ -251,9 +251,12 @@ pool-configured Mac) and says the registry is
 local to this machine — only jobs enqueued on this computer reach the node
 (`"registry":"local"` in `--json`, `guide` names the first-run walkthrough,
 docs/add-a-computer.md, and `contributorFleet` names the planned public
-enrollment — `phm node contributor`, broker `not-deployed` — with the same
-plain-words line, so an outside machine's shared-work question gets the
-honest answer instead of the SSH pool's computers-you-control pointer alone);
+enrollment — `phm node contributor`, broker `not-deployed`, `workDiscovery`
+the read-only `phm fleet supply --contributor --json` that lists the
+pickable starter work, the same field the plan and every verb answer carry —
+with the same plain-words line naming both commands, so an outside machine's
+shared-work question gets the honest answer instead of the SSH pool's
+computers-you-control pointer alone);
 a re-join that replaces an expired profile
 narrower than the last one names the owner scopes, caps and `--slots` bound it
 drops — `dropped` in `--json` plus a `restore` rejoin command that keeps this

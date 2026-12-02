@@ -1510,7 +1510,8 @@ describe('standalone join guide pointer', () => {
       // pointer cannot answer for an outside machine.
       expect(JSON.parse(lines.at(-1)!)).toMatchObject({ command: 'join',
         registry: 'local', guide: 'docs/add-a-computer.md',
-        contributorFleet: { command: 'phm node contributor', broker: 'not-deployed' } });
+        contributorFleet: { command: 'phm node contributor', broker: 'not-deployed',
+          workDiscovery: 'phm fleet supply --contributor --json' } });
     } finally { vi.restoreAllMocks(); }
   });
   it('the SSH endpoint join carries no standalone guide — its worker follows the pool docs', () => {
