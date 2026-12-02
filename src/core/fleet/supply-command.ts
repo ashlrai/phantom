@@ -28,6 +28,12 @@ function defaultMergedRefsReader(): (issue: number) => Promise<readonly number[]
 // The doc every contributor item flow lands on; named once so the JSON
 // report's `guide` field and the text footer cannot drift apart.
 const CONTRIBUTOR_GUIDE = 'docs/CONTRIBUTE-WITH-AN-AGENT.md';
+// The remediation an unknown GitHub-backed source names: every one of them
+// reads through the same two transports — the anonymous REST read, then
+// `gh api` — so a single fix covers issues, prs and timelines. Signing in
+// is the durable fix; a retry covers a rate-limit window that resets.
+const GITHUB_SOURCE_FIX = 'the GitHub scan could not be read — it uses the anonymous REST read or `gh api` under `gh auth login`; retry, or sign in to gh';
+const GITHUB_SOURCES = new Set(['issues', 'prs', 'timelines']);
 
 export interface SupplyWorkDeps {
   /** Runs root holding queue/router-queue.md. Default: ASHLR_RUNS_DIR, else ~/.ashlr-runs. */
@@ -50,7 +56,7 @@ export interface SupplyWorkDeps {
  * can sit inside the checkout at any depth, or inside a foreign repository
  * entirely — work borrowed from another project's ROADMAP.md or src/ tree
  * would be mislabeled repo=phantom. */
-async function gatherSupplyCandidates(deps: SupplyWorkDeps): Promise<{ sources: Record<string, SupplySource>; candidates: SupplyCandidate[] }> {
+async function gatherSupplyCandidates(deps: SupplyWorkDeps): Promise<{ sources: Record<string, SupplySource>; candidates: SupplyCandidate[]; checkout: string | null }> {
   const sources: Record<string, SupplySource> = {};
   const candidates: SupplyCandidate[] = [];
   const checkout = await (deps.checkoutRoot ?? phantomCheckoutRoot)(process.cwd());
@@ -65,7 +71,7 @@ async function gatherSupplyCandidates(deps: SupplyWorkDeps): Promise<{ sources: 
     sources[name] = scan.status === 'fulfilled' ? { status: 'ok', count: scan.value.length } : { status: 'unknown', count: null };
     if (scan.status === 'fulfilled') candidates.push(...scan.value);
   }
-  return { sources, candidates };
+  return { sources, candidates, checkout };
 }
 
 export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = {}): Promise<number> {
@@ -111,7 +117,7 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
       gatherSupplyCandidates(deps),
       (deps.readPrRefs ?? readOpenPrIssueRefs)().catch((): null => null),
     ]);
-    const { sources, candidates } = gathered;
+    const { sources, candidates, checkout } = gathered;
     sources.prs = prRefs === null ? { status: 'unknown', count: null } : { status: 'ok', count: prRefs.scanned };
     const items = supplyContributorItems(candidates, limit);
     // Only the emitted page can be marked: an in-flight issue beyond --n is
@@ -151,6 +157,22 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
     sources.timelines = issueNumbers.length === 0 || timelinesRead > 0
       ? { status: 'ok', count: timelinesRead }
       : { status: 'unknown', count: null };
+    // An unknown source is a scan that could not be read — never an empty
+    // one — so each names what would let it read, in the JSON entry and in
+    // text mode below. The GitHub scans share GITHUB_SOURCE_FIX; the
+    // checkout-local scans split on where they ran: outside a phantom
+    // checkout they never ran at all (the fix is to run inside the clone),
+    // inside one a failed read is a file problem, not a location problem.
+    for (const [name, source] of Object.entries(sources)) {
+      if (source.status !== 'unknown') continue;
+      if (GITHUB_SOURCES.has(name)) { source.fix = GITHUB_SOURCE_FIX; continue; }
+      if (name === 'roadmap' || name === 'todos') {
+        const what = name === 'roadmap' ? 'ROADMAP.md' : 'the src/ TODO comments';
+        source.fix = checkout === null
+          ? `reads ${what} inside the phantom checkout — run the command from the clone`
+          : `could not read ${what} inside the phantom checkout — check it is readable`;
+      }
+    }
     const mergedRefs = issueNumbers.flatMap(issue => {
       const prs = mergedByIssue.get(issue);
       return prs === undefined || prs.length === 0 ? [] : [{ issue, prs: [...prs].sort((a, b) => a - b) }];
@@ -195,6 +217,15 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
     }
     console.log(`Requested ${limit}; found ${items.length}; gap ${limit - items.length}.`);
     for (const [name, source] of Object.entries(sources)) console.log(`${name}: ${source.status === 'unknown' ? 'unknown' : source.count ?? 'available'}`);
+    // Each unknown source already carries its fix in the JSON entry; print
+    // the same remediation here so a human reading the text report sees the
+    // next step instead of a bare "unknown" that reads as empty.
+    const fixLines = Object.entries(sources).flatMap(([name, s]) =>
+      s.status === 'unknown' && s.fix !== undefined ? [`  ${name}: ${s.fix}`] : []);
+    if (fixLines.length > 0) {
+      console.log('A source that reports unknown could not be read — it is not empty:');
+      for (const line of fixLines) console.log(line);
+    }
     console.log(`Open work for a contributor — pick an item and work it on a fork; ${CONTRIBUTOR_GUIDE} has the flow. Suggestions only — nothing was written.`);
     return 0;
   }
