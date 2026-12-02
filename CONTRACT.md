@@ -3182,8 +3182,11 @@ without withdrawing or requeueing those leases.
 `DriveNodes.withdraw(jobId, owner)` returns a `WithdrawOutcome`
 (`withdrawn | held | completed | absent`). It fences a pending or lapsed job
 with a fresh token (`WITHDRAWN_RESULT`) and persists `producerWithdrawn: true`;
-`held` answers a running job whose claim is still actionable under the same
-authority test `renew`/`complete`/`release` apply — including a leader lease
+a `held` answer also carries `claimedBy` (the node whose live claim still owns
+the job) and `expiresAt` (that claim's lease expiry — the moment a later
+withdraw succeeds), the same pair `heldClaims` and `leave`'s fenced list
+report. `held` answers a running job whose claim is still actionable under the
+same authority test `renew`/`complete`/`release` apply — including a leader lease
 lapsed but pending renewal while its recorded session still lives. That marker,
 not the result or node ID, distinguishes a producer withdrawal
 from an accepted completion. `JobView.producerWithdrawn` exposes the marker,

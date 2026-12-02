@@ -374,9 +374,23 @@ describe('drive node leases', () => {
     // TTLs: the recorded lease is pending renewal, not a fence — renew and
     // complete still honor it, so withdraw must report held, not fence it.
     f.advance(25);
-    expect(f.b.renewClaim(claim)).not.toBeNull();
-    expect(f.a.withdraw('job', 'o')).toEqual({ state: 'held' });
+    const renewed = f.b.renewClaim(claim);
+    expect(renewed).not.toBeNull();
+    expect(f.a.withdraw('job', 'o')).toEqual({ state: 'held', claimedBy: 'bob', expiresAt: renewed!.expiresAt });
     expect(f.b.complete(claim, 'done')).toBe(true);
+  });
+
+  it('withdraw names the live claim holder and its lease expiry on held', () => {
+    const f = fixture();
+    const leader = f.a.heartbeat(f.alice)!.leader!;
+    f.a.enqueue('job', { owner: 'o' });
+    const claim = f.a.claim(leader, f.bob, 'job')!;
+    // A held withdraw is the only lifecycle answer that leaves the owner
+    // guessing: who owns the claim and when its lease lapses — the retry-after
+    // the withdraw text promises — now ride the outcome in machine-readable
+    // form, the same claimedBy/expiresAt pair heldClaims and leave's fenced
+    // list already report.
+    expect(f.a.withdraw('job', 'o')).toEqual({ state: 'held', claimedBy: 'bob', expiresAt: claim.expiresAt });
   });
 
   it('withdraw fences a claim once a new election rotates the leader token', () => {
@@ -1939,14 +1953,14 @@ describe('text output names outcomes in plain words', () => {
       expect(last(lines)).toContain('job j1 pending -> box');
       // Once pulled, status names the node holding the claim.
       const claim = (executeNodeFleet('pull', ['--node', 'box', '--session', session], nodes())['claim'] as
-        { jobId: string; token: number; leaderToken: number });
+        { jobId: string; token: number; leaderToken: number; expiresAt: number });
       const lease = ['--job', 'j1', '--node', 'box', '--session', session,
         '--token', String(claim.token), '--leader-token', String(claim.leaderToken)];
       expect(await cmdNodeFleet('status', ['--owner', 'acme'], deps)).toBe(0);
       expect(last(lines)).toContain('job j1 running (claimed by box)');
-      // withdraw on a live claim says to retry after it lapses.
+      // withdraw on a live claim names who holds it and when that lease lapses.
       expect(await cmdNodeFleet('withdraw', ['--job', 'j1', '--owner', 'acme'], deps)).toBe(0);
-      expect(last(lines)).toBe('Job j1 is held by a live claim; withdraw again once the claim lapses or completes.');
+      expect(last(lines)).toBe(`Job j1 is held by node box (claim lease until ${new Date(claim.expiresAt).toISOString()}); withdraw again once the claim lapses or completes.`);
       // renew prints the expiry as a time; complete a sentence.
       expect(await cmdNodeFleet('renew', lease, deps)).toBe(0);
       expect(last(lines)).toMatch(/^Renewed j1; the lease expires \d{4}-\d{2}-\d{2}T/);
@@ -2000,6 +2014,20 @@ describe('text output names outcomes in plain words', () => {
       expect(await cmdNodeFleet('complete', [...lease, '--result', 'done', '--json'], deps)).toBe(0);
       expect(JSON.parse(lines.at(-1)!)).toMatchObject({ command: 'complete', jobId: 'j1', completed: true,
         next: `phm node pull --node box --session ${session}` });
+    } finally { vi.restoreAllMocks(); }
+  });
+  it('withdraw --json names the live claim holder and lease expiry on held', async () => {
+    const { deps, nodes, lines } = harness();
+    try {
+      const session = String(executeNodeFleet('join', ['--node', 'box', '--owner', 'acme'], nodes())['session']);
+      executeNodeFleet('enqueue', ['--job', 'j1', '--owner', 'acme'], nodes());
+      const claim = executeNodeFleet('pull', ['--node', 'box', '--session', session], nodes())['claim'] as
+        { expiresAt: number };
+      // held is the one withdraw answer an owner acts on — it must say who
+      // holds the claim and when that lease lapses, not just that it is held.
+      expect(await cmdNodeFleet('withdraw', ['--job', 'j1', '--owner', 'acme', '--json'], deps)).toBe(0);
+      expect(JSON.parse(lines.at(-1)!)).toMatchObject({ command: 'withdraw', jobId: 'j1', state: 'held',
+        claimedBy: 'box', expiresAt: claim.expiresAt });
     } finally { vi.restoreAllMocks(); }
   });
   it('leave under a wrong session on an expired record names the dead session and its leave', async () => {

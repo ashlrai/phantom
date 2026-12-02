@@ -727,7 +727,16 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
     const jobId = String(out['jobId']);
     switch (out['state']) {
       case 'withdrawn': return `Job ${jobId} withdrawn: it is terminal and can never run again.`;
-      case 'held': return `Job ${jobId} is held by a live claim; withdraw again once the claim lapses or completes.`;
+      case 'held': {
+        // held names the claim it refused to fence: which node holds it and the
+        // lease expiry that makes a later withdraw succeed — the retry-after the
+        // sentence promises, spelled out instead of implied.
+        const nodeId = typeof out['claimedBy'] === 'string' ? out['claimedBy'] : null;
+        const expiresAt = typeof out['expiresAt'] === 'number' ? out['expiresAt'] : null;
+        const who = nodeId === null ? 'a live claim'
+          : `node ${nodeId}${expiresAt === null ? '' : ` (claim lease until ${new Date(expiresAt).toISOString()})`}`;
+        return `Job ${jobId} is held by ${who}; withdraw again once the claim lapses or completes.`;
+      }
       case 'completed': return `Job ${jobId} already completed.`;
       default: return `Job ${jobId} is absent in this owner scope (unknown id or another owner's job).`;
     }
