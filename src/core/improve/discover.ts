@@ -3718,6 +3718,7 @@ import { flashRefusedBacklogItems } from './flash-refused-backlog.js';
 import { readyLockBacklogItems } from './ready-lock-backlog.js';
 import { dupcheckGateBacklogItems } from './dupcheck-gate-backlog.js';
 import { publishDripBacklogItems } from './publish-drip-backlog.js';
+import { reapTimeoutBacklogItems } from './reap-timeout-backlog.js';
 import { proposalOutcomeBacklogItems } from './proposal-outcome-backlog.js';
 import { typedRouteBacklogItems } from './typed-route-backlog.js';
 import { branchGardenerBacklogItems } from './branch-gardener-backlog.js';
@@ -4766,6 +4767,33 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // the items since the drip only ever holds this install's phantom
   // jobs (publishDripBacklogItems below).
   await feed('publishDripBacklogItems', () => publishDripBacklogItems({ repo }));
+
+  // Per-job max-runtime watchdog events: the same journal's REAP TIMEOUT
+  // family — job_watchdog()'s per-job kill decisions
+  // (`REAP TIMEOUT <job> lane=<lane> age=<age>s limit=<limit>s`, the only
+  // shape carrying the lane) and its escalation bodies (SIGTERM retry,
+  // SIGKILL, escalation-complete group-gone, identity-unknown retry,
+  // skip identity-mismatch). Until now the whole vocabulary had no
+  // reader: worktree-retire tails the same file for the retirement
+  // families and ignores these rows, dispatchd-health reads
+  // dispatchd.log's job_watchdog err sweep failures on a different
+  // stream, and the finish path's exit_code=124 reaches only the
+  // per-job empty classifier — so a lane whose jobs kept wedging past
+  // the runtime ceiling, escalations needing SIGKILL, process groups
+  // that never confirmed dead (the job stays live for slot accounting
+  // while _maxruntime_unresolved fails closed) and kill refusals on
+  // identity mismatch never became work. Same bounded tail read; a
+  // cell emits only at the recurring bars of distinct job ids across
+  // distinct UTC days inside the window — never raw line counts, since
+  // one unresolved job retries the same kind every tick — the
+  // group-gone resolution is fold context only, lane attribution on
+  // escalation cells is a best-effort join to in-window kill rows
+  // (never guessed), unrecognized suffixes stay visible as their own
+  // cell, truncated tails are stated as lower bounds, and only the
+  // fleet's own repository inherits the items since the journal
+  // describes this install's dispatcher and carries no repo column
+  // (reapTimeoutBacklogItems below).
+  await feed('reapTimeoutBacklogItems', () => reapTimeoutBacklogItems({ repo }));
 
   // Improve outcome ledger: the self-improvement loop's own scorecard —
   // registered proposals that never get measured, metric runners that keep
