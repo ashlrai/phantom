@@ -10,7 +10,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cmdNodeContributor } from '../src/cli/node-contributor.js';
+import { cmdNodeContributor, type ContributorDeps } from '../src/cli/node-contributor.js';
 import { DriveNodes, LocalNodesStore } from '../src/core/drive/nodes/index.js';
 import { canonicalPath, privateDirectory } from '../src/core/universe/artifacts.js';
 
@@ -21,11 +21,11 @@ let priorHome: string | undefined;
 /** The exact directory readLocalNodes resolves for this scratch $ASHLR_HOME. */
 const nodesDir = () => privateDirectory(canonicalPath(join(home, 'nodes')));
 
-const statusJson = async () => {
+const statusJson = async (deps: ContributorDeps = {}) => {
   const lines: string[] = [];
   vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
   try {
-    const code = await cmdNodeContributor(['status', '--json']);
+    const code = await cmdNodeContributor(['status', '--json'], deps);
     return { code, out: JSON.parse(lines.at(-1)!) as Record<string, unknown> };
   } finally { vi.restoreAllMocks(); }
 };
@@ -117,6 +117,52 @@ describe('phm node contributor status reads the local registry', () => {
     writeFileSync(join(home, 'node-pool', 'config.json'), '{}');
     const { out } = await statusJson();
     expect(out).toMatchObject({ localNodes: null });
+  });
+
+  it('names an advertised agent-CLI cap with no binary as unverifiedCaps', async () => {
+    new DriveNodes(new LocalNodesStore(nodesDir()))
+      .join('mini-8gb', { owners: ['mason'], caps: ['build', 'aider'] });
+    // executable:false fails every allowlisted-path probe, so the advertised
+    // aider lane has no binary behind it — the same verdict node status
+    // prints as unverified-caps= and phm nodes as "unverified caps".
+    const { out } = await statusJson({ cliBinaryDeps: { executable: () => false } });
+    expect(out['localNodes']).toEqual([expect.objectContaining({
+      nodeId: 'mini-8gb', lanes: ['aider', 'build'], unverifiedCaps: ['aider'],
+    })]);
+  });
+
+  it('omits unverifiedCaps when every advertised agent-CLI cap resolves', async () => {
+    new DriveNodes(new LocalNodesStore(nodesDir()))
+      .join('mini-8gb', { owners: ['mason'], caps: ['build', 'aider'] });
+    const { out } = await statusJson({ cliBinaryDeps: { executable: () => true } });
+    const node = (out['localNodes'] as Record<string, unknown>[])[0]!;
+    expect(node).not.toHaveProperty('unverifiedCaps');
+  });
+
+  it('leaves dep-injected localNodes rows untouched — the seam owns the answer', async () => {
+    // deps.localNodes replaces the whole registry read, so the binary probe
+    // never runs on its rows: a lane the real check would flag stays bare
+    // rather than being annotated behind the seam's back.
+    const { out } = await statusJson({
+      localNodes: async () => [{
+        nodeId: 'stub', owners: ['mason'], lanes: ['aider'], session: 1,
+        sessionLive: true, routingLive: true, openJobs: 0,
+      }],
+      cliBinaryDeps: { executable: () => false },
+    });
+    const node = (out['localNodes'] as Record<string, unknown>[])[0]!;
+    expect(node).not.toHaveProperty('unverifiedCaps');
+  });
+
+  it('prints the unverified-caps clause in text mode', async () => {
+    new DriveNodes(new LocalNodesStore(nodesDir()))
+      .join('mini-8gb', { owners: ['mason'], caps: ['build', 'aider'] });
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      expect(await cmdNodeContributor(['status'], { cliBinaryDeps: { executable: () => false } })).toBe(0);
+    } finally { vi.restoreAllMocks(); }
+    expect(lines.join('\n')).toContain('unverified-caps=aider');
   });
 
   it('names the local-registry nodes in text mode', async () => {

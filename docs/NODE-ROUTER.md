@@ -1096,11 +1096,15 @@ No public broker is deployed, so the command is a plan, not a service:
   counts the routable unfenced jobs in the node's scopes — the same `open`
   `beat` and `pull` report — and `slots`, `held` and `auth` appear only when
   a join or beat recorded them, so an unmeasured node stays unknown rather
-  than reading as an all-clear. The field is `[]` when the machine holds
-  none and `null` when the registry cannot be reported — a pool-configured
-  Mac keeps its nodes on the primary's witness, and a corrupt or unreadable
-  store stays unknown rather than claiming "no nodes". Every verb's `--json`
-  answer carries `plan`
+  than reading as an all-clear. `unverifiedCaps` carries the same live
+  file-presence verdict `phm node status` prints as `unverified-caps=` —
+  advertised agent-CLI lanes with no binary at the checked install paths —
+  so a node advertising `aider` it does not have reads as unverified here
+  too; the field is absent when the probe finds no misses. The field is `[]`
+  when the machine holds none and `null` when the registry cannot be
+  reported — a pool-configured Mac keeps its nodes on the primary's witness,
+  and a corrupt or unreadable store stays unknown rather than claiming "no
+  nodes". Every verb's `--json` answer carries `plan`
   (`phm node contributor --json`), the command whose `today` list names the
   contribution paths that work now, so a scripted first run never dead-ends
   on "not deployed".
