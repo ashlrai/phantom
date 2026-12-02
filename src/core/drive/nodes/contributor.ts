@@ -1,6 +1,7 @@
 import { isVersionCap } from './phm-version.js';
 import { nodeCanAcceptWork, openJobsForNode } from './router.js';
 import type { NodeAuth, NodeCapacitySample, NodesState } from './state.js';
+import type { ProviderProbe } from './worker.js';
 
 /**
  * Contributor fleet surface (docs/strategy/RECURSIVE-SELF-IMPROVEMENT-AND-OPEN-FLEET-2026-11.md,
@@ -203,6 +204,27 @@ export function contributorLocalNodes(state: NodesState): ContributorLocalNode[]
     ...(n.auth === undefined ? {} : { auth: n.auth }),
     ...(n.capacity === undefined ? {} : { held: n.capacity.held }),
   })).sort((a, b) => a.nodeId < b.nodeId ? -1 : a.nodeId > b.nodeId ? 1 : 0);
+}
+
+/** status's per-provider sign-in verdict — the join reply's `providerSignIn`
+ *  vocabulary plus the two states its problem-only list omits: 'ok' (the CLI
+ *  signed in, so a bare `phm node join` advertises its lane) and 'absent' (no
+ *  allowlisted binary, so there is no lane to advertise). 'failed' reads
+ *  'signed-out' — the CLI's own refusal — exactly as the join reply spells it;
+ *  'unknown' stays a check that could not complete, never a verdict. */
+export type ContributorProviderVerdict = 'ok' | 'signed-out' | 'unknown' | 'absent';
+
+/** Project the join probe's per-provider results to status's verdict map:
+ *  every probed provider keeps its verdict, sorted by name so the --json
+ *  field is deterministic. Pure — the CLI's probe supplies the probes. */
+export function contributorProviderSignIn(
+  probes: readonly ProviderProbe[],
+): Record<string, ContributorProviderVerdict> {
+  const out: Record<string, ContributorProviderVerdict> = {};
+  for (const p of [...probes].sort((a, b) => a.provider < b.provider ? -1 : a.provider > b.provider ? 1 : 0)) {
+    out[p.provider] = p.signIn === 'failed' ? 'signed-out' : p.signIn;
+  }
+  return out;
 }
 
 /** Per-verb answer while the broker is absent. `join` is the only mutating verb, so it is the only refusal. */

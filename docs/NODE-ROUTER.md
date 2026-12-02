@@ -1117,7 +1117,16 @@ No public broker is deployed, so the command is a plan, not a service:
   login (`gh auth login` is the one-time fix), and `unknown` means the check
   itself could not complete — gh absent or the probe failed — never a
   verdict either way. The probe spawns on `status` only; `join` and `leave`
-  never touch it. Every verb's
+  never touch it. `status` also reports `providerSignIn`: this machine's
+  codex/claude sign-in verdicts — the same exit-code-only probe a bare
+  `phm node join` runs to auto-advertise provider lanes, projected per
+  provider. Where the join reply's `providerSignIn` lists only the providers
+  needing a fix, status's map covers every probed provider: `ok` means the
+  CLI signed in and a bare join advertises its lane, `signed-out` is the
+  CLI's own refusal (`codex login` / `claude auth login` is the fix),
+  `unknown` means the check could not complete — never a verdict — and
+  `absent` means no allowlisted binary exists, so there is no lane to
+  advertise. This probe too spawns on `status` only. Every verb's
   `--json` answer carries `plan`
   (`phm node contributor --json`), the command whose `today` list names the
   contribution paths that work now, so a scripted first run never dead-ends

@@ -415,8 +415,10 @@ that work today — this document's local node, a fork pull request and the
 team pool by invitation — and `status`/`leave` answer truthfully
 (`enrolled:false`, `left:false`) so scripts never mistake the stub for a
 live enrollment. `status` also reports this machine's readiness for those
-paths: `localNodes`, `installedClis` and `ghAuth` (the GitHub CLI sign-in
-`gh auth login` provides once). The
+paths: `localNodes`, `installedClis`, `ghAuth` (the GitHub CLI sign-in
+`gh auth login` provides once) and `providerSignIn` (the codex/claude
+sign-in verdicts a bare `phm node join` advertises lanes from — `ok`,
+`signed-out`, `unknown` or `absent` per provider). The
 [node router guide](NODE-ROUTER.md) has the contract.
 
 ## Leave

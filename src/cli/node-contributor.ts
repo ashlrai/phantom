@@ -1,6 +1,6 @@
-/** `phm node contributor [join|status|leave] [--json]`: planned public compute enrollment. Thin: core/drive/nodes/contributor.ts holds the plan; status alone reads this machine's local-registry nodes, installed agent CLIs and gh sign-in verdict. */
-import { CONTRIBUTOR_PLAN_COMMAND, CONTRIBUTOR_SPEC, CONTRIBUTOR_VERBS, contributorLocalNodes, contributorPlan, contributorVerbAnswer, type ContributorLocalNode, type ContributorVerb } from '../core/drive/nodes/contributor.js';
-import { installedAgentClis, type ProviderBinaryDeps } from '../core/drive/nodes/provider-binary.js';
+/** `phm node contributor [join|status|leave] [--json]`: planned public compute enrollment. Thin: core/drive/nodes/contributor.ts holds the plan; status alone reads this machine's local-registry nodes, installed agent CLIs, gh sign-in verdict and provider sign-in verdicts. */
+import { CONTRIBUTOR_PLAN_COMMAND, CONTRIBUTOR_SPEC, CONTRIBUTOR_VERBS, contributorLocalNodes, contributorPlan, contributorProviderSignIn, contributorVerbAnswer, type ContributorLocalNode, type ContributorProviderVerdict, type ContributorVerb } from '../core/drive/nodes/contributor.js';
+import { NODE_PROVIDERS, PROVIDER_LOGIN_COMMANDS, installedAgentClis, type NodeProvider, type ProviderBinaryDeps } from '../core/drive/nodes/provider-binary.js';
 import { probeLocalAuth } from '../core/drive/nodes/auth-probe.js';
 import type { NodeAuth } from '../core/drive/nodes/state.js';
 
@@ -15,8 +15,9 @@ deployed yet, so the surface is a plan, not a service:
                 custody rules, the proposed verbs and the paths that work today.
   join          Cannot enroll: the broker is not deployed (exit 1).
   status        Reports enrolled:false while no broker exists, plus this
-                machine's local-registry nodes, installed agent CLIs and gh
-                sign-in verdict (exit 0).
+                machine's local-registry nodes, installed agent CLIs, gh
+                sign-in verdict and provider (codex/claude) sign-in verdicts
+                (exit 0).
   leave         Reports left:false: there is no contributor session to revoke (exit 0).
 
 What works today instead: code via fork pull request (docs/CONTRIBUTE-WITH-AN-AGENT.md),
@@ -93,6 +94,13 @@ export interface ContributorDeps {
    *  probeLocalAuth, with a probe that cannot run degrading to 'unknown'.
    *  Status-only: join and leave never spawn it. */
   ghAuth?: () => NodeAuth;
+  /** Test seam for status's provider sign-in read — the per-provider
+   *  verdicts `phm node join` reports under providerSignIn, here covering
+   *  every probed provider including 'ok' and 'absent'. Default:
+   *  probeProviderStates projected through contributorProviderSignIn, with
+   *  a probe that cannot run degrading every provider to 'unknown'.
+   *  Status-only: join and leave never spawn it. */
+  providerSignIn?: () => Record<string, ContributorProviderVerdict>;
 }
 
 /** The live file-presence verdict `phm node status` prints as
@@ -141,6 +149,22 @@ async function readLocalNodes(binaryDeps: ProviderBinaryDeps = {}): Promise<read
     if (state.pool !== undefined) return null;
     return withUnverifiedCaps(contributorLocalNodes(state), binaryDeps, unverifiedCliCaps);
   } catch { return null; }
+}
+
+/** status's provider sign-in read: the same exit-code-only probe a bare
+ *  `phm node join` runs to auto-advertise provider lanes, projected to the
+ *  per-provider verdicts the join reply names — here covering every probed
+ *  provider, 'ok' and 'absent' included, so a contributor sees the whole
+ *  picture before the mutating join. A probe that cannot run at all degrades
+ *  every provider to 'unknown' — the check could not complete, never a
+ *  guessed verdict. Status-only: join and leave never spawn it. */
+async function readProviderSignIn(binaryDeps: ProviderBinaryDeps): Promise<Record<string, ContributorProviderVerdict>> {
+  try {
+    const { probeProviderStates } = await import('../core/drive/nodes/worker.js');
+    return contributorProviderSignIn(probeProviderStates(undefined, binaryDeps));
+  } catch {
+    return Object.fromEntries(NODE_PROVIDERS.map(p => [p, 'unknown' as const]));
+  }
 }
 
 /** The status verb's local-registry clause: names each joined node with its
@@ -199,6 +223,34 @@ function ghAuthLine(ghAuth: NodeAuth): string {
   return ' GitHub CLI (gh) could not be checked — install it if it is missing and run `gh auth login`; the fork pull-request path and the supply scan\'s authenticated fallback need it.';
 }
 
+/** status's provider clause: the codex/claude sign-in verdicts a bare
+ *  `phm node join` auto-advertises lanes from — the compute counterpart of
+ *  installedClis, which covers the --caps CLIs instead. Signed-in providers
+ *  lead (their lanes advertise automatically), installed-but-not-signed-in
+ *  and unverifiable providers each name their login fix, and absent
+ *  providers close the list so a contributor sees which lanes the machine
+ *  could gain by installing one. */
+function providerSignInLine(signIn: Record<string, ContributorProviderVerdict> | undefined): string {
+  if (signIn === undefined) return '';
+  const ok: string[] = [];
+  const absent: string[] = [];
+  const problems: string[] = [];
+  for (const provider of Object.keys(signIn).sort()) {
+    const verdict = signIn[provider]!;
+    if (verdict === 'ok') { ok.push(provider); continue; }
+    if (verdict === 'absent') { absent.push(provider); continue; }
+    const login = PROVIDER_LOGIN_COMMANDS[provider as NodeProvider] ?? `${provider} login`;
+    problems.push(verdict === 'signed-out'
+      ? `${provider} is installed but not signed in — run \`${login}\` here; a bare \`phm node join\` then advertises its lane.`
+      : `${provider} is installed but its sign-in check could not complete — a bare \`phm node join\` advertises its lane only once the check passes; if it is signed out run \`${login}\`.`);
+  }
+  const sentences: string[] = [];
+  if (ok.length > 0) sentences.push(`${ok.join(' and ')} ${ok.length === 1 ? 'is' : 'are'} signed in on this machine — a bare \`phm node join\` advertises ${ok.length === 1 ? 'its lane' : 'their lanes'} automatically.`);
+  sentences.push(...problems);
+  if (absent.length > 0) sentences.push(`${absent.join(' and ')} ${absent.length === 1 ? 'is' : 'are'} not installed — install and sign in to add the lane.`);
+  return sentences.length === 0 ? '' : ` ${sentences.join(' ')}`;
+}
+
 export async function cmdNodeContributor(args: string[], deps: ContributorDeps = {}): Promise<number> {
   // Help never acts; cmdNode's dispatcher-level --help normally answers first.
   if (args.includes('--help') || args.includes('-h')) { console.log(CONTRIBUTOR_USAGE); return 0; }
@@ -221,16 +273,19 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
     else console.error(`Contributor enrollment is not available: the public broker is not deployed, so this command cannot enroll a node.\nFix: ${JOIN_FIX}`);
     return 1;
   }
-  // status alone reports this machine's local-registry nodes and installed
-  // agent CLIs: join and leave are about the public session, which does not
-  // exist — but "what compute does this machine already contribute, and what
-  // could it offer" is exactly what status answers, and the standalone
-  // registry plus the local CLI presence probe are the only contribution
-  // signals deployed today. localNodes is always present on status: an array
-  // (possibly empty — a positive read) or null when the registry could not
-  // be reported. installedClis is the community-CLI caps --caps could
-  // advertise, always an array (possibly empty) since the file-presence
-  // probe cannot fail — a miss is "not installed", never "unknown".
+  // status alone reads this machine's local-registry nodes, installed agent
+  // CLIs, gh sign-in and provider sign-ins: join and leave are about the
+  // public session, which does not exist — but "what compute does this
+  // machine already contribute, and what could it offer" is exactly what
+  // status answers, and the standalone registry plus the local probes are
+  // the only contribution signals deployed today. localNodes is always
+  // present on status: an array (possibly empty — a positive read) or null
+  // when the registry could not be reported. installedClis is the
+  // community-CLI caps --caps could advertise, always an array (possibly
+  // empty) since the file-presence probe cannot fail — a miss is "not
+  // installed", never "unknown". providerSignIn is the codex/claude verdict
+  // map a bare join auto-advertises lanes from — every probed provider keeps
+  // its verdict, 'ok' and 'absent' included.
   const localNodes = v === 'status' ? await (deps.localNodes ?? (() => readLocalNodes(deps.cliBinaryDeps ?? {})))() : undefined;
   const installedClis = v === 'status'
     ? (deps.installedClis ?? (() => installedAgentClis(deps.cliBinaryDeps ?? {})))()
@@ -244,11 +299,20 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
   const ghAuth = v === 'status'
     ? (deps.ghAuth ?? (() => { try { return probeLocalAuth(); } catch { return 'unknown' as NodeAuth; } }))()
     : undefined;
+  // status alone also pays the provider sign-in probe a bare join runs to
+  // auto-advertise codex/claude lanes: a contributor previews which provider
+  // lanes this machine could serve — and which need a login first — before
+  // the mutating join names the same verdicts. A probe that cannot run
+  // degrades every provider to 'unknown'; join and leave never spawn it.
+  const providerSignIn = v === 'status'
+    ? deps.providerSignIn !== undefined ? deps.providerSignIn() : await readProviderSignIn(deps.cliBinaryDeps ?? {})
+    : undefined;
   if (json) console.log(JSON.stringify({ schemaVersion: 1, command: 'contributor', ...answer,
     ...(localNodes === undefined ? {} : { localNodes: localNodes === null ? null : [...localNodes] }),
     ...(installedClis === undefined ? {} : { installedClis: [...installedClis] }),
-    ...(ghAuth === undefined ? {} : { ghAuth }) }));
-  else if (v === 'status') console.log(`No contributor enrollment: the public broker is not deployed (enrolled:false).${localNodesLine(localNodes ?? null)}${installedClisLine(installedClis)}${ghAuthLine(ghAuth ?? 'unknown')} ${JOIN_FIX}`);
+    ...(ghAuth === undefined ? {} : { ghAuth }),
+    ...(providerSignIn === undefined ? {} : { providerSignIn }) }));
+  else if (v === 'status') console.log(`No contributor enrollment: the public broker is not deployed (enrolled:false).${localNodesLine(localNodes ?? null)}${installedClisLine(installedClis)}${ghAuthLine(ghAuth ?? 'unknown')}${providerSignInLine(providerSignIn)} ${JOIN_FIX}`);
   else console.log(`Nothing to revoke: no contributor session exists and the public broker is not deployed. ${JOIN_FIX}`);
   return 0;
 }

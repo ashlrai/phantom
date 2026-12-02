@@ -517,8 +517,11 @@ broker ships. No broker is deployed, so the command prints the plan
 above — scripts never mistake the stub for a live enrollment. `status`
 reports this machine's readiness for those paths: `localNodes` (the compute
 it already offers), `installedClis` (the agent CLIs `--caps` could
-advertise) and `ghAuth` (the GitHub CLI sign-in `gh auth login` provides
-once — `missing`/`unknown` name the fix in text). The plan
+advertise), `ghAuth` (the GitHub CLI sign-in `gh auth login` provides
+once — `missing`/`unknown` name the fix in text) and `providerSignIn`
+(the codex/claude sign-in verdicts a bare join advertises lanes from —
+`ok`/`signed-out`/`unknown`/`absent` per provider, with the login fix in
+text). The plan
 names its repository (`repo`/`repoUrl`, with a Repository line in text)
 and every `today` path and the enrollment spec carry their fetchable
 `url`/`specUrl` on the default branch, so an agent on a machine with no
