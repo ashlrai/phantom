@@ -230,6 +230,14 @@ reply on any channel lands in the same thread. A `to` outside the `[mason]` and
 `[team]` identities in `~/.ashlr/agent-network.toml` makes every step a
 `draft`, never a `send`.
 
+The isolated fleet MCP server (`phm mcp fleet`) serves the same two reads as
+`fleet_notify_rules` (the `phantom.notify.rules.v1` view) and
+`fleet_notify_route` (the `phantom.notify.plan.v1` plan for one inline update
+object plus an optional availability scenario), so an MCP-connected agent can
+answer "which channel does this update go to" without shelling out. Both are
+read-only: the plan never sends and `phm notify rules set` stays a human CLI
+write.
+
 ## Preview an update route
 
 `phm notify route approval` prints a JSON plan by default. Add `--text` for
