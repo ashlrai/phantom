@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import { defaultRunsDir } from './landed-closes-read.js';
 import { readSource } from './runs-parked-queue.js';
-import { ISSUES_REPO, isGoodFirstIssueItem, planSupply, phantomCheckoutRoot, readIssueMergedRefs, readIssues, readOpenPrIssueRefs, readRoadmap, readTodos, supplyContributorItems, supplyIssueNumber, type IssueMergedRefs, type SupplyCandidate, type SupplyIssueScanDeps, type SupplySource } from './supply.js';
+import { ISSUES_REPO, SUPPLY_REPO_URL, isGoodFirstIssueItem, planSupply, phantomCheckoutRoot, readIssueMergedRefs, readIssues, readOpenPrIssueRefs, readRoadmap, readTodos, supplyContributorItems, supplyIssueNumber, type IssueMergedRefs, type SupplyCandidate, type SupplyIssueScanDeps, type SupplySource } from './supply.js';
 
 const usage = 'Usage: phm fleet supply --lane <lane> --n <1-100> [--json]\n'
   + '       phm fleet supply --contributor [--n <1-100>] [--json]';
@@ -191,7 +191,16 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
       }];
     });
     const mergedUnknownSorted = [...mergedUnknown].sort((a, b) => a - b);
-    const report = { schema: 'fleet.supply-contributor.v1', guide: CONTRIBUTOR_GUIDE, requested: limit, emitted: items.length, gap: limit - items.length, sources, items, inFlight, mergedRefs, mergedRefsUnknown: mergedUnknownSorted };
+    // The report names the tracker every repo-relative string in it resolves
+    // against — `guide`, and any consumer-built path from an item's `ref` —
+    // the same repo/repoUrl pair the contributor plan carries for its doc
+    // paths, so a --json reader on a machine with no clone never guesses
+    // which repository the pointers belong to. `guideUrl` is `guide`'s
+    // fetchable URL on the default branch, the specUrl/url pairing the plan's
+    // paths carry.
+    const report = { schema: 'fleet.supply-contributor.v1', repo: ISSUES_REPO, repoUrl: SUPPLY_REPO_URL,
+      guide: CONTRIBUTOR_GUIDE, guideUrl: `${SUPPLY_REPO_URL}/blob/master/${CONTRIBUTOR_GUIDE}`,
+      requested: limit, emitted: items.length, gap: limit - items.length, sources, items, inFlight, mergedRefs, mergedRefsUnknown: mergedUnknownSorted };
     if (json) { console.log(JSON.stringify(report)); return 0; }
     const flightByIssue = new Map(inFlight.map(entry => [entry.issue, entry.prs]));
     const landedByIssue = new Map(mergedRefs.map(entry => [entry.issue, entry]));
@@ -264,7 +273,12 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
       console.log('A source that reports unknown could not be read — it is not empty:');
       for (const line of fixLines) console.log(line);
     }
-    console.log(`Open work for a contributor — pick an item and work it on a fork; ${CONTRIBUTOR_GUIDE} has the flow. Suggestions only — nothing was written.`);
+    // The footer names the tracker and the flow doc's fetchable URL, not only
+    // the repo-relative path: this command is the work-discovery surface a
+    // contributor runs before cloning, so a text reader with no checkout
+    // still gets a link that resolves. The repo-relative `guide` path stays
+    // in the JSON report for consumers inside a clone.
+    console.log(`Open work for a contributor — pick an item and work it on a fork of ${SUPPLY_REPO_URL}; the contribution flow: ${SUPPLY_REPO_URL}/blob/master/${CONTRIBUTOR_GUIDE}. Suggestions only — nothing was written.`);
     return 0;
   }
   // The lane id is the work market's: a leading letter, then letters, digits

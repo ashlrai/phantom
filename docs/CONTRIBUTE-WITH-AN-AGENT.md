@@ -80,7 +80,12 @@ starter work as pickable items — `good first issue`, `help wanted` and
 read-only, writing nothing (`phm fleet supply --contributor` is the same
 command once Phantom is installed; the `npx tsx` spelling keeps `--json`
 output clean, since `npm run` prints its own banner ahead of it). `--json`
-prints the same list typed for an agent. Items an issue carries the
+prints the same list typed for an agent. The report names the repository it
+scanned — `repo`/`repoUrl` — and `guideUrl` fetches this contribution flow
+directly, while every item carries a fetchable `url` (the issue's page for
+tracker items, the file's `blob/master` URL anchored to its line for
+checkout-local ones), so nothing repo-relative dead-ends on a machine with
+no clone. Items an issue carries the
 `good first issue` label on list first — the maintainer's mark for small,
 well-scoped starter work — with every other item behind them in scan order.
 Each issue item also carries its tracker activity — when it was opened,

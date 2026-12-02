@@ -736,7 +736,8 @@ describe('fleet supply work', () => {
       vi.spyOn(console, 'log').mockImplementation((s: string) => { out.push(s); });
       const code = await cmdFleetSupplyWork(args, deps);
       return { code, report: JSON.parse(out[0]!) as {
-        schema: string; guide: string; requested: number; emitted: number; gap: number;
+        schema: string; repo: string; repoUrl: string; guide: string; guideUrl: string;
+        requested: number; emitted: number; gap: number;
         sources: Record<string, { status: string; count: number | null; fix?: string }>;
         items: { kind: string; ref: string; title: string; url?: string; guidance?: string; labels?: string[]; createdAt?: string; updatedAt?: string; commentCount?: number }[];
         inFlight: { issue: number; prs: number[] }[];
@@ -753,7 +754,14 @@ describe('fleet supply work', () => {
         const { code, report } = await runContributor(['--contributor', '--json'], contributorDeps(root));
         expect(code).toBe(0);
         expect(report.schema).toBe('fleet.supply-contributor.v1');
+        // The report names the tracker every repo-relative string resolves
+        // against — guide and item refs — so a --json consumer with no clone
+        // never guesses the repository, the same repo/repoUrl pair the
+        // contributor plan carries.
+        expect(report.repo).toBe('ashlrai/phantom');
+        expect(report.repoUrl).toBe('https://github.com/ashlrai/phantom');
         expect(report.guide).toBe('docs/CONTRIBUTE-WITH-AN-AGENT.md');
+        expect(report.guideUrl).toBe('https://github.com/ashlrai/phantom/blob/master/docs/CONTRIBUTE-WITH-AN-AGENT.md');
         expect(report.requested).toBe(20);
         expect(report.emitted).toBe(4);
         expect(report.items.map(i => i.kind)).toEqual(['issue', 'issue', 'roadmap', 'todo']);
@@ -769,9 +777,18 @@ describe('fleet supply work', () => {
         expect(report.items[1]).toMatchObject({
           guidance: 'Reference "Fixes #8582" in the PR body so the issue closes on merge. See docs/CONTRIBUTE-WITH-AN-AGENT.md for the contribution flow.',
         });
-        expect(report.items[2]).toEqual({ kind: 'roadmap', ref: 'ROADMAP.md:4', title: 'Verify leftover milestones' });
-        expect(report.items[2]).not.toHaveProperty('url');
+        // Checkout-local items carry the file's blob URL on the named repo —
+        // `#L<n>` anchored to the ref's line — so every item resolves without
+        // a clone; they still carry no guidance.
+        expect(report.items[2]).toEqual({
+          kind: 'roadmap', ref: 'ROADMAP.md:4', title: 'Verify leftover milestones',
+          url: 'https://github.com/ashlrai/phantom/blob/master/ROADMAP.md#L4',
+        });
         expect(report.items[2]).not.toHaveProperty('guidance');
+        expect(report.items[3]).toEqual({
+          kind: 'todo', ref: 'src/core/x.ts:9', title: 'Fix the flaky probe',
+          url: 'https://github.com/ashlrai/phantom/blob/master/src/core/x.ts#L9',
+        });
         expect(report.sources).toEqual({
           issues: { status: 'ok', count: 2 },
           roadmap: { status: 'ok', count: 1 },
@@ -815,8 +832,13 @@ describe('fleet supply work', () => {
         expect(text.match(/Reference "Fixes #\d+" in the PR body/g)).toHaveLength(2);
         expect(text).toContain('ROADMAP.md:4 — Verify leftover milestones');
         expect(text).toContain('src/core/x.ts:9 — Fix the flaky probe');
+        // Checkout-local items print their blob URL under the ref line too,
+        // and the footer names the tracker and the flow doc's fetchable URL —
+        // the text report resolves without a clone just like the JSON one.
+        expect(text).toContain('https://github.com/ashlrai/phantom/blob/master/ROADMAP.md#L4');
+        expect(text).toContain('https://github.com/ashlrai/phantom/blob/master/src/core/x.ts#L9');
         expect(text).toContain('Requested 4; found 4; gap 0.');
-        expect(text).toContain('docs/CONTRIBUTE-WITH-AN-AGENT.md');
+        expect(text).toContain('https://github.com/ashlrai/phantom/blob/master/docs/CONTRIBUTE-WITH-AN-AGENT.md');
         expect(text).toContain('nothing was written');
       } finally { rmSync(root, { recursive: true, force: true }); }
     });
@@ -1274,14 +1296,26 @@ describe('fleet supply work', () => {
       ], 10);
       // The trailing-period title hashes to the same work as the first.
       expect(items).toHaveLength(4);
-      expect(items[0]).toEqual({ kind: 'todo', ref: 'src/a.ts:1', title: 'Fix the bug' });
+      // Checkout-local items link the file's blob URL on the named repo —
+      // `#L<n>` anchored to the ref's line — like issue items link the
+      // tracker page, so every item resolves without a clone.
+      expect(items[0]).toEqual({
+        kind: 'todo', ref: 'src/a.ts:1', title: 'Fix the bug',
+        url: 'https://github.com/ashlrai/phantom/blob/master/src/a.ts#L1',
+      });
       expect(items[1]).toEqual({
         kind: 'issue', ref: 'GitHub issue #42', title: 'GitHub work',
         url: 'https://github.com/ashlrai/phantom/issues/42',
       });
-      expect(items[2]).toEqual({ kind: 'roadmap', ref: 'ROADMAP.md:7', title: 'Roadmap work' });
+      expect(items[2]).toEqual({
+        kind: 'roadmap', ref: 'ROADMAP.md:7', title: 'Roadmap work',
+        url: 'https://github.com/ashlrai/phantom/blob/master/ROADMAP.md#L7',
+      });
       // Any non-issue, non-roadmap ref is checkout-local work: the todo kind.
-      expect(items[3]).toEqual({ kind: 'todo', ref: 'docs/NOTES.md:3', title: 'Odd source' });
+      expect(items[3]).toEqual({
+        kind: 'todo', ref: 'docs/NOTES.md:3', title: 'Odd source',
+        url: 'https://github.com/ashlrai/phantom/blob/master/docs/NOTES.md#L3',
+      });
       // A candidate's guidance passes through cleaned, like title and ref;
       // candidates without one emit no guidance key at all.
       const guided = supplyContributorItems([{
@@ -1308,7 +1342,30 @@ describe('fleet supply work', () => {
       expect(supplyContributorItems([{ title: 'Only', source: 'ROADMAP.md:1' }], 0)).toEqual([]);
       // Control characters never reach the printed ref or title.
       const dirty = supplyContributorItems([{ title: 'Bad\u0007title', source: 'src/dirty.ts:9\u0007' }], 5);
-      expect(dirty[0]).toEqual({ kind: 'todo', ref: 'src/dirty.ts:9', title: 'Bad title' });
+      expect(dirty[0]).toEqual({
+        kind: 'todo', ref: 'src/dirty.ts:9', title: 'Bad title',
+        url: 'https://github.com/ashlrai/phantom/blob/master/src/dirty.ts#L9',
+      });
+    });
+
+    it('supplyContributorItems links checkout-local refs only when they parse as repo paths', () => {
+      const items = supplyContributorItems([
+        // Windows separators normalize to the repo's forward slashes in the
+        // URL while `ref` keeps its emitted spelling.
+        { title: 'Windows path', source: 'src\\core\\win.ts:12' },
+        // A ref without a line suffix has no anchor to link — absent stays
+        // absent rather than guessing a blob URL.
+        { title: 'No line', source: 'docs/README.md' },
+        // A ref that is not spelled like a repo path earns no url: spaces
+        // and `#` never reach a fabricated link.
+        { title: 'Spaced path', source: 'docs/my notes.md:4' },
+        { title: 'Hash path', source: 'docs/a#b.md:4' },
+      ], 10);
+      expect(items[0]).toEqual({
+        kind: 'todo', ref: 'src\\core\\win.ts:12', title: 'Windows path',
+        url: 'https://github.com/ashlrai/phantom/blob/master/src/core/win.ts#L12',
+      });
+      for (const item of items.slice(1)) expect(item).not.toHaveProperty('url');
     });
 
     it('supplyContributorItems emits the activity triple on issue items only, re-validated at emit', () => {
