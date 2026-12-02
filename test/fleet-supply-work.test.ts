@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { lintRestockDocument } from '../src/core/portfolio/restock-lint.js';
 import { cmdFleetSupplyWork } from '../src/core/fleet/supply-command.js';
-import { isSupplyIssue, phantomCheckoutRoot, planSupply, readIssues, readOpenPrIssueRefs, readRoadmap, readTodos, supplyContributorItems, supplyIssueNumber } from '../src/core/fleet/supply.js';
+import { isSupplyIssue, phantomCheckoutRoot, planSupply, readIssueMergedRefs, readIssues, readOpenPrIssueRefs, readRoadmap, readTodos, supplyContributorItems, supplyIssueNumber } from '../src/core/fleet/supply.js';
 import { readyEnvelopeSpec } from '../src/core/fleet/unfed-market.js';
 import { FLEET_SUBCOMMAND_LOADERS } from '../src/cli/fleet-subcommand-registry.js';
 import { cmdFleet } from '../src/cli/fleet-entry.js';
@@ -536,6 +536,136 @@ describe('fleet supply work', () => {
     });
   });
 
+  describe('readIssueMergedRefs', () => {
+    const jsonResponse = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+    const failingFetch = () => vi.fn(async () => new Response('rate limited', { status: 403 }));
+    // A cross-referenced event's source is the referencing subject; only a
+    // pull_request with a merged_at stamp is landed work.
+    const mergedPrRef = (pr: number) => ({
+      event: 'cross-referenced',
+      source: { issue: { number: pr, state: 'closed', pull_request: { merged_at: '2026-11-24T10:43:08Z' } } },
+    });
+    const unmergedPrRef = (pr: number) => ({
+      event: 'cross-referenced',
+      source: { issue: { number: pr, state: 'closed', pull_request: { merged_at: null } } },
+    });
+    const openPrRef = (pr: number) => ({
+      event: 'cross-referenced',
+      source: { issue: { number: pr, state: 'open', pull_request: { merged_at: null } } },
+    });
+    const issueRef = (n: number) => ({
+      event: 'cross-referenced',
+      source: { issue: { number: n, state: 'open' } },
+    });
+
+    it('collects merged PR references and ignores unmerged, issue and unrelated events', async () => {
+      const refs = await readIssueMergedRefs(8581, {
+        fetchImpl: (async () => jsonResponse([
+          mergedPrRef(8634),
+          mergedPrRef(8634),
+          unmergedPrRef(8587),
+          openPrRef(8700),
+          issueRef(9000),
+          { event: 'labeled', label: { name: 'good first issue' } },
+          { event: 'cross-referenced', source: { commit: { sha: 'abc' } } },
+          { event: 'cross-referenced' },
+          'noise',
+          null,
+        ])) as unknown as typeof fetch,
+      });
+      expect(refs).toEqual([8634]);
+    });
+
+    it('dedupes and sorts merged PR numbers across events', async () => {
+      const refs = await readIssueMergedRefs(7, {
+        fetchImpl: (async () => jsonResponse([
+          mergedPrRef(102), mergedPrRef(101), mergedPrRef(102),
+        ])) as unknown as typeof fetch,
+      });
+      expect(refs).toEqual([101, 102]);
+    });
+
+    it('returns an empty list, not null, for a readable timeline with no merged refs', async () => {
+      const refs = await readIssueMergedRefs(8583, {
+        fetchImpl: (async () => jsonResponse([issueRef(1), { event: 'commented' }])) as unknown as typeof fetch,
+      });
+      expect(refs).toEqual([]);
+    });
+
+    it('serves the read through gh api when the anonymous read is rate-limited', async () => {
+      const ghCalls: string[] = [];
+      const refs = await readIssueMergedRefs(8582, {
+        fetchImpl: failingFetch() as unknown as typeof fetch,
+        ghApi: async (endpoint: string) => {
+          ghCalls.push(endpoint);
+          return JSON.stringify([mergedPrRef(8634)]);
+        },
+      });
+      expect(refs).toEqual([8634]);
+      expect(ghCalls).toEqual(['repos/ashlrai/phantom/issues/8582/timeline?per_page=100&page=1']);
+    });
+
+    it('never calls gh while the anonymous read keeps working', async () => {
+      const ghApi = vi.fn(async () => { throw new Error('gh must not run'); });
+      const refs = await readIssueMergedRefs(9, {
+        fetchImpl: (async () => jsonResponse([mergedPrRef(55)])) as unknown as typeof fetch,
+        ghApi,
+      });
+      expect(refs).toEqual([55]);
+      expect(ghApi).not.toHaveBeenCalled();
+    });
+
+    it('returns null when both transports fail — unknown stays unknown', async () => {
+      await expect(readIssueMergedRefs(1, {
+        fetchImpl: failingFetch() as unknown as typeof fetch,
+        ghApi: async () => { throw new Error('gh: not logged in'); },
+      })).resolves.toBeNull();
+    });
+
+    it('returns null on a non-array payload from either transport', async () => {
+      await expect(readIssueMergedRefs(1, {
+        fetchImpl: failingFetch() as unknown as typeof fetch,
+        ghApi: async () => JSON.stringify({ message: 'Not Found' }),
+      })).resolves.toBeNull();
+      await expect(readIssueMergedRefs(1, {
+        fetchImpl: (async () => jsonResponse({ message: 'bad' })) as unknown as typeof fetch,
+        ghApi: async () => { throw new Error('unreachable'); },
+      })).resolves.toBeNull();
+    });
+
+    it('keeps paging while a timeline page comes back full', async () => {
+      const ghCalls: string[] = [];
+      const fullPage = Array.from({ length: 100 }, () => ({ event: 'labeled' }));
+      const refs = await readIssueMergedRefs(4, {
+        fetchImpl: failingFetch() as unknown as typeof fetch,
+        ghApi: async (endpoint: string) => {
+          ghCalls.push(endpoint);
+          const pageNo = Number(/[?&]page=(\d+)/.exec(endpoint)![1]);
+          return JSON.stringify(pageNo === 1 ? fullPage : [mergedPrRef(77)]);
+        },
+      });
+      expect(refs).toEqual([77]);
+      expect(ghCalls).toHaveLength(2);
+      expect(ghCalls[1]).toContain('page=2');
+    });
+
+    it('stops at the page bound and returns what it found', async () => {
+      const fullPage = Array.from({ length: 100 }, () => mergedPrRef(88));
+      const fetchImpl = vi.fn(async () => jsonResponse(fullPage));
+      const refs = await readIssueMergedRefs(4, { fetchImpl: fetchImpl as unknown as typeof fetch });
+      expect(refs).toEqual([88]);
+      expect(fetchImpl).toHaveBeenCalledTimes(5);
+    });
+
+    it('rejects a non-positive issue number without touching the network', async () => {
+      const fetchImpl = vi.fn();
+      for (const bad of [0, -3, 1.5, NaN]) {
+        expect(await readIssueMergedRefs(bad, { fetchImpl: fetchImpl as unknown as typeof fetch })).toBeNull();
+      }
+      expect(fetchImpl).not.toHaveBeenCalled();
+    });
+  });
+
   it('rejects malformed --flag=value spellings with the work usage', async () => {
     // All of these fail validation before any source read, so no deps are needed.
     const err = vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -564,9 +694,11 @@ describe('fleet supply work', () => {
       readIssues: async () => [issueCandidate(8585, 'Point CONTRIBUTING.md at the Code of Conduct'), issueCandidate(8582, 'Add a Good first issue template')],
       readRoadmap: async () => [{ title: 'Verify leftover milestones', source: 'ROADMAP.md:4' }],
       readTodos: async () => [{ title: 'Fix the flaky probe', source: 'src/core/x.ts:9' }],
-      // Every contributor-mode deps object must stub the PR scan: the real
-      // reader hits GitHub, and tests stay hermetic like every other source.
+      // Every contributor-mode deps object must stub the PR scan and the
+      // per-issue timeline reads: the real readers hit GitHub, and tests
+      // stay hermetic like every other source.
       readPrRefs: async () => ({ scanned: 0, refs: new Map<number, readonly number[]>() }),
+      readMergedRefs: async () => [],
     });
     const runContributor = async (args: string[], deps: Parameters<typeof cmdFleetSupplyWork>[1]) => {
       const out: string[] = [];
@@ -577,6 +709,7 @@ describe('fleet supply work', () => {
         sources: Record<string, { status: string; count: number | null }>;
         items: { kind: string; ref: string; title: string; url?: string; guidance?: string }[];
         inFlight: { issue: number; prs: number[] }[];
+        mergedRefs: { issue: number; prs: number[] }[];
       } };
     };
 
@@ -612,10 +745,12 @@ describe('fleet supply work', () => {
           roadmap: { status: 'ok', count: 1 },
           todos: { status: 'ok', count: 1 },
           prs: { status: 'ok', count: 0 },
+          timelines: { status: 'ok', count: 2 },
         });
         expect(report.sources).not.toHaveProperty('queue');
         // A clean PR scan marks nothing: no open pull request claims these issues.
         expect(report.inFlight).toEqual([]);
+        expect(report.mergedRefs).toEqual([]);
       } finally { rmSync(root, { recursive: true, force: true }); }
     });
 
@@ -704,6 +839,99 @@ describe('fleet supply work', () => {
       } finally { rmSync(root, { recursive: true, force: true }); }
     });
 
+    it('marks issues a merged pull request referenced as mergedRefs', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      try {
+        const seen: number[] = [];
+        const { code, report } = await runContributor(['--contributor', '--json'], {
+          ...contributorDeps(root),
+          readMergedRefs: async (issue: number) => {
+            seen.push(issue);
+            return issue === 8585 ? [12099, 12100] : [];
+          },
+        });
+        expect(code).toBe(0);
+        // Only the emitted page's issue items are read — the roadmap and
+        // todo items have no issue number to check.
+        expect(seen.sort()).toEqual([8582, 8585]);
+        expect(report.sources.timelines).toEqual({ status: 'ok', count: 2 });
+        expect(report.mergedRefs).toEqual([{ issue: 8585, prs: [12099, 12100] }]);
+        // The mark is additive: items, sources and counts are unchanged.
+        expect(report.emitted).toBe(4);
+        expect(report.inFlight).toEqual([]);
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
+    it('prints the mergedRefs mark with its pull request links in text mode', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      try {
+        const out: string[] = [];
+        vi.spyOn(console, 'log').mockImplementation((s: string) => { out.push(s); });
+        expect(await cmdFleetSupplyWork(['--contributor', '--n', '4'], {
+          ...contributorDeps(root),
+          readMergedRefs: async (issue: number) => issue === 8582 ? [8634] : [],
+        })).toBe(0);
+        const text = out.join('\n');
+        expect(text).toContain('merged PR #8634 https://github.com/ashlrai/phantom/pull/8634 references this issue');
+        expect(text).toContain('verify the acceptance criteria before starting');
+        // Only the referenced issue carries the mark.
+        const blocks = text.split('\n').filter(l => l.includes('references this issue'));
+        expect(blocks).toHaveLength(1);
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
+    it('reports the timeline source unknown and marks nothing when every read fails', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      try {
+        const { code, report } = await runContributor(['--contributor', '--json'], {
+          ...contributorDeps(root),
+          readMergedRefs: async () => null,
+        });
+        expect(code).toBe(0);
+        // An unverifiable landed-work check is unknown, never a guessed
+        // "nothing merged": the items still list, the source says it could
+        // not look, and no item carries a mark it cannot prove.
+        expect(report.sources.timelines).toEqual({ status: 'unknown', count: null });
+        expect(report.mergedRefs).toEqual([]);
+        expect(report.emitted).toBe(4);
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
+    it('keeps the timeline source ok with the real count when only some reads fail', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      try {
+        const { code, report } = await runContributor(['--contributor', '--json'], {
+          ...contributorDeps(root),
+          readMergedRefs: async (issue: number) => issue === 8585 ? null : [777],
+        });
+        expect(code).toBe(0);
+        // 8585's read failed so it cannot be marked; 8582's succeeded and
+        // carries its merged reference. The count reports coverage, not
+        // success-per-issue.
+        expect(report.sources.timelines).toEqual({ status: 'ok', count: 1 });
+        expect(report.mergedRefs).toEqual([{ issue: 8582, prs: [777] }]);
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
+    it('reads no timelines when the page holds no issue items', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      try {
+        const readMergedRefs = vi.fn(async () => [] as const);
+        const { code, report } = await runContributor(['--contributor', '--json'], {
+          runsDir: root,
+          readIssues: async () => [],
+          readRoadmap: async () => [{ title: 'Roadmap only', source: 'ROADMAP.md:1' }],
+          readTodos: async () => [{ title: 'Todo only', source: 'src/a.ts:1' }],
+          readPrRefs: async () => ({ scanned: 0, refs: new Map<number, readonly number[]>() }),
+          readMergedRefs,
+        });
+        expect(code).toBe(0);
+        expect(readMergedRefs).not.toHaveBeenCalled();
+        expect(report.sources.timelines).toEqual({ status: 'ok', count: 0 });
+        expect(report.mergedRefs).toEqual([]);
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
     it('keeps checkout-local sources unknown outside a phantom checkout while issues still list', async () => {
       const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
       try {
@@ -712,6 +940,7 @@ describe('fleet supply work', () => {
           readIssues: contributorDeps(root).readIssues,
           checkoutRoot: async () => null,
           readPrRefs: async () => ({ scanned: 0, refs: new Map<number, readonly number[]>() }),
+          readMergedRefs: async () => [],
         });
         expect(code).toBe(0);
         expect(report.sources.roadmap).toEqual({ status: 'unknown', count: null });

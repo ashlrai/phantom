@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import { defaultRunsDir } from './landed-closes-read.js';
 import { readSource } from './runs-parked-queue.js';
-import { ISSUES_REPO, planSupply, phantomCheckoutRoot, readIssues, readOpenPrIssueRefs, readRoadmap, readTodos, supplyContributorItems, supplyIssueNumber, type SupplyCandidate, type SupplySource } from './supply.js';
+import { ISSUES_REPO, planSupply, phantomCheckoutRoot, readIssueMergedRefs, readIssues, readOpenPrIssueRefs, readRoadmap, readTodos, supplyContributorItems, supplyIssueNumber, type SupplyCandidate, type SupplyIssueScanDeps, type SupplySource } from './supply.js';
 
 const usage = 'Usage: phm fleet supply --lane <lane> --n <1-100> [--json]\n'
   + '       phm fleet supply --contributor [--n <1-100>] [--json]';
@@ -12,6 +12,19 @@ const ROUTER_QUEUE_MAX_BYTES = 32 * 1024 * 1024;
 // --contributor's default page when --n is absent: enough of the starter
 // signals to choose from without dumping the whole scan.
 const CONTRIBUTOR_DEFAULT_N = 20;
+// The per-issue timeline reads behind mergedRefs run in small parallel
+// batches: independent issues, but a full --n page should not open a hundred
+// tracker calls at once.
+const TIMELINE_CONCURRENCY = 8;
+
+/** The production mergedRefs reader: one anonymous-failure latch shared by
+ *  every issue on the page, so a refused anonymous read moves the rest of
+ *  the fan-out onto gh instead of spending a doomed request per issue. */
+function defaultMergedRefsReader(): (issue: number) => Promise<readonly number[] | null> {
+  const anonymousDown = { value: false };
+  const scanDeps: SupplyIssueScanDeps = {};
+  return issue => readIssueMergedRefs(issue, scanDeps, anonymousDown);
+}
 // The doc every contributor item flow lands on; named once so the JSON
 // report's `guide` field and the text footer cannot drift apart.
 const CONTRIBUTOR_GUIDE = 'docs/CONTRIBUTE-WITH-AN-AGENT.md';
@@ -24,6 +37,8 @@ export interface SupplyWorkDeps {
   readTodos?: typeof readTodos;
   /** The open-PR closing-reference scan behind --contributor's in-flight marks. Default: readOpenPrIssueRefs(). */
   readPrRefs?: typeof readOpenPrIssueRefs;
+  /** Per-issue merged-PR reference read behind --contributor's mergedRefs marks: the issue number in, the sorted merged PR numbers that cross-referenced it out, or null when the timeline cannot be read. Default: readIssueMergedRefs over the live transports, one shared anonymous-failure latch across the page. */
+  readMergedRefs?: (issue: number) => Promise<readonly number[] | null>;
   /** Resolves the phantom checkout containing the working directory; null outside one. Default: phantomCheckoutRoot(process.cwd()). */
   checkoutRoot?: (startDir: string) => Promise<string | null>;
 }
@@ -107,9 +122,38 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
       const prs = issue === null ? undefined : prRefs.refs.get(issue);
       return prs === undefined || prs.length === 0 ? [] : [{ issue, prs: [...prs].sort((a, b) => a - b) }];
     });
-    const report = { schema: 'fleet.supply-contributor.v1', guide: CONTRIBUTOR_GUIDE, requested: limit, emitted: items.length, gap: limit - items.length, sources, items, inFlight };
+    // The landed-work half of the marks: an issue whose work arrived through
+    // a reference that was never a closing keyword stays open and unclaimed,
+    // so the open-PR scan cannot see it — but its timeline records every
+    // merged PR that mentioned it. Only the emitted page's issues are read,
+    // a few at a time so a full --n page does not burst the tracker.
+    const issueNumbers = [...new Set(items.map(item => supplyIssueNumber(item.ref)).filter((n): n is number => n !== null))];
+    const readMerged = deps.readMergedRefs ?? defaultMergedRefsReader();
+    const mergedByIssue = new Map<number, readonly number[]>();
+    let timelinesRead = 0;
+    for (let i = 0; i < issueNumbers.length; i += TIMELINE_CONCURRENCY) {
+      await Promise.all(issueNumbers.slice(i, i + TIMELINE_CONCURRENCY).map(async issue => {
+        const prs = await readMerged(issue).catch(() => null);
+        if (prs === null) return;
+        timelinesRead++;
+        mergedByIssue.set(issue, prs);
+      }));
+    }
+    // Every emitted issue's timeline read cleanly → ok with the count read;
+    // none could be read → unknown, never a guessed "nothing merged". A
+    // partial read still reports ok with the real count — each issue's mark
+    // is decided by its own read, so coverage is visible per source.
+    sources.timelines = issueNumbers.length === 0 || timelinesRead > 0
+      ? { status: 'ok', count: timelinesRead }
+      : { status: 'unknown', count: null };
+    const mergedRefs = issueNumbers.flatMap(issue => {
+      const prs = mergedByIssue.get(issue);
+      return prs === undefined || prs.length === 0 ? [] : [{ issue, prs: [...prs].sort((a, b) => a - b) }];
+    });
+    const report = { schema: 'fleet.supply-contributor.v1', guide: CONTRIBUTOR_GUIDE, requested: limit, emitted: items.length, gap: limit - items.length, sources, items, inFlight, mergedRefs };
     if (json) { console.log(JSON.stringify(report)); return 0; }
     const flightByIssue = new Map(inFlight.map(entry => [entry.issue, entry.prs]));
+    const landedByIssue = new Map(mergedRefs.map(entry => [entry.issue, entry.prs]));
     for (const item of items) {
       console.log(`${item.ref} — ${item.title}`);
       if (item.url !== undefined) console.log(`  ${item.url}`);
@@ -125,6 +169,14 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
       if (prs !== undefined) {
         const shown = prs.slice(0, 3);
         console.log(`  in flight: ${shown.map(pr => `PR #${pr} https://github.com/${ISSUES_REPO}/pull/${pr}`).join(', ')}${prs.length > shown.length ? ` +${prs.length - shown.length} more` : ''} — an open pull request already claims this issue; check it before starting duplicate work`);
+      }
+      // The landed-work mark prints last: merged PRs that referenced the
+      // issue without closing it mean related work may already be on master,
+      // so the contributor verifies what remains instead of redoing it.
+      const landed = issue === null ? undefined : landedByIssue.get(issue);
+      if (landed !== undefined) {
+        const shown = landed.slice(0, 3);
+        console.log(`  merged PR ${shown.map(pr => `#${pr} https://github.com/${ISSUES_REPO}/pull/${pr}`).join(', ')}${landed.length > shown.length ? ` +${landed.length - shown.length} more` : ''} references this issue — related work may already be on master; verify the acceptance criteria before starting`);
       }
     }
     console.log(`Requested ${limit}; found ${items.length}; gap ${limit - items.length}.`);
