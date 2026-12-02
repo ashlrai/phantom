@@ -54,6 +54,17 @@ export interface SupplyCandidate {
   createdAt?: string;
   updatedAt?: string;
   commentCount?: number;
+  /**
+   * True when the issue row named at least one assignee — the tracker's own
+   * "someone owns this" mark, the claim signal `inFlight` and `mergedRefs`
+   * cover for pull requests but neither can see: an assigned issue is owned
+   * work before any PR exists, exactly the duplicate-work window a community
+   * picking from this list would otherwise hit. Only the issue scan sets it;
+   * checkout-local sources carry no tracker assignment. Emitted on
+   * contributor items only — the READY queue lines planSupply emits never
+   * read it.
+   */
+  assigned?: boolean;
 }
 export type SupplySource = {
   status: 'ok' | 'unknown';
@@ -278,6 +289,24 @@ function candidateActivity(candidate: SupplyCandidate): SupplyActivity {
   };
 }
 
+/** The issue row's assignment verdict: GitHub's search returns `assignees`
+ *  (the full list) and the legacy `assignee` (the first assignee or null).
+ *  A non-empty `assignees` array is authoritative — empty means unassigned —
+ *  and `assignee` is consulted only when `assignees` is not an array at all.
+ *  Only a positive read marks: a missing or malformed field is not proof of
+ *  "unassigned" either, so the item simply carries no mark and the
+ *  contributor checks the issue page — the same drop-never-guess rule the
+ *  activity triple follows. Assignee identities themselves are never read
+ *  out: the mark is a boolean, so no tracker handle reaches the report. */
+function issueAssigned(issue: unknown): boolean {
+  if (issue === null || typeof issue !== 'object' || Array.isArray(issue)) return false;
+  const row = issue as Record<string, unknown>;
+  const assignees = row['assignees'];
+  if (Array.isArray(assignees)) return assignees.length > 0;
+  const assignee = row['assignee'];
+  return assignee !== null && typeof assignee === 'object' && !Array.isArray(assignee);
+}
+
 /** The public tracker every supply scan reads; issue and pull URLs share it. */
 export const ISSUES_REPO = 'ashlrai/phantom';
 /** The repository's HTTPS URL — the base every fetchable contributor link
@@ -339,6 +368,16 @@ export interface SupplyContributorItem {
   createdAt?: string;
   updatedAt?: string;
   commentCount?: number;
+  /** Issue items only: true when the tracker row named at least one assignee
+   *  — the issue's own "someone owns this" mark, the claim signal the
+   *  in-flight and merged-refs marks cover for pull requests but neither can
+   *  see before a PR exists. An assigned issue may already have an owner, so
+   *  the contributor checks the issue and its comments before starting
+   *  rather than reading it as untouched supply. A boolean only — assignee
+   *  identities never reach the report. Absent when the scan attached no
+   *  assignment or the field failed validation; checkout-local items never
+   *  carry it. */
+  assigned?: boolean;
 }
 
 /** readIssues' source spelling; the captured number builds the issue URL. */
@@ -400,7 +439,8 @@ function checkoutItemUrl(ref: string): string | undefined {
  * the phantom checkout and now carry the file's blob URL beside them, so
  * every emitted item resolves on the report's named repo without a clone.
  * In-flight pull-request marks live on the command's report (`inFlight`),
- * not on the items.
+ * not on the items; the tracker's own assignment mark rides the item as
+ * `assigned`, since it arrives on the same issue row the scan already read.
  *
  * Items carrying the maintainer's 'good first issue' mark list first — the
  * label names small, well-scoped starter work, which is exactly what a
@@ -442,6 +482,10 @@ export function supplyContributorItems(candidates: SupplyCandidate[], n: number)
       ...(url === undefined ? {} : { url }),
       ...(guidance ? { guidance } : {}),
       ...(labels.length > 0 ? { labels } : {}),
+      // The assignment mark is tracker metadata too — issue items only, and
+      // only a positive true: a hand-built candidate carrying anything else
+      // emits no mark rather than a guessed "unassigned".
+      ...(issue && candidate.assigned === true ? { assigned: true } : {}),
       // The activity triple is tracker metadata — issue items only; the URL
       // every item kind can carry is not. Checkout-local candidates carry
       // no tracker activity and emit none.
@@ -552,6 +596,10 @@ export async function readIssues(deps: SupplyIssueScanDeps = {}): Promise<Supply
           // last-touched and comment count, each only when it validated —
           // the freshness signal the contributor item surfaces.
           ...issueActivity(issue),
+          // And its assignment verdict: a tracker-named owner is claimed
+          // work before any PR exists — the mark the contributor item
+          // carries so picked supply never silently duplicates it.
+          ...(issueAssigned(issue) ? { assigned: true } : {}),
           // The worker that lands this work must name the issue in its pull
           // request — the same "Fixes #N" convention the improve loop's issue
           // prompts already use — or the merge leaves the issue open and the

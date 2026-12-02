@@ -256,6 +256,14 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
         const shown = prs.slice(0, 3);
         console.log(`  in flight: ${shown.map(pr => `PR #${pr} https://github.com/${ISSUES_REPO}/pull/${pr}`).join(', ')}${prs.length > shown.length ? ` +${prs.length - shown.length} more` : ''} — an open pull request already claims this issue; check it before starting duplicate work`);
       }
+      // The assignment mark prints with the claimed-work caveats: the tracker
+      // itself names an owner, so the issue may already be taken — the
+      // assignee identities stay on the issue page (the mark is a boolean,
+      // never a handle in the report), and the contributor checks the issue
+      // and its comments before starting.
+      if (item.assigned === true) {
+        console.log('  assigned on the tracker — someone may already own this issue; check the assignee and comments before starting');
+      }
       // The landed-work mark prints last: merged PRs that referenced the
       // issue without closing it mean related work may already be on master,
       // so the contributor verifies what remains instead of redoing it. A

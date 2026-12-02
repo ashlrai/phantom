@@ -96,7 +96,11 @@ An item an open
 pull request already closes (`Fixes #N`-style reference) is marked
 `in flight` with the claiming PRs, so claimed work does not read as
 untouched supply — still check for in-flight work yourself before starting,
-since the mark only sees closing references. An item a merged pull request
+since the mark only sees closing references. An item the tracker itself has
+assigned already has an owner before any PR exists — the mark neither PR
+scan can see — so it carries `assigned` (a boolean; assignee identities
+stay on the issue page) and text mode prints an `assigned on the tracker`
+line: check the assignee and comments before starting. An item a merged pull request
 referenced without closing it is marked `mergedRefs`: related work may
 already be on master, so verify the issue's acceptance criteria against
 current `master` before starting — and if they are already satisfied, say

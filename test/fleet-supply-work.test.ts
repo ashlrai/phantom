@@ -466,6 +466,31 @@ describe('fleet supply work', () => {
         expect(issues[2]).not.toHaveProperty(field);
       }
     });
+
+    it('carries the issue row\'s assignment verdict onto the candidate as a boolean, never the identities', async () => {
+      const issues = await readIssues({
+        fetchImpl: (async () => jsonResponse(page([
+          // A non-empty assignees array is the authoritative positive read.
+          { ...starterIssue(7), assignees: [{ login: 'someone' }], assignee: null },
+          // An empty array is authoritative unassigned — the legacy
+          // assignee object is not consulted beside it.
+          { ...starterIssue(8), assignees: [], assignee: { login: 'ghost' } },
+          // With no assignees array at all the legacy single-assignee
+          // object still answers: an object means assigned, null does not.
+          { ...starterIssue(9), assignee: { login: 'legacy' } },
+          { ...starterIssue(10), assignee: null },
+          // A missing field is not proof of "unassigned" — it simply
+          // carries no mark, same drop-never-guess rule as the activity
+          // triple. Malformed shapes read the same way.
+          starterIssue(11),
+          { ...starterIssue(12), assignees: 'not-an-array', assignee: 'not-an-object' },
+        ]))) as unknown as typeof fetch,
+      });
+      expect(issues.map(i => i.assigned)).toEqual([true, undefined, true, undefined, undefined, undefined]);
+      // The mark is a boolean: no tracker handle ever reaches the candidate.
+      expect(JSON.stringify(issues)).not.toContain('someone');
+      expect(JSON.stringify(issues)).not.toContain('legacy');
+    });
   });
 
   describe('probeGhPresence', () => {
@@ -767,7 +792,7 @@ describe('fleet supply work', () => {
         schema: string; repo: string; repoUrl: string; guide: string; guideUrl: string;
         requested: number; emitted: number; gap: number;
         sources: Record<string, { status: string; count: number | null; fix?: string }>;
-        items: { kind: string; ref: string; title: string; url?: string; guidance?: string; labels?: string[]; createdAt?: string; updatedAt?: string; commentCount?: number }[];
+        items: { kind: string; ref: string; title: string; url?: string; guidance?: string; labels?: string[]; createdAt?: string; updatedAt?: string; commentCount?: number; assigned?: boolean }[];
         inFlight: { issue: number; prs: number[] }[];
         mergedRefs: { issue: number; prs: number[]; truncated?: boolean }[];
         mergedRefsUnknown: number[];
@@ -933,6 +958,39 @@ describe('fleet supply work', () => {
         expect(text).toContain('opened 2026-11-24, last activity 2026-11-30, 2 comments');
         // Only the issue item prints the line — roadmap and todo items have none.
         expect(text.match(/last activity/g)).toHaveLength(1);
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
+    it('marks tracker-assigned issues as claimed work in JSON and text', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      try {
+        // The claim signal the PR scans cannot see before a PR exists: the
+        // tracker itself names an owner. The mark is a boolean on the item —
+        // assignee identities never reach the report — and only issue items
+        // can carry it.
+        const deps = {
+          ...contributorDeps(root),
+          readIssues: async () => [
+            { title: 'Owned issue', source: 'GitHub issue #9004', dataClass: 'public' as const, assigned: true,
+              guidance: 'Reference "Fixes #9004" in the PR body so the issue closes on merge. See docs/CONTRIBUTE-WITH-AN-AGENT.md for the contribution flow.' },
+            { title: 'Unowned issue', source: 'GitHub issue #9005', dataClass: 'public' as const,
+              guidance: 'Reference "Fixes #9005" in the PR body so the issue closes on merge. See docs/CONTRIBUTE-WITH-AN-AGENT.md for the contribution flow.' },
+          ],
+        };
+        const { code, report } = await runContributor(['--contributor', '--json'], deps);
+        expect(code).toBe(0);
+        expect(report.items.find(i => i.ref === 'GitHub issue #9004')).toMatchObject({ assigned: true });
+        expect(report.items.find(i => i.ref === 'GitHub issue #9005')).not.toHaveProperty('assigned');
+        // Checkout-local items never carry tracker assignment — even a
+        // hand-built candidate smuggling the flag in emits no mark.
+        const smuggled = supplyContributorItems([{ title: 'Roadmap work', source: 'ROADMAP.md:2', assigned: true }], 5);
+        expect(smuggled[0]).not.toHaveProperty('assigned');
+        const out: string[] = [];
+        vi.spyOn(console, 'log').mockImplementation((s: string) => { out.push(s); });
+        expect(await cmdFleetSupplyWork(['--contributor'], deps)).toBe(0);
+        const text = out.join('\n');
+        expect(text.match(/assigned on the tracker/g)).toHaveLength(1);
+        expect(text).toContain('check the assignee and comments before starting');
       } finally { rmSync(root, { recursive: true, force: true }); }
     });
 
@@ -1521,6 +1579,21 @@ describe('fleet supply work', () => {
       for (const field of ['createdAt', 'updatedAt', 'commentCount']) {
         expect(items[2]).not.toHaveProperty(field);
       }
+    });
+
+    it('supplyContributorItems emits assigned on issue items only, re-validated at emit', () => {
+      const items = supplyContributorItems([
+        { title: 'Owned issue', source: 'GitHub issue #60', assigned: true },
+        // Only a positive true marks: a hand-built candidate carrying any
+        // other value emits no mark rather than a guessed verdict.
+        { title: 'String flag', source: 'GitHub issue #61', assigned: 'yes' as unknown as boolean },
+        { title: 'False flag', source: 'GitHub issue #62', assigned: false },
+        // Checkout-local work never carries tracker assignment — even a
+        // hand-built candidate smuggling the flag in emits none.
+        { title: 'Roadmap work', source: 'ROADMAP.md:2', assigned: true },
+      ], 10);
+      expect(items[0]).toMatchObject({ kind: 'issue', ref: 'GitHub issue #60', assigned: true });
+      for (const item of items.slice(1)) expect(item).not.toHaveProperty('assigned');
     });
 
     it('supplyContributorItems lists good-first-issue items first, stable within each group and bounded after ranking', () => {

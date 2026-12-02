@@ -1781,7 +1781,10 @@ the issue was filed, when it was last touched — every comment, label and
 cross-reference bumps `updated_at` — and how many comments it carries, so a
 fresh, discussed issue reads differently from one untouched since it was
 filed; a field whose tracker value failed validation is absent, never
-guessed) — under
+guessed), and, for issues only, `assigned` — a boolean that is `true` when
+the tracker row named at least one assignee, the issue's own "someone owns
+this" mark (assignee identities never reach the report; a missing or
+malformed field carries no mark rather than guessing "unassigned") — under
 schema `fleet.supply-contributor.v1`, whose `guide`
 field names `docs/CONTRIBUTE-WITH-AN-AGENT.md` and whose `guideUrl` field
 carries that doc's fetchable `blob/master` URL. The report also names the
@@ -1806,7 +1809,11 @@ reference spelling), so an item somebody already has a PR for reads as
 claimed work instead of untouched supply. `sources.prs` reports that scan's
 health — `ok` with the number of open PRs read, `unknown` when the tracker
 could not be read, in which case `inFlight` stays empty rather than guessing
-nothing is in flight. The report's `mergedRefs` is the landed-work half of
+nothing is in flight. The `assigned` item flag is the claim signal neither
+PR scan can see before a PR exists: an issue the tracker itself has assigned
+already has an owner, so text mode prints an `assigned on the tracker` line
+under the item and the contributor checks the assignee and comments before
+starting. The report's `mergedRefs` is the landed-work half of
 the same honesty: for each listed issue it reads the issue's timeline and
 collects the merged pull requests that cross-referenced it — work that
 arrived through a `#N` mention or any other non-closing reference leaves
