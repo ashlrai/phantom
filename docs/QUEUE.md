@@ -1782,7 +1782,20 @@ reference spelling), so an item somebody already has a PR for reads as
 claimed work instead of untouched supply. `sources.prs` reports that scan's
 health — `ok` with the number of open PRs read, `unknown` when the tracker
 could not be read, in which case `inFlight` stays empty rather than guessing
-nothing is in flight. Text mode prints one `ref — title` line per item with
+nothing is in flight. The report's `mergedRefs` is the landed-work half of
+the same honesty: for each listed issue it reads the issue's timeline and
+collects the merged pull requests that cross-referenced it — work that
+arrived through a `#N` mention or any other non-closing reference leaves
+the issue open and unclaimed, so only the timeline still records it. An
+item with merged references may already be partly or fully on master, so
+text mode prints a `merged PR #N … references this issue` line and the
+contributor verifies the acceptance criteria before starting; a PR closed
+unmerged or still open never counts, because `merged_at` is what separates
+landed work from a reference that delivered nothing. `sources.timelines`
+reports that per-issue read — `ok` with the number of issue timelines read,
+`unknown` when none could be read, in which case `mergedRefs` stays empty
+rather than guessing nothing merged; a partial read reports the real
+count. Text mode prints one `ref — title` line per item with
 the issue URL and guidance beneath it and an `in flight:` line naming the
 claiming PRs when there are any, then the requested/found/gap counts and
 each source's status. It writes nothing: the contributor picks an item and

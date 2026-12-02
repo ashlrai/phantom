@@ -402,3 +402,94 @@ export async function readOpenPrIssueRefs(deps: SupplyIssueScanDeps = {}): Promi
   }
   throw new Error('GitHub PR scan exceeded its page limit');
 }
+
+/** Defensive bound on one issue's timeline walk; a hot issue's earliest
+ *  cross-references can sit past it, so coverage is a hint, never a claim
+ *  that no merged PR ever referenced the issue. */
+const TIMELINE_MAX_PAGES = 5;
+
+/**
+ * One timeline page's merged pull-request references. Only a
+ * `cross-referenced` event whose source is a pull request with a `merged_at`
+ * stamp counts: GitHub records every `#N` mention there, and merged_at is
+ * the field that separates landed work from an open PR, an issue-to-issue
+ * mention, or a PR closed unmerged — none of which delivered anything.
+ */
+function timelineMergedRefs(events: unknown[]): number[] {
+  const prs = new Set<number>();
+  for (const event of events) {
+    if (event === null || typeof event !== 'object' || Array.isArray(event)) continue;
+    const row = event as Record<string, unknown>;
+    if (row['event'] !== 'cross-referenced') continue;
+    const source = row['source'];
+    if (source === null || typeof source !== 'object' || Array.isArray(source)) continue;
+    const ref = (source as Record<string, unknown>)['issue'];
+    if (ref === null || typeof ref !== 'object' || Array.isArray(ref)) continue;
+    const subject = ref as Record<string, unknown>;
+    const pr = subject['pull_request'];
+    if (pr === null || typeof pr !== 'object' || Array.isArray(pr)) continue;
+    const mergedAt = (pr as Record<string, unknown>)['merged_at'];
+    if (typeof mergedAt !== 'string' || mergedAt === '') continue;
+    const number = subject['number'];
+    if (typeof number === 'number' && Number.isInteger(number) && number > 0) prs.add(number);
+  }
+  return [...prs];
+}
+
+/**
+ * One timeline page for `issue`, through the same two transports the scans
+ * share: anonymous REST first, `gh api` once anonymous is down. The endpoint
+ * is core API, not search, so it meters against the ordinary rate budget —
+ * but the per-issue fan-out still latches onto gh so a refused anonymous
+ * read is not retried for every remaining issue.
+ */
+async function timelinePage(issue: number, page: number, deps: SupplyIssueScanDeps, anonymousDown: { value: boolean }): Promise<unknown[]> {
+  const path = `repos/${ISSUES_REPO}/issues/${issue}/timeline`;
+  const q = `per_page=100&page=${page}`;
+  if (!anonymousDown.value) {
+    try {
+      const fetchImpl = deps.fetchImpl ?? fetch;
+      const response = await fetchImpl(`https://api.github.com/${path}?${q}`, {
+        headers: { 'User-Agent': 'phantom-fleet-supply', Accept: 'application/vnd.github+json' },
+        signal: AbortSignal.timeout(10000),
+      });
+      if (!response.ok) throw new Error('GitHub timeline unavailable');
+      const data: unknown = await response.json();
+      if (!Array.isArray(data)) throw new Error('Invalid timeline response');
+      return data;
+    } catch {
+      anonymousDown.value = true;
+    }
+  }
+  const ghApi = deps.ghApi ?? ghApiDefault;
+  const data: unknown = JSON.parse(await ghApi(`${path}?${q}`));
+  if (!Array.isArray(data)) throw new Error('Invalid timeline response');
+  return data;
+}
+
+/**
+ * The merged pull requests that reference one issue — the landed-work half
+ * of the contributor supply marks. An issue stays open whenever its work
+ * arrived through a reference that was not a closing keyword (a `#N`
+ * mention, a `part of` note, a PR merged before the Fixes convention), so
+ * the open-PR scan cannot see it; the issue's own timeline can. Returns the
+ * sorted PR numbers, or null when any page of the timeline cannot be read —
+ * a partial walk cannot prove the reference set, so the caller reports the
+ * mark unknown rather than guessing "nothing merged".
+ */
+export async function readIssueMergedRefs(
+  issue: number,
+  deps: SupplyIssueScanDeps = {},
+  anonymousDown: { value: boolean } = { value: false },
+): Promise<readonly number[] | null> {
+  if (!Number.isInteger(issue) || issue <= 0) return null;
+  const found = new Set<number>();
+  try {
+    for (let page = 1; page <= TIMELINE_MAX_PAGES; page++) {
+      const events = await timelinePage(issue, page, deps, anonymousDown);
+      for (const n of timelineMergedRefs(events)) found.add(n);
+      if (events.length < 100) break;
+    }
+  } catch { return null; }
+  return [...found].sort((a, b) => a - b);
+}
