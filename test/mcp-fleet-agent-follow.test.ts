@@ -126,6 +126,19 @@ describe('fleet_agent_follow argument parsing', () => {
     });
   });
 
+  it('parses untilReply only with the awaited reply citation', () => {
+    expect(parseFleetAgentFollowArgs({ agent: 'a', durationMs: 1_000, untilReply: true, inReplyTo: 'm-0' }))
+      .toMatchObject({ untilReply: true, filters: { inReplyTo: 'm-0' } });
+    // The bounded wait-for-reply only means something scoped to the awaited
+    // reply's citation — refused before the follower runs, the same rule
+    // the CLI flag and the core validator apply.
+    for (const bad of [
+      { untilReply: true }, { untilReply: true, inReplyTo: 'has space' },
+      { untilReply: false, inReplyTo: 'm-0' }, { untilReply: 'yes', inReplyTo: 'm-0' },
+      { untilReply: 1, inReplyTo: 'm-0' }, { untilReply: null, inReplyTo: 'm-0' },
+    ]) expect(parseFleetAgentFollowArgs({ agent: 'a', durationMs: 1_000, ...bad })).toBeNull();
+  });
+
   it('rejects unknown keys, caller roots and malformed filter values', () => {
     for (const bad of [
       { agent: 'a', durationMs: 1, extra: 1 }, { agent: 'a', durationMs: 1, root: '/tmp/fake' },
@@ -192,6 +205,21 @@ describe('fleet_agent_follow reader', () => {
     });
   });
 
+  it('forwards untilReply into the follower request beside the awaited citation', async () => {
+    let seenRequest: AgentBusFollowRequest | undefined;
+    const follow: typeof followAgentBus = async (request, _options, deps) => {
+      seenRequest = request;
+      await deps.emit(followMessage({ cursor: 3 }));
+      return { status: 'replied', cursor: 4, delivered: 1, elapsedMs: 2 };
+    };
+    const result = await readFleetAgentFollow(
+      parseFleetAgentFollowArgs({ agent: 'planner', durationMs: 5_000, untilReply: true, inReplyTo: 'ask-9' })!,
+      undefined, { follow });
+    expect(seenRequest).toMatchObject({ agent: 'planner', untilReply: true, inReplyTo: 'ask-9' });
+    expect(result.outcome).toBe('replied');
+    expect(result.records).toHaveLength(1);
+  });
+
   it('reports limit and a bounded record slice when the watch emits past the record bound', async () => {
     const records: AgentBusFollowRecord[] = [];
     for (let i = 0; i < MAX_FLEET_AGENT_FOLLOW_RECORDS + 5; i += 1) {
@@ -208,7 +236,7 @@ describe('fleet_agent_follow reader', () => {
   });
 
   it.each([
-    'expired', 'cancelled', 'source-unavailable', 'output-unavailable', 'invalid', 'unknown-agent',
+    'expired', 'replied', 'cancelled', 'source-unavailable', 'output-unavailable', 'invalid', 'unknown-agent',
   ] as const)('passes the follower terminal status through as outcome: %s', async status => {
     const result = await readFleetAgentFollow(
       parseFleetAgentFollowArgs({ agent: 'ghost', durationMs: 1_000 })!,
@@ -245,6 +273,7 @@ describe('fleet_agent_follow MCP tool', () => {
       .toMatchObject({ type: 'integer', minimum: 1, maximum: 60_000 });
     expect(tool?.inputSchema.properties?.['intervalMs'])
       .toMatchObject({ type: 'integer', minimum: 100, maximum: 60_000 });
+    expect(tool?.inputSchema.properties?.['untilReply']).toMatchObject({ type: 'boolean' });
     expect(tool?.inputSchema.properties?.['kind'])
       .toMatchObject({ type: 'string', enum: expect.arrayContaining(['dm', 'channel', 'handoff', 'legacy']) });
     expect(tool?.inputSchema.properties?.['priority'])
@@ -269,6 +298,7 @@ describe('fleet_agent_follow MCP tool', () => {
     [{ agent: 'a', durationMs: 1, priority: 'P9' }], [{ agent: 'a', durationMs: 1, result: 'bogus' }],
     [{ agent: 'a', durationMs: 1, channel: 'Bad Channel!' }], [{ agent: 'a', durationMs: 1, since: 'never' }],
     [{ agent: 'a', durationMs: 1, contains: '' }], [{ agent: 'a', durationMs: 1, extra: 1 }],
+    [{ agent: 'a', durationMs: 1, untilReply: true }], [{ agent: 'a', durationMs: 1, untilReply: false, inReplyTo: 'm-0' }],
   ])('rejects invalid arguments before invoking the reader: %j', async args => {
     const agentFollow = vi.fn();
     const client = await connect({ status: async () => ({}), loop: async () => ({}), agentFollow });

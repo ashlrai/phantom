@@ -156,6 +156,59 @@ it('reports unknown-agent for an unregistered ref and invalid for a bad request'
   expect(validAgentBusFollowRequest({ agent: '', durationMs: 1000 })).toBe(false);
 });
 
+it('until-reply requires the in-reply-to citation and ends replied on the awaited answer', async () => {
+  const options = setup();
+  register(options, 'atlas', 'nova');
+  // The bounded wait-for-reply is meaningless without the awaited reply's
+  // citation — the same rule comms bus watch --until-reply applies.
+  expect(validAgentBusFollowRequest({ agent: 'nova', durationMs: 1000, untilReply: true })).toBe(false);
+  expect(validAgentBusFollowRequest({ agent: 'nova', durationMs: 1000, untilReply: false })).toBe(false);
+  expect(validAgentBusFollowRequest({ agent: 'nova', durationMs: 1000, untilReply: true, inReplyTo: 'ask-1' })).toBe(true);
+  const missing = follow({ agent: 'nova', untilReply: true }, {}, options);
+  missing.expire();
+  expect((await missing.pending).status).toBe('invalid');
+
+  // nova asked atlas; atlas's reply cites ask-1 through its own inReplyTo.
+  await sendDirectMessage({ from: 'nova', to: 'atlas', text: 'the question', id: 'ask-1' }, options);
+  // Unrelated mail does not end the wait — only a row citing ask-1 does.
+  await sendDirectMessage({ from: 'atlas', to: 'nova', text: 'unrelated', id: 'dm-other' }, options);
+  const waiting = follow({ agent: 'nova', untilReply: true, inReplyTo: 'ask-1', intervalMs: 100 }, {}, options);
+  await sendDirectMessage({ from: 'atlas', to: 'nova', text: 'the answer', id: 'ans-1', replyTo: 'ask-1' }, options);
+  const result = await waiting.pending;
+  expect(result.status).toBe('replied');
+  const rows = messages(waiting.records);
+  expect(rows.map(row => row.envelope.id)).toEqual(['ans-1']);
+  expect(result.delivered).toBe(1);
+  // Both clean terminal states leave the final resume checkpoint on the wire.
+  expect(waiting.records.at(-1)).toEqual({ type: 'checkpoint', cursor: result.cursor, skipped: 0 });
+});
+
+it('until-reply ends replied on retained mail without waiting out the deadline', async () => {
+  const options = setup();
+  register(options, 'atlas', 'nova');
+  await sendDirectMessage({ from: 'nova', to: 'atlas', text: 'the question', id: 'ask-1' }, options);
+  await sendDirectMessage({ from: 'atlas', to: 'nova', text: 'already answered', id: 'ans-1', replyTo: 'ask-1' }, options);
+  // The reply was retained before the stream started: the first page emits
+  // it and the stream ends replied — no expire() needed.
+  const { records, pending } = follow({ agent: 'nova', untilReply: true, inReplyTo: 'ask-1' }, {}, options);
+  const result = await pending;
+  expect(result.status).toBe('replied');
+  expect(messages(records).map(row => row.envelope.id)).toEqual(['ans-1']);
+});
+
+it('until-reply still expires when the awaited reply never arrives', async () => {
+  const options = setup();
+  register(options, 'atlas', 'nova');
+  await sendDirectMessage({ from: 'nova', to: 'atlas', text: 'the question', id: 'ask-1' }, options);
+  await sendDirectMessage({ from: 'atlas', to: 'nova', text: 'unrelated', id: 'dm-other' }, options);
+  const { records, pending, expire } = follow({ agent: 'nova', untilReply: true, inReplyTo: 'ask-1' }, {}, options);
+  expire();
+  const result = await pending;
+  expect(result.status).toBe('expired');
+  expect(messages(records)).toHaveLength(0);
+  expect(records.at(-1)).toMatchObject({ type: 'checkpoint' });
+});
+
 it('fails the stream when the output rejects a record', async () => {
   const options = setup();
   register(options, 'atlas', 'nova');
@@ -308,6 +361,34 @@ describe('agents bus follow CLI', () => {
   it('reports unknown-agent with exit 1', async () => {
     const options = cliSetup();
     const { code } = await cli(['follow', 'ghost', '--json', '--duration-ms', '100', '--root', options.root!]);
+    expect(code).toBe(1);
+  });
+
+  it('--until-reply exits 0 on the awaited reply and 2 without --in-reply-to', async () => {
+    const options = cliSetup();
+    register(options, 'atlas', 'nova');
+    await sendDirectMessage({ from: 'nova', to: 'atlas', text: 'the question', id: 'ask-1' }, options);
+    await sendDirectMessage({ from: 'atlas', to: 'nova', text: 'the answer', id: 'ans-1', replyTo: 'ask-1' }, options);
+    const replied = await cli(['follow', 'nova', '--json', '--duration-ms', '5000', '--interval-ms', '100',
+      '--until-reply', '--in-reply-to', 'ask-1', '--root', options.root!]);
+    expect(replied.code).toBe(0);
+    const rows = replied.out.join('\n').trim().split('\n').filter(Boolean).map(line => JSON.parse(line));
+    expect(rows.filter((record: { type?: string }) => record.type === 'message')
+      .map((record: { envelope: { id: string } }) => record.envelope.id)).toEqual(['ans-1']);
+    expect(rows.at(-1)).toMatchObject({ type: 'checkpoint' });
+    // The bounded wait-for-reply is meaningless without the awaited reply's
+    // citation — a usage-shaped invalid, never a widened stream.
+    expect((await cli(['follow', 'nova', '--json', '--duration-ms', '100',
+      '--until-reply', '--root', options.root!])).code).toBe(2);
+  });
+
+  it('--until-reply exits 1 when the window closes without the awaited reply', async () => {
+    const options = cliSetup();
+    register(options, 'atlas', 'nova');
+    await sendDirectMessage({ from: 'nova', to: 'atlas', text: 'the question', id: 'ask-1' }, options);
+    await sendDirectMessage({ from: 'atlas', to: 'nova', text: 'unrelated', id: 'dm-other' }, options);
+    const { code } = await cli(['follow', 'nova', '--json', '--duration-ms', '300', '--interval-ms', '100',
+      '--until-reply', '--in-reply-to', 'ask-1', '--root', options.root!]);
     expect(code).toBe(1);
   });
 });
