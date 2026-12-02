@@ -240,6 +240,14 @@
  *     publish (trajectoryGapBacklogItems below), so a join that stops
  *     recording or resolving becomes work instead of sitting in
  *     `phm fleet status`, a report someone had to run;
+ *   - the trajectory projection's generated-repair route diagnostics:
+ *     the action-only preclaim route-feasibility inspections
+ *     `trajectoryLearning.routeDiagnostics` publishes — repair items
+ *     the daemon inspected for a route and found none, counted by
+ *     recorded reason (trajectoryRouteDiagnosticsBacklogItems below),
+ *     so a fleet whose repair work keeps failing to route becomes work
+ *     instead of sitting in `phm fleet status --json`, a report someone
+ *     had to run;
  *   - the precheck-skip ledger's recurring skip evidence: the
  *     `queue/precheck-skips.tsv` rows dispatchd appends for every job
  *     its empty-run precheck or dupcheck gate finishes as DONE-NOOP —
@@ -3617,6 +3625,7 @@ import { diskBacklogItems } from './disk-backlog.js';
 import { controllerBacklogItems } from './controller-backlog.js';
 import { skillOutcomeBacklogItems } from './skill-outcome-backlog.js';
 import { trajectoryGapBacklogItems } from './trajectory-gap-backlog.js';
+import { trajectoryRouteDiagnosticsBacklogItems } from './trajectory-route-diagnostics-backlog.js';
 import { skillEvidenceBacklogItems } from './skill-evidence-backlog.js';
 import { learnedRoutingBacklogItems } from './learned-routing-backlog.js';
 import { precheckSkipBacklogItems } from './precheck-skip-backlog.js';
@@ -4308,6 +4317,19 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // recurring bars inside the window and only for the fleet's own
   // repository.
   await feed('trajectoryGapBacklogItems', () => trajectoryGapBacklogItems({ repo }));
+
+  // Generated-repair route diagnostics: the same bounded trajectory
+  // projection the gap feed reads also publishes routeDiagnostics —
+  // action-only preclaim route-feasibility inspections the daemon ran
+  // on generated repair items, counted by recorded reason, where every
+  // record is a repair the fleet wanted to run but could not route.
+  // Until now the partition only ever reached `phm fleet status
+  // --json`, a report someone had to run and read, even though a fleet
+  // that cannot route its own repair work is the self-improvement loop
+  // starving itself. Same bounded read; a reason cell emits only at
+  // the recurring bars inside the window and only for the fleet's own
+  // repository.
+  await feed('trajectoryRouteDiagnosticsBacklogItems', () => trajectoryRouteDiagnosticsBacklogItems({ repo }));
 
   // Learned-skill evidence ledgers: the signed skill-card corpus's own
   // read verdict and current-revision conflicts, plus the skill-use
