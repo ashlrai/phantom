@@ -3,16 +3,21 @@
  * Agents use the phm_team_* MCP tools; humans join, view, approve and claim here.
  */
 import { userInfo } from 'node:os';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { addTeamPerson, DirectoryInputError, DirectoryRefusedError, OWNER_ONLY, removeTeamPerson, teamDirectory } from '../core/teams/directory.js';
 import { memberRunningJobs } from '../core/teams/running-jobs.js';
 import { shareTotal, TEAM_SCHEMA, toMember } from '../shared/team-directory.js';
 import {
   AgentProcessRefusedError, inviteMember, isAssignableMemberRole, isOpenHandoff, joinWithInvite, localHumanActor, memberIdForGithubUser,
-  normalizeHandle, DEFAULT_TEAM, acquireClaim, appendEvent, decideApproval, describeAccessAction, releaseClaim,
-  teamState, updateWorkspace, type TeamActor,
+  normalizeHandle, DEFAULT_TEAM, acquireClaim, appendEvent, decideApproval, describeAccessAction, releaseClaim, teamState, updateWorkspace,
+  type TeamActor,
 } from '../core/teams/index.js';
+// sync.js stays out of the index barrel: it is CLI hand-off plumbing, not
+// protocol surface, and the barrel is inside the Tier-1 authority closure.
+import { exportTeamLog, importTeamLogText, teamLogText, writeTeamLogFile, TEAM_LOG_IMPORT_MAX_BYTES } from '../core/teams/sync.js';
 
-const USAGE = `Usage: phm team <list|add|show|view|join|invite|remove|role|link|approve|deny|claim|release|say> [--team <id>] [--as <name>] [--json]
+const USAGE = `Usage: phm team <list|add|show|view|join|invite|remove|role|link|approve|deny|claim|release|say|export|import> [--team <id>] [--as <name>] [--json]
   (no verb) | list | show <id> People, the pools they bring, pool shares, agent seats and running jobs
   add <display-name> [--pools a,b] [--dry-run|--apply] [--share percent] [--repos owner/name,...] [--slack id] [--email address] [--phone +number] [--verified]
       [--role founder|engineer|viewer] [--lanes a,b] [--seats a,b]
@@ -32,9 +37,16 @@ const USAGE = `Usage: phm team <list|add|show|view|join|invite|remove|role|link|
   claim <owner/repo> [--branch b] [--path p] [--reason r] [--ttl-min n]
   release <claimId>
   say <text...>                Post a message to the team channel
+  export [--out <file>]        Write this node's copy of the team log (events.jsonl) for hand-off;
+                               default prints it on stdout, --json prints the typed event list
+  import --file <path|->       Merge an exported log into this node's copy (idempotent by event id;
+                               '-' reads stdin). Human terminal only — it replays membership and
+                               approval events, so it carries the same trust as the file itself
 
 Start: view --team <id>; confirm the authoritative local log and your task with the owner.
-Team names do not sync machines. Roles do not grant repository or connector access.
+Team names do not sync machines: export/import is the manual hand-off until the Phase-2 sync
+service ships — share the file only with people you would give the log itself. Roles do not grant
+repository or connector access.
 Missing access/context: ask the owner/admin with a task reference and redacted error.
 Returning: review handoff details with view --json, source links and claims before editing.
 With --json every failure prints {"schema":"phantom.team.v1","version":1,"error","refused"}
@@ -45,6 +57,28 @@ exit codes are unchanged. Guide: docs/TEAM.md`;
  * before it reaches the log. */
 const JOIN_ROLE_REQUESTS: ReadonlySet<string> = new Set(['admin', 'member', 'owner']);
 
+export interface TeamDeps {
+  /** Test seam for `import --file -`: reads stdin through EOF. */
+  readStdin?: () => Promise<string>;
+}
+
+/** Default stdin reader for `import --file -`: bounded so a runaway pipe
+ *  cannot push unbounded data at the merge; importTeamLogText enforces the
+ *  same byte cap on the text itself. */
+async function readStdinText(): Promise<string> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of process.stdin) {
+    const buf = chunk as Buffer;
+    size += buf.length;
+    if (size > TEAM_LOG_IMPORT_MAX_BYTES) {
+      throw new Error(`import input exceeds ${TEAM_LOG_IMPORT_MAX_BYTES} bytes`);
+    }
+    chunks.push(buf);
+  }
+  return Buffer.concat(chunks).toString('utf8');
+}
+
 function flag(args: string[], name: string): string | undefined {
   const i = args.indexOf(name);
   if (i < 0) return undefined;
@@ -53,7 +87,7 @@ function flag(args: string[], name: string): string | undefined {
   return v;
 }
 
-export async function cmdTeam(argv: string[]): Promise<number> {
+export async function cmdTeam(argv: string[], deps: TeamDeps = {}): Promise<number> {
   const args = [...argv];
   // `--help`/`-h` anywhere prints usage and exits 0 without acting — the same
   // contract test/cli-help-no-side-effects guards for every command. It must
@@ -180,6 +214,45 @@ export async function cmdTeam(argv: string[]): Promise<number> {
       }
       case 'release': return out(releaseClaim(team, me, rest[0] ?? ''), 'Released.');
       case 'say': { if (!rest.length) throw new Error('say needs text'); const ev = appendEvent(team, me, 'message.posted', { channel: 'general', text: rest.join(' ') }); return out(ev, 'Posted.'); }
+      case 'export': {
+        const outPath = flag(rest, '--out');
+        if (rest.length) throw new Error(`Unexpected argument${rest.length === 1 ? '' : 's'} ${rest.map((a) => `'${a}'`).join(' ')}. Run: phm team --help`);
+        const { events, withheld } = exportTeamLog(team);
+        if (outPath !== undefined) {
+          try { writeTeamLogFile(outPath, teamLogText(events)); }
+          catch (err) { throw new Error(`cannot write ${outPath}: ${err instanceof Error ? err.message : String(err)}`); }
+          return out({ schema: TEAM_SCHEMA, version: 1, command: 'export', team, file: outPath, count: events.length, withheld },
+            `Wrote ${events.length} event${events.length === 1 ? '' : 's'} for team '${team}' to ${outPath}${withheld ? ` (${withheld} withheld by the no-secrets check)` : ''}.`);
+        }
+        if (json) return out({ schema: TEAM_SCHEMA, version: 1, command: 'export', team, count: events.length, withheld, events }, '');
+        // Default stdout is the wire form itself — one event per line, empty
+        // for an empty log — so `phm team export > log.jsonl` and a pipe into
+        // a peer's `import --file -` need no decoding. Withheld events never
+        // print; their count goes to stderr where it cannot corrupt the stream.
+        for (const ev of events) console.log(JSON.stringify(ev));
+        if (withheld) console.error(`withheld ${withheld} event${withheld === 1 ? '' : 's'} that failed the no-secrets check`);
+        return 0;
+      }
+      case 'import': {
+        const file = flag(rest, '--file');
+        if (rest.length) throw new Error(`Unexpected argument${rest.length === 1 ? '' : 's'} ${rest.map((a) => `'${a}'`).join(' ')}. Run: phm team --help`);
+        if (file === undefined) throw new Error('import needs --file <path> (--file - reads stdin).');
+        // The merge replays membership and approval events verbatim, so it is
+        // held to the same human-terminal gate join and the workspace verbs
+        // hold: an agent process is refused before the file is even read.
+        localHumanActor();
+        let text: string;
+        try {
+          text = file === '-' ? await (deps.readStdin ?? readStdinText)() : readFileSync(resolve(file), 'utf8');
+        } catch (err) {
+          throw new Error(`cannot read ${file === '-' ? 'stdin' : file}: ${err instanceof Error ? err.message : String(err)}`);
+        }
+        const r = importTeamLogText(team, text);
+        const source = file === '-' ? 'stdin' : file;
+        const breakdown = [r.foreign ? `${r.foreign} for other teams` : '', r.invalid ? `${r.invalid} not team events` : ''].filter(Boolean).join(', ');
+        return out({ schema: TEAM_SCHEMA, version: 1, command: 'import', team, source, lines: r.lines, events: r.events, invalid: r.invalid, foreign: r.foreign, imported: r.imported, skipped: r.skipped },
+          `Imported ${r.imported} event${r.imported === 1 ? '' : 's'} into team '${team}'s local log from ${source}${r.skipped ? `; ${r.skipped} line${r.skipped === 1 ? '' : 's'} skipped${breakdown ? ` (${breakdown}; the rest already present)` : ' (already present, other teams or unreadable)'}` : ''}.`);
+      }
       default:
         if (json) { console.error(JSON.stringify({ schema: TEAM_SCHEMA, version: 1, error: `Unknown team command '${sub}'.`, refused: false })); return 2; }
         console.error(USAGE); return 2;

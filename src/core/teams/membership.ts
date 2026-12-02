@@ -53,7 +53,7 @@ export function joinWithInvite(token: string, actor: TeamActor = localHumanActor
     const invitedIndex = events.findIndex(e => e.id === inv.event && e.type === 'member.invited' && e.payload['memberId'] === inv.member);
     const invited = invitedIndex >= 0 ? events[invitedIndex] : undefined;
     if (!invited || !foldTeam(inv.team, events).members.some(m => m.id === inv.member)) {
-      throw new Error(`No live invite for ${inv.member} in this node's log of team "${inv.team}" (never synced here, or revoked). Get the owner's latest log via your sync service, or ask an owner/admin to re-run: phm team invite ${inv.member.slice(6)} --team ${inv.team}`);
+      throw new Error(`No live invite for ${inv.member} in this node's log of team "${inv.team}" (never synced here, or revoked). Have the owner run \`phm team export --team ${inv.team}\` and import the file here with \`phm team import --team ${inv.team} --file <path>\`, or ask an owner/admin to re-run: phm team invite ${inv.member.slice(6)} --team ${inv.team}`);
     }
     const already = events.some((e, index) =>
       e.type === 'member.joined' && e.actor.id === actor.id && (e.id > invited.id || (index > invitedIndex && e.id.slice(0, 9) === invited.id.slice(0, 9))));

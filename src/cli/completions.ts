@@ -103,8 +103,8 @@ const SUBCOMMANDS: Record<string, string[]> = {
   // Mirror the verb switch in src/cli/org.ts (cmdOrg) and src/cli/team.ts (cmdTeam);
   // onboard is flag-driven (src/cli/onboard.ts + onboard-ecosystem.ts), no verbs.
   org: ['show', 'join', 'plan', 'init', '--file', '--json', '--text', '--minutes', '--member', '--machine', '--name', '--lane', '--agent', '--queue', '--help'],
-  team: ['list', 'add', 'show', 'view', 'join', 'invite', 'remove', 'role', 'link', 'approve', 'deny', 'claim', 'release', 'say',
-    '--team', '--as', '--json', '--pools', '--lanes', '--seats', '--share', '--repos', '--slack', '--email', '--phone', '--verified', '--role', '--branch', '--path', '--reason', '--ttl-min', '--dry-run', '--apply', '--help'],
+  team: ['list', 'add', 'show', 'view', 'join', 'invite', 'remove', 'role', 'link', 'approve', 'deny', 'claim', 'release', 'say', 'export', 'import',
+    '--team', '--as', '--json', '--pools', '--lanes', '--seats', '--share', '--repos', '--slack', '--email', '--phone', '--verified', '--role', '--branch', '--path', '--reason', '--ttl-min', '--dry-run', '--apply', '--out', '--file', '--help'],
   onboard: ['--yes', '--json', '--rollback', '--kill', '--locus-firm', '--ecosystem', '--grant', '--plan', '--select', '--help'],
   map: ['edges', 'replay', '--json', '--help'],
   'disk-maint': ['schedule', '--apply', '--inventory', '--json', '--only', '--allow', '--compress-days', '--prune-days', '--worktree-failed-hours', '--help'],
