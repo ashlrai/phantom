@@ -419,7 +419,9 @@ paths: `runtime` (the Node.js verdict — `supported:false` names the stable
 22.15.0+ floor upgrade before `npm ci`, the test suites or `phm node join`
 assume it), `localNodes`, `installedClis`, `git` (the git verdict every path
 needs first — `missing` names the install fix in text), `ghAuth` (the
-GitHub CLI sign-in `gh auth login` provides once) and `providerSignIn`
+GitHub CLI verdict — `ok`, `missing`, `unknown` or `absent`, the join's
+sign-in states plus "no gh binary installed", each naming its fix in
+text) and `providerSignIn`
 (the codex/claude sign-in verdicts a bare `phm node join` advertises lanes
 from — `ok`, `signed-out`, `unknown` or `absent` per provider). The bare plan itself —
 the command `phm node join` names under `contributorFleet` — carries

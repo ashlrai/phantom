@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DriveNodes, LocalNodesStore, type NodesState, type NodesStore } from '../src/core/drive/nodes/index.js';
 import { initializePool } from '../src/core/drive/nodes/pool.js';
-import { probeLocalAuth } from '../src/core/drive/nodes/auth-probe.js';
+import { probeGhAuth, probeLocalAuth } from '../src/core/drive/nodes/auth-probe.js';
 import { emptyState, parseState } from '../src/core/drive/nodes/state.js';
 import { localPhmVersion, versionCap } from '../src/core/drive/nodes/phm-version.js';
 import { cmdNode } from '../src/cli/node.js';
@@ -912,6 +912,42 @@ describe('local auth probe', () => {
       executable: (path: string) => path === '/opt/homebrew/bin/gh' };
     expect(probeLocalAuth(run as never, deps)).toBe('ok');
     expect(run).toHaveBeenCalledWith('/opt/homebrew/bin/gh', ['auth', 'status'], expect.objectContaining({ stdio: 'ignore' }));
+  });
+});
+
+describe('gh auth probe with absence', () => {
+  const enoent = () => Object.assign(new Error('spawn gh ENOENT'), { code: 'ENOENT' });
+
+  it('reports absent only when no allowlisted binary resolved and PATH found no gh', () => {
+    // executable: () => false leaves the allowlist empty, so the probe falls
+    // back to the bare name; an ENOENT there means PATH found nothing either —
+    // the one case 'absent' is provable, the state providerSignIn reports.
+    expect(probeGhAuth((() => ({ error: enoent() })) as never, { executable: () => false })).toBe('absent');
+    // probeLocalAuth keeps NodeAuth's three states for node records: the same
+    // provable absence collapses to 'unknown' on the join/beat vocabulary.
+    expect(probeLocalAuth((() => ({ error: enoent() })) as never, { executable: () => false })).toBe('unknown');
+  });
+
+  it('keeps unknown when an allowlisted gh resolved but its spawn failed', () => {
+    // A binary at an allowlisted path proves gh is installed; an ENOENT against
+    // it (a race, a broken symlink target) is a failed check, not an absent CLI.
+    const deps = { home: '/nonexistent-home', execPath: '/nonexistent-node',
+      executable: (path: string) => path === '/opt/homebrew/bin/gh' };
+    expect(probeGhAuth((() => ({ error: enoent() })) as never, deps)).toBe('unknown');
+  });
+
+  it('keeps unknown for a PATH gh that failed for any non-ENOENT reason', () => {
+    // EACCES, a timeout kill or any other spawn failure leaves presence or the
+    // check unproven — never a guessed 'absent' or 'missing'.
+    expect(probeGhAuth((() => ({ error: Object.assign(new Error('spawn gh EACCES'), { code: 'EACCES' }) })) as never,
+      { executable: () => false })).toBe('unknown');
+    expect(probeGhAuth((() => ({ status: null, signal: 'SIGTERM' })) as never,
+      { executable: () => false })).toBe('unknown');
+  });
+
+  it('reports the sign-in verdicts unchanged when gh runs', () => {
+    expect(probeGhAuth((() => ({ status: 0, error: undefined })) as never, { executable: () => false })).toBe('ok');
+    expect(probeGhAuth((() => ({ status: 1, error: undefined })) as never, { executable: () => false })).toBe('missing');
   });
 });
 

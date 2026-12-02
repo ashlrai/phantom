@@ -1,10 +1,9 @@
-/** `phm node contributor [join|status|leave] [--json]`: planned public compute enrollment. Thin: core/drive/nodes/contributor.ts holds the plan; status alone reads this machine's Node.js runtime verdict, local-registry nodes, installed agent CLIs, git presence, gh sign-in verdict and provider sign-in verdicts. */
+/** `phm node contributor [join|status|leave] [--json]`: planned public compute enrollment. Thin: core/drive/nodes/contributor.ts holds the plan; status alone reads this machine's Node.js runtime verdict, local-registry nodes, installed agent CLIs, git presence, gh verdict (sign-in state or absent) and provider sign-in verdicts. */
 import { spawnSync } from 'node:child_process';
 import { CONTRIBUTOR_PLAN_COMMAND, CONTRIBUTOR_SPEC, CONTRIBUTOR_VERBS, CONTRIBUTOR_WORK_COMMAND, contributorLocalNodes, contributorPlan, contributorProviderSignIn, contributorRuntime, contributorVerbAnswer, type ContributorGitVerdict, type ContributorLocalNode, type ContributorProviderVerdict, type ContributorRuntime, type ContributorVerb } from '../core/drive/nodes/contributor.js';
 import { NODE_RUNTIME_MIN } from '../core/util/node-runtime.js';
 import { NODE_PROVIDERS, PROVIDER_LOGIN_COMMANDS, binaryCandidates, executableFile, installedAgentClis, type NodeProvider, type ProviderBinaryDeps } from '../core/drive/nodes/provider-binary.js';
-import { probeLocalAuth } from '../core/drive/nodes/auth-probe.js';
-import type { NodeAuth } from '../core/drive/nodes/state.js';
+import { probeGhAuth, type GhAuthVerdict } from '../core/drive/nodes/auth-probe.js';
 
 export const CONTRIBUTOR_USAGE = `Usage: phm node contributor [join|status|leave] [--json]
 
@@ -106,11 +105,12 @@ export interface ContributorDeps {
    *  probeGit over cliBinaryDeps, with a probe that cannot run degrading to
    *  'unknown'. Status-only: join and leave never spawn it. */
   git?: () => ContributorGitVerdict;
-  /** Test seam for status's gh sign-in probe — the same exit-code-only
-   *  `gh auth status` verdict `phm node join` reports as ghAuth. Default:
-   *  probeLocalAuth, with a probe that cannot run degrading to 'unknown'.
-   *  Status-only: join and leave never spawn it. */
-  ghAuth?: () => NodeAuth;
+  /** Test seam for status's gh probe — the `gh auth status` verdict a join
+   *  reports as ghAuth, widened with 'absent' when no gh binary resolved on
+   *  PATH or at the checked install paths. Default: probeGhAuth, with a
+   *  probe that cannot run degrading to 'unknown'. Status-only: join and
+   *  leave never spawn it. */
+  ghAuth?: () => GhAuthVerdict;
   /** Test seam for status's provider sign-in read — the per-provider
    *  verdicts `phm node join` reports under providerSignIn, here covering
    *  every probed provider including 'ok' and 'absent'. Default:
@@ -283,13 +283,16 @@ function gitLine(git: ContributorGitVerdict): string {
 /** status's gh clause: the GitHub CLI sign-in every "works today" code path
  *  shares — `gh repo fork`, `gh pr create` and the supply scan's authenticated
  *  fallback all need it, and `gh auth login` is the one-time setup
- *  CONTRIBUTING names. The verdict is probeLocalAuth's, the same
- *  ok/missing/unknown a join reports as ghAuth: 'missing' means gh ran and
- *  reported no login, 'unknown' means the check itself could not complete —
- *  gh absent or the probe failed — never a verdict either way. */
-function ghAuthLine(ghAuth: NodeAuth): string {
+ *  CONTRIBUTING names. The verdict is probeGhAuth's, the join's ghAuth
+ *  vocabulary plus 'absent': 'missing' means gh ran and reported no login,
+ *  'absent' means no gh binary resolved on PATH or at the checked install
+ *  paths — the install fix, named outright like git's 'missing' — and
+ *  'unknown' means the check itself could not complete, never a verdict
+ *  either way. */
+function ghAuthLine(ghAuth: GhAuthVerdict): string {
   if (ghAuth === 'ok') return ' GitHub CLI (gh) is signed in on this machine — the fork pull-request path\'s GitHub setup is done.';
   if (ghAuth === 'missing') return ' GitHub CLI (gh) is installed but not signed in — run `gh auth login` once on this machine to unlock `gh pr create` and the supply scan\'s authenticated reads.';
+  if (ghAuth === 'absent') return ' GitHub CLI (gh) is not installed on this machine — install it, then run `gh auth login` once; the fork pull-request path and the supply scan\'s authenticated fallback need it.';
   return ' GitHub CLI (gh) could not be checked — install it if it is missing and run `gh auth login`; the fork pull-request path and the supply scan\'s authenticated fallback need it.';
 }
 
@@ -374,14 +377,17 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
   const git = v === 'status'
     ? (deps.git ?? (() => probeGit(deps.cliBinaryDeps ?? {})))()
     : undefined;
-  // status alone also pays the gh sign-in probe a join reports as ghAuth: the
+  // status alone also pays the gh probe a join reports as ghAuth: the
   // fork pull-request path — the contribution route that needs no Phantom
   // install at all — dies at `gh pr create` without it, and the supply scan's
-  // authenticated fallback shares the sign-in. A probe that cannot run
-  // degrades to 'unknown', never a crash: status reports, it does not gate.
-  // join and leave never spawn it.
+  // authenticated fallback shares the sign-in. probeGhAuth widens the join's
+  // three-state verdict with 'absent' — no gh binary resolved on PATH or at
+  // the checked install paths — so a machine that never installed gh reads
+  // the install fix outright instead of 'unknown's could-not-check. A probe
+  // that cannot run degrades to 'unknown', never a crash: status reports, it
+  // does not gate. join and leave never spawn it.
   const ghAuth = v === 'status'
-    ? (deps.ghAuth ?? (() => { try { return probeLocalAuth(); } catch { return 'unknown' as NodeAuth; } }))()
+    ? (deps.ghAuth ?? (() => { try { return probeGhAuth(); } catch { return 'unknown' as GhAuthVerdict; } }))()
     : undefined;
   // status alone also pays the provider sign-in probe a bare join runs to
   // auto-advertise codex/claude lanes: a contributor previews which provider

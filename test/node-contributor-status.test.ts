@@ -8,7 +8,8 @@
  * Status also reports `installedClis`, the community agent CLIs --caps could
  * advertise, through the installedClis/cliBinaryDeps seams, `git`, this
  * machine's git verdict through the git seam, `ghAuth`,
- * this machine's gh sign-in verdict through the ghAuth seam,
+ * this machine's gh verdict — the join's sign-in states plus 'absent' —
+ * through the ghAuth seam,
  * `providerSignIn`, the codex/claude sign-in verdicts through the
  * providerSignIn seam, and `runtime`, the Node.js engines-floor verdict
  * through the nodeVersion seam — the probes are injected everywhere they run so no
@@ -338,11 +339,12 @@ describe('phm node contributor status reads the local registry', () => {
     } finally { vi.restoreAllMocks(); }
   });
 
-  it('reports ghAuth — this machine\'s gh sign-in verdict — on status --json', async () => {
-    // The dep seam owns the answer verbatim: the same ok/missing/unknown
-    // vocabulary a join reports as ghAuth, so a script reads one field name
-    // across both commands.
-    for (const ghAuth of ['ok', 'missing', 'unknown'] as const) {
+  it('reports ghAuth — this machine\'s gh verdict — on status --json', async () => {
+    // The dep seam owns the answer verbatim: the join's ok/missing/unknown
+    // ghAuth vocabulary plus 'absent' — no gh binary resolved on PATH or at
+    // the checked install paths — the same absence state providerSignIn
+    // reports, so a script reads one verdict shape across both fields.
+    for (const ghAuth of ['ok', 'missing', 'unknown', 'absent'] as const) {
       const { code, out } = await statusJson({ ghAuth: () => ghAuth });
       expect(code).toBe(0);
       expect(out).toMatchObject({ verb: 'status', ghAuth });
@@ -350,7 +352,7 @@ describe('phm node contributor status reads the local registry', () => {
   });
 
   it('prints the gh clause per verdict in text mode', async () => {
-    const run = async (ghAuth: 'ok' | 'missing' | 'unknown') => {
+    const run = async (ghAuth: 'ok' | 'missing' | 'unknown' | 'absent') => {
       const lines: string[] = [];
       vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
       try {
@@ -365,6 +367,12 @@ describe('phm node contributor status reads the local registry', () => {
     const unknown = await run('unknown');
     expect(unknown).toContain('could not be checked');
     expect(unknown).toContain('gh auth login');
+    // 'absent' names the install fix outright — the same shape git's
+    // 'missing' clause takes — instead of 'unknown's could-not-check hedge.
+    const absent = await run('absent');
+    expect(absent).toContain('gh) is not installed');
+    expect(absent).toContain('gh auth login');
+    expect(absent).not.toContain('gh) could not be checked');
   });
 
   it('does not run the gh sign-in probe on join or leave', async () => {
