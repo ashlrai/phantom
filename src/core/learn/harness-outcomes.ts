@@ -24,7 +24,9 @@ function median(values: number[]): number | null {
 }
 
 /** Pure: journal rows (any order) → one row per harness version seen in the as-of window. */
-export function projectHarnessOutcomes(rows: readonly FleetJournalRecord[], now: Date = new Date()): HarnessOutcomesV1 {
+export function projectHarnessOutcomes(
+  rows: readonly FleetJournalRecord[], now: Date = new Date(), minimumDispatchAgeMs = 0,
+): HarnessOutcomesV1 {
   const nowMs = now.getTime();
   const sinceMs = nowMs - HARNESS_OUTCOMES_WINDOW_DAYS * DAY_MS;
 
@@ -75,7 +77,8 @@ export function projectHarnessOutcomes(rows: readonly FleetJournalRecord[], now:
     if (!g) groups.set(versionId, (g = { dispatches: 0, merges: 0, costs: [], mergeMs: [] }));
     return g;
   };
-  const inWindow = (dispatch: DispatchEvent) => dispatch.at > sinceMs && dispatch.row.harnessVersionId !== undefined;
+  const inWindow = (dispatch: DispatchEvent) => dispatch.at > sinceMs
+    && dispatch.at <= nowMs - minimumDispatchAgeMs && dispatch.row.harnessVersionId !== undefined;
 
   for (const dispatch of dispatches.values()) {
     if (!inWindow(dispatch)) continue;
@@ -109,7 +112,8 @@ export function projectHarnessOutcomes(rows: readonly FleetJournalRecord[], now:
 export async function readHarnessOutcomes(
   now: Date = new Date(),
   read: typeof readJournalSince = readJournalSince,
+  minimumDispatchAgeMs = 0,
 ): Promise<HarnessOutcomesV1> {
   const rows = await read(now.getTime() - HARNESS_OUTCOMES_WINDOW_DAYS * DAY_MS).catch(() => []);
-  return projectHarnessOutcomes(rows, now);
+  return projectHarnessOutcomes(rows, now, minimumDispatchAgeMs);
 }

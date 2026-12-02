@@ -5890,9 +5890,10 @@ shared validation `GET /api/verse/comms/inbox`
 `kind`, `severity`, `priority` (`now`/`today`/`this-week`/`whenever` — the
 item's computed attention priority, the `[priority]` tag and rank-order
 value, never a bus envelope's `P0..P3` band), `blocking` (`true`/`false`),
-`id`, `job`, `since`,
-`before`
-and `contains`, each at most once — `id` (`UnifiedInboxFilter.id`,
+`id`, `job`, `since`, `before`, `contains` and `channel`, each at most
+once — `channel` requires an exact channel name in the item's `channels`
+citations, derived from recorded bus `group:<name>:<topic>` recipients
+rather than display labels or owner-thread channels — `id` (`UnifiedInboxFilter.id`,
 `comms inbox --id`, `isUnifiedInboxItemId` bounded by
 `UNIFIED_INBOX_ID_MAX`) keeps only the item whose stable `<source>:<ref>`
 id strictly equals the value — the same exact-id match every bus read's
@@ -6776,6 +6777,9 @@ these lanes while retaining their measured utilization and queue counts.
 `followUpRate` use `durability.resolved` as their denominator. Per-merge
 routing and finish attribution uses the latest dated evidence at or before
 the merge. When that evidence is absent, the corresponding fields are null.
+Group rollups cover lane, tier, lane+tier, repo and model; the model
+dimension joins the same routing-row `model` field lane and tier use, with
+'unattributed' for jobs whose routing rows never recorded one.
 
 Each `ci` bucket (`clean`, `failedChecks`, `jobFinishFailed`) retains its total
 `merged` count and exposes `resolved`, the number of stable or adverse

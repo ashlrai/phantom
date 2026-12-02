@@ -57,6 +57,7 @@ vi.mock('../src/core/fleet/subscription-usage.js', () => ({
 
 import type { AshlrConfig, WorkItem, WorkSource } from '../src/core/types.js';
 import { routeTask } from '../src/core/run/router.js';
+import { DEFAULT_CODEX_MODEL_ID } from '../src/core/run/model-catalog.js';
 import { withinLimit } from '../src/core/fleet/quota.js';
 import { subscriptionAllows } from '../src/core/fleet/subscription-usage.js';
 
@@ -219,7 +220,7 @@ describe('M321 quality fast-path (preferStrong)', () => {
     const result = routeTask(item, cfg, ALL_ENGINES_CTX);
     // preferredFrontierEngine for implementation-heavy sources is codex
     if (result.engine === 'codex') {
-      expect(result.model).toBe('gpt-6.1-sol');
+      expect(result.model).toBe(DEFAULT_CODEX_MODEL_ID);
     } else {
       // claude fallback path — must be the strong pick, not sonnet-5
       expect(['claude-fable-5-1', 'claude-opus-5-5']).toContain(result.model);

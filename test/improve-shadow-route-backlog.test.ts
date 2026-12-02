@@ -124,6 +124,33 @@ describe('foldShadowJournal', () => {
 });
 
 describe('shadowRouteCells', () => {
+  it('does not pool distinct work classes or legacy rows into a recurring adverse cell', () => {
+    const rows = [
+      ...disagreeSeries(2, 1, { job: 'RQ-B1', work_class: 'bulk' }),
+      ...disagreeSeries(2, 1, { job: 'RQ-S1', work_class: 'standard' }),
+      ...disagreeSeries(2, 1, { job: 'RQ-U1' }),
+    ];
+    const map = new Map(['RQ-B1', 'RQ-S1', 'RQ-U1'].map(job =>
+      [job, { repo: 'phantom', merged: false, reverted: false }]));
+    const fold = foldShadowJournal(rows.join('\n'), NOW_MS, SHADOW_ROUTE_WINDOW_MS);
+    expect(fold.cells.size).toBe(3);
+    expect(shadowRouteCells(fold, map)).toEqual([]);
+  });
+
+  it('keeps recurring work classes separate and rejects an explicitly mismatched outcome class', () => {
+    const rows = [
+      ...disagreeSeries(3, 1, { job: 'RQ-B1', work_class: 'bulk' }),
+      ...disagreeSeries(3, 1, { job: 'RQ-S1', work_class: 'standard' }),
+    ];
+    const make = (work_class: string) => ({ repo: 'phantom', merged: false, reverted: false, work_class });
+    const fold = foldShadowJournal(rows.join('\n'), NOW_MS, SHADOW_ROUTE_WINDOW_MS);
+    const map = new Map([['RQ-B1', make('bulk')], ['RQ-S1', make('standard')]]);
+    expect(shadowRouteCells(fold, map).map(c => [c.work_class, c.failures])).toEqual([
+      ['bulk', 3], ['standard', 3],
+    ]);
+    map.set('RQ-S1', make('bulk'));
+    expect(shadowRouteCells(fold, map).map(c => c.work_class)).toEqual(['bulk']);
+  });
   const outcomes = (entries: Record<string, { merged: boolean | null; reverted: boolean | null; repo?: string | null }>) =>
     new Map(Object.entries(entries).map(([k, v]) => [k, { repo: null, ...v }]));
 

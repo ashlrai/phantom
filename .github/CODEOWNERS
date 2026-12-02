@@ -612,6 +612,7 @@
 /test/improve-action-intents-backlog.test.ts @masonwyatt23
 /test/improve-admission-ranking-backlog.test.ts @masonwyatt23
 /test/improve-agent-actions-backlog.test.ts @masonwyatt23
+/test/improve-agent-context-backlog.test.ts @masonwyatt23
 /test/improve-agent-diagnostics-backlog.test.ts @masonwyatt23
 /test/improve-amplify-backlog.test.ts @masonwyatt23
 /test/improve-anomalies-backlog.test.ts @masonwyatt23
@@ -707,6 +708,7 @@
 /test/improve-growth-backlog.test.ts @masonwyatt23
 /test/improve-guardian-repair-backlog.test.ts @masonwyatt23
 /test/improve-harness-backlog.test.ts @masonwyatt23
+/test/improve-harness-outcome-backlog.test.ts @masonwyatt23
 /test/improve-harness-queue-backlog.test.ts @masonwyatt23
 /test/improve-hot-patch.test.ts @masonwyatt23
 /test/improve-idea-verdict-backlog.test.ts @masonwyatt23
@@ -758,6 +760,7 @@
 /test/improve-nightly-retro-backlog.test.ts @masonwyatt23
 /test/improve-node-bridge-backlog.test.ts @masonwyatt23
 /test/improve-node-capacity-backlog.test.ts @masonwyatt23
+/test/improve-node-state-backlog.test.ts @masonwyatt23
 /test/improve-nodes-offload-backlog.test.ts @masonwyatt23
 /test/improve-northstar-backlog.test.ts @masonwyatt23
 /test/improve-observe-sync.test.ts @masonwyatt23
@@ -793,6 +796,7 @@
 /test/improve-promote-redteam.test.ts @masonwyatt23
 /test/improve-prompt-variant-backlog.test.ts @masonwyatt23
 /test/improve-proposal-cost.test.ts @masonwyatt23
+/test/improve-proposal-funnel-backlog.test.ts @masonwyatt23
 /test/improve-proposal-outcome-backlog.test.ts @masonwyatt23
 /test/improve-publish-drip-backlog.test.ts @masonwyatt23
 /test/improve-queue-reroute-backlog.test.ts @masonwyatt23
@@ -848,6 +852,7 @@
 /test/improve-session-failover-backlog.test.ts @masonwyatt23
 /test/improve-session-guidance-backlog.test.ts @masonwyatt23
 /test/improve-session-handoff-backlog.test.ts @masonwyatt23
+/test/improve-session-lease-backlog.test.ts @masonwyatt23
 /test/improve-shadow-decisions-backlog.test.ts @masonwyatt23
 /test/improve-shadow-route-backlog.test.ts @masonwyatt23
 /test/improve-skill-evidence-backlog.test.ts @masonwyatt23
@@ -869,6 +874,7 @@
 /test/improve-tick-pass-backlog.test.ts @masonwyatt23
 /test/improve-trajectory-backend-backlog.test.ts @masonwyatt23
 /test/improve-trajectory-gap-backlog.test.ts @masonwyatt23
+/test/improve-trajectory-route-diagnostics-backlog.test.ts @masonwyatt23
 /test/improve-tunables-count-backlog.test.ts @masonwyatt23
 /test/improve-typed-route-backlog.test.ts @masonwyatt23
 /test/improve-unfed-backlog.test.ts @masonwyatt23

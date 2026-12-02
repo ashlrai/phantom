@@ -6,7 +6,7 @@
  * of <runsDir>/metrics/route.shadow.jsonl: one advisory route.shadow.v1
  * record per evaluation through recordShadowPolicyDecision
  * (src/core/router/shadow-policy.ts) carrying the request's
- * repo/task_class/tier_hint, the eligible lane set, the live router's
+ * repo/task_class/work_class/tier_hint, the eligible lane set, the live router's
  * pick, the class-failure-avoidance policy's pick, the support verdict
  * and the per-lane outcome stats it ranked on — always
  * dispatched:false, never touching live routing. The journal exists to
@@ -360,7 +360,7 @@ export function routeShadowWitnessActive(
 // Item builder
 // ---------------------------------------------------------------------------
 
-const EVIDENCE = 'The evidence is metrics/route.shadow.jsonl under the fleet runs directory (~/.ashlr-runs or $ASHLR_RUNS_DIR): `phm route shadow eval --record` appends one advisory route.shadow.v1 record per evaluation through recordShadowPolicyDecision (src/core/router/shadow-policy.ts) — the request\'s repo/task_class/tier_hint, the eligible lane set, the live router\'s pick, the class-failure-avoidance policy\'s pick, the support verdict and the per-lane outcome stats it ranked on — always dispatched:false, never touching live routing. Its only writer is that manual CLI verb: dispatchd\'s per-tick observe_typed_route auto-appends route.explain.v1 rows to metrics/route.explain.jsonl but records no shadow evaluation, and the daemon\'s beside-dispatch shadows fill ~/.ashlr/routing/decisions.jsonl instead. Until this feed the supply side had no reader at all — shadow-route-backlog folds the journal\'s recurring adverse divergence, which needs records first, so a starving channel never became work.';
+const EVIDENCE = 'The evidence is metrics/route.shadow.jsonl under the fleet runs directory (~/.ashlr-runs or $ASHLR_RUNS_DIR): `phm route shadow eval --record` appends one advisory route.shadow.v1 record per evaluation through recordShadowPolicyDecision (src/core/router/shadow-policy.ts) — the request\'s repo/task_class/work_class/tier_hint, the eligible lane set, the live router\'s pick, the class-failure-avoidance policy\'s pick, the support verdict and the per-lane outcome stats it ranked on — always dispatched:false, never touching live routing. Its only writer is that manual CLI verb: dispatchd\'s per-tick observe_typed_route auto-appends route.explain.v1 rows to metrics/route.explain.jsonl but records no shadow evaluation, and the daemon\'s beside-dispatch shadows fill ~/.ashlr/routing/decisions.jsonl instead. Until this feed the supply side had no reader at all — shadow-route-backlog folds the journal\'s recurring adverse divergence, which needs records first, so a starving channel never became work.';
 
 const NO_CHANGE = 'If the window has rolled forward, shadow evals are deliberately manual and the promotion gate\'s evidence requirement is expected to be met by hand, the fleet\'s routing activity has moved off the typed path this witness measures, or this checkout is not the fleet repository the journals describe — report no-change and name the evidence.';
 

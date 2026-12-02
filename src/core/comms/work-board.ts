@@ -20,6 +20,51 @@ import { deriveBusWorkItemEvidence, readBusClaimAuthority, readBusInboxEvidence,
   type BusClaimAuthority } from './work-item-bus-evidence.js';
 import { classifyWorkItem, type WorkItemState } from './work-item-state.js';
 
+/** Per-read candidate lists in original receipt order. Derivation remains the
+ * authority for correlation, chronology, routing, and evidence validity. */
+export function indexWorkBoardEvidence(receipts: BusInboxReceipt[], claims: BusWorkClaimView[]): {
+  receiptsFor(id: string): BusInboxReceipt[];
+  claimsFor(id: string): BusWorkClaimView[];
+} {
+  const buckets = new Map<string, BusInboxReceipt[]>();
+  const first = new Map<string, BusInboxReceipt>();
+  const add = (id: string, row: BusInboxReceipt): void => {
+    const bucket = buckets.get(id);
+    if (bucket) bucket.push(row);
+    else buckets.set(id, [row]);
+  };
+  for (const row of receipts) {
+    const id = row.envelope.id;
+    const targets = new Set<string>();
+    if (!first.has(id)) {
+      first.set(id, row);
+      targets.add(id);
+    }
+    const body = row.envelope.body;
+    if (body !== null && typeof body === 'object' && !Array.isArray(body)) {
+      const record = body as Record<string, unknown>;
+      for (const key of ['inReplyTo', 'in_reply_to']) {
+        if (Object.hasOwn(record, key) && typeof record[key] === 'string') targets.add(record[key] as string);
+      }
+    }
+    for (const target of targets) add(target, row);
+  }
+  // Preserve all claims at the first receipt's coordinates. The derivation
+  // filters them against the current authority before taking the first match.
+  const matchingClaims = new Map<string, BusWorkClaimView[]>();
+  for (const claim of claims) {
+    const receipt = first.get(claim.id);
+    if (!receipt || claim.cursor !== receipt.cursor || claim.receivedAt !== receipt.receivedAt) continue;
+    const bucket = matchingClaims.get(claim.id);
+    if (bucket) bucket.push(claim);
+    else matchingClaims.set(claim.id, [claim]);
+  }
+  return {
+    receiptsFor: id => buckets.get(id) ?? [],
+    claimsFor: id => matchingClaims.get(id) ?? [],
+  };
+}
+
 export const WORK_BOARD_DEFAULT_LIMIT = 20;
 export const WORK_BOARD_MAX_LIMIT = 100;
 
@@ -325,9 +370,11 @@ export function listWorkBoard(opts: {
       requests.push(row);
     }
     requests.sort((a, b) => b.receivedAt - a.receivedAt || b.cursor - a.cursor);
+    const index = indexWorkBoardEvidence(read.receipts, claims);
     const asOf = new Date(now).toISOString();
     const toItem = (row: BusInboxReceipt): WorkBoardItem => {
-      const { evidence } = deriveBusWorkItemEvidence(row.envelope.id, read.receipts, claims, now, authority);
+      const id = row.envelope.id;
+      const { evidence } = deriveBusWorkItemEvidence(id, index.receiptsFor(id), index.claimsFor(id), now, authority);
       const classified = classifyWorkItem(evidence, asOf);
       const result = resultFor(classified.state, evidence);
       return {

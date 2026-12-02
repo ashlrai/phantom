@@ -17,8 +17,8 @@ it('projects local pool evidence into the compact brief without a reserve or bil
   await writeFile(join(root, 'queue/status.json'), JSON.stringify({ last_tick: at(0),
     lanes: { 'devin-flash': { running: 1, target: 3 } },
     budget: {
-      claude: { used_pct: 99, reset_at: at(10), burn_pct_per_hour: 1 },
-      'codex-personal': { used_pct: 100, reset_at: at(12) },
+      claude: { used_pct: 99, observed_at: at(0), reset_at: at(10), burn_pct_per_hour: 1 },
+      'codex-personal': { used_pct: 100, observed_at: at(0), reset_at: at(12) },
     },
   }));
   await writeFile(join(root, 'queue/grok-reading.json'), JSON.stringify({ pct: 30, ts: now / 1000 - 72 * 3600, reset_at: at(10) }));

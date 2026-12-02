@@ -69,6 +69,7 @@ const pr = (report: FleetEvalReport, url: string) =>
 const lane = (report: FleetEvalReport, name: string) => report.byLane.find((g) => g.name === name);
 const tier = (report: FleetEvalReport, name: string) => report.byTier.find((g) => g.name === name);
 const repo = (report: FleetEvalReport, name: string) => report.byRepo.find((g) => g.name === name);
+const model = (report: FleetEvalReport, name: string) => report.byModel.find((g) => g.name === name);
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); });
 
@@ -87,8 +88,29 @@ describe('foldJobsLedger', () => {
     expect(finished.filter((a) => a.empty)).toHaveLength(1);
     // Publish rows borrow the producing job's route when fields are missing.
     expect(fold.activity.filter((a) => a.kind === 'publish' && a.lane === 'devin')).toHaveLength(3);
+    // ...and the same route supplies the recorded model (RQ-A swe-2, RQ-B gpt-x).
+    expect(fold.activity.filter((a) => a.kind === 'publish' && a.model === 'swe-2')).toHaveLength(1);
+    expect(fold.activity.filter((a) => a.kind === 'publish' && a.model === 'gpt-x')).toHaveLength(1);
     // Out-of-window launch (RQ-OLD) is not an activity event.
     expect(fold.activity.filter((a) => a.kind === 'launch')).toHaveLength(6);
+  });
+
+  it('attributes activity to the producing job\'s recorded model like lane and tier', () => {
+    const job = 'RQ-MODEL';
+    const text = [
+      { event: 'finish', job, ts: '2026-11-05T00:00:00Z' },
+      { event: 'publish', job, ts: '2026-11-05T02:00:00Z' },
+      { event: 'launch', job, lane: 'devin', tier: 'work', model: 'swe-2', ts: '2026-11-05T01:00:00Z' },
+      { event: 'finish', job, model: 'explicit-model', ts: '2026-11-05T03:00:00Z' },
+    ].map((row) => JSON.stringify(row)).join('\n');
+
+    const fold = foldJobsLedger(text, NOW - 7 * 86_400_000, NOW);
+    expect(fold.activity.find((a) => a.kind === 'launch')).toMatchObject({ model: 'swe-2' });
+    expect(fold.activity.filter((a) => a.kind !== 'launch')).toMatchObject([
+      { kind: 'finish', model: null },
+      { kind: 'publish', model: 'swe-2' },
+      { kind: 'finish', model: 'explicit-model' },
+    ]);
   });
 
   it('attributes activity to routes known at its timestamp, regardless of ledger order', () => {
@@ -197,6 +219,19 @@ describe('buildFleetEvalReport', () => {
     expect(tier(report, 'mid')).toMatchObject({ launched: 1, closed: 1, merged: 0 });
     expect(repo(report, 'ashlrai/phantom')).toMatchObject({ merged: 6, stable: 2, reverted: 2, regressed: 1, followedUp: 1 });
     expect(repo(report, 'ashlrai/phantom')!.durability.rate).toBeCloseTo(2 / 6);
+    // Model rollup: only RQ-A (swe-2) and RQ-B (gpt-x) recorded a model on
+    // their launch rows; the rest of the attributed cohort is 'unattributed'.
+    expect(report.byModel.map((g) => g.name)).toEqual(['gpt-x', 'swe-2', 'unattributed']);
+    expect(model(report, 'swe-2')).toMatchObject({ launched: 1, finished: 1, published: 1, merged: 1, reverted: 1 });
+    expect(model(report, 'gpt-x')).toMatchObject({ launched: 1, finished: 1, failedFinishes: 1, published: 1, merged: 1, followedUp: 1 });
+    expect(model(report, 'unattributed')).toMatchObject({
+      launched: 4, finished: 1, emptyFinishes: 1, published: 4, closed: 1,
+      merged: 3, pending: 1, regressed: 1, unobserved: 1,
+    });
+    expect(report.ranked.filter((r) => r.kind === 'model').map((r) => r.name).sort()).toEqual(['gpt-x', 'swe-2', 'unattributed']);
+    const text = formatFleetEvalReport(report);
+    expect(text).toContain('By model:');
+    expect(text).toContain('swe-2: 1 merged');
     // Wilson lower bound ranks the 2/6 repo above every 0/1 lane.
     expect(report.ranked[0]).toMatchObject({ kind: 'repo', name: 'ashlrai/phantom', resolved: 6 });
   });
