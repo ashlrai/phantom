@@ -3695,6 +3695,7 @@ import { controllerBacklogItems } from './controller-backlog.js';
 import { skillOutcomeBacklogItems } from './skill-outcome-backlog.js';
 import { trajectoryGapBacklogItems } from './trajectory-gap-backlog.js';
 import { trajectoryBackendBacklogItems } from './trajectory-backend-backlog.js';
+import { trajectoryRouteDiagnosticsBacklogItems } from './trajectory-route-diagnostics-backlog.js';
 import { skillEvidenceBacklogItems } from './skill-evidence-backlog.js';
 import { learnedRoutingBacklogItems } from './learned-routing-backlog.js';
 import { precheckSkipBacklogItems } from './precheck-skip-backlog.js';
@@ -4405,6 +4406,7 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // cell emits only at the recurring bars inside the window and only for
   // the fleet's own repository.
   await feed('trajectoryBackendBacklogItems', () => trajectoryBackendBacklogItems({ repo }));
+  await feed('trajectoryRouteDiagnosticsBacklogItems', () => trajectoryRouteDiagnosticsBacklogItems({ repo }));
 
   // Learned-skill evidence ledgers: the signed skill-card corpus's own
   // read verdict and current-revision conflicts, plus the skill-use
