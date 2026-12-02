@@ -549,7 +549,10 @@ describe('phm node CLI', () => {
     // public work gets the planned contributor fleet named with its honest
     // status, not a dead end: `phm node contributor` prints the plan and the
     // paths that work today while the broker stays not-deployed.
-    expect(joined.contributorFleet).toEqual({ command: 'phm node contributor', broker: 'not-deployed' });
+    // `workDiscovery` rides the object like every other contributor surface:
+    // the join reply is the first one an outside machine's agent sees, so the
+    // read-only command that lists the pickable work is a field here too.
+    expect(joined.contributorFleet).toEqual({ command: 'phm node contributor', broker: 'not-deployed', workDiscovery: 'phm fleet supply --contributor --json' });
     const text = await cli('join', '--node', 'desktop', '--owner', 'acme');
     expect(text.out).toContain('local to this machine');
     expect(text.out).toContain('docs/NODES.md');
@@ -563,9 +566,12 @@ describe('phm node CLI', () => {
     expect(text.out).toContain('docs/add-a-computer.md');
     // And at the planned public fleet: the SSH pool is computers you control,
     // so a community machine's shared-work question needs the contributor
-    // answer named in plain words too, status included.
+    // answer named in plain words too, status included — and the line names
+    // the work-discovery command the --json reply carries as
+    // contributorFleet.workDiscovery, not only where the plan lives.
     expect(text.out).toContain('phm node contributor');
     expect(text.out).toContain('not deployed');
+    expect(text.out).toContain('phm fleet supply --contributor');
     // The beat keep-alive hint is unchanged; the boundary line follows it.
     expect(text.out.indexOf('phm node beat --node desktop')).toBeLessThan(text.out.indexOf('local to this machine'));
   });

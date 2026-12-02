@@ -9,6 +9,7 @@ import { manualSecretsNote } from '../core/drive/nodes/router.js';
 import { validId, type NodeAuth, type NodesState } from '../core/drive/nodes/state.js';
 import { NODE_RUNTIME_MIN, nodeRuntimeSupported } from '../core/util/node-runtime.js';
 import { isVersionCap, type SelfUpdatePlan } from '../core/drive/nodes/phm-version.js';
+import { CONTRIBUTOR_WORK_COMMAND } from '../core/drive/nodes/contributor.js';
 import type { LocalLaneJoinReport, LocalLaneProbeDeps } from '../core/drive/nodes/local-model-caps.js';
 import type { OmlxLanePlan } from '../core/local-runtime/omlx/models.js';
 import { parseNodeWatchFlags, type NodeWatchFlags } from './node-watch.js';
@@ -357,8 +358,11 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
       // is the planned contributor fleet — name it with its honest status so
       // an outside machine's first join does not read the pool pointer as the
       // only shared-work path. `phm node contributor` prints the plan and the
-      // paths that work today; the broker is not deployed.
-      'Shared public work is the planned contributor fleet — not deployed: `phm node contributor` prints its plan and the paths that work today.',
+      // paths that work today; the broker is not deployed. The work-discovery
+      // command rides the same line — the --json reply carries it as
+      // contributorFleet.workDiscovery — so text mode names where the
+      // pickable starter work is listed, not only where the plan lives.
+      'Shared public work is the planned contributor fleet — not deployed: `phm node contributor` prints its plan and the paths that work today; `phm fleet supply --contributor` lists the open starter work.',
       // The standalone join just proved this machine can hold a session; the
       // guided exercise that follows — verify, enqueue, plan and pull a job on
       // this computer — lives in add-a-computer.md, the doc this output's
@@ -1378,7 +1382,12 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
       // uses). Name it in the reply — command plus status — so a --json
       // agent gets the truthful "not yet" and the surface that will answer
       // it, instead of discovering the command only through the guide doc.
-      out['contributorFleet'] = { command: 'phm node contributor', broker: 'not-deployed' };
+      // `workDiscovery` rides the object too: the join reply is the first
+      // contributor surface an outside machine's agent sees, and every other
+      // one — the bare plan and all three verb answers — already carries the
+      // read-only command that lists the pickable work, so "where is the
+      // work" is a field here as well rather than a second hop away.
+      out['contributorFleet'] = { command: 'phm node contributor', broker: 'not-deployed', workDiscovery: CONTRIBUTOR_WORK_COMMAND };
       if (autoCaps !== undefined) {
         out['autoCaps'] = autoCaps;
         // Installed CLIs ride only when the probe found some: an empty list
