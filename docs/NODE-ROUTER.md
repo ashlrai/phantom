@@ -1120,9 +1120,13 @@ What works today for an outside machine: a zero-setup first change
 and Git only, no account), code through a fork pull request
 ([contribute with an agent](CONTRIBUTE-WITH-AN-AGENT.md) — its
 `phm fleet supply --contributor` lists the open starter work to pick from),
-this machine as a local node ([add a computer](add-a-computer.md)), and the
-multi-Mac team pool by invitation ([NODES](NODES.md)). None of those pool
-credentials or share a queue across trust boundaries.
+this machine as a local node ([add a computer](add-a-computer.md)), a measured
+local model on a small Mac ([OMLX](OMLX-SMALL-MACS.md)), the multi-Mac team
+pool by invitation ([NODES](NODES.md)), and the
+[community feedback loop](COMMUNITY.md) — reports labelled `agent-ready` or
+`good first issue` are the pickable work `phm fleet supply --contributor`
+lists. None of those pool credentials or share a queue across trust
+boundaries.
 
 ## Limits
 

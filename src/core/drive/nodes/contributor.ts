@@ -117,6 +117,8 @@ export function contributorPlan(): ContributorPlan {
         'Serve a measured local model on an Apple Silicon Mac as omlx lane caps the node advertises at join — compute with no provider sign-in or token.'),
       todayPath('docs/NODES.md',
         'Multi-Mac compute pool for enrolled team machines over trusted SSH aliases; not open enrollment.'),
+      todayPath('docs/COMMUNITY.md',
+        'The feedback loop: file bugs, feature requests and feedback as issues or discussions — reports labelled agent-ready or good first issue are what phm fleet supply --contributor lists as pickable work.'),
     ],
     steps: [
       'Verify the published, version-pinned package and coordinator.',
