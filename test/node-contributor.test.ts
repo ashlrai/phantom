@@ -154,15 +154,30 @@ describe('node contributor verbs while the broker is absent', () => {
     expect(JSON.parse(log.mock.calls[0]![0] as string)).toHaveProperty('localNodes', null);
   });
 
-  it('join and leave never read the local registry and carry no localNodes field', async () => {
+  it('join never reads the local registry and carries no localNodes field', async () => {
     const { log } = capture();
     const localNodes = vi.fn(async (): Promise<ContributorLocalNode[] | null> => []);
     expect(await cmdNodeContributor(['join', '--json'], { localNodes })).toBe(1);
-    expect(await cmdNodeContributor(['leave', '--json'], { localNodes })).toBe(0);
     expect(localNodes).not.toHaveBeenCalled();
-    for (const call of log.mock.calls) {
-      expect(JSON.parse(call[0] as string)).not.toHaveProperty('localNodes');
-    }
+    expect(JSON.parse(log.mock.calls[0]![0] as string)).not.toHaveProperty('localNodes');
+  });
+
+  it('leave reads the local registry like status and carries localNodes', async () => {
+    const { log } = capture();
+    const nodes: ContributorLocalNode[] = [
+      { nodeId: 'mini-8gb', owners: ['mason'], lanes: ['build'], session: 7, sessionLive: true, routingLive: true, openJobs: 0 },
+    ];
+    const localNodes = vi.fn(async () => nodes);
+    expect(await cmdNodeContributor(['leave', '--json'], { localNodes })).toBe(0);
+    const out = JSON.parse(log.mock.calls[0]![0] as string);
+    expect(out).toMatchObject({ verb: 'leave', left: false, localNodes: nodes });
+    expect(localNodes).toHaveBeenCalledTimes(1);
+  });
+
+  it('leave --json carries localNodes:null when the registry cannot be reported', async () => {
+    const { log } = capture();
+    expect(await cmdNodeContributor(['leave', '--json'], { localNodes: async () => null })).toBe(0);
+    expect(JSON.parse(log.mock.calls[0]![0] as string)).toHaveProperty('localNodes', null);
   });
 
   it('status text names each local-registry node it reports', async () => {
@@ -221,6 +236,20 @@ describe('node contributor verbs while the broker is absent', () => {
     expect(out).not.toContain('local-registry');
   });
 
+  it('status text says what a lane-less node can still take instead of letting "lanes none" read as broken', async () => {
+    const { log } = capture();
+    const nodes: ContributorLocalNode[] = [
+      // caps carried only the version stamp: the same verdict join's reply
+      // gives for a node no capability job can route to.
+      { nodeId: 'bare-box', owners: ['mason'], lanes: [], session: 2,
+        sessionLive: true, routingLive: true, openJobs: 0 },
+    ];
+    expect(await cmdNodeContributor(['status'], { localNodes: async () => nodes })).toBe(0);
+    const out = log.mock.calls.map(([line]) => line).join('\n');
+    expect(out).toContain('bare-box');
+    expect(out).toContain('lanes none — only jobs with no --requires can route to it');
+  });
+
   it('leave truthfully reports there is nothing to revoke and names the plan and working paths', async () => {
     const { log } = capture();
     expect(await cmdNode(['contributor', 'leave', '--json'])).toBe(0);
@@ -230,6 +259,48 @@ describe('node contributor verbs while the broker is absent', () => {
       reason: 'no-contributor-session', broker: 'not-deployed',
       plan: CONTRIBUTOR_PLAN_COMMAND, today: contributorPlan().today,
     });
+  });
+
+  it('leave text names the local-registry nodes it does not touch and how to retire them', async () => {
+    const { log } = capture();
+    const nodes: ContributorLocalNode[] = [
+      { nodeId: 'mini-8gb', owners: ['mason'], lanes: ['build'], session: 7, sessionLive: true, routingLive: true, openJobs: 0 },
+      { nodeId: 'old-box', owners: [], lanes: [], session: 3, sessionLive: false, routingLive: false, openJobs: 0 },
+    ];
+    expect(await cmdNodeContributor(['leave'], { localNodes: async () => nodes })).toBe(0);
+    const out = log.mock.calls.map(([line]) => line).join('\n');
+    expect(out).toContain('no contributor session');
+    expect(out).toContain('does not touch');
+    expect(out).toContain('mini-8gb');
+    expect(out).toContain('session 7 live');
+    expect(out).toContain('old-box');
+    expect(out).toContain('session 3 expired');
+    // Several records each carry their own session number, so the clause
+    // gives the flag form rather than one stale exact command.
+    expect(out).toContain('phm node leave --node <id> --session <n>');
+    expect(out).toContain('docs/add-a-computer.md');
+  });
+
+  it('leave text gives the exact retire command when the machine holds one local node', async () => {
+    const { log } = capture();
+    const nodes: ContributorLocalNode[] = [
+      { nodeId: 'mini-8gb', owners: ['mason'], lanes: ['build'], session: 7, sessionLive: true, routingLive: true, openJobs: 0 },
+    ];
+    expect(await cmdNodeContributor(['leave'], { localNodes: async () => nodes })).toBe(0);
+    const out = log.mock.calls.map(([line]) => line).join('\n');
+    expect(out).toContain('a node this leave does not touch');
+    expect(out).toContain('phm node leave --node mini-8gb --session 7');
+  });
+
+  it('leave text stays silent about local nodes when none exist or the registry is unreported', async () => {
+    for (const localNodes of [async () => [] as ContributorLocalNode[], async () => null]) {
+      const { log } = capture();
+      expect(await cmdNodeContributor(['leave'], { localNodes })).toBe(0);
+      const out = log.mock.calls.map(([line]) => line).join('\n');
+      expect(out).toContain('no contributor session');
+      expect(out).not.toContain('local-registry');
+      expect(out).not.toContain('does not touch');
+    }
   });
 
   it('every verb answer names the plan command and the working-today paths so no --json reply dead-ends', () => {

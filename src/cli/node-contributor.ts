@@ -1,4 +1,4 @@
-/** `phm node contributor [join|status|leave] [--json]`: planned public compute enrollment. Thin: core/drive/nodes/contributor.ts holds the plan; status alone reads this machine's local-registry nodes. */
+/** `phm node contributor [join|status|leave] [--json]`: planned public compute enrollment. Thin: core/drive/nodes/contributor.ts holds the plan; status and leave read this machine's local-registry nodes. */
 import { CONTRIBUTOR_PLAN_COMMAND, CONTRIBUTOR_SPEC, CONTRIBUTOR_VERBS, contributorLocalNodes, contributorPlan, contributorVerbAnswer, type ContributorLocalNode, type ContributorVerb } from '../core/drive/nodes/contributor.js';
 
 export const CONTRIBUTOR_USAGE = `Usage: phm node contributor [join|status|leave] [--json]
@@ -12,7 +12,8 @@ deployed yet, so the surface is a plan, not a service:
                 custody rules, the proposed verbs and the paths that work today.
   join          Cannot enroll: the broker is not deployed (exit 1).
   status        Reports enrolled:false while no broker exists (exit 0).
-  leave         Reports left:false: there is no contributor session to revoke (exit 0).
+  leave         Reports left:false: there is no contributor session to revoke, and
+                names this machine's local-registry nodes it does not touch (exit 0).
 
 What works today instead: code via fork pull request (docs/CONTRIBUTE-WITH-AN-AGENT.md),
 this machine as a local node (docs/add-a-computer.md), the team pool by invitation
@@ -68,14 +69,14 @@ const PLAN_POINTER = `The full plan: ${CONTRIBUTOR_PLAN_COMMAND}`;
 const JOIN_FIX = `${TODAY_PATHS} ${PLAN_POINTER}`;
 
 export interface ContributorDeps {
-  /** Test seam for status's local-registry read: this machine's standalone
+  /** Test seam for status and leave's local-registry read: this machine's standalone
    *  node records, or null when the registry does not report them — a
    *  pool-configured Mac keeps its nodes on the primary's witness, and an
    *  unreadable store is unknown, never an empty list. */
   localNodes?: () => Promise<readonly ContributorLocalNode[] | null>;
 }
 
-/** status's real read: the node records this machine holds in the standalone
+/** status and leave's real read: the node records this machine holds in the standalone
  *  registry — the compute it already contributes through the path that works
  *  today. Mirrors `phm node lanes`' registry check: a pool Mac's nodes live on
  *  the primary's witness (null — this store is not their authority), a missing
@@ -102,10 +103,12 @@ async function readLocalNodes(): Promise<readonly ContributorLocalNode[] | null>
  *  owners, lanes, session state and the admission truth `phm node status`
  *  carries — a live session is not proof the router feeds the node, so a
  *  heartbeat-stale session, a measured hold, a zero advertised bound, open
- *  work in scope or a fenced gh auth each earn their own qualifier. An
- *  unheld, unbounded node with an empty scope stays one clause. null means
- *  the registry was not reported — the clause stays silent rather than
- *  claiming "no nodes" it cannot prove. */
+ *  work in scope or a fenced gh auth each earn their own qualifier. A node
+ *  advertising no work lanes says what that means — the same verdict join's
+ *  reply gives — so "lanes none" never reads as a broken node. An unheld,
+ *  unbounded node with an empty scope stays one clause. null means the
+ *  registry was not reported — the clause stays silent rather than claiming
+ *  "no nodes" it cannot prove. */
 function localNodesLine(localNodes: readonly ContributorLocalNode[] | null): string {
   if (localNodes === null) return '';
   if (localNodes.length === 0) {
@@ -117,9 +120,27 @@ function localNodesLine(localNodes: readonly ContributorLocalNode[] | null): str
     const slots = n.slots === 0 ? ', slots 0' : '';
     const open = n.openJobs > 0 ? `, ${n.openJobs} open ${n.openJobs === 1 ? 'job' : 'jobs'} in scope` : '';
     const auth = n.auth !== undefined && n.auth !== 'ok' && n.lanes.includes('gh') ? `, gh auth ${n.auth}` : '';
-    return `${n.nodeId} (owner ${n.owners.join(', ') || 'none'}, lanes ${n.lanes.join(', ') || 'none'}) ${session}${held}${slots}${open}${auth}`;
+    const lanes = n.lanes.length === 0 ? 'none — only jobs with no --requires can route to it' : n.lanes.join(', ');
+    return `${n.nodeId} (owner ${n.owners.join(', ') || 'none'}, lanes ${lanes}) ${session}${held}${slots}${open}${auth}`;
   });
   return ` This machine's local registry holds ${localNodes.length === 1 ? 'a node' : `${localNodes.length} nodes`}: ${nodes.join('; ')} — the compute path that works today; docs/add-a-computer.md has the keep-alive and rejoin.`;
+}
+
+/** leave's local-registry clause: "stop contributing" is the question leave
+ *  answers, and a bare "nothing to revoke" would leave a still-live local
+ *  node unmentioned — the contributor fleet and the standalone registry are
+ *  separate enrollments, so the clause names the nodes this command does not
+ *  touch and the `phm node leave` that retires them. Unlike status it speaks
+ *  only when nodes exist: an empty or unreported registry adds nothing to a
+ *  leave answer. A single node gets its exact retire command; several get
+ *  the flag form since each record's session number differs. */
+function leaveLocalNodesClause(localNodes: readonly ContributorLocalNode[] | null): string {
+  if (localNodes === null || localNodes.length === 0) return '';
+  const nodes = localNodes.map(n => `${n.nodeId} (session ${n.session} ${n.sessionLive ? 'live' : 'expired'})`);
+  const retire = localNodes.length === 1
+    ? `retire it with \`phm node leave --node ${localNodes[0]!.nodeId} --session ${localNodes[0]!.session}\``
+    : 'retire one with `phm node leave --node <id> --session <n>`';
+  return ` This machine's local registry still holds ${localNodes.length === 1 ? 'a node' : `${localNodes.length} nodes`} this leave does not touch: ${nodes.join('; ')} — ${retire} (docs/add-a-computer.md).`;
 }
 
 export async function cmdNodeContributor(args: string[], deps: ContributorDeps = {}): Promise<number> {
@@ -144,16 +165,18 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
     else console.error(`Contributor enrollment is not available: the public broker is not deployed, so this command cannot enroll a node.\nFix: ${JOIN_FIX}`);
     return 1;
   }
-  // status alone reports this machine's local-registry nodes: join and leave
-  // are about the public session, which does not exist — but "what compute
-  // does this machine already contribute" is exactly what status answers, and
-  // the standalone registry is the only contribution path deployed today. The
-  // field is always present on status: an array (possibly empty — a positive
-  // read) or null when the registry could not be reported.
-  const localNodes = v === 'status' ? await (deps.localNodes ?? readLocalNodes)() : undefined;
+  // status and leave report this machine's local-registry nodes: join is
+  // about the public session, which does not exist — but "what compute does
+  // this machine already contribute" is what status answers, and leave's
+  // "stop contributing" answer is incomplete while a live local node goes
+  // unmentioned. The standalone registry is the only contribution path
+  // deployed today. The field is always present on both verbs: an array
+  // (possibly empty — a positive read) or null when the registry could not
+  // be reported.
+  const localNodes = v === 'status' || v === 'leave' ? await (deps.localNodes ?? readLocalNodes)() : undefined;
   if (json) console.log(JSON.stringify({ schemaVersion: 1, command: 'contributor', ...answer,
     ...(localNodes === undefined ? {} : { localNodes: localNodes === null ? null : [...localNodes] }) }));
   else if (v === 'status') console.log(`No contributor enrollment: the public broker is not deployed (enrolled:false).${localNodesLine(localNodes ?? null)} ${JOIN_FIX}`);
-  else console.log(`Nothing to revoke: no contributor session exists and the public broker is not deployed. ${JOIN_FIX}`);
+  else console.log(`Nothing to revoke: no contributor session exists and the public broker is not deployed.${leaveLocalNodesClause(localNodes ?? null)} ${JOIN_FIX}`);
   return 0;
 }

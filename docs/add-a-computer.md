@@ -414,7 +414,10 @@ plan (`--json` emits it as one object), `join` exits 1 naming the paths
 that work today — this document's local node, a fork pull request and the
 team pool by invitation — and `status`/`leave` answer truthfully
 (`enrolled:false`, `left:false`) so scripts never mistake the stub for a
-live enrollment. The
+live enrollment. Both report this machine's local-registry nodes; `leave`'s
+text names them as nodes it does not touch, with the `phm node leave` that
+retires one — the contributor fleet and this local enrollment are separate.
+The
 [node router guide](NODE-ROUTER.md) has the contract.
 
 ## Leave

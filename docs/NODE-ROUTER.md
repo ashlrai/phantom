@@ -1087,19 +1087,26 @@ No public broker is deployed, so the command is a plan, not a service:
   contribution paths that work now.
 - `status` and `leave` answer truthfully — `enrolled:false` and
   `left:false`/`no-contributor-session` — so scripts never mistake the stub
-  for a live enrollment. `status` alone also reports `localNodes`: this
-  machine's own records in the local standalone registry (`~/.ashlr/nodes`,
-  the compute path that works today) — each joined node's owners, advertised
+  for a live enrollment. Both also report `localNodes`: this machine's own
+  records in the local standalone registry (`~/.ashlr/nodes`, the compute
+  path that works today) — each joined node's owners, advertised
   lanes, session state and the admission truth `phm node status` carries:
   `routingLive` applies the router's heartbeat-freshness rule (a session kept
   alive only by claim renewals reads live but routes nothing), `openJobs`
   counts the routable unfenced jobs in the node's scopes — the same `open`
   `beat` and `pull` report — and `slots`, `held` and `auth` appear only when
   a join or beat recorded them, so an unmeasured node stays unknown rather
-  than reading as an all-clear. The field is `[]` when the machine holds
+  than reading as an all-clear. A node advertising no work lanes says so in
+  text — only jobs with no `--requires` can route to it, the same verdict
+  `join`'s reply gives. The field is `[]` when the machine holds
   none and `null` when the registry cannot be reported — a pool-configured
   Mac keeps its nodes on the primary's witness, and a corrupt or unreadable
-  store stays unknown rather than claiming "no nodes". Every verb's `--json`
+  store stays unknown rather than claiming "no nodes". `leave` adds one
+  clause status does not: the contributor fleet and the standalone registry
+  are separate enrollments, so when local nodes exist its text names them as
+  nodes this leave does not touch, with the `phm node leave --node <id>
+  --session <n>` that retires one — "stop contributing" never silently
+  leaves a live local node behind. Every verb's `--json`
   answer carries `plan`
   (`phm node contributor --json`), the command whose `today` list names the
   contribution paths that work now, so a scripted first run never dead-ends
