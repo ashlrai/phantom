@@ -6,9 +6,12 @@
  * stays unknown) on a pool config or a corrupt store; `enrolled` stays false
  * — a local node is compute contributed, not a contributor-fleet session.
  * Status also reports `installedClis`, the community agent CLIs --caps could
- * advertise, through the installedClis/cliBinaryDeps seams, and `ghAuth`,
- * this machine's gh sign-in verdict through the ghAuth seam — the probe is
- * injected everywhere it runs so no test spawns a real `gh auth status`.
+ * advertise, through the installedClis/cliBinaryDeps seams, `ghAuth`,
+ * this machine's gh sign-in verdict through the ghAuth seam, and
+ * `providerSignIn`, the codex/claude sign-in verdicts through the
+ * providerSignIn seam — the probes are injected everywhere they run so no
+ * test spawns a real `gh auth status`, `codex login status` or
+ * `claude auth status`.
  */
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -29,9 +32,11 @@ const statusJson = async (deps: ContributorDeps = {}) => {
   const lines: string[] = [];
   vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
   try {
-    // ghAuth defaults to a fixed verdict so no status call spawns a real
-    // `gh auth status`; a test exercising the probe passes its own.
-    const code = await cmdNodeContributor(['status', '--json'], { ghAuth: () => 'ok', ...deps });
+    // ghAuth and providerSignIn default to fixed verdicts so no status call
+    // spawns a real `gh auth status`, `codex login status` or
+    // `claude auth status`; a test exercising a probe passes its own.
+    const code = await cmdNodeContributor(['status', '--json'],
+      { ghAuth: () => 'ok', providerSignIn: () => ({}), ...deps });
     return { code, out: JSON.parse(lines.at(-1)!) as Record<string, unknown> };
   } finally { vi.restoreAllMocks(); }
 };
@@ -166,7 +171,7 @@ describe('phm node contributor status reads the local registry', () => {
     const lines: string[] = [];
     vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
     try {
-      expect(await cmdNodeContributor(['status'], { cliBinaryDeps: { executable: () => false }, ghAuth: () => 'ok' })).toBe(0);
+      expect(await cmdNodeContributor(['status'], { cliBinaryDeps: { executable: () => false }, ghAuth: () => 'ok', providerSignIn: () => ({}) })).toBe(0);
     } finally { vi.restoreAllMocks(); }
     expect(lines.join('\n')).toContain('unverified-caps=aider');
   });
@@ -177,7 +182,7 @@ describe('phm node contributor status reads the local registry', () => {
     const lines: string[] = [];
     vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
     try {
-      expect(await cmdNodeContributor(['status'], { ghAuth: () => 'ok' })).toBe(0);
+      expect(await cmdNodeContributor(['status'], { ghAuth: () => 'ok', providerSignIn: () => ({}) })).toBe(0);
     } finally { vi.restoreAllMocks(); }
     const body = lines.join('\n');
     expect(body).toContain('enrolled:false');
@@ -207,7 +212,7 @@ describe('phm node contributor status reads the local registry', () => {
     const lines: string[] = [];
     vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
     try {
-      expect(await cmdNodeContributor(['status'], { installedClis: () => ['aider', 'cursor'], ghAuth: () => 'ok' })).toBe(0);
+      expect(await cmdNodeContributor(['status'], { installedClis: () => ['aider', 'cursor'], ghAuth: () => 'ok', providerSignIn: () => ({}) })).toBe(0);
     } finally { vi.restoreAllMocks(); }
     const body = lines.join('\n');
     expect(body).toContain('aider, cursor');
@@ -219,7 +224,7 @@ describe('phm node contributor status reads the local registry', () => {
     const lines: string[] = [];
     vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
     try {
-      expect(await cmdNodeContributor(['status'], { installedClis: () => [], ghAuth: () => 'ok' })).toBe(0);
+      expect(await cmdNodeContributor(['status'], { installedClis: () => [], ghAuth: () => 'ok', providerSignIn: () => ({}) })).toBe(0);
     } finally { vi.restoreAllMocks(); }
     expect(lines.join('\n')).not.toContain('could advertise');
   });
@@ -252,7 +257,7 @@ describe('phm node contributor status reads the local registry', () => {
       const lines: string[] = [];
       vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
       try {
-        expect(await cmdNodeContributor(['status'], { ghAuth: () => ghAuth })).toBe(0);
+        expect(await cmdNodeContributor(['status'], { ghAuth: () => ghAuth, providerSignIn: () => ({}) })).toBe(0);
       } finally { vi.restoreAllMocks(); }
       return lines.join('\n');
     };
@@ -273,6 +278,61 @@ describe('phm node contributor status reads the local registry', () => {
     try {
       expect(await cmdNodeContributor(['join', '--json'], { ghAuth: boom })).toBe(1);
       expect(await cmdNodeContributor(['leave', '--json'], { ghAuth: boom })).toBe(0);
+    } finally { vi.restoreAllMocks(); }
+  });
+
+  it('reports providerSignIn — every probed provider\'s sign-in verdict — on status --json', async () => {
+    // The dep seam owns the answer verbatim: the join reply's providerSignIn
+    // vocabulary extended with 'ok' and 'absent', so a contributor previews
+    // every codex/claude lane state before the mutating join names the same
+    // verdicts for the providers that need a fix.
+    const signIn = { codex: 'ok', claude: 'signed-out' } as const;
+    const { code, out } = await statusJson({ providerSignIn: () => ({ ...signIn }) });
+    expect(code).toBe(0);
+    expect(out).toMatchObject({ verb: 'status', providerSignIn: signIn });
+  });
+
+  it('keeps unknown and absent provider verdicts distinct on status --json', async () => {
+    // 'unknown' is a check that could not complete — never a sign-out verdict;
+    // 'absent' means no allowlisted binary, so there is no lane to advertise.
+    // Collapsing either into the other would misreport what the machine could
+    // serve once its CLIs are fixed.
+    const { out } = await statusJson({
+      providerSignIn: () => ({ codex: 'unknown', claude: 'absent' }),
+    });
+    expect(out['providerSignIn']).toEqual({ codex: 'unknown', claude: 'absent' });
+  });
+
+  it('prints the provider clause per verdict in text mode', async () => {
+    const run = async (providerSignIn: Record<string, 'ok' | 'signed-out' | 'unknown' | 'absent'>) => {
+      const lines: string[] = [];
+      vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+      try {
+        expect(await cmdNodeContributor(['status'], { ghAuth: () => 'ok', providerSignIn: () => providerSignIn })).toBe(0);
+      } finally { vi.restoreAllMocks(); }
+      return lines.join('\n');
+    };
+    const ok = await run({ codex: 'ok', claude: 'absent' });
+    expect(ok).toContain('codex is signed in');
+    expect(ok).toContain('claude is not installed');
+    const signedOut = await run({ codex: 'signed-out', claude: 'ok' });
+    expect(signedOut).toContain('codex is installed but not signed in');
+    expect(signedOut).toContain('codex login');
+    expect(signedOut).toContain('claude is signed in');
+    const unknown = await run({ codex: 'unknown', claude: 'signed-out' });
+    expect(unknown).toContain('codex is installed but its sign-in check could not complete');
+    expect(unknown).toContain('claude auth login');
+  });
+
+  it('does not run the provider sign-in probe on join or leave', async () => {
+    // providerSignIn is a status-only read: the public-session verbs never
+    // spawn `codex login status` or `claude auth status`, so a throwing seam
+    // would surface if either reached.
+    const boom = () => { throw new Error('providerSignIn must not run on join/leave'); };
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      expect(await cmdNodeContributor(['join', '--json'], { providerSignIn: boom })).toBe(1);
+      expect(await cmdNodeContributor(['leave', '--json'], { providerSignIn: boom })).toBe(0);
     } finally { vi.restoreAllMocks(); }
   });
 });

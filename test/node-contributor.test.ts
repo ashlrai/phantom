@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cmdNode } from '../src/cli/node.js';
 import { cmdNodeContributor, CONTRIBUTOR_USAGE } from '../src/cli/node-contributor.js';
-import { contributorLocalNodes, contributorPlan, contributorVerbAnswer, CONTRIBUTOR_PLAN_COMMAND, CONTRIBUTOR_SPEC, type ContributorLocalNode } from '../src/core/drive/nodes/contributor.js';
+import { contributorLocalNodes, contributorPlan, contributorProviderSignIn, contributorVerbAnswer, CONTRIBUTOR_PLAN_COMMAND, CONTRIBUTOR_SPEC, type ContributorLocalNode } from '../src/core/drive/nodes/contributor.js';
 import { emptyState, type NodesState } from '../src/core/drive/nodes/state.js';
 
 // The plan is pure: no process, file, fetch or store access may happen.
@@ -142,6 +142,11 @@ describe('node contributor verbs while the broker is absent', () => {
     // verdict degrades to 'unknown' — the check could not complete, never a
     // fabricated sign-in state.
     expect(out).toHaveProperty('ghAuth', 'unknown');
+    // providerSignIn rides every status answer too; under the fs/process
+    // mocks the provider probe cannot resolve a binary, so each provider
+    // reads 'absent' — or 'unknown' when the probe module itself cannot
+    // load — never a fabricated sign-in.
+    expect(out).toHaveProperty('providerSignIn');
   });
 
   it('status --json reports the injected local-registry nodes verbatim', async () => {
@@ -394,5 +399,23 @@ describe('contributorLocalNodes projects the local registry snapshot', () => {
     // its missing auth verdict fences team-gh — the same fence pull applies.
     expect(out.find(n => n.nodeId === 'worker')).toMatchObject({ openJobs: 1 });
     expect(out.find(n => n.nodeId === 'other-scope')).toMatchObject({ openJobs: 0 });
+  });
+});
+
+describe('contributorProviderSignIn projects the join probe verdicts', () => {
+  it('keeps every probed provider\'s verdict, sorted by name, failed spelled signed-out', () => {
+    // The join reply's providerSignIn names only the providers needing a
+    // fix; status reports the whole map — 'ok' and 'absent' included — so a
+    // contributor sees every lane state before joining. Input order does
+    // not matter: the --json field is deterministic.
+    expect(contributorProviderSignIn([
+      { provider: 'claude', binary: null, signIn: 'absent' },
+      { provider: 'codex', binary: '/opt/codex', signIn: 'failed' },
+    ])).toEqual({ codex: 'signed-out', claude: 'absent' });
+    expect(contributorProviderSignIn([
+      { provider: 'codex', binary: '/opt/codex', signIn: 'ok' },
+      { provider: 'claude', binary: '/opt/claude', signIn: 'unknown' },
+    ])).toEqual({ codex: 'ok', claude: 'unknown' });
+    expect(contributorProviderSignIn([])).toEqual({});
   });
 });
