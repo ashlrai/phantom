@@ -29,8 +29,23 @@ export interface SupplyCandidate {
    * contributor supply keeps listing work that already shipped.
    */
   guidance?: string;
+  /**
+   * The issue's own label names, cleaned, deduplicated and sorted — public
+   * tracker metadata the contributor view surfaces so the maintainer-applied
+   * starter curation ('good first issue', 'help wanted') stays visible on the
+   * item instead of hiding behind the admission check. Only the issue scan
+   * sets it; checkout-local sources carry no labels. Emitted on contributor
+   * items only — the READY queue lines planSupply emits never read it.
+   */
+  labels?: string[];
 }
-export type SupplySource = { status: 'ok' | 'unknown'; count: number | null };
+export type SupplySource = {
+  status: 'ok' | 'unknown';
+  count: number | null;
+  /** Present only when status is 'unknown': what would let the scan read —
+   *  a bare "unknown" leaves a fresh machine guessing broken-versus-empty. */
+  fix?: string;
+};
 
 /** The published package name that identifies a phantom checkout. */
 const PHANTOM_PACKAGE_NAME = '@ashlr/phantom';
@@ -169,6 +184,28 @@ export function isSupplyIssue(issue: unknown): issue is { title: string; number:
   });
 }
 
+/**
+ * The label names an issue row carries, cleaned, deduplicated and sorted —
+ * the public metadata the contributor item surfaces. Only string `name`
+ * fields count, the same shape isSupplyIssue matches on; string labels and
+ * malformed entries are dropped rather than emitted raw. Sorted so the
+ * printed list reads the same on every run.
+ */
+function issueLabelNames(issue: unknown): string[] {
+  if (issue === null || typeof issue !== 'object' || Array.isArray(issue)) return [];
+  const labels = (issue as Record<string, unknown>)['labels'];
+  if (!Array.isArray(labels)) return [];
+  const names = new Set<string>();
+  for (const label of labels) {
+    if (label === null || typeof label !== 'object') continue;
+    const name = (label as Record<string, unknown>)['name'];
+    if (typeof name !== 'string') continue;
+    const cleaned = clean(name);
+    if (cleaned) names.add(cleaned);
+  }
+  return [...names].sort();
+}
+
 /** The public tracker every supply scan reads; issue and pull URLs share it. */
 export const ISSUES_REPO = 'ashlrai/phantom';
 // The issue-search endpoint, not /repos/.../issues: that listing mixes pull
@@ -197,6 +234,17 @@ export interface SupplyContributorItem {
   title: string;
   /** Issue items only: the issue's page on the tracker the scan read. */
   url?: string;
+  /** The producing scan's instruction for whoever works the item, carried
+   * verbatim — today only issue items carry one: the "Fixes #N" PR-body
+   * reference that closes the issue on merge. Absent when the scan attached
+   * none. */
+  guidance?: string;
+  /** The producing scan's label names, cleaned and sorted — today only issue
+   * items carry them: the issue's own tracker labels, so the maintainer-
+   * applied starter curation the admission check matched on ('good first
+   * issue', 'help wanted') stays visible to the contributor picking work.
+   * Absent when the source attached none. */
+  labels?: string[];
 }
 
 /** readIssues' source spelling; the captured number builds the issue URL. */
@@ -215,10 +263,13 @@ export function supplyIssueNumber(ref: string): number | null {
  * The contributor view of the supply candidates: the same one-item-per-title
  * dedupe planSupply applies, minus the queue — an outside contributor has no
  * lane to hint and picks work on the tracker, so items name their source
- * instead of emitting READY lines. Issue refs carry the issue's URL; the
- * checkout-local refs stay file:line pointers into the phantom checkout. The
- * list says nothing about in-flight pull requests — the contribution guide's
- * own search-first step covers that.
+ * instead of emitting READY lines. Issue refs carry the issue's URL and the
+ * producing scan's guidance verbatim — the "Fixes #N" closing instruction a
+ * merged pull request needs, the same clause READY lines append — so the
+ * item itself teaches the convention that keeps finished work from being
+ * re-listed as open supply. Checkout-local refs stay file:line pointers into
+ * the phantom checkout. In-flight pull-request marks live on the command's
+ * report (`inFlight`), not on the items.
  */
 export function supplyContributorItems(candidates: SupplyCandidate[], n: number): SupplyContributorItem[] {
   const seen = new Set<string>();
@@ -232,11 +283,20 @@ export function supplyContributorItems(candidates: SupplyCandidate[], n: number)
     seen.add(hash);
     const ref = clean(candidate.source);
     const issue = ISSUE_REF.exec(ref);
+    const guidance = candidate.guidance ? clean(candidate.guidance) : '';
+    // Label names pass through cleaned like title and ref — a control
+    // character or blank entry never reaches the printed item — and sorted
+    // so the emitted list reads the same however the candidate was built.
+    const labels = candidate.labels === undefined
+      ? []
+      : [...new Set(candidate.labels.map(clean).filter(l => l.length > 0))].sort();
     items.push({
       kind: issue ? 'issue' : ref.startsWith('ROADMAP.md:') ? 'roadmap' : 'todo',
       ref,
       title,
       ...(issue ? { url: `https://github.com/${ISSUES_REPO}/issues/${issue[1]}` } : {}),
+      ...(guidance ? { guidance } : {}),
+      ...(labels.length > 0 ? { labels } : {}),
     });
   }
   return items;
@@ -307,10 +367,15 @@ export async function readIssues(deps: SupplyIssueScanDeps = {}): Promise<Supply
     const data = await searchPage(ISSUES_QUERY, page, deps, anonymousDown);
     for (const issue of data) {
       if (isSupplyIssue(issue)) {
+        const labels = issueLabelNames(issue);
         results.push({
           title: issue.title,
           source: `GitHub issue #${issue.number}`,
           dataClass: 'public',
+          // The issue's own labels ride the candidate so the contributor
+          // item can show the maintainer-applied starter curation the
+          // admission check matched on; absent when the issue carries none.
+          ...(labels.length > 0 ? { labels } : {}),
           // The worker that lands this work must name the issue in its pull
           // request — the same "Fixes #N" convention the improve loop's issue
           // prompts already use — or the merge leaves the issue open and the
@@ -391,4 +456,95 @@ export async function readOpenPrIssueRefs(deps: SupplyIssueScanDeps = {}): Promi
     }
   }
   throw new Error('GitHub PR scan exceeded its page limit');
+}
+
+/** Defensive bound on one issue's timeline walk; a hot issue's earliest
+ *  cross-references can sit past it, so coverage is a hint, never a claim
+ *  that no merged PR ever referenced the issue. */
+const TIMELINE_MAX_PAGES = 5;
+
+/**
+ * One timeline page's merged pull-request references. Only a
+ * `cross-referenced` event whose source is a pull request with a `merged_at`
+ * stamp counts: GitHub records every `#N` mention there, and merged_at is
+ * the field that separates landed work from an open PR, an issue-to-issue
+ * mention, or a PR closed unmerged — none of which delivered anything.
+ */
+function timelineMergedRefs(events: unknown[]): number[] {
+  const prs = new Set<number>();
+  for (const event of events) {
+    if (event === null || typeof event !== 'object' || Array.isArray(event)) continue;
+    const row = event as Record<string, unknown>;
+    if (row['event'] !== 'cross-referenced') continue;
+    const source = row['source'];
+    if (source === null || typeof source !== 'object' || Array.isArray(source)) continue;
+    const ref = (source as Record<string, unknown>)['issue'];
+    if (ref === null || typeof ref !== 'object' || Array.isArray(ref)) continue;
+    const subject = ref as Record<string, unknown>;
+    const pr = subject['pull_request'];
+    if (pr === null || typeof pr !== 'object' || Array.isArray(pr)) continue;
+    const mergedAt = (pr as Record<string, unknown>)['merged_at'];
+    if (typeof mergedAt !== 'string' || mergedAt === '') continue;
+    const number = subject['number'];
+    if (typeof number === 'number' && Number.isInteger(number) && number > 0) prs.add(number);
+  }
+  return [...prs];
+}
+
+/**
+ * One timeline page for `issue`, through the same two transports the scans
+ * share: anonymous REST first, `gh api` once anonymous is down. The endpoint
+ * is core API, not search, so it meters against the ordinary rate budget —
+ * but the per-issue fan-out still latches onto gh so a refused anonymous
+ * read is not retried for every remaining issue.
+ */
+async function timelinePage(issue: number, page: number, deps: SupplyIssueScanDeps, anonymousDown: { value: boolean }): Promise<unknown[]> {
+  const path = `repos/${ISSUES_REPO}/issues/${issue}/timeline`;
+  const q = `per_page=100&page=${page}`;
+  if (!anonymousDown.value) {
+    try {
+      const fetchImpl = deps.fetchImpl ?? fetch;
+      const response = await fetchImpl(`https://api.github.com/${path}?${q}`, {
+        headers: { 'User-Agent': 'phantom-fleet-supply', Accept: 'application/vnd.github+json' },
+        signal: AbortSignal.timeout(10000),
+      });
+      if (!response.ok) throw new Error('GitHub timeline unavailable');
+      const data: unknown = await response.json();
+      if (!Array.isArray(data)) throw new Error('Invalid timeline response');
+      return data;
+    } catch {
+      anonymousDown.value = true;
+    }
+  }
+  const ghApi = deps.ghApi ?? ghApiDefault;
+  const data: unknown = JSON.parse(await ghApi(`${path}?${q}`));
+  if (!Array.isArray(data)) throw new Error('Invalid timeline response');
+  return data;
+}
+
+/**
+ * The merged pull requests that reference one issue — the landed-work half
+ * of the contributor supply marks. An issue stays open whenever its work
+ * arrived through a reference that was not a closing keyword (a `#N`
+ * mention, a `part of` note, a PR merged before the Fixes convention), so
+ * the open-PR scan cannot see it; the issue's own timeline can. Returns the
+ * sorted PR numbers, or null when any page of the timeline cannot be read —
+ * a partial walk cannot prove the reference set, so the caller reports the
+ * mark unknown rather than guessing "nothing merged".
+ */
+export async function readIssueMergedRefs(
+  issue: number,
+  deps: SupplyIssueScanDeps = {},
+  anonymousDown: { value: boolean } = { value: false },
+): Promise<readonly number[] | null> {
+  if (!Number.isInteger(issue) || issue <= 0) return null;
+  const found = new Set<number>();
+  try {
+    for (let page = 1; page <= TIMELINE_MAX_PAGES; page++) {
+      const events = await timelinePage(issue, page, deps, anonymousDown);
+      for (const n of timelineMergedRefs(events)) found.add(n);
+      if (events.length < 100) break;
+    }
+  } catch { return null; }
+  return [...found].sort((a, b) => a - b);
 }

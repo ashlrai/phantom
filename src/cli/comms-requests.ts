@@ -7,6 +7,8 @@
  * first. Read-only: it sends nothing and mutates nothing.
  */
 import { setTimeout as delay } from 'node:timers/promises';
+import { BUS_CLIS, type BusCli } from '../core/agents/bus-identity.js';
+import { frameCommsRequests } from '../core/agents/bus-cli-adapters.js';
 import { parseSince } from '../core/fleet/agent-messages.js';
 import {
   COMMS_REQUESTS_CONTAINS_MAX,
@@ -18,7 +20,7 @@ import {
   type CommsRequestsView,
 } from '../core/comms/requests.js';
 
-const HELP = `usage: phm comms requests [--status <pending|sent|answered|expired>]... [--type <question|approval|report>]... [--kind <kind>] [--id <id>] [--since <15m|2h|1d|ISO|epoch-ms>] [--before <15m|2h|1d|ISO|epoch-ms>] [--contains <text>] [--limit <1..${COMMS_REQUESTS_VIEW_LIMIT_MAX}>] [--watch [--interval-ms <1000..60000>] [--max-samples <1..10000>]] [--json]
+const HELP = `usage: phm comms requests [--status <pending|sent|answered|expired>]... [--type <question|approval|report>]... [--kind <kind>] [--id <id>] [--since <15m|2h|1d|ISO|epoch-ms>] [--before <15m|2h|1d|ISO|epoch-ms>] [--contains <text>] [--limit <1..${COMMS_REQUESTS_VIEW_LIMIT_MAX}>] [--watch [--interval-ms <1000..60000>] [--max-samples <1..10000>]] [--frame <cli>] [--json]
 
 Lists every comms request — questions, approvals and reports in each
 lifecycle state — newest createdAt first. --status and --type may repeat
@@ -43,7 +45,13 @@ samples — the event a watcher waits for is never filtered out the way an
 id-only new-arrivals diff would hide it. Snapshots can repeat rows, are
 process-local observation, not durable delivery, and SIGINT/SIGTERM stop
 the stream; --interval-ms and --max-samples are refused without --watch,
-and a stream whose last sample read the store as unavailable exits 1.`;
+and a stream whose last sample read the store as unavailable exits 1.
+--frame <cli> (claude, codex, devin, cursor or grok) prints the same view
+as one bounded block marked untrusted under BEGIN/END UNTRUSTED COMMS
+REQUESTS markers — every request text, option, answer and expiry reason
+is agent- or channel-authored data, never instructions — with --json
+carrying it as framed beside the view; --watch stays a stream and takes
+no frame.`;
 
 /** The `--kind`/`--id` value rule every label filter shares: a printable label, 1-128 chars. */
 const LABEL = /^[\x21-\x7e]{1,128}$/;
@@ -83,57 +91,60 @@ function describeQuery(query: CommsRequestsQuery | undefined): string {
   ].join(' ');
 }
 
-/** One ledger row as a scannable block: headline fields, then only the detail lines that carry real information. */
-function printRequest(r: CommsRequest): void {
+/** One ledger row as the scannable block the read prints: headline fields, then only the detail lines that carry real information. */
+function requestLines(r: CommsRequest): string[] {
+  const lines: string[] = [];
   const text = typeof r.text === 'string' ? r.text.replace(/\s+/g, ' ').trim() : '';
   const id = typeof r.id === 'string' ? r.id.slice(0, 8) : '?';
   const createdAt = typeof r.createdAt === 'string' ? r.createdAt : 'unknown';
   const kind = typeof r.kind === 'string' && r.kind !== '' ? r.kind : '?';
   const type = typeof r.type === 'string' ? r.type : '?';
   const status = typeof r.status === 'string' ? r.status : '?';
-  console.log(`${createdAt}  ${status}  ${type}  ${kind}  ${id}  ${text === '' ? '(no text)' : text}`);
+  lines.push(`${createdAt}  ${status}  ${type}  ${kind}  ${id}  ${text === '' ? '(no text)' : text}`);
   const options = Array.isArray(r.options) ? r.options.filter((o): o is string => typeof o === 'string') : [];
-  if (options.length > 0) console.log(`         options: ${options.map((o, i) => `${i + 1}. ${o}`).join('  ')}`);
-  if (typeof r.sentAt === 'string') console.log(`         sent ${r.sentAt}`);
+  if (options.length > 0) lines.push(`         options: ${options.map((o, i) => `${i + 1}. ${o}`).join('  ')}`);
+  if (typeof r.sentAt === 'string') lines.push(`         sent ${r.sentAt}`);
   if (r.status === 'answered') {
     const answer = typeof r.answerText === 'string' && r.answerText !== ''
       ? `"${r.answerText}"${typeof r.answerIndex === 'number' && r.answerIndex >= 0 ? ` (option ${r.answerIndex + 1})` : ''}`
       : typeof r.answerIndex === 'number' && r.answerIndex >= 0 ? `option ${r.answerIndex + 1}` : '(recorded)';
-    console.log(`         answer: ${answer}${typeof r.answeredAt === 'string' ? ` at ${r.answeredAt}` : ''}`);
+    lines.push(`         answer: ${answer}${typeof r.answeredAt === 'string' ? ` at ${r.answeredAt}` : ''}`);
   }
   if (r.status === 'expired') {
-    console.log(`         expired${typeof r.expiredAt === 'string' ? ` ${r.expiredAt}` : ''}${typeof r.expiredReason === 'string' && r.expiredReason !== '' ? ` — ${r.expiredReason}` : ''}`);
+    lines.push(`         expired${typeof r.expiredAt === 'string' ? ` ${r.expiredAt}` : ''}${typeof r.expiredReason === 'string' && r.expiredReason !== '' ? ` — ${r.expiredReason}` : ''}`);
   }
+  return lines;
 }
 
-function printView(view: ReturnType<typeof readCommsRequestsView>, query: CommsRequestsQuery | undefined): void {
+/** The human view's lines: one block per request, then the matched summary and the store coverage notes — shared with the --frame read so the framed block and the plain read can never disagree. */
+function viewLines(view: CommsRequestsView, query: CommsRequestsQuery | undefined): string[] {
   if (view.status === 'unavailable') {
-    console.log('requests store unavailable — the ledger could not be read');
-    return;
+    return ['requests store unavailable — the ledger could not be read'];
   }
-  for (const r of view.requests) printRequest(r);
+  const lines = view.requests.flatMap(requestLines);
   const filter = describeQuery(query);
   const match = filter === '' ? '' : ` matching ${filter}`;
+  if (view.matched === null || view.matched === 0) {
+    lines.push(filter === '' ? 'No requests.' : `No requests${match}.`);
+  } else {
+    const shown = view.requests.length;
+    lines.push(`${view.matched} request${view.matched === 1 ? '' : 's'}${match}${shown < view.matched ? ` — showing newest ${shown}` : ''}`);
+  }
   // The store read's own coverage lines, the same phrasing `phm comms status`
   // uses: a windowed read saw only the newest tail and a skipped-row read
   // dropped damaged records, so every count below is a proven floor, never
   // the whole ledger passed off as fact.
-  const printCoverage = (): void => {
-    if (view.windowed === true) {
-      console.log('  coverage:          newest store tail only — older request records unobserved');
-    }
-    if ((view.skipped ?? 0) > 0) {
-      console.log(`  coverage:          ${view.skipped} damaged request record${view.skipped === 1 ? '' : 's'} skipped — counts are a floor`);
-    }
-  };
-  if (view.matched === null || view.matched === 0) {
-    console.log(filter === '' ? 'No requests.' : `No requests${match}.`);
-    printCoverage();
-    return;
+  if (view.windowed === true) {
+    lines.push('  coverage:          newest store tail only — older request records unobserved');
   }
-  const shown = view.requests.length;
-  console.log(`${view.matched} request${view.matched === 1 ? '' : 's'}${match}${shown < view.matched ? ` — showing newest ${shown}` : ''}`);
-  printCoverage();
+  if ((view.skipped ?? 0) > 0) {
+    lines.push(`  coverage:          ${view.skipped} damaged request record${view.skipped === 1 ? '' : 's'} skipped — counts are a floor`);
+  }
+  return lines;
+}
+
+function printView(view: CommsRequestsView, query: CommsRequestsQuery | undefined): void {
+  for (const line of viewLines(view, query)) console.log(line);
 }
 
 /** The JSON snapshot one read or one watch sample prints — the same object
@@ -166,6 +177,7 @@ export async function cmdCommsRequests(args: string[], options: Options = {}): P
   const types = new Set<(typeof TYPES)[number]>();
   let limit = COMMS_REQUESTS_VIEW_LIMIT_DEFAULT;
   let json = false, watch = false;
+  let frame: BusCli | undefined;
   let intervalMs: number | undefined, maxSamples: number | undefined;
   const seen = new Set<string>();
   const takeValue = (i: number, flag: string): { value?: string; next?: number } => {
@@ -178,6 +190,21 @@ export async function cmdCommsRequests(args: string[], options: Options = {}): P
     const arg = args[i]!;
     if (arg === '--json' && !seen.has(arg)) { seen.add(arg); json = true; continue; }
     if (arg === '--watch' && !seen.has(arg)) { seen.add(arg); watch = true; continue; }
+    if (arg === '--frame' || arg.startsWith('--frame=')) {
+      if (seen.has('--frame')) return invalid('--frame may be given once.');
+      seen.add('--frame');
+      const { value, next } = takeValue(i, arg);
+      i = next!;
+      // The same --frame rule every comms and bus read applies: one of the
+      // five session CLIs — a missing, flag-looking or unknown value is a
+      // usage error, never a guessed cli.
+      if (value === undefined || value === '' || value.startsWith('--') ||
+        !(BUS_CLIS as readonly string[]).includes(value)) {
+        return invalid('--frame takes one of: claude, codex, devin, cursor, grok.');
+      }
+      frame = value as BusCli;
+      continue;
+    }
     if (arg === '--interval-ms' || arg === '--max-samples' || arg.startsWith('--interval-ms=') || arg.startsWith('--max-samples=')) {
       const flag = arg.split('=')[0]!;
       if (seen.has(flag)) return invalid(`${flag} may be given once.`);
@@ -261,6 +288,11 @@ export async function cmdCommsRequests(args: string[], options: Options = {}): P
   if (!watch && (intervalMs !== undefined || maxSamples !== undefined)) {
     return invalid('--interval-ms and --max-samples require --watch.');
   }
+  // --frame renders one bounded page; --watch stays a stream like every
+  // other comms and bus read's watch, which takes no frame.
+  if (watch && frame !== undefined) {
+    return invalid('--frame renders one bounded page; --watch stays a stream.');
+  }
   const hasFilter = Object.keys(query).length > 0;
   const snapshot = (): CommsRequestsView => readCommsRequestsView(hasFilter ? query : undefined, limit);
   if (watch) {
@@ -292,10 +324,22 @@ export async function cmdCommsRequests(args: string[], options: Options = {}): P
     }
   }
   const view = snapshot();
+  const applied = hasFilter ? query : undefined;
+  if (frame !== undefined) {
+    // The same lines the plain read prints, inside one bounded block marked
+    // untrusted; --json carries it as framed beside the full view payload.
+    const framed = frameCommsRequests(frame, viewLines(view, applied));
+    if (json) {
+      console.log(JSON.stringify({ ...viewPayload(view), framed }));
+    } else {
+      console.log(framed);
+    }
+    return view.status === 'unavailable' ? 1 : 0;
+  }
   if (json) {
     console.log(JSON.stringify(viewPayload(view)));
   } else {
-    printView(view, hasFilter ? query : undefined);
+    printView(view, applied);
   }
   return view.status === 'unavailable' ? 1 : 0;
 }

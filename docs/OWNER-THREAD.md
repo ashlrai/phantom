@@ -350,6 +350,19 @@ The plan log path comes from `--file`, then `PHANTOM_PLAN_LOG`, then the
 `comms.leaderPlanLogPath` config key (unset by default), then
 `leader/PLAN-LOG.md` under the runs directory.
 
+`phm leader replies` also takes the read filters every other comms read
+applies. `--contains <text>` keeps only replies whose displayed text carries
+the needle as a case-insensitive substring (whitespace collapsed, at most
+512 characters); `--since` and `--before` keep only replies whose recorded
+time falls inside the same `[since, before)` window the bus reads use — a
+reply whose time cannot be read (`at` `unknown`) never matches a bounded
+window but still matches `--contains` alone. The filter narrows both
+projections before `--limit` slices them, and the JSON report then carries
+`filtered` — `replies` and `entries` each with `matched` (the filtered total
+the observed window produced) and `omitted` (the rows the shown page left
+out) — so a capped filtered read never passes a slice off as the whole match
+set. `replies sync` writes, so it takes none of the filters.
+
 Run `phm leader replies sync --json` to copy new dated **Reply for Mason**
 blocks from `~/.ashlr-runs/leader/PLAN-LOG.md` into the existing Leader thread.
 The same typed function, `syncLeaderReplies()` in `leader-thread.ts`, serves

@@ -21,7 +21,7 @@ describe('fleet throughput guide command examples', () => {
     expect(await cmdFleetStuck(['--events', join(dir, 'missing-events'), '--ready', join(dir, 'missing-ready'), '--json'])).toBe(1);
     expect(JSON.parse(String(log.mock.calls.at(-1)?.[0]))).toMatchObject({ count: null, jobs: [], sources: { events: 'missing' } });
     expect(await cmdFleetYield(['--since', '24h', '--metrics', join(dir, 'missing-metrics'), '--json'])).toBe(0);
-    expect(JSON.parse(String(log.mock.calls.at(-1)?.[0]))).toMatchObject({ known: false, launches: 0, window_hours: 24 });
+    expect(JSON.parse(String(log.mock.calls.at(-1)?.[0]))).toMatchObject({ known: false, launches: null, window_hours: 24 });
   });
 
   it('plans eligible jobs and preserves exclusions without changing files on dry run', async () => {

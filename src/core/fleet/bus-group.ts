@@ -140,8 +140,17 @@ export function countGroupMatches(room: string, topic: string, after: number,
  * each receipt's `originalEnvelope` because the page rewrites `envelope.ttl`
  * to the remaining budget — so a heartbeat claiming a longer lifetime never
  * reports a member online, no matter how little of that lifetime remains.
+ *
+ * `memberMatch` narrows the fold to the member labels it keeps — the
+ * predicate every other bus read's sender filter supplies, applied to each
+ * heartbeat's `from` label before it can enter the fold. A member the
+ * predicate rejects never enters the map, so its heartbeats cannot report it
+ * online; absent, every member label lists. This is the same "filtered rows
+ * never masquerade as the whole" rule `groupChannelPresence`'s `memberMatch`
+ * applies, kept on the single-topic page walk this read uses.
  */
-export function groupPresence(room: string, topic: string, options: BusInboxOptions = {}) {
+export function groupPresence(room: string, topic: string, options: BusInboxOptions = {},
+  memberMatch?: (member: string) => boolean) {
   const now = (options.now ?? Date.now)();
   const members = new Map<string, { member: string; state: 'online' | 'offline'; receivedAt: number }>();
   let cursor = 0, skipped = 0;
@@ -155,7 +164,8 @@ export function groupPresence(room: string, topic: string, options: BusInboxOpti
       if (body && typeof body === 'object' && !Array.isArray(body) && body.kind === 'group.presence' &&
           (body.state === 'online' || body.state === 'offline') &&
           published !== undefined && published.ttl <= GROUP_PRESENCE_TTL_MS &&
-          MEMBER.test(row.envelope.from)) {
+          MEMBER.test(row.envelope.from) &&
+          (memberMatch === undefined || memberMatch(row.envelope.from))) {
         members.set(row.envelope.from, { member: row.envelope.from, state: body.state, receivedAt: row.receivedAt });
       }
     }
@@ -203,8 +213,17 @@ export interface GroupChannelPresenceTopic {
  * `groupPresence` reports — so a consumer can tell how fresh the fold is.
  * An unreadable store answers `unavailable`, a bad room, topic or clock
  * `invalid`; callers must handle failures.
+ *
+ * `memberMatch` narrows the snapshot to the member labels it keeps — the
+ * predicate every other bus read's sender filter supplies, applied to each
+ * topic's online-member list. A topic left with no matching member drops
+ * out entirely rather than reporting an empty `members` list, which would
+ * read as "nobody is online here" while unfiltered members may still be —
+ * the same "filtered rows never masquerade as the whole" rule every other
+ * read keeps. Absent, every online member lists.
  */
-export function groupChannelPresence(room: string, topic: string | undefined, options: BusInboxOptions = {}) {
+export function groupChannelPresence(room: string, topic: string | undefined, options: BusInboxOptions = {},
+  memberMatch?: (member: string) => boolean) {
   if (!NAME.test(room)) return { status: 'invalid' as const };
   let exact: string | undefined;
   if (topic !== undefined) {
@@ -234,6 +253,7 @@ export function groupChannelPresence(room: string, topic: string | undefined, op
   const byTopic = new Map<string, GroupChannelPresenceMember[]>();
   for (const observation of observations.values()) {
     if (observation.state !== 'online') continue;
+    if (memberMatch !== undefined && !memberMatch(observation.member)) continue;
     const members = byTopic.get(observation.topic) ?? [];
     members.push({ member: observation.member, receivedAt: observation.receivedAt });
     byTopic.set(observation.topic, members);

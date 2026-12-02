@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import { defaultRunsDir } from './landed-closes-read.js';
 import { readSource } from './runs-parked-queue.js';
-import { ISSUES_REPO, planSupply, phantomCheckoutRoot, readIssues, readOpenPrIssueRefs, readRoadmap, readTodos, supplyContributorItems, supplyIssueNumber, type SupplyCandidate, type SupplySource } from './supply.js';
+import { ISSUES_REPO, planSupply, phantomCheckoutRoot, readIssueMergedRefs, readIssues, readOpenPrIssueRefs, readRoadmap, readTodos, supplyContributorItems, supplyIssueNumber, type SupplyCandidate, type SupplyIssueScanDeps, type SupplySource } from './supply.js';
 
 const usage = 'Usage: phm fleet supply --lane <lane> --n <1-100> [--json]\n'
   + '       phm fleet supply --contributor [--n <1-100>] [--json]';
@@ -12,6 +12,28 @@ const ROUTER_QUEUE_MAX_BYTES = 32 * 1024 * 1024;
 // --contributor's default page when --n is absent: enough of the starter
 // signals to choose from without dumping the whole scan.
 const CONTRIBUTOR_DEFAULT_N = 20;
+// The per-issue timeline reads behind mergedRefs run in small parallel
+// batches: independent issues, but a full --n page should not open a hundred
+// tracker calls at once.
+const TIMELINE_CONCURRENCY = 8;
+
+/** The production mergedRefs reader: one anonymous-failure latch shared by
+ *  every issue on the page, so a refused anonymous read moves the rest of
+ *  the fan-out onto gh instead of spending a doomed request per issue. */
+function defaultMergedRefsReader(): (issue: number) => Promise<readonly number[] | null> {
+  const anonymousDown = { value: false };
+  const scanDeps: SupplyIssueScanDeps = {};
+  return issue => readIssueMergedRefs(issue, scanDeps, anonymousDown);
+}
+// The doc every contributor item flow lands on; named once so the JSON
+// report's `guide` field and the text footer cannot drift apart.
+const CONTRIBUTOR_GUIDE = 'docs/CONTRIBUTE-WITH-AN-AGENT.md';
+// The remediation an unknown GitHub-backed source names: every one of them
+// reads through the same two transports — the anonymous REST read, then
+// `gh api` — so a single fix covers issues, prs and timelines. Signing in
+// is the durable fix; a retry covers a rate-limit window that resets.
+const GITHUB_SOURCE_FIX = 'the GitHub scan could not be read — it uses the anonymous REST read or `gh api` under `gh auth login`; retry, or sign in to gh';
+const GITHUB_SOURCES = new Set(['issues', 'prs', 'timelines']);
 
 export interface SupplyWorkDeps {
   /** Runs root holding queue/router-queue.md. Default: ASHLR_RUNS_DIR, else ~/.ashlr-runs. */
@@ -21,6 +43,8 @@ export interface SupplyWorkDeps {
   readTodos?: typeof readTodos;
   /** The open-PR closing-reference scan behind --contributor's in-flight marks. Default: readOpenPrIssueRefs(). */
   readPrRefs?: typeof readOpenPrIssueRefs;
+  /** Per-issue merged-PR reference read behind --contributor's mergedRefs marks: the issue number in, the sorted merged PR numbers that cross-referenced it out, or null when the timeline cannot be read. Default: readIssueMergedRefs over the live transports, one shared anonymous-failure latch across the page. */
+  readMergedRefs?: (issue: number) => Promise<readonly number[] | null>;
   /** Resolves the phantom checkout containing the working directory; null outside one. Default: phantomCheckoutRoot(process.cwd()). */
   checkoutRoot?: (startDir: string) => Promise<string | null>;
 }
@@ -32,7 +56,7 @@ export interface SupplyWorkDeps {
  * can sit inside the checkout at any depth, or inside a foreign repository
  * entirely — work borrowed from another project's ROADMAP.md or src/ tree
  * would be mislabeled repo=phantom. */
-async function gatherSupplyCandidates(deps: SupplyWorkDeps): Promise<{ sources: Record<string, SupplySource>; candidates: SupplyCandidate[] }> {
+async function gatherSupplyCandidates(deps: SupplyWorkDeps): Promise<{ sources: Record<string, SupplySource>; candidates: SupplyCandidate[]; checkout: string | null }> {
   const sources: Record<string, SupplySource> = {};
   const candidates: SupplyCandidate[] = [];
   const checkout = await (deps.checkoutRoot ?? phantomCheckoutRoot)(process.cwd());
@@ -47,7 +71,7 @@ async function gatherSupplyCandidates(deps: SupplyWorkDeps): Promise<{ sources: 
     sources[name] = scan.status === 'fulfilled' ? { status: 'ok', count: scan.value.length } : { status: 'unknown', count: null };
     if (scan.status === 'fulfilled') candidates.push(...scan.value);
   }
-  return { sources, candidates };
+  return { sources, candidates, checkout };
 }
 
 export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = {}): Promise<number> {
@@ -93,7 +117,7 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
       gatherSupplyCandidates(deps),
       (deps.readPrRefs ?? readOpenPrIssueRefs)().catch((): null => null),
     ]);
-    const { sources, candidates } = gathered;
+    const { sources, candidates, checkout } = gathered;
     sources.prs = prRefs === null ? { status: 'unknown', count: null } : { status: 'ok', count: prRefs.scanned };
     const items = supplyContributorItems(candidates, limit);
     // Only the emitted page can be marked: an in-flight issue beyond --n is
@@ -104,12 +128,72 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
       const prs = issue === null ? undefined : prRefs.refs.get(issue);
       return prs === undefined || prs.length === 0 ? [] : [{ issue, prs: [...prs].sort((a, b) => a - b) }];
     });
-    const report = { schema: 'fleet.supply-contributor.v1', requested: limit, emitted: items.length, gap: limit - items.length, sources, items, inFlight };
+    // The landed-work half of the marks: an issue whose work arrived through
+    // a reference that was never a closing keyword stays open and unclaimed,
+    // so the open-PR scan cannot see it — but its timeline records every
+    // merged PR that mentioned it. Only the emitted page's issues are read,
+    // a few at a time so a full --n page does not burst the tracker. An issue
+    // whose timeline cannot be read is named in mergedRefsUnknown: without
+    // the mark, "no mergedRefs entry" would read as verified-clean when the
+    // check never ran — unknown stays unknown, per issue.
+    const issueNumbers = [...new Set(items.map(item => supplyIssueNumber(item.ref)).filter((n): n is number => n !== null))];
+    const readMerged = deps.readMergedRefs ?? defaultMergedRefsReader();
+    const mergedByIssue = new Map<number, readonly number[]>();
+    const mergedUnknown: number[] = [];
+    let timelinesRead = 0;
+    for (let i = 0; i < issueNumbers.length; i += TIMELINE_CONCURRENCY) {
+      await Promise.all(issueNumbers.slice(i, i + TIMELINE_CONCURRENCY).map(async issue => {
+        const prs = await readMerged(issue).catch(() => null);
+        if (prs === null) { mergedUnknown.push(issue); return; }
+        timelinesRead++;
+        mergedByIssue.set(issue, prs);
+      }));
+    }
+    // Every emitted issue's timeline read cleanly → ok with the count read;
+    // none could be read → unknown, never a guessed "nothing merged". A
+    // partial read still reports ok with the real count of completed reads —
+    // mergedRefsUnknown names the issues whose check never ran, so a missing
+    // mergedRefs entry is never mistaken for a verified-clean one.
+    sources.timelines = issueNumbers.length === 0 || timelinesRead > 0
+      ? { status: 'ok', count: timelinesRead }
+      : { status: 'unknown', count: null };
+    // An unknown source is a scan that could not be read — never an empty
+    // one — so each names what would let it read, in the JSON entry and in
+    // text mode below. The GitHub scans share GITHUB_SOURCE_FIX; the
+    // checkout-local scans split on where they ran: outside a phantom
+    // checkout they never ran at all (the fix is to run inside the clone),
+    // inside one a failed read is a file problem, not a location problem.
+    for (const [name, source] of Object.entries(sources)) {
+      if (source.status !== 'unknown') continue;
+      if (GITHUB_SOURCES.has(name)) { source.fix = GITHUB_SOURCE_FIX; continue; }
+      if (name === 'roadmap' || name === 'todos') {
+        const what = name === 'roadmap' ? 'ROADMAP.md' : 'the src/ TODO comments';
+        source.fix = checkout === null
+          ? `reads ${what} inside the phantom checkout — run the command from the clone`
+          : `could not read ${what} inside the phantom checkout — check it is readable`;
+      }
+    }
+    const mergedRefs = issueNumbers.flatMap(issue => {
+      const prs = mergedByIssue.get(issue);
+      return prs === undefined || prs.length === 0 ? [] : [{ issue, prs: [...prs].sort((a, b) => a - b) }];
+    });
+    const mergedUnknownSorted = [...mergedUnknown].sort((a, b) => a - b);
+    const report = { schema: 'fleet.supply-contributor.v1', guide: CONTRIBUTOR_GUIDE, requested: limit, emitted: items.length, gap: limit - items.length, sources, items, inFlight, mergedRefs, mergedRefsUnknown: mergedUnknownSorted };
     if (json) { console.log(JSON.stringify(report)); return 0; }
     const flightByIssue = new Map(inFlight.map(entry => [entry.issue, entry.prs]));
+    const landedByIssue = new Map(mergedRefs.map(entry => [entry.issue, entry.prs]));
+    const unknownByIssue = new Set(mergedUnknownSorted);
     for (const item of items) {
       console.log(`${item.ref} — ${item.title}`);
       if (item.url !== undefined) console.log(`  ${item.url}`);
+      // The issue's own labels print under the URL: the maintainer-applied
+      // starter curation ('good first issue', 'help wanted') is what the
+      // contributor weighs when picking work, so it stays visible on the item.
+      if (item.labels !== undefined && item.labels.length > 0) console.log(`  labels: ${item.labels.join(', ')}`);
+      // The scan's instruction rides the item verbatim — the "Fixes #N"
+      // closing reference a merged pull request needs — printed before the
+      // in-flight caveat so the mark still closes the item block.
+      if (item.guidance !== undefined) console.log(`  ${item.guidance}`);
       // Printed after the issue URL so the mark reads as a caveat on the
       // finished item block, not part of the title line. At most three PR
       // links show; the JSON report always carries the full list.
@@ -119,10 +203,34 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
         const shown = prs.slice(0, 3);
         console.log(`  in flight: ${shown.map(pr => `PR #${pr} https://github.com/${ISSUES_REPO}/pull/${pr}`).join(', ')}${prs.length > shown.length ? ` +${prs.length - shown.length} more` : ''} — an open pull request already claims this issue; check it before starting duplicate work`);
       }
+      // The landed-work mark prints last: merged PRs that referenced the
+      // issue without closing it mean related work may already be on master,
+      // so the contributor verifies what remains instead of redoing it.
+      const landed = issue === null ? undefined : landedByIssue.get(issue);
+      if (landed !== undefined) {
+        const shown = landed.slice(0, 3);
+        console.log(`  merged PR ${shown.map(pr => `#${pr} https://github.com/${ISSUES_REPO}/pull/${pr}`).join(', ')}${landed.length > shown.length ? ` +${landed.length - shown.length} more` : ''} references this issue — related work may already be on master; verify the acceptance criteria before starting`);
+      }
+      // A failed timeline read prints its own caveat after the marks: the
+      // issue carries no mergedRefs verdict at all, so landed work can
+      // neither be ruled out nor confirmed — the contributor checks master
+      // themselves rather than trusting an absent mark.
+      if (issue !== null && unknownByIssue.has(issue)) {
+        console.log('  merged-refs unknown: this issue\'s timeline could not be read, so related merged work can be neither confirmed nor ruled out — check master before starting');
+      }
     }
     console.log(`Requested ${limit}; found ${items.length}; gap ${limit - items.length}.`);
     for (const [name, source] of Object.entries(sources)) console.log(`${name}: ${source.status === 'unknown' ? 'unknown' : source.count ?? 'available'}`);
-    console.log('Open work for a contributor — pick an item and work it on a fork; docs/CONTRIBUTE-WITH-AN-AGENT.md has the flow. Suggestions only — nothing was written.');
+    // Each unknown source already carries its fix in the JSON entry; print
+    // the same remediation here so a human reading the text report sees the
+    // next step instead of a bare "unknown" that reads as empty.
+    const fixLines = Object.entries(sources).flatMap(([name, s]) =>
+      s.status === 'unknown' && s.fix !== undefined ? [`  ${name}: ${s.fix}`] : []);
+    if (fixLines.length > 0) {
+      console.log('A source that reports unknown could not be read — it is not empty:');
+      for (const line of fixLines) console.log(line);
+    }
+    console.log(`Open work for a contributor — pick an item and work it on a fork; ${CONTRIBUTOR_GUIDE} has the flow. Suggestions only — nothing was written.`);
     return 0;
   }
   // The lane id is the work market's: a leading letter, then letters, digits

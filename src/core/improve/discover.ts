@@ -3646,6 +3646,7 @@ import { remapBacklogItems } from './remap-backlog.js';
 import { flashRefusedBacklogItems } from './flash-refused-backlog.js';
 import { readyLockBacklogItems } from './ready-lock-backlog.js';
 import { dupcheckGateBacklogItems } from './dupcheck-gate-backlog.js';
+import { publishDripBacklogItems } from './publish-drip-backlog.js';
 import { proposalOutcomeBacklogItems } from './proposal-outcome-backlog.js';
 import { typedRouteBacklogItems } from './typed-route-backlog.js';
 import { branchGardenerBacklogItems } from './branch-gardener-backlog.js';
@@ -4661,6 +4662,32 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // recurring bars inside the 7-day window, and only for the fleet's
   // own repository since the ledger carries no repository column.
   await feed('dupcheckGateBacklogItems', () => dupcheckGateBacklogItems({ repo }));
+
+  // Phantom publish drip: the dispatcher's _ph_drip_hold reap branch
+  // holds finished phantom jobs while ashlrai/phantom's open-PR count
+  // sits at or over PH_DRIP_MAX=400, marking each first-held job with a
+  // queue/run/<job>.phdrip file and one PHANTOM_DRIP line in the
+  // runs-root dispatch-events.log. The markers are write-once residue —
+  // nothing removes them when the job later publishes — and until now
+  // their only reader was `phm fleet drip`, a point-in-time gauge that
+  // counts markers as waiting without checking whether the job's own
+  // receipts say the publish and worktree-retire steps still owe it
+  // anything. This feed cross-checks every scanned marker against its
+  // <job>.publish last RESULT line, <job>.base worktree record and
+  // queue/run/<job>.line repo field: a marker on a job with no terminal
+  // RESULT and a live worktree is finished work still waiting to
+  // publish, a terminal RESULT with a live worktree is a published job
+  // whose retirement the drip keeps deferring, a gone worktree is stale
+  // residue, and anything unproven stays counted-but-unclassified. The
+  // PHANTOM_DRIP event fold and the phantom-open-prs cache ride the same
+  // bounded reads; a cell emits only at the recurring bars — waiting
+  // jobs at the count-plus-age or flood thresholds, settled worktrees
+  // at the pile-up bar, hold events at the rows-across-days bars —
+  // truncated scans and tails are stated as lower bounds, unreadable
+  // caches stay 'unknown', and only the fleet's own repository inherits
+  // the items since the drip only ever holds this install's phantom
+  // jobs (publishDripBacklogItems below).
+  await feed('publishDripBacklogItems', () => publishDripBacklogItems({ repo }));
 
   // Improve outcome ledger: the self-improvement loop's own scorecard —
   // registered proposals that never get measured, metric runners that keep

@@ -28,7 +28,8 @@ describe('original contributor CI guidance', () => {
   it('explains that local verification and hosted PR checks cover different work', () => {
     const paragraph = everyday.split('\n\n').find((part) => part.startsWith('Use `node scripts/verify-changed.mjs`'));
     expect(paragraph).toBeDefined();
-    expect(paragraph).toMatch(/does not run the affected test suites; run those separately/);
+    expect(paragraph).toMatch(/changed vitest suites it runs through `scripts\/test-ci\.mjs`/);
+    expect(paragraph).toMatch(/does not run the rest of the affected test suites; run those separately/);
     expect(paragraph).toMatch(/does not replace `Merge Gate`/);
     expect(paragraph).toMatch(/on a pull request.*secret scans.*generated-files check.*fast gate/);
     expect(paragraph).not.toMatch(/full CI check remains the merge gate/i);

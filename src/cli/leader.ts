@@ -64,7 +64,7 @@ Usage:
   phm leader veto --memo <memoId> [--note "why"]
   phm leader oversight-plist --print [--bin /path/to/phm]
   phm leader say "<text>" [--text] [--request-id <id>]   send to the leader; prints its id (JSON, or one line with --text); a repeated --request-id dedupes a resent compose
-  phm leader replies [--json] [--limit n] [--file PATH] [--frame <cli>]  show the last 10 (or n) PLAN-LOG replies, one line each, newest first (JSON: leader.replies.v1; path from comms.leaderPlanLogPath)
+  phm leader replies [--json] [--limit n] [--file PATH] [--contains <text>] [--since <15m|2h|1d|ISO|ms>] [--before <15m|2h|1d|ISO|ms>] [--frame <cli>]  show the last 10 (or n) PLAN-LOG replies whose text carries --contains inside the [since, before) window on each reply's recorded time, one line each, newest first (JSON: leader.replies.v1; path from comms.leaderPlanLogPath)
   phm leader replies sync [--json]  copy new PLAN-LOG replies to the Leader thread
   phm leader thread [--since <hours|time>] [--before <hours|time>] [--limit <n>] [--from <mason|leader|teammate|unknown>] [--channel <name>] [--contains <text>] [--frame <cli>] [--json|--text]  the whole conversation, inbox + outbox + plan-log replies, with channel and PR refs of each message
   phm leader thread --legacy [--limit n] [--frame <cli>] [--json|--text]  chat with ids and received/answered state (JSON default)
@@ -784,19 +784,43 @@ export async function runLeaderCli(argv: string[]): Promise<number> {
     if (sync) args.shift();
     const limit = option(args, '--limit');
     const file = option(args, '--file');
+    const contains = option(args, '--contains');
+    const since = option(args, '--since');
+    const before = option(args, '--before');
     const frameOpt = option(args, '--frame');
     // The same --frame rule `phm comms thread` applies: one of the session
     // CLIs; a missing or unknown value is a usage error. `replies sync`
-    // writes, so it takes no frame.
+    // writes, so it takes no frame and no read filters.
     const frame = frameOpt !== null && frameOpt !== undefined && (BUS_CLIS as readonly string[]).includes(frameOpt) ? frameOpt as BusCli : undefined;
-    if (args.length || file === undefined || (sync && file !== null) || limit === undefined || (sync && limit !== null) || frameOpt === undefined ||
-        (sync && frameOpt !== null) || (frameOpt !== null && frameOpt !== undefined && frame === undefined) ||
+    if (args.length || file === undefined || (sync && file !== null) || limit === undefined ||
+        contains === undefined || since === undefined || before === undefined ||
+        (sync && (limit !== null || contains !== null || since !== null || before !== null || frameOpt !== null)) ||
+        frameOpt === undefined || (frameOpt !== null && frame === undefined) ||
         (limit !== null && (!/^\d{1,3}$/.test(limit) || Number(limit) < 1 || Number(limit) > 200))) { console.error(USAGE); return 2; }
+    // The read filters are the same rules every bus read applies: --contains
+    // a bounded case-insensitive substring of each reply's displayed text,
+    // --since/--before the [since, before) window on the reply's recorded
+    // time — a reply whose time cannot be read never matches a bounded
+    // window. An invalid value is a usage error, never a silent drop.
+    let filter: import('../core/fleet/mason-outbox.js').LeaderRepliesFilter | undefined;
+    if (contains !== null || since !== null || before !== null) {
+      const { leaderRepliesContains } = await import('../core/fleet/mason-outbox.js');
+      const { parseSince } = await import('../core/fleet/agent-messages.js');
+      const needle = leaderRepliesContains(contains ?? undefined);
+      const sinceMs = since === null ? undefined : parseSince(since);
+      const beforeMs = before === null ? undefined : parseSince(before);
+      if (needle === null || sinceMs === null || beforeMs === null) { console.error(USAGE); return 2; }
+      filter = {
+        ...(needle === undefined ? {} : { contains: needle }),
+        ...(sinceMs === undefined ? {} : { sinceMs }),
+        ...(beforeMs === undefined ? {} : { beforeMs }),
+      };
+    }
     try {
       const planLog = (await import('../core/config.js')).loadConfigReadOnly().comms?.leaderPlanLogPath;
       if (!sync) {
         const { readLeaderReplies, replyLine } = await import('../core/fleet/mason-outbox.js');
-        const result = await readLeaderReplies({ limit: limit === null ? 10 : Number(limit), file: file ?? undefined, planLog });
+        const result = await readLeaderReplies({ limit: limit === null ? 10 : Number(limit), file: file ?? undefined, planLog, filter });
         // --frame prints the same reply lines as one bounded block marked
         // untrusted — every line is plan-log text — with --json carrying it
         // as `framed` beside the full report.

@@ -157,7 +157,9 @@ never overwrites an existing file. It also reports this machine's joined
 nodes whose advertised local caps no longer match the plan — caps are set at
 join time, so enabling `local-lanes.json` after joining (or disabling it
 after) needs a `phm node leave` + `phm node join` refresh, which the command
-names as copy-paste commands. See
+names as copy-paste commands — and, when the plan produces caps but no live
+node record exists (a first run, or nodes that all expired), the `phm node
+join` that would carry them (`joins` under `--json`). See
 [OMLX-SMALL-MACS.md](OMLX-SMALL-MACS.md).
 
 ## Verify and stay live

@@ -2,7 +2,7 @@ import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { LEADER_REPLIES_TAIL_BYTES, LEADER_REPLY_MAX_CHARS, parseLeaderReplies, readLeaderReplies } from '../src/core/fleet/mason-outbox.js';
+import { LEADER_REPLIES_TAIL_BYTES, LEADER_REPLY_MAX_CHARS, parseLeaderReplies, readLeaderReplies, replyTime } from '../src/core/fleet/mason-outbox.js';
 
 const MARK = '**Reply for Mason** (for OUTBOXFALLBACK to copy):';
 const pass = (time: string, reply: string) => `## 2026-11-17 ~${time} ET (leader on fake-host)\n- checked the queue\n${MARK} ${reply}\n`;
@@ -128,6 +128,97 @@ describe('readLeaderReplies', () => {
     expect(await runLeaderCli(['replies', '--frame'])).toBe(2);
     expect(await runLeaderCli(['replies', '--frame', 'gemini', '--file', plan])).toBe(2);
     expect(await runLeaderCli(['replies', 'sync', '--frame', 'claude'])).toBe(2);
+  }, 60_000);
+
+  it('filters both projections by --contains and reports matched/omitted per list', async () => {
+    await writeFile(plan, pass('09:00', '"Queue is moving."') + pass('10:00', '"Main is green."') + pass('11:00', '"Queue is moving again."'));
+    const result = await readLeaderReplies({ planLog: plan, filter: { contains: 'queue' } });
+    expect(result.replies.map(reply => reply.text)).toEqual(['Queue is moving again.', 'Queue is moving.']);
+    expect(result.entries.map(entry => entry.text)).toEqual(['Queue is moving again.', 'Queue is moving.']);
+    expect(result.filtered).toEqual({
+      replies: { matched: 2, omitted: 0 },
+      entries: { matched: 2, omitted: 0 },
+    });
+    // The limit slices the filtered set, never the other way round: matched
+    // stays the true total and omitted counts what the page left out.
+    const capped = await readLeaderReplies({ planLog: plan, limit: 1, filter: { contains: 'queue' } });
+    expect(capped.replies.map(reply => reply.text)).toEqual(['Queue is moving again.']);
+    expect(capped.entries.map(entry => entry.text)).toEqual(['Queue is moving again.']);
+    expect(capped.filtered).toEqual({
+      replies: { matched: 2, omitted: 1 },
+      entries: { matched: 2, omitted: 1 },
+    });
+    // No filter, no filtered block: the unfiltered report shape is unchanged.
+    expect((await readLeaderReplies({ planLog: plan })).filtered).toBeUndefined();
+  });
+
+  it('applies the [since, before) window on recorded reply time and drops unknown times', async () => {
+    await writeFile(plan,
+      pass('09:00', '"Early."') + pass('10:00', '"Middle."') + pass('11:00', '"Late."') +
+      `## Undated pass\n${MARK} "No clock."\n`);
+    const result = await readLeaderReplies({ planLog: plan, filter: {
+      sinceMs: replyTime('2026-11-17 10:00'), beforeMs: replyTime('2026-11-17 11:00') } });
+    // since is inclusive, before exclusive; the undated reply cannot be
+    // placed inside the window, so it never matches.
+    expect(result.replies.map(reply => reply.text)).toEqual(['Middle.']);
+    expect(result.entries.map(entry => entry.text)).toEqual(['Middle.']);
+    expect(result.filtered).toEqual({
+      replies: { matched: 1, omitted: 0 },
+      entries: { matched: 1, omitted: 0 },
+    });
+  });
+
+  it('keeps undated replies under --contains alone but never under a time bound', async () => {
+    await writeFile(plan, pass('09:00', '"Dated words."') + `## Undated pass\n${MARK} "Undated words."\n`);
+    const byText = await readLeaderReplies({ planLog: plan, filter: { contains: 'words' } });
+    expect(byText.replies.map(reply => reply.text)).toEqual(['Undated words.', 'Dated words.']);
+    expect(byText.entries.map(entry => entry.text)).toEqual(['Dated words.']);
+    const bounded = await readLeaderReplies({ planLog: plan, filter: { contains: 'words', sinceMs: 0 } });
+    expect(bounded.replies.map(reply => reply.text)).toEqual(['Dated words.']);
+    expect(bounded.filtered).toEqual({
+      replies: { matched: 1, omitted: 0 },
+      entries: { matched: 1, omitted: 0 },
+    });
+  });
+
+  it('an out-of-window newer copy cannot suppress an in-window older reply', async () => {
+    // Reply dedupe keeps the newest copy of a text; the time bound must run
+    // first or the 11:00 copy would win dedupe and then be dropped, hiding
+    // the 09:00 reply the window actually contains.
+    await writeFile(plan, pass('09:00', '"Same words."') + pass('11:00', '"Same words."'));
+    const result = await readLeaderReplies({ planLog: plan, filter: {
+      sinceMs: replyTime('2026-11-17 08:00'), beforeMs: replyTime('2026-11-17 10:00') } });
+    expect(result.replies).toEqual([{ at: '2026-11-17 09:00', text: 'Same words.', source: 'plan-log' }]);
+    expect(result.entries.map(entry => entry.at)).toEqual(['2026-11-17 09:00']);
+    expect(result.filtered).toEqual({
+      replies: { matched: 1, omitted: 0 },
+      entries: { matched: 1, omitted: 0 },
+    });
+  });
+
+  it('rejects invalid filter values and any filter on sync as usage errors', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { runLeaderCli } = await import('../src/cli/leader.js');
+    expect(await runLeaderCli(['replies', '--contains'])).toBe(2);
+    expect(await runLeaderCli(['replies', '--contains', '   ', '--file', plan])).toBe(2);
+    expect(await runLeaderCli(['replies', '--contains', 'x'.repeat(513), '--file', plan])).toBe(2);
+    expect(await runLeaderCli(['replies', '--since', 'not-a-time', '--file', plan])).toBe(2);
+    expect(await runLeaderCli(['replies', '--before'])).toBe(2);
+    expect(await runLeaderCli(['replies', 'sync', '--contains', 'x'])).toBe(2);
+    expect(await runLeaderCli(['replies', 'sync', '--since', '2h'])).toBe(2);
+  }, 60_000);
+
+  it('applies --contains through `phm leader replies --json`', async () => {
+    await writeFile(plan, pass('09:00', '"Queue is moving."') + pass('10:00', '"Main is green."'));
+    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    const { runLeaderCli } = await import('../src/cli/leader.js');
+    expect(await runLeaderCli(['replies', '--json', '--contains', 'queue', '--file', plan])).toBe(0);
+    const result = JSON.parse(String(log.mock.calls.at(-1)![0]));
+    expect(result.replies.map((reply: { text: string }) => reply.text)).toEqual(['Queue is moving.']);
+    expect(result.filtered).toEqual({
+      replies: { matched: 1, omitted: 0 },
+      entries: { matched: 1, omitted: 0 },
+    });
   }, 60_000);
 
   it('serves the same report to the Home cards, read only', async () => {

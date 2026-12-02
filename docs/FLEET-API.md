@@ -237,7 +237,7 @@ CLI has related, independently shaped views and controls: `phm fleet status`,
 the same `queue/status.json` projection the machine API serves:
 `phm fleet unfed`, `phm fleet starved`, `phm fleet lane-starve`,
 `phm fleet launchable`, `phm fleet lane-share`, and `phm fleet admission`
-([queue market](QUEUE.md#utilization-and-unfed-capacity) has the verdict
+([queue market](https://github.com/ashlrai/phantom/blob/master/docs/QUEUE.md#utilization-and-unfed-capacity) has the verdict
 rules). The proposal inbox has
 `phm inbox list`, `phm inbox show`, `phm inbox approve`, `phm inbox submit`,
 `phm inbox reject`, and `phm inbox automerge`. That proposal inbox is distinct

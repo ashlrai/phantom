@@ -622,7 +622,7 @@ describe('localLaneNodeState compares advertised caps to the plan', () => {
   });
 });
 
-describe('phm node lanes reports joined nodes whose lane caps are stale', () => {
+describe('phm node lanes reports node coverage for the planned caps', () => {
   const joinNode = (store: MemoryStore, nodeId: string, caps: string[], owners = ['mason'], slots?: number) => {
     const session = new DriveNodes(store).join(nodeId, { owners, caps,
       ...(slots === undefined ? {} : { slots }) });
@@ -735,5 +735,75 @@ describe('phm node lanes reports joined nodes whose lane caps are stale', () => 
       vi.restoreAllMocks();
       if (prior === undefined) delete process.env['ASHLR_HOME']; else process.env['ASHLR_HOME'] = prior;
     }
+  });
+
+  it('names the first join when the plan produces caps but no node record exists', async () => {
+    // Caps are join-time state: an enabled plan on a record-less store
+    // advertises nothing, so the report names the join that carries them.
+    writeFileSync(configPath, JSON.stringify(enable));
+    const store = new MemoryStore();
+    const laneDeps = deps({ headroom: headroom(), endpoint: { fetch: refusedFetch() } });
+    const { code, out } = await lanesJson(store, laneDeps);
+    expect(code).toBe(0);
+    expect(out['nodes']).toBeUndefined();
+    expect(out['joins']).toEqual(['phm node join --owner <scope> --watch']);
+  });
+
+  it('names a profile-restoring rejoin per expired record when no node is live', async () => {
+    writeFileSync(configPath, JSON.stringify(enable));
+    const store = new MemoryStore();
+    joinNode(store, 'old-mini', ['build', 'omlx'], ['mason'], 2);
+    store.state.nodes.find(n => n.nodeId === 'old-mini')!.expiresAt = 1;
+    const laneDeps = deps({ headroom: headroom(), endpoint: { fetch: refusedFetch() } });
+    const { out } = await lanesJson(store, laneDeps);
+    expect(out['nodes']).toBeUndefined();
+    // The rejoin keeps the non-local caps and the slot bound and drops the
+    // stale local cap — join re-derives the plan's lane caps itself. An
+    // expired session takes no leave: join replaces the dead record.
+    expect(out['joins']).toEqual(['phm node join --node old-mini --owner mason --caps build --slots 2 --watch']);
+  });
+
+  it('stays silent on join coverage when the plan produces no caps', async () => {
+    // No local-lanes.json: the lane is held, so there are no caps a join
+    // could carry — the coverage field stays absent like `nodes`.
+    const store = new MemoryStore();
+    const laneDeps = deps({ headroom: headroom(), endpoint: { fetch: refusedFetch() } });
+    const { out } = await lanesJson(store, laneDeps);
+    expect(out['joins']).toBeUndefined();
+    expect(out['nodes']).toBeUndefined();
+  });
+
+  it('names the first join on a never-joined machine without creating the store', async () => {
+    writeFileSync(configPath, JSON.stringify(enable));
+    const prior = process.env['ASHLR_HOME'];
+    process.env['ASHLR_HOME'] = join(dir, 'fresh-home-2');
+    const laneDeps = deps({ headroom: headroom(), endpoint: { fetch: refusedFetch() } });
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      expect(await cmdNode(['lanes', '--json'], { localLanes: laneDeps })).toBe(0);
+      const out = JSON.parse(lines.at(-1)!);
+      expect(out['joins']).toEqual(['phm node join --owner <scope> --watch']);
+      expect(out['nodes']).toBeUndefined();
+      // The coverage answer came without a store read: nodes.json stays absent.
+      expect(existsSync(join(dir, 'fresh-home-2', 'nodes', 'nodes.json'))).toBe(false);
+    } finally {
+      vi.restoreAllMocks();
+      if (prior === undefined) delete process.env['ASHLR_HOME']; else process.env['ASHLR_HOME'] = prior;
+    }
+  });
+
+  it('prints the join that carries the planned caps when no node is live', async () => {
+    writeFileSync(configPath, JSON.stringify(enable));
+    const store = new MemoryStore();
+    const laneDeps = deps({ headroom: headroom(), endpoint: { fetch: refusedFetch() } });
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      expect(await cmdNode(['lanes'], { localLanes: laneDeps, store })).toBe(0);
+    } finally { vi.restoreAllMocks(); }
+    const body = lines.join('\n');
+    expect(body).toContain('no live node');
+    expect(body).toContain('phm node join --owner <scope> --watch');
   });
 });

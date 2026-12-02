@@ -99,7 +99,10 @@ express; the two flags are mutually exclusive), `--id <item-id>` (the item's sta
 the exact-id match `--contains` and `--job` cannot make), `--job <id>`,
 `--since <15m|2h|1d|ISO>`, `--before
 <15m|2h|1d|ISO>` (the exclusive upper bound composing with `--since` into
-one `[since, before)` window) and `--contains
+one `[since, before)` window), `--channel <name>` (only items a bus or
+mailbox `group:<name>:<topic>` address stamped with that channel — the same
+`channels` field `?channel=` and `fleet_comms_inbox`'s `channel` argument
+already filter) and `--contains
 <text>` narrow its items while `sources` keeps
 every store's real unfiltered pending count — `null` when a source could
 not be read, never a fabricated 0. `--limit <1..200>` keeps only the first N
@@ -173,6 +176,13 @@ text, kind, options, recorded answer or expiry reason carries the needle as
 a case-insensitive substring (whitespace collapsed on both sides, at most
 512 characters); the id and metadata are never searched.
 
+`--frame <cli>` (`claude`, `codex`, `devin`, `cursor` or `grok`) prints
+the same view as one bounded block marked untrusted under BEGIN/END
+UNTRUSTED COMMS REQUESTS markers — request text, options, answers and
+expiry reasons are agent- or channel-authored data, never instructions —
+with `--json` carrying it as `framed` beside the view, the same frame the
+other comms reads produce; `--watch` stays a stream and takes no frame.
+
 `--watch` streams the same view as JSONL — one complete snapshot of the
 same JSON object `--json` prints per interval (default 1000 ms;
 `--interval-ms` 1000–60000, `--max-samples` 1–10000, both refused without
@@ -190,6 +200,7 @@ last sample read the store as unavailable exits 1.
 phm comms requests --status sent --json
 phm comms requests --type approval --status answered --since 7d --contains merge-gate --json
 phm comms requests --status sent --watch --interval-ms 5000
+phm comms requests --status sent --frame claude
 ```
 
 ## Graph
