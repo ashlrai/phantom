@@ -701,6 +701,7 @@
 /test/improve-empty-tag-backlog.test.ts @masonwyatt23
 /test/improve-eval-gate-backlog.test.ts @masonwyatt23
 /test/improve-eval-passk-backlog.test.ts @masonwyatt23
+/test/improve-experiment-ops.test.ts @masonwyatt23
 /test/improve-experiments.test.ts @masonwyatt23
 /test/improve-feedback-submissions-backlog.test.ts @masonwyatt23
 /test/improve-flash-refused-backlog.test.ts @masonwyatt23

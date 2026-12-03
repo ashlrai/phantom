@@ -10,6 +10,9 @@
  *   promote  <id> --repo <dir> [--queue-merge] [--json]      evaluate the promotion gate; --queue-merge queues auto-merge when admitted
  *   lessons  [--json]                                        lessons trial: cloud runs with lessons vs the holdout without them
  *   nightly  [--json] [--limit <1-200>]                      read-only report of the nightly self-improvement state
+ *   experiment register|status|plan|advance|activate         runtime-policy experiments (improve.experiment.v1):
+ *                                                            register a proposed record, read status/plan, apply a
+ *                                                            guarded transition, publish the active-policy pointer
  */
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -28,7 +31,20 @@ const USAGE = `Usage:
   phm improve observe --repo <dir>
   phm improve promote <id> --repo <dir> [--queue-merge] [--json]
   phm improve lessons [--json]
-  phm improve nightly [--json] [--limit <1-200>]`;
+  phm improve nightly [--json] [--limit <1-200>]
+  phm improve experiment register <record.json> [--apply] [--json]
+  phm improve experiment status [--json]
+  phm improve experiment plan [--json]
+  phm improve experiment advance <id> --event <type> [--apply] [--json] [event options]
+  phm improve experiment activate <id> --actor <identity> [--apply] [--json]
+
+Experiment event options for advance:
+  begin-evaluation  --dataset-digest <sha256> --verifier-digest <sha256> --report-id <id>
+  record-eval       --receipt <json>
+  open-canary       --observation <json>
+  expand            --outcome <json>
+  fail-eval|contain|close|fail   --reason <text>
+Writes are dry runs unless --apply is passed; Stop/Pause freezes exposure.`;
 
 export async function cmdImprove(argv: string[]): Promise<number> {
   const args = [...argv];
@@ -44,6 +60,7 @@ export async function cmdImprove(argv: string[]): Promise<number> {
     case 'promote': return promote(args[1], val('--repo'), !args.includes('--queue-merge'), args.includes('--json'));
     case 'lessons': return lessons(args.includes('--json'));
     case 'nightly': return nightly(args.slice(1));
+    case 'experiment': return experiment(args.slice(1));
     default: console.error(USAGE); return 2;
   }
 }
@@ -391,4 +408,153 @@ function nightlyLines(report: NightlyReport): string[] {
     if (c.priors > report.priors.length) lines.push(`  … ${c.priors - report.priors.length} more (raise --limit or --json)`);
   }
   return lines;
+}
+
+// ---------------------------------------------------------------------------
+// improve experiment — the improve.experiment.v1 operator surface
+// ---------------------------------------------------------------------------
+
+const EXPERIMENT_USAGE = `Usage:
+  phm improve experiment register <record.json> [--apply] [--json]
+  phm improve experiment status [--json]
+  phm improve experiment plan [--json]
+  phm improve experiment advance <id> --event <type> [--apply] [--json] [event options]
+  phm improve experiment activate <id> --actor <identity> [--apply] [--json]
+
+Event options for advance: begin-evaluation needs --dataset-digest,
+--verifier-digest and --report-id; record-eval needs --receipt <json>;
+open-canary needs --observation <json>; expand needs --outcome <json>;
+fail-eval, contain, close and fail need --reason <text>.
+Writes are dry runs unless --apply is passed; Stop/Pause freezes exposure.`;
+
+const EXPERIMENT_VALUE_FLAGS = [
+  '--event', '--dataset-digest', '--verifier-digest', '--report-id',
+  '--receipt', '--reason', '--observation', '--outcome',
+] as const;
+const EXPERIMENT_ACTIVATE_VALUE_FLAGS = ['--actor'] as const;
+
+/** Positional tokens: anything not a flag and not a value flag's value. */
+function experimentPositionals(args: readonly string[], valueFlags: readonly string[]): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const t = args[i]!;
+    if (valueFlags.includes(t)) { i++; continue; }
+    if (t.startsWith('-')) continue;
+    out.push(t);
+  }
+  return out;
+}
+
+function experimentVal(args: readonly string[], name: string): string | undefined {
+  const i = args.indexOf(name);
+  return i >= 0 ? args[i + 1] : undefined;
+}
+
+function printExperimentView(view: unknown, json: boolean, plan: boolean): void {
+  if (json) { console.log(JSON.stringify(view, null, 2)); return; }
+  const v = view as {
+    journal: { state: string; path: string; experiments: number; rows: number };
+    activePolicy: { state: string; experimentId: string | null; activatedBy: string | null; verified: boolean };
+    hold: boolean;
+    experiments: Array<Record<string, unknown> & { id: string; state: string; kind: string; candidatePermille: number; outcome: { observedDelta: number | null; reason: string | null } }>;
+  };
+  console.log(`journal ${v.journal.state} (${v.journal.experiments} experiment(s), ${v.journal.rows} row(s)) ${v.journal.path}`);
+  console.log(`active-policy ${v.activePolicy.state}${v.activePolicy.experimentId ? ` -> ${v.activePolicy.experimentId} by ${v.activePolicy.activatedBy ?? '?'}${v.activePolicy.verified ? ' (verified)' : ''}` : ''}`);
+  console.log(`hold ${v.hold ? 'active (Stop/Pause) — exposure-increasing transitions refuse' : 'clear'}`);
+  for (const e of v.experiments) {
+    const delta = e.outcome.observedDelta;
+    console.log(`  ${e.id}  ${e.kind} ${e.state}  permille=${e.candidatePermille}  observedDelta=${delta === null ? 'unknown' : delta}${e.outcome.reason ? `  reason=${e.outcome.reason}` : ''}`);
+    if (plan) {
+      const next = (e as { next?: Array<{ event: string; needs: string }> }).next ?? [];
+      if (!next.length) console.log('    terminal — no transitions remain');
+      for (const n of next) console.log(`    next ${n.event}: needs ${n.needs}`);
+    }
+  }
+  if (!v.experiments.length) console.log('  (no experiments)');
+}
+
+function printWriteOutcome(outcome: { ok: boolean; applied?: boolean; reason?: string; record?: { id?: string; state?: string }; replayed?: boolean; pointer?: unknown }, json: boolean): number {
+  if (json) { console.log(JSON.stringify(outcome, null, 2)); return outcome.ok ? 0 : 1; }
+  if (!outcome.ok) { console.log(`! refused: ${outcome.reason}`); return 1; }
+  const verb = outcome.applied ? 'applied' : 'dry-run (pass --apply to write)';
+  const bits = [outcome.record?.id ? `id=${outcome.record.id}` : '', outcome.record?.state ? `state=${outcome.record.state}` : '', outcome.replayed ? 'replayed' : ''].filter(Boolean).join(' ');
+  console.log(`ok ${verb}${bits ? ` ${bits}` : ''}`);
+  if (outcome.pointer) console.log(`  pointer ${JSON.stringify(outcome.pointer)}`);
+  return 0;
+}
+
+async function experiment(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const json = rest.includes('--json');
+  const apply = rest.includes('--apply');
+  switch (sub) {
+    case 'register': {
+      const bad = rejectUnknownOptions(rest, { flags: ['--apply', '--json'] });
+      const file = experimentPositionals(rest, EXPERIMENT_VALUE_FLAGS)[0];
+      if (bad || !file) { if (bad) console.error(bad.message); console.error(EXPERIMENT_USAGE); return 2; }
+      let raw: unknown;
+      try { raw = JSON.parse(readFileSync(file, 'utf8')); }
+      catch (err) { console.error(`! ${err instanceof Error ? err.message : String(err)}`); return 1; }
+      const { experimentRegister } = await import('../core/improve/experiment-ops.js');
+      return printWriteOutcome(experimentRegister(raw, { apply }), json);
+    }
+    case 'status': {
+      const bad = rejectUnknownOptions(rest, { flags: ['--json'] });
+      if (bad) { console.error(bad.message); console.error(EXPERIMENT_USAGE); return 2; }
+      const { experimentStatusView } = await import('../core/improve/experiment-ops.js');
+      printExperimentView(await experimentStatusView(), json, false);
+      return 0;
+    }
+    case 'plan': {
+      const bad = rejectUnknownOptions(rest, { flags: ['--json'] });
+      if (bad) { console.error(bad.message); console.error(EXPERIMENT_USAGE); return 2; }
+      const { experimentPlanView } = await import('../core/improve/experiment-ops.js');
+      printExperimentView(await experimentPlanView(), json, true);
+      return 0;
+    }
+    case 'advance': {
+      const bad = rejectUnknownOptions(rest, { flags: ['--apply', '--json'], values: EXPERIMENT_VALUE_FLAGS });
+      const [id] = experimentPositionals(rest, EXPERIMENT_VALUE_FLAGS);
+      const type = experimentVal(rest, '--event');
+      if (bad || !id || !type) { if (bad) console.error(bad.message); console.error(EXPERIMENT_USAGE); return 2; }
+      const { buildExperimentEvent, experimentAdvance } = await import('../core/improve/experiment-ops.js');
+      const jsonField = (name: string): { ok: true; value: unknown } | { ok: false } => {
+        const raw = experimentVal(rest, name);
+        if (raw === undefined) return { ok: false };
+        try { return { ok: true, value: JSON.parse(raw) }; } catch { return { ok: false }; }
+      };
+      const receipt = jsonField('--receipt');
+      const observation = jsonField('--observation');
+      const outcome = jsonField('--outcome');
+      if ((experimentVal(rest, '--receipt') !== undefined && !receipt.ok) ||
+          (experimentVal(rest, '--observation') !== undefined && !observation.ok) ||
+          (experimentVal(rest, '--outcome') !== undefined && !outcome.ok)) {
+        console.error('! --receipt, --observation and --outcome take a JSON object');
+        return 2;
+      }
+      const built = buildExperimentEvent(type, {
+        datasetDigest: experimentVal(rest, '--dataset-digest'),
+        verifierDigest: experimentVal(rest, '--verifier-digest'),
+        reportId: experimentVal(rest, '--report-id'),
+        receipt: receipt.ok ? receipt.value : undefined,
+        reason: experimentVal(rest, '--reason'),
+        observation: observation.ok ? observation.value : undefined,
+        outcome: outcome.ok ? outcome.value : undefined,
+      });
+      if (!built.ok) { console.error(`! ${built.reason}`); console.error(EXPERIMENT_USAGE); return 2; }
+      return printWriteOutcome(await experimentAdvance(id, built.event, { apply }), json);
+    }
+    case 'activate': {
+      const bad = rejectUnknownOptions(rest, { flags: ['--apply', '--json'], values: EXPERIMENT_ACTIVATE_VALUE_FLAGS });
+      const [id] = experimentPositionals(rest, EXPERIMENT_ACTIVATE_VALUE_FLAGS);
+      const actor = experimentVal(rest, '--actor');
+      if (bad || !id || !actor) { if (bad) console.error(bad.message); console.error(EXPERIMENT_USAGE); return 2; }
+      const { experimentActivate } = await import('../core/improve/experiment-ops.js');
+      return printWriteOutcome(await experimentActivate(id, actor, { apply }), json);
+    }
+    default:
+      console.error(EXPERIMENT_USAGE);
+      return 2;
+  }
 }
