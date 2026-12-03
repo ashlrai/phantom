@@ -453,6 +453,26 @@ export function contributorCheckout(root: string | null, deps?: ContributorDepsV
   };
 }
 
+/** status's checkout repo-access verdict — whether git can actually run
+ *  repository commands inside the resolved phantom checkout, the layer
+ *  `git --version`, the author-identity reads and every remote/layout
+ *  check sit above: clone, branch, commit and push all need a repository
+ *  git will operate in, and "detected dubious ownership" — the refusal
+ *  container and multi-user filesystems raise for a checkout owned by
+ *  another uid — kills every one of those commands while every other
+ *  probe stays green. 'ok' means `git -C <root> rev-parse
+ *  --is-inside-work-tree` completed; 'unsafe' means git refused on
+ *  ownership — the `safe.directory` fix applies; 'no-repo' means the
+ *  checkout tree carries no .git at all — a tarball or copied directory,
+ *  not a clone git can work in; 'blocked' means git completed the check
+ *  and refused for another repository reason the report cannot name;
+ *  'unknown' means the check itself could not complete — spawn failure,
+ *  timeout, no resolvable git — never a verdict either way. Reported
+ *  only alongside a present checkout with a resolved root: with no
+ *  checkout there is no repository to probe, so the field stays absent
+ *  rather than claiming a verdict about a tree that is not there. */
+export type ContributorGitRepoVerdict = 'ok' | 'unsafe' | 'no-repo' | 'blocked' | 'unknown';
+
 /** The free-space floor every contribution path shares: the same 20 GB
  *  bound the node pool's capacity admission holds jobs under
  *  (drive/nodes/capacity.ts's `disk-pressure` check and nodes-doctor's
@@ -529,6 +549,10 @@ export interface ContributorReadiness {
   ghAuth?: 'ok' | 'missing' | 'unknown' | 'absent';
   ghFork?: ContributorForkVerdict;
   checkout?: ContributorCheckout | null;
+  /** The checkout repo-access verdict — emitted only when the checkout
+   *  resolved a present root, so an absent field means "no checkout to
+   *  check", never a verdict. */
+  gitRepo?: ContributorGitRepoVerdict;
   disk?: ContributorDisk;
   phm?: ContributorPhm;
 }
@@ -539,7 +563,8 @@ export interface ContributorReadiness {
  *  own check found; this names which one to act on FIRST, in the order the
  *  documented fork pull-request path actually hits them: a runtime below the
  *  floor dead-ends every command, git is the clone's first step, npm is the
- *  post-clone install, the checkout is the tree the whole flow runs in, its
+ *  post-clone install, the checkout is the tree the whole flow runs in, git's
+ *  access to that tree is what `git remote add` and `git switch` need, its
  *  deps are what `npm test`/`npm run dev` need, git identity is what the first
  *  commit needs, gh sign-in and the fork are what push and `gh pr create`
  *  need, disk is the room `npm ci` and clones consume, and phm drift is the
@@ -556,6 +581,19 @@ export function contributorNextStep(v: ContributorReadiness): string | null {
   if (v.npm === 'missing') return 'Install npm alongside Node.js — `npm ci`, `npm run dev`, `npx tsx` and the test suites all need it once the clone exists.';
   if (v.checkout !== undefined && v.checkout !== null && !v.checkout.present) {
     return `Clone ${CONTRIBUTOR_REPO_URL}.git and run from inside it — supply's checkout-local sources and the fork pull-request path need the checkout.`;
+  }
+  // gitRepo verdicts only exist beside a resolved checkout root — the probe
+  // has no repository to run against otherwise — so a readiness carrying one
+  // without a root treats it as unreported rather than inventing a fix.
+  const gitRepoRoot = v.checkout?.present === true ? v.checkout.root : null;
+  if (gitRepoRoot !== null && v.gitRepo === 'unsafe') {
+    return `Mark the checkout safe for git — run \`git config --global --add safe.directory ${gitRepoRoot}\` once — "detected dubious ownership" refuses every repository command there, so \`git remote add\`, \`git switch\`, commit and push all dead-end while every other probe stays green.`;
+  }
+  if (gitRepoRoot !== null && v.gitRepo === 'no-repo') {
+    return `Re-clone — the checkout tree at ${gitRepoRoot} has no .git, so branch, commit and push have no repository to work in; a tarball or copied directory is not a checkout.`;
+  }
+  if (gitRepoRoot !== null && v.gitRepo === 'blocked') {
+    return `Run \`git -C ${gitRepoRoot} status\` inside the checkout to see why git refuses it — a completed refusal blocks branch, commit and push until it is resolved.`;
   }
   if (v.checkout?.present === true && v.checkout.deps === 'missing') {
     return 'Run `npm ci` inside the checkout — dependencies are not installed, so `npm test`, `npm run dev` and `npx tsx` cannot resolve packages yet.';
