@@ -50,6 +50,15 @@ function series(verb: 'USAGE_LIMIT_SEEN' | 'AUTH_FAILURE_SEEN', lane: string, pa
 }
 
 describe('foldBackoffContainmentEvents', () => {
+  it('keeps valid rows around an invalid calendar date', () => {
+    const a = usageLine('devin', 'RQ-A', 'devin_usage_limit', 3_600_000);
+    const b = usageLine('devin', 'RQ-B', 'devin_usage_limit', 7_200_000);
+    const expected = foldBackoffContainmentEvents([a, b].join('\n'), NOW_MS, BACKOFF_CONTAINMENT_WINDOW_HOURS);
+    const bad = `2026-13-01 12:00:00 USAGE_LIMIT_SEEN devin RQ-X devin_usage_limit: ${CONTAINMENT}`;
+    const actual = foldBackoffContainmentEvents([a, bad, b].join('\n'), NOW_MS, BACKOFF_CONTAINMENT_WINDOW_HOURS);
+    expect(actual).toEqual({ ...expected, malformedLines: expected.malformedLines + 1 });
+  });
+
   it('keeps only in-window SEEN rows whose bodies validate, splitting the verdict vocabulary', () => {
     const rows = [
       usageLine('devin', 'RQ-A', 'devin_usage_limit', 3_600_000),

@@ -36,6 +36,15 @@ function series(kindBodyFor: (i: number) => string, days: number, perDay: number
 }
 
 describe('foldWorktreeRetireEvents', () => {
+  it('keeps valid rows around an invalid calendar date', () => {
+    const a = ev('WT_KEPT_REMOVE_REFUSED RQ-A', 3_600_000);
+    const b = ev('WT_KEPT_GIT_UNSAFE RQ-B wt_not_real_dir', 7_200_000);
+    const expected = foldWorktreeRetireEvents([a, b].join('\n'), NOW_MS, WORKTREE_RETIRE_WINDOW_HOURS);
+    const bad = '2026-13-01 12:00:00 WT_KEPT_REMOVE_REFUSED RQ-X';
+    const actual = foldWorktreeRetireEvents([a, bad, b].join('\n'), NOW_MS, WORKTREE_RETIRE_WINDOW_HOURS);
+    expect(actual).toEqual({ ...expected, malformedLines: expected.malformedLines + 1 });
+  });
+
   it('folds each adverse retirement family into its signature', () => {
     const rows = [
       ev('WT_KEPT_GIT_UNSAFE RQ-A wt_not_real_dir', 3_600_000),

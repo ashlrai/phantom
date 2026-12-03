@@ -43,6 +43,15 @@ function series(bodyFor: (i: number) => string, days: number, rowsPerDay: number
 }
 
 describe('foldFleetCtlViolationEvents', () => {
+  it('keeps valid rows around an invalid calendar date', () => {
+    const a = HARD_CAP('devin', '12', '10', 3_600_000);
+    const b = HARD_CAP('claude', '9', '8', 7_200_000);
+    const expected = foldFleetCtlViolationEvents([a, b].join('\n'), NOW_MS, FLEET_CTL_VIOLATION_WINDOW_HOURS);
+    const bad = '2026-13-01 12:00:00 FLEET_CTL_VIOLATION devin hard_cap 12 > 10';
+    const actual = foldFleetCtlViolationEvents([a, bad, b].join('\n'), NOW_MS, FLEET_CTL_VIOLATION_WINDOW_HOURS);
+    expect(actual).toEqual({ ...expected, malformedLines: expected.malformedLines + 1 });
+  });
+
   it('keeps only in-window FLEET_CTL_VIOLATION rows whose bodies parse under the three pinned shapes', () => {
     const rows = [
       HARD_CAP('devin', '12', '10', 3_600_000),

@@ -226,9 +226,9 @@ const sha = (value: string): string => createHash('sha256').update(value).digest
  * lane-empty-streak apply to this journal.
  */
 function eventMs(date: string, clock: string): number {
-  if (!CLOCK.test(clock)
-    || new Date(`${date}T00:00:00Z`).toISOString().slice(0, 10) !== date) return NaN;
-  return Date.parse(`${date}T${clock}Z`);
+  if (!CLOCK.test(clock)) return NaN;
+  const ms = Date.parse(date + 'T' + clock + 'Z');
+  return Number.isFinite(ms) && new Date(ms).toISOString().slice(0, 10) === date ? ms : NaN;
 }
 
 /**

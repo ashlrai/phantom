@@ -98,6 +98,16 @@ async function waitingSeries(dir: string, prefix: string, count: number, aged = 
 }
 
 describe('foldPublishDripEvents', () => {
+  it('keeps valid rows around an invalid calendar date', () => {
+    const a = dripLine('RQ-HELD-1', 3_600_000, 430);
+    const b = dripLine('RQ-HELD-2', 7_200_000, 'None');
+    const expected = foldPublishDripEvents([a, b].join('\n'), { nowMs: NOW_MS });
+    const bad = '2026-13-01 12:00:00 PHANTOM_DRIP hold RQ-X open_prs=3';
+    const actual = foldPublishDripEvents([a, bad, b].join('\n'), { nowMs: NOW_MS });
+    expect(actual).toEqual(expected);
+    expect(actual.jobs.has('RQ-X')).toBe(false);
+  });
+
   it('keeps only in-window PHANTOM_DRIP holds whose bodies validate', () => {
     const text = [
       dripLine('RQ-HELD-1', 3_600_000, 430),
