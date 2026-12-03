@@ -1531,12 +1531,18 @@ describe('standalone join guide pointer', () => {
       // a machine with no clone where the repo-relative path cannot resolve
       // (the same guide/guideUrl pairing fleet.supply-contributor.v1 uses).
       // `contributorFleet` names the planned public enrollment the boundary
-      // line's SSH-pool pointer cannot answer for an outside machine.
+      // line's SSH-pool pointer cannot answer for an outside machine — and it
+      // carries the same guide/guideUrl pairing every contributor --json
+      // surface does, naming the contribution-flow walkthrough
+      // (CONTRIBUTE-WITH-AN-AGENT.md) distinct from this reply's own
+      // top-level join-walkthrough guide.
       expect(JSON.parse(lines.at(-1)!)).toMatchObject({ command: 'join',
         registry: 'local', guide: 'docs/add-a-computer.md',
         guideUrl: 'https://github.com/ashlrai/phantom/blob/master/docs/add-a-computer.md',
         contributorFleet: { command: 'phm node contributor', broker: 'not-deployed',
-          workDiscovery: 'phm fleet supply --contributor --json' } });
+          workDiscovery: 'phm fleet supply --contributor --json',
+          guide: 'docs/CONTRIBUTE-WITH-AN-AGENT.md',
+          guideUrl: 'https://github.com/ashlrai/phantom/blob/master/docs/CONTRIBUTE-WITH-AN-AGENT.md' } });
     } finally { vi.restoreAllMocks(); }
   });
   it('the SSH endpoint join carries no standalone guide — its worker follows the pool docs', () => {

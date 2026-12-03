@@ -502,7 +502,9 @@ line in text — so a first-time node never mistakes this for a shared fleet.
 It also names the planned public enrollment under `contributorFleet` in
 `--json` (`phm node contributor`, broker `not-deployed`, `workDiscovery` the
 read-only `phm fleet supply --contributor --json` that lists the pickable
-starter work — the same field the plan and every verb answer carry) and in a
+starter work, and `guide`/`guideUrl` the contribution-flow walkthrough's
+repo-relative path and fetchable URL — the same fields the plan and every
+verb answer carry) and in a
 plain-words line naming both commands — the honest answer for a machine that
 wants shared work beyond the SSH pool's computers-you-control scope (see
 [The open contributor fleet](#the-open-contributor-fleet-planned) above).

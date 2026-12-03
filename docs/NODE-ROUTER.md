@@ -258,7 +258,10 @@ report uses, so a `--json` join on a machine with no clone still resolves the
 doc — and `contributorFleet` names the planned public
 enrollment — `phm node contributor`, broker `not-deployed`, `workDiscovery`
 the read-only `phm fleet supply --contributor --json` that lists the
-pickable starter work, the same field the plan and every verb answer carry —
+pickable starter work, and `guide`/`guideUrl` the contribution-flow
+walkthrough's repo-relative path and fetchable URL — the same fields the
+plan and every verb answer carry, so the join reply resolves the walkthrough
+without a second command —
 with the same plain-words line naming both commands, so an outside machine's
 shared-work question gets the honest answer instead of the SSH pool's
 computers-you-control pointer alone);

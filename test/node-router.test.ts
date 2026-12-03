@@ -557,7 +557,15 @@ describe('phm node CLI', () => {
     // `workDiscovery` rides the object like every other contributor surface:
     // the join reply is the first one an outside machine's agent sees, so the
     // read-only command that lists the pickable work is a field here too.
-    expect(joined.contributorFleet).toEqual({ command: 'phm node contributor', broker: 'not-deployed', workDiscovery: 'phm fleet supply --contributor --json' });
+    // `guide`/`guideUrl` ride it for the same parity the plan and verb answers
+    // carry: the contribution-flow walkthrough's path and fetchable URL, so a
+    // --json consumer resolves it without a second command — the same
+    // guide/guideUrl pairing, naming CONTRIBUTE-WITH-AN-AGENT.md rather than
+    // this reply's own top-level join-walkthrough guide.
+    expect(joined.contributorFleet).toEqual({ command: 'phm node contributor', broker: 'not-deployed',
+      workDiscovery: 'phm fleet supply --contributor --json',
+      guide: 'docs/CONTRIBUTE-WITH-AN-AGENT.md',
+      guideUrl: 'https://github.com/ashlrai/phantom/blob/master/docs/CONTRIBUTE-WITH-AN-AGENT.md' });
     const text = await cli('join', '--node', 'desktop', '--owner', 'acme');
     expect(text.out).toContain('local to this machine');
     expect(text.out).toContain('docs/NODES.md');
