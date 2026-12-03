@@ -894,6 +894,7 @@
 /test/improve-telemetry-span-backlog.test.ts @masonwyatt23
 /test/improve-tick-health-backlog.test.ts @masonwyatt23
 /test/improve-tick-pass-backlog.test.ts @masonwyatt23
+/test/improve-tool-called-backlog.test.ts @masonwyatt23
 /test/improve-trajectory-backend-backlog.test.ts @masonwyatt23
 /test/improve-trajectory-gap-backlog.test.ts @masonwyatt23
 /test/improve-trajectory-route-diagnostics-backlog.test.ts @masonwyatt23

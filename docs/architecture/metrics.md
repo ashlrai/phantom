@@ -88,6 +88,15 @@ unreadable-journal rule apply. `pr.opened`, `pr.rated` and
 the `tool.called` kind remain manual or producer-less until their own
 ingest lands.
 
+Consumers fold the same journal into work: `tool.called` rows feed the
+`toolCalledBacklogItems` improvement-backlog fold
+(`src/core/improve/tool-called-backlog.ts`), which emits an item when a
+tool's in-window calls keep ending `ok:false` — at least ten calls, four
+failures, half or more not succeeding, across two distinct UTC days,
+with the same bars applied per agent so one agent's broken slice is not
+diluted by a healthy majority. Journal health and contract-corrupt rows
+stay the sibling `telemetryQualityBacklogItems` feed's items.
+
 ## 3. PR scoring (lightweight, non-constraining)
 
 Grading is an explicit caller-driven operation. The adapters support asynchronous,
