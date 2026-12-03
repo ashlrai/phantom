@@ -271,7 +271,7 @@ digests. Actual adapters still enforce owner verification, KILL, pause and send 
 
 ## Unified inbox
 
-`phm comms inbox [--source <name>] [--kind <name>] [--severity <info|warn|high>] [--priority <now|today|this-week|whenever>] [--blocking|--non-blocking] [--id <item-id>] [--job <id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--channel <name>] [--limit <1..200>] [--watch [--new-only] [--interval-ms <1000..60000>] [--max-samples <1..10000>]] [--frame <cli>] [--json]`
+`phm comms inbox [--source <name>] [--kind <name>] [--severity <info|warn|high>] [--priority <now|today|this-week|whenever>] [--blocking|--non-blocking] [--id <item-id>] [--job <id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--channel <name>] [--topic <name>] [--limit <1..200>] [--watch [--new-only] [--interval-ms <1000..60000>] [--max-samples <1..10000>]] [--frame <cli>] [--json]`
 ([`unified-inbox.ts`](../src/core/comms/unified-inbox.ts)) is the read-only
 roll-up of everything still pending, ranked the way Needs-you ranks: severity
 band, then priority, then expiry, then newest. It aggregates local sources
@@ -1150,11 +1150,17 @@ content) stay out of the match; and `--channel <name>` keeps only items with a
 recorded bus `group:<name>:<topic>` recipient in that channel —
 the same channel-name grammar every bus read's `--channel` applies and the
 same `channels` field `?channel=` and `fleet_comms_inbox`'s `channel`
-argument already filter. A dead letter uses its recorded original recipient,
+argument already filter — while `--topic <name>` keeps only items whose
+recorded recipient cites that exact topic component of a
+`group:<room>:<topic>` address, the same `groupAddressTopicOf` verdict and
+grammar every bus read's `--topic` applies (narrower than `--channel`'s
+room prefix) and the same `topics` field `?topic=` and
+`fleet_comms_inbox`'s `topic` argument filter. A dead letter uses its
+recorded original recipient,
 not the sink; a feed job uses its announcement recipient; and a conversation
 uses its retained message recipients. Wake, work-board and peer-mail items
 use their own recorded recipients. Items with no recorded group recipient
-never match.
+never match either dimension.
 The dimensions AND together, and `--limit
 <1..200>` keeps only the first N ranked items of the matched view — the same
 slice `GET /api/verse/comms/inbox` and `fleet_comms_inbox` apply, absent

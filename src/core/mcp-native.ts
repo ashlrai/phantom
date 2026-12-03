@@ -1835,7 +1835,7 @@ const TOOLS: NativeToolImpl[] = [
   },
   {
     name: 'ashlr_comms_inbox',
-    description: 'Read the ranked unified comms inbox — the same readUnifiedInbox projection `phm comms inbox`, `fleet_comms_inbox` and GET /api/verse/comms/inbox serve: every pending item across the owner thread, drafts, comms-agent mail, the agent bus, the shared board, forum, wakes, seats, the peer bus, sessions, org outbox, subagents, mail and the fleet queues ranked into one list, where ashlr_comms_agent_inbox covers only the comms-agent triage queue and ashlr_comms_thread only the owner thread — no other native read answers "what needs attention anywhere" in one call. source, kind, severity, priority, blocking, id, job, since, before, contains and channel narrow the item list under the same unified-inbox tool argument rules fleet_comms_inbox and the CLI flags share, so the surfaces can never disagree; channel keeps only items with a recorded bus group:<name>:* recipient while the per-source pending reports stay the unfiltered store truth and an applied filter is echoed on the result. limit caps returned items (1–200, default 50); total is the true matched count and omitted the unshown tail, so a page never reads as the whole pending set. Read-only; items quote private text; a throwing read reports unavailable, never an invented empty inbox; no caller root, path or runs dir is accepted — the runs root stays server-owned.',
+    description: 'Read the ranked unified comms inbox — the same readUnifiedInbox projection `phm comms inbox`, `fleet_comms_inbox` and GET /api/verse/comms/inbox serve: every pending item across the owner thread, drafts, comms-agent mail, the agent bus, the shared board, forum, wakes, seats, the peer bus, sessions, org outbox, subagents, mail and the fleet queues ranked into one list, where ashlr_comms_agent_inbox covers only the comms-agent triage queue and ashlr_comms_thread only the owner thread — no other native read answers "what needs attention anywhere" in one call. source, kind, severity, priority, blocking, id, job, since, before, contains, channel and topic narrow the item list under the same unified-inbox tool argument rules fleet_comms_inbox and the CLI flags share, so the surfaces can never disagree; channel keeps only items with a recorded bus group:<name>:* recipient and topic only items whose recorded group:<room>:<topic> recipient cites that topic — the same groupAddressTopicOf verdict every bus --topic read applies — while the per-source pending reports stay the unfiltered store truth and an applied filter is echoed on the result. limit caps returned items (1–200, default 50); total is the true matched count and omitted the unshown tail, so a page never reads as the whole pending set. Read-only; items quote private text; a throwing read reports unavailable, never an invented empty inbox; no caller root, path or runs dir is accepted — the runs root stays server-owned.',
     inputSchema: { type: 'object', properties: {
       limit: { type: 'integer', minimum: 1, maximum: 200, description: 'Cap the returned page; total still reports the true matched count and omitted the unshown tail. Default 50.' },
       source: { type: 'string', description: 'Keep items from one unified-inbox source — one of the UNIFIED_INBOX_SOURCES names (needs-you, bus, board, comms-mail, drafts, forum, seats, …).' },
@@ -1849,13 +1849,14 @@ const TOOLS: NativeToolImpl[] = [
       before: { type: 'string', description: 'Keep items whose recorded appearance time is strictly before the cutoff — the exclusive upper bound composing with since into one [since, before) window.' },
       contains: { type: 'string', description: 'Case-insensitive substring over each item\'s scrubbed title and detail.' },
       channel: { type: 'string', description: 'Keep only items whose citation set names this bus channel (group:<channel>:* room namespace).' },
+      topic: { type: 'string', description: 'Keep only items whose citation set names this bus topic — the topic component of a group:<room>:<topic> recipient, the same verdict every bus --topic read applies.' },
     }, additionalProperties: false },
     safety: 'read',
     handler: async args => {
       const { parseUnifiedInboxToolArgs, readUnifiedInboxTool } = await import('./comms/unified-inbox.js');
       const parsed = parseUnifiedInboxToolArgs(args);
       if (parsed === null) {
-        return { error: 'invalid unified-inbox arguments — every key must be one of limit, source, kind, severity, priority, blocking, id, job, since, before, contains, channel and every value must satisfy the rule its description states' };
+        return { error: 'invalid unified-inbox arguments — every key must be one of limit, source, kind, severity, priority, blocking, id, job, since, before, contains, channel, topic and every value must satisfy the rule its description states' };
       }
       return readUnifiedInboxTool(parsed);
     },

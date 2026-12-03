@@ -47,8 +47,10 @@ describe('fleet comms inbox', () => {
       .toEqual({ limit: 50, filter: { before: 1735689600000 } });
     expect(parseFleetCommsInboxArgs({ contains: 'fake' }))
       .toEqual({ limit: 50, filter: { contains: 'fake' } });
-    expect(parseFleetCommsInboxArgs({ source: 'bus', kind: 'bus-work', severity: 'warn', priority: 'now', blocking: true, id: 'bus:env-1', job: 'J1', since: '2h', before: '1h', contains: 'x', channel: 'eng', limit: 10 }))
-      .toEqual({ limit: 10, filter: { source: 'bus', kind: 'bus-work', severity: 'warn', priority: 'now', blocking: true, id: 'bus:env-1', job: 'J1', since: expect.any(Number), before: expect.any(Number), contains: 'x', channel: 'eng' } });
+    expect(parseFleetCommsInboxArgs({ topic: 'general' }))
+      .toEqual({ limit: 50, filter: { topic: 'general' } });
+    expect(parseFleetCommsInboxArgs({ source: 'bus', kind: 'bus-work', severity: 'warn', priority: 'now', blocking: true, id: 'bus:env-1', job: 'J1', since: '2h', before: '1h', contains: 'x', channel: 'eng', topic: 'general', limit: 10 }))
+      .toEqual({ limit: 10, filter: { source: 'bus', kind: 'bus-work', severity: 'warn', priority: 'now', blocking: true, id: 'bus:env-1', job: 'J1', since: expect.any(Number), before: expect.any(Number), contains: 'x', channel: 'eng', topic: 'general' } });
   });
 
   it('rejects malformed filter values', () => {
@@ -65,6 +67,7 @@ describe('fleet comms inbox', () => {
       { before: 'not-a-time' }, { before: '' }, { before: 1735689600000 }, { before: true },
       { contains: '' }, { contains: '   ' }, { contains: 'x'.repeat(513) }, { contains: 42 },
       { channel: 'Eng' }, { channel: '-eng' }, { channel: 'x'.repeat(33) }, { channel: 5 },
+      { topic: 'Eng' }, { topic: '-eng' }, { topic: 'x'.repeat(33) }, { topic: 5 },
     ]) expect(parseFleetCommsInboxArgs(bad)).toBeNull();
   });
 
@@ -105,7 +108,7 @@ it('lists and routes the tool through the fleet server', async () => {
   const tool = (await client.listTools()).tools.find(tool => tool.name === 'fleet_comms_inbox');
   expect(tool).toBeDefined();
   expect(Object.keys((tool!.inputSchema as { properties: Record<string, unknown> }).properties))
-    .toEqual(['limit', 'source', 'kind', 'severity', 'priority', 'blocking', 'id', 'job', 'since', 'before', 'contains', 'channel']);
+    .toEqual(['limit', 'source', 'kind', 'severity', 'priority', 'blocking', 'id', 'job', 'since', 'before', 'contains', 'channel', 'topic']);
   const result = await client.callTool({ name: 'fleet_comms_inbox', arguments: { limit: 1 } });
   expect(JSON.parse((result.content as Array<{ text: string }>)[0].text)).toMatchObject({ items: [item], omitted: 2 });
   const filtered = await client.callTool({ name: 'fleet_comms_inbox',

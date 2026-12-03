@@ -102,7 +102,11 @@ the exact-id match `--contains` and `--job` cannot make), `--job <id>`,
 one `[since, before)` window), `--channel <name>` (only items a bus or
 mailbox `group:<name>:<topic>` address stamped with that channel — the same
 `channels` field `?channel=` and `fleet_comms_inbox`'s `channel` argument
-already filter) and `--contains
+already filter), `--topic <name>` (only items whose recorded recipient cites
+that exact topic component of a `group:<room>:<topic>` address — the same
+`groupAddressTopicOf` verdict every bus `--topic` read applies, narrower than
+`--channel`'s room prefix — and the same `topics` field `?topic=` and
+`fleet_comms_inbox`'s `topic` argument filter) and `--contains
 <text>` narrow its items while `sources` keeps
 every store's real unfiltered pending count — `null` when a source could
 not be read, never a fabricated 0. `--limit <1..200>` keeps only the first N

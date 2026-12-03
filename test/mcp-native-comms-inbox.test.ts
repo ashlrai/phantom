@@ -36,7 +36,7 @@ describe('ashlr_comms_inbox', () => {
     expect(tool).toBeDefined();
     expect(nativeToolSafety('ashlr_comms_inbox')).toBe('read');
     expect(Object.keys((tool!.inputSchema as { properties: Record<string, unknown> }).properties))
-      .toEqual(['limit', 'source', 'kind', 'severity', 'priority', 'blocking', 'id', 'job', 'since', 'before', 'contains', 'channel']);
+      .toEqual(['limit', 'source', 'kind', 'severity', 'priority', 'blocking', 'id', 'job', 'since', 'before', 'contains', 'channel', 'topic']);
   });
 
   it('refuses malformed arguments before any store read', async () => {
@@ -54,6 +54,7 @@ describe('ashlr_comms_inbox', () => {
       { before: 'not-a-time' }, { before: '' }, { before: true },
       { contains: '' }, { contains: '   ' }, { contains: 'x'.repeat(513) }, { contains: 42 },
       { channel: 'Eng' }, { channel: '-eng' }, { channel: 'x'.repeat(33) }, { channel: 5 },
+      { topic: 'Eng' }, { topic: '-eng' }, { topic: 'x'.repeat(33) }, { topic: 5 },
       { unexpected: true }, { runsDir: '/tmp/decoy' }, { root: '/tmp/decoy' },
     ]) {
       const result = await callNativeTool('ashlr_comms_inbox', args);

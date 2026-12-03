@@ -25,6 +25,24 @@ it('parses and composes channel filters through the MCP inbox handler', async ()
     expect(matching.items.map(item => item.id)).toEqual(['bus:one']);
     expect((await read({ channel: 'ops', source: 'bus', contains: 'one' })).items).toEqual([]);
     expect((await read({ channel: 'eng', source: 'mailbox', contains: 'one' })).items).toEqual([]);
+
+    // The topic dimension composes the same way: group:eng:general cites
+    // topic 'general', group:ops:alerts cites 'alerts' — never the room name.
+    expect(parseUnifiedInboxQuery(new URLSearchParams('topic=general&source=bus&contains=one')))
+      .toMatchObject({ ok: true, query: { filter: { topic: 'general', source: 'bus', contains: 'one' } } });
+    expect(parseUnifiedInboxQuery(new URLSearchParams('topic=Bad')).ok).toBe(false);
+    expect(parseFleetCommsInboxArgs({ topic: 'bad name' })).toBeNull();
+    const topicRead = (args: Record<string, unknown>) => readFleetCommsInbox(parseFleetCommsInboxArgs(args)!,
+      { runsDir: opts.runsDir, read: options => readUnifiedInbox({ ...options, busRoot: opts.busRoot }) });
+    expect((await topicRead({ topic: 'general', source: 'bus' })).items.map(item => item.id))
+      .toEqual(['bus:one']);
+    expect((await topicRead({ topic: 'alerts', source: 'bus' })).items.map(item => item.id))
+      .toEqual(['bus:two']);
+    expect((await topicRead({ topic: 'eng', source: 'bus' })).items).toEqual([]);
+    // channel AND topic compose into one room AND one topic.
+    expect((await topicRead({ channel: 'eng', topic: 'general', source: 'bus' })).items.map(item => item.id))
+      .toEqual(['bus:one']);
+    expect((await topicRead({ channel: 'ops', topic: 'general', source: 'bus' })).items).toEqual([]);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
