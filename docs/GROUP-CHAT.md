@@ -61,6 +61,18 @@ same bounded `BEGIN/END UNTRUSTED AGENT BUS MESSAGES` block `comms bus read
 --frame` produces to the page's `framed` field, so a group page fed to a next
 turn is marked untrusted data like every other retained-envelope bus read.
 
+`fleet_bus_group` (the isolated fleet MCP tool) serves the same
+`subscribeGroup` page with the same dimensions as arguments — `room` and
+`topic` required under the channel-name grammar, `after`/`limit` paging,
+`matched` as a JSON boolean, and every `group read` filter as its MCP
+counterpart (`from`, `excludeFrom`, `with`, `id`, `inReplyTo`, `priority`,
+`kind`, `thread`, `job`, `bodyKind`, `result`, `since`, `before`,
+`contains`) — so an MCP-connected agent reads an ad-hoc room's transcript
+without shelling out to `phm`; it accepts no caller root or path, needs no
+registration or membership, and `with` routes to the same exchange read the
+CLI flag does. `--frame` stays CLI-only, so the tool takes no `frame`
+argument.
+
 Presence is an untrusted, five-minute observation per room/topic and member.
 Heartbeats refresh it; `offline` removes it until a later online heartbeat.
 Expired observations disappear, and an observation published under a longer

@@ -750,7 +750,15 @@ topic the room carries) and `member` taking the same agent-ref
 identity-label rule both CLIs' `--member` flags apply, each online member
 row also reporting the resolved `memberAgent` handle beside its raw label
 or null; it accepts no caller root or path and never publishes a
-heartbeat. Presence stays what it always was: an untrusted, expiring observation —
+heartbeat. `fleet_bus_group` (the isolated fleet MCP tool) serves the
+matching transcript half of the same ad-hoc surface — the
+`subscribeGroup` page `phm comms bus group read <room> <topic>` runs,
+with `room`/`topic` required under the channel-name grammar, the shared
+page filters as arguments and `with` routing to the same exchange read —
+so an MCP-connected agent reads a `group:<room>:<topic>` subscription
+that need not be a registered channel without shelling out to `phm`;
+it accepts no caller root or path and never publishes or writes. Presence
+stays what it always was: an untrusted, expiring observation —
 never proof of identity, membership or authority.
 
 **Label posts.** `phm agents bus post --to <label> --text <text> [--kind
