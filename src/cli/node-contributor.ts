@@ -1,9 +1,9 @@
-/** `phm node contributor [join|status|leave] [--json]`: planned public compute enrollment. Thin: core/drive/nodes/contributor.ts holds the plan; status alone reads this machine's Node.js runtime verdict, this build's phm version and its drift against the checkout, local-registry nodes, installed agent CLIs, git presence and author-identity verdict, npm verdict, gh verdict (sign-in state or absent), the signed-in account's fork verdict, provider sign-in verdicts, phantom-checkout presence, that checkout's dependency state, whether git can run repository commands inside it and free disk space on the home filesystem. */
+/** `phm node contributor [join|status|leave] [--json]`: planned public compute enrollment. Thin: core/drive/nodes/contributor.ts holds the plan; status alone reads this machine's Node.js runtime verdict, this build's phm version and its drift against the checkout, local-registry nodes, installed agent CLIs, git presence and author-identity verdict, npm verdict, gh verdict (sign-in state or absent), the signed-in account's fork verdict, provider sign-in verdicts, phantom-checkout presence — plus, when the working directory sits outside one, a conventional-location clone the elsewhere probe finds — that checkout's dependency state, whether git can run repository commands inside it and free disk space on the home filesystem. */
 import { spawnSync } from 'node:child_process';
 import { statfsSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { CONTRIBUTOR_MIN_FREE_DISK_BYTES, CONTRIBUTOR_PLAN_COMMAND, CONTRIBUTOR_REPO_URL, CONTRIBUTOR_SPEC, CONTRIBUTOR_VERBS, CONTRIBUTOR_WORK_COMMAND, contributorCheckout, contributorDisk, contributorForkRepo, contributorLocalNodes, contributorNextStep, contributorPhm, contributorPlan, contributorProviderSignIn, contributorRuntime, contributorVerbAnswer, type ContributorCheckout, type ContributorDepsVerdict, type ContributorDisk, type ContributorForkVerdict, type ContributorGitIdentityVerdict, type ContributorGitRepoVerdict, type ContributorGitVerdict, type ContributorLocalNode, type ContributorNpmVerdict, type ContributorPhm, type ContributorProviderVerdict, type ContributorReadiness, type ContributorRuntime, type ContributorVerb } from '../core/drive/nodes/contributor.js';
 import { NODE_RUNTIME_MIN } from '../core/util/node-runtime.js';
 import { localPhmVersion } from '../core/drive/nodes/phm-version.js';
@@ -28,7 +28,9 @@ deployed yet, so the surface is a plan, not a service:
                 verdict, npm verdict, gh sign-in verdict, the signed-in
                 account's fork verdict, provider (codex/claude) sign-in
                 verdicts, whether the working directory sits inside a
-                phantom checkout, that checkout's dependency state, whether
+                phantom checkout — and, when it does not, a phantom clone
+                found at a conventional location — that checkout's
+                dependency state, whether
                 git can run repository commands inside that checkout and
                 free disk space on the home filesystem — and nextStep, the
                 single
@@ -158,12 +160,15 @@ export interface ContributorDeps {
    *  running runtime. Status-only: join and leave never read it. */
   nodeVersion?: () => string;
   /** Test seam for status's phantom-checkout read: the verdict
-   *  contributorCheckout projects — location plus, on a present checkout,
-   *  its dependency state — or null when the probe could not report;
-   *  unknown stays unknown. Default: phantomCheckoutRoot over the working
-   *  directory, the same anchor `phm fleet supply --contributor` uses for
-   *  its checkout-local sources, then checkoutDepsState over the resolved
-   *  root. Status-only: join and leave never run it. */
+   *  contributorCheckout projects — location, plus on a present checkout
+   *  its dependency state and on an absent one a conventional-location
+   *  clone the elsewhere probe found — or null when the probe could not
+   *  report; unknown stays unknown. Default: phantomCheckoutRoot over the
+   *  working directory, the same anchor `phm fleet supply --contributor`
+   *  uses for its checkout-local sources, then checkoutDepsState over the
+   *  resolved root, or probeCheckoutElsewhere over the conventional clone
+   *  parents when the walk finds none. Status-only: join and leave never
+   *  run it. */
   checkout?: () => Promise<ContributorCheckout | null>;
   /** Test seam for status's checkout repo-access probe — the `git -C
    *  <root> rev-parse --is-inside-work-tree` verdict proving git will run
@@ -291,6 +296,76 @@ export async function checkoutDepsState(root: string): Promise<ContributorDepsVe
   return 'unknown';
 }
 
+/** status's elsewhere-checkout candidate list: the directories a first-run
+ *  `git clone https://github.com/ashlrai/phantom.git` plausibly lands in —
+ *  a `phantom` child of the home folder's usual project parents, an
+ *  `ashlrai/phantom` org-nested child (the layout a clone under an org
+ *  account produces), and a `phantom` sibling of the directory status ran
+ *  from. Best-effort coverage of the conventional spots, not a filesystem
+ *  census: a clone outside these parents simply reports no hint — the same
+ *  absent-checkout answer status gave before the probe existed — and every
+ *  candidate is one bounded package.json read, never a recursive walk.
+ *  Exported for the suite's temp-dir checks. */
+export function checkoutElsewhereCandidates(home: string, cwd: string): string[] {
+  const parents = [
+    home,
+    join(home, 'Desktop'), join(home, 'Documents'), join(home, 'Downloads'),
+    join(home, 'Projects'), join(home, 'projects'),
+    join(home, 'code'), join(home, 'Code'), join(home, 'dev'), join(home, 'Dev'),
+    join(home, 'src'), join(home, 'repos'), join(home, 'work'), join(home, 'git'),
+    join(home, 'source'), join(home, 'GitHub'), join(home, 'gh'),
+    dirname(cwd),
+  ];
+  const dirs = new Set<string>();
+  for (const parent of parents) {
+    dirs.add(join(parent, 'phantom'));
+    dirs.add(join(parent, 'ashlrai', 'phantom'));
+  }
+  return [...dirs];
+}
+
+/** status's elsewhere-checkout probe: the ancestor walk
+ *  (phantomCheckoutRoot) proves whether the working directory sits inside a
+ *  phantom clone, but the common first-run split is a clone that exists —
+ *  just not at or above the directory status ran from. An agent session
+ *  rooted at ~, or a shell left in another project, reads absent there and
+ *  the fix prescribes `git clone` — a second copy of a tree the machine
+ *  already has — when the real fix is `cd` into the existing one. On an
+ *  absent verdict this bounded candidate read applies the same identity
+ *  test the walk uses — a package.json naming @ashlr/phantom — over
+ *  checkoutElsewhereCandidates and reports the first match sorted by its
+ *  canonical (realpath'd) path, so case-variant spellings of one clone on
+ *  a case-insensitive filesystem collapse to a single find. Every
+ *  candidate failure (missing dir, unreadable or unparseable
+ *  package.json, a foreign package name) is a non-match, never a verdict;
+ *  no match returns null and the field stays absent, so the clone fix
+ *  stands exactly as before. Status-only: it rides inside readCheckout,
+ *  which join and leave never run. */
+export async function probeCheckoutElsewhere(home: string, cwd: string = process.cwd()): Promise<string | null> {
+  const { PHANTOM_PACKAGE_NAME } = await import('../core/fleet/supply.js');
+  const { realpath } = await import('node:fs/promises');
+  const seen = new Set<string>();
+  const found: string[] = [];
+  for (const dir of checkoutElsewhereCandidates(home, cwd)) {
+    try {
+      const pkg: unknown = JSON.parse(await readFile(join(dir, 'package.json'), 'utf8'));
+      if (pkg === null || typeof pkg !== 'object' || Array.isArray(pkg) ||
+          (pkg as Record<string, unknown>)['name'] !== PHANTOM_PACKAGE_NAME) continue;
+      // Case-variant parents ('code'/'Code') resolve the same directory on
+      // a case-insensitive filesystem — dedupe by realpath so one clone
+      // reports once, under its canonical spelling; a realpath failure
+      // keeps the candidate spelling rather than dropping the find.
+      let real = dir;
+      try { real = await realpath(dir); } catch { /* keep the candidate spelling */ }
+      if (seen.has(real)) continue;
+      seen.add(real);
+      found.push(real);
+    } catch { /* not a readable phantom checkout at this candidate — keep looking */ }
+  }
+  found.sort();
+  return found[0] ?? null;
+}
+
 /** status's phantom-checkout read: the same `phantomCheckoutRoot` ancestor
  *  walk `phm fleet supply --contributor` runs over the working directory for
  *  its checkout-local sources (ROADMAP.md, TODO comments), so the verdict
@@ -302,15 +377,24 @@ export async function checkoutDepsState(root: string): Promise<ContributorDepsVe
  *  is green still needs this verdict before the first mutating step. A
  *  present verdict also carries the checkout's dependency state: the clone
  *  is necessary but not sufficient — `npm ci` still has to run before the
- *  test suites, `npm run dev` or `npx tsx` resolve anything. A probe that
- *  cannot run degrades to null — the field's unknown state, never a guessed
- *  verdict; a deps read that fails degrades to the location verdict alone.
- *  Status-only: join and leave never run it. */
+ *  test suites, `npm run dev` or `npx tsx` resolve anything. An absent
+ *  verdict also carries the elsewhere probe's find when a conventional-
+ *  location clone exists: `cd` into it beats a second `git clone`. A probe
+ *  that cannot run degrades to null — the field's unknown state, never a
+ *  guessed verdict; a deps or elsewhere read that fails degrades to the
+ *  location verdict alone. Status-only: join and leave never run it. */
 async function readCheckout(): Promise<ContributorCheckout | null> {
   try {
     const { phantomCheckoutRoot } = await import('../core/fleet/supply.js');
     const root = await phantomCheckoutRoot(process.cwd());
-    if (root === null) return contributorCheckout(null);
+    if (root === null) {
+      // The elsewhere read is a hint layered on the absent verdict, never
+      // part of it: a probe failure (or a homedir() that cannot resolve)
+      // leaves the location verdict standing alone rather than sinking it.
+      let elsewhere: string | null = null;
+      try { elsewhere = await probeCheckoutElsewhere(homedir()); } catch { /* hint only */ }
+      return contributorCheckout(null, undefined, elsewhere ?? undefined);
+    }
     const deps = await checkoutDepsState(root).catch(() => undefined);
     return contributorCheckout(root, deps);
   } catch { return null; }
@@ -805,6 +889,10 @@ function checkoutLine(checkout: ContributorCheckout | null | undefined): string 
           ? ' The checkout\'s dependency state could not be verified — if `npm test` cannot resolve packages, run `npm ci`.'
           : '';
     return ` The working directory is inside a phantom checkout at ${checkout.root} — \`phm fleet supply --contributor\`'s checkout-local sources (ROADMAP.md, TODO comments) resolve from here.${deps}`;
+  }
+  const elsewhere = checkout.foundElsewhere;
+  if (typeof elsewhere === 'string' && elsewhere.length > 0) {
+    return ` No phantom checkout at or above the current directory, but one exists at ${elsewhere} — run commands from inside it (\`cd ${elsewhere}\`); supply's checkout-local sources and the fork pull-request path resolve only under it.`;
   }
   return ` No phantom checkout at or above the current directory — \`git clone ${CONTRIBUTOR_REPO_URL}.git\` and work from inside it; supply's checkout-local sources and the fork pull-request path need the clone.`;
 }
