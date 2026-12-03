@@ -421,6 +421,10 @@ exports[`MCP CLI JSON inventory > keeps the inventory fields and native classifi
       "safety": "read",
     },
     {
+      "name": "ashlr_agent_bus_wakes",
+      "safety": "read",
+    },
+    {
       "name": "phantom_fleet_apps_history",
       "safety": "read",
     },
@@ -3820,6 +3824,118 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
       "type": "object",
     },
     "name": "ashlr_agent_bus_show",
+  },
+  {
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "agent": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
+          "type": "string",
+        },
+        "before": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "bodyKind": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
+          "type": "string",
+        },
+        "channel": {
+          "description": "<description>",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,31}$",
+          "type": "string",
+        },
+        "contains": {
+          "description": "<description>",
+          "maxLength": 512,
+          "minLength": 1,
+          "type": "string",
+        },
+        "excludeFrom": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
+          "type": "string",
+        },
+        "from": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
+          "type": "string",
+        },
+        "id": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
+          "type": "string",
+        },
+        "inReplyTo": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
+          "type": "string",
+        },
+        "job": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
+          "type": "string",
+        },
+        "priority": {
+          "description": "<description>",
+          "enum": [
+            "P0",
+            "P1",
+            "P2",
+            "P3",
+          ],
+          "type": "string",
+        },
+        "referent": {
+          "description": "<description>",
+          "enum": [
+            "resolved",
+            "unresolved",
+          ],
+          "type": "string",
+        },
+        "result": {
+          "description": "<description>",
+          "enum": [
+            "reserved",
+            "admitted",
+            "complete",
+            "failed",
+          ],
+          "type": "string",
+        },
+        "since": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "thread": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
+          "type": "string",
+        },
+        "to": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
+          "type": "string",
+        },
+        "topic": {
+          "description": "<description>",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,31}$",
+          "type": "string",
+        },
+        "with": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
+          "type": "string",
+        },
+      },
+      "required": [],
+      "type": "object",
+    },
+    "name": "ashlr_agent_bus_wakes",
   },
   {
     "inputSchema": {

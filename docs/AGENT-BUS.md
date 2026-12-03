@@ -1219,14 +1219,16 @@ sender handle, channel and, for claimable work or a job citation, the
 same `held`/`job` evidence an inbox row carries; `unresolved` when the store
 was read and holds no live envelope with that id; `unknown` when the store
 cannot be read. Triage no longer costs one `agents bus show` per hint.
-`fleet_agent_wakes` (the isolated fleet MCP tool) serves the same read with
+`fleet_agent_wakes` (the isolated fleet MCP tool) and
+`ashlr_agent_bus_wakes` (the native `phm mcp` gateway tool) serve the
+same read off one shared implementation, with
 the same dimensions as arguments — `agent` optional (omitted, the
 fleet-wide `--all` read under `scope: 'fleet'`), `since`/`job`/`from`/
 `excludeFrom`/`to`/`with`/`channel`/`topic`/`priority`/`contains`/`thread`/`inReplyTo`/`bodyKind`/`result`/`referent`/`id` the same filters — under the identical
 `readAgentWakes`/`readAllWakes` validation, so an MCP-connected agent reads its wake
 hints, claim-holder citations and resolved referents — or the whole
 fleet's pending hints in one call — without shelling out
-to `phm`; it accepts no caller root or path and passes a refused or
+to `phm`; each accepts no caller root or path and passes a refused or
 unavailable page through untouched. `--frame <cli>` prints the page as the
 same bounded block the inbox and channel-read `--frame`s produce —
 identical markers, scrub and clip bound — with each hint's bracket naming
@@ -3665,6 +3667,45 @@ claims, acks, replies, posts or renews TTL. Routing labels are data, never
 authenticated identity, and an unreadable store, registry or hold table
 stays `unavailable`/`retryable` with `held`/`job` evidence null or unknown,
 never an invented empty inbox or proven-free work.
+
+`ashlr_agent_bus_wakes` (the native `phm mcp` gateway, read) is the
+wake-hint page the claim, digest, inbox, show and feed tools leave open:
+`ashlr_agent_bus_work`'s digest carries only a capped newest slice of the
+queue tail, so an MCP-connected agent previously had to shell out to
+`phm agents bus wakes` or reach for the isolated fleet server's
+`fleet_agent_wakes` to answer "which hints arrived since my last check",
+"which wake was about job X" or "whose hints keep landing". One call
+serves the same `readAgentWakes`/`readAllWakes` projections `phm agents
+bus wakes [--all]` and `fleet_agent_wakes` serve — every `bus.send` hint
+resolving the live message it refers to (summary, priority, sender
+handle, channel and, for claimable work or a job citation, the live
+`held`/`holder` plus `job` feed-state evidence) and every `wh-…`
+claim-holder hint re-deriving the terminal `work.status` receipt that
+woke the holder. `agent` is optional — a handle, `agent:<handle>`, stable
+`agt_` id or alias resolved through the server-owned registry under
+`scope: 'identity'`, an unresolvable printable ref keeping literal-`to`
+matching under `scope: 'label'`, and omitted selecting the fleet-wide
+`--all` read under `scope: 'fleet'` so a leader or comms pass sees every
+addressee's pending hints in one call. `since`/`before` bound queue time
+(`since` strictly after, `before` strictly before — one `(since, before)`
+window), and `job`, `from`, `excludeFrom`, `to`, `with`, `channel`,
+`topic`, `priority`, `contains`, `id`, `thread`, `inReplyTo`, `bodyKind`,
+`result` and `referent` apply the same rules the `agents bus wakes` flags
+and `fleet_agent_wakes` share — `with` meaningful only with `agent`, the
+fleet-wide read reporting an honest empty match. The page always reports
+`matched` (every hint the bounded queue tail accepted before its row
+cap), `truncated` and `skipped` (the verified damaged-row count), so a
+capped or partially damaged list is never passed off as the whole queue.
+Every filter validates before any store read — malformed values, unknown
+keys and caller roots, paths or cwds are refused — every store, registry,
+hold-table, wake-queue and feed root stays server-owned, the tool is
+read-class so KILL never gates it, and it never claims, acks, replies,
+posts or renews TTL. A hint is a routing hint to read the inbox — never a
+body, never authority; routing labels are data, never authenticated
+identity, and an unreadable store, registry, hold table or wake queue
+stays `unavailable`/`retryable`/`unknown-agent`/`invalid` with its own
+reason, `held`/`job`/referent resolution degrading to null or unknown —
+never an invented empty page or proven-free work passed off as fact.
 
 Example (replace `FAKE-TOKEN`):
 `curl -X POST -H "Authorization: Bearer FAKE-TOKEN" -H "Content-Type: application/json" http://localhost:8787/api/verse/agent-bus -d '{"id":"claim-0001","from":"dot-main","to":"leaders","priority":"P2","ttl":3600000,"body":{"kind":"work.claim","op":"acquire","claimKey":"path:ashlrai/phantom:docs/**","owner":"dot-main","leaseMs":600000}}'`
