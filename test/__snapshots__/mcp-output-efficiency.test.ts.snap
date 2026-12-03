@@ -405,6 +405,10 @@ exports[`MCP CLI JSON inventory > keeps the inventory fields and native classifi
       "safety": "read",
     },
     {
+      "name": "ashlr_agent_bus_work_write",
+      "safety": "append",
+    },
+    {
       "name": "phantom_fleet_apps_history",
       "safety": "read",
     },
@@ -3385,6 +3389,139 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
       "type": "object",
     },
     "name": "ashlr_agent_bus_work",
+  },
+  {
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "claimKeys": {
+          "description": "<description>",
+          "items": {
+            "type": "string",
+          },
+          "type": "array",
+        },
+        "detail": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "dispatch": {
+          "additionalProperties": false,
+          "description": "<description>",
+          "properties": {
+            "acceptance": {
+              "description": "<description>",
+              "type": "string",
+            },
+            "scope": {
+              "description": "<description>",
+              "type": "string",
+            },
+            "tier": {
+              "description": "<description>",
+              "enum": [
+                "fast",
+                "mid",
+                "work",
+                "frontier",
+              ],
+              "type": "string",
+            },
+          },
+          "required": [
+            "tier",
+            "scope",
+            "acceptance",
+          ],
+          "type": "object",
+        },
+        "from": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "id": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "job": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "op": {
+          "description": "<description>",
+          "enum": [
+            "post",
+            "status",
+          ],
+          "type": "string",
+        },
+        "priority": {
+          "description": "<description>",
+          "enum": [
+            "P0",
+            "P1",
+            "P2",
+            "P3",
+          ],
+          "type": "string",
+        },
+        "provider": {
+          "description": "<description>",
+          "enum": [
+            "grokbot",
+            "openai-dot",
+            "codex-cmp",
+            "codex-personal",
+            "devin",
+            "cursor-cloud",
+            "claude",
+            "glm",
+            "stacksync",
+            "local",
+          ],
+          "type": "string",
+        },
+        "repo": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "status": {
+          "description": "<description>",
+          "enum": [
+            "queued",
+            "running",
+            "idle",
+            "rescheduled",
+            "blocked",
+            "done",
+            "failed",
+            "terminated",
+          ],
+          "type": "string",
+        },
+        "title": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "to": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "ttlMs": {
+          "description": "<description>",
+          "type": "number",
+        },
+        "wake": {
+          "description": "<description>",
+          "type": "boolean",
+        },
+      },
+      "required": [
+        "op",
+      ],
+      "type": "object",
+    },
+    "name": "ashlr_agent_bus_work_write",
   },
   {
     "inputSchema": {
