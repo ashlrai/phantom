@@ -108,14 +108,21 @@ async function gatherSupplyCandidates(deps: SupplyWorkDeps): Promise<{ sources: 
   const candidates: SupplyCandidate[] = [];
   const checkout = await (deps.checkoutRoot ?? phantomCheckoutRoot)(process.cwd());
   const outside = () => Promise.reject<SupplyCandidate[]>(new Error('cwd is outside a phantom checkout'));
+  // The issues scan's completeness latch: GitHub flags a timed-out search
+  // with incomplete_results, and the report must say the returned rows are
+  // a lower bound on the matching set rather than proof of coverage. A
+  // stubbed reader never sets it — a stub defines the complete scan.
+  const issuesIncomplete = { value: false };
   const scans = await Promise.allSettled([
-    (deps.readIssues ?? readIssues)(),
+    (deps.readIssues ?? readIssues)({ incomplete: issuesIncomplete }),
     checkout === null ? outside() : (deps.readRoadmap ?? readRoadmap)(checkout),
     checkout === null ? outside() : (deps.readTodos ?? readTodos)(checkout),
   ]);
   for (const [i, name] of ['issues', 'roadmap', 'todos'].entries()) {
     const scan = scans[i]!;
-    sources[name] = scan.status === 'fulfilled' ? { status: 'ok', count: scan.value.length } : { status: 'unknown', count: null };
+    sources[name] = scan.status === 'fulfilled'
+      ? { status: 'ok', count: scan.value.length, ...(name === 'issues' && issuesIncomplete.value ? { partial: true as const } : {}) }
+      : { status: 'unknown', count: null };
     if (scan.status === 'fulfilled') candidates.push(...scan.value);
   }
   return { sources, candidates, checkout };
@@ -159,13 +166,18 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
     // request already closes is claimed work, so the report marks it in-flight
     // rather than letting the next contributor start a duplicate. A failed
     // scan degrades the same way every supply source does — sources.prs
-    // reports unknown and no item carries a mark it cannot prove.
+    // reports unknown and no item carries a mark it cannot prove. A scan
+    // GitHub flagged incomplete still returns real rows, so it reports ok
+    // with partial — the in-flight marks are a lower bound on the claims.
+    const prsIncomplete = { value: false };
     const [gathered, prRefs] = await Promise.all([
       gatherSupplyCandidates(deps),
-      (deps.readPrRefs ?? readOpenPrIssueRefs)().catch((): null => null),
+      (deps.readPrRefs ?? readOpenPrIssueRefs)({ incomplete: prsIncomplete }).catch((): null => null),
     ]);
     const { sources, candidates, checkout } = gathered;
-    sources.prs = prRefs === null ? { status: 'unknown', count: null } : { status: 'ok', count: prRefs.scanned };
+    sources.prs = prRefs === null
+      ? { status: 'unknown', count: null }
+      : { status: 'ok', count: prRefs.scanned, ...(prsIncomplete.value ? { partial: true as const } : {}) };
     // Dedupe and rank the whole candidate set once — items can never outnumber
     // candidates, so candidates.length is already an unbounded page — then take
     // the requested slice. `available` is the full pickable supply: without it a
@@ -314,7 +326,7 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
     // like the scan found only twenty items. The same numbers the JSON
     // report's requested/emitted/available/gap fields carry.
     console.log(`Requested ${limit}; found ${items.length} of ${ranked.length} available; gap ${limit - items.length}.`);
-    for (const [name, source] of Object.entries(sources)) console.log(`${name}: ${source.status === 'unknown' ? 'unknown' : source.count ?? 'available'}`);
+    for (const [name, source] of Object.entries(sources)) console.log(`${name}: ${source.status === 'unknown' ? 'unknown' : source.count ?? 'available'}${source.partial === true ? ' (partial)' : ''}`);
     // Each unknown source already carries its fix in the JSON entry; print
     // the same remediation here so a human reading the text report sees the
     // next step instead of a bare "unknown" that reads as empty.
@@ -322,6 +334,16 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
     if (fixLines.length > 0) {
       console.log('A source that reports unknown could not be read — it is not empty:');
       for (const line of fixLines) console.log(line);
+    }
+    // A partial tracker scan returned real rows but GitHub flagged the
+    // result set incomplete: every count, mark and exclusion derived from
+    // it is a lower bound on the matching set, so the reader knows which
+    // verdict to doubt — and that a retry can return the full set.
+    if (sources.prs?.partial === true) {
+      console.log('The open pull-request scan reported incomplete results — an issue may be claimed by a pull request it missed; check the issue and its comments before starting.');
+    }
+    if (sources.issues?.partial === true) {
+      console.log('The issue scan reported incomplete results — the item list and available count are a lower bound on open supply; a retry may return the full set.');
     }
     // The footer names the tracker and the flow doc's fetchable URL, not only
     // the repo-relative path: this command is the work-discovery surface a
@@ -343,9 +365,10 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
   const queuePath = join(deps.runsDir ?? defaultRunsDir(), 'queue', 'router-queue.md');
   // Three independent reads run together: the candidate scans, the open-PR
   // closing-reference scan and the queue file dedupe reads.
+  const prsIncomplete = { value: false };
   const [{ sources, candidates, checkout }, prRefs, queueSource] = await Promise.all([
     gatherSupplyCandidates(deps),
-    (deps.readPrRefs ?? readOpenPrIssueRefs)().catch((): null => null),
+    (deps.readPrRefs ?? readOpenPrIssueRefs)({ incomplete: prsIncomplete }).catch((): null => null),
     readSource(queuePath, ROUTER_QUEUE_MAX_BYTES, false),
   ]);
   // The PR scan is the in-flight half of supply, the same verdict the
@@ -353,8 +376,12 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
   // already closes is claimed work — somebody is doing it, fleet or
   // community — so a READY line for it would queue a duplicate. A failed
   // scan degrades like every supply source: sources.prs reports unknown
-  // and no candidate is excluded on a check that never ran.
-  sources.prs = prRefs === null ? { status: 'unknown', count: null } : { status: 'ok', count: prRefs.scanned };
+  // and no candidate is excluded on a check that never ran. A scan GitHub
+  // flagged incomplete still excludes on the claims it did find, but
+  // reports partial — the exclusion set is a lower bound on the claims.
+  sources.prs = prRefs === null
+    ? { status: 'unknown', count: null }
+    : { status: 'ok', count: prRefs.scanned, ...(prsIncomplete.value ? { partial: true as const } : {}) };
   // 'missing' is a positive read — the file is absent, so the queue holds no
   // proposals and the dedupe set is verifiably empty (a first run emits its
   // candidates). 'degraded' means the file exists but cannot be read within
@@ -400,7 +427,7 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
       console.log(`Skipped ${inFlightList.length} issue candidate${inFlightList.length === 1 ? '' : 's'} an open pull request already closes — claimed work, not open supply: ${shown}${inFlightList.length > 3 ? ` +${inFlightList.length - 3} more` : ''}.`);
     }
     console.log(`Requested ${n}; found ${lines.length}; gap ${n - lines.length}.`);
-    for (const [name, source] of Object.entries(sources)) console.log(`${name}: ${source.status === 'unknown' ? 'unknown' : source.count ?? 'available'}`);
+    for (const [name, source] of Object.entries(sources)) console.log(`${name}: ${source.status === 'unknown' ? 'unknown' : source.count ?? 'available'}${source.partial === true ? ' (partial)' : ''}`);
     // The same remediation block --contributor prints: every unknown source
     // already carries its fix in the JSON entry, and a human reading text
     // mode sees the next step instead of a bare "unknown" that reads empty.
@@ -408,6 +435,15 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
     if (fixLines.length > 0) {
       console.log('A source that reports unknown could not be read — it is not empty:');
       for (const line of fixLines) console.log(line);
+    }
+    // The same partial-scan caveats --contributor prints: GitHub flagged
+    // the result set incomplete, so counts, marks and in-flight exclusions
+    // are lower bounds — a suggested line can still duplicate claimed work.
+    if (sources.prs?.partial === true) {
+      console.log('The open pull-request scan reported incomplete results — in-flight exclusions may miss claims, so a suggested line can duplicate work somebody already claimed.');
+    }
+    if (sources.issues?.partial === true) {
+      console.log('The issue scan reported incomplete results — the candidate pool may be larger than reported; a retry may return the full set.');
     }
     console.log(`Suggestions only — nothing was written. Paste READY lines into ${queuePath} to queue them.`);
   }

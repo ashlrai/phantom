@@ -72,6 +72,12 @@ export type SupplySource = {
   /** Present only when status is 'unknown': what would let the scan read —
    *  a bare "unknown" leaves a fresh machine guessing broken-versus-empty. */
   fix?: string;
+  /** Present only when status is 'ok': the tracker flagged the scan's
+   *  results incomplete (GitHub's `incomplete_results`), so the count — and
+   *  every item, mark or exclusion derived from it — is a lower bound on the
+   *  matching set, never proof of coverage. The scan still returned real
+   *  rows; it just cannot vouch that it saw all of them. */
+  partial?: true;
 };
 
 /** The published package name that identifies a phantom checkout. */
@@ -534,6 +540,12 @@ export interface SupplyIssueScanDeps {
   fetchImpl?: typeof fetch;
   /** Runs `gh api <endpoint>` and resolves its stdout; rejects when gh is absent, signed out or the call fails. */
   ghApi?: (endpoint: string) => Promise<string>;
+  /** Optional out-latch the scans set when any search page reports GitHub's
+   *  `incomplete_results` flag — the caller learns the result set is partial
+   *  without the scans' return shapes changing. Pass a fresh `{ value: false }`
+   *  per scan; a stubbed reader that ignores deps simply never sets it, which
+   *  is honest — a stub defines the complete scan. */
+  incomplete?: { value: boolean };
 }
 
 /** The real gh path: one bounded `gh api` call whose stdout is the response body. */
@@ -563,12 +575,19 @@ export function probeGhPresence(run: typeof spawnSync = spawnSync, deps: Provide
   } catch { return 'unknown'; }
 }
 
-/** The search response wraps its page in `{ total_count, incomplete_results, items }`. */
-function issueItems(data: unknown): unknown[] {
+/** The search response wraps its page in `{ total_count, incomplete_results, items }`.
+ *  GitHub flags a timed-out or overloaded search with `incomplete_results: true`:
+ *  the items are real rows, but the matching set is larger than what came back —
+ *  so the page carries the flag beside the rows and the caller decides how to
+ *  report the partial coverage. A non-boolean flag is not a search response at
+ *  all — the same strictness fleet-truth's merge search applies. */
+function issuePage(data: unknown): { items: unknown[]; incomplete: boolean } {
   if (data === null || typeof data !== 'object' || Array.isArray(data)) throw new Error('Invalid issues response');
-  const items = (data as Record<string, unknown>)['items'];
-  if (!Array.isArray(items)) throw new Error('Invalid issues response');
-  return items;
+  const row = data as Record<string, unknown>;
+  const items = row['items'];
+  const incomplete = row['incomplete_results'];
+  if (!Array.isArray(items) || typeof incomplete !== 'boolean') throw new Error('Invalid issues response');
+  return { items, incomplete };
 }
 
 /**
@@ -577,8 +596,9 @@ function issueItems(data: unknown): unknown[] {
  * `anonymousDown` so later pages go straight to gh instead of spending a
  * doomed request each. gh failure propagates — there is no third transport.
  */
-async function searchPage(query: string, page: number, deps: SupplyIssueScanDeps, anonymousDown: { value: boolean }): Promise<unknown[]> {
+async function searchPage(query: string, page: number, deps: SupplyIssueScanDeps, anonymousDown: { value: boolean }): Promise<{ items: unknown[]; incomplete: boolean }> {
   const q = `${query}&per_page=100&page=${page}`;
+  let result: { items: unknown[]; incomplete: boolean } | null = null;
   if (!anonymousDown.value) {
     try {
       const fetchImpl = deps.fetchImpl ?? fetch;
@@ -587,20 +607,26 @@ async function searchPage(query: string, page: number, deps: SupplyIssueScanDeps
         signal: AbortSignal.timeout(10000),
       });
       if (!response.ok) throw new Error('GitHub issues unavailable');
-      return issueItems(await response.json());
+      result = issuePage(await response.json());
     } catch {
       anonymousDown.value = true;
     }
   }
-  const ghApi = deps.ghApi ?? ghApiDefault;
-  return issueItems(JSON.parse(await ghApi(`${ISSUES_ENDPOINT}?${q}`)));
+  if (result === null) {
+    const ghApi = deps.ghApi ?? ghApiDefault;
+    result = issuePage(JSON.parse(await ghApi(`${ISSUES_ENDPOINT}?${q}`)));
+  }
+  // The tracker's own completeness flag rides every page either transport
+  // served: one flagged page makes the whole scan's coverage a lower bound.
+  if (result.incomplete && deps.incomplete !== undefined) deps.incomplete.value = true;
+  return result;
 }
 
 export async function readIssues(deps: SupplyIssueScanDeps = {}): Promise<SupplyCandidate[]> {
   const results: SupplyCandidate[] = [];
   const anonymousDown = { value: false };
   for (let page = 1; page <= 10; page++) {
-    const data = await searchPage(ISSUES_QUERY, page, deps, anonymousDown);
+    const { items: data } = await searchPage(ISSUES_QUERY, page, deps, anonymousDown);
     for (const issue of data) {
       if (isSupplyIssue(issue)) {
         const labels = issueLabelNames(issue);
@@ -681,7 +707,7 @@ export async function readOpenPrIssueRefs(deps: SupplyIssueScanDeps = {}): Promi
   let scanned = 0;
   const anonymousDown = { value: false };
   for (let page = 1; page <= 10; page++) {
-    const data = await searchPage(PRS_QUERY, page, deps, anonymousDown);
+    const { items: data } = await searchPage(PRS_QUERY, page, deps, anonymousDown);
     for (const item of data) {
       const pr = prRefText(item);
       if (pr === null) continue;

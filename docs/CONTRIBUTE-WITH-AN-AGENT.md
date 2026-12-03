@@ -114,7 +114,10 @@ starting. A source that cannot be read reports `unknown` — never zero —
 with a `fix` naming what would let it read; for the GitHub scans that is
 `gh auth login`, naming an install of gh first when this machine has none
 (or a retry once an anonymous rate limit resets), and for the
-checkout-local scans it is running inside the clone.
+checkout-local scans it is running inside the clone. A source whose
+GitHub search the tracker flagged incomplete reports `partial` beside its
+`ok` count — the rows are real but the matching set may be larger, so
+counts and marks are lower bounds; a retry can return the full set.
 
 For a bug fix or a small docs change, go straight to a pull request. For a new
 feature or a larger change, open an issue first with the feature request or bug

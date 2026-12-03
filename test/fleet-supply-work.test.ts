@@ -493,6 +493,32 @@ describe('fleet supply work', () => {
     } finally { rmSync(root, { recursive: true, force: true }); }
   });
 
+  it('marks GitHub scans flagged incomplete as partial sources in lane mode', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+    try {
+      mkdirSync(join(root, 'queue'), { recursive: true });
+      writeFileSync(join(root, 'queue', 'router-queue.md'), '');
+      const { code, report } = await runSupply({
+        ...supplyDeps(root),
+        readIssues: async (scan?: { incomplete?: { value: boolean } }) => {
+          if (scan?.incomplete !== undefined) scan.incomplete.value = true;
+          return [];
+        },
+        readPrRefs: async (scan?: { incomplete?: { value: boolean } }) => {
+          if (scan?.incomplete !== undefined) scan.incomplete.value = true;
+          return { scanned: 2, refs: new Map<number, readonly number[]>() };
+        },
+      });
+      expect(code).toBe(0);
+      // GitHub's incomplete_results flag means the returned rows are real but
+      // the matching set is larger: the sources stay ok — the scans did read —
+      // and carry partial so counts and in-flight exclusions read as lower
+      // bounds, never proof of coverage.
+      expect(report.sources.issues).toEqual({ status: 'ok', count: 0, partial: true });
+      expect(report.sources.prs).toEqual({ status: 'ok', count: 2, partial: true });
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
   describe('readIssues gh fallback', () => {
     const starterIssue = (n: number) => ({ title: `Starter ${n}`, number: n, labels: [{ name: 'good first issue' }] });
     // The issue-search endpoint wraps each page in { total_count, items }.
@@ -632,6 +658,54 @@ describe('fleet supply work', () => {
       expect(JSON.stringify(issues)).not.toContain('someone');
       expect(JSON.stringify(issues)).not.toContain('legacy');
     });
+
+    it('sets the incomplete latch on a flagged page while still returning its rows', async () => {
+      const incomplete = { value: false };
+      const issues = await readIssues({
+        fetchImpl: (async () => jsonResponse({ total_count: 1, incomplete_results: true, items: [starterIssue(7)] })) as unknown as typeof fetch,
+        incomplete,
+      });
+      // GitHub's flag means the matching set is larger than what came back:
+      // the rows are real, the coverage is a lower bound — the latch carries
+      // that to the report while the scan still returns what it found.
+      expect(incomplete.value).toBe(true);
+      expect(issues).toHaveLength(1);
+    });
+
+    it('sets the latch on a gh-served flagged page and on any one flagged page of a multi-page scan', async () => {
+      const viaGh = { value: false };
+      await readIssues({
+        fetchImpl: failingFetch() as unknown as typeof fetch,
+        ghApi: async () => JSON.stringify({ total_count: 1, incomplete_results: true, items: [starterIssue(7)] }),
+        incomplete: viaGh,
+      });
+      expect(viaGh.value).toBe(true);
+      // The flag rides each page: a complete first page does not clear a
+      // flagged second one — one flagged page makes the whole scan partial.
+      const paged = { value: false };
+      const fetchImpl = vi.fn()
+        .mockResolvedValueOnce(jsonResponse(page(Array.from({ length: 100 }, (_, i) => starterIssue(i + 1)))))
+        .mockResolvedValueOnce(jsonResponse({ total_count: 101, incomplete_results: true, items: [starterIssue(500)] }));
+      const issues = await readIssues({ fetchImpl: fetchImpl as unknown as typeof fetch, incomplete: paged });
+      expect(paged.value).toBe(true);
+      expect(issues).toHaveLength(101);
+    });
+
+    it('leaves the latch unset on complete pages and rejects a non-boolean flag', async () => {
+      const incomplete = { value: false };
+      await readIssues({
+        fetchImpl: (async () => jsonResponse(page([starterIssue(3)]))) as unknown as typeof fetch,
+        incomplete,
+      });
+      expect(incomplete.value).toBe(false);
+      // The flag is part of the search envelope: a non-boolean value is not
+      // a search response — it must not silently read as "complete", the
+      // same strictness fleet-truth's merge search applies.
+      await expect(readIssues({
+        fetchImpl: failingFetch() as unknown as typeof fetch,
+        ghApi: async () => JSON.stringify({ total_count: 0, incomplete_results: 'yes', items: [] }),
+      })).rejects.toThrow('Invalid issues response');
+    });
   });
 
   describe('probeGhPresence', () => {
@@ -748,6 +822,19 @@ describe('fleet supply work', () => {
         fetchImpl: failingFetch() as unknown as typeof fetch,
         ghApi: async () => JSON.stringify(page(fullPage)),
       })).rejects.toThrow('exceeded its page limit');
+    });
+
+    it('sets the incomplete latch on a flagged page while still scanning its rows', async () => {
+      const incomplete = { value: false };
+      const { scanned, refs } = await readOpenPrIssueRefs({
+        fetchImpl: (async () => jsonResponse({ total_count: 1, incomplete_results: true, items: [pr(101, { body: 'Fixes #7' })] })) as unknown as typeof fetch,
+        incomplete,
+      });
+      // The flagged rows are real claims — the scan keeps them and the
+      // latch tells the report the claim set may be larger than scanned.
+      expect(incomplete.value).toBe(true);
+      expect(scanned).toBe(1);
+      expect(refs.get(7)).toEqual([101]);
     });
 
     it('supplyIssueNumber reads only the GitHub issue ref spelling', () => {
@@ -1506,6 +1593,40 @@ describe('fleet supply work', () => {
         const fixSection = text.slice(text.indexOf('could not be read — it is not empty:'));
         expect(fixSection).not.toContain('issues: the GitHub');
         expect(fixSection).not.toContain('timelines: the GitHub');
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
+    it('marks GitHub scans flagged incomplete as partial sources in JSON and text', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      try {
+        const deps = {
+          ...contributorDeps(root),
+          readIssues: async (scan?: { incomplete?: { value: boolean } }) => {
+            if (scan?.incomplete !== undefined) scan.incomplete.value = true;
+            return [issueCandidate(8585), issueCandidate(8582)];
+          },
+          readPrRefs: async (scan?: { incomplete?: { value: boolean } }) => {
+            if (scan?.incomplete !== undefined) scan.incomplete.value = true;
+            return { scanned: 3, refs: new Map<number, readonly number[]>() };
+          },
+        };
+        const { code, report } = await runContributor(['--contributor', '--json'], deps);
+        expect(code).toBe(0);
+        // The scans read real rows, so the sources stay ok — but GitHub
+        // flagged the result sets incomplete, so partial rides beside the
+        // counts: items, available and in-flight marks are lower bounds.
+        expect(report.sources.issues).toEqual({ status: 'ok', count: 2, partial: true });
+        expect(report.sources.prs).toEqual({ status: 'ok', count: 3, partial: true });
+        // Text mode marks the source lines and prints the caveat naming
+        // which verdict to doubt.
+        const out: string[] = [];
+        vi.spyOn(console, 'log').mockImplementation((s: string) => { out.push(s); });
+        expect(await cmdFleetSupplyWork(['--contributor'], deps)).toBe(0);
+        const text = out.join('\n');
+        expect(text).toContain('issues: 2 (partial)');
+        expect(text).toContain('prs: 3 (partial)');
+        expect(text).toContain('The issue scan reported incomplete results');
+        expect(text).toContain('The open pull-request scan reported incomplete results');
       } finally { rmSync(root, { recursive: true, force: true }); }
     });
 
