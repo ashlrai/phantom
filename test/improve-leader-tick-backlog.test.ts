@@ -49,6 +49,15 @@ function series(message: string, days: number, perDay: number): string[] {
 }
 
 describe('parseLeaderTickJournal', () => {
+  it('keeps valid rows around an invalid calendar date', () => {
+    const a = line(LOCK_BUSY, 3_600_000);
+    const b = line(HEARTBEAT, 7_200_000);
+    const expected = parseLeaderTickJournal([a, b].join('\n'));
+    const bad = '2026-13-01 12:00:00 UTC tick lock busy; exit';
+    const actual = parseLeaderTickJournal([a, bad, b].join('\n'));
+    expect(actual).toEqual({ ...expected, invalidRows: expected.invalidRows + 1 });
+  });
+
   it('keeps every on-contract message and resolves the stamp as UTC wall time', () => {
     const rows = [
       line(LOCK_BUSY, 3_600_000),

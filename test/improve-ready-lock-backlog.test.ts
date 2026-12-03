@@ -58,6 +58,15 @@ function waitSeries(who: string, days: number, perDay: number, seconds = 1.4): s
 }
 
 describe('foldReadyLockEvents', () => {
+  it('keeps valid rows around an invalid calendar date', () => {
+    const a = timeoutLine('dispatchd-read', 3_600_000);
+    const b = waitLine('market-claim', 7_200_000, 2.5);
+    const expected = foldReadyLockEvents([a, b].join('\n'), NOW_MS, READY_LOCK_WINDOW_HOURS);
+    const bad = '2026-13-01 12:00:00 READY_LOCK_TIMEOUT dispatchd-read waited 10s';
+    const actual = foldReadyLockEvents([a, bad, b].join('\n'), NOW_MS, READY_LOCK_WINDOW_HOURS);
+    expect(actual).toEqual({ ...expected, malformedLines: expected.malformedLines + 1 });
+  });
+
   it('keeps only in-window READY_LOCK_TIMEOUT and READY_LOCK_WAIT rows whose bodies validate', () => {
     const rows = [
       timeoutLine('dispatchd-read', 3_600_000),

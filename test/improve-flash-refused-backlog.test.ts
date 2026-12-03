@@ -49,6 +49,15 @@ function churnSeries(job: string, days: number, perDay: number, launches = 0, re
 }
 
 describe('foldFlashRefusedEvents', () => {
+  it('keeps valid rows around an invalid calendar date', () => {
+    const a = refusedLine('RQ-A', 3_600_000);
+    const b = refusedLine('RQ-B', 7_200_000);
+    const expected = foldFlashRefusedEvents([a, b].join('\n'), NOW_MS, FLASH_REFUSED_WINDOW_HOURS);
+    const bad = '2026-13-01 12:00:00 DEVIN_FLASH_REFUSED RQ-X size-not-sm';
+    const actual = foldFlashRefusedEvents([a, bad, b].join('\n'), NOW_MS, FLASH_REFUSED_WINDOW_HOURS);
+    expect(actual).toEqual({ ...expected, malformedLines: expected.malformedLines + 1 });
+  });
+
   it('keeps only in-window DEVIN_FLASH_REFUSED and LAUNCH rows whose bodies validate', () => {
     const rows = [
       refusedLine('RQ-CHURN-1', 3_600_000),

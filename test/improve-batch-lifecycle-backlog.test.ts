@@ -57,6 +57,15 @@ let bidSeq = 0;
 const bid = (): string => `RQ-BATCH-ASHLRAI-PHANTOM-CORE-${(bidSeq++).toString(16).padStart(8, '0')}`;
 
 describe('foldBatchLifecycleEvents', () => {
+  it('keeps valid rows around an invalid calendar date', () => {
+    const a = releasedLine(bid(), 3, 'launch held', 3_600_000);
+    const b = releasedLine(bid(), 3, 'launch held', 7_200_000);
+    const expected = foldBatchLifecycleEvents([a, b].join('\n'), NOW_MS, BATCH_LIFECYCLE_WINDOW_HOURS);
+    const bad = `2026-13-01 12:00:00 BATCH_RELEASED ${bid()} 3 tasks requeued (launch held)`;
+    const actual = foldBatchLifecycleEvents([a, bad, b].join('\n'), NOW_MS, BATCH_LIFECYCLE_WINDOW_HOURS);
+    expect(actual).toEqual({ ...expected, malformedLines: expected.malformedLines + 1 });
+  });
+
   it('keeps only in-window batch-lifecycle rows whose bodies validate', () => {
     const b = bid();
     const rows = [

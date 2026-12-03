@@ -222,9 +222,9 @@ const dayOfMs = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
  * apply to this journal.
  */
 function eventMs(date: string, clock: string): number {
-  if (!/^(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d$/.test(clock)
-    || new Date(`${date}T00:00:00Z`).toISOString().slice(0, 10) !== date) return NaN;
-  return Date.parse(`${date}T${clock}Z`);
+  if (!/^(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d$/.test(clock)) return NaN;
+  const ms = Date.parse(date + 'T' + clock + 'Z');
+  return Number.isFinite(ms) && new Date(ms).toISOString().slice(0, 10) === date ? ms : NaN;
 }
 
 // ---------------------------------------------------------------------------

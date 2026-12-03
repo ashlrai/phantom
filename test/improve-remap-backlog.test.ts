@@ -49,6 +49,15 @@ function churnSeries(job: string, days: number, perDay: number, launches = 0, re
 }
 
 describe('foldRemapEvents', () => {
+  it('keeps valid rows around an invalid calendar date', () => {
+    const a = remapLine('RQ-A', 3_600_000);
+    const b = remapLine('RQ-B', 7_200_000);
+    const expected = foldRemapEvents([a, b].join('\n'), NOW_MS, REMAP_WINDOW_HOURS);
+    const bad = '2026-13-01 12:00:00 REMAP RQ-X from=codex-personal to=claude reason=free_capacity';
+    const actual = foldRemapEvents([a, bad, b].join('\n'), NOW_MS, REMAP_WINDOW_HOURS);
+    expect(actual).toEqual({ ...expected, malformedLines: expected.malformedLines + 1 });
+  });
+
   it('keeps only in-window REMAP and LAUNCH rows whose bodies validate', () => {
     const rows = [
       remapLine('RQ-CHURN-1', 3_600_000),
