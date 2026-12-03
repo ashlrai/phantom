@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -87,18 +88,19 @@ describe('owner thread bus mirror', () => {
     options.busRoot = badBus;
     expect((await sendOwnerHello(options)).status).toBe('sent');
     expect((await sendOwnerHello(options)).status).toBe('duplicate');
-    expect(delivers.filter(call => call.includes('hello-'))).toEqual([
-      'telegram:hello-telegram-v1:telegram',
-      'email:hello-email-v1:email',
-      'imessage:hello-imessage-v1:imessage',
-      'slack:hello-slack-v1:slack',
-    ]);
+    // The hello key belongs to this destination, not just to its channel.
+    const hellos = (['telegram', 'email', 'imessage', 'slack'] as const).map(channel => {
+      const owner = options.settings.owners[channel];
+      const digest = createHash('sha256').update(JSON.stringify([channel, owner])).digest('hex');
+      return { channel, key: `hello-${channel}-v2-${digest.slice(0, 40)}` };
+    });
+    const expectedDeliveries = hellos.map(({ channel, key }) => `${channel}:${key}:${channel}`);
+    expect(delivers.filter(call => call.includes('hello-'))).toEqual(expectedDeliveries);
     options.busRoot = goodBus;
-    await sendOwnerHello(options);
+    expect((await sendOwnerHello(options)).status).toBe('duplicate');
+    expect(delivers.filter(call => call.includes('hello-'))).toEqual(expectedDeliveries);
     const ids = busIds(goodBus, now);
-    for (const channel of ['telegram', 'email', 'imessage', 'slack']) {
-      expect(ids).toContain(`ot-hello-${channel}-v1`);
-    }
+    for (const { key } of hellos) expect(ids).toContain(`ot-${key}`);
     expect(readOwnerCommsStatus(options).pendingMirrors).toBe(0);
   });
 
