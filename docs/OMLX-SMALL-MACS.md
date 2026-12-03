@@ -6,7 +6,10 @@ caps. Everything here is decided by recorded benchmarks and the memory math —
 not by model size marketing. The evidence lives in
 [`benchmarks/omlx-model-candidates.json`](../benchmarks/omlx-model-candidates.json)
 and is pinned byte-identical to the catalog the planner runs on by
-`test/omlx-lane-sizing.test.ts`.
+`test/omlx-lane-sizing.test.ts`. The planner advertises these caps only on
+Apple Silicon macOS (`darwin` on `arm64`); an Intel Mac (`darwin` on `x64`),
+ARM Linux or any other platform backs off `unsupported-platform` rather than
+claim capacity no `omlx serve` could provide.
 
 ## The pick, and why
 

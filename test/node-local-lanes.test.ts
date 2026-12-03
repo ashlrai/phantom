@@ -46,7 +46,7 @@ const refusedFetch = () => vi.fn(async () => {
 /** deps() stubs the oMLX endpoint probe refused by default so a join that
  * advertises lane caps never touches the real loopback port in a test; pass
  * `endpoint` in `over` for the up/unknown verdicts. */
-const deps = (over = {}) => ({ configPath, totalBytes: () => 16 * GiB, platform: 'darwin',
+const deps = (over = {}) => ({ configPath, totalBytes: () => 16 * GiB, platform: 'darwin', arch: 'arm64',
   endpoint: { fetch: refusedFetch() }, ...over });
 const providerBinaryProbe = (available: readonly ('codex' | 'claude')[] = []) => {
   const home = join(dir, 'provider-home');
@@ -100,10 +100,13 @@ describe('lane plan and caps probe', () => {
     expect(probeLocalModelCaps(deps({ totalBytes: () => 8 * GiB, headroom: headroom(60, 0, 4) }))).toEqual([]);
   });
 
-  it('advertises nothing without config, off macOS, or under memory pressure', () => {
+  it('advertises nothing without config, off Apple Silicon macOS, or under memory pressure', () => {
     expect(probeLocalModelCaps(deps({ headroom: headroom() }))).toEqual([]);
     writeFileSync(configPath, JSON.stringify(enable));
     expect(probeLocalModelCaps(deps({ headroom: headroom(), platform: 'linux' }))).toEqual([]);
+    // darwin on x64 is an Intel Mac — MLX cannot run there, so an enabled
+    // config still advertises nothing rather than caps no server could serve.
+    expect(probeLocalModelCaps(deps({ headroom: headroom(), arch: 'x64' }))).toEqual([]);
     expect(probeLocalModelCaps(deps({ headroom: headroom(60, 0, 4) }))).toEqual([]);
   });
 
@@ -117,7 +120,7 @@ describe('lane plan and caps probe', () => {
     expect(p.backoffReason).not.toContain('~/.ashlr');
     // With no injected path the reason keeps the documented ~/.ashlr spelling:
     // the worker home contracts to ~, matching a default install's display.
-    const d = localLanePlan({ totalBytes: () => 16 * GiB, platform: 'darwin', headroom: headroom() }).plan;
+    const d = localLanePlan({ totalBytes: () => 16 * GiB, platform: 'darwin', arch: 'arm64', headroom: headroom() }).plan;
     expect(d.backoff).toBe('disabled');
     expect(d.backoffReason).toContain('Enable with ~/.ashlr/local-lanes.json ');
   });
@@ -425,10 +428,11 @@ describe('localLaneInitHint names --init only when the file is absent', () => {
     try {
       expect(await cmdNode(['lanes'])).toBe(0);
       expect(capsLine()).toContain('held:');
-      // Absent config on a platform oMLX can run on → 'disabled' → --init writes
-      // the starter file, so the held line names it. Off macOS the platform
+      // Absent config on Apple Silicon → 'disabled' → --init writes
+      // the starter file, so the held line names it. Off Apple Silicon macOS
+      // (non-darwin, or darwin on x64 where MLX cannot run) the platform
       // backoff wins instead and --init could not help, so no pointer.
-      expect(capsLine().includes('phm node lanes --init')).toBe(process.platform === 'darwin');
+      expect(capsLine().includes('phm node lanes --init')).toBe(process.platform === 'darwin' && process.arch === 'arm64');
       // A present-but-disabled file keeps the hand-edit reason with no --init
       // on every platform (--init reports exists and never flips the choice).
       mkdirSync(join(dir, 'empty-home'), { recursive: true });

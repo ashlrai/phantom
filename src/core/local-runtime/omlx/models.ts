@@ -210,6 +210,10 @@ export interface OmlxLaneInput {
   catalog?: OmlxModelCatalog;
   /** oMLX only runs on Apple Silicon macOS; anything else never advertises. */
   platform?: string;
+  /** CPU architecture (process.arch). The MLX backend is arm64-only, so darwin
+   * on x64 — an Intel Mac, where `omlx serve` cannot run — backs off under the
+   * same 'unsupported-platform' verdict as a non-Mac platform. */
+  arch?: string;
 }
 export interface OmlxLaneRejection { id: string; reason: string }
 export interface OmlxLanePlan {
@@ -237,7 +241,7 @@ export function planOmlxLocalLanes(input: OmlxLaneInput): OmlxLanePlan {
     budgetBytes: 0, backoff: null, backoffReason: null, slots: 0, caps: [],
     model: null, rejected: [], suggestedCaps: '', ...partial,
   });
-  if ((input.platform ?? process.platform) !== 'darwin') {
+  if ((input.platform ?? process.platform) !== 'darwin' || (input.arch ?? process.arch) !== 'arm64') {
     return base({ backoff: 'unsupported-platform', backoffReason: 'oMLX lanes run on Apple Silicon macOS only' });
   }
   if (!Number.isSafeInteger(total) || total <= 0) return base({ backoff: 'telemetry-unavailable', backoffReason: 'Unknown physical RAM' });
