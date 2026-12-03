@@ -15,7 +15,7 @@ import {
   bindPrincipal, ensureForum, inviteHuman, postToForum, readForum, setBridge,
   type ForumDeps, type ForumWakeNotice,
 } from '../src/core/fleet/forum/service.js';
-import { pendingForumPosts } from '../src/core/fleet/forum/pending.js';
+import { pendingForumPosts, unansweredReviewRequests } from '../src/core/fleet/forum/pending.js';
 import { emptyState } from '../src/core/fleet/forum/store.js';
 import type { ForumPayload, ForumPost, ForumState } from '../src/core/fleet/forum/types.js';
 import { createChannelReceiver } from '../src/core/fleet/channel-envelope.js';
@@ -209,5 +209,68 @@ describe('pendingForumPosts', () => {
     ]));
     expect(cut.posts.map(p => p.id)).toEqual(['p1111111111111111', 'p3333333333333333']);
     expect(cut.skipped).toBe(8);
+  });
+});
+
+describe('unansweredReviewRequests', () => {
+  const AT = '2026-11-02T00:00:00.000Z';
+  const LATER = '2026-11-02T01:00:00.000Z';
+  const EARLIER = '2026-11-01T00:00:00.000Z';
+  const post = (id: string, payload: ForumPayload, over: Partial<ForumPost> = {}): ForumPost => ({
+    id, threadId: 't0123456789abcdef', channelId: 'reviews', parentId: null,
+    authorId: 'codex', authorKind: 'agent', kind: payload.kind, body: 'body',
+    payload, createdAt: AT, clientId: null, mentions: [], wakes: [], ...over,
+  });
+  const request = (id: string, reviewer: string, over: Partial<ForumPost> = {}): ForumPost =>
+    post(id, { kind: 'review-request', subject: `review ${id}`, reviewer }, over);
+  const state = (posts: ForumPost[]): ForumState => ({ ...emptyState(AT), posts });
+  const raw = (value: unknown): ForumPost => value as ForumPost;
+
+  it('keeps only requests no later reviewer post in the same thread settles', () => {
+    const cut = unansweredReviewRequests(state([
+      // Unanswered — nothing follows it in the thread.
+      request('p1111111111111111', 'claude'),
+      // Answered — a later claude post in the request's own thread.
+      request('p2222222222222222', 'claude', { threadId: 't2222222222222222' }),
+      post('p3333333333333333', { kind: 'note' }, { threadId: 't2222222222222222', authorId: 'claude', createdAt: LATER }),
+      // The requester's own later post never settles it — only the reviewer engages.
+      request('p4444444444444444', 'devin', { threadId: 't4444444444444444' }),
+      post('p5555555555555555', { kind: 'note' }, { threadId: 't4444444444444444', authorId: 'codex', createdAt: LATER }),
+      // A reviewer post in a different thread never settles.
+      request('p6666666666666666', 'devin', { threadId: 't6666666666666666' }),
+      post('p7777777777777777', { kind: 'note' }, { threadId: 't7777777777777777', authorId: 'devin', createdAt: LATER }),
+      // A reviewer post earlier than the request never settles it either.
+      request('p8888888888888888', 'claude', { threadId: 't8888888888888888', createdAt: LATER }),
+      post('p9999999999999999', { kind: 'note' }, { threadId: 't8888888888888888', authorId: 'claude', createdAt: EARLIER }),
+      // Non-request kinds are never this cut's rows.
+      post('paaaaaaaaaaaaaaaa', { kind: 'note' }),
+      post('pbbbbbbbbbbbbbbbb', { kind: 'commitment', owner: 'devin', deadline: 'd', summary: 's', status: 'open' }),
+    ]));
+    expect(cut.posts.map(p => p.id)).toEqual(['p1111111111111111', 'p4444444444444444', 'p6666666666666666', 'p8888888888888888']);
+    expect(cut.skipped).toBe(0);
+  });
+
+  it('counts unclassifiable review-requests as skipped without double-counting the pending cut', () => {
+    const rows = [
+      request('p1111111111111111', 'claude'),
+      // A reviewer no act command or wake could carry cannot name who owes the review.
+      raw({ ...request('p2222222222222222', 'claude'), payload: { kind: 'review-request', subject: 's', reviewer: '!!!' } }),
+      // An unreadable timestamp cannot order the request against replies.
+      raw({ ...request('p3333333333333333', 'claude'), createdAt: 'not a date' }),
+      // A channel outside the board's fixed set cannot classify the post.
+      raw({ ...request('p4444444444444444', 'claude'), channelId: 'nope' }),
+      // A malformed post cannot prove a reply — the earlier request stays pending.
+      request('p5555555555555555', 'devin', { threadId: 't5555555555555555' }),
+      raw({ ...post('p6666666666666666', { kind: 'note' }), threadId: 't5555555555555555', authorId: 'devin', createdAt: LATER, channelId: 'nope' }),
+      // An id no act command could carry is pendingForumPosts' skip, never this cut's.
+      raw({ ...request('p7777777777777777', 'claude'), id: 'has space' }),
+    ];
+    const cut = unansweredReviewRequests(state(rows));
+    const pending = pendingForumPosts(state(rows));
+    expect(cut.posts.map(p => p.id)).toEqual(['p1111111111111111', 'p5555555555555555']);
+    // Three review-request rows this cut cannot classify; the bad-id row
+    // belongs to the pending cut — one stored row, one skip across both.
+    expect(cut.skipped).toBe(3);
+    expect(pending.skipped).toBe(1);
   });
 });

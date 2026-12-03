@@ -94,7 +94,7 @@ const read = (extra: Partial<UnifiedInboxOptions> = {}): Promise<UnifiedInbox> =
   // file's temp dirs; pin a verified-absent read so the suite stays hermetic.
   // The source has its own describe block below — injected readers plus one
   // real-store read through ASHLR_FORUM_ROOT.
-  readForumPending: async () => ({ state: 'missing' as const, posts: [], skipped: 0 }),
+  readForumPending: async () => ({ state: 'missing' as const, posts: [], reviewRequests: [], skipped: 0 }),
   ...extra,
 });
 
@@ -7379,8 +7379,8 @@ describe('fleet forum pending work in the unified inbox', () => {
     forumPost(id, { kind: 'commitment', owner: 'devin', deadline: '2026-11-08', summary: `ship ${id}`, status, ...over });
   const proposal = (id: string, decision: 'open' | 'accepted' | 'declined' = 'open'): ForumPost =>
     forumPost(id, { kind: 'proposal', title: `proposal ${id}`, decision });
-  const seam = (posts: ForumPost[], skipped = 0, state: 'missing' | 'available' | 'unavailable' = 'available') =>
-    ({ readForumPending: async () => ({ state, posts, skipped }) });
+  const seam = (posts: ForumPost[], skipped = 0, state: 'missing' | 'available' | 'unavailable' = 'available', reviewRequests: ForumPost[] = []) =>
+    ({ readForumPending: async () => ({ state, posts, reviewRequests, skipped }) });
 
   it('reads the real forum store through the default seam', async () => {
     const forumDir = join(root, 'forum-root');
@@ -7396,15 +7396,24 @@ describe('fleet forum pending work in the unified inbox', () => {
         proposal('p6666666666666666', 'accepted'),
         forumPost('p7777777777777777', { kind: 'note' }),
         forumPost('p8888888888888888', { kind: 'blocker', blockedOn: 'waiting on CI' }),
+        // An unanswered review-request lists; a later claude post in the
+        // request's own thread settles the second one, and a devin reply
+        // in a different thread never settles the third.
+        forumPost('p9999999999999999', { kind: 'review-request', subject: 'review the bus cut', reviewer: 'claude' }),
+        forumPost('paaaaaaaaaaaaaaaa', { kind: 'review-request', subject: 'review the inbox', reviewer: 'claude' }, { threadId: 'tbbbbbbbbbbbbbbbb' }),
+        forumPost('pbbbbbbbbbbbbbbbb', { kind: 'note' }, { authorId: 'claude', threadId: 'tbbbbbbbbbbbbbbbb', createdAt: new Date(now - 30_000).toISOString() }),
+        forumPost('pcccccccccccccccc', { kind: 'review-request', subject: 'review the seam', reviewer: 'devin' }, { threadId: 'tffffffffffffffff' }),
+        forumPost('pdddddddddddddddd', { kind: 'note' }, { authorId: 'devin', threadId: 't0123456789abcdef', createdAt: new Date(now - 30_000).toISOString() }),
       );
       await writeState(forumDir, state);
       // `undefined` overrides the suite's verified-missing pin so the real
       // default reader resolves ASHLR_FORUM_ROOT like `phm forum` does.
       const inbox = await read({ readForumPending: undefined });
-      expect(inbox.sources.forum).toEqual({ state: 'healthy', pending: 3 });
+      expect(inbox.sources.forum).toEqual({ state: 'healthy', pending: 5 });
       const items = inbox.items.filter(i => i.source === 'forum');
       expect(items.map(i => i.id).sort()).toEqual([
         'forum:p1111111111111111', 'forum:p2222222222222222', 'forum:p5555555555555555',
+        'forum:p9999999999999999', 'forum:pcccccccccccccccc',
       ]);
       const open = items.find(i => i.id === 'forum:p1111111111111111')!;
       expect(open).toMatchObject({
@@ -7429,6 +7438,22 @@ describe('fleet forum pending work in the unified inbox', () => {
       });
       expect(prop.jobIds).toBeUndefined();
       expect(prop.channels).toBeUndefined();
+      const review = items.find(i => i.id === 'forum:p9999999999999999')!;
+      expect(review).toMatchObject({
+        kind: 'forum-review-request', severity: 'warn', blocking: false,
+        title: 'review the bus cut',
+        detail: 'review request · @claude · awaiting reply · goals',
+        since: new Date(now - 60_000).toISOString(), expiresAt: null,
+        act: [
+          'phm forum read --thread t0123456789abcdef',
+          'phm forum read --kind review-request',
+          'phm forum reply --author claude --channel goals --kind note --body "<review>" --thread t0123456789abcdef',
+        ],
+      });
+      expect(review.jobIds).toBeUndefined();
+      expect(review.channels).toBeUndefined();
+      // The answered request and the cross-thread reply never list.
+      expect(items.some(i => i.id === 'forum:paaaaaaaaaaaaaaaa')).toBe(false);
     } finally {
       delete process.env.ASHLR_FORUM_ROOT;
     }
@@ -7479,6 +7504,49 @@ describe('fleet forum pending work in the unified inbox', () => {
     // A forum channel id is a board section, not a bus channel — --channel never matches.
     const byChannel = await read({ ...seam(posts), filter: { channel: 'goals' } });
     expect(byChannel.items.filter(i => i.source === 'forum')).toHaveLength(0);
+  });
+
+  it('maps unanswered review-requests with deep links and the shared filters', async () => {
+    const request = forumPost('p9999999999999999', { kind: 'review-request', subject: 'review the bus cut', reviewer: 'claude' });
+    const inbox = await read(seam([commitment('p1111111111111111', 'open')], 0, 'available', [request]));
+    expect(inbox.sources.forum).toEqual({ state: 'healthy', pending: 2 });
+    const item = inbox.items.find(i => i.id === 'forum:p9999999999999999')!;
+    expect(item).toMatchObject({
+      kind: 'forum-review-request', severity: 'warn', blocking: false,
+      title: 'review the bus cut',
+      detail: 'review request · @claude · awaiting reply · goals',
+      since: new Date(now - 60_000).toISOString(), expiresAt: null,
+      act: [
+        'phm forum read --thread t0123456789abcdef',
+        'phm forum read --kind review-request',
+        'phm forum reply --author claude --channel goals --kind note --body "<review>" --thread t0123456789abcdef',
+      ],
+    });
+    expect(item.jobIds).toBeUndefined();
+    expect(item.channels).toBeUndefined();
+    // --kind and --source narrow to it; --job never matches — a
+    // review-request carries no job citation.
+    const byKind = await read({ ...seam([], 0, 'available', [request]), filter: { kind: 'forum-review-request' } });
+    expect(byKind.items.filter(i => i.source === 'forum').map(i => i.id)).toEqual(['forum:p9999999999999999']);
+    const bySource = await read({ ...seam([], 0, 'available', [request]), filter: { source: 'forum' } });
+    expect(bySource.items).toHaveLength(1);
+    const byJob = await read({ ...seam([], 0, 'available', [request]), filter: { job: 'JOB-1' } });
+    expect(byJob.items.filter(i => i.source === 'forum')).toHaveLength(0);
+    // --contains searches the scrubbed subject like every other item's text.
+    const byContains = await read({ ...seam([], 0, 'available', [request]), filter: { contains: 'bus cut' } });
+    expect(byContains.items.filter(i => i.source === 'forum').map(i => i.id)).toEqual(['forum:p9999999999999999']);
+    // A seam-injected post of another kind cannot crash the read — the
+    // item still lists under the review-request kind with unknown fields.
+    const wrong = forumPost('paaaaaaaaaaaaaaaa', { kind: 'note' });
+    const odd = await read(seam([], 0, 'available', [wrong]));
+    const oddItem = odd.items.find(i => i.source === 'forum')!;
+    expect(oddItem.kind).toBe('forum-review-request');
+    expect(oddItem.title).toContain('forum review request');
+    expect(oddItem.detail).toContain('@unknown');
+    // A thread id no act command could carry drops the thread-bound acts.
+    const badThread = forumPost('pbbbbbbbbbbbbbbbb', { kind: 'review-request', subject: 's', reviewer: 'claude' }, { threadId: 'bad thread id' });
+    const odd2 = await read(seam([], 0, 'available', [badThread]));
+    expect(odd2.items.find(i => i.source === 'forum')!.act).toEqual(['phm forum read --kind review-request']);
   });
 
   it('keeps malformed stored fields out of titles, details and act commands', async () => {
