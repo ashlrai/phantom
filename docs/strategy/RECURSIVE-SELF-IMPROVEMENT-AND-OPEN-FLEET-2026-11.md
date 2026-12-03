@@ -140,11 +140,14 @@ under `$ASHLR_HOME/improve/`; append idempotent transitions in a separate
 digest-chained experiment journal. Missing, corrupt or unknown-version
 evidence prevents activation, never authorizes it.
 
-Proposed CLI only (not installed today): `phm improve experiment plan --json`
-and `phm improve experiment status --json` are read-only;
-`phm improve experiment advance <id> --apply --json` is a guarded transition
-that revalidates receipts and respects Stop/Pause. The daemon uses the same
-guard, not shell wrappers around the CLI. Example private projection:
+Installed CLI: `phm improve experiment status|plan --json` are read-only
+projections; `phm improve experiment register <record.json>`,
+`phm improve experiment advance <id> --event <type>` and
+`phm improve experiment activate <id> --actor <identity>` are guarded writes
+that are dry runs unless `--apply` is passed — `advance` revalidates
+receipts and respects Stop/Pause (open-canary/expand freeze under the hold),
+and `activate` refuses outright while held. The daemon uses the same guard,
+not shell wrappers around the CLI. Example private projection:
 
 ```json
 {
