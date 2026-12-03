@@ -50,15 +50,18 @@
  *     dispatcher recorded it, else the finish-minus-launch stamp delta
  *     when both are parseable, else the ended row is skipped — a
  *     session.ended without an honest wall time is not emitted.
- *   - USAGE ONLY WITH THE HONEST SPLIT. A `usage` row is emitted per
- *     finish row only when BOTH `tokens_in` and `tokens_out` are
- *     recorded nonnegative counts — the Claude/Devin lanes' real
- *     input/output split. Codex lanes record only `tokens_total`, which
- *     cannot fill the schema's required pair, so they emit no usage row
- *     rather than fabricate one. `cachedTokens` is the recorded
- *     `tokens_cache_read` (cache-served input). Each usage row is one
- *     finish event's recorded usage; per-attempt attribution follows
- *     the ledger's own finish rows.
+ *   - USAGE CARRIES ONE RECORDED MEASURE. A `usage` row is emitted per
+ *     finish row when the ledger recorded an honest token measure: BOTH
+ *     `tokens_in` and `tokens_out` (the Claude/Devin lanes' real
+ *     input/output split, emitted as `inputTokens`/`outputTokens`), or —
+ *     when the split is absent — a recorded `tokens_total` (the Codex
+ *     lanes' only reading, emitted as `totalTokens` with no fabricated
+ *     split). A finish recording neither emits no usage row rather than
+ *     invent one, and a row never carries both measures: the split is
+ *     the finer evidence and wins when present. `cachedTokens` is the
+ *     recorded `tokens_cache_read` (cache-served input). Each usage row
+ *     is one finish event's recorded usage; per-attempt attribution
+ *     follows the ledger's own finish rows.
  *   - COSTUSD JOINS API-SPEND PER ATTEMPT. The jobs ledger records no
  *     dollar cost — `acus` are not dollars and `cost` is always null —
  *     so `usage.costUsd`, which the scoring rollup's valuePerUsd and
@@ -205,7 +208,10 @@ function finishOutcome(row: Record<string, unknown>): 'success' | 'failure' | 'a
 export type SessionLifecycleCandidate =
   | { kind: 'session.started'; sessionId: string; agent: string; model?: string; repo?: string; ts: string }
   | { kind: 'session.ended'; sessionId: string; agent: string; model?: string; repo?: string; ts: string; outcome: 'success' | 'failure' | 'abandoned'; wallMs: number }
-  | { kind: 'usage'; sessionId: string; agent: string; model?: string; repo?: string; ts: string; inputTokens: number; outputTokens: number; cachedTokens?: number; costUsd?: number };
+  // One recorded token measure per usage candidate: the honest split, or
+  // the total-only reading lanes like Codex record. Never both.
+  | { kind: 'usage'; sessionId: string; agent: string; model?: string; repo?: string; ts: string; inputTokens: number; outputTokens: number; totalTokens?: never; cachedTokens?: number; costUsd?: number }
+  | { kind: 'usage'; sessionId: string; agent: string; model?: string; repo?: string; ts: string; totalTokens: number; inputTokens?: never; outputTokens?: never; cachedTokens?: number; costUsd?: number };
 
 interface PendingCandidate { seq: number; candidate: SessionLifecycleCandidate }
 
@@ -306,8 +312,8 @@ export function foldJobsLedgerSessionLifecycle(
     }
     const inputTokens = tokenCount(row, 'tokens_in');
     const outputTokens = tokenCount(row, 'tokens_out');
+    const cached = tokenCount(row, 'tokens_cache_read');
     if (inputTokens !== null && outputTokens !== null) {
-      const cached = tokenCount(row, 'tokens_cache_read');
       pending.push({
         seq: seq++,
         candidate: {
@@ -315,6 +321,19 @@ export function foldJobsLedgerSessionLifecycle(
           ...(cached !== null ? { cachedTokens: cached } : {}),
         },
       });
+    } else {
+      // No honest split: the recorded total is the only measure — emit it
+      // as totalTokens rather than nothing (or a fabricated split).
+      const totalTokens = tokenCount(row, 'tokens_total');
+      if (totalTokens !== null) {
+        pending.push({
+          seq: seq++,
+          candidate: {
+            ...base, kind: 'usage', totalTokens,
+            ...(cached !== null ? { cachedTokens: cached } : {}),
+          },
+        });
+      }
     }
   }
   pending.sort((a, b) => a.seq - b.seq);
@@ -323,7 +342,7 @@ export function foldJobsLedgerSessionLifecycle(
 
 /**
  * Join api-spend call costs onto usage candidates as `costUsd`, one
- * attempt window per usage row. A job's usage rows are its token-split
+ * attempt window per usage row. A job's usage rows are its token-measured
  * finishes in ledger order; each row's window is
  * (previous usage finish, this finish] so every dated call lands in
  * exactly one window — the per-attempt split is what makes the join
@@ -518,12 +537,18 @@ export async function syncSessionLifecycleTelemetry(
         ? { ...attribution, kind: 'session.started' }
         : candidate.kind === 'session.ended'
           ? { ...attribution, kind: 'session.ended', outcome: candidate.outcome, wallMs: candidate.wallMs }
-          : {
-            ...attribution, kind: 'usage',
-            inputTokens: candidate.inputTokens, outputTokens: candidate.outputTokens,
-            ...(candidate.cachedTokens !== undefined ? { cachedTokens: candidate.cachedTokens } : {}),
-            ...(candidate.costUsd !== undefined ? { costUsd: candidate.costUsd } : {}),
-          };
+          : candidate.totalTokens !== undefined
+            ? {
+              ...attribution, kind: 'usage', totalTokens: candidate.totalTokens,
+              ...(candidate.cachedTokens !== undefined ? { cachedTokens: candidate.cachedTokens } : {}),
+              ...(candidate.costUsd !== undefined ? { costUsd: candidate.costUsd } : {}),
+            }
+            : {
+              ...attribution, kind: 'usage',
+              inputTokens: candidate.inputTokens, outputTokens: candidate.outputTokens,
+              ...(candidate.cachedTokens !== undefined ? { cachedTokens: candidate.cachedTokens } : {}),
+              ...(candidate.costUsd !== undefined ? { costUsd: candidate.costUsd } : {}),
+            };
       try {
         recordEvent(input);
         seen.add(key);

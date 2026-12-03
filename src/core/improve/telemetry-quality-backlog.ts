@@ -132,7 +132,7 @@ const object = (v: unknown): v is Record<string, unknown> => !!v && typeof v ===
 const attribution = ['sessionId', 'agent', 'model', 'resource', 'strategy', 'process', 'taskType', 'repo', 'owner'];
 const fields: Record<string, string[]> = {
   'session.started': [], 'session.ended': ['outcome', 'wallMs'],
-  usage: ['inputTokens', 'outputTokens', 'cachedTokens', 'costUsd', 'wallMs'],
+  usage: ['inputTokens', 'outputTokens', 'totalTokens', 'cachedTokens', 'costUsd', 'wallMs'],
   'tool.called': ['tool', 'ok', 'ms'],
   decision: ['choice', 'options', 'confidence', 'ms', 'attempts'],
   'pr.opened': ['pr'], 'pr.merged': ['pr'], 'pr.reverted': ['pr'],
@@ -152,10 +152,10 @@ function validTelemetryInput(v: Record<string, unknown>): boolean {
   if (attribution.some((k) => v[k] !== undefined && !text(v[k]))) return false;
   if (v['owner'] !== undefined && v['owner'] !== 'personal' && v['owner'] !== 'company' && !/^client:[a-z0-9._-]+$/i.test(String(v['owner']))) return false;
   if (v['ts'] !== undefined && (!text(v['ts']) || !/^\d{4}-\d{2}-\d{2}T/.test(v['ts'] as string) || !Number.isFinite(Date.parse(v['ts'] as string)))) return false;
-  for (const k of ['inputTokens', 'outputTokens', 'cachedTokens', 'costUsd', 'wallMs', 'ms']) {
+  for (const k of ['inputTokens', 'outputTokens', 'totalTokens', 'cachedTokens', 'costUsd', 'wallMs', 'ms']) {
     if (v[k] !== undefined && !nonnegative(v[k])) return false;
   }
-  if (kind === 'usage' && (!nonnegative(v['inputTokens']) || !nonnegative(v['outputTokens']))) return false;
+  if (kind === 'usage' && !((nonnegative(v['inputTokens']) && nonnegative(v['outputTokens'])) || nonnegative(v['totalTokens']))) return false;
   if (kind === 'session.ended' && (!['success', 'failure', 'abandoned'].includes(String(v['outcome'])) || !nonnegative(v['wallMs']))) return false;
   if (kind === 'tool.called' && (!text(v['tool']) || typeof v['ok'] !== 'boolean')) return false;
   if (kind === 'decision' && (!text(v['choice']) || ![v['options'], v['confidence'], v['ms'], v['attempts']].every(nonnegative) || (v['confidence'] as number) > 1)) return false;

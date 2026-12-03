@@ -27,6 +27,17 @@ describe('metrics scoring evidence', () => {
     expect(before.totals).toEqual(after.totals);
   });
 
+  it('counts each usage row\'s recorded measure: the split when complete, else totalTokens', () => {
+    const totalOnly: TelemetryEvent = { ...base, id: 'usage-total', kind: 'usage', totalTokens: 8_000, wallMs: 500 };
+    const both: TelemetryEvent = { ...base, id: 'usage-both', kind: 'usage', inputTokens: 100, outputTokens: 50, totalTokens: 999 };
+    const partial: TelemetryEvent = { ...base, id: 'usage-partial', kind: 'usage', totalTokens: 40, inputTokens: 7 };
+    const r = rollup([totalOnly, both, partial]);
+    // The split row counts 150 and ignores its redundant totalTokens; the
+    // partial split beside a total still counts the total — never both.
+    expect(r.totals.tokens).toBe(8_190);
+    expect(r.byDay[0]!.tokens).toBe(8_190);
+  });
+
   it('applies late ratings and reverts without creating phantom task attempts', () => {
     const rated: TelemetryEvent = { ...base, id: 'rated', sessionId: 'grader', agent: 'judge', kind: 'pr.rated', pr, rater: 'llm-judge', rating: 1 };
     const reverted: TelemetryEvent = { ...base, id: 'reverted', sessionId: 'observer', kind: 'pr.reverted', pr };

@@ -166,6 +166,26 @@ describe('foldSessionOutcomeEvents', () => {
     expect(fold.usageAmbiguous).toBe(1);
   });
 
+  it('tallies total-only usage rows separately from the recorded split', () => {
+    const rows = [
+      ended('sess-a', 'failure', 1, { agent: 'devin' }),
+      ev('usage', 1, { sessionId: 'sess-a', agent: 'devin', totalTokens: 5000, costUsd: 0.2 }),
+      ended('sess-b', 'failure', 1, { agent: 'devin' }),
+      usage('sess-b', 1, { agent: 'devin', inputTokens: 10, outputTokens: 5 }),
+      ...endsFor('devin', 10, 6, [1, 2]),
+    ];
+    const fold = foldSessionOutcomeEvents(parse(rows), { nowMs: NOW_MS });
+    expect(fold.cells).toHaveLength(1);
+    const u = fold.cells[0]!.adverseUsage;
+    expect(u.sessions).toBe(2);
+    expect(u.splitRows).toBe(1);
+    expect(u.inputTokens).toBe(10);
+    expect(u.outputTokens).toBe(5);
+    expect(u.totalRows).toBe(1);
+    expect(u.totalTokens).toBe(5000);
+    expect(u.costUsd).toBeCloseTo(0.2);
+  });
+
   it('counts usage on successful sessions toward coverage but not the adverse tally', () => {
     const rows = [
       ended('sess-ok', 'success', 1, { agent: 'devin' }),
@@ -216,6 +236,16 @@ describe('sessionOutcomeBacklogItems', () => {
     expect(item.prompt).toContain('0.4 USD');
     expect(item.prompt).toContain('no-change');
     expect(item.prompt).toContain('autoDiscover');
+  });
+
+  it('quotes total-only usage rows as recorded totals, never a zero split', async () => {
+    const rows = endsFor('devin', 12, 8, [1, 2, 3]);
+    rows.push(ev('usage', 1, { sessionId: 'sess-devin-0', agent: 'devin', totalTokens: 5000 }));
+    writeJournal(rows);
+    const items = await sessionOutcomeBacklogItems({ repo: REPO, now: NOW });
+    expect(items).toHaveLength(1);
+    expect(items[0]!.prompt).toContain('5000 total tokens across 1 row(s)');
+    expect(items[0]!.prompt).not.toContain('0 input + 0 output tokens');
   });
 
   it('emits nothing below the recurring bars, for healthy agents, or on an empty journal', async () => {

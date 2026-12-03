@@ -180,6 +180,11 @@ export interface SessionUsageJoin {
   sessions: number;
   inputTokens: number;
   outputTokens: number;
+  /** Joined rows carrying the complete input/output split. */
+  splitRows: number;
+  /** Sum of recorded totalTokens over joined rows carrying one — total-only rows have no split to sum. */
+  totalTokens: number;
+  totalRows: number;
   /** Cached-token sum over the joined rows that recorded one. */
   cachedTokens: number;
   cachedRows: number;
@@ -189,13 +194,20 @@ export interface SessionUsageJoin {
 }
 
 function emptyUsageJoin(): SessionUsageJoin {
-  return { sessions: 0, inputTokens: 0, outputTokens: 0, cachedTokens: 0, cachedRows: 0, costUsd: 0, costRows: 0 };
+  return { sessions: 0, inputTokens: 0, outputTokens: 0, splitRows: 0, totalTokens: 0, totalRows: 0, cachedTokens: 0, cachedRows: 0, costUsd: 0, costRows: 0 };
 }
 
 function mergeUsage(join: SessionUsageJoin, e: UsageEvent): void {
   join.sessions += 1;
-  join.inputTokens += e.inputTokens;
-  join.outputTokens += e.outputTokens;
+  // Each recorded measure tallies on its own: the complete split sums into
+  // input/output, totalTokens sums separately — a partial split beside a
+  // total is fragmentary evidence, not a measure.
+  if (e.inputTokens !== undefined && e.outputTokens !== undefined) {
+    join.inputTokens += e.inputTokens;
+    join.outputTokens += e.outputTokens;
+    join.splitRows += 1;
+  }
+  if (e.totalTokens !== undefined) { join.totalTokens += e.totalTokens; join.totalRows += 1; }
   if (e.cachedTokens !== undefined) { join.cachedTokens += e.cachedTokens; join.cachedRows += 1; }
   if (e.costUsd !== undefined) { join.costUsd += e.costUsd; join.costRows += 1; }
 }
@@ -391,7 +403,11 @@ function usageText(cell: SessionOutcomeCell): string {
       ? ' No ended session in this cell paired with a usage row — token and cost coverage for these sessions is unknown, not zero.'
       : ` ${cell.endedWithUsage} ended session(s) paired with usage rows, but none of the non-success sessions did — spend-on-outcome for the failures is unknown, not zero.`;
   }
-  const parts = [`${u.sessions} of the ${cell.failure + cell.abandoned} non-success session(s) also recorded usage: ${u.inputTokens} input + ${u.outputTokens} output tokens`];
+  const measures: string[] = [];
+  if (u.splitRows > 0) measures.push(`${u.inputTokens} input + ${u.outputTokens} output tokens across ${u.splitRows} row(s)`);
+  if (u.totalRows > 0) measures.push(`${u.totalTokens} total tokens across ${u.totalRows} row(s)`);
+  const parts = [`${u.sessions} of the ${cell.failure + cell.abandoned} non-success session(s) also recorded usage` +
+    (measures.length > 0 ? `: ${measures.join('; ')}` : '')];
   if (u.cachedRows > 0) parts.push(`plus ${u.cachedTokens} cached tokens across ${u.cachedRows} row(s)`);
   if (u.costRows > 0) parts.push(`and ${round(u.costUsd)} USD across ${u.costRows} priced row(s)`);
   else parts.push('with no priced costUsd recorded — spend in dollars is unknown, not zero');
