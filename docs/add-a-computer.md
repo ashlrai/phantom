@@ -433,7 +433,12 @@ names the `git config --global user.name`/`user.email` fix in text),
 `npm` (the package-manager verdict every post-clone step needs — `npm
 ci`, `npm run dev`, `npx tsx`, the test suites — `runtime` proves the
 Node.js floor but a Node install without npm still passes it, so
-`missing` names the install fix in text), `ghAuth` (the
+`missing` names the install fix in text), `npmRegistry` (the configured
+registry's route verdict — whether `npm ping` completes against the
+endpoint `.npmrc`/`npm_config_registry` resolve, the route `npm ci`,
+`npm install -g` and `npx` fetch through — `ok`, `unreachable` or
+`unknown`; `unreachable` names the network, proxy,
+SSL-inspection and registry-override fix in text), `ghAuth` (the
 GitHub CLI verdict — `ok`, `missing`, `unknown` or `absent`, the join's
 sign-in states plus "no gh binary installed", each naming its fix in
 text), `ghFork` (whether the gh-signed-in account already holds the fork

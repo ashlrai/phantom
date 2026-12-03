@@ -172,6 +172,10 @@ describe('node contributor verbs while the broker is absent', () => {
     // verdict degrades to 'unknown' — the check could not complete, never a
     // fabricated sign-in state.
     expect(out).toHaveProperty('ghAuth', 'unknown');
+    // The same mocks leave spawnSync itself unresolved, so the default
+    // npm-registry probe cannot run `npm ping` — 'unknown', never a
+    // fabricated route verdict or a spawned process.
+    expect(out).toHaveProperty('npmRegistry', 'unknown');
     // providerSignIn rides every status answer too; under the fs/process
     // mocks the provider probe cannot resolve a binary, so each provider
     // reads 'absent' — or 'unknown' when the probe module itself cannot

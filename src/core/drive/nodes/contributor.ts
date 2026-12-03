@@ -483,6 +483,34 @@ export function contributorCheckout(root: string | null, deps?: ContributorDepsV
  *  rather than claiming a verdict about a tree that is not there. */
 export type ContributorGitRepoVerdict = 'ok' | 'unsafe' | 'no-repo' | 'blocked' | 'unknown';
 
+/** status's npm-registry verdict — whether the machine's configured npm
+ *  registry answers `npm ping`, the route `npm ci`, `npm install -g` and
+ *  every `npx`/`npm exec` fetch share. Every other status probe is local —
+ *  binary presence, config reads, file stats — and the one network read
+ *  that does exist, ghFork's `gh api` pair, runs only on a working gh
+ *  sign-in and hits api.github.com, a host a contributor can do without:
+ *  `npm ci` is the documented flow's first step that talks to the npm
+ *  registry, and a machine behind a captive portal, a DNS failure, a
+ *  proxy that refuses the registry or an SSL-inspection middlebox passes
+ *  every tool check and still dies there —
+ *  or at `npm install -g @ashlr/phantom`, the install path a contributor
+ *  with no clone takes first. 'ok' means `npm ping` completed against the
+ *  registry npm's own config resolves — project and user `.npmrc`,
+ *  `npm_config_registry` and friends apply exactly as `npm ci`'s would, so
+ *  a registry mirror reads the same verdict the install would get;
+ *  'unreachable' means npm ran the ping to a completed network- or
+ *  TLS-class failure — the errno codes (ENOTFOUND, ECONNREFUSED,
+ *  ETIMEDOUT, the certificate-verification family) `npm ci` fails on
+ *  identically; 'unknown' means the check could not complete a verdict —
+ *  no npm binary resolved, a spawn failure or killed/timed-out probe, an
+ *  HTTP-status answer (the registry or a middlebox responded, so the
+ *  route is unproven either way — a 404 on `/-/ping` says nothing about
+ *  whether packument and tarball fetches work), or an unparseable reply —
+ *  never a verdict either way. The registry URL itself never leaves the
+ *  probe: only the verdict is reported, so an internal mirror's hostname
+ *  stays off the report. */
+export type ContributorNpmRegistryVerdict = 'ok' | 'unreachable' | 'unknown';
+
 /** The free-space floor every contribution path shares: the same 20 GB
  *  bound the node pool's capacity admission holds jobs under
  *  (drive/nodes/capacity.ts's `disk-pressure` check and nodes-doctor's
@@ -563,6 +591,11 @@ export interface ContributorReadiness {
    *  resolved a present root, so an absent field means "no checkout to
    *  check", never a verdict. */
   gitRepo?: ContributorGitRepoVerdict;
+  /** The npm-registry route verdict — reported on every status, gated on
+   *  nothing: the `npm ci`/`npm install -g` prerequisite the local probes
+   *  cannot see, since a machine that reaches GitHub can still be refused
+   *  by the registry's own route. */
+  npmRegistry?: ContributorNpmRegistryVerdict;
   disk?: ContributorDisk;
   phm?: ContributorPhm;
 }
@@ -573,16 +606,18 @@ export interface ContributorReadiness {
  *  own check found; this names which one to act on FIRST, in the order the
  *  documented fork pull-request path actually hits them: a runtime below the
  *  floor dead-ends every command, git is the clone's first step, npm is the
- *  post-clone install, the checkout is the tree the whole flow runs in, git's
- *  access to that tree is what `git remote add` and `git switch` need, its
- *  deps are what `npm test`/`npm run dev` need, git identity is what the first
+ *  post-clone install's binary half, the checkout is the tree the whole flow
+ *  runs in, git's access to that tree is what `git remote add` and
+ *  `git switch` need, the registry route is the same install step's network
+ *  half — `npm ci` cannot fetch a single tarball without it — its deps are
+ *  what `npm test`/`npm run dev` need, git identity is what the first
  *  commit needs, gh sign-in and the fork are what push and `gh pr create`
  *  need, disk is the room `npm ci` and clones consume, and phm drift is the
  *  freshness check that catches a stale CLI last. Only a positive 'missing',
- *  'absent', 'low' or 'behind' verdict blocks — 'unknown' and unreported
- *  fields never do, because a check that could not run is not a defect to
- *  fix. Pure: verdicts in, one fix string or null out; the caller decides how
- *  to print it. */
+ *  'absent', 'low' or 'unreachable' verdict blocks — 'unknown' and
+ *  unreported fields never do, because a check that could not run is not a
+ *  defect to fix. Pure: verdicts in, one fix string or null out; the caller
+ *  decides how to print it. */
 export function contributorNextStep(v: ContributorReadiness): string | null {
   if (v.runtime !== undefined && !v.runtime.supported) {
     return 'Upgrade Node.js to a supported release — this build needs the package.json engines floor before any clone, install or test runs.';
@@ -608,6 +643,12 @@ export function contributorNextStep(v: ContributorReadiness): string | null {
   }
   if (gitRepoRoot !== null && v.gitRepo === 'blocked') {
     return `Run \`git -C ${gitRepoRoot} status\` inside the checkout to see why git refuses it — a completed refusal blocks branch, commit and push until it is resolved.`;
+  }
+  // The registry route gates the same `npm ci` the deps verdict prescribes:
+  // naming "run npm ci" while the registry is unreachable would send the
+  // contributor into a fetch failure, so the route fix leads.
+  if (v.npmRegistry === 'unreachable') {
+    return 'Restore the route to the npm registry — `npm ci`, `npm install -g` and `npx` fail the same way the status read did; check the network, proxy, SSL-inspection settings and any registry override (`.npmrc`, `npm_config_registry`), then re-run status.';
   }
   if (v.checkout?.present === true && v.checkout.deps === 'missing') {
     return 'Run `npm ci` inside the checkout — dependencies are not installed, so `npm test`, `npm run dev` and `npx tsx` cannot resolve packages yet.';
