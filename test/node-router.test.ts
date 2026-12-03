@@ -542,8 +542,13 @@ describe('phm node CLI', () => {
     expect(joined.registry).toBe('local');
     // The --json reply carries the walkthrough pointer text mode prints below:
     // an agent driving the documented --json join is exactly the audience
-    // add-a-computer.md addresses, so the guide must not be prose-only.
+    // add-a-computer.md addresses, so the guide must not be prose-only — and
+    // `guideUrl` carries the path's fetchable URL, since a scripted join can
+    // run on a machine with no clone where the repo-relative path cannot
+    // resolve (the same guide/guideUrl pairing fleet.supply-contributor.v1
+    // uses).
     expect(joined.guide).toBe('docs/add-a-computer.md');
+    expect(joined.guideUrl).toBe('https://github.com/ashlrai/phantom/blob/master/docs/add-a-computer.md');
     // The boundary line's only shared-work pointer is the SSH pool —
     // computers the operator controls. An outside machine asking about shared
     // public work gets the planned contributor fleet named with its honest

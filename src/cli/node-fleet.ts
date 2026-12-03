@@ -10,7 +10,7 @@ import { validId, type NodeAuth, type NodesState } from '../core/drive/nodes/sta
 import type { GhAuthVerdict } from '../core/drive/nodes/auth-probe.js';
 import { NODE_RUNTIME_MIN, nodeRuntimeSupported } from '../core/util/node-runtime.js';
 import { isVersionCap, type SelfUpdatePlan } from '../core/drive/nodes/phm-version.js';
-import { CONTRIBUTOR_WORK_COMMAND } from '../core/drive/nodes/contributor.js';
+import { CONTRIBUTOR_REPO_URL, CONTRIBUTOR_WORK_COMMAND } from '../core/drive/nodes/contributor.js';
 import type { LocalLaneJoinReport, LocalLaneProbeDeps } from '../core/drive/nodes/local-model-caps.js';
 import type { OmlxLanePlan } from '../core/local-runtime/omlx/models.js';
 import { parseNodeWatchFlags, type NodeWatchFlags } from './node-watch.js';
@@ -1396,8 +1396,14 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
       // `registry` but no pointer to it, so an agent driving the documented
       // --json join — the audience add-a-computer.md addresses — never learned
       // the walkthrough exists. `guide` carries the same doc path text mode
-      // prints, like the dot-handoff summary's guide field.
-      out['guide'] = 'docs/add-a-computer.md';
+      // prints, like the dot-handoff summary's guide field; `guideUrl` is that
+      // path's fetchable URL on the public repo — the same guide/guideUrl
+      // pairing fleet.supply-contributor.v1 carries — because a scripted join
+      // can run on a machine with no clone (`npm install -g` creates none),
+      // where the repo-relative path alone cannot be resolved.
+      const guidePath = 'docs/add-a-computer.md';
+      out['guide'] = guidePath;
+      out['guideUrl'] = `${CONTRIBUTOR_REPO_URL}/blob/master/${guidePath}`;
       // The boundary line's only shared-work pointer is the SSH pool —
       // computers the operator controls. An outside machine asking "can my
       // node take shared public work?" dead-ends there: the honest answer is
