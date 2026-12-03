@@ -568,8 +568,13 @@ inside a phantom clone — `{present, root}` naming the resolved checkout,
 `node_modules` marker, `missing` when no `node_modules` exists (the `npm
 ci` fix text names), `unknown` when none can be proven — since the clone
 is necessary but not sufficient before `npm test` or `npm run dev` run;
-absent names the `git clone` fix). The plan's JSON output also includes
-`workDiscovery`.
+absent names the `git clone` fix) and `disk` (free space on the home
+filesystem — `{freeBytes, verdict}` where `verdict` is `ok` at or above
+the 20 GB floor the node pool holds jobs under, `low` below it and
+`unknown` when the measurement could not run; every other probe can pass
+on a nearly-full disk that still dead-ends at `npm ci` or a clone, so
+`low` names the free-space fix in text). The plan's JSON output also
+includes `workDiscovery`.
 Every verb's `--json` answer carries `plan` (the command that prints this
 plan) and `workDiscovery` (`phm fleet supply --contributor
 --json`, the read-only command that lists the pickable starter work), so a
