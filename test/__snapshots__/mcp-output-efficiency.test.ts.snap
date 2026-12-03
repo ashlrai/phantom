@@ -385,6 +385,10 @@ exports[`MCP CLI JSON inventory > keeps the inventory fields and native classifi
       "safety": "append",
     },
     {
+      "name": "ashlr_comms_inbox",
+      "safety": "read",
+    },
+    {
       "name": "ashlr_forum",
       "safety": "read",
     },
@@ -2909,6 +2913,65 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
       "type": "object",
     },
     "name": "ashlr_comms_agent_run",
+  },
+  {
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "before": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "blocking": {
+          "description": "<description>",
+          "type": "boolean",
+        },
+        "channel": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "contains": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "id": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "job": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "kind": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "limit": {
+          "description": "<description>",
+          "maximum": 200,
+          "minimum": 1,
+          "type": "integer",
+        },
+        "priority": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "severity": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "since": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "source": {
+          "description": "<description>",
+          "type": "string",
+        },
+      },
+      "type": "object",
+    },
+    "name": "ashlr_comms_inbox",
   },
   {
     "inputSchema": {
