@@ -1017,6 +1017,36 @@ describe('fleet supply work', () => {
       } finally { rmSync(root, { recursive: true, force: true }); }
     });
 
+    it('counts distinct issues that share a title as separate available supply', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      try {
+        // Two open issues filed under one title are two tracker rows — the
+        // report must list and count both, or `available` underreports the
+        // pickable supply a contributor scans for. Each still gets its own
+        // claim and landed-work marks.
+        const { code, report } = await runContributor(['--contributor', '--json'], {
+          ...contributorDeps(root),
+          readIssues: async () => [
+            issueCandidate(7001, 'Document the fleet supply report'),
+            issueCandidate(7002, 'Document the fleet supply report'),
+          ],
+          readPrRefs: async () => ({ scanned: 1, refs: new Map<number, readonly number[]>([[7002, [12010]]]) }),
+          readMergedRefs: async (issue: number) => issue === 7001 ? { refs: [11990], truncated: false } : { refs: [], truncated: false },
+        });
+        expect(code).toBe(0);
+        // The checkout-local candidates carry distinct titles, so the whole
+        // scan is four items — two of them same-title issues.
+        expect(report.available).toBe(4);
+        expect(report.emitted).toBe(4);
+        const issueItems = report.items.filter(i => i.kind === 'issue');
+        expect(issueItems.map(i => i.ref)).toEqual(['GitHub issue #7001', 'GitHub issue #7002']);
+        // The marks stay per-issue: only #7002 is claimed by an open PR and
+        // only #7001 carries a merged reference.
+        expect(report.inFlight).toEqual([{ issue: 7002, prs: [12010] }]);
+        expect(report.mergedRefs).toEqual([{ issue: 7001, prs: [11990] }]);
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
     it('prints refs, titles and issue URLs in text mode and writes nothing', async () => {
       const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
       try {
@@ -1677,6 +1707,37 @@ describe('fleet supply work', () => {
         kind: 'todo', ref: 'src/dirty.ts:9', title: 'Bad title',
         url: 'https://github.com/ashlrai/phantom/blob/master/src/dirty.ts#L9',
       });
+    });
+
+    it('supplyContributorItems keeps distinct issues that share a title while checkout-local repeats still collapse', () => {
+      // Two open issues can carry the same title — duplicate filings,
+      // template submissions — and they are still two tracker rows with
+      // their own labels, activity and claim marks. Title-deduping them
+      // would hide real supply and undercount `available`, so issue items
+      // dedupe on the issue number instead. Checkout-local items keep the
+      // one-item-per-title rule: a ROADMAP line or TODO comment describing
+      // the same work as an emitted item collapses into it.
+      const items = supplyContributorItems([
+        { title: 'Fix the flaky probe', source: 'GitHub issue #5' },
+        { title: 'Fix the flaky probe', source: 'GitHub issue #9', labels: ['good first issue'] },
+        // The same title under a checkout-local source is the same work the
+        // issue already lists — it collapses into the issue item.
+        { title: 'Fix the flaky probe', source: 'ROADMAP.md:7' },
+        // A repeated tracker row is the only true issue duplicate: same
+        // number, even under a different title spelling, emits once.
+        { title: 'Flaky probe, revisited', source: 'GitHub issue #5' },
+        { title: 'Distinct work', source: 'src/core/y.ts:3' },
+      ], 10);
+      // The labelled issue promotes to the starter tier; scan order holds
+      // inside each group, so #5 still precedes the checkout-local item.
+      expect(items.map(i => i.ref)).toEqual([
+        'GitHub issue #9', 'GitHub issue #5', 'src/core/y.ts:3',
+      ]);
+      // The second same-title issue keeps its own tracker metadata — the
+      // items are distinct rows, not a merged entry.
+      expect(items[0]).toMatchObject({ kind: 'issue', ref: 'GitHub issue #9', labels: ['good first issue'] });
+      expect(items[1]).toMatchObject({ kind: 'issue', ref: 'GitHub issue #5' });
+      expect(items[1]).not.toHaveProperty('labels');
     });
 
     it('supplyContributorItems links checkout-local refs only when they parse as repo paths', () => {

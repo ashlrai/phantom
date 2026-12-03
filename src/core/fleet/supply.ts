@@ -428,9 +428,21 @@ function checkoutItemUrl(ref: string): string | undefined {
 }
 
 /**
- * The contributor view of the supply candidates: the same one-item-per-title
- * dedupe planSupply applies, minus the queue — an outside contributor has no
- * lane to hint and picks work on the tracker, so items name their source
+ * The contributor view of the supply candidates, deduped for a human picking
+ * work on the tracker rather than a lane queueing READY lines. The two
+ * candidate kinds carry different identities, so they dedupe differently:
+ * an issue item's identity is its tracker row — `GitHub issue #N` — and the
+ * issue scan can never emit the same row twice, so issue items dedupe by
+ * number. Two open issues that share a title are two distinct tracker
+ * entities, each with its own labels, activity triple and claim marks;
+ * collapsing them on title would hide real supply from the page and make
+ * `available` undercount it. A checkout-local item's only identity is its
+ * title — a ROADMAP line and a TODO comment can describe the same task —
+ * so local items keep planSupply's one-item-per-title rule, checked
+ * against every title already emitted: a local item matching an issue's
+ * title still collapses into the issue, which carries the richer tracker
+ * metadata. There is no queue to hint and no lane to name — an outside
+ * contributor picks work on the tracker, so items name their source
  * instead of emitting READY lines. Issue refs carry the issue's URL and the
  * producing scan's guidance verbatim — the "Fixes #N" closing instruction a
  * merged pull request needs, the same clause READY lines append — so the
@@ -453,16 +465,24 @@ function checkoutItemUrl(ref: string): string | undefined {
  * reading as absent supply.
  */
 export function supplyContributorItems(candidates: SupplyCandidate[], n: number): SupplyContributorItem[] {
-  const seen = new Set<string>();
+  const seenTitles = new Set<string>();
+  const seenIssues = new Set<number>();
   const items: SupplyContributorItem[] = [];
   for (const candidate of candidates) {
     const title = clean(candidate.title);
     if (!title) continue;
-    const hash = titleHash(title);
-    if (seen.has(hash)) continue;
-    seen.add(hash);
     const ref = clean(candidate.source);
     const issue = ISSUE_REF.exec(ref);
+    const issueNumber = issue === null ? null : Number(issue[1]);
+    const hash = titleHash(title);
+    // Issue items dedupe on their tracker number — the scan never emits the
+    // same row twice, so only a hand-built list can repeat one — while
+    // checkout-local items dedupe on title against every emitted item, so a
+    // ROADMAP line or TODO comment matching an issue's (or another local
+    // item's) title still collapses into the work already listed.
+    if (issueNumber === null ? seenTitles.has(hash) : seenIssues.has(issueNumber)) continue;
+    seenTitles.add(hash);
+    if (issueNumber !== null) seenIssues.add(issueNumber);
     const guidance = candidate.guidance ? clean(candidate.guidance) : '';
     // Every emitted item names a fetchable location on the report's named
     // repo: issue items link the tracker's issue page, checkout-local items
