@@ -1821,7 +1821,9 @@ or body closes one of the listed issues (`Fixes #N`, `Closes #N`,
 `Resolves #N` — the same closing keywords GitHub itself honors, in either
 reference spelling), so an item somebody already has a PR for reads as
 claimed work instead of untouched supply. `sources.prs` reports that scan's
-health — `ok` with the number of open PRs read, `unknown` when the tracker
+health — `ok` with the number of open PRs read (`partial: true` beside the
+count when GitHub flagged the search's `incomplete_results`, so the marks
+are a lower bound on the claims), `unknown` when the tracker
 could not be read, in which case `inFlight` stays empty rather than guessing
 nothing is in flight. The `assigned` item flag is the claim signal neither
 PR scan can see before a PR exists: an issue the tracker itself has assigned
@@ -1856,6 +1858,16 @@ name the file and split on where the run happened: outside a phantom
 checkout they never ran, so the fix is to run inside the clone; inside one
 a failed read is a file problem. Text mode prints the same fixes under
 the source list, so a bare `unknown` never reads as an empty source.
+A `sources` entry that reports `ok` can still carry `partial: true`: the
+two GitHub search scans (`issues`, `prs`) pass through the tracker's own
+`incomplete_results` flag — set when a query timed out or the search
+backend could not cover the matching set — while `timelines` reads the
+core API and never carries it. The returned rows are real — the scan did
+read — but the matching set is larger than what came back, so the count
+and every item, mark or in-flight exclusion derived from it are a lower
+bound, never proof of coverage. Text mode prints `(partial)` on the
+source line and a caveat naming which verdict to doubt; a retry can
+return the full set.
 Text mode prints one `ref — title` line per item with
 the item's URL, labels, activity dates and guidance beneath it and an
 `in flight:` line naming the
