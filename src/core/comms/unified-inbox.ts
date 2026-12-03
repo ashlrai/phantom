@@ -1035,6 +1035,7 @@ import { createBusMailbox, type BusMailboxPendingMessage } from '../fleet/bus-ma
 import { readBusBoardPending, type BusBoardPendingRead } from '../fleet/bus-board.js';
 import { busBoardDeliveryText } from '../fleet/bus-delivery.js';
 import { BUS_PROTOCOL_KEY, isClaimableWork, type BusPriority } from '../fleet/bus-envelope.js';
+import { groupAddressTopicOf } from '../fleet/bus-group.js';
 import { busReplyCitations, handoffAnswerScope, isWorkerHandoffBody, workerHandoffAnswered, type BusReplyCitation, type HandoffAnswerScope } from '../fleet/handoff-body.js';
 import { agentChannelNameSchema, readAgentRegistry, resolveAgent } from '../agents/bus-identity.js';
 import { inspectBusWorkClaims, type BusWorkClaimsInspection } from '../fleet/bus-work-claims.js';
@@ -1202,6 +1203,12 @@ export interface UnifiedInboxItem extends AttentionItem {
   /** Sorted bus channel names from the recipient addresses this item projects.
    * Owner-thread channels and unproven addresses are not bus channel citations. */
   readonly channels?: readonly string[];
+  /** Sorted bus topic names from the `group:<room>:<topic>` recipient addresses
+   * this item projects — the same `groupAddressTopicOf` verdict every bus
+   * `--topic` read applies, so a topic citation exists exactly where that
+   * filter could match. Owner-thread channels and unproven addresses are not
+   * bus topic citations. */
+  readonly topics?: readonly string[];
   /** Deep-link commands that act on this item, most direct first. */
   readonly act: readonly string[];
 }
@@ -1282,7 +1289,17 @@ export interface UnifiedInboxFilter {
    * stay out of the match; source/kind labels have their own dimensions.
    * Callers bound the raw value to UNIFIED_INBOX_CONTAINS_MAX. */
   contains?: string;
+  /** Keep only items with a recorded bus group recipient in this channel —
+   * the same channel-name grammar every bus read's `--channel` applies. An
+   * item no group address names never matches: unknown stays out of the
+   * match rather than being guessed in. */
   channel?: string;
+  /** Keep only items with a recorded bus `group:<room>:<topic>` recipient
+   * under this topic — the same `groupAddressTopicOf` verdict and
+   * channel-name grammar every bus read's `--topic` applies, narrower than
+   * `channel`'s room prefix. An item no well-formed group address names
+   * never matches. */
+  topic?: string;
 }
 
 export interface UnifiedInbox {
@@ -1679,6 +1696,22 @@ const busAddressChannels = (address: string | undefined): string[] => {
 const channelsField = (names: Iterable<string>): { channels?: readonly string[] } => {
   const sorted = [...new Set(names)].sort();
   return sorted.length === 0 ? {} : { channels: sorted };
+};
+/**
+ * The topic component of one recorded recipient address under the same
+ * `groupAddressTopicOf` verdict every bus `--topic` read applies: a
+ * well-formed `group:<room>:<topic>` label cites its topic, and a bare
+ * `group:<room>`, a deeper label, an agent address or a malformed room or
+ * topic cites nothing — so a `topic` filter can never match an address the
+ * bus reads would not match either.
+ */
+const busAddressTopics = (address: string | undefined): string[] => {
+  const topic = address === undefined ? null : groupAddressTopicOf(address);
+  return topic === null ? [] : [topic];
+};
+const topicsField = (names: Iterable<string>): { topics?: readonly string[] } => {
+  const sorted = [...new Set(names)].sort();
+  return sorted.length === 0 ? {} : { topics: sorted };
 };
 
 function needsYouItems(read: NonNullable<UnifiedInboxOptions['readNeeds']>, runsDir: string | undefined): { report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] } {
@@ -2331,6 +2364,7 @@ function busFeedJobItems(options: UnifiedInboxOptions, now: number,
         expiresAt: post ? iso(post.expiresAt) : null,
         jobIds: [job.id],
         ...channelsField(busAddressChannels(job.to)),
+        ...topicsField(busAddressTopics(job.to)),
         act: [
           ...(report === undefined ? [] : [`phm agents bus show ${report.id}`]),
           `phm agents bus work feed --job ${job.id} --claims`,
@@ -2377,6 +2411,7 @@ function busFeedJobItems(options: UnifiedInboxOptions, now: number,
           expiresAt: post ? iso(post.expiresAt) : null,
           jobIds: [job.id],
           ...channelsField(busAddressChannels(job.to)),
+          ...topicsField(busAddressTopics(job.to)),
           act: [
             ...(jobResult === undefined ? [] : [`phm agents bus show ${jobResult.id}`]),
             ...(report === undefined ? [] : [`phm agents bus show ${report.id}`]),
@@ -2406,6 +2441,7 @@ function busFeedJobItems(options: UnifiedInboxOptions, now: number,
         expiresAt: post ? iso(post.expiresAt) : null,
         jobIds: [job.id],
         ...channelsField(busAddressChannels(job.to)),
+        ...topicsField(busAddressTopics(job.to)),
         act: [`phm agents bus show ${job.postId}`, `phm agents bus work feed --job ${job.id} --claims`],
       });
       continue;
@@ -2434,6 +2470,7 @@ function busFeedJobItems(options: UnifiedInboxOptions, now: number,
       expiresAt: post ? iso(post.expiresAt) : null,
       jobIds: [job.id],
       ...channelsField(busAddressChannels(job.to)),
+      ...topicsField(busAddressTopics(job.to)),
       act: [
         `phm agents bus claim acquire --key ${claimKey} --owner <label> --lease-ms ${SUGGESTED_LEASE_MS}`,
         'phm agents bus work feed --claims',
@@ -2619,6 +2656,7 @@ function busItems(options: UnifiedInboxOptions): { report: UnifiedInboxSourceRep
         expiresAt: iso(now + envelope.ttl),
         // Match the recorded original recipient, not the dead-letter sink.
         ...channelsField(busAddressChannels(facts?.to ?? undefined)),
+        ...topicsField(busAddressTopics(facts?.to ?? undefined)),
         act: [
           `phm agents bus show ${envelope.id}`,
           'phm agents bus dead-letters',
@@ -2667,6 +2705,7 @@ function busItems(options: UnifiedInboxOptions): { report: UnifiedInboxSourceRep
         expiresAt: iso(now + envelope.ttl),
         ...jobIdsField(busBodyJobIds(envelope.body)),
         ...channelsField(busAddressChannels(envelope.to)),
+        ...topicsField(busAddressTopics(envelope.to)),
         act: [
           ...(threadId !== null && FORUM_ACT_ID.test(threadId) ? [`phm forum read --thread ${threadId}`] : []),
           `phm agents bus show ${envelope.id}`,
@@ -2695,6 +2734,7 @@ function busItems(options: UnifiedInboxOptions): { report: UnifiedInboxSourceRep
           expiresAt: iso(now + envelope.ttl),
           ...jobIdsField(busBodyJobIds(envelope.body)),
           ...channelsField(busAddressChannels(envelope.to)),
+          ...topicsField(busAddressTopics(envelope.to)),
           act: [
             `phm fleet handoff-receive --id ${envelope.id} --to ${envelope.to} --snapshot <abs-json> -- <program> [args...]`,
             `phm agents bus show ${envelope.id}`,
@@ -2721,6 +2761,7 @@ function busItems(options: UnifiedInboxOptions): { report: UnifiedInboxSourceRep
       expiresAt: iso(now + envelope.ttl),
       ...jobIdsField(busBodyJobIds(body)),
       ...channelsField(busAddressChannels(envelope.to)),
+      ...topicsField(busAddressTopics(envelope.to)),
       act: [`phm fleet bus-claim acquire --id ${envelope.id} --owner <label> --lease-ms ${SUGGESTED_LEASE_MS}`],
     });
   }
@@ -2812,6 +2853,7 @@ function mailboxItems(read: NonNullable<UnifiedInboxOptions['readMailbox']>, opt
       expiresAt: isoOrNull(message.acceptedAt + envelope.ttl),
       ...jobIdsField(busBodyJobIds(envelope.body)),
       ...channelsField(busAddressChannels(envelope.to)),
+      ...topicsField(busAddressTopics(envelope.to)),
       act: [`phm bus inbox --to ${envelope.to}`, `phm bus ack ${envelope.id} --to ${envelope.to}`],
     };
   });
@@ -2978,6 +3020,7 @@ function workBoardItems(read: NonNullable<UnifiedInboxOptions['readWorkBoard']>,
       since: item.receivedAt,
       expiresAt: null,
       ...channelsField(busAddressChannels(item.to)),
+      ...topicsField(busAddressTopics(item.to)),
       act: [`phm fleet work-board --state ${item.state}`, `phm fleet work-trace --id ${item.id}`],
     });
   }
@@ -3036,6 +3079,7 @@ function conversationItems(read: NonNullable<UnifiedInboxOptions['readConversati
     const title = oneLine(thread.subject, TITLE_MAX) || `agent thread ${thread.id}`;
     const count = `${thread.messageCount} message${thread.messageCount === 1 ? '' : 's'}`;
     const channels = thread.messages.flatMap(message => busAddressChannels(message.to));
+    const topics = thread.messages.flatMap(message => busAddressTopics(message.to));
     if (thread.state === 'waiting' && thread.waiting !== null) {
       items.push({
         id: `conversations:${thread.id}`,
@@ -3051,6 +3095,7 @@ function conversationItems(read: NonNullable<UnifiedInboxOptions['readConversati
         expiresAt: null,
         ...jobIdsField(thread.jobs),
         ...channelsField(channels),
+        ...topicsField(topics),
         act,
       });
     } else if (thread.state === 'blocked') {
@@ -3068,6 +3113,7 @@ function conversationItems(read: NonNullable<UnifiedInboxOptions['readConversati
         expiresAt: null,
         ...jobIdsField(thread.jobs),
         ...channelsField(channels),
+        ...topicsField(topics),
         act,
       });
     }
@@ -3151,6 +3197,7 @@ function wakeItems(read: NonNullable<UnifiedInboxOptions['readWakes']>,
       expiresAt: null,
       ...jobIdsField(jobIds),
       ...channelsField(group.rows.flatMap(wake => busAddressChannels(wake.to))),
+      ...topicsField(group.rows.flatMap(wake => busAddressTopics(wake.to))),
       act: [`phm agents bus wakes ${group.label}`, 'phm agents bus wakes --all'],
     };
   });
@@ -3557,6 +3604,7 @@ function peerInboxItems(read: NonNullable<UnifiedInboxOptions['readPeerInbox']>,
         expiresAt,
         ...jobIdsField(busBodyJobIds(message.body)),
         ...channelsField(busAddressChannels(message.to)),
+        ...topicsField(busAddressTopics(message.to)),
         act: [
           `phm agentnet peers read --id ${message.id}`,
           `phm agents bus show ${message.id}`,
@@ -6095,7 +6143,8 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
       requested.blocking !== undefined || requested.id !== undefined ||
       requested.job !== undefined ||
       requested.since !== undefined || requested.before !== undefined ||
-      requested.contains !== undefined || requested.channel !== undefined)
+      requested.contains !== undefined || requested.channel !== undefined ||
+      requested.topic !== undefined)
     ? requested : undefined;
   // --contains is a case-insensitive substring over the item's scrubbed
   // title/detail — the text the row actually shows, so a match is always
@@ -6122,6 +6171,11 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
     // an item with no provable job relation stays out of the match.
     (filter.job === undefined || item.jobIds?.includes(filter.job) === true) &&
     (filter.channel === undefined || item.channels?.includes(filter.channel) === true) &&
+    // A topic filter keeps only items whose recorded `group:<room>:<topic>`
+    // recipient cites that topic — the same groupAddressTopicOf verdict every
+    // bus --topic read applies; an item no well-formed group address names
+    // stays out of the match.
+    (filter.topic === undefined || item.topics?.includes(filter.topic) === true) &&
     // A since filter keeps only items whose recorded appearance time reaches
     // the cutoff — an undated or unparseable item cannot prove it appeared
     // then and stays out of the match rather than being counted as new.
@@ -6157,7 +6211,7 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
 
 /** The job-id rule every bus read surface shares: a printable label, 1-128 chars. */
 const INBOX_TOOL_JOB_ID = /^[\x21-\x7e]{1,128}$/;
-const INBOX_TOOL_KEYS = new Set(['limit', 'source', 'kind', 'severity', 'priority', 'blocking', 'id', 'job', 'since', 'before', 'contains', 'channel']);
+const INBOX_TOOL_KEYS = new Set(['limit', 'source', 'kind', 'severity', 'priority', 'blocking', 'id', 'job', 'since', 'before', 'contains', 'channel', 'topic']);
 
 export interface UnifiedInboxToolArgs {
   limit: number;
@@ -6224,6 +6278,12 @@ export function parseUnifiedInboxToolArgs(args: Record<string, unknown>): Unifie
   if (args.channel !== undefined) {
     if (typeof args.channel !== 'string' || !agentChannelNameSchema.safeParse(args.channel).success) return null;
     filter.channel = args.channel;
+  }
+  if (args.topic !== undefined) {
+    // The topic component shares the channel-name grammar every bus --topic
+    // read validates under — a malformed value refuses the whole call.
+    if (typeof args.topic !== 'string' || !agentChannelNameSchema.safeParse(args.topic).success) return null;
+    filter.topic = args.topic;
   }
   return { limit, ...(Object.keys(filter).length === 0 ? {} : { filter }) };
 }

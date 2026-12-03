@@ -6,7 +6,8 @@
  * GET accepts `limit` (1..200, default 50) plus the same view dimensions
  * `phm comms inbox` and `fleet_comms_inbox` take — `source`, `kind`,
  * `severity`, `priority`, `blocking`, `job`, `since`, `before`, `contains`,
- * `channel` (an exact match against the item’s recorded bus `channels` citations) — validated by
+ * `channel` (an exact match against the item’s recorded bus `channels` citations) and `topic`
+ * (an exact match against the item’s recorded bus `topics` citations) — validated by
  * `parseUnifiedInboxQuery` so the HTTP read, the CLI read and the MCP read
  * can never disagree on what a value means; the applied filter echoes on the
  * response's `filter` field exactly like the MCP tool's. */

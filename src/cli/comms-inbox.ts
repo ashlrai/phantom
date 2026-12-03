@@ -12,7 +12,7 @@ import { INBOX_MAX_CHARS, readInboxEntries } from '../core/fleet/mason-inbox.js'
 import { readStableRegularFile } from '../core/util/stable-file-read.js';
 import { entryInstant, parseInboxReadQuery, projectInboxRead } from '../core/verse/fleet-inbox-read.js';
 
-const HELP = `phm comms inbox [--source <name>] [--kind <name>] [--severity <info|warn|high>] [--priority <now|today|this-week|whenever>] [--blocking|--non-blocking] [--id <item-id>] [--job <id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--channel <name>] [--limit <1..200>] [--watch [--new-only] [--interval-ms <1000..60000>] [--max-samples <1..10000>]] [--frame <cli>] [--json]
+const HELP = `phm comms inbox [--source <name>] [--kind <name>] [--severity <info|warn|high>] [--priority <now|today|this-week|whenever>] [--blocking|--non-blocking] [--id <item-id>] [--job <id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--channel <name>] [--topic <name>] [--limit <1..200>] [--watch [--new-only] [--interval-ms <1000..60000>] [--max-samples <1..10000>]] [--frame <cli>] [--json]
 phm comms inbox read [--source <label>] [--contains <text>] [--priority <P0|P1|P2|P3>] [--after <RFC3339-with-zone>] [--before <RFC3339-with-zone>] [--limit <1..200>] [--frame <cli>] [--watch [--new-only] [--interval-ms <1000..60000>] [--max-samples <1..10000>]] [--json]
 phm comms inbox post --file <text-file|-> [--receipt-only] [--json]
 With no verb, lists every pending comms item — unresolved needs-you lines
@@ -63,8 +63,11 @@ the row shows, never the deep-link commands; --channel <name> keeps only
 items with a recorded bus group recipient in that channel — the same
 channel-name grammar every bus read's --channel applies and the same
 dimension GET /api/verse/comms/inbox?channel= and fleet_comms_inbox's
-channel argument already filter, so an item no group address names never
-matches — and the
+channel argument already filter — while --topic <name> keeps only items
+with a recorded group:<room>:<topic> recipient under that topic, the
+same groupAddressTopicOf verdict and grammar every bus read's --topic
+applies, narrower than --channel's room prefix; an item no group address
+names never matches either dimension — and the
 dimensions AND together, and the
 per-source counts still report every
 store's real pending total — null when a source could not be read, never a
@@ -172,6 +175,7 @@ function describeUnifiedFilter(filter: UnifiedInboxFilter): string {
     ...(filter.before === undefined ? [] : [`before=${new Date(filter.before).toISOString()}`]),
     ...(filter.contains === undefined ? [] : [`contains=${filter.contains}`]),
     ...(filter.channel === undefined ? [] : [`channel=${filter.channel}`]),
+    ...(filter.topic === undefined ? [] : [`topic=${filter.topic}`]),
   ].join(' ');
 }
 
@@ -255,7 +259,7 @@ export function createCommsInboxCommand(options: CommandOptions = {}): (args: st
       let source: UnifiedInboxSource | undefined, kind: UnifiedInboxKind | undefined,
         severity: UnifiedInboxSeverity | undefined, priority: NeedsYouPriority | undefined,
         itemId: string | undefined,
-        job: string | undefined, contains: string | undefined, channel: string | undefined, frame: string | undefined;
+        job: string | undefined, contains: string | undefined, channel: string | undefined, topic: string | undefined, frame: string | undefined;
       let sinceMs: number | undefined, beforeMs: number | undefined, limit: number | undefined;
       let intervalMs: number | undefined, maxSamples: number | undefined;
       const seen = new Set<string>();
@@ -365,6 +369,15 @@ export function createCommsInboxCommand(options: CommandOptions = {}): (args: st
             !agentChannelNameSchema.safeParse(value).success) return invalid();
           seen.add(arg); channel = value; continue;
         }
+        if (arg === '--topic' && !seen.has(arg)) {
+          const value = args[++i];
+          // The topic component of a group:<room>:<topic> address shares the
+          // channel-name grammar every bus read's --topic validates under —
+          // a flag-looking or malformed value is a missing topic, never a match.
+          if (value === undefined || value.startsWith('--') ||
+            !agentChannelNameSchema.safeParse(value).success) return invalid();
+          seen.add(arg); topic = value; continue;
+        }
         if (arg === '--limit' && !seen.has(arg)) {
           const value = args[++i];
           // The same --limit bound the API query and fleet_comms_inbox apply:
@@ -387,7 +400,7 @@ export function createCommsInboxCommand(options: CommandOptions = {}): (args: st
       const filter: UnifiedInboxFilter | undefined =
         source === undefined && kind === undefined && severity === undefined && priority === undefined && blocking === undefined &&
           itemId === undefined &&
-          job === undefined && sinceMs === undefined && beforeMs === undefined && contains === undefined && channel === undefined ? undefined
+          job === undefined && sinceMs === undefined && beforeMs === undefined && contains === undefined && channel === undefined && topic === undefined ? undefined
           : { ...(source === undefined ? {} : { source }),
               ...(kind === undefined ? {} : { kind }),
               ...(severity === undefined ? {} : { severity }),
@@ -398,7 +411,8 @@ export function createCommsInboxCommand(options: CommandOptions = {}): (args: st
               ...(sinceMs === undefined ? {} : { since: sinceMs }),
               ...(beforeMs === undefined ? {} : { before: beforeMs }),
               ...(contains === undefined ? {} : { contains }),
-              ...(channel === undefined ? {} : { channel }) };
+              ...(channel === undefined ? {} : { channel }),
+              ...(topic === undefined ? {} : { topic }) };
       // One sample of the view: the filtered read with --limit's edge slice —
       // the same slice GET /api/verse/comms/inbox and fleet_comms_inbox apply;
       // total stays the true matched count and omitted covers the unshown

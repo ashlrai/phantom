@@ -21,7 +21,7 @@ export const UNIFIED_INBOX_QUERY_LIMIT_DEFAULT = 50;
 
 /** The query keys the read accepts — the CLI/MCP filter dimensions plus `limit`. */
 export const UNIFIED_INBOX_QUERY_PARAMS = [
-  'limit', 'source', 'kind', 'severity', 'priority', 'blocking', 'id', 'job', 'since', 'before', 'contains', 'channel',
+  'limit', 'source', 'kind', 'severity', 'priority', 'blocking', 'id', 'job', 'since', 'before', 'contains', 'channel', 'topic',
 ] as const;
 
 export interface UnifiedInboxQuery {
@@ -150,6 +150,15 @@ export function parseUnifiedInboxQuery(
       return invalid('channel takes a bus channel name.');
     }
     filter.channel = channel;
+  }
+  const topic = params.get('topic');
+  if (topic !== null) {
+    // The topic component shares the channel-name grammar every bus --topic
+    // read validates under — the same rule `channel` applies to the room.
+    if (!agentChannelNameSchema.safeParse(topic).success) {
+      return invalid('topic takes a bus topic name.');
+    }
+    filter.topic = topic;
   }
   return { ok: true, query: { limit, ...(Object.keys(filter).length === 0 ? {} : { filter }) } };
 }

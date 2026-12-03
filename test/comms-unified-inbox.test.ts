@@ -1215,6 +1215,55 @@ describe('unified inbox recorded channel citations', () => {
     expect(ops.sources).toEqual(unfiltered.sources);
   });
 
+  it('filters each bus projection on its recorded recipient topic, composing with channel', async () => {
+    postJob('RQ-TOPIC-FEED', { to: 'group:ops:alerts' });
+    const handoff = postV2Body({ kind: 'worker-handoff', taskId: 'RQ-TOPIC-HANDOFF', prompt: 'fake handoff' },
+      { to: 'group:eng:general' });
+    const mention = postV2Body({ type: 'forum.mention', channelId: 'eng', threadId: 't-tp', postId: 'p-tp' },
+      { from: 'forum', to: 'group:ops:general' });
+    const letter = postV2Body({
+      protocol: { version: 1, kind: 'status' },
+      payload: { deadLetter: { id: 'orig-tp', from: 'agent:a', to: 'group:eng:general', kind: 'task', reason: 'exhausted' } },
+    } as BusJsonValue, { from: 'bus-router', to: 'bus.dead-letter' });
+
+    const unfiltered = await read();
+    expect(unfiltered.items.find(item => item.id === 'bus-feed:RQ-TOPIC-FEED')?.topics).toEqual(['alerts']);
+    expect(unfiltered.items.find(item => item.id === `bus-handoff:${handoff}`)?.topics).toEqual(['general']);
+    // The dead letter cites the recorded ORIGINAL recipient's topic, never the sink's.
+    expect(unfiltered.items.find(item => item.id === `bus-dead-letter:${letter}`)?.topics).toEqual(['general']);
+
+    const alerts = await read({ filter: { source: 'bus', topic: 'alerts' } });
+    expect(alerts.items.map(item => item.id)).toEqual(['bus-feed:RQ-TOPIC-FEED']);
+    const general = await read({ filter: { source: 'bus', topic: 'general' } });
+    expect(general.items.map(item => item.id).sort()).toEqual([
+      `bus-dead-letter:${letter}`, `bus-handoff:${handoff}`, `bus-mention:${mention}`,
+    ]);
+    // channel AND topic compose into one room AND one topic — ops:general is the mention alone.
+    const opsGeneral = await read({ filter: { source: 'bus', channel: 'ops', topic: 'general' } });
+    expect(opsGeneral.items.map(item => item.id)).toEqual([`bus-mention:${mention}`]);
+    const engGeneral = await read({ filter: { source: 'bus', channel: 'eng', topic: 'general' } });
+    expect(engGeneral.items.map(item => item.id).sort()).toEqual([
+      `bus-dead-letter:${letter}`, `bus-handoff:${handoff}`,
+    ]);
+    // A room name is not a topic: 'eng'/'ops' never match the topic dimension.
+    expect((await read({ filter: { topic: 'eng' } })).items).toEqual([]);
+    expect((await read({ filter: { topic: 'ops' } })).items).toEqual([]);
+    expect(alerts.sources).toEqual(unfiltered.sources);
+    expect(general.sources).toEqual(unfiltered.sources);
+  });
+
+  it('does not cite a topic from an incomplete or malformed recorded recipient', async () => {
+    const ids = ['group:eng', 'group:eng:', 'group::general', 'group:Eng:general', 'agent:peer'].map(to =>
+      postV2Body({ kind: 'work', text: 'synthetic invalid topic address' }, { to }));
+    const unfiltered = await read();
+    for (const id of ids) {
+      const item = unfiltered.items.find(row => row.id === `bus:${id}`);
+      expect(item).toBeDefined();
+      expect(item).not.toHaveProperty('topics');
+    }
+    expect((await read({ filter: { topic: 'general' } })).items).toEqual([]);
+  });
+
   it('does not cite a channel from an incomplete or malformed recorded recipient', async () => {
     const ids = ['group:eng', 'group:eng:', 'group::general', 'group:Eng:general'].map(to =>
       postV2Body({ kind: 'work', text: 'synthetic invalid room address' }, { to }));
@@ -4605,7 +4654,7 @@ describe('phm comms inbox cli', () => {
   it('keeps read/post and help while refusing malformed unified invocations', async () => {
     const { command, lines } = setupCli();
     expect(await command(['--help'])).toBe(0);
-    expect(lines().join('\n')).toContain('phm comms inbox [--source <name>] [--kind <name>] [--severity <info|warn|high>] [--priority <now|today|this-week|whenever>] [--blocking|--non-blocking] [--id <item-id>] [--job <id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--channel <name>] [--limit <1..200>] [--watch [--new-only] [--interval-ms <1000..60000>] [--max-samples <1..10000>]] [--frame <cli>] [--json]');
+    expect(lines().join('\n')).toContain('phm comms inbox [--source <name>] [--kind <name>] [--severity <info|warn|high>] [--priority <now|today|this-week|whenever>] [--blocking|--non-blocking] [--id <item-id>] [--job <id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--channel <name>] [--topic <name>] [--limit <1..200>] [--watch [--new-only] [--interval-ms <1000..60000>] [--max-samples <1..10000>]] [--frame <cli>] [--json]');
     for (const args of [['--json', '--json'], ['unified'], ['--limit', '0'], ['bogus', '--json']]) {
       expect(await command(args)).toBe(2);
       expect(JSON.parse(lines().at(-1)!)).toEqual({ status: 'invalid' });
