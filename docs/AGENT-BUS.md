@@ -2681,11 +2681,13 @@ own read state — `missing`/`available`/`unavailable` for claims,
 `unavailable`/`retryable`/`invalid` for the claimable-envelope walk — so one
 unreadable dependency degrades only its own section. Exit 0 on a completed
 read, 2 on an invalid agent ref. `fleet_agent_work` (the isolated fleet
-MCP tool) serves the same `readBusWorkMineWithSeats` projection — `agent`
-required, `job`/`since`/`before`/`contains`/`priority`/`channel`/`from`/`excludeFrom`/`id`/`inReplyTo`/`bodyKind`/`result`/`thread` the same
+MCP tool) and `ashlr_agent_bus_work` (the native `phm mcp` gateway, read)
+serve the same `readBusWorkMineWithSeats` projection off one shared
+parser — `agent`
+required, `job`/`since`/`before`/`contains`/`priority`/`channel`/`topic`/`from`/`excludeFrom`/`with`/`id`/`inReplyTo`/`bodyKind`/`result`/`thread`/`seats` the same
 filters — under the same
 validation, so an MCP-connected agent reads its whole pending digest
-without shelling out to `phm`; it accepts no caller root or path and
+on either surface without shelling out to `phm`; it accepts no caller root or path and
 passes a refused or degraded section through untouched. `--frame <cli>`
 prints the same digest as one bounded block marked untrusted — BEGIN/END
 UNTRUSTED AGENT BUS WORK DIGEST markers, the same scrub and 32 KiB clip

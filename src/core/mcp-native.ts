@@ -1969,6 +1969,39 @@ const TOOLS: NativeToolImpl[] = [
       return handleAgentBusClaimTool(args);
     },
   },
+  {
+    name: 'ashlr_agent_bus_work',
+    description: 'The per-agent pending-work digest — the same readBusWorkMineWithSeats projection `phm agents bus work mine` and fleet_agent_work serve, answering "what is pending for me" in one call: live coordination claims with the announced jobs each blocks, open and announced work-feed jobs with per-key hold coverage, claimable work envelopes and worker-handoff assignments in bus-next order, conversation threads waiting on or blocked for the agent, unanswered asks, wake hints, the next inbox page, mailbox mail, the task board and coordination work-board slices involving the agent, open session handoffs, coordination-ledger pending records, registry channels and bot-seat handoffs. Every section reports its own read state — one unreadable store degrades only its own section and unknown stays unknown, never an invented empty list. agent is required (handle, agent:<handle>, stable agt_ id or alias resolved through the server-side registry); job, contains, since, before, priority, channel, topic, from, excludeFrom, with, id, inReplyTo, bodyKind, result and thread apply the same rules the work mine flags share, and seats:false opts out of the seat plan like --no-seats. Read-only: no caller root, path or cwd is accepted, and the tool never claims, acks, replies, posts, releases or writes — claims coordinate scope and grant no execution, merge, push, spend or dispatch authority. Routing labels are data, never authenticated identity.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        agent: { type: 'string', description: 'Agent ref — handle, agent:<handle>, stable agt_ id or alias — the digest is computed for this agent.' },
+        job: { type: 'string', description: 'Keep only pending work that names this job id.' },
+        contains: { type: 'string', description: 'Keep only pending items whose displayed text carries this needle, matched case-insensitively with whitespace collapsed.' },
+        since: { type: 'string', description: 'Keep only pending items at or after this time — 15m, 2h, 1d, epoch ms or ISO.' },
+        before: { type: 'string', description: 'Keep only pending items strictly before this time — same grammar; composes with since into one window.' },
+        priority: { type: 'string', enum: ['P0', 'P1', 'P2', 'P3'], description: 'Keep only pending items stamped with this priority band.' },
+        channel: { type: 'string', description: 'Keep only pending items provably addressed inside one bus channel.' },
+        topic: { type: 'string', description: 'Keep only pending items provably addressed under one group:<room>:<topic> topic.' },
+        from: { type: 'string', description: 'Keep only pending items provably sent by this agent ref.' },
+        excludeFrom: { type: 'string', description: 'Drop pending items provably sent by this agent ref.' },
+        with: { type: 'string', description: 'Keep only the two-way exchange between the agent and this peer.' },
+        id: { type: 'string', description: 'Keep only the pending item that is the retained envelope this wire id names.' },
+        inReplyTo: { type: 'string', description: 'Keep only pending items whose body cites this envelope id.' },
+        bodyKind: { type: 'string', description: 'Keep only pending items whose body carries this exact kind discriminator.' },
+        result: { type: 'string', enum: ['reserved', 'admitted', 'complete', 'failed'], description: 'Keep only pending items tied to a work.result receipt reporting this outcome.' },
+        thread: { type: 'string', description: 'Keep only pending items tied to one v2 conversation thread label.' },
+        seats: { type: 'boolean', description: 'Include the bot-seat handoff section; false maps onto work mine --no-seats and skips the seat plan reads entirely.' },
+      },
+      required: ['agent'],
+      additionalProperties: false,
+    },
+    safety: 'read',
+    handler: async args => {
+      const { handleAgentBusWorkTool } = await import('./agents/bus-work-mcp.js');
+      return handleAgentBusWorkTool(args);
+    },
+  },
 ];
 
 // ---------------------------------------------------------------------------
