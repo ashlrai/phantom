@@ -164,15 +164,24 @@ export function classifyPaths(paths) {
 // (a repo scripts/ file), '../workflows/<name>.yml' or scans '../workflows/'
 // outright — release-train asserts on every workflow's App-token mint — and
 // several suites are grab-bags: ci-os-gates.test.mjs alone exercises five
-// .github/scripts files, none of which has a <stem>.test.mjs. domainTests is
+// .github/scripts files, none of which has a <stem>.test.mjs. Coverage is
+// transitive through the contract modules a suite or script imports —
+// './helpers/<path>' suite-local modules, '.github/scripts/*.mjs' siblings
+// and 'scripts/**' files — so a change to a shared module like
+// ci-changed-paths.mjs, which no suite names directly, selects the suites
+// its importers run. domainTests is
 // path-pure, so callers hand it the dependents index githubScriptDependents
-// builds: repo path -> the suites whose source names it. Text matching is
+// builds: repo path -> the suites whose source names it, directly or
+// through a module chain. Text matching is
 // deliberately generous — a specifier inside a comment or fixture string
 // still selects the suite (a wasted run), while a missed edge would skip
 // real coverage. verify-changed applies the same rule locally
 // (githubSuiteScriptIndex in scripts/verify-changed.mjs).
 const GITHUB_SUITE_SPEC = /['"`]((?:\.\.\/)+)([A-Za-z0-9_-]+)\/([^'"`]*)['"`]/g;
+const GITHUB_LOCAL_SPEC = /['"`](\.\/[^'"`]+)['"`]/g;
+const GITHUB_MODULE_SPEC = /['"`]((?:\.{1,2}\/)[^'"`]+)['"`]/g;
 const GITHUB_SUITE_PATH = /^\.github\/tests\/[^/]+\.test\.mjs$/;
+const GITHUB_MODULE_PATH = /^(?:\.github\/tests\/.+\.mjs|\.github\/scripts\/[^/]+\.mjs|scripts\/(?:[^/]+\/)*[^/]+\.mjs)$/;
 
 /**
  * Repo paths one top-level .github/tests suite source names via relative
@@ -204,21 +213,131 @@ export function githubSuiteScriptRefs(suite, text) {
   return refs;
 }
 
-/** repo path -> the .github/tests suites (from `existing`) whose source names it. */
+/**
+ * Resolve one `./`/`../` specifier against its source file's directory to a
+ * repo path, or null when it climbs past the repo root. `.` and empty
+ * segments collapse; a trailing slash or a `${}` interpolation resolves to
+ * the containing directory's trailing-slash key — the same directory-scan
+ * convention githubSuiteScriptRefs uses, so a module that reads
+ * `../workflows/` or interpolates a name covers every file under it.
+ * verify-changed resolves specifiers identically (contractRefTarget in
+ * scripts/verify-changed.mjs).
+ */
+function contractRefTarget(sourcePath, spec) {
+  const segs = sourcePath.split('/').slice(0, -1);
+  let named = false;
+  for (const seg of spec.split('/')) {
+    if (seg === '' || seg === '.') continue;
+    if (seg === '..') {
+      if (segs.length === 0) return null;
+      segs.pop();
+      continue;
+    }
+    if (seg.includes('${')) return segs.length === 0 ? null : `${segs.join('/')}/`;
+    named = true;
+    segs.push(seg);
+  }
+  // A specifier of only dots and slashes ('./', '../', '../../') is a
+  // prefix constant like startsWith('./'), not a path — it names no file
+  // or directory, so it covers nothing.
+  if (!named) return null;
+  const joined = segs.join('/');
+  if (!joined) return null;
+  return spec.endsWith('/') ? `${joined}/` : joined;
+}
+
+/**
+ * Repo paths one `.github/tests` suite source names through `./`
+ * specifiers — the suite-local modules under `.github/tests/` itself:
+ * `helpers/` fixture builders and `fixtures/` payloads no `../` rule can
+ * name.
+ */
+export function githubSuiteLocalRefs(suite, text) {
+  const refs = new Set();
+  for (const m of text.matchAll(GITHUB_LOCAL_SPEC)) {
+    const target = contractRefTarget(suite, m[1]);
+    if (target) refs.add(target);
+  }
+  return refs;
+}
+
+/**
+ * Repo paths one contract module source names through any relative
+ * specifier. Unlike the suite rule there is no root restriction: helpers,
+ * fixtures and scripts are real modules, so `../../scripts/x.mjs`,
+ * `../../../scripts/x.mjs` and `../../test/config/x.mjs` specifiers are
+ * genuine dependency edges, not fixture payloads.
+ */
+export function githubModuleRefs(path, text) {
+  const refs = new Set();
+  for (const m of text.matchAll(GITHUB_MODULE_SPEC)) {
+    const target = contractRefTarget(path, m[1]);
+    if (target) refs.add(target);
+  }
+  return refs;
+}
+
+/**
+ * repo path -> the .github/tests suites that cover it. Coverage is
+ * transitive, mirroring githubSuiteScriptIndex in
+ * scripts/verify-changed.mjs: suite `../` and `./` specifiers seed the
+ * edges, every reached contract module (`.github/tests` helpers and
+ * fixtures, `.github/scripts/*.mjs`, the `scripts/` tree's `.mjs` files)
+ * contributes its own relative specifiers, and the suite is indexed under
+ * every path the walk touches — so a change to a shared module like
+ * ci-changed-paths.mjs, which no suite names directly, selects the suites
+ * its importers run.
+ * `.github/scripts` is not in `existing`'s ls-files set, so its modules
+ * are listed here; `existing` already carries `.github/tests` and
+ * `scripts`. Only suite roots emit index entries.
+ */
 export function githubScriptDependents(cwd, existing) {
-  const index = new Map();
+  const edges = new Map();
+  const suites = [];
   for (const suite of existing) {
     if (!GITHUB_SUITE_PATH.test(suite)) continue;
+    suites.push(suite);
     let text;
     try {
       text = readFileSync(resolve(cwd, suite), 'utf8');
     } catch {
       continue;
     }
-    for (const ref of githubSuiteScriptRefs(suite, text)) {
-      const list = index.get(ref) ?? [];
-      list.push(suite);
-      index.set(ref, list);
+    edges.set(suite, new Set([...githubSuiteScriptRefs(suite, text), ...githubSuiteLocalRefs(suite, text)]));
+  }
+  const modules = [];
+  for (const path of existing) {
+    if (!GITHUB_SUITE_PATH.test(path) && GITHUB_MODULE_PATH.test(path)) modules.push(path);
+  }
+  for (const path of git(cwd, ['ls-files', '-z', '--', '.github/scripts']).split('\0')) {
+    if (GITHUB_MODULE_PATH.test(path)) modules.push(path);
+  }
+  for (const path of modules) {
+    let text;
+    try {
+      text = readFileSync(resolve(cwd, path), 'utf8');
+    } catch {
+      continue;
+    }
+    edges.set(path, githubModuleRefs(path, text));
+  }
+  const index = new Map();
+  const cover = (target, suite) => {
+    const list = index.get(target) ?? [];
+    if (!list.includes(suite)) list.push(suite);
+    index.set(target, list);
+  };
+  for (const suite of suites) {
+    const covered = new Set([suite]);
+    const stack = [...(edges.get(suite) ?? [])];
+    while (stack.length > 0) {
+      const node = stack.pop();
+      if (covered.has(node)) continue;
+      covered.add(node);
+      cover(node, suite);
+      for (const next of edges.get(node) ?? []) {
+        if (!covered.has(next)) stack.push(next);
+      }
     }
   }
   return index;
