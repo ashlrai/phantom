@@ -546,7 +546,10 @@ commands the docs on master name, so `behind` names the
 reinstall-or-`npm run dev` fix in text), `localNodes` (the compute
 it already offers), `installedClis` (the agent CLIs `--caps` could
 advertise), `git` (the git verdict every path needs first — `missing`
-names the install fix in text), `ghAuth` (the GitHub CLI verdict — `ok`,
+names the install fix in text), `gitIdentity` (the git author-identity
+verdict the first `git commit` needs — `missing` names the `git config
+--global user.name`/`user.email` fix in text), `ghAuth` (the GitHub CLI
+verdict — `ok`,
 `missing`, `unknown` or `absent`, the join's sign-in states plus "no gh
 binary installed", each naming its fix in text),
 `providerSignIn` (the codex/claude sign-in verdicts a bare join advertises
