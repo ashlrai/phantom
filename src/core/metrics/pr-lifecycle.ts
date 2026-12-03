@@ -49,9 +49,11 @@
  *     come back as `state`, an unreadable telemetry journal fails closed
  *     (no dedup possible means no writes), and per-row write failures are
  *     counted, never raised.
- *   - pr.opened IS NOT EMITTED. No consumer reads it and the jobs ledger
- *     records no honest opened timestamp — publish receipts carry none —
- *     so the family fills through merged/reverted rows alone.
+ *   - pr.opened IS NOT EMITTED HERE. The jobs ledger's publish/open
+ *     receipts do carry an honest opened stamp — the same openedAt
+ *     evidence metrics/loop.ts's jobTimelines derives — but that fold
+ *     lives in pr-opened.ts, which owns the whole kind across both
+ *     evidence channels. This module fills merged/reverted only.
  */
 import { homedir } from 'node:os';
 import { join } from 'node:path';

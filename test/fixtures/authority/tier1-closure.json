@@ -1732,6 +1732,7 @@
     "src/core/metrics/loop.ts",
     "src/core/metrics/outside-pr-lifecycle.ts",
     "src/core/metrics/pr-lifecycle.ts",
+    "src/core/metrics/pr-opened.ts",
     "src/core/metrics/reward-feed.ts",
     "src/core/metrics/reward-signal.ts",
     "src/core/metrics/scoring.ts",
