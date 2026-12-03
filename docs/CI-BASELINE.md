@@ -212,16 +212,19 @@ The same step's two trailing guards get the same per-file treatment.
 `npm run lint:realio-lane`
 (scripts/check-realio-lane-membership.mjs) prints
 `[check-realio-lane-membership]` section headers followed by bare
-test paths: unclassified real-io markers under a missing-members
+repo-relative suite paths: unclassified real-io markers under a missing-members
 header (each with its reason line), stale lane-manifest or
 measured-fast-allowlist entries, real-I/O/serial-CPU overlaps, and
 test-pattern files under `test/` no lane collects (`*.test.tsx`,
 `*.spec.*` and other extensions outside the `*.test.ts` vitest lanes
-and the `*.test.mjs` node:test lane — dead coverage).
+and the `*.test.mjs` node:test lane — dead coverage), plus colocated
+backend suites under `src/` (`.test.{ts,tsx}` outside `src/web-ui/`
+and `src/raycast/`) that no `.test.ts` file under `test/` imports —
+the registration-shim convention that is their only collection path.
 Each named path groups under `<file> > (realio-lane)`; the
 soft-signal advisory section prints the same path shape but never
-fails the step and stays unparsed, as do the ok line, non-test paths
-and sections cut off by a `##[` step boundary. `npm run
+fails the step and stays unparsed, as do the ok line, paths outside
+the suite shape and sections cut off by a `##[` step boundary. `npm run
 lint:verse-sync-io` (scripts/check-verse-sync-io.mjs) prints a
 `verse-sync-io: N synchronous call(s)` count header then
 `<file>:<line>  <call>(…)  → <hint>` rows for synchronous fs or

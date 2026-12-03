@@ -2724,6 +2724,16 @@ describe('CI baseline evidence', () => {
       '  test/orphan.spec.ts',
       '',
       'Move web-UI suites under src/web-ui/ or desktop/ instead.',
+      '[check-realio-lane-membership] colocated backend suites no test/ file registers:',
+      'vitest collects src/ suites outside src/web-ui/ and src/raycast/ only when a',
+      '.test.ts file under test/ imports them (the registration-shim convention):',
+      '',
+      '  src/core/new-orphan.test.ts',
+      '  src/core/nested/deep.test.tsx',
+      '  src/raycast/vendored.test.ts',
+      '  src/core/not-a-suite.ts',
+      '',
+      'Register each in test/ or move it under test/ with its imports rewritten.',
       '##[error]Process completed with exit code 1.',
     ].join('\n'), 'owner/repo');
     expect(stale.map(f => f.testId)).toEqual([
@@ -2731,10 +2741,13 @@ describe('CI baseline evidence', () => {
       'test/both.test.ts > (realio-lane)',
       'test/orphan.test.tsx > (realio-lane)',
       'test/orphan.spec.ts > (realio-lane)',
+      'src/core/new-orphan.test.ts > (realio-lane)',
+      'src/core/nested/deep.test.tsx > (realio-lane)',
     ]);
     expect(stale[0]?.excerpt).toContain('stale KNOWN_FAST_SPAWN_FILES entries');
     expect(stale[1]?.excerpt).toContain('cannot belong to both');
     expect(stale[2]?.excerpt).toContain('no vitest or node:test lane collects');
+    expect(stale[4]?.excerpt).toContain('colocated backend suites');
   });
   it('keeps unrecognized lint-guard output unparsed', () => {
     // The soft-signal section prints bare test paths but never fails.

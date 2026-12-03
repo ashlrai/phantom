@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { realIoLaneInventory, uncollectedTestFiles } from '../scripts/realio-lane-inventory.mjs';
+import { realIoLaneInventory, uncollectedTestFiles, colocatedBackendTestFiles, colocatedSuiteImporters, unregisteredColocatedSuites } from '../scripts/realio-lane-inventory.mjs';
 import configuration from '../vitest.config.js';
 import { SERIAL_CPU_TEST_FILES } from './config/serial-cpu-lane-membership.mjs';
 import { REAL_IO_TEST_FILES } from './config/realio-lane-membership.mjs';
@@ -90,5 +90,84 @@ describe('uncollected test files', () => {
       'test/pr-tree-triage.test.py',
       'test/__snapshots__/cli-status-json.test.ts.snap',
     ])).toEqual([]);
+  });
+});
+
+describe('colocated backend test files', () => {
+  it('keeps src/ suites outside the web-ui and raycast carve-outs', () => {
+    expect(colocatedBackendTestFiles([
+      'src/core/comms/email-drop-bridge.test.ts',
+      'src/core/nested/deep.test.tsx',
+      'src/x.test.ts',
+      // Only the top-level subtrees are carved out — a same-named segment
+      // deeper in the tree is still a backend suite.
+      'src/core/web-ui/x.test.ts',
+      'src/web-ui-extra/x.test.ts',
+    ])).toEqual([
+      'src/core/comms/email-drop-bridge.test.ts',
+      'src/core/nested/deep.test.tsx',
+      'src/x.test.ts',
+      'src/core/web-ui/x.test.ts',
+      'src/web-ui-extra/x.test.ts',
+    ]);
+  });
+
+  it('drops the trees vitest collects directly and non-suite files', () => {
+    expect(colocatedBackendTestFiles([
+      'src/web-ui/routes/x.test.ts',
+      'src/web-ui/nested/x.test.tsx',
+      'src/raycast/ext/foo.test.ts',
+      'src/core/x.ts',
+      'src/core/x.test.mts',
+      'src/core/x.test.jsx',
+      'src/core/x.spec.ts',
+      'test/x.test.ts',
+      'desktop/x.test.ts',
+    ])).toEqual([]);
+  });
+});
+
+describe('colocated suite registration', () => {
+  const colocated = ['src/core/comms/email-drop-bridge.test.ts', 'src/core/agents/orphan.test.ts'];
+
+  it('registers a suite through a relative import of its .js specifier', () => {
+    const sources = [
+      { path: 'test/email-drop-bridge.test.ts', text: "import '../src/core/comms/email-drop-bridge.test.js';\n" },
+    ];
+    expect(unregisteredColocatedSuites(colocated, sources)).toEqual(['src/core/agents/orphan.test.ts']);
+    expect(colocatedSuiteImporters(colocated, sources).get('src/core/comms/email-drop-bridge.test.ts'))
+      .toEqual(new Set(['test/email-drop-bridge.test.ts']));
+  });
+
+  it('registers through export-from, dynamic import and nested test dirs', () => {
+    const sources = [
+      { path: 'test/nested/deep.test.ts', text: "export { run } from '../../src/core/comms/email-drop-bridge.test.js';\n" },
+      { path: 'test/other.test.ts', text: "const m = await import('../src/core/comms/email-drop-bridge.test.js');\n" },
+    ];
+    expect(unregisteredColocatedSuites(colocated, sources)).toEqual(['src/core/agents/orphan.test.ts']);
+    expect([...(colocatedSuiteImporters(colocated, sources).get('src/core/comms/email-drop-bridge.test.ts') ?? [])].sort())
+      .toEqual(['test/nested/deep.test.ts', 'test/other.test.ts']);
+  });
+
+  it('does not count type-only imports or specifiers that miss the suite', () => {
+    const sources = [
+      { path: 'test/types.test.ts', text: "import type { X } from '../src/core/comms/email-drop-bridge.test.js';\n" },
+      // Names the implementation module, not the suite: the .test infix
+      // keeps the resolution from landing on the colocated file.
+      { path: 'test/impl.test.ts', text: "import { bridge } from '../src/core/comms/email-drop-bridge.js';\n" },
+      // A sibling suite is not this suite.
+      { path: 'test/sibling.test.ts', text: "import '../src/core/agents/orphan-extra.test.js';\n" },
+    ];
+    expect(unregisteredColocatedSuites(colocated, sources)).toEqual(colocated);
+    expect(colocatedSuiteImporters(colocated, sources).size).toBe(0);
+  });
+
+  it('resolves the .ts extension spelling and reports every unregistered suite', () => {
+    const sources = [
+      { path: 'test/x.test.ts', text: "import '../src/core/comms/email-drop-bridge.test.ts';\n" },
+    ];
+    expect(unregisteredColocatedSuites(colocated, sources)).toEqual(['src/core/agents/orphan.test.ts']);
+    expect(unregisteredColocatedSuites([], sources)).toEqual([]);
+    expect(unregisteredColocatedSuites(colocated, [])).toEqual(colocated);
   });
 });

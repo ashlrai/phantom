@@ -10,6 +10,7 @@ import { Script } from 'node:vm';
 import { brotliDecompressSync, crc32, gunzipSync } from 'node:zlib';
 import { REAL_IO_TEST_FILES } from '../test/config/realio-lane-membership.mjs';
 import { SERIAL_CPU_TEST_FILES } from '../test/config/serial-cpu-lane-membership.mjs';
+import { colocatedBackendTestFiles, colocatedSuiteImporters, relativeImportSpecifiers } from './realio-lane-inventory.mjs';
 
 /**
  * Paths whose change can move the authority drift snapshots: src/ (Tier-1 roots and closure),
@@ -213,13 +214,16 @@ const BINARY_ASSET_FILE = /\.(?:png|jpe?g|webp|ico|cur|icns|ttf|otf|ttc|woff2?|g
 /**
  * scripts/check-realio-lane-membership.mjs reads every .test.ts file under
  * test/ (contents decide the spawn-marker verdict) plus its lane manifests,
- * the known-fast-spawn allowlist, the inventory helpers and itself, and
- * scans every test-pattern path for files no lane collects (*.test.tsx,
- * *.spec.*, ...). A diff that touches none of those cannot move the verdict
- * — a src/ or docs/ edit adds no spawn marker and no test file — so the
- * ~60 MB scan is skipped unless an input changed. Deletions count:
- * removing a member file stales the manifest, and adding or renaming a
- * test-pattern file can orphan it.
+ * the known-fast-spawn allowlist, the inventory helpers and itself, scans
+ * every test-pattern path for files no lane collects (*.test.tsx,
+ * *.spec.*, ...), and walks src/ for colocated backend suites no test/
+ * file registers (*.test.{ts,tsx} outside src/web-ui/ and src/raycast/).
+ * A diff that touches none of those cannot move the verdict — a src/
+ * non-test or docs/ edit adds no spawn marker, no test file and no
+ * colocated suite — so the ~60 MB scan is skipped unless an input
+ * changed. Deletions count: removing a member file stales the manifest,
+ * adding or renaming a test-pattern file can orphan it, and a colocated
+ * suite add, rename or delete moves the registration verdict.
  */
 const REALIO_LANE_TEST_FILE = /^test\/.*\.(?:test|spec)\.[cm]?[jt]sx?$/;
 const REALIO_LANE_INPUTS = new Set([
@@ -784,6 +788,13 @@ const CUSTODY_PACKAGE_INPUT = /^tools\/custody\/(?:Package\.swift|(?:Sources|Tes
 export function selectChangedFiles(changedPaths, existingPaths) {
   const changed = [...new Set(changedPaths)].filter(Boolean).sort();
   const existing = new Set(existingPaths);
+  // Colocated backend suites — src/**/*.test.{ts,tsx} outside the web-ui and
+  // raycast carve-outs — run only through a test/ file that imports them
+  // (the registration-shim convention), so a change to one selects both the
+  // lane guard that verifies registration and, below, the registrar suites
+  // that give it a local test verdict. Deletions stay in the list: removing
+  // a suite can leave a dangling registrar import the run must surface.
+  const colocatedBackend = colocatedBackendTestFiles(changed);
   return {
     lintFiles: changed.filter((path) => existing.has(path) && /\.(?:[cm]?js|[cm]?ts|tsx|jsx)$/.test(path)),
     pythonFiles: changed.filter((path) => existing.has(path) && /\.py$/.test(path)),
@@ -853,6 +864,10 @@ export function selectChangedFiles(changedPaths, existingPaths) {
     // `--config`. Deletions carry no file to run.
     changedWebTestFiles: changed.filter((path) =>
       existing.has(path) && WEB_TEST_FILE.test(path)),
+    // The colocated backend suites themselves — see colocatedBackend above.
+    // Kept unfiltered by existence so a deleted suite still resolves its
+    // registrars (the dangling import is exactly what the run should catch).
+    colocatedBackendSuites: colocatedBackend,
     // The orphaned suites — see ORPHANED_TEST_SUITES. A suite is
     // selected when a changed path matches one of its inputs; deleting
     // the suite file itself selects nothing (there is no file left to
@@ -890,7 +905,7 @@ export function selectChangedFiles(changedPaths, existingPaths) {
     // fail the run. Deletions carry no file to check and stay out.
     rootTypecheckFiles: changed.filter((path) =>
       existing.has(path) && TS_FAMILY_FILE.test(path) && !path.includes('/')),
-    realioLaneCheck: changed.some((path) => REALIO_LANE_TEST_FILE.test(path) || REALIO_LANE_INPUTS.has(path)),
+    realioLaneCheck: changed.some((path) => REALIO_LANE_TEST_FILE.test(path) || REALIO_LANE_INPUTS.has(path)) || colocatedBackend.length > 0,
     verseSyncIoCheck: changed.some((path) => VERSE_ROUTE_FILE.test(path) || path === VERSE_SYNC_IO_CHECKER),
     llmsIndexCheck: changed.some((path) =>
       LLMS_INDEX_INPUT.test(path) || path === LLMS_INDEX_GENERATOR || path === LLMS_INDEX_PAGE_MODEL),
@@ -1157,6 +1172,61 @@ function listRepoNodeTestSuites(root) {
 }
 
 /**
+ * The unit-lane test/ suites that register the changed colocated backend
+ * suites. A colocated suite — a .test.{ts,tsx} under src/ outside the
+ * web-ui and raycast carve-outs — is collected by vitest only through an
+ * import, so a change to one gets the same local verdict its registrar
+ * would have
+ * gotten had the registrar file itself changed. The import index is
+ * colocatedSuiteImporters, the same resolution
+ * check-realio-lane-membership's unregistered-colocated guard applies, so
+ * the two checks can never disagree about what "registered" means.
+ * `testSources` is every .test.ts file under test/ as { path, text }.
+ * Registrars sitting in the real-I/O or serial-CPU lanes stay
+ * Merge-Gate-only, exactly like their own changed-file verdicts, and a
+ * colocated suite with no unit registrar contributes nothing — the lane
+ * guard owns the unregistered case. Deleted suites resolve too: a removed
+ * suite can leave a dangling registrar import the run should surface.
+ */
+export function colocatedUnitRegistrars(colocatedPaths, testSources) {
+  if (colocatedPaths.length === 0) return [];
+  const registrars = new Set();
+  for (const importers of colocatedSuiteImporters(colocatedPaths, testSources).values()) {
+    for (const path of importers) {
+      if (UNIT_TEST_FILE.test(path) && !NON_UNIT_TEST_FILES.has(path)) registrars.add(path);
+    }
+  }
+  return [...registrars].sort();
+}
+
+/**
+ * Every .test.ts file under test/ as { path, text } — the registration
+ * candidates colocatedUnitRegistrars resolves imports against. Same set
+ * check-realio-lane-membership scans for its spawn-marker verdict (all
+ * depths, test/fixtures included): only a collected .test.ts suite can
+ * carry a live import.
+ */
+function listTestSuiteSources(root) {
+  const testDir = join(root, 'test');
+  let names;
+  try {
+    names = readdirSync(testDir, { recursive: true });
+  } catch {
+    return [];
+  }
+  const sources = [];
+  for (const name of names) {
+    if (!name.endsWith('.test.ts')) continue;
+    const full = join(testDir, name);
+    try {
+      if (!statSync(full).isFile()) continue;
+      sources.push({ path: `test/${name.split(sep).join('/')}`, text: readFileSync(full, 'utf8') });
+    } catch { /* the entry vanished between listing and read */ }
+  }
+  return sources;
+}
+
+/**
  * Merge Gate runs the drift tests on the queue tree (master plus every PR ahead), not on a PR
  * head. A branch that is green alone can still drift once it meets what landed on master since
  * its merge-base. True when master moved a drift-relevant path since the merge-base.
@@ -1195,13 +1265,21 @@ export function materializeMasterOverlay(root, changed, exec = execFileSync) {
   }
 }
 
-/** Identify changed test files without a test declaration; unreadable files are left to other checks. */
+// A relative specifier ending in .test.<ext> names a vitest suite module —
+// the registration-shim convention's whole payload. Importing one executes
+// that suite inside the importer, so the file is not empty even though it
+// declares no it/test/describe of its own (type-only imports never load
+// the module and do not count — relativeImportSpecifiers already drops them).
+const SUITE_MODULE_SPEC = /\.test\.[cm]?[jt]sx?$/;
+
+/** Identify changed test files without a test declaration or suite import; unreadable files are left to other checks. */
 export function emptyChangedTests(existingChangedPaths, read = (p) => readFileSync(p, 'utf8')) {
   return existingChangedPaths.filter((path) => {
     if (!/\.test\.(?:[cm]?ts|tsx|[cm]?js|jsx)$/.test(path)) return false;
     try {
       const text = read(resolve(path)).replace(/\/\*[\s\S]*?\*\/|\/\/[^\r\n]*/g, '');
-      return !/\b(?:it|test|describe|bench)(?:\s*\(|\s*\.\s*(?:each\b|skip\s*\())/.test(text);
+      if (/\b(?:it|test|describe|bench)(?:\s*\(|\s*\.\s*(?:each\b|skip\s*\())/.test(text)) return false;
+      return !relativeImportSpecifiers(text).some((spec) => SUITE_MODULE_SPEC.test(spec));
     } catch {
       return false;
     }
@@ -4197,9 +4275,11 @@ export function runRealioCheck(root, changed, spawn = spawnSync) {
   let failingSection = false;
   for (const line of (result.stderr || '').split('\n')) {
     if (line.startsWith('[check-realio-lane-membership]')) {
-      failingSection = /(?:The following test files|stale KNOWN_FAST_SPAWN_FILES|stale REAL_IO_TEST_FILES|no vitest or node:test lane collects)/.test(line);
+      failingSection = /(?:The following test files|stale KNOWN_FAST_SPAWN_FILES|stale REAL_IO_TEST_FILES|no vitest or node:test lane collects|colocated backend suites)/.test(line);
     }
-    if (failingSection && /^ {2}test\//.test(line)) files.push(line.slice(2));
+    // Failing entries are repo-relative test/ paths (spawn markers, orphans)
+    // or src/ paths (unregistered colocated suites).
+    if (failingSection && /^ {2}(?:test|src)\//.test(line)) files.push(line.slice(2));
   }
   if (result.status === 1 && files.length === 0) {
     if (result.stderr) console.error(result.stderr.trimEnd());
@@ -4597,6 +4677,7 @@ async function main() {
   let nodeFiles = [];
   let githubContractTests = [];
   let repoNodeTests = [];
+  let colocatedUnitTests = [];
   let conflictFiles = [];
   try {
     changed = collectChangedPaths(root, comparison);
@@ -4641,6 +4722,10 @@ async function main() {
       }
     }, suiteIndex);
     repoNodeTests = repoNodeTestSuites(changed, listRepoNodeTestSuites(root));
+    // The registrar scan reads every test/ suite's source — skip it entirely
+    // unless a colocated backend suite actually changed.
+    colocatedUnitTests = selection.colocatedBackendSuites.length === 0 ? []
+      : colocatedUnitRegistrars(selection.colocatedBackendSuites, listTestSuiteSources(root));
     console.log('PASS file selection');
     const emptyTests = emptyChangedTests(existing.map((path) => resolve(root, path)));
     if (emptyTests.length) {
@@ -4802,14 +4887,17 @@ async function main() {
   } else if (!run('repo node tests', '--test', repoNodeTests, 600)) {
     console.error('A repo *.test.mjs suite failed — these node:test suites guard the repo scripts and no other lane runs them.');
   }
-  if (selection.changedUnitTestFiles.length === 0) {
+  if (selection.changedUnitTestFiles.length === 0 && colocatedUnitTests.length === 0) {
     console.log('PASS changed unit tests skipped: no changed vitest unit-lane suite');
   } else {
     const vitest = vitestPreflight(root);
     if (!vitest.ok) {
       console.log(`SKIP changed unit tests: ${vitest.reason}; Merge Gate runs them on CI`);
     } else {
-      const unitFiles = selection.changedUnitTestFiles;
+      if (colocatedUnitTests.length > 0) {
+        console.log(`changed unit tests: ${colocatedUnitTests.length} suite(s) register the changed colocated backend suite(s)`);
+      }
+      const unitFiles = [...new Set([...selection.changedUnitTestFiles, ...colocatedUnitTests])];
       const runFiles = unitFiles.slice(0, MAX_CHANGED_UNIT_TESTS);
       if (unitFiles.length > runFiles.length) {
         console.log(`WARN changed unit tests: running first ${runFiles.length} of ${unitFiles.length}; the rest stay with Merge Gate's related-test selection`);
