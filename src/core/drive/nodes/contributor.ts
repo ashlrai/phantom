@@ -237,6 +237,21 @@ export function contributorLocalNodes(state: NodesState): ContributorLocalNode[]
  *  either way. The same ok/missing/unknown vocabulary ghAuth reports. */
 export type ContributorGitVerdict = 'ok' | 'missing' | 'unknown';
 
+/** status's npm verdict — whether this machine can run `npm --version`, the
+ *  package manager every "works today" path needs once the clone exists:
+ *  `npm ci`/`npm run install:worktree` install the checkout's dependencies,
+ *  `npm run dev`, `npm test`, `npm run build` and the documented checks run
+ *  it, and `npx tsx` is the --json-clean CLI spelling CONTRIBUTING names.
+ *  `runtime` proves only the Node.js floor — a Node install without npm (a
+ *  distro `nodejs` package, a stripped container image, a broken global
+ *  prefix) passes it and still dead-ends at the first `npm ci`. 'ok' means
+ *  `npm --version` ran clean (or an installed shim resolved at an
+ *  allowlisted path when PATH found none), 'missing' means no npm resolved
+ *  anywhere checked — install npm with Node.js before any mutating step —
+ *  and 'unknown' means the check itself could not complete, never a verdict
+ *  either way. The same ok/missing/unknown vocabulary git reports. */
+export type ContributorNpmVerdict = 'ok' | 'missing' | 'unknown';
+
 /** status's git-identity verdict — whether this machine has the author
  *  identity `git commit` needs, the step after `git --version`'s presence
  *  check every contribution path shares: clone, branch and push all pass on
