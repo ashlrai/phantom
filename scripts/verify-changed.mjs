@@ -1002,6 +1002,9 @@ const GITHUB_SCRIPT_FILE = /^\.github\/scripts\/([^/]+)\.mjs$/;
 const GITHUB_NODE_TEST_FILE = /^\.github\/tests\/([^/]+)\.test\.mjs$/;
 const GITHUB_NODE_TEST_DIR = '.github/tests/';
 const GITHUB_SUITE_SPEC = /['"`]((?:\.\.\/)+)([A-Za-z0-9_-]+)\/([^'"`]*)['"`]/g;
+const GITHUB_LOCAL_SPEC = /['"`](\.\/[^'"`]+)['"`]/g;
+const GITHUB_MODULE_SPEC = /['"`]((?:\.{1,2}\/)[^'"`]+)['"`]/g;
+const GITHUB_MODULE_PATH = /^(?:\.github\/tests\/.+\.mjs|\.github\/scripts\/[^/]+\.mjs|scripts\/(?:[^/]+\/)*[^/]+\.mjs)$/;
 
 /**
  * Repo paths one `.github/tests` suite source names through relative
@@ -1038,46 +1041,157 @@ export function githubSuiteScriptRefs(suite, text) {
 }
 
 /**
- * repo path -> the `.github/tests` suites whose source names it (a trailing-
- * slash key means the suite reads that whole directory).
- * `suites` is the caller's snapshot of top-level `.github/tests/*.test.mjs`
- * paths; `readSuite` returns a suite's text or null when unreadable. Several
- * contract suites are grab-bags — ci-os-gates.test.mjs alone exercises five
+ * Resolve one `./`/`../` specifier against its source file's directory to a
+ * repo path, or null when it climbs past the repo root. `.` and empty
+ * segments collapse; a trailing slash or a `${}` interpolation resolves to
+ * the containing directory's trailing-slash key — the same directory-scan
+ * convention githubSuiteScriptRefs uses, so a module that reads
+ * `../workflows/` or interpolates a name covers every file under it.
+ */
+function contractRefTarget(sourcePath, spec) {
+  const segs = sourcePath.split('/').slice(0, -1);
+  let named = false;
+  for (const seg of spec.split('/')) {
+    if (seg === '' || seg === '.') continue;
+    if (seg === '..') {
+      if (segs.length === 0) return null;
+      segs.pop();
+      continue;
+    }
+    if (seg.includes('${')) return segs.length === 0 ? null : `${segs.join('/')}/`;
+    named = true;
+    segs.push(seg);
+  }
+  // A specifier of only dots and slashes ('./', '../', '../../') is a
+  // prefix constant like startsWith('./'), not a path — it names no file
+  // or directory, so it covers nothing.
+  if (!named) return null;
+  const joined = segs.join('/');
+  if (!joined) return null;
+  return spec.endsWith('/') ? `${joined}/` : joined;
+}
+
+/**
+ * Repo paths one `.github/tests` suite source names through `./`
+ * specifiers — the suite-local modules under `.github/tests/` itself:
+ * `helpers/` fixture builders and `fixtures/` payloads no `../` rule can
+ * name. Resolution is the same generous text match as
+ * githubSuiteScriptRefs: a specifier inside a comment or fixture string
+ * still selects (a wasted run), while a missed edge would skip real
+ * coverage.
+ */
+export function githubSuiteLocalRefs(suite, text) {
+  const refs = new Set();
+  for (const m of text.matchAll(GITHUB_LOCAL_SPEC)) {
+    const target = contractRefTarget(suite, m[1]);
+    if (target) refs.add(target);
+  }
+  return refs;
+}
+
+/**
+ * Repo paths one contract module source names through any relative
+ * specifier. Unlike the suite rule there is no root restriction: helpers,
+ * fixtures and scripts are real modules, so `../../scripts/x.mjs`,
+ * `../../../scripts/x.mjs` and `../../test/config/x.mjs` specifiers are
+ * genuine dependency edges, not fixture payloads.
+ */
+export function githubModuleRefs(path, text) {
+  const refs = new Set();
+  for (const m of text.matchAll(GITHUB_MODULE_SPEC)) {
+    const target = contractRefTarget(path, m[1]);
+    if (target) refs.add(target);
+  }
+  return refs;
+}
+
+/**
+ * repo path -> the `.github/tests` suites that cover it (a trailing-slash
+ * key means a suite reads that whole directory). `sources` is the caller's
+ * snapshot of contract-domain `.mjs` files — the top-level
+ * `.github/tests/*.test.mjs` suites plus the module sources
+ * GITHUB_MODULE_PATH admits (`.github/tests` helper/fixture modules,
+ * `.github/scripts/*.mjs`, the `scripts/` tree's `.mjs` files);
+ * `readSource` returns a file's text or null when unreadable.
+ *
+ * Coverage is transitive: a suite's own `../` and `./` specifiers seed its
+ * edges, every reached module contributes its own relative specifiers, and
+ * the suite is indexed under every path the walk touches. That is what
+ * gives a change to a shared contract module — `.github/scripts/ci-changed-
+ * paths.mjs`, which no suite names directly but ci-fast-select, ci-fast-
+ * inputs and ci-os-paths all import — the same suite verdicts its importers
+ * would get, and what gives `.github/tests/helpers/*` and `fixtures/*`
+ * changes the verdicts of the suites importing them. Several contract
+ * suites are grab-bags — ci-os-gates.test.mjs alone exercises five
  * `.github/scripts` files, none of which has a `<stem>.test.mjs` — so the
  * stem rule alone leaves a script change with no suite verdict. Text
  * matching is deliberately generous: a specifier inside a comment or
  * fixture string still selects the suite (a wasted run), while a missed
- * edge would skip real coverage.
+ * edge would skip real coverage. Only suite roots emit index entries;
+ * module sources that no suite reaches contribute nothing.
  */
-export function githubSuiteScriptIndex(suites, readSuite) {
-  const index = new Map();
-  for (const suite of suites) {
-    if (!GITHUB_NODE_TEST_FILE.test(suite)) continue;
-    const text = readSuite(suite);
+export function githubSuiteScriptIndex(sources, readSource) {
+  const edges = new Map();
+  const suites = [];
+  for (const source of sources) {
+    const suite = GITHUB_NODE_TEST_FILE.test(source);
+    if (!suite && !GITHUB_MODULE_PATH.test(source)) continue;
+    const text = readSource(source);
     if (typeof text !== 'string') continue;
-    for (const ref of githubSuiteScriptRefs(suite, text)) {
-      const list = index.get(ref) ?? [];
-      list.push(suite);
-      index.set(ref, list);
+    edges.set(source, suite
+      ? new Set([...githubSuiteScriptRefs(source, text), ...githubSuiteLocalRefs(source, text)])
+      : githubModuleRefs(source, text));
+    if (suite) suites.push(source);
+  }
+  const index = new Map();
+  const cover = (target, suite) => {
+    const list = index.get(target) ?? [];
+    if (!list.includes(suite)) list.push(suite);
+    index.set(target, list);
+  };
+  for (const suite of suites) {
+    const covered = new Set([suite]);
+    const stack = [...(edges.get(suite) ?? [])];
+    while (stack.length > 0) {
+      const node = stack.pop();
+      if (covered.has(node)) continue;
+      covered.add(node);
+      cover(node, suite);
+      for (const next of edges.get(node) ?? []) {
+        if (!covered.has(next)) stack.push(next);
+      }
     }
   }
   return index;
 }
 
-/** Top-level `.github/tests/*.test.mjs` paths present under `root` (posix-separated). */
-function listGithubContractSuites(root) {
-  const dir = join(root, GITHUB_NODE_TEST_DIR);
-  let names;
-  try {
-    names = readdirSync(dir);
-  } catch {
-    return [];
+/**
+ * Every contract-domain `.mjs` source the dependents index scans:
+ * `.github/tests` suites and their helper/fixture modules, the flat
+ * `.github/scripts` contract scripts and the `scripts/**` modules a suite
+ * or script can reach — the same set Merge Gate's fast gate enumerates for
+ * githubScriptDependents. `githubSuiteScriptIndex` keeps only the paths its
+ * suite/module classifiers admit, so over-listing here is harmless.
+ */
+function listContractModuleSources(root) {
+  const sources = [];
+  for (const dir of ['.github/tests', '.github/scripts', 'scripts']) {
+    const base = join(root, dir);
+    let names;
+    try {
+      names = readdirSync(base, { recursive: true });
+    } catch {
+      continue;
+    }
+    for (const name of names) {
+      if (!name.endsWith('.mjs')) continue;
+      const rel = `${dir}/${name.split(sep).join('/')}`;
+      try {
+        if (statSync(join(base, name)).isFile()) sources.push(rel);
+      } catch { /* the entry vanished between listing and stat */ }
+    }
   }
-  return names
-    .filter((name) => name.endsWith('.test.mjs'))
-    .map((name) => `${GITHUB_NODE_TEST_DIR}${name}`)
-    .filter((path) => GITHUB_NODE_TEST_FILE.test(path))
-    .sort();
+  return sources.sort();
 }
 
 /**
@@ -1088,7 +1202,8 @@ function listGithubContractSuites(root) {
  * when that suite exists, a changed top-level suite selects itself, and —
  * when the caller supplies `scriptDependents` from githubSuiteScriptIndex —
  * a changed `.github/` file or repo `scripts/` path also selects every suite
- * whose source names it (or whose directory scan covers it), closing
+ * covering it, directly or through the contract modules it imports (or
+ * whose directory scan covers it), closing
  * the grab-bag gap the stem rule leaves. verify-changed linted the file
  * but never ran the suite, so a contract
  * break surfaced only after push on the hosted gate — an outside agent's
@@ -4705,7 +4820,7 @@ async function main() {
     powershellFiles = selection.powershellFiles;
     nodeFiles = shebangScripts.node;
     const suiteIndex = changed.some((path) => path.startsWith('.github/') || path.includes('scripts/'))
-      ? githubSuiteScriptIndex(listGithubContractSuites(root), (path) => {
+      ? githubSuiteScriptIndex(listContractModuleSources(root), (path) => {
         try {
           return readFileSync(resolve(root, path), 'utf8');
         } catch {

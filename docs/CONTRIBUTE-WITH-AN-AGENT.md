@@ -340,6 +340,13 @@ and the fast gate never skips tests silently:
   - `.github/workflows/ci.yml` adds `test/m30.ci.test.ts`.
   - A changed `.github/scripts/<name>.mjs` adds its
     `.github/tests/<name>.test.mjs`.
+  - A changed `.github/` path or repo `scripts/` path also adds every
+    `.github/tests` suite covering it — named through a relative
+    `../<dir>/…`, `./<module>/…` or `../../scripts/…` specifier in the
+    suite source, or transitively through the contract modules
+    (`.github/tests` helpers/fixtures, `.github/scripts/*.mjs`,
+    `scripts/**`) a reached suite or script imports; a suite that scans a
+    directory covers every file under it.
   - A changed path under `scripts/` or `.github/scripts/`, or a changed
     repo `*.test.mjs` suite, adds every `scripts/**/*.test.mjs`,
     `tests/**/*.test.mjs` and `test/**/*.test.mjs` node:test suite outside

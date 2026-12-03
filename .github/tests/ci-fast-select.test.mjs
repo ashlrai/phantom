@@ -310,6 +310,30 @@ test('.github file edits select the contract suites that read them', (t) => {
   assert.deepEqual(codeowners.node, []);
 });
 
+test('script edits select suites through transitive contract-module imports', (t) => {
+  const { dir, commit } = repo(t, {
+    '.github/scripts/ci-fast-run.mjs': "import { shared } from './ci-shared.mjs';\nexport const run = shared;\n",
+    '.github/scripts/ci-shared.mjs': 'export const shared = 1;\n',
+    'scripts/build-lib.mjs': 'export const lib = 1;\n',
+    '.github/tests/ci-os-gates.test.mjs': "import '../scripts/ci-fast-run.mjs';\n",
+    '.github/tests/helpers/fixture.mjs': "import '../../../scripts/build-lib.mjs';\n",
+    '.github/tests/hosted.test.mjs': "import { fixture } from './helpers/fixture.mjs';\n",
+    '.github/tests/unrelated.test.mjs': 'export {};\n',
+  });
+  commit('seed');
+  // ci-shared has no suite naming it and no <stem>.test.mjs — only the
+  // script→script edge reaches it, the same transitive rule
+  // verify-changed's githubSuiteScriptIndex applies locally.
+  const shared = planned(dir, ['.github/scripts/ci-shared.mjs']);
+  assert.deepEqual(shared.node, ['.github/tests/ci-os-gates.test.mjs']);
+  // A suite-local './helpers' module seeds the walk, and the helper's own
+  // '../../../scripts' specifier extends coverage to repo scripts.
+  const lib = planned(dir, ['scripts/build-lib.mjs']);
+  assert.deepEqual(lib.node, ['.github/tests/hosted.test.mjs']);
+  assert.ok(!shared.node.includes('.github/tests/unrelated.test.mjs'));
+  assert.ok(!lib.node.includes('.github/tests/ci-os-gates.test.mjs'));
+});
+
 test('script-tree and repo suite edits select every repo node:test suite', (t) => {
   const { dir, commit } = repo(t, {
     'scripts/foo.mjs': 'export {};\n',
