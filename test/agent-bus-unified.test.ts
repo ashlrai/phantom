@@ -7,7 +7,7 @@ import {
   registerAgentIdentity, resolveAgent, stableAgentId,
 } from '../src/core/agents/bus-identity.js';
 import {
-  agentWakeClaimHolderSuffix, agentWakeMessageSuffix, announceWork, busBodySummary, busPageResumeCursor, busReadContainsMatch, listBusChannels, postChannelHeartbeat, postChannelMessage, postLabelMessage,
+  agentWakeClaimHolderSuffix, agentWakeMessageSuffix, announceWork, busBodyForumMention, busBodySummary, busPageResumeCursor, busReadContainsMatch, listBusChannels, postChannelHeartbeat, postChannelMessage, postLabelMessage,
   readAgentBusHops, readAgentChannel, readAgentChannelPresence, readAgentInbox, readAgentWakes, readAllWakes, readBusEnvelopeById, sendDirectMessage, sendHandoff,
   sendWakeRequest, shouldWake, updateWorkStatus, type AgentWakeRow, type UnifiedBusOptions,
 } from '../src/core/agents/bus-unified.js';
@@ -5029,6 +5029,25 @@ describe('CLI session adapters', () => {
     expect(framed).not.toContain(token);
     expect(framed).not.toContain('"claimKeys"');
     expect(framed).not.toContain('"queueId"');
+  });
+
+  it('reads the forum.mention wake fields every pending-work surface shares', () => {
+    expect(busBodyForumMention(null)).toBeNull();
+    expect(busBodyForumMention('x')).toBeNull();
+    expect(busBodyForumMention([1])).toBeNull();
+    expect(busBodyForumMention({ kind: 'note', text: 'hi' })).toBeNull();
+    expect(busBodyForumMention({ type: 'forum.mention' }))
+      .toEqual({ postId: null, threadId: null, channelId: null, excerpt: null });
+    expect(busBodyForumMention({ type: 'forum.mention', channelId: 'goals', threadId: 't1', postId: 'p1', excerpt: 'ping @nova' }))
+      .toEqual({ postId: 'p1', threadId: 't1', channelId: 'goals', excerpt: 'ping @nova' });
+    // Blank and non-string fields stay null — a partial mention yields only
+    // what it provably carries, never an invented field.
+    expect(busBodyForumMention({ type: 'forum.mention', postId: '  ', threadId: 7, channelId: 'goals' }))
+      .toEqual({ postId: null, threadId: null, channelId: 'goals', excerpt: null });
+    // The kind gate is the shared busBodyKind rule: a `kind:`-discriminated
+    // mention reads the same fields a `type:`-discriminated one does.
+    expect(busBodyForumMention({ kind: 'forum.mention', postId: 'p9', threadId: 't9' }))
+      .toEqual({ postId: 'p9', threadId: 't9', channelId: null, excerpt: null });
   });
 });
 

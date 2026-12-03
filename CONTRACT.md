@@ -5808,7 +5808,16 @@ read`/`watch --in-reply-to`, `followBusStream` (`fleet bus-follow
 --in-reply-to`), `fleet_bus_inbox`'s `inReplyTo` and the
 `fleet_agent_inbox`/`fleet_bus_channel`/`fleet_agent_messages` MCP
 filters, so "who answered envelope X" can never disagree about what
-counts as the answer; `busPageResumeCursor(page)`
+counts as the answer; `busBodyForumMention(body)` is the shared
+`forum.mention` wake-field read — the `postId`, `threadId`, `channelId`
+and `excerpt` a mention body carries under the same `busBodyKind`
+discriminator gate, each field independently null when absent, blank or
+non-string so a partial mention yields only what it provably carries —
+shared by the unified inbox's bus source (which keys its live-wake
+`mentionWakes` hand-off on `postId` and names `threadId`/`channelId` in
+the item) and `work mine`'s forum section (whose `liveMentionPostIds`
+yields a durable mention while the agent's wake is live), so the wake's
+wire contract can never disagree between them; `busPageResumeCursor(page)`
 is the one honest resume cursor every paged bus read's consumer reports —
 a plain page's `nextCursor` already resumes strictly before the first
 unshown row, but a `matched` page scans the whole retained store so its

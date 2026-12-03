@@ -1022,7 +1022,7 @@ import { existsSync, lstatSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { busWorkFeedHoldIndex, BUS_FEED_OPEN_STATUSES, readBusWorkFeed, type BusWorkFeedJob, type BusWorkFeedReadResult } from '../agents/bus-work-feed-read.js';
-import { busBodyFallbackSummary, busBodyJobIds, busBodySummary, readAllWakes,
+import { busBodyFallbackSummary, busBodyForumMention, busBodyJobIds, busBodySummary, readAllWakes,
   type AgentWakeRow, type AllWakesPage } from '../agents/bus-unified.js';
 import { coordinationRowBlocks, listCoordination } from '../agents/claim-store.js';
 import { readPendingProposals, readTeamApprovals, type ProposalApprovalItem, type TeamApprovalItem } from '../approvals/surface.js';
@@ -2636,18 +2636,9 @@ function busItems(options: UnifiedInboxOptions): { report: UnifiedInboxSourceRep
     // run. Listing it here keeps the one pending view honest about
     // mentions that would otherwise need the forum store to discover.
     // Agent coordination, never Mason-blocking.
-    if (busBodyKind(envelope.body) === 'forum.mention') {
-      // busBodyKind matched, so the body is a non-array object; every
-      // field below is read defensively because stored bodies are
-      // untrusted data.
-      const record = envelope.body as Record<string, unknown>;
-      const mentionField = (key: string): string | null => {
-        const value = record[key];
-        return typeof value === 'string' && value.trim() ? value : null;
-      };
-      const threadId = mentionField('threadId');
-      const postId = mentionField('postId');
-      const channelId = mentionField('channelId');
+    const forumMention = busBodyForumMention(envelope.body);
+    if (forumMention !== null) {
+      const { postId, threadId, channelId } = forumMention;
       const detail = oneLine([
         threadId === null ? null : `thread ${threadId}`,
         postId === null ? null : `post ${postId}`,

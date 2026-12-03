@@ -3250,6 +3250,38 @@ export function busBodyJobIds(body: unknown): string[] {
 }
 
 /**
+ * The forum fields a `forum.mention` wake body carries — the fleet
+ * forum's durable-ask notification `forum/service.ts` posts to the
+ * mentioned agent id (`type:'forum.mention'` with `postId`, `threadId`,
+ * `channelId` and `excerpt`): `postId` keys the wake-to-durable hand-off
+ * every pending-work read applies, `threadId`/`channelId` name where the
+ * ask lives and `excerpt` is the body text `busBodySummary` renders.
+ * Read verbatim like every `busBody*` field — null for every other body
+ * kind and shape, and each field independently null when absent, blank
+ * or non-string, so a stored body is untrusted data and a partial
+ * mention still yields only what it provably carries, never invented
+ * fields. The unified inbox's bus source and `work mine`'s forum
+ * section share this read so the wake's wire contract can never
+ * disagree between them.
+ */
+export interface BusBodyForumMention {
+  postId: string | null;
+  threadId: string | null;
+  channelId: string | null;
+  excerpt: string | null;
+}
+
+export function busBodyForumMention(body: unknown): BusBodyForumMention | null {
+  if (busBodyKind(body) !== 'forum.mention') return null;
+  const record = body as Record<string, unknown>;
+  const field = (key: string): string | null => {
+    const value = record[key];
+    return typeof value === 'string' && value.trim() ? value : null;
+  };
+  return { postId: field('postId'), threadId: field('threadId'), channelId: field('channelId'), excerpt: field('excerpt') };
+}
+
+/**
  * The `BusEnvelopeLookupJob` one already-read feed result produces for a
  * cited `jobId` — shared by the per-envelope `show` lookup and the inbox
  * page annotation so both resolve a citation identically. An `ok` feed
