@@ -534,7 +534,13 @@ broker ships. No broker is deployed, so the command prints the plan
 above — scripts never mistake the stub for a live enrollment. `status`
 reports this machine's readiness for those paths: `runtime` (the Node.js
 verdict — `supported:false` names the stable 22.15.0+ floor upgrade every
-path assumes), `localNodes` (the compute
+path assumes), `phm` (this build's own version and its drift against the
+checkout's declared package.json version — `{running, checkout, drift}`
+in the `current`/`behind`/`ahead`/`unreported`/`unknown` vocabulary `phm
+node self-update` reports, `checkout` null when no comparable target
+exists; a stale global install passes every other probe yet still lacks
+commands the docs on master name, so `behind` names the
+reinstall-or-`npm run dev` fix in text), `localNodes` (the compute
 it already offers), `installedClis` (the agent CLIs `--caps` could
 advertise), `git` (the git verdict every path needs first — `missing`
 names the install fix in text), `ghAuth` (the GitHub CLI verdict — `ok`,
