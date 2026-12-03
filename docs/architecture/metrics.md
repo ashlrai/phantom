@@ -68,7 +68,13 @@ cadence folds the same tail into the run-lifecycle kinds: each recorded
 (success/failure/abandoned) and wall time (`wall_s`, else the
 launch-to-finish stamp delta), plus a `usage` row only when the finish
 recorded the honest input/output token split — Codex's total-only
-reading emits none rather than fabricate one. A third off-tick job,
+reading emits none rather than fabricate one. Each usage row's
+`costUsd` joins the dispatch collector's `<runs>/metrics/api-spend.jsonl`
+receipts inside its own attempt window — (previous usage finish, this
+finish] — so every dated, priced call lands in exactly one row and the
+scoring rollup never counts a job-total once per attempt. A receipt
+that cannot be priced or dated withholds the job's costs, and a
+truncated spend tail withholds them all: unknown stays unknown. A third off-tick job,
 `outside-pr-telemetry-sync`, folds the outside-PR outcome journal the
 cloud scheduler writes hourly
 (`<runs>/metrics/outside-pr-outcomes.jsonl`,
@@ -152,7 +158,8 @@ proposals withhold agent identities and measurements from public PR text.
 
 * Phase 2: auto-ingest from Phantom runs and `gh` (merged PRs and reverts
   from the jobs ledger ship today via `pr-telemetry-sync`, session
-  lifecycle plus the honest token split via `session-telemetry-sync`,
+  lifecycle plus the honest token split and per-attempt api-spend cost
+  via `session-telemetry-sync`,
   and outside-agent merges via `outside-pr-telemetry-sync`;
   `pr.opened`, `tool.called`, CI first-pass detail and `gh` coverage
   remain),

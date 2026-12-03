@@ -931,6 +931,7 @@ decisions only) and `fallback_used` (job receipts). See [gates and inert status]
 
 `router/outcomes.ts` exports `foldRouterOutcomes(text, {passkFor?, workClassFor?, revertedPrKeys?, mergeEvents?, mergeEventsTruncated?, verdictAsOfMs?, verdictSinceMsFor?})`,
 `authorityRevertedPrKeys(evidence)`, `foldSpendCosts(text, asOfMs?)`,
+`foldSpendCalls(text, asOfMs?)`,
 `foldRouteDecisionWorkClasses(text)`, `foldRouteDecisions(text)`,
 `foldMarketHandoffAdvisories(text)`,
 `foldEmptyTags(text, throughMs?)`, `foldMergeEvents(text)`, `foldRewardSignals(text)`,
@@ -943,6 +944,14 @@ producing `router.outcome.v1` records folded from `metrics/jobs.jsonl`.
 bound includes receipts at that instant and retains undated receipts.
 If a nonblank line fails to decode as a JSON object, `foldSpendCosts` returns
 an empty map because no per-job total has complete spend coverage.
+`foldSpendCalls` applies the same row rules per call receipt rather than per
+job total: each surviving receipt keeps its single parseable timestamp and USD
+figure, and a job whose receipts cannot all be priced and dated — including
+legacy rows carrying no timestamp field, which a per-attempt fold cannot
+window, timestamp fields that disagree, or a partially future-dated row —
+reports `poisoned` with no calls, because every window sum would be a lower
+bound presented as complete. A nonblank undecodable line still empties the
+whole fold.
 `verdictSinceMsFor(job)` sets an inclusive lower timestamp bound for that job's
 merge, close and revert ledger verdicts. An undefined return leaves the lower
 bound open. `verdictAsOfMs` supplies an inclusive upper bound. If either bound

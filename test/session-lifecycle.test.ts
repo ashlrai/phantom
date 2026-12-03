@@ -4,8 +4,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
-  foldJobsLedgerSessionLifecycle, syncSessionLifecycleTelemetry,
+  attachSpendCosts, foldJobsLedgerSessionLifecycle, syncSessionLifecycleTelemetry,
 } from '../src/core/metrics/session-lifecycle.js';
+import { foldSpendCalls } from '../src/core/router/outcomes.js';
 import { metricsFile, readTelemetry } from '../src/core/metrics/telemetry.js';
 
 const NOW_MS = Date.parse('2026-10-28T20:00:00.000Z');
@@ -158,6 +159,110 @@ describe('foldJobsLedgerSessionLifecycle', () => {
   });
 });
 
+describe('foldSpendCalls', () => {
+  const spendText = (rows: Array<Record<string, unknown>>) => rows.map(line).join('\n');
+
+  it('keeps dated priced calls per job and skips unattributable or future rows', () => {
+    const map = foldSpendCalls(spendText([
+      { job: 'RQ-A', cost_usd: 1.5, ts: '2026-10-28T15:00:00.000Z' },
+      { job_id: 'RQ-A', usd: 0.5, at: '2026-10-28T15:30:00.000Z', cost_estimated: true },
+      { id: 'RQ-B', cost: 2, timestamp: '2026-10-28T15:00:00.000Z' },
+      { cost_usd: 9, ts: '2026-10-28T15:00:00.000Z' },
+      { job: 'RQ-C', cost_usd: 9, ts: '2026-10-29T00:00:00.000Z' },
+    ]), NOW_MS);
+    expect(map.get('RQ-A')).toEqual({
+      poisoned: false,
+      calls: [
+        { ms: Date.parse('2026-10-28T15:00:00.000Z'), cost: 1.5 },
+        { ms: Date.parse('2026-10-28T15:30:00.000Z'), cost: 0.5 },
+      ],
+    });
+    expect(map.get('RQ-B')).toEqual({ poisoned: false, calls: [{ ms: Date.parse('2026-10-28T15:00:00.000Z'), cost: 2 }] });
+    expect(map.has('RQ-C')).toBe(false);
+  });
+
+  it('poisons a job on unpriced, undated, ambiguous or partially future receipts', () => {
+    const cases: Array<Record<string, unknown>[]> = [
+      [{ job: 'RQ-A', ts: '2026-10-28T15:00:00.000Z' }],
+      [{ job: 'RQ-A', cost_usd: 1 }],
+      [{ job: 'RQ-A', cost_usd: -1, ts: '2026-10-28T15:00:00.000Z' }],
+      [{ job: 'RQ-A', cost_usd: 1, ts: '2026-10-28T15:00:00.000Z', at: '2026-10-28T15:01:00.000Z' }],
+      [{ job: 'RQ-A', cost_usd: 1, ts: '2026-10-28T15:00:00.000Z', at: '2026-10-29T00:00:00.000Z' }],
+    ];
+    for (const rows of cases) {
+      const map = foldSpendCalls(spendText(rows), NOW_MS);
+      expect(map.get('RQ-A')?.poisoned, JSON.stringify(rows)).toBe(true);
+      expect(map.get('RQ-A')?.calls).toEqual([]);
+    }
+  });
+
+  it('keeps earlier calls when a later row poisons, but reports no calls', () => {
+    const map = foldSpendCalls(spendText([
+      { job: 'RQ-A', cost_usd: 1, ts: '2026-10-28T15:00:00.000Z' },
+      { job: 'RQ-A', cost_usd: 2 },
+    ]), NOW_MS);
+    expect(map.get('RQ-A')).toEqual({ poisoned: true, calls: [] });
+  });
+
+  it('returns an empty map when any nonblank line is undecodable', () => {
+    const map = foldSpendCalls([
+      line({ job: 'RQ-A', cost_usd: 1, ts: '2026-10-28T15:00:00.000Z' }),
+      '{"job":"RQ-A"',
+    ].join('\n'), NOW_MS);
+    expect(map.size).toBe(0);
+  });
+});
+
+describe('attachSpendCosts', () => {
+  const jobsWithTwoFinishes = () => [
+    launch('RQ-A'),
+    finish('RQ-A', { exit_code: 1, wall_s: 600, ts: '2026-10-28T11:00:00-0400', tokens_in: 100, tokens_out: 50 }),
+    finish('RQ-A', { exit_code: 0, wall_s: 600, ts: FINISH_TS, tokens_in: 200, tokens_out: 80 }),
+  ].join('\n');
+
+  it('splits dated calls across per-attempt windows', () => {
+    const { candidates } = foldJobsLedgerSessionLifecycle(jobsWithTwoFinishes(), NOW_MS);
+    const spend = foldSpendCalls([
+      line({ job: 'RQ-A', cost_usd: 1, ts: '2026-10-28T14:30:00.000Z' }),
+      line({ job: 'RQ-A', cost_usd: 2, ts: '2026-10-28T15:30:00.000Z' }),
+      line({ job: 'RQ-A', cost_usd: 4, ts: '2026-10-28T16:30:00.000Z' }),
+      line({ job: 'RQ-B', cost_usd: 9, ts: '2026-10-28T15:00:00.000Z' }),
+    ].join('\n'), NOW_MS);
+    const out = attachSpendCosts(candidates, spend);
+    const usage = out.filter((c) => c.kind === 'usage');
+    expect(usage).toHaveLength(2);
+    // First window (-inf, 15:00Z] takes the 14:30 call; the 15:30 call lands
+    // in (15:00Z, 16:00Z]; the 16:30 straggler sits outside every window.
+    expect(usage[0]).toMatchObject({ ts: '2026-10-28T15:00:00.000Z', costUsd: 1 });
+    expect(usage[1]).toMatchObject({ ts: '2026-10-28T16:00:00.000Z', costUsd: 2 });
+    expect(out.filter((c) => c.kind !== 'usage').every((c) => !('costUsd' in c))).toBe(true);
+  });
+
+  it('emits costUsd 0 for a measured-empty window and skips poisoned, future-only or absent jobs', () => {
+    const jobs = [
+      launch('RQ-A'), finish('RQ-A', { exit_code: 0, wall_s: 60, ts: FINISH_TS, tokens_in: 10, tokens_out: 5 }),
+      launch('RQ-B'), finish('RQ-B', { exit_code: 0, wall_s: 60, ts: FINISH_TS, tokens_in: 10, tokens_out: 5 }),
+      launch('RQ-C'), finish('RQ-C', { exit_code: 0, wall_s: 60, ts: FINISH_TS, tokens_in: 10, tokens_out: 5 }),
+      launch('RQ-E'), finish('RQ-E', { exit_code: 0, wall_s: 60, ts: FINISH_TS, tokens_in: 10, tokens_out: 5 }),
+    ].join('\n');
+    const { candidates } = foldJobsLedgerSessionLifecycle(jobs, NOW_MS);
+    const spend = foldSpendCalls([
+      line({ job: 'RQ-A', cost_usd: 3, ts: '2026-10-29T00:00:00.000Z' }), // future: skipped, entry never forms
+      line({ job: 'RQ-B', cost_usd: 1 }),                                 // undated: poisons RQ-B
+      line({ job: 'RQ-D', cost_usd: 7, ts: '2026-10-28T15:00:00.000Z' }), // no usage rows: unattributed
+      line({ job: 'RQ-E', cost_usd: 5, ts: '2026-10-28T17:00:00.000Z' }), // after the finish: outside the window
+    ].join('\n'), NOW_MS);
+    const out = attachSpendCosts(candidates, spend);
+    const usage = out.filter((c) => c.kind === 'usage');
+    expect(usage).toHaveLength(4);
+    expect(usage.find((c) => c.sessionId === 'RQ-A')).not.toHaveProperty('costUsd');
+    expect(usage.find((c) => c.sessionId === 'RQ-B')).not.toHaveProperty('costUsd');
+    expect(usage.find((c) => c.sessionId === 'RQ-C')).not.toHaveProperty('costUsd');
+    // The job's only call lands after its finish, so the measured window sum is 0.
+    expect(usage.find((c) => c.sessionId === 'RQ-E')).toMatchObject({ costUsd: 0 });
+  });
+});
+
 describe('syncSessionLifecycleTelemetry', () => {
   it('appends session rows to the telemetry journal and dedups on replay', async () => {
     const text = [
@@ -191,5 +296,35 @@ describe('syncSessionLifecycleTelemetry', () => {
     const result = await syncSessionLifecycleTelemetry({ jobsText: text, now: NOW });
     expect(result.state).toBe('telemetry-unreadable');
     expect(result.recorded).toBe(0);
+  });
+
+  it('joins api-spend costs onto usage rows as costUsd', async () => {
+    const text = [
+      launch('RQ-A'),
+      finish('RQ-A', { exit_code: 0, wall_s: 600, ts: FINISH_TS, tokens_in: 1200, tokens_out: 300 }),
+    ].join('\n');
+    const spend = [
+      line({ job: 'RQ-A', cost_usd: 1.25, ts: '2026-10-28T15:00:00.000Z' }),
+      line({ job: 'RQ-A', cost_usd: 0.75, ts: '2026-10-28T15:30:00.000Z', cost_estimated: true }),
+    ].join('\n');
+    const result = await syncSessionLifecycleTelemetry({ jobsText: text, spendText: spend, now: NOW });
+    expect(result.state).toBe('read');
+    expect(result.spendState).toBe('read');
+    expect(result.recorded).toBe(3);
+    const usage = journalRows().find((e) => e.kind === 'usage');
+    expect(usage).toMatchObject({ sessionId: 'RQ-A', costUsd: 2, inputTokens: 1200, outputTokens: 300 });
+  });
+
+  it('reports spendState and withholds costUsd when the spend tail is absent or unreadable', async () => {
+    const text = [
+      launch('RQ-A'),
+      finish('RQ-A', { exit_code: 0, wall_s: 600, ts: FINISH_TS, tokens_in: 10, tokens_out: 5 }),
+    ].join('\n');
+    const missing = await syncSessionLifecycleTelemetry({
+      jobsText: text, runsDir: join(directory, 'empty-runs'), now: NOW,
+    });
+    expect(missing.spendState).toBe('missing');
+    const usage = journalRows().find((e) => e.kind === 'usage');
+    expect(usage).not.toHaveProperty('costUsd');
   });
 });
