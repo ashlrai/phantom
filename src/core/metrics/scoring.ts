@@ -35,6 +35,18 @@ export interface Rollup { totals: ArmStats; byAgent: ArmStats[]; byModel: ArmSta
 
 const prKey = (p: PrRef) => `${p.repo.toLowerCase()}#${p.number}`;
 
+/**
+ * The token measure a usage row recorded: the complete input/output split
+ * when both halves are present, else the recorded total — never both summed.
+ * A partial split beside a total still counts the total, the only complete
+ * measure on the row.
+ */
+function usageTokens(e: Extract<TelemetryEvent, { kind: 'usage' }>): number {
+  return e.inputTokens !== undefined && e.outputTokens !== undefined
+    ? e.inputTokens + e.outputTokens
+    : e.totalTokens ?? 0;
+}
+
 /** Value = significance × quality, credited to the session that merged a PR shipped to production. */
 export function rollup(events: TelemetryEvent[]): Rollup {
   // Replayed receipts must not inflate either usage or delivered value.
@@ -50,7 +62,7 @@ export function rollup(events: TelemetryEvent[]): Rollup {
     // A rating or revert observes another session's PR, and a decision is one typed answer; neither is a task attempt.
     if (e.kind === 'pr.rated' || e.kind === 'pr.reverted' || e.kind === 'decision') continue;
     const x = s(e);
-    if (e.kind === 'usage') { const t = e.inputTokens + e.outputTokens; x.tokens += t; x.cost += e.costUsd ?? 0; x.usageWallMs += e.wallMs ?? 0; x.wallMs = Math.max(x.usageWallMs, x.endedWallMs); day(e.ts).tokens += t; day(e.ts).costUsd += e.costUsd ?? 0; }
+    if (e.kind === 'usage') { const t = usageTokens(e); x.tokens += t; x.cost += e.costUsd ?? 0; x.usageWallMs += e.wallMs ?? 0; x.wallMs = Math.max(x.usageWallMs, x.endedWallMs); day(e.ts).tokens += t; day(e.ts).costUsd += e.costUsd ?? 0; }
     if (e.kind === 'session.ended') { x.endedWallMs = Math.max(x.endedWallMs, e.wallMs); x.wallMs = Math.max(x.usageWallMs, x.endedWallMs); x.success = e.outcome === 'success'; }
     if (e.kind === 'pr.merged' && e.pr.deployedToProduction === true && !shipped.has(prKey(e.pr))) {
       shipped.add(prKey(e.pr));

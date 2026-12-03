@@ -115,15 +115,27 @@ describe('foldJobsLedgerSessionLifecycle', () => {
     expect(candidates.map((c) => c.kind)).toEqual(['usage']);
   });
 
-  it('emits usage only when the input/output split is recorded', () => {
+  it('emits usage with the recorded measure: the split when present, else totalTokens', () => {
     const text = [
       launch('RQ-A'), finish('RQ-A', { tokens_total: 900, exit_code: 0 }),
       launch('RQ-B'), finish('RQ-B', { tokens_in: 100, tokens_out: 50, tokens_cache_read: 0, exit_code: 0 }),
+      launch('RQ-C'), finish('RQ-C', { tokens_in: 10, tokens_out: 5, tokens_total: 999, exit_code: 0 }),
+      launch('RQ-D'), finish('RQ-D', { tokens_in: 10, exit_code: 0 }),
+      launch('RQ-E'), finish('RQ-E', { tokens_total: -5, exit_code: 0 }),
+      launch('RQ-F'), finish('RQ-F', { tokens_cache_read: 40, exit_code: 0 }),
     ].join('\n');
     const { candidates } = foldJobsLedgerSessionLifecycle(text, NOW_MS);
     const usage = candidates.filter((c) => c.kind === 'usage');
-    expect(usage).toHaveLength(1);
-    expect(usage[0]).toMatchObject({ sessionId: 'RQ-B', inputTokens: 100, outputTokens: 50, cachedTokens: 0 });
+    // RQ-D's partial split, RQ-E's negative total and RQ-F's cache-only row
+    // record no complete measure — no usage row rather than a fabricated one.
+    expect(usage).toHaveLength(3);
+    expect(usage[0]).toMatchObject({ sessionId: 'RQ-A', totalTokens: 900 });
+    expect(usage[0]).not.toHaveProperty('inputTokens');
+    expect(usage[0]).not.toHaveProperty('outputTokens');
+    expect(usage[1]).toMatchObject({ sessionId: 'RQ-B', inputTokens: 100, outputTokens: 50, cachedTokens: 0 });
+    // The split wins when the ledger records both; totalTokens is not duplicated onto the row.
+    expect(usage[2]).toMatchObject({ sessionId: 'RQ-C', inputTokens: 10, outputTokens: 5 });
+    expect(usage[2]).not.toHaveProperty('totalTokens');
   });
 
   it('excludes batch wrappers, node-pool rows, undated and future rows', () => {
@@ -313,6 +325,20 @@ describe('syncSessionLifecycleTelemetry', () => {
     expect(result.recorded).toBe(3);
     const usage = journalRows().find((e) => e.kind === 'usage');
     expect(usage).toMatchObject({ sessionId: 'RQ-A', costUsd: 2, inputTokens: 1200, outputTokens: 300 });
+  });
+
+  it('records totalTokens for a total-only finish and still joins its spend', async () => {
+    const text = [
+      launch('RQ-A', { lane: 'codex' }),
+      finish('RQ-A', { lane: 'codex', exit_code: 0, wall_s: 600, ts: FINISH_TS, tokens_total: 4200 }),
+    ].join('\n');
+    const spend = line({ job: 'RQ-A', cost_usd: 0.5, ts: '2026-10-28T15:00:00.000Z' });
+    const result = await syncSessionLifecycleTelemetry({ jobsText: text, spendText: spend, now: NOW });
+    expect(result.recorded).toBe(3);
+    const usage = journalRows().find((e) => e.kind === 'usage');
+    expect(usage).toMatchObject({ sessionId: 'RQ-A', agent: 'codex', totalTokens: 4200, costUsd: 0.5 });
+    expect(usage).not.toHaveProperty('inputTokens');
+    expect(usage).not.toHaveProperty('outputTokens');
   });
 
   it('reports spendState and withholds costUsd when the spend tail is absent or unreadable', async () => {

@@ -45,7 +45,7 @@ columns. Every event carries attribution:
 |---|---|
 | `session.started` | none |
 | `session.ended` | `outcome` (success/failure/abandoned), `wallMs` |
-| `usage` | `inputTokens, outputTokens, cachedTokens?, costUsd?, wallMs?` |
+| `usage` | `inputTokens, outputTokens` (the recorded split, both or neither) **or** `totalTokens` (a recorded total with no split) — at least one token measure is required; `cachedTokens?, costUsd?, wallMs?` |
 | `tool.called` | `tool, ok, ms?` |
 | `decision` | `choice` (one of the caller's options, or `unknown`), `options` (how many), `confidence` 0..1, `ms`, `attempts`; written by `decide` / `phm decide`, never the question or context |
 | `pr.opened / pr.merged / pr.reverted` | `pr: {repo, number, additions, deletions, files, areas[], userFacing, risk, ciPassedFirstTry, reviewFindings, followUpFixes, coverageDelta, deployedToProduction}` |
@@ -66,9 +66,12 @@ cadence folds the same tail into the run-lifecycle kinds: each recorded
 `launch` event becomes a `session.started` row and each `finish` event a
 `session.ended` row carrying the finish's own outcome verdict
 (success/failure/abandoned) and wall time (`wall_s`, else the
-launch-to-finish stamp delta), plus a `usage` row only when the finish
-recorded the honest input/output token split — Codex's total-only
-reading emits none rather than fabricate one. Each usage row's
+launch-to-finish stamp delta), plus a `usage` row when the finish
+recorded an honest token measure — the input/output split as
+`inputTokens`/`outputTokens`, or, for lanes like Codex that record only
+`tokens_total`, that total as `totalTokens` with no fabricated split; a
+finish recording neither emits none. The scoring rollup counts the
+complete split when present and `totalTokens` otherwise, never both. Each usage row's
 `costUsd` joins the dispatch collector's `<runs>/metrics/api-spend.jsonl`
 receipts inside its own attempt window — (previous usage finish, this
 finish] — so every dated, priced call lands in exactly one row and the
@@ -114,8 +117,9 @@ counts quoted as recorded. `session.ended`/`usage` rows feed the
 one agent's in-window ended sessions keep ending `failure`/`abandoned` —
 at least ten ended rows, four non-success, half or more without a
 successful verdict, across two distinct UTC days — and joins each
-non-success row's `usage` tallies only on the exact `(sessionId, ts)`
-attempt pair when both sides are unique, so spend-on-outcome is quoted
+non-success row's `usage` tallies (the recorded split or total, each
+summed separately) only on the exact `(sessionId, ts)` attempt pair when
+both sides are unique, so spend-on-outcome is quoted
 only where the pairing is unambiguous and uncovered sessions read as
 unknown, never zero. Journal health and contract-corrupt rows stay the
 sibling `telemetryQualityBacklogItems` feed's items.
@@ -175,7 +179,7 @@ proposals withhold agent identities and measurements from public PR text.
 
 * Phase 2: auto-ingest from Phantom runs and `gh` (merged PRs and reverts
   from the jobs ledger ship today via `pr-telemetry-sync`, session
-  lifecycle plus the honest token split and per-attempt api-spend cost
+  lifecycle plus the honest token split-or-total and per-attempt api-spend cost
   via `session-telemetry-sync`,
   and outside-agent merges via `outside-pr-telemetry-sync`;
   `pr.opened`, `tool.called`, CI first-pass detail and `gh` coverage

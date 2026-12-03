@@ -91,6 +91,20 @@ describe('parseTelemetryQualityText', () => {
     expect(events[0]!.kind).toBe('pr.merged');
     expect(events[0]!.id).toBe(good['id']);
   });
+
+  it('accepts usage rows carrying the recorded split or total and rejects measure-less rows', () => {
+    const { events, invalidRows } = parseTelemetryQualityText(journal([
+      ev('usage', 1, { inputTokens: 10, outputTokens: 2 }),
+      ev('usage', 1, { totalTokens: 900 }),
+      ev('usage', 1, { totalTokens: 900, inputTokens: 5 }),
+      ev('usage', 1),
+      ev('usage', 1, { inputTokens: 5 }),
+      ev('usage', 1, { totalTokens: -2 }),
+    ]));
+    expect(invalidRows).toBe(3);
+    expect(events).toHaveLength(3);
+    expect(events.every((e) => e.kind === 'usage')).toBe(true);
+  });
 });
 
 describe('foldTelemetryQualityEvents', () => {

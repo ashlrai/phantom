@@ -21,11 +21,20 @@ describe('telemetry boundary', () => {
     null, [], {}, { ...usage, v: 2 }, { ...usage, id: 'forged' }, { ...usage, kind: 'unknown' },
     { ...usage, inputTokens: -1 }, { ...usage, outputTokens: Infinity }, { ...usage, costUsd: NaN },
     { ...usage, ts: 'tomorrow' }, { ...usage, owner: 'client:' }, { ...usage, prompt: 'private text' },
+    { sessionId: 's', agent: 'x', kind: 'usage' },
+    { sessionId: 's', agent: 'x', kind: 'usage', inputTokens: 5 },
+    { sessionId: 's', agent: 'x', kind: 'usage', totalTokens: -1 },
     { sessionId: 's', agent: 'x', kind: 'pr.merged', pr: { repo: 'a/b', number: 0 } },
     { sessionId: 's', agent: 'x', kind: 'pr.rated', rating: 9, rater: 'human', pr: { repo: 'a/b', number: 1 } },
   ])('rejects invalid input before creating the log (%#)', (input) => {
     expect(() => recordEvent(input as TelemetryInput)).toThrow();
     expect(existsSync(metricsFile())).toBe(false);
+  });
+
+  it('records a usage row carrying only the recorded token total', () => {
+    const ev = recordEvent({ sessionId: 's', agent: 'codex', kind: 'usage', totalTokens: 900 });
+    expect(ev).toMatchObject({ kind: 'usage', totalTokens: 900 });
+    expect(readTelemetry()).toEqual([ev]);
   });
 
   it('preserves variant payloads, normalizes timestamps and keeps files private', () => {
