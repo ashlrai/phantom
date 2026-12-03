@@ -11,7 +11,7 @@ import {
 } from '../core/agents/bus-unified.js';
 import { PROVIDERS, providerSchema, WORK_RESULT_OUTCOMES, WORK_STATUSES, WORK_TIERS, parseClaimKey, type WorkDispatch, type WorkJob, type WorkResultOutcome } from '../core/agents/bus-v2-schema.js';
 import { busWorkFeedExchangeMatcher, busWorkFeedOwnerMatcher, busWorkFeedPendingToMatcher, busWorkFeedRepoKey, busWorkJobDispatch, BUS_WORK_FEED_CONTAINS_MAX, BUS_WORK_FEED_LIMIT_MAX, formatBusWorkFeed, formatBusWorkFeedJob, projectBusWorkFeedView, readBusWorkFeed, sliceBusWorkFeedView } from '../core/agents/bus-work-feed-read.js';
-import { attachBusCliSession, busAgentView, detectBusCli, frameBusChannelList, frameBusChannelRead, frameBusClaims, frameBusDeadLetters, frameBusIdentities, frameBusInbox, frameBusShow, frameBusStatus, frameBusThread, frameBusWakes, frameBusWorkFeed, frameBusWorkJobClaim, frameBusWorkMine, frameCommsBusRead, listBusCliAdapters } from '../core/agents/bus-cli-adapters.js';
+import { attachBusCliSession, busAgentView, detectBusCli, frameBusChannelList, frameBusChannelRead, frameBusClaims, frameBusDeadLetters, frameBusHops, frameBusIdentities, frameBusInbox, frameBusShow, frameBusStatus, frameBusThread, frameBusWakes, frameBusWorkFeed, frameBusWorkJobClaim, frameBusWorkMine, frameCommsBusRead, listBusCliAdapters } from '../core/agents/bus-cli-adapters.js';
 import { BUS_CLAIMS_LIST_LIMIT_MAX, busClaimExitCode, claimBusWorkJob, claimNextBusWorkJob, executeBusClaimBody, listBusClaims, newBusClaimOpId,
   waitClaimNextBusWorkJob,
   type BusClaimResult, type BusClaimJobRef, type BusWorkJobClaimResult, type BusWorkJobClaimScope,
@@ -55,7 +55,7 @@ ashlr agents bus wake --to <agent> --reason <text> [--job <id>] [--from <agent>]
 ashlr agents bus inbox [<agent>] [--after <cursor>] [--limit <1..100>] [--thread <t>] [--from <agent>] [--exclude-from <agent>] [--with <agent>] [--priority P0..P3] [--kind dm|channel|handoff|legacy] [--job <id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--channel <name>] [--topic <topic>] [--contains <text>] [--in-reply-to <id>] [--id <id>] [--body-kind <kind>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--matched] [--frame <cli>]
 ashlr agents bus follow [<agent>] [--after <cursor>] --duration-ms <1..3600000> [--interval-ms <100..60000>] [--thread <t>] [--from <agent>] [--exclude-from <agent>] [--with <agent>] [--priority P0..P3] [--kind dm|channel|handoff|legacy] [--job <id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--channel <name>] [--topic <topic>] [--contains <text>] [--in-reply-to <id>] [--id <id>] [--body-kind <kind>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] --json
 ashlr agents bus wakes [<agent>] [--all] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--job <id>] [--from <agent>] [--exclude-from <agent>] [--to <ref>] [--with <agent>] [--priority P0..P3] [--channel <name>] [--topic <topic>] [--contains <text>] [--thread <t>] [--in-reply-to <id>] [--id <id>] [--body-kind <kind>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--referent <resolved|unresolved>] [--frame <cli>]
-ashlr agents bus hops [--from <agent>] [--to <agent>] [--exclude-from <agent>] [--with <agent>] [--id <id>] [--channel <name>] [--topic <topic>] [--limit <1-${AGENT_BUS_HOPS_MAX_LIMIT}>]
+ashlr agents bus hops [--from <agent>] [--to <agent>] [--exclude-from <agent>] [--with <agent>] [--id <id>] [--channel <name>] [--topic <topic>] [--limit <1-${AGENT_BUS_HOPS_MAX_LIMIT}>] [--frame <cli>]
 ashlr agents bus dead-letters [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--priority P0..P3] [--id <id>] [--reason <${BUS_DEAD_LETTER_REASONS.join('|')}>] [--from <agent>] [--exclude-from <agent>] [--to <agent>] [--with <agent>] [--channel <name>] [--topic <topic>] [--body-kind <kind>] [--limit <1-100>] [--frame <cli>]
 ashlr agents bus show <id> [--frame <cli>]
 ashlr agents bus thread <id> [--to <ref>] [--from <ref>] [--exclude-from <ref>] [--with <ref>] [--channel <name>] [--topic <topic>] [--job <id>] [--priority P0..P3] [--thread <t>] [--in-reply-to <id>] [--body-kind <kind>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--limit <1-${BUS_THREAD_READ_LIMIT_MAX}>] [--frame <cli>]
@@ -992,7 +992,11 @@ room/topic match and --limit paging, with matched/omitted reporting the
 page cut (matched = returnedHops + omitted on every read, the same pair
 fleet bus-hops serves); a hop carries routing ids and token
 subtotals only, never a body, so no time, thread, job or text filter can
-honestly apply. --frame <cli> on the registry reads —
+honestly apply. --frame <cli> on hops prints the same rows as one bounded
+block marked untrusted under BEGIN/END UNTRUSTED AGENT BUS HOPS markers —
+the from/to routing labels are whatever a sender's routing chose, data
+only — with --json carrying it as framed beside the full read, the same
+discipline every other agents bus --frame read applies. --frame <cli> on the registry reads —
 id list, id show and channel list — prints the same lines as one bounded
 block marked untrusted: id list and id show under BEGIN/END UNTRUSTED
 AGENT BUS IDENTITIES markers, channel list under BEGIN/END UNTRUSTED
@@ -1750,6 +1754,8 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
     }
     if (verb === 'hops') {
       noExtra(1);
+      const frame = one('--frame');
+      if (frame !== undefined && !(BUS_CLIS as readonly string[]).includes(frame)) throw new UsageError(`--frame must be one of ${BUS_CLIS.join(', ')}.`);
       const result = readAgentBusHops({ from: one('--from'), to: one('--to'),
         excludeFrom: one('--exclude-from'), with: one('--with'), id: one('--id'),
         channel: one('--channel'), topic: one('--topic'),
@@ -1758,14 +1764,17 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
         out(json ? JSON.stringify(result) : `${result.status}: ${result.reason}`);
         return result.status === 'invalid' ? 2 : 1;
       }
-      out(json ? JSON.stringify(result) : [
+      const lines = [
         ...result.hops.map(h => `${h.id} ${h.from} -> ${h.to}` +
           (h.inputTokens === null && h.outputTokens === null ? '' :
             ` tokens=in:${h.inputTokens ?? 'unknown'} out:${h.outputTokens ?? 'unknown'}`)),
         ...(result.hops.length === 0 ? ['No hops recorded.'] : []),
         `hops=${result.returnedHops} matched=${result.matched} omitted=${result.omitted} source=${result.source} ` +
           `skipped=${result.skippedRows ?? 'unknown'} truncated=${result.truncated ?? 'unknown'} as-of=${result.asOf}`,
-      ].join('\n'));
+      ];
+      const framed = frame === undefined ? undefined : frameBusHops(frame as BusCli, lines);
+      out(json ? JSON.stringify(framed === undefined ? result : { ...result, framed })
+        : framed ?? lines.join('\n'));
       return 0;
     }
     if (verb === 'dead-letters') {

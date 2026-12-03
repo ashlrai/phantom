@@ -3358,6 +3358,22 @@ describe('phm agents bus (unified)', () => {
     expect(await runAgentsBusUnified(['hops', '--root', root], t => text.push(t), () => {}, {})).toBe(0);
     expect(text.join('\n')).toContain('hop-1 agent:atlas -> agent:nova');
     expect(text.join('\n')).toContain('hops=1 matched=1 omitted=0 source=available');
+
+    // --frame wraps the same rows as one bounded untrusted block under its
+    // own markers — the from/to routing labels are sender-chosen text —
+    // carried as `framed` beside the full read under --json.
+    const framed = await run(['hops', '--frame', 'claude']);
+    expect(framed.code).toBe(0);
+    expect(framed.json.framed).toContain('BEGIN UNTRUSTED AGENT BUS HOPS');
+    expect(framed.json.framed).toContain('hop-1 agent:atlas -> agent:nova');
+    expect(framed.json.framed).toContain('hops=1 matched=1 omitted=0 source=available');
+    expect(framed.json.framed).toContain('END UNTRUSTED AGENT BUS HOPS');
+    // Human output is the bare frame, not a JSON envelope.
+    const frameText: string[] = [];
+    expect(await runAgentsBusUnified(['hops', '--frame', 'grok', '--root', root], t => frameText.push(t), () => {}, {})).toBe(0);
+    expect(frameText.join('\n')).toContain('BEGIN UNTRUSTED AGENT BUS HOPS');
+    expect(frameText.join('\n')).not.toContain('"status"');
+    expect(await run(['hops', '--frame', 'gemini'])).toMatchObject({ code: 2 });
   });
 
   it('hops filters by peer exchange and room/topic labels like fleet bus-hops', async () => {

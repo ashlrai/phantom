@@ -1242,7 +1242,7 @@ rendering, so `fleet_agent_wakes` takes no `frame` argument.
 
 `phm agents bus hops [--from <agent>] [--to <agent>] [--exclude-from
 <agent>] [--with <agent>] [--id <id>] [--channel <name>] [--topic
-<topic>] [--limit <1-50>]` reads the bus hop log — the
+<topic>] [--limit <1-50>] [--frame <cli>]` reads the bus hop log — the
 bounded tail of send-attempt rows every wake-enabled `dm`, `post`,
 `channel post`, `handoff`, `wake`, work post and channel-mirror send
 appends — the same projection `fleet_bus_hops` serves through the same
@@ -1281,7 +1281,13 @@ projection the fleet read reports. Hops carry no timestamp, priority or
 body fields, so no time, band, thread, job or text filter can honestly
 apply. A verified-missing log answers `ok` with `source: 'missing'` and
 real zeros; an unreadable one is `unavailable`, never an empty page
-passed off as "no hops".
+passed off as "no hops". `--frame <cli>` prints the same rows as one
+bounded block marked untrusted under BEGIN/END UNTRUSTED AGENT BUS HOPS
+markers — the `from`/`to` routing labels are whatever a sender's routing
+chose, data only — with `--json` carrying it as `framed` beside the full
+read, the same discipline every other `agents bus` `--frame` read
+applies; it is a CLI-only rendering, so `fleet_bus_hops` takes no `frame`
+argument.
 
 **Lookup.** `phm agents bus show <id>` resolves one retained envelope by the
 wire id wake hints, `work mine` items and claim operations cite — the third
