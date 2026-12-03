@@ -299,11 +299,28 @@ Exports:
   verdict for one pending record — the scrubbed, normalized ref+branch+pr
   haystack `work mine --job/--contains` and the fleet plan filter apply;
   `needle` arrives already lowercased and whitespace-collapsed.
+- `seatHandoffRecordMatch(handoff, job, needle, blockedJobIds?)` is the
+  shared per-record `--job`/`--contains` verdict `filterSeatHandoffsPlan`
+  and `work mine`'s seats section both apply — a `node-job` ref matches the
+  job id by equality, a `bus-claim` ref matches through the caller's
+  claim-key citation (absent `blockedJobIds` it cites nothing and never
+  matches), and `needle` is the same pre-normalized contains text.
+- `seatHandoffFeedCitation({root?, now?, readFeed?})` is the shared lazy
+  work-feed join every seat-handoff job citation runs — `phm bots
+  handoffs`, `work mine`'s seats section and the unified inbox's seats
+  source all consume it so they can never disagree on what a `bus-claim`
+  key cites. It returns the `(claimKey) => jobIds` citation: the feed read
+  (`readBusWorkFeed`/`busWorkFeedJobIdsBlockedByKey`, or the caller's
+  `readFeed` seam) fires once, on the first bus-claim ref, under the
+  caller's own fleet root and frozen clock, and a feed that cannot complete
+  leaves every citation absent — unproven stays out — rather than failing
+  the read.
 - `filterSeatHandoffsPlan(plan, filter?, blockedJobIds?)` narrows a
   `SeatHandoffsPlan` without re-reading stores: `seat`, `state` and
   `pending` select whole entries (a selected entry keeps its honest
   `eligible`/`handoffs` fields), while `job` and `contains` narrow each
-  entry's pending records and drop entries left with none. `job` matches a
+  entry's pending records through `seatHandoffRecordMatch` and drop entries
+  left with none. `job` matches a
   `node-job` ref by equality or a `bus-claim` ref through the caller's
   claim-key citation — absent `blockedJobIds` a bus-claim cites nothing and
   never matches. The plan's `schema`/`apply:false` pass through untouched.
@@ -311,7 +328,7 @@ Exports:
   dry-run read: `planSeatHandoffs` under one frozen clock — the plan
   snapshot and the lazy work-feed join share the instant — then
   `filterSeatHandoffsPlan`. Under `job` the feed read
-  (`readBusWorkFeed`/`busWorkFeedJobIdsBlockedByKey` against the seat
+  (`seatHandoffFeedCitation` against the seat
   fleet root) runs once, on the first bus-claim ref the filter meets; a
   feed that cannot complete leaves those citations absent — unproven stays
   out. Read-only like the plan: no locks, no writes.

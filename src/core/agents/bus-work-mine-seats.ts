@@ -23,9 +23,8 @@
  * never read.
  */
 import { agentLabels, readAgentRegistry, resolveAgent } from './bus-identity.js';
-import { busWorkFeedJobIdsBlockedByKey, readBusWorkFeed, type BusWorkFeedJob } from './bus-work-feed-read.js';
 import { readBusWorkMineForum } from './bus-work-mine-forum.js';
-import { planSeatHandoffs, seatHandoffContainsMatch, type SeatHandoffsPlan, type SeatOptions } from '../bots/seats.js';
+import { planSeatHandoffs, seatHandoffFeedCitation, seatHandoffRecordMatch, type SeatHandoffsPlan, type SeatOptions } from '../bots/seats.js';
 import { readBusWorkMine, type BusWorkMineOptions, type BusWorkMineResult, type BusWorkMineSeat, type BusWorkMineSeats } from './bus-work-mine.js';
 
 /** Seats with pending handoffs a digest shows; `matched` keeps the true total. */
@@ -60,11 +59,7 @@ export function busWorkMineSeatsFromPlan(
   const matched: BusWorkMineSeat[] = [];
   for (const entry of plan.seats) {
     if (!entry.eligible || entry.handoffs.length === 0 || !denotes(entry)) continue;
-    const handoffs = entry.handoffs
-      .filter(h => job === undefined
-        || (h.work.kind === 'node-job' && h.work.ref === job)
-        || (h.work.kind === 'bus-claim' && blockedJobIds?.(h.work.ref).includes(job) === true))
-      .filter(h => needle === undefined || needle === '' || seatHandoffContainsMatch(h, needle));
+    const handoffs = entry.handoffs.filter(h => seatHandoffRecordMatch(h, job, needle, blockedJobIds));
     if (handoffs.length === 0) continue;
     matched.push({ seatId: entry.seatId, participantId: entry.participantId, state: entry.state,
       handoffs: handoffs.map(h => ({ handoffId: h.handoffId, work: { kind: h.work.kind, ref: h.work.ref },
@@ -101,21 +96,15 @@ export async function readBusWorkMineSeats(agent: string, options: BusWorkMineOp
   // Under `--job` a `bus-claim` handoff also cites the announced feed jobs
   // its claim key provably blocks — the same overlap verdict `claim list
   // --job` applies, decided on the key text the record carries (a `team:` or
-  // `board:` key parses to no claim kind and cites nothing). The feed read
-  // is lazy: it runs once, on the first bus-claim ref the filter meets, and
-  // a feed that cannot complete leaves those citations absent — the same
-  // "unproven stays out" rule every other `--job` section follows. Without
-  // `--job` no citation is needed and no extra store scan runs.
-  let feedJobs: readonly BusWorkFeedJob[] | undefined;
-  const blockedJobIds = options.job === undefined ? undefined : (claimKey: string): readonly string[] => {
-    if (feedJobs === undefined) {
-      try {
-        const feed = readBusWorkFeed({ root: options.root, now: () => nowMs });
-        feedJobs = feed.status === 'ok' ? feed.jobs : [];
-      } catch { feedJobs = []; }
-    }
-    return busWorkFeedJobIdsBlockedByKey(feedJobs, claimKey);
-  };
+  // `board:` key parses to no claim kind and cites nothing). The citation
+  // is the shared `seatHandoffFeedCitation` lazy join `phm bots handoffs`
+  // and the unified inbox's seats source run too — the feed read fires once,
+  // on the first bus-claim ref the filter meets, under the digest's frozen
+  // clock, and a feed that cannot complete leaves those citations absent —
+  // the same "unproven stays out" rule every other `--job` section follows.
+  // Without `--job` no citation is needed and no extra store scan runs.
+  const blockedJobIds = options.job === undefined ? undefined
+    : seatHandoffFeedCitation({ root: options.root, now: () => nowMs });
   return busWorkMineSeatsFromPlan(plan,
     seat => seat.seatId === agent || labels.includes(seat.participantId), options.job, options.contains, blockedJobIds);
 }
