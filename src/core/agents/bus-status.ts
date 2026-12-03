@@ -25,7 +25,9 @@
  * read, the claim-store
  * drift verdict comparing the claim journal with the coordination table it
  * is dual-written to, the channel adapter registry every channel-addressed
- * send's delivery decision consults, and the outbound send gate `localWriteGate` applies
+ * send's delivery decision consults, the fleet forum store `work mine`'s
+ * forum section, `phm forum read|commitments` and the unified inbox forum
+ * source read, and the outbound send gate `localWriteGate` applies
  * before every bus write lands. Each
  * section reports its own real state; a section that cannot be read reports
  * unavailable or null, never zero, and the whole read never throws. Read-only:
@@ -62,6 +64,9 @@ import { readPeerLedger, readPeerLedgerRows, type PeerLedgerRow } from '../agent
 import { inspectPeerBindings, readPeerBindings } from '../agentnet/slack-identities.js';
 import { listSessionHandoffs } from './session-handoff.js';
 import { handoffPressure } from './session-handoff-schema.js';
+import { pendingForumPosts } from '../fleet/forum/pending.js';
+import { readStateSync as readForumStateSync } from '../fleet/forum/store.js';
+import { forumRoot } from '../fleet/forum/view.js';
 import { probePauseState } from '../comms/pause.js';
 import { readKillSwitch } from '../sandbox/policy.js';
 import { realHome } from '../real-home.js';
@@ -99,6 +104,15 @@ export interface UnifiedBusStatusOptions {
    * relocate it: the consumers never read a bus-root-relative ledger, so
    * the probe follows the same resolution rather than inventing one. */
   coordination?: { path?: string };
+  /** Forum store root override for the `forum` section — the same
+   * `BusWorkMineOptions.forum.root` `work mine`'s forum section resolves;
+   * default `forumRoot()` — `ASHLR_FORUM_ROOT` (absolute only) or
+   * `<ASHLR_HOME>/forum`, the same root `phm forum` and the forum MCP
+   * tools serve. A `root` override does NOT relocate it: the consumers
+   * resolve the forum root from the environment/home, never the bus
+   * root, so the probe follows the same resolution rather than inventing
+   * a bus-root-relative path no verb touches. */
+  forum?: { root?: string };
   now?: () => number;
 }
 
@@ -469,6 +483,35 @@ export interface UnifiedBusStatus {
      * the `released-unposted` class only this projection names; same
      * null rule. */
     returns: number | null;
+  };
+  /** Fleet forum store (`<forumRoot>/forum.json` — `ASHLR_FORUM_ROOT`
+   * absolute override or `<ASHLR_HOME>/forum`, or the probe's
+   * `forum.root`, never relocated by the bus `root` override because the
+   * consumers resolve it from the environment/home) behind `work mine`'s
+   * forum section, `phm forum read|commitments` and the unified inbox
+   * forum source — all served by `readState`/`pendingForumPosts`, the
+   * same pair this probe's synchronous `readStateSync`/`pendingForumPosts`
+   * reads, so a corrupt or unsafe board is named here instead of leaving
+   * status green while those reads report unavailable. Counts only,
+   * never post ids, bodies, owners, deadlines or channel content; the
+   * pending counts are the `pendingForumPosts` cut those surfaces serve —
+   * commitments still `open`/`overdue` plus proposals still `open` — and
+   * `skipped` the pending-capable rows the cut could not classify, the
+   * same degraded-coverage flag the digest and inbox carry. */
+  forum: {
+    source: 'missing' | 'available' | 'unavailable';
+    /** Stored forum posts; 0 on a verified-missing store, null when it
+     * cannot be read or validated. */
+    posts: number | null;
+    /** Posts still owed an outcome — open/overdue commitments plus open
+     * proposals, the `pendingForumPosts` cut `work mine`'s forum section
+     * and the unified inbox forum source serve; same null rule. */
+    pending: number | null;
+    /** Pending-capable stored rows `pendingForumPosts` could not classify
+     * — an unreadable payload, an unrecognised lifecycle value or an id
+     * no act command could carry — degraded coverage behind `pending`;
+     * 0 on a clean or verified-missing store, null when unreadable. */
+    skipped: number | null;
   };
   /** Org-plane membership outbox (`<runsRoot>/org/agents.json`, the
    * `org.agents.v1` store `phm fleet org-sync`/`org-board` read) behind the
@@ -1013,6 +1056,38 @@ export function readUnifiedBusStatus(options: UnifiedBusStatusOptions = {}): Uni
     fleetCoordination = { source: 'unavailable', messages: null, proposals: null, returns: null };
   }
 
+  // The fleet forum store behind `work mine`'s forum section, `phm forum
+  // read|commitments` and the unified inbox forum source — the one
+  // pending-work store the probe used to leave unreported, so a corrupt
+  // board reported all-green while those reads report unavailable. The
+  // read is `readStateSync`, the synchronous twin of the `readState` every
+  // consumer applies (same shell validation, same ENOENT-missing rule),
+  // under the same `forumRoot()` locator — `ASHLR_FORUM_ROOT` or
+  // `<ASHLR_HOME>/forum`, or the probe's `forum.root` override — which a
+  // bus `root` override never relocates because the consumers resolve it
+  // from the environment/home, not the fleet root. `forumRoot()` itself
+  // throws on a relative `ASHLR_FORUM_ROOT`, which the catch reports as
+  // unavailable — the same verdict `work mine`'s forum section returns.
+  // Counts only, never post ids, bodies, owners or channel content;
+  // `pending`/`skipped` are the `pendingForumPosts` cut those surfaces
+  // serve, so the probe's owed-work count can never disagree with them.
+  let forum: UnifiedBusStatus['forum'];
+  try {
+    const forumDir = options.forum?.root ?? forumRoot();
+    const loaded = readForumStateSync(forumDir, new Date(now()).toISOString());
+    forum = !loaded.ok
+      ? { source: 'unavailable', posts: null, pending: null, skipped: null }
+      : !loaded.stored
+        ? { source: 'missing', posts: 0, pending: 0, skipped: 0 }
+        : (() => {
+            const cut = pendingForumPosts(loaded.state);
+            return { source: 'available' as const, posts: loaded.state.posts.length,
+              pending: cut.posts.length, skipped: cut.skipped };
+          })();
+  } catch {
+    forum = { source: 'unavailable', posts: null, pending: null, skipped: null };
+  }
+
   // The org plane's membership outbox is bus input the probe used to leave
   // unreported: `org.membership` envelopes are how chart staffing changes
   // reach the bus, and until `phm fleet org-sync --apply` replays them the
@@ -1098,5 +1173,5 @@ export function readUnifiedBusStatus(options: UnifiedBusStatusOptions = {}): Uni
     kill, pause,
   };
 
-  return { asOf, store, registry, wakes, hoplog, coordination, workClaims, claimDrift, feed, mailbox, ownerChat, board, seats, peerDispatch, peerLedger, peerBindings, peerDispatchPolicy, peerInbox, deadLetters, sessionHandoffs, fleetCoordination, orgOutbox, channels, sendGate };
+  return { asOf, store, registry, wakes, hoplog, coordination, workClaims, claimDrift, feed, mailbox, ownerChat, board, seats, peerDispatch, peerLedger, peerBindings, peerDispatchPolicy, peerInbox, deadLetters, sessionHandoffs, fleetCoordination, forum, orgOutbox, channels, sendGate };
 }

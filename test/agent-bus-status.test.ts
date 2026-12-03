@@ -16,6 +16,8 @@ import { BusBoard } from '../src/core/fleet/bus-board.js';
 import { createBusMailbox } from '../src/core/fleet/bus-mailbox.js';
 import { SharedStore } from '../src/core/fleet/shared-store.js';
 import { mutateBusWorkClaim } from '../src/core/fleet/bus-work-claims.js';
+import { emptyState } from '../src/core/fleet/forum/store.js';
+import type { ForumPost, ForumState } from '../src/core/fleet/forum/types.js';
 import { registerChannelAdapter, resetChannelRegistryForTests } from '../src/core/agents/channel-registry.js';
 import { appendBusHop } from '../src/core/fleet/bus-hoplog.js';
 import { claimFleetWork, concludeFleetClaim, postFleetMessage, proposeFleetAssignment } from '../src/core/fleet/coordination.js';
@@ -34,8 +36,11 @@ function setup(at = 1_000): UnifiedBusStatusOptions & { clock: { now: number }; 
     seats: { home: join(base, 'seat-home') },
     // The fleet coordination ledger never derives from `root` — its own
     // locator or this override — so every test gets a per-test ledger path
-    // instead of sharing the worker home's default one.
-    coordination: { path: join(base, 'coordination.jsonl') } };
+    // instead of sharing the worker home's default one. The forum store
+    // resolves the same way (`forumRoot()` env/home, never the bus root),
+    // so it gets a per-test root too rather than the shared worker home's.
+    coordination: { path: join(base, 'coordination.jsonl') },
+    forum: { root: join(base, 'forum') } };
 }
 
 describe('readUnifiedBusStatus', () => {
@@ -89,6 +94,9 @@ describe('readUnifiedBusStatus', () => {
     // A verifiably absent fleet coordination ledger holds no pending
     // surface: real zeros across all three classes.
     expect(status.fleetCoordination).toEqual({ source: 'missing', messages: 0, proposals: 0, returns: 0 });
+    // A verifiably absent forum store holds no posts and owes no outcome:
+    // real zeros across all three counts.
+    expect(status.forum).toEqual({ source: 'missing', posts: 0, pending: 0, skipped: 0 });
     // A verifiably absent org store owes the bus no membership events: 0 is proven.
     expect(status.orgOutbox).toEqual({ source: 'missing', pending: 0 });
     // The process-local adapter table always reads: the two default
@@ -1333,6 +1341,110 @@ describe('fleetCoordination section', () => {
   });
 });
 
+describe('forum section', () => {
+  const forumFile = (options: UnifiedBusStatusOptions) => join(options.forum!.root!, 'forum.json');
+  const T0 = '2026-11-01T12:00:00.000Z';
+  function post(over: Partial<ForumPost> & { payload: ForumPost['payload'] }): ForumPost {
+    return {
+      id: 'p-1', threadId: 'th-1', channelId: 'goals', parentId: null,
+      authorId: 'devin', authorKind: 'agent', kind: 'note', body: 'body',
+      createdAt: T0, clientId: null, mentions: [], wakes: [], ...over,
+    };
+  }
+  function commitment(over: Record<string, unknown> = {}, postOver: Partial<ForumPost> = {}): ForumPost {
+    return post({
+      payload: { kind: 'commitment', owner: 'devin', deadline: '2026-11-05', summary: 'ship the fix', status: 'open', ...over },
+      ...postOver,
+    });
+  }
+  function proposal(over: Record<string, unknown> = {}, postOver: Partial<ForumPost> = {}): ForumPost {
+    return post({
+      kind: 'proposal',
+      payload: { kind: 'proposal', title: 'adopt the new lane', decision: 'open', ...over },
+      ...postOver,
+    });
+  }
+  /** Write a forum.json the readState store accepts into the test's forum root. */
+  function writeForum(options: UnifiedBusStatusOptions, posts: ForumPost[], mutate?: (state: ForumState) => void): void {
+    mkdirSync(options.forum!.root!, { recursive: true });
+    const state = emptyState(T0);
+    state.posts = posts;
+    mutate?.(state);
+    writeFileSync(forumFile(options), `${JSON.stringify(state)}\n`);
+  }
+
+  it('reports a verified-absent store as missing with real zeros and never creates it', () => {
+    const options = setup();
+    const status = readUnifiedBusStatus(options);
+    expect(status.forum).toEqual({ source: 'missing', posts: 0, pending: 0, skipped: 0 });
+    // Read-only: the probe takes no lock and writes nothing — neither the
+    // forum root nor forum.json may appear.
+    expect(existsSync(options.forum!.root!)).toBe(false);
+    expect(status.store.source).toBe('missing');
+  });
+
+  it('counts stored posts and the pendingForumPosts owed-outcome cut with its skipped coverage', () => {
+    const options = setup();
+    writeForum(options, [
+      commitment({ status: 'open' }, { id: 'p-open' }),
+      commitment({ status: 'overdue' }, { id: 'p-late' }),
+      commitment({ status: 'done' }, { id: 'p-done' }),
+      commitment({ status: 'reassigned' }, { id: 'p-moved' }),
+      // An unrecognised lifecycle value is pending-capable but unclassifiable.
+      commitment({ status: 'paused' }, { id: 'p-weird' }),
+      proposal({}, { id: 'p-prop' }),
+      proposal({ decision: 'accepted' }, { id: 'p-decided' }),
+      proposal({ decision: 'maybe' }, { id: 'p-undecided' }),
+      post({ id: 'p-note', payload: { kind: 'note' } }),
+      // An id no act command could carry fails the pending-id grammar.
+      commitment({}, { id: 'bad id!' }),
+    ]);
+
+    const status = readUnifiedBusStatus(options);
+    // posts is every stored post; pending is the owed-outcome cut —
+    // open/overdue commitments plus open proposals; skipped is the
+    // pending-capable rows the cut could not classify.
+    expect(status.forum).toEqual({ source: 'available', posts: 10, pending: 3, skipped: 3 });
+    expect(status.store.source).toBe('missing');
+  });
+
+  it('keeps a parsed store available with real zeros once every post settles', () => {
+    const options = setup();
+    writeForum(options, [
+      commitment({ status: 'done' }, { id: 'p-done' }),
+      proposal({ decision: 'declined' }, { id: 'p-no' }),
+      post({ id: 'p-note', payload: { kind: 'note' } }),
+    ]);
+    expect(readUnifiedBusStatus(options).forum)
+      .toEqual({ source: 'available', posts: 3, pending: 0, skipped: 0 });
+  });
+
+  it('reports an unreadable or invalid store as unavailable with null counts while the rest of the bus stays readable', () => {
+    const options = setup();
+    mkdirSync(options.forum!.root!, { recursive: true });
+    writeFileSync(forumFile(options), '{not json\n');
+
+    const status = readUnifiedBusStatus(options);
+    // The same corrupt board that makes `phm forum read` and `work mine`'s
+    // forum section report unavailable is named here; nulls, never zeros.
+    expect(status.forum).toEqual({ source: 'unavailable', posts: null, pending: null, skipped: null });
+    expect(status.store.source).toBe('missing');
+    expect(status.feed.status).toBe('ok');
+
+    // A document that parses but fails the v:1 shell validation is the same
+    // verdict — readState rejects it exactly like the async consumers.
+    writeFileSync(forumFile(options), JSON.stringify({ v: 2, posts: [], channels: [] }));
+    expect(readUnifiedBusStatus(options).forum)
+      .toEqual({ source: 'unavailable', posts: null, pending: null, skipped: null });
+
+    // A directory where forum.json belongs fails the read the same way.
+    rmSync(forumFile(options));
+    mkdirSync(forumFile(options), { recursive: true });
+    expect(readUnifiedBusStatus(options).forum)
+      .toEqual({ source: 'unavailable', posts: null, pending: null, skipped: null });
+  });
+});
+
 describe('orgOutbox section', () => {
   const STORE_ID = '3f1c6a8e-2b7d-4e9a-8c51-0d2f7a9b6e10';
   const leader = {
@@ -1498,6 +1610,9 @@ describe('phm agents bus status', () => {
     // The CLI forwards only --root, so the ledger resolves its own locator
     // under the isolated worker home — verified absent there too.
     expect(json.fleetCoordination).toEqual({ source: 'missing', messages: 0, proposals: 0, returns: 0 });
+    // The forum store resolves the same way — `forumRoot()` under the
+    // isolated worker home, verified absent there too.
+    expect(json.forum).toEqual({ source: 'missing', posts: 0, pending: 0, skipped: 0 });
     // The org store resolves under the same isolated runs home — absent too.
     expect(json.orgOutbox).toEqual({ source: 'missing', pending: 0 });
     expect(json.channels).toEqual({ source: 'available', adapters: [
@@ -1531,6 +1646,7 @@ describe('phm agents bus status', () => {
     expect(lines.join('\n')).toContain('deadLetters missing pending=0 exhausted=0 expired=0 noRoute=0 other=0 skipped=0 truncated=false');
     expect(lines.join('\n')).toContain('sessionHandoffs missing journals=0 open=0 awaitingFailover=0 unreadable=0 truncated=false');
     expect(lines.join('\n')).toContain('fleetCoordination missing messages=0 proposals=0 returns=0');
+    expect(lines.join('\n')).toContain('forum missing posts=0 pending=0 skipped=0');
     expect(lines.join('\n')).toContain('orgOutbox missing pending=0');
     expect(lines.join('\n')).toContain('channels bus=ok slack=no-adapter imessage=no-adapter email=no-adapter telegram=no-adapter handoff=ok');
     expect(lines.join('\n')).toContain('sendGate open kill=inactive:missing pause=clear');
