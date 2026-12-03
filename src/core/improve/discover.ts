@@ -4222,6 +4222,7 @@ import { nightlyRetroBacklogItems } from './nightly-retro-backlog.js';
 import { spendBudgetBacklogItems } from './spend-budget-backlog.js';
 import { telemetryQualityBacklogItems } from './telemetry-quality-backlog.js';
 import { telemetryCaptureBacklogItems } from './telemetry-capture-backlog.js';
+import { toolCalledBacklogItems } from './tool-called-backlog.js';
 import { mergedPerDayBacklogItems } from './merged-per-day-backlog.js';
 import { mergeBisectBacklogItems, MERGE_BISECT_TAIL_BYTES, redMasterBreakageKeys, RED_MASTER_JOURNAL_RELATIVE } from './merge-bisect-backlog.js';
 import { emptyReadyBacklogItems } from './empty-ready-backlog.js';
@@ -8629,6 +8630,26 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // as unknown-beyond-the-tail, and only the fleet's own repository
   // inherits the item since the journal describes this install's agents.
   await feed('telemetryCaptureBacklogItems', () => telemetryCaptureBacklogItems({ repo }));
+
+  // Agent tool-call telemetry (same $ASHLR_HOME/metrics/events.jsonl
+  // journal): the tool.called kind records one row per attempted tool
+  // call — tool name, an honest ok verdict and the measured executor
+  // duration — but the sibling telemetry folds read only pr.* quality
+  // evidence and per-kind capture coverage, never what the tool rows
+  // say about per-tool failure recurrence (toolCalledBacklogItems
+  // below). A tool cell emits when its in-window calls reach ten, its
+  // ok:false rows reach four, failures are at least half the calls and
+  // the rows span two distinct UTC days — the same bars applied to the
+  // whole-tool slice or any single agent's slice, so a tool that fails
+  // only under one agent's calls still surfaces while a healthy
+  // majority never dilutes it into silence. Rows count only under
+  // recordEvent's own validInput contract via the sibling fold's shared
+  // parser, event ids dedupe as rollup() applies them, a truncated tail
+  // is stated as a lower bound, journal health and corruption stay the
+  // sibling quality feed's items, and only the fleet's own repository
+  // inherits the items since the journal describes this install's
+  // agents.
+  await feed('toolCalledBacklogItems', () => toolCalledBacklogItems({ repo }));
 
   // Merge-day measurement journal: `node scripts/merge-queue-loop.mjs
   // metrics` appends one fleet.merged-per-day.v1 row per repo per run to
