@@ -17,7 +17,7 @@ export const FORUM_VIEW_LIMIT_DEFAULT = 50;
 export const FORUM_VIEW_LIMIT_MAX = 100;
 /** Longest `contains` needle the read accepts — the same bound every fleet
  * `--contains` read applies to its free-text search. */
-const FORUM_CONTAINS_MAX = 512;
+export const FORUM_CONTAINS_MAX = 512;
 
 export interface ForumQuery {
   channelId?: string;
