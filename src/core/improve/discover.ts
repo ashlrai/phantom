@@ -3831,6 +3831,29 @@
  *     stated as lower bounds, and items emit only for the fleet's own
  *     repository since the journal describes this install's dispatch
  *     machinery and carries no repo column;
+ *   - the codex-local backend health verdicts: the free-form
+ *     'codex-local unhealthy (<endpoint>); codex-local jobs requeued
+ *     this tick' rows dispatchd.py's ev() appends to the runs-root
+ *     dispatch-events.log when the tick's lazy once-per-tick
+ *     _local_healthy() probe of the loopback model backend
+ *     (LOCAL_HEALTH, 127.0.0.1:8123, 2 s timeout, env proxies
+ *     ignored) reads unhealthy on the launch-claim path and the
+ *     market-chosen codex-local jobs are requeued
+ *     (codexLocalHealthBacklogItems below). Until now the family had
+ *     no reader: the market-view path leaves local_unhealthy
+ *     rejected_lanes codes the unfed feed already folds,
+ *     queue/status.json's healthy field covers only omlx, and
+ *     launch-retry's local-backend-unavailable cells fold post-launch
+ *     connection failures — so a backend that kept failing its probe
+ *     and silently requeueing codex-local work never became work.
+ *     Cells emit only at the recorded-verdict bar across distinct
+ *     UTC days, in-window codex-local LAUNCH lines are quoted as the
+ *     lane's recovery context, the recorded endpoint tally stays
+ *     verbatim, bodies outside the pinned grammar emit the
+ *     unrecognized drift cell, truncated tails are stated as lower
+ *     bounds, and items emit only for the fleet's own repository
+ *     since the journal describes this install's dispatch machinery
+ *     and carries no repo column;
  *
  * Items land in the operator backlog (`appendUserBacklogItems`), which dedupes
  * by id and title: running discovery again adds only what is new and
@@ -4148,6 +4171,7 @@ import { queueGateBacklogItems } from './queue-gate-backlog.js';
 import { parkedDepBacklogItems } from './parked-dep-backlog.js';
 import { readySkipBacklogItems } from './ready-skip-backlog.js';
 import { devinStopBacklogItems } from './devin-stop-backlog.js';
+import { codexLocalHealthBacklogItems } from './codex-local-health-backlog.js';
 
 export interface DiscoverDeps {
   gh?: AutomationGh;
@@ -9111,6 +9135,28 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // own repository inherits the items since the journal describes
   // this install's dispatch machinery.
   await feed('devinStopBacklogItems', () => devinStopBacklogItems({ repo }));
+  // Dispatchd codex-local backend health verdicts: the runs-root
+  // dispatch-events.log's free-form 'codex-local unhealthy
+  // (<endpoint>); codex-local jobs requeued this tick' rows — the
+  // per-tick verdict dispatchd.py's ev() records when the lazy
+  // once-per-tick _local_healthy() probe of the loopback model
+  // backend (LOCAL_HEALTH, 127.0.0.1:8123, 2 s timeout, env proxies
+  // ignored) reads unhealthy on the launch-claim path and the
+  // market-chosen codex-local jobs are requeued. Until now the family
+  // had no reader: the market-view path leaves local_unhealthy
+  // rejected_lanes codes the unfed feed already folds,
+  // queue/status.json's healthy field covers only omlx, and
+  // launch-retry's local-backend-unavailable cells fold post-launch
+  // connection failures — so a backend that kept failing its probe
+  // and silently requeueing codex-local work never became work. A
+  // cell emits only at the recorded-verdict bar across distinct UTC
+  // days, in-window codex-local LAUNCH lines are quoted as the lane's
+  // recovery context, the recorded endpoint tally stays verbatim,
+  // bodies outside the pinned grammar emit the unrecognized drift
+  // cell, truncated tails are stated as lower bounds, and only the
+  // fleet's own repository inherits the items since the journal
+  // describes this install's dispatch machinery.
+  await feed('codexLocalHealthBacklogItems', () => codexLocalHealthBacklogItems({ repo }));
   return { items, errors };
 }
 
