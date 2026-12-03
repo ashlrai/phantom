@@ -445,7 +445,14 @@ the fork command in text), `providerSignIn`
 (the codex/claude sign-in verdicts a bare `phm node join` advertises lanes
 from — `ok`, `signed-out`, `unknown` or `absent` per provider) and
 `checkout` (whether the working directory sits inside a phantom clone,
-plus that checkout's dependency state) and `disk` (free space on the
+plus that checkout's dependency state), `gitRepo` (whether git can run
+repository commands inside that checkout — `ok`, `unsafe`, `no-repo`,
+`blocked` or `unknown`, emitted only beside a present checkout since
+there is no repository to probe otherwise; `unsafe` is the "detected
+dubious ownership" refusal container and multi-user filesystems raise
+and names the scoped `git config --global --add safe.directory <path>`
+fix in text, `no-repo` a checkout tree with no `.git`) and `disk` (free
+space on the
 home filesystem — `{freeBytes, verdict}` with `ok`/`low`/`unknown`
 against the 20 GB floor the node pool holds jobs under, so a nearly-full
 disk names the free-space fix before `npm ci` or a clone hits ENOSPC) and

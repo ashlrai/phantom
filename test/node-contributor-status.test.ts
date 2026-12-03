@@ -18,7 +18,10 @@
  * through the nodeVersion seam, `phm`, this build's version and its drift
  * against the checkout's declared package.json version through the phm,
  * phmVersion and checkout seams, `checkout`, the working-directory
- * phantom-checkout verdict through the checkout seam, and `disk`, the
+ * phantom-checkout verdict through the checkout seam, `gitRepo`, the
+ * checkout's repo-access verdict (`git -C <root> rev-parse
+ * --is-inside-work-tree`) through the gitRepo seam — emitted only beside a
+ * present checkout root — and `disk`, the
  * home filesystem's free-space verdict through the disk seam — the probes
  * are injected everywhere they run so no
  * test spawns a real `git --version`, `git config --get`, `gh auth status`,
@@ -30,7 +33,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cmdNodeContributor, checkoutDepsState, checkoutPackageVersion, probeGhFork, probeNpm, type ContributorDeps } from '../src/cli/node-contributor.js';
+import { cmdNodeContributor, checkoutDepsState, checkoutPackageVersion, probeGhFork, probeGitRepo, probeNpm, type ContributorDeps } from '../src/cli/node-contributor.js';
 import { DriveNodes, LocalNodesStore } from '../src/core/drive/nodes/index.js';
 import { canonicalPath, privateDirectory } from '../src/core/universe/artifacts.js';
 
@@ -49,13 +52,15 @@ const statusJson = async (deps: ContributorDeps = {}) => {
     // status call spawns a real `git --version`, `npm --version`, `gh auth status`, `gh api`
     // fork read, `codex login status` or `claude auth status`; checkout
     // defaults to the unknown state so no status call walks the real
-    // filesystem for a phantom checkout; disk defaults to a fixed
+    // filesystem for a phantom checkout; gitRepo defaults to 'ok' so a test
+    // handing status a present checkout never spawns a real `git -C <root>
+    // rev-parse`; disk defaults to a fixed
     // above-floor reading so no status call statfs's the real home
     // filesystem; a test exercising a probe passes its own. fork stays
     // 'unknown' — the check could not complete — since ghAuth's 'ok'
     // default would otherwise let the real gh api probe run.
     const code = await cmdNodeContributor(['status', '--json'],
-      { git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => null, disk: () => 80_000_000_000, ...deps });
+      { git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => null, gitRepo: () => 'ok', disk: () => 80_000_000_000, ...deps });
     return { code, out: JSON.parse(lines.at(-1)!) as Record<string, unknown> };
   } finally { vi.restoreAllMocks(); }
 };
@@ -645,7 +650,7 @@ describe('phm node contributor status reads the local registry', () => {
       vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
       try {
         expect(await cmdNodeContributor(['status'], {
-          git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => checkout,
+          git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => checkout, gitRepo: () => 'ok',
         })).toBe(0);
       } finally { vi.restoreAllMocks(); }
       return lines.join('\n');
@@ -696,7 +701,7 @@ describe('phm node contributor status reads the local registry', () => {
       vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
       try {
         expect(await cmdNodeContributor(['status'], {
-          git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => checkout,
+          git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => checkout, gitRepo: () => 'ok',
         })).toBe(0);
       } finally { vi.restoreAllMocks(); }
       return lines.join('\n');
@@ -713,6 +718,76 @@ describe('phm node contributor status reads the local registry', () => {
     const bare = await run({ present: true, root: '/work/phantom' });
     expect(bare).toContain('phantom checkout at /work/phantom');
     expect(bare).not.toContain('Dependencies');
+  });
+
+  it('reports gitRepo — the checkout repo-access verdict — on status --json only beside a present checkout', async () => {
+    // The seam owns the verdict verbatim; the field exists only when the
+    // checkout resolved a present root — an absent, unreported or rootless
+    // checkout gives the probe no repository to run against, so gitRepo
+    // stays off the reply rather than claiming a check that never ran.
+    for (const gitRepo of ['ok', 'unsafe', 'no-repo', 'blocked', 'unknown'] as const) {
+      const { out } = await statusJson({
+        checkout: async () => ({ present: true, root: '/work/phantom' }),
+        gitRepo: () => gitRepo,
+      });
+      expect(out).toMatchObject({ gitRepo });
+    }
+    const absent = await statusJson({
+      checkout: async () => ({ present: false, root: null }),
+      gitRepo: () => 'ok',
+    });
+    expect(absent.out).not.toHaveProperty('gitRepo');
+    const unreported = await statusJson({ checkout: async () => null, gitRepo: () => 'ok' });
+    expect(unreported.out).not.toHaveProperty('gitRepo');
+    // The seam never fires without a resolved root: a throwing dep proves
+    // the absent and rootless-checkout paths never reach the probe.
+    const boom = () => { throw new Error('gitRepo must not run without a checkout root'); };
+    for (const checkout of [async () => ({ present: false as const, root: null }), async () => ({ present: true as const, root: null })]) {
+      const { code, out } = await statusJson({ checkout, gitRepo: boom });
+      expect(code).toBe(0);
+      expect(out).not.toHaveProperty('gitRepo');
+    }
+  });
+
+  it('prints the gitRepo clause per verdict in text mode', async () => {
+    const run = async (gitRepo: 'ok' | 'unsafe' | 'no-repo' | 'blocked' | 'unknown',
+      checkout: { present: boolean; root: string | null } | null = { present: true, root: '/work/phantom' }) => {
+      const lines: string[] = [];
+      vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+      try {
+        expect(await cmdNodeContributor(['status'], {
+          git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}),
+          checkout: async () => checkout, gitRepo: () => gitRepo, disk: () => 80_000_000_000,
+        })).toBe(0);
+      } finally { vi.restoreAllMocks(); }
+      return lines.join('\n');
+    };
+    expect(await run('ok')).toContain('Git can run repository commands inside the checkout at /work/phantom');
+    const unsafe = await run('unsafe');
+    expect(unsafe).toContain('detected dubious ownership');
+    expect(unsafe).toContain('safe.directory /work/phantom');
+    const noRepo = await run('no-repo');
+    expect(noRepo).toContain('not a git repository');
+    expect(noRepo).toContain('git clone https://github.com/ashlrai/phantom.git');
+    const blocked = await run('blocked');
+    expect(blocked).toContain('could not complete a repository command');
+    expect(blocked).toContain('git status');
+    expect(await run('unknown')).toContain('could not be checked');
+    // The clause stays silent when the field is absent — no checkout means
+    // no repository to probe, so nothing prints even if a verdict arrived.
+    expect(await run('ok', { present: false, root: null })).not.toContain('repository commands');
+  });
+
+  it('does not run the gitRepo probe on join or leave', async () => {
+    // gitRepo is a status-only read: the public-session verbs never spawn a
+    // `git -C <root> rev-parse`, so a throwing seam would surface if either
+    // reached.
+    const boom = () => { throw new Error('gitRepo must not run on join/leave'); };
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      expect(await cmdNodeContributor(['join', '--json'], { gitRepo: boom })).toBe(1);
+      expect(await cmdNodeContributor(['leave', '--json'], { gitRepo: boom })).toBe(0);
+    } finally { vi.restoreAllMocks(); }
   });
 
   it('reports disk — the home filesystem\'s free-space verdict — on status --json', async () => {
@@ -1100,6 +1175,67 @@ describe('probeNpm reads the package-manager verdict through npm --version', () 
   });
 });
 
+describe('probeGitRepo reads the checkout repo-access verdict through git rev-parse', () => {
+  const okRun = (() => ({ status: 0, stdout: 'true\n', stderr: '', error: undefined })) as never;
+  const failRun = (status: number | null, stderr = '', stdout = '') =>
+    (() => ({ status, stdout, stderr, error: undefined })) as never;
+  const errRun = (code: string) => (() => ({ status: null, stdout: '', stderr: '', error: Object.assign(new Error(`spawn git ${code}`), { code }) })) as never;
+  const noBinary = { executable: () => false };
+
+  it('spawns `git -C <root> rev-parse --is-inside-work-tree` — the read-only repository check', () => {
+    // rev-parse discovers the repository (hitting the same ownership check
+    // every repo command does) without writing anything — `git status`
+    // could refresh the index, so it is never the probe.
+    const seen: { bin: string; args: string[] }[] = [];
+    const run = ((bin: string, args: string[]) => {
+      seen.push({ bin, args });
+      return { status: 0, stdout: 'true\n', stderr: '', error: undefined };
+    }) as never;
+    expect(probeGitRepo('/work/phantom', run, noBinary)).toBe('ok');
+    expect(seen).toEqual([{ bin: 'git', args: ['-C', '/work/phantom', 'rev-parse', '--is-inside-work-tree'] }]);
+  });
+
+  it('answers ok when rev-parse completes inside the checkout', () => {
+    expect(probeGitRepo('/work/phantom', okRun, noBinary)).toBe('ok');
+  });
+
+  it('classifies each completed refusal by stderr', () => {
+    // 'unsafe' is the dubious-ownership refusal container and multi-user
+    // filesystems raise; 'no-repo' is git's own "not a git repository" —
+    // the tarball/copy case; every other completed nonzero exit is a
+    // refusal the report cannot name, honestly 'blocked' rather than
+    // guessed.
+    expect(probeGitRepo('/work/phantom', failRun(128, "fatal: detected dubious ownership in repository at '/work/phantom'\n"), noBinary)).toBe('unsafe');
+    expect(probeGitRepo('/work/phantom', failRun(128, 'fatal: not a git repository (or any of the parent directories): .git\n'), noBinary)).toBe('no-repo');
+    expect(probeGitRepo('/work/phantom', failRun(128, "fatal: cannot change to '/work/phantom': No such file or directory"), noBinary)).toBe('blocked');
+    expect(probeGitRepo('/work/phantom', failRun(1, ''), noBinary)).toBe('blocked');
+  });
+
+  it('answers unknown when the check cannot complete — never a verdict', () => {
+    // A killed or timed-out probe reports null status with no error; a
+    // spawn failure that is not ENOENT and an ENOENT with nothing
+    // resolvable on the allowlist are all checks that could not run.
+    expect(probeGitRepo('/work/phantom', failRun(null), noBinary)).toBe('unknown');
+    expect(probeGitRepo('/work/phantom', errRun('EACCES'), noBinary)).toBe('unknown');
+    expect(probeGitRepo('/work/phantom', errRun('ENOENT'), noBinary)).toBe('unknown');
+  });
+
+  it('falls back to an allowlisted git when PATH found none', () => {
+    // A PATH-stripped agent session still gets a verdict: the first ENOENT
+    // on the bare name re-spawns against the allowlisted install path —
+    // the same fallback probeGitIdentity gives git.
+    const deps = { executable: (path: string) => path === '/opt/homebrew/bin/git' };
+    const calls: string[] = [];
+    const run = ((bin: string) => {
+      calls.push(bin);
+      if (bin === 'git') return { error: Object.assign(new Error('spawn git ENOENT'), { code: 'ENOENT' }) };
+      return { status: 0, stdout: 'true\n', stderr: '', error: undefined };
+    }) as never;
+    expect(probeGitRepo('/work/phantom', run, deps)).toBe('ok');
+    expect(calls).toEqual(['git', '/opt/homebrew/bin/git']);
+  });
+});
+
 describe('phm node contributor status nextStep', () => {
   // nextStep is the single highest-priority missing prerequisite
   // contributorNextStep derives from the same verdicts the clauses report —
@@ -1142,6 +1278,36 @@ describe('phm node contributor status nextStep', () => {
       .toContain('Free disk space');
     expect((await statusJson({ phm: () => ({ running: '1.0.0', checkout: '2.0.0', drift: 'behind' }) })).out['nextStep'])
       .toContain('Update @ashlr/phantom');
+  });
+
+  it('names the checkout repo-access fix in fork-path order', async () => {
+    // gitRepo verdicts ride only a present checkout root and slot between
+    // the clone and `npm ci` — `git remote add`/`git switch` need repo
+    // access before dependencies install, so a refused repo outranks a
+    // missing deps verdict.
+    const checkout = async () => ({ present: true, root: '/co' });
+    expect((await statusJson({ checkout, gitRepo: () => 'unsafe' })).out['nextStep'])
+      .toContain('safe.directory /co');
+    expect((await statusJson({ checkout, gitRepo: () => 'no-repo' })).out['nextStep'])
+      .toContain('Re-clone');
+    expect((await statusJson({ checkout, gitRepo: () => 'blocked' })).out['nextStep'])
+      .toContain('git -C /co status');
+    // 'ok' and 'unknown' name no blocker — the check passed or could not
+    // complete, and an unreported field never invents one.
+    expect((await statusJson({ checkout, gitRepo: () => 'ok' })).out['nextStep']).toBeNull();
+    expect((await statusJson({ checkout, gitRepo: () => 'unknown' })).out['nextStep']).toBeNull();
+    // unsafe outranks deps-missing: repo access precedes `npm ci` in the
+    // documented flow; with the repo readable the deps fix surfaces.
+    const withDeps = async () => ({ present: true, root: '/co', deps: 'missing' as const });
+    expect((await statusJson({ checkout: withDeps, gitRepo: () => 'unsafe' })).out['nextStep'])
+      .toContain('safe.directory /co');
+    expect((await statusJson({ checkout: withDeps, gitRepo: () => 'ok' })).out['nextStep'])
+      .toContain('npm ci');
+    // An absent checkout keeps its own earlier fix — the repo-access
+    // verdict cannot exist without a root, so the clone step still leads.
+    expect((await statusJson({
+      checkout: async () => ({ present: false, root: null }), gitRepo: () => 'unsafe',
+    })).out['nextStep']).toContain('Clone https://github.com/ashlrai/phantom.git');
   });
 
   it('lets the earliest blocker win over later ones', async () => {

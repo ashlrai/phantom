@@ -1,10 +1,10 @@
-/** `phm node contributor [join|status|leave] [--json]`: planned public compute enrollment. Thin: core/drive/nodes/contributor.ts holds the plan; status alone reads this machine's Node.js runtime verdict, this build's phm version and its drift against the checkout, local-registry nodes, installed agent CLIs, git presence and author-identity verdict, npm verdict, gh verdict (sign-in state or absent), the signed-in account's fork verdict, provider sign-in verdicts, phantom-checkout presence, that checkout's dependency state and free disk space on the home filesystem. */
+/** `phm node contributor [join|status|leave] [--json]`: planned public compute enrollment. Thin: core/drive/nodes/contributor.ts holds the plan; status alone reads this machine's Node.js runtime verdict, this build's phm version and its drift against the checkout, local-registry nodes, installed agent CLIs, git presence and author-identity verdict, npm verdict, gh verdict (sign-in state or absent), the signed-in account's fork verdict, provider sign-in verdicts, phantom-checkout presence, that checkout's dependency state, whether git can run repository commands inside it and free disk space on the home filesystem. */
 import { spawnSync } from 'node:child_process';
 import { statfsSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { CONTRIBUTOR_MIN_FREE_DISK_BYTES, CONTRIBUTOR_PLAN_COMMAND, CONTRIBUTOR_REPO_URL, CONTRIBUTOR_SPEC, CONTRIBUTOR_VERBS, CONTRIBUTOR_WORK_COMMAND, contributorCheckout, contributorDisk, contributorForkRepo, contributorLocalNodes, contributorNextStep, contributorPhm, contributorPlan, contributorProviderSignIn, contributorRuntime, contributorVerbAnswer, type ContributorCheckout, type ContributorDepsVerdict, type ContributorDisk, type ContributorForkVerdict, type ContributorGitIdentityVerdict, type ContributorGitVerdict, type ContributorLocalNode, type ContributorNpmVerdict, type ContributorPhm, type ContributorProviderVerdict, type ContributorReadiness, type ContributorRuntime, type ContributorVerb } from '../core/drive/nodes/contributor.js';
+import { CONTRIBUTOR_MIN_FREE_DISK_BYTES, CONTRIBUTOR_PLAN_COMMAND, CONTRIBUTOR_REPO_URL, CONTRIBUTOR_SPEC, CONTRIBUTOR_VERBS, CONTRIBUTOR_WORK_COMMAND, contributorCheckout, contributorDisk, contributorForkRepo, contributorLocalNodes, contributorNextStep, contributorPhm, contributorPlan, contributorProviderSignIn, contributorRuntime, contributorVerbAnswer, type ContributorCheckout, type ContributorDepsVerdict, type ContributorDisk, type ContributorForkVerdict, type ContributorGitIdentityVerdict, type ContributorGitRepoVerdict, type ContributorGitVerdict, type ContributorLocalNode, type ContributorNpmVerdict, type ContributorPhm, type ContributorProviderVerdict, type ContributorReadiness, type ContributorRuntime, type ContributorVerb } from '../core/drive/nodes/contributor.js';
 import { NODE_RUNTIME_MIN } from '../core/util/node-runtime.js';
 import { localPhmVersion } from '../core/drive/nodes/phm-version.js';
 import { NODE_PROVIDERS, PROVIDER_LOGIN_COMMANDS, binaryCandidates, executableFile, installedAgentClis, type NodeProvider, type ProviderBinaryDeps } from '../core/drive/nodes/provider-binary.js';
@@ -28,8 +28,10 @@ deployed yet, so the surface is a plan, not a service:
                 verdict, npm verdict, gh sign-in verdict, the signed-in
                 account's fork verdict, provider (codex/claude) sign-in
                 verdicts, whether the working directory sits inside a
-                phantom checkout, that checkout's dependency state and free
-                disk space on the home filesystem — and nextStep, the single
+                phantom checkout, that checkout's dependency state, whether
+                git can run repository commands inside that checkout and
+                free disk space on the home filesystem — and nextStep, the
+                single
                 highest-priority missing prerequisite those verdicts imply
                 (exit 0).
   leave         Reports left:false: there is no contributor session to revoke (exit 0).
@@ -163,6 +165,17 @@ export interface ContributorDeps {
    *  its checkout-local sources, then checkoutDepsState over the resolved
    *  root. Status-only: join and leave never run it. */
   checkout?: () => Promise<ContributorCheckout | null>;
+  /** Test seam for status's checkout repo-access probe — the `git -C
+   *  <root> rev-parse --is-inside-work-tree` verdict proving git will run
+   *  repository commands inside the resolved checkout: 'unsafe' is the
+   *  "detected dubious ownership" refusal container and multi-user
+   *  filesystems raise, 'no-repo' a checkout tree with no .git, 'blocked'
+   *  any other completed refusal and 'unknown' a check that could not
+   *  complete. Runs only when the checkout verdict resolved a present
+   *  root — every other state has no repository to probe, so the field
+   *  stays absent. Default: probeGitRepo over cliBinaryDeps. Status-only:
+   *  join and leave never spawn it. */
+  gitRepo?: () => ContributorGitRepoVerdict | Promise<ContributorGitRepoVerdict>;
   /** Test seam for status's phm-version verdict — the running build's own
    *  version against the resolved checkout's declared package.json version,
    *  projected by contributorPhm. Default: localPhmVersion() for the
@@ -385,6 +398,54 @@ function probeGitIdentity(deps: ProviderBinaryDeps): ContributorGitIdentityVerdi
     const email = configured('user.email');
     if (name === undefined || email === undefined) return 'unknown';
     return name && email ? 'ok' : 'missing';
+  } catch { return 'unknown'; }
+}
+
+/** status's checkout repo-access probe: `git --version` proves the binary
+ *  runs and `git config --get` proves the identity keys resolve, but every
+ *  repository command — `git remote add`, `git switch`, `git commit`,
+ *  `git push` — still needs git to accept the checkout itself, and
+ *  "detected dubious ownership" (the refusal container and multi-user
+ *  filesystems raise for a checkout owned by another uid) kills all of
+ *  them while both earlier probes stay green. `git -C <root> rev-parse
+ *  --is-inside-work-tree` is the cheapest completed repository read —
+ *  discovery hits the same ownership check every repo command does, and
+ *  rev-parse writes nothing (unlike `git status`, which can refresh the
+ *  index). 'ok' is a clean exit; 'unsafe' is stderr's "dubious ownership"
+ *  refusal — the `safe.directory` fix applies; 'no-repo' is stderr's "not
+ *  a git repository" — the tree has no .git for branch/commit/push to
+ *  work in; 'blocked' is any other completed refusal the report cannot
+ *  name; 'unknown' is a check that could not complete — spawn failure,
+ *  timeout, killed probe or no resolvable git — never a verdict either
+ *  way. The spawn resolves git through this process's PATH like
+ *  probeGitIdentity, falling back to the allowlisted install paths on
+ *  ENOENT so a PATH-stripped agent session still gets a verdict.
+ *  Status-only: join and leave never spawn it, and the caller runs it
+ *  only when the checkout verdict resolved a present root. Exported for
+ *  the suite's fake-run checks. */
+export function probeGitRepo(root: string, run: typeof spawnSync = spawnSync, deps: ProviderBinaryDeps = {}): ContributorGitRepoVerdict {
+  try {
+    const executable = deps.executable ?? executableFile;
+    let bin = 'git';
+    for (;;) {
+      const r = run(bin, ['-C', root, 'rev-parse', '--is-inside-work-tree'],
+        { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 5_000 });
+      if (r.error === undefined) {
+        if (r.status === 0) return 'ok';
+        // A killed or timed-out probe reports a null status with no error —
+        // the check could not complete, so it is never a verdict; only a
+        // real exit code classifies the refusal.
+        if (r.status === null) return 'unknown';
+        const stderr = String(r.stderr ?? '');
+        if (/dubious ownership/i.test(stderr)) return 'unsafe';
+        if (/not a git repository/i.test(stderr)) return 'no-repo';
+        return 'blocked';
+      }
+      if ((r.error as NodeJS.ErrnoException).code !== 'ENOENT' || bin !== 'git') return 'unknown';
+      const resolved = binaryCandidates('git', deps).find(executable);
+      if (resolved === undefined) return 'unknown';
+      bin = resolved;
+    }
   } catch { return 'unknown'; }
 }
 
@@ -748,6 +809,32 @@ function checkoutLine(checkout: ContributorCheckout | null | undefined): string 
   return ` No phantom checkout at or above the current directory — \`git clone ${CONTRIBUTOR_REPO_URL}.git\` and work from inside it; supply's checkout-local sources and the fork pull-request path need the clone.`;
 }
 
+/** status's checkout repo-access clause: rides only a present checkout —
+ *  the same absent-on-absent-checkout rule the deps verdict follows, since
+ *  with no checkout there is no repository to probe. `git --version` and
+ *  the identity reads prove the binary and config, but "detected dubious
+ *  ownership" — the refusal container and multi-user filesystems raise for
+ *  a checkout owned by another uid — kills every repository command inside
+ *  the clone (`git remote add`, `git switch`, commit, push) while every
+ *  other probe stays green, so an all-green status on such a machine still
+ *  dead-ends at the first in-repo step. 'ok' closes the read; 'unsafe'
+ *  names the one-time scoped `safe.directory` fix (never the wildcard —
+ *  marking every directory safe would vouch for repos git never checked);
+ *  'no-repo' names the re-clone since a tarball or copied directory carries
+ *  no .git; 'blocked' is a completed refusal the report cannot name and
+ *  points at `git status` for the reason; 'unknown' is a check that could
+ *  not complete, never a verdict either way. */
+function gitRepoLine(gitRepo: ContributorGitRepoVerdict | undefined, checkout: ContributorCheckout | null | undefined): string {
+  if (gitRepo === undefined) return '';
+  const root = checkout !== null && checkout !== undefined && checkout.present === true && checkout.root !== null ? checkout.root : null;
+  const at = root === null ? '' : ` at ${root}`;
+  if (gitRepo === 'ok') return ` Git can run repository commands inside the checkout${at} — branch, commit and push are ready.`;
+  if (gitRepo === 'unsafe') return ` Git refuses repository commands inside the checkout${at} — "detected dubious ownership", the refusal container and multi-user filesystems raise for a checkout owned by another uid; mark it safe once with \`git config --global --add safe.directory ${root ?? '<checkout-path>'}\`, or clone into a directory this user owns, then re-run status.`;
+  if (gitRepo === 'no-repo') return ` The checkout${at} is not a git repository — there is no .git for branch, commit and push to work in; clone fresh with \`git clone ${CONTRIBUTOR_REPO_URL}.git\` (a tarball or copied directory is not a checkout).`;
+  if (gitRepo === 'blocked') return ` Git could not complete a repository command inside the checkout${at} — run \`git status\` there to see the refusal before branch, commit or push.`;
+  return ` Git's access to repository commands inside the checkout${at} could not be checked — if \`git status\` fails there, check ownership (\`safe.directory\`) and re-run status.`;
+}
+
 /** status's disk clause: the room every "works today" path consumes — the
  *  clone, node_modules, npm's cache and test artifacts all land on the
  *  home filesystem the probe statfs'd — and the one resource every other
@@ -834,7 +921,11 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
   // inside a phantom clone or not — or null when the walk could not report.
   // phm is the running build's version against that checkout's declared
   // package.json version — the drift read that catches a stale global
-  // install every other probe passes. disk is the home filesystem's free
+  // install every other probe passes. gitRepo is the checkout's
+  // repo-access verdict — whether git will run repository commands inside
+  // that clone — emitted only beside a present root, the same
+  // absent-on-absent-checkout rule the deps verdict follows. disk is the
+  // home filesystem's free
   // space — the resource every path consumes and the one verdict that can
   // pass every tool and tree check on a nearly-full disk.
   const localNodes = v === 'status' ? await (deps.localNodes ?? (() => readLocalNodes(deps.cliBinaryDeps ?? {})))() : undefined;
@@ -925,6 +1016,23 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
   const checkout = v === 'status'
     ? await (deps.checkout ?? readCheckout)()
     : undefined;
+  // status alone also pays the checkout repo-access probe when the
+  // checkout verdict resolved a present root: `git --version` and the
+  // identity reads prove the binary and config, but "detected dubious
+  // ownership" — the refusal container and multi-user filesystems raise
+  // for a checkout owned by another uid — kills every repository command
+  // inside the clone (`git remote add`, `git switch`, commit, push)
+  // while every other probe stays green, so the pull-request path's first
+  // in-repo step dead-ends without this verdict. An absent, null or
+  // rootless checkout gives the probe no repository to run against, so
+  // the field stays absent — the same absent-on-absent-checkout rule the
+  // deps verdict follows; a probe that cannot run degrades to 'unknown',
+  // never a crash: status reports, it does not gate. join and leave never
+  // spawn it.
+  const gitRepoRoot = checkout !== undefined && checkout !== null && checkout.present === true && checkout.root !== null ? checkout.root : null;
+  const gitRepo = v === 'status' && gitRepoRoot !== null
+    ? await (deps.gitRepo ?? (() => { try { return probeGitRepo(gitRepoRoot, spawnSync, deps.cliBinaryDeps ?? {}); } catch { return 'unknown' as ContributorGitRepoVerdict; } }))()
+    : undefined;
   // status alone also reads this build's own version against the resolved
   // checkout's declared package.json version: an outside contributor
   // installs @ashlr/phantom once while the docs they read track master, so
@@ -970,6 +1078,7 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
         ...(ghAuth === undefined ? {} : { ghAuth }),
         ...(fork === undefined ? {} : { ghFork: fork }),
         ...(checkout === undefined ? {} : { checkout }),
+        ...(gitRepo === undefined ? {} : { gitRepo }),
         ...(disk === undefined ? {} : { disk }),
         ...(phm === undefined ? {} : { phm }),
       } satisfies ContributorReadiness)
@@ -986,9 +1095,10 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
     ...(runtime === undefined ? {} : { runtime }),
     ...(phm === undefined ? {} : { phm }),
     ...(checkout === undefined ? {} : { checkout }),
+    ...(gitRepo === undefined ? {} : { gitRepo }),
     ...(disk === undefined ? {} : { disk }),
     ...(nextStep === undefined ? {} : { nextStep }) }));
-  else if (v === 'status') console.log(`No contributor enrollment: the public broker is not deployed (enrolled:false).${runtimeLine(runtime)}${phmLine(phm)}${localNodesLine(localNodes ?? null)}${installedClisLine(installedClis)}${gitLine(git ?? 'unknown')}${gitIdentityLine(gitIdentity ?? 'unknown')}${npmLine(npm)}${ghAuthLine(ghAuth ?? 'unknown')}${forkLine(fork)}${providerSignInLine(providerSignIn)}${checkoutLine(checkout)}${diskLine(disk)}${nextStepLine(nextStep)} ${JOIN_FIX}`);
+  else if (v === 'status') console.log(`No contributor enrollment: the public broker is not deployed (enrolled:false).${runtimeLine(runtime)}${phmLine(phm)}${localNodesLine(localNodes ?? null)}${installedClisLine(installedClis)}${gitLine(git ?? 'unknown')}${gitIdentityLine(gitIdentity ?? 'unknown')}${npmLine(npm)}${ghAuthLine(ghAuth ?? 'unknown')}${forkLine(fork)}${providerSignInLine(providerSignIn)}${checkoutLine(checkout)}${gitRepoLine(gitRepo, checkout)}${diskLine(disk)}${nextStepLine(nextStep)} ${JOIN_FIX}`);
   else console.log(`Nothing to revoke: no contributor session exists and the public broker is not deployed. ${JOIN_FIX}`);
   return 0;
 }
