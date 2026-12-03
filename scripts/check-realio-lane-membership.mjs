@@ -21,6 +21,16 @@
  * dead coverage that still costs a typecheck (see uncollectedTestFiles in
  * scripts/realio-lane-inventory.mjs).
  *
+ * The same dead-coverage class exists one tree over: a *.test.{ts,tsx}
+ * file under src/ outside src/web-ui/ and src/raycast/ is a colocated
+ * backend suite the vitest projects never collect directly — it runs only
+ * when a .test.ts file under test/ imports it (the registration-shim
+ * convention). A colocated suite with no registering import is the
+ * orphan class ff552fe578 had to move five of by hand; this guard fails
+ * on the next one at lint time instead of letting it sit dead until an
+ * audit notices (see colocatedBackendTestFiles and
+ * unregisteredColocatedSuites in scripts/realio-lane-inventory.mjs).
+ *
  * Run via `npm run lint:realio-lane` (wired into `npm run lint`).
  */
 import { readFileSync, readdirSync } from 'node:fs';
@@ -32,11 +42,12 @@ import { fileURLToPath } from 'node:url';
 import { REAL_IO_TEST_FILES } from '../test/config/realio-lane-membership.mjs';
 import { SERIAL_CPU_TEST_FILES } from '../test/config/serial-cpu-lane-membership.mjs';
 import { KNOWN_FAST_SPAWN_FILES } from './realio-lane-known-fast-spawns.mjs';
-import { canonicalTestPath, realIoLaneInventory, uncollectedTestFiles } from './realio-lane-inventory.mjs';
+import { canonicalTestPath, realIoLaneInventory, uncollectedTestFiles, colocatedBackendTestFiles, unregisteredColocatedSuites } from './realio-lane-inventory.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(here, '..');
 const testDir = join(repoRoot, 'test');
+const srcDir = join(repoRoot, 'src');
 
 // All classifier identities are repository-relative POSIX paths, independent
 // of the runner's native separator. Without this normalization Windows emits
@@ -101,6 +112,24 @@ function relPath(absPath) {
   return canonicalTestPath(`test/${absPath.slice(testDir.length + 1)}`);
 }
 
+// Colocated candidates under src/: every *.test.{ts,tsx} file, pruning the
+// two top-level subtrees colocatedBackendTestFiles carves out anyway —
+// src/web-ui/ is the web lane's own collected tree and src/raycast/ is the
+// vendored extension package — so the walk never descends into them.
+function findColocatedFiles(dir) {
+  const out = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) {
+      if (dir === srcDir && (entry.name === 'web-ui' || entry.name === 'raycast')) continue;
+      out.push(...findColocatedFiles(full));
+    } else if (entry.isFile() && /\.test\.tsx?$/.test(entry.name)) {
+      out.push(full);
+    }
+  }
+  return out;
+}
+
 const files = findTestFiles(testDir);
 const inventory = realIoLaneInventory(REAL_IO_TEST_FILES, files.map(relPath), SERIAL_CPU_TEST_FILES);
 const orphans = uncollectedTestFiles(findTestPatternFiles(testDir).map(relPath));
@@ -109,11 +138,18 @@ const softSignals = [];
 
 const unrecognizedAllowlistEntries = new Set(knownFastSpawnSet);
 
+// Every test/**/*.test.ts file's text, kept for the colocated-registration
+// check below: a suite under src/ runs only when one of these files imports
+// it, so the import specifiers — not the suite's own contents — decide
+// whether it is dead coverage. Real-I/O members are read here too; their
+// spawn-marker verdict is skipped but a shim can live in any suite.
+const testSources = [];
+
 for (const absPath of files) {
   const rel = relPath(absPath);
-  if (realIoSet.has(rel)) continue; // already a member — nothing to flag
-
   const source = readFileSync(absPath, 'utf8');
+  testSources.push({ path: rel, text: source });
+  if (realIoSet.has(rel)) continue; // already a member — nothing to flag
   const mocksChildProcess = CHILD_PROCESS_MOCK.test(source);
   const platformGated = PLATFORM_GATED.test(source);
 
@@ -187,7 +223,24 @@ if (orphans.length > 0) {
   console.error('delete files that only duplicate a suite a lane already runs.\n');
 }
 
-if (missing.length > 0 || unrecognizedAllowlistEntries.size > 0 || inventory.stale.length > 0 || inventory.overlap.length > 0 || orphans.length > 0) {
+const unregisteredColocated = unregisteredColocatedSuites(
+  colocatedBackendTestFiles(findColocatedFiles(srcDir).map((absPath) => canonicalTestPath(`src/${absPath.slice(srcDir.length + 1)}`))),
+  testSources,
+);
+
+if (unregisteredColocated.length > 0) {
+  console.error('\n[check-realio-lane-membership] colocated backend suites no test/ file registers:');
+  console.error('vitest collects src/**/*.test.{ts,tsx} outside src/web-ui/ and src/raycast/');
+  console.error('only when a test/**/*.test.ts imports them (the registration-shim');
+  console.error('convention) — these match the naming convention but nothing imports them,');
+  console.error('so they are dead coverage that still costs a typecheck:\n');
+  for (const file of unregisteredColocated) console.error(`  ${file}`);
+  console.error('\nRegister each in test/ — a thin suite carrying');
+  console.error("`import '../src/.../<name>.test.js'` — or move it under test/ with its");
+  console.error('imports rewritten (ff552fe578 is the move precedent).\n');
+}
+
+if (missing.length > 0 || unrecognizedAllowlistEntries.size > 0 || inventory.stale.length > 0 || inventory.overlap.length > 0 || orphans.length > 0 || unregisteredColocated.length > 0) {
   process.exitCode = 1;
 } else {
   console.log(`[check-realio-lane-membership] ok — ${inventory.realIoCount} real-io files, ${inventory.serialCpuCount} serial-cpu files, ${inventory.unitCount} unit files, no unclassified real-io markers found.`);

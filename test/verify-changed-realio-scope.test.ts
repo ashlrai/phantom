@@ -62,6 +62,27 @@ delete files that only duplicate a suite a lane already runs.`;
     error.mockRestore();
   });
 
+  it('scopes unregistered-colocated violations to the changed suite', () => {
+    const stderr = `[check-realio-lane-membership] colocated backend suites no test/ file registers:
+vitest collects src/ suites outside src/web-ui/ and src/raycast/ only when a
+.test.ts file under test/ imports them (the registration-shim convention) —
+these match the naming convention but nothing imports them, so they are
+dead coverage that still costs a typecheck:
+
+  src/core/new-orphan.test.ts
+  src/core/pre-existing-orphan.test.ts
+
+Register each in test/ — a thin suite carrying the import — or move it
+under test/ with its imports rewritten.`;
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    expect(runRealioCheck('/fixture', ['src/core/new-orphan.test.ts'], () => ({ status: 1, stderr }))).toBe(false);
+    expect(error).toHaveBeenCalledWith(expect.stringContaining('src/core/new-orphan.test.ts'));
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('src/core/pre-existing-orphan.test.ts'));
+    warn.mockRestore();
+    error.mockRestore();
+  });
+
   it('fails closed on an unrecognized error or a process failure', () => {
     expect(runRealioCheck('/fixture', [], () => ({ status: 1, stderr: 'unexpected error' }))).toBe(false);
     expect(runRealioCheck('/fixture', [], () => ({ status: null, error: { message: 'failed to start' } }))).toBe(false);
