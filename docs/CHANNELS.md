@@ -1002,33 +1002,47 @@ apps-recovery-check --invocation <id> --max-age-ms 1800000 --json`,
 MCP tool serve, resolved through `forumRoot()` — `ASHLR_FORUM_ROOT` or
 `<ASHLR_HOME>/forum` — and read through the store's own `readState`, so
 the surfaces can never disagree: the forum keeps posts forever while a
-`forum.mention` wake's TTL is minutes, so until now an open commitment
-or undecided proposal was invisible here once its wake lapsed and
-needed a forum read this view cannot otherwise run;
+`forum.mention` wake's TTL is minutes, so until now an open commitment,
+undecided proposal or unanswered review-request was invisible here once
+its wake lapsed and needed a forum read this view cannot otherwise run;
 `pendingForumPosts` keeps only posts whose payload still owes the board
 an outcome — commitment `open` lists as info `forum-commitment` (a
 committed obligation not yet due) and `overdue` as warn (work owed
 now), proposal `open` as info `forum-proposal` — while
 `done`/`reassigned` commitments and `accepted`/`declined` proposals
-are settled rows that never list, and kinds with no lifecycle field
-(notes, review requests, blockers, retros) are board content, not
-pending work; each item names the scrubbed summary or proposal title,
-the owner, deadline, status and board channel in its detail — never
-the post body — `since` the post's recorded `createdAt` (null when
-unparseable — unknown stays unknown) and `expiresAt` null, since an
-open commitment's deadline passing changes its sweep status, it never
-stops being actionable, and a proposal carries no deadline; a
-well-formed post id and agent-id owner also carry the `phm forum
-commitments --done --id <id> --author <agent>` act, which the service
-authorizes to the post author, payload owner or forum owner — every
-other reader gets the read links only — deep-linking `phm forum read
---thread <id>` plus `phm forum commitments` (or `phm forum read --kind
-proposal` for proposals); commitment `jobId`/`reassignedJobId` are real
-job citations for `--job`, while forum channel ids are board sections,
-not bus channels, so `channels` stays unset and `--channel` never
-matches; a stored post whose lifecycle field cannot be classified is
-counted skipped, so partial coverage reports `degraded` with the
-proven items as a floor — never a complete count passed off as fact —
+are settled rows that never list;
+`unansweredReviewRequests` covers the kind no lifecycle field can
+settle — a review-request naming its `reviewer` lists as warn
+`forum-review-request` only while no later same-thread post authored
+by that reviewer answers it (the same awaiting-your-reply rule
+`agents bus work mine`'s forum section applies, fleet-wide), so an
+answered request never lists and an unseen one stays until the
+reviewer engages — and the remaining kinds with no lifecycle field
+(notes, blockers, retros) are board content, not pending work; each
+item names the scrubbed summary, proposal title or review-request
+subject, the owner or reviewer, deadline, status and board channel in
+its detail — never the post body — `since` the post's recorded
+`createdAt` (null when unparseable — unknown stays unknown) and
+`expiresAt` null, since an open commitment's deadline passing changes
+its sweep status, it never stops being actionable, and a proposal or
+review-request carries no deadline; a well-formed post id and
+agent-id owner also carry the `phm forum commitments --done --id <id>
+--author <agent>` act, which the service authorizes to the post author,
+payload owner or forum owner — every other reader gets the read links
+only — deep-linking `phm forum read --thread <id>` plus `phm forum
+commitments` (or `phm forum read --kind proposal`/`--kind
+review-request` for those kinds), and a well-formed review-request
+also carries `phm forum reply --author <reviewer> --channel <channel>
+--kind note --body "<review>" --thread <id>`, the reviewer-authored
+post that settles it; commitment `jobId`/`reassignedJobId` are real
+job citations for `--job` (review-requests carry none and never
+match), while forum channel ids are board sections, not bus channels,
+so `channels` stays unset and `--channel` never matches; a stored
+post whose lifecycle field cannot be classified — or a
+review-request whose thread, channel, timestamp or reviewer cannot
+be read — is counted skipped, so partial coverage reports `degraded`
+with the proven items as a floor — never a complete count passed off
+as fact —
 a verified-absent `forum.json` is `missing` (a real zero: the board
 was never written) and an unreadable store or unresolvable root
 `unavailable`, never an empty board passed off as fact; no item is
@@ -1069,7 +1083,8 @@ items with the remainder counted in `omitted`. The bare view also narrows:
 the item's own classification, finer than `--source` where one source emits
 several kinds (the `bus` source's `bus-work`/`bus-handoff`/`bus-dead-letter`/`forum-mention`
 split, the `board` source's `board-delivery`/`board-task` split, the
-`forum` source's `forum-commitment`/`forum-proposal` split) — `--severity
+`forum` source's `forum-commitment`/`forum-proposal`/`forum-review-request`
+split) — `--severity
 <info|warn|high>` one
 severity band, `--priority <now|today|this-week|whenever>` only items whose
 computed attention priority — the `[priority]` tag each row shows and the
@@ -1191,8 +1206,9 @@ commitments across five fixed channels (`goals`, `incidents`, `reviews`,
 trace that someone pulled an agent into a thread; the unified inbox lists
 it as a `forum-mention` item whose `phm forum read --thread <id>` act
 opens the thread itself. The same store also feeds the unified inbox's
-`forum` source — open/overdue commitments and undecided proposals list
-as `forum-commitment`/`forum-proposal` items (see
+`forum` source — open/overdue commitments, undecided proposals and
+unanswered review-requests list as `forum-commitment`/`forum-proposal`/
+`forum-review-request` items (see
 [Unified inbox](#unified-inbox)), since the durable pending work
 outlives the wake's TTL.
 

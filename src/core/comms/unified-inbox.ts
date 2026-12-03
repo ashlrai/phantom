@@ -948,33 +948,45 @@
  *               (`<ASHLR_HOME>/forum/forum.json`, `ASHLR_FORUM_ROOT`
  *               override — the same root `phm forum read|commitments` and
  *               the forum MCP tool serve) keeps posts forever while a
- *               mention wake's TTL is minutes, so an open commitment or
- *               undecided proposal would otherwise be invisible here
- *               until someone ran a forum read. `pendingForumPosts` keeps
- *               only posts whose payload still owes the board an outcome —
- *               commitment `open`/`overdue` and proposal `open`;
- *               `done`/`reassigned` commitments and `accepted`/`declined`
- *               proposals are settled rows that never list, and kinds with
- *               no lifecycle field (notes, review requests, blockers,
- *               retros) are board content, not pending work. Each item
- *               deep-links the thread read plus the commitments rollup (or
- *               the proposal kind filter); a well-formed post id and
+ *               mention wake's TTL is minutes, so an open commitment, an
+ *               undecided proposal or an unanswered review-request would
+ *               otherwise be invisible here until someone ran a forum
+ *               read. `pendingForumPosts` keeps only posts whose payload
+ *               still owes the board an outcome — commitment
+ *               `open`/`overdue` and proposal `open`; `done`/`reassigned`
+ *               commitments and `accepted`/`declined` proposals are
+ *               settled rows that never list — and
+ *               `unansweredReviewRequests` keeps the review-requests no
+ *               lifecycle field can settle: a request lists as warn
+ *               `forum-review-request` only while no later same-thread
+ *               post authored by its named reviewer answers it, so an
+ *               answered request never lists and an unseen one stays
+ *               until the reviewer engages. The remaining kinds with no
+ *               lifecycle field (notes, blockers, retros) are board
+ *               content, not pending work. Each item deep-links the
+ *               thread read plus the commitments rollup (or the proposal
+ *               or review-request kind filter); a well-formed post id and
  *               agent-id owner also carry the `commitments --done` act,
  *               which the service authorizes to the post author, payload
  *               owner or forum owner — every other reader gets the read
- *               links only. `since` is the post's recorded `createdAt`
- *               (null when unparseable — unknown stays unknown);
- *               `expiresAt` stays null: an open commitment's deadline
- *               passing changes its sweep status, it never stops being
- *               actionable, and a proposal carries no deadline.
- *               Commitment `jobId`/`reassignedJobId` are real job
- *               citations for `--job`; forum channel ids are board
- *               sections, not bus channels, so items never set `channels`
- *               and `--channel` never matches them. All agent
- *               coordination, never Mason-blocking. Act: `phm forum
- *               commitments --done --id <id> --author <agent>`, `phm forum
- *               read --thread <id>`, `phm forum commitments`, `phm forum
- *               read --kind proposal`.
+ *               links only — and a well-formed review-request also
+ *               carries the `forum reply --author <reviewer>` act, the
+ *               answer path that settles it. `since` is the post's
+ *               recorded `createdAt` (null when unparseable — unknown
+ *               stays unknown); `expiresAt` stays null: an open
+ *               commitment's deadline passing changes its sweep status,
+ *               it never stops being actionable, and a proposal or
+ *               review-request carries no deadline. Commitment
+ *               `jobId`/`reassignedJobId` are real job citations for
+ *               `--job`; forum channel ids are board sections, not bus
+ *               channels, so items never set `channels` and `--channel`
+ *               never matches them. All agent coordination, never
+ *               Mason-blocking. Act: `phm forum commitments --done --id
+ *               <id> --author <agent>`, `phm forum read --thread <id>`,
+ *               `phm forum commitments`, `phm forum read --kind proposal`,
+ *               `phm forum read --kind review-request`, `phm forum reply
+ *               --author <reviewer> --channel <channel> --kind note
+ *               --body "<review>" --thread <id>`.
  *
  * Ordering is the same deterministic contract the Needs-you surfaces use
  * (decide/needs-you.ts): severity band first, then the pure priority
@@ -1066,7 +1078,7 @@ import { readTelegramHealth, telegramEnabled } from '../integrations/telegram.js
 import { readAppsRecoveryInvocations } from '../fleet/apps-recovery-invocations.js';
 import { appsRecoveryVerdict } from '../fleet/apps-recovery-verdict.js';
 import { isAgentId } from '../fleet/forum/canon.js';
-import { pendingForumPosts } from '../fleet/forum/pending.js';
+import { pendingForumPosts, unansweredReviewRequests } from '../fleet/forum/pending.js';
 import { readState as readForumState } from '../fleet/forum/store.js';
 import { FORUM_CHANNEL_IDS, type ForumPost } from '../fleet/forum/types.js';
 import { forumRoot } from '../fleet/forum/view.js';
@@ -1116,7 +1128,7 @@ export const isUnifiedInboxPriority = (value: string): value is NeedsYouPriority
  * `--kind` filters on. */
 export const UNIFIED_INBOX_KINDS = [
   'needs-you', 'needs-you-delivery', 'teammate-text', 'teammate-task', 'owner-message',
-  'owner-reply-undelivered', 'owner-pair-waiting', 'inbox-ack', 'draft-approval', 'comms-mail', 'bus-work', 'bus-handoff', 'bus-dead-letter', 'forum-mention', 'forum-commitment', 'forum-proposal', 'mailbox-message',
+  'owner-reply-undelivered', 'owner-pair-waiting', 'inbox-ack', 'draft-approval', 'comms-mail', 'bus-work', 'bus-handoff', 'bus-dead-letter', 'forum-mention', 'forum-commitment', 'forum-proposal', 'forum-review-request', 'mailbox-message',
   'board-delivery', 'board-task', 'work-board-received', 'work-board-assigned', 'work-board-blocked',
   'agent-thread', 'wake-hint', 'seat-handoff', 'peer-dispatch-result', 'peer-message', 'session-handoff', 'org-membership', 'subagent-plan', 'gmail-over-target',
   'linkedin-message', 'comms-request', 'email-inbound', 'email-stuck', 'team-approval',
@@ -1455,13 +1467,18 @@ export interface PeerInboxRead {
  * board was never written — a real zero), 'available' the classified
  * pending posts, 'unavailable' any root-resolution or store-read failure —
  * the pending set is then unknown, never an empty board passed off as
- * fact. `skipped` counts stored posts that might be pending but could not
- * be classified (an unreadable payload, an unrecognised lifecycle value
- * or an id no act command could carry), so partial coverage reports
- * 'degraded' with the proven items as a floor, never a complete count. */
+ * fact. `posts` carries the `pendingForumPosts` lifecycle cut;
+ * `reviewRequests` carries `unansweredReviewRequests`' separate cut —
+ * review-requests have no lifecycle field, so they list only while no
+ * later same-thread post by the named reviewer settles them. `skipped`
+ * sums both cuts' unclassifiable rows (an unreadable payload, an
+ * unrecognised lifecycle value, an id or reviewer no act command or
+ * wake could carry), so partial coverage reports 'degraded' with the
+ * proven items as a floor, never a complete count. */
 export interface ForumPendingRead {
   state: 'missing' | 'available' | 'unavailable';
   posts: readonly ForumPost[];
+  reviewRequests: readonly ForumPost[];
   skipped: number;
 }
 
@@ -1590,8 +1607,9 @@ export interface UnifiedInboxOptions {
   readAppsRecovery?: (options: { runsDir?: string; now?: () => number }) => AppsRecoverySourceRead;
   /** Forum seam; default resolves `forumRoot()` — `ASHLR_FORUM_ROOT` or
    * `<ASHLR_HOME>/forum`, the same root `phm forum` and the forum MCP tool
-   * serve — reads `forum.json` through `readState` and keeps only
-   * provably-pending posts via `pendingForumPosts`. */
+   * serve — reads `forum.json` through `readState`, keeps only
+   * provably-pending posts via `pendingForumPosts` and unanswered
+   * review-requests via `unansweredReviewRequests`. */
   readForumPending?: (options: { now?: () => number }) => Promise<ForumPendingRead>;
   /** Channel-health seam; default reads `readChannelHealth` — the same
    * slack/imessage bridge projection `phm fleet channel-health` and
@@ -5749,23 +5767,64 @@ function forumPendingItem(post: ForumPost): Omit<UnifiedInboxItem, 'priority'> {
   };
 }
 
+/** One unanswered review-request post as an inbox item — the durable ask
+ * `unansweredReviewRequests` kept because no later same-thread post by
+ * the named reviewer settled it. The post is work owed by the reviewer,
+ * so it carries warn severity like an overdue commitment; it has no
+ * deadline and no job citation, so `expiresAt`/`jobIds` stay absent —
+ * the request lists until the reviewer engages the thread, never on a
+ * guessed expiry. A well-formed reviewer, thread and channel also carry
+ * the reply act: any later reviewer-authored post in the thread settles
+ * the request, so `phm forum reply --author <reviewer>` is the answer
+ * path the item names. */
+function forumReviewRequestItem(post: ForumPost): Omit<UnifiedInboxItem, 'priority'> {
+  const payload = post.payload;
+  const postId = typeof post.id === 'string' && FORUM_ACT_ID.test(post.id) ? post.id : null;
+  const threadId = typeof post.threadId === 'string' && FORUM_ACT_ID.test(post.threadId) ? post.threadId : null;
+  const created = typeof post.createdAt === 'string' ? Date.parse(post.createdAt) : Number.NaN;
+  const channel = (FORUM_CHANNEL_IDS as readonly string[]).includes(post.channelId) ? ` · ${post.channelId}` : '';
+  const reviewer = payload.kind === 'review-request' && typeof payload.reviewer === 'string' ? payload.reviewer : '';
+  const subject = payload.kind === 'review-request' && typeof payload.subject === 'string' ? payload.subject : '';
+  return {
+    id: `forum:${post.id}`,
+    source: 'forum',
+    kind: 'forum-review-request',
+    severity: 'warn',
+    blocking: false,
+    title: oneLine(subject, TITLE_MAX) || `forum review request ${post.id}`,
+    detail: oneLine(`review request · @${reviewer !== '' ? reviewer : 'unknown'} · awaiting reply` + channel, DETAIL_MAX) || null,
+    since: Number.isFinite(created) ? post.createdAt : null,
+    expiresAt: null,
+    act: [
+      ...(threadId !== null ? [`phm forum read --thread ${threadId}`] : []),
+      'phm forum read --kind review-request',
+      ...(postId !== null && threadId !== null && reviewer !== '' && isAgentId(reviewer) &&
+        (FORUM_CHANNEL_IDS as readonly string[]).includes(post.channelId)
+        ? [`phm forum reply --author ${reviewer} --channel ${post.channelId} --kind note --body "<review>" --thread ${threadId}`]
+        : []),
+    ],
+  };
+}
+
 /**
  * Pending fleet-forum work — the durable half of the board a
  * `forum.mention` wake only hints at. The forum store keeps posts forever
- * while a mention wake's TTL is minutes, so an open commitment or
- * undecided proposal would otherwise be invisible here until someone ran
- * a forum read. `pendingForumPosts` already kept only posts whose payload
- * still owes the board an outcome; a read that skipped stored rows it
- * could not classify reports 'degraded' — the proven items list as a
- * floor, never a complete count passed off as fact — while a missing
- * store is a verified-empty board and an unreadable one 'unavailable'.
- * An 'unavailable' read that still returned posts degrades the same way
+ * while a mention wake's TTL is minutes, so an open commitment, an
+ * undecided proposal or an unanswered review-request would otherwise be
+ * invisible here until someone ran a forum read. `pendingForumPosts`
+ * already kept only posts whose payload still owes the board an outcome
+ * and `unansweredReviewRequests` the review-requests no later same-thread
+ * reviewer post has settled; a read that skipped stored rows it could
+ * not classify reports 'degraded' — the proven items list as a floor,
+ * never a complete count passed off as fact — while a missing store is a
+ * verified-empty board and an unreadable one 'unavailable'. An
+ * 'unavailable' read that still returned posts degrades the same way
  * the proposals source does: found items are real and list.
  */
 async function forumItems(read: NonNullable<UnifiedInboxOptions['readForumPending']>, now: () => number): Promise<{ report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] }> {
   let result: ForumPendingRead;
   try { result = await read({ now }); } catch { return { report: { state: 'unavailable', pending: null }, items: [] }; }
-  const items = result.posts.map(forumPendingItem);
+  const items = [...result.posts.map(forumPendingItem), ...result.reviewRequests.map(forumReviewRequestItem)];
   const state: UnifiedInboxSourceState = result.state === 'available'
     ? (result.skipped > 0 ? 'degraded' : 'healthy')
     : result.state === 'missing' ? 'missing'
@@ -5780,13 +5839,14 @@ async function forumItems(read: NonNullable<UnifiedInboxOptions['readForumPendin
  * same tolerant document read every forum surface shares. */
 async function readForumPendingSource(options: { now?: () => number } = {}): Promise<ForumPendingRead> {
   let root: string;
-  try { root = forumRoot(); } catch { return { state: 'unavailable', posts: [], skipped: 0 }; }
+  try { root = forumRoot(); } catch { return { state: 'unavailable', posts: [], reviewRequests: [], skipped: 0 }; }
   const nowMs = (options.now ?? Date.now)();
   const loaded = await readForumState(root, new Date(nowMs).toISOString());
-  if (!loaded.ok) return { state: 'unavailable', posts: [], skipped: 0 };
-  if (!loaded.stored) return { state: 'missing', posts: [], skipped: 0 };
+  if (!loaded.ok) return { state: 'unavailable', posts: [], reviewRequests: [], skipped: 0 };
+  if (!loaded.stored) return { state: 'missing', posts: [], reviewRequests: [], skipped: 0 };
   const cut = pendingForumPosts(loaded.state);
-  return { state: 'available', posts: cut.posts, skipped: cut.skipped };
+  const requests = unansweredReviewRequests(loaded.state);
+  return { state: 'available', posts: cut.posts, reviewRequests: requests.posts, skipped: cut.skipped + requests.skipped };
 }
 
 /**
