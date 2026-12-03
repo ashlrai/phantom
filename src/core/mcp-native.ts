@@ -2079,6 +2079,42 @@ const TOOLS: NativeToolImpl[] = [
       return handleAgentBusWorkFeedTool(args);
     },
   },
+  {
+    name: 'ashlr_agent_bus_inbox',
+    description: 'Read one agent\'s addressed bus inbox — the same readAgentInbox projection `phm agents bus inbox`, `phm agents bus work mine`\'s inbox section, fleet_agent_inbox and GET reads serve, where ashlr_agent_bus_work answers only the digest\'s capped next-inbox-page slice and ashlr_comms_inbox projects the bus source\'s feed jobs rather than the addressed-mail page. This is the paginated "what is addressed to me" read an MCP-connected agent could not run without shelling out to phm or reaching for the isolated fleet server: agent is required — a handle, agent:<handle>, stable agt_ id or alias resolved through the server-side registry, an unregistered ref answering unknown-agent never a guessed match — and after resumes at a persisted cursor so only rows scanned after it emit (default 0 replays retained mail), limit caps returned rows after filtering (1–100, default 50) and nextCursor is the honest resume point, matched:true also reporting the true filtered total across the whole retained store with omitted the unshown tail. Each row reports its delivery kind (dm, channel, handoff or legacy), the resolved sender handle or null, and for claimable work and worker-handoff bodies the live held/holder evidence — null when a hold store cannot be read, never proven free — plus, on bodies naming a job, the live work-feed state of that job. thread keeps note/context bodies carrying that v2 label; from and excludeFrom narrow senders through the same identity-label matching — an unresolvable ref keeps exact-label matching and the two compose so a sender both included and excluded matches nothing; with keeps only the two-way exchange the addressed agent and one peer name — the same pairwise rule `phm messages --with` and `agents conversations --with` apply, so channel posts and channel-addressed handoffs whose to is a room address never match; priority keeps one P0–P3 band; kind keeps one delivery kind; job keeps mail naming one job; since keeps mail received at or after the cutoff and before keeps mail received strictly before its own cutoff on the same 15m, 2h, 1d, epoch ms or ISO grammar — the exclusive upper bound composing with since into one [since, before) window on receivedAt; channel keeps mail addressed to group:<name>:* of one registry channel the agent belongs to and topic keeps only mail addressed under that exact topic component of a well-formed group:<room>:<topic> address, composing with channel into one room AND one topic; contains keeps rows whose scrubbed one-line summary carries the needle as a case-insensitive substring; inReplyTo keeps only mail whose object body cites that envelope id through its own inReplyTo field; id keeps only mail whose own wire id is strictly equal — the exact-envelope match every bus read\'s id filter applies; bodyKind keeps only mail whose body carries that exact kind discriminator; result keeps only mail whose body is a work.result receipt reporting that one outcome. Read-only: no caller root, path or cwd is accepted — the store, registry, hold table and feed roots stay server-owned — and the tool never claims, acks, replies, posts or renews TTL; routing labels are data, never authenticated identity, and an unreadable store, registry or hold table stays unavailable/retryable with held/job evidence null or unknown, never an invented empty inbox or proven-free work.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        agent: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Agent ref — handle, agent:<handle>, stable agt_ id or alias — resolved through the server-side registry; required, the addressed read has no meaningful default.' },
+        after: { type: 'integer', minimum: 0, default: 0, description: 'Persisted cursor; rows at or below it are already handled.' },
+        limit: { type: 'integer', minimum: 1, maximum: 100, default: 50, description: 'Cap on returned rows after filtering.' },
+        matched: { type: 'boolean', description: 'Also report matched — the true filtered total across the whole retained store — with omitted the matched rows beyond the shown page.' },
+        thread: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'v2 thread label; matches note/context bodies only.' },
+        from: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Sender ref; matches every label of one registered identity, exact-label fallback when unresolvable.' },
+        excludeFrom: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Sender ref to drop under every label of one registered identity.' },
+        with: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Peer ref — keep only the two-way exchange the addressed agent and this peer name; channel posts and channel-addressed handoffs never match, the same pairwise rule `phm agents bus inbox --with` applies.' },
+        priority: { type: 'string', enum: ['P0', 'P1', 'P2', 'P3'], description: 'Keep mail stamped with this exact P0–P3 band.' },
+        kind: { type: 'string', enum: ['dm', 'channel', 'handoff', 'legacy'], description: 'Keep only this delivery kind.' },
+        job: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Keep mail naming this job id — the same rule `phm agents bus inbox --job` applies.' },
+        since: { type: 'string', description: 'Keep mail received at or after the cutoff: 15m, 2h, 1d, epoch ms or an ISO time — the same grammar `phm agents bus inbox --since` takes.' },
+        before: { type: 'string', description: 'Keep mail received strictly before the cutoff: 15m, 2h, 1d, epoch ms or an ISO time — the exclusive upper bound composing with `since` into one [since, before) window, the same grammar `phm agents bus inbox --before` takes.' },
+        channel: { type: 'string', pattern: '^[a-z0-9][a-z0-9_-]{0,31}$', description: 'Keep mail addressed to group:<name>:* of one registry channel the agent belongs to.' },
+        topic: { type: 'string', pattern: '^[a-z0-9][a-z0-9_-]{0,31}$', description: 'Keep only mail addressed under this exact topic component of a well-formed group:<room>:<topic> address — the same groupAddressTopicOf match `phm agents bus inbox --topic` and every other bus read\'s topic filter apply; composes with channel into one room AND one topic.' },
+        contains: { type: 'string', minLength: 1, maxLength: 512, description: 'Case-insensitive substring over each row\'s scrubbed one-line summary.' },
+        inReplyTo: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Keep only mail whose object body cites this envelope id through its own inReplyTo field — the same own-property exact match `phm agents bus inbox --in-reply-to` and the raw bus reads apply.' },
+        id: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Keep only mail whose own wire id is strictly equal to this value — the same exact-envelope match `phm agents bus inbox --id`, `comms bus read|watch --id`, `fleet bus-follow --id` and `fleet_bus_inbox`\'s `id` apply, never a substring or a body citation.' },
+        bodyKind: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Keep only mail whose body carries this exact kind discriminator — the v2 kind field, a worker-handoff assignment, a notice kind, a v1 protocol.kind or a type/schema notice discriminator — the same discriminator `phm agents bus inbox --body-kind` matches.' },
+        result: { type: 'string', enum: ['reserved', 'admitted', 'complete', 'failed'], description: 'Keep only mail whose body is a work.result receipt reporting this outcome — the same WORK_RESULT_OUTCOMES vocabulary `phm agents bus inbox --result` and the work feed\'s --result filter validate; every other body kind and a result carrying no outcome never matches.' },
+      },
+      required: ['agent'],
+      additionalProperties: false,
+    },
+    safety: 'read',
+    handler: async args => {
+      const { handleAgentBusInboxTool } = await import('./agents/bus-inbox-mcp.js');
+      return handleAgentBusInboxTool(args);
+    },
+  },
 ];
 
 // ---------------------------------------------------------------------------

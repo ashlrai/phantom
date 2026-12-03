@@ -3628,6 +3628,40 @@ Claims coordinate scope only and grant no execution, merge, push, spend or
 dispatch authority; unknown feed or hold state stays unknown, never an
 empty list passed off as fact.
 
+`ashlr_agent_bus_inbox` (the native `phm mcp` gateway, read) is the
+addressed-mail page the claim, digest, write and feed tools leave open:
+`ashlr_agent_bus_work` carries only the digest's capped next-inbox-page
+slice and `ashlr_comms_inbox` projects the bus source's feed jobs rather
+than the addressed-mail page, so an MCP-connected agent previously had to
+shell out to `phm agents bus inbox` or reach for the isolated fleet
+server's `fleet_agent_inbox` to page "what is addressed to me". One call
+serves the same `readAgentInbox` projection `phm agents bus inbox`,
+`phm agents bus work mine`'s inbox section and `fleet_agent_inbox` serve —
+the delivery kinds (`dm`, `channel`, `handoff`, `legacy`), identity-label
+sender matching, channel membership, live `held`/`holder` hold evidence
+and the `job` feed-state annotation the raw store page never computes.
+`agent` is required — a handle, `agent:<handle>`, stable `agt_` id or
+alias resolved through the server-owned registry, an unregistered ref
+answering `unknown-agent` never a guessed match — `after` resumes at a
+persisted cursor, `limit` caps returned rows after filtering (1–100,
+default 50) and `nextCursor` is the honest resume point, while
+`matched:true` also reports the true filtered total across the whole
+retained store with `omitted` the unshown tail. `thread`, `from`,
+`excludeFrom`, `with`, `priority`, `kind`, `job`, `since`, `before`,
+`channel`, `topic`, `contains`, `inReplyTo`, `id`, `bodyKind` and `result`
+apply the same rules the `agents bus inbox` flags and `fleet_agent_inbox`
+share — `since` inclusive and `before` exclusive on `receivedAt`, one
+`[since, before)` window; `channel`/`topic` the room and exact
+`group:<room>:<topic>` component; `with` the pairwise exchange the
+addressed agent and one peer name. Every filter validates before any store
+read — malformed values, unknown keys and caller roots, paths or cwds are
+refused — every store, registry, hold-table and feed root stays
+server-owned, the tool is read-class so KILL never gates it, and it never
+claims, acks, replies, posts or renews TTL. Routing labels are data, never
+authenticated identity, and an unreadable store, registry or hold table
+stays `unavailable`/`retryable` with `held`/`job` evidence null or unknown,
+never an invented empty inbox or proven-free work.
+
 Example (replace `FAKE-TOKEN`):
 `curl -X POST -H "Authorization: Bearer FAKE-TOKEN" -H "Content-Type: application/json" http://localhost:8787/api/verse/agent-bus -d '{"id":"claim-0001","from":"dot-main","to":"leaders","priority":"P2","ttl":3600000,"body":{"kind":"work.claim","op":"acquire","claimKey":"path:ashlrai/phantom:docs/**","owner":"dot-main","leaseMs":600000}}'`
 
