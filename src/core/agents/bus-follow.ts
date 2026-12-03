@@ -65,6 +65,15 @@ export interface AgentBusFollowRequest extends AgentBusFollowFilters {
   durationMs: number;
   /** Poll interval; default BUS_FOLLOW_DEFAULT_INTERVAL_MS, bounded by the shared stream limits. */
   intervalMs?: number;
+  /**
+   * Bounded wait-for-reply: end the stream `replied` on the first accepted
+   * page that emits a match instead of running the full `durationMs`. Only
+   * meaningful with `inReplyTo` — every emitted row already cites that id, so
+   * a non-empty accepted page is the awaited reply arriving — and the request
+   * validator refuses `untilReply` without it, the same rule
+   * `comms bus watch --until-reply` applies to `--in-reply-to`.
+   */
+  untilReply?: boolean;
 }
 
 /** One emitted inbox row: the `readAgentInbox` projection plus its rendered summary. */
@@ -85,7 +94,7 @@ export type AgentBusFollowRecord =
       skipped?: number };
 
 export type AgentBusFollowStatus =
-  | 'expired' | 'cancelled' | 'source-unavailable' | 'output-unavailable' | 'invalid' | 'unknown-agent';
+  | 'expired' | 'cancelled' | 'replied' | 'source-unavailable' | 'output-unavailable' | 'invalid' | 'unknown-agent';
 
 export interface AgentBusFollowResult {
   status: AgentBusFollowStatus;
@@ -120,7 +129,12 @@ export function validAgentBusFollowRequest(request: AgentBusFollowRequest): bool
     (request.after === undefined || (Number.isSafeInteger(request.after) && request.after >= 0)) &&
     Number.isSafeInteger(request.durationMs) && request.durationMs >= 1 && request.durationMs <= BUS_FOLLOW_MAX_DURATION_MS &&
     (request.intervalMs === undefined || (Number.isSafeInteger(request.intervalMs) &&
-      request.intervalMs >= BUS_FOLLOW_MIN_INTERVAL_MS && request.intervalMs <= BUS_FOLLOW_MAX_INTERVAL_MS));
+      request.intervalMs >= BUS_FOLLOW_MIN_INTERVAL_MS && request.intervalMs <= BUS_FOLLOW_MAX_INTERVAL_MS)) &&
+    // `untilReply` names the awaited reply by the id its citations carry, so
+    // the wait has no target without `inReplyTo` — refuse it like every other
+    // meaningless combination rather than silently streaming to the deadline.
+    (request.untilReply === undefined || typeof request.untilReply === 'boolean') &&
+    (request.untilReply !== true || (typeof request.inReplyTo === 'string' && request.inReplyTo.length > 0));
 }
 
 function wait(ms: number, signal?: AbortSignal): Promise<void> {
@@ -145,7 +159,12 @@ function wait(ms: number, signal?: AbortSignal): Promise<void> {
  * interval and re-read; `unavailable` fails the stream as
  * `source-unavailable`; `invalid` and `unknown-agent` are deterministic and
  * end it immediately. A page that fills its row cap re-polls without
- * sleeping so a retained backlog drains inside the same deadline.
+ * sleeping so a retained backlog drains inside the same deadline. With
+ * `untilReply` the stream instead ends `replied` on the first page whose
+ * accepted rows include a match — under the required `inReplyTo` filter
+ * every emitted row is already a reply citing that id, so the first
+ * non-empty accepted page is the awaited answer arriving, and the
+ * deadline still bounds a reply that never comes (`expired`).
  */
 export async function followAgentBus(
   request: AgentBusFollowRequest,
@@ -160,6 +179,7 @@ export async function followAgentBus(
   }
   const deadline = started + request.durationMs;
   const interval = request.intervalMs ?? BUS_FOLLOW_DEFAULT_INTERVAL_MS;
+  const untilReply = request.untilReply === true;
   const read = deps.read ?? readAgentInbox;
   const sleep = deps.sleep ?? wait;
   const emit = async (record: AgentBusFollowRecord): Promise<boolean> => {
@@ -189,6 +209,7 @@ export async function followAgentBus(
       if (page.status === 'invalid') { status = 'invalid'; break; }
       if (page.status !== 'ok') { status = 'source-unavailable'; break; }
       skipped = page.skipped;
+      const deliveredBefore = delivered;
       let accepted = true;
       for (const message of page.messages) {
         const record: AgentBusFollowMessage = { type: 'message', ...message,
@@ -211,6 +232,10 @@ export async function followAgentBus(
         }
         cursor = next;
       }
+      // `untilReply` ends the watch on the first page that produced an
+      // delivered match and checkpoint: filtered rows already cite the exact
+      // awaited id, but reading a matching page is not delivery.
+      if (untilReply && delivered > deliveredBefore) { status = 'replied'; break; }
       // A full page means more matches may sit just past the scan position;
       // re-poll without sleeping so a backlog drains inside the deadline. A
       // short page means the bounded scan reached the store tail, so wait.
@@ -218,7 +243,10 @@ export async function followAgentBus(
       await pause();
     }
   } catch { status = 'source-unavailable'; }
-  if (status === 'expired' && !(await emit({ type: 'checkpoint', cursor,
+  // `expired` and `replied` both end on a clean scan position, so offer the
+  // final checkpoint for either — the last accepted cursor is always on the
+  // wire as the at-least-once resume point.
+  if ((status === 'expired' || status === 'replied') && !(await emit({ type: 'checkpoint', cursor,
       ...(skipped === undefined ? {} : { skipped }) }))) status = 'output-unavailable';
   return { status, cursor, delivered, elapsedMs: elapsed(),
     ...(skipped === undefined ? {} : { skipped }) };
