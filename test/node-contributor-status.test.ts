@@ -29,11 +29,12 @@
  * or `claude auth status`, and no test walks the real filesystem for a
  * phantom checkout.
  */
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cmdNodeContributor, checkoutDepsState, checkoutPackageVersion, probeGhFork, probeGitRepo, probeNpm, type ContributorDeps } from '../src/cli/node-contributor.js';
+import { cmdNodeContributor, checkoutDepsState, checkoutElsewhereCandidates, checkoutPackageVersion, probeCheckoutElsewhere, probeGhFork, probeGitRepo, probeNpm, type ContributorDeps } from '../src/cli/node-contributor.js';
+import { contributorCheckout } from '../src/core/drive/nodes/contributor.js';
 import { DriveNodes, LocalNodesStore } from '../src/core/drive/nodes/index.js';
 import { canonicalPath, privateDirectory } from '../src/core/universe/artifacts.js';
 
@@ -720,6 +721,40 @@ describe('phm node contributor status reads the local registry', () => {
     expect(bare).not.toContain('Dependencies');
   });
 
+  it('carries checkout.foundElsewhere on status --json only beside an absent checkout', async () => {
+    // The elsewhere hint rides only the absent leg — a present checkout IS
+    // the answer, so the field has nothing to add there. On absent it names
+    // the conventional-location clone the fix should `cd` into instead of
+    // prescribing a second `git clone`.
+    const elsewhere = await statusJson({ checkout: async () => ({ present: false, root: null, foundElsewhere: '/work/phantom' }) });
+    expect(elsewhere.out).toMatchObject({ checkout: { present: false, root: null, foundElsewhere: '/work/phantom' } });
+    expect(elsewhere.out['nextStep']).toContain('/work/phantom');
+    expect(elsewhere.out['nextStep']).toContain('cd /work/phantom');
+    expect(elsewhere.out['nextStep']).not.toContain('Clone https');
+    const bare = await statusJson({ checkout: async () => ({ present: false, root: null }) });
+    expect(bare.out['checkout']).toEqual({ present: false, root: null });
+    expect(bare.out['nextStep']).toContain('Clone https://github.com/ashlrai/phantom.git');
+  });
+
+  it('prints the elsewhere-checkout clause in text mode', async () => {
+    const run = async (checkout: { present: boolean; root: string | null; foundElsewhere?: string } | null) => {
+      const lines: string[] = [];
+      vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+      try {
+        expect(await cmdNodeContributor(['status'], {
+          git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => checkout, gitRepo: () => 'ok',
+        })).toBe(0);
+      } finally { vi.restoreAllMocks(); }
+      return lines.join('\n');
+    };
+    const elsewhere = await run({ present: false, root: null, foundElsewhere: '/work/phantom' });
+    expect(elsewhere).toContain('one exists at /work/phantom');
+    expect(elsewhere).toContain('cd /work/phantom');
+    expect(elsewhere).not.toContain('git clone');
+    const bare = await run({ present: false, root: null });
+    expect(bare).toContain('git clone https://github.com/ashlrai/phantom.git');
+  });
+
   it('reports gitRepo — the checkout repo-access verdict — on status --json only beside a present checkout', async () => {
     // The seam owns the verdict verbatim; the field exists only when the
     // checkout resolved a present root — an absent, unreported or rootless
@@ -1024,6 +1059,97 @@ describe('checkoutDepsState reads the checkout dependency markers', () => {
     mkdirSync(root, { recursive: true });
     writeFileSync(join(root, 'node_modules'), 'not a dir');
     await expect(checkoutDepsState(root)).resolves.toBe('unknown');
+  });
+});
+
+describe('contributorCheckout projects the elsewhere hint only on an absent verdict', () => {
+  it('emits foundElsewhere beside present:false and nowhere else', () => {
+    expect(contributorCheckout(null, undefined, '/work/phantom'))
+      .toEqual({ present: false, root: null, foundElsewhere: '/work/phantom' });
+    // No find and an empty path both leave the field off — the clone fix
+    // stands alone rather than naming a path that is not one.
+    expect(contributorCheckout(null)).toEqual({ present: false, root: null });
+    expect(contributorCheckout(null, undefined, '')).toEqual({ present: false, root: null });
+    // A present checkout IS the answer — the hint has no leg to ride.
+    expect(contributorCheckout('/work/phantom', 'installed', '/other/phantom'))
+      .toEqual({ present: true, root: '/work/phantom', deps: 'installed' });
+  });
+});
+
+describe('checkoutElsewhereCandidates and probeCheckoutElsewhere find a conventional-location clone', () => {
+  const phantomPkg = (dir: string) => {
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: '@ashlr/phantom', version: '0.0.0' }));
+  };
+  // cwd sits outside every candidate parent so only the sibling rule
+  // (dirname(cwd)/phantom) and the explicit home/cwd arguments decide.
+  const cwd = () => join(dir, 'elsewhere-cwd');
+
+  it('lists phantom and org-nested phantom children of each conventional parent plus the cwd sibling', () => {
+    const probeHome = join(dir, 'probehome');
+    const candidates = checkoutElsewhereCandidates(probeHome, cwd());
+    expect(candidates).toContain(join(probeHome, 'phantom'));
+    expect(candidates).toContain(join(probeHome, 'Projects', 'phantom'));
+    expect(candidates).toContain(join(probeHome, 'Projects', 'ashlrai', 'phantom'));
+    expect(candidates).toContain(join(probeHome, 'code', 'phantom'));
+    expect(candidates).toContain(join(probeHome, 'gh', 'ashlrai', 'phantom'));
+    expect(candidates).toContain(join(dir, 'phantom')); // dirname(cwd) sibling
+    expect(new Set(candidates).size).toBe(candidates.length);
+  });
+
+  it('finds a phantom clone under a conventional parent when cwd sits outside it', async () => {
+    const probeHome = join(dir, 'probehome');
+    const found = join(probeHome, 'Projects', 'phantom');
+    phantomPkg(found);
+    // The probe reports the realpath'd candidate — the tmpdir's /var symlink
+    // resolves to /private/var, so expectations compare canonical paths.
+    await expect(probeCheckoutElsewhere(probeHome, cwd())).resolves.toBe(realpathSync(found));
+  });
+
+  it('finds the home-level and org-nested layouts', async () => {
+    const probeHome = join(dir, 'probehome');
+    phantomPkg(join(probeHome, 'phantom'));
+    await expect(probeCheckoutElsewhere(probeHome, cwd())).resolves.toBe(realpathSync(join(probeHome, 'phantom')));
+    rmSync(probeHome, { recursive: true, force: true });
+    phantomPkg(join(probeHome, 'code', 'ashlrai', 'phantom'));
+    await expect(probeCheckoutElsewhere(probeHome, cwd())).resolves.toBe(realpathSync(join(probeHome, 'code', 'ashlrai', 'phantom')));
+  });
+
+  it('finds a clone beside the directory status ran from', async () => {
+    const probeHome = join(dir, 'probehome');
+    const session = join(dir, 'session', 'deep');
+    const found = join(dir, 'session', 'phantom');
+    phantomPkg(found);
+    await expect(probeCheckoutElsewhere(probeHome, session)).resolves.toBe(realpathSync(found));
+  });
+
+  it('answers the first match sorted by path when several clones exist', async () => {
+    const probeHome = join(dir, 'probehome');
+    phantomPkg(join(probeHome, 'dev', 'phantom'));
+    phantomPkg(join(probeHome, 'code', 'phantom'));
+    await expect(probeCheckoutElsewhere(probeHome, cwd())).resolves.toBe(realpathSync(join(probeHome, 'code', 'phantom')));
+  });
+
+  it('dedupes case-variant spellings of one clone on a case-insensitive filesystem', async () => {
+    // 'code' and 'Code' are the same directory on APFS: both candidates
+    // match, realpath collapses them, and the report is one canonical path.
+    const probeHome = join(dir, 'probehome');
+    phantomPkg(join(probeHome, 'code', 'phantom'));
+    await expect(probeCheckoutElsewhere(probeHome, cwd())).resolves.toBe(realpathSync(join(probeHome, 'code', 'phantom')));
+  });
+
+  it('answers null on a foreign package, an unreadable or absent package.json, and an empty home', async () => {
+    const probeHome = join(dir, 'probehome');
+    // A phantom-named dir whose package.json is another project is a
+    // non-match — the identity test is the package name, not the dirname.
+    mkdirSync(join(probeHome, 'Projects', 'phantom'), { recursive: true });
+    writeFileSync(join(probeHome, 'Projects', 'phantom', 'package.json'), JSON.stringify({ name: 'not-phantom' }));
+    mkdirSync(join(probeHome, 'code', 'phantom'), { recursive: true });
+    writeFileSync(join(probeHome, 'code', 'phantom', 'package.json'), '{ not json');
+    await expect(probeCheckoutElsewhere(probeHome, cwd())).resolves.toBeNull();
+    // Nothing at all under the candidates is the same honest null.
+    rmSync(probeHome, { recursive: true, force: true });
+    await expect(probeCheckoutElsewhere(join(dir, 'never-made'), cwd())).resolves.toBeNull();
   });
 });
 

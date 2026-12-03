@@ -80,8 +80,10 @@ export type SupplySource = {
   partial?: true;
 };
 
-/** The published package name that identifies a phantom checkout. */
-const PHANTOM_PACKAGE_NAME = '@ashlr/phantom';
+/** The published package name that identifies a phantom checkout. Exported
+ *  for status's elsewhere-checkout probe, which applies the same identity
+ *  test to conventional-location candidates the ancestor walk never sees. */
+export const PHANTOM_PACKAGE_NAME = '@ashlr/phantom';
 /** Defensive bound on the ancestor walk; real checkouts sit far shallower. */
 const CHECKOUT_MAX_DEPTH = 64;
 

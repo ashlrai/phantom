@@ -445,7 +445,12 @@ the fork command in text), `providerSignIn`
 (the codex/claude sign-in verdicts a bare `phm node join` advertises lanes
 from — `ok`, `signed-out`, `unknown` or `absent` per provider) and
 `checkout` (whether the working directory sits inside a phantom clone,
-plus that checkout's dependency state), `gitRepo` (whether git can run
+plus that checkout's dependency state — and, when the working directory
+sits outside one, `foundElsewhere` names a phantom clone discovered at a
+conventional location such as `~/phantom`, `~/Projects/phantom` or a
+`phantom` sibling of the directory status ran from, so the fix is `cd`
+into the clone that already exists rather than a second `git clone`),
+`gitRepo` (whether git can run
 repository commands inside that checkout — `ok`, `unsafe`, `no-repo`,
 `blocked` or `unknown`, emitted only beside a present checkout since
 there is no repository to probe otherwise; `unsafe` is the "detected

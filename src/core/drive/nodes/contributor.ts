@@ -431,25 +431,35 @@ export type ContributorDepsVerdict = 'installed' | 'missing' | 'unknown';
  *  dependency-install state, the prerequisite every mutating step after the
  *  clone shares; absent means the producing probe never computed it (an
  *  injected seam or a caller that only asked location), never a guessed
- *  "not installed". */
+ *  "not installed". `foundElsewhere` rides only an absent verdict: when the
+ *  ancestor walk finds no checkout but the probe located a phantom clone at
+ *  a conventional path — a `phantom` directory under the home folder's
+ *  usual project parents, or beside the directory status ran from — this
+ *  names the first match sorted by path, so the fix is `cd` into the clone
+ *  that already exists rather than a second `git clone`. Absent means the
+ *  probe found none (or never ran), never a guessed path. */
 export interface ContributorCheckout {
   present: boolean;
   root: string | null;
   deps?: ContributorDepsVerdict;
+  foundElsewhere?: string;
 }
 
 /** Project the checkout-root probe's answer to status's checkout verdict.
  *  Pure — the CLI supplies the resolved root (or null when the ancestor
- *  walk found no phantom checkout) and, when it also measured the
- *  checkout's dependency state, that verdict. A probe that cannot run at
- *  all reports the field's unknown state — null on the wire — rather than
- *  guessing either verdict; a root with no deps verdict emits the location
- *  fields alone. */
-export function contributorCheckout(root: string | null, deps?: ContributorDepsVerdict): ContributorCheckout {
+ *  walk found no phantom checkout), and, when it also measured the
+ *  checkout's dependency state, that verdict, and, when the elsewhere
+ *  probe located a conventional-location clone on an absent verdict, that
+ *  path. A probe that cannot run at all reports the field's unknown state
+ *  — null on the wire — rather than guessing either verdict; a root with
+ *  no deps verdict emits the location fields alone, and each optional
+ *  field rides only the verdict leg it describes. */
+export function contributorCheckout(root: string | null, deps?: ContributorDepsVerdict, foundElsewhere?: string): ContributorCheckout {
   return {
     present: root !== null,
     root,
     ...(root !== null && deps !== undefined ? { deps } : {}),
+    ...(root === null && typeof foundElsewhere === 'string' && foundElsewhere.length > 0 ? { foundElsewhere } : {}),
   };
 }
 
@@ -580,6 +590,10 @@ export function contributorNextStep(v: ContributorReadiness): string | null {
   if (v.git === 'missing') return 'Install git — the documented flow starts at `git clone` and every branch, commit and push needs it.';
   if (v.npm === 'missing') return 'Install npm alongside Node.js — `npm ci`, `npm run dev`, `npx tsx` and the test suites all need it once the clone exists.';
   if (v.checkout !== undefined && v.checkout !== null && !v.checkout.present) {
+    const elsewhere = v.checkout.foundElsewhere;
+    if (typeof elsewhere === 'string' && elsewhere.length > 0) {
+      return `Run from inside the phantom checkout at ${elsewhere} — \`cd ${elsewhere}\` — supply's checkout-local sources and the fork pull-request path resolve only under it.`;
+    }
     return `Clone ${CONTRIBUTOR_REPO_URL}.git and run from inside it — supply's checkout-local sources and the fork pull-request path need the checkout.`;
   }
   // gitRepo verdicts only exist beside a resolved checkout root — the probe
