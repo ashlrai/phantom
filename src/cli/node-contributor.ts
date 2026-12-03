@@ -1,10 +1,10 @@
-/** `phm node contributor [join|status|leave] [--json]`: planned public compute enrollment. Thin: core/drive/nodes/contributor.ts holds the plan; status alone reads this machine's Node.js runtime verdict, this build's phm version and its drift against the checkout, local-registry nodes, installed agent CLIs, git presence and author-identity verdict, gh verdict (sign-in state or absent), the signed-in account's fork verdict, provider sign-in verdicts, phantom-checkout presence, that checkout's dependency state and free disk space on the home filesystem. */
+/** `phm node contributor [join|status|leave] [--json]`: planned public compute enrollment. Thin: core/drive/nodes/contributor.ts holds the plan; status alone reads this machine's Node.js runtime verdict, this build's phm version and its drift against the checkout, local-registry nodes, installed agent CLIs, git presence and author-identity verdict, npm verdict, gh verdict (sign-in state or absent), the signed-in account's fork verdict, provider sign-in verdicts, phantom-checkout presence, that checkout's dependency state and free disk space on the home filesystem. */
 import { spawnSync } from 'node:child_process';
 import { statfsSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { CONTRIBUTOR_MIN_FREE_DISK_BYTES, CONTRIBUTOR_PLAN_COMMAND, CONTRIBUTOR_REPO_URL, CONTRIBUTOR_SPEC, CONTRIBUTOR_VERBS, CONTRIBUTOR_WORK_COMMAND, contributorCheckout, contributorDisk, contributorForkRepo, contributorLocalNodes, contributorPhm, contributorPlan, contributorProviderSignIn, contributorRuntime, contributorVerbAnswer, type ContributorCheckout, type ContributorDepsVerdict, type ContributorDisk, type ContributorForkVerdict, type ContributorGitIdentityVerdict, type ContributorGitVerdict, type ContributorLocalNode, type ContributorPhm, type ContributorProviderVerdict, type ContributorRuntime, type ContributorVerb } from '../core/drive/nodes/contributor.js';
+import { CONTRIBUTOR_MIN_FREE_DISK_BYTES, CONTRIBUTOR_PLAN_COMMAND, CONTRIBUTOR_REPO_URL, CONTRIBUTOR_SPEC, CONTRIBUTOR_VERBS, CONTRIBUTOR_WORK_COMMAND, contributorCheckout, contributorDisk, contributorForkRepo, contributorLocalNodes, contributorPhm, contributorPlan, contributorProviderSignIn, contributorRuntime, contributorVerbAnswer, type ContributorCheckout, type ContributorDepsVerdict, type ContributorDisk, type ContributorForkVerdict, type ContributorGitIdentityVerdict, type ContributorGitVerdict, type ContributorLocalNode, type ContributorNpmVerdict, type ContributorPhm, type ContributorProviderVerdict, type ContributorRuntime, type ContributorVerb } from '../core/drive/nodes/contributor.js';
 import { NODE_RUNTIME_MIN } from '../core/util/node-runtime.js';
 import { localPhmVersion } from '../core/drive/nodes/phm-version.js';
 import { NODE_PROVIDERS, PROVIDER_LOGIN_COMMANDS, binaryCandidates, executableFile, installedAgentClis, type NodeProvider, type ProviderBinaryDeps } from '../core/drive/nodes/provider-binary.js';
@@ -25,11 +25,11 @@ deployed yet, so the surface is a plan, not a service:
                 machine's Node.js runtime verdict, this build's phm version
                 and its drift against the checkout, local-registry nodes,
                 installed agent CLIs, git presence and author-identity
-                verdict, gh sign-in verdict, the signed-in account's fork
-                verdict, provider (codex/claude) sign-in verdicts, whether
-                the working directory sits inside a phantom checkout, that
-                checkout's dependency state and free disk space on the
-                home filesystem (exit 0).
+                verdict, npm verdict, gh sign-in verdict, the signed-in
+                account's fork verdict, provider (codex/claude) sign-in
+                verdicts, whether the working directory sits inside a
+                phantom checkout, that checkout's dependency state and free
+                disk space on the home filesystem (exit 0).
   leave         Reports left:false: there is no contributor session to revoke (exit 0).
 
 What works today instead: code via fork pull request (docs/CONTRIBUTE-WITH-AN-AGENT.md),
@@ -121,6 +121,12 @@ export interface ContributorDeps {
    *  probeGitIdentity over cliBinaryDeps, with a probe that cannot run
    *  degrading to 'unknown'. Status-only: join and leave never spawn it. */
   gitIdentity?: () => ContributorGitIdentityVerdict;
+  /** Test seam for status's npm probe — the `npm --version` verdict every
+   *  post-clone step needs (`npm ci`, `npm run dev`, `npx tsx`, the test
+   *  suites), the package-manager half of the runtime verdict's floor.
+   *  Default: probeNpm over cliBinaryDeps, with a probe that cannot run
+   *  degrading to 'unknown'. Status-only: join and leave never spawn it. */
+  npm?: () => ContributorNpmVerdict;
   /** Test seam for status's gh probe — the `gh auth status` verdict a join
    *  reports as ghAuth, widened with 'absent' when no gh binary resolved on
    *  PATH or at the checked install paths. Default: probeGhAuth, with a
@@ -380,6 +386,67 @@ function probeGitIdentity(deps: ProviderBinaryDeps): ContributorGitIdentityVerdi
   } catch { return 'unknown'; }
 }
 
+/** The allowlisted install paths an npm shim can sit at, in binaryCandidates'
+ *  order. POSIX npm is the extensionless script binaryCandidates already
+ *  names; on Windows npm ships as `npm`/`npm.cmd`/`npm.ps1` shims (and
+ *  `npm.exe` under version managers like Volta), none of which the
+ *  extensionless spelling alone resolves — the same PATHEXT gap
+ *  communityCliPresent's Windows dirs cover for community CLIs. */
+function npmBinaryCandidates(deps: ProviderBinaryDeps): string[] {
+  const bases = binaryCandidates('npm', deps);
+  if ((deps.platform ?? process.platform) !== 'win32') return bases;
+  return [...new Set(bases.flatMap(base => [base, `${base}.cmd`, `${base}.exe`]))];
+}
+
+/** status's npm probe: `npm --version` must run for every "works today" path
+ *  once the clone exists — `npm ci`/`npm run install:worktree` install the
+ *  checkout's dependencies and `npm run dev`, `npm test`, `npm run build`,
+ *  `node scripts/verify-changed.mjs`'s npm legs and the documented `npx tsx`
+ *  CLI spelling all need it — yet the runtime verdict proves only the
+ *  Node.js floor: a Node install without npm (a distro `nodejs` package, a
+ *  stripped container image, a broken global prefix) passes `runtime` and
+ *  still dead-ends at the first `npm ci`. The spawn resolves npm through
+ *  this process's PATH exactly like probeGit; an ENOENT — PATH found no
+ *  npm — falls back to the allowlisted install paths before 'missing', so
+ *  a PATH-stripped agent session does not misreport an installed npm as
+ *  absent. npm is a `.cmd`/`.ps1` shim pair on Windows — spawnSync does not
+ *  consult PATHEXT — so the bare name spawns through the shell there, the
+ *  same rule verify-commands.ts's WINDOWS_SHIM_BINS applies to npm/npx; a
+ *  shell that finds no npm exits nonzero with "not recognized" on stderr,
+ *  the Windows spelling of POSIX's ENOENT and the same trigger for the
+ *  allowlist fallback. A non-zero exit, a killed probe or any other spawn
+ *  failure stays 'unknown' — the check could not complete, never a verdict
+ *  either way. Status-only: join and leave never spawn it. Exported for the
+ *  suite's fake-run checks. */
+export function probeNpm(run: typeof spawnSync = spawnSync, deps: ProviderBinaryDeps = {}): ContributorNpmVerdict {
+  try {
+    const isWin = (deps.platform ?? process.platform) === 'win32';
+    const r = run('npm', ['--version'], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      timeout: 5_000,
+      windowsHide: true,
+      // npm is a cmd/powershell shim pair on Windows: without the shell,
+      // spawnSync cannot resolve npm.cmd through PATHEXT and every Windows
+      // machine would misread 'missing'.
+      ...(isWin ? { shell: true } : {}),
+    });
+    if (r.error === undefined) {
+      if (r.status === 0) return 'ok';
+      // A shell that found no npm exits nonzero with "not recognized" on
+      // stderr — the Windows spelling of POSIX's ENOENT, so it earns the
+      // same allowlist fallback rather than a guessed 'unknown'.
+      const unrecognized = isWin && /'npm' is not recognized|is not recognized as an internal or external command/i
+        .test(String(r.stderr ?? ''));
+      if (!unrecognized) return 'unknown';
+    } else if ((r.error as NodeJS.ErrnoException).code !== 'ENOENT') {
+      return 'unknown';
+    }
+    const executable = deps.executable ?? executableFile;
+    return npmBinaryCandidates(deps).some(executable) ? 'ok' : 'missing';
+  } catch { return 'unknown'; }
+}
+
 /** `gh api` call bound: the fork read makes two sequential calls, so each
  *  gets the same 15 s budget the supply scan's gh transport uses — a slow
  *  tracker read degrades to 'unknown', never a hang. */
@@ -567,6 +634,22 @@ function gitIdentityLine(gitIdentity: ContributorGitIdentityVerdict): string {
   return ' Git author identity could not be checked — if `git commit` fails with "Author identity unknown", set `git config --global user.name` and `git config --global user.email`.';
 }
 
+/** status's npm clause: the package manager is the half of the toolchain the
+ *  runtime verdict cannot see — `runtime.supported` proves the Node.js floor
+ *  but a Node install without npm (a distro `nodejs` package, a stripped
+ *  container, a broken global prefix) still passes it, and every mutating
+ *  step after the clone — `npm ci`, `npm run install:worktree`, `npm run
+ *  dev`, `npm test`, `npm run build`, the documented `npx tsx` spelling —
+ *  dead-ends at "command not found". 'missing' names the install fix
+ *  outright; 'unknown' is a check that could not complete, never a verdict
+ *  either way. npx ships inside npm, so the one verdict covers both. */
+function npmLine(npm: ContributorNpmVerdict | undefined): string {
+  if (npm === undefined) return '';
+  if (npm === 'ok') return ' npm and npx are installed — `npm ci`, `npm run dev` and `npx tsx` can run.';
+  if (npm === 'missing') return ' npm is not installed on this machine — every step after the clone needs it (`npm ci`, `npm run dev`, `npx tsx`, the test suites); reinstall Node.js with npm or add npm, then re-run status.';
+  return ' npm could not be checked — if `npm ci` or `npx tsx` fails with "command not found", install npm alongside Node.js and re-run status.';
+}
+
 /** status's gh clause: the GitHub CLI sign-in every "works today" code path
  *  shares — `gh repo fork`, `gh pr create` and the supply scan's authenticated
  *  fallback all need it, and `gh auth login` is the one-time setup
@@ -710,7 +793,8 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
   }
   // status alone reads this machine's Node.js runtime verdict, this build's
   // phm version and its drift against the checkout, local-registry nodes,
-  // installed agent CLIs, git presence and author identity, gh sign-in, provider sign-ins,
+  // installed agent CLIs, git presence and author identity, npm verdict,
+  // gh sign-in, provider sign-ins,
   // phantom-checkout presence and free disk space: join and leave are
   // about the public session, which does not exist — but "what compute does
   // this machine already contribute, and what could it offer" is exactly what
@@ -725,7 +809,10 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
   // rides beside the sign-in probes that can all pass on a machine with no
   // git; gitIdentity is the author-identity half of that readiness — the
   // `user.name`/`user.email` the first `git commit` needs, which presence
-  // alone never proves. providerSignIn is the codex/claude verdict map a bare join
+  // alone never proves; npm is the package-manager half of the runtime
+  // verdict — `runtime` proves the Node.js floor but a Node install without
+  // npm still passes it, and every post-clone step needs `npm ci`, `npm run
+  // dev` or `npx tsx`. providerSignIn is the codex/claude verdict map a bare join
   // auto-advertises lanes from — every probed provider keeps its verdict,
   // 'ok' and 'absent' included. runtime is the engines-floor verdict every
   // path assumes — always known, since process.version is the running
@@ -758,6 +845,16 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
   // leave never spawn it.
   const gitIdentity = v === 'status'
     ? (deps.gitIdentity ?? (() => probeGitIdentity(deps.cliBinaryDeps ?? {})))()
+    : undefined;
+  // status alone also pays the npm probe: the runtime verdict proves the
+  // Node.js floor but not the package manager — a Node install without npm
+  // (a distro `nodejs` package, a stripped container, a broken global
+  // prefix) passes `runtime` and still dead-ends at the first `npm ci`,
+  // `npm run dev` or `npx tsx`. A probe that cannot run degrades to
+  // 'unknown', never a crash: status reports, it does not gate. join and
+  // leave never spawn it.
+  const npm = v === 'status'
+    ? (deps.npm ?? (() => { try { return probeNpm(spawnSync, deps.cliBinaryDeps ?? {}); } catch { return 'unknown' as ContributorNpmVerdict; } }))()
     : undefined;
   // status alone also pays the gh probe a join reports as ghAuth: the
   // fork pull-request path — the contribution route that needs no Phantom
@@ -850,6 +947,7 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
     ...(installedClis === undefined ? {} : { installedClis: [...installedClis] }),
     ...(git === undefined ? {} : { git }),
     ...(gitIdentity === undefined ? {} : { gitIdentity }),
+    ...(npm === undefined ? {} : { npm }),
     ...(ghAuth === undefined ? {} : { ghAuth }),
     ...(fork === undefined ? {} : { ghFork: fork }),
     ...(providerSignIn === undefined ? {} : { providerSignIn }),
@@ -857,7 +955,7 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
     ...(phm === undefined ? {} : { phm }),
     ...(checkout === undefined ? {} : { checkout }),
     ...(disk === undefined ? {} : { disk }) }));
-  else if (v === 'status') console.log(`No contributor enrollment: the public broker is not deployed (enrolled:false).${runtimeLine(runtime)}${phmLine(phm)}${localNodesLine(localNodes ?? null)}${installedClisLine(installedClis)}${gitLine(git ?? 'unknown')}${gitIdentityLine(gitIdentity ?? 'unknown')}${ghAuthLine(ghAuth ?? 'unknown')}${forkLine(fork)}${providerSignInLine(providerSignIn)}${checkoutLine(checkout)}${diskLine(disk)} ${JOIN_FIX}`);
+  else if (v === 'status') console.log(`No contributor enrollment: the public broker is not deployed (enrolled:false).${runtimeLine(runtime)}${phmLine(phm)}${localNodesLine(localNodes ?? null)}${installedClisLine(installedClis)}${gitLine(git ?? 'unknown')}${gitIdentityLine(gitIdentity ?? 'unknown')}${npmLine(npm)}${ghAuthLine(ghAuth ?? 'unknown')}${forkLine(fork)}${providerSignInLine(providerSignIn)}${checkoutLine(checkout)}${diskLine(disk)} ${JOIN_FIX}`);
   else console.log(`Nothing to revoke: no contributor session exists and the public broker is not deployed. ${JOIN_FIX}`);
   return 0;
 }

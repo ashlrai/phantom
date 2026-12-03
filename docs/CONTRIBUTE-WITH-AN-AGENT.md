@@ -548,7 +548,11 @@ it already offers), `installedClis` (the agent CLIs `--caps` could
 advertise), `git` (the git verdict every path needs first — `missing`
 names the install fix in text), `gitIdentity` (the git author-identity
 verdict the first `git commit` needs — `missing` names the `git config
---global user.name`/`user.email` fix in text), `ghAuth` (the GitHub CLI
+--global user.name`/`user.email` fix in text), `npm` (the package-manager
+verdict every post-clone step needs — `npm ci`, `npm run dev`, `npx tsx`,
+the test suites — in the same `ok`/`missing`/`unknown` vocabulary;
+`runtime` proves the Node.js floor but a Node install without npm still
+passes it, so `missing` names the install fix in text), `ghAuth` (the GitHub CLI
 verdict — `ok`,
 `missing`, `unknown` or `absent`, the join's sign-in states plus "no gh
 binary installed", each naming its fix in text), `ghFork` (whether the

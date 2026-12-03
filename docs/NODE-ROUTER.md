@@ -1167,6 +1167,22 @@ No public broker is deployed, so the command is a plan, not a service:
   itself rejected — never a verdict either way. Only presence decides the
   verdict: the name and email values never leave the probe. This probe too
   spawns on `status` only; `join` and `leave` never touch it. `status` also
+  reports `npm`: this machine's package-manager verdict — whether
+  `npm --version` runs, the check every post-clone step shares since `npm
+  ci`/`npm run install:worktree` install the checkout's dependencies and
+  `npm run dev`, `npm test`, `npm run build` and the documented `npx tsx`
+  spelling all need it. `runtime` proves only the Node.js floor: a Node
+  install without npm — a distro `nodejs` package, a stripped container
+  image, a broken global prefix — passes it and still dead-ends at the
+  first `npm ci`. `ok` means `npm --version` ran clean (or an installed
+  shim resolved at an allowlisted path when PATH found none — on Windows
+  the `npm.cmd`/`npm.exe` spellings too, since spawnSync does not consult
+  PATHEXT and the bare name spawns through the shell there), `missing`
+  means no npm resolved anywhere checked — install npm with Node.js
+  before any mutating step — and `unknown` means the check itself could
+  not complete, never a verdict either way. npx ships inside npm, so the
+  one verdict covers both. This probe too spawns on `status` only; `join`
+  and `leave` never touch it. `status` also
   reports `ghAuth`: this machine's GitHub CLI verdict — the same
   exit-code-only `gh auth status` check `phm node join` prints as `ghAuth`,
   widened with the absence state `providerSignIn` already reports. `ok`
