@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cmdNode } from '../src/cli/node.js';
 import { cmdNodeContributor, CONTRIBUTOR_USAGE } from '../src/cli/node-contributor.js';
-import { CONTRIBUTOR_MIN_FREE_DISK_BYTES, contributorDisk, contributorForkRepo, contributorLocalNodes, contributorPhm, contributorPlan, contributorProviderSignIn, contributorVerbAnswer, CONTRIBUTOR_PLAN_COMMAND, CONTRIBUTOR_SPEC, CONTRIBUTOR_WORK_COMMAND, type ContributorLocalNode } from '../src/core/drive/nodes/contributor.js';
+import { CONTRIBUTOR_GUIDE, CONTRIBUTOR_MIN_FREE_DISK_BYTES, CONTRIBUTOR_REPO_URL, contributorDisk, contributorForkRepo, contributorLocalNodes, contributorPhm, contributorPlan, contributorProviderSignIn, contributorVerbAnswer, CONTRIBUTOR_PLAN_COMMAND, CONTRIBUTOR_SPEC, CONTRIBUTOR_WORK_COMMAND, type ContributorLocalNode } from '../src/core/drive/nodes/contributor.js';
 import { emptyState, type NodesState } from '../src/core/drive/nodes/state.js';
 
 // The plan is pure: no process, file, fetch or store access may happen.
@@ -113,6 +113,22 @@ describe('node contributor plan', () => {
       expect(contributorVerbAnswer(v)).toMatchObject({ workDiscovery: CONTRIBUTOR_WORK_COMMAND });
     }
     expect(CONTRIBUTOR_WORK_COMMAND).toBe('phm fleet supply --contributor --json');
+  });
+
+  it('names the contribution-flow guide on the plan and on every verb answer', () => {
+    // `today` is the multi-path menu, but a --json consumer that lands on
+    // `status` or `leave` first still benefits from the one fetchable doc
+    // that walks the primary fork-pull-request flow — the same
+    // `guide`/`guideUrl` pairing `phm node join`'s reply and
+    // `phm fleet supply --contributor` already carry. The plan carries the
+    // field too and the verb answers source the same value, so the two can
+    // never name different walkthroughs.
+    const guideUrl = `${CONTRIBUTOR_REPO_URL}/blob/master/${CONTRIBUTOR_GUIDE}`;
+    expect(contributorPlan()).toMatchObject({ guide: CONTRIBUTOR_GUIDE, guideUrl });
+    for (const v of ['join', 'status', 'leave'] as const) {
+      expect(contributorVerbAnswer(v)).toMatchObject({ guide: CONTRIBUTOR_GUIDE, guideUrl });
+    }
+    expect(CONTRIBUTOR_GUIDE).toBe('docs/CONTRIBUTE-WITH-AN-AGENT.md');
   });
 
   it('the bare plan prints the work-discovery pointer in text mode', async () => {

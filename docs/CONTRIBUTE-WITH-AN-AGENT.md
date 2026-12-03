@@ -592,9 +592,13 @@ when no reported verdict names a blocker and text mode stays silent;
 is not a defect to fix). The plan's JSON output also
 includes `workDiscovery`.
 Every verb's `--json` answer carries `plan` (the command that prints this
-plan) and `workDiscovery` (`phm fleet supply --contributor
---json`, the read-only command that lists the pickable starter work), so a
-scripted first run lands on the work, not only the enrollment contract. The
+plan), `workDiscovery` (`phm fleet supply --contributor
+--json`, the read-only command that lists the pickable starter work) and
+`guide`/`guideUrl` (this document's repo-relative path and its fetchable URL
+on the default branch — the same `guide`/`guideUrl` pairing `phm node join`'s
+reply and the supply report carry), so a
+scripted first run lands on the work and the walkthrough, not only the
+enrollment contract. The
 plan
 names its repository (`repo`/`repoUrl`, with a Repository line in text)
 and every `today` path and the enrollment spec carry their fetchable
