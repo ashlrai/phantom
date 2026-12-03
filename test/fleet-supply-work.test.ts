@@ -65,6 +65,7 @@ describe('fleet supply work', () => {
         runsDir: root,
         readIssues: async () => [],
         checkoutRoot: async () => checkout,
+        readPrRefs: async () => ({ scanned: 0, refs: new Map<number, readonly number[]>() }),
       });
       expect(code).toBe(0);
       expect(report.sources.roadmap).toEqual({ status: 'ok', count: 0 });
@@ -106,9 +107,12 @@ describe('fleet supply work', () => {
       const todos = vi.fn(async () => [{ title: 'Foreign todo', source: 'src/x.ts:1' }]);
       const { report } = await runSupply({ ...supplyDeps(root), checkoutRoot: async () => null, readRoadmap: roadmap, readTodos: todos });
       // The issue scan is checkout-independent and still reports; the local
-      // sources stay unknown and their readers never run on a foreign tree.
-      expect(report.sources.roadmap).toEqual({ status: 'unknown', count: null });
-      expect(report.sources.todos).toEqual({ status: 'unknown', count: null });
+      // sources stay unknown — each naming the run-inside-the-clone remedy —
+      // and their readers never run on a foreign tree.
+      expect(report.sources.roadmap).toMatchObject({ status: 'unknown', count: null });
+      expect(report.sources.todos).toMatchObject({ status: 'unknown', count: null });
+      expect(report.sources.roadmap.fix).toContain('run the command from the clone');
+      expect(report.sources.todos.fix).toContain('run the command from the clone');
       expect(report.sources.issues.status).toBe('ok');
       expect(roadmap).not.toHaveBeenCalled();
       expect(todos).not.toHaveBeenCalled();
@@ -177,13 +181,21 @@ describe('fleet supply work', () => {
       { title: 'Brand new work', source: 'ROADMAP.md:2' },
     ],
     readTodos: async () => [],
+    // --lane pays the same open-PR scan --contributor does: the real reader
+    // hits GitHub, so every lane deps object stubs it like the contributor
+    // ones do — a clean scan claims nothing.
+    readPrRefs: async () => ({ scanned: 0, refs: new Map<number, readonly number[]>() }),
   });
   const queuedTitle = '- READY RQ-OLD (P1, pool=codex-personal, tier=work, repo=phantom): Fix the first bug. Acceptance: Add a test.\n';
   const runSupply = async (deps: Parameters<typeof cmdFleetSupplyWork>[1]) => {
     const out: string[] = [];
     vi.spyOn(console, 'log').mockImplementation((s: string) => { out.push(s); });
     const code = await cmdFleetSupplyWork(['--lane', 'codex-personal', '--n', '5', '--json'], deps);
-    return { code, report: JSON.parse(out[0]!) as { sources: Record<string, { status: string }>; lines: string[]; emitted: number } };
+    return { code, report: JSON.parse(out[0]!) as {
+      sources: Record<string, { status: string; count: number | null; fix?: string }>;
+      lines: string[]; emitted: number; gap: number;
+      inFlight: { issue: number; prs: number[] }[];
+    } };
   };
 
   it('dedupes against queue/router-queue.md under the resolved runs dir', async () => {
@@ -349,6 +361,135 @@ describe('fleet supply work', () => {
         expect(line).toContain('preferred_lane=lane2, pool=any');
         expect(line).not.toContain('pool=lane2');
       }
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  it('excludes issue candidates an open pull request already closes and names them in inFlight', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+    try {
+      mkdirSync(join(root, 'queue'), { recursive: true });
+      writeFileSync(join(root, 'queue', 'router-queue.md'), '');
+      const issueCandidate = (n: number, title: string) => ({
+        title, source: `GitHub issue #${n}`, dataClass: 'public' as const,
+        guidance: `Reference "Fixes #${n}" in the PR body so the issue closes on merge. See docs/CONTRIBUTE-WITH-AN-AGENT.md for the contribution flow.`,
+      });
+      const { code, report } = await runSupply({
+        ...supplyDeps(root),
+        readIssues: async () => [
+          issueCandidate(8585, 'Claimed by an open pull request'),
+          issueCandidate(8582, 'Still open supply'),
+        ],
+        readPrRefs: async () => ({ scanned: 4, refs: new Map<number, readonly number[]>([[8585, [12002, 12001]]]) }),
+      });
+      expect(code).toBe(0);
+      expect(report.sources.prs).toEqual({ status: 'ok', count: 4 });
+      // The claimed issue never reaches a READY line — queuing it would
+      // duplicate work an open pull request already does — while the
+      // unclaimed issue and the checkout-local candidates still emit, and
+      // the skipped claim is named, never silent.
+      expect(report.lines.some(l => l.includes('Claimed by an open pull request'))).toBe(false);
+      expect(report.lines.some(l => l.includes('Still open supply'))).toBe(true);
+      expect(report.lines.some(l => l.includes('Brand new work'))).toBe(true);
+      expect(report.inFlight).toEqual([{ issue: 8585, prs: [12001, 12002] }]);
+      // The exclusion happened before the page bound: emitted counts only
+      // what actually suggests, so found never silently shrinks.
+      expect(report.emitted).toBe(report.lines.length);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  it('emits every candidate and names nothing in inFlight when the PR scan finds no claims', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+    try {
+      mkdirSync(join(root, 'queue'), { recursive: true });
+      writeFileSync(join(root, 'queue', 'router-queue.md'), '');
+      const { code, report } = await runSupply({
+        ...supplyDeps(root),
+        readIssues: async () => [{
+          title: 'Unclaimed issue work', source: 'GitHub issue #8583', dataClass: 'public' as const,
+          guidance: 'Reference "Fixes #8583" in the PR body so the issue closes on merge. See docs/CONTRIBUTE-WITH-AN-AGENT.md for the contribution flow.',
+        }],
+        readPrRefs: async () => ({ scanned: 7, refs: new Map<number, readonly number[]>([[9999, [1]]]) }),
+      });
+      expect(code).toBe(0);
+      // A claim on an issue that is not a supply candidate excludes nothing:
+      // inFlight names skipped candidates only, not every ref the scan saw.
+      expect(report.sources.prs).toEqual({ status: 'ok', count: 7 });
+      expect(report.inFlight).toEqual([]);
+      expect(report.lines.some(l => l.includes('Unclaimed issue work'))).toBe(true);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  it('reports the PR source unknown with its fix and excludes nothing when the scan fails', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+    try {
+      mkdirSync(join(root, 'queue'), { recursive: true });
+      writeFileSync(join(root, 'queue', 'router-queue.md'), '');
+      const { code, report } = await runSupply({
+        ...supplyDeps(root),
+        readIssues: async () => [{
+          title: 'Maybe claimed issue work', source: 'GitHub issue #8585', dataClass: 'public' as const,
+          guidance: 'Reference "Fixes #8585" in the PR body so the issue closes on merge. See docs/CONTRIBUTE-WITH-AN-AGENT.md for the contribution flow.',
+        }],
+        readPrRefs: async () => { throw new Error('github unavailable'); },
+        ghPresence: () => 'ok',
+      });
+      expect(code).toBe(0);
+      // An unverifiable claim check degrades like every supply source: the
+      // source reports unknown with the remediation — never a guessed "no
+      // claims" — and no candidate is excluded on a check that never ran.
+      expect(report.sources.prs).toMatchObject({ status: 'unknown', count: null });
+      expect(report.sources.prs.fix).toContain('gh auth login');
+      expect(report.inFlight).toEqual([]);
+      expect(report.lines.some(l => l.includes('Maybe claimed issue work'))).toBe(true);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  it('names installing gh in the lane-mode fix when the machine provably has none', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+    try {
+      mkdirSync(join(root, 'queue'), { recursive: true });
+      writeFileSync(join(root, 'queue', 'router-queue.md'), '');
+      const { code, report } = await runSupply({
+        ...supplyDeps(root),
+        readPrRefs: async () => { throw new Error('github unavailable'); },
+        ghPresence: () => 'absent',
+      });
+      expect(code).toBe(0);
+      // "Sign in to gh" is impossible advice where the binary is absent, so
+      // the fix names the install first — the same remediation --contributor
+      // prints for its GitHub sources.
+      expect(report.sources.prs.fix).toContain('gh is not installed on this machine');
+      expect(report.sources.prs.fix).toContain('install gh and run `gh auth login`');
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  it('prints the in-flight skip notice and unknown-source fixes in text mode', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+    try {
+      mkdirSync(join(root, 'queue'), { recursive: true });
+      writeFileSync(join(root, 'queue', 'router-queue.md'), '');
+      const out: string[] = [];
+      vi.spyOn(console, 'log').mockImplementation((s: string) => { out.push(s); });
+      expect(await cmdFleetSupplyWork(['--lane', 'codex-personal', '--n', '5'], {
+        ...supplyDeps(root),
+        readIssues: async () => [{
+          title: 'Claimed issue work', source: 'GitHub issue #8585', dataClass: 'public' as const,
+          guidance: 'Reference "Fixes #8585" in the PR body so the issue closes on merge. See docs/CONTRIBUTE-WITH-AN-AGENT.md for the contribution flow.',
+        }],
+        readPrRefs: async () => ({ scanned: 2, refs: new Map<number, readonly number[]>([[8585, [12001]]]) }),
+        readRoadmap: async () => { throw new Error('EACCES'); },
+        checkoutRoot: async () => root,
+      })).toBe(0);
+      const text = out.join('\n');
+      // The skip is named before the counts with the issue and its PR, and
+      // the held-back candidate never prints as a READY line.
+      expect(text).toContain('Skipped 1 issue candidate an open pull request already closes');
+      expect(text).toContain('issue #8585 (PR 12001)');
+      expect(text).not.toContain('Claimed issue work');
+      // The same remediation block --contributor prints: the failed roadmap
+      // read inside a checkout names the file remedy, matching its JSON fix.
+      expect(text).toContain('A source that reports unknown could not be read — it is not empty:');
+      expect(text).toContain('roadmap: could not read ROADMAP.md inside the phantom checkout — check it is readable');
     } finally { rmSync(root, { recursive: true, force: true }); }
   });
 
