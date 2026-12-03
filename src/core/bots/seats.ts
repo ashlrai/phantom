@@ -571,9 +571,12 @@ export interface SeatHandoffsPlanFilter {
  * caller's claim-key citation — absent `blockedJobIds` a bus-claim cites
  * nothing and never matches, the same "unproven stays out" rule every
  * other `--job` read follows. `needle` is the pre-normalized contains
- * needle; undefined or empty matches every record.
+ * needle; undefined or empty matches every record. Exported so
+ * `work mine`'s seats section narrows its own plan slice through the same
+ * verdict `filterSeatHandoffsPlan` applies — the two surfaces can never
+ * disagree on which pending record a `--job`/`--contains` filter keeps.
  */
-function seatHandoffRecordMatch(handoff: SeatHandoff, job: string | undefined,
+export function seatHandoffRecordMatch(handoff: SeatHandoff, job: string | undefined,
   needle: string | undefined, blockedJobIds?: (claimKey: string) => readonly string[]): boolean {
   if (job !== undefined && !(handoff.work.kind === 'node-job' && handoff.work.ref === job) &&
       !(handoff.work.kind === 'bus-claim' && blockedJobIds?.(handoff.work.ref).includes(job) === true)) {
@@ -609,6 +612,39 @@ export function filterSeatHandoffsPlan(plan: SeatHandoffsPlan, filter: SeatHando
 }
 
 /**
+ * The lazy work-feed join every seat-handoff job citation shares:
+ * `work mine`'s seats section, `phm bots handoffs` and the unified inbox's
+ * seats source each need "which announced feed jobs does this bus-claim key
+ * provably block" — the same `busWorkFeedJobIdsBlockedByKey` overlap verdict
+ * `claim list --job` applies — so the feed read runs once, on the first
+ * bus-claim ref a consumer meets, under the caller's own fleet root and
+ * frozen clock, and a feed that cannot complete leaves every citation
+ * absent rather than failing the read — the same "unproven stays out" rule
+ * every `--job` surface follows, so the three can never disagree on what a
+ * claim key cites. `readFeed` is the caller's feed seam (the unified inbox
+ * injects its own for tests); absent, the shared `readBusWorkFeed` runs.
+ * Returns the `(claimKey) => jobIds` citation `filterSeatHandoffsPlan`,
+ * `busWorkMineSeatsFromPlan` and the inbox seats source consume.
+ */
+export function seatHandoffFeedCitation(options: {
+  root?: string;
+  now?: () => number;
+  readFeed?: typeof readBusWorkFeed;
+}): (claimKey: string) => readonly string[] {
+  const readFeed = options.readFeed ?? readBusWorkFeed;
+  let feedJobs: readonly BusWorkFeedJob[] | undefined;
+  return (claimKey: string): readonly string[] => {
+    if (feedJobs === undefined) {
+      try {
+        const feed = readFeed({ root: options.root, now: options.now });
+        feedJobs = feed.status === 'ok' ? feed.jobs : [];
+      } catch { feedJobs = []; }
+    }
+    return busWorkFeedJobIdsBlockedByKey(feedJobs, claimKey);
+  };
+}
+
+/**
  * The `phm bots handoffs` read: `planSeatHandoffs` under one frozen clock —
  * the same instant the plan snapshot and the lazy work-feed join share —
  * then `filterSeatHandoffsPlan`. Under `job` the feed read runs once, on
@@ -621,16 +657,8 @@ export async function readSeatHandoffsPlan(filter: SeatHandoffsPlanFilter = {},
   o: SeatOptions = {}): Promise<SeatHandoffsPlan> {
   const nowMs = (o.now ?? Date.now)();
   const plan = await planSeatHandoffs({ ...o, now: () => nowMs });
-  let feedJobs: readonly BusWorkFeedJob[] | undefined;
-  const blockedJobIds = filter.job === undefined ? undefined : (claimKey: string): readonly string[] => {
-    if (feedJobs === undefined) {
-      try {
-        const feed = readBusWorkFeed({ root: fleet(o), now: () => nowMs });
-        feedJobs = feed.status === 'ok' ? feed.jobs : [];
-      } catch { feedJobs = []; }
-    }
-    return busWorkFeedJobIdsBlockedByKey(feedJobs, claimKey);
-  };
+  const blockedJobIds = filter.job === undefined ? undefined
+    : seatHandoffFeedCitation({ root: fleet(o), now: () => nowMs });
   return filterSeatHandoffsPlan(plan, filter, blockedJobIds);
 }
 export type NoticeStatus = 'posted' | 'accepted' | 'sent' | 'duplicate' | 'halted' | 'refused' | 'unavailable' | 'failed' | 'unknown';

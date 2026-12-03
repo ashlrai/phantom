@@ -1021,7 +1021,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { busWorkFeedHoldIndex, busWorkFeedJobIdsBlockedByKey, BUS_FEED_OPEN_STATUSES, readBusWorkFeed, type BusWorkFeedJob, type BusWorkFeedReadResult } from '../agents/bus-work-feed-read.js';
+import { busWorkFeedHoldIndex, BUS_FEED_OPEN_STATUSES, readBusWorkFeed, type BusWorkFeedJob, type BusWorkFeedReadResult } from '../agents/bus-work-feed-read.js';
 import { busBodyFallbackSummary, busBodyJobIds, busBodySummary, readAllWakes,
   type AgentWakeRow, type AllWakesPage } from '../agents/bus-unified.js';
 import { coordinationRowBlocks, listCoordination } from '../agents/claim-store.js';
@@ -1061,7 +1061,7 @@ import type { SentReceipt } from '../agents/slack-reply-binding.js';
 import { isSlackChannelId, isSlackTs } from '../agents/slack-network.js';
 import { JOB_THREAD_PREFIX, parseSince } from '../fleet/agent-messages.js';
 import { classifyNeedsYou } from '../needs-you/classify.js';
-import { planSeatHandoffs, type SeatHandoffsPlan } from '../bots/seats.js';
+import { planSeatHandoffs, seatHandoffFeedCitation, type SeatHandoffsPlan } from '../bots/seats.js';
 import type { WorkDispatchJournal } from '../agentnet/work-dispatch-journal.js';
 import { busBodyKind, workResultBodySchema } from '../agents/bus-v2-schema.js';
 import { realHome } from '../real-home.js';
@@ -3191,23 +3191,15 @@ async function seatItems(read: NonNullable<UnifiedInboxOptions['readSeatHandoffs
   // A `bus-claim` ref is a coordination claim key; it cites the announced
   // feed jobs its key provably blocks — the same `claimKeysOverlap` verdict
   // `claim list --jobs` applies, decided on key text alone (a `team:` or
-  // `board:` key parses to no claim kind and cites nothing). The feed read
-  // is lazy: it runs once, on the first bus-claim handoff a listed seat
-  // carries, through the same `readFeed` seam the bus source uses, and a
-  // feed that cannot complete leaves those citations absent rather than
-  // failing the seats source — an item with no provable job relation simply
-  // carries no `jobIds`, the same "unproven stays out" rule every source
-  // follows.
-  let feedJobs: readonly BusWorkFeedJob[] | undefined;
-  const blockedJobIds = (claimKey: string): readonly string[] => {
-    if (feedJobs === undefined) {
-      try {
-        const feed = (options.readFeed ?? readBusWorkFeed)({ root: options.busRoot, now });
-        feedJobs = feed.status === 'ok' ? feed.jobs : [];
-      } catch { feedJobs = []; }
-    }
-    return busWorkFeedJobIdsBlockedByKey(feedJobs, claimKey);
-  };
+  // `board:` key parses to no claim kind and cites nothing). The citation
+  // is the shared `seatHandoffFeedCitation` lazy join `phm bots handoffs`
+  // and `work mine`'s seats section run too — the feed read fires once, on
+  // the first bus-claim handoff a listed seat carries, through the same
+  // `readFeed` seam the bus source uses under this read's clock, and a feed
+  // that cannot complete leaves those citations absent rather than failing
+  // the seats source — an item with no provable job relation simply carries
+  // no `jobIds`, the same "unproven stays out" rule every source follows.
+  const blockedJobIds = seatHandoffFeedCitation({ root: options.busRoot, now, readFeed: options.readFeed });
   const items = plan.seats
     .filter(seat => seat.eligible && seat.handoffs.length > 0)
     .map((seat): Omit<UnifiedInboxItem, 'priority'> => {
