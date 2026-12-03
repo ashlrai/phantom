@@ -222,6 +222,7 @@ import {
   TICK_PHASE_REWARD_SYNC_MS,
   TICK_PHASE_PR_TELEMETRY_SYNC_MS,
   TICK_PHASE_SESSION_TELEMETRY_SYNC_MS,
+  TICK_PHASE_OUTSIDE_PR_TELEMETRY_SYNC_MS,
   TICK_PHASE_SKILL_NUDGE_MS,
   TICK_PHASE_EMPTY_TAG_SYNC_MS,
   TICK_PHASE_VISIT_SYNC_MS,
@@ -4885,6 +4886,18 @@ export async function tick(
         const { syncSessionLifecycleTelemetry } = await import('../metrics/session-lifecycle.js');
         await syncSessionLifecycleTelemetry({ signal });
       }, { deadlineMs: TICK_PHASE_SESSION_TELEMETRY_SYNC_MS, parentSignal: opts.signal, log: phaseLog });
+      // Telemetry outside-PR producer: fold the outside-pr-outcomes journal
+      // the cloud scheduler's hourly sync writes into pr.merged/pr.reverted
+      // rows in metrics/events.jsonl — the community-merge half of the
+      // outcome channel the jobs-ledger fold cannot see. The journal's own
+      // recorded agent attribution, merge stamp, diff size and resolved
+      // revert verdict carry over; gh records no model so none is emitted.
+      // First-write-wins dedup; best-effort; launchOffTickJob keeps it
+      // single-flight.
+      launchOffTickJob('outside-pr-telemetry-sync', async signal => {
+        const { syncOutsidePrLifecycleTelemetry } = await import('../metrics/outside-pr-lifecycle.js');
+        await syncOutsidePrLifecycleTelemetry({ signal });
+      }, { deadlineMs: TICK_PHASE_OUTSIDE_PR_TELEMETRY_SYNC_MS, parentSignal: opts.signal, log: phaseLog });
       // Shadow skill learning: fold the same jobs-ledger tail into candidate
       // recovery skill cards, with the standing revert set so a merge that
       // did not hold never seeds a "recovery" draft. Best-effort and

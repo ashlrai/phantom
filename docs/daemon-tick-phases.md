@@ -106,7 +106,24 @@ row), and a `usage` row only when the finish recorded the real
 input/output token split. Batch session wrappers and node-pool rows
 never session; first-write-wins dedup on `(kind, sessionId, ts)` and the
 same fail-closed unreadable-journal rule apply, and the job is
-best-effort, never throws, writing only under `~/.ashlr/metrics`. A
+best-effort, never throws, writing only under `~/.ashlr/metrics`. An
+`outside-pr-telemetry-sync`
+off-tick job on the same cadence folds the outside-PR outcome journal
+the cloud scheduler's hourly sync writes
+(`<runs>/metrics/outside-pr-outcomes.jsonl`,
+`src/core/metrics/outside-pr-lifecycle.ts`) into the same telemetry
+PR-lifecycle kinds — the community-merge half of the outcome channel
+the jobs-ledger fold cannot see. Each journaled merged outside PR emits
+a `pr.merged` row under the pseudo-session `outside-pr:<repo>#<n>`
+carrying the recorded agent attribution ('unknown' when none matched,
+never a model — gh records none), gh's merge stamp, the recorded diff
+size and `deployedToProduction` under the same fleet-repo convention
+pr-telemetry-sync applies; a newest verdict of 'yes' adds a
+`pr.reverted` row stamped at the journal's record time, while 'no' and
+'unknown' emit none. First-write-wins dedup on
+`(kind, session, repo#n)`, the same fail-closed unreadable-journal rule
+and the same bounded best-effort posture apply, and the job writes only
+under `~/.ashlr/metrics`. A
 `skill-nudge`
 off-tick job on the same cadence folds the same tail into candidate shadow
 skill cards (`src/core/fleet/skill-nudge.ts`), discounting merges the
@@ -231,6 +248,7 @@ and persists the outcome in a `finally`, whatever `tick()` did.
 | `reward-sync`    | 1 min            | `TICK_PHASE_REWARD_SYNC_MS`; resident off-tick reward-ledger feed |
 | `pr-telemetry-sync` | 1 min         | `TICK_PHASE_PR_TELEMETRY_SYNC_MS`; resident off-tick telemetry PR-lifecycle feed |
 | `session-telemetry-sync` | 1 min    | `TICK_PHASE_SESSION_TELEMETRY_SYNC_MS`; resident off-tick telemetry session/usage feed |
+| `outside-pr-telemetry-sync` | 1 min | `TICK_PHASE_OUTSIDE_PR_TELEMETRY_SYNC_MS`; resident off-tick telemetry outside-PR merge feed |
 | `skill-nudge`    | 1 min            | `TICK_PHASE_SKILL_NUDGE_MS`; resident off-tick shadow skill-card feed |
 | `empty-tag-sync` | 1 min            | `TICK_PHASE_EMPTY_TAG_SYNC_MS`; resident off-tick empty-tag/dupcheck evidence feed |
 | `visit-sync`     | 1 min            | `TICK_PHASE_VISIT_SYNC_MS`; resident off-tick queue-visit journal feed |

@@ -68,9 +68,23 @@ cadence folds the same tail into the run-lifecycle kinds: each recorded
 (success/failure/abandoned) and wall time (`wall_s`, else the
 launch-to-finish stamp delta), plus a `usage` row only when the finish
 recorded the honest input/output token split — Codex's total-only
-reading emits none rather than fabricate one. First-write-wins dedup on
-`(kind, sessionId, ts)` keeps every append idempotent, and the same
-fail-closed unreadable-journal rule applies. `pr.opened`, `pr.rated` and
+reading emits none rather than fabricate one. A third off-tick job,
+`outside-pr-telemetry-sync`, folds the outside-PR outcome journal the
+cloud scheduler writes hourly
+(`<runs>/metrics/outside-pr-outcomes.jsonl`,
+`src/core/metrics/outside-pr-lifecycle.ts`) into the same
+`pr.merged`/`pr.reverted` kinds: each journaled merged outside PR emits
+a merge row under the pseudo-session `outside-pr:<repo>#<n>` with the
+recorded agent attribution ('unknown' when none matched; gh records no
+model so none is emitted), gh's merge stamp, the recorded diff size and
+`deployedToProduction` under the same fleet-repo convention — gh's
+merged list does not record the base ref, so a merge into a non-default
+base would over-credit, the recorded limitation of this evidence class.
+A newest revert verdict of 'yes' adds a `pr.reverted` row stamped at
+the journal's record time; 'no' and 'unknown' emit none, and
+closed-without-merge rows produce no row. First-write-wins dedup on
+`(kind, sessionId, repo#number)` and the same fail-closed
+unreadable-journal rule apply. `pr.opened`, `pr.rated` and
 the `tool.called` kind remain manual or producer-less until their own
 ingest lands.
 
@@ -128,8 +142,9 @@ proposals withhold agent identities and measurements from public PR text.
 ## 7. Roadmap
 
 * Phase 2: auto-ingest from Phantom runs and `gh` (merged PRs and reverts
-  from the jobs ledger ship today via `pr-telemetry-sync`, and session
-  lifecycle plus the honest token split via `session-telemetry-sync`;
+  from the jobs ledger ship today via `pr-telemetry-sync`, session
+  lifecycle plus the honest token split via `session-telemetry-sync`,
+  and outside-agent merges via `outside-pr-telemetry-sync`;
   `pr.opened`, `tool.called`, CI first-pass detail and `gh` coverage
   remain),
   LLM-judge rubric job, DuckDB projection, Verse dashboard, team sharing.
