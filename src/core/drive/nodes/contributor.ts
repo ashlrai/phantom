@@ -277,6 +277,22 @@ export function contributorRuntime(version: string): ContributorRuntime {
   return { version, supported: nodeRuntimeSupported(version) };
 }
 
+/** status's checkout dependency verdict — whether the resolved phantom
+ *  checkout's dependencies are installed, the last prerequisite the
+ *  documented flow needs before `npm test`, `npm run dev`, `npx tsx` and
+ *  `node scripts/verify-changed.mjs` can run. 'installed' means a recognized
+ *  install marker sits inside the checkout's node_modules — npm's
+ *  `.package-lock.json`, pnpm's `.modules.yaml` or yarn's
+ *  `.yarn-integrity`, the markers `npm ci` and `npm run install:worktree`
+ *  leave — 'missing' means no node_modules exists at the checkout root at
+ *  all, so no install has completed there, and 'unknown' means node_modules
+ *  exists but no recognized marker proves an install finished — a partial
+ *  or foreign install the check cannot vouch for, never a guessed verdict.
+ *  Reported only alongside `checkout.present:true`: with no checkout there
+ *  is nothing to install into, so the field stays absent rather than
+ *  claiming a verdict about a tree that is not there. */
+export type ContributorDepsVerdict = 'installed' | 'missing' | 'unknown';
+
 /** status's phantom-checkout verdict — whether the directory the command ran
  *  from sits inside a phantom clone, the tree every "works today" code path
  *  needs: the documented fork pull-request flow branches and pushes inside
@@ -292,19 +308,30 @@ export function contributorRuntime(version: string): ContributorRuntime {
  *  and `root` stays null. The verdict is a property of where the command
  *  ran, not of the machine: the same box reads present inside the clone and
  *  absent from the home directory, which is exactly the split the fix
- *  clause names. */
+ *  clause names. `deps` rides only a present verdict — the checkout's
+ *  dependency-install state, the prerequisite every mutating step after the
+ *  clone shares; absent means the producing probe never computed it (an
+ *  injected seam or a caller that only asked location), never a guessed
+ *  "not installed". */
 export interface ContributorCheckout {
   present: boolean;
   root: string | null;
+  deps?: ContributorDepsVerdict;
 }
 
 /** Project the checkout-root probe's answer to status's checkout verdict.
  *  Pure — the CLI supplies the resolved root (or null when the ancestor
- *  walk found no phantom checkout). A probe that cannot run at all reports
- *  the field's unknown state — null on the wire — rather than guessing
- *  either verdict. */
-export function contributorCheckout(root: string | null): ContributorCheckout {
-  return { present: root !== null, root };
+ *  walk found no phantom checkout) and, when it also measured the
+ *  checkout's dependency state, that verdict. A probe that cannot run at
+ *  all reports the field's unknown state — null on the wire — rather than
+ *  guessing either verdict; a root with no deps verdict emits the location
+ *  fields alone. */
+export function contributorCheckout(root: string | null, deps?: ContributorDepsVerdict): ContributorCheckout {
+  return {
+    present: root !== null,
+    root,
+    ...(root !== null && deps !== undefined ? { deps } : {}),
+  };
 }
 
 /** Per-verb answer while the broker is absent. `join` is the only mutating verb, so it is the only refusal. */

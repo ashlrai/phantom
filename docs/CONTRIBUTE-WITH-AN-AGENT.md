@@ -546,8 +546,13 @@ login fix in text) and `checkout` (whether the working directory sits
 inside a phantom clone — `{present, root}` naming the resolved checkout,
 `root` null when absent — the same ancestor walk `fleet supply
 --contributor` uses for its checkout-local sources, so the verdict answers
-"would those sources resolve from here"; absent names the `git clone`
-fix). The plan's JSON output also includes `workDiscovery`.
+"would those sources resolve from here"; a present checkout also carries
+`deps`, its dependency-install state — `installed` on a recognized
+`node_modules` marker, `missing` when no `node_modules` exists (the `npm
+ci` fix text names), `unknown` when none can be proven — since the clone
+is necessary but not sufficient before `npm test` or `npm run dev` run;
+absent names the `git clone` fix). The plan's JSON output also includes
+`workDiscovery`.
 Every verb's `--json` answer carries `plan` (the command that prints this
 plan) and `workDiscovery` (`phm fleet supply --contributor
 --json`, the read-only command that lists the pickable starter work), so a
