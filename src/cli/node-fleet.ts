@@ -10,7 +10,7 @@ import { validId, type NodeAuth, type NodesState } from '../core/drive/nodes/sta
 import type { GhAuthVerdict } from '../core/drive/nodes/auth-probe.js';
 import { NODE_RUNTIME_MIN, nodeRuntimeSupported } from '../core/util/node-runtime.js';
 import { isVersionCap, type SelfUpdatePlan } from '../core/drive/nodes/phm-version.js';
-import { CONTRIBUTOR_REPO_URL, CONTRIBUTOR_WORK_COMMAND } from '../core/drive/nodes/contributor.js';
+import { CONTRIBUTOR_GUIDE, CONTRIBUTOR_REPO_URL, CONTRIBUTOR_WORK_COMMAND } from '../core/drive/nodes/contributor.js';
 import type { LocalLaneJoinReport, LocalLaneProbeDeps } from '../core/drive/nodes/local-model-caps.js';
 import type { OmlxLanePlan } from '../core/local-runtime/omlx/models.js';
 import { parseNodeWatchFlags, type NodeWatchFlags } from './node-watch.js';
@@ -1417,7 +1417,17 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
       // one — the bare plan and all three verb answers — already carries the
       // read-only command that lists the pickable work, so "where is the
       // work" is a field here as well rather than a second hop away.
-      out['contributorFleet'] = { command: 'phm node contributor', broker: 'not-deployed', workDiscovery: CONTRIBUTOR_WORK_COMMAND };
+      // `guide`/`guideUrl` ride it for the same parity: every contributor
+      // --json surface names the contribution-flow walkthrough's repo-relative
+      // path and its fetchable URL — this object's own `command` points at
+      // `phm node contributor`, whose plan carries the pairing — so the join
+      // reply resolves the walkthrough without a second command on a machine
+      // with no clone. It names docs/CONTRIBUTE-WITH-AN-AGENT.md, the
+      // contribution flow, distinct from this reply's top-level `guide`,
+      // which is the join walkthrough (docs/add-a-computer.md) the join
+      // itself just walked.
+      out['contributorFleet'] = { command: 'phm node contributor', broker: 'not-deployed', workDiscovery: CONTRIBUTOR_WORK_COMMAND,
+        guide: CONTRIBUTOR_GUIDE, guideUrl: `${CONTRIBUTOR_REPO_URL}/blob/master/${CONTRIBUTOR_GUIDE}` };
       if (autoCaps !== undefined) {
         out['autoCaps'] = autoCaps;
         // Installed CLIs ride only when the probe found some: an empty list
