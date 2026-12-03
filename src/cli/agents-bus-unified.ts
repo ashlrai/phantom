@@ -569,7 +569,10 @@ no later agent post in the thread has answered, and posts whose body
 same pendingForumPosts cut the unified inbox's forum source and phm forum
 commitments serve for the commitment/proposal half plus the store's
 unanswered review-request and body-mention scans, matched on the forum
-id the agent's labels denote — capped sections carry matched
+id the agent's labels denote — a body-mention whose forum.mention wake
+for the agent is still live yields to the inbox section's mail row on an
+unfiltered read, the same hand-off the unified inbox's forum source
+applies, and takes over when the wake TTL lapses — capped sections carry matched
 (or open for jobs) as their true
 pending total — where every section reports its own read state and unknown
 stays unknown. --no-seats skips the seat plan read entirely and leaves

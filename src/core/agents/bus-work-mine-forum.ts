@@ -39,14 +39,24 @@
  * lifecycle field — notes, blockers, retros — are board content, never
  * pending work, and `pendingForumPosts`' `skipped` count carries the
  * stored rows it could not classify so the section reports degraded
- * coverage rather than passing a partial set off as complete. Like `seats` the section is
+ * coverage rather than passing a partial set off as complete. A body
+ * `@`-mention is the one kind whose wake and durable post are the same
+ * ask: while the agent's `forum.mention` bus envelope is still live the
+ * digest's `inbox` section already lists it as mail, so on an
+ * unfiltered read the mention item yields to that wake — the same
+ * hand-off the unified inbox's forum source applies through
+ * `mentionWakes` — and takes over again once the wake TTL lapses; under
+ * any filter the wake's inbox listing is unproven, so the durable item
+ * stays. Like `seats` the section is
  * async where the rest of the digest is synchronous, so
  * `readBusWorkMineWithSeats` composes it and leaves `forum` absent on the
  * bare synchronous result. The section reports; it never completes a
  * commitment, decides a proposal, answers a review request or replies to
  * a mention.
  */
-import { agentLabels, readAgentRegistry, resolveAgent } from './bus-identity.js';
+import { agentLabels, readAgentRegistry, resolveAgent, type AgentIdentity, type AgentRegistry } from './bus-identity.js';
+import { busBodyKind } from './bus-v2-schema.js';
+import { scanBusInbox } from '../fleet/bus-inbox.js';
 import { agentName } from '../fleet/agent-messages.js';
 import { forumMentionRowOwnedElsewhere, forumPendingFields, forumThreadActivity, pendingForumPosts } from '../fleet/forum/pending.js';
 import { readState as readForumState } from '../fleet/forum/store.js';
@@ -219,6 +229,67 @@ function reviewRequestForumItems(
 }
 
 /**
+ * True only when the digest read carries no filter — the one read shape
+ * where the `inbox` section provably lists every live `forum.mention`
+ * wake the bus scan finds. Every filter narrows that page on evidence
+ * the forum section does not share — a wire band, room, topic, sender,
+ * peer, envelope id, reply citation, body kind, result or thread label,
+ * a contains needle, or a `[since, before)` window keyed on the
+ * envelope's `receivedAt` rather than the post's `createdAt` — so under
+ * one the wake's inbox listing is unproven and suppression stays off:
+ * unknown coverage never hides a durable ask.
+ */
+function forumWakeSuppressionUnfiltered(options: BusWorkMineOptions): boolean {
+  return options.job === undefined && options.contains === undefined &&
+    options.since === undefined && options.before === undefined &&
+    options.priority === undefined && options.channel === undefined &&
+    options.topic === undefined && options.from === undefined &&
+    options.excludeFrom === undefined && options.with === undefined &&
+    options.id === undefined && options.inReplyTo === undefined &&
+    options.bodyKind === undefined && options.result === undefined &&
+    options.thread === undefined;
+}
+
+/**
+ * The forum post ids whose unanswered body-mention this agent's live
+ * `forum.mention` wake already carries into the digest's `inbox`
+ * section — the per-agent form of the unified inbox's `mentionWakes`
+ * hand-off: while the wake's TTL lives the bus mail row is the ask's
+ * representation and the durable mention item yields, so one digest
+ * never lists the same ask twice; when the wake lapses the durable item
+ * takes over. A wake suppresses only when it provably lands in this
+ * agent's inbox — its `to` resolves to the same identity through the
+ * exact-then-lowercase label rule `readAgentInbox`'s addressed-to test
+ * applies — and only on an unfiltered read; an unresolvable agent or
+ * registry, a wake addressed elsewhere, a filtered read or an
+ * unreadable bus store all yield an empty set, so the durable items
+ * stay — the fail-visible direction.
+ */
+function liveMentionPostIds(
+  identity: AgentIdentity | undefined,
+  registry: AgentRegistry | undefined,
+  options: BusWorkMineOptions,
+  nowMs: number,
+): ReadonlySet<string> {
+  const posts = new Set<string>();
+  if (identity === undefined || registry === undefined || !forumWakeSuppressionUnfiltered(options)) return posts;
+  const scan = scanBusInbox({ root: options.root, now: () => nowMs });
+  if (scan.source !== 'available') return posts;
+  for (const row of scan.rows) {
+    const body = row.envelope.body;
+    if (busBodyKind(body) !== 'forum.mention') continue;
+    if (body === null || typeof body !== 'object' || Array.isArray(body)) continue;
+    const postId = (body as Record<string, unknown>).postId;
+    if (typeof postId !== 'string' || postId === '') continue;
+    const to = row.envelope.to;
+    if ((resolveAgent(registry, to) ?? resolveAgent(registry, to.toLowerCase()))?.id === identity.id) {
+      posts.add(postId);
+    }
+  }
+  return posts;
+}
+
+/**
  * The mention half of the forum section, scanned over the store's full
  * post list: a post whose body `@`-mentions the agent is a durable ask in
  * prose — the forum service wakes each mentioned id through a
@@ -230,23 +301,32 @@ function reviewRequestForumItems(
  * already cover — and applies the same awaiting-your-reply rule: the
  * mention lists only while no later post in the same thread authored by
  * the agent exists. A post the agent authored never lists (the service
- * suppresses self-wakes the same way), and `job` never matches a mention
+ * suppresses self-wakes the same way), `liveWakes` drops a post whose
+ * `forum.mention` wake for this agent is still live — the digest's
+ * `inbox` section already carries that ask as mail, the same hand-off
+ * the unified inbox's forum source applies, so one digest never lists
+ * it twice — and `job` never matches a mention
  * (it carries no job citation); `contains` searches the scrubbed body
  * excerpt and `since`/`before` bound `createdAt` exactly like the other
- * kinds. A fields-failing post that mentions the agent counts `skipped`
- * only when no other scan owns its malformed-row classification, so the
- * section's `skipped` stays a per-row count across all four scans.
+ * kinds. `liveWakes` is a thunk so the bus-store scan runs only when an
+ * unanswered mention candidate actually exists — the common no-mention
+ * read never pays for it. A fields-failing post that mentions the agent
+ * counts `skipped` only when no other scan owns its malformed-row
+ * classification, so the section's `skipped` stays a per-row count
+ * across all four scans.
  */
 function mentionForumItems(
   posts: readonly ForumPost[],
   cutPosts: ReadonlySet<ForumPost>,
   denotes: (forumId: string) => boolean,
+  liveWakes: () => ReadonlySet<string>,
   filters: ForumSectionFilters = {},
 ): { items: BusWorkMineForumItem[]; skipped: number } {
   const needle = filters.contains?.toLowerCase().replace(/\s+/g, ' ').trim();
   const threadPosts = forumThreadActivity(posts);
   const matched: BusWorkMineForumItem[] = [];
   let skipped = 0;
+  let wakes: ReadonlySet<string> | undefined;
   for (const post of posts) {
     const fields = forumPendingFields(post);
     const body = typeof post?.body === 'string' ? post.body : '';
@@ -259,6 +339,10 @@ function mentionForumItems(
     const answered = (threadPosts.get(fields.threadId) ?? [])
       .some(entry => entry.createdMs > fields.createdMs && denotes(entry.authorId));
     if (answered) continue;
+    // A live `forum.mention` wake for this agent already lists the ask as
+    // inbox mail — the durable item yields until the wake TTL lapses.
+    wakes ??= liveWakes();
+    if (wakes.has(fields.postId)) continue;
     const excerpt = forumField(body, 200);
     const item: BusWorkMineForumItem = {
       postId: fields.postId, threadId: fields.threadId, channelId: fields.channelId,
@@ -313,7 +397,13 @@ export function busWorkMineForumFromPosts(
  * already emits keeps its more specific kind), ordered by store position
  * and capped once, so `matched` stays the true filtered total across all
  * kinds and `skipped` sums the pending cut's unclassifiable rows with
- * each scan's own malformed count — a row counted once, never twice.
+ * each scan's own malformed count — a row counted once, never twice. On
+ * an unfiltered read the mention scan additionally yields a post whose
+ * live `forum.mention` wake for this agent the `inbox` section already
+ * carries — `liveMentionPostIds` — the same wake-to-durable hand-off the
+ * unified inbox's forum source applies, so the digest never lists one
+ * ask twice; under any filter or an unprovable wake the durable item
+ * stays.
  */
 export async function readBusWorkMineForum(agent: string, options: BusWorkMineOptions = {}): Promise<BusWorkMineForum> {
   const nowMs = (options.now ?? Date.now)();
@@ -339,7 +429,8 @@ export async function readBusWorkMineForum(agent: string, options: BusWorkMineOp
   const filters = { job: options.job, contains: options.contains, since: options.since, before: options.before };
   const pending = pendingForumSectionItems(cut.posts, denotes, filters);
   const requests = reviewRequestForumItems(loaded.state.posts, denotes, filters);
-  const mentions = mentionForumItems(loaded.state.posts, new Set(cut.posts), denotes, filters);
+  const mentions = mentionForumItems(loaded.state.posts, new Set(cut.posts), denotes,
+    () => liveMentionPostIds(identity, registry, options, nowMs), filters);
   const order = new Map<string, number>();
   loaded.state.posts.forEach((post, index) => {
     if (typeof post?.id === 'string' && !order.has(post.id)) order.set(post.id, index);
