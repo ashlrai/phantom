@@ -277,6 +277,36 @@ export function contributorRuntime(version: string): ContributorRuntime {
   return { version, supported: nodeRuntimeSupported(version) };
 }
 
+/** status's phantom-checkout verdict — whether the directory the command ran
+ *  from sits inside a phantom clone, the tree every "works today" code path
+ *  needs: the documented fork pull-request flow branches and pushes inside
+ *  it, and `phm fleet supply --contributor`'s checkout-local sources
+ *  (ROADMAP.md, TODO comments) resolve only under it — the same
+ *  `phantomCheckoutRoot(process.cwd())` anchor the supply command uses, so
+ *  the verdict answers "would supply's local sources read from here" exactly.
+ *  `present` is the walk's positive answer and `root` names the checkout it
+ *  resolved (an absolute path on this machine — the same local-path
+ *  disclosure `phm node lanes`' configPath carries); `present:false` means
+ *  the ancestor walk reached the filesystem root without finding a
+ *  package.json naming @ashlr/phantom — no checkout here, clone first —
+ *  and `root` stays null. The verdict is a property of where the command
+ *  ran, not of the machine: the same box reads present inside the clone and
+ *  absent from the home directory, which is exactly the split the fix
+ *  clause names. */
+export interface ContributorCheckout {
+  present: boolean;
+  root: string | null;
+}
+
+/** Project the checkout-root probe's answer to status's checkout verdict.
+ *  Pure — the CLI supplies the resolved root (or null when the ancestor
+ *  walk found no phantom checkout). A probe that cannot run at all reports
+ *  the field's unknown state — null on the wire — rather than guessing
+ *  either verdict. */
+export function contributorCheckout(root: string | null): ContributorCheckout {
+  return { present: root !== null, root };
+}
+
 /** Per-verb answer while the broker is absent. `join` is the only mutating verb, so it is the only refusal. */
 export function contributorVerbAnswer(verb: ContributorVerb): Record<string, unknown> {
   // `today` rides every verb answer, not only the plan command's own reply: a

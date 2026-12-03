@@ -1,6 +1,6 @@
-/** `phm node contributor [join|status|leave] [--json]`: planned public compute enrollment. Thin: core/drive/nodes/contributor.ts holds the plan; status alone reads this machine's Node.js runtime verdict, local-registry nodes, installed agent CLIs, git presence, gh verdict (sign-in state or absent) and provider sign-in verdicts. */
+/** `phm node contributor [join|status|leave] [--json]`: planned public compute enrollment. Thin: core/drive/nodes/contributor.ts holds the plan; status alone reads this machine's Node.js runtime verdict, local-registry nodes, installed agent CLIs, git presence, gh verdict (sign-in state or absent), provider sign-in verdicts and phantom-checkout presence. */
 import { spawnSync } from 'node:child_process';
-import { CONTRIBUTOR_PLAN_COMMAND, CONTRIBUTOR_SPEC, CONTRIBUTOR_VERBS, CONTRIBUTOR_WORK_COMMAND, contributorLocalNodes, contributorPlan, contributorProviderSignIn, contributorRuntime, contributorVerbAnswer, type ContributorGitVerdict, type ContributorLocalNode, type ContributorProviderVerdict, type ContributorRuntime, type ContributorVerb } from '../core/drive/nodes/contributor.js';
+import { CONTRIBUTOR_PLAN_COMMAND, CONTRIBUTOR_REPO_URL, CONTRIBUTOR_SPEC, CONTRIBUTOR_VERBS, CONTRIBUTOR_WORK_COMMAND, contributorCheckout, contributorLocalNodes, contributorPlan, contributorProviderSignIn, contributorRuntime, contributorVerbAnswer, type ContributorCheckout, type ContributorGitVerdict, type ContributorLocalNode, type ContributorProviderVerdict, type ContributorRuntime, type ContributorVerb } from '../core/drive/nodes/contributor.js';
 import { NODE_RUNTIME_MIN } from '../core/util/node-runtime.js';
 import { NODE_PROVIDERS, PROVIDER_LOGIN_COMMANDS, binaryCandidates, executableFile, installedAgentClis, type NodeProvider, type ProviderBinaryDeps } from '../core/drive/nodes/provider-binary.js';
 import { probeGhAuth, type GhAuthVerdict } from '../core/drive/nodes/auth-probe.js';
@@ -18,8 +18,9 @@ deployed yet, so the surface is a plan, not a service:
   join          Cannot enroll: the broker is not deployed (exit 1).
   status        Reports enrolled:false while no broker exists, plus this
                 machine's Node.js runtime verdict, local-registry nodes,
-                installed agent CLIs, git presence, gh sign-in verdict and
-                provider (codex/claude) sign-in verdicts (exit 0).
+                installed agent CLIs, git presence, gh sign-in verdict,
+                provider (codex/claude) sign-in verdicts and whether the
+                working directory sits inside a phantom checkout (exit 0).
   leave         Reports left:false: there is no contributor session to revoke (exit 0).
 
 What works today instead: code via fork pull request (docs/CONTRIBUTE-WITH-AN-AGENT.md),
@@ -122,6 +123,13 @@ export interface ContributorDeps {
    *  spelling the engines floor is checked against. Default: the real
    *  running runtime. Status-only: join and leave never read it. */
   nodeVersion?: () => string;
+  /** Test seam for status's phantom-checkout read: the verdict
+   *  contributorCheckout projects, or null when the probe could not
+   *  report — unknown stays unknown. Default: phantomCheckoutRoot over the
+   *  working directory, the same anchor `phm fleet supply --contributor`
+   *  uses for its checkout-local sources. Status-only: join and leave
+   *  never run it. */
+  checkout?: () => Promise<ContributorCheckout | null>;
 }
 
 /** The live file-presence verdict `phm node status` prints as
@@ -186,6 +194,24 @@ async function readProviderSignIn(binaryDeps: ProviderBinaryDeps): Promise<Recor
   } catch {
     return Object.fromEntries(NODE_PROVIDERS.map(p => [p, 'unknown' as const]));
   }
+}
+
+/** status's phantom-checkout read: the same `phantomCheckoutRoot` ancestor
+ *  walk `phm fleet supply --contributor` runs over the working directory for
+ *  its checkout-local sources (ROADMAP.md, TODO comments), so the verdict
+ *  answers "would those sources resolve from here" exactly — present inside
+ *  a clone (a worktree counts: the walk matches package.json, not .git),
+ *  absent from the home directory or a foreign repository. Every
+ *  "works today" code path needs the clone too — the fork pull-request flow
+ *  branches and pushes inside it — so a contributor whose every other probe
+ *  is green still needs this verdict before the first mutating step. A
+ *  probe that cannot run degrades to null — the field's unknown state,
+ *  never a guessed verdict. Status-only: join and leave never run it. */
+async function readCheckout(): Promise<ContributorCheckout | null> {
+  try {
+    const { phantomCheckoutRoot } = await import('../core/fleet/supply.js');
+    return contributorCheckout(await phantomCheckoutRoot(process.cwd()));
+  } catch { return null; }
 }
 
 /** status's git probe: `git --version` must run for every contribution path —
@@ -324,6 +350,25 @@ function providerSignInLine(signIn: Record<string, ContributorProviderVerdict> |
   return sentences.length === 0 ? '' : ` ${sentences.join(' ')}`;
 }
 
+/** status's checkout clause: the clone every "works today" code path runs
+ *  inside — the documented fork pull-request flow branches and pushes there,
+ *  and `phm fleet supply --contributor`'s checkout-local sources (ROADMAP.md,
+ *  TODO comments) resolve only under it, anchored to the working directory
+ *  exactly as the supply command anchors them. 'present' names the resolved
+ *  root so a contributor can tell which clone — upstream, fork or worktree —
+ *  status judged; 'absent' is the walk's positive "no phantom checkout at or
+ *  above this directory" and names the clone command outright, since every
+ *  other green verdict still dead-ends at the first mutating step without
+ *  it. null means the probe could not report — the clause stays silent
+ *  rather than claiming a verdict it cannot prove. */
+function checkoutLine(checkout: ContributorCheckout | null | undefined): string {
+  if (checkout === undefined || checkout === null) return '';
+  if (checkout.present) {
+    return ` The working directory is inside a phantom checkout at ${checkout.root} — \`phm fleet supply --contributor\`'s checkout-local sources (ROADMAP.md, TODO comments) resolve from here.`;
+  }
+  return ` No phantom checkout at or above the current directory — \`git clone ${CONTRIBUTOR_REPO_URL}.git\` and work from inside it; supply's checkout-local sources and the fork pull-request path need the clone.`;
+}
+
 export async function cmdNodeContributor(args: string[], deps: ContributorDeps = {}): Promise<number> {
   // Help never acts; cmdNode's dispatcher-level --help normally answers first.
   if (args.includes('--help') || args.includes('-h')) { console.log(CONTRIBUTOR_USAGE); return 0; }
@@ -347,8 +392,8 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
     return 1;
   }
   // status alone reads this machine's Node.js runtime verdict,
-  // local-registry nodes, installed agent CLIs, git presence, gh sign-in
-  // and provider sign-ins: join and leave are
+  // local-registry nodes, installed agent CLIs, git presence, gh sign-in,
+  // provider sign-ins and phantom-checkout presence: join and leave are
   // about the public session, which does not exist — but "what compute does
   // this machine already contribute, and what could it offer" is exactly what
   // status answers, and the standalone registry plus the local probes are
@@ -364,7 +409,8 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
   // auto-advertises lanes from — every probed provider keeps its verdict,
   // 'ok' and 'absent' included. runtime is the engines-floor verdict every
   // path assumes — always known, since process.version is the running
-  // runtime and needs no probe.
+  // runtime and needs no probe. checkout is the working-directory verdict —
+  // inside a phantom clone or not — or null when the walk could not report.
   const localNodes = v === 'status' ? await (deps.localNodes ?? (() => readLocalNodes(deps.cliBinaryDeps ?? {})))() : undefined;
   const installedClis = v === 'status'
     ? (deps.installedClis ?? (() => installedAgentClis(deps.cliBinaryDeps ?? {})))()
@@ -406,14 +452,24 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
   const runtime = v === 'status'
     ? contributorRuntime((deps.nodeVersion ?? (() => process.version))())
     : undefined;
+  // status alone also pays the checkout walk: whether the working directory
+  // sits inside a phantom clone — the tree the fork pull-request flow works
+  // in and the only place supply's checkout-local sources (ROADMAP.md, TODO
+  // comments) resolve, anchored to cwd exactly as the supply command anchors
+  // them. A probe that cannot run degrades to null — the field's unknown
+  // state, never a guessed verdict; join and leave never run it.
+  const checkout = v === 'status'
+    ? await (deps.checkout ?? readCheckout)()
+    : undefined;
   if (json) console.log(JSON.stringify({ schemaVersion: 1, command: 'contributor', ...answer,
     ...(localNodes === undefined ? {} : { localNodes: localNodes === null ? null : [...localNodes] }),
     ...(installedClis === undefined ? {} : { installedClis: [...installedClis] }),
     ...(git === undefined ? {} : { git }),
     ...(ghAuth === undefined ? {} : { ghAuth }),
     ...(providerSignIn === undefined ? {} : { providerSignIn }),
-    ...(runtime === undefined ? {} : { runtime }) }));
-  else if (v === 'status') console.log(`No contributor enrollment: the public broker is not deployed (enrolled:false).${runtimeLine(runtime)}${localNodesLine(localNodes ?? null)}${installedClisLine(installedClis)}${gitLine(git ?? 'unknown')}${ghAuthLine(ghAuth ?? 'unknown')}${providerSignInLine(providerSignIn)} ${JOIN_FIX}`);
+    ...(runtime === undefined ? {} : { runtime }),
+    ...(checkout === undefined ? {} : { checkout }) }));
+  else if (v === 'status') console.log(`No contributor enrollment: the public broker is not deployed (enrolled:false).${runtimeLine(runtime)}${localNodesLine(localNodes ?? null)}${installedClisLine(installedClis)}${gitLine(git ?? 'unknown')}${ghAuthLine(ghAuth ?? 'unknown')}${providerSignInLine(providerSignIn)}${checkoutLine(checkout)} ${JOIN_FIX}`);
   else console.log(`Nothing to revoke: no contributor session exists and the public broker is not deployed. ${JOIN_FIX}`);
   return 0;
 }

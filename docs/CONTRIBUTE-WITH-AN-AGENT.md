@@ -539,10 +539,15 @@ it already offers), `installedClis` (the agent CLIs `--caps` could
 advertise), `git` (the git verdict every path needs first — `missing`
 names the install fix in text), `ghAuth` (the GitHub CLI verdict — `ok`,
 `missing`, `unknown` or `absent`, the join's sign-in states plus "no gh
-binary installed", each naming its fix in text) and
+binary installed", each naming its fix in text),
 `providerSignIn` (the codex/claude sign-in verdicts a bare join advertises
 lanes from — `ok`/`signed-out`/`unknown`/`absent` per provider, with the
-login fix in text). The plan's JSON output also includes `workDiscovery`.
+login fix in text) and `checkout` (whether the working directory sits
+inside a phantom clone — `{present, root}` naming the resolved checkout,
+`root` null when absent — the same ancestor walk `fleet supply
+--contributor` uses for its checkout-local sources, so the verdict answers
+"would those sources resolve from here"; absent names the `git clone`
+fix). The plan's JSON output also includes `workDiscovery`.
 Every verb's `--json` answer carries `plan` (the command that prints this
 plan) and `workDiscovery` (`phm fleet supply --contributor
 --json`, the read-only command that lists the pickable starter work), so a
