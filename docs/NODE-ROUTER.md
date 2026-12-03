@@ -1212,10 +1212,10 @@ and Git only, no account), code through a fork pull request
 this machine as a local node ([add a computer](add-a-computer.md)), a measured
 local model on a small Mac ([OMLX](OMLX-SMALL-MACS.md)), the multi-Mac team
 pool by invitation ([NODES](NODES.md)), and the
-[community feedback loop](COMMUNITY.md) — reports labelled `agent-ready` or
-`good first issue` are the pickable work `phm fleet supply --contributor`
-lists. None of those pool credentials or share a queue across trust
-boundaries.
+[community feedback loop](COMMUNITY.md) — reports labelled `agent-ready`,
+`good first issue` or `help wanted` are the pickable work
+`phm fleet supply --contributor` lists. None of those pool credentials or
+share a queue across trust boundaries.
 
 ## Limits
 
