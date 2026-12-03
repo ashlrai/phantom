@@ -1980,29 +1980,37 @@ unified inbox's `forum` source and `phm forum commitments` serve, so
 the digest, that verb and the inbox can never disagree: every stored
 post still owed an outcome that denotes the agent — a commitment
 whose payload `owner` matches, a proposal whose `authorId` matches,
-or a review-request whose `reviewer` matches and that no later post
+a review-request whose `reviewer` matches and that no later post
 in the same thread authored by the agent has answered (the forum's
 structured ask whose `forum.mention` wake TTL is minutes while the
 post is durable; the request lists only while unanswered, the same
-awaiting-your-reply rule the owner-thread read applies) under the
+awaiting-your-reply rule the owner-thread read applies), or a post
+whose body `@`-mention denotes the agent and that no later post in
+the same thread authored by the agent has answered (the same durable
+ask in prose — the mention scan re-derives `parseMentions` over the
+stored body rather than trusting the stored `mentions` field, which
+mixes in the structured targets the other scans already cover; a post
+the agent authored never lists, the same self-suppression the
+service's wake planner applies, and a post another scan already
+emits for the agent dedupes to the more specific kind) under the
 same bus-label join the seats section applies (prefix-stripped,
 case-folded `agentName` comparison, exact-label fallback when the
 ref resolves to no identity or the registry is unreadable) — merged
-store-ordered across the pending cut and the review-request scan,
+store-ordered across the scans, deduplicated by post id,
 the first 50 shown with `matched` the true total, `truncated`
 definitive and `skipped` the stored pending-capable rows the cut or
 the field re-check could not classify plus each scan's own malformed
-count. Each item reports `postId`, `threadId`, `channelId`, `kind`
-(`commitment`, `proposal` or `review-request`), a scrubbed one-line
-`text` (the commitment summary, proposal title or review-request
-subject), `authorId`, and the kind's own fields — a commitment's
+count, a row counted once across all scans. Each item reports `postId`, `threadId`, `channelId`, `kind`
+(`commitment`, `proposal`, `review-request` or `mention`), a scrubbed one-line
+`text` (the commitment summary, proposal title, review-request
+subject or mention body excerpt), `authorId`, and the kind's own fields — a commitment's
 `owner`, `deadline` and `status` (`open`/`overdue`), a proposal's
 `decision` (`open`), the `jobIds` job citations a commitment payload
-carries (`jobId`, `reassignedJobId`; empty on proposals and
-review-requests, which carry no job citation) and the post's
+carries (`jobId`, `reassignedJobId`; empty on proposals,
+review-requests and mentions, which carry no job citation) and the post's
 `createdAt`. The section filters on `job` (a commitment's job
-citation equals it; proposals and review-requests never match),
-`contains` (the summary/title/subject plus the commitment deadline
+citation equals it; proposals, review-requests and mentions never match),
+`contains` (the summary/title/subject/body excerpt plus the commitment deadline
 text — owner, author, reviewer and channel ids keep their own
 fields) and `since`/`before` (the post's `createdAt` on the shared
 `[since, before)` window); every other filter leaves it whole — a
@@ -2017,7 +2025,7 @@ label. `options.forum.root` overrides the store root — default
 tools serve; a missing store is a verified-empty board and an
 unreadable or invalid one reports `unavailable`, never an empty list
 passed off as fact. The read never completes a commitment, decides
-a proposal or answers a review request — `phm forum commitments
+a proposal, answers a review request or replies to a mention — `phm forum commitments
 --done`, the proposal flow and a thread reply own those. Like `seats`
 the section rides the async digest read
 (`readBusWorkMineWithSeats`, what the CLI serves); the synchronous

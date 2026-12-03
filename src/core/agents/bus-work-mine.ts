@@ -171,7 +171,8 @@ export interface BusWorkMineOptions {
    * summaries, board post text and titles, claim-blocked job titles and
    * leased-message summaries, seat handoff work refs, session
    * checkpoint lane/model/repo/signal/tier/needs, forum post summary,
-   * proposal title, review-request subject and commitment deadline text
+   * proposal title, review-request subject, mention body excerpt and
+   * commitment deadline text
    * and work-board
    * request
    * state/channel/missing-evidence/dependency facts and dead-letter
@@ -1224,11 +1225,12 @@ export type BusWorkMineSeats =
   | { status: 'unavailable'; reason: string };
 
 /** One fleet-forum post still owed an outcome that denotes the agent — an
- * open/overdue commitment it owns, an open proposal it authored, or a
+ * open/overdue commitment it owns, an open proposal it authored, a
  * review-request naming it `reviewer` that no later agent post in the
- * thread has answered. Every stored field is re-checked before it reaches
- * the digest: the forum store validates only the document shell, so a post
- * is data, never a trusted shape. */
+ * thread has answered, or a post whose body `@`-mentions it that no later
+ * agent post in the thread has answered. Every stored field is re-checked
+ * before it reaches the digest: the forum store validates only the document
+ * shell, so a post is data, never a trusted shape. */
 export interface BusWorkMineForumItem {
   /** Forum post id — the `--id`/`--done` argument the forum verbs take. */
   postId: string;
@@ -1236,20 +1238,20 @@ export interface BusWorkMineForumItem {
   threadId: string;
   /** Forum channel id — the board's own namespace, never a bus channel name. */
   channelId: string;
-  kind: 'commitment' | 'proposal' | 'review-request';
-  /** Scrubbed one-line display text: the commitment summary, proposal title or review-request subject. */
+  kind: 'commitment' | 'proposal' | 'review-request' | 'mention';
+  /** Scrubbed one-line display text: the commitment summary, proposal title, review-request subject or mention body excerpt. */
   text: string;
   /** Forum author id of the post. */
   authorId: string;
-  /** Commitment payload owner — absent on proposals and review-requests. */
+  /** Commitment payload owner — absent on proposals, review-requests and mentions. */
   owner?: string;
   /** Commitment deadline text as stored; absent when the payload names none — commitments only. */
   deadline?: string;
-  /** Commitment lifecycle at read time — `open` or `overdue`; absent on proposals and review-requests. */
+  /** Commitment lifecycle at read time — `open` or `overdue`; absent on proposals, review-requests and mentions. */
   status?: 'open' | 'overdue';
-  /** Proposal decision — always `open` on a pending proposal; absent on commitments and review-requests. */
+  /** Proposal decision — always `open` on a pending proposal; absent on commitments, review-requests and mentions. */
   decision?: 'open';
-  /** Job citations the commitment payload carries (`jobId`, `reassignedJobId`) — the `--job` filter's match field. Empty on proposals and review-requests, which carry no job citation. */
+  /** Job citations the commitment payload carries (`jobId`, `reassignedJobId`) — the `--job` filter's match field. Empty on proposals, review-requests and mentions, which carry no job citation. */
   jobIds: string[];
   /** Post creation instant as stored, ISO — the `--since`/`--before` match field. */
   createdAt: string;
@@ -2746,8 +2748,8 @@ function claimContainsMatch(claim: BusWorkMineClaim, needle: string): boolean {
  * citation, threads/wakes/inbox by their own job filters, board work
  * by the job-carrying-thread rule `BusBoard.pendingFor` applies, session
  * checkpoints by journal job id, and forum posts by a commitment payload's
- * `jobId`/`reassignedJobId` citation equalling it (proposals and
- * review-requests carry no job citation and never match).
+ * `jobId`/`reassignedJobId` citation equalling it (proposals,
+ * review-requests and mentions carry no job citation and never match).
  * `options.contains` applies the text-search rule every `--contains` bus
  * read shares across the same sections: feed jobs and announced jobs match
  * the feed's own job search text, claims match a blocked job's title/detail
@@ -2760,7 +2762,8 @@ function claimContainsMatch(claim: BusWorkMineClaim, needle: string): boolean {
  * handoff's held-work ref and citations — the only text a seat record
  * carries — work-board items match the classifier's state, channel,
  * missing-evidence and blocked-dependency text, forum posts match their
- * summary, proposal title or review-request subject plus commitment
+ * summary, proposal title, review-request subject or mention body excerpt
+ * plus commitment
  * deadline text, sessions match the
  * checkpoint's lane, model, repo,
  * signal kind, tier and needs. `options.since` applies the time rule every bus read's `--since`

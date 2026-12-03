@@ -243,6 +243,90 @@ describe('readBusWorkMineForum', () => {
     const job = await readBusWorkMineForum('atlas', { ...options, forum: { root }, job: 'RQ-9' });
     expect(job.status === 'ok' && job.items.map(item => item.postId)).toEqual(['p-job']);
   });
+
+  it('lists an unanswered body-mention for the agent and settles it on a later agent post', async () => {
+    const options = setup();
+    register(options, 'atlas');
+    const root = writeForum(scratch('bus-work-mine-forum-men-'), [
+      post({ id: 'p-men', authorId: 'devin', threadId: 'th-1', body: '@atlas can you check the overlap fix?', payload: { kind: 'note' } }),
+      post({ id: 'p-other', authorId: 'nova', threadId: 'th-2', body: '@devin fyi only', payload: { kind: 'note' } }),
+      post({ id: 'p-answered', authorId: 'devin', threadId: 'th-3', createdAt: '2026-11-01T10:00:00.000Z', body: '@atlas thoughts?', payload: { kind: 'note' } }),
+      post({ id: 'p-reply', authorId: 'atlas', threadId: 'th-3', createdAt: '2026-11-01T10:30:00.000Z', body: 'on it', payload: { kind: 'note' } }),
+      post({ id: 'p-self', authorId: 'atlas', threadId: 'th-4', body: '@atlas note to self', payload: { kind: 'note' } }),
+      post({ id: 'p-nobody', authorId: 'nova', threadId: 'th-5', body: 'no mentions here', payload: { kind: 'note' } }),
+    ]);
+    const result = await readBusWorkMineForum('atlas', { ...options, forum: { root } });
+    expect(result.status).toBe('ok');
+    if (result.status !== 'ok') throw new Error('unreachable');
+    // p-men mentions atlas unanswered; p-other names devin; p-answered was
+    // settled by atlas's later th-3 post; p-self is the agent's own post
+    // (self-mentions never list); p-nobody mentions nobody.
+    expect(result.items.map(item => item.postId)).toEqual(['p-men']);
+    expect(result.items[0]).toMatchObject({ kind: 'mention', text: '@atlas can you check the overlap fix?',
+      authorId: 'devin', jobIds: [] });
+    expect(result.items[0]?.owner).toBeUndefined();
+    expect(result.items[0]?.decision).toBeUndefined();
+    expect(result.matched).toBe(1);
+    expect(result.skipped).toBe(0);
+  });
+
+  it('dedupes a mention post another scan already emits to the more specific kind', async () => {
+    const options = setup();
+    register(options, 'atlas');
+    const root = writeForum(scratch('bus-work-mine-forum-mend-'), [
+      // An open commitment atlas owns whose body also @-mentions atlas:
+      // one item, the commitment kind — never a second mention row.
+      commitment({ owner: 'atlas', summary: 'ship it @atlas' }, { id: 'p-both', body: 'ship it @atlas' }),
+      // A review-request for atlas whose body mentions atlas: the
+      // review-request kind wins.
+      reviewRequest({ reviewer: 'atlas', subject: 'review @atlas please' }, { id: 'p-rr-men', authorId: 'devin', threadId: 'th-rr', body: 'review @atlas please' }),
+      // A commitment owned by devin whose body mentions atlas: atlas owes
+      // the mention even though the commitment is devin's.
+      commitment({ owner: 'devin', summary: 'devin work' }, { id: 'p-devin-men', authorId: 'devin', threadId: 'th-x', body: '@atlas heads up on this one' }),
+    ]);
+    const result = await readBusWorkMineForum('atlas', { ...options, forum: { root } });
+    expect(result.status).toBe('ok');
+    if (result.status !== 'ok') throw new Error('unreachable');
+    expect(result.items.map(item => item.postId)).toEqual(['p-both', 'p-rr-men', 'p-devin-men']);
+    expect(result.items.map(item => item.kind)).toEqual(['commitment', 'review-request', 'mention']);
+    expect(result.matched).toBe(3);
+  });
+
+  it('filters mentions on contains and the createdAt window, and never on job', async () => {
+    const options = setup();
+    register(options, 'atlas');
+    const root = writeForum(scratch('bus-work-mine-forum-menf-'), [
+      post({ id: 'p-hit', authorId: 'devin', threadId: 'th-1', body: '@atlas review the OVERLAP fix', payload: { kind: 'note' } }),
+      post({ id: 'p-miss', authorId: 'devin', threadId: 'th-2', body: '@atlas unrelated note', payload: { kind: 'note' } }),
+      post({ id: 'p-old', authorId: 'devin', threadId: 'th-3', createdAt: '2026-10-31T00:00:00.000Z', body: '@atlas old ask', payload: { kind: 'note' } }),
+      commitment({ owner: 'atlas', jobId: 'RQ-9' }, { id: 'p-job' }),
+    ]);
+    const contains = await readBusWorkMineForum('atlas', { ...options, forum: { root }, contains: 'overlap' });
+    expect(contains.status === 'ok' && contains.items.map(item => item.postId)).toEqual(['p-hit']);
+    const window = await readBusWorkMineForum('atlas', { ...options, forum: { root }, since: Date.parse(T0) });
+    expect(window.status === 'ok' && window.items.map(item => item.postId)).toEqual(['p-hit', 'p-miss', 'p-job']);
+    const job = await readBusWorkMineForum('atlas', { ...options, forum: { root }, job: 'RQ-9' });
+    expect(job.status === 'ok' && job.items.map(item => item.postId)).toEqual(['p-job']);
+  });
+
+  it('counts a malformed mention post as skipped once, never twice across scans', async () => {
+    const options = setup();
+    register(options, 'atlas');
+    // A note-kind post mentioning atlas whose createdAt cannot parse: only
+    // the mention scan could classify it, so it counts skipped once.
+    const noteBad = { ...post({ id: 'p-note-bad', authorId: 'devin', body: '@atlas ping', payload: { kind: 'note' } }), createdAt: 'not-a-date' } as ForumPost;
+    // An open commitment atlas owns (pending-cut row) whose body mentions
+    // atlas and whose createdAt cannot parse: the pending scan owns its
+    // malformed classification — the mention scan must not recount it.
+    const commitmentBad = { ...commitment({ owner: 'atlas', summary: 'x @atlas' }, { id: 'p-c-bad', body: 'x @atlas' }), createdAt: 'not-a-date' } as ForumPost;
+    const root = writeForum(scratch('bus-work-mine-forum-mensk-'), [noteBad, commitmentBad]);
+    const result = await readBusWorkMineForum('atlas', { ...options, forum: { root } });
+    expect(result.status).toBe('ok');
+    if (result.status !== 'ok') throw new Error('unreachable');
+    expect(result.matched).toBe(0);
+    expect(result.items).toEqual([]);
+    expect(result.skipped).toBe(2);
+  });
 });
 
 describe('work mine forum section', () => {
