@@ -1151,7 +1151,18 @@ No public broker is deployed, so the command is a plan, not a service:
   CLI's own refusal (`codex login` / `claude auth login` is the fix),
   `unknown` means the check could not complete — never a verdict — and
   `absent` means no allowlisted binary exists, so there is no lane to
-  advertise. This probe too spawns on `status` only. Every verb's
+  advertise. This probe too spawns on `status` only. `status` also reports
+  `checkout`: whether the working directory the command ran from sits inside
+  a phantom clone — `{present, root}` where `root` names the resolved
+  checkout (an absolute path on this machine) or stays null when the
+  ancestor walk found none. It is the same `phantomCheckoutRoot` walk
+  `phm fleet supply --contributor` anchors its checkout-local sources
+  (ROADMAP.md, TODO comments) to, so the verdict answers "would those
+  sources resolve from here" exactly — present inside a clone or worktree,
+  absent from the home directory or a foreign repository, where text mode
+  names the `git clone` fix since every "works today" code path runs inside
+  the clone. The whole field is `null` when the probe cannot report —
+  unknown stays unknown — and join and leave never run it. Every verb's
   `--json` answer carries `plan`
   (`phm node contributor --json`), the command whose `today` list names the
   contribution paths that work now, and `workDiscovery`
