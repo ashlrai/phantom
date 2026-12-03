@@ -1,8 +1,8 @@
-/** `phm node contributor [join|status|leave] [--json]`: planned public compute enrollment. Thin: core/drive/nodes/contributor.ts holds the plan; status alone reads this machine's Node.js runtime verdict, this build's phm version and its drift against the checkout, local-registry nodes, installed agent CLIs, git presence and author-identity verdict, gh verdict (sign-in state or absent), provider sign-in verdicts, phantom-checkout presence and that checkout's dependency state. */
+/** `phm node contributor [join|status|leave] [--json]`: planned public compute enrollment. Thin: core/drive/nodes/contributor.ts holds the plan; status alone reads this machine's Node.js runtime verdict, this build's phm version and its drift against the checkout, local-registry nodes, installed agent CLIs, git presence and author-identity verdict, gh verdict (sign-in state or absent), the signed-in account's fork verdict, provider sign-in verdicts, phantom-checkout presence and that checkout's dependency state. */
 import { spawnSync } from 'node:child_process';
 import { readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
-import { CONTRIBUTOR_PLAN_COMMAND, CONTRIBUTOR_REPO_URL, CONTRIBUTOR_SPEC, CONTRIBUTOR_VERBS, CONTRIBUTOR_WORK_COMMAND, contributorCheckout, contributorLocalNodes, contributorPhm, contributorPlan, contributorProviderSignIn, contributorRuntime, contributorVerbAnswer, type ContributorCheckout, type ContributorDepsVerdict, type ContributorGitIdentityVerdict, type ContributorGitVerdict, type ContributorLocalNode, type ContributorPhm, type ContributorProviderVerdict, type ContributorRuntime, type ContributorVerb } from '../core/drive/nodes/contributor.js';
+import { CONTRIBUTOR_PLAN_COMMAND, CONTRIBUTOR_REPO_URL, CONTRIBUTOR_SPEC, CONTRIBUTOR_VERBS, CONTRIBUTOR_WORK_COMMAND, contributorCheckout, contributorForkRepo, contributorLocalNodes, contributorPhm, contributorPlan, contributorProviderSignIn, contributorRuntime, contributorVerbAnswer, type ContributorCheckout, type ContributorDepsVerdict, type ContributorForkVerdict, type ContributorGitIdentityVerdict, type ContributorGitVerdict, type ContributorLocalNode, type ContributorPhm, type ContributorProviderVerdict, type ContributorRuntime, type ContributorVerb } from '../core/drive/nodes/contributor.js';
 import { NODE_RUNTIME_MIN } from '../core/util/node-runtime.js';
 import { localPhmVersion } from '../core/drive/nodes/phm-version.js';
 import { NODE_PROVIDERS, PROVIDER_LOGIN_COMMANDS, binaryCandidates, executableFile, installedAgentClis, type NodeProvider, type ProviderBinaryDeps } from '../core/drive/nodes/provider-binary.js';
@@ -23,10 +23,10 @@ deployed yet, so the surface is a plan, not a service:
                 machine's Node.js runtime verdict, this build's phm version
                 and its drift against the checkout, local-registry nodes,
                 installed agent CLIs, git presence and author-identity
-                verdict, gh sign-in verdict,
-                provider (codex/claude) sign-in verdicts, whether the
-                working directory sits inside a phantom checkout and that
-                checkout's dependency state (exit 0).
+                verdict, gh sign-in verdict, the signed-in account's fork
+                verdict, provider (codex/claude) sign-in verdicts, whether
+                the working directory sits inside a phantom checkout and
+                that checkout's dependency state (exit 0).
   leave         Reports left:false: there is no contributor session to revoke (exit 0).
 
 What works today instead: code via fork pull request (docs/CONTRIBUTE-WITH-AN-AGENT.md),
@@ -124,6 +124,15 @@ export interface ContributorDeps {
    *  probe that cannot run degrading to 'unknown'. Status-only: join and
    *  leave never spawn it. */
   ghAuth?: () => GhAuthVerdict;
+  /** Test seam for status's GitHub-fork read — whether the gh-signed-in
+   *  account already holds the fork of ashlrai/phantom the documented
+   *  `gh repo fork` step creates, the artifact `git remote add fork` and
+   *  `gh pr create` need. Runs only when ghAuth reports 'ok' — every other
+   *  gh verdict means gh cannot answer, so the field stays absent rather
+   *  than claiming a check that never ran. Default: probeGhFork over
+   *  cliBinaryDeps, with a probe that cannot run degrading to 'unknown'.
+   *  Status-only: join and leave never spawn it. */
+  fork?: () => ContributorForkVerdict | Promise<ContributorForkVerdict>;
   /** Test seam for status's provider sign-in read — the per-provider
    *  verdicts `phm node join` reports under providerSignIn, here covering
    *  every probed provider including 'ok' and 'absent'. Default:
@@ -361,6 +370,68 @@ function probeGitIdentity(deps: ProviderBinaryDeps): ContributorGitIdentityVerdi
   } catch { return 'unknown'; }
 }
 
+/** `gh api` call bound: the fork read makes two sequential calls, so each
+ *  gets the same 15 s budget the supply scan's gh transport uses — a slow
+ *  tracker read degrades to 'unknown', never a hang. */
+const GH_API_TIMEOUT_MS = 15_000;
+const GH_API_MAX_BUFFER = 1024 * 1024;
+
+/** status's GitHub-fork probe: every other status verdict can pass on a
+ *  machine whose gh-signed-in account never ran `gh repo fork
+ *  ashlrai/phantom --clone=false` — the step that creates the fork
+ *  `git remote add fork`, `git push fork` and `gh pr create` all need — so
+ *  the pull-request path's last precondition gets its own read. Two
+ *  `gh api` calls answer it: `user` resolves the signed-in login (which
+ *  never leaves the probe — only the verdict is reported, so no handle
+ *  reaches the output), then `repos/<login>/phantom` proves whether the
+ *  account visibly holds a usable fork through contributorForkRepo. A
+ *  missing repo — gh's `HTTP 404`, on stderr or in the API's `"status"`
+ *  body — reads 'absent': no fork by the documented name is visible to
+ *  this sign-in (a private fork a narrower token cannot see lands here
+ *  too, and the flow needs repo scope regardless). Every other failure —
+ *  no gh binary resolved on PATH or at the checked install paths, a
+ *  refused or unparseable api read — stays 'unknown', never a verdict
+ *  either way. Status-only: join and leave never spawn it, and the caller
+ *  runs it only when ghAuth reports 'ok'. Exported for the suite's fake-run
+ *  checks. */
+export function probeGhFork(run: typeof spawnSync = spawnSync, deps: ProviderBinaryDeps = {}): ContributorForkVerdict {
+  try {
+    const executable = deps.executable ?? executableFile;
+    let bin = 'gh';
+    // One binary resolution serves both calls: an ENOENT — PATH found no gh
+    // — falls back to the allowlisted install paths once, the same order
+    // probeGitIdentity gives git, so a PATH-stripped agent session still
+    // gets a verdict.
+    const api = (endpoint: string): { status: number | null; stdout: string; stderr: string } | null => {
+      for (;;) {
+        const r = run(bin, ['api', endpoint],
+          { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: GH_API_TIMEOUT_MS, maxBuffer: GH_API_MAX_BUFFER });
+        if (r.error === undefined) {
+          return { status: r.status, stdout: String(r.stdout ?? ''), stderr: String(r.stderr ?? '') };
+        }
+        if ((r.error as NodeJS.ErrnoException).code !== 'ENOENT' || bin !== 'gh') return null;
+        const resolved = binaryCandidates('gh', deps).find(executable);
+        if (resolved === undefined) return null;
+        bin = resolved;
+      }
+    };
+    const user = api('user');
+    if (user === null || user.status !== 0) return 'unknown';
+    let login: unknown;
+    try { login = (JSON.parse(user.stdout) as Record<string, unknown>)['login']; }
+    catch { return 'unknown'; }
+    if (typeof login !== 'string' || login.length === 0) return 'unknown';
+    const repo = api(`repos/${encodeURIComponent(login)}/phantom`);
+    if (repo === null) return 'unknown';
+    if (repo.status !== 0) {
+      return /HTTP 404\b/i.test(repo.stderr) || /"status"\s*:\s*"404"/.test(repo.stdout) ? 'absent' : 'unknown';
+    }
+    let doc: unknown;
+    try { doc = JSON.parse(repo.stdout); } catch { return 'unknown'; }
+    return contributorForkRepo(doc);
+  } catch { return 'unknown'; }
+}
+
 /** status's runtime clause: the Node.js floor is the one prerequisite no
  *  spawn probe can miss — `npm ci` warns below it, the test suites assume
  *  it and `phm node join` refuses under it — so an all-green status on an
@@ -478,6 +549,26 @@ function ghAuthLine(ghAuth: GhAuthVerdict): string {
   if (ghAuth === 'missing') return ' GitHub CLI (gh) is installed but not signed in — run `gh auth login` once on this machine to unlock `gh pr create` and the supply scan\'s authenticated reads.';
   if (ghAuth === 'absent') return ' GitHub CLI (gh) is not installed on this machine — install it, then run `gh auth login` once; the fork pull-request path and the supply scan\'s authenticated fallback need it.';
   return ' GitHub CLI (gh) could not be checked — install it if it is missing and run `gh auth login`; the fork pull-request path and the supply scan\'s authenticated fallback need it.';
+}
+
+/** status's fork clause: `gh repo fork ashlrai/phantom --clone=false` is the
+ *  documented step that creates the fork `git remote add fork`, `git push
+ *  fork` and `gh pr create` all need — and every other probe (git,
+ *  git-identity, gh sign-in, provider sign-ins, runtime, checkout, deps)
+ *  can pass on an account that never ran it, so the pull-request path's
+ *  last precondition gets its own verdict. It rides only a working gh
+ *  sign-in: ghAuth 'ok' is what lets `gh api` answer, so the field — and
+ *  this clause — stays absent on every other gh verdict rather than
+ *  claiming a check that never ran. 'present' names the remaining
+ *  `git remote add fork` step; 'absent' names the fork command outright
+ *  (with the private-fork scope caveat, since a 404 cannot tell "no fork"
+ *  from "fork exists but this token cannot see it"); 'unknown' is a check
+ *  that could not complete, never a verdict either way. */
+function forkLine(fork: ContributorForkVerdict | undefined): string {
+  if (fork === undefined) return '';
+  if (fork === 'present') return ' A fork of ashlrai/phantom exists under the signed-in GitHub account — the `git remote add fork` step can point at it.';
+  if (fork === 'absent') return ' No fork of ashlrai/phantom is visible to this gh sign-in — run `gh repo fork ashlrai/phantom --clone=false` before adding the `fork` remote (if a private fork already exists, check the token\'s repo scope).';
+  return ' This machine\'s GitHub fork state could not be checked — if `git push fork` or `gh pr create` fails, run `gh repo fork ashlrai/phantom --clone=false` first.';
 }
 
 /** status's provider clause: the codex/claude sign-in verdicts a bare
@@ -623,6 +714,20 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
   const ghAuth = v === 'status'
     ? (deps.ghAuth ?? (() => { try { return probeGhAuth(); } catch { return 'unknown' as GhAuthVerdict; } }))()
     : undefined;
+  // status alone also pays the fork read, gated on the gh verdict it just
+  // reported: `gh repo fork ashlrai/phantom --clone=false` is the documented
+  // step that creates the fork `git remote add fork`, `git push fork` and
+  // `gh pr create` need, and every other probe can pass on an account that
+  // never ran it — so the pull-request path's last precondition gets its
+  // own verdict. Only 'ok' lets `gh api` answer: any other gh verdict
+  // means gh cannot answer the question, so the field stays absent rather
+  // than claiming a check that never ran — the same absent-on-absent-checkout
+  // rule `deps` follows. A probe that cannot run degrades to 'unknown',
+  // never a crash: status reports, it does not gate. join and leave never
+  // spawn it.
+  const fork = v === 'status' && ghAuth === 'ok'
+    ? await (deps.fork ?? (() => probeGhFork(spawnSync, deps.cliBinaryDeps ?? {})))()
+    : undefined;
   // status alone also pays the provider sign-in probe a bare join runs to
   // auto-advertise codex/claude lanes: a contributor previews which provider
   // lanes this machine could serve — and which need a login first — before
@@ -676,11 +781,12 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
     ...(git === undefined ? {} : { git }),
     ...(gitIdentity === undefined ? {} : { gitIdentity }),
     ...(ghAuth === undefined ? {} : { ghAuth }),
+    ...(fork === undefined ? {} : { ghFork: fork }),
     ...(providerSignIn === undefined ? {} : { providerSignIn }),
     ...(runtime === undefined ? {} : { runtime }),
     ...(phm === undefined ? {} : { phm }),
     ...(checkout === undefined ? {} : { checkout }) }));
-  else if (v === 'status') console.log(`No contributor enrollment: the public broker is not deployed (enrolled:false).${runtimeLine(runtime)}${phmLine(phm)}${localNodesLine(localNodes ?? null)}${installedClisLine(installedClis)}${gitLine(git ?? 'unknown')}${gitIdentityLine(gitIdentity ?? 'unknown')}${ghAuthLine(ghAuth ?? 'unknown')}${providerSignInLine(providerSignIn)}${checkoutLine(checkout)} ${JOIN_FIX}`);
+  else if (v === 'status') console.log(`No contributor enrollment: the public broker is not deployed (enrolled:false).${runtimeLine(runtime)}${phmLine(phm)}${localNodesLine(localNodes ?? null)}${installedClisLine(installedClis)}${gitLine(git ?? 'unknown')}${gitIdentityLine(gitIdentity ?? 'unknown')}${ghAuthLine(ghAuth ?? 'unknown')}${forkLine(fork)}${providerSignInLine(providerSignIn)}${checkoutLine(checkout)} ${JOIN_FIX}`);
   else console.log(`Nothing to revoke: no contributor session exists and the public broker is not deployed. ${JOIN_FIX}`);
   return 0;
 }
