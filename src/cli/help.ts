@@ -943,6 +943,9 @@ export function agentDocsText(): string {
   lines.push('Agent bus claim tool: ashlr_agent_bus_claim — the `phm agents bus` claim');
   lines.push('verbs (next, message, claim, work-claim, work-claim-next) over MCP;');
   lines.push('append-class and KILL-gated like every bus write.');
+  lines.push('Agent bus work digest: ashlr_agent_bus_work — the `phm agents bus work mine`');
+  lines.push('per-agent pending-work read over MCP; read-only, seats:false opts out of');
+  lines.push('the seat plan like --no-seats.');
   lines.push('Wiki tools (commit-pinned repo knowledge, read-only): phm_wiki_map reads a');
   lines.push('source map for one enrolled repo, phm_wiki_ecosystem reads relationships across');
   lines.push('the signed repository scope, and phm_wiki_brain reads system-map evidence and');

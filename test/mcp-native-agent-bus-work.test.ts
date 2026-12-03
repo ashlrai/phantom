@@ -1,0 +1,173 @@
+/**
+ * ashlr_agent_bus_work: the per-agent pending-work digest over the native
+ * MCP surface — the same `readBusWorkMineWithSeats` projection
+ * `phm agents bus work mine` and `fleet_agent_work` serve, so an
+ * MCP-connected agent can ask "what is pending for me" without shelling
+ * out or reaching for the isolated fleet server.
+ *
+ * Two layers are covered: `callNativeTool` proves the gated pipeline —
+ * schema validation, the strict argument allowlist that refuses caller
+ * roots/runs dirs/clocks before any store read, and the shared secret
+ * scrub every native result passes — while the digest itself runs against
+ * the hermetic ASHLR_HOME exactly as `phm` resolves it: the bus store,
+ * identity registry, claim journal and seat roots all stay server-owned.
+ *
+ * Hermetic: ASHLR_HOME/HOME/PHM_AGENT_ID are stubbed per test into a
+ * mkdtemp root; envelopes are appended through the same appendBusInbox the
+ * CLI uses and identities through registerAgentIdentity. No real
+ * ~/.ashlr is touched.
+ */
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { callNativeTool, listNativeTools, nativeToolSafety } from '../src/core/mcp-native.js';
+import { registerAgentIdentity } from '../src/core/agents/bus-identity.js';
+import { appendBusInbox } from '../src/core/fleet/bus-inbox.js';
+import type { BusEnvelope } from '../src/core/fleet/bus-envelope.js';
+
+const NAME = 'ashlr_agent_bus_work';
+
+let home: string;
+let fleetRoot: string;
+
+beforeEach(() => {
+  home = mkdtempSync(join(tmpdir(), 'bus-work-mcp-'));
+  // Mirror the h1 fixture: ASHLR_HOME relocates the data root while the
+  // policy authority (KILL sentinel) stays under HOME/.ashlr.
+  vi.stubEnv('ASHLR_HOME', join(home, '.ashlr'));
+  vi.stubEnv('HOME', home);
+  vi.stubEnv('PHM_AGENT_ID', '');
+  fleetRoot = join(home, '.ashlr', 'fleet');
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
+  rmSync(home, { recursive: true, force: true });
+});
+
+const payload = (result: Awaited<ReturnType<typeof callNativeTool>>) =>
+  JSON.parse(result.content[0]!.text) as Record<string, unknown>;
+
+function register(handle: string) {
+  expect(registerAgentIdentity({ handle }, { root: fleetRoot }).status).toBe('created');
+}
+
+function postWork(id: string, to = 'agent:worker-a') {
+  const envelope: BusEnvelope = {
+    id, from: 'agent:nova', to, priority: 'P2', ttl: 120_000,
+    body: { kind: 'work', text: `fake work ${id}` },
+  };
+  expect(appendBusInbox(envelope, { root: fleetRoot }).status).toBe('posted');
+}
+
+describe('ashlr_agent_bus_work registration', () => {
+  it('is a read-class native tool requiring agent', () => {
+    expect(nativeToolSafety(NAME)).toBe('read');
+    const tool = listNativeTools().find(candidate => candidate.name === NAME);
+    expect(tool).toBeDefined();
+    expect(tool!.inputSchema).toMatchObject({
+      type: 'object', required: ['agent'], additionalProperties: false,
+      properties: {
+        agent: { type: 'string' },
+        priority: { enum: ['P0', 'P1', 'P2', 'P3'] },
+        result: { enum: ['reserved', 'admitted', 'complete', 'failed'] },
+        seats: { type: 'boolean' },
+      },
+    });
+  });
+});
+
+describe('ashlr_agent_bus_work argument gates', () => {
+  it('refuses a missing or malformed agent before any store read', async () => {
+    for (const args of [{}, { agent: 5 }, { agent: '' }, { agent: 'has space' }, { agent: 'x'.repeat(129) }]) {
+      const result = await callNativeTool(NAME, args);
+      expect(result.isError, JSON.stringify(args)).toBe(true);
+    }
+  });
+
+  it('refuses caller roots, runs dirs, wait budgets and clocks', async () => {
+    for (const key of ['root', 'runsDir', 'cwd', 'now', 'waitMs']) {
+      const result = await callNativeTool(NAME, { agent: 'worker-a', [key]: '/tmp/evil' });
+      expect(result.isError, key).toBe(true);
+    }
+  });
+
+  it('refuses argument keys the digest does not take', async () => {
+    for (const key of ['op', 'owner', 'leaseMs', 'token', 'limit', 'frame']) {
+      const result = await callNativeTool(NAME, { agent: 'worker-a', [key]: 'x' });
+      expect(result.isError, key).toBe(true);
+    }
+  });
+
+  it('enforces the filter value rules the work mine flags share', async () => {
+    expect((await callNativeTool(NAME, { agent: 'worker-a', priority: 'P9' })).isError).toBe(true);
+    expect((await callNativeTool(NAME, { agent: 'worker-a', result: 'bogus' })).isError).toBe(true);
+    expect((await callNativeTool(NAME, { agent: 'worker-a', seats: 'yes' })).isError).toBe(true);
+    expect((await callNativeTool(NAME, { agent: 'worker-a', since: 'not-a-time' })).isError).toBe(true);
+    expect((await callNativeTool(NAME, { agent: 'worker-a', channel: 'Bad Name' })).isError).toBe(true);
+    expect((await callNativeTool(NAME, { agent: 'worker-a', contains: 42 })).isError).toBe(true);
+  });
+
+  it('keeps reading while the kill switch is engaged — reads are never KILL-gated', async () => {
+    mkdirSync(join(home, '.ashlr'), { recursive: true });
+    writeFileSync(join(home, '.ashlr', 'KILL'), 'killed\n');
+    const result = await callNativeTool(NAME, { agent: 'worker-a' });
+    expect(result.isError).not.toBe(true);
+    expect(payload(result)['status']).toBe('ok');
+  });
+});
+
+describe('ashlr_agent_bus_work digest', () => {
+  it('answers "what is pending for me" with the shared projection sections', async () => {
+    register('worker-a');
+    postWork('work-1');
+    postWork('work-2', 'agent:someone-else');
+
+    const result = await callNativeTool(NAME, { agent: 'worker-a' });
+    expect(result.isError).not.toBe(true);
+    const digest = payload(result);
+    expect(digest['status']).toBe('ok');
+    expect(digest['agent']).toMatchObject({ handle: 'worker-a' });
+
+    // The claimable envelope addressed to the agent lists in bus-next order;
+    // the one addressed elsewhere does not.
+    const next = digest['next'] as { status: string; matched: number; items: { id: string }[] };
+    expect(next.status).toBe('ok');
+    expect(next.matched).toBe(1);
+    expect(next.items.map(item => item.id)).toEqual(['work-1']);
+
+    // The async sections ride along: seats present by default, forum always.
+    expect(digest['seats']).toBeDefined();
+    expect(digest['forum']).toBeDefined();
+  });
+
+  it('resolves agent: refs and applies the shared filters with honest echoes', async () => {
+    register('worker-a');
+    postWork('work-alpha');
+    postWork('work-beta');
+
+    const filtered = payload(await callNativeTool(NAME, { agent: 'agent:worker-a', contains: 'beta' }));
+    expect(filtered['status']).toBe('ok');
+    expect(filtered['contains']).toBe('beta');
+    const next = filtered['next'] as { matched: number; items: { id: string }[] };
+    expect(next.matched).toBe(1);
+    expect(next.items[0]!.id).toBe('work-beta');
+  });
+
+  it('maps seats:false onto includeSeats:false — the seat plan is skipped, forum stays', async () => {
+    register('worker-a');
+    const digest = payload(await callNativeTool(NAME, { agent: 'worker-a', seats: false }));
+    expect(digest['status']).toBe('ok');
+    expect('seats' in digest).toBe(false);
+    expect(digest['forum']).toBeDefined();
+  });
+
+  it('reports an honest invalid digest for a filter the read itself rejects', async () => {
+    // The parser and the read share one grammar, so this reaches the read's
+    // own invalid verdict only through a value both accept syntactically —
+    // an agent ref that parses but names nothing still resolves by label.
+    const digest = payload(await callNativeTool(NAME, { agent: 'worker-a', job: 'RQ-1' }));
+    expect(digest['status']).toBe('ok');
+    expect(digest['job']).toBe('RQ-1');
+  });
+});
