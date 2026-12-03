@@ -1991,8 +1991,15 @@ ask in prose — the mention scan re-derives `parseMentions` over the
 stored body rather than trusting the stored `mentions` field, which
 mixes in the structured targets the other scans already cover; a post
 the agent authored never lists, the same self-suppression the
-service's wake planner applies, and a post another scan already
-emits for the agent dedupes to the more specific kind) under the
+service's wake planner applies, a post another scan already
+emits for the agent dedupes to the more specific kind, and on an
+unfiltered read a mention whose `forum.mention` wake addressed to the
+agent is still live yields to the `inbox` section's mail row — the
+same wake-to-durable hand-off the unified inbox's forum source
+applies through `mentionWakes`, so one digest never lists the same
+ask twice — taking over again when the wake TTL lapses; under any
+filter the wake's inbox listing is unproven and the durable item
+stays) under the
 same bus-label join the seats section applies (prefix-stripped,
 case-folded `agentName` comparison, exact-label fallback when the
 ref resolves to no identity or the registry is unreadable) — merged

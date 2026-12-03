@@ -6,6 +6,7 @@ import { registerAgentIdentity } from '../src/core/agents/bus-identity.js';
 import { busWorkMineForumFromPosts, readBusWorkMineForum } from '../src/core/agents/bus-work-mine-forum.js';
 import { readBusWorkMineWithSeats } from '../src/core/agents/bus-work-mine-seats.js';
 import { readBusWorkMine, type BusWorkMineOptions } from '../src/core/agents/bus-work-mine.js';
+import { appendBusInbox } from '../src/core/fleet/bus-inbox.js';
 import { emptyState } from '../src/core/fleet/forum/store.js';
 import type { ForumPost, ForumState } from '../src/core/fleet/forum/types.js';
 
@@ -73,6 +74,18 @@ function writeForum(base: string, posts: ForumPost[], mutate?: (state: ForumStat
 }
 
 const denotesDevin = (id: string) => id === 'devin';
+
+/** Post the same `forum.mention` wake envelope the forum service's
+ * `defaultDeliver` writes, into the digest's bus store. */
+function postMentionWake(options: BusWorkMineOptions, postId: string, to: string,
+  over: { ttl?: number; at?: number } = {}): void {
+  const receipt = appendBusInbox({
+    id: `fw-${postId}-${to}`.slice(0, 128),
+    from: 'forum', to, priority: 'P2', ttl: over.ttl ?? 600_000,
+    body: { type: 'forum.mention', channelId: 'goals', threadId: 'th-1', postId, excerpt: '@atlas ping' },
+  }, { root: options.root, now: () => over.at ?? (options.now ?? Date.now)() });
+  expect(receipt.status).toBe('posted');
+}
 
 describe('busWorkMineForumFromPosts', () => {
   it('lists the agent-owned open and overdue commitments and its open proposals', () => {
@@ -326,6 +339,108 @@ describe('readBusWorkMineForum', () => {
     expect(result.matched).toBe(0);
     expect(result.items).toEqual([]);
     expect(result.skipped).toBe(2);
+  });
+});
+
+describe('forum mention live-wake hand-off', () => {
+  it('yields a mention to its live wake in the inbox, and takes over when the wake lapses', async () => {
+    const options = setup();
+    register(options, 'atlas');
+    const root = writeForum(scratch('bus-work-mine-forum-wake-'), [
+      post({ id: 'p-men', authorId: 'devin', threadId: 'th-1', body: '@atlas can you check?', payload: { kind: 'note' } }),
+    ]);
+    const withForum = { ...options, forum: { root } };
+    postMentionWake(withForum, 'p-men', 'atlas');
+
+    // While the wake is live the durable mention item yields — the digest's
+    // inbox section carries the same ask as mail instead.
+    const live = await readBusWorkMineForum('atlas', withForum);
+    expect(live.status).toBe('ok');
+    if (live.status !== 'ok') throw new Error('unreachable');
+    expect(live.matched).toBe(0);
+    expect(live.items).toEqual([]);
+
+    const digest = await readBusWorkMineWithSeats('atlas', { ...withForum, includeSeats: false });
+    expect(digest.status).toBe('ok');
+    if (digest.status !== 'ok') throw new Error('unreachable');
+    expect(digest.forum?.status === 'ok' && digest.forum.matched).toBe(0);
+    expect(digest.inbox.status).toBe('ok');
+    if (digest.inbox.status !== 'ok') throw new Error('unreachable');
+    expect(digest.inbox.messages.some(message => message.from === 'forum' && message.summary.includes('forum.mention'))).toBe(true);
+
+    // Once the wake TTL lapses the durable item is the ask's only
+    // representation again — unknown stays pending, never lost.
+    options.clock.now += 700_000;
+    const lapsed = await readBusWorkMineForum('atlas', withForum);
+    expect(lapsed.status).toBe('ok');
+    if (lapsed.status !== 'ok') throw new Error('unreachable');
+    expect(lapsed.items.map(item => item.postId)).toEqual(['p-men']);
+    expect(lapsed.items[0]?.kind).toBe('mention');
+  });
+
+  it('never suppresses on a wake addressed to another agent or another post', async () => {
+    const options = setup();
+    register(options, 'atlas', 'devin');
+    const root = writeForum(scratch('bus-work-mine-forum-wake2-'), [
+      post({ id: 'p-men', authorId: 'nova', threadId: 'th-1', body: '@atlas ping', payload: { kind: 'note' } }),
+    ]);
+    const withForum = { ...options, forum: { root } };
+    // A live wake for the same post but addressed to devin is devin's mail,
+    // never atlas's — atlas's durable mention stays.
+    postMentionWake(withForum, 'p-men', 'devin');
+    // A wake addressed to atlas but citing a different post suppresses
+    // nothing here either.
+    postMentionWake(withForum, 'p-other', 'atlas');
+    const result = await readBusWorkMineForum('atlas', withForum);
+    expect(result.status).toBe('ok');
+    if (result.status !== 'ok') throw new Error('unreachable');
+    expect(result.items.map(item => item.postId)).toEqual(['p-men']);
+    expect(result.items[0]?.kind).toBe('mention');
+  });
+
+  it('keeps the durable item under any filter and for non-mention kinds', async () => {
+    const options = setup();
+    register(options, 'atlas');
+    const root = writeForum(scratch('bus-work-mine-forum-wake3-'), [
+      post({ id: 'p-men', authorId: 'devin', threadId: 'th-1', body: '@atlas check the OVERLAP fix', payload: { kind: 'note' } }),
+      reviewRequest({ reviewer: 'atlas', subject: 'review the plan' }, { id: 'p-rr', authorId: 'devin', threadId: 'th-2' }),
+    ]);
+    const withForum = { ...options, forum: { root } };
+    postMentionWake(withForum, 'p-men', 'atlas');
+    postMentionWake(withForum, 'p-rr', 'atlas');
+
+    // A filtered read cannot prove the wake survives the inbox page's own
+    // filters, so the durable items stay whole — mention and
+    // review-request alike (the unified inbox never suppresses the
+    // structured kinds either).
+    const filtered = await readBusWorkMineForum('atlas', { ...withForum, contains: 'overlap' });
+    expect(filtered.status === 'ok' && filtered.items.map(item => item.postId)).toEqual(['p-men']);
+
+    const unfiltered = await readBusWorkMineForum('atlas', withForum);
+    expect(unfiltered.status).toBe('ok');
+    if (unfiltered.status !== 'ok') throw new Error('unreachable');
+    // The mention yields to its live wake; the review-request — the
+    // structured ask — keeps listing like the unified inbox's
+    // forum-review-request item does beside its bus-mention wake.
+    expect(unfiltered.items.map(item => item.postId)).toEqual(['p-rr']);
+    expect(unfiltered.items[0]?.kind).toBe('review-request');
+  });
+
+  it('never suppresses for an agent the wake cannot resolve to', async () => {
+    const options = setup();
+    // No registration: the ref is a literal forum id only — the inbox
+    // section reports unknown-agent, so no wake can be proven to land
+    // there and the durable mention stays.
+    const root = writeForum(scratch('bus-work-mine-forum-wake4-'), [
+      post({ id: 'p-men', authorId: 'devin', threadId: 'th-1', body: '@atlas ping', payload: { kind: 'note' } }),
+    ]);
+    const withForum = { ...options, forum: { root } };
+    postMentionWake(withForum, 'p-men', 'atlas');
+    const result = await readBusWorkMineForum('atlas', withForum);
+    expect(result.status).toBe('ok');
+    if (result.status !== 'ok') throw new Error('unreachable');
+    expect(result.items.map(item => item.postId)).toEqual(['p-men']);
+    expect(result.items[0]?.kind).toBe('mention');
   });
 });
 
