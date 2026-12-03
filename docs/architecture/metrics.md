@@ -61,8 +61,18 @@ on the default branch, plus a `pr.reverted` row when revert evidence (the
 ledger's own receipts or the standing revert set) proves the merge did not
 hold. Attribution comes from the recorded lane/model and stays `unknown`
 when the ledger's evidence conflicts; fields the ledger never recorded
-stay absent. `pr.opened`, `pr.rated` and the session/usage/tool kinds
-remain manual or producer-less until their own ingest lands.
+stay absent. A sibling `session-telemetry-sync` off-tick job on the same
+cadence folds the same tail into the run-lifecycle kinds: each recorded
+`launch` event becomes a `session.started` row and each `finish` event a
+`session.ended` row carrying the finish's own outcome verdict
+(success/failure/abandoned) and wall time (`wall_s`, else the
+launch-to-finish stamp delta), plus a `usage` row only when the finish
+recorded the honest input/output token split — Codex's total-only
+reading emits none rather than fabricate one. First-write-wins dedup on
+`(kind, sessionId, ts)` keeps every append idempotent, and the same
+fail-closed unreadable-journal rule applies. `pr.opened`, `pr.rated` and
+the `tool.called` kind remain manual or producer-less until their own
+ingest lands.
 
 ## 3. PR scoring (lightweight, non-constraining)
 
@@ -118,7 +128,9 @@ proposals withhold agent identities and measurements from public PR text.
 ## 7. Roadmap
 
 * Phase 2: auto-ingest from Phantom runs and `gh` (merged PRs and reverts
-  from the jobs ledger ship today via `pr-telemetry-sync`; `pr.opened`,
-  session/usage/tool kinds, CI first-pass detail and `gh` coverage remain),
+  from the jobs ledger ship today via `pr-telemetry-sync`, and session
+  lifecycle plus the honest token split via `session-telemetry-sync`;
+  `pr.opened`, `tool.called`, CI first-pass detail and `gh` coverage
+  remain),
   LLM-judge rubric job, DuckDB projection, Verse dashboard, team sharing.
 * Phase 3: LP allocator wired into dispatch; per-process A/B experiments.
