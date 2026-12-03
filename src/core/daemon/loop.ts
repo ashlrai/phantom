@@ -220,6 +220,7 @@ import {
   TICK_PHASE_REFLECTION_MS,
   TICK_PHASE_CI_RERUN_MS,
   TICK_PHASE_REWARD_SYNC_MS,
+  TICK_PHASE_PR_TELEMETRY_SYNC_MS,
   TICK_PHASE_SKILL_NUDGE_MS,
   TICK_PHASE_EMPTY_TAG_SYNC_MS,
   TICK_PHASE_VISIT_SYNC_MS,
@@ -4861,6 +4862,16 @@ export async function tick(
         const { syncRewardSignalsFromJobsLedger } = await import('../metrics/reward-feed.js');
         await syncRewardSignalsFromJobsLedger({ signal, revertedPrKeys: revertedKeys() });
       }, { deadlineMs: TICK_PHASE_REWARD_SYNC_MS, parentSignal: opts.signal, log: phaseLog });
+      // Telemetry PR-lifecycle producer: fold the same jobs-ledger tail into
+      // pr.merged/pr.reverted rows in metrics/events.jsonl — the channel the
+      // scoring, quality and capture feeds read but nothing wrote. The same
+      // standing revert set marks merges that did not hold; first-write-wins
+      // dedup keeps the append idempotent. Best-effort;
+      // launchOffTickJob keeps it single-flight.
+      launchOffTickJob('pr-telemetry-sync', async signal => {
+        const { syncPrLifecycleTelemetry } = await import('../metrics/pr-lifecycle.js');
+        await syncPrLifecycleTelemetry({ signal, revertedPrKeys: revertedKeys() });
+      }, { deadlineMs: TICK_PHASE_PR_TELEMETRY_SYNC_MS, parentSignal: opts.signal, log: phaseLog });
       // Shadow skill learning: fold the same jobs-ledger tail into candidate
       // recovery skill cards, with the standing revert set so a merge that
       // did not hold never seeds a "recovery" draft. Best-effort and

@@ -1,0 +1,194 @@
+/** Inert fixtures only. No provider calls, credentials or real fleet state. */
+import { mkdtempSync, realpathSync, rmSync, mkdirSync, chmodSync, writeFileSync, existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import {
+  foldJobsLedgerPrLifecycle, syncPrLifecycleTelemetry,
+} from '../src/core/metrics/pr-lifecycle.js';
+import { metricsFile, readTelemetry } from '../src/core/metrics/telemetry.js';
+
+const NOW_MS = Date.parse('2026-10-28T20:00:00.000Z');
+const NOW = () => new Date(NOW_MS);
+const MERGED_AT = '2026-10-28T15:30:00.000Z';
+const PR_URL = 'https://github.com/ashlrai/phantom/pull/42';
+
+const line = (row: Record<string, unknown>): string => JSON.stringify(row);
+const claim = (job: string, lane = 'devin', ts = '2026-10-28T09:00:00-0400') =>
+  line({ event: 'claim', job, repo: 'ashlrai/phantom', lane, tier: 'mid', ts });
+const launch = (job: string, lane = 'devin', model = 'swe-2', ts = '2026-10-28T10:00:00-0400') =>
+  line({ event: 'launch', job, repo: 'ashlrai/phantom', lane, model, tier: 'work', ts });
+const merged = (job: string, url = PR_URL, at = MERGED_AT, ts = '2026-10-28T15:31:00.000Z', extra: Record<string, unknown> = {}) =>
+  line({ event: 'outcome', job, state: 'MERGED', url, mergedAt: at, ts, ...extra });
+const closed = (job: string, url = PR_URL, ts = '2026-10-28T16:00:00.000Z') =>
+  line({ event: 'outcome', job, state: 'CLOSED', url, closedAt: ts, ts });
+const reverted = (job: string, url = PR_URL, at = '2026-10-28T18:00:00.000Z') =>
+  line({ event: 'outcome', job, state: 'REVERTED', url, revertedAt: at, ts: at });
+const diffStats = (job: string) =>
+  line({ event: 'finish', job, lane: 'devin', diff_files: 7, wall_s: 60, exit_code: 0, ts: '2026-10-28T12:00:00-0400' });
+
+let directory: string;
+let home: string;
+let saved: { HOME?: string; ASHLR_HOME?: string; ASHLR_RUNS_DIR?: string };
+
+beforeEach(() => {
+  saved = { HOME: process.env.HOME, ASHLR_HOME: process.env.ASHLR_HOME, ASHLR_RUNS_DIR: process.env.ASHLR_RUNS_DIR };
+  delete process.env.ASHLR_HOME;
+  delete process.env.ASHLR_RUNS_DIR;
+  directory = realpathSync(mkdtempSync(join(tmpdir(), 'pr-lifecycle-')));
+  chmodSync(directory, 0o700);
+  home = join(directory, 'home');
+  mkdirSync(join(home, '.ashlr', 'metrics'), { recursive: true });
+  chmodSync(home, 0o700);
+  process.env.HOME = home;
+});
+afterEach(() => {
+  for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+  rmSync(directory, { recursive: true, force: true });
+});
+
+const journalRows = () => readTelemetry();
+
+describe('foldJobsLedgerPrLifecycle', () => {
+  it('emits a pr.merged candidate from claim plus MERGED outcome', () => {
+    const text = [claim('RQ-A'), launch('RQ-A'), diffStats('RQ-A'), merged('RQ-A')].join('\n');
+    const { candidates, folded, ambiguous } = foldJobsLedgerPrLifecycle(text, NOW_MS);
+    expect(folded).toBe(1);
+    expect(ambiguous).toBe(0);
+    expect(candidates).toEqual([{
+      kind: 'pr.merged', sessionId: 'RQ-A', agent: 'devin', model: 'swe-2',
+      ts: MERGED_AT,
+      pr: { repo: 'ashlrai/phantom', number: 42, files: 7, deployedToProduction: true },
+    }]);
+  });
+
+  it('reports unknown agent when lane evidence conflicts', () => {
+    const text = [
+      claim('RQ-A', 'devin'),
+      line({ event: 'launch', job: 'RQ-A', repo: 'ashlrai/phantom', lane: 'codex-cmp', ts: '2026-10-28T10:00:00-0400' }),
+      merged('RQ-A'),
+    ].join('\n');
+    const { candidates } = foldJobsLedgerPrLifecycle(text, NOW_MS);
+    expect(candidates[0]).toMatchObject({ agent: 'unknown' });
+    expect(candidates[0]).not.toHaveProperty('model');
+  });
+
+  it('uses the single observed lane as the agent and omits model when absent', () => {
+    const text = [line({ event: 'claim', job: 'RQ-A', lane: 'claude', ts: '2026-10-28T09:00:00-0400' }), merged('RQ-A')].join('\n');
+    const { candidates } = foldJobsLedgerPrLifecycle(text, NOW_MS);
+    expect(candidates[0]).toMatchObject({ agent: 'claude' });
+    expect(candidates[0]).not.toHaveProperty('model');
+  });
+
+  it('withholds merges whose PR claim is contested by a second job', () => {
+    const text = [
+      merged('RQ-A'), merged('RQ-B'),
+      line({ event: 'note', job: 'RQ-C', url: PR_URL, ts: '2026-10-28T12:00:00.000Z' }),
+    ].join('\n');
+    const { candidates, ambiguous } = foldJobsLedgerPrLifecycle(text, NOW_MS);
+    expect(candidates).toEqual([]);
+    expect(ambiguous).toBe(2);
+  });
+
+  it('ignores closed-unmerged, open and batch/node-pool rows', () => {
+    const text = [
+      claim('RQ-A'), closed('RQ-A'),
+      claim('RQ-BATCH-1'), merged('RQ-BATCH-1'),
+      line({ schema: 'phm-node-runner.v1', job: 'node-1', url: 'https://github.com/ashlrai/phantom/pull/43', state: 'MERGED', mergedAt: MERGED_AT, ts: '2026-10-28T15:31:00.000Z' }),
+      merged('RQ-C', 'https://github.com/ashlrai/phantom/pull/44', MERGED_AT, '2026-10-28T15:31:00.000Z'),
+    ].join('\n');
+    const { candidates } = foldJobsLedgerPrLifecycle(text, NOW_MS);
+    // Only RQ-C merged; the batch session and node-pool row never claim.
+    expect(candidates.map((c) => c.sessionId)).toEqual(['RQ-C']);
+    expect(candidates[0]!.pr.number).toBe(44);
+  });
+
+  it('emits pr.reverted with the recorded stamp when a ledger revert follows the merge', () => {
+    const text = [claim('RQ-A'), merged('RQ-A'), reverted('RQ-A')].join('\n');
+    const { candidates } = foldJobsLedgerPrLifecycle(text, NOW_MS);
+    expect(candidates.map((c) => c.kind)).toEqual(['pr.merged', 'pr.reverted']);
+    expect(candidates[1]).toMatchObject({
+      kind: 'pr.reverted', sessionId: 'RQ-A', ts: '2026-10-28T18:00:00.000Z',
+      pr: { repo: 'ashlrai/phantom', number: 42 },
+    });
+    expect(candidates[1]!.pr).not.toHaveProperty('deployedToProduction');
+  });
+
+  it('emits pr.reverted at observation time when only the standing set proves the revert', () => {
+    const text = [claim('RQ-A'), merged('RQ-A')].join('\n');
+    const { candidates } = foldJobsLedgerPrLifecycle(text, NOW_MS, new Set(['ashlrai/phantom#42']));
+    expect(candidates.map((c) => c.kind)).toEqual(['pr.merged', 'pr.reverted']);
+    expect(candidates[1]!.ts).toBe(new Date(NOW_MS).toISOString());
+  });
+
+  it('keeps only pr.merged when a later merge supersedes the revert', () => {
+    const later = '2026-10-28T19:00:00.000Z';
+    const text = [
+      claim('RQ-A'), merged('RQ-A'), reverted('RQ-A'),
+      merged('RQ-A', PR_URL, later, '2026-10-28T19:01:00.000Z'),
+    ].join('\n');
+    const { candidates } = foldJobsLedgerPrLifecycle(text, NOW_MS);
+    expect(candidates.map((c) => c.kind)).toEqual(['pr.merged']);
+    expect(candidates[0]!.ts).toBe(later);
+  });
+
+  it('skips future-dated verdicts and malformed lines', () => {
+    const text = [
+      'not json',
+      claim('RQ-A'),
+      merged('RQ-A', PR_URL, '2026-10-29T00:00:00.000Z', '2026-10-29T00:01:00.000Z'),
+      merged('RQ-B', 'https://example.com/not-a-pr', MERGED_AT),
+    ].join('\n');
+    const { candidates, folded, ambiguous } = foldJobsLedgerPrLifecycle(text, NOW_MS);
+    // RQ-A's merge is future-dated and never accumulates; RQ-B's URL is not
+    // a github pull claim, so its merge resolves with zero PR keys.
+    expect(folded).toBe(1);
+    expect(ambiguous).toBe(1);
+    expect(candidates).toEqual([]);
+  });
+});
+
+describe('syncPrLifecycleTelemetry', () => {
+  it('appends pr.merged rows to the telemetry journal and dedups on replay', async () => {
+    const text = [claim('RQ-A'), launch('RQ-A'), merged('RQ-A')].join('\n');
+    const first = await syncPrLifecycleTelemetry({ jobsText: text, now: NOW });
+    expect(first.state).toBe('read');
+    expect(first.recorded).toBe(1);
+    const rows = journalRows().filter((e) => e.kind === 'pr.merged');
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      sessionId: 'RQ-A', agent: 'devin', model: 'swe-2', ts: MERGED_AT,
+      pr: { repo: 'ashlrai/phantom', number: 42, deployedToProduction: true },
+    });
+
+    const second = await syncPrLifecycleTelemetry({ jobsText: text, now: NOW });
+    expect(second.recorded).toBe(0);
+    expect(second.skippedRecorded).toBe(1);
+    expect(journalRows().filter((e) => e.kind === 'pr.merged')).toHaveLength(1);
+  });
+
+  it('records a held merge and its revert as separate journal rows', async () => {
+    const text = [claim('RQ-A'), merged('RQ-A'), reverted('RQ-A')].join('\n');
+    const result = await syncPrLifecycleTelemetry({ jobsText: text, now: NOW });
+    expect(result.recorded).toBe(2);
+    const kinds = journalRows().map((e) => e.kind);
+    expect(kinds).toEqual(['pr.merged', 'pr.reverted']);
+  });
+
+  it('reports missing ledger state without writing', async () => {
+    const result = await syncPrLifecycleTelemetry({ runsDir: join(directory, 'empty-runs'), now: NOW });
+    expect(result.state).toBe('missing');
+    expect(result.recorded).toBe(0);
+    expect(existsSync(metricsFile())).toBe(false);
+  });
+
+  it('fails closed when the telemetry journal cannot be read for dedup', async () => {
+    const file = metricsFile();
+    mkdirSync(join(home, '.ashlr', 'metrics'), { recursive: true });
+    writeFileSync(file, 'x'.repeat(64 * 1024 * 1024 + 1));
+    const text = [claim('RQ-A'), merged('RQ-A')].join('\n');
+    const result = await syncPrLifecycleTelemetry({ jobsText: text, now: NOW });
+    expect(result.state).toBe('telemetry-unreadable');
+    expect(result.recorded).toBe(0);
+  });
+});
