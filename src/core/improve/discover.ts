@@ -4223,6 +4223,7 @@ import { spendBudgetBacklogItems } from './spend-budget-backlog.js';
 import { telemetryQualityBacklogItems } from './telemetry-quality-backlog.js';
 import { telemetryCaptureBacklogItems } from './telemetry-capture-backlog.js';
 import { toolCalledBacklogItems } from './tool-called-backlog.js';
+import { decisionBacklogItems } from './decision-backlog.js';
 import { mergedPerDayBacklogItems } from './merged-per-day-backlog.js';
 import { mergeBisectBacklogItems, MERGE_BISECT_TAIL_BYTES, redMasterBreakageKeys, RED_MASTER_JOURNAL_RELATIVE } from './merge-bisect-backlog.js';
 import { emptyReadyBacklogItems } from './empty-ready-backlog.js';
@@ -8650,6 +8651,28 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // inherits the items since the journal describes this install's
   // agents.
   await feed('toolCalledBacklogItems', () => toolCalledBacklogItems({ repo }));
+
+  // Decide-option telemetry (same $ASHLR_HOME/metrics/events.jsonl
+  // journal): the decision kind records one row per `decide({question,
+  // options})` call — the option picked or the contract's honest
+  // "unknown" verdict, the offered-option count, confidence, measured
+  // ms, attempts and the caller's `use` label as taskType — but the
+  // sibling telemetry folds read only pr.* quality evidence, per-kind
+  // capture coverage and per-tool failure recurrence, never what the
+  // decision rows say about per-use unknown recurrence
+  // (decisionBacklogItems below). A use cell emits when its in-window
+  // decisions reach ten, its "unknown" rows reach four, unknowns are at
+  // least half the calls and the rows span two distinct UTC days; the
+  // prompt splits the unknowns into no-model rows (the router never
+  // produced a reply) and model-answered declines, and quotes the
+  // retry and model tallies as recorded. Rows count only under
+  // recordEvent's own validInput contract via the sibling fold's shared
+  // parser, event ids dedupe as rollup() applies them, a truncated tail
+  // is stated as a lower bound, journal health and corruption stay the
+  // sibling quality feed's items, and only the fleet's own repository
+  // inherits the items since the journal describes this install's
+  // agents.
+  await feed('decisionBacklogItems', () => decisionBacklogItems({ repo }));
 
   // Merge-day measurement journal: `node scripts/merge-queue-loop.mjs
   // metrics` appends one fleet.merged-per-day.v1 row per repo per run to
