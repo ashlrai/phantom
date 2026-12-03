@@ -114,6 +114,7 @@ const ADDED_NATIVE_NAMES = [
   'ashlr_agent_bus_show',
   'ashlr_agent_bus_wakes',
   'ashlr_agent_bus_dead_letters',
+  'ashlr_agent_bus_conversations',
   'phantom_fleet_apps_history',
   'phantom_fleet_apps_follow',
   'phantom_fleet_apps_recovery_wait',
@@ -162,7 +163,7 @@ describe('native MCP tool inventory', () => {
     const tools = listNativeTools();
     const names = tools.map(tool => tool.name);
     const classified = classifyNativeNames(names);
-    expect(new Set([...OLD_NATIVE_NAMES, ...ADDED_NATIVE_NAMES]).size).toBe(115);
+    expect(new Set([...OLD_NATIVE_NAMES, ...ADDED_NATIVE_NAMES]).size).toBe(116);
     expect(new Set(names).size).toBe(names.length);
     expect(classified.old).toEqual([...OLD_NATIVE_NAMES]);
     expect(classified.added).toEqual([...ADDED_NATIVE_NAMES]);
@@ -274,6 +275,10 @@ describe('native MCP tool inventory', () => {
     const agentBusDeadLettersBytes = Buffer.byteLength(JSON.stringify(agentBusDeadLetters)) + 1;
     // ashlr_agent_bus_dead_letters measured 7,806 bytes with its comma; no headroom.
     expect(agentBusDeadLettersBytes).toBeLessThanOrEqual(7806);
+    const agentBusConversations = addedTools.find(tool => tool.name === 'ashlr_agent_bus_conversations')!;
+    const agentBusConversationsBytes = Buffer.byteLength(JSON.stringify(agentBusConversations)) + 1;
+    // ashlr_agent_bus_conversations measured 10,569 bytes with its comma; no headroom.
+    expect(agentBusConversationsBytes).toBeLessThanOrEqual(10569);
     const verbs = addedTools.find(tool => tool.name === 'phantom_fleet_verbs')!;
     const verbsBytes = Buffer.byteLength(JSON.stringify(verbs)) + 1;
     expect(verbsBytes).toBeLessThanOrEqual(228);
@@ -306,13 +311,13 @@ describe('native MCP tool inventory', () => {
     const ecosystem = addedTools.find(tool => tool.name === 'phm_wiki_ecosystem')!;
     const ecosystemBytes = Buffer.byteLength(JSON.stringify(ecosystem)) + 1;
     expect(ecosystemBytes).toBeLessThanOrEqual(192);
-    const addedBytes = addedTools.filter(tool => tool !== brain && tool !== wiki && tool !== ecosystem && tool !== verbs && tool !== doctor && tool !== roster && tool !== spend && tool !== needs && tool !== needsWait && tool !== accessRequest && tool !== watch && tool !== agentBusClaim && tool !== commsInbox && tool !== agentBusWork && tool !== agentBusWorkWrite && tool !== agentBusWorkFeed && tool !== agentBusInbox && tool !== agentBusShow && tool !== agentBusWakes && tool !== agentBusDeadLetters && !intentTools.includes(tool) && !visibility.includes(tool) && !leaderTools.includes(tool) && !desktop.includes(tool) && !observeTools.includes(tool) && !ownerComms.includes(tool) && !agentComms.includes(tool) && !forumTools.includes(tool)).reduce((sum, tool) => sum + Buffer.byteLength(JSON.stringify(tool)) + 1, 0);
+    const addedBytes = addedTools.filter(tool => tool !== brain && tool !== wiki && tool !== ecosystem && tool !== verbs && tool !== doctor && tool !== roster && tool !== spend && tool !== needs && tool !== needsWait && tool !== accessRequest && tool !== watch && tool !== agentBusClaim && tool !== commsInbox && tool !== agentBusWork && tool !== agentBusWorkWrite && tool !== agentBusWorkFeed && tool !== agentBusInbox && tool !== agentBusShow && tool !== agentBusWakes && tool !== agentBusDeadLetters && tool !== agentBusConversations && !intentTools.includes(tool) && !visibility.includes(tool) && !leaderTools.includes(tool) && !desktop.includes(tool) && !observeTools.includes(tool) && !ownerComms.includes(tool) && !agentComms.includes(tool) && !forumTools.includes(tool)).reduce((sum, tool) => sum + Buffer.byteLength(JSON.stringify(tool)) + 1, 0);
     // The uncapped remainder — bus, fleet, apps and self tools — measured
     // 11,981 bytes; named groups keep their own caps above.
     expect(addedBytes).toBeLessThanOrEqual(11981);
     // 24,205 + 9,927 preserves the historical headroom. Later tool groups are
     // measured on their own caps above.
-    expect(responseBytes(tools)).toBeLessThan(33400 + 689 + doctorBytes + rosterBytes + visibilityBytes + spendBytes + leaderBytes + desktopBytes + observeBytes + ownerCommsBytes + agentCommsBytes + forumBytes + needsBytes + needsWaitBytes + accessRequestBytes + watchBytes + agentBusClaimBytes + commsInboxBytes + agentBusWorkBytes + agentBusWorkWriteBytes + agentBusWorkFeedBytes + agentBusInboxBytes + agentBusShowBytes + agentBusWakesBytes + agentBusDeadLettersBytes + verbsBytes + intentBytes + wikiBytes + brainBytes + ecosystemBytes + selfBytes);
+    expect(responseBytes(tools)).toBeLessThan(33400 + 689 + doctorBytes + rosterBytes + visibilityBytes + spendBytes + leaderBytes + desktopBytes + observeBytes + ownerCommsBytes + agentCommsBytes + forumBytes + needsBytes + needsWaitBytes + accessRequestBytes + watchBytes + agentBusClaimBytes + commsInboxBytes + agentBusWorkBytes + agentBusWorkWriteBytes + agentBusWorkFeedBytes + agentBusInboxBytes + agentBusShowBytes + agentBusWakesBytes + agentBusDeadLettersBytes + agentBusConversationsBytes + verbsBytes + intentBytes + wikiBytes + brainBytes + ecosystemBytes + selfBytes);
   });
 });
 
