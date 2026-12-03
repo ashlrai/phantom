@@ -100,7 +100,15 @@ Consumers fold the same journal into work: `tool.called` rows feed the
 tool's in-window calls keep ending `ok:false` — at least ten calls, four
 failures, half or more not succeeding, across two distinct UTC days,
 with the same bars applied per agent so one agent's broken slice is not
-diluted by a healthy majority. Journal health and contract-corrupt rows
+diluted by a healthy majority. `decision` rows feed the
+`decisionBacklogItems` fold (`src/core/improve/decision-backlog.ts`),
+which emits an item when one `use` surface's in-window decisions keep
+ending `unknown` — at least ten calls, four unknowns, half or more
+undecidable, across two distinct UTC days — splitting the unknowns into
+rows that carried no model answer (every attempt failed before a reply
+arrived) and rows a model answered `unknown` (it could not pick from
+the offered options), with the contract's retry tally and answering-model
+counts quoted as recorded. Journal health and contract-corrupt rows
 stay the sibling `telemetryQualityBacklogItems` feed's items.
 
 ## 3. PR scoring (lightweight, non-constraining)
