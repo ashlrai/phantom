@@ -943,6 +943,43 @@ describe('CI baseline evidence', () => {
     expect(failures[0]?.excerpt).toContain('AssertionError: expected 1 to be 2');
     expect(failures[1]?.names).toBe('tokens > exposes accent');
   });
+  it('parses desktop project labels and suite paths', () => {
+    // vitest.config.web.ts's desktop project prints `|desktop|` labels and
+    // `desktop/` paths; they are the same vitest evidence shapes as the
+    // test/ and src/web-ui/ suites the web lane also runs.
+    const failures = parseBaselineFailures([
+      'FAIL  |desktop| desktop/fleet-map/fleet-node-map.test.ts > FleetNodeMap > renders nodes',
+      'AssertionError: expected the map to mount',
+      'FAIL  |desktop| desktop/fleet-map/fleet-node-map.test.ts [ desktop/fleet-map/fleet-node-map.test.ts ]',
+      'FAIL  |desktop| desktop/fleet-map/helper.ts > ignored suffix',
+      'FAIL  |desktop| packages/desktop/x.test.ts > ignored root',
+      'FAIL  |desktop| desktopish/x.test.ts > ignored prefix',
+    ].join('\n'));
+    expect(failures.map(f => f.testId)).toEqual([
+      'desktop/fleet-map/fleet-node-map.test.ts > FleetNodeMap > renders nodes',
+      'desktop/fleet-map/fleet-node-map.test.ts > (suite)',
+    ]);
+    expect(failures[0]?.excerpt).toContain('AssertionError: expected the map to mount');
+  });
+  it('reads desktop suite pass lines as master pass evidence', async () => {
+    // A green desktop module on master resolves a PR's desktop failure the
+    // same way test/ and src/web-ui/ modules do, through both the verbose
+    // per-test line and the default reporter's file summary.
+    const desktop = 'desktop/fleet-map/fleet-node-map.test.ts';
+    for (const filePass of [true, false]) {
+      const { gh } = github({ count: 1, pass: true, filePass });
+      const report = await analyzeCiBaseline('owner/repo', async args => {
+        const result = await gh(args);
+        return args[1]?.endsWith('/logs')
+          ? { ...result, stdout: result.stdout.replaceAll('test/example.test.ts', desktop) }
+          : result;
+      });
+      expect(report.groups, `filePass=${filePass}`).toHaveLength(1);
+      expect(report.groups[0], `filePass=${filePass}`).toMatchObject({
+        file: desktop, classification: 'probable-flake', action: 'rerun-failed', master: 'pass',
+      });
+    }
+  });
   it('parses suite-load failures as file-level identities', () => {
     const failures = parseBaselineFailures([
       'FAIL  |unit| test/broken.test.ts [ test/broken.test.ts ]',
@@ -2832,11 +2869,13 @@ describe('CI baseline evidence', () => {
     const multi = parseBaselineFailures([
       'Test case passed only after a failed attempt (flaky): test/example.test.ts > owner status reports delivery',
       'Test case passed only after a failed attempt (flaky): src/web-ui/design/tokens.test.tsx > tokens exposes accent',
+      'Test case passed only after a failed attempt (flaky): desktop/fleet-map/fleet-node-map.test.ts > FleetNodeMap renders nodes',
       '##[error]Process completed with exit code 1.',
     ].join('\n'), 'owner/repo');
     expect(multi.map(f => f.testId)).toEqual([
       'test/example.test.ts > owner status reports delivery',
       'src/web-ui/design/tokens.test.tsx > tokens exposes accent',
+      'desktop/fleet-map/fleet-node-map.test.ts > FleetNodeMap renders nodes',
     ]);
     // Timestamped job-log lines keep the verdict.
     const stamped = fixture('flaky-shared').split('\n').map(l => `2026-01-01T00:00:00.0000000Z ${l}`).join('\n');
