@@ -578,6 +578,7 @@
     "src/core/agents/bus-show-mcp.ts",
     "src/core/agents/bus-unified.ts",
     "src/core/agents/bus-v2-schema.ts",
+    "src/core/agents/bus-wakes-mcp.ts",
     "src/core/agents/bus-work-feed-mcp.ts",
     "src/core/agents/bus-work-feed-query.ts",
     "src/core/agents/bus-work-feed-read.ts",
