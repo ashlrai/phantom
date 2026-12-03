@@ -1064,6 +1064,7 @@ import { classifyNeedsYou } from '../needs-you/classify.js';
 import { planSeatHandoffs, seatHandoffFeedCitation, type SeatHandoffsPlan } from '../bots/seats.js';
 import type { WorkDispatchJournal } from '../agentnet/work-dispatch-journal.js';
 import { busBodyKind, workResultBodySchema } from '../agents/bus-v2-schema.js';
+import { buildPeerInboxAdmission, peerInboxAdmittedCallsigns, peerInboxLiveCallsigns } from '../agents/peer-inbox-admission.js';
 import { realHome } from '../real-home.js';
 import { readStableRegularFile } from '../util/stable-file-read.js';
 import { z } from 'zod';
@@ -3383,11 +3384,6 @@ const peerInboxRowSchema = z.object({ id: peerInboxId, fromAgent: peerDispatchCa
 const peerInboxLedgerSchema = z.array(peerInboxRowSchema).max(1024);
 type PeerInboxLedgerRow = z.infer<typeof peerInboxRowSchema>;
 
-/** The live-admission window `readPeerInbox`/`probePeerInbox` apply to ledger rows — 24h from the recorded send instant. */
-const PEER_INBOX_LIVE_MS = 86_400_000;
-/** The wire id shape `consumePeerWork` stamps on published work.result replies — the same expression the sessioned read and the status probe apply. */
-const PEER_INBOX_WORK_RESULT_ID = /^(pw-[a-f0-9]{32})-(reserved|admitted|complete|failed)$/;
-
 /** `workDispatchResultBody` restated: the exact body the journal proves this host published for one receipt. */
 function peerInboxResultBody(row: z.infer<typeof peerDispatchReceiptSchema>): unknown {
   return workResultBodySchema.parse({
@@ -3433,7 +3429,7 @@ function readPeerInboxSource(options: { busRoot?: string; bindings?: string; now
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') enrolled = 'missing';
       else return unavailable;
     }
-    const callsigns = new Set<string>();
+    let callsigns: Set<string>;
     if (enrolled === 'available') {
       try {
         const parsed = peerInboxBindingsSchema.parse(readPeerPlaneJson(bindingsPath, dirname(bindingsPath)));
@@ -3444,9 +3440,9 @@ function readPeerInboxSource(options: { busRoot?: string; bindings?: string; now
             throw new Error('peer-binding-conflict');
           }
         }
-        for (const peer of parsed.peers) if (peer.expiresAt > nowMs) callsigns.add(peer.callsign);
+        callsigns = peerInboxLiveCallsigns(parsed.peers, nowMs);
       } catch { return unavailable; }
-    }
+    } else callsigns = new Set();
     // No live-enrolled callsign can hold admitted mail: an empty set is
     // proven without touching the bus store, ledger or journal.
     if (callsigns.size === 0) {
@@ -3475,38 +3471,29 @@ function readPeerInboxSource(options: { busRoot?: string; bindings?: string; now
     // work.result replies admit only on journal proof; an unreadable journal
     // leaves that half of the read unprovable, so the total is unknown.
     if (journal.status === 'unavailable') return unavailable;
-    const dispatched = new Map(journal.receipts.map(receipt => [receipt.receiptId, receipt]));
-    const admittedRows = new Map<string, PeerInboxLedgerRow[]>();
-    for (const row of ledgerRows) {
-      if (!callsigns.has(row.target) || row.at > nowMs || nowMs - row.at >= PEER_INBOX_LIVE_MS) continue;
-      const list = admittedRows.get(row.id);
-      if (list) list.push(row); else admittedRows.set(row.id, [row]);
-    }
-    const workResultAdmitted = (original: NonNullable<BusInboxReceipt['originalEnvelope']>): boolean => {
-      if (!callsigns.has(original.to)) return false;
-      const match = PEER_INBOX_WORK_RESULT_ID.exec(original.id);
-      if (!match) return false;
-      const receipt = dispatched.get(match[1]!);
-      return receipt !== undefined && receipt.peer === original.to && receipt.sent === match[2] &&
-        receipt.outcome === match[2] && original.from === receipt.consumer &&
-        JSON.stringify(original.body) === JSON.stringify(peerInboxResultBody(receipt));
-    };
+    // The shared peer-inbox admission rule `readPeerInbox` and
+    // `probePeerInbox` apply — this surface keeps its own mirrored store
+    // reads for the Tier-1 closure but the matching itself lives in
+    // `peer-inbox-admission`, so the three reads can never disagree on
+    // what counts as admitted.
+    const admission = buildPeerInboxAdmission({
+      callsigns, ledgerRows, nowMs,
+      dispatched: new Map(journal.receipts.map(receipt => [receipt.receiptId, receipt])),
+    });
+    const resultBodyJson = (receipt: z.infer<typeof peerDispatchReceiptSchema>) =>
+      JSON.stringify(peerInboxResultBody(receipt));
     const admitted = new Map<string, PeerInboxPending>();
     for (const row of scan.rows) {
       const original = row.envelope;
-      const digest = createHash('sha256').update(JSON.stringify(original)).digest('hex');
-      const ledgerMatches = (admittedRows.get(original.id) ?? [])
-        .filter(ledgerRow => row.receivedAt === ledgerRow.at && ledgerRow.digest === digest);
-      const resultAdmitted = workResultAdmitted(original);
-      if (ledgerMatches.length === 0 && !resultAdmitted) continue;
+      const admittedFor = peerInboxAdmittedCallsigns(original, row.receivedAt, admission, resultBodyJson);
+      if (admittedFor.length === 0) continue;
       const prior = admitted.get(original.id);
-      const admittedFor = new Set(prior?.admittedFor ?? []);
-      for (const ledgerRow of ledgerMatches) admittedFor.add(ledgerRow.target);
-      if (resultAdmitted) admittedFor.add(original.to);
+      const merged = new Set(prior?.admittedFor ?? []);
+      for (const callsign of admittedFor) merged.add(callsign);
       admitted.set(original.id, {
         id: original.id, from: original.from, to: original.to, priority: original.priority,
         receivedAt: row.receivedAt, ttl: original.ttl, body: original.body,
-        admittedFor: [...admittedFor].sort(),
+        admittedFor: [...merged].sort(),
       });
     }
     // Skipped damaged rows leave the admitted list a floor, the same report
