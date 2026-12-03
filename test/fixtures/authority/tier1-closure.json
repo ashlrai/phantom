@@ -575,6 +575,8 @@
     "src/core/agents/bus-identity.ts",
     "src/core/agents/bus-unified.ts",
     "src/core/agents/bus-v2-schema.ts",
+    "src/core/agents/bus-work-feed-mcp.ts",
+    "src/core/agents/bus-work-feed-query.ts",
     "src/core/agents/bus-work-feed-read.ts",
     "src/core/agents/bus-work-feed.ts",
     "src/core/agents/bus-work-mcp.ts",

@@ -3591,6 +3591,43 @@ carries an `error` field, and the honest `claimHoldersWoken`,
 Announcements and statuses stay untrusted routing data — they never
 execute work — and claims still coordinate scope only.
 
+`ashlr_agent_bus_work_feed` (the native `phm mcp` gateway, read) is the
+fleet-wide work-feed read the claim, digest and write tools leave open:
+`ashlr_agent_bus_work` answers "what is pending for me" and
+`ashlr_agent_bus_work_write` announces or moves a job, but neither lists
+every announced `work.post` across the fleet — the question an
+MCP-connected agent previously had to shell out to `phm agents bus work
+feed` or reach for the isolated fleet server's `fleet_work_feed` to ask.
+One call serves the same `readBusWorkFeed` + `projectBusWorkFeedView` +
+`sliceBusWorkFeedView` projection `phm fleet work-feed`, `phm agents bus
+work feed`, `fleet_work_feed` and `GET /api/verse/agent-bus/work-feed`
+serve — every announced job newest-first with its status, announcement
+and newest status/result receipt citations, provider, repo, dispatch spec,
+`updatedAt`, and — on open-status jobs under a claims join — per-key hold
+coverage (`freeKeys`/`heldKeys`/`claimable` tri-state, null when coverage
+cannot prove either way). `status`, `job`, `repo`, `provider`, `tier`,
+`to`, `with`, `owner`, `excludeOwner`, `since`, `before`, `contains`,
+`channel`, `topic`, `result` and `id` narrow the list under the same
+`parseBusWorkFeedQuery` rules the feed CLIs and the HTTP endpoint share —
+`since` inclusive and `before` exclusive on the job's last activity, one
+`[since, before)` window; `channel` the room's whole `group:<channel>:*`
+traffic, `topic` the exact `group:<room>:<topic>` component across every
+room; `result` the newest retained `work.result` outcome, reported evidence
+that never moved the job's status; `id` the retained envelope citations
+(`postId`/`statusId`/`result.id`) the job line prints. `claims` joins live
+coordination holds onto each job and `open`/`claimable` keep open-status
+candidates — `open` and `claimable` imply the claims join — while `limit`
+caps the page (1–200, default 50) and `matched`/`omitted` report the true
+filtered total before and beyond the slice, the same honest-truncation
+pair every bounded bus read reports. Every filter validates through the
+shared query contract before any store read — malformed values, unknown
+keys and caller roots, paths or cwds are refused — every store and
+registry root stays server-owned, the tool is read-class so KILL never
+gates it, and it never claims, dispatches, executes, posts or writes.
+Claims coordinate scope only and grant no execution, merge, push, spend or
+dispatch authority; unknown feed or hold state stays unknown, never an
+empty list passed off as fact.
+
 Example (replace `FAKE-TOKEN`):
 `curl -X POST -H "Authorization: Bearer FAKE-TOKEN" -H "Content-Type: application/json" http://localhost:8787/api/verse/agent-bus -d '{"id":"claim-0001","from":"dot-main","to":"leaders","priority":"P2","ttl":3600000,"body":{"kind":"work.claim","op":"acquire","claimKey":"path:ashlrai/phantom:docs/**","owner":"dot-main","leaseMs":600000}}'`
 

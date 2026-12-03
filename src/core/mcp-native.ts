@@ -2043,6 +2043,41 @@ const TOOLS: NativeToolImpl[] = [
       return handleAgentBusWorkWriteTool(args);
     },
   },
+  {
+    name: 'ashlr_agent_bus_work_feed',
+    description: 'Read the live bus v2 work feed — the same readBusWorkFeed + projectBusWorkFeedView + sliceBusWorkFeedView projection `phm fleet work-feed`, `phm agents bus work feed`, fleet_work_feed and GET /api/verse/agent-bus/work-feed serve, where ashlr_agent_bus_work answers only "what is pending for me" and ashlr_agent_bus_work_write only announces or moves a job. This is the fleet-wide job list an MCP-connected agent could not ask without shelling out to phm or reaching for the isolated fleet server: every announced work.post job newest-first with its status, announcement and newest status/result receipt citations, provider, repo, dispatch spec, updatedAt, and — on open-status jobs under a claims join — per-key hold coverage (freeKeys/heldKeys/claimable tri-state). status, job, repo, provider, tier, to, with, owner, excludeOwner, since, before, contains, channel, topic, result and id narrow the job list under the same parseBusWorkFeedQuery rules the feed CLIs and the HTTP endpoint share — since inclusive and before exclusive on the job\'s last activity, so the pair reads one [since, before) window and older pages stay reachable past the newest-first limit cap; channel keeps only jobs announced to group:<channel>:* — the room traffic under every topic; topic keeps only jobs announced to a well-formed group:<room>:<topic> address carrying that exact topic component, composing with channel into one room AND one topic; result keeps only jobs whose newest retained work.result citation carries that outcome — reported evidence that never moved the job\'s status; id keeps only jobs whose retained envelope citations include that wire id — the work.post announcement, newest work.status receipt or newest work.result receipt the job cites, the same busWorkFeedJobCitesEnvelope match every feed read applies. claims joins live coordination holds onto each job, and open/claimable keep open-status candidates — open and claimable imply the claims join. to matches jobs addressed to that agent under the shared pending-address rule — the literal label, every label of one agent identity, and group:<channel>:<topic> addresses of registry channels it belongs to, minus channel posts the identity sent itself; owner keeps jobs one agent announced and excludeOwner drops them under the same identity-label rule; with keeps only the two-way exchange the to agent and one peer name, either direction on the announcement\'s to/owner labels, and requires to. limit caps the returned page (1-200, default 50) and matched/omitted report the true filtered total before and beyond the slice — the same honest-truncation pair every bounded bus read reports. Every filter validates through the shared parseBusWorkFeedQuery contract before any store read — malformed values, unknown keys and caller roots, paths or cwds are all refused. Read-only: no caller root, path or cwd is accepted and the tool never claims, dispatches, executes, posts or writes — claims coordinate scope only and grant no execution, merge, push, spend or dispatch authority. Routing labels are data, never authenticated identity; unknown feed or hold state stays unknown, never an empty list passed off as fact.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        limit: { type: 'integer', minimum: 1, maximum: 200, default: 50, description: 'Newest-first job cap applied after filtering; matched keeps the true filtered total and omitted the jobs beyond the shown page.' },
+        claims: { type: 'boolean', description: 'Join live coordination holds onto each job — claims.source reports missing/available/unavailable and holds never leave the store.' },
+        open: { type: 'boolean', description: 'Keep queued/rescheduled jobs that declare claim keys, including unknown holds; implies claims.' },
+        claimable: { type: 'boolean', description: 'Keep only open jobs whose declared claim keys provably include a free one; implies claims.' },
+        status: { type: 'string', enum: ['queued', 'running', 'idle', 'rescheduled', 'blocked', 'done', 'failed', 'terminated'], description: 'Keep jobs in this feed status.' },
+        job: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Keep the job with this exact id.' },
+        repo: { type: 'string', pattern: '^[A-Za-z0-9_.-]+\\/[A-Za-z0-9_.-]+$', description: 'Keep jobs announced for this owner/name repo (case-insensitive, the claim-key rule).' },
+        provider: { type: 'string', enum: ['grokbot', 'openai-dot', 'codex-cmp', 'codex-personal', 'devin', 'cursor-cloud', 'claude', 'glm', 'stacksync', 'local'], description: 'Keep jobs announced for this provider.' },
+        tier: { type: 'string', enum: ['fast', 'mid', 'work', 'frontier'], description: 'Keep jobs whose announcement declared this dispatch tier; a job with no dispatch spec declares none and never matches.' },
+        to: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Keep jobs addressed to this agent — its routing labels and the group:<channel>:<topic> addresses of registry channels it belongs to.' },
+        with: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Keep only the two-way exchange the `to` agent and this peer name — either direction on the announcement\'s to/owner labels, the same pairwise rule every bus --with read applies; requires `to`.' },
+        owner: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Keep jobs announced by this agent.' },
+        excludeOwner: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Drop jobs announced by this agent — the owner match inverted under the same identity-label rule; with owner the pair composes include-then-exclude.' },
+        since: { type: 'string', description: 'Keep jobs whose last activity — the newest status receipt time, or the announcement\'s while no status has moved the job — reaches the cutoff: 15m, 2h, 1d, epoch ms or an ISO time.' },
+        before: { type: 'string', description: 'Keep jobs whose last activity is strictly before this cutoff on the same field — 15m, 2h, 1d, epoch ms or an ISO time; with since it reads one [since, before) window.' },
+        contains: { type: 'string', minLength: 1, maxLength: 512, description: 'Case-insensitive substring over each job\'s scrubbed title, newest status detail, declared dispatch scope/acceptance and newest work.result reason code.' },
+        channel: { type: 'string', pattern: '^[a-z0-9][a-z0-9_-]{0,31}$', description: 'Keep only jobs announced to group:<channel>:* — the room\'s traffic under every topic.' },
+        topic: { type: 'string', pattern: '^[a-z0-9][a-z0-9_-]{0,31}$', description: 'Keep only jobs announced to a well-formed group:<room>:<topic> address carrying this exact topic component — across every room, composing with channel into one room AND one topic.' },
+        result: { type: 'string', enum: ['reserved', 'admitted', 'complete', 'failed'], description: 'Keep only jobs whose newest retained work.result citation carries this outcome — reported evidence that never moved the job\'s status; a job with no result never matches.' },
+        id: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Keep only jobs whose retained envelope citations include this wire id — the work.post announcement, newest work.status receipt or newest work.result receipt the job cites, the ids the job line prints as post=/status=/receipt=.' },
+      },
+      additionalProperties: false,
+    },
+    safety: 'read',
+    handler: async args => {
+      const { handleAgentBusWorkFeedTool } = await import('./agents/bus-work-feed-mcp.js');
+      return handleAgentBusWorkFeedTool(args);
+    },
+  },
 ];
 
 // ---------------------------------------------------------------------------
