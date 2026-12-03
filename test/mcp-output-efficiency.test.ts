@@ -240,8 +240,10 @@ describe('native MCP tool inventory', () => {
     expect(commsInboxBytes).toBeLessThanOrEqual(3265);
     const agentBusWork = addedTools.find(tool => tool.name === 'ashlr_agent_bus_work')!;
     const agentBusWorkBytes = Buffer.byteLength(JSON.stringify(agentBusWork)) + 1;
-    // ashlr_agent_bus_work measured 3,706 bytes with its comma; no headroom.
-    expect(agentBusWorkBytes).toBeLessThanOrEqual(3706);
+    // ashlr_agent_bus_work measured 3,951 bytes with its comma after its
+    // description began disclosing the forum section's four pending kinds;
+    // no headroom.
+    expect(agentBusWorkBytes).toBeLessThanOrEqual(3951);
     const agentBusWorkWrite = addedTools.find(tool => tool.name === 'ashlr_agent_bus_work_write')!;
     const agentBusWorkWriteBytes = Buffer.byteLength(JSON.stringify(agentBusWorkWrite)) + 1;
     // ashlr_agent_bus_work_write measured 4,388 bytes with its comma; no headroom.
