@@ -5,7 +5,7 @@
  * metrics/empty-tags.jsonl for empty_tag) by src/core/router/outcomes.ts,
  * with the dispatcher's recorded repo cell folded as `repo`:
  * merge and revert state, CI
- * first pass, review findings, cost, wall time, recorded merge latency
+ * first pass, cost, wall time, recorded merge latency
  * (ttm_s), recorded queue-admission wait (queue_wait_s), recorded CI
  * wall seconds (ci_wall_s), recorded publish-station wait
  * (publish_wait_s), recorded token
@@ -223,8 +223,6 @@ export function buildRouterOutcomesReport(read: RouterOutcomeRead, limit: number
 const text = (value: string | number | boolean | null): string => (value === null ? 'unknown' : String(value));
 
 function outcomeLine(o: RouterOutcome): string {
-  const review = o.review_findings === null ? 'unknown'
-    : `fixed:${o.review_findings.fixed},rejected:${o.review_findings.rejected},ignored:${o.review_findings.ignored}`;
   const mq = o.merge_queue;
   const mergeQueue = mq === null ? 'unknown'
     : `events:${mq.events},blocked:[${mq.blocked_reasons.join(',')}],conflicts:${mq.conflicts},` +
@@ -242,7 +240,7 @@ function outcomeLine(o: RouterOutcome): string {
     `lane=${text(o.lane)}`, `model=${text(o.model)}`, `tier=${text(o.tier)}`, `work_class=${text(o.work_class)}`, `repo=${text(o.repo)}`,
     `lane_hint=${text(o.lane_hint)}`, `lane_override=${text(o.lane_override)}`,
     `sublane=${text(o.sublane)}`, `ab=${text(o.ab)}`, `arm=${text(o.arm)}`,
-    `merged=${text(o.merged)}`, `reverted=${text(o.reverted)}`, `ci_first_pass=${text(o.ci_first_pass)}`, `review=${review}`,
+    `merged=${text(o.merged)}`, `reverted=${text(o.reverted)}`, `ci_first_pass=${text(o.ci_first_pass)}`,
     `cost_usd=${text(o.cost_usd)}`, `pool_pct_used=${text(o.pool_pct_used)}`, `acus=${text(o.acus)}`, `wall_s=${text(o.wall_s)}`, `ttm_s=${text(o.ttm_s)}`, `queue_wait_s=${text(o.queue_wait_s)}`, `ci_wall_s=${text(o.ci_wall_s)}`, `publish_wait_s=${text(o.publish_wait_s)}`, `tokens_total=${text(o.tokens_total)}`, `passk=${text(o.passk)}`,
     `empty=${text(o.empty)}`, `exit_code=${text(o.exit_code)}`, `failure_class=${text(o.failure_class)}`,
     `empty_class=${text(o.empty_class)}`, `empty_tag=${text(o.empty_tag)}`, `task_outcome=${text(o.task_outcome)}`,

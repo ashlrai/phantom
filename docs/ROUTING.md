@@ -402,7 +402,7 @@ withholds that verdict when the row's general timestamp is in range.
 Receipts at the boundary and legacy receipts without a parseable timestamp
 remain eligible. A lane on a receipt marked `launched: false` serves as a
 fallback for queue diagnostics when no other receipt for the job records a lane.
-Each record includes merge and revert state, CI first pass, review findings, cost, wall
+Each record includes merge and revert state, CI first pass, cost, wall
 time, recorded merge latency (`ttm_s` — the jobs-ledger `ttm_s`/`ttmS`
 opened-to-merged seconds, taken only from the row that stands as the
 merge verdict and cleared when a later verdict is not a merge), recorded
@@ -1071,28 +1071,14 @@ close, the latest observation must have a recorded time at or before
 the verdict; conflicting observations at the newest time withhold the
 evidence. Observation rows never create outcomes. It is producer-side
 load evidence — how much automated review the PR's head attracted —
-distinct from `review_findings` (what became of the findings) and
-`cross_review` (the independent verdict): advisory context that never
-feeds routing, ranking, admission or weight math. The read degrades
-independently like the other side ledgers: the report's
-`review_signal_state` mirrors the jobs `state` vocabulary and
+distinct from `cross_review` (the independent verdict): advisory
+context that never feeds routing, ranking, admission or weight math.
+The read degrades independently like the other side ledgers: the
+report's `review_signal_state` mirrors the jobs `state` vocabulary and
 `review_signal_truncated` marks a cut tail, in which case joined
 observations cover only the newest bytes; anything but `read` leaves
 every `review_load` `null` — unknown, never a guessed review load —
 while an empty readable ledger means zero recorded joins.
-
-Jobs-ledger `review_findings` counts follow the standing PR. The winning
-merge or close verdict selects the PR, and an unresolved job uses its latest
-unambiguous canonical PR claim. A terminal verdict without a URL can use a
-sole canonical claim. The newest eligible timestamped count stands.
-For a dated merge or close in the jobs ledger, only counts dated at or
-before that resolution are eligible.
-Conflicting counts at that timestamp stay unknown, while identical counts
-agree. When no eligible count has a parseable timestamp, the last eligible
-count in ledger order stands.
-Legacy job-only counts remain eligible for jobs with no PR claim or one
-uncontested canonical claim. Counts stay unknown when the available receipts
-cannot establish which PR the counts describe.
 
 `reverted`
 folds explicit revert evidence — a `reverted` boolean, a revert event name
@@ -1550,7 +1536,7 @@ block also tallies the review gate's recorded cross-model verdicts —
 PR carried a joined `cross_review` verdict and `cross_review` breaks
 the count down by recorded outcome (`approve`/`reject`/`failed`/
 `skipped` — the cross-provider review's answer for the job's pull
-request, advisory context like `review_findings`: a `reject` is the
+request, advisory context: a `reject` is the
 recorded reason the PR may never merge, but a review verdict is not a
 merge verdict and never feeds the weight). The same evidence
 block also tallies the Devin review-gate observations joined as

@@ -1,23 +1,30 @@
 /**
- * The `seats` section of `agents bus work mine`: the bot-seat handoff work
- * the agent still holds, read through the same `planSeatHandoffs` projection
- * `phm bots handoffs` and the unified inbox's seats source serve, so the
- * digest, that verb and `phm comms inbox --source seats` can never disagree.
+ * The async sections of `agents bus work mine`. `seats` — the bot-seat
+ * handoff work the agent still holds, read through the same
+ * `planSeatHandoffs` projection `phm bots handoffs` and the unified
+ * inbox's seats source serve, so the digest, that verb and
+ * `phm comms inbox --source seats` can never disagree.
  * Only seats the agent denotes — its resolved identity's labels or the
  * literal seat/participant ref — that are eligible and still carry pending
  * (not yet journaled) handoff records list; an ineligible seat's held work
  * is not a handoff candidate and a journaled record is already applied.
  * Seat handoffs are agent work, never owner-blocking, and claims coordinate
  * scope only — this section reports, it never releases or applies.
+ * `forum` — the agent's pending fleet-forum posts — is read by
+ * `bus-work-mine-forum.ts` through the same `pendingForumPosts` cut the
+ * unified inbox's forum source and `phm forum commitments` serve.
  *
- * The section is async where the rest of the digest is synchronous: the seat
- * plan reads quota evidence (which can consult a custody subprocess) and the
- * coordination table, so `readBusWorkMineWithSeats` composes the synchronous
- * `readBusWorkMine` sections with this read and leaves `seats` absent on the
- * bare synchronous result rather than reporting a section it never read.
+ * These sections are async where the rest of the digest is synchronous:
+ * the seat plan reads quota evidence (which can consult a custody
+ * subprocess) and the coordination table, and the forum section reads the
+ * forum store file, so `readBusWorkMineWithSeats` composes the synchronous
+ * `readBusWorkMine` sections with these reads and leaves `seats`/`forum`
+ * absent on the bare synchronous result rather than reporting a section it
+ * never read.
  */
 import { agentLabels, readAgentRegistry, resolveAgent } from './bus-identity.js';
 import { busWorkFeedJobIdsBlockedByKey, readBusWorkFeed, type BusWorkFeedJob } from './bus-work-feed-read.js';
+import { readBusWorkMineForum } from './bus-work-mine-forum.js';
 import { planSeatHandoffs, seatHandoffContainsMatch, type SeatHandoffsPlan, type SeatOptions } from '../bots/seats.js';
 import { readBusWorkMine, type BusWorkMineOptions, type BusWorkMineResult, type BusWorkMineSeat, type BusWorkMineSeats } from './bus-work-mine.js';
 
@@ -115,15 +122,21 @@ export async function readBusWorkMineSeats(agent: string, options: BusWorkMineOp
 
 /**
  * The full `work mine` digest: every synchronous section plus the async
- * seat-handoff plan, merged into one `BusWorkMineResult`. An invalid agent or
- * job ref fails fast through `readBusWorkMine` before any seat read runs.
- * `options.includeSeats === false` returns the synchronous result untouched —
- * `seats` absent, the seat plan's roster/coordination/quota reads never run —
- * for callers that do not need seat-handoff work; absent or true keeps the
+ * seat-handoff plan and fleet-forum pending read, merged into one
+ * `BusWorkMineResult`. An invalid agent or job ref fails fast through
+ * `readBusWorkMine` before any async section read runs. The forum read is
+ * a single store file and always runs; `options.includeSeats === false`
+ * skips only the seat plan — its roster/coordination/quota reads are the
+ * expensive part — and returns the result with `seats` absent, the same
+ * shape the synchronous `readBusWorkMine` returns for that section, for
+ * callers that do not need seat-handoff work; absent or true keeps the
  * full digest.
  */
 export async function readBusWorkMineWithSeats(agent: string, options: BusWorkMineOptions = {}): Promise<BusWorkMineResult> {
   const base = readBusWorkMine(agent, options);
-  if (base.status !== 'ok' || options.includeSeats === false) return base;
-  return { ...base, seats: await readBusWorkMineSeats(agent, options) };
+  if (base.status !== 'ok') return base;
+  const forum = await readBusWorkMineForum(agent, options);
+  if (options.includeSeats === false) return { ...base, forum };
+  const seats = await readBusWorkMineSeats(agent, options);
+  return { ...base, seats, forum };
 }

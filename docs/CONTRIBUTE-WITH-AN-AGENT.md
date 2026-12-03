@@ -534,15 +534,31 @@ broker ships. No broker is deployed, so the command prints the plan
 above — scripts never mistake the stub for a live enrollment. `status`
 reports this machine's readiness for those paths: `runtime` (the Node.js
 verdict — `supported:false` names the stable 22.15.0+ floor upgrade every
-path assumes), `localNodes` (the compute
+path assumes), `phm` (this build's own version and its drift against the
+checkout's declared package.json version — `{running, checkout, drift}`
+in the `current`/`behind`/`ahead`/`unreported`/`unknown` vocabulary `phm
+node self-update` reports, `checkout` null when no comparable target
+exists; a stale global install passes every other probe yet still lacks
+commands the docs on master name, so `behind` names the
+reinstall-or-`npm run dev` fix in text), `localNodes` (the compute
 it already offers), `installedClis` (the agent CLIs `--caps` could
 advertise), `git` (the git verdict every path needs first — `missing`
 names the install fix in text), `ghAuth` (the GitHub CLI verdict — `ok`,
 `missing`, `unknown` or `absent`, the join's sign-in states plus "no gh
-binary installed", each naming its fix in text) and
+binary installed", each naming its fix in text),
 `providerSignIn` (the codex/claude sign-in verdicts a bare join advertises
 lanes from — `ok`/`signed-out`/`unknown`/`absent` per provider, with the
-login fix in text). The plan's JSON output also includes `workDiscovery`.
+login fix in text) and `checkout` (whether the working directory sits
+inside a phantom clone — `{present, root}` naming the resolved checkout,
+`root` null when absent — the same ancestor walk `fleet supply
+--contributor` uses for its checkout-local sources, so the verdict answers
+"would those sources resolve from here"; a present checkout also carries
+`deps`, its dependency-install state — `installed` on a recognized
+`node_modules` marker, `missing` when no `node_modules` exists (the `npm
+ci` fix text names), `unknown` when none can be proven — since the clone
+is necessary but not sufficient before `npm test` or `npm run dev` run;
+absent names the `git clone` fix). The plan's JSON output also includes
+`workDiscovery`.
 Every verb's `--json` answer carries `plan` (the command that prints this
 plan) and `workDiscovery` (`phm fleet supply --contributor
 --json`, the read-only command that lists the pickable starter work), so a

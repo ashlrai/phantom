@@ -34,7 +34,7 @@ function outcome(job_id: string, over: Partial<RouterOutcome> = {}): RouterOutco
     schema: 'router.outcome.v1', job_id, lane: 'alpha', model: 'm1', tier: 'work', work_class: null, repo: null,
     lane_hint: null, lane_override: null,
     sublane: null, ab: null, arm: null,
-    merged: true, reverted: null, ci_first_pass: true, review_findings: null, cost_usd: 1.5, pool_pct_used: null, wall_s: 600,
+    merged: true, reverted: null, ci_first_pass: true, cost_usd: 1.5, pool_pct_used: null, wall_s: 600,
     tokens_total: null, acus: null, tokens_in: null, tokens_out: null,
     tokens_cache_read: null, tokens_cache_write: null,
     usage_source: null, usage_missing: null,
@@ -172,10 +172,10 @@ describe('phm router outcomes', () => {
     expect(h.calls).toEqual([]);
   });
 
-  it('renders text lines with unknown for null fields and review counts when present', async () => {
+  it('renders text lines with unknown for null fields', async () => {
     const report = buildRouterOutcomesReport(read({
       outcomes: [
-        outcome('A', { merged: null, reverted: true, cost_usd: null, wall_s: null, passk: null, repo: 'ashlrai/phantom', task_outcome: 'done', lane_hint_blocked_by: ['quota_exhausted', 'saturated'], market_lane: 'beta', market_preferred: 'alpha', market_override: 'resource_fit', market_reasons: ['no_runnable_lane', 'global_admission'], market_rejected: [{ lane: 'alpha', reasons: ['quota_exhausted', 'held'] }, { lane: 'beta', reasons: null }], handoff_trigger: 'rate-limit', handoff_lane: 'codex-personal', handoff_target: null, provider_wall_trigger: 'auth-failure', provider_wall_pattern: 'claude_auth_401', provider_wall_lane: 'claude', review_findings: { fixed: 2, rejected: 1, ignored: 0 } }),
+        outcome('A', { merged: null, reverted: true, cost_usd: null, wall_s: null, passk: null, repo: 'ashlrai/phantom', task_outcome: 'done', lane_hint_blocked_by: ['quota_exhausted', 'saturated'], market_lane: 'beta', market_preferred: 'alpha', market_override: 'resource_fit', market_reasons: ['no_runnable_lane', 'global_admission'], market_rejected: [{ lane: 'alpha', reasons: ['quota_exhausted', 'held'] }, { lane: 'beta', reasons: null }], handoff_trigger: 'rate-limit', handoff_lane: 'codex-personal', handoff_target: null, provider_wall_trigger: 'auth-failure', provider_wall_pattern: 'claude_auth_401', provider_wall_lane: 'claude' }),
         outcome('B', { lane: null, model: null, tier: null, work_class: 'docs' }),
       ],
       malformed_rows: 3, unattached_rows: 1, ambiguous_urls: 2, session_rows: 4,

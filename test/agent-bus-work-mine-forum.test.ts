@@ -1,0 +1,267 @@
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { registerAgentIdentity } from '../src/core/agents/bus-identity.js';
+import { busWorkMineForumFromPosts, readBusWorkMineForum } from '../src/core/agents/bus-work-mine-forum.js';
+import { readBusWorkMineWithSeats } from '../src/core/agents/bus-work-mine-seats.js';
+import { readBusWorkMine, type BusWorkMineOptions } from '../src/core/agents/bus-work-mine.js';
+import { emptyState } from '../src/core/fleet/forum/store.js';
+import type { ForumPost, ForumState } from '../src/core/fleet/forum/types.js';
+
+const dirs: string[] = [];
+afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
+
+function scratch(prefix: string): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  dirs.push(dir);
+  return dir;
+}
+
+function setup(at = 1_000): BusWorkMineOptions & { clock: { now: number }; root: string; runsRoot: string } {
+  const base = scratch('bus-work-mine-forum-');
+  const clock = { now: at };
+  return { root: join(base, 'fleet'), runsRoot: join(base, 'runs'), now: () => clock.now, clock };
+}
+
+function register(options: BusWorkMineOptions, ...handles: string[]): void {
+  for (const handle of handles) expect(registerAgentIdentity({ handle }, options).status).toBe('created');
+}
+
+const T0 = '2026-11-01T12:00:00.000Z';
+
+function post(over: Partial<ForumPost> & { payload: ForumPost['payload'] }): ForumPost {
+  return {
+    id: 'p-1', threadId: 'th-1', channelId: 'goals', parentId: null,
+    authorId: 'devin', authorKind: 'agent', kind: 'note', body: 'body',
+    createdAt: T0, clientId: null, mentions: [], wakes: [], ...over,
+  };
+}
+
+function commitment(over: Record<string, unknown> = {}, postOver: Partial<ForumPost> = {}): ForumPost {
+  return post({
+    payload: { kind: 'commitment', owner: 'devin', deadline: '2026-11-05', summary: 'ship the fix', status: 'open', ...over },
+    ...postOver,
+  });
+}
+
+function proposal(over: Record<string, unknown> = {}, postOver: Partial<ForumPost> = {}): ForumPost {
+  return post({
+    kind: 'proposal',
+    payload: { kind: 'proposal', title: 'adopt the new lane', decision: 'open', ...over },
+    ...postOver,
+  });
+}
+
+function reviewRequest(over: Record<string, unknown> = {}, postOver: Partial<ForumPost> = {}): ForumPost {
+  return post({
+    kind: 'review-request',
+    payload: { kind: 'review-request', subject: 'review the seat plan', reviewer: 'atlas', ...over },
+    ...postOver,
+  });
+}
+
+/** Write a forum.json the readState store accepts into a fresh root. */
+function writeForum(base: string, posts: ForumPost[], mutate?: (state: ForumState) => void): string {
+  const root = join(base, 'forum');
+  mkdirSync(root, { recursive: true });
+  const state = emptyState(T0);
+  state.posts = posts;
+  mutate?.(state);
+  writeFileSync(join(root, 'forum.json'), `${JSON.stringify(state)}\n`);
+  return root;
+}
+
+const denotesDevin = (id: string) => id === 'devin';
+
+describe('busWorkMineForumFromPosts', () => {
+  it('lists the agent-owned open and overdue commitments and its open proposals', () => {
+    const result = busWorkMineForumFromPosts([
+      commitment({ status: 'open' }, { id: 'p-open' }),
+      commitment({ status: 'overdue', summary: 'late one' }, { id: 'p-late' }),
+      commitment({ status: 'done' }, { id: 'p-done' }),
+      commitment({ status: 'reassigned' }, { id: 'p-moved' }),
+      commitment({ owner: 'nova' }, { id: 'p-other' }),
+      proposal({}, { id: 'p-prop', authorId: 'devin' }),
+      proposal({ decision: 'accepted' }, { id: 'p-decided', authorId: 'devin' }),
+      proposal({}, { id: 'p-prop-other', authorId: 'nova' }),
+      post({ id: 'p-note', payload: { kind: 'note' } }),
+    ], denotesDevin);
+    expect(result.status).toBe('ok');
+    if (result.status !== 'ok') throw new Error('unreachable');
+    expect(result.matched).toBe(3);
+    expect(result.items.map(item => item.postId)).toEqual(['p-open', 'p-late', 'p-prop']);
+    expect(result.items[0]).toMatchObject({ kind: 'commitment', owner: 'devin', status: 'open',
+      deadline: '2026-11-05', channelId: 'goals', jobIds: [] });
+    expect(result.items[2]).toMatchObject({ kind: 'proposal', decision: 'open', authorId: 'devin' });
+    expect(result.skipped).toBe(0);
+  });
+
+  it('matches proposals on authorId and commitments on owner, never the reverse', () => {
+    // A commitment authored by devin but owned by nova is nova's obligation.
+    const owed = busWorkMineForumFromPosts([
+      commitment({ owner: 'nova' }, { id: 'p-owed', authorId: 'devin' }),
+    ], denotesDevin);
+    expect(owed.status === 'ok' && owed.matched).toBe(0);
+    // A proposal authored by nova is not devin's to decide.
+    const authored = busWorkMineForumFromPosts([
+      proposal({}, { id: 'p-auth', authorId: 'nova' }),
+    ], denotesDevin);
+    expect(authored.status === 'ok' && authored.matched).toBe(0);
+  });
+
+  it('filters by job citation, contains text and the createdAt window', () => {
+    const jobs = busWorkMineForumFromPosts([
+      commitment({ jobId: 'RQ-1' }, { id: 'p-job' }),
+      commitment({ reassignedJobId: 'RQ-2' }, { id: 'p-reassigned' }),
+      commitment({}, { id: 'p-plain' }),
+      proposal({}, { id: 'p-prop' }),
+    ], denotesDevin, { job: 'RQ-2' });
+    expect(jobs.status === 'ok' && jobs.items.map(i => i.postId)).toEqual(['p-reassigned']);
+
+    const needle = busWorkMineForumFromPosts([
+      commitment({ summary: 'Ship the Forum Section' }, { id: 'p-hit' }),
+      commitment({ summary: 'unrelated work' }, { id: 'p-miss' }),
+      proposal({ title: 'forum search proposal' }, { id: 'p-title' }),
+    ], denotesDevin, { contains: 'FORUM' });
+    expect(needle.status === 'ok' && needle.items.map(i => i.postId)).toEqual(['p-hit', 'p-title']);
+
+    const window = busWorkMineForumFromPosts([
+      commitment({}, { id: 'p-old', createdAt: '2026-10-31T00:00:00.000Z' }),
+      commitment({}, { id: 'p-mid', createdAt: T0 }),
+      commitment({}, { id: 'p-new', createdAt: '2026-11-02T00:00:00.000Z' }),
+    ], denotesDevin, { since: Date.parse(T0), before: Date.parse('2026-11-01T18:00:00.000Z') });
+    expect(window.status === 'ok' && window.items.map(i => i.postId)).toEqual(['p-mid']);
+  });
+
+  it('counts malformed pending posts as skipped and caps the listing', () => {
+    const posts: ForumPost[] = [commitment({}, { id: 'p-ok' })];
+    const broken = { ...commitment(), id: '', createdAt: 'not-a-date' } as ForumPost;
+    const result = busWorkMineForumFromPosts([...posts, broken], denotesDevin);
+    expect(result.status).toBe('ok');
+    if (result.status !== 'ok') throw new Error('unreachable');
+    expect(result.matched).toBe(1);
+    expect(result.skipped).toBe(1);
+
+    const many = Array.from({ length: 55 }, (_, i) => commitment({}, { id: `p-${i}` }));
+    const capped = busWorkMineForumFromPosts(many, denotesDevin);
+    expect(capped.status === 'ok' && capped.matched).toBe(55);
+    expect(capped.status === 'ok' && capped.items.length).toBe(50);
+    expect(capped.status === 'ok' && capped.truncated).toBe(true);
+  });
+});
+
+describe('readBusWorkMineForum', () => {
+  it('reads the agent-owned pending posts from the forum store', async () => {
+    const options = setup();
+    register(options, 'atlas');
+    const root = writeForum(scratch('bus-work-mine-forum-store-'), [
+      commitment({ owner: 'atlas', summary: 'atlas owes this' }, { id: 'p-atlas' }),
+      commitment({ owner: 'devin' }, { id: 'p-devin' }),
+      proposal({}, { id: 'p-prop', authorId: 'atlas' }),
+    ]);
+    const result = await readBusWorkMineForum('atlas', { ...options, forum: { root } });
+    expect(result.status).toBe('ok');
+    if (result.status !== 'ok') throw new Error('unreachable');
+    // `agent:atlas` labels resolve to the bare forum id `atlas`.
+    expect(result.items.map(item => item.postId)).toEqual(['p-atlas', 'p-prop']);
+  });
+
+  it('reports a missing store as an honest empty section and an unreadable one as unavailable', async () => {
+    const options = setup();
+    register(options, 'atlas');
+    const base = scratch('bus-work-mine-forum-empty-');
+    const missing = await readBusWorkMineForum('atlas', { ...options, forum: { root: join(base, 'forum') } });
+    expect(missing).toEqual({ status: 'ok', matched: 0, items: [], truncated: false, skipped: 0 });
+
+    const bad = join(base, 'bad');
+    mkdirSync(bad, { recursive: true });
+    writeFileSync(join(bad, 'forum.json'), 'not json');
+    const unreadable = await readBusWorkMineForum('atlas', { ...options, forum: { root: bad } });
+    expect(unreadable.status).toBe('unavailable');
+  });
+
+  it('lists an unanswered review-request naming the agent as reviewer', async () => {
+    const options = setup();
+    register(options, 'atlas');
+    const root = writeForum(scratch('bus-work-mine-forum-rr-'), [
+      reviewRequest({ subject: 'review the claim overlap fix', reviewer: 'atlas' }, { id: 'p-rr', authorId: 'devin', threadId: 'th-rr' }),
+      reviewRequest({ reviewer: 'devin' }, { id: 'p-rr-other', authorId: 'nova', threadId: 'th-rr2' }),
+      reviewRequest({ reviewer: 'atlas' }, { id: 'p-rr-answered', authorId: 'devin', threadId: 'th-rr3', createdAt: '2026-11-01T11:00:00.000Z' }),
+      post({ id: 'p-reply', authorId: 'atlas', threadId: 'th-rr3', createdAt: '2026-11-01T11:30:00.000Z', payload: { kind: 'note' } }),
+      post({ id: 'p-rr-other-reply', authorId: 'nova', threadId: 'th-rr2', createdAt: '2026-11-01T11:30:00.000Z', payload: { kind: 'note' } }),
+    ]);
+    const result = await readBusWorkMineForum('atlas', { ...options, forum: { root } });
+    expect(result.status).toBe('ok');
+    if (result.status !== 'ok') throw new Error('unreachable');
+    // p-rr names atlas and is unanswered; p-rr-other names devin (not atlas);
+    // p-rr-answered was answered by atlas's later post in th-rr3; the
+    // th-rr2 reply is nova's, which cannot settle a request for devin.
+    expect(result.items.map(item => item.postId)).toEqual(['p-rr']);
+    expect(result.items[0]).toMatchObject({ kind: 'review-request', text: 'review the claim overlap fix',
+      authorId: 'devin', jobIds: [] });
+    expect(result.items[0]?.owner).toBeUndefined();
+    expect(result.items[0]?.decision).toBeUndefined();
+    expect(result.matched).toBe(1);
+  });
+
+  it('keeps a review-request pending until the agent posts in its thread, and merges store order', async () => {
+    const options = setup();
+    register(options, 'atlas');
+    const root = writeForum(scratch('bus-work-mine-forum-rr2-'), [
+      commitment({ owner: 'atlas', summary: 'first' }, { id: 'p-c1', createdAt: '2026-11-01T10:00:00.000Z' }),
+      reviewRequest({ reviewer: 'atlas' }, { id: 'p-r1', authorId: 'devin', threadId: 'th-1', createdAt: '2026-11-01T11:00:00.000Z' }),
+      commitment({ owner: 'atlas', summary: 'second' }, { id: 'p-c2', createdAt: '2026-11-01T12:00:00.000Z' }),
+    ]);
+    const result = await readBusWorkMineForum('atlas', { ...options, forum: { root } });
+    expect(result.status).toBe('ok');
+    if (result.status !== 'ok') throw new Error('unreachable');
+    expect(result.matched).toBe(3);
+    expect(result.items.map(item => item.postId)).toEqual(['p-c1', 'p-r1', 'p-c2']);
+    expect(result.items.map(item => item.kind)).toEqual(['commitment', 'review-request', 'commitment']);
+
+    // An agent reply later in the same thread settles only that request.
+    const answered = writeForum(scratch('bus-work-mine-forum-rr3-'), [
+      reviewRequest({ reviewer: 'atlas' }, { id: 'p-r1', authorId: 'devin', threadId: 'th-1', createdAt: '2026-11-01T11:00:00.000Z' }),
+      post({ id: 'p-reply', authorId: 'atlas', threadId: 'th-1', createdAt: '2026-11-01T11:30:00.000Z', payload: { kind: 'note' } }),
+      reviewRequest({ reviewer: 'atlas' }, { id: 'p-r2', authorId: 'devin', threadId: 'th-2', createdAt: '2026-11-01T12:00:00.000Z' }),
+    ]);
+    const settled = await readBusWorkMineForum('atlas', { ...options, forum: { root: answered } });
+    expect(settled.status === 'ok' && settled.items.map(item => item.postId)).toEqual(['p-r2']);
+  });
+
+  it('filters review-requests on contains and never on job', async () => {
+    const options = setup();
+    register(options, 'atlas');
+    const root = writeForum(scratch('bus-work-mine-forum-rr4-'), [
+      reviewRequest({ subject: 'Review the OVERLAP fix', reviewer: 'atlas' }, { id: 'p-hit', threadId: 'th-1' }),
+      reviewRequest({ subject: 'unrelated docs', reviewer: 'atlas' }, { id: 'p-miss', threadId: 'th-2' }),
+      commitment({ owner: 'atlas', jobId: 'RQ-9' }, { id: 'p-job' }),
+    ]);
+    const contains = await readBusWorkMineForum('atlas', { ...options, forum: { root }, contains: 'overlap' });
+    expect(contains.status === 'ok' && contains.items.map(item => item.postId)).toEqual(['p-hit']);
+    const job = await readBusWorkMineForum('atlas', { ...options, forum: { root }, job: 'RQ-9' });
+    expect(job.status === 'ok' && job.items.map(item => item.postId)).toEqual(['p-job']);
+  });
+});
+
+describe('work mine forum section', () => {
+  it('rides the async digest and survives includeSeats:false', async () => {
+    const options = setup();
+    register(options, 'atlas');
+    const root = writeForum(scratch('bus-work-mine-forum-digest-'), [commitment({ owner: 'atlas' }, { id: 'p-atlas' })]);
+    const withForum = { ...options, forum: { root } };
+
+    const sync = readBusWorkMine('atlas', withForum);
+    expect(sync.status).toBe('ok');
+    if (sync.status !== 'ok') throw new Error('unreachable');
+    expect(sync.forum).toBeUndefined();
+
+    const full = await readBusWorkMineWithSeats('atlas', { ...withForum, includeSeats: false });
+    expect(full.status).toBe('ok');
+    if (full.status !== 'ok') throw new Error('unreachable');
+    expect(full.seats).toBeUndefined();
+    expect(full.forum).toMatchObject({ status: 'ok', matched: 1 });
+    expect(full.forum?.status === 'ok' && full.forum.items[0]?.postId).toBe('p-atlas');
+  });
+});

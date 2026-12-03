@@ -1735,8 +1735,11 @@ hyphens. A digit-bearing name cannot ride the queue's `pool=` tag (restock
 reads it as letters and hyphens only, so `pool=lane2` would route as `lane`),
 so those lines carry the name as `preferred_lane=` with `pool=any`; every
 other name stays a `pool=` tag. The JSON
-reports the requested count, emitted lines, gap and each source's status. An
-unavailable source is `unknown` — though an absent root `ROADMAP.md` is not
+reports the requested count, emitted lines, gap, each source's status and
+the in-flight skips described below. An
+unavailable source is `unknown` and carries a `fix` naming what would let it
+read — the same remediation `--contributor` prints — though an absent root
+`ROADMAP.md` is not
 unavailable: it is a positive read of zero unchecked items (`ok`, count 0),
 the same missing-file split an absent `router-queue.md` gets below; if the
 queue file exists but cannot be read — unreadable or over the 32 MiB
@@ -1748,6 +1751,17 @@ push real issues past the scan bound — and may be unavailable or incomplete.
 When the anonymous read fails — most often the shared per-IP search quota —
 the scan retries each page through `gh api` under the machine's own GitHub
 login, and reports `unknown` only when both transports fail.
+The same open-pull-request scan the `--contributor` view marks in flight
+also vets the lane suggestions: an issue candidate an open pull request
+already closes — a `Fixes #N`-style reference in the PR's title or body —
+is claimed work, fleet or community, so it never reaches a READY line.
+`sources.prs` reports that scan (`ok` with the PRs read, or `unknown` when
+it could not run — in which case no candidate is excluded on a check that
+never ran), and the skipped candidates are named under `inFlight` as
+`{issue, prs}` pairs, so the held-back work stays visible instead of
+reading as a silent shrink of `found`. READY lines are work orders, so —
+unlike `--contributor`, which lists claimed items with their marks for a
+person to judge — the lane path drops them before `planSupply`.
 Lines suggested from open issues carry `data_class=public` in their attrs:
 the issue text is public tracker data, so the suggestion arrives classified
 for the public contributor path, which fails closed on unclassified work.
@@ -1845,7 +1859,10 @@ the source list, so a bare `unknown` never reads as an empty source.
 Text mode prints one `ref — title` line per item with
 the item's URL, labels, activity dates and guidance beneath it and an
 `in flight:` line naming the
-claiming PRs when there are any, then the requested/found/gap counts, each
+claiming PRs when there are any, then the requested/found/available/gap
+counts — `found` is the emitted page while `available` is the whole
+deduplicated pickable supply, so a page that fills `--n` reads as a slice
+of a larger list rather than the whole of it — each
 source's status and a footer naming the repository and the contribution
 flow's fetchable URL. It writes nothing: the contributor picks an item and
 works it on a fork per

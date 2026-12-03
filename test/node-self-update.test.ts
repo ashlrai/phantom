@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, afterEach } from 'vitest';
-import { compareVersions, planNodeSelfUpdate, versionCap, versionFromCaps } from '../src/core/drive/nodes/phm-version.js';
+import { compareReleaseVersions, compareVersions, planNodeSelfUpdate, versionCap, versionFromCaps } from '../src/core/drive/nodes/phm-version.js';
 import { cmdNodeSelfUpdate } from '../src/cli/node-self-update.js';
 import type { NodeView } from '../src/core/drive/nodes/index.js';
 
@@ -21,6 +21,18 @@ describe('node phm version reporting and drift plan', () => {
     expect(compareVersions('3.30.9', '3.30.34')).toBeLessThan(0);
     expect(compareVersions('3.31.0', '3.30.34')).toBeGreaterThan(0);
     expect(compareVersions('3.30.34', '3.30.34')).toBe(0);
+  });
+  it('gates compareVersions on the release pattern so unparseable never reads equal', () => {
+    // compareVersions returns 0 for input it cannot order — fine for caps it
+    // validated upstream, wrong for drift verdicts. compareReleaseVersions
+    // answers null instead, the gate contributor status's phm verdict needs.
+    expect(compareReleaseVersions('3.30.9', '3.30.34')).toBeLessThan(0);
+    expect(compareReleaseVersions('3.30.34', '3.30.34')).toBe(0);
+    expect(compareReleaseVersions('3.31.0', '3.30.34')).toBeGreaterThan(0);
+    for (const bad of ['not-a-version', 'v3.30.34', '3.30.34-RC1', '']) {
+      expect(compareReleaseVersions(bad, '3.30.34')).toBeNull();
+      expect(compareReleaseVersions('3.30.34', bad)).toBeNull();
+    }
   });
   it('flags behind and unreported nodes and keeps current/ahead out of the drift list', () => {
     const plan = planNodeSelfUpdate([

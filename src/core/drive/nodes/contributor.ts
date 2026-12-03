@@ -1,5 +1,5 @@
 import { nodeRuntimeSupported } from '../../util/node-runtime.js';
-import { isVersionCap } from './phm-version.js';
+import { compareReleaseVersions, isVersionCap, type DriftStatus } from './phm-version.js';
 import { nodeCanAcceptWork, openJobsForNode } from './router.js';
 import type { NodeAuth, NodeCapacitySample, NodesState } from './state.js';
 import type { ProviderProbe } from './worker.js';
@@ -275,6 +275,100 @@ export interface ContributorRuntime {
  *  Pure — the CLI supplies the running runtime's spelling. */
 export function contributorRuntime(version: string): ContributorRuntime {
   return { version, supported: nodeRuntimeSupported(version) };
+}
+
+/** status's phm-version verdict — the running build's own version against
+ *  the phantom checkout's declared package.json version, the freshness read
+ *  every other status verdict cannot give: an outside contributor installs
+ *  `@ashlr/phantom` once, while the docs and commands they read track master,
+ *  so a stale global install can pass every probe here (git, gh, sign-ins,
+ *  runtime, checkout, deps) and still dead-end on a command this build does
+ *  not have — `phm fleet supply --contributor` itself postdates early
+ *  installs. `running` is the build's own version verbatim (null when it
+ *  cannot name itself — the SEA shim's ASHLR_VERSION or an unresolvable
+ *  package.json both degrade there), `checkout` is the resolved checkout's
+ *  declared version (null outside a checkout, on an unreadable or
+ *  versionless package.json, or when the checkout probe itself could not
+ *  report), and `drift` is the DriftStatus verdict `phm node self-update`
+ *  already speaks: 'unreported' when this build names no version, 'unknown'
+ *  when no comparable checkout target exists or either spelling fails the
+ *  release pattern — never a fabricated 'current' — and 'behind'/'ahead'/
+ *  'current' from compareReleaseVersions otherwise. */
+export interface ContributorPhm {
+  running: string | null;
+  checkout: string | null;
+  drift: DriftStatus;
+}
+
+/** Project the two version spellings to status's phm verdict. Pure — the
+ *  CLI supplies the running build's version (localPhmVersion) and the
+ *  resolved checkout's declared version (null when there is none to
+ *  compare). */
+export function contributorPhm(running: string | null, checkout: string | null): ContributorPhm {
+  let drift: DriftStatus = 'unknown';
+  if (running === null) drift = 'unreported';
+  else if (checkout !== null) {
+    const order = compareReleaseVersions(running, checkout);
+    if (order !== null) drift = order < 0 ? 'behind' : order > 0 ? 'ahead' : 'current';
+  }
+  return { running, checkout, drift };
+}
+
+/** status's checkout dependency verdict — whether the resolved phantom
+ *  checkout's dependencies are installed, the last prerequisite the
+ *  documented flow needs before `npm test`, `npm run dev`, `npx tsx` and
+ *  `node scripts/verify-changed.mjs` can run. 'installed' means a recognized
+ *  install marker sits inside the checkout's node_modules — npm's
+ *  `.package-lock.json`, pnpm's `.modules.yaml` or yarn's
+ *  `.yarn-integrity`, the markers `npm ci` and `npm run install:worktree`
+ *  leave — 'missing' means no node_modules exists at the checkout root at
+ *  all, so no install has completed there, and 'unknown' means node_modules
+ *  exists but no recognized marker proves an install finished — a partial
+ *  or foreign install the check cannot vouch for, never a guessed verdict.
+ *  Reported only alongside `checkout.present:true`: with no checkout there
+ *  is nothing to install into, so the field stays absent rather than
+ *  claiming a verdict about a tree that is not there. */
+export type ContributorDepsVerdict = 'installed' | 'missing' | 'unknown';
+
+/** status's phantom-checkout verdict — whether the directory the command ran
+ *  from sits inside a phantom clone, the tree every "works today" code path
+ *  needs: the documented fork pull-request flow branches and pushes inside
+ *  it, and `phm fleet supply --contributor`'s checkout-local sources
+ *  (ROADMAP.md, TODO comments) resolve only under it — the same
+ *  `phantomCheckoutRoot(process.cwd())` anchor the supply command uses, so
+ *  the verdict answers "would supply's local sources read from here" exactly.
+ *  `present` is the walk's positive answer and `root` names the checkout it
+ *  resolved (an absolute path on this machine — the same local-path
+ *  disclosure `phm node lanes`' configPath carries); `present:false` means
+ *  the ancestor walk reached the filesystem root without finding a
+ *  package.json naming @ashlr/phantom — no checkout here, clone first —
+ *  and `root` stays null. The verdict is a property of where the command
+ *  ran, not of the machine: the same box reads present inside the clone and
+ *  absent from the home directory, which is exactly the split the fix
+ *  clause names. `deps` rides only a present verdict — the checkout's
+ *  dependency-install state, the prerequisite every mutating step after the
+ *  clone shares; absent means the producing probe never computed it (an
+ *  injected seam or a caller that only asked location), never a guessed
+ *  "not installed". */
+export interface ContributorCheckout {
+  present: boolean;
+  root: string | null;
+  deps?: ContributorDepsVerdict;
+}
+
+/** Project the checkout-root probe's answer to status's checkout verdict.
+ *  Pure — the CLI supplies the resolved root (or null when the ancestor
+ *  walk found no phantom checkout) and, when it also measured the
+ *  checkout's dependency state, that verdict. A probe that cannot run at
+ *  all reports the field's unknown state — null on the wire — rather than
+ *  guessing either verdict; a root with no deps verdict emits the location
+ *  fields alone. */
+export function contributorCheckout(root: string | null, deps?: ContributorDepsVerdict): ContributorCheckout {
+  return {
+    present: root !== null,
+    root,
+    ...(root !== null && deps !== undefined ? { deps } : {}),
+  };
 }
 
 /** Per-verb answer while the broker is absent. `join` is the only mutating verb, so it is the only refusal. */

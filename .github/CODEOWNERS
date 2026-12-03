@@ -622,6 +622,7 @@
 /test/improve-arm-gate-backlog.test.ts @masonwyatt23
 /test/improve-asks-backlog.test.ts @masonwyatt23
 /test/improve-audit-backlog.test.ts @masonwyatt23
+/test/improve-autofill-backlog.test.ts @masonwyatt23
 /test/improve-autofix-backlog.test.ts @masonwyatt23
 /test/improve-autoland-backlog.test.ts @masonwyatt23
 /test/improve-automation-backlog.test.ts @masonwyatt23
@@ -655,6 +656,7 @@
 /test/improve-claim-notice-state-backlog.test.ts @masonwyatt23
 /test/improve-claude-recovery-backlog.test.ts @masonwyatt23
 /test/improve-cli-boundary.test.ts @masonwyatt23
+/test/improve-codex-local-health-backlog.test.ts @masonwyatt23
 /test/improve-comms-requests-backlog.test.ts @masonwyatt23
 /test/improve-comms-run-backlog.test.ts @masonwyatt23
 /test/improve-comms-store-backlog.test.ts @masonwyatt23
@@ -677,6 +679,7 @@
 /test/improve-devin-review-backlog.test.ts @masonwyatt23
 /test/improve-devin-review-signal-backlog.test.ts @masonwyatt23
 /test/improve-devin-route-backlog.test.ts @masonwyatt23
+/test/improve-devin-stop-backlog.test.ts @masonwyatt23
 /test/improve-discover-feed-isolation.test.ts @masonwyatt23
 /test/improve-discover.test.ts @masonwyatt23
 /test/improve-discovery-cadence-backlog.test.ts @masonwyatt23
@@ -832,12 +835,12 @@
 /test/improve-resolution-witness-backlog.test.ts @masonwyatt23
 /test/improve-resource-live-backlog.test.ts @masonwyatt23
 /test/improve-restock-precheck-park-backlog.test.ts @masonwyatt23
+/test/improve-restock-run-backlog.test.ts @masonwyatt23
 /test/improve-retro-sweep-backlog.test.ts @masonwyatt23
 /test/improve-revert-ledger.test.ts @masonwyatt23
 /test/improve-revert-scan.test.ts @masonwyatt23
 /test/improve-reverted.test.ts @masonwyatt23
 /test/improve-review-blocks-backlog.test.ts @masonwyatt23
-/test/improve-review-findings-backlog.test.ts @masonwyatt23
 /test/improve-reward-backlog.test.ts @masonwyatt23
 /test/improve-route-journal-backlog.test.ts @masonwyatt23
 /test/improve-route-shadow-starvation-backlog.test.ts @masonwyatt23
@@ -857,6 +860,7 @@
 /test/improve-selector-picks-backlog.test.ts @masonwyatt23
 /test/improve-self-aware-backlog.test.ts @masonwyatt23
 /test/improve-self-aware-work-backlog.test.ts @masonwyatt23
+/test/improve-self-supply-backlog.test.ts @masonwyatt23
 /test/improve-self-tick-backlog.test.ts @masonwyatt23
 /test/improve-self-tick-log-backlog.test.ts @masonwyatt23
 /test/improve-selfheal-watchdog-backlog.test.ts @masonwyatt23

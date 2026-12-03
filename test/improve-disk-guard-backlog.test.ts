@@ -18,6 +18,11 @@ import { foldDevinRouteEvents } from '../src/core/improve/devin-route-backlog.js
 import { foldLaneCapacityEvents } from '../src/core/improve/lane-capacity-backlog.js';
 import { foldQueueGateEvents } from '../src/core/improve/queue-gate-backlog.js';
 import { foldReadySkipEvents } from '../src/core/improve/ready-skip-backlog.js';
+import { foldDevinStopEvents } from '../src/core/improve/devin-stop-backlog.js';
+import { foldCodexLocalHealthEvents } from '../src/core/improve/codex-local-health-backlog.js';
+import { foldSelfSupplyEvents } from '../src/core/improve/self-supply-backlog.js';
+import { foldAutofillEvents } from '../src/core/improve/autofill-backlog.js';
+import { foldRestockRunEvents } from '../src/core/improve/restock-run-backlog.js';
 import { discoverBacklog } from '../src/core/improve/discover.js';
 import { appendUserBacklogItems, readUserBacklogItems, validBacklogItem } from '../src/core/cloud/backlog.js';
 
@@ -31,6 +36,11 @@ describe('dispatch journal calendar dates', () => {
     ['disk guard', foldDiskGuardEvents, 'DISKGUARD hard_stop 20G < 30G, no launches'],
     ['queue gate', foldQueueGateEvents, 'QUEUE_GATE allow=3 depth=5 target=8 src=dispatchd'],
     ['ready skip', foldReadySkipEvents, 'SKIP_DONE RQ-1 already has a PR'],
+    ['devin stop', foldDevinStopEvents, 'DEVIN_STOP reason=devin_overage job=RQ-1'],
+    ['codex local health', foldCodexLocalHealthEvents, 'codex-local unhealthy (http://127.0.0.1:8123/v1/models); codex-local jobs requeued this tick'],
+    ['self supply', foldSelfSupplyEvents, 'SELF_SUPPLY fast free=4 added=0'],
+    ['autofill', foldAutofillEvents, 'AUTOFILL {"schema":"queue.autofill.event.v1","ts":"2026-11-30T12:00:00.000Z","lane":"claude","drafted":0,"applied":0,"skipped":0,"reason":"hourly cap"} src=autofill'],
+    ['restock run', foldRestockRunEvents, 'RESTOCK queued 1 (codex-personal=3, devin=0) bold=0.50 sec=0 unpark=0 parked_dep=0'],
   ] as const;
 
   it.each(fixtures)('%s keeps valid rows around an invalid calendar date', (_label, fold, body) => {

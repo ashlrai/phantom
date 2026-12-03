@@ -130,7 +130,7 @@ describe('slack runtime recheck 298s', () => {
       'this is not json\n{"at":"2026-11-13T18:10:00.000Z","decision":"ingested","bus":"posted"}\n',
       { mode: 0o600 });
     const s = report();
-    expect(s.journal).toEqual({ state: 'degraded', ingested: 1, ignored: 0, lastAt: '2026-11-13T18:10:00.000Z', ignoredReasons: [], ignoredReasonsOmitted: 0 });
+    expect(s.journal).toEqual({ state: 'degraded', ingested: 1, ignored: 0, skipped: 1, lastAt: '2026-11-13T18:10:00.000Z', ignoredReasons: [], ignoredReasonsOmitted: 0 });
     expect(s.ready).toBe(true);
     expect(s.transport).toEqual({ health: 'unknown', observedAt: null, probeCommand: 'phm channels slack probe --json' });
   });

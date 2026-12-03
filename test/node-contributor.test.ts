@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cmdNode } from '../src/cli/node.js';
 import { cmdNodeContributor, CONTRIBUTOR_USAGE } from '../src/cli/node-contributor.js';
-import { contributorLocalNodes, contributorPlan, contributorProviderSignIn, contributorVerbAnswer, CONTRIBUTOR_PLAN_COMMAND, CONTRIBUTOR_SPEC, CONTRIBUTOR_WORK_COMMAND, type ContributorLocalNode } from '../src/core/drive/nodes/contributor.js';
+import { contributorLocalNodes, contributorPhm, contributorPlan, contributorProviderSignIn, contributorVerbAnswer, CONTRIBUTOR_PLAN_COMMAND, CONTRIBUTOR_SPEC, CONTRIBUTOR_WORK_COMMAND, type ContributorLocalNode } from '../src/core/drive/nodes/contributor.js';
 import { emptyState, type NodesState } from '../src/core/drive/nodes/state.js';
 
 // The plan is pure: no process, file, fetch or store access may happen.
@@ -444,5 +444,37 @@ describe('contributorProviderSignIn projects the join probe verdicts', () => {
       { provider: 'claude', binary: '/opt/claude', signIn: 'unknown' },
     ])).toEqual({ codex: 'ok', claude: 'unknown' });
     expect(contributorProviderSignIn([])).toEqual({});
+  });
+});
+
+describe('contributorPhm projects the version drift verdict', () => {
+  it('orders the running build against the checkout\'s declared version', () => {
+    // The DriftStatus vocabulary `phm node self-update` already speaks:
+    // behind means the installed CLI predates this checkout's docs and
+    // commands, ahead means a newer build than the clone, current matches.
+    expect(contributorPhm('1.2.3', '1.2.3')).toEqual({ running: '1.2.3', checkout: '1.2.3', drift: 'current' });
+    expect(contributorPhm('1.2.3', '2.0.0')).toEqual({ running: '1.2.3', checkout: '2.0.0', drift: 'behind' });
+    expect(contributorPhm('2.0.0', '1.2.3')).toEqual({ running: '2.0.0', checkout: '1.2.3', drift: 'ahead' });
+    // Numeric, not lexical: 3.30.9 is behind 3.30.34.
+    expect(contributorPhm('3.30.9', '3.30.34').drift).toBe('behind');
+  });
+
+  it('keeps unmeasurable drift unknown, never a guessed current', () => {
+    // No checkout target — outside a clone, an unreadable package.json or a
+    // probe that could not report — and either spelling outside the release
+    // pattern all leave drift unmeasured; compareVersions' 0-for-unparseable
+    // must not read as 'current'.
+    expect(contributorPhm('1.2.3', null)).toEqual({ running: '1.2.3', checkout: null, drift: 'unknown' });
+    expect(contributorPhm('not-a-version', '1.2.3').drift).toBe('unknown');
+    expect(contributorPhm('1.2.3', 'not-a-version').drift).toBe('unknown');
+    expect(contributorPhm('v1.2.3', '1.2.3').drift).toBe('unknown');
+  });
+
+  it('reports unreported when the build cannot name its version', () => {
+    // A null running version means this build could not report one — the
+    // SEA shim's ASHLR_VERSION or an unresolvable package.json — so drift
+    // is unmeasured regardless of the checkout leg.
+    expect(contributorPhm(null, '1.2.3')).toEqual({ running: null, checkout: '1.2.3', drift: 'unreported' });
+    expect(contributorPhm(null, null)).toEqual({ running: null, checkout: null, drift: 'unreported' });
   });
 });

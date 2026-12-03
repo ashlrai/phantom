@@ -118,8 +118,10 @@ beat reports ok — text mode says so at join instead of letting the first
 unrouted plan discover it, and the keep-alive beat's `--probe-auth`
 refreshes the verdict. When a bare join's gh check does not pass, the lane
 is simply not advertised — the reply names that skipped verdict under
-`ghSignIn` (`missing` or `unknown`) with the same `gh auth login` + rejoin
-fix, so an installed-but-logged-out gh never reads as "no sign-in detected".
+`ghSignIn` (`missing`, `absent` or `unknown` — `absent` means no gh binary
+resolved, so the fix names installing gh first) with the same
+`gh auth login` + rejoin fix, so an installed-but-logged-out or missing gh
+never reads as "no sign-in detected".
 An explicit `--caps` join runs no sign-in probe, so `ghSignIn` never appears
 there — `ghAuth` still reports when the advertised caps include `gh`.
 The reply also reports `lanes` in `--json` — the advertised caps minus the
@@ -417,13 +419,18 @@ team pool by invitation — and `status`/`leave` answer truthfully
 live enrollment. `status` also reports this machine's readiness for those
 paths: `runtime` (the Node.js verdict — `supported:false` names the stable
 22.15.0+ floor upgrade before `npm ci`, the test suites or `phm node join`
-assume it), `localNodes`, `installedClis`, `git` (the git verdict every path
+assume it), `phm` (this build's version and its drift against the
+checkout's declared package.json version — `behind` names the
+reinstall-or-`npm run dev` fix in text, so a stale global install does not
+pass silently), `localNodes`, `installedClis`, `git` (the git verdict every path
 needs first — `missing` names the install fix in text), `ghAuth` (the
 GitHub CLI verdict — `ok`, `missing`, `unknown` or `absent`, the join's
 sign-in states plus "no gh binary installed", each naming its fix in
-text) and `providerSignIn`
+text), `providerSignIn`
 (the codex/claude sign-in verdicts a bare `phm node join` advertises lanes
-from — `ok`, `signed-out`, `unknown` or `absent` per provider). The bare plan itself —
+from — `ok`, `signed-out`, `unknown` or `absent` per provider) and
+`checkout` (whether the working directory sits inside a phantom clone,
+plus that checkout's dependency state). The bare plan itself —
 the command `phm node join` names under `contributorFleet` — carries
 `workDiscovery` (`phm fleet supply --contributor --json`) in `--json` and
 prints the same pointer in text, so the first surface already answers where

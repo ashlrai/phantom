@@ -474,22 +474,6 @@
  *     someone had to run and read, so a capture path that kept failing
  *     starved the router's weight, calibration and cost evidence while
  *     looking like ordinary absent data;
- *   - the router outcome fold's uncaptured review_findings channel:
- *     router.outcome.v1's per-job {fixed, rejected, ignored}
- *     review-disposition counts — validated, standing-PR-bound and
- *     tallied as review_findings_known by the weight proposals, yet
- *     carried by no jobs-ledger producer, so every retained outcome
- *     folds the field to null (reviewFindingsBacklogItems below).
- *     Until now the only place the gap showed was a
- *     `review_findings=...(0)` suffix inside `phm fleet
- *     router-weights`, a report someone had to run and read, so a
- *     designed outcome signal that has never carried a row never
- *     became work. The feed emits one item when a material
- *     resolved-verdict cohort joins zero findings, with a bounded
- *     row-level scan of the same jobs tail distinguishing "no
- *     producer writes the field" from "producer rows the fold
- *     rejects", and the prompt names both honest fixes — wire a real
- *     evidence source or retire the channel;
  *   - the fleet runtime journal's recurring adverse dispatch evidence:
  *     the seat-router exclusions whose reason kinds mean broken or
  *     missing eligibility evidence (unknown-usage, unreachable,
@@ -3810,6 +3794,97 @@
  *     truncated tails are stated as lower bounds, and items emit only
  *     for the fleet's own repository since the journal describes this
  *     install's dispatch machinery and carries no repo column;
+ *   - the Devin billing hard-stop verdicts: the
+ *     'DEVIN_STOP reason=<id> job=<id>' rows
+ *     contrib/mac/host-integration/devin-overage-stop.py appends to
+ *     the runs-root dispatch-events.log on each NEW stop — the
+ *     fail-closed guard that classifies a finished Devin job's log
+ *     tail for overage/billing/quota/plan-exhaustion/auto-recharge
+ *     patterns, holds the devin and devin-flash lanes at target 0 and
+ *     freezes further Devin launches until ops clears queue/DEVIN_STOP
+ *     (devinStopBacklogItems below). Until now the family had no
+ *     reader: the held lane state lives only in slots.json (current
+ *     state, no history — this stop writes it directly and emits no
+ *     SLOTS/LANE_HOLD ev line), the usage and spend feeds fold the
+ *     readings journals and the rate-limit folds own the provider
+ *     backoff verdicts — so a fleet that kept hitting Devin billing
+ *     walls never became work. Cells emit only at the
+ *     recorded-episode bar across distinct UTC days, per-cell context
+ *     quotes distinct triggering jobs, bodies outside the pinned
+ *     grammar emit the unrecognized drift cell, truncated tails are
+ *     stated as lower bounds, and items emit only for the fleet's own
+ *     repository since the journal describes this install's dispatch
+ *     machinery and carries no repo column;
+ *   - the codex-local backend health verdicts: the free-form
+ *     'codex-local unhealthy (<endpoint>); codex-local jobs requeued
+ *     this tick' rows dispatchd.py's ev() appends to the runs-root
+ *     dispatch-events.log when the tick's lazy once-per-tick
+ *     _local_healthy() probe of the loopback model backend
+ *     (LOCAL_HEALTH, 127.0.0.1:8123, 2 s timeout, env proxies
+ *     ignored) reads unhealthy on the launch-claim path and the
+ *     market-chosen codex-local jobs are requeued
+ *     (codexLocalHealthBacklogItems below). Until now the family had
+ *     no reader: the market-view path leaves local_unhealthy
+ *     rejected_lanes codes the unfed feed already folds,
+ *     queue/status.json's healthy field covers only omlx, and
+ *     launch-retry's local-backend-unavailable cells fold post-launch
+ *     connection failures — so a backend that kept failing its probe
+ *     and silently requeueing codex-local work never became work.
+ *     Cells emit only at the recorded-verdict bar across distinct
+ *     UTC days, in-window codex-local LAUNCH lines are quoted as the
+ *     lane's recovery context, the recorded endpoint tally stays
+ *     verbatim, bodies outside the pinned grammar emit the
+ *     unrecognized drift cell, truncated tails are stated as lower
+ *     bounds, and items emit only for the fleet's own repository
+ *     since the journal describes this install's dispatch machinery
+ *     and carries no repo column;
+ *   - the self-supply feeder's supply-gap verdicts: the
+ *     'SELF_SUPPLY <lane> free=<n> added=<m>' rows
+ *     contrib/mac/self-supply.py's --apply path appends to the
+ *     runs-root dispatch-events.log for every unheld lane it
+ *     observed free capacity on — free is target - running - queued,
+ *     added is the READY lines that actually landed after the feed
+ *     calls, the duplicate drop and the ready.lock re-dedup
+ *     (selfSupplyBacklogItems below). Until now the family had no
+ *     reader: the unfed feed folds the market's own unfed_capacity
+ *     rows, the gap-proposal feed folds the TypeScript autofill's
+ *     gap-proposed.jsonl, and supply-doctor reads landed-job
+ *     outcomes — none reads the python feeder's per-run gap
+ *     verdicts, so a feeder that kept seeing idle lanes it could
+ *     not fill never became work. A lane's cell emits only when its
+ *     total gap observations reach the row bar as a large enough
+ *     share of that lane's supply runs across distinct UTC days,
+ *     bodies outside the pinned grammar emit the unrecognized drift
+ *     cell, truncated tails are stated as lower bounds, and items
+ *     emit only for the fleet's own repository since the journal
+ *     describes this install's supply machinery and carries no repo
+ *     column;
+ *   - the restock queue producer's per-run RESTOCK verdicts: the
+ *     'RESTOCK queued <n> (<lane>=<count>,...) bold=<frac> sec=<n>
+ *     unpark=<n> parked_dep=<n>' rows contrib/mac/restock.py appends
+ *     to the runs-root dispatch-events.log at the end of every
+ *     mutating run — queued is the jobs that landed as new claims
+ *     after the queue gate's allowance trimmed the picks (the
+ *     parenthetical records each lane's pick count BEFORE any gate
+ *     trim), bold is the READY stock's bet=bold census before the
+ *     run's rewrites, sec is the lines parked HOLD-SECURITY, and
+ *     unpark/parked_dep are the dep-gate churn counts
+ *     (restockRunBacklogItems below). Until now the family had no
+ *     reader: the queue-gate fold owns the gate's own
+ *     allow/depth/target readings, ready-skip owns the per-candidate
+ *     skips, parked-dep owns the dep-gate rows, empty-gate owns the
+ *     jobs.jsonl skipped_empty twins and selfrun-backlog owns the
+ *     wrapper's nonzero exits — none reads the producer's own
+ *     per-run outcome line, so a producer that kept out-picking the
+ *     gate's allowance, a READY stock that stayed under the writer's
+ *     bold floor, and pinned-surface lines that kept being minted
+ *     into permanent HOLD-SECURITY rows never became work. Cells
+ *     emit only at the recorded-run bar across distinct UTC days,
+ *     impossible count relations land in the unrecognized drift
+ *     cell, truncated tails are stated as lower bounds, and items
+ *     emit only for the fleet's own repository since the journal
+ *     describes this install's queue machinery and carries no repo
+ *     column;
  *
  * Items land in the operator backlog (`appendUserBacklogItems`), which dedupes
  * by id and title: running discovery again adds only what is new and
@@ -4063,7 +4138,6 @@ import { ideaVerdictBacklogItems } from './idea-verdict-backlog.js';
 import { loopHintsBacklogItems } from './loop-hints-backlog.js';
 import { frictionItemBacklogItems } from './friction-item-backlog.js';
 import { routerWeightBacklogItems } from './router-weights-backlog.js';
-import { reviewFindingsBacklogItems } from './review-findings-backlog.js';
 import { promptVariantBacklogItems } from './prompt-variant-backlog.js';
 import { stewardBacklogItems } from './steward-backlog.js';
 import { modelRadarRunBacklogItems } from './model-radar-run-backlog.js';
@@ -4126,6 +4200,11 @@ import { diskGuardBacklogItems } from './disk-guard-backlog.js';
 import { queueGateBacklogItems } from './queue-gate-backlog.js';
 import { parkedDepBacklogItems } from './parked-dep-backlog.js';
 import { readySkipBacklogItems } from './ready-skip-backlog.js';
+import { devinStopBacklogItems } from './devin-stop-backlog.js';
+import { codexLocalHealthBacklogItems } from './codex-local-health-backlog.js';
+import { selfSupplyBacklogItems } from './self-supply-backlog.js';
+import { autofillBacklogItems } from './autofill-backlog.js';
+import { restockRunBacklogItems } from './restock-run-backlog.js';
 
 export interface DiscoverDeps {
   gh?: AutomationGh;
@@ -8047,24 +8126,6 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // ledgers describe this install's routing machinery.
   await feed('routerWeightBacklogItems', () => routerWeightBacklogItems({ repo }));
 
-  // Router-outcome review_findings channel: router.outcome.v1's
-  // per-job {fixed, rejected, ignored} counts are validated,
-  // standing-PR-bound by the outcome fold and tallied as
-  // review_findings_known by the weight proposals above — yet no
-  // jobs.jsonl producer writes the field, so every retained outcome
-  // folds it to null and the weight evidence, eval pass-through and
-  // `phm router outcomes` field all read a signal nobody captures.
-  // Until now the gap surfaced only as a `review_findings=...(0)`
-  // suffix inside `phm fleet router-weights`, a report someone had to
-  // run and read. One item emits when the retained window resolves at
-  // least the weight fold's 20-outcome evidence floor of merge verdicts
-  // and not one outcome joined findings; a bounded row-level scan of
-  // the same jobs tail distinguishes "no producer writes the field"
-  // from "producer rows the fold rejects", truncated tails are stated
-  // as lower bounds, and only the fleet's own repository inherits the
-  // item since the ledger describes this install's dispatch machinery.
-  await feed('reviewFindingsBacklogItems', () => reviewFindingsBacklogItems({ repo }));
-
   // Prompt-variant promotion registry (~/.ashlr/eval/prompts/
   // promotions.json): gate-passed prompt-variant winners that
   // dispatch never applies because assignPromptVariant — the
@@ -9069,6 +9130,114 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // bounds, and only the fleet's own repository inherits the items
   // since the journal describes this install's dispatch machinery.
   await feed('readySkipBacklogItems', () => readySkipBacklogItems({ repo }));
+  // DEVIN_STOP rows — the runs-root dispatch-events.log verdicts
+  // contrib/mac/host-integration/devin-overage-stop.py appends on each
+  // NEW Devin billing stop: the fail-closed guard that classifies a
+  // finished Devin job's bounded log tail for overage/billing/quota/
+  // plan-exhaustion/auto-recharge patterns, holds the devin and
+  // devin-flash lanes at target 0 in queue/slots.json, writes
+  // queue/DEVIN_STOP once (O_EXCL) and logs one
+  // 'DEVIN_STOP reason=<id> job=<id>' row — the _log_reason call fires
+  // only on the new-stop path, so each row is one distinct stop
+  // episode. Until now the family had no reader: the held lane state
+  // lives only in slots.json (current state, no history — this stop
+  // writes it directly and emits no SLOTS/LANE_HOLD ev line), the
+  // usage and spend feeds fold the readings journals, and the
+  // rate-limit folds own the provider backoff verdicts — so a fleet
+  // that kept hitting Devin billing walls never became work. A cell
+  // emits only at the recorded-episode bar across distinct UTC days,
+  // truncated tails are stated as lower bounds, and only the fleet's
+  // own repository inherits the items since the journal describes
+  // this install's dispatch machinery.
+  await feed('devinStopBacklogItems', () => devinStopBacklogItems({ repo }));
+  // Dispatchd codex-local backend health verdicts: the runs-root
+  // dispatch-events.log's free-form 'codex-local unhealthy
+  // (<endpoint>); codex-local jobs requeued this tick' rows — the
+  // per-tick verdict dispatchd.py's ev() records when the lazy
+  // once-per-tick _local_healthy() probe of the loopback model
+  // backend (LOCAL_HEALTH, 127.0.0.1:8123, 2 s timeout, env proxies
+  // ignored) reads unhealthy on the launch-claim path and the
+  // market-chosen codex-local jobs are requeued. Until now the family
+  // had no reader: the market-view path leaves local_unhealthy
+  // rejected_lanes codes the unfed feed already folds,
+  // queue/status.json's healthy field covers only omlx, and
+  // launch-retry's local-backend-unavailable cells fold post-launch
+  // connection failures — so a backend that kept failing its probe
+  // and silently requeueing codex-local work never became work. A
+  // cell emits only at the recorded-verdict bar across distinct UTC
+  // days, in-window codex-local LAUNCH lines are quoted as the lane's
+  // recovery context, the recorded endpoint tally stays verbatim,
+  // bodies outside the pinned grammar emit the unrecognized drift
+  // cell, truncated tails are stated as lower bounds, and only the
+  // fleet's own repository inherits the items since the journal
+  // describes this install's dispatch machinery.
+  await feed('codexLocalHealthBacklogItems', () => codexLocalHealthBacklogItems({ repo }));
+  // Self-supply feeder supply-gap verdicts: the runs-root
+  // dispatch-events.log's 'SELF_SUPPLY <lane> free=<n> added=<m>'
+  // rows — the per-run record contrib/mac/self-supply.py's --apply
+  // path logs for every unheld lane it observed free capacity on
+  // (free = target - running - queued; added = READY lines that
+  // actually landed after the feed calls, the duplicate drop and
+  // the ready.lock re-dedup). Until now the family had no reader:
+  // the unfed feed folds the market's own unfed_capacity rows, the
+  // gap-proposal feed folds the TypeScript autofill's
+  // gap-proposed.jsonl, and supply-doctor reads landed-job outcomes
+  // — none reads the python feeder's per-run gap verdicts, so a
+  // feeder that kept seeing idle lanes it could not fill never
+  // became work. A lane's cell emits only when its total gap
+  // observations (unfilled plus underfilled) reach the row bar as
+  // a large enough share of that lane's supply runs across
+  // distinct UTC days, bodies outside the pinned grammar emit the
+  // unrecognized drift cell, truncated tails are stated as lower
+  // bounds, and only the fleet's own repository inherits the items
+  // since the journal describes this install's supply machinery.
+  await feed('selfSupplyBacklogItems', () => selfSupplyBacklogItems({ repo }));
+  // Self-supply feeder AUTOFILL verdicts: the planner journal
+  // queue/dispatch-events.log's 'AUTOFILL {"schema":"queue.autofill.
+  // event.v1",…} src=autofill' rows — one per starved lane per
+  // apply-mode self-tick pass, recording whether the lane was fed
+  // (applied>0) or refused with a bounded reason ('hourly cap',
+  // 'autofill off', 'autofill state unknown', 'The lane has no slot
+  // target.', 'autofill failed: …', or the fill's own summary).
+  // planner-pass-backlog folds the same journal's LEADER rows and
+  // defers AUTOFILL to "other feeds' contracts" — this is that
+  // contract; until now the family's per-lane refusal verdicts had
+  // no reader, so a lane the feeder kept refusing to feed never
+  // became work. A cell emits only at the recorded-event bar across
+  // distinct UTC days windowed on the event's own ISO ts, fed rows
+  // are quoted as the lane's recovery context, contract drift lands
+  // in the unrecognized cell, identical refusals record at most once
+  // per hour per lane so prompts state counts as lower bounds, and
+  // only the fleet's own repository inherits the items since the
+  // journal describes this install's feeder machinery.
+  await feed('autofillBacklogItems', () => autofillBacklogItems({ repo }));
+  // Restock queue producer run verdicts: the runs-root
+  // dispatch-events.log's 'RESTOCK queued <n> (<lane>=<count>,...)
+  // bold=<frac> sec=<n> unpark=<n> parked_dep=<n>' rows — the
+  // per-run record contrib/mac/restock.py logs at the end of every
+  // mutating apply run: queued is the jobs that landed as new claims
+  // after the queue gate's allowance trimmed the picks (the
+  // parenthetical records each lane's pick count BEFORE any gate
+  // trim, bounded by need never by the gate), bold is the READY
+  // stock's bet=bold census before the run's rewrites (0.00 on an
+  // empty stock — ambiguous, stated in prompts), sec is the lines
+  // parked HOLD-SECURITY, and unpark/parked_dep are the dep-gate
+  // churn counts whose per-job twins parked-dep-backlog owns.
+  // Until now the family had no reader — the queue-gate fold owns
+  // the gate's allow/depth/target readings, ready-skip owns the
+  // per-candidate skips, parked-dep owns the dep-gate rows,
+  // empty-gate owns the skipped_empty twins and selfrun-backlog
+  // owns the wrapper's nonzero exits — so a producer that kept
+  // out-picking the gate's allowance, a stock that stayed under the
+  // bold floor, and pinned-surface lines that kept being minted
+  // never became work. A cell emits only at the recorded-run bar
+  // across distinct UTC days, impossible count relations (queued
+  // above the pick sum, repeated lane keys, bold above 1) land in
+  // the unrecognized drift cell, truncated tails are stated as
+  // lower bounds, and only the fleet's own repository inherits the
+  // items since the journal describes this install's queue
+  // machinery.
+  await feed('restockRunBacklogItems', () => restockRunBacklogItems({ repo }));
   return { items, errors };
 }
 

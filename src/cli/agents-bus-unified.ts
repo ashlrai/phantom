@@ -561,13 +561,22 @@ plus
 the bot-seat handoff work the agent's seats
 still hold — the same planSeatHandoffs read phm bots handoffs serves,
 listing only eligible seats with pending records under any of the agent's
-labels or a literal seat/participant ref — capped sections carry matched
+labels or a literal seat/participant ref — and the fleet forum's pending
+posts the agent still owes an outcome on — its own open/overdue
+commitments, open proposals, and review-requests naming it reviewer that
+no later agent post in the thread has answered, the same pendingForumPosts
+cut the unified inbox's forum source and phm forum commitments serve for
+the commitment/proposal half plus the store's unanswered review-request
+scan, matched on the forum id the agent's labels denote — capped sections carry matched
 (or open for jobs) as their true
 pending total — where every section reports its own read state and unknown
 stays unknown. --no-seats skips the seat plan read entirely and leaves
 seats absent — the same shape a read that never ran the section returns —
 for callers that do not need seat-handoff work and want to avoid the
-plan's quota-evidence reads; the section stays reachable through phm bots
+plan's quota-evidence reads; the forum section still reads — it is one
+store file, not the seat plan's quota evidence — and stays reachable
+through phm forum commitments, phm comms inbox --source forum and an
+unflagged work mine; seat handoffs stay reachable through phm bots
 handoffs, phm comms inbox --source seats and an unflagged work mine. --job
 on work mine narrows the whole digest to one job id —
 the same citation rule inbox --job applies plus the feed-id and board
@@ -582,9 +591,12 @@ sessions section by journal job id, the coordination section reporting
 honest empties — a ledger record carries no job citation the digest
 could prove — the work-board section reporting honest empties — a board
 item is a request envelope carrying no job citation the projection
-exposes — and
-the seats section by node-job handoff refs and bus-claim refs whose key
-provably overlaps an announced job's declared claim keys; claimDrift stays
+exposes — the seats section by node-job handoff refs and bus-claim refs
+whose key
+provably overlaps an announced job's declared claim keys, and the forum
+section by a pending post's jobId/reassignedJobId citation equalling the
+job id (proposals and review-requests carry no job citation and never
+match); claimDrift stays
 whole — a drift row is a claim-store coordinate carrying no job citation
 the projection exposes (the unified inbox's claim-drift source applies the
 same rule, where --job never matches), and its state verdict describes
@@ -604,7 +616,9 @@ conversations read, wakes match the resolved referent's summary or
 citing status detail, inbox matches the inbox read's own contains rule,
 the board matches delivery post text and task/thread titles inside
 pendingFor, seats match the held-work ref/branch/pr a handoff
-record carries, sessions match the checkpoint's lane, model, repo,
+record carries, forum matches the post's summary, proposal title or
+review-request subject plus commitment deadline text, sessions match the
+checkpoint's lane, model, repo,
 signal kind, tier and needs, coordination matches the scrubbed
 ledger message bodies, proposal repo and task text and return receipt
 bodies, and work-board items match the classifier's state, channel,
@@ -625,7 +639,7 @@ reads' since rules on latest activity, board deliveries match createdAt
 while board tasks — which keep no timestamp — never match, sessions
 match the journal's latest revision at, coordination bounds each
 ledger record's own at, work-board requests match the envelope's
-recorded receivedAt, and seats
+recorded receivedAt, forum posts match their createdAt, and seats
 stay unfiltered — a pending handoff record's createdAt stamps the plan
 read instant, not the held work's age, so no per-record recency exists
 to filter on; a pending item older than the
@@ -645,7 +659,8 @@ reads' exclusive upper bounds, board deliveries match createdAt while
 board tasks — which keep no timestamp — never match, sessions bound
 the journal's latest revision at on the same [since, before) window,
 and coordination bounds each ledger record's own at the same way,
-work-board requests bounding receivedAt on the same window;
+work-board requests bounding receivedAt on the same window, forum posts
+bounding their createdAt the same way;
 an item
 stamped exactly at the cutoff never
 matches, channels and seats stay unfiltered, and every count stays the
@@ -663,8 +678,8 @@ work-board requests keep those whose envelope reports that band — the
 same envelope.priority equality the board read's own --priority applies
 inside its bounded scan — while feed jobs, announced jobs, the thread
 sections, board rows, channels,
-sessions, coordination and
-seats carry no per-item band and stay unfiltered, and every count stays
+sessions, coordination, seats and forum carry no per-item band and stay
+unfiltered, and every count stays
 the filtered total. --channel on work mine keeps only pending items
 provably addressed to group:<name>:* of one bus channel — the same room
 prefix every bus read's --channel matches, so "what is pending for me in
@@ -680,7 +695,7 @@ message is addressed to the room, wakes and inbox pass the name to
 their own reads' channel filters, and work-board requests keep those
 whose to carries the prefix — a board item naming no provable to never
 lists; board, channels, sessions,
-coordination and seats
+coordination, seats and forum
 carry no
 per-item room and stay unfiltered, and every count stays the filtered
 total. --topic on work mine keeps only pending items provably addressed
@@ -701,7 +716,8 @@ counting the topic-matched hints inside the bounded queue-tail match
 (matched exact on a complete tail read, a proven lower bound under
 truncated) while inbox's matched:true read reports the true
 topic-filtered total across the retained store; board, channels, sessions,
-coordination and seats carry no per-item topic and stay unfiltered, and
+coordination, seats and forum carry no per-item topic and stay unfiltered,
+and
 every count stays the filtered total. --from on work mine keeps only pending items provably sent by the
 named agent — the same sender rule every bus read's --from applies, so
 "what is pending for me from X" is one filtered digest: feed jobs and
@@ -722,7 +738,8 @@ proposals carrying no sender never matching — the same exact-label rule
 phm fleet coordination inbox --from applies, never resolved through the
 bus registry — work-board requests keep those whose from label the
 identity-label matcher accepts, a board item naming no provable from
-never listing under either sender filter — and sessions, seats and
+never listing under either sender filter — and sessions, seats, forum
+and
 channels carry no per-record
 sender and stay
 unfiltered, and
@@ -752,7 +769,7 @@ pass
 the value to their own reads' id filters (inbox and wakes the item
 envelope, conversations the thread envelope a member message belongs to),
 work-board requests keep the item whose envelope id equals it, and board,
-channels, sessions, coordination and seats carry no per-item
+channels, sessions, coordination, seats and forum carry no per-item
 envelope
 citation the
 digest can prove and stay unfiltered; an id nothing on the bus carries is
@@ -771,8 +788,8 @@ protocol-v1 bus body declares no inReplyTo field — feed jobs, announced
 jobs, board rows, work-board items — every listed envelope is a request,
 which by the board's own request rule cites no in-reply-to — channels,
 sessions,
-coordination and
-seats carry
+coordination, seats and
+forum carry
 no retained body citation in their projections and stay unfiltered, and
 every count stays the filtered total. --body-kind on work mine keeps only
 pending items whose body carries that exact kind discriminator — the same
@@ -792,7 +809,7 @@ jobs a status receipt has moved, work.result keeps jobs a result receipt
 cites, and any other kind is an honest empty match — work-board requests
 keep those whose body reports that kind, the same busBodyKind own-field
 match the board read's own --body-kind applies inside its bounded scan —
-while board, channels, sessions, coordination and seats carry no
+while board, channels, sessions, coordination, seats and forum carry no
 per-item retained body and stay
 whole; a kind
 nothing on the bus carries is an honest empty match and every count stays
@@ -817,8 +834,8 @@ the same busBodyResultOutcome own-field match the board read's own
 --result applies inside its bounded scan (the item's own result field
 stays the classifier's verified-proof or blocked-dependency evidence,
 never a wire outcome citation) — while board, channels, sessions,
-coordination and
-seats carry no
+coordination, seats and
+forum carry no
 per-item result evidence the digest can prove and stay unfiltered; an
 outcome nothing on
 the bus reports is an honest empty match and every count stays the
@@ -837,8 +854,8 @@ bucket equals the label, the same whole-thread member match agents
 conversations --thread applies — deadLetters report honestly empty, a
 transport envelope's protocol-v1 bus body declaring no thread label —
 while jobs, announced, board, channels, work-board items — the board
-projection exposes no thread label — sessions, coordination and
-seats carry no per-item thread label the digest can prove and stay
+projection exposes no thread label — sessions, coordination, seats and
+forum carry no per-item thread label the digest can prove and stay
 unfiltered; a label nothing on the bus carries is an honest empty match
 and every count stays the filtered total. --with on work mine keeps only
 the pending items that ARE the two-way exchange the agent and one peer
@@ -857,7 +874,8 @@ sender matching the peer (every listed delivery's recipient is already
 an agent label) while the section's tasks and thread rollups record no
 endpoints and drop like they do under --from, and coordination pairs
 recorded ledger labels verbatim — messages and return intents either
-direction, proposals honestly empty — while sessions, channels and
+direction, proposals honestly empty — while sessions, channels, forum
+and
 seats carry no exchange endpoint pair and stay unfiltered; a peer
 nothing on the bus carries is an honest empty match and every count
 stays the filtered total. --frame on work mine prints the

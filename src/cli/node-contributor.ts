@@ -1,7 +1,10 @@
-/** `phm node contributor [join|status|leave] [--json]`: planned public compute enrollment. Thin: core/drive/nodes/contributor.ts holds the plan; status alone reads this machine's Node.js runtime verdict, local-registry nodes, installed agent CLIs, git presence, gh verdict (sign-in state or absent) and provider sign-in verdicts. */
+/** `phm node contributor [join|status|leave] [--json]`: planned public compute enrollment. Thin: core/drive/nodes/contributor.ts holds the plan; status alone reads this machine's Node.js runtime verdict, this build's phm version and its drift against the checkout, local-registry nodes, installed agent CLIs, git presence, gh verdict (sign-in state or absent), provider sign-in verdicts, phantom-checkout presence and that checkout's dependency state. */
 import { spawnSync } from 'node:child_process';
-import { CONTRIBUTOR_PLAN_COMMAND, CONTRIBUTOR_SPEC, CONTRIBUTOR_VERBS, CONTRIBUTOR_WORK_COMMAND, contributorLocalNodes, contributorPlan, contributorProviderSignIn, contributorRuntime, contributorVerbAnswer, type ContributorGitVerdict, type ContributorLocalNode, type ContributorProviderVerdict, type ContributorRuntime, type ContributorVerb } from '../core/drive/nodes/contributor.js';
+import { readFile, stat } from 'node:fs/promises';
+import { join } from 'node:path';
+import { CONTRIBUTOR_PLAN_COMMAND, CONTRIBUTOR_REPO_URL, CONTRIBUTOR_SPEC, CONTRIBUTOR_VERBS, CONTRIBUTOR_WORK_COMMAND, contributorCheckout, contributorLocalNodes, contributorPhm, contributorPlan, contributorProviderSignIn, contributorRuntime, contributorVerbAnswer, type ContributorCheckout, type ContributorDepsVerdict, type ContributorGitVerdict, type ContributorLocalNode, type ContributorPhm, type ContributorProviderVerdict, type ContributorRuntime, type ContributorVerb } from '../core/drive/nodes/contributor.js';
 import { NODE_RUNTIME_MIN } from '../core/util/node-runtime.js';
+import { localPhmVersion } from '../core/drive/nodes/phm-version.js';
 import { NODE_PROVIDERS, PROVIDER_LOGIN_COMMANDS, binaryCandidates, executableFile, installedAgentClis, type NodeProvider, type ProviderBinaryDeps } from '../core/drive/nodes/provider-binary.js';
 import { probeGhAuth, type GhAuthVerdict } from '../core/drive/nodes/auth-probe.js';
 
@@ -17,9 +20,12 @@ deployed yet, so the surface is a plan, not a service:
                 and the read-only command that lists the pickable work.
   join          Cannot enroll: the broker is not deployed (exit 1).
   status        Reports enrolled:false while no broker exists, plus this
-                machine's Node.js runtime verdict, local-registry nodes,
-                installed agent CLIs, git presence, gh sign-in verdict and
-                provider (codex/claude) sign-in verdicts (exit 0).
+                machine's Node.js runtime verdict, this build's phm version
+                and its drift against the checkout, local-registry nodes,
+                installed agent CLIs, git presence, gh sign-in verdict,
+                provider (codex/claude) sign-in verdicts, whether the
+                working directory sits inside a phantom checkout and that
+                checkout's dependency state (exit 0).
   leave         Reports left:false: there is no contributor session to revoke (exit 0).
 
 What works today instead: code via fork pull request (docs/CONTRIBUTE-WITH-AN-AGENT.md),
@@ -122,6 +128,27 @@ export interface ContributorDeps {
    *  spelling the engines floor is checked against. Default: the real
    *  running runtime. Status-only: join and leave never read it. */
   nodeVersion?: () => string;
+  /** Test seam for status's phantom-checkout read: the verdict
+   *  contributorCheckout projects — location plus, on a present checkout,
+   *  its dependency state — or null when the probe could not report;
+   *  unknown stays unknown. Default: phantomCheckoutRoot over the working
+   *  directory, the same anchor `phm fleet supply --contributor` uses for
+   *  its checkout-local sources, then checkoutDepsState over the resolved
+   *  root. Status-only: join and leave never run it. */
+  checkout?: () => Promise<ContributorCheckout | null>;
+  /** Test seam for status's phm-version verdict — the running build's own
+   *  version against the resolved checkout's declared package.json version,
+   *  projected by contributorPhm. Default: localPhmVersion() for the
+   *  running leg plus checkoutPackageVersion over the checkout probe's
+   *  resolved root — a null checkout leg when no checkout resolved, its
+   *  package.json cannot be read, or the checkout probe itself could not
+   *  report. Status-only: join and leave never read it. */
+  phm?: () => ContributorPhm | Promise<ContributorPhm>;
+  /** Test seam for the running build's version leg alone — pins the drift
+   *  direction without depending on this checkout's real package.json.
+   *  Default: localPhmVersion(). Status-only: join and leave never read
+   *  it. */
+  phmVersion?: () => string | null;
 }
 
 /** The live file-presence verdict `phm node status` prints as
@@ -188,6 +215,78 @@ async function readProviderSignIn(binaryDeps: ProviderBinaryDeps): Promise<Recor
   }
 }
 
+/** status's checkout dependency probe: whether the resolved phantom
+ *  checkout's dependencies are installed — the last prerequisite the
+ *  documented flow needs before `npm test`, `npm run dev`, `npx tsx` and
+ *  `node scripts/verify-changed.mjs` can run, and the one every other status
+ *  probe can pass without: a fresh clone has git, gh, npm, sign-ins and a
+ *  checkout verdict yet still dead-ends at the first test run until
+ *  `npm ci` completes. 'installed' requires a recognized install marker
+ *  inside the checkout's node_modules — npm's `.package-lock.json`,
+ *  pnpm's `.modules.yaml` or yarn's `.yarn-integrity`, the markers the
+ *  documented installs leave — so a node_modules that exists without one
+ *  (a partial or foreign install) reads 'unknown', never a guessed
+ *  installed. 'missing' is the positive no-node_modules answer — no
+ *  install has completed there — and any stat failure that is not ENOENT
+ *  stays 'unknown': the check could not complete, never a verdict either
+ *  way. Exported for the suite's temp-dir checks; status-only: join and
+ *  leave never call it. */
+export async function checkoutDepsState(root: string): Promise<ContributorDepsVerdict> {
+  const nm = join(root, 'node_modules');
+  let isDir = false;
+  try { isDir = (await stat(nm)).isDirectory(); }
+  catch (e) { return (e as NodeJS.ErrnoException).code === 'ENOENT' ? 'missing' : 'unknown'; }
+  if (!isDir) return 'unknown';
+  for (const marker of ['.package-lock.json', '.modules.yaml', '.yarn-integrity']) {
+    try { await stat(join(nm, marker)); return 'installed'; }
+    catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') return 'unknown'; }
+  }
+  return 'unknown';
+}
+
+/** status's phantom-checkout read: the same `phantomCheckoutRoot` ancestor
+ *  walk `phm fleet supply --contributor` runs over the working directory for
+ *  its checkout-local sources (ROADMAP.md, TODO comments), so the verdict
+ *  answers "would those sources resolve from here" exactly — present inside
+ *  a clone (a worktree counts: the walk matches package.json, not .git),
+ *  absent from the home directory or a foreign repository. Every
+ *  "works today" code path needs the clone too — the fork pull-request flow
+ *  branches and pushes inside it — so a contributor whose every other probe
+ *  is green still needs this verdict before the first mutating step. A
+ *  present verdict also carries the checkout's dependency state: the clone
+ *  is necessary but not sufficient — `npm ci` still has to run before the
+ *  test suites, `npm run dev` or `npx tsx` resolve anything. A probe that
+ *  cannot run degrades to null — the field's unknown state, never a guessed
+ *  verdict; a deps read that fails degrades to the location verdict alone.
+ *  Status-only: join and leave never run it. */
+async function readCheckout(): Promise<ContributorCheckout | null> {
+  try {
+    const { phantomCheckoutRoot } = await import('../core/fleet/supply.js');
+    const root = await phantomCheckoutRoot(process.cwd());
+    if (root === null) return contributorCheckout(null);
+    const deps = await checkoutDepsState(root).catch(() => undefined);
+    return contributorCheckout(root, deps);
+  } catch { return null; }
+}
+
+/** status's checkout-version read: the resolved phantom checkout's declared
+ *  package.json version — the comparison target the phm drift verdict
+ *  measures the running build against. phantomCheckoutRoot already proved
+ *  the file names @ashlr/phantom during its walk, so this is one bounded
+ *  read of a file the walk just parsed; any failure — unreadable,
+ *  unparseable, or a version that is not a non-empty string — degrades to
+ *  null, the "no comparable target" the drift verdict reports as unknown
+ *  rather than guessing a version. Exported for the suite's temp-dir
+ *  checks; status-only: join and leave never call it. */
+export async function checkoutPackageVersion(root: string): Promise<string | null> {
+  try {
+    const pkg: unknown = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'));
+    if (pkg === null || typeof pkg !== 'object' || Array.isArray(pkg)) return null;
+    const version = (pkg as Record<string, unknown>)['version'];
+    return typeof version === 'string' && version.length > 0 ? version : null;
+  } catch { return null; }
+}
+
 /** status's git probe: `git --version` must run for every contribution path —
  *  the documented flow starts at `git clone` and the pull-request path needs
  *  branch, commit and push — yet the other status probes (gh sign-in,
@@ -223,6 +322,23 @@ function runtimeLine(runtime: ContributorRuntime | undefined): string {
     return ` Node.js ${runtime.version} meets the stable Node.js ${NODE_RUNTIME_MIN}+ floor package.json declares and \`phm node join\` enforces.`;
   }
   return ` Node.js ${runtime.version} is not a supported runtime — Phantom requires stable Node.js ${NODE_RUNTIME_MIN} or newer; upgrade Node.js before \`npm ci\`, the test suites or \`phm node join\`.`;
+}
+
+/** status's phm-version clause: the running build's own version against the
+ *  checkout's declared one — the freshness read every other clause cannot
+ *  give, since a stale global install passes every probe (git, gh, sign-ins,
+ *  runtime, checkout, deps) and still lacks commands the docs on master
+ *  name. 'behind' names the reinstall-or-run-from-source fix outright;
+ *  'current' closes the read in one clause; 'ahead' and 'unknown' stay
+ *  honest about which side could not be compared — the version itself is
+ *  always reported when the build can name it. */
+function phmLine(phm: ContributorPhm | undefined): string {
+  if (phm === undefined) return '';
+  if (phm.running === null) return ' This build cannot name its phm version, so drift against any checkout is unmeasured.';
+  if (phm.drift === 'behind') return ` This phm is version ${phm.running} but the checkout declares ${phm.checkout} — the installed CLI may predate the commands and docs on this branch; reinstall @ashlr/phantom or run \`npm run dev --\` inside the clone.`;
+  if (phm.drift === 'ahead') return ` This phm is version ${phm.running}, ahead of the checkout's declared ${phm.checkout} — a newer build than this clone; its docs may describe an older CLI.`;
+  if (phm.drift === 'current') return ` This phm is version ${phm.running}, matching the checkout's declared version.`;
+  return ` This phm is version ${phm.running}; drift against a checkout could not be measured.`;
 }
 
 /** The status verb's local-registry clause: names each joined node with its
@@ -324,6 +440,38 @@ function providerSignInLine(signIn: Record<string, ContributorProviderVerdict> |
   return sentences.length === 0 ? '' : ` ${sentences.join(' ')}`;
 }
 
+/** status's checkout clause: the clone every "works today" code path runs
+ *  inside — the documented fork pull-request flow branches and pushes there,
+ *  and `phm fleet supply --contributor`'s checkout-local sources (ROADMAP.md,
+ *  TODO comments) resolve only under it, anchored to the working directory
+ *  exactly as the supply command anchors them. 'present' names the resolved
+ *  root so a contributor can tell which clone — upstream, fork or worktree —
+ *  status judged, then the checkout's dependency state when the probe
+ *  reported one: 'installed' closes the readiness read, 'missing' names the
+ *  `npm ci` fix outright since every mutating step after the clone —
+ *  `npm test`, `npm run dev`, `npx tsx`, `node scripts/verify-changed.mjs` —
+ *  dead-ends without it even when every other probe is green, and
+ *  'unknown' is a node_modules the check cannot vouch for, never a guessed
+ *  verdict. 'absent' is the walk's positive "no phantom checkout at or
+ *  above this directory" and names the clone command outright, since every
+ *  other green verdict still dead-ends at the first mutating step without
+ *  it. null means the probe could not report — the clause stays silent
+ *  rather than claiming a verdict it cannot prove. */
+function checkoutLine(checkout: ContributorCheckout | null | undefined): string {
+  if (checkout === undefined || checkout === null) return '';
+  if (checkout.present) {
+    const deps = checkout.deps === 'installed'
+      ? ' Dependencies are installed — `npm test`, `npm run dev` and `npx tsx` can run.'
+      : checkout.deps === 'missing'
+        ? ' Dependencies are not installed — run `npm ci` before `npm test`, `npm run dev` or `npx tsx`.'
+        : checkout.deps === 'unknown'
+          ? ' The checkout\'s dependency state could not be verified — if `npm test` cannot resolve packages, run `npm ci`.'
+          : '';
+    return ` The working directory is inside a phantom checkout at ${checkout.root} — \`phm fleet supply --contributor\`'s checkout-local sources (ROADMAP.md, TODO comments) resolve from here.${deps}`;
+  }
+  return ` No phantom checkout at or above the current directory — \`git clone ${CONTRIBUTOR_REPO_URL}.git\` and work from inside it; supply's checkout-local sources and the fork pull-request path need the clone.`;
+}
+
 export async function cmdNodeContributor(args: string[], deps: ContributorDeps = {}): Promise<number> {
   // Help never acts; cmdNode's dispatcher-level --help normally answers first.
   if (args.includes('--help') || args.includes('-h')) { console.log(CONTRIBUTOR_USAGE); return 0; }
@@ -346,9 +494,10 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
     else console.error(`Contributor enrollment is not available: the public broker is not deployed, so this command cannot enroll a node.\nFix: ${JOIN_FIX}`);
     return 1;
   }
-  // status alone reads this machine's Node.js runtime verdict,
-  // local-registry nodes, installed agent CLIs, git presence, gh sign-in
-  // and provider sign-ins: join and leave are
+  // status alone reads this machine's Node.js runtime verdict, this build's
+  // phm version and its drift against the checkout, local-registry nodes,
+  // installed agent CLIs, git presence, gh sign-in, provider sign-ins and
+  // phantom-checkout presence: join and leave are
   // about the public session, which does not exist — but "what compute does
   // this machine already contribute, and what could it offer" is exactly what
   // status answers, and the standalone registry plus the local probes are
@@ -364,7 +513,11 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
   // auto-advertises lanes from — every probed provider keeps its verdict,
   // 'ok' and 'absent' included. runtime is the engines-floor verdict every
   // path assumes — always known, since process.version is the running
-  // runtime and needs no probe.
+  // runtime and needs no probe. checkout is the working-directory verdict —
+  // inside a phantom clone or not — or null when the walk could not report.
+  // phm is the running build's version against that checkout's declared
+  // package.json version — the drift read that catches a stale global
+  // install every other probe passes.
   const localNodes = v === 'status' ? await (deps.localNodes ?? (() => readLocalNodes(deps.cliBinaryDeps ?? {})))() : undefined;
   const installedClis = v === 'status'
     ? (deps.installedClis ?? (() => installedAgentClis(deps.cliBinaryDeps ?? {})))()
@@ -406,14 +559,46 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
   const runtime = v === 'status'
     ? contributorRuntime((deps.nodeVersion ?? (() => process.version))())
     : undefined;
+  // status alone also pays the checkout walk: whether the working directory
+  // sits inside a phantom clone — the tree the fork pull-request flow works
+  // in and the only place supply's checkout-local sources (ROADMAP.md, TODO
+  // comments) resolve, anchored to cwd exactly as the supply command anchors
+  // them — plus, on a present verdict, the checkout's dependency state: the
+  // clone is necessary but not sufficient, since `npm ci` still has to run
+  // before `npm test`, `npm run dev` or `npx tsx` resolve anything. A probe
+  // that cannot run degrades to null — the field's unknown state, never a
+  // guessed verdict; join and leave never run it.
+  const checkout = v === 'status'
+    ? await (deps.checkout ?? readCheckout)()
+    : undefined;
+  // status alone also reads this build's own version against the resolved
+  // checkout's declared package.json version: an outside contributor
+  // installs @ashlr/phantom once while the docs they read track master, so
+  // every other probe can pass on a stale CLI that still lacks commands the
+  // docs name. The running leg needs no probe (localPhmVersion reads the
+  // build's own package.json or the SEA shim's ASHLR_VERSION, degrading to
+  // null — 'unreported' — when neither resolves); the checkout leg reuses
+  // the checkout verdict's resolved root, so a null or absent checkout —
+  // or one whose package.json cannot be read — leaves it null and drift
+  // 'unknown', never a guessed 'current'. join and leave never read it.
+  const phm = v === 'status'
+    ? deps.phm !== undefined ? await deps.phm()
+    : contributorPhm(
+        (deps.phmVersion ?? localPhmVersion)(),
+        checkout !== undefined && checkout !== null && checkout.present && checkout.root !== null
+          ? await checkoutPackageVersion(checkout.root)
+          : null)
+    : undefined;
   if (json) console.log(JSON.stringify({ schemaVersion: 1, command: 'contributor', ...answer,
     ...(localNodes === undefined ? {} : { localNodes: localNodes === null ? null : [...localNodes] }),
     ...(installedClis === undefined ? {} : { installedClis: [...installedClis] }),
     ...(git === undefined ? {} : { git }),
     ...(ghAuth === undefined ? {} : { ghAuth }),
     ...(providerSignIn === undefined ? {} : { providerSignIn }),
-    ...(runtime === undefined ? {} : { runtime }) }));
-  else if (v === 'status') console.log(`No contributor enrollment: the public broker is not deployed (enrolled:false).${runtimeLine(runtime)}${localNodesLine(localNodes ?? null)}${installedClisLine(installedClis)}${gitLine(git ?? 'unknown')}${ghAuthLine(ghAuth ?? 'unknown')}${providerSignInLine(providerSignIn)} ${JOIN_FIX}`);
+    ...(runtime === undefined ? {} : { runtime }),
+    ...(phm === undefined ? {} : { phm }),
+    ...(checkout === undefined ? {} : { checkout }) }));
+  else if (v === 'status') console.log(`No contributor enrollment: the public broker is not deployed (enrolled:false).${runtimeLine(runtime)}${phmLine(phm)}${localNodesLine(localNodes ?? null)}${installedClisLine(installedClis)}${gitLine(git ?? 'unknown')}${ghAuthLine(ghAuth ?? 'unknown')}${providerSignInLine(providerSignIn)}${checkoutLine(checkout)} ${JOIN_FIX}`);
   else console.log(`Nothing to revoke: no contributor session exists and the public broker is not deployed. ${JOIN_FIX}`);
   return 0;
 }

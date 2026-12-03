@@ -25,6 +25,46 @@ function defaultMergedRefsReader(): (issue: number) => Promise<IssueMergedRefs |
   const scanDeps: SupplyIssueScanDeps = {};
   return issue => readIssueMergedRefs(issue, scanDeps, anonymousDown);
 }
+
+/** Name what would let each unknown source read — on the JSON entry's `fix`
+ *  field and in the text fix block both work modes print. An unknown source
+ *  is a scan that could not be read — never an empty one — so a bare
+ *  "unknown" leaves a fresh machine guessing broken-versus-empty. The
+ *  GitHub scans share one fix, picked once: the gh-presence probe that
+ *  tells "sign in to gh" apart from "install gh first" runs lazily, only
+ *  when a GitHub source actually failed, and a probe that cannot complete
+ *  keeps the generic fix rather than claiming an absence it cannot prove.
+ *  The checkout-local scans split on where they ran: outside a phantom
+ *  checkout they never ran at all (the fix is to run inside the clone),
+ *  inside one a failed read is a file problem, not a location problem.
+ *  Sources outside both sets — the queue file in --lane mode — keep no fix:
+ *  their unknown already names a local read the operator can inspect. */
+function applySourceFixes(sources: Record<string, SupplySource>, checkout: string | null, deps: SupplyWorkDeps): void {
+  const githubUnknown = [...GITHUB_SOURCES].some(name => sources[name]?.status === 'unknown');
+  let githubFix = GITHUB_SOURCE_FIX;
+  if (githubUnknown) {
+    let presence: SupplyGhPresence = 'unknown';
+    try { presence = (deps.ghPresence ?? probeGhPresence)(); } catch { /* stays unknown */ }
+    if (presence === 'absent') githubFix = GITHUB_SOURCE_FIX_GH_ABSENT;
+  }
+  for (const [name, source] of Object.entries(sources)) {
+    if (source.status !== 'unknown') continue;
+    if (GITHUB_SOURCES.has(name)) { source.fix = githubFix; continue; }
+    if (name === 'roadmap' || name === 'todos') {
+      const what = name === 'roadmap' ? 'ROADMAP.md' : 'the src/ TODO comments';
+      source.fix = checkout === null
+        ? `reads ${what} inside the phantom checkout — run the command from the clone`
+        : `could not read ${what} inside the phantom checkout — check it is readable`;
+    }
+  }
+}
+
+/** The remediation lines both work modes print under their source list —
+ *  one per unknown source carrying a fix, matching the JSON entries. */
+function unknownSourceFixLines(sources: Record<string, SupplySource>): string[] {
+  return Object.entries(sources).flatMap(([name, s]) =>
+    s.status === 'unknown' && s.fix !== undefined ? [`  ${name}: ${s.fix}`] : []);
+}
 // The doc every contributor item flow lands on; named once so the JSON
 // report's `guide` field and the text footer cannot drift apart.
 const CONTRIBUTOR_GUIDE = 'docs/CONTRIBUTE-WITH-AN-AGENT.md';
@@ -46,7 +86,7 @@ export interface SupplyWorkDeps {
   readIssues?: typeof readIssues;
   readRoadmap?: typeof readRoadmap;
   readTodos?: typeof readTodos;
-  /** The open-PR closing-reference scan behind --contributor's in-flight marks. Default: readOpenPrIssueRefs(). */
+  /** The open-PR closing-reference scan behind both modes' in-flight verdicts: --contributor marks claimed issues on its items, --lane excludes them from the READY lines it suggests. Default: readOpenPrIssueRefs(). */
   readPrRefs?: typeof readOpenPrIssueRefs;
   /** Per-issue merged-PR reference read behind --contributor's mergedRefs marks: the issue number in, the merged PRs that cross-referenced it plus whether the timeline walk finished inside its page bound, or null when the timeline cannot be read. Default: readIssueMergedRefs over the live transports, one shared anonymous-failure latch across the page. */
   readMergedRefs?: (issue: number) => Promise<IssueMergedRefs | null>;
@@ -126,7 +166,14 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
     ]);
     const { sources, candidates, checkout } = gathered;
     sources.prs = prRefs === null ? { status: 'unknown', count: null } : { status: 'ok', count: prRefs.scanned };
-    const items = supplyContributorItems(candidates, limit);
+    // Dedupe and rank the whole candidate set once — items can never outnumber
+    // candidates, so candidates.length is already an unbounded page — then take
+    // the requested slice. `available` is the full pickable supply: without it a
+    // page that fills --n reads identically whether the scan found exactly that
+    // many items or many more, and a contributor cannot tell --n 100 would show
+    // work this page hid.
+    const ranked = supplyContributorItems(candidates, candidates.length);
+    const items = ranked.slice(0, limit);
     // Only the emitted page can be marked: an in-flight issue beyond --n is
     // not listed, so its refs would be noise. Issue numbers join through the
     // same `GitHub issue #N` ref spelling supplyContributorItems emits.
@@ -170,35 +217,7 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
     sources.timelines = issueNumbers.length === 0 || timelinesRead > 0
       ? { status: 'ok', count: timelinesRead }
       : { status: 'unknown', count: null };
-    // An unknown GitHub source's fix depends on whether this machine even
-    // has gh: "sign in to gh" is impossible advice where the binary is
-    // absent, so the presence probe runs once — lazily, only when a GitHub
-    // source actually failed, so an all-ok report never spawns it — and a
-    // probe that cannot complete ('unknown', or a throwing seam) keeps the
-    // generic fix rather than claiming an absence it cannot prove.
-    const githubUnknown = [...GITHUB_SOURCES].some(name => sources[name]?.status === 'unknown');
-    let githubFix = GITHUB_SOURCE_FIX;
-    if (githubUnknown) {
-      let presence: SupplyGhPresence = 'unknown';
-      try { presence = (deps.ghPresence ?? probeGhPresence)(); } catch { /* stays unknown */ }
-      if (presence === 'absent') githubFix = GITHUB_SOURCE_FIX_GH_ABSENT;
-    }
-    // An unknown source is a scan that could not be read — never an empty
-    // one — so each names what would let it read, in the JSON entry and in
-    // text mode below. The GitHub scans share the fix picked above; the
-    // checkout-local scans split on where they ran: outside a phantom
-    // checkout they never ran at all (the fix is to run inside the clone),
-    // inside one a failed read is a file problem, not a location problem.
-    for (const [name, source] of Object.entries(sources)) {
-      if (source.status !== 'unknown') continue;
-      if (GITHUB_SOURCES.has(name)) { source.fix = githubFix; continue; }
-      if (name === 'roadmap' || name === 'todos') {
-        const what = name === 'roadmap' ? 'ROADMAP.md' : 'the src/ TODO comments';
-        source.fix = checkout === null
-          ? `reads ${what} inside the phantom checkout — run the command from the clone`
-          : `could not read ${what} inside the phantom checkout — check it is readable`;
-      }
-    }
+    applySourceFixes(sources, checkout, deps);
     const mergedRefs = issueNumbers.flatMap(issue => {
       const res = mergedByIssue.get(issue);
       return res === undefined || res.refs.length === 0 ? [] : [{
@@ -220,7 +239,7 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
     // paths carry.
     const report = { schema: 'fleet.supply-contributor.v1', repo: ISSUES_REPO, repoUrl: SUPPLY_REPO_URL,
       guide: CONTRIBUTOR_GUIDE, guideUrl: `${SUPPLY_REPO_URL}/blob/master/${CONTRIBUTOR_GUIDE}`,
-      requested: limit, emitted: items.length, gap: limit - items.length, sources, items, inFlight, mergedRefs, mergedRefsUnknown: mergedUnknownSorted };
+      requested: limit, emitted: items.length, available: ranked.length, gap: limit - items.length, sources, items, inFlight, mergedRefs, mergedRefsUnknown: mergedUnknownSorted };
     if (json) { console.log(JSON.stringify(report)); return 0; }
     const flightByIssue = new Map(inFlight.map(entry => [entry.issue, entry.prs]));
     const landedByIssue = new Map(mergedRefs.map(entry => [entry.issue, entry]));
@@ -290,13 +309,16 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
     if (items.some(isGoodFirstIssueItem)) {
       console.log('Items labelled "good first issue" list first — the maintainer\'s mark for small, well-scoped starter work.');
     }
-    console.log(`Requested ${limit}; found ${items.length}; gap ${limit - items.length}.`);
+    // `found` is the emitted page; `available` is the whole deduplicated
+    // supply, so a full page reads "20 of 137 available" rather than looking
+    // like the scan found only twenty items. The same numbers the JSON
+    // report's requested/emitted/available/gap fields carry.
+    console.log(`Requested ${limit}; found ${items.length} of ${ranked.length} available; gap ${limit - items.length}.`);
     for (const [name, source] of Object.entries(sources)) console.log(`${name}: ${source.status === 'unknown' ? 'unknown' : source.count ?? 'available'}`);
     // Each unknown source already carries its fix in the JSON entry; print
     // the same remediation here so a human reading the text report sees the
     // next step instead of a bare "unknown" that reads as empty.
-    const fixLines = Object.entries(sources).flatMap(([name, s]) =>
-      s.status === 'unknown' && s.fix !== undefined ? [`  ${name}: ${s.fix}`] : []);
+    const fixLines = unknownSourceFixLines(sources);
     if (fixLines.length > 0) {
       console.log('A source that reports unknown could not be read — it is not empty:');
       for (const line of fixLines) console.log(line);
@@ -318,9 +340,21 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
     return 2;
   }
   if (n < 1 || n > 100) { console.error(usage); return 2; }
-  const { sources, candidates } = await gatherSupplyCandidates(deps);
   const queuePath = join(deps.runsDir ?? defaultRunsDir(), 'queue', 'router-queue.md');
-  const queueSource = await readSource(queuePath, ROUTER_QUEUE_MAX_BYTES, false);
+  // Three independent reads run together: the candidate scans, the open-PR
+  // closing-reference scan and the queue file dedupe reads.
+  const [{ sources, candidates, checkout }, prRefs, queueSource] = await Promise.all([
+    gatherSupplyCandidates(deps),
+    (deps.readPrRefs ?? readOpenPrIssueRefs)().catch((): null => null),
+    readSource(queuePath, ROUTER_QUEUE_MAX_BYTES, false),
+  ]);
+  // The PR scan is the in-flight half of supply, the same verdict the
+  // contributor view marks on its items: an issue an open pull request
+  // already closes is claimed work — somebody is doing it, fleet or
+  // community — so a READY line for it would queue a duplicate. A failed
+  // scan degrades like every supply source: sources.prs reports unknown
+  // and no candidate is excluded on a check that never ran.
+  sources.prs = prRefs === null ? { status: 'unknown', count: null } : { status: 'ok', count: prRefs.scanned };
   // 'missing' is a positive read — the file is absent, so the queue holds no
   // proposals and the dedupe set is verifiably empty (a first run emits its
   // candidates). 'degraded' means the file exists but cannot be read within
@@ -329,13 +363,52 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
     : queueSource.state === 'missing' ? ''
     : null;
   sources.queue = { status: queue === null ? 'unknown' : 'ok', count: null };
-  const lines = queue === null ? [] : planSupply(candidates, queue, lane, n);
-  const report = { schema: 'fleet.supply-work.v1', requested: n, emitted: lines.length, gap: n - lines.length, sources, lines };
+  applySourceFixes(sources, checkout, deps);
+  // Claimed issue candidates leave before planSupply: READY lines are work
+  // orders, so unlike the contributor items — which list claimed work with
+  // its mark for a human to judge — the suggestion path drops them and
+  // names the skip under inFlight, so "found" never silently shrinks. Only
+  // issue refs can carry a closing reference; checkout-local candidates
+  // have no tracker claim to check.
+  const inFlight = new Map<number, number[]>();
+  if (prRefs !== null) {
+    for (const candidate of candidates) {
+      const issue = supplyIssueNumber(candidate.source);
+      if (issue === null) continue;
+      const prs = prRefs.refs.get(issue);
+      if (prs !== undefined && prs.length > 0) inFlight.set(issue, [...prs].sort((a, b) => a - b));
+    }
+  }
+  const open = prRefs === null ? candidates : candidates.filter(candidate => {
+    const issue = supplyIssueNumber(candidate.source);
+    return issue === null || !inFlight.has(issue);
+  });
+  const inFlightList = [...inFlight.entries()].sort((a, b) => a[0] - b[0]).map(([issue, prs]) => ({ issue, prs }));
+  const lines = queue === null ? [] : planSupply(open, queue, lane, n);
+  const report = { schema: 'fleet.supply-work.v1', requested: n, emitted: lines.length, gap: n - lines.length, sources, lines, inFlight: inFlightList };
   if (json) console.log(JSON.stringify(report));
   else {
     for (const line of lines) console.log(line);
+    // The claim check's skip is named before the counts: "found" already
+    // excludes in-flight candidates, so the notice says what was held back
+    // and why — claimed work is not open supply. At most three entries
+    // show; the JSON report always carries the full list.
+    if (inFlightList.length > 0) {
+      const shown = inFlightList.slice(0, 3)
+        .map(e => `issue #${e.issue} (PR${e.prs.length === 1 ? '' : 's'} ${e.prs.slice(0, 3).join(', ')}${e.prs.length > 3 ? ` +${e.prs.length - 3} more` : ''})`)
+        .join(', ');
+      console.log(`Skipped ${inFlightList.length} issue candidate${inFlightList.length === 1 ? '' : 's'} an open pull request already closes — claimed work, not open supply: ${shown}${inFlightList.length > 3 ? ` +${inFlightList.length - 3} more` : ''}.`);
+    }
     console.log(`Requested ${n}; found ${lines.length}; gap ${n - lines.length}.`);
     for (const [name, source] of Object.entries(sources)) console.log(`${name}: ${source.status === 'unknown' ? 'unknown' : source.count ?? 'available'}`);
+    // The same remediation block --contributor prints: every unknown source
+    // already carries its fix in the JSON entry, and a human reading text
+    // mode sees the next step instead of a bare "unknown" that reads empty.
+    const fixLines = unknownSourceFixLines(sources);
+    if (fixLines.length > 0) {
+      console.log('A source that reports unknown could not be read — it is not empty:');
+      for (const line of fixLines) console.log(line);
+    }
     console.log(`Suggestions only — nothing was written. Paste READY lines into ${queuePath} to queue them.`);
   }
   return 0;

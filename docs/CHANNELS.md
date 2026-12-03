@@ -1158,10 +1158,11 @@ the desktop and agent read of the same report — accepts the same dimensions
 as query parameters (`source`, `kind`, `severity`, `priority`, `blocking=true|false`,
 `id`, `job`, `since`, `before`, `contains`, `channel`, each at most once, plus `limit` 1–200 default
 50), validated by `parseUnifiedInboxQuery` — the same value rules `phm
-comms inbox` and `fleet_comms_inbox` apply — and echoes the applied
-`filter` on the response exactly like
-`fleet_comms_inbox` does; an unknown, repeated or malformed parameter is a
-400, never a silently ignored filter. `phm comms inbox read` and
+comms inbox`, `fleet_comms_inbox` and the native `ashlr_comms_inbox`
+tool apply, the MCP surfaces taking the same names as tool arguments —
+and echoes the applied `filter` on the response exactly like
+`fleet_comms_inbox` and `ashlr_comms_inbox` do; an unknown, repeated or
+malformed parameter is a 400, never a silently ignored filter. `phm comms inbox read` and
 `post` keep their original meaning for Mason's local inbox file; `read`
 also takes `--frame <cli>` (`claude`, `codex`, `devin`, `cursor` or
 `grok`), printing the selected entries as one bounded block under

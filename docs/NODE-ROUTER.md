@@ -107,9 +107,11 @@ check `beat --probe-auth` runs, paid once at join), so an `ok` routes gh
 jobs from the start while `missing` or `unknown` keeps them off until `gh
 auth login` runs here and a `--probe-auth` beat reports ok; text mode warns
 when it is not `ok`. The same bare-join probe reports a gh verdict that kept
-the lane out of the advertisement under `ghSignIn` (`missing` or `unknown`),
-with the `gh auth login` + rejoin fix — an installed-but-logged-out gh never
-reads as "no sign-in detected". A provider CLI the same probe found installed
+the lane out of the advertisement under `ghSignIn` (`missing`, `absent` or
+`unknown` — `absent` means no gh binary resolved on PATH or at the checked
+install paths, so the fix names installing gh before `gh auth login`),
+with the `gh auth login` + rejoin fix — an installed-but-logged-out or
+missing gh never reads as "no sign-in detected". A provider CLI the same probe found installed
 whose sign-in check did not pass is named under `providerSignIn` in `--json`
 — `signed-out` when the CLI's own status check refuses, `unknown` when the
 check could not complete — so an installed-but-logged-out `codex` or `claude`
@@ -1121,7 +1123,21 @@ No public broker is deployed, so the command is a plan, not a service:
   assume the floor). Unlike the spawn probes it needs no check at all —
   `process.version` is the running runtime — so the field is always present
   on `status` and never `unknown`, and join and leave never read it.
-  `status` also
+  `status` also reports `phm`: this build's own version and its drift
+  against the phantom checkout's declared package.json version —
+  `{running, checkout, drift}` where `running` is the build's version
+  verbatim (null when it cannot name itself), `checkout` is the resolved
+  checkout's declared version (null outside a checkout, on an unreadable
+  or versionless package.json, or when the checkout probe could not
+  report) and `drift` is the same `current`/`behind`/`ahead`/`unreported`/
+  `unknown` vocabulary `phm node self-update` reports — `unreported` when
+  this build names no version, `unknown` when no comparable checkout
+  target exists or either spelling fails the release pattern, never a
+  fabricated `current`. The read exists because an outside contributor
+  installs `@ashlr/phantom` once while the docs they follow track master:
+  a stale global install passes every other probe and still lacks
+  commands the docs name, so `behind` names the reinstall-or-`npm run
+  dev` fix in text mode. `status` also
   reports `git`: this machine's git verdict — the one tool every contribution
   path shares, since the documented flow starts at `git clone` and the
   pull-request path needs branch, commit and push, yet the sign-in and CLI
@@ -1149,7 +1165,33 @@ No public broker is deployed, so the command is a plan, not a service:
   CLI's own refusal (`codex login` / `claude auth login` is the fix),
   `unknown` means the check could not complete — never a verdict — and
   `absent` means no allowlisted binary exists, so there is no lane to
-  advertise. This probe too spawns on `status` only. Every verb's
+  advertise. This probe too spawns on `status` only. `status` also reports
+  `checkout`: whether the working directory the command ran from sits inside
+  a phantom clone — `{present, root}` where `root` names the resolved
+  checkout (an absolute path on this machine) or stays null when the
+  ancestor walk found none. It is the same `phantomCheckoutRoot` walk
+  `phm fleet supply --contributor` anchors its checkout-local sources
+  (ROADMAP.md, TODO comments) to, so the verdict answers "would those
+  sources resolve from here" exactly — present inside a clone or worktree,
+  absent from the home directory or a foreign repository, where text mode
+  names the `git clone` fix since every "works today" code path runs inside
+  the clone. A present verdict also carries `deps`, the checkout's
+  dependency-install state — the last prerequisite the documented flow
+  needs before `npm test`, `npm run dev`, `npx tsx` or
+  `node scripts/verify-changed.mjs` can run, and the one every other probe can
+  pass without: a fresh clone has git, gh, npm, sign-ins and a checkout
+  verdict yet still dead-ends at the first test run until `npm ci`
+  completes. `installed` means a recognized install marker sits inside the
+  checkout's `node_modules` — npm's `.package-lock.json`, pnpm's
+  `.modules.yaml` or yarn's `.yarn-integrity`, the markers `npm ci` and
+  `npm run install:worktree` leave — `missing` means no `node_modules`
+  exists at the checkout root at all, and `unknown` means `node_modules`
+  exists but no recognized marker proves an install finished — a partial
+  or foreign install the check cannot vouch for, never a guessed verdict.
+  `deps` is absent on an absent checkout (nothing to install into) and
+  when the producing probe never computed it. The whole field is `null`
+  when the probe cannot report — unknown stays unknown — and join and
+  leave never run it. Every verb's
   `--json` answer carries `plan`
   (`phm node contributor --json`), the command whose `today` list names the
   contribution paths that work now, and `workDiscovery`

@@ -34,12 +34,23 @@ export function versionFromCaps(caps: readonly string[]): string | null {
   return cap ? cap.slice(VERSION_CAP_PREFIX.length) : null;
 }
 
-/** Negative when a<b. Compares major.minor.patch only; prerelease tags are not ordered. */
+/** Negative when a<b. Compares major.minor.patch only; prerelease tags are not ordered.
+ * Unparseable input compares equal (0), so callers judging drift must gate on
+ * the release pattern first — compareReleaseVersions does that for them. */
 export function compareVersions(a: string, b: string): number {
   const x = SEMVER.exec(a), y = SEMVER.exec(b);
   if (!x || !y) return 0;
   for (let i = 1; i <= 3; i++) { const d = Number(x[i]) - Number(y[i]); if (d !== 0) return d; }
   return 0;
+}
+
+/** compareVersions for spellings that must both be comparable release
+ *  versions: null when either fails the release pattern, since
+ *  compareVersions' 0-for-unparseable cannot stand in for 'current' — the
+ *  same gate planNodeSelfUpdate applies to its target before trusting a
+ *  comparison. */
+export function compareReleaseVersions(a: string, b: string): number | null {
+  return SEMVER.test(a) && SEMVER.test(b) ? compareVersions(a, b) : null;
 }
 
 /** 'unknown': the node reported a build but no comparable target exists, so

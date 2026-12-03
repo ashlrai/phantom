@@ -117,10 +117,6 @@ function round(value: number): string {
 function evidenceText(e: RouterWeightEvidence): string {
   const parts: string[] = [];
   if (e.ci_first_pass_rate !== null) parts.push(`ci_first_pass=${e.ci_first_pass_rate}(${e.ci_first_pass_known})`);
-  if (e.review_findings !== null) {
-    const f = e.review_findings;
-    parts.push(`review_findings=fixed:${f.fixed},rejected:${f.rejected},ignored:${f.ignored}(${e.review_findings_known})`);
-  }
   if (e.cross_review !== null) {
     const c = e.cross_review;
     parts.push(`cross_review=approve:${c.approve},reject:${c.reject},failed:${c.failed},skipped:${c.skipped}(${e.cross_review_known})`);
