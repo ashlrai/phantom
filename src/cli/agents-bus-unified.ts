@@ -563,9 +563,11 @@ still hold — the same planSeatHandoffs read phm bots handoffs serves,
 listing only eligible seats with pending records under any of the agent's
 labels or a literal seat/participant ref — and the fleet forum's pending
 posts the agent still owes an outcome on — its own open/overdue
-commitments and open proposals, the same pendingForumPosts cut the
-unified inbox's forum source and phm forum commitments serve, matched on
-the forum id the agent's labels denote — capped sections carry matched
+commitments, open proposals, and review-requests naming it reviewer that
+no later agent post in the thread has answered, the same pendingForumPosts
+cut the unified inbox's forum source and phm forum commitments serve for
+the commitment/proposal half plus the store's unanswered review-request
+scan, matched on the forum id the agent's labels denote — capped sections carry matched
 (or open for jobs) as their true
 pending total — where every section reports its own read state and unknown
 stays unknown. --no-seats skips the seat plan read entirely and leaves
@@ -593,7 +595,8 @@ exposes — the seats section by node-job handoff refs and bus-claim refs
 whose key
 provably overlaps an announced job's declared claim keys, and the forum
 section by a pending post's jobId/reassignedJobId citation equalling the
-job id (proposals carry no job citation and never match); claimDrift stays
+job id (proposals and review-requests carry no job citation and never
+match); claimDrift stays
 whole — a drift row is a claim-store coordinate carrying no job citation
 the projection exposes (the unified inbox's claim-drift source applies the
 same rule, where --job never matches), and its state verdict describes
@@ -613,8 +616,9 @@ conversations read, wakes match the resolved referent's summary or
 citing status detail, inbox matches the inbox read's own contains rule,
 the board matches delivery post text and task/thread titles inside
 pendingFor, seats match the held-work ref/branch/pr a handoff
-record carries, forum matches the post's summary or proposal title plus
-commitment deadline text, sessions match the checkpoint's lane, model, repo,
+record carries, forum matches the post's summary, proposal title or
+review-request subject plus commitment deadline text, sessions match the
+checkpoint's lane, model, repo,
 signal kind, tier and needs, coordination matches the scrubbed
 ledger message bodies, proposal repo and task text and return receipt
 bodies, and work-board items match the classifier's state, channel,

@@ -1979,25 +1979,34 @@ work — the same `pendingForumPosts` cut and `readState` store read the
 unified inbox's `forum` source and `phm forum commitments` serve, so
 the digest, that verb and the inbox can never disagree: every stored
 post still owed an outcome that denotes the agent — a commitment
-whose payload `owner` matches or a proposal whose `authorId` matches
-under the same bus-label join the seats section applies
-(prefix-stripped, case-folded `agentName` comparison, exact-label
-fallback when the ref resolves to no identity or the registry is
-unreadable) — the first 50 shown with `matched` the true total,
-`truncated` definitive and `skipped` the stored pending-capable rows
-the cut or the field re-check could not classify. Each item reports
-`postId`, `threadId`, `channelId`, `kind` (`commitment` or
-`proposal`), a scrubbed one-line `text` (the commitment summary or
-proposal title), `authorId`, and the kind's own fields — a
-commitment's `owner`, `deadline` and `status` (`open`/`overdue`), a
-proposal's `decision` (`open`), the `jobIds` job citations a
-commitment payload carries (`jobId`, `reassignedJobId`; empty on
-proposals) and the post's `createdAt`. The section filters on `job`
-(a commitment's job citation equals it; proposals never match),
-`contains` (the summary/title plus the commitment deadline text —
-owner, author and channel ids keep their own fields) and
-`since`/`before` (the post's `createdAt` on the shared `[since,
-before)` window); every other filter leaves it whole — a forum post
+whose payload `owner` matches, a proposal whose `authorId` matches,
+or a review-request whose `reviewer` matches and that no later post
+in the same thread authored by the agent has answered (the forum's
+structured ask whose `forum.mention` wake TTL is minutes while the
+post is durable; the request lists only while unanswered, the same
+awaiting-your-reply rule the owner-thread read applies) under the
+same bus-label join the seats section applies (prefix-stripped,
+case-folded `agentName` comparison, exact-label fallback when the
+ref resolves to no identity or the registry is unreadable) — merged
+store-ordered across the pending cut and the review-request scan,
+the first 50 shown with `matched` the true total, `truncated`
+definitive and `skipped` the stored pending-capable rows the cut or
+the field re-check could not classify plus each scan's own malformed
+count. Each item reports `postId`, `threadId`, `channelId`, `kind`
+(`commitment`, `proposal` or `review-request`), a scrubbed one-line
+`text` (the commitment summary, proposal title or review-request
+subject), `authorId`, and the kind's own fields — a commitment's
+`owner`, `deadline` and `status` (`open`/`overdue`), a proposal's
+`decision` (`open`), the `jobIds` job citations a commitment payload
+carries (`jobId`, `reassignedJobId`; empty on proposals and
+review-requests, which carry no job citation) and the post's
+`createdAt`. The section filters on `job` (a commitment's job
+citation equals it; proposals and review-requests never match),
+`contains` (the summary/title/subject plus the commitment deadline
+text — owner, author, reviewer and channel ids keep their own
+fields) and `since`/`before` (the post's `createdAt` on the shared
+`[since, before)` window); every other filter leaves it whole — a
+forum post
 carries no wire band, its channel id is the board's own namespace
 rather than a bus channel name, its author/owner are forum ids rather
 than bus routing labels, and it is not a bus envelope so it names no
@@ -2007,9 +2016,10 @@ label. `options.forum.root` overrides the store root — default
 `<ASHLR_HOME>/forum`), the same root `phm forum` and the forum MCP
 tools serve; a missing store is a verified-empty board and an
 unreadable or invalid one reports `unavailable`, never an empty list
-passed off as fact. The read never completes a commitment or decides
-a proposal — `phm forum commitments --done` and the proposal flow own
-those writes. Like `seats` the section rides the async digest read
+passed off as fact. The read never completes a commitment, decides
+a proposal or answers a review request — `phm forum commitments
+--done`, the proposal flow and a thread reply own those. Like `seats`
+the section rides the async digest read
 (`readBusWorkMineWithSeats`, what the CLI serves); the synchronous
 `readBusWorkMine` leaves it absent — but unlike `seats` it is not
 gated by `--no-seats`: forum is one store-file read, not the seat
