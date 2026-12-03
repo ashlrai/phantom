@@ -1124,7 +1124,7 @@ describe('forum mentions in the bus source', () => {
     expect(items.map(i => i.id)).toEqual([`bus-mention:${id}`]);
     expect(items[0]).toMatchObject({
       kind: 'forum-mention', severity: 'warn', blocking: false,
-      title: 'forum mention for devin-lead: forum.mention general: @devin-lead can you sanity-check the shed plan?',
+      title: 'forum mention for devin-lead: forum.mention general t-abc123: @devin-lead can you sanity-check the shed plan?',
       detail: 'thread t-abc123 · post p-def456 · channel general · from forum · cursor 1',
       since: new Date(now).toISOString(),
       expiresAt: new Date(now + 600_000).toISOString(),
