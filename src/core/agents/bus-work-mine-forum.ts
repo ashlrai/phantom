@@ -55,7 +55,7 @@
  * a mention.
  */
 import { agentLabels, readAgentRegistry, resolveAgent, type AgentIdentity, type AgentRegistry } from './bus-identity.js';
-import { busBodyKind } from './bus-v2-schema.js';
+import { busBodyForumMention } from './bus-unified.js';
 import { scanBusInbox } from '../fleet/bus-inbox.js';
 import { agentName } from '../fleet/agent-messages.js';
 import { forumMentionRowOwnedElsewhere, forumPendingFields, forumThreadActivity, pendingForumPosts } from '../fleet/forum/pending.js';
@@ -276,14 +276,11 @@ function liveMentionPostIds(
   const scan = scanBusInbox({ root: options.root, now: () => nowMs });
   if (scan.source !== 'available') return posts;
   for (const row of scan.rows) {
-    const body = row.envelope.body;
-    if (busBodyKind(body) !== 'forum.mention') continue;
-    if (body === null || typeof body !== 'object' || Array.isArray(body)) continue;
-    const postId = (body as Record<string, unknown>).postId;
-    if (typeof postId !== 'string' || postId === '') continue;
+    const mention = busBodyForumMention(row.envelope.body);
+    if (mention === null || mention.postId === null) continue;
     const to = row.envelope.to;
     if ((resolveAgent(registry, to) ?? resolveAgent(registry, to.toLowerCase()))?.id === identity.id) {
-      posts.add(postId);
+      posts.add(mention.postId);
     }
   }
   return posts;
