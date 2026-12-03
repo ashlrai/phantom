@@ -4194,6 +4194,7 @@ import { readySkipBacklogItems } from './ready-skip-backlog.js';
 import { devinStopBacklogItems } from './devin-stop-backlog.js';
 import { codexLocalHealthBacklogItems } from './codex-local-health-backlog.js';
 import { selfSupplyBacklogItems } from './self-supply-backlog.js';
+import { autofillBacklogItems } from './autofill-backlog.js';
 
 export interface DiscoverDeps {
   gh?: AutomationGh;
@@ -9199,6 +9200,25 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // bounds, and only the fleet's own repository inherits the items
   // since the journal describes this install's supply machinery.
   await feed('selfSupplyBacklogItems', () => selfSupplyBacklogItems({ repo }));
+  // Self-supply feeder AUTOFILL verdicts: the planner journal
+  // queue/dispatch-events.log's 'AUTOFILL {"schema":"queue.autofill.
+  // event.v1",…} src=autofill' rows — one per starved lane per
+  // apply-mode self-tick pass, recording whether the lane was fed
+  // (applied>0) or refused with a bounded reason ('hourly cap',
+  // 'autofill off', 'autofill state unknown', 'The lane has no slot
+  // target.', 'autofill failed: …', or the fill's own summary).
+  // planner-pass-backlog folds the same journal's LEADER rows and
+  // defers AUTOFILL to "other feeds' contracts" — this is that
+  // contract; until now the family's per-lane refusal verdicts had
+  // no reader, so a lane the feeder kept refusing to feed never
+  // became work. A cell emits only at the recorded-event bar across
+  // distinct UTC days windowed on the event's own ISO ts, fed rows
+  // are quoted as the lane's recovery context, contract drift lands
+  // in the unrecognized cell, identical refusals record at most once
+  // per hour per lane so prompts state counts as lower bounds, and
+  // only the fleet's own repository inherits the items since the
+  // journal describes this install's feeder machinery.
+  await feed('autofillBacklogItems', () => autofillBacklogItems({ repo }));
   return { items, errors };
 }
 
