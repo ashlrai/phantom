@@ -15,7 +15,7 @@ import {
   bindPrincipal, ensureForum, inviteHuman, postToForum, readForum, setBridge,
   type ForumDeps, type ForumWakeNotice,
 } from '../src/core/fleet/forum/service.js';
-import { pendingForumPosts, unansweredForumMentions, unansweredReviewRequests } from '../src/core/fleet/forum/pending.js';
+import { forumMentionRowOwnedElsewhere, forumPendingFields, forumThreadActivity, pendingForumPosts, unansweredForumMentions, unansweredReviewRequests } from '../src/core/fleet/forum/pending.js';
 import { emptyState } from '../src/core/fleet/forum/store.js';
 import type { ForumPayload, ForumPost, ForumState } from '../src/core/fleet/forum/types.js';
 import { createChannelReceiver } from '../src/core/fleet/channel-envelope.js';
@@ -369,5 +369,71 @@ describe('unansweredForumMentions', () => {
     const recomputed = unansweredForumMentions(rows);
     expect(own).toEqual(recomputed);
     expect(own.skipped).toBe(0);
+  });
+});
+
+describe('shared pending helpers', () => {
+  const AT = '2026-11-02T00:00:00.000Z';
+  const LATER = '2026-11-02T01:00:00.000Z';
+  const post = (id: string, payload: ForumPayload, over: Partial<ForumPost> = {}): ForumPost => ({
+    id, threadId: 't0123456789abcdef', channelId: 'goals', parentId: null,
+    authorId: 'codex', authorKind: 'agent', kind: payload.kind, body: 'body',
+    payload, createdAt: AT, clientId: null, mentions: [], wakes: [], ...over,
+  });
+  const note = (id: string, over: Partial<ForumPost> = {}): ForumPost =>
+    post(id, { kind: 'note' }, over);
+  const state = (posts: ForumPost[]): ForumState => ({ ...emptyState(AT), posts });
+  const raw = (value: unknown): ForumPost => value as ForumPost;
+
+  it('forumPendingFields re-validates the fields every cut reads and nothing more', () => {
+    expect(forumPendingFields(note('p1111111111111111'))).toEqual({
+      postId: 'p1111111111111111', threadId: 't0123456789abcdef',
+      channelId: 'goals', authorId: 'codex', createdMs: Date.parse(AT),
+    });
+    // Each unreadable field degrades the row; an empty author stays a
+    // defined row — settle checks guard on isAgentId/denotes downstream.
+    expect(forumPendingFields(raw({ ...note('p1111111111111111'), id: '' }))).toBeUndefined();
+    expect(forumPendingFields(raw({ ...note('p1111111111111111'), threadId: '' }))).toBeUndefined();
+    expect(forumPendingFields(raw({ ...note('p1111111111111111'), channelId: 'nope' }))).toBeUndefined();
+    expect(forumPendingFields(raw({ ...note('p1111111111111111'), createdAt: 'not a date' }))).toBeUndefined();
+    expect(forumPendingFields(raw(null))).toBeUndefined();
+    expect(forumPendingFields(raw({ ...note('p1111111111111111'), authorId: 7 }))).toMatchObject({ authorId: '' });
+  });
+
+  it('forumThreadActivity groups field-valid posts by thread in store order', () => {
+    const threads = forumThreadActivity([
+      note('p1111111111111111'),
+      note('p2222222222222222', { threadId: 't2222222222222222', authorId: 'devin', createdAt: LATER }),
+      note('p3333333333333333', { threadId: 't2222222222222222', authorId: 'claude' }),
+      // A malformed post cannot prove a reply — it never enters the index.
+      raw({ ...note('p4444444444444444'), channelId: 'nope' }),
+    ]);
+    expect(threads.get('t0123456789abcdef')).toEqual([{ authorId: 'codex', createdMs: Date.parse(AT) }]);
+    expect(threads.get('t2222222222222222')).toEqual([
+      { authorId: 'devin', createdMs: Date.parse(LATER) },
+      { authorId: 'claude', createdMs: Date.parse(AT) },
+    ]);
+    expect(threads.size).toBe(2);
+  });
+
+  it('forumMentionRowOwnedElsewhere assigns each malformed row to exactly one cut', () => {
+    const commitment = post('p1111111111111111', { kind: 'commitment', owner: 'devin', deadline: 'd', summary: 's', status: 'open' });
+    const pending = new Set(pendingForumPosts(state([commitment])).posts);
+    const owned = (value: unknown): boolean => forumMentionRowOwnedElsewhere(raw(value), pending);
+    // Gate failures and emitted pending rows belong to the pending cut.
+    expect(owned(raw({ ...note('p1111111111111111'), id: 'has space' }))).toBe(true);
+    expect(owned(raw({ ...note('p1111111111111111'), payload: null }))).toBe(true);
+    expect(owned(commitment)).toBe(true);
+    // Unreadable lifecycles of pending-capable kinds stay the pending cut's.
+    expect(owned(raw({ ...post('p2222222222222222', { kind: 'commitment', owner: 'd', deadline: 'd', summary: 's', status: 'open' }), channelId: 'nope' }))).toBe(true);
+    expect(owned(raw({ ...post('p3333333333333333', { kind: 'proposal', title: 't', decision: 'open' }), channelId: 'nope' }))).toBe(true);
+    // Settled rows and content kinds are rows only the mention cut could classify.
+    expect(owned(raw({ ...post('p4444444444444444', { kind: 'commitment', owner: 'd', deadline: 'd', summary: 's', status: 'done' }), channelId: 'nope' }))).toBe(false);
+    expect(owned(raw({ ...post('p5555555555555555', { kind: 'proposal', title: 't', decision: 'accepted' }), channelId: 'nope' }))).toBe(false);
+    expect(owned(raw({ ...note('p6666666666666666'), channelId: 'nope' }))).toBe(false);
+    expect(owned(raw({ ...post('p7777777777777777', { kind: 'blocker', blockedOn: 'x' }), channelId: 'nope' }))).toBe(false);
+    // A review-request's classification is the review cut's; an unknown kind cannot be proven settled.
+    expect(owned(raw({ ...post('p8888888888888888', { kind: 'review-request', subject: 's', reviewer: 'claude' }), channelId: 'nope' }))).toBe(true);
+    expect(owned(raw({ ...note('p9999999999999999'), payload: { kind: 'mystery' } }))).toBe(true);
   });
 });

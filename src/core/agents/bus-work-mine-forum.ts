@@ -7,7 +7,12 @@
  * answered — read
  * through the same `pendingForumPosts` cut and `readState` store read the
  * unified inbox's forum source and `phm forum commitments` serve for the
- * commitment/proposal half, so those surfaces can never disagree.
+ * commitment/proposal half, so those surfaces can never disagree. The
+ * scans also share pending.ts's `forumPendingFields` re-validation,
+ * `forumThreadActivity` settle index and `forumMentionRowOwnedElsewhere`
+ * malformed-row ownership rule — the same stored-post-is-data checks the
+ * unified inbox's cuts apply, so a row can never classify one way here
+ * and another there.
  * Without this section an agent's forum obligations were invisible in the
  * one read that lists its pending work.
  *
@@ -43,11 +48,11 @@
  */
 import { agentLabels, readAgentRegistry, resolveAgent } from './bus-identity.js';
 import { agentName } from '../fleet/agent-messages.js';
-import { pendingForumPosts } from '../fleet/forum/pending.js';
+import { forumMentionRowOwnedElsewhere, forumPendingFields, forumThreadActivity, pendingForumPosts } from '../fleet/forum/pending.js';
 import { readState as readForumState } from '../fleet/forum/store.js';
 import { forumRoot } from '../fleet/forum/view.js';
 import { isAgentId, parseMentions } from '../fleet/forum/canon.js';
-import { FORUM_CHANNEL_IDS, type ForumPost } from '../fleet/forum/types.js';
+import type { ForumPost } from '../fleet/forum/types.js';
 import { scrubSecrets } from '../util/scrub.js';
 import type { BusWorkMineForum, BusWorkMineForumItem, BusWorkMineOptions } from './bus-work-mine.js';
 
@@ -59,20 +64,6 @@ function forumField(value: string, max: number): string {
   // eslint-disable-next-line no-control-regex
   const flat = scrubSecrets(value).replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ').replace(/\s+/g, ' ').trim();
   return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
-}
-
-/** The post fields every pending item re-checks before they reach the
- * digest — the forum store validates only the document shell, so a post is
- * data, never a trusted shape (the same rule the unified inbox's forum
- * source applies). */
-function forumItemFields(post: ForumPost): { postId: string; threadId: string; channelId: string; authorId: string; createdMs: number } | undefined {
-  const postId = typeof post.id === 'string' ? post.id : '';
-  const threadId = typeof post.threadId === 'string' ? post.threadId : '';
-  const channelId = typeof post.channelId === 'string' && (FORUM_CHANNEL_IDS as readonly string[]).includes(post.channelId) ? post.channelId : '';
-  const authorId = typeof post.authorId === 'string' ? post.authorId : '';
-  const createdMs = typeof post.createdAt === 'string' ? Date.parse(post.createdAt) : Number.NaN;
-  if (postId === '' || threadId === '' || channelId === '' || !Number.isFinite(createdMs)) return undefined;
-  return { postId, threadId, channelId, authorId, createdMs };
 }
 
 /** The filters every forum section kind shares. `skipped` seeds the
@@ -142,7 +133,7 @@ function pendingForumSectionItems(
   const matched: BusWorkMineForumItem[] = [];
   let skipped = 0;
   for (const post of posts) {
-    const fields = forumItemFields(post);
+    const fields = forumPendingFields(post);
     const payload = post?.payload;
     if (fields === undefined || payload === null || typeof payload !== 'object') { skipped += 1; continue; }
     let item: BusWorkMineForumItem | undefined;
@@ -175,24 +166,6 @@ function pendingForumSectionItems(
   return { items: matched, skipped };
 }
 
-/** Every field-validated post's author and `createdMs` grouped by thread —
- * the settle evidence both unanswered-ask scans read: a later post in the
- * same thread authored by the agent answers whatever it was asked. A
- * malformed post cannot prove a reply, so it never enters the index —
- * unknown stays pending. */
-function threadActivityIndex(posts: readonly ForumPost[]): Map<string, { authorId: string; createdMs: number }[]> {
-  const index = new Map<string, { authorId: string; createdMs: number }[]>();
-  for (const post of posts) {
-    const fields = forumItemFields(post);
-    if (fields === undefined) continue;
-    const entry = { authorId: fields.authorId, createdMs: fields.createdMs };
-    const list = index.get(fields.threadId);
-    if (list === undefined) index.set(fields.threadId, [entry]);
-    else list.push(entry);
-  }
-  return index;
-}
-
 /**
  * The review-request half of the forum section, scanned over the store's
  * full post list (the pending cut never emits this kind): a
@@ -219,13 +192,13 @@ function reviewRequestForumItems(
   filters: ForumSectionFilters = {},
 ): { items: BusWorkMineForumItem[]; skipped: number } {
   const needle = filters.contains?.toLowerCase().replace(/\s+/g, ' ').trim();
-  const threadPosts = threadActivityIndex(posts);
+  const threadPosts = forumThreadActivity(posts);
   const matched: BusWorkMineForumItem[] = [];
   let skipped = 0;
   for (const post of posts) {
     const payload = post?.payload;
     if (payload === null || typeof payload !== 'object' || payload.kind !== 'review-request') continue;
-    const fields = forumItemFields(post);
+    const fields = forumPendingFields(post);
     if (fields === undefined) { skipped += 1; continue; }
     const reviewer = typeof payload.reviewer === 'string' ? payload.reviewer : '';
     if (!denotes(reviewer)) continue;
@@ -243,34 +216,6 @@ function reviewRequestForumItems(
     matched.push(item);
   }
   return { items: matched, skipped };
-}
-
-/** The id gate `pendingForumPosts` applies before a post can name a stable
- * pending item — mirrored locally so the mention scan can tell which
- * stored rows another scan already owns without touching that module. */
-const FORUM_MENTION_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
-
-/** Whether a stored row's malformed-row classification already belongs to
- * another scan, so the mention scan never double-counts it: the pending
- * cut owns gate failures (non-object payload, missing or malformed id),
- * unknown kinds and unreadable commitment/proposal lifecycles; the
- * pending-items scan owns field failures inside `cut.posts`; the
- * review-request scan owns field failures on `review-request` posts.
- * Everything left — notes, blockers, retros and settled commitments or
- * proposals — is a row only the mention scan could classify. */
-function mentionRowOwnedElsewhere(post: ForumPost, cutPosts: ReadonlySet<ForumPost>): boolean {
-  const payload = post?.payload;
-  if (payload === null || typeof payload !== 'object' || typeof post?.id !== 'string' || !FORUM_MENTION_ID.test(post.id)) return true;
-  if (cutPosts.has(post)) return true;
-  switch (payload.kind) {
-    case 'commitment': return payload.status !== 'done' && payload.status !== 'reassigned';
-    case 'proposal': return payload.decision !== 'accepted' && payload.decision !== 'declined';
-    case 'review-request': return true;
-    case 'note':
-    case 'blocker':
-    case 'retro': return false;
-    default: return true;
-  }
 }
 
 /**
@@ -299,15 +244,15 @@ function mentionForumItems(
   filters: ForumSectionFilters = {},
 ): { items: BusWorkMineForumItem[]; skipped: number } {
   const needle = filters.contains?.toLowerCase().replace(/\s+/g, ' ').trim();
-  const threadPosts = threadActivityIndex(posts);
+  const threadPosts = forumThreadActivity(posts);
   const matched: BusWorkMineForumItem[] = [];
   let skipped = 0;
   for (const post of posts) {
-    const fields = forumItemFields(post);
+    const fields = forumPendingFields(post);
     const body = typeof post?.body === 'string' ? post.body : '';
     const mentioned = parseMentions(body).some(denotes);
     if (fields === undefined) {
-      if (mentioned && !mentionRowOwnedElsewhere(post, cutPosts)) skipped += 1;
+      if (mentioned && !forumMentionRowOwnedElsewhere(post, cutPosts)) skipped += 1;
       continue;
     }
     if (!mentioned || denotes(fields.authorId)) continue;
