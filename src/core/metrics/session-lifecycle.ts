@@ -56,10 +56,24 @@
  *     input/output split. Codex lanes record only `tokens_total`, which
  *     cannot fill the schema's required pair, so they emit no usage row
  *     rather than fabricate one. `cachedTokens` is the recorded
- *     `tokens_cache_read` (cache-served input); `costUsd` is never set —
- *     the ledger's `acus` are not dollars and `cost` is always null.
- *     Each usage row is one finish event's recorded usage; per-attempt
- *     attribution follows the ledger's own finish rows.
+ *     `tokens_cache_read` (cache-served input). Each usage row is one
+ *     finish event's recorded usage; per-attempt attribution follows
+ *     the ledger's own finish rows.
+ *   - COSTUSD JOINS API-SPEND PER ATTEMPT. The jobs ledger records no
+ *     dollar cost — `acus` are not dollars and `cost` is always null —
+ *     so `usage.costUsd`, which the scoring rollup's valuePerUsd and
+ *     the dashboard's cost-per-day read, comes from the dispatch
+ *     collector's `<runs>/metrics/api-spend.jsonl` instead.
+ *     `foldSpendCalls` keeps each job's dated, priced call receipts
+ *     (the same row dialect and cost_estimated inclusion
+ *     foldSpendCosts applies) and `attachSpendCosts` sums the calls
+ *     falling inside each usage row's attempt window —
+ *     (previous usage finish, this finish] — so every dated call lands
+ *     in exactly one window and a job-total can never be counted once
+ *     per attempt. A receipt that cannot be priced or dated poisons
+ *     the whole job (every window would be a lower bound); a truncated
+ *     spend tail withholds every costUsd; absent spend evidence stays
+ *     absent — unknown, never zero.
  *   - ATTRIBUTION IS THE ROW'S OWN EVIDENCE. `agent` is the event row's
  *     lane/pool/arm (or the job's single observed lane, else 'unknown');
  *     `model` and `repo` come from the row or the job's single observed
@@ -83,9 +97,11 @@ import { join } from 'node:path';
 import { isNodePoolLedgerRow } from '../fleet/jobs-ledger-dialect.js';
 import { ledgerEventName } from '../fleet/empty-cause.js';
 import {
+  foldSpendCalls,
   readLedgerTail,
   ROUTER_OUTCOME_LEDGER_RELATIVE,
-  type LedgerReadState, type LedgerTailRead,
+  ROUTER_SPEND_LEDGER_RELATIVE,
+  type JobSpendCalls, type LedgerReadState, type LedgerTailRead,
 } from '../router/outcomes.js';
 import {
   firstLedgerString, isPlainRecord, LEDGER_JOB_KEYS,
@@ -189,7 +205,7 @@ function finishOutcome(row: Record<string, unknown>): 'success' | 'failure' | 'a
 export type SessionLifecycleCandidate =
   | { kind: 'session.started'; sessionId: string; agent: string; model?: string; repo?: string; ts: string }
   | { kind: 'session.ended'; sessionId: string; agent: string; model?: string; repo?: string; ts: string; outcome: 'success' | 'failure' | 'abandoned'; wallMs: number }
-  | { kind: 'usage'; sessionId: string; agent: string; model?: string; repo?: string; ts: string; inputTokens: number; outputTokens: number; cachedTokens?: number };
+  | { kind: 'usage'; sessionId: string; agent: string; model?: string; repo?: string; ts: string; inputTokens: number; outputTokens: number; cachedTokens?: number; costUsd?: number };
 
 interface PendingCandidate { seq: number; candidate: SessionLifecycleCandidate }
 
@@ -305,11 +321,71 @@ export function foldJobsLedgerSessionLifecycle(
   return { candidates: pending.map(p => p.candidate), launches, finishes };
 }
 
+/**
+ * Join api-spend call costs onto usage candidates as `costUsd`, one
+ * attempt window per usage row. A job's usage rows are its token-split
+ * finishes in ledger order; each row's window is
+ * (previous usage finish, this finish] so every dated call lands in
+ * exactly one window — the per-attempt split is what makes the join
+ * safe under first-write-wins, where a job-total stamped on each row
+ * would be counted once per attempt by the scoring rollup. Spend made
+ * while a finish recorded no token split still lands — it falls inside
+ * the next usage row's window — and only calls after the job's last
+ * usage finish sit outside every window, attributing to no row and
+ * poisoning nothing.
+ *
+ * A poisoned job (foldSpendCalls could not price or date every receipt)
+ * and a job with no spend entry report no costUsd — the ledger records
+ * no dollar cost of its own (`acus` are not dollars, `cost` is always
+ * null), so absent evidence stays absent rather than zero. A window
+ * with no calls reports costUsd 0: measured empty spend, not unknown.
+ * Call costs already include collector estimates, matching
+ * foldSpendCosts. Never throws; non-usage candidates pass through.
+ */
+export function attachSpendCosts(
+  candidates: readonly SessionLifecycleCandidate[],
+  spend: ReadonlyMap<string, JobSpendCalls>,
+): SessionLifecycleCandidate[] {
+  const usageByJob = new Map<string, { index: number; ms: number }[]>();
+  candidates.forEach((candidate, index) => {
+    if (candidate.kind !== 'usage') return;
+    const ms = Date.parse(candidate.ts);
+    if (!Number.isFinite(ms)) return;
+    const rows = usageByJob.get(candidate.sessionId) ?? [];
+    rows.push({ index, ms });
+    usageByJob.set(candidate.sessionId, rows);
+  });
+  if (usageByJob.size === 0) return [...candidates];
+  const patches = new Map<number, number>();
+  for (const [job, rows] of usageByJob) {
+    const entry = spend.get(job);
+    if (entry === undefined || entry.poisoned) continue;
+    for (let i = 0; i < rows.length; i++) {
+      const lo = i === 0 ? -Infinity : rows[i - 1]!.ms;
+      const hi = rows[i]!.ms;
+      let sum = 0;
+      for (const call of entry.calls) {
+        if (call.ms > lo && call.ms <= hi) sum += call.cost;
+      }
+      if (Number.isFinite(sum)) patches.set(rows[i]!.index, sum);
+    }
+  }
+  if (patches.size === 0) return [...candidates];
+  return candidates.map((candidate, index) => {
+    const costUsd = patches.get(index);
+    return costUsd === undefined || candidate.kind !== 'usage'
+      ? candidate
+      : { ...candidate, costUsd };
+  });
+}
+
 export interface SessionLifecycleSyncOptions {
   /** Fleet runs dir; defaults to ASHLR_RUNS_DIR then ~/.ashlr-runs (same as router outcomes). */
   runsDir?: string;
   /** Injected jobs-ledger tail text; skips the jobs.jsonl read when set. */
   jobsText?: string;
+  /** Injected api-spend tail text; skips that read when set. */
+  spendText?: string;
   now?: () => Date;
   signal?: AbortSignal;
 }
@@ -318,6 +394,8 @@ export interface SessionLifecycleSyncResult {
   /** Health of the jobs-ledger tail; only 'read' can produce rows. */
   state: LedgerReadState | 'error' | 'telemetry-unreadable';
   jobsPath: string;
+  /** Health of the api-spend tail behind usage.costUsd joins. */
+  spendState: LedgerReadState | 'not-read';
   /** True when the jobs tail dropped older bytes — some sessions may be out of window. */
   truncated: boolean;
   /** Recorded launch rows folded into session.started candidates. */
@@ -339,8 +417,8 @@ function emptyResult(
   state: SessionLifecycleSyncResult['state'], jobsPath: string, path: string,
 ): SessionLifecycleSyncResult {
   return {
-    state, jobsPath, truncated: false, launches: 0, finishes: 0, candidates: 0,
-    skippedRecorded: 0, recorded: 0, invalid: 0, path,
+    state, jobsPath, truncated: false, spendState: 'not-read', launches: 0, finishes: 0,
+    candidates: 0, skippedRecorded: 0, recorded: 0, invalid: 0, path,
   };
 }
 
@@ -403,12 +481,24 @@ export async function syncSessionLifecycleTelemetry(
       return { ...emptyResult('read', jobsPath, path), state: 'telemetry-unreadable', truncated: jobs.truncated };
     }
 
+    // The jobs ledger records no dollar cost, so usage.costUsd joins the
+    // dispatch collector's api-spend receipts instead — per-attempt
+    // windows via attachSpendCosts. A truncated spend tail withholds every
+    // cost (a cut window cannot prove a job's calls are complete), the
+    // same rule the reward feed applies.
+    const spend = await tailOrInjected(opts.spendText, join(runsDir, ROUTER_SPEND_LEDGER_RELATIVE));
+    const spendCalls = spend.state === 'read' && !spend.truncated
+      ? foldSpendCalls(spend.text, nowMs)
+      : undefined;
+
     const { candidates, launches, finishes } = foldJobsLedgerSessionLifecycle(jobs.text, nowMs);
+    const attributed = spendCalls === undefined ? candidates : attachSpendCosts(candidates, spendCalls);
     const result: SessionLifecycleSyncResult = {
       ...emptyResult('read', jobsPath, path),
-      truncated: jobs.truncated, launches, finishes, candidates: candidates.length,
+      spendState: spend.state,
+      truncated: jobs.truncated, launches, finishes, candidates: attributed.length,
     };
-    for (const candidate of candidates) {
+    for (const candidate of attributed) {
       if (opts.signal?.aborted) break;
       const key = dedupKey(candidate.kind, candidate.sessionId, candidate.ts);
       if (seen.has(key)) {
@@ -432,6 +522,7 @@ export async function syncSessionLifecycleTelemetry(
             ...attribution, kind: 'usage',
             inputTokens: candidate.inputTokens, outputTokens: candidate.outputTokens,
             ...(candidate.cachedTokens !== undefined ? { cachedTokens: candidate.cachedTokens } : {}),
+            ...(candidate.costUsd !== undefined ? { costUsd: candidate.costUsd } : {}),
           };
       try {
         recordEvent(input);

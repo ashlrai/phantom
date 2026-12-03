@@ -2710,6 +2710,72 @@ export function foldSpendCosts(text: string, asOfMs = Infinity): Map<string, num
   return costs;
 }
 
+/** One priced, dated api-spend call receipt attributed to a job. */
+export interface SpendCallCost {
+  /** The receipt's parseable timestamp (epoch ms) — every kept call is datable. */
+  ms: number;
+  /** The USD figure the row reported; `cost_estimated` receipts count, same as foldSpendCosts. */
+  cost: number;
+}
+
+export interface JobSpendCalls {
+  /** The job's surviving call receipts in ledger order. */
+  calls: SpendCallCost[];
+  /**
+   * True when any attributed receipt could not be placed: missing or
+   * unusable price, no parseable timestamp (including legacy rows that
+   * carry no timestamp field at all — a per-attempt fold cannot window
+   * them), timestamp fields that disagree, or a partially future-dated
+   * row. A poisoned job reports no calls: every attempt window would be
+   * a lower bound presented as a complete cost.
+   */
+  poisoned: boolean;
+}
+
+/**
+ * Folds api-spend.jsonl text into per-job dated call costs — the per-call
+ * companion to foldSpendCosts for consumers that must attribute spend to a
+ * point in time (the session telemetry usage rows). Row rules match
+ * foldSpendCosts — same job/cost/timestamp keys, same cost_estimated
+ * inclusion, same all-or-nothing answer to an undecodable line — except a
+ * receipt that cannot be dated poisons its job rather than joining an
+ * undated job total, because a per-attempt window cannot place it. Timed
+ * receipts that land outside every reported window are simply not
+ * attributed; they poison nothing.
+ */
+export function foldSpendCalls(text: string, asOfMs = Infinity): Map<string, JobSpendCalls> {
+  const jobs = new Map<string, JobSpendCalls>();
+  const sums = new Map<string, number>();
+  for (const line of text.split('\n')) {
+    if (!line.trim()) continue;
+    const r = parseJsonObjectLine(line);
+    if (r === null) return new Map();
+    const timestampKeys = ['ts', 'at', 'timestamp'] as const;
+    const dates = timestampKeys.map((key) => parseLedgerTs(r[key])).filter((at): at is number => at !== null);
+    const hasFutureDate = dates.some((at) => at > asOfMs);
+    if (hasFutureDate && dates.every((at) => at > asOfMs)) continue;
+    const j = str(r, 'job', 'job_id', 'id');
+    if (!j) continue;
+    let e = jobs.get(j);
+    if (e === undefined) {
+      e = { calls: [], poisoned: false };
+      jobs.set(j, e);
+    }
+    if (e.poisoned) continue;
+    const cost = num(r['cost_usd']) ?? num(r['usd']) ?? num(r['cost']);
+    const sum = cost === null ? NaN : (sums.get(j) ?? 0) + cost;
+    if (cost === null || !Number.isFinite(sum) || hasFutureDate
+      || dates.length === 0 || new Set(dates).size > 1) {
+      e.poisoned = true;
+      e.calls = [];
+      continue;
+    }
+    sums.set(j, sum);
+    e.calls.push({ ms: dates[0]!, cost });
+  }
+  return jobs;
+}
+
 /** work_class joins only values shaped like the route identifiers weight proposals group on. */
 const WORK_CLASS_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 
