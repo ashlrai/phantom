@@ -19,6 +19,7 @@ import { foldLaneCapacityEvents } from '../src/core/improve/lane-capacity-backlo
 import { foldQueueGateEvents } from '../src/core/improve/queue-gate-backlog.js';
 import { foldReadySkipEvents } from '../src/core/improve/ready-skip-backlog.js';
 import { foldDevinStopEvents } from '../src/core/improve/devin-stop-backlog.js';
+import { foldCodexLocalHealthEvents } from '../src/core/improve/codex-local-health-backlog.js';
 import { discoverBacklog } from '../src/core/improve/discover.js';
 import { appendUserBacklogItems, readUserBacklogItems, validBacklogItem } from '../src/core/cloud/backlog.js';
 
@@ -33,6 +34,7 @@ describe('dispatch journal calendar dates', () => {
     ['queue gate', foldQueueGateEvents, 'QUEUE_GATE allow=3 depth=5 target=8 src=dispatchd'],
     ['ready skip', foldReadySkipEvents, 'SKIP_DONE RQ-1 already has a PR'],
     ['devin stop', foldDevinStopEvents, 'DEVIN_STOP reason=devin_overage job=RQ-1'],
+    ['codex local health', foldCodexLocalHealthEvents, 'codex-local unhealthy (http://127.0.0.1:8123/v1/models); codex-local jobs requeued this tick'],
   ] as const;
 
   it.each(fixtures)('%s keeps valid rows around an invalid calendar date', (_label, fold, body) => {
