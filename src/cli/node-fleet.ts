@@ -7,6 +7,7 @@ import { UsageError, joinHintCommand, knownOwnerScopes, nodeFleetListItems, owne
 import { nodeSampleHostId } from '../core/drive/nodes/capacity-sample.js';
 import { manualSecretsNote } from '../core/drive/nodes/router.js';
 import { validId, type NodeAuth, type NodesState } from '../core/drive/nodes/state.js';
+import type { GhAuthVerdict } from '../core/drive/nodes/auth-probe.js';
 import { NODE_RUNTIME_MIN, nodeRuntimeSupported } from '../core/util/node-runtime.js';
 import { isVersionCap, type SelfUpdatePlan } from '../core/drive/nodes/phm-version.js';
 import { CONTRIBUTOR_WORK_COMMAND } from '../core/drive/nodes/contributor.js';
@@ -19,11 +20,14 @@ export interface NodeFleetDeps {
   store?: NodesStore;
   now?: () => number;
   /** This machine's gh login check — exit code only, never a credential;
-   * defaults to `gh auth status` via probeLocalAuth. Feeds `beat
+   * defaults to `gh auth status` via probeGhAuth. Feeds `beat
    * --probe-auth`, the bare join's gh lane detection, and the gh verdict a
    * standalone join records on the node and reports as ghAuth when the
-   * advertised caps include gh. */
-  probeAuth?: () => NodeAuth;
+   * advertised caps include gh. The verdict keeps probeGhAuth's wide
+   * GhAuthVerdict — 'absent' when no gh binary resolved — for the join
+   * reply's ghSignIn, while the node record and beats collapse it to
+   * NodeAuth's three states through nodeAuthOf. */
+  probeAuth?: () => GhAuthVerdict;
   /** This build's version for the join `phm-<version>` cap and the status/list
    * drift target; defaults to localPhmVersion. */
   phmVersion?: () => string | null;
@@ -280,7 +284,7 @@ function secretsJobNames(getState: () => NodesState | null): Map<string, readonl
  * installed but not signed in never reaches `lanes`, and the reply names it
  * with its login fix instead of letting "no sign-ins" read as "nothing
  * installed". */
-async function joinSignInLanes(probeAuth: () => NodeAuth, states?: () => ProviderProbe[]): Promise<{ lanes: string[]; ghAuth: NodeAuth; providers: ProviderProbe[] }> {
+async function joinSignInLanes(probeAuth: () => GhAuthVerdict, states?: () => ProviderProbe[]): Promise<{ lanes: string[]; ghAuth: GhAuthVerdict; providers: ProviderProbe[] }> {
   const { probeProviderStates } = await import('../core/drive/nodes/worker.js');
   const ghAuth = probeAuth();
   const providers = (states ?? probeProviderStates)();
@@ -502,14 +506,19 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
       lines.push('gh is advertised but this machine could not check its gh login — gh jobs route only while a --probe-auth beat reports ok; install gh and run `gh auth login` if it is missing.');
     }
     // The bare join probed gh even when the verdict kept the lane out of the
-    // advertisement — only an 'ok' sign-in advertises it — so a missing or
-    // unverifiable login would otherwise read as "no gh sign-in detected".
-    // ghSignIn carries that skipped verdict; 'missing' means gh ran and
-    // reported no login (it is installed), 'unknown' means the check itself
-    // could not complete — never a verdict either way.
+    // advertisement — only an 'ok' sign-in advertises it — so a missing,
+    // absent or unverifiable login would otherwise read as "no gh sign-in
+    // detected". ghSignIn carries that skipped verdict in the probe's wide
+    // vocabulary: 'missing' means gh ran and reported no login (it is
+    // installed), 'absent' means no gh binary resolved on PATH or at the
+    // checked install paths — a completed check whose fix names the install
+    // outright — and 'unknown' means the check itself could not complete —
+    // never a verdict either way.
     const ghSignIn = out['ghSignIn'];
     if (ghSignIn === 'missing') {
       lines.push('gh is installed but reports no login on this machine, so the gh lane is not advertised — run `gh auth login`, then join again so gh jobs can route here.');
+    } else if (ghSignIn === 'absent') {
+      lines.push('gh is not installed on this machine, so the gh lane is not advertised — install gh, run `gh auth login`, then join again so gh jobs can route here.');
     } else if (ghSignIn === 'unknown') {
       lines.push('This machine could not check its gh login, so the gh lane is not advertised — install gh and run `gh auth login` if needed, then join again.');
     }
@@ -1152,7 +1161,7 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
       }
     }
     // Parsing happens first and the store modules load after it, so a usage error never touches (or creates) state.
-    const [{ DriveNodes }, { probeLocalAuth }, { ashlrHomePath },
+    const [{ DriveNodes }, { probeGhAuth, nodeAuthOf }, { ashlrHomePath },
       { localPhmVersion, planNodeSelfUpdate }, { installedAgentClis, unverifiedCliCaps }] = await Promise.all([
       import('../core/drive/nodes/index.js'), import('../core/drive/nodes/auth-probe.js'),
       import('../core/cloud/store.js'),
@@ -1160,6 +1169,15 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
       import('../core/drive/nodes/provider-binary.js')]);
     nodesDirLabel = ashlrHomePath('nodes');
     const drive = new DriveNodes(await standaloneNodesStore(deps), deps.now ? { now: deps.now } : {});
+    // The join reply's gh verdict keeps the probe's wide GhAuthVerdict:
+    // 'absent' — no gh binary resolved on PATH or at the checked install
+    // paths — is a completed check that names the install fix, where
+    // 'unknown' would claim a check that could not complete. Everything that
+    // stores or routes on the verdict keeps NodeAuth's three states:
+    // nodeAuthProbe folds 'absent' into 'unknown' for the node record's auth
+    // and beat --probe-auth, the same fold probeLocalAuth applies.
+    const ghProbe = deps.probeAuth ?? probeGhAuth;
+    const nodeAuthProbe = (): NodeAuth => nodeAuthOf(ghProbe());
     // One registry snapshot feeds every text-only diagnostic below (rejoin,
     // stale-beat, auth-beat, plan-empty, secrets and expired-node hints).
     // Each nodes.snapshot() is a lock, a read and a write+fsync on the local
@@ -1201,12 +1219,15 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
     // joinAuth reuses it for the record and the reply instead of probing
     // twice. An explicit --caps — or an injected providerLanes seam — leaves
     // it unset, and joinAuth probes once when the advertised caps include gh.
-    let joinGhAuth: NodeAuth | undefined;
-    // The same verdict, computed before runNodeFleet so it can ride the join
-    // itself: a node that advertises gh records its probed login on the record
-    // at join, so gh jobs route immediately instead of reporting "lack local
-    // gh auth" until the first --probe-auth beat. Only the standalone path
-    // sets it — the SSH endpoint's join leaves auth to worker beats.
+    // It keeps the probe's wide GhAuthVerdict so the reply's ghSignIn can
+    // name 'absent'; joinAuth folds it to the NodeAuth the record validates.
+    let joinGhAuth: GhAuthVerdict | undefined;
+    // The same verdict folded to NodeAuth, computed before runNodeFleet so it
+    // can ride the join itself: a node that advertises gh records its probed
+    // login on the record at join, so gh jobs route immediately instead of
+    // reporting "lack local gh auth" until the first --probe-auth beat. Only
+    // the standalone path sets it — the SSH endpoint's join leaves auth to
+    // worker beats.
     let joinAuth: NodeAuth | undefined;
     if (verb === 'join') {
       // Join is the first command every new node runs, so an unsupported
@@ -1244,9 +1265,9 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
       // claude or gh here and the join advertises that lane. An explicit
       // --caps stays the complete manual advertisement and skips the probe.
       if (!flags.has('--caps')) {
-        const detected: { lanes: string[]; ghAuth?: NodeAuth; providers?: ProviderProbe[] } = deps.providerLanes !== undefined
+        const detected: { lanes: string[]; ghAuth?: GhAuthVerdict; providers?: ProviderProbe[] } = deps.providerLanes !== undefined
           ? { lanes: deps.providerLanes(), providers: deps.providerStates?.() }
-          : await joinSignInLanes(deps.probeAuth ?? probeLocalAuth, deps.providerStates);
+          : await joinSignInLanes(ghProbe, deps.providerStates);
         const lanes = [...new Set(detected.lanes)].sort();
         providerProbes = detected.providers;
         // The probe outcome rides the reply even when empty: autoCaps: [] says
@@ -1303,11 +1324,14 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
       // probe already answered; an explicit --caps pays the same
       // exit-code-only check a --probe-auth beat runs, once, here instead of
       // after the join. A probe seam that throws stamps 'unknown': the check
-      // could not verify the login.
+      // could not verify the login. joinGhAuth's wide verdict folds through
+      // nodeAuthOf — 'absent' has no NodeAuth state, so the record (and the
+      // ghAuth the reply mirrors from it) reads 'unknown', the same fold a
+      // --probe-auth beat applies.
       if (advertised.caps.includes('gh')) {
-        joinAuth = joinGhAuth;
-        if (joinAuth === undefined) {
-          try { joinAuth = (deps.probeAuth ?? probeLocalAuth)(); } catch { joinAuth = 'unknown'; }
+        if (joinGhAuth !== undefined) joinAuth = nodeAuthOf(joinGhAuth);
+        else {
+          try { joinAuth = nodeAuthOf(ghProbe()); } catch { joinAuth = 'unknown'; }
         }
       }
       // An explicit --caps that names a provider lane — codex or claude, or
@@ -1349,7 +1373,7 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
       const pinned = (name: string) => name === '--slots' ? flags.has(name) : (flags.get(name) ?? '') !== '';
       for (const [name, value] of beatMeasurementFlags(pinned, deps.beatSample ?? {})) flags.set(name, value);
     }
-    const out = runNodeFleet(verb, flags, drive, deps.probeAuth ?? probeLocalAuth, { rejoinWatch: true, joinAuth });
+    const out = runNodeFleet(verb, flags, drive, nodeAuthProbe, { rejoinWatch: true, joinAuth });
     // Standalone join names its keep-alive beat. This stays out of runNodeFleet:
     // pool replies already carry their own `next` (the worker command) and a
     // `next` inside result.result would override it in the spread below. The
@@ -1463,11 +1487,13 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
       // second probe.
       if (joinAuth !== undefined) out['ghAuth'] = joinAuth;
       // The bare join's gh probe ran even when its verdict kept gh out of
-      // autoCaps — only 'ok' advertises the lane — so a missing or
+      // autoCaps — only 'ok' advertises the lane — so a missing, absent or
       // unverifiable login would otherwise vanish into "no gh sign-in
-      // detected". gh is the CLI the contributor flow itself needs, so name
-      // the skipped lane and its fix at join, where `gh auth login` is still
-      // cheap, instead of leaving the first unrouted gh job to find the gap.
+      // detected". ghSignIn carries that skipped verdict in the probe's wide
+      // vocabulary — 'absent' included, since no node record stores it — and
+      // gh is the CLI the contributor flow itself needs, so name the skipped
+      // lane and its fix at join, where `gh auth login` is still cheap,
+      // instead of leaving the first unrouted gh job to find the gap.
       if (autoCaps !== undefined && joinGhAuth !== undefined && joinGhAuth !== 'ok' &&
           !(Array.isArray(caps) && caps.includes('gh'))) {
         out['ghSignIn'] = joinGhAuth;
@@ -1526,7 +1552,7 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
     }
     if (verb === 'enqueue' && out['enqueued'] === true) {
       try {
-        const planned = runNodeFleet('plan', flags, drive, deps.probeAuth ?? probeLocalAuth, { rejoinWatch: true })['routes'] as RouteAssignment[] | undefined;
+        const planned = runNodeFleet('plan', flags, drive, nodeAuthProbe, { rejoinWatch: true })['routes'] as RouteAssignment[] | undefined;
         const route = planned?.find(a => a.jobId === String(out['jobId']));
         if (route !== undefined) out['route'] = route;
       } catch {
