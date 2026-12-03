@@ -1351,6 +1351,23 @@
  *     exception/helper text is scrubbed and capped, and items emit
  *     only for the fleet's own repository since the journal describes
  *     this install's dispatch machinery and carries no repo column;
+ *   - the dispatchd tick telemetry's recurring cost cells: the
+ *     `tick run=… wall=Ns` completed-tick lines, `SLOW <name>`
+ *     subprocess lines and `TICK total_s=… expired=<phases>` atexit
+ *     phase summaries contrib/mac/dispatchd.py's log() appends to
+ *     <runs>/dispatchd.log — until now read only by the
+ *     tick-cost/tick-wall/tick-profile reports someone had to run,
+ *     so a phase-budget abort, a chronically slow subprocess class
+ *     or a trending tick wall never became work
+ *     (dispatchdTickBacklogItems below). Cells key per expired phase
+ *     (worktree_reap folds separately as the designed maintenance
+ *     yield), per SLOW call name and one global wall-trend cell,
+ *     emitting at three rows across two distinct UTC days inside the
+ *     7-day window — the trend adds six samples per half-window and
+ *     a two-day late half — truncated tails are stated as lower
+ *     bounds, and items emit only for the fleet's own repository
+ *     since the journal describes this install's dispatch machinery
+ *     and carries no repo column;
  *   - the usage-live alert journal's recurring saturation, waste and
  *     session-loss cells: the {ts, level, subject, message, pct,
  *     resetAt} UsageAlert rows runLiveUsageTick
@@ -4065,6 +4082,7 @@ import { deliveryReceiptsBacklogItems } from './delivery-receipts-backlog.js';
 import { wbActionAuditBacklogItems } from './wb-action-audit-backlog.js';
 import { postrunBacklogItems } from './postrun-backlog.js';
 import { dispatchdHealthBacklogItems } from './dispatchd-health-backlog.js';
+import { dispatchdTickBacklogItems } from './dispatchd-tick-backlog.js';
 import { usageLiveAlertsBacklogItems } from './usage-live-alerts-backlog.js';
 import { usageReadingsBacklogItems } from './usage-readings-backlog.js';
 import { harnessBacklogItems } from './harness-backlog.js';
@@ -6390,6 +6408,31 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // inherits the items since the journal describes this install's
   // dispatch machinery and carries no repo column.
   await feed('dispatchdHealthBacklogItems', () => dispatchdHealthBacklogItems({ repo }));
+
+  // dispatchd tick telemetry (dispatchd.log's cost lines under the runs
+  // dir): every dispatchd invocation is one tick of the pinned
+  // contrib/mac/dispatchd.py, and each run appends three telemetry
+  // families through log() — `tick run=… wall=Ns` completed-tick lines,
+  // `SLOW <name> Ns` / kill-variant subprocess lines from _run, and
+  // `TICK total_s=… expired=<phases>` atexit phase summaries. The
+  // expired= field is the only record of a phase-budget overrun:
+  // worktree_reap's MaintenanceDeadline is the designed yield, every
+  // other phase raises SystemExit and aborts the whole tick — no
+  // status.json write, no launches, no wall line. Until now the only
+  // readers were the tick-cost/tick-wall/tick-profile reports someone
+  // had to run (tickWallP95 also rides the leader brief): a phase
+  // that kept aborting ticks, a subprocess class that kept blowing
+  // its budget, or tick walls that kept trending up looked like
+  // ordinary quiet ticks. Cells key per expired phase (worktree_reap
+  // folds as its own maintenance-deferred cell), per SLOW call name
+  // (completed vs killed split), and one global wall-trend cell on
+  // the samples' own span midpoint; every cell emits at three rows
+  // across two distinct UTC days inside the 7-day window (the trend
+  // adds six samples per half and a two-day late half), truncated
+  // tails are stated as lower bounds, only the fleet's own repository
+  // inherits the items since the journal describes this install's
+  // dispatch machinery and carries no repo column.
+  await feed('dispatchdTickBacklogItems', () => dispatchdTickBacklogItems({ repo }));
 
   // Usage-live alert journal (<runs>/bus/usage-live-alerts.jsonl):
   // runLiveUsageTick appends one UsageAlert row per fired alert on
