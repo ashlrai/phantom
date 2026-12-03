@@ -36,7 +36,12 @@
  * one whose own thread, channel, timestamp or reviewer cannot be read is
  * the review-request cut's, and a fields-failing mention candidate is the
  * mention cut's only when no other cut owns its malformed-row
- * classification.
+ * classification. `forumPendingFields`, `forumThreadActivity` and
+ * `forumMentionRowOwnedElsewhere` are the shared halves every forum
+ * pending surface applies — the field re-validation, the per-thread
+ * settle index and the malformed-row ownership rule `agents bus work
+ * mine`'s forum section scans reuse, so a stored post can never
+ * classify one way here and another there.
  *
  * Stored posts are trusted only as far as `readState` validates them (a
  * `v:1` document with post/channel arrays); every field these cuts read
@@ -93,19 +98,56 @@ export function pendingForumPosts(state: ForumState): ForumPendingCut {
   return { posts, skipped };
 }
 
-/** The post fields the review-request cut re-checks before a row can
- * classify or prove a reply — the same rule `agents bus work mine`'s
- * forum section applies, so the surfaces can never disagree: the forum
- * store validates only the document shell, so a post is data, never a
- * trusted shape, and a malformed post cannot prove a reply. */
-function reviewRequestFields(post: ForumPost): { threadId: string; authorId: string; createdMs: number } | undefined {
-  const id = typeof post?.id === 'string' ? post.id : '';
+/** The post fields every pending cut re-checks before a row can classify
+ * or prove a reply — the same bar the review-request, mention and
+ * `agents bus work mine` forum scans all apply, so the surfaces can
+ * never disagree: the forum store validates only the document shell, so
+ * a post is data, never a trusted shape, and a malformed post cannot
+ * prove a reply. The `FORUM_PENDING_ID` token gate stays each cut's own
+ * emit check — this helper proves the fields exist and parse, never
+ * that an act command could carry the id. */
+export interface ForumPendingFields {
+  readonly postId: string;
+  readonly threadId: string;
+  readonly channelId: string;
+  readonly authorId: string;
+  readonly createdMs: number;
+}
+
+export function forumPendingFields(post: ForumPost): ForumPendingFields | undefined {
+  const postId = typeof post?.id === 'string' ? post.id : '';
   const threadId = typeof post?.threadId === 'string' ? post.threadId : '';
   const channelId = typeof post?.channelId === 'string' && (FORUM_CHANNEL_IDS as readonly string[]).includes(post.channelId) ? post.channelId : '';
   const authorId = typeof post?.authorId === 'string' ? post.authorId : '';
   const createdMs = typeof post?.createdAt === 'string' ? Date.parse(post.createdAt) : Number.NaN;
-  if (id === '' || threadId === '' || channelId === '' || !Number.isFinite(createdMs)) return undefined;
-  return { threadId, authorId, createdMs };
+  if (postId === '' || threadId === '' || channelId === '' || !Number.isFinite(createdMs)) return undefined;
+  return { postId, threadId, channelId, authorId, createdMs };
+}
+
+/** One field-valid post's settle evidence inside its thread — the author
+ * label and `createdAt` an unanswered-ask cut compares a later post
+ * against. */
+export interface ForumThreadEntry {
+  readonly authorId: string;
+  readonly createdMs: number;
+}
+
+/** The settle-evidence index every unanswered-ask cut reads: every
+ * field-valid post's author and `createdMs` grouped by thread, in store
+ * order — a later post in the same thread authored by X is the reply
+ * that settles X's ask. A malformed post cannot prove a reply, so it
+ * never enters the index — unknown stays pending. */
+export function forumThreadActivity(posts: readonly ForumPost[]): Map<string, ForumThreadEntry[]> {
+  const threads = new Map<string, ForumThreadEntry[]>();
+  for (const post of posts) {
+    const fields = forumPendingFields(post);
+    if (fields === undefined) continue;
+    const entry = { authorId: fields.authorId, createdMs: fields.createdMs };
+    const list = threads.get(fields.threadId);
+    if (list === undefined) threads.set(fields.threadId, [entry]);
+    else list.push(entry);
+  }
+  return threads;
 }
 
 /**
@@ -123,22 +165,14 @@ function reviewRequestFields(post: ForumPost): { threadId: string; authorId: str
  * double-count a row.
  */
 export function unansweredReviewRequests(state: ForumState): ForumPendingCut {
-  const threads = new Map<string, { authorId: string; createdMs: number }[]>();
-  for (const post of state.posts) {
-    const fields = reviewRequestFields(post);
-    if (fields === undefined) continue;
-    const entry = { authorId: fields.authorId, createdMs: fields.createdMs };
-    const list = threads.get(fields.threadId);
-    if (list === undefined) threads.set(fields.threadId, [entry]);
-    else list.push(entry);
-  }
+  const threads = forumThreadActivity(state.posts);
   const posts: ForumPost[] = [];
   let skipped = 0;
   for (const post of state.posts) {
     const payload = post?.payload;
     if (payload === null || typeof payload !== 'object' || payload.kind !== 'review-request') continue;
     if (typeof post?.id !== 'string' || !FORUM_PENDING_ID.test(post.id)) continue;
-    const fields = reviewRequestFields(post);
+    const fields = forumPendingFields(post);
     const reviewer = typeof payload.reviewer === 'string' ? payload.reviewer : '';
     if (fields === undefined || !isAgentId(reviewer)) { skipped += 1; continue; }
     const answered = (threads.get(fields.threadId) ?? [])
@@ -162,20 +196,6 @@ export interface ForumMentionCut {
   readonly skipped: number;
 }
 
-/** The post fields the mention cut re-checks before a row can classify or
- * prove a reply — the same bar `unansweredReviewRequests` applies, so the
- * surfaces can never disagree: the forum store validates only the document
- * shell, so a post is data, never a trusted shape. */
-function mentionFields(post: ForumPost): { postId: string; threadId: string; channelId: string; authorId: string; createdMs: number } | undefined {
-  const id = typeof post?.id === 'string' ? post.id : '';
-  const threadId = typeof post?.threadId === 'string' ? post.threadId : '';
-  const channelId = typeof post?.channelId === 'string' && (FORUM_CHANNEL_IDS as readonly string[]).includes(post.channelId) ? post.channelId : '';
-  const authorId = typeof post?.authorId === 'string' ? post.authorId : '';
-  const createdMs = typeof post?.createdAt === 'string' ? Date.parse(post.createdAt) : Number.NaN;
-  if (id === '' || threadId === '' || channelId === '' || !Number.isFinite(createdMs)) return undefined;
-  return { postId: id, threadId, channelId, authorId, createdMs };
-}
-
 /** Whether a stored row's malformed-row classification already belongs to
  * another cut, so the mention cut never double-counts it: the pending cut
  * owns gate failures (non-object payload, missing or malformed id),
@@ -183,8 +203,9 @@ function mentionFields(post: ForumPost): { postId: string; threadId: string; cha
  * row it emitted; the review-request cut owns every review-request row's
  * classification. Everything left — notes, blockers, retros and settled
  * commitments or proposals — is a row only the mention cut could
- * classify. */
-function mentionRowOwnedElsewhere(post: ForumPost, pendingPosts: ReadonlySet<ForumPost>): boolean {
+ * classify. `agents bus work mine`'s forum section shares this rule so
+ * its mention scan counts a degraded row exactly once too. */
+export function forumMentionRowOwnedElsewhere(post: ForumPost, pendingPosts: ReadonlySet<ForumPost>): boolean {
   const payload = post?.payload;
   if (payload === null || typeof payload !== 'object' || typeof post?.id !== 'string' || !FORUM_PENDING_ID.test(post.id)) return true;
   if (pendingPosts.has(post)) return true;
@@ -224,15 +245,7 @@ function mentionRowOwnedElsewhere(post: ForumPost, pendingPosts: ReadonlySet<For
  */
 export function unansweredForumMentions(state: ForumState, pending?: ForumPendingCut): ForumMentionCut {
   const pendingPosts = new Set((pending ?? pendingForumPosts(state)).posts);
-  const threads = new Map<string, { authorId: string; createdMs: number }[]>();
-  for (const post of state.posts) {
-    const fields = mentionFields(post);
-    if (fields === undefined) continue;
-    const entry = { authorId: fields.authorId, createdMs: fields.createdMs };
-    const list = threads.get(fields.threadId);
-    if (list === undefined) threads.set(fields.threadId, [entry]);
-    else list.push(entry);
-  }
+  const threads = forumThreadActivity(state.posts);
   const mentions: ForumMentionAwaiting[] = [];
   let skipped = 0;
   for (const post of state.posts) {
@@ -243,9 +256,9 @@ export function unansweredForumMentions(state: ForumState, pending?: ForumPendin
     const authorId = typeof post?.authorId === 'string' ? post.authorId : '';
     const targets = parseMentions(body).filter(target => isAgentId(target) && target !== authorId);
     if (targets.length === 0) continue;
-    const fields = mentionFields(post);
+    const fields = forumPendingFields(post);
     if (fields === undefined) {
-      if (!mentionRowOwnedElsewhere(post, pendingPosts)) skipped += 1;
+      if (!forumMentionRowOwnedElsewhere(post, pendingPosts)) skipped += 1;
       continue;
     }
     const thread = threads.get(fields.threadId) ?? [];
