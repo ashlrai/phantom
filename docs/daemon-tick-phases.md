@@ -94,7 +94,20 @@ fleet's merge machinery lands on the default branch. First-write-wins
 dedup on `(kind, session, repo#n)` keeps appends idempotent, an
 unreadable telemetry journal fails closed rather than risk double-counting,
 and the job is best-effort, never throws, writing only under
-`~/.ashlr/metrics`. A `skill-nudge`
+`~/.ashlr/metrics`. A `session-telemetry-sync`
+off-tick job on the same cadence folds the same tail into the telemetry
+journal's run-lifecycle rows (`src/core/metrics/session-lifecycle.ts`):
+each recorded `launch` becomes a `session.started` row, each `finish`
+a `session.ended` row carrying the finish's own outcome verdict
+(success/failure/abandoned — launch timeouts and verdict-less empty
+finishes are `abandoned`, never guessed) and wall time (`wall_s`, else
+the launch-to-finish stamp delta; no honest wall time means no ended
+row), and a `usage` row only when the finish recorded the real
+input/output token split. Batch session wrappers and node-pool rows
+never session; first-write-wins dedup on `(kind, sessionId, ts)` and the
+same fail-closed unreadable-journal rule apply, and the job is
+best-effort, never throws, writing only under `~/.ashlr/metrics`. A
+`skill-nudge`
 off-tick job on the same cadence folds the same tail into candidate shadow
 skill cards (`src/core/fleet/skill-nudge.ts`), discounting merges the
 standing revert set proves did not hold; it writes only candidate
@@ -217,6 +230,7 @@ and persists the outcome in a `finally`, whatever `tick()` did.
 | `reflection`     | 3 min            | `TICK_PHASE_REFLECTION_MS`; separate resident off-tick job |
 | `reward-sync`    | 1 min            | `TICK_PHASE_REWARD_SYNC_MS`; resident off-tick reward-ledger feed |
 | `pr-telemetry-sync` | 1 min         | `TICK_PHASE_PR_TELEMETRY_SYNC_MS`; resident off-tick telemetry PR-lifecycle feed |
+| `session-telemetry-sync` | 1 min    | `TICK_PHASE_SESSION_TELEMETRY_SYNC_MS`; resident off-tick telemetry session/usage feed |
 | `skill-nudge`    | 1 min            | `TICK_PHASE_SKILL_NUDGE_MS`; resident off-tick shadow skill-card feed |
 | `empty-tag-sync` | 1 min            | `TICK_PHASE_EMPTY_TAG_SYNC_MS`; resident off-tick empty-tag/dupcheck evidence feed |
 | `visit-sync`     | 1 min            | `TICK_PHASE_VISIT_SYNC_MS`; resident off-tick queue-visit journal feed |

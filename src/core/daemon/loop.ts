@@ -221,6 +221,7 @@ import {
   TICK_PHASE_CI_RERUN_MS,
   TICK_PHASE_REWARD_SYNC_MS,
   TICK_PHASE_PR_TELEMETRY_SYNC_MS,
+  TICK_PHASE_SESSION_TELEMETRY_SYNC_MS,
   TICK_PHASE_SKILL_NUDGE_MS,
   TICK_PHASE_EMPTY_TAG_SYNC_MS,
   TICK_PHASE_VISIT_SYNC_MS,
@@ -4872,6 +4873,18 @@ export async function tick(
         const { syncPrLifecycleTelemetry } = await import('../metrics/pr-lifecycle.js');
         await syncPrLifecycleTelemetry({ signal, revertedPrKeys: revertedKeys() });
       }, { deadlineMs: TICK_PHASE_PR_TELEMETRY_SYNC_MS, parentSignal: opts.signal, log: phaseLog });
+      // Telemetry session/usage producer: fold the same jobs-ledger tail into
+      // session.started/session.ended/usage rows in metrics/events.jsonl —
+      // the run-lifecycle kinds the scoring rollup and UCB1 allocator read
+      // but nothing wrote. Launch rows start sessions, finish rows close
+      // them with the row's own outcome verdict and wall time, and only the
+      // honest input/output token split becomes a usage row. Same
+      // first-write-wins dedup; best-effort; launchOffTickJob keeps it
+      // single-flight.
+      launchOffTickJob('session-telemetry-sync', async signal => {
+        const { syncSessionLifecycleTelemetry } = await import('../metrics/session-lifecycle.js');
+        await syncSessionLifecycleTelemetry({ signal });
+      }, { deadlineMs: TICK_PHASE_SESSION_TELEMETRY_SYNC_MS, parentSignal: opts.signal, log: phaseLog });
       // Shadow skill learning: fold the same jobs-ledger tail into candidate
       // recovery skill cards, with the standing revert set so a merge that
       // did not hold never seeds a "recovery" draft. Best-effort and
