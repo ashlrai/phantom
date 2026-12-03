@@ -11,13 +11,14 @@ import { configuredSlackCall, readSlackDeliveryPolicy } from '../agents/slack-le
 import { evaluateSlackAudience } from '../agents/slack-audience.js';
 import { deliverSlackEnvelope, observeSlackAudience, type SlackCall } from '../agents/slack-transport.js';
 import { parseSlackThreadRef } from '../agents/slack-network.js';
-import { appendBusInbox, scanBusInboxPage, type BusInboxReceipt } from '../fleet/bus-inbox.js';
+import { buildPeerInboxAdmission, peerInboxAdmittedCallsigns } from '../agents/peer-inbox-admission.js';
+import { appendBusInbox, scanBusInboxPage } from '../fleet/bus-inbox.js';
 import { appendNeedsMasonLine } from '../fleet/needs-mason-append.js';
 import { acquireLocalStoreLockWithOutcome, releaseLocalStoreLock } from '../fleet/local-store-lock.js';
 import { ensurePrivateDirectory, writePrivateFileAtomic } from '../verse/preferences.js';
 import { scrubSecrets } from '../util/scrub.js';
 import { agentnetPaths, authenticatePeer, callsignSchema, readPeerBindings, readPeerJson, type PeerSession } from './slack-identities.js';
-import { readWorkDispatchJournal, workDispatchResultBody, type WorkDispatchReceipt } from './work-dispatch-journal.js';
+import { readWorkDispatchJournal, workDispatchResultBody } from './work-dispatch-journal.js';
 
 export const PEER_MAX_HOPS = 8, PEER_PAIR_LIMIT = 6, PEER_WINDOW_MS = 60_000;
 const idSchema = z.string().regex(/^peer-[a-f0-9-]{36}(?![\s\S])/);
@@ -178,22 +179,6 @@ export async function sendPeerMessage(input: unknown, session: PeerSession, opti
   finally { releaseLocalStoreLock(lock); }
 }
 
-const WORK_RESULT_ID = /^(pw-[a-f0-9]{32})-(reserved|admitted|complete|failed)$/;
-/** work.result replies bypass the admission ledger; only the private dispatch
- * journal proves this host published that outcome to this callsign, with the
- * exact body it wrote. Only the latest sent outcome per receipt is admitted;
- * earlier per-outcome replies stay bus-local history. */
-function admittedWorkResult(original: NonNullable<BusInboxReceipt['originalEnvelope']>,
-  callsign: string, receipts: ReadonlyMap<string, WorkDispatchReceipt>): boolean {
-  if (original.to !== callsign) return false;
-  const match = WORK_RESULT_ID.exec(original.id);
-  if (!match) return false;
-  const receipt = receipts.get(match[1]!);
-  if (!receipt || receipt.peer !== callsign || receipt.sent !== match[2] ||
-      receipt.outcome !== match[2] || original.from !== receipt.consumer) return false;
-  return JSON.stringify(original.body) === JSON.stringify(workDispatchResultBody(receipt));
-}
-
 /** The sessioned read's own coverage of the coordination ledger — the same
  * 'missing'|'available'|'unavailable' `readPeerLedgerRows` reports
  * fleet-wide, kept local because peer-ledger already imports this module's
@@ -228,14 +213,20 @@ export function readPeerInbox(session: PeerSession, after = 0, options: PeerBusO
   if (ledger.status === 'unavailable') {
     return { status: 'unavailable' as const, workResults: journal.status, coordination: ledger.status };
   }
-  const dispatched = new Map(journal.receipts.map(receipt => [receipt.receiptId, receipt]));
+  // The shared peer-inbox admission rule `probePeerInbox` and the unified
+  // inbox's peer-inbox source apply — this read keeps its own sessioned
+  // store reads but the matching itself lives in `peer-inbox-admission`,
+  // narrowed to the authenticated peer's callsign, so the three surfaces
+  // can never disagree on what counts as admitted.
+  const admission = buildPeerInboxAdmission({
+    callsigns: new Set([peer.callsign]), ledgerRows: ledger.rows,
+    dispatched: new Map(journal.receipts.map(receipt => [receipt.receiptId, receipt])),
+    nowMs: now,
+  });
   const messages = page.messages.filter(receipt => {
     const original = receipt.originalEnvelope;
-    return original !== undefined && (ledger.rows.some(row => row.id === original.id &&
-      row.target === peer.callsign && row.at <= now && now - row.at < 86_400_000 &&
-      receipt.receivedAt === row.at &&
-      row.digest === createHash('sha256').update(JSON.stringify(original)).digest('hex')) ||
-      admittedWorkResult(original, peer.callsign, dispatched));
+    return original !== undefined && peerInboxAdmittedCallsigns(original, receipt.receivedAt,
+      admission, dispatch => JSON.stringify(workDispatchResultBody(dispatch))).length > 0;
   }).map(({ cursor, receivedAt, envelope }) => ({ cursor, receivedAt, envelope }));
   return { ...page, messages, workResults: journal.status, coordination: ledger.status };
 }

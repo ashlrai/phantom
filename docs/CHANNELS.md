@@ -527,7 +527,9 @@ deep-links `phm agentnet peers dispatch --apply`; an absent journal is
 `missing`, an unreadable one `unavailable`, never an empty backlog passed off
 as fact) — plus peer mail this host's live-enrolled callsigns are admitted
 to read (the same admission proofs `phm agentnet peers read` runs per session
-and the `peerInbox` section of `phm agents bus status` counts fleet-wide: a
+and the `peerInbox` section of `phm agents bus status` counts fleet-wide —
+one shared rule in `src/core/agents/peer-inbox-admission.ts`, each surface
+keeping its own store reads: a
 retained bus envelope counts when a live coordination-ledger row proves this
 host sent it to an enrolled callsign — id, target, send instant, 24h window
 and body digest all matching — or when the private dispatch journal proves

@@ -594,6 +594,7 @@
     "src/core/agents/leader-network.ts",
     "src/core/agents/leader-office.ts",
     "src/core/agents/leader-reply-queue.ts",
+    "src/core/agents/peer-inbox-admission.ts",
     "src/core/agents/send-gate.ts",
     "src/core/agents/send-policy.ts",
     "src/core/agents/session-handoff-repo.ts",

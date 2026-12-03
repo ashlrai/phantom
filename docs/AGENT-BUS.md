@@ -2918,7 +2918,9 @@ unknown rather than a ledger-only undercount, never callsigns, digests,
 threads or bodies), itemized per envelope by the unified inbox's
 `peer-inbox` source as `peer-message` items — the same proofs applied
 message-by-message instead of summed, minus the `work.*`/`wake` bodies
-the `bus`/`wakes` sources already own, each naming the enrolled callsigns
+the `bus`/`wakes` sources already own (all three peer-inbox reads apply
+the one admission rule in `src/core/agents/peer-inbox-admission.ts`,
+each keeping its own store reads), each naming the enrolled callsigns
 whose session admits it and deep-linking `phm agentnet peers read --id`,
 `phm agents bus show` and bare `phm agentnet peers read`), the transport
 dead-letter sink's retained

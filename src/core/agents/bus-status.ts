@@ -31,12 +31,11 @@
  * unavailable or null, never zero, and the whole read never throws. Read-only:
  * takes no writer lock, writes nothing, makes no network calls and grants
  * nothing. */
-import { createHash } from 'node:crypto';
 import { lstatSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import { inspectBusInbox, busPathMissing, scanBusInbox,
-  type BusInboxInspection, type BusInboxReceipt } from '../fleet/bus-inbox.js';
+  type BusInboxInspection } from '../fleet/bus-inbox.js';
 import { inspectBusWorkClaims } from '../fleet/bus-work-claims.js';
 import { readClaimStoreDrift } from '../fleet/claim-store-drift.js';
 import { readFleetCoordinationPending } from '../fleet/coordination.js';
@@ -58,7 +57,8 @@ import { readBusWorkFeed, type BusWorkFeedReadResult } from './bus-work-feed-rea
 import { ownerChatRoot, ownerReceiptDir, readOwnerChatReceipts } from './chat-owner-receipts.js';
 import { readWorkDispatchJournal, workDispatchResultBody } from '../agentnet/work-dispatch-journal.js';
 import { inspectPeerDispatchPolicy } from '../agentnet/work-dispatch.js';
-import { readPeerLedger, readPeerLedgerRows, type PeerLedgerRow } from '../agentnet/peer-ledger.js';
+import { readPeerLedger, readPeerLedgerRows } from '../agentnet/peer-ledger.js';
+import { buildPeerInboxAdmission, peerInboxAdmittedCallsigns, peerInboxLiveCallsigns } from './peer-inbox-admission.js';
 import { inspectPeerBindings, readPeerBindings } from '../agentnet/slack-identities.js';
 import { listSessionHandoffs } from './session-handoff.js';
 import { handoffPressure } from './session-handoff-schema.js';
@@ -595,25 +595,26 @@ function probeBusBoard(options: UnifiedBusStatusOptions): UnifiedBusStatus['boar
     pendingDeliveries: summary.pendingDeliveries, claims };
 }
 
-const PEER_INBOX_LIVE_MS = 86_400_000;
-const PEER_WORK_RESULT_ID = /^(pw-[a-f0-9]{32})-(reserved|admitted|complete|failed)$/;
+const PEER_INBOX_UNAVAILABLE: UnifiedBusStatus['peerInbox'] =
+  { source: 'unavailable', pending: null, skipped: null, truncated: null };
 
 /** Count the bus envelopes `readPeerInbox`'s admission proofs accept for
  * every live-enrolled callsign at once — the sessioned read's per-peer
- * filter evaluated fleet-wide. Ledger rows prove peer sends; dispatch
- * journal receipts prove work.result replies. Anything either proof
- * cannot verify stays uncounted, matching the sessioned read's own
- * conservative admission. The store read is the tolerant `scanBusInbox`
- * every sibling bus view uses — one damaged retained row is skipped and
- * counted in `skipped` instead of failing the whole section — so a sick
- * row degrades `pending` to a floor (`truncated`) rather than unknown;
- * a damaged file header, unsafe path or invalid clock still answers
- * unavailable. */
+ * filter evaluated fleet-wide through the shared `peer-inbox-admission`
+ * rule the sessioned read and the unified inbox's peer-inbox source also
+ * apply, so the three surfaces can never disagree on what counts as
+ * admitted. Ledger rows prove peer sends; dispatch journal receipts prove
+ * work.result replies. Anything either proof cannot verify stays
+ * uncounted, matching the sessioned read's own conservative admission.
+ * The store read is the tolerant `scanBusInbox` every sibling bus view
+ * uses — one damaged retained row is skipped and counted in `skipped`
+ * instead of failing the whole section — so a sick row degrades `pending`
+ * to a floor (`truncated`) rather than unknown; a damaged file header,
+ * unsafe path or invalid clock still answers unavailable. */
 function probePeerInbox(input: {
   busRoot: string | undefined; bindingsPath: string | undefined; now: () => number;
 }): UnifiedBusStatus['peerInbox'] {
-  const unavailable: UnifiedBusStatus['peerInbox'] =
-    { source: 'unavailable', pending: null, skipped: null, truncated: null };
+  const unavailable = PEER_INBOX_UNAVAILABLE;
   if (input.busRoot === undefined || input.bindingsPath === undefined) return unavailable;
   const nowMs = input.now();
   if (!Number.isSafeInteger(nowMs) || nowMs < 0) return unavailable;
@@ -623,14 +624,11 @@ function probePeerInbox(input: {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') enrolled = 'missing';
     else return unavailable;
   }
-  const callsigns = new Set<string>();
+  let callsigns: Set<string>;
   if (enrolled === 'available') {
-    try {
-      for (const peer of readPeerBindings(input.bindingsPath)) {
-        if (peer.expiresAt > nowMs) callsigns.add(peer.callsign);
-      }
-    } catch { return unavailable; }
-  }
+    try { callsigns = peerInboxLiveCallsigns(readPeerBindings(input.bindingsPath), nowMs); }
+    catch { return unavailable; }
+  } else callsigns = new Set();
   // No live-enrolled callsign can hold admitted mail: 0 is proven without
   // touching the bus store, ledger or journal.
   if (callsigns.size === 0) {
@@ -646,29 +644,15 @@ function probePeerInbox(input: {
   // work.result replies admit only on journal proof; an unreadable journal
   // leaves that half of the count unprovable, so the total is unknown.
   if (journal.status === 'unavailable') return unavailable;
-  const dispatched = new Map(journal.receipts.map(receipt => [receipt.receiptId, receipt]));
-  const admittedRows = new Map<string, PeerLedgerRow[]>();
-  for (const row of ledger.rows) {
-    if (!callsigns.has(row.target) || row.at > nowMs || nowMs - row.at >= PEER_INBOX_LIVE_MS) continue;
-    const list = admittedRows.get(row.id);
-    if (list) list.push(row); else admittedRows.set(row.id, [row]);
-  }
-  const workResultAdmitted = (original: BusInboxReceipt['envelope']): boolean => {
-    if (!callsigns.has(original.to)) return false;
-    const match = PEER_WORK_RESULT_ID.exec(original.id);
-    if (!match) return false;
-    const receipt = dispatched.get(match[1]!);
-    return receipt !== undefined && receipt.peer === original.to && receipt.sent === match[2] &&
-      receipt.outcome === match[2] && original.from === receipt.consumer &&
-      JSON.stringify(original.body) === JSON.stringify(workDispatchResultBody(receipt));
-  };
+  const admission = buildPeerInboxAdmission({
+    callsigns, ledgerRows: ledger.rows,
+    dispatched: new Map(journal.receipts.map(receipt => [receipt.receiptId, receipt])),
+    nowMs,
+  });
   let pending = 0;
   for (const row of scan.rows) {
-    const original = row.envelope;
-    const ledgerHit = (admittedRows.get(original.id) ?? []).some(ledgerRow =>
-      row.receivedAt === ledgerRow.at &&
-      ledgerRow.digest === createHash('sha256').update(JSON.stringify(original)).digest('hex'));
-    if (ledgerHit || workResultAdmitted(original)) pending++;
+    if (peerInboxAdmittedCallsigns(row.envelope, row.receivedAt, admission,
+      receipt => JSON.stringify(workDispatchResultBody(receipt))).length > 0) pending++;
   }
   return { source: 'available', pending, skipped: scan.skipped, truncated: scan.skipped > 0 };
 }
