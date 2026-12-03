@@ -474,22 +474,6 @@
  *     someone had to run and read, so a capture path that kept failing
  *     starved the router's weight, calibration and cost evidence while
  *     looking like ordinary absent data;
- *   - the router outcome fold's uncaptured review_findings channel:
- *     router.outcome.v1's per-job {fixed, rejected, ignored}
- *     review-disposition counts — validated, standing-PR-bound and
- *     tallied as review_findings_known by the weight proposals, yet
- *     carried by no jobs-ledger producer, so every retained outcome
- *     folds the field to null (reviewFindingsBacklogItems below).
- *     Until now the only place the gap showed was a
- *     `review_findings=...(0)` suffix inside `phm fleet
- *     router-weights`, a report someone had to run and read, so a
- *     designed outcome signal that has never carried a row never
- *     became work. The feed emits one item when a material
- *     resolved-verdict cohort joins zero findings, with a bounded
- *     row-level scan of the same jobs tail distinguishing "no
- *     producer writes the field" from "producer rows the fold
- *     rejects", and the prompt names both honest fixes — wire a real
- *     evidence source or retire the channel;
  *   - the fleet runtime journal's recurring adverse dispatch evidence:
  *     the seat-router exclusions whose reason kinds mean broken or
  *     missing eligibility evidence (unknown-usage, unreachable,
@@ -4154,7 +4138,6 @@ import { ideaVerdictBacklogItems } from './idea-verdict-backlog.js';
 import { loopHintsBacklogItems } from './loop-hints-backlog.js';
 import { frictionItemBacklogItems } from './friction-item-backlog.js';
 import { routerWeightBacklogItems } from './router-weights-backlog.js';
-import { reviewFindingsBacklogItems } from './review-findings-backlog.js';
 import { promptVariantBacklogItems } from './prompt-variant-backlog.js';
 import { stewardBacklogItems } from './steward-backlog.js';
 import { modelRadarRunBacklogItems } from './model-radar-run-backlog.js';
@@ -8142,24 +8125,6 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // bounds; items emit only for the fleet's own repository since the
   // ledgers describe this install's routing machinery.
   await feed('routerWeightBacklogItems', () => routerWeightBacklogItems({ repo }));
-
-  // Router-outcome review_findings channel: router.outcome.v1's
-  // per-job {fixed, rejected, ignored} counts are validated,
-  // standing-PR-bound by the outcome fold and tallied as
-  // review_findings_known by the weight proposals above — yet no
-  // jobs.jsonl producer writes the field, so every retained outcome
-  // folds it to null and the weight evidence, eval pass-through and
-  // `phm router outcomes` field all read a signal nobody captures.
-  // Until now the gap surfaced only as a `review_findings=...(0)`
-  // suffix inside `phm fleet router-weights`, a report someone had to
-  // run and read. One item emits when the retained window resolves at
-  // least the weight fold's 20-outcome evidence floor of merge verdicts
-  // and not one outcome joined findings; a bounded row-level scan of
-  // the same jobs tail distinguishes "no producer writes the field"
-  // from "producer rows the fold rejects", truncated tails are stated
-  // as lower bounds, and only the fleet's own repository inherits the
-  // item since the ledger describes this install's dispatch machinery.
-  await feed('reviewFindingsBacklogItems', () => reviewFindingsBacklogItems({ repo }));
 
   // Prompt-variant promotion registry (~/.ashlr/eval/prompts/
   // promotions.json): gate-passed prompt-variant winners that

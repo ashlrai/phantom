@@ -78,7 +78,7 @@ function hasDispatchEvidence(o: RouterOutcome): boolean {
     || o.tokens_cache_read !== null || o.tokens_cache_write !== null
     || o.usage_source !== null || o.usage_missing !== null
     || o.failure_class !== null || o.lane_override !== null || o.node_outcome !== null
-    || o.merge_queue !== null || o.ci_first_pass !== null || o.review_findings !== null
+    || o.merge_queue !== null || o.ci_first_pass !== null
     || o.reverted === true
     // A launch row is the only jobs-ledger writer of `model`; an enqueue or
     // market decision never carries one, so a recorded model means the job

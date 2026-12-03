@@ -33,7 +33,7 @@ function outcome(over: Partial<RouterOutcome> = {}): RouterOutcome {
     schema: 'router.outcome.v1', job_id: 'RQ-X', lane: 'alpha', model: null, tier: 'work', work_class: null, repo: null,
     lane_hint: null, lane_override: null,
     sublane: null, ab: null, arm: null,
-    merged: null, reverted: null, ci_first_pass: null, review_findings: null, cost_usd: null, pool_pct_used: null, wall_s: null,
+    merged: null, reverted: null, ci_first_pass: null, cost_usd: null, pool_pct_used: null, wall_s: null,
     tokens_total: null, acus: null, tokens_in: null, tokens_out: null,
     tokens_cache_read: null, tokens_cache_write: null,
     usage_source: null, usage_missing: null,

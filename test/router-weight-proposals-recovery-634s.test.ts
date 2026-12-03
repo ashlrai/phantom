@@ -393,7 +393,6 @@ describe('outcome-quality evidence', () => {
     writeLedger([
       ...Array.from({ length: 10 }, (_, i) => event(`synthetic-evq-a-${i}`, 'alpha', 'code', 'MERGED', {
         ci_first_pass: i < 8,
-        review_findings: { fixed: 2, rejected: 1, ignored: 0 },
         cost_usd: 1.5,
         wall_s: 100,
         ttm_s: 200 + i * 10,
@@ -409,8 +408,6 @@ describe('outcome-quality evidence', () => {
     expect(report.proposals[0].evidence).toEqual({
       ci_first_pass_known: 10,
       ci_first_pass_rate: 0.8,
-      review_findings_known: 10,
-      review_findings: { fixed: 20, rejected: 10, ignored: 0 },
       cross_review_known: 0,
       cross_review: null,
       review_load_known: 0,
@@ -480,7 +477,6 @@ describe('outcome-quality evidence', () => {
     });
     const { out } = await run(['--runs-dir', runs]);
     expect(out).toContain('evidence ci_first_pass=0.8(10)');
-    expect(out).toContain('review_findings=30(10)');
     expect(out).toContain('cost_usd=1.5(10)');
     expect(out).toContain('wall_s=100(10)');
     expect(out).toContain('ttm_s=245(10)');
@@ -782,7 +778,6 @@ describe('outcome-quality evidence', () => {
     const { report } = await runJson();
     expect(report.proposals[0].evidence).toEqual({
       ci_first_pass_known: 0, ci_first_pass_rate: null,
-      review_findings_known: 0, review_findings: null,
       cross_review_known: 0, cross_review: null,
       review_load_known: 0, review_load: null,
       cost_known: 0, cost_usd_mean: null,
