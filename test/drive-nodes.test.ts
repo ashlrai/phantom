@@ -1526,11 +1526,15 @@ describe('standalone join guide pointer', () => {
         { store, phmVersion: () => null })).toBe(0);
       // `guide` carries the same docs/add-a-computer.md pointer the text
       // answer's closing line prints — a --json consumer, the audience that
-      // doc addresses, previously had no field naming it. `contributorFleet`
-      // names the planned public enrollment the boundary line's SSH-pool
-      // pointer cannot answer for an outside machine.
+      // doc addresses, previously had no field naming it — and `guideUrl`
+      // carries that path's fetchable URL, since a scripted join can run on
+      // a machine with no clone where the repo-relative path cannot resolve
+      // (the same guide/guideUrl pairing fleet.supply-contributor.v1 uses).
+      // `contributorFleet` names the planned public enrollment the boundary
+      // line's SSH-pool pointer cannot answer for an outside machine.
       expect(JSON.parse(lines.at(-1)!)).toMatchObject({ command: 'join',
         registry: 'local', guide: 'docs/add-a-computer.md',
+        guideUrl: 'https://github.com/ashlrai/phantom/blob/master/docs/add-a-computer.md',
         contributorFleet: { command: 'phm node contributor', broker: 'not-deployed',
           workDiscovery: 'phm fleet supply --contributor --json' } });
     } finally { vi.restoreAllMocks(); }

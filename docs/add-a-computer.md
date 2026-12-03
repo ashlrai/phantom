@@ -30,7 +30,11 @@ mistyped scope is worth catching here. Save the `nodeId` and
 and adds `--probe-auth` when `gh` was advertised, so GitHub jobs can actually
 route to this node once `gh auth login` has run here. Its `guide` field
 names this walkthrough (`docs/add-a-computer.md`), the same pointer text
-mode prints, so a scripted `--json` join lands back on this page.
+mode prints, and `guideUrl` carries that path's fetchable URL on the public
+repository — the same `guide`/`guideUrl` pairing `phm fleet supply
+--contributor --json` uses — so a scripted `--json` join lands back on this
+page even on a machine with no clone (`npm install -g` creates none, where
+the repo-relative path alone cannot resolve).
 
 To join and stay live in one step, add `--watch` to the join itself:
 `phm node join --owner acme --caps build,gh --watch` prints the join answer —

@@ -252,7 +252,10 @@ join itself, already holds the new session live — standalone only, refused on 
 pool-configured Mac) and says the registry is
 local to this machine — only jobs enqueued on this computer reach the node
 (`"registry":"local"` in `--json`, `guide` names the first-run walkthrough,
-docs/add-a-computer.md, and `contributorFleet` names the planned public
+docs/add-a-computer.md, with `guideUrl` carrying that path's fetchable URL on
+the public repo — the same `guide`/`guideUrl` pairing the contributor supply
+report uses, so a `--json` join on a machine with no clone still resolves the
+doc — and `contributorFleet` names the planned public
 enrollment — `phm node contributor`, broker `not-deployed`, `workDiscovery`
 the read-only `phm fleet supply --contributor --json` that lists the
 pickable starter work, the same field the plan and every verb answer carry —
