@@ -4158,9 +4158,9 @@ no execution authority; the token returns only to its acquirer.
 
 `src/core/agents/bus-work-mine.ts` is the read-side per-agent digest behind
 `phm agents bus work mine [<agent>] [--job <id>] [--contains <text>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--priority P0..P3] [--channel <name>] [--topic <name>] [--from <agent>] [--exclude-from <agent>] [--with <agent>] [--id <id>] [--in-reply-to <id>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--thread <t>] [--no-seats]`. `readBusWorkMine(agent, options?)`
-(`BusWorkMineOptions`: `root?`, `runsRoot?`, `mailboxHome?`, `board?`, `seats?`, `includeSeats?`, `coordination?`, `job?`, `contains?`, `since?`, `before?`, `priority?`, `channel?`, `topic?`, `from?`, `excludeFrom?`, `with?`, `id?`, `inReplyTo?`, `bodyKind?`, `result?: WorkResultOutcome`, `thread?: string`, `now?: () => number` frozen once
+(`BusWorkMineOptions`: `root?`, `runsRoot?`, `mailboxHome?`, `board?`, `seats?`, `includeSeats?`, `coordination?`, `forum?`, `job?`, `contains?`, `since?`, `before?`, `priority?`, `channel?`, `topic?`, `from?`, `excludeFrom?`, `with?`, `id?`, `inReplyTo?`, `bodyKind?`, `result?: WorkResultOutcome`, `thread?: string`, `now?: () => number` frozen once
 across all reads) returns `BusWorkMineResult`: `{status:'ok', agent,
-asOf, job?, contains?, since?, before?, priority?, channel?, topic?, from?, excludeFrom?, with?, id?, inReplyTo?, bodyKind?, result?, thread?, claims, claimDrift, jobs, announced, next, handoffs, deadLetters, threads, awaiting, blocked, wakes, inbox, mailbox, board, workBoard, sessions, coordination, channels, seats?}` or `{status:'invalid',
+asOf, job?, contains?, since?, before?, priority?, channel?, topic?, from?, excludeFrom?, with?, id?, inReplyTo?, bodyKind?, result?, thread?, claims, claimDrift, jobs, announced, next, handoffs, deadLetters, threads, awaiting, blocked, wakes, inbox, mailbox, board, workBoard, sessions, coordination, channels, seats?, forum?}` or `{status:'invalid',
 reason}` for a
 ref outside the printable-label rule, a `job` outside the same rule
 (`invalid-job`), a `contains` outside the shared bounded free-text
@@ -4786,6 +4786,42 @@ evidence and the section stays whole like `channels`. `formatBusWorkMine(result)
 renders the shared human lines — titles, the declared dispatch spec and key
 lists scrubbed, single-lined and display-clipped (the same
 `busWorkJobDispatch` tag the feed job line prints); JSON keeps full values.
+`forum` is the digest's window into fleet-forum pending work, present only
+on the async `readBusWorkMineWithSeats` read alongside `seats` — the
+synchronous `readBusWorkMine` leaves it absent the same way, and unlike
+`seats` it is not gated by `includeSeats: false` (one store-file read, not
+the seat plan's quota evidence). It reuses the same `pendingForumPosts`
+cut and `readState` store read the unified inbox's forum source and
+`phm forum commitments` serve, so the surfaces cannot disagree: every
+stored post still owed an outcome that denotes the agent — a commitment
+whose payload `owner` matches or a proposal whose `authorId` matches,
+under the same bus-label join the seats section applies to seat
+participant ids (prefix-stripped, case-folded `agentName` comparison,
+exact-label fallback when the ref resolves to no identity or the registry
+is unreadable) — the first 50 shown with `matched` the true total,
+`truncated` definitive and `skipped` the stored pending-capable rows the
+cut or the field re-check could not classify. A `BusWorkMineForumItem`
+carries `postId`, `threadId`, `channelId`, `kind` (`commitment` or
+`proposal`), scrubbed one-line `text` (the commitment summary or proposal
+title), `authorId`, the commitment's `owner`/`deadline`/`status`
+(`open`/`overdue`), a proposal's `decision` (`open`), the `jobIds` job
+citations a commitment payload carries (`jobId`, `reassignedJobId`; empty
+on proposals) and the post's `createdAt`. The section filters on `job`
+(a commitment's job citation equals it; proposals never match),
+`contains` (the summary/title plus commitment deadline text — owner,
+author and channel ids keep their own fields), `since`/`before` (the
+post's `createdAt` on the shared `[since, before)` window) and stays whole
+under every other filter: a forum post carries no wire band, its channel
+id is the board's own namespace rather than a bus channel name, its
+author/owner are forum ids rather than bus routing labels, and it is not a
+bus envelope so it names no retained envelope id, reply citation, body
+kind, result or thread label. `options.forum.root` overrides the store
+root — default `forumRoot()` (`ASHLR_FORUM_ROOT` absolute-only, else
+`<ASHLR_HOME>/forum`), the same root `phm forum` and the forum MCP tools
+serve; a missing store is a verified-empty board and an unreadable or
+invalid one reports `{status:'unavailable'}`. The read never completes a
+commitment or decides a proposal — `phm forum commitments --done` and the
+proposal flow own those writes.
 Exit 0 on a completed read, 2 on an invalid agent, job, contains, since,
 before, priority or channel.
 

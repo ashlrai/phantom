@@ -135,6 +135,14 @@ export interface BusWorkMineOptions {
    * coordination source serve; the digest's frozen `now` is the read's
    * clock. */
   coordination?: { path?: string };
+  /** Fleet forum store overrides for the `forum` section. `root` defaults
+   * to the forum service's own locator — `ASHLR_FORUM_ROOT` (absolute
+   * only), else `<ASHLR_HOME>/forum` — so the section reads the same
+   * `forum.json` `phm forum` and the forum MCP tools serve; the digest's
+   * frozen `now` is the read's clock. Consumed only by the async forum
+   * read like `seats`; the synchronous read never reads forum regardless,
+   * so the option is a no-op there. */
+  forum?: { root?: string };
   /** Keep only work that names this job id — the same citation rule
    * `agents bus inbox --job` applies (`busBodyJobMatch`: feed `jobId`
    * bodies, worker-handoff `taskId`s, `job:<id>` thread buckets) joined
@@ -148,7 +156,10 @@ export interface BusWorkMineOptions {
    * records carry no job citation the digest could prove, so the section
    * comes back honestly empty the same way; `workBoard` request
    * envelopes keep no job citation the board projection exposes, so the
-   * section comes back honestly empty under it the same way; every
+   * section comes back honestly empty under it the same way; `forum`
+   * keeps only pending posts whose commitment payload `jobId` or
+   * `reassignedJobId` citation equals it — proposals carry no job
+   * citation and never match; every
    * section's count stays
    * the filtered total, never the unfiltered one. */
   job?: string;
@@ -159,7 +170,9 @@ export interface BusWorkMineOptions {
    * body and thread
    * summaries, board post text and titles, claim-blocked job titles and
    * leased-message summaries, seat handoff work refs, session
-   * checkpoint lane/model/repo/signal/tier/needs and work-board request
+   * checkpoint lane/model/repo/signal/tier/needs, forum post summary,
+   * proposal title and commitment deadline text and work-board
+   * request
    * state/channel/missing-evidence/dependency facts and dead-letter
    * report
    * facts) and never over ids,
@@ -184,7 +197,8 @@ export interface BusWorkMineOptions {
    * `createdAt`, dead-letter reports on the letter receipt, work-board
    * requests on the envelope's recorded `receivedAt`, session
    * checkpoints on the journal's latest revision
-   * `at` and coordination ledger records on their own `at` stamp. An item
+   * `at`, coordination ledger records on their own `at` stamp and forum
+   * posts on their `createdAt`. An item
    * whose store keeps no timestamp — a claim with `started:null`, a board
    * task — never matches, the same "unknown stays out" rule the unified
    * inbox's `--since` applies; `channels` is registry context and stays
@@ -208,8 +222,8 @@ export interface BusWorkMineOptions {
    * board deliveries on `createdAt`, dead-letter reports on the letter
    * receipt, work-board requests on the envelope's recorded `receivedAt`,
    * session checkpoints on the journal's
-   * latest revision `at` and coordination ledger records on their own
-   * `at` stamp. An item stamped exactly at the
+   * latest revision `at`, coordination ledger records on their own
+   * `at` stamp and forum posts on their `createdAt`. An item stamped exactly at the
    * cutoff never matches — the bound is exclusive — and an item whose
    * store keeps no timestamp never matches, the same "unknown stays out"
    * rule `since` applies. `inbox` and `wakes` delegate both bounds to their
@@ -234,7 +248,7 @@ export interface BusWorkMineOptions {
    * unreadable-message lease) names no provable band and never lists, the
    * same "unknown stays out" rule the job filter applies. `jobs`,
    * `announced`, the three thread sections, `board`, `channels`,
-   * `sessions`, `seats` and `coordination`
+   * `sessions`, `seats`, `forum` and `coordination`
    * carry no per-item band in their projections and stay unfiltered, like
    * `channels` does under every filter, while `workBoard` keeps requests
    * whose envelope reports that band — the same `envelope.priority`
@@ -261,7 +275,7 @@ export interface BusWorkMineOptions {
    * `wakes` and `inbox` pass the
    * name to their own reads' channel filters (the wakes read's raw `to`
    * prefix and the inbox read's member-channel rule), and `board`,
-   * `channels`, `sessions`, `seats` and `coordination` carry no per-item
+   * `channels`, `sessions`, `seats`, `forum` and `coordination` carry no per-item
    * room in their
    * projections and
    * stay unfiltered, like they do under `priority`. The value takes the
@@ -289,7 +303,7 @@ export interface BusWorkMineOptions {
    * blocked ones — is addressed to the topic, and `workBoard` keeps
    * requests whose `to` parses to it — a board item naming no provable
    * `to` never lists, the same "unknown stays out" rule `channel`
-   * applies. `board`, `channels`, `sessions`, `seats` and
+   * applies. `board`, `channels`, `sessions`, `seats`, `forum` and
    * `coordination` carry no per-item topic in their projections and stay
    * unfiltered, like they do under `channel`. `wakes` and `inbox`
    * delegate to reads that carry the same group-topic filter, so the
@@ -334,7 +348,7 @@ export interface BusWorkMineOptions {
    * fields and return `agent` labels, proposals carrying no sender never
    * matching — the same exact-label rule `phm fleet coordination inbox
    * --from` applies, never resolved through the bus registry. `seats`
-   * handoff records, `sessions`
+   * handoff records, `forum` posts, `sessions`
    * checkpoints and `channels`
    * carry no per-record sender in their projections and stay unfiltered,
    * like they do under `priority`/`channel`. The value takes the same
@@ -372,7 +386,7 @@ export interface BusWorkMineOptions {
    * recorded sender label equals the excluded value — message `from`
    * fields and return `agent` labels, proposals carrying no sender stay
    * listed — the same exact-label twin of its `from` rule.
-   * `seats`, `sessions` and `channels` stay
+   * `seats`, `forum`, `sessions` and `channels` stay
    * unfiltered like
    * they do under `from`. The value composes with `from` under the same
    * include-then-exclude order every bus read applies — a sender both
@@ -403,7 +417,7 @@ export interface BusWorkMineOptions {
    * projection's own filter grammar (job, contains, since, before,
    * sender) takes no envelope citation, so the section stays unfiltered,
    * the same rule `priority`/`channel` apply to it. `channels`,
-   * `sessions`, `seats` and
+   * `sessions`, `seats`, `forum` and
    * `coordination` carry no per-item
    * envelope and stay unfiltered, like they do under `priority`. The
    * value takes the same printable-label bound every bus `--id` read
@@ -429,7 +443,7 @@ export interface BusWorkMineOptions {
    * whose protocol-v1 bus body carries no `inReplyTo` field, and every
    * board item is a request envelope that by definition cites no
    * in-reply-to — while feed jobs, announced jobs, `board` rows,
-   * `channels`, `sessions`, `seats` and `coordination` carry no retained
+   * `channels`, `sessions`, `seats`, `forum` and `coordination` carry no retained
    * body citation in
    * their
    * projections — feed jobs are projections of `work.post`/`work.status`/
@@ -473,7 +487,7 @@ export interface BusWorkMineOptions {
    * `busBodyKind` rule accepts — the same own-field match the board
    * read's `--body-kind` applies inside its bounded scan — and `board`,
    * `channels`, `sessions`,
-   * `seats` and
+   * `seats`, `forum` and
    * `coordination` carry no
    * per-item
    * retained body in their projections — board post bodies are
@@ -517,7 +531,7 @@ export interface BusWorkMineOptions {
    * own `result` field stays the classifier's verified-proof or
    * blocked-dependency evidence, never a wire outcome citation) — while
    * `board`, `channels`, `sessions`,
-   * `seats` and `coordination`
+   * `seats`, `forum` and `coordination`
    * carry no per-item
    * result
    * evidence the digest can prove — board post bodies are
@@ -558,8 +572,9 @@ export interface BusWorkMineOptions {
    * feed's citing receipts are strict `work.post`/`work.status`/
    * `work.result` bodies that carry no `thread` field — `board` post
    * bodies are `{threadId, text}` records whose `threadId` is the shared
-   * board's own thread namespace, never a bus thread label — and
-   * `channels`/`workBoard`/`sessions`/`seats`/`coordination` carry no
+   * board's own thread namespace, never a bus thread label — forum
+   * thread ids are the board's own namespace the same way — and
+   * `channels`/`workBoard`/`sessions`/`seats`/`forum`/`coordination` carry no
    * per-item thread
    * either — work-board request bodies keep no thread label the board
    * projection exposes — so
@@ -613,9 +628,12 @@ export interface BusWorkMineOptions {
    * sender matching the peer, the same `agentRefAddressMatcher` rule —
    * while the section's tasks and thread rollups record no endpoints and
    * drop under the positive filter exactly like they do under `from`.
-   * `sessions` checkpoints, `channels` memberships and `seats` handoff
+   * `sessions` checkpoints, `channels` memberships, `forum` posts and
+   * `seats` handoff
    * records carry no exchange endpoint pair the digest could prove — a
-   * seat record names held work, never a peer — so those sections stay
+   * seat record names held work, never a peer, and a forum post's
+   * author/owner are board ids, not bus exchange endpoints — so those
+   * sections stay
    * unfiltered, the same rule `priority`/`channel` apply to sections
    * with no per-item band or room. The value takes the same printable-label bound every bus
    * `--with`/`--from` read validates; a peer nothing on the bus carries
@@ -1204,6 +1222,41 @@ export type BusWorkMineSeats =
   | { status: 'ok'; matched: number; seats: BusWorkMineSeat[]; truncated: boolean }
   | { status: 'unavailable'; reason: string };
 
+/** One fleet-forum post still owed an outcome that denotes the agent — an
+ * open/overdue commitment it owns or an open proposal it authored. Every
+ * stored field is re-checked before it reaches the digest: the forum store
+ * validates only the document shell, so a post is data, never a trusted
+ * shape. */
+export interface BusWorkMineForumItem {
+  /** Forum post id — the `--id`/`--done` argument the forum verbs take. */
+  postId: string;
+  /** Forum thread the post sits in — the `phm forum read --thread` argument. */
+  threadId: string;
+  /** Forum channel id — the board's own namespace, never a bus channel name. */
+  channelId: string;
+  kind: 'commitment' | 'proposal';
+  /** Scrubbed one-line display text: the commitment summary or proposal title. */
+  text: string;
+  /** Forum author id of the post. */
+  authorId: string;
+  /** Commitment payload owner — absent on proposals. */
+  owner?: string;
+  /** Commitment deadline text as stored; absent when the payload names none. */
+  deadline?: string;
+  /** Commitment lifecycle at read time — `open` or `overdue`; absent on proposals. */
+  status?: 'open' | 'overdue';
+  /** Proposal decision — always `open` on a pending proposal; absent on commitments. */
+  decision?: 'open';
+  /** Job citations the commitment payload carries (`jobId`, `reassignedJobId`) — the `--job` filter's match field. Empty on proposals. */
+  jobIds: string[];
+  /** Post creation instant as stored, ISO — the `--since`/`--before` match field. */
+  createdAt: string;
+}
+
+export type BusWorkMineForum =
+  | { status: 'ok'; matched: number; items: BusWorkMineForumItem[]; truncated: boolean; skipped: number }
+  | { status: 'unavailable'; reason: string };
+
 /** One registry channel the agent belongs to — membership says who may post, never presence or authority. */
 export interface BusWorkMineChannel {
   name: string;
@@ -1506,7 +1559,11 @@ export type BusWorkMineResult =
        * `readBusWorkMineWithSeats` read the CLI serves; the synchronous
        * `readBusWorkMine` leaves it absent rather than reporting a section
        * it never read. */
-      seats?: BusWorkMineSeats }
+      seats?: BusWorkMineSeats;
+      /** Fleet-forum pending-work digest — present only on the async
+       * `readBusWorkMineWithSeats` read alongside `seats`; the synchronous
+       * `readBusWorkMine` leaves it absent the same way. */
+      forum?: BusWorkMineForum }
   | { status: 'invalid'; reason: string };
 
 /** Newest open jobs, newest wake hints and next inbox page a digest shows; totals stay honest via `open`/`matched`/`truncated`. */
@@ -2685,8 +2742,10 @@ function claimContainsMatch(claim: BusWorkMineClaim, needle: string): boolean {
  * jobs match by id, claims by declared-key overlap with an announced job
  * or a leased body's job citations, pending work and mail by body
  * citation, threads/wakes/inbox by their own job filters, board work
- * by the job-carrying-thread rule `BusBoard.pendingFor` applies, and
- * session checkpoints by journal job id.
+ * by the job-carrying-thread rule `BusBoard.pendingFor` applies, session
+ * checkpoints by journal job id, and forum posts by a commitment payload's
+ * `jobId`/`reassignedJobId` citation equalling it (proposals carry no job
+ * citation and never match).
  * `options.contains` applies the text-search rule every `--contains` bus
  * read shares across the same sections: feed jobs and announced jobs match
  * the feed's own job search text, claims match a blocked job's title/detail
@@ -2698,7 +2757,8 @@ function claimContainsMatch(claim: BusWorkMineClaim, needle: string): boolean {
  * task/thread titles inside `BusBoard.pendingFor`, seats match the
  * handoff's held-work ref and citations — the only text a seat record
  * carries — work-board items match the classifier's state, channel,
- * missing-evidence and blocked-dependency text, and sessions match the
+ * missing-evidence and blocked-dependency text, forum posts match their
+ * summary or proposal title plus commitment deadline text, sessions match the
  * checkpoint's lane, model, repo,
  * signal kind, tier and needs. `options.since` applies the time rule every bus read's `--since`
  * shares across the same sections: claims match the lease's recorded
@@ -2709,7 +2769,8 @@ function claimContainsMatch(claim: BusWorkMineClaim, needle: string): boolean {
  * rules on the latest activity, board deliveries match `createdAt` while
  * board tasks — which keep no timestamp — never match, session
  * checkpoints match the journal's latest revision `at`, work-board
- * requests match the envelope's recorded `receivedAt`, and seats stay
+ * requests match the envelope's recorded `receivedAt`, forum posts match
+ * their `createdAt`, and seats stay
  * unfiltered — a pending handoff record's `createdAt` stamps the plan
  * read instant, not the held work's age, so no per-record recency exists
  * to filter on; a since-filtered handoff still sees its
@@ -2732,7 +2793,8 @@ function claimContainsMatch(claim: BusWorkMineClaim, needle: string): boolean {
  * `readAgentInbox`'s `before` on `receivedAt` and `readAgentWakes`'s
  * `filter.before` on the hint's queue time — each the same exclusive
  * upper bound every other bus read's `--before` applies, so the cutoff
- * reaches them like every other section; `channels` and `seats` stay
+ * reaches them like every other section; forum bounds each post's
+ * `createdAt` on the same window, and `channels` and `seats` stay
  * unfiltered under every filter as before. `since`/`before`
  * compose into one `[since, before)` window — the lower bound inclusive,
  * the upper exclusive, an item stamped exactly at either bound excluded
@@ -2751,7 +2813,7 @@ function claimContainsMatch(claim: BusWorkMineClaim, needle: string): boolean {
  * message claims whose resolved leased envelope reports that band — a
  * claim naming no provable band never lists. Feed jobs, announced jobs,
  * the three thread sections, board rows, work-board items, channels,
- * sessions and seats
+ * sessions, seats and forum
  * carry no
  * per-item band and stay unfiltered. `options.channel` applies the room
  * rule every bus read's `--channel` shares across the sections whose items
@@ -2765,7 +2827,7 @@ function claimContainsMatch(claim: BusWorkMineClaim, needle: string): boolean {
  * reads' channel filters (the wakes read's raw `to` prefix, the inbox
  * read's member-channel rule), and work-board requests keep those whose
  * `to` carries the prefix — a board item naming no provable `to` never
- * lists. `board`, `channels`, `sessions` and `seats`
+ * lists. `board`, `channels`, `sessions`, `seats` and `forum`
  * carry no
  * per-item room and stay unfiltered. `channels` is registry context, not
  * pending work, and stays unfiltered under any filter. `options.topic`
@@ -2786,7 +2848,7 @@ function claimContainsMatch(claim: BusWorkMineClaim, needle: string): boolean {
  * proven lower bound under `truncated`) while `inbox` reports the true
  * topic-filtered total its store-wide matched scan counts. `board`,
  * `channels`,
- * `sessions`, `seats` and `coordination` carry no per-item topic and
+ * `sessions`, `seats`, `forum` and `coordination` carry no per-item topic and
  * stay unfiltered. `options.thread`
  * applies the thread-label rule every bus read's `--thread` shares across
  * the sections whose items provably carry a declared conversation bucket:
@@ -2799,11 +2861,13 @@ function claimContainsMatch(claim: BusWorkMineClaim, needle: string): boolean {
  * shared `readAgentConversations` query's `thread` (a thread survives on
  * any member message whose declared bucket equals it), and
  * wakes/inbox delegate to their own reads' thread filters. `jobs`,
- * `announced`, `board`, `channels`, `workBoard`, `sessions` and `seats`
+ * `announced`, `board`, `channels`, `workBoard`, `sessions`, `seats` and
+ * `forum`
  * carry no
  * per-item thread
  * label — the feed's citing receipts keep no `thread` field, board post
- * `threadId`s are the shared board's own namespace, work-board request
+ * `threadId`s are the shared board's own namespace, forum thread ids are
+ * the board's own namespace the same way, work-board request
  * bodies keep no thread label the board projection exposes, session
  * checkpoints
  * keep no retained envelope body and seat handoff
@@ -2829,7 +2893,8 @@ function claimContainsMatch(claim: BusWorkMineClaim, needle: string): boolean {
  * the peer (every listed delivery's recipient is already an agent
  * label), and coordination pairs recorded ledger labels verbatim —
  * messages and return intents either direction, proposals honestly
- * empty. `sessions`, `channels` and `seats` carry no exchange endpoint
+ * empty. `sessions`, `channels`, `forum` and `seats` carry no exchange
+ * endpoint
  * pair and stay unfiltered. Counts
  * stay filtered totals; a section that cannot prove the relation reports
  * its own read state, never a padded match.
@@ -4027,6 +4092,25 @@ export function formatBusWorkMine(result: BusWorkMineResult): string[] {
         const refs = seat.handoffs.map(h => `${h.work.kind}:${h.work.ref}`).join(' ');
         lines.push(`  seat=${seat.seatId} participant=${seat.participantId} state=${seat.state} ` +
           `handoffs=${seat.handoffs.length}${refs === '' ? '' : ` ${mineField(refs, 400)}`}`);
+      }
+    }
+  }
+
+  const forum = result.forum;
+  if (forum !== undefined) {
+    if (forum.status !== 'ok') {
+      lines.push(`forum=unknown ${forum.status}`);
+    } else {
+      lines.push(`forum=${forum.matched} shown=${forum.items.length}${forum.truncated ? '+truncated' : ''}` +
+        mineSkipped(forum.skipped));
+      for (const item of forum.items) {
+        const facts = item.kind === 'commitment'
+          ? `owner=${item.owner ?? 'unknown'} status=${item.status ?? 'unknown'}` +
+            `${item.deadline === undefined ? '' : ` due=${item.deadline}`}`
+          : `decision=${item.decision ?? 'unknown'}`;
+        const jobs = item.jobIds.length === 0 ? '' : ` jobs=${mineField(item.jobIds.join(','), 200)}`;
+        lines.push(`  [${item.kind} id=${item.postId} thread=${item.threadId} channel=${item.channelId}] ` +
+          `"${item.text}" ${facts} author=${item.authorId}${jobs} created=${item.createdAt}`);
       }
     }
   }
