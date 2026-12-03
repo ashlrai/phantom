@@ -16,17 +16,23 @@ import {
   evaluateRouterPolicy,
   formatRouterEvalMarkdown,
   parseRouterEvalDataset,
+  parseRouterWeightTable,
+  weightsRouterPolicy,
   type RouterEvalDataset,
   type RouterEvalReport,
+  type RouterPolicy,
 } from '../core/eval/router-eval.js';
 import { isEvalHelpArgs, parseStrictEvalFlags, writeEvalJsonOutput } from './eval-cli-helpers.js';
 
-const USAGE = `Usage: phm eval router --dataset <jobs.jsonl> [--policy <name>] [--decisions] [--json] [--write <report.json>] [--check <baseline.json>]
+const USAGE = `Usage: phm eval router --dataset <jobs.jsonl> [--policy <name>] [--weights <file>] [--decisions] [--json] [--write <report.json>] [--check <baseline.json>]
 
   Replays a router or prompt policy over frozen router lines with known
   outcomes and reports merge rate, cost per merged PR and wall time with
   confidence intervals. Policies: ${BUILTIN_ROUTER_POLICIES.join(', ')}.
-  --check exits 1 when the replayed metrics drift from the baseline report.`;
+  --policy weights replays a learned weight table (--weights <file>: a
+  router.weight-proposals.v1 report or {weights:[{work_class,lane,weight}]});
+  each job routes to its highest-weight candidate and ties keep the pool
+  hint. --check exits 1 when the replayed metrics drift from the baseline report.`;
 
 export interface EvalRouterCliDeps {
   readFile?: (path: string) => string;
@@ -38,6 +44,7 @@ export interface EvalRouterCliDeps {
 interface ParsedArgs {
   dataset?: string;
   policy: string;
+  weights?: string;
   json: boolean;
   decisions: boolean;
   write?: string;
@@ -48,7 +55,7 @@ interface ParsedArgs {
 function parseArgs(args: string[]): ParsedArgs {
   const { booleans, values, usageError } = parseStrictEvalFlags(args, {
     booleans: { '--json': 'json', '--decisions': 'decisions' },
-    values: { '--dataset': 'dataset', '--policy': 'policy', '--write': 'write', '--check': 'check' },
+    values: { '--dataset': 'dataset', '--policy': 'policy', '--weights': 'weights', '--write': 'write', '--check': 'check' },
   });
   return {
     ...values,
@@ -90,6 +97,12 @@ export async function cmdEvalRouter(args: string[], overrides: EvalRouterCliDeps
   if (isEvalHelpArgs(args)) { deps.out(USAGE); return 0; }
   const parsed = parseArgs(args);
   if (parsed.usageError) { deps.err(`error: ${parsed.usageError}\n${USAGE}`); return 2; }
+  if (parsed.weights !== undefined && parsed.policy !== 'weights') {
+    deps.err(`error: --weights requires --policy weights\n${USAGE}`); return 2;
+  }
+  if (parsed.policy === 'weights' && parsed.weights === undefined) {
+    deps.err(`error: --policy weights requires --weights <file>\n${USAGE}`); return 2;
+  }
   if (parsed.policy === 'list') { deps.out(BUILTIN_ROUTER_POLICIES.join('\n')); return 0; }
   if (!parsed.dataset) { deps.err(`error: --dataset is required\n${USAGE}`); return 2; }
 
@@ -101,10 +114,20 @@ export async function cmdEvalRouter(args: string[], overrides: EvalRouterCliDeps
     deps.err('error: could not read or parse the router-eval dataset');
     return 1;
   }
-  const policy = builtinRouterPolicy(parsed.policy, dataset.jobs);
-  if (!policy) {
-    deps.err(`error: unknown policy '${parsed.policy}' — builtin policies: ${BUILTIN_ROUTER_POLICIES.join(', ')}`);
-    return 2;
+  let policy: RouterPolicy | undefined;
+  if (parsed.policy === 'weights') {
+    try {
+      policy = weightsRouterPolicy(parseRouterWeightTable(deps.readFile(parsed.weights!)));
+    } catch {
+      deps.err('error: could not read or parse the weights file');
+      return 1;
+    }
+  } else {
+    policy = builtinRouterPolicy(parsed.policy, dataset.jobs);
+    if (!policy) {
+      deps.err(`error: unknown policy '${parsed.policy}' — builtin policies: ${BUILTIN_ROUTER_POLICIES.join(', ')}`);
+      return 2;
+    }
   }
   const report = evaluateRouterPolicy(dataset, policy, { includeDecisions: parsed.decisions });
 

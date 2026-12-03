@@ -58,6 +58,9 @@ export interface RouterEvalJob {
   tier?: string;
   priority?: string;
   task?: string;
+  /** Work class the market recorded at decision time (route_decision
+   * work_class); absent when the outcome fold had no market read. */
+  work_class?: string;
   /** Arms the router could have picked, recorded at decision time. */
   candidates: string[];
   /** The arm actually used; null only for 'held' outcomes. */
@@ -206,6 +209,7 @@ export function parseRouterEvalDataset(text: string, file = 'jobs.jsonl'): Route
       tier: optString(file, line, rec, 'tier'),
       priority: optString(file, line, rec, 'priority'),
       task: optString(file, line, rec, 'task'),
+      work_class: optString(file, line, rec, 'work_class'),
       candidates: candidates ?? [],
       chosen,
       outcome: outcome as RouterOutcome,
@@ -231,6 +235,7 @@ export interface PolicyJobView {
   tier?: string;
   priority?: string;
   task?: string;
+  work_class?: string;
   candidates: string[];
 }
 
@@ -281,6 +286,118 @@ const HOLD_ALL: RouterPolicy = {
   name: 'hold-all',
   decide: () => ({ arm: null, reason: 'negative control' }),
 };
+
+// ---------------------------------------------------------------------------
+// Learned-weight policy (`--policy weights --weights <file>`)
+// ---------------------------------------------------------------------------
+
+/**
+ * The neutral weight an absent (work_class, lane) pair routes by — the same
+ * 0.5 baseline weight-proposals.ts assumes for pairs with no evidence
+ * (ROUTER_WEIGHT_BASELINE there; mirrored here so the eval harness stays a
+ * light closure that never imports the proposals producer).
+ */
+const ROUTER_WEIGHT_NEUTRAL = 0.5;
+
+// Mirrors the documented route-ID shape, same rule as weight-proposals.ts.
+const WEIGHT_ROUTE_ID = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
+const isWeightRouteId = (v: unknown): v is string =>
+  typeof v === 'string' && WEIGHT_ROUTE_ID.test(v) && v.toLowerCase() !== 'unknown';
+
+/**
+ * A learned routing-weight table: JSON.stringify([work_class, lane]) ->
+ * weight in [0, 1], the same key encoding proposeRouterWeights groups on.
+ * Higher weight means the lane's recorded outcomes for that work class
+ * merged more often; the policy only ever compares weights inside one
+ * job's own work class, so cross-class scales never mix.
+ */
+export type RouterWeightTable = ReadonlyMap<string, number>;
+
+const weightTableKey = (workClass: string, lane: string): string => JSON.stringify([workClass, lane]);
+
+function weightTableEntry(table: Map<string, number>, workClass: unknown, lane: unknown, weight: unknown, where: string): void {
+  if (!isWeightRouteId(workClass) || !isWeightRouteId(lane)) {
+    throw new Error(`weight table ${where}: work_class and lane must be route identifiers`);
+  }
+  if (typeof weight !== 'number' || !Number.isFinite(weight) || weight < 0 || weight > 1) {
+    throw new Error(`weight table ${where}: weight must be a number in [0, 1]`);
+  }
+  const key = weightTableKey(workClass, lane);
+  if (table.has(key)) throw new Error(`weight table ${where}: duplicate weight for '${workClass}'/'${lane}'`);
+  table.set(key, weight);
+}
+
+/**
+ * Parse a learned-weight table for the `weights` policy. Two honest shapes:
+ *
+ *   - a `router.weight-proposals.v1` report as `phm fleet router-weights
+ *     --json` prints it — its `proposals` rows carry `work_class`, `lane`
+ *     and `proposed_weight` (refused rows equal their baseline, so every
+ *     row is a usable weight);
+ *   - a plain `{weights: [{work_class, lane, weight}]}` object or a bare
+ *     array of the same rows, for hand-built or exported tables.
+ *
+ * Malformed input throws; the file is one JSON document, never JSONL.
+ */
+export function parseRouterWeightTable(text: string): Map<string, number> {
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    throw new Error('weight table is not valid JSON');
+  }
+  const table = new Map<string, number>();
+  const rec = asRecord(value);
+  if (rec && Array.isArray(rec['proposals'])) {
+    rec['proposals'].forEach((row, i) => {
+      const r = asRecord(row);
+      weightTableEntry(table, r?.['work_class'], r?.['lane'], r?.['proposed_weight'], `proposals[${i}]`);
+    });
+    return table;
+  }
+  const rows = Array.isArray(value) ? value : rec && Array.isArray(rec['weights']) ? rec['weights'] : undefined;
+  if (rows === undefined) {
+    throw new Error('weight table needs a proposals array (router.weight-proposals.v1) or a weights array of {work_class, lane, weight}');
+  }
+  rows.forEach((row, i) => {
+    const r = asRecord(row);
+    weightTableEntry(table, r?.['work_class'], r?.['lane'], r?.['weight'], `weights[${i}]`);
+  });
+  return table;
+}
+
+/**
+ * Route each job to its highest learned weight among the recorded
+ * candidates. The weight is the (work_class, lane) lookup; a pair the table
+ * does not name scores the neutral 0.5, and a job with no recorded
+ * work_class scores every candidate neutral. Ties keep the queue's own
+ * assignment — `pool` when it is a candidate — then recorded candidate
+ * order, so weights only move a decision when they strictly prefer another
+ * lane. Parameterized, so it is built per weights file rather than listed
+ * among the builtin names.
+ */
+export function weightsRouterPolicy(weights: RouterWeightTable): RouterPolicy {
+  return {
+    name: 'weights',
+    decide: (job) => {
+      if (job.candidates.length === 0) return { arm: null, reason: 'no eligible candidates' };
+      const wc = job.work_class;
+      const scored = job.candidates.map((lane) => ({
+        lane,
+        weight: wc === undefined ? ROUTER_WEIGHT_NEUTRAL : weights.get(weightTableKey(wc, lane)) ?? ROUTER_WEIGHT_NEUTRAL,
+      }));
+      const best = Math.max(...scored.map((s) => s.weight));
+      const winners = scored.filter((s) => s.weight === best).map((s) => s.lane);
+      const arm = job.pool !== undefined && winners.includes(job.pool) ? job.pool : winners[0]!;
+      const reason = wc === undefined
+        ? `no work_class — weights neutral, kept '${arm}'`
+        : winners.length > 1
+          ? `weights tied at ${best} for '${wc}' — kept '${arm}'${arm === job.pool ? ' (pool)' : ''}`
+          : `weight ${best} for '${wc}'/'${arm}'`;
+      return { arm, reason };
+    },
+  };
+}
 
 /**
  * Builtin policies. `logged` needs the dataset (it replays recorded choices);
@@ -333,8 +450,8 @@ interface ResolvedJob {
 
 /** Project a dataset job down to the router-time view policies may inspect. */
 export function policyJobView(job: RouterEvalJob): PolicyJobView {
-  const { id, at, repo, pool, tier, priority, task, candidates } = job;
-  return { id, at, repo, pool, tier, priority, task, candidates };
+  const { id, at, repo, pool, tier, priority, task, work_class, candidates } = job;
+  return { id, at, repo, pool, tier, priority, task, work_class, candidates };
 }
 
 function decide(policy: RouterPolicy, job: RouterEvalJob, catalog: Readonly<Record<string, ArmMeta>>): PolicyDecision {

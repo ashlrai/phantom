@@ -148,6 +148,13 @@ describe('routerOutcomeToDatasetJob', () => {
     expect('wallTimeMs' in line).toBe(false);
   });
 
+  it('carries the market-recorded work_class and leaves it absent when unjoined', () => {
+    const withClass = routerOutcomeToDatasetJob(outcome({ merged: true, work_class: 'repair' }))!;
+    expect(withClass.work_class).toBe('repair');
+    const without = routerOutcomeToDatasetJob(outcome({ merged: true }))!;
+    expect('work_class' in without).toBe(false);
+  });
+
   it('drops measures outside the dataset shape rather than emit an unreadable line', () => {
     const line = routerOutcomeToDatasetJob(outcome({ merged: true, cost_usd: -1, tokens_total: 1.5, wall_s: Number.NaN }))!;
     expect('costUsd' in line).toBe(false);
@@ -286,7 +293,7 @@ describe('end-to-end ledger fold', () => {
       '',
     ].join('\n'));
     writeFileSync(join(root, 'metrics', 'work-market.jsonl'), [
-      JSON.stringify({ schema: 'work-market.v1', event: 'route_decision', job: 'RQ-MERGED', chosen_lane: 'alpha', preferred_lane: 'beta', reason_codes: ['preferred_lane'], ts: Date.parse('2026-11-01T00:01:00Z') / 1000 }),
+      JSON.stringify({ schema: 'work-market.v1', event: 'route_decision', job: 'RQ-MERGED', chosen_lane: 'alpha', preferred_lane: 'beta', work_class: 'repair', reason_codes: ['preferred_lane'], ts: Date.parse('2026-11-01T00:01:00Z') / 1000 }),
       '',
     ].join('\n'));
 
@@ -304,7 +311,9 @@ describe('end-to-end ledger fold', () => {
 
     const ds = parseRouterEvalDataset(stdout.join('\n'));
     const byId = new Map(ds.jobs.map((j) => [j.id, j]));
-    expect(byId.get('RQ-MERGED')).toMatchObject({ outcome: 'merged', chosen: 'alpha', pool: 'beta', repo: 'phantom', tier: 'work', costUsd: 0.5, tokens: 4200, wallTimeMs: 600000 });
+    expect(byId.get('RQ-MERGED')).toMatchObject({ outcome: 'merged', chosen: 'alpha', pool: 'beta', repo: 'phantom', tier: 'work', work_class: 'repair', costUsd: 0.5, tokens: 4200, wallTimeMs: 600000 });
+    // Jobs the market never classified keep work_class absent, never a guess.
+    expect(byId.get('RQ-CLOSED')!.work_class).toBeUndefined();
     expect(byId.get('RQ-CLOSED')).toMatchObject({ outcome: 'closed', chosen: 'beta' });
     expect(byId.get('RQ-FAILED')).toMatchObject({ outcome: 'failed', chosen: 'alpha' });
     expect(byId.get('RQ-EMPTY')).toMatchObject({ outcome: 'failed', chosen: 'beta' });

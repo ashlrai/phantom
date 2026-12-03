@@ -45,7 +45,9 @@
  * with positive evidence (the market's chosen lane and the lane that
  * ran — rejected lanes are not eligible evidence and the full eligible
  * set is not recorded), costUsd=cost_usd, tokens=tokens_total,
- * wallTimeMs=wall_s*1000. at/priority/task are not recorded by the
+ * wallTimeMs=wall_s*1000, work_class=work_class (the market-recorded
+ * route class the outcome fold joined from work-market.jsonl, when a
+ * market read succeeded). at/priority/task are not recorded by the
  * outcome fold and stay absent; counterfactual `arms` are never
  * fabricated — a changed decision replays as unobserved, exactly like a
  * benchmark line without an arms table. Unknown stays absent, never 0.
@@ -131,6 +133,7 @@ export function routerOutcomeToDatasetJob(o: RouterOutcome): RouterDatasetJobLin
   if (o.repo !== null) line.repo = o.repo;
   if (pool !== null) line.pool = pool;
   if (o.tier !== null) line.tier = o.tier;
+  if (o.work_class !== null) line.work_class = o.work_class;
   // The dataset parser rejects negative/fractional measures — a recorded
   // value outside the accepted shape stays absent rather than emitting a
   // line the harness cannot read.

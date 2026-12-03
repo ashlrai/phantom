@@ -17,7 +17,10 @@ import {
   evaluateRouterPolicy,
   formatRouterEvalMarkdown,
   parseRouterEvalDataset,
+  parseRouterWeightTable,
+  weightsRouterPolicy,
   wilsonInterval,
+  type PolicyJobView,
   type RouterEvalReport,
   type RouterPolicy,
 } from '../src/core/eval/router-eval.js';
@@ -68,6 +71,14 @@ describe('frozen router-eval dataset', () => {
   it('rejects a counterfactual metric that disagrees with the record', () => {
     const line = { v: 1, id: 'J1', candidates: ['a', 'b'], chosen: 'a', outcome: 'merged', costUsd: 2, arms: { a: { outcome: 'merged', costUsd: 3 } } };
     expect(() => parseRouterEvalDataset(JSON.stringify(line))).toThrow('contradicts');
+  });
+
+  it('accepts an optional work_class and rejects a non-string one', () => {
+    const base = { v: 1, id: 'J1', candidates: ['a', 'b'], chosen: 'a', outcome: 'merged' };
+    const ds = parseRouterEvalDataset(JSON.stringify({ ...base, work_class: 'repair' }));
+    expect(ds.jobs[0]!.work_class).toBe('repair');
+    expect(() => parseRouterEvalDataset(JSON.stringify({ ...base, work_class: 7 }))).toThrow('bad work_class');
+    expect(parseRouterEvalDataset(JSON.stringify(base)).jobs[0]!.work_class).toBeUndefined();
   });
 });
 
@@ -150,6 +161,107 @@ describe('challenger policies', () => {
   });
 });
 
+describe('parseRouterWeightTable', () => {
+  it('reads a router.weight-proposals.v1 report proposals array', () => {
+    const table = parseRouterWeightTable(JSON.stringify({
+      schema: 'router.weight-proposals.v1',
+      proposals: [
+        { work_class: 'repair', lane: 'alpha', status: 'proposed', proposed_weight: 0.62 },
+        { work_class: 'repair', lane: 'beta', status: 'refused', reason: 'insufficient-evidence', proposed_weight: 0.5 },
+      ],
+    }));
+    expect(table.get('["repair","alpha"]')).toBe(0.62);
+    expect(table.get('["repair","beta"]')).toBe(0.5);
+    expect(table.size).toBe(2);
+  });
+
+  it('reads a plain weights object and a bare array', () => {
+    const obj = parseRouterWeightTable(JSON.stringify({ weights: [{ work_class: 'docs', lane: 'gamma', weight: 0.7 }] }));
+    expect(obj.get('["docs","gamma"]')).toBe(0.7);
+    const bare = parseRouterWeightTable(JSON.stringify([{ work_class: 'docs', lane: 'delta', weight: 0.4 }]));
+    expect(bare.get('["docs","delta"]')).toBe(0.4);
+  });
+
+  it.each([
+    ['not JSON', '{oops'],
+    ['a scalar', '42'],
+    ['an empty object', '{}'],
+    ['a non-array weights', '{"weights": {}}'],
+    ['a missing weight', '{"weights": [{"work_class": "docs", "lane": "gamma"}]}'],
+    ['an out-of-range weight', '{"weights": [{"work_class": "docs", "lane": "gamma", "weight": 1.5}]}'],
+    ['a non-route-id lane', '{"weights": [{"work_class": "docs", "lane": "not a lane!", "weight": 0.5}]}'],
+    ['the unknown placeholder', '{"weights": [{"work_class": "unknown", "lane": "gamma", "weight": 0.5}]}'],
+    ['a duplicate pair', '{"weights": [{"work_class": "docs", "lane": "gamma", "weight": 0.5}, {"work_class": "docs", "lane": "gamma", "weight": 0.6}]}'],
+    ['a malformed proposal row', '{"proposals": [{"work_class": "docs"}]}'],
+  ])('rejects %s', (_name, text) => {
+    expect(() => parseRouterWeightTable(text)).toThrow(/weight table/);
+  });
+});
+
+describe('weights policy', () => {
+  const table = parseRouterWeightTable(JSON.stringify({ weights: [
+    { work_class: 'repair', lane: 'beta', weight: 0.7 },
+    { work_class: 'repair', lane: 'alpha', weight: 0.4 },
+    { work_class: 'docs', lane: 'alpha', weight: 0.6 },
+    { work_class: 'docs', lane: 'beta', weight: 0.6 },
+  ] }));
+  const policy = weightsRouterPolicy(table);
+  const job = (over: Partial<PolicyJobView>): PolicyJobView => ({
+    id: 'J', candidates: ['alpha', 'beta'], ...over,
+  });
+
+  it('routes to the highest learned weight for the job work_class', () => {
+    const d = policy.decide(job({ work_class: 'repair', pool: 'alpha' }), {});
+    expect(d.arm).toBe('beta');
+    expect(d.reason).toContain('0.7');
+  });
+
+  it('keeps the pool hint when weights tie', () => {
+    const d = policy.decide(job({ work_class: 'docs', pool: 'alpha' }), {});
+    expect(d.arm).toBe('alpha');
+    expect(d.reason).toContain('tied');
+  });
+
+  it('falls back to recorded candidate order when a tie excludes the pool', () => {
+    // docs ties alpha/beta at 0.6; pool 'elsewhere' is not a candidate, so
+    // the first recorded candidate wins the tie.
+    const d = policy.decide(job({ work_class: 'docs', pool: 'elsewhere' }), {});
+    expect(d.arm).toBe('alpha');
+    expect(d.reason).toContain('tied');
+  });
+
+  it('scores every candidate neutral without a work_class', () => {
+    const d = policy.decide(job({ pool: 'alpha' }), {});
+    expect(d.arm).toBe('alpha');
+    expect(d.reason).toContain('no work_class');
+  });
+
+  it('scores unlisted pairs neutral — an empty class still ties to the pool', () => {
+    const d = policy.decide(job({ work_class: 'unlisted', pool: 'alpha' }), {});
+    expect(d.arm).toBe('alpha');
+    expect(d.reason).toContain('tied');
+  });
+
+  it('holds when no candidates are recorded', () => {
+    expect(policy.decide(job({ work_class: 'repair', candidates: [] }), {}).arm).toBeNull();
+  });
+
+  it('replays over a dataset: changed decisions stay honest', () => {
+    const ds = parseRouterEvalDataset([
+      JSON.stringify({ v: 1, kind: 'meta', id: 'w' }),
+      JSON.stringify({ v: 1, id: 'J1', work_class: 'repair', pool: 'alpha', candidates: ['alpha', 'beta'], chosen: 'alpha', outcome: 'merged', arms: { beta: { outcome: 'merged' } } }),
+      JSON.stringify({ v: 1, id: 'J2', pool: 'alpha', candidates: ['alpha', 'beta'], chosen: 'beta', outcome: 'merged' }),
+    ].join('\n'));
+    const report = evaluateRouterPolicy(ds, policy, { includeDecisions: true });
+    expect(report.policy).toBe('weights');
+    const byId = new Map(report.decisions!.map((d) => [d.id, d]));
+    // J1: weights prefer beta; frozen arms cover it -> counterfactual.
+    expect(byId.get('J1')).toMatchObject({ replayed: 'beta', changed: true, resolution: 'counterfactual' });
+    // J2: no work_class -> neutral -> pool 'alpha' differs from chosen 'beta', unobserved.
+    expect(byId.get('J2')).toMatchObject({ replayed: 'alpha', changed: true, resolution: 'unobserved' });
+  });
+});
+
 describe('confidence intervals', () => {
   it('Wilson bounds degenerate cohorts and stay inside [0, 1]', () => {
     expect(wilsonInterval(0, 0)).toBeNull();
@@ -218,6 +330,42 @@ describe('phm eval router CLI', () => {
     const h2 = harness();
     expect(await cmdEvalRouter(['--dataset', `${DIR}jobs.jsonl`, '--policy', 'cheapest', '--json'], h2.deps)).toBe(0);
     expect(JSON.parse(h2.outs[0]).policy).toBe('cheapest');
+  });
+
+  it('replays the weights policy from a --weights file end to end', async () => {
+    const h = harness();
+    const dataset = [
+      JSON.stringify({ v: 1, kind: 'meta', id: 'w' }),
+      JSON.stringify({ v: 1, id: 'J1', work_class: 'repair', pool: 'alpha', candidates: ['alpha', 'beta'], chosen: 'alpha', outcome: 'merged', arms: { beta: { outcome: 'merged' } } }),
+      JSON.stringify({ v: 1, id: 'J2', pool: 'alpha', candidates: ['alpha', 'beta'], chosen: 'beta', outcome: 'merged' }),
+    ].join('\n');
+    const weights = JSON.stringify({ weights: [{ work_class: 'repair', lane: 'beta', weight: 0.9 }] });
+    const readFile = (path: string) => path === 'ds.jsonl' ? dataset : path === 'w.json' ? weights : readFileSync(path, 'utf8');
+    const code = await cmdEvalRouter(['--dataset', 'ds.jsonl', '--policy', 'weights', '--weights', 'w.json', '--decisions', '--json'], { ...h.deps, readFile });
+    expect(code).toBe(0);
+    const report = JSON.parse(h.outs[0]) as RouterEvalReport;
+    expect(report.policy).toBe('weights');
+    const byId = new Map(report.decisions!.map((d) => [d.id, d]));
+    expect(byId.get('J1')).toMatchObject({ replayed: 'beta', resolution: 'counterfactual' });
+    expect(byId.get('J2')).toMatchObject({ replayed: 'alpha', resolution: 'unobserved' });
+  });
+
+  it('validates --weights usage and file readability', async () => {
+    const h = harness();
+    // --weights without --policy weights is a usage error.
+    expect(await cmdEvalRouter(['--dataset', `${DIR}jobs.jsonl`, '--weights', 'w.json'], h.deps)).toBe(2);
+    expect(h.errs.at(-1)).toContain('--weights requires --policy weights');
+    // --policy weights without --weights is a usage error.
+    expect(await cmdEvalRouter(['--dataset', `${DIR}jobs.jsonl`, '--policy', 'weights'], h.deps)).toBe(2);
+    expect(h.errs.at(-1)).toContain('--policy weights requires --weights');
+    // An unreadable weights file fails closed without echoing it.
+    const readFile = (path: string) => { if (path === 'w.json') throw new Error('nope'); return readFileSync(path, 'utf8'); };
+    expect(await cmdEvalRouter(['--dataset', `${DIR}jobs.jsonl`, '--policy', 'weights', '--weights', 'w.json'], { ...h.deps, readFile })).toBe(1);
+    expect(h.errs.at(-1)).toContain('could not read or parse the weights file');
+    // Malformed weights content fails the same way.
+    const badRead = (path: string) => path === 'w.json' ? '{not json' : readFileSync(path, 'utf8');
+    expect(await cmdEvalRouter(['--dataset', `${DIR}jobs.jsonl`, '--policy', 'weights', '--weights', 'w.json'], { ...h.deps, readFile: badRead })).toBe(1);
+    expect(h.errs.at(-1)).toContain('could not read or parse the weights file');
   });
 
   it('lists policies, rejects unknown ones and validates usage', async () => {
