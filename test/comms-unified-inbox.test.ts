@@ -53,6 +53,7 @@ import type { InboxAcksRead, InboxAckReportRow } from '../src/core/fleet/inbox-a
 import type { WorkItemState } from '../src/core/comms/work-item-state.js';
 import type { ChannelHealth, ChannelHealthReport } from '../src/core/fleet/channel-health.js';
 import { emptyState, writeState } from '../src/core/fleet/forum/store.js';
+import type { ForumMentionAwaiting } from '../src/core/fleet/forum/pending.js';
 import type { ForumPayload, ForumPost } from '../src/core/fleet/forum/types.js';
 import type { BusEnvelope, BusJsonValue } from '../src/core/fleet/bus-envelope.js';
 import type { AgentWakeRow, AllWakesPage } from '../src/core/agents/bus-unified.js';
@@ -94,7 +95,7 @@ const read = (extra: Partial<UnifiedInboxOptions> = {}): Promise<UnifiedInbox> =
   // file's temp dirs; pin a verified-absent read so the suite stays hermetic.
   // The source has its own describe block below — injected readers plus one
   // real-store read through ASHLR_FORUM_ROOT.
-  readForumPending: async () => ({ state: 'missing' as const, posts: [], reviewRequests: [], skipped: 0 }),
+  readForumPending: async () => ({ state: 'missing' as const, posts: [], reviewRequests: [], mentions: [], skipped: 0 }),
   ...extra,
 });
 
@@ -7379,8 +7380,8 @@ describe('fleet forum pending work in the unified inbox', () => {
     forumPost(id, { kind: 'commitment', owner: 'devin', deadline: '2026-11-08', summary: `ship ${id}`, status, ...over });
   const proposal = (id: string, decision: 'open' | 'accepted' | 'declined' = 'open'): ForumPost =>
     forumPost(id, { kind: 'proposal', title: `proposal ${id}`, decision });
-  const seam = (posts: ForumPost[], skipped = 0, state: 'missing' | 'available' | 'unavailable' = 'available', reviewRequests: ForumPost[] = []) =>
-    ({ readForumPending: async () => ({ state, posts, reviewRequests, skipped }) });
+  const seam = (posts: ForumPost[], skipped = 0, state: 'missing' | 'available' | 'unavailable' = 'available', reviewRequests: ForumPost[] = [], mentions: ForumMentionAwaiting[] = []) =>
+    ({ readForumPending: async () => ({ state, posts, reviewRequests, mentions, skipped }) });
 
   it('reads the real forum store through the default seam', async () => {
     const forumDir = join(root, 'forum-root');
@@ -7404,14 +7405,19 @@ describe('fleet forum pending work in the unified inbox', () => {
         forumPost('pbbbbbbbbbbbbbbbb', { kind: 'note' }, { authorId: 'claude', threadId: 'tbbbbbbbbbbbbbbbb', createdAt: new Date(now - 30_000).toISOString() }),
         forumPost('pcccccccccccccccc', { kind: 'review-request', subject: 'review the seam', reviewer: 'devin' }, { threadId: 'tffffffffffffffff' }),
         forumPost('pdddddddddddddddd', { kind: 'note' }, { authorId: 'devin', threadId: 't0123456789abcdef', createdAt: new Date(now - 30_000).toISOString() }),
+        // An unanswered body-mention lists under its own kind — the stored
+        // `mentions` field stays empty; the cut re-derives parseMentions,
+        // and no later claude post in the thread settles it.
+        forumPost('p0f0f0f0f0f0f0f0f', { kind: 'note' }, { body: '@claude sanity-check the shed plan?' }),
       );
       await writeState(forumDir, state);
       // `undefined` overrides the suite's verified-missing pin so the real
       // default reader resolves ASHLR_FORUM_ROOT like `phm forum` does.
       const inbox = await read({ readForumPending: undefined });
-      expect(inbox.sources.forum).toEqual({ state: 'healthy', pending: 5 });
+      expect(inbox.sources.forum).toEqual({ state: 'healthy', pending: 6 });
       const items = inbox.items.filter(i => i.source === 'forum');
       expect(items.map(i => i.id).sort()).toEqual([
+        'forum-mention:p0f0f0f0f0f0f0f0f',
         'forum:p1111111111111111', 'forum:p2222222222222222', 'forum:p5555555555555555',
         'forum:p9999999999999999', 'forum:pcccccccccccccccc',
       ]);
@@ -7452,6 +7458,19 @@ describe('fleet forum pending work in the unified inbox', () => {
       });
       expect(review.jobIds).toBeUndefined();
       expect(review.channels).toBeUndefined();
+      const mention = items.find(i => i.id === 'forum-mention:p0f0f0f0f0f0f0f0f')!;
+      expect(mention).toMatchObject({
+        kind: 'forum-mention', severity: 'warn', blocking: false,
+        title: '@claude sanity-check the shed plan?',
+        detail: 'mention · awaiting @claude · goals',
+        since: new Date(now - 60_000).toISOString(), expiresAt: null,
+        act: [
+          'phm forum read --thread t0123456789abcdef',
+          'phm forum reply --author claude --channel goals --kind note --body "<reply>" --thread t0123456789abcdef',
+        ],
+      });
+      expect(mention.jobIds).toBeUndefined();
+      expect(mention.channels).toBeUndefined();
       // The answered request and the cross-thread reply never list.
       expect(items.some(i => i.id === 'forum:paaaaaaaaaaaaaaaa')).toBe(false);
     } finally {
@@ -7547,6 +7566,86 @@ describe('fleet forum pending work in the unified inbox', () => {
     const badThread = forumPost('pbbbbbbbbbbbbbbbb', { kind: 'review-request', subject: 's', reviewer: 'claude' }, { threadId: 'bad thread id' });
     const odd2 = await read(seam([], 0, 'available', [badThread]));
     expect(odd2.items.find(i => i.source === 'forum')!.act).toEqual(['phm forum read --kind review-request']);
+  });
+
+  it('maps unanswered body-mentions with deep links and the shared filters', async () => {
+    const mentionPost = forumPost('p9999999999999999', { kind: 'note' }, { body: '@claude can you sanity-check the shed plan? @devin too' });
+    const rows = [{ post: mentionPost, awaiting: ['claude', 'devin'] }];
+    const inbox = await read(seam([], 0, 'available', [], rows));
+    expect(inbox.sources.forum).toEqual({ state: 'healthy', pending: 1 });
+    const item = inbox.items.find(i => i.id === 'forum-mention:p9999999999999999')!;
+    expect(item).toMatchObject({
+      kind: 'forum-mention', severity: 'warn', blocking: false,
+      title: '@claude can you sanity-check the shed plan? @devin too',
+      detail: 'mention · awaiting @claude @devin · goals',
+      since: new Date(now - 60_000).toISOString(), expiresAt: null,
+      act: [
+        'phm forum read --thread t0123456789abcdef',
+        'phm forum reply --author claude --channel goals --kind note --body "<reply>" --thread t0123456789abcdef',
+        'phm forum reply --author devin --channel goals --kind note --body "<reply>" --thread t0123456789abcdef',
+      ],
+    });
+    expect(item.jobIds).toBeUndefined();
+    expect(item.channels).toBeUndefined();
+    // --kind, --source and --contains narrow to it; --job never matches —
+    // a mention carries no job citation.
+    const byKind = await read({ ...seam([], 0, 'available', [], rows), filter: { kind: 'forum-mention' } });
+    expect(byKind.items.filter(i => i.source === 'forum').map(i => i.id)).toEqual(['forum-mention:p9999999999999999']);
+    const bySource = await read({ ...seam([], 0, 'available', [], rows), filter: { source: 'forum' } });
+    expect(bySource.items).toHaveLength(1);
+    const byJob = await read({ ...seam([], 0, 'available', [], rows), filter: { job: 'JOB-1' } });
+    expect(byJob.items.filter(i => i.source === 'forum')).toHaveLength(0);
+    const byContains = await read({ ...seam([], 0, 'available', [], rows), filter: { contains: 'shed plan' } });
+    expect(byContains.items.filter(i => i.source === 'forum').map(i => i.id)).toEqual(['forum-mention:p9999999999999999']);
+  });
+
+  it('drops awaited agents a live wake or another forum item already covers', async () => {
+    // The same post is an open devin-owned commitment AND its body mentions
+    // devin and claude: devin's ask lists under the commitment kind, so the
+    // mention item names only the agent no other kind covers.
+    const owned = commitment('p1111111111111111', 'open', { owner: 'devin' });
+    const inbox = await read(seam([owned], 0, 'available', [], [{ post: owned, awaiting: ['devin', 'claude'] }]));
+    const mention = inbox.items.find(i => i.id === 'forum-mention:p1111111111111111')!;
+    expect(mention.detail).toContain('awaiting @claude');
+    expect(mention.detail).not.toContain('@devin');
+    expect(mention.act).toEqual([
+      'phm forum read --thread t0123456789abcdef',
+      'phm forum reply --author claude --channel goals --kind note --body "<reply>" --thread t0123456789abcdef',
+    ]);
+    // When every awaited agent is already covered the row emits nothing.
+    const coveredAll = await read(seam([owned], 0, 'available', [], [{ post: owned, awaiting: ['devin'] }]));
+    expect(coveredAll.items.some(i => i.id === 'forum-mention:p1111111111111111')).toBe(false);
+    // A live forum.mention wake already lists the ask as a bus item, so the
+    // durable forum item suppresses that agent until the wake TTL lapses.
+    const wakeId = postV2Body(
+      { type: 'forum.mention', channelId: 'goals', threadId: 't0123456789abcdef', postId: 'p2222222222222222', excerpt: '@claude @devin ping' } as BusJsonValue,
+      { from: 'forum', to: 'claude', ttl: 600_000 });
+    const otherPost = forumPost('p2222222222222222', { kind: 'note' }, { body: '@claude @devin ping' });
+    const suppressed = await read(seam([], 0, 'available', [], [{ post: otherPost, awaiting: ['claude', 'devin'] }]));
+    expect(suppressed.items.find(i => i.id === `bus-mention:${wakeId}`)).toMatchObject({ kind: 'forum-mention', source: 'bus' });
+    const durable = suppressed.items.find(i => i.id === 'forum-mention:p2222222222222222')!;
+    expect(durable.detail).toContain('awaiting @devin');
+    expect(durable.detail).not.toContain('@claude');
+    expect(durable.act).toEqual([
+      'phm forum read --thread t0123456789abcdef',
+      'phm forum reply --author devin --channel goals --kind note --body "<reply>" --thread t0123456789abcdef',
+    ]);
+  });
+
+  it('keeps malformed mention rows listing degraded rather than crashing', async () => {
+    const weird = forumPost('p4444444444444444', { kind: 'note' }, { body: '@claude hi', threadId: 'bad thread id', createdAt: 'not a date' });
+    const inbox = await read(seam([], 0, 'available', [], [{ post: weird, awaiting: ['claude', 'not an agent!', 7 as unknown as string] }]));
+    const item = inbox.items.find(i => i.source === 'forum')!;
+    expect(item.id).toBe('forum-mention:p4444444444444444');
+    expect(item.kind).toBe('forum-mention');
+    // An unparseable createdAt stays unknown, never invented.
+    expect(item.since).toBeNull();
+    // No thread act can form and the channel is fine but thread-bound, so
+    // each awaited agent falls back to its own work digest.
+    expect(item.act).toEqual(['phm agents bus work mine claude']);
+    // A row whose awaited set filters to nothing emits no item at all.
+    const empty = await read(seam([], 0, 'available', [], [{ post: weird, awaiting: ['not an agent!'] }]));
+    expect(empty.items.filter(i => i.source === 'forum')).toHaveLength(0);
   });
 
   it('keeps malformed stored fields out of titles, details and act commands', async () => {

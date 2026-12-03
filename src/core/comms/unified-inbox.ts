@@ -167,8 +167,10 @@
  *               the `to` addressee into a forum thread, and without the
  *               item a live mention is visible only inside the
  *               addressee's own inbox mail until the wake TTL lapses —
- *               act: `phm agents bus show`, `phm comms bus read --to
- *               <addressee>`.
+ *               the `forum` source's own `forum-mention` item then
+ *               carries the durable post while this wake is suppressed
+ *               there — act: `phm agents bus show`, `phm comms bus read
+ *               --to <addressee>`.
  *               When the claims table itself
  *               cannot be read the section reports 'degraded' and still lists
  *               candidates rather than hiding possibly unclaimed work; a
@@ -949,7 +951,8 @@
  *               override — the same root `phm forum read|commitments` and
  *               the forum MCP tool serve) keeps posts forever while a
  *               mention wake's TTL is minutes, so an open commitment, an
- *               undecided proposal or an unanswered review-request would
+ *               undecided proposal, an unanswered review-request or an
+ *               unanswered body `@`-mention would
  *               otherwise be invisible here until someone ran a forum
  *               read. `pendingForumPosts` keeps only posts whose payload
  *               still owes the board an outcome — commitment
@@ -961,22 +964,36 @@
  *               `forum-review-request` only while no later same-thread
  *               post authored by its named reviewer answers it, so an
  *               answered request never lists and an unseen one stays
- *               until the reviewer engages. The remaining kinds with no
- *               lifecycle field (notes, blockers, retros) are board
+ *               until the reviewer engages. `unansweredForumMentions`
+ *               keeps the durable ask the wake only hints at: a post of
+ *               ANY kind whose body `@`-mentions an agent lists as warn
+ *               `forum-mention` while at least one mentioned agent has
+ *               not posted in the thread since — each target settles
+ *               only through its own later post, a self-mention never
+ *               lists (the service suppresses self-wakes), and an
+ *               agent another emitted forum item already names for the
+ *               post (a commitment's owner, a review-request's reviewer)
+ *               or whose `forum.mention` bus wake is still live drops
+ *               out, so one ask never lists twice. The remaining kinds
+ *               with no lifecycle field and no live mention (notes,
+ *               blockers, retros) are board
  *               content, not pending work. Each item deep-links the
  *               thread read plus the commitments rollup (or the proposal
  *               or review-request kind filter); a well-formed post id and
  *               agent-id owner also carry the `commitments --done` act,
  *               which the service authorizes to the post author, payload
  *               owner or forum owner — every other reader gets the read
- *               links only — and a well-formed review-request also
+ *               links only — a well-formed review-request also
  *               carries the `forum reply --author <reviewer>` act, the
- *               answer path that settles it. `since` is the post's
+ *               answer path that settles it, and a mention item carries
+ *               one `forum reply --author <agent>` act per still-awaited
+ *               agent (or the agent's `work mine` digest when no thread
+ *               act can form). `since` is the post's
  *               recorded `createdAt` (null when unparseable — unknown
  *               stays unknown); `expiresAt` stays null: an open
  *               commitment's deadline passing changes its sweep status,
- *               it never stops being actionable, and a proposal or
- *               review-request carries no deadline. Commitment
+ *               it never stops being actionable, and a proposal,
+ *               review-request or mention carries no deadline. Commitment
  *               `jobId`/`reassignedJobId` are real job citations for
  *               `--job`; forum channel ids are board sections, not bus
  *               channels, so items never set `channels` and `--channel`
@@ -1078,7 +1095,7 @@ import { readTelegramHealth, telegramEnabled } from '../integrations/telegram.js
 import { readAppsRecoveryInvocations } from '../fleet/apps-recovery-invocations.js';
 import { appsRecoveryVerdict } from '../fleet/apps-recovery-verdict.js';
 import { isAgentId } from '../fleet/forum/canon.js';
-import { pendingForumPosts, unansweredReviewRequests } from '../fleet/forum/pending.js';
+import { pendingForumPosts, unansweredForumMentions, unansweredReviewRequests, type ForumMentionAwaiting } from '../fleet/forum/pending.js';
 import { readState as readForumState } from '../fleet/forum/store.js';
 import { FORUM_CHANNEL_IDS, type ForumPost } from '../fleet/forum/types.js';
 import { forumRoot } from '../fleet/forum/view.js';
@@ -1124,7 +1141,9 @@ export const isUnifiedInboxPriority = (value: string): value is NeedsYouPriority
  * states and `claim-drift` into its three row
  * classes, the `queue-parked` source into its dependency-gate
  * waiting/stale split plus one `parked-group` item per non-dependency
- * parked reason and lane, so `kind` is the finer classification
+ * parked reason and lane, and `forum-mention` is shared by two sources —
+ * the `bus` source's live `forum.mention` wake and the `forum` source's
+ * durable unanswered-mention post — so `kind` is the finer classification
  * `--kind` filters on. */
 export const UNIFIED_INBOX_KINDS = [
   'needs-you', 'needs-you-delivery', 'teammate-text', 'teammate-task', 'owner-message',
@@ -1470,15 +1489,19 @@ export interface PeerInboxRead {
  * fact. `posts` carries the `pendingForumPosts` lifecycle cut;
  * `reviewRequests` carries `unansweredReviewRequests`' separate cut —
  * review-requests have no lifecycle field, so they list only while no
- * later same-thread post by the named reviewer settles them. `skipped`
- * sums both cuts' unclassifiable rows (an unreadable payload, an
- * unrecognised lifecycle value, an id or reviewer no act command or
- * wake could carry), so partial coverage reports 'degraded' with the
- * proven items as a floor, never a complete count. */
+ * later same-thread post by the named reviewer settles them;
+ * `mentions` carries `unansweredForumMentions`' cut — every post of any
+ * kind whose body still `@`-mentions an agent that has not posted in
+ * the thread since, paired with the agent ids still owed a reply.
+ * `skipped` sums all three cuts' unclassifiable rows (an unreadable
+ * payload, an unrecognised lifecycle value, an id or reviewer no act
+ * command or wake could carry), so partial coverage reports 'degraded'
+ * with the proven items as a floor, never a complete count. */
 export interface ForumPendingRead {
   state: 'missing' | 'available' | 'unavailable';
   posts: readonly ForumPost[];
   reviewRequests: readonly ForumPost[];
+  mentions: readonly ForumMentionAwaiting[];
   skipped: number;
 }
 
@@ -1608,8 +1631,9 @@ export interface UnifiedInboxOptions {
   /** Forum seam; default resolves `forumRoot()` — `ASHLR_FORUM_ROOT` or
    * `<ASHLR_HOME>/forum`, the same root `phm forum` and the forum MCP tool
    * serve — reads `forum.json` through `readState`, keeps only
-   * provably-pending posts via `pendingForumPosts` and unanswered
-   * review-requests via `unansweredReviewRequests`. */
+   * provably-pending posts via `pendingForumPosts`, unanswered
+   * review-requests via `unansweredReviewRequests` and unanswered body
+   * `@`-mentions via `unansweredForumMentions`. */
   readForumPending?: (options: { now?: () => number }) => Promise<ForumPendingRead>;
   /** Channel-health seam; default reads `readChannelHealth` — the same
    * slack/imessage bridge projection `phm fleet channel-health` and
@@ -2426,6 +2450,13 @@ interface BusItemCoverage {
    * source represents as jobs, so a coordination board reading the same
    * envelope does not list it a second time. */
   readonly posts: ReadonlySet<string>;
+  /** Live `forum.mention` wakes by forum post id → the addressee each wake
+   * names. The forum source's mention items suppress an awaited agent
+   * while their wake is still live: the bus source already lists that
+   * ask as `bus-mention:<envelope>` until the wake TTL lapses, and only
+   * then does the durable post's own item take over — one pending view,
+   * never the same ask listed twice. */
+  readonly mentionWakes: ReadonlyMap<string, ReadonlySet<string>>;
 }
 
 /** The transport dead-letter sink (docs/AGENT-BUS.md "Dead letters"): the
@@ -2478,7 +2509,7 @@ function deadLetterFacts(body: unknown): DeadLetterFacts | null {
 }
 
 function busItems(options: UnifiedInboxOptions): { report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[]; covered: BusItemCoverage } {
-  const covered: { envelopes: Set<string>; feedJobs: Set<string>; posts: Set<string> } = { envelopes: new Set(), feedJobs: new Set(), posts: new Set() };
+  const covered: { envelopes: Set<string>; feedJobs: Set<string>; posts: Set<string>; mentionWakes: Map<string, Set<string>> } = { envelopes: new Set(), feedJobs: new Set(), posts: new Set(), mentionWakes: new Map() };
   const now = (options.now ?? Date.now)();
   // One tolerant snapshot scan is the whole retained-store read: every live
   // receipt in cursor order, a damaged row skipped and counted in `skipped`
@@ -2625,6 +2656,13 @@ function busItems(options: UnifiedInboxOptions): { report: UnifiedInboxSourceRep
         `cursor ${receipt.cursor}`,
       ].filter((part): part is string => part !== null).join(' · '), DETAIL_MAX);
       covered.envelopes.add(envelope.id);
+      // The forum source's durable mention item suppresses this addressee
+      // while the wake is live — see BusItemCoverage.mentionWakes.
+      if (postId !== null) {
+        const wakes = covered.mentionWakes.get(postId) ?? new Set<string>();
+        wakes.add(envelope.to);
+        covered.mentionWakes.set(postId, wakes);
+      }
       items.push({
         id: `bus-mention:${envelope.id}`,
         source: 'bus',
@@ -5806,25 +5844,141 @@ function forumReviewRequestItem(post: ForumPost): Omit<UnifiedInboxItem, 'priori
   };
 }
 
+/** The agent ids a pending or review-request forum item already names for
+ * its post — a commitment's payload `owner`, a review-request's payload
+ * `reviewer` — so a body-mention row on the same post lists only the
+ * mentioned agents no other kind covers: the fleet-wide form of the
+ * per-agent scan-priority dedup `agents bus work mine` applies (its
+ * pending, review-request and mention scans emit a post under the most
+ * specific kind covering that agent). A proposal needs no entry — its
+ * covered agent is the post author, and the mention cut already excludes
+ * the author as the self-mention the service never wakes. */
+function forumCoveredAgents(result: ForumPendingRead): Map<string, Set<string>> {
+  const covered = new Map<string, Set<string>>();
+  const add = (post: ForumPost, agent: unknown): void => {
+    if (typeof post?.id !== 'string' || typeof agent !== 'string' || !isAgentId(agent)) return;
+    const set = covered.get(post.id) ?? new Set<string>();
+    set.add(agent);
+    covered.set(post.id, set);
+  };
+  for (const post of result.posts) {
+    const payload = post?.payload;
+    if (payload !== null && typeof payload === 'object' && payload.kind === 'commitment') add(post, payload.owner);
+  }
+  for (const post of result.reviewRequests) {
+    const payload = post?.payload;
+    if (payload !== null && typeof payload === 'object' && payload.kind === 'review-request') add(post, payload.reviewer);
+  }
+  return covered;
+}
+
+/** One unanswered body-mention row as an inbox item — the durable ask
+ * `unansweredForumMentions` kept because at least one agent its body
+ * `@`-mentions has not posted in the thread since. The post is work owed
+ * by each still-awaited agent, so it carries warn severity like an
+ * unanswered review-request; a mention carries no lifecycle field, no
+ * deadline and no job citation, so `expiresAt`/`jobIds` stay absent. Two
+ * exclusions keep one pending view honest: an awaited agent another
+ * emitted forum item already names for the post (the commitment owner or
+ * review-request reviewer) drops out — their ask lists under the more
+ * specific kind — and an awaited agent whose `forum.mention` bus wake is
+ * still live drops out too, because the bus source already lists that
+ * ask as `bus-mention:<envelope>` until the wake TTL lapses; the bus
+ * item hands off to this durable one, never both at once. When every
+ * awaited agent is covered or awake the row emits nothing. A
+ * well-formed thread, channel and agent id also carry the reply act per
+ * awaited agent — the same answer path the review-request item names,
+ * generalized to every agent still owed a reply; without them the
+ * per-agent `work mine` digest is the fallback deep link. */
+function forumMentionItem(
+  row: ForumMentionAwaiting,
+  liveWakes: ReadonlyMap<string, ReadonlySet<string>>,
+  covered: ReadonlyMap<string, ReadonlySet<string>>,
+): Omit<UnifiedInboxItem, 'priority'> | null {
+  // Seam-injected rows are untrusted like every other stored field: a row
+  // that is not an object, or whose awaited set is not a list, emits
+  // nothing rather than crashing the read.
+  const raw: unknown = row;
+  const post = (raw as { post?: unknown } | null)?.post;
+  if (post === null || typeof post !== 'object' || Array.isArray(post)) return null;
+  const forumPost = post as ForumPost;
+  const postId = typeof forumPost.id === 'string' && FORUM_ACT_ID.test(forumPost.id) ? forumPost.id : null;
+  const threadId = typeof forumPost.threadId === 'string' && FORUM_ACT_ID.test(forumPost.threadId) ? forumPost.threadId : null;
+  const created = typeof forumPost.createdAt === 'string' ? Date.parse(forumPost.createdAt) : Number.NaN;
+  const channelOk = typeof forumPost.channelId === 'string' && (FORUM_CHANNEL_IDS as readonly string[]).includes(forumPost.channelId);
+  const channel = channelOk ? ` · ${forumPost.channelId}` : '';
+  const live = postId === null ? undefined : liveWakes.get(postId);
+  const named = postId === null ? undefined : covered.get(postId);
+  const awaitingRaw = (raw as { awaiting?: unknown } | null)?.awaiting;
+  // The cut already excludes the author as the self-mention the service
+  // never wakes; re-checking here keeps a seam-injected row honest too.
+  const awaiting = [...new Set((Array.isArray(awaitingRaw) ? awaitingRaw : [])
+    .filter((agent): agent is string => typeof agent === 'string' && isAgentId(agent) && agent !== forumPost.authorId))]
+    .filter(agent => live?.has(agent) !== true && named?.has(agent) !== true);
+  if (awaiting.length === 0) return null;
+  const body = typeof forumPost.body === 'string' ? forumPost.body : '';
+  return {
+    // `forum-mention:` parallels the bus source's `bus-mention:` wake item:
+    // same ask, durable post vs live envelope — and never collides with the
+    // `forum:<post>` id a more specific kind already emitted for this post.
+    id: `forum-mention:${forumPost.id}`,
+    source: 'forum',
+    kind: 'forum-mention',
+    severity: 'warn',
+    blocking: false,
+    title: oneLine(body, TITLE_MAX) || `forum mention ${forumPost.id}`,
+    detail: oneLine(`mention · awaiting ${awaiting.map(agent => `@${agent}`).join(' ')}` + channel, DETAIL_MAX) || null,
+    since: Number.isFinite(created) ? forumPost.createdAt : null,
+    expiresAt: null,
+    act: [
+      ...(threadId !== null ? [`phm forum read --thread ${threadId}`] : []),
+      ...awaiting.map(agent => threadId !== null && channelOk
+        ? `phm forum reply --author ${agent} --channel ${forumPost.channelId} --kind note --body "<reply>" --thread ${threadId}`
+        : `phm agents bus work mine ${agent}`),
+    ],
+  };
+}
+
 /**
  * Pending fleet-forum work — the durable half of the board a
  * `forum.mention` wake only hints at. The forum store keeps posts forever
  * while a mention wake's TTL is minutes, so an open commitment, an
- * undecided proposal or an unanswered review-request would otherwise be
- * invisible here until someone ran a forum read. `pendingForumPosts`
+ * undecided proposal, an unanswered review-request or an unanswered body
+ * `@`-mention would otherwise be invisible here until someone ran a
+ * forum read. `pendingForumPosts`
  * already kept only posts whose payload still owes the board an outcome
  * and `unansweredReviewRequests` the review-requests no later same-thread
- * reviewer post has settled; a read that skipped stored rows it could
+ * reviewer post has settled; `unansweredForumMentions` keeps the posts of
+ * any kind whose body still `@`-mentions an agent that has not posted in
+ * the thread since. A read that skipped stored rows it could
  * not classify reports 'degraded' — the proven items list as a floor,
  * never a complete count passed off as fact — while a missing store is a
  * verified-empty board and an unreadable one 'unavailable'. An
  * 'unavailable' read that still returned posts degrades the same way
  * the proposals source does: found items are real and list.
  */
-async function forumItems(read: NonNullable<UnifiedInboxOptions['readForumPending']>, now: () => number): Promise<{ report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] }> {
+async function forumItems(
+  read: NonNullable<UnifiedInboxOptions['readForumPending']>,
+  now: () => number,
+  liveMentionWakes: ReadonlyMap<string, ReadonlySet<string>>,
+): Promise<{ report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] }> {
   let result: ForumPendingRead;
   try { result = await read({ now }); } catch { return { report: { state: 'unavailable', pending: null }, items: [] }; }
-  const items = [...result.posts.map(forumPendingItem), ...result.reviewRequests.map(forumReviewRequestItem)];
+  const seen = new Set<string>();
+  const items: Omit<UnifiedInboxItem, 'priority'>[] = [];
+  for (const post of result.posts) {
+    const item = forumPendingItem(post);
+    if (!seen.has(item.id)) { seen.add(item.id); items.push(item); }
+  }
+  for (const post of result.reviewRequests) {
+    const item = forumReviewRequestItem(post);
+    if (!seen.has(item.id)) { seen.add(item.id); items.push(item); }
+  }
+  const covered = forumCoveredAgents(result);
+  for (const row of result.mentions ?? []) {
+    const item = forumMentionItem(row, liveMentionWakes, covered);
+    if (item !== null && !seen.has(item.id)) { seen.add(item.id); items.push(item); }
+  }
   const state: UnifiedInboxSourceState = result.state === 'available'
     ? (result.skipped > 0 ? 'degraded' : 'healthy')
     : result.state === 'missing' ? 'missing'
@@ -5839,14 +5993,15 @@ async function forumItems(read: NonNullable<UnifiedInboxOptions['readForumPendin
  * same tolerant document read every forum surface shares. */
 async function readForumPendingSource(options: { now?: () => number } = {}): Promise<ForumPendingRead> {
   let root: string;
-  try { root = forumRoot(); } catch { return { state: 'unavailable', posts: [], reviewRequests: [], skipped: 0 }; }
+  try { root = forumRoot(); } catch { return { state: 'unavailable', posts: [], reviewRequests: [], mentions: [], skipped: 0 }; }
   const nowMs = (options.now ?? Date.now)();
   const loaded = await readForumState(root, new Date(nowMs).toISOString());
-  if (!loaded.ok) return { state: 'unavailable', posts: [], reviewRequests: [], skipped: 0 };
-  if (!loaded.stored) return { state: 'missing', posts: [], reviewRequests: [], skipped: 0 };
+  if (!loaded.ok) return { state: 'unavailable', posts: [], reviewRequests: [], mentions: [], skipped: 0 };
+  if (!loaded.stored) return { state: 'missing', posts: [], reviewRequests: [], mentions: [], skipped: 0 };
   const cut = pendingForumPosts(loaded.state);
   const requests = unansweredReviewRequests(loaded.state);
-  return { state: 'available', posts: cut.posts, reviewRequests: requests.posts, skipped: cut.skipped + requests.skipped };
+  const mentions = unansweredForumMentions(loaded.state, cut);
+  return { state: 'available', posts: cut.posts, reviewRequests: requests.posts, mentions: mentions.mentions, skipped: cut.skipped + requests.skipped + mentions.skipped };
 }
 
 /**
@@ -5906,7 +6061,7 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
   const strandedWork = await strandedWorkItems(options.readStrandedWork ?? readStrandedWorkSource, options);
   const dispatchStuck = await dispatchStuckItems(options.readDispatchStuck ?? readDispatchStuckSource, options);
   const appsRecovery = appsRecoveryItems(options.readAppsRecovery ?? readAppsRecoverySource, options);
-  const forum = await forumItems(options.readForumPending ?? readForumPendingSource, now);
+  const forum = await forumItems(options.readForumPending ?? readForumPendingSource, now, bus.covered.mentionWakes);
 
   const sources: UnifiedInbox['sources'] = {
     'needs-you': needs.report,

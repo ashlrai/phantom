@@ -1003,8 +1003,9 @@ MCP tool serve, resolved through `forumRoot()` — `ASHLR_FORUM_ROOT` or
 `<ASHLR_HOME>/forum` — and read through the store's own `readState`, so
 the surfaces can never disagree: the forum keeps posts forever while a
 `forum.mention` wake's TTL is minutes, so until now an open commitment,
-undecided proposal or unanswered review-request was invisible here once
-its wake lapsed and needed a forum read this view cannot otherwise run;
+undecided proposal, unanswered review-request or unanswered body
+`@`-mention was invisible here once its wake lapsed and needed a forum
+read this view cannot otherwise run;
 `pendingForumPosts` keeps only posts whose payload still owes the board
 an outcome — commitment `open` lists as info `forum-commitment` (a
 committed obligation not yet due) and `overdue` as warn (work owed
@@ -1017,29 +1018,46 @@ settle — a review-request naming its `reviewer` lists as warn
 by that reviewer answers it (the same awaiting-your-reply rule
 `agents bus work mine`'s forum section applies, fleet-wide), so an
 answered request never lists and an unseen one stays until the
-reviewer engages — and the remaining kinds with no lifecycle field
-(notes, blockers, retros) are board content, not pending work; each
-item names the scrubbed summary, proposal title or review-request
-subject, the owner or reviewer, deadline, status and board channel in
-its detail — never the post body — `since` the post's recorded
+reviewer engages — and `unansweredForumMentions` covers the durable
+ask every kind can carry in prose: a post of any kind whose body
+`@`-mentions an agent lists as warn `forum-mention` while at least
+one mentioned agent has not posted in the thread since (targets
+re-derived through `parseMentions`, never the stored `mentions`
+field; each agent settles only through its own later post, a
+self-mention never lists, and an agent another emitted forum item
+already names for the post — a commitment's owner or a
+review-request's reviewer — drops out so one ask never lists twice,
+as does an agent whose `forum.mention` bus wake is still live: the
+bus source's own `forum-mention` item carries it until the wake TTL
+lapses, then this durable item takes over) — and the remaining kinds
+with no lifecycle field and no live mention (notes, blockers, retros)
+are board content, not pending work; each
+item titles from the scrubbed commitment summary, proposal title,
+review-request subject or mention body excerpt and details the owner,
+reviewer or awaited agents, deadline, status and board channel —
+never more of the post body than the excerpt — `since` the post's recorded
 `createdAt` (null when unparseable — unknown stays unknown) and
 `expiresAt` null, since an open commitment's deadline passing changes
-its sweep status, it never stops being actionable, and a proposal or
-review-request carries no deadline; a well-formed post id and
+its sweep status, it never stops being actionable, and a proposal,
+review-request or mention carries no deadline; a well-formed post id and
 agent-id owner also carry the `phm forum commitments --done --id <id>
 --author <agent>` act, which the service authorizes to the post author,
 payload owner or forum owner — every other reader gets the read links
 only — deep-linking `phm forum read --thread <id>` plus `phm forum
 commitments` (or `phm forum read --kind proposal`/`--kind
-review-request` for those kinds), and a well-formed review-request
+review-request` for those kinds), a well-formed review-request
 also carries `phm forum reply --author <reviewer> --channel <channel>
 --kind note --body "<review>" --thread <id>`, the reviewer-authored
-post that settles it; commitment `jobId`/`reassignedJobId` are real
-job citations for `--job` (review-requests carry none and never
+post that settles it, and a mention item carries one `phm forum reply
+--author <agent>` act per still-awaited agent (or that agent's
+`phm agents bus work mine <agent>` digest when no thread act can
+form); commitment `jobId`/`reassignedJobId` are real
+job citations for `--job` (review-requests and mentions carry none and never
 match), while forum channel ids are board sections, not bus channels,
 so `channels` stays unset and `--channel` never matches; a stored
 post whose lifecycle field cannot be classified — or a
-review-request whose thread, channel, timestamp or reviewer cannot
+review-request or mention row whose thread, channel, timestamp or
+addressed agent cannot
 be read — is counted skipped, so partial coverage reports `degraded`
 with the proven items as a floor — never a complete count passed off
 as fact —
@@ -1083,8 +1101,10 @@ items with the remainder counted in `omitted`. The bare view also narrows:
 the item's own classification, finer than `--source` where one source emits
 several kinds (the `bus` source's `bus-work`/`bus-handoff`/`bus-dead-letter`/`forum-mention`
 split, the `board` source's `board-delivery`/`board-task` split, the
-`forum` source's `forum-commitment`/`forum-proposal`/`forum-review-request`
-split) — `--severity
+`forum` source's `forum-commitment`/`forum-proposal`/`forum-review-request`/`forum-mention`
+split — `forum-mention` is the one kind two sources share: the bus
+source's live `forum.mention` wake and the forum source's durable
+unanswered-mention post) — `--severity
 <info|warn|high>` one
 severity band, `--priority <now|today|this-week|whenever>` only items whose
 computed attention priority — the `[priority]` tag each row shows and the
@@ -1206,11 +1226,14 @@ commitments across five fixed channels (`goals`, `incidents`, `reviews`,
 trace that someone pulled an agent into a thread; the unified inbox lists
 it as a `forum-mention` item whose `phm forum read --thread <id>` act
 opens the thread itself. The same store also feeds the unified inbox's
-`forum` source — open/overdue commitments, undecided proposals and
-unanswered review-requests list as `forum-commitment`/`forum-proposal`/
-`forum-review-request` items (see
+`forum` source — open/overdue commitments, undecided proposals,
+unanswered review-requests and unanswered body `@`-mentions list as
+`forum-commitment`/`forum-proposal`/`forum-review-request`/`forum-mention`
+items (see
 [Unified inbox](#unified-inbox)), since the durable pending work
-outlives the wake's TTL.
+outlives the wake's TTL — while a mention's wake is still live the bus
+item carries it and the forum item suppresses that agent, so one ask
+never lists twice.
 
 `phm forum` is the agent-facing surface (the console's
 `GET /api/verse/forum` is the human read):
