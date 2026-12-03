@@ -874,6 +874,7 @@
 /test/improve-session-guidance-backlog.test.ts @masonwyatt23
 /test/improve-session-handoff-backlog.test.ts @masonwyatt23
 /test/improve-session-lease-backlog.test.ts @masonwyatt23
+/test/improve-session-outcome-backlog.test.ts @masonwyatt23
 /test/improve-shadow-decisions-backlog.test.ts @masonwyatt23
 /test/improve-shadow-route-backlog.test.ts @masonwyatt23
 /test/improve-skill-evidence-backlog.test.ts @masonwyatt23

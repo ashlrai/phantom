@@ -108,8 +108,17 @@ undecidable, across two distinct UTC days — splitting the unknowns into
 rows that carried no model answer (every attempt failed before a reply
 arrived) and rows a model answered `unknown` (it could not pick from
 the offered options), with the contract's retry tally and answering-model
-counts quoted as recorded. Journal health and contract-corrupt rows
-stay the sibling `telemetryQualityBacklogItems` feed's items.
+counts quoted as recorded. `session.ended`/`usage` rows feed the
+`sessionOutcomeBacklogItems` fold
+(`src/core/improve/session-outcome-backlog.ts`), which emits an item when
+one agent's in-window ended sessions keep ending `failure`/`abandoned` —
+at least ten ended rows, four non-success, half or more without a
+successful verdict, across two distinct UTC days — and joins each
+non-success row's `usage` tallies only on the exact `(sessionId, ts)`
+attempt pair when both sides are unique, so spend-on-outcome is quoted
+only where the pairing is unambiguous and uncovered sessions read as
+unknown, never zero. Journal health and contract-corrupt rows stay the
+sibling `telemetryQualityBacklogItems` feed's items.
 
 ## 3. PR scoring (lightweight, non-constraining)
 

@@ -4224,6 +4224,7 @@ import { telemetryQualityBacklogItems } from './telemetry-quality-backlog.js';
 import { telemetryCaptureBacklogItems } from './telemetry-capture-backlog.js';
 import { toolCalledBacklogItems } from './tool-called-backlog.js';
 import { decisionBacklogItems } from './decision-backlog.js';
+import { sessionOutcomeBacklogItems } from './session-outcome-backlog.js';
 import { mergedPerDayBacklogItems } from './merged-per-day-backlog.js';
 import { mergeBisectBacklogItems, MERGE_BISECT_TAIL_BYTES, redMasterBreakageKeys, RED_MASTER_JOURNAL_RELATIVE } from './merge-bisect-backlog.js';
 import { emptyReadyBacklogItems } from './empty-ready-backlog.js';
@@ -8673,6 +8674,32 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // inherits the items since the journal describes this install's
   // agents.
   await feed('decisionBacklogItems', () => decisionBacklogItems({ repo }));
+
+  // Agent session-lifecycle telemetry (same
+  // $ASHLR_HOME/metrics/events.jsonl journal): the session.ended kind
+  // closes one recorded run attempt per row with the finish row's own
+  // outcome verdict — success, failure or abandoned — and wallMs, and
+  // the usage kind records the same attempt's honest token split with
+  // costUsd joined from api-spend receipts, but the sibling telemetry
+  // folds read only pr.* quality evidence, per-kind capture coverage,
+  // per-tool call failures and per-use decision unknowns, and
+  // scoring.ts's rollup keeps the session tallies inside leaderboards —
+  // never per-agent recurring non-success work
+  // (sessionOutcomeBacklogItems below). An agent cell emits when its
+  // in-window ended rows reach ten, its failure+abandoned rows reach
+  // four, non-success is at least half the ended rows and the rows span
+  // two distinct UTC days; usage tallies join only on the exact
+  // (sessionId, ts) attempt pair when each side is unique, so
+  // spend-on-outcome is quoted only where the pairing is unambiguous
+  // and uncovered sessions read as unknown, never zero.
+  // Rows count only under recordEvent's own validInput contract via the
+  // sibling fold's shared parser, event ids dedupe as rollup() applies
+  // them, session.started rows are open launches rather than verdicts
+  // and stay unfolded, a truncated tail is stated as a lower bound,
+  // journal health and corruption stay the sibling quality feed's
+  // items, and only the fleet's own repository inherits the items since
+  // the journal describes this install's agents.
+  await feed('sessionOutcomeBacklogItems', () => sessionOutcomeBacklogItems({ repo }));
 
   // Merge-day measurement journal: `node scripts/merge-queue-loop.mjs
   // metrics` appends one fleet.merged-per-day.v1 row per repo per run to
