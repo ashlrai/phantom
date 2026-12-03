@@ -1,0 +1,516 @@
+/**
+ * pr-lifecycle.ts — the fleet producer for the telemetry PR-lifecycle kinds.
+ *
+ * `metrics/events.jsonl` carries `pr.opened`/`pr.merged`/`pr.reverted` rows in
+ * its event vocabulary, and the scoring, quality and capture feeds all read
+ * them — but nothing ever wrote them: `recordEvent`'s only callers were the
+ * decide path and the manual `phm metrics record` command, so every PR
+ * consumer saw an empty channel. This module closes that gap. On resident
+ * daemon ticks (the `pr-telemetry-sync` off-tick job, gated on
+ * `foundry.selfImprove`) it folds the tail of the fleet jobs ledger
+ * (`<runs>/metrics/jobs.jsonl`) into `pr.merged`/`pr.reverted` telemetry
+ * inputs and appends them with `recordEvent`.
+ *
+ * THE RULES, and why:
+ *   - MERGE VERDICTS ONLY. A `pr.merged` row is emitted for a job whose PR
+ *     lifecycle reached an authoritative MERGED resolution — the same
+ *     dialect the reward feed applies: a terminal phase across
+ *     phase|state|outcome|status|result|conclusion, a 'merged' event name
+ *     when no phase field resolves, or merged:true, stamped by mergedAt/
+ *     merged_at when present and the receipt timestamp otherwise. Closed-
+ *     unmerged and still-open jobs produce no row: their merge state is
+ *     unknown or negative, not a merge.
+ *   - UNAMBIGUOUS CLAIMS ONLY. The PR must be named by exactly one job
+ *     across the whole tail — the same `owner/repo#n` claim rule
+ *     reward-feed, skill-nudge and outcome-learning apply. A contested or
+ *     foreign claim never resolves, so one PR can never credit two
+ *     sessions. Batch session ids and node-pool producer rows are a
+ *     different dialect and never claim.
+ *   - REVERTS ARE RECORDED, NOT HIDDEN. A merge the jobs ledger's revert
+ *     receipts or the caller-supplied standing revert set proves did not
+ *     hold still emits its `pr.merged` row — the merge commit existed and
+ *     reached the default branch — plus a `pr.reverted` row carrying the
+ *     recorded revert stamp, or the observation time when only the
+ *     standing set proves the revert. Scoring already zeroes quality for
+ *     reverted PR keys; hiding the merge would lose the attempt evidence.
+ *   - deployedToProduction IS EVIDENCE, NOT A DEFAULT. The fleet's merge
+ *     machinery lands PRs only on the repository's default branch (the
+ *     sanctioned production ref), so a resolved MERGED verdict is real
+ *     deployment evidence and the flag is set true. Nothing else sets it:
+ *     a revert row carries no deployment claim, and fields the ledger
+ *     never recorded — CI first-pass, additions/deletions, review
+ *     findings, coverage — stay absent rather than guessed.
+ *   - FIRST WRITE WINS. `(kind, sessionId, repo#number)` tuples already
+ *     in the telemetry journal are never reconsidered, so a sliding tail
+ *     cannot rewrite history; `recordEvent` mints fresh row ids, so the
+ *     dedup key is content, not id.
+ *   - BOUNDED AND BEST-EFFORT. The jobs tail uses the router-outcome 16
+ *     MiB bound; syncPrLifecycleTelemetry never throws — ledger problems
+ *     come back as `state`, an unreadable telemetry journal fails closed
+ *     (no dedup possible means no writes), and per-row write failures are
+ *     counted, never raised.
+ *   - pr.opened IS NOT EMITTED. No consumer reads it and the jobs ledger
+ *     records no honest opened timestamp — publish receipts carry none —
+ *     so the family fills through merged/reverted rows alone.
+ */
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+
+import { isNodePoolLedgerRow } from '../fleet/jobs-ledger-dialect.js';
+import { hasRevertEvidence } from '../fleet/slot-yield.js';
+import {
+  readLedgerTail,
+  ROUTER_OUTCOME_LEDGER_RELATIVE,
+  type LedgerReadState, type LedgerTailRead,
+} from '../router/outcomes.js';
+import {
+  firstLedgerString, isPlainRecord, LEDGER_EVENT_KEYS, LEDGER_JOB_KEYS,
+  LEDGER_LANE_KEYS, LEDGER_URL_KEYS, parseLedgerTs,
+} from './loop.js';
+import { REWARD_JOB_ID_PATTERN, REWARD_POOL_PATTERN, REWARD_REPO_PATTERN } from './reward-signal.js';
+import {
+  metricsFile, readTelemetry, recordEvent,
+  type TelemetryEvent, type TelemetryInput,
+} from './telemetry.js';
+
+const STATE_KEYS = ['phase', 'state', 'outcome', 'status', 'result', 'conclusion'] as const;
+// Terminal timestamps belong to the matching verdict. Generic receipt
+// timestamps can date any row and independently bound when a verdict
+// becomes observable.
+const TS_KEYS = ['ts', 'timestamp', 'at', 'time', 'recordedAt', 'updatedAt'] as const;
+const MERGED_AT_KEYS = ['mergedAt', 'merged_at'] as const;
+const REVERTED_AT_KEYS = ['revertedAt', 'reverted_at'] as const;
+
+/** Batch session wrappers carry aggregate telemetry. Members have their own job ids. */
+const BATCH_SESSION_PREFIX = 'RQ-BATCH-';
+/** A github.com pull URL in the canonical shape dispatchd and the fleet writers emit. */
+const GITHUB_PULL_URL = /^https:\/\/github\.com\/([^/?#\s]+)\/([^/?#\s]+)\/pull\/([1-9]\d*)\/?$/i;
+
+const MERGE_STATES: ReadonlySet<string> = new Set(['MERGED']);
+
+const MAX_EPOCH_MS = 8_640_000_000_000_000;
+
+/**
+ * Prefer a terminal verdict across the phase aliases. With no terminal
+ * phase, an observed nonterminal phase still blocks the event fallback —
+ * the same resolution the reward feed applies.
+ */
+function outcomeStateOf(row: Record<string, unknown>): string {
+  let observedPhase = false;
+  for (const key of STATE_KEYS) {
+    const value = row[key];
+    if (typeof value !== 'string') continue;
+    const state = value.trim().toUpperCase();
+    if (MERGE_STATES.has(state)) return state;
+    if (state !== '' && state !== 'UNKNOWN') observedPhase = true;
+  }
+  return observedPhase ? '' : firstLedgerString(row, LEDGER_EVENT_KEYS)?.toUpperCase() ?? '';
+}
+
+/** The first parseable ISO or epoch-millisecond stamp among the given aliases. */
+function timestampOf(row: Record<string, unknown>, keys: readonly string[]): number | null {
+  for (const key of keys) {
+    const value = row[key];
+    if (typeof value === 'number' && value > 0 && value <= MAX_EPOCH_MS) return value;
+    const parsed = parseLedgerTs(value);
+    if (parsed !== null) return parsed;
+  }
+  return null;
+}
+
+/** `owner/repo#n` (lowercase) for a pull URL; null when the URL is not that shape. */
+function pullRequestKey(url: string): string | null {
+  const match = GITHUB_PULL_URL.exec(url);
+  return match ? `${match[1]!.toLowerCase()}/${match[2]!.toLowerCase()}#${match[3]}` : null;
+}
+
+function receiptPrKeys(row: Record<string, unknown>): string[] {
+  const keys = new Set<string>();
+  for (const field of LEDGER_URL_KEYS) {
+    const value = row[field];
+    const key = typeof value === 'string' ? pullRequestKey(value.trim()) : null;
+    if (key !== null) keys.add(key);
+  }
+  return [...keys];
+}
+
+/** A unique lane label observed on the job's rows; null when none recorded. */
+function laneOf(row: Record<string, unknown>): string | null {
+  for (const key of LEDGER_LANE_KEYS) {
+    const value = row[key];
+    if (typeof value !== 'string') continue;
+    const lane = value.trim();
+    if (lane.toLowerCase() !== 'unknown' && REWARD_POOL_PATTERN.test(lane)) return lane;
+  }
+  return null;
+}
+
+/** A recorded model label on the job's rows; null when none recorded. */
+function modelOf(row: Record<string, unknown>): string | null {
+  const value = row['model'];
+  if (typeof value !== 'string') return null;
+  const model = value.trim();
+  return model === '' || model.length > 500 ? null : model;
+}
+
+/** The latest recorded diff_files/diffFiles count on the job's rows. */
+function diffFilesOf(row: Record<string, unknown>): number | null {
+  for (const key of ['diff_files', 'diffFiles'] as const) {
+    const value = row[key];
+    if (typeof value === 'number' && Number.isInteger(value) && value >= 0) return value;
+  }
+  return null;
+}
+
+interface ResolutionMark {
+  resolvedMs: number;
+  prKeys: string[];
+}
+
+function latestResolution(current: ResolutionMark | null, next: ResolutionMark): ResolutionMark {
+  if (current === null || next.resolvedMs > current.resolvedMs) return next;
+  if (next.resolvedMs < current.resolvedMs) return current;
+  // Receipt time controls visibility, not identity. A delayed replay of the
+  // same resolution cannot erase earlier PR claims.
+  return { ...current, prKeys: [...new Set([...current.prKeys, ...next.prKeys])] };
+}
+
+interface PrJobAccum {
+  /** Latest merge-resolution row: effective resolution time and its PR keys. */
+  merge: ResolutionMark | null;
+  /** Latest effective revert per PR or repository, with null for job-wide receipts. */
+  reverts: Map<string | null, number>;
+  /** Distinct lane/model labels observed on the job's rows — attribution stays honest. */
+  lanes: Set<string>;
+  models: Set<string>;
+  /** Latest recorded PR file count; null stays unknown. */
+  diffFiles: number | null;
+}
+
+function newAccum(): PrJobAccum {
+  return { merge: null, reverts: new Map(), lanes: new Set(), models: new Set(), diffFiles: null };
+}
+
+/**
+ * The standing revert-set join, identical to the reward feed's: a merge
+ * whose `owner/repo#n` key stands in the supplied set counts as reverted —
+ * git-history, outcome-ledger, cloud-task and scan-ledger reverts the jobs
+ * ledger never spelled. Absent, empty or unmatched keys change nothing, and
+ * a contested or foreign claim never resolves.
+ */
+function standingReverted(
+  id: string,
+  key: string,
+  claims: ReadonlyMap<string, ReadonlySet<string>>,
+  keys: ReadonlySet<string> | null | undefined,
+): boolean {
+  if (keys === null || keys === undefined || !keys.has(key)) return false;
+  const claimants = claims.get(key);
+  return claimants?.size === 1 && claimants.has(id);
+}
+
+export interface PrLifecycleCandidate {
+  kind: 'pr.merged' | 'pr.reverted';
+  sessionId: string;
+  agent: string;
+  model?: string;
+  ts: string;
+  pr: {
+    repo: string;
+    number: number;
+    deployedToProduction?: boolean;
+    files?: number;
+  };
+}
+
+const iso = (ms: number): string => new Date(ms).toISOString();
+
+/**
+ * Fold jobs.jsonl text into pr.merged/pr.reverted telemetry inputs — one
+ * merge row per resolved merge with an unambiguous single-PR claim, plus a
+ * revert row when revert evidence proves the merge did not hold. Pure;
+ * never throws. Future-dated verdicts and receipts contribute nothing.
+ *
+ * `revertedPrKeys` is the caller-resolved standing revert set (`owner/repo#n`
+ * keys from the outcome ledger, cloud tasks and the revert-outcomes scan —
+ * the same set reward-feed and skill-nudge consume). When supplied, a merge
+ * whose key stands in the set emits its revert row; absent or unmatched
+ * keys change nothing.
+ */
+export function foldJobsLedgerPrLifecycle(
+  text: string, nowMs: number, revertedPrKeys?: ReadonlySet<string> | null,
+): { candidates: PrLifecycleCandidate[]; folded: number; ambiguous: number } {
+  const jobs = new Map<string, PrJobAccum>();
+  // Canonical PR key -> claiming job ids, collected for every row that
+  // names a pull URL — the same unambiguous-claim evidence pass the reward
+  // feed, skill-nudge and outcome-learning run, so a contested or foreign
+  // URL never resolves. Node-pool producer rows are a different dialect
+  // and batch session ids are infrastructure: neither ever claims.
+  const claims = new Map<string, Set<string>>();
+  for (const line of text.split('\n')) {
+    if (!line.trim()) continue;
+    let row: Record<string, unknown>;
+    try {
+      const parsed: unknown = JSON.parse(line);
+      if (!isPlainRecord(parsed)) continue;
+      row = parsed;
+    } catch { continue; }
+    if (row['launched'] === false) continue;
+    const id = firstLedgerString(row, LEDGER_JOB_KEYS);
+    if (id === null || id.startsWith(BATCH_SESSION_PREFIX) || isNodePoolLedgerRow(row)) continue;
+    const state = outcomeStateOf(row);
+    const isMerge = row['merged'] === true || MERGE_STATES.has(state);
+    const resolvedAt = isMerge ? timestampOf(row, MERGED_AT_KEYS) : null;
+    const at = timestampOf(row, TS_KEYS) ?? resolvedAt;
+    const explicitRevertMs = timestampOf(row, REVERTED_AT_KEYS);
+    const receiptAt = at ?? explicitRevertMs;
+    if (receiptAt !== null && receiptAt > nowMs) continue;
+    // A future verdict cannot establish PR ownership or supply other evidence yet.
+    if (resolvedAt !== null && resolvedAt > nowMs) continue;
+    const prKeys = receiptPrKeys(row);
+    for (const key of prKeys) {
+      const set = claims.get(key) ?? new Set<string>();
+      set.add(id);
+      claims.set(key, set);
+    }
+    if (!REWARD_JOB_ID_PATTERN.test(id)) continue;
+    if (receiptAt === null) continue;
+    let acc = jobs.get(id);
+    if (!acc) {
+      acc = newAccum();
+      jobs.set(id, acc);
+    }
+    const lane = laneOf(row);
+    if (lane !== null) acc.lanes.add(lane);
+    const model = modelOf(row);
+    if (model !== null) acc.models.add(model);
+    const files = diffFilesOf(row);
+    if (files !== null) acc.diffFiles = files;
+    const revertedAtMs = explicitRevertMs ?? (hasRevertEvidence(row) ? at : null);
+    if (revertedAtMs !== null && revertedAtMs <= nowMs) {
+      const repo = repoLabelOf(row, prKeys);
+      const pr = prKeys.length === 1 ? prKeys[0]! : null;
+      const repoLabel = row['repo'];
+      const repoOmitted = repoLabel == null || (typeof repoLabel === 'string' && repoLabel.trim() === '');
+      if (pr !== null || (firstLedgerString(row, LEDGER_URL_KEYS) === null
+          && (typeof repo === 'string' || repoOmitted))) {
+        const key = pr ?? repo ?? null;
+        acc.reverts.set(key, Math.max(acc.reverts.get(key) ?? 0, revertedAtMs));
+      }
+    }
+    if (at === null) continue;
+    if (isMerge) {
+      acc.merge = latestResolution(acc.merge, {
+        resolvedMs: resolvedAt ?? at, prKeys,
+      });
+    }
+  }
+  const candidates: PrLifecycleCandidate[] = [];
+  let folded = 0;
+  let ambiguous = 0;
+  for (const [id, acc] of jobs) {
+    const merge = acc.merge;
+    if (merge === null) continue;
+    folded++;
+    const key = merge.prKeys.length === 1 ? merge.prKeys[0]! : null;
+    if (key === null) { ambiguous++; continue; }
+    const claimants = claims.get(key);
+    if (claimants === undefined || claimants.size !== 1 || !claimants.has(id)) { ambiguous++; continue; }
+    const hash = key.lastIndexOf('#');
+    const repo = key.slice(0, hash);
+    const number = Number(key.slice(hash + 1));
+    if (!Number.isSafeInteger(number) || number < 1) { ambiguous++; continue; }
+    const agent = acc.lanes.size === 1 ? [...acc.lanes][0]! : 'unknown';
+    const model = acc.models.size === 1 ? [...acc.models][0]! : undefined;
+    const base = {
+      sessionId: id, agent,
+      ...(model !== undefined ? { model } : {}),
+      pr: {
+        repo, number,
+        ...(acc.diffFiles !== null ? { files: acc.diffFiles } : {}),
+      },
+    };
+    candidates.push({
+      ...base, kind: 'pr.merged', ts: iso(merge.resolvedMs),
+      pr: { ...base.pr, deployedToProduction: true },
+    });
+    const revertedAt = Math.max(
+      acc.reverts.get(null) ?? Number.NEGATIVE_INFINITY,
+      acc.reverts.get(key) ?? Number.NEGATIVE_INFINITY,
+      acc.reverts.get(repo) ?? Number.NEGATIVE_INFINITY,
+    );
+    const standing = standingReverted(id, key, claims, revertedPrKeys);
+    if (standing || merge.resolvedMs <= revertedAt) {
+      // A ledger-stamped revert carries its recorded time; a standing-set
+      // proof with no ledger stamp is observed now — the honest bound.
+      const ts = revertedAt > merge.resolvedMs ? iso(revertedAt) : iso(nowMs);
+      candidates.push({ ...base, kind: 'pr.reverted', ts, pr: { ...base.pr } });
+    }
+  }
+  return { candidates, folded, ambiguous };
+}
+
+/**
+ * A unique PR repository takes precedence over the receipt's repo label —
+ * the same resolution the reward feed's repoOf applies: conflicting PR
+ * repos resolve null, a single canonical repo wins, and only a
+ * pattern-valid receipt repo is observed (lowercased).
+ */
+function repoLabelOf(row: Record<string, unknown>, prKeys: readonly string[]): string | null | undefined {
+  const repos = new Set(prKeys.map((key) => key.slice(0, key.lastIndexOf('#')))
+    .filter((repo) => REWARD_REPO_PATTERN.test(repo)));
+  if (repos.size > 1) return null;
+  if (repos.size === 1) return [...repos][0];
+  const repo = firstLedgerString(row, ['repo']);
+  return repo !== null && REWARD_REPO_PATTERN.test(repo) ? repo.toLowerCase() : undefined;
+}
+
+export interface PrLifecycleSyncOptions {
+  /** Fleet runs dir; defaults to ASHLR_RUNS_DIR then ~/.ashlr-runs (same as router outcomes). */
+  runsDir?: string;
+  /** Injected jobs-ledger tail text; skips the jobs.jsonl read when set. */
+  jobsText?: string;
+  /**
+   * Standing revert keys (`owner/repo#n`) the caller resolved from the
+   * outcome ledger, cloud tasks and the revert-outcomes scan ledger — the
+   * same set reward-feed and skill-nudge consume. A merge whose key stands
+   * in the set emits its pr.reverted row; absent or unmatched keys change
+   * nothing.
+   */
+  revertedPrKeys?: ReadonlySet<string> | null;
+  now?: () => Date;
+  signal?: AbortSignal;
+}
+
+export interface PrLifecycleSyncResult {
+  /** Health of the jobs-ledger tail; only 'read' can produce rows. */
+  state: LedgerReadState | 'error' | 'telemetry-unreadable';
+  jobsPath: string;
+  /** True when the jobs tail dropped older bytes — some merges may be out of window. */
+  truncated: boolean;
+  /** Jobs with a resolved merge verdict in the tail. */
+  folded: number;
+  /** Merges withheld because the PR claim was missing, contested or malformed. */
+  ambiguous: number;
+  /** Events already present in the telemetry journal — never reconsidered. */
+  skippedRecorded: number;
+  recorded: number;
+  /** Candidates recordEvent refused (contract or secret-shape violations). */
+  invalid: number;
+  /** Telemetry journal path written to. */
+  path: string;
+}
+
+function emptyResult(
+  state: PrLifecycleSyncResult['state'], jobsPath: string, path: string,
+): PrLifecycleSyncResult {
+  return {
+    state, jobsPath, truncated: false, folded: 0, ambiguous: 0,
+    skippedRecorded: 0, recorded: 0, invalid: 0, path,
+  };
+}
+
+/**
+ * The dedup key for first-write-wins: kind, session and canonical PR
+ * identity. `recordEvent` mints fresh row ids, so content — not id — is
+ * what makes a replayed fold a no-op.
+ */
+function dedupKey(kind: string, sessionId: string, repo: string, number: number): string {
+  return `${kind}|${sessionId}|${repo.toLowerCase()}#${number}`;
+}
+
+function existingKeys(events: readonly TelemetryEvent[]): Set<string> {
+  const keys = new Set<string>();
+  for (const e of events) {
+    if (e.kind !== 'pr.merged' && e.kind !== 'pr.reverted') continue;
+    const pr = e.pr;
+    if (typeof pr?.repo !== 'string' || typeof pr?.number !== 'number') continue;
+    keys.add(dedupKey(e.kind, e.sessionId, pr.repo, pr.number));
+  }
+  return keys;
+}
+
+async function tailOrInjected(
+  injected: string | undefined, path: string,
+): Promise<LedgerTailRead> {
+  if (injected !== undefined) return { state: 'read', text: injected, truncated: false };
+  return readLedgerTail(path);
+}
+
+/**
+ * Refresh the telemetry PR-lifecycle channel from the fleet jobs ledger.
+ * Runs inside the daemon's pr-telemetry-sync off-tick job; safe to call any
+ * time. Never throws: ledger problems come back as `state`, an unreadable
+ * telemetry journal as `state: 'telemetry-unreadable'` with no writes
+ * (dedup is impossible, so appending could double-count), and per-event
+ * write failures as `invalid`.
+ */
+export async function syncPrLifecycleTelemetry(
+  opts: PrLifecycleSyncOptions = {},
+): Promise<PrLifecycleSyncResult> {
+  const nowDate = (opts.now ?? (() => new Date()))();
+  const nowMs = nowDate.getTime();
+  const runsDir = opts.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  const jobsPath = join(runsDir, ROUTER_OUTCOME_LEDGER_RELATIVE);
+  const path = metricsFile();
+  try {
+    const jobs = await tailOrInjected(opts.jobsText, jobsPath);
+    if (jobs.state !== 'read') return emptyResult(jobs.state, jobsPath, path);
+    if (opts.signal?.aborted) {
+      return { ...emptyResult('read', jobsPath, path), truncated: jobs.truncated };
+    }
+
+    // First-write-wins needs the journal's existing keys. An unreadable or
+    // oversized journal means dedup cannot be proven — fail closed rather
+    // than risk double-counting shipped PRs.
+    let seen: Set<string>;
+    try {
+      seen = existingKeys(readTelemetry());
+    } catch {
+      return { ...emptyResult('read', jobsPath, path), state: 'telemetry-unreadable', truncated: jobs.truncated };
+    }
+
+    const { candidates, folded, ambiguous } = foldJobsLedgerPrLifecycle(
+      jobs.text, nowMs, opts.revertedPrKeys,
+    );
+    const result: PrLifecycleSyncResult = {
+      ...emptyResult('read', jobsPath, path),
+      truncated: jobs.truncated, folded, ambiguous,
+    };
+    for (const candidate of candidates) {
+      if (opts.signal?.aborted) break;
+      const pr = candidate.pr;
+      if (seen.has(dedupKey(candidate.kind, candidate.sessionId, pr.repo, pr.number))) {
+        result.skippedRecorded++;
+        continue;
+      }
+      const attribution = {
+        sessionId: candidate.sessionId,
+        agent: candidate.agent,
+        ...(candidate.model !== undefined ? { model: candidate.model } : {}),
+        ts: candidate.ts,
+      };
+      const prRef = {
+        repo: pr.repo,
+        number: pr.number,
+        ...(pr.deployedToProduction !== undefined ? { deployedToProduction: pr.deployedToProduction } : {}),
+        ...(pr.files !== undefined ? { files: pr.files } : {}),
+      };
+      // The kind literal must narrow per branch for TelemetryInput's
+      // discriminated union.
+      const input: TelemetryInput = candidate.kind === 'pr.merged'
+        ? { ...attribution, kind: 'pr.merged', pr: prRef }
+        : { ...attribution, kind: 'pr.reverted', pr: prRef };
+      try {
+        recordEvent(input);
+        seen.add(dedupKey(candidate.kind, candidate.sessionId, pr.repo, pr.number));
+        result.recorded++;
+      } catch {
+        result.invalid++;
+      }
+    }
+    return result;
+  } catch {
+    return emptyResult('error', jobsPath, path);
+  }
+}

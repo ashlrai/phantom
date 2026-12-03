@@ -52,6 +52,17 @@ columns. Every event carries attribution:
 | `pr.rated` | `pr, rater: human/llm-judge, rating 1..5, rubric?` |
 
 Record with `phm metrics record '<json>'` (or `recordEvent()` in-process).
+The daemon's `pr-telemetry-sync` off-tick job auto-ingests the fleet's own
+merge evidence: on the self-improvement cadence it folds the jobs-ledger
+tail (`<runs>/metrics/jobs.jsonl`) into `pr.merged`/`pr.reverted` rows —
+only authoritative MERGED verdicts whose pull request is claimed by
+exactly one job, with `deployedToProduction` set because fleet merges land
+on the default branch, plus a `pr.reverted` row when revert evidence (the
+ledger's own receipts or the standing revert set) proves the merge did not
+hold. Attribution comes from the recorded lane/model and stays `unknown`
+when the ledger's evidence conflicts; fields the ledger never recorded
+stay absent. `pr.opened`, `pr.rated` and the session/usage/tool kinds
+remain manual or producer-less until their own ingest lands.
 
 ## 3. PR scoring (lightweight, non-constraining)
 
@@ -106,6 +117,8 @@ proposals withhold agent identities and measurements from public PR text.
 
 ## 7. Roadmap
 
-* Phase 2: auto-ingest from Phantom runs and `gh` (merged PRs, CI, reverts),
+* Phase 2: auto-ingest from Phantom runs and `gh` (merged PRs and reverts
+  from the jobs ledger ship today via `pr-telemetry-sync`; `pr.opened`,
+  session/usage/tool kinds, CI first-pass detail and `gh` coverage remain),
   LLM-judge rubric job, DuckDB projection, Verse dashboard, team sharing.
 * Phase 3: LP allocator wired into dispatch; per-process A/B experiments.

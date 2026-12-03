@@ -1724,6 +1724,7 @@
     "src/core/metrics/loop-collect.ts",
     "src/core/metrics/loop-stages.ts",
     "src/core/metrics/loop.ts",
+    "src/core/metrics/pr-lifecycle.ts",
     "src/core/metrics/reward-feed.ts",
     "src/core/metrics/reward-signal.ts",
     "src/core/metrics/scoring.ts",
