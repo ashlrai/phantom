@@ -236,6 +236,21 @@ describe('readBusDeadLetters', () => {
     expect(missing).toMatchObject({ source: 'missing', matched: 0, omitted: 0, truncated: false, letters: [] });
   });
 
+  it('reports the receipt\'s own receivedAt+ttl deadline when the letter is stamped ahead of the reader clock', () => {
+    const options = setup(10_000);
+    register(options.root, 'atlas');
+    // The letter lands stamped at t=10_000 with a 5s TTL; a reader whose
+    // clock sits at t=4_000 — cross-machine skew on a shared store — still
+    // lists it (zero elapsed is live) and must report the real deadline
+    // t=15_000, the same `receivedAt + ttl` bound work mine applies, not a
+    // clamp to its own now+ttl that would call the letter dead early.
+    postLetter(options, 'dl-future', deadLetterBody({ to: 'agent:atlas' }), { ttl: 5_000 });
+    options.clock.now = 4_000;
+    const result = ok(readBusDeadLetters({ root: options.root, now: options.now }));
+    expect(result.matched).toBe(1);
+    expect(result.letters[0]!.expiresAt).toBe(new Date(15_000).toISOString());
+  });
+
   it('skips a damaged retained row and counts it instead of failing the whole read', () => {
     const options = setup();
     register(options.root, 'atlas');

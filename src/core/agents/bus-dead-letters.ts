@@ -235,10 +235,13 @@ export function readBusDeadLetters(options: BusDeadLettersOptions = {}): BusDead
     candidates.push({
       cursor: row.cursor, receivedAt: row.receivedAt, priority: envelope.priority,
       id: envelope.id,
-      // The scan keeps the stored ttl unrewritten; the remaining budget the
-      // page read reported is ttl minus elapsed receipt time, so expiry
-      // stays the same real deadline under the same frozen clock.
-      expiresAt: nowMs + envelope.ttl - Math.max(0, nowMs - row.receivedAt),
+      // Expiry is the receipt's own deadline — receivedAt plus the wire TTL
+      // the scan keeps unrewritten — the same `receivedAt + ttl` bound the
+      // feed's liveness rule and `work mine`'s next/handoffs/deadLetters
+      // sections apply. A receipt stamped ahead of the reader's clock
+      // (cross-machine skew on a shared store) keeps that real deadline
+      // rather than a clamp that would report it dead early.
+      expiresAt: row.receivedAt + envelope.ttl,
       report,
       summary: busDeadLetterSummary(report),
       containsText: busDeadLetterContainsText(report).toLowerCase().replace(/\s+/g, ' '),
