@@ -52,10 +52,6 @@ export interface RouterWeightEvidence {
   ci_first_pass_known: number;
   /** ci_first_pass===true over ci_first_pass_known; null when no verdict was recorded. */
   ci_first_pass_rate: number | null;
-  /** Group outcomes carrying review_findings counts. */
-  review_findings_known: number;
-  /** Summed fixed/rejected/ignored across those outcomes; null when none recorded. */
-  review_findings: { fixed: number; rejected: number; ignored: number } | null;
   /** Group outcomes carrying a joined cross_review verdict. */
   cross_review_known: number;
   /** Newest recorded cross-review verdict counts across those outcomes; null when none recorded. */
@@ -684,7 +680,6 @@ export interface RouterWeightProposalSet {
 /** Running tallies for the outcome-quality signals; every count starts at zero and means stay sums until emitted. */
 interface WeightEvidenceTally {
   ciPass: number; ciKnown: number;
-  reviewFixed: number; reviewRejected: number; reviewIgnored: number; reviewKnown: number;
   crossApprove: number; crossReject: number; crossFailed: number; crossSkipped: number; crossReviewKnown: number;
   reviewLoadTriggered: number; reviewLoadRefused: number; reviewLoadKnown: number;
   reviewLoadFindingsSum: number; reviewLoadFindingsKnown: number;
@@ -739,7 +734,7 @@ interface WeightEvidenceTally {
 }
 
 const freshTally = (): WeightEvidenceTally => ({
-  ciPass: 0, ciKnown: 0, reviewFixed: 0, reviewRejected: 0, reviewIgnored: 0, reviewKnown: 0,
+  ciPass: 0, ciKnown: 0,
   crossApprove: 0, crossReject: 0, crossFailed: 0, crossSkipped: 0, crossReviewKnown: 0,
   reviewLoadTriggered: 0, reviewLoadRefused: 0, reviewLoadKnown: 0,
   reviewLoadFindingsSum: 0, reviewLoadFindingsKnown: 0,
@@ -803,9 +798,6 @@ const MAX_CROSS_REVIEW_VERDICTS = 8;
 const evidenceOf = (t: WeightEvidenceTally): RouterWeightEvidence => ({
   ci_first_pass_known: t.ciKnown,
   ci_first_pass_rate: t.ciKnown === 0 ? null : round6(t.ciPass / t.ciKnown),
-  review_findings_known: t.reviewKnown,
-  review_findings: t.reviewKnown === 0 ? null
-    : { fixed: t.reviewFixed, rejected: t.reviewRejected, ignored: t.reviewIgnored },
   cross_review_known: t.crossReviewKnown,
   cross_review: t.crossReviewKnown === 0 ? null
     : { approve: t.crossApprove, reject: t.crossReject, failed: t.crossFailed, skipped: t.crossSkipped },
@@ -882,7 +874,7 @@ const evidenceOf = (t: WeightEvidenceTally): RouterWeightEvidence => ({
  * excluded from evidence. A group below minSamples is refused and keeps its baseline. Otherwise the
  * weight moves toward the observed held-merge rate — merged outcomes recorded as reverted count as
  * known evidence but never as held merges — capped at maxShift and clamped to [0, 1]. Each proposal
- * also reports the group's other recorded outcome signals (CI verdicts, review findings, cost, wall
+ * also reports the group's other recorded outcome signals (CI verdicts, review load, cost, wall
  * time, merge latency, queue-admission wait, CI wall, publish-station
  * wait, pass^k, dispatch lane
  * overrides, lane-hint blocking codes, market decision fidelity,
@@ -1137,16 +1129,10 @@ export function proposeRouterWeights(outcomes: readonly RouterOutcome[], opts: R
     }
     const t = g.tally;
     if (o.ci_first_pass !== null) { t.ciKnown++; if (o.ci_first_pass) t.ciPass++; }
-    if (o.review_findings !== null) {
-      t.reviewKnown++;
-      t.reviewFixed += o.review_findings.fixed;
-      t.reviewRejected += o.review_findings.rejected;
-      t.reviewIgnored += o.review_findings.ignored;
-    }
     // The cross-review join is the standing PR's newest recorded
     // cross-model verdict — approve/reject are the reviewer's answers,
-    // failed/skipped the recorded non-verdicts. Advisory context like
-    // review_findings: it tallies the verdict mix, never the weight.
+    // failed/skipped the recorded non-verdicts. Advisory context: it
+    // tallies the verdict mix, never the weight.
     if (o.cross_review !== null) {
       t.crossReviewKnown++;
       if (o.cross_review.outcome === 'approve') t.crossApprove++;

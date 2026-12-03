@@ -397,7 +397,6 @@ export interface RouterOutcome {
    * everything else stays null — unknown, never guessed).
    */
   ci_first_pass: boolean | null;
-  review_findings: { fixed: number; rejected: number; ignored: number } | null;
   /**
    * USD cost recorded for the job: an explicit cost field on a jobs.jsonl row
    * (cost_usd|usd|cost) wins; otherwise an untruncated api-spend.jsonl supplies
@@ -1086,9 +1085,9 @@ export interface RouterOutcome {
    * canonical github.com pull URL unambiguously, or no observation
    * named that PR — unknown, never a guessed review load. This is
    * producer-side load evidence — how much automated review the PR's
-   * head attracted — distinct from `review_findings` (what became of
-   * the findings) and `cross_review` (the independent verdict): it
-   * never feeds routing, ranking, admission or weight math.
+   * head attracted — distinct from `cross_review` (the independent
+   * verdict): it never feeds routing, ranking, admission or weight
+   * math.
    */
   review_load: ReviewLoadEvidence | null;
   /**
@@ -2178,12 +2177,6 @@ function foldRouterOutcomesWithCiCoverage(
   const mergedAt = new Map<string, number>();
   const revertVerdicts: { job: string; pr: string | null; reverted: boolean }[] = [];
   const ciVerdicts: { job: string; pr: string | null; passed: boolean }[] = [];
-  const reviewFindings: {
-    job: string;
-    pr: string | null;
-    at: number | null;
-    findings: NonNullable<RouterOutcome['review_findings']>;
-  }[] = [];
   let unattached = 0;
   let sessionRows = 0;
   // claude_recovery spawn links awaiting their parent side: parent job
@@ -2202,7 +2195,7 @@ function foldRouterOutcomesWithCiCoverage(
       repo: null,
       lane_hint: null, lane_override: null,
       sublane: null, ab: null, arm: null,
-      merged: null, reverted: null, ci_first_pass: null, review_findings: null, cost_usd: null, pool_pct_used: null, wall_s: null,
+      merged: null, reverted: null, ci_first_pass: null, cost_usd: null, pool_pct_used: null, wall_s: null,
       tokens_total: null, acus: null, tokens_in: null, tokens_out: null,
       tokens_cache_read: null, tokens_cache_write: null,
       usage_source: null, usage_missing: null,
@@ -2317,13 +2310,6 @@ function foldRouterOutcomesWithCiCoverage(
     o.failure_class = failureClass(r) ?? o.failure_class;
     o.empty_class = emptyClass(r) ?? o.empty_class;
     o.task_outcome = taskOutcome(r) ?? o.task_outcome;
-    const f = r['review_findings'];
-    if (f !== null && typeof f === 'object' && !Array.isArray(f)) {
-      const fixed = count((f as Row)['fixed']), rejected = count((f as Row)['rejected']), ignored = count((f as Row)['ignored']);
-      if (fixed !== null && rejected !== null && ignored !== null && (u === null || rowPrKey !== null)) {
-        reviewFindings.push({ job: j, pr: rowPrKey, at: ledgerEventTs(r, null), findings: { fixed, rejected, ignored } });
-      }
-    }
     // The same claim rows carry the hinted lane's recorded blocking
     // codes — the third field of the dispatch override record. The
     // newest claim stands under the same rule the override pair
@@ -2575,24 +2561,6 @@ function foldRouterOutcomesWithCiCoverage(
     if (!matchesStandingPr(job, pr)) continue;
     const outcome = outcomes.get(job)!;
     if (outcome.reverted !== true) outcome.reverted = reverted;
-  }
-  const latestReviewAt = new Map<string, number>();
-  for (const { job, pr, at, findings } of reviewFindings) {
-    if (!matchesStandingPr(job, pr)) continue;
-    const resolvedAt = mergedAt.get(job);
-    if (resolvedAt !== undefined && Number.isFinite(resolvedAt) && (at === null || at > resolvedAt)) continue;
-    const latest = latestReviewAt.get(job);
-    const outcome = outcomes.get(job)!;
-    if (latest === undefined || (at !== null && at > latest)) {
-      outcome.review_findings = findings;
-      if (at !== null) latestReviewAt.set(job, at);
-    } else if (at === latest) {
-      const current = outcome.review_findings;
-      if (current && (current.fixed !== findings.fixed ||
-        current.rejected !== findings.rejected || current.ignored !== findings.ignored)) {
-        outcome.review_findings = null;
-      }
-    }
   }
   const disputedCiFirstPass = new Set<string>();
   for (const { job, pr, passed } of ciVerdicts) {

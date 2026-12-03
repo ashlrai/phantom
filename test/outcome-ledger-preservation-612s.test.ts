@@ -343,7 +343,7 @@ describe('router outcome ledger (612S preservation)', () => {
       schema: 'router.outcome.v1', job_id: 'U1', lane: null, model: null, tier: null, work_class: null, repo: null,
       lane_hint: null, lane_override: null,
       sublane: null, ab: null, arm: null,
-      merged: null, reverted: null, ci_first_pass: null, review_findings: null, cost_usd: null, wall_s: null,
+      merged: null, reverted: null, ci_first_pass: null, cost_usd: null, wall_s: null,
       tokens_total: null, acus: null, tokens_in: null, tokens_out: null,
       tokens_cache_read: null, tokens_cache_write: null,
       usage_source: null, usage_missing: null,
@@ -689,75 +689,10 @@ describe('router outcome ledger (612S preservation)', () => {
 
   it('preserves measured zero and false instead of coercing them to null', () => {
     const text = [
-      '{"job":"Z1","merged":false,"ci_first_pass":false,"cost_usd":0,"wall_s":0,"review_findings":{"fixed":0,"rejected":0,"ignored":0}}',
+      '{"job":"Z1","merged":false,"ci_first_pass":false,"cost_usd":0,"wall_s":0}',
     ].join('\n');
     const [o] = foldRouterOutcomes(text).outcomes;
-    expect(o).toMatchObject({ merged: false, ci_first_pass: false, cost_usd: 0, wall_s: 0, review_findings: { fixed: 0, rejected: 0, ignored: 0 } });
-  });
-
-  it('rejects non-integer or negative review counts instead of recording them', () => {
-    const [o] = foldRouterOutcomes('{"job":"R1","review_findings":{"fixed":1.5,"rejected":0,"ignored":0}}').outcomes;
-    expect(o!.review_findings).toBeNull();
-  });
-
-  it.each([
-    ['winning verdict PR', 1, false, false, 2],
-    ['replacement PR without findings', 2, false, false, null],
-    ['replacement PR with findings', 2, true, false, 3],
-    ['URL-less verdict with multiple claims', null, true, false, null],
-    ['contested verdict PR', 2, true, true, null],
-  ] as const)('scopes recorded review findings to the %s', (_label, verdictPr, replacementFindings, contested, fixed) => {
-    const url = (pr: number) => `https://github.com/o/r/pull/${pr}`;
-    const findings = (fixed: number) => ({ review_findings: { fixed, rejected: 0, ignored: 0 } });
-    const rows = [
-      { job: 'R1', pr_url: url(1), ...findings(1) },
-      { job: 'R1', pr_url: url(2), phase: 'PUBLISHED' },
-      { job: 'R1', phase: 'MERGED', ...(verdictPr === null ? {} : { pr_url: url(verdictPr) }) },
-      { pr_url: 'https://github.com/O/R/pull/1/', ...findings(2) },
-      ...(replacementFindings ? [{ job: 'R1', pr_url: url(2), ...findings(3) }] : []),
-      { job: 'R1', ...findings(4) },
-      ...(contested ? [{ job: 'R2', pr_url: url(2) }] : []),
-    ];
-    const { outcomes } = foldRouterOutcomes(rows.map(row => JSON.stringify(row)).join('\n'));
-    expect(outcomes.find(row => row.job_id === 'R1')?.review_findings)
-      .toEqual(fixed === null ? null : findings(fixed).review_findings);
-  });
-
-  it('keeps legacy review counts for a sole canonical PR claim', () => {
-    const [outcome] = foldRouterOutcomes([
-      '{"job":"R1","pr_url":"https://github.com/o/r/pull/1"}',
-      '{"job":"R1","phase":"MERGED","review_findings":{"fixed":1,"rejected":0,"ignored":0}}',
-    ].join('\n')).outcomes;
-    expect(outcome?.review_findings).toEqual({ fixed: 1, rejected: 0, ignored: 0 });
-  });
-
-  it.each([
-    ['MERGED', 'mergedAt'],
-    ['CLOSED', 'closedAt'],
-  ] as const)('bounds review findings by the standing %s time', (phase, stamp) => {
-    const at = '2026-11-21T02:00:00Z';
-    const prUrl = (pr: number) => `https://github.com/o/r/pull/${pr}`;
-    const review = (job: string, pr: number, fixed: number, ts?: string) => ({
-      job, pr_url: prUrl(pr), ts, review_findings: { fixed, rejected: 0, ignored: 0 },
-    });
-    const rows = [
-      { job: 'R1', pr_url: prUrl(1), phase, [stamp]: at },
-      review('R1', 1, 1, '2026-11-21T01:00:00Z'),
-      review('R1', 1, 2, at),
-      review('R1', 1, 3, '2026-11-21T03:00:00Z'),
-      review('R1', 1, 4),
-      { job: 'R2', pr_url: prUrl(2), phase, [stamp]: at },
-      review('R2', 2, 3, '2026-11-21T03:00:00Z'),
-      review('R2', 2, 4),
-      review('R3', 3, 2, at),
-      review('R3', 3, 3, '2026-11-21T03:00:00Z'),
-    ];
-    const { outcomes } = foldRouterOutcomes(rows.map(row => JSON.stringify(row)).join('\n'));
-    expect(outcomes).toMatchObject([
-      { job_id: 'R1', review_findings: { fixed: 2, rejected: 0, ignored: 0 } },
-      { job_id: 'R2', review_findings: null },
-      { job_id: 'R3', review_findings: { fixed: 3, rejected: 0, ignored: 0 } },
-    ]);
+    expect(o).toMatchObject({ merged: false, ci_first_pass: false, cost_usd: 0, wall_s: 0 });
   });
 
   it('withholds PR evidence from contradictory URL aliases and counts both claims', () => {
@@ -786,26 +721,6 @@ describe('router outcome ledger (612S preservation)', () => {
     const result = foldRouterOutcomes(rows.map(row => JSON.stringify(row)).join('\n'));
     expect(result.unattached_rows).toBe(1);
     expect(result.outcomes).toMatchObject([{ job_id: 'R1', ci_first_pass: true }]);
-  });
-
-  it.each([
-    ['older and undated receipts', [[2, 2], [1, 1], [null, 3]], 2],
-    ['identical receipts', [[2, 2], [2, 2]], 2],
-    ['conflicts followed by a replay', [[2, 2], [2, 3], [2, 2]], null],
-    ['a newer receipt after a conflict', [[2, 2], [2, 3], [3, 4]], 4],
-    ['only undated receipts', [[null, 1], [null, 2]], 2],
-  ] as const)('orders standing-PR review counts with %s', (_label, receipts, expected) => {
-    const pr_url = 'https://github.com/o/r/pull/1';
-    const rows = receipts.map(([day, fixed]) => ({
-      job: 'R1',
-      pr_url,
-      ...(day === null ? {} : { ts: `2026-11-0${day}T00:00:00Z` }),
-      review_findings: { fixed, rejected: 0, ignored: 0 },
-    }));
-    const [outcome] = foldRouterOutcomes(rows.map(row => JSON.stringify(row)).join('\n')).outcomes;
-    expect(outcome?.review_findings).toEqual(
-      expected === null ? null : { fixed: expected, rejected: 0, ignored: 0 },
-    );
   });
 
   it('folds finish-row productivity verdicts, newest explicit value wins', () => {

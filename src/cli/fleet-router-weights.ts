@@ -53,10 +53,6 @@ function parseArgs(args: string[]): { runsDir?: string; json: boolean } | null {
 function evidenceSuffix(e: RouterWeightEvidence): string {
   const parts: string[] = [];
   if (e.ci_first_pass_rate !== null) parts.push(`ci_first_pass=${e.ci_first_pass_rate}(${e.ci_first_pass_known})`);
-  if (e.review_findings !== null) {
-    const f = e.review_findings;
-    parts.push(`review_findings=${f.fixed + f.rejected + f.ignored}(${e.review_findings_known})`);
-  }
   if (e.cross_review !== null) {
     const c = e.cross_review;
     parts.push(`cross_review=${c.approve + c.reject + c.failed + c.skipped}(${e.cross_review_known})` +

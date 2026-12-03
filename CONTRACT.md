@@ -1234,10 +1234,9 @@ unknown, never 0), `sampled` the bounded sample size (item bodies are
 untrusted PR text and never journaled), and conflicting observations at
 the newest time withhold the evidence. Observation rows never create
 outcomes. The join is advisory producer-side load context — how much
-automated review the PR's head attracted, distinct from `review_findings`
-(what became of the findings) and `cross_review` (the independent
-verdict) — and it never feeds routing, ranking, admission or weight
-math. The read degrades independently:
+automated review the PR's head attracted, distinct from `cross_review`
+(the independent verdict) — and it never feeds routing, ranking,
+admission or weight math. The read degrades independently:
 `RouterOutcomeRead.review_signal_state` reports its health and
 `review_signal_truncated` marks a cut tail; anything but `read` leaves
 every `review_load` null — unknown, never a guessed review load, and an
