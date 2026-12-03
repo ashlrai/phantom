@@ -3854,6 +3854,27 @@
  *     bounds, and items emit only for the fleet's own repository
  *     since the journal describes this install's dispatch machinery
  *     and carries no repo column;
+ *   - the self-supply feeder's supply-gap verdicts: the
+ *     'SELF_SUPPLY <lane> free=<n> added=<m>' rows
+ *     contrib/mac/self-supply.py's --apply path appends to the
+ *     runs-root dispatch-events.log for every unheld lane it
+ *     observed free capacity on — free is target - running - queued,
+ *     added is the READY lines that actually landed after the feed
+ *     calls, the duplicate drop and the ready.lock re-dedup
+ *     (selfSupplyBacklogItems below). Until now the family had no
+ *     reader: the unfed feed folds the market's own unfed_capacity
+ *     rows, the gap-proposal feed folds the TypeScript autofill's
+ *     gap-proposed.jsonl, and supply-doctor reads landed-job
+ *     outcomes — none reads the python feeder's per-run gap
+ *     verdicts, so a feeder that kept seeing idle lanes it could
+ *     not fill never became work. A lane's cell emits only when its
+ *     total gap observations reach the row bar as a large enough
+ *     share of that lane's supply runs across distinct UTC days,
+ *     bodies outside the pinned grammar emit the unrecognized drift
+ *     cell, truncated tails are stated as lower bounds, and items
+ *     emit only for the fleet's own repository since the journal
+ *     describes this install's supply machinery and carries no repo
+ *     column;
  *
  * Items land in the operator backlog (`appendUserBacklogItems`), which dedupes
  * by id and title: running discovery again adds only what is new and
@@ -4172,6 +4193,7 @@ import { parkedDepBacklogItems } from './parked-dep-backlog.js';
 import { readySkipBacklogItems } from './ready-skip-backlog.js';
 import { devinStopBacklogItems } from './devin-stop-backlog.js';
 import { codexLocalHealthBacklogItems } from './codex-local-health-backlog.js';
+import { selfSupplyBacklogItems } from './self-supply-backlog.js';
 
 export interface DiscoverDeps {
   gh?: AutomationGh;
@@ -9157,6 +9179,26 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // fleet's own repository inherits the items since the journal
   // describes this install's dispatch machinery.
   await feed('codexLocalHealthBacklogItems', () => codexLocalHealthBacklogItems({ repo }));
+  // Self-supply feeder supply-gap verdicts: the runs-root
+  // dispatch-events.log's 'SELF_SUPPLY <lane> free=<n> added=<m>'
+  // rows — the per-run record contrib/mac/self-supply.py's --apply
+  // path logs for every unheld lane it observed free capacity on
+  // (free = target - running - queued; added = READY lines that
+  // actually landed after the feed calls, the duplicate drop and
+  // the ready.lock re-dedup). Until now the family had no reader:
+  // the unfed feed folds the market's own unfed_capacity rows, the
+  // gap-proposal feed folds the TypeScript autofill's
+  // gap-proposed.jsonl, and supply-doctor reads landed-job outcomes
+  // — none reads the python feeder's per-run gap verdicts, so a
+  // feeder that kept seeing idle lanes it could not fill never
+  // became work. A lane's cell emits only when its total gap
+  // observations (unfilled plus underfilled) reach the row bar as
+  // a large enough share of that lane's supply runs across
+  // distinct UTC days, bodies outside the pinned grammar emit the
+  // unrecognized drift cell, truncated tails are stated as lower
+  // bounds, and only the fleet's own repository inherits the items
+  // since the journal describes this install's supply machinery.
+  await feed('selfSupplyBacklogItems', () => selfSupplyBacklogItems({ repo }));
   return { items, errors };
 }
 
