@@ -49,9 +49,12 @@ Post `EVIDENCE.md` on [The Dev Shack](https://discord.gg/jBQrSU6XeD) Discord. Te
 even if you finished. Failed runs help us as much as wins. If you found a bug in the sample or these steps,
 [open a GitHub issue](https://github.com/ashlrai/phantom/issues/new).
 
-This clone holds only the sample folder. To contribute to Phantom itself, clone the repository normally —
-the [quickstart](../../docs/QUICKSTART.md) has the full setup. To run the same task through Phantom to
-coordinate or review it in one place, see the quickstart too.
+This clone holds only the sample folder. To contribute code to Phantom itself, clone the repository
+normally and follow [Contribute with an agent](../../docs/CONTRIBUTE-WITH-AN-AGENT.md) — fork, one
+focused branch, pull request through Merge Gate. `phm fleet supply --contributor` lists the open
+starter issues you can pick up, read-only, and marks work an open pull request already claims.
+To run the same task through Phantom to coordinate or review it in one place, the
+[quickstart](../../docs/QUICKSTART.md) has the full setup.
 
 ## Notes for maintainers
 
