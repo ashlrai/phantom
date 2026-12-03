@@ -2787,7 +2787,7 @@ coordinates scope only — holding one never permits a merge, a push, or
 spending, and the claimed body is still untrusted data, never executed.
 
 **Status.** `phm agents bus status [--json]` is a read-only probe of the
-twenty-one dependencies every verb above touches plus the outbound send
+twenty-two dependencies every verb above touches plus the outbound send
 gate every write verb passes through: the message store (retained/live/expired
 counts against its caps through the same tolerant inspection every sibling
 bus read runs — one damaged retained row is skipped and counted in
@@ -2936,7 +2936,21 @@ unsafe or otherwise unreadable ledger (`source` plus `messages`/`proposals`/`ret
 counts of the live pending surface — posted coordination mail, advisory
 assignment proposals and unpublished RESULT intents still inside their
 TTLs; 0 on a verified-missing ledger, null when unreadable, never agent
-labels, repos, task text, bodies or record ids), the org plane's
+labels, repos, task text, bodies or record ids), the fleet forum store
+(`<forumRoot>/forum.json` — `ASHLR_FORUM_ROOT` absolute override or
+`<ASHLR_HOME>/forum`, or the probe's `forum.root`, never relocated by
+`root` because the consumers resolve the same locator) that `work mine`'s
+forum section, `phm forum read|commitments` and the unified inbox forum
+source read through the same `readState`/`pendingForumPosts` pair — the
+probe's synchronous `readStateSync`/`pendingForumPosts` applies the same
+shell validation and the same ENOENT-missing rule, so a corrupt board is
+named here instead of leaving status green while those reads report
+unavailable (`source` plus stored `posts` and the `pendingForumPosts`
+owed-outcome `pending` count — open/overdue commitments plus open
+proposals — with `skipped` the pending-capable rows the cut could not
+classify, the same degraded-coverage flag the digest and inbox carry; 0
+counts on a verified-missing store, null when unreadable, never post ids,
+bodies, owners, deadlines or channel content), the org plane's
 membership outbox (`<runsRoot>/org/agents.json`, the `org.agents.v1`
 store `phm fleet org-sync`/`org-board` read under the same runs root —
 `options.runsRoot`, `ASHLR_RUNS_DIR` or `~/.ashlr-runs`, never the bus

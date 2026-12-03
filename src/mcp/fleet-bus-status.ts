@@ -24,7 +24,11 @@
  * inbox coordination source), the org plane's membership outbox
  * (`orgOutbox` — the `org.membership` events `phm fleet org-sync --apply`
  * has not yet posted to the bus, the same `busDelivered:false` set the
- * unified inbox org-outbox source itemizes), and the
+ * unified inbox org-outbox source itemizes), the fleet forum store
+ * (`forum` — the `forum.json` `work mine`'s forum section, `phm forum
+ * read|commitments` and the unified inbox forum source read, `source`
+ * plus stored `posts` and the `pendingForumPosts` owed-outcome count with
+ * its `skipped` degraded-coverage flag), and the
  * outbound send gate (`sendGate.state`
  * open/blocked/unknown with the kill-switch and comms-pause verdicts
  * kept separate) an agent can check before assuming a write would land.

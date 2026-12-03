@@ -6261,7 +6261,7 @@ row per entry. With `--json`, `framed` accompanies the full
 log. The flag is available only on inbox reads.
 
 `src/core/agents/bus-status.ts`: `readUnifiedBusStatus(options?)` composes one
-read-only probe over the twenty-one dependencies the unified verbs touch — the
+read-only probe over the twenty-two dependencies the unified verbs touch — the
 message store (the tolerant `inspectBusInbox` read every sibling probe
 shares — one damaged retained row is skipped and counted in `skipped`
 rather than failing the whole section `unavailable` while `deadLetters`,
@@ -6387,7 +6387,19 @@ path; `source` plus `messages`/`proposals`/`returns` counts of the live
 pending surface — posted coordination mail, advisory assignment proposals
 and unpublished RESULT intents still inside their TTLs; 0 on a
 verified-missing ledger, null when unreadable, never agent labels, repos,
-task text, bodies or record ids), the org plane's membership outbox
+task text, bodies or record ids), the fleet forum store (`readStateSync` —
+the synchronous twin of the `readState` every forum consumer applies, same
+shell validation and same ENOENT-missing rule — over `<forumRoot>/forum.json`
+at `forumRoot()`'s own locator, `ASHLR_FORUM_ROOT` absolute override or
+`<ASHLR_HOME>/forum`, or the probe's `forum.root` override, never relocated
+by the bus `root` override because `work mine`'s forum section, `phm forum
+read|commitments` and the unified inbox forum source resolve the same
+path; `source` plus stored `posts` and the `pendingForumPosts` owed-outcome
+`pending` count — open/overdue commitments plus open proposals — with
+`skipped` the pending-capable rows the cut could not classify, the same
+degraded-coverage flag those surfaces carry; 0 counts on a verified-missing
+store, null when unreadable, never post ids, bodies, owners, deadlines or
+channel content), the org plane's membership outbox
 (`previewOrgOutbox` over `<runsRoot>/org/agents.json` — the `org.agents.v1`
 store `phm fleet org-sync`/`org-board` read under the same runs root
 `options.runsRoot` selects, else `ASHLR_RUNS_DIR` or `~/.ashlr-runs`, never
