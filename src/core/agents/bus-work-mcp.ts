@@ -22,7 +22,10 @@
  * or owed by the agent — live messages, assignment proposals and
  * unpublished RESULT intents through the same
  * `readFleetCoordinationPending` read `phm fleet coordination inbox`
- * serves — its registry channels and its bot-seat handoff records. Every
+ * serves — its registry channels, the outbound send-gate verdict every
+ * bus write verb passes through (`probeLocalWriteGate`, the same read
+ * `agents bus status`'s `sendGate` section serves) and its bot-seat
+ * handoff records. Every
  * section
  * reports its own read state, so one unreadable store degrades only its
  * own section and unknown stays unknown — never an empty list passed

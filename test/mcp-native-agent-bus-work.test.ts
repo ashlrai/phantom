@@ -139,6 +139,10 @@ describe('ashlr_agent_bus_work digest', () => {
     // The async sections ride along: seats present by default, forum always.
     expect(digest['seats']).toBeDefined();
     expect(digest['forum']).toBeDefined();
+    // The send-gate verdict rides the sync base read like every other
+    // unfiltered section — the same probeLocalWriteGate agents bus
+    // status's sendGate section serves.
+    expect(digest['sendGate']).toMatchObject({ state: 'open' });
   });
 
   it('resolves agent: refs and applies the shared filters with honest echoes', async () => {

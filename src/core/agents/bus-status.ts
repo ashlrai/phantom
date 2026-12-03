@@ -62,8 +62,7 @@ import { buildPeerInboxAdmission, peerInboxAdmittedCallsigns, peerInboxLiveCalls
 import { inspectPeerBindings, readPeerBindings } from '../agentnet/slack-identities.js';
 import { listSessionHandoffs } from './session-handoff.js';
 import { handoffPressure } from './session-handoff-schema.js';
-import { probePauseState } from '../comms/pause.js';
-import { readKillSwitch } from '../sandbox/policy.js';
+import { probeLocalWriteGate, type LocalWriteGateProbe } from './send-gate.js';
 import { realHome } from '../real-home.js';
 import { orgRunsRoot } from '../org/agent-plane-reader.js';
 import { previewOrgOutbox } from '../org/agent-plane-outbox.js';
@@ -532,25 +531,9 @@ export interface UnifiedBusStatus {
    * so unknown is never open. Each gate keeps its own inspection verdict
    * rather than collapsing into the other's: an uninspectable KILL
    * sentinel is not a pause, and an unreadable pause.json is not an
-   * armed kill switch. */
-  sendGate: {
-    state: 'open' | 'blocked' | 'unknown';
-    /** Kill-switch sentinel (`readKillSwitch`, the same read
-     * `killSwitchOn` projects onto its boolean): 'active' the sentinel is
-     * present, 'inactive' proven absent, 'unknown' uninspectable or
-     * unsafe — the send gate treats anything but 'inactive' as on.
-     * `reason` is the read's own verdict ('present', 'missing',
-     * 'uninspectable', 'unsafe'). */
-    kill: { state: 'active' | 'inactive' | 'unknown'; reason: string };
-    /** Comms soft-pause flag (`probePauseState`, the same inspection
-     * `isPaused` fails closed on): 'paused' a valid flag is set,
-     * 'clear' the file was inspected and holds no pause, 'unknown' the
-     * file could not be inspected — the send gate treats it as paused.
-     * `since` is the recorded pause start (epoch ms) when the flag
-     * carried one; `reason` is the fail-closed cause when unknown —
-     * fixed phrases only, never a path or file contents. */
-    pause: { state: 'paused' | 'clear' | 'unknown'; since: number | null; reason: string | null };
-  };
+   * armed kill switch. The `LocalWriteGateProbe` `probeLocalWriteGate`
+   * composes — the same read `work mine`'s sendGate section serves. */
+  sendGate: LocalWriteGateProbe;
 }
 
 /** The board probe: shared task board state plus the fleet queue claim index
@@ -1051,36 +1034,12 @@ export function readUnifiedBusStatus(options: UnifiedBusStatusOptions = {}): Uni
     channels = { source: 'unavailable', adapters: null };
   }
 
-  // The send gate every bus write passes through. Both readers are total
-  // by contract, but each keeps its own try so one throwing probe cannot
-  // hide the other's verdict — and an uninspectable source reports
-  // unknown, matching the fail-closed rule the send path itself applies
-  // (killSwitchOn treats anything but 'inactive' as on, isPaused treats
-  // anything but a clean read as paused).
-  let kill: UnifiedBusStatus['sendGate']['kill'];
-  try {
-    const read = readKillSwitch();
-    kill = { state: read.state, reason: read.reason };
-  } catch {
-    kill = { state: 'unknown', reason: 'uninspectable' };
-  }
-  let pause: UnifiedBusStatus['sendGate']['pause'];
-  try {
-    pause = probePauseState();
-  } catch {
-    pause = { state: 'unknown', since: null, reason: 'could not be checked' };
-  }
-  // 'blocked' needs a positive verdict — kill 'active' or pause 'paused';
-  // an 'unknown' sub-state alone leaves the top level 'unknown' because
-  // the send path refuses without the probe being able to say which gate
-  // or why it is really engaged.
-  const killBlocks = kill.state !== 'inactive';
-  const pauseBlocks = pause.state !== 'clear';
-  const sendGate: UnifiedBusStatus['sendGate'] = {
-    state: !killBlocks && !pauseBlocks ? 'open'
-      : kill.state === 'active' || pause.state === 'paused' ? 'blocked' : 'unknown',
-    kill, pause,
-  };
+  // The send gate every bus write passes through — the shared
+  // `probeLocalWriteGate` read `work mine`'s sendGate section serves too,
+  // so the two surfaces can never disagree on the verdict. It is total by
+  // contract (each gate read keeps its own try inside), matching the
+  // fail-closed rule the send path itself applies.
+  const sendGate = probeLocalWriteGate();
 
   return { asOf, store, registry, wakes, hoplog, coordination, workClaims, claimDrift, feed, mailbox, ownerChat, board, seats, peerDispatch, peerLedger, peerBindings, peerDispatchPolicy, peerInbox, deadLetters, sessionHandoffs, fleetCoordination, orgOutbox, channels, sendGate };
 }

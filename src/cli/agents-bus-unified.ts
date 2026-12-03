@@ -557,6 +557,10 @@ advisory fleet coordination ledger's pending surface addressed to or
 owed by the agent (live messages, assignment proposals and unpublished
 RESULT intents — the same readFleetCoordinationPending read phm fleet
 coordination inbox and the unified inbox's coordination source serve) —
+the outbound send-gate verdict every bus write verb passes through (the
+same probeLocalWriteGate read agents bus status's sendGate section
+serves — open, blocked or unknown, each gate keeping its own inspection
+verdict, never collapsed to a boolean) —
 plus
 the bot-seat handoff work the agent's seats
 still hold — the same planSeatHandoffs read phm bots handoffs serves,
@@ -630,8 +634,9 @@ ledger message bodies, proposal repo and task text and return receipt
 bodies, and work-board items match the classifier's state, channel,
 missing-evidence and blocked-dependency text — while ids, claim keys as
 keys, statuses and routing
-labels keep their own filters and channels, registry context rather
-than pending work, stays unfiltered; a row whose text cannot be proven
+labels keep their own filters and channels and sendGate, registry and
+gate context rather
+than pending work, stay unfiltered; a row whose text cannot be proven
 never matches and every count stays the filtered total. --since on work
 mine keeps only pending items whose recorded time reaches the cutoff —
 15m, 2h, 1d, epoch ms or an ISO time, the same grammar inbox --since
@@ -649,7 +654,8 @@ recorded receivedAt, forum posts match their createdAt, and seats
 stay unfiltered — a pending handoff record's createdAt stamps the plan
 read instant, not the held work's age, so no per-record recency exists
 to filter on; a pending item older than the
-cutoff is still pending but is not new, channels and seats stay
+cutoff is still pending but is not new, channels, sendGate and seats
+stay
 unfiltered, and
 every count stays the filtered total. --before on work mine keeps only
 pending items whose recorded time is strictly before its own cutoff —
@@ -669,7 +675,8 @@ work-board requests bounding receivedAt on the same window, forum posts
 bounding their createdAt the same way;
 an item
 stamped exactly at the cutoff never
-matches, channels and seats stay unfiltered, and every count stays the
+matches, channels, sendGate and seats stay unfiltered, and every count
+stays the
 filtered total. --priority on work mine keeps only
 pending items stamped with that exact P0..P3 band — the same match inbox
 --priority and every other bus read applies, so "what urgent work is
@@ -683,7 +690,7 @@ envelope reports that band — a claim naming no provable band never lists;
 work-board requests keep those whose envelope reports that band — the
 same envelope.priority equality the board read's own --priority applies
 inside its bounded scan — while feed jobs, announced jobs, the thread
-sections, board rows, channels,
+sections, board rows, channels, sendGate,
 sessions, coordination, seats and forum carry no per-item band and stay
 unfiltered, and every count stays
 the filtered total. --channel on work mine keeps only pending items
@@ -700,7 +707,7 @@ whose latest
 message is addressed to the room, wakes and inbox pass the name to
 their own reads' channel filters, and work-board requests keep those
 whose to carries the prefix — a board item naming no provable to never
-lists; board, channels, sessions,
+lists; board, channels, sendGate, sessions,
 coordination, seats and forum
 carry no
 per-item room and stay unfiltered, and every count stays the filtered
@@ -721,8 +728,10 @@ group-topic filter, so the digest forwards topic to both — wakes
 counting the topic-matched hints inside the bounded queue-tail match
 (matched exact on a complete tail read, a proven lower bound under
 truncated) while inbox's matched:true read reports the true
-topic-filtered total across the retained store; board, channels, sessions,
-coordination, seats and forum carry no per-item topic and stay unfiltered,
+topic-filtered total across the retained store; board, channels,
+sendGate, sessions,
+coordination, seats and forum carry no per-item topic and stay
+unfiltered,
 and
 every count stays the filtered total. --from on work mine keeps only pending items provably sent by the
 named agent — the same sender rule every bus read's --from applies, so
@@ -744,7 +753,8 @@ proposals carrying no sender never matching — the same exact-label rule
 phm fleet coordination inbox --from applies, never resolved through the
 bus registry — work-board requests keep those whose from label the
 identity-label matcher accepts, a board item naming no provable from
-never listing under either sender filter — and sessions, seats, forum
+never listing under either sender filter — and sessions, sendGate, seats,
+forum
 and
 channels carry no per-record
 sender and stay
@@ -775,7 +785,8 @@ pass
 the value to their own reads' id filters (inbox and wakes the item
 envelope, conversations the thread envelope a member message belongs to),
 work-board requests keep the item whose envelope id equals it, and board,
-channels, sessions, coordination, seats and forum carry no per-item
+channels, sendGate, sessions, coordination, seats and forum carry no
+per-item
 envelope
 citation the
 digest can prove and stay unfiltered; an id nothing on the bus carries is
@@ -793,7 +804,7 @@ filters; deadLetters report honestly empty — a transport envelope's
 protocol-v1 bus body declares no inReplyTo field — feed jobs, announced
 jobs, board rows, work-board items — every listed envelope is a request,
 which by the board's own request rule cites no in-reply-to — channels,
-sessions,
+sendGate, sessions,
 coordination, seats and
 forum carry
 no retained body citation in their projections and stay unfiltered, and
@@ -815,7 +826,8 @@ jobs a status receipt has moved, work.result keeps jobs a result receipt
 cites, and any other kind is an honest empty match — work-board requests
 keep those whose body reports that kind, the same busBodyKind own-field
 match the board read's own --body-kind applies inside its bounded scan —
-while board, channels, sessions, coordination, seats and forum carry no
+while board, channels, sendGate, sessions, coordination, seats and forum
+carry no
 per-item retained body and stay
 whole; a kind
 nothing on the bus carries is an honest empty match and every count stays
@@ -839,7 +851,8 @@ work-board requests keep those whose body is a work.result reporting it,
 the same busBodyResultOutcome own-field match the board read's own
 --result applies inside its bounded scan (the item's own result field
 stays the classifier's verified-proof or blocked-dependency evidence,
-never a wire outcome citation) — while board, channels, sessions,
+never a wire outcome citation) — while board, channels, sendGate,
+sessions,
 coordination, seats and
 forum carry no
 per-item result evidence the digest can prove and stay unfiltered; an
@@ -860,7 +873,8 @@ bucket equals the label, the same whole-thread member match agents
 conversations --thread applies — deadLetters report honestly empty, a
 transport envelope's protocol-v1 bus body declaring no thread label —
 while jobs, announced, board, channels, work-board items — the board
-projection exposes no thread label — sessions, coordination, seats and
+projection exposes no thread label — sendGate, sessions, coordination,
+seats and
 forum carry no per-item thread label the digest can prove and stay
 unfiltered; a label nothing on the bus carries is an honest empty match
 and every count stays the filtered total. --with on work mine keeps only
@@ -880,7 +894,8 @@ sender matching the peer (every listed delivery's recipient is already
 an agent label) while the section's tasks and thread rollups record no
 endpoints and drop like they do under --from, and coordination pairs
 recorded ledger labels verbatim — messages and return intents either
-direction, proposals honestly empty — while sessions, channels, forum
+direction, proposals honestly empty — while sessions, channels, sendGate,
+forum
 and
 seats carry no exchange endpoint pair and stay unfiltered; a peer
 nothing on the bus carries is an honest empty match and every count

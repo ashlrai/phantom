@@ -30,7 +30,11 @@
  * fleet coordination ledger's (`fleet.coordination.v1`) pending surface
  * addressed to or owed by the agent (`readFleetCoordinationPending`, the
  * read `phm fleet coordination inbox` and the unified inbox's
- * coordination source serve) and — on the
+ * coordination source serve), the outbound send-gate verdict every bus
+ * write verb passes through (`probeLocalWriteGate` — the same read
+ * `agents bus status`'s `sendGate` section serves, so the digest and the
+ * health probe never disagree on whether writes are being refused) and —
+ * on the
  * async `readBusWorkMineWithSeats` read — the bot-seat handoff work
  * (`planSeatHandoffs`, the read `phm bots handoffs` and the unified inbox's
  * seats source serve) the agent's seats still hold.
@@ -85,6 +89,7 @@ import { readFleetCoordinationPending, type FleetAssignment, type FleetCoordinat
 import { listWorkBoard, WORK_BOARD_MAX_LIMIT, type WorkBoardItem, type WorkBoardResult } from '../comms/work-board.js';
 import type { WorkItemState } from '../comms/work-item-state.js';
 import type { SeatOptions, SeatState } from '../bots/seats.js';
+import { probeLocalWriteGate, type LocalWriteGateProbe } from './send-gate.js';
 
 /** Overrides for the shared task board (`phm bus board pending`) the board
  * section reads; production derives the same paths the board CLI uses. */
@@ -179,8 +184,9 @@ export interface BusWorkMineOptions {
    * report
    * facts) and never over ids,
    * claim keys as keys, statuses or routing labels, which keep their own
-   * filters. `channels` is registry context, not pending work, and stays
-   * unfiltered like it does under `job`. `coordination` matches the
+   * filters. `channels` is registry context and `sendGate` the outbound
+   * gate verdict — neither is pending work — and both stay unfiltered
+   * like `channels` does under `job`. `coordination` matches the
    * ledger's scrubbed message bodies, proposal repo+task text and return
    * receipt bodies — never record ids or agent labels, which keep their
    * own fields. Every section's count stays the
@@ -203,8 +209,9 @@ export interface BusWorkMineOptions {
    * posts on their `createdAt`. An item
    * whose store keeps no timestamp — a claim with `started:null`, a board
    * task — never matches, the same "unknown stays out" rule the unified
-   * inbox's `--since` applies; `channels` is registry context and stays
-   * unfiltered like it does under `job`/`contains`, and `seats` stays
+   * inbox's `--since` applies; `channels` is registry context and
+   * `sendGate` the outbound gate verdict — both stay unfiltered like
+   * `channels` does under `job`/`contains` — and `seats` stays
    * unfiltered because a pending handoff record's `createdAt` stamps the
    * plan read instant, not the held work's age — no per-record recency
    * exists to filter on. Every section's count
@@ -233,7 +240,8 @@ export interface BusWorkMineOptions {
    * `readAgentWakes`' `filter.before` on the hint's queue time, each the
    * same exclusive `receivedAt < before`/`at < before` match every other
    * bus read's `--before` applies — so the cutoff reaches them like every
-   * other section; `channels` and `seats` stay unfiltered like they do
+   * other section; `channels`, `sendGate` and `seats` stay unfiltered
+   * like they do
    * under `since`, `coordination` bounds each ledger record's `at` stamp
    * on the same `[since, before)` window, and every section's count stays
    * the filtered total, never the unfiltered one. */
@@ -250,7 +258,7 @@ export interface BusWorkMineOptions {
    * unreadable-message lease) names no provable band and never lists, the
    * same "unknown stays out" rule the job filter applies. `jobs`,
    * `announced`, the three thread sections, `board`, `channels`,
-   * `sessions`, `seats`, `forum` and `coordination`
+   * `sendGate`, `sessions`, `seats`, `forum` and `coordination`
    * carry no per-item band in their projections and stay unfiltered, like
    * `channels` does under every filter, while `workBoard` keeps requests
    * whose envelope reports that band — the same `envelope.priority`
@@ -277,7 +285,8 @@ export interface BusWorkMineOptions {
    * `wakes` and `inbox` pass the
    * name to their own reads' channel filters (the wakes read's raw `to`
    * prefix and the inbox read's member-channel rule), and `board`,
-   * `channels`, `sessions`, `seats`, `forum` and `coordination` carry no per-item
+   * `channels`, `sendGate`, `sessions`, `seats`, `forum` and
+   * `coordination` carry no per-item
    * room in their
    * projections and
    * stay unfiltered, like they do under `priority`. The value takes the
@@ -305,7 +314,8 @@ export interface BusWorkMineOptions {
    * blocked ones — is addressed to the topic, and `workBoard` keeps
    * requests whose `to` parses to it — a board item naming no provable
    * `to` never lists, the same "unknown stays out" rule `channel`
-   * applies. `board`, `channels`, `sessions`, `seats`, `forum` and
+   * applies. `board`, `channels`, `sendGate`, `sessions`, `seats`,
+   * `forum` and
    * `coordination` carry no per-item topic in their projections and stay
    * unfiltered, like they do under `channel`. `wakes` and `inbox`
    * delegate to reads that carry the same group-topic filter, so the
@@ -350,8 +360,7 @@ export interface BusWorkMineOptions {
    * fields and return `agent` labels, proposals carrying no sender never
    * matching — the same exact-label rule `phm fleet coordination inbox
    * --from` applies, never resolved through the bus registry. `seats`
-   * handoff records, `forum` posts, `sessions`
-   * checkpoints and `channels`
+   * handoff records, `forum` posts, `sessions`, `channels` and `sendGate`
    * carry no per-record sender in their projections and stay unfiltered,
    * like they do under `priority`/`channel`. The value takes the same
    * printable-label bound every bus `--from` read validates; an
@@ -388,7 +397,7 @@ export interface BusWorkMineOptions {
    * recorded sender label equals the excluded value — message `from`
    * fields and return `agent` labels, proposals carrying no sender stay
    * listed — the same exact-label twin of its `from` rule.
-   * `seats`, `forum`, `sessions` and `channels` stay
+   * `sendGate`, `seats`, `forum`, `sessions` and `channels` stay
    * unfiltered like
    * they do under `from`. The value composes with `from` under the same
    * include-then-exclude order every bus read applies — a sender both
@@ -419,7 +428,7 @@ export interface BusWorkMineOptions {
    * projection's own filter grammar (job, contains, since, before,
    * sender) takes no envelope citation, so the section stays unfiltered,
    * the same rule `priority`/`channel` apply to it. `channels`,
-   * `sessions`, `seats`, `forum` and
+   * `sendGate`, `sessions`, `seats`, `forum` and
    * `coordination` carry no per-item
    * envelope and stay unfiltered, like they do under `priority`. The
    * value takes the same printable-label bound every bus `--id` read
@@ -445,7 +454,7 @@ export interface BusWorkMineOptions {
    * whose protocol-v1 bus body carries no `inReplyTo` field, and every
    * board item is a request envelope that by definition cites no
    * in-reply-to — while feed jobs, announced jobs, `board` rows,
-   * `channels`, `sessions`, `seats`, `forum` and `coordination` carry no retained
+   * `channels`, `sendGate`, `sessions`, `seats`, `forum` and `coordination` carry no retained
    * body citation in
    * their
    * projections — feed jobs are projections of `work.post`/`work.status`/
@@ -488,7 +497,7 @@ export interface BusWorkMineOptions {
    * empty match — `workBoard` keeps requests whose body the
    * `busBodyKind` rule accepts — the same own-field match the board
    * read's `--body-kind` applies inside its bounded scan — and `board`,
-   * `channels`, `sessions`,
+   * `channels`, `sendGate`, `sessions`,
    * `seats`, `forum` and
    * `coordination` carry no
    * per-item
@@ -532,7 +541,7 @@ export interface BusWorkMineOptions {
    * bounded scan, decided on the request envelope's body (the item's
    * own `result` field stays the classifier's verified-proof or
    * blocked-dependency evidence, never a wire outcome citation) — while
-   * `board`, `channels`, `sessions`,
+   * `board`, `channels`, `sendGate`, `sessions`,
    * `seats`, `forum` and `coordination`
    * carry no per-item
    * result
@@ -576,7 +585,7 @@ export interface BusWorkMineOptions {
    * bodies are `{threadId, text}` records whose `threadId` is the shared
    * board's own thread namespace, never a bus thread label — forum
    * thread ids are the board's own namespace the same way — and
-   * `channels`/`workBoard`/`sessions`/`seats`/`forum`/`coordination` carry no
+   * `channels`/`workBoard`/`sendGate`/`sessions`/`seats`/`forum`/`coordination` carry no
    * per-item thread
    * either — work-board request bodies keep no thread label the board
    * projection exposes — so
@@ -630,7 +639,8 @@ export interface BusWorkMineOptions {
    * sender matching the peer, the same `agentRefAddressMatcher` rule —
    * while the section's tasks and thread rollups record no endpoints and
    * drop under the positive filter exactly like they do under `from`.
-   * `sessions` checkpoints, `channels` memberships, `forum` posts and
+   * `sessions` checkpoints, `channels` memberships, `sendGate`'s gate
+   * verdict, `forum` posts and
    * `seats` handoff
    * records carry no exchange endpoint pair the digest could prove — a
    * seat record names held work, never a peer, and a forum post's
@@ -1281,6 +1291,19 @@ export type BusWorkMineChannels =
   | { status: 'ok'; source: 'missing' | 'available'; channels: BusWorkMineChannel[] }
   | { status: 'unavailable'; reason: string };
 
+/**
+ * The outbound send-gate verdict — the same `LocalWriteGateProbe`
+ * `probeLocalWriteGate` composes for `agents bus status`'s `sendGate`
+ * section, so the digest and the health probe can never disagree on
+ * whether bus writes are being refused. `state` is 'open' (neither the
+ * kill-switch sentinel nor the comms pause flag blocks), 'blocked' (at
+ * least one provably refuses) or 'unknown' (no gate provably blocks but
+ * a source could not be inspected — the send path fails closed on both,
+ * so unknown is never open). Fleet-wide context like `channels`, not
+ * pending work: every filter leaves the section whole.
+ */
+export type BusWorkMineSendGate = LocalWriteGateProbe;
+
 /** One open session-handoff checkpoint — a job whose latest checkpoint still awaits resume or failover. */
 export interface BusWorkMineSession {
   /** Job id the journal belongs to — the `phm checkpoint handoff show|resume --job` argument. */
@@ -1559,6 +1582,10 @@ export type BusWorkMineResult =
       sessions: BusWorkMineSessions;
       coordination: BusWorkMineCoordination;
       channels: BusWorkMineChannels;
+      /** Outbound send-gate verdict — fleet-wide context like `channels`,
+       * present on every read (sync or async) since both gate probes are
+       * synchronous; every filter leaves it whole. */
+      sendGate: BusWorkMineSendGate;
       /** Seat handoff digest — present only on the async
        * `readBusWorkMineWithSeats` read the CLI serves; the synchronous
        * `readBusWorkMine` leaves it absent rather than reporting a section
@@ -2780,8 +2807,8 @@ function claimContainsMatch(claim: BusWorkMineClaim, needle: string): boolean {
  * unfiltered — a pending handoff record's `createdAt` stamps the plan
  * read instant, not the held work's age, so no per-record recency exists
  * to filter on; a since-filtered handoff still sees its
- * answer in the shared reply scan, and `channels` stays unfiltered under
- * all three filters. `options.before` applies the exclusive upper bound
+ * answer in the shared reply scan, and `channels` and `sendGate` stay
+ * unfiltered under all three filters. `options.before` applies the exclusive upper bound
  * every bus read's `--before` shares across the same sections on the same
  * per-store timestamps `since` keys on: claims match the lease's recorded
  * `started` strictly below the cutoff (a null start never matches),
@@ -2800,8 +2827,8 @@ function claimContainsMatch(claim: BusWorkMineClaim, needle: string): boolean {
  * `filter.before` on the hint's queue time — each the same exclusive
  * upper bound every other bus read's `--before` applies, so the cutoff
  * reaches them like every other section; forum bounds each post's
- * `createdAt` on the same window, and `channels` and `seats` stay
- * unfiltered under every filter as before. `since`/`before`
+ * `createdAt` on the same window, and `channels`, `sendGate` and `seats`
+ * stay unfiltered under every filter as before. `since`/`before`
  * compose into one `[since, before)` window — the lower bound inclusive,
  * the upper exclusive, an item stamped exactly at either bound excluded
  * from the excluded side — except the wakes section, whose inherited
@@ -2819,7 +2846,7 @@ function claimContainsMatch(claim: BusWorkMineClaim, needle: string): boolean {
  * message claims whose resolved leased envelope reports that band — a
  * claim naming no provable band never lists. Feed jobs, announced jobs,
  * the three thread sections, board rows, work-board items, channels,
- * sessions, seats and forum
+ * sendGate, sessions, seats and forum
  * carry no
  * per-item band and stay unfiltered. `options.channel` applies the room
  * rule every bus read's `--channel` shares across the sections whose items
@@ -2833,10 +2860,11 @@ function claimContainsMatch(claim: BusWorkMineClaim, needle: string): boolean {
  * reads' channel filters (the wakes read's raw `to` prefix, the inbox
  * read's member-channel rule), and work-board requests keep those whose
  * `to` carries the prefix — a board item naming no provable `to` never
- * lists. `board`, `channels`, `sessions`, `seats` and `forum`
+ * lists. `board`, `channels`, `sendGate`, `sessions`, `seats` and `forum`
  * carry no
- * per-item room and stay unfiltered. `channels` is registry context, not
- * pending work, and stays unfiltered under any filter. `options.topic`
+ * per-item room and stay unfiltered. `channels` is registry context and
+ * `sendGate` the outbound gate verdict — neither is pending work — and
+ * both stay unfiltered under any filter. `options.topic`
  * applies the shared group-topic rule every bus read's `--topic` shares —
  * the `groupAddressTopicOf` verdict on `group:<room>:<topic>` labels —
  * across the same address-carrying sections `channel` reaches, narrowed
@@ -2853,8 +2881,7 @@ function claimContainsMatch(claim: BusWorkMineClaim, needle: string): boolean {
  * bounded queue-tail match (`matched` exact on a complete tail read, a
  * proven lower bound under `truncated`) while `inbox` reports the true
  * topic-filtered total its store-wide matched scan counts. `board`,
- * `channels`,
- * `sessions`, `seats`, `forum` and `coordination` carry no per-item topic and
+ * `channels`, `sendGate`, `sessions`, `seats`, `forum` and `coordination` carry no per-item topic and
  * stay unfiltered. `options.thread`
  * applies the thread-label rule every bus read's `--thread` shares across
  * the sections whose items provably carry a declared conversation bucket:
@@ -2867,7 +2894,7 @@ function claimContainsMatch(claim: BusWorkMineClaim, needle: string): boolean {
  * shared `readAgentConversations` query's `thread` (a thread survives on
  * any member message whose declared bucket equals it), and
  * wakes/inbox delegate to their own reads' thread filters. `jobs`,
- * `announced`, `board`, `channels`, `workBoard`, `sessions`, `seats` and
+ * `announced`, `board`, `channels`, `workBoard`, `sendGate`, `sessions`, `seats` and
  * `forum`
  * carry no
  * per-item thread
@@ -2899,7 +2926,7 @@ function claimContainsMatch(claim: BusWorkMineClaim, needle: string): boolean {
  * the peer (every listed delivery's recipient is already an agent
  * label), and coordination pairs recorded ledger labels verbatim —
  * messages and return intents either direction, proposals honestly
- * empty. `sessions`, `channels`, `forum` and `seats` carry no exchange
+ * empty. `sessions`, `channels`, `sendGate`, `forum` and `seats` carry no exchange
  * endpoint
  * pair and stay unfiltered. Counts
  * stay filtered totals; a section that cannot prove the relation reports
@@ -3274,6 +3301,12 @@ export function readBusWorkMine(agent: string, options: BusWorkMineOptions = {})
           .filter(channel => identity !== undefined && channel.members.includes(identity.handle))
           .map(channel => ({ name: channel.name, memberCount: channel.members.length }))
           .sort((a, b) => a.name.localeCompare(b.name)) };
+  // The outbound send gate is fleet-wide context like `channels` — the
+  // kill-switch/comms-pause verdict every bus write verb passes through,
+  // read under `realHome()` exactly as the send path resolves it (never
+  // the digest's `root` override). Not pending work, so every filter
+  // leaves it whole, the same rule `channels` follows.
+  const sendGate = sendGateSection();
 
   return { status: 'ok', agent: who, asOf,
     ...(options.job === undefined ? {} : { job: options.job }),
@@ -3292,7 +3325,38 @@ export function readBusWorkMine(agent: string, options: BusWorkMineOptions = {})
     ...(options.thread === undefined ? {} : { thread: options.thread }),
     ...(options.with === undefined ? {} : { with: options.with }),
     claims, claimDrift, jobs, announced, next, handoffs, deadLetters, threads, awaiting, blocked, wakes, inbox, mailbox, board,
-    workBoard, sessions, coordination, channels };
+    workBoard, sessions, coordination, channels, sendGate };
+}
+
+/**
+ * The `sendGate` digest section: the outbound send gate verdict
+ * `localWriteGate` enforces before `dm`, `post`, `channel post`,
+ * `handoff`, `wake` and the work verbs append — the same
+ * `probeLocalWriteGate` read `agents bus status`'s `sendGate` section
+ * serves, so the digest and the health probe can never disagree on
+ * whether writes are being refused. The digest answers "what is pending
+ * for me" — this section answers the follow-up "can I act on it": an
+ * agent polling `work mine` sees its pending work beside the gate that
+ * would refuse the replies and claims answering it, instead of
+ * discovering the block only when a send fails. `state` is 'open'
+ * (neither gate blocks), 'blocked' (kill active or pause set) or
+ * 'unknown' (no gate provably blocks but a source could not be
+ * inspected — the send path fails closed on both, so unknown is never
+ * open). It resolves under `realHome()`, never the digest's `root`
+ * override — the same paths the send path consults. Fleet-wide context
+ * like `channels`, not pending work: every filter leaves the section
+ * whole. `probeLocalWriteGate` is total by contract; a throwing call
+ * still reports unknown — never open — rather than an invented clear
+ * gate.
+ */
+function sendGateSection(): BusWorkMineSendGate {
+  try {
+    return probeLocalWriteGate();
+  } catch {
+    return { state: 'unknown',
+      kill: { state: 'unknown', reason: 'uninspectable' },
+      pause: { state: 'unknown', since: null, reason: 'could not be checked' } };
+  }
 }
 
 /** The resume bound `planSessionResume` enforces — a checkpoint older than 24h refuses resume. */
@@ -4087,6 +4151,12 @@ export function formatBusWorkMine(result: BusWorkMineResult): string[] {
     const names = channels.channels.map(channel => `${channel.name}(${channel.memberCount})`).join(',');
     lines.push(`channels=${channels.channels.length} source=${channels.source}${names === '' ? '' : ` ${names}`}`);
   }
+
+  const sendGate = result.sendGate;
+  lines.push(`sendGate=${sendGate.state} kill=${sendGate.kill.state}:${sendGate.kill.reason} ` +
+    `pause=${sendGate.pause.state}` +
+    `${sendGate.pause.reason === null ? '' : `:${sendGate.pause.reason}`}` +
+    `${sendGate.pause.since === null ? '' : ` since=${sendGate.pause.since}`}`);
 
   const seats = result.seats;
   if (seats !== undefined) {
