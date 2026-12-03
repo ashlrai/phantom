@@ -102,6 +102,8 @@ export interface LocalLaneProbeDeps {
   headroom?: () => HostHeadroom | null;
   totalBytes?: () => number;
   platform?: string;
+  /** CPU architecture override for tests; the planner defaults to process.arch. */
+  arch?: string;
   /** Test seam for the endpoint check `phm node lanes` runs when the plan
    * advertises caps; defaults to a real loopback GET of the oMLX /v1/models. */
   endpoint?: OmlxEndpointDeps;
@@ -118,6 +120,7 @@ export function localLanePlan(deps: LocalLaneProbeDeps = {}): LocalLaneProbe {
     // install gets its real path, not the default ~/.ashlr spelling.
     configPath: deps.configPath ?? ashlrHomePath('local-lanes.json'),
     platform: deps.platform,
+    arch: deps.arch,
   });
   return { config, configError: error, plan };
 }

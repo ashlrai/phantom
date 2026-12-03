@@ -17,7 +17,7 @@ const GiB = 1024 ** 3;
 const head = (freePercent: number, swapGb = 0, pressureLevel: 1 | 2 | 4 = 1) => ({ freePercent, swapGb, pressureLevel });
 const open = (over: Partial<OmlxLaneConfig> = {}): OmlxLaneConfig => ({ enabled: true, ...over });
 const plan = (totalGiB: number, freePercent: number, swapGb = 0, config = open(), pressureLevel: 1 | 2 | 4 = 1) =>
-  planOmlxLocalLanes({ totalBytes: totalGiB * GiB, headroom: head(freePercent, swapGb, pressureLevel), config, platform: 'darwin' });
+  planOmlxLocalLanes({ totalBytes: totalGiB * GiB, headroom: head(freePercent, swapGb, pressureLevel), config, platform: 'darwin', arch: 'arm64' });
 
 describe('recorded candidate catalog', () => {
   it('benchmarks/omlx-model-candidates.json is byte-identical to the compiled catalog', () => {
@@ -128,16 +128,26 @@ describe('swap and pressure backoff', () => {
 
   it('backs off on warning-level pressure and on missing telemetry', () => {
     expect(plan(16, 60, 0, open(), 2).backoff).toBe('memory-pressure');
-    const p = planOmlxLocalLanes({ totalBytes: 16 * GiB, headroom: null, config: open(), platform: 'darwin' });
+    const p = planOmlxLocalLanes({ totalBytes: 16 * GiB, headroom: null, config: open(), platform: 'darwin', arch: 'arm64' });
     expect(p.backoff).toBe('telemetry-unavailable');
     expect(p.caps).toEqual([]);
   });
 
-  it('stays closed when disabled, unconfigured or off macOS', () => {
+  it('stays closed when disabled, unconfigured or off Apple Silicon macOS', () => {
     expect(plan(16, 60, 0, { enabled: false }).backoff).toBe('disabled');
-    expect(planOmlxLocalLanes({ totalBytes: 16 * GiB, headroom: head(60), config: null, platform: 'darwin' }).backoff).toBe('disabled');
+    expect(planOmlxLocalLanes({ totalBytes: 16 * GiB, headroom: head(60), config: null, platform: 'darwin', arch: 'arm64' }).backoff).toBe('disabled');
     expect(planOmlxLocalLanes({ totalBytes: 16 * GiB, headroom: head(60), config: open(), platform: 'linux' }).backoff).toBe('unsupported-platform');
     expect(planOmlxLocalLanes({ totalBytes: 16 * GiB, headroom: head(60), config: open(), platform: 'linux' }).caps).toEqual([]);
+    // darwin on x64 is an Intel Mac: MLX cannot run there, so an enabled
+    // config still backs off exactly like a non-Mac platform — never
+    // advertising omlx caps no `omlx serve` could satisfy.
+    const intel = planOmlxLocalLanes({ totalBytes: 16 * GiB, headroom: head(60), config: open(), platform: 'darwin', arch: 'x64' });
+    expect(intel.backoff).toBe('unsupported-platform');
+    expect(intel.backoffReason).toContain('Apple Silicon');
+    expect(intel.caps).toEqual([]);
+    expect(intel.suggestedCaps).toBe('');
+    // ARM Linux is not Apple Silicon either: the platform gate still refuses.
+    expect(planOmlxLocalLanes({ totalBytes: 16 * GiB, headroom: head(60), config: open(), platform: 'linux', arch: 'arm64' }).backoff).toBe('unsupported-platform');
   });
 
   it('backoff is decided at probe time: a later pressured node stops advertising', () => {
