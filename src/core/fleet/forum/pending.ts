@@ -13,14 +13,30 @@
  * rule the owner-thread read applies, so an answered request never lists
  * and an unseen one stays until the reviewer engages the thread. The
  * remaining kinds with no lifecycle field — notes, blockers, retros —
- * are board content, never pending work.
+ * are board content for the pending cut, but a post of ANY kind can
+ * carry a body `@`-mention: `unansweredForumMentions` covers that
+ * durable ask — the forum service wakes each mentioned agent through a
+ * `forum.mention` bus envelope whose TTL is minutes while the post is
+ * durable, so once the wake lapses (or was suppressed or failed) the
+ * mention would vanish from every pending-work read. A post lists while
+ * at least one agent its body mentions — re-derived through
+ * `parseMentions`, never the stored `mentions` field, which mixes in
+ * the structured commitment-owner and review-request-reviewer targets
+ * the other cuts already cover — has not posted in the same thread
+ * since: each mentioned agent settles only their own mention, the same
+ * per-target awaiting-your-reply rule the review-request cut applies to
+ * its one reviewer. A self-mention is never an ask (the service
+ * suppresses self-wakes the same way) and a `forum-steward` target is
+ * not agent work.
  *
- * Both cuts count a post they cannot classify as `skipped` so the caller
+ * The cuts count a post they cannot classify as `skipped` so the caller
  * can report degraded coverage rather than pass a partial set off as
- * complete, and the two never count the same row twice: a review-request
+ * complete, and the cuts never count the same row twice: a review-request
  * whose id no act command could carry is `pendingForumPosts`' skip, while
  * one whose own thread, channel, timestamp or reviewer cannot be read is
- * this cut's.
+ * the review-request cut's, and a fields-failing mention candidate is the
+ * mention cut's only when no other cut owns its malformed-row
+ * classification.
  *
  * Stored posts are trusted only as far as `readState` validates them (a
  * `v:1` document with post/channel arrays); every field these cuts read
@@ -29,7 +45,7 @@
  * the same token shape every forum act command embeds — before it can
  * name a stable pending item.
  */
-import { isAgentId } from './canon.js';
+import { isAgentId, parseMentions } from './canon.js';
 import { FORUM_CHANNEL_IDS, type ForumPost, type ForumState } from './types.js';
 
 /** The id shape `phm forum commitments --done --id` and `phm forum read
@@ -130,4 +146,113 @@ export function unansweredReviewRequests(state: ForumState): ForumPendingCut {
     if (!answered) posts.push(post);
   }
   return { posts, skipped };
+}
+
+/** One unanswered body-mention row: the stored post plus the agent ids its
+ * body still owes a reply — each a well-formed agent id that is not the
+ * post's author and that no later same-thread post authored by them has
+ * answered, kept in first-mention order. */
+export interface ForumMentionAwaiting {
+  readonly post: ForumPost;
+  readonly awaiting: readonly string[];
+}
+
+export interface ForumMentionCut {
+  readonly mentions: ForumMentionAwaiting[];
+  readonly skipped: number;
+}
+
+/** The post fields the mention cut re-checks before a row can classify or
+ * prove a reply — the same bar `unansweredReviewRequests` applies, so the
+ * surfaces can never disagree: the forum store validates only the document
+ * shell, so a post is data, never a trusted shape. */
+function mentionFields(post: ForumPost): { postId: string; threadId: string; channelId: string; authorId: string; createdMs: number } | undefined {
+  const id = typeof post?.id === 'string' ? post.id : '';
+  const threadId = typeof post?.threadId === 'string' ? post.threadId : '';
+  const channelId = typeof post?.channelId === 'string' && (FORUM_CHANNEL_IDS as readonly string[]).includes(post.channelId) ? post.channelId : '';
+  const authorId = typeof post?.authorId === 'string' ? post.authorId : '';
+  const createdMs = typeof post?.createdAt === 'string' ? Date.parse(post.createdAt) : Number.NaN;
+  if (id === '' || threadId === '' || channelId === '' || !Number.isFinite(createdMs)) return undefined;
+  return { postId: id, threadId, channelId, authorId, createdMs };
+}
+
+/** Whether a stored row's malformed-row classification already belongs to
+ * another cut, so the mention cut never double-counts it: the pending cut
+ * owns gate failures (non-object payload, missing or malformed id),
+ * unknown kinds and unreadable commitment/proposal lifecycles, plus every
+ * row it emitted; the review-request cut owns every review-request row's
+ * classification. Everything left — notes, blockers, retros and settled
+ * commitments or proposals — is a row only the mention cut could
+ * classify. */
+function mentionRowOwnedElsewhere(post: ForumPost, pendingPosts: ReadonlySet<ForumPost>): boolean {
+  const payload = post?.payload;
+  if (payload === null || typeof payload !== 'object' || typeof post?.id !== 'string' || !FORUM_PENDING_ID.test(post.id)) return true;
+  if (pendingPosts.has(post)) return true;
+  switch (payload.kind) {
+    case 'commitment': return payload.status !== 'done' && payload.status !== 'reassigned';
+    case 'proposal': return payload.decision !== 'accepted' && payload.decision !== 'declined';
+    case 'review-request': return true;
+    case 'note':
+    case 'blocker':
+    case 'retro': return false;
+    default: return true;
+  }
+}
+
+/**
+ * The unanswered body-mention cut of a forum state, fleet-wide: every
+ * post whose body `@`-mentions at least one agent id other than its own
+ * author, kept while at least one mentioned agent has not posted in the
+ * same thread since — each target settles only through its own later
+ * post, the same per-target rule the review-request cut applies to its
+ * one reviewer. The targets re-derive `parseMentions` over the stored
+ * body — never the stored `mentions` field, which mixes in the
+ * structured commitment-owner and review-request-reviewer targets the
+ * other cuts already cover — filtered to `isAgentId` (the steward is not
+ * agent work) and minus the author (the service suppresses self-wakes).
+ * The settle index reads every field-valid post's author and `createdAt`;
+ * a malformed post cannot prove a reply, so it never settles a mention —
+ * unknown stays pending. Mentions carry no lifecycle field and no job
+ * citation, so `--job`-style consumers never match them; the caller
+ * dedupes a post another cut already emits to that cut's more specific
+ * kind. Only mention-candidate rows no other cut owns count `skipped` —
+ * a bad id belongs to `pendingForumPosts`' count, a review-request's
+ * classification to `unansweredReviewRequests`' — so the cuts' skipped
+ * counts sum to one per stored row. `pending` lets a caller that already
+ * ran `pendingForumPosts` hand over its emitted set so ownership sees
+ * the same rows; omitted, the cut computes it.
+ */
+export function unansweredForumMentions(state: ForumState, pending?: ForumPendingCut): ForumMentionCut {
+  const pendingPosts = new Set((pending ?? pendingForumPosts(state)).posts);
+  const threads = new Map<string, { authorId: string; createdMs: number }[]>();
+  for (const post of state.posts) {
+    const fields = mentionFields(post);
+    if (fields === undefined) continue;
+    const entry = { authorId: fields.authorId, createdMs: fields.createdMs };
+    const list = threads.get(fields.threadId);
+    if (list === undefined) threads.set(fields.threadId, [entry]);
+    else list.push(entry);
+  }
+  const mentions: ForumMentionAwaiting[] = [];
+  let skipped = 0;
+  for (const post of state.posts) {
+    const payload = post?.payload;
+    if (payload === null || typeof payload !== 'object') continue;
+    if (typeof post?.id !== 'string' || !FORUM_PENDING_ID.test(post.id)) continue;
+    const body = typeof post?.body === 'string' ? post.body : '';
+    const authorId = typeof post?.authorId === 'string' ? post.authorId : '';
+    const targets = parseMentions(body).filter(target => isAgentId(target) && target !== authorId);
+    if (targets.length === 0) continue;
+    const fields = mentionFields(post);
+    if (fields === undefined) {
+      if (!mentionRowOwnedElsewhere(post, pendingPosts)) skipped += 1;
+      continue;
+    }
+    const thread = threads.get(fields.threadId) ?? [];
+    const awaiting = targets.filter(target =>
+      !thread.some(entry => entry.createdMs > fields.createdMs && entry.authorId === target));
+    if (awaiting.length === 0) continue;
+    mentions.push({ post, awaiting });
+  }
+  return { mentions, skipped };
 }

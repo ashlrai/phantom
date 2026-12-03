@@ -15,7 +15,7 @@ import {
   bindPrincipal, ensureForum, inviteHuman, postToForum, readForum, setBridge,
   type ForumDeps, type ForumWakeNotice,
 } from '../src/core/fleet/forum/service.js';
-import { pendingForumPosts, unansweredReviewRequests } from '../src/core/fleet/forum/pending.js';
+import { pendingForumPosts, unansweredForumMentions, unansweredReviewRequests } from '../src/core/fleet/forum/pending.js';
 import { emptyState } from '../src/core/fleet/forum/store.js';
 import type { ForumPayload, ForumPost, ForumState } from '../src/core/fleet/forum/types.js';
 import { createChannelReceiver } from '../src/core/fleet/channel-envelope.js';
@@ -272,5 +272,102 @@ describe('unansweredReviewRequests', () => {
     // belongs to the pending cut — one stored row, one skip across both.
     expect(cut.skipped).toBe(3);
     expect(pending.skipped).toBe(1);
+  });
+});
+
+describe('unansweredForumMentions', () => {
+  const AT = '2026-11-02T00:00:00.000Z';
+  const LATER = '2026-11-02T01:00:00.000Z';
+  const EARLIER = '2026-11-01T00:00:00.000Z';
+  const post = (id: string, payload: ForumPayload, over: Partial<ForumPost> = {}): ForumPost => ({
+    id, threadId: 't0123456789abcdef', channelId: 'goals', parentId: null,
+    authorId: 'codex', authorKind: 'agent', kind: payload.kind, body: 'body',
+    payload, createdAt: AT, clientId: null, mentions: [], wakes: [], ...over,
+  });
+  const note = (id: string, body: string, over: Partial<ForumPost> = {}): ForumPost =>
+    post(id, { kind: 'note' }, { body, ...over });
+  const state = (posts: ForumPost[]): ForumState => ({ ...emptyState(AT), posts });
+  const raw = (value: unknown): ForumPost => value as ForumPost;
+
+  it('keeps posts whose body mentions an agent no later same-thread post by them settles', () => {
+    const cut = unansweredForumMentions(state([
+      // Unanswered single mention.
+      note('p1111111111111111', '@claude can you sanity-check the shed plan?'),
+      // Two targets keep first-mention order; only claude has replied.
+      note('p2222222222222222', '@claude @devin thoughts on the cut?', { threadId: 't2222222222222222' }),
+      post('p3333333333333333', { kind: 'note' }, { threadId: 't2222222222222222', authorId: 'claude', createdAt: LATER }),
+      // Every mentioned agent replied — nothing left owed.
+      note('p4444444444444444', '@claude @devin both review?', { threadId: 't4444444444444444' }),
+      post('p5555555555555555', { kind: 'note' }, { threadId: 't4444444444444444', authorId: 'claude', createdAt: LATER }),
+      post('p6666666666666666', { kind: 'note' }, { threadId: 't4444444444444444', authorId: 'devin', createdAt: LATER }),
+      // A reply in a different thread never settles.
+      note('p7777777777777777', '@devin thoughts?', { threadId: 't7777777777777777' }),
+      post('p8888888888888888', { kind: 'note' }, { threadId: 't8888888888888888', authorId: 'devin', createdAt: LATER }),
+      // An earlier reply never settles either.
+      note('p9999999999999999', '@claude late ask', { threadId: 't9999999999999999', createdAt: LATER }),
+      post('paaaaaaaaaaaaaaaa', { kind: 'note' }, { threadId: 't9999999999999999', authorId: 'claude', createdAt: EARLIER }),
+      // A self-mention is never an ask — the service suppresses self-wakes.
+      note('pbbbbbbbbbbbbbbbb', '@codex noting my own plan'),
+      // The steward is a system actor, not agent work.
+      note('pcccccccccccccccc', '@forum-steward please archive this'),
+      // No mention at all.
+      note('pdddddddddddddddd', 'just a status note'),
+      // Any payload kind can carry the ask — an open commitment's body mention lists too.
+      post('peeeeeeeeeeeeeeee', { kind: 'commitment', owner: 'devin', deadline: 'd', summary: 's', status: 'open' }, { body: '@claude verify the rollout when it lands' }),
+      // The stored mentions field is never trusted: empty there, real in the body.
+      note('pffffffffffffffff', '@claude re-derive me', { mentions: [] }),
+      // ...and a stored field alone never creates an ask the body does not carry.
+      note('p1212121212121212', 'no at-sign here', { mentions: ['claude'] }),
+    ]));
+    expect(cut.mentions.map(row => [row.post.id, row.awaiting])).toEqual([
+      ['p1111111111111111', ['claude']],
+      ['p2222222222222222', ['devin']],
+      ['p7777777777777777', ['devin']],
+      ['p9999999999999999', ['claude']],
+      ['peeeeeeeeeeeeeeee', ['claude']],
+      ['pffffffffffffffff', ['claude']],
+    ]);
+    expect(cut.skipped).toBe(0);
+  });
+
+  it('counts unclassifiable mention rows as skipped without double-counting the other cuts', () => {
+    const rows = [
+      note('p1111111111111111', '@claude hello'),
+      // A note whose own fields cannot be read is this cut's skip.
+      raw({ ...note('p2222222222222222', '@claude hello'), channelId: 'nope' }),
+      raw({ ...note('p3333333333333333', '@claude hello'), createdAt: 'not a date' }),
+      // A settled commitment's fields failing belongs to no other cut —
+      // the pending cut never emits it and the review cut never sees it.
+      raw({ ...post('p4444444444444444', { kind: 'commitment', owner: 'devin', deadline: 'd', summary: 's', status: 'done' }), body: '@claude hello', channelId: 'nope' }),
+      // An open commitment's field failure is the pending cut's skip.
+      raw({ ...post('p5555555555555555', { kind: 'commitment', owner: 'devin', deadline: 'd', summary: 's', status: 'open' }), body: '@claude hello', channelId: 'nope' }),
+      // A review-request's classification is the review cut's skip.
+      raw({ ...post('p6666666666666666', { kind: 'review-request', subject: 's', reviewer: 'claude' }), body: '@claude hello', channelId: 'nope' }),
+      // An id no act command could carry is the pending cut's gate skip.
+      raw({ ...note('p7777777777777777', '@claude hello'), id: 'has space' }),
+      // A non-object payload is the pending cut's gate skip too.
+      raw({ ...note('p8888888888888888', '@claude hello'), payload: null }),
+    ];
+    const cut = unansweredForumMentions(state(rows));
+    const pending = pendingForumPosts(state(rows));
+    const requests = unansweredReviewRequests(state(rows));
+    expect(cut.mentions.map(row => row.post.id)).toEqual(['p1111111111111111']);
+    // Three rows only this cut could classify: the two bad-field notes and
+    // the settled commitment — every other malformed row belongs to a cut
+    // that owns its classification, so skipped stays one-per-row.
+    expect(cut.skipped).toBe(3);
+    expect(pending.skipped + requests.skipped).toBe(3);
+  });
+
+  it('accepts a caller-computed pending cut so ownership sees the same rows', () => {
+    const rows = state([
+      note('p1111111111111111', '@claude hello'),
+      raw({ ...post('p2222222222222222', { kind: 'commitment', owner: 'devin', deadline: 'd', summary: 's', status: 'open' }), body: '@claude hello', channelId: 'nope' }),
+    ]);
+    const pending = pendingForumPosts(rows);
+    const own = unansweredForumMentions(rows, pending);
+    const recomputed = unansweredForumMentions(rows);
+    expect(own).toEqual(recomputed);
+    expect(own.skipped).toBe(0);
   });
 });
