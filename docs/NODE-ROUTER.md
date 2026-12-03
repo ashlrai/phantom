@@ -1267,7 +1267,17 @@ No public broker is deployed, so the command is a plan, not a service:
   `npm ci` or a clone with ENOSPC, and a joined node would hold
   `disk-pressure` on its next capacity sample anyway; `low` names the
   free-space fix in text. The field is always present on `status` and
-  join and leave never run the probe. Every verb's
+  join and leave never run the probe. `status` also reports `nextStep`:
+  the single highest-priority missing prerequisite the same verdicts
+  imply, in the order the documented fork pull-request path hits them —
+  the runtime floor, git, npm, the checkout and its deps, git identity,
+  gh sign-in, the fork, disk and phm drift — as one fix string, or `null`
+  when no reported verdict names a blocker. Only a positive `missing`,
+  `absent`, `low` or `behind` verdict blocks; an `unknown` or unreported
+  field never produces a step, since a check that could not run is not a
+  defect to fix, and text mode prints it as a `Next:` clause only when a
+  blocker exists. It is a status-only derivation — join and leave never
+  compute it, so the field stays absent on those replies. Every verb's
   `--json` answer carries `plan`
   (`phm node contributor --json`), the command whose `today` list names the
   contribution paths that work now, and `workDiscovery`

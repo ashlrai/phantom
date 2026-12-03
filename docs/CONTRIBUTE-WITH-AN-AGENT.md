@@ -584,7 +584,12 @@ filesystem — `{freeBytes, verdict}` where `verdict` is `ok` at or above
 the 20 GB floor the node pool holds jobs under, `low` below it and
 `unknown` when the measurement could not run; every other probe can pass
 on a nearly-full disk that still dead-ends at `npm ci` or a clone, so
-`low` names the free-space fix in text). The plan's JSON output also
+`low` names the free-space fix in text) and `nextStep` (the single
+highest-priority missing prerequisite the same verdicts imply, in the
+order the fork pull-request path hits them — a fix string, or `null`
+when no reported verdict names a blocker and text mode stays silent;
+`unknown` verdicts never produce one, since a check that could not run
+is not a defect to fix). The plan's JSON output also
 includes `workDiscovery`.
 Every verb's `--json` answer carries `plan` (the command that prints this
 plan) and `workDiscovery` (`phm fleet supply --contributor

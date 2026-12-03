@@ -4,7 +4,7 @@ import { statfsSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { CONTRIBUTOR_MIN_FREE_DISK_BYTES, CONTRIBUTOR_PLAN_COMMAND, CONTRIBUTOR_REPO_URL, CONTRIBUTOR_SPEC, CONTRIBUTOR_VERBS, CONTRIBUTOR_WORK_COMMAND, contributorCheckout, contributorDisk, contributorForkRepo, contributorLocalNodes, contributorPhm, contributorPlan, contributorProviderSignIn, contributorRuntime, contributorVerbAnswer, type ContributorCheckout, type ContributorDepsVerdict, type ContributorDisk, type ContributorForkVerdict, type ContributorGitIdentityVerdict, type ContributorGitVerdict, type ContributorLocalNode, type ContributorNpmVerdict, type ContributorPhm, type ContributorProviderVerdict, type ContributorRuntime, type ContributorVerb } from '../core/drive/nodes/contributor.js';
+import { CONTRIBUTOR_MIN_FREE_DISK_BYTES, CONTRIBUTOR_PLAN_COMMAND, CONTRIBUTOR_REPO_URL, CONTRIBUTOR_SPEC, CONTRIBUTOR_VERBS, CONTRIBUTOR_WORK_COMMAND, contributorCheckout, contributorDisk, contributorForkRepo, contributorLocalNodes, contributorNextStep, contributorPhm, contributorPlan, contributorProviderSignIn, contributorRuntime, contributorVerbAnswer, type ContributorCheckout, type ContributorDepsVerdict, type ContributorDisk, type ContributorForkVerdict, type ContributorGitIdentityVerdict, type ContributorGitVerdict, type ContributorLocalNode, type ContributorNpmVerdict, type ContributorPhm, type ContributorProviderVerdict, type ContributorReadiness, type ContributorRuntime, type ContributorVerb } from '../core/drive/nodes/contributor.js';
 import { NODE_RUNTIME_MIN } from '../core/util/node-runtime.js';
 import { localPhmVersion } from '../core/drive/nodes/phm-version.js';
 import { NODE_PROVIDERS, PROVIDER_LOGIN_COMMANDS, binaryCandidates, executableFile, installedAgentClis, type NodeProvider, type ProviderBinaryDeps } from '../core/drive/nodes/provider-binary.js';
@@ -29,7 +29,9 @@ deployed yet, so the surface is a plan, not a service:
                 account's fork verdict, provider (codex/claude) sign-in
                 verdicts, whether the working directory sits inside a
                 phantom checkout, that checkout's dependency state and free
-                disk space on the home filesystem (exit 0).
+                disk space on the home filesystem — and nextStep, the single
+                highest-priority missing prerequisite those verdicts imply
+                (exit 0).
   leave         Reports left:false: there is no contributor session to revoke (exit 0).
 
 What works today instead: code via fork pull request (docs/CONTRIBUTE-WITH-AN-AGENT.md),
@@ -769,6 +771,18 @@ function diskLine(disk: ContributorDisk | undefined): string {
   return ' Free disk on this machine\'s home filesystem could not be measured — if `npm ci`, a clone or a test run fails with ENOSPC, free space and re-run status.';
 }
 
+/** status's next-step clause: the single highest-priority missing prerequisite
+ *  contributorNextStep names from the same verdicts the clauses above report —
+ *  the "fix this first" a first-time contributor's agent would otherwise have
+ *  to derive by weighing every verdict itself. null means no reported verdict
+ *  names a blocker (ready, or every gap an 'unknown' a check that could not
+ *  run), so the clause stays silent rather than claiming readiness it cannot
+ *  prove. */
+function nextStepLine(nextStep: string | null | undefined): string {
+  if (nextStep === undefined || nextStep === null) return '';
+  return ` Next: ${nextStep}`;
+}
+
 export async function cmdNodeContributor(args: string[], deps: ContributorDeps = {}): Promise<number> {
   // Help never acts; cmdNode's dispatcher-level --help normally answers first.
   if (args.includes('--help') || args.includes('-h')) { console.log(CONTRIBUTOR_USAGE); return 0; }
@@ -942,6 +956,24 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
   const disk = v === 'status'
     ? contributorDisk((deps.disk ?? probeDiskFree)())
     : undefined;
+  // status alone also derives the next step: the single highest-priority
+  // missing prerequisite contributorNextStep names from the same verdicts the
+  // clauses report, in the order the documented fork pull-request path hits
+  // them — the "fix this first" a first-time contributor's agent would
+  // otherwise weigh every verdict to find. join and leave never compute it.
+  const nextStep = v === 'status'
+    ? contributorNextStep({
+        ...(runtime === undefined ? {} : { runtime }),
+        ...(git === undefined ? {} : { git }),
+        ...(gitIdentity === undefined ? {} : { gitIdentity }),
+        ...(npm === undefined ? {} : { npm }),
+        ...(ghAuth === undefined ? {} : { ghAuth }),
+        ...(fork === undefined ? {} : { ghFork: fork }),
+        ...(checkout === undefined ? {} : { checkout }),
+        ...(disk === undefined ? {} : { disk }),
+        ...(phm === undefined ? {} : { phm }),
+      } satisfies ContributorReadiness)
+    : undefined;
   if (json) console.log(JSON.stringify({ schemaVersion: 1, command: 'contributor', ...answer,
     ...(localNodes === undefined ? {} : { localNodes: localNodes === null ? null : [...localNodes] }),
     ...(installedClis === undefined ? {} : { installedClis: [...installedClis] }),
@@ -954,8 +986,9 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
     ...(runtime === undefined ? {} : { runtime }),
     ...(phm === undefined ? {} : { phm }),
     ...(checkout === undefined ? {} : { checkout }),
-    ...(disk === undefined ? {} : { disk }) }));
-  else if (v === 'status') console.log(`No contributor enrollment: the public broker is not deployed (enrolled:false).${runtimeLine(runtime)}${phmLine(phm)}${localNodesLine(localNodes ?? null)}${installedClisLine(installedClis)}${gitLine(git ?? 'unknown')}${gitIdentityLine(gitIdentity ?? 'unknown')}${npmLine(npm)}${ghAuthLine(ghAuth ?? 'unknown')}${forkLine(fork)}${providerSignInLine(providerSignIn)}${checkoutLine(checkout)}${diskLine(disk)} ${JOIN_FIX}`);
+    ...(disk === undefined ? {} : { disk }),
+    ...(nextStep === undefined ? {} : { nextStep }) }));
+  else if (v === 'status') console.log(`No contributor enrollment: the public broker is not deployed (enrolled:false).${runtimeLine(runtime)}${phmLine(phm)}${localNodesLine(localNodes ?? null)}${installedClisLine(installedClis)}${gitLine(git ?? 'unknown')}${gitIdentityLine(gitIdentity ?? 'unknown')}${npmLine(npm)}${ghAuthLine(ghAuth ?? 'unknown')}${forkLine(fork)}${providerSignInLine(providerSignIn)}${checkoutLine(checkout)}${diskLine(disk)}${nextStepLine(nextStep)} ${JOIN_FIX}`);
   else console.log(`Nothing to revoke: no contributor session exists and the public broker is not deployed. ${JOIN_FIX}`);
   return 0;
 }

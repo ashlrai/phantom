@@ -448,7 +448,10 @@ from — `ok`, `signed-out`, `unknown` or `absent` per provider) and
 plus that checkout's dependency state) and `disk` (free space on the
 home filesystem — `{freeBytes, verdict}` with `ok`/`low`/`unknown`
 against the 20 GB floor the node pool holds jobs under, so a nearly-full
-disk names the free-space fix before `npm ci` or a clone hits ENOSPC).
+disk names the free-space fix before `npm ci` or a clone hits ENOSPC) and
+`nextStep` (the single highest-priority missing prerequisite those
+verdicts imply, in the order the fork pull-request path hits them — a fix
+string, or `null` when no reported verdict names a blocker).
 The bare plan itself —
 the command `phm node join` names under `contributorFleet` — carries
 `workDiscovery` (`phm fleet supply --contributor --json`) in `--json` and

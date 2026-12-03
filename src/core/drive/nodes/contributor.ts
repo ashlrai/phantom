@@ -511,3 +511,62 @@ export function contributorVerbAnswer(verb: ContributorVerb): Record<string, unk
       return { verb, left: false, reason: 'no-contributor-session', broker: 'not-deployed', repo, repoUrl, plan: CONTRIBUTOR_PLAN_COMMAND, workDiscovery, today };
   }
 }
+
+/** The verdicts `phm node contributor status` reports, bundled for the
+ *  next-step read. Every field is optional because status emits each only
+ *  when its probe ran — an absent field is "not reported", never a verdict,
+ *  so the next-step read treats it exactly like 'unknown': it cannot act on
+ *  a check that did not run and never invents a blocker for it. */
+export interface ContributorReadiness {
+  runtime?: ContributorRuntime;
+  git?: ContributorGitVerdict;
+  gitIdentity?: ContributorGitIdentityVerdict;
+  npm?: ContributorNpmVerdict;
+  /** The gh verdict's four states: 'ok' signed in, 'missing' installed but no
+   *  login, 'absent' no gh binary resolved, 'unknown' the check could not
+   *  complete. Typed as the literal union so this pure module stays free of
+   *  the probe import; it is exactly `GhAuthVerdict`. */
+  ghAuth?: 'ok' | 'missing' | 'unknown' | 'absent';
+  ghFork?: ContributorForkVerdict;
+  checkout?: ContributorCheckout | null;
+  disk?: ContributorDisk;
+  phm?: ContributorPhm;
+}
+
+/** status's next-step read — the single highest-priority missing prerequisite
+ *  a first-time contributor should fix before anything else, or null when no
+ *  reported verdict names a blocker. Each verdict clause already says what its
+ *  own check found; this names which one to act on FIRST, in the order the
+ *  documented fork pull-request path actually hits them: a runtime below the
+ *  floor dead-ends every command, git is the clone's first step, npm is the
+ *  post-clone install, the checkout is the tree the whole flow runs in, its
+ *  deps are what `npm test`/`npm run dev` need, git identity is what the first
+ *  commit needs, gh sign-in and the fork are what push and `gh pr create`
+ *  need, disk is the room `npm ci` and clones consume, and phm drift is the
+ *  freshness check that catches a stale CLI last. Only a positive 'missing',
+ *  'absent', 'low' or 'behind' verdict blocks — 'unknown' and unreported
+ *  fields never do, because a check that could not run is not a defect to
+ *  fix. Pure: verdicts in, one fix string or null out; the caller decides how
+ *  to print it. */
+export function contributorNextStep(v: ContributorReadiness): string | null {
+  if (v.runtime !== undefined && !v.runtime.supported) {
+    return 'Upgrade Node.js to a supported release — this build needs the package.json engines floor before any clone, install or test runs.';
+  }
+  if (v.git === 'missing') return 'Install git — the documented flow starts at `git clone` and every branch, commit and push needs it.';
+  if (v.npm === 'missing') return 'Install npm alongside Node.js — `npm ci`, `npm run dev`, `npx tsx` and the test suites all need it once the clone exists.';
+  if (v.checkout !== undefined && v.checkout !== null && !v.checkout.present) {
+    return `Clone ${CONTRIBUTOR_REPO_URL}.git and run from inside it — supply's checkout-local sources and the fork pull-request path need the checkout.`;
+  }
+  if (v.checkout?.present === true && v.checkout.deps === 'missing') {
+    return 'Run `npm ci` inside the checkout — dependencies are not installed, so `npm test`, `npm run dev` and `npx tsx` cannot resolve packages yet.';
+  }
+  if (v.gitIdentity === 'missing') {
+    return 'Set the git author identity once — `git config --global user.name` and `git config --global user.email` — so the first `git commit` attributes to your account instead of failing or authoring an unattributed ident.';
+  }
+  if (v.ghAuth === 'absent') return 'Install GitHub CLI (gh), then run `gh auth login` once — `gh repo fork`, `gh pr create` and the supply scan\'s authenticated reads all need it.';
+  if (v.ghAuth === 'missing') return 'Run `gh auth login` once on this machine — the fork pull-request path\'s `gh repo fork` and `gh pr create` steps need the sign-in.';
+  if (v.ghFork === 'absent') return `Run \`gh repo fork ${CONTRIBUTOR_REPO} --clone=false\` — the fork is what \`git remote add fork\`, \`git push fork\` and \`gh pr create\` all need (if a private fork already exists, check the token's repo scope).`;
+  if (v.disk?.verdict === 'low') return 'Free disk space — the home filesystem is below the 20 GB floor the node pool holds jobs under, so `npm ci`, clones and test runs risk ENOSPC.';
+  if (v.phm?.drift === 'behind') return 'Update @ashlr/phantom — the running build is behind the checkout\'s declared version, so commands the docs name may not exist in this install.';
+  return null;
+}
