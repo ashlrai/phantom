@@ -7,7 +7,7 @@ import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { hashParts } from './ci-green-reuse.mjs';
 import { changedPaths } from './ci-changed-paths.mjs';
-import { SCHEMA, affectedProjects, lintFiles } from './ci-dep-graph.mjs';
+import { SCHEMA, affectedProjects } from './ci-dep-graph.mjs';
 
 const CODE = /\.(?:[cm]?[jt]sx?)$/;
 
@@ -147,10 +147,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
       output('count', String(paths.length));
       const graph = loadGraph(process.env.CI_DEP_GRAPH);
       output('projects', affectedProjects(paths, graph));
-      const lint = lintFiles(paths, graph);
-      output('lint_count', String(lint.length));
       if (process.env.CI_CHANGED_LIST) writeFileSync(process.env.CI_CHANGED_LIST, `${paths.join('\n')}\n`);
-      if (process.env.CI_LINT_LIST) writeFileSync(process.env.CI_LINT_LIST, lint.length ? `${lint.join('\n')}\n` : '');
       const hashes = typecheckHashes(cwd, graph);
       output('backend', hashes.backend);
       output('web', hashes.web);
