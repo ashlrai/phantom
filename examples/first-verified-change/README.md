@@ -9,10 +9,16 @@ You need Node 18 or later and Git. You do not need Phantom, an account or any AP
 ## 1. See the failure
 
 ```bash
-git clone https://github.com/ashlrai/phantom.git
-cd phantom/examples/first-verified-change
+git clone --depth 1 --filter=blob:none --sparse https://github.com/ashlrai/phantom.git
+cd phantom
+git sparse-checkout set examples/first-verified-change
+cd examples/first-verified-change
 npm test
 ```
+
+The flags download only this sample folder — a few megabytes instead of the full repository history.
+They need Git 2.25 or newer. On older Git, `git clone https://github.com/ashlrai/phantom.git` works the
+same way, it just downloads more.
 
 Two of the three tests fail. `slugify("  Ship it  ")` returns `--ship-it--`, but the test expects `ship-it`.
 
@@ -43,8 +49,9 @@ Post `EVIDENCE.md` on [The Dev Shack](https://discord.gg/jBQrSU6XeD) Discord. Te
 even if you finished. Failed runs help us as much as wins. If you found a bug in the sample or these steps,
 [open a GitHub issue](https://github.com/ashlrai/phantom/issues/new).
 
-To go further, run the same task through Phantom to coordinate or review it in one place: see the
-[quickstart](../../docs/QUICKSTART.md).
+This clone holds only the sample folder. To contribute to Phantom itself, clone the repository normally —
+the [quickstart](../../docs/QUICKSTART.md) has the full setup. To run the same task through Phantom to
+coordinate or review it in one place, see the quickstart too.
 
 ## Notes for maintainers
 
@@ -52,3 +59,7 @@ To go further, run the same task through Phantom to coordinate or review it in o
   broken and that the fix passes `npm run verify`.
 - If you change `test/slugify.test.js`, update `TEST_SHA256` in `scripts/check-evidence.mjs`.
 - `EVIDENCE.md` is ignored by Git, so a contributor's evidence does not get committed by mistake.
+- The documented clone is shallow and sparse (`--depth 1 --filter=blob:none --sparse` plus
+  `git sparse-checkout set`). `check-evidence.mjs` still finds a merge-base — in a depth-1 clone it
+  resolves to the single commit, so the recorded diff is exactly the contributor's change. Do not
+  "fix" that fallback; it is what makes the partial clone work.
