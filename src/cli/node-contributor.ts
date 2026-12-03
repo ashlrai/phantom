@@ -1,8 +1,8 @@
-/** `phm node contributor [join|status|leave] [--json]`: planned public compute enrollment. Thin: core/drive/nodes/contributor.ts holds the plan; status alone reads this machine's Node.js runtime verdict, this build's phm version and its drift against the checkout, local-registry nodes, installed agent CLIs, git presence, gh verdict (sign-in state or absent), provider sign-in verdicts, phantom-checkout presence and that checkout's dependency state. */
+/** `phm node contributor [join|status|leave] [--json]`: planned public compute enrollment. Thin: core/drive/nodes/contributor.ts holds the plan; status alone reads this machine's Node.js runtime verdict, this build's phm version and its drift against the checkout, local-registry nodes, installed agent CLIs, git presence and author-identity verdict, gh verdict (sign-in state or absent), provider sign-in verdicts, phantom-checkout presence and that checkout's dependency state. */
 import { spawnSync } from 'node:child_process';
 import { readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
-import { CONTRIBUTOR_PLAN_COMMAND, CONTRIBUTOR_REPO_URL, CONTRIBUTOR_SPEC, CONTRIBUTOR_VERBS, CONTRIBUTOR_WORK_COMMAND, contributorCheckout, contributorLocalNodes, contributorPhm, contributorPlan, contributorProviderSignIn, contributorRuntime, contributorVerbAnswer, type ContributorCheckout, type ContributorDepsVerdict, type ContributorGitVerdict, type ContributorLocalNode, type ContributorPhm, type ContributorProviderVerdict, type ContributorRuntime, type ContributorVerb } from '../core/drive/nodes/contributor.js';
+import { CONTRIBUTOR_PLAN_COMMAND, CONTRIBUTOR_REPO_URL, CONTRIBUTOR_SPEC, CONTRIBUTOR_VERBS, CONTRIBUTOR_WORK_COMMAND, contributorCheckout, contributorLocalNodes, contributorPhm, contributorPlan, contributorProviderSignIn, contributorRuntime, contributorVerbAnswer, type ContributorCheckout, type ContributorDepsVerdict, type ContributorGitIdentityVerdict, type ContributorGitVerdict, type ContributorLocalNode, type ContributorPhm, type ContributorProviderVerdict, type ContributorRuntime, type ContributorVerb } from '../core/drive/nodes/contributor.js';
 import { NODE_RUNTIME_MIN } from '../core/util/node-runtime.js';
 import { localPhmVersion } from '../core/drive/nodes/phm-version.js';
 import { NODE_PROVIDERS, PROVIDER_LOGIN_COMMANDS, binaryCandidates, executableFile, installedAgentClis, type NodeProvider, type ProviderBinaryDeps } from '../core/drive/nodes/provider-binary.js';
@@ -22,7 +22,8 @@ deployed yet, so the surface is a plan, not a service:
   status        Reports enrolled:false while no broker exists, plus this
                 machine's Node.js runtime verdict, this build's phm version
                 and its drift against the checkout, local-registry nodes,
-                installed agent CLIs, git presence, gh sign-in verdict,
+                installed agent CLIs, git presence and author-identity
+                verdict, gh sign-in verdict,
                 provider (codex/claude) sign-in verdicts, whether the
                 working directory sits inside a phantom checkout and that
                 checkout's dependency state (exit 0).
@@ -111,6 +112,12 @@ export interface ContributorDeps {
    *  probeGit over cliBinaryDeps, with a probe that cannot run degrading to
    *  'unknown'. Status-only: join and leave never spawn it. */
   git?: () => ContributorGitVerdict;
+  /** Test seam for status's git-identity probe — the `git config --get
+   *  user.name`/`user.email` verdict the first `git commit` needs, the one
+   *  prerequisite clone, branch and push never check. Default:
+   *  probeGitIdentity over cliBinaryDeps, with a probe that cannot run
+   *  degrading to 'unknown'. Status-only: join and leave never spawn it. */
+  gitIdentity?: () => ContributorGitIdentityVerdict;
   /** Test seam for status's gh probe — the `gh auth status` verdict a join
    *  reports as ghAuth, widened with 'absent' when no gh binary resolved on
    *  PATH or at the checked install paths. Default: probeGhAuth, with a
@@ -308,6 +315,52 @@ function probeGit(deps: ProviderBinaryDeps): ContributorGitVerdict {
   } catch { return 'unknown'; }
 }
 
+/** status's git-identity probe: `git --version` proves the binary runs, but
+ *  the first `git commit` needs an author identity — `user.name` and
+ *  `user.email` — that clone, branch and push never check, so a machine can
+ *  pass every other probe and still die at "Author identity unknown" (where
+ *  git's auto-detect cannot guess) or author an auto-detected `user@host`
+ *  ident GitHub cannot attribute to the contributor's account. The check is
+ *  `git config --get` for both keys — the effective value across system,
+ *  global, local and env-injected (GIT_CONFIG_*) config — with an empty
+ *  value counting as unset, since `user.name ""` shadows the global value
+ *  and git still refuses the commit. 'ok' needs both non-empty; 'missing'
+ *  is the completed read with either unset; 'unknown' is a check that could
+ *  not complete — no git binary resolved, a spawn failure or a config read
+ *  git itself rejected — never a verdict either way. Only presence decides
+ *  the verdict: the name and email values themselves are never read out, so
+ *  no personal data reaches the report. The spawn resolves git through this
+ *  process's PATH like probeGit, falling back to the allowlisted install
+ *  paths on ENOENT so a PATH-stripped agent session still gets a verdict.
+ *  Status-only: join and leave never spawn it. */
+function probeGitIdentity(deps: ProviderBinaryDeps): ContributorGitIdentityVerdict {
+  try {
+    const executable = deps.executable ?? executableFile;
+    let bin = 'git';
+    // true: git resolved the key to a non-empty value; false: the read
+    // completed and the key is unset or empty; undefined: the check itself
+    // could not complete.
+    const configured = (key: string): boolean | undefined => {
+      for (;;) {
+        const r = spawnSync(bin, ['config', '--get', key],
+          { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5_000 });
+        if (r.error === undefined) {
+          if (r.status === 0) return (r.stdout ?? '').trim().length > 0;
+          return r.status === 1 ? false : undefined;
+        }
+        if ((r.error as NodeJS.ErrnoException).code !== 'ENOENT' || bin !== 'git') return undefined;
+        const resolved = binaryCandidates('git', deps).find(executable);
+        if (resolved === undefined) return undefined;
+        bin = resolved;
+      }
+    };
+    const name = configured('user.name');
+    const email = configured('user.email');
+    if (name === undefined || email === undefined) return 'unknown';
+    return name && email ? 'ok' : 'missing';
+  } catch { return 'unknown'; }
+}
+
 /** status's runtime clause: the Node.js floor is the one prerequisite no
  *  spawn probe can miss — `npm ci` warns below it, the test suites assume
  *  it and `phm node join` refuses under it — so an all-green status on an
@@ -394,6 +447,21 @@ function gitLine(git: ContributorGitVerdict): string {
   if (git === 'ok') return ' Git is installed on this machine — clone, branch and push are ready for every contribution path.';
   if (git === 'missing') return ' Git is not installed on this machine — every contribution path starts with `git clone`; install git, then re-run status.';
   return ' Git could not be checked — install it if it is missing; every contribution path needs `git clone`, branch and push.';
+}
+
+/** status's git-identity clause: `git --version` proves the binary runs,
+ *  but the first `git commit` needs `user.name`/`user.email` — the one
+ *  prerequisite clone, branch and push never check — so a machine can pass
+ *  every other probe and still die at "Author identity unknown" or author
+ *  an auto-detected `user@host` ident GitHub cannot attribute to the
+ *  contributor's account. 'missing' names the one-time `git config
+ *  --global` fix (the GIT_AUTHOR_* and GIT_COMMITTER_* env pairs are the
+ *  session-scoped alternative); 'unknown' is a check that could not
+ *  complete, never a verdict either way. */
+function gitIdentityLine(gitIdentity: ContributorGitIdentityVerdict): string {
+  if (gitIdentity === 'ok') return ' Git author identity is configured — commits attribute to it, so the pull-request path is ready end to end.';
+  if (gitIdentity === 'missing') return ' Git has no author identity configured (`user.name`/`user.email`) — the first `git commit` can fail with "Author identity unknown" or author an auto-detected ident GitHub cannot attribute; run `git config --global user.name` and `git config --global user.email` once here (or export GIT_AUTHOR_*/GIT_COMMITTER_*).';
+  return ' Git author identity could not be checked — if `git commit` fails with "Author identity unknown", set `git config --global user.name` and `git config --global user.email`.';
 }
 
 /** status's gh clause: the GitHub CLI sign-in every "works today" code path
@@ -496,7 +564,7 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
   }
   // status alone reads this machine's Node.js runtime verdict, this build's
   // phm version and its drift against the checkout, local-registry nodes,
-  // installed agent CLIs, git presence, gh sign-in, provider sign-ins and
+  // installed agent CLIs, git presence and author identity, gh sign-in, provider sign-ins and
   // phantom-checkout presence: join and leave are
   // about the public session, which does not exist — but "what compute does
   // this machine already contribute, and what could it offer" is exactly what
@@ -509,7 +577,9 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
   // installed", never "unknown". git is the one tool every contribution path
   // shares — the documented flow starts at `git clone` — so its verdict
   // rides beside the sign-in probes that can all pass on a machine with no
-  // git. providerSignIn is the codex/claude verdict map a bare join
+  // git; gitIdentity is the author-identity half of that readiness — the
+  // `user.name`/`user.email` the first `git commit` needs, which presence
+  // alone never proves. providerSignIn is the codex/claude verdict map a bare join
   // auto-advertises lanes from — every probed provider keeps its verdict,
   // 'ok' and 'absent' included. runtime is the engines-floor verdict every
   // path assumes — always known, since process.version is the running
@@ -529,6 +599,17 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
   // not gate. join and leave never spawn it.
   const git = v === 'status'
     ? (deps.git ?? (() => probeGit(deps.cliBinaryDeps ?? {})))()
+    : undefined;
+  // status alone also pays the git-identity probe: presence is not
+  // readiness — `git config --get user.name`/`user.email` is the identity
+  // the first `git commit` needs, the one prerequisite clone, branch and
+  // push never check, so every other probe can pass on a machine whose
+  // commits die at "Author identity unknown" or attribute to an
+  // auto-detected `user@host` ident. A probe that cannot run degrades to
+  // 'unknown', never a crash: status reports, it does not gate. join and
+  // leave never spawn it.
+  const gitIdentity = v === 'status'
+    ? (deps.gitIdentity ?? (() => probeGitIdentity(deps.cliBinaryDeps ?? {})))()
     : undefined;
   // status alone also pays the gh probe a join reports as ghAuth: the
   // fork pull-request path — the contribution route that needs no Phantom
@@ -593,12 +674,13 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
     ...(localNodes === undefined ? {} : { localNodes: localNodes === null ? null : [...localNodes] }),
     ...(installedClis === undefined ? {} : { installedClis: [...installedClis] }),
     ...(git === undefined ? {} : { git }),
+    ...(gitIdentity === undefined ? {} : { gitIdentity }),
     ...(ghAuth === undefined ? {} : { ghAuth }),
     ...(providerSignIn === undefined ? {} : { providerSignIn }),
     ...(runtime === undefined ? {} : { runtime }),
     ...(phm === undefined ? {} : { phm }),
     ...(checkout === undefined ? {} : { checkout }) }));
-  else if (v === 'status') console.log(`No contributor enrollment: the public broker is not deployed (enrolled:false).${runtimeLine(runtime)}${phmLine(phm)}${localNodesLine(localNodes ?? null)}${installedClisLine(installedClis)}${gitLine(git ?? 'unknown')}${ghAuthLine(ghAuth ?? 'unknown')}${providerSignInLine(providerSignIn)}${checkoutLine(checkout)} ${JOIN_FIX}`);
+  else if (v === 'status') console.log(`No contributor enrollment: the public broker is not deployed (enrolled:false).${runtimeLine(runtime)}${phmLine(phm)}${localNodesLine(localNodes ?? null)}${installedClisLine(installedClis)}${gitLine(git ?? 'unknown')}${gitIdentityLine(gitIdentity ?? 'unknown')}${ghAuthLine(ghAuth ?? 'unknown')}${providerSignInLine(providerSignIn)}${checkoutLine(checkout)} ${JOIN_FIX}`);
   else console.log(`Nothing to revoke: no contributor session exists and the public broker is not deployed. ${JOIN_FIX}`);
   return 0;
 }

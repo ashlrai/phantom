@@ -1147,6 +1147,23 @@ No public broker is deployed, so the command is a plan, not a service:
   — install git before any code path works — and `unknown` means the check
   itself could not complete, never a verdict either way. This probe spawns
   on `status` only. `status` also
+  reports `gitIdentity`: this machine's git author-identity verdict —
+  whether `git config --get` resolves `user.name` and `user.email` to
+  non-empty values across whatever scopes apply, the identity `git commit`
+  needs that clone, branch and push never check. Every other probe can pass
+  on a machine whose first commit dies at "Author identity unknown" (where
+  git's auto-detect cannot guess) or authors an auto-detected `user@host`
+  ident GitHub cannot attribute to the contributor's account. `ok` means
+  both keys resolved non-empty — explicit identity, correctly attributed
+  commits; `missing` means git completed both reads with either unset or
+  empty — an empty `user.name ""` shadows the global value and git still
+  refuses the commit — and the fix is `git config --global user.name` and
+  `git config --global user.email` once, or the `GIT_AUTHOR_*`/
+  `GIT_COMMITTER_*` env pairs; `unknown` means the check could not
+  complete — no git binary resolved, a spawn failure or a config read git
+  itself rejected — never a verdict either way. Only presence decides the
+  verdict: the name and email values never leave the probe. This probe too
+  spawns on `status` only; `join` and `leave` never touch it. `status` also
   reports `ghAuth`: this machine's GitHub CLI verdict — the same
   exit-code-only `gh auth status` check `phm node join` prints as `ghAuth`,
   widened with the absence state `providerSignIn` already reports. `ok`

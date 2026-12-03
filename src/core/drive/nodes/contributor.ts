@@ -237,6 +237,24 @@ export function contributorLocalNodes(state: NodesState): ContributorLocalNode[]
  *  either way. The same ok/missing/unknown vocabulary ghAuth reports. */
 export type ContributorGitVerdict = 'ok' | 'missing' | 'unknown';
 
+/** status's git-identity verdict — whether this machine has the author
+ *  identity `git commit` needs, the step after `git --version`'s presence
+ *  check every contribution path shares: clone, branch and push all pass on
+ *  a machine whose git has no `user.name`/`user.email`, and the first commit
+ *  either dies with "Author identity unknown" (where git's auto-detect
+ *  cannot guess) or authors an auto-detected `user@host` ident GitHub
+ *  cannot attribute to the contributor's account — either way the
+ *  pull-request path's commits do not land on their profile. 'ok' means
+ *  `git config --get` resolved both keys to non-empty values — explicit
+ *  identity across whatever scopes apply — 'missing' means git completed
+ *  both reads and either key is unset or empty (an empty `user.name ""`
+ *  shadows the global value and git still refuses the commit), and
+ *  'unknown' means the check itself could not complete, never a verdict
+ *  either way. Only presence decides the verdict: the name and email
+ *  values themselves never leave the probe. The same ok/missing/unknown
+ *  vocabulary git reports. */
+export type ContributorGitIdentityVerdict = 'ok' | 'missing' | 'unknown';
+
 /** status's per-provider sign-in verdict — the join reply's `providerSignIn`
  *  vocabulary plus the two states its problem-only list omits: 'ok' (the CLI
  *  signed in, so a bare `phm node join` advertises its lane) and 'absent' (no
