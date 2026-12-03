@@ -10,7 +10,8 @@
  * machine's git verdict through the git seam, `gitIdentity`, this
  * machine's git author-identity verdict (`git config --get user.name`/
  * `user.email`) through the gitIdentity seam, `npm`, this machine's npm
- * verdict through the npm seam, `ghAuth`,
+ * verdict through the npm seam, `npmRegistry`, the configured registry's
+ * route verdict (`npm ping`) through the npmRegistry seam, `ghAuth`,
  * this machine's gh verdict — the join's sign-in states plus 'absent' —
  * through the ghAuth seam,
  * `providerSignIn`, the codex/claude sign-in verdicts through the
@@ -24,7 +25,8 @@
  * present checkout root — and `disk`, the
  * home filesystem's free-space verdict through the disk seam — the probes
  * are injected everywhere they run so no
- * test spawns a real `git --version`, `git config --get`, `gh auth status`,
+ * test spawns a real `git --version`, `git config --get`, `npm --version`,
+ * `npm ping`, `gh auth status`,
  * `codex login status`
  * or `claude auth status`, and no test walks the real filesystem for a
  * phantom checkout.
@@ -33,7 +35,7 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cmdNodeContributor, checkoutDepsState, checkoutElsewhereCandidates, checkoutPackageVersion, probeCheckoutElsewhere, probeGhFork, probeGitRepo, probeNpm, type ContributorDeps } from '../src/cli/node-contributor.js';
+import { cmdNodeContributor, checkoutDepsState, checkoutElsewhereCandidates, checkoutPackageVersion, probeCheckoutElsewhere, probeGhFork, probeGitRepo, probeNpm, probeNpmRegistry, type ContributorDeps } from '../src/cli/node-contributor.js';
 import { contributorCheckout } from '../src/core/drive/nodes/contributor.js';
 import { DriveNodes, LocalNodesStore } from '../src/core/drive/nodes/index.js';
 import { canonicalPath, privateDirectory } from '../src/core/universe/artifacts.js';
@@ -49,8 +51,8 @@ const statusJson = async (deps: ContributorDeps = {}) => {
   const lines: string[] = [];
   vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
   try {
-    // ghAuth, git, npm, fork and providerSignIn default to fixed verdicts so no
-    // status call spawns a real `git --version`, `npm --version`, `gh auth status`, `gh api`
+    // ghAuth, git, npm, npmRegistry, fork and providerSignIn default to fixed verdicts so no
+    // status call spawns a real `git --version`, `npm --version`, `npm ping`, `gh auth status`, `gh api`
     // fork read, `codex login status` or `claude auth status`; checkout
     // defaults to the unknown state so no status call walks the real
     // filesystem for a phantom checkout; gitRepo defaults to 'ok' so a test
@@ -61,7 +63,7 @@ const statusJson = async (deps: ContributorDeps = {}) => {
     // 'unknown' — the check could not complete — since ghAuth's 'ok'
     // default would otherwise let the real gh api probe run.
     const code = await cmdNodeContributor(['status', '--json'],
-      { git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => null, gitRepo: () => 'ok', disk: () => 80_000_000_000, ...deps });
+      { git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => null, gitRepo: () => 'ok', disk: () => 80_000_000_000, ...deps });
     return { code, out: JSON.parse(lines.at(-1)!) as Record<string, unknown> };
   } finally { vi.restoreAllMocks(); }
 };
@@ -196,7 +198,7 @@ describe('phm node contributor status reads the local registry', () => {
     const lines: string[] = [];
     vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
     try {
-      expect(await cmdNodeContributor(['status'], { cliBinaryDeps: { executable: () => false }, gitIdentity: () => 'ok', npm: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => null })).toBe(0);
+      expect(await cmdNodeContributor(['status'], { cliBinaryDeps: { executable: () => false }, gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => null })).toBe(0);
     } finally { vi.restoreAllMocks(); }
     expect(lines.join('\n')).toContain('unverified-caps=aider');
   });
@@ -207,7 +209,7 @@ describe('phm node contributor status reads the local registry', () => {
     const lines: string[] = [];
     vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
     try {
-      expect(await cmdNodeContributor(['status'], { gitIdentity: () => 'ok', npm: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => null })).toBe(0);
+      expect(await cmdNodeContributor(['status'], { gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => null })).toBe(0);
     } finally { vi.restoreAllMocks(); }
     const body = lines.join('\n');
     expect(body).toContain('enrolled:false');
@@ -237,7 +239,7 @@ describe('phm node contributor status reads the local registry', () => {
     const lines: string[] = [];
     vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
     try {
-      expect(await cmdNodeContributor(['status'], { installedClis: () => ['aider', 'cursor'], gitIdentity: () => 'ok', npm: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => null })).toBe(0);
+      expect(await cmdNodeContributor(['status'], { installedClis: () => ['aider', 'cursor'], gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => null })).toBe(0);
     } finally { vi.restoreAllMocks(); }
     const body = lines.join('\n');
     expect(body).toContain('aider, cursor');
@@ -249,7 +251,7 @@ describe('phm node contributor status reads the local registry', () => {
     const lines: string[] = [];
     vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
     try {
-      expect(await cmdNodeContributor(['status'], { installedClis: () => [], gitIdentity: () => 'ok', npm: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => null })).toBe(0);
+      expect(await cmdNodeContributor(['status'], { installedClis: () => [], gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => null })).toBe(0);
     } finally { vi.restoreAllMocks(); }
     expect(lines.join('\n')).not.toContain('could advertise');
   });
@@ -296,7 +298,7 @@ describe('phm node contributor status reads the local registry', () => {
       vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
       try {
         expect(await cmdNodeContributor(['status'], {
-          nodeVersion: () => version, gitIdentity: () => 'ok', npm: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}),
+          nodeVersion: () => version, gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}),
           checkout: async () => null,
         })).toBe(0);
       } finally { vi.restoreAllMocks(); }
@@ -337,7 +339,7 @@ describe('phm node contributor status reads the local registry', () => {
       const lines: string[] = [];
       vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
       try {
-        expect(await cmdNodeContributor(['status'], { git: () => git, gitIdentity: () => 'ok', npm: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => null })).toBe(0);
+        expect(await cmdNodeContributor(['status'], { git: () => git, gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => null })).toBe(0);
       } finally { vi.restoreAllMocks(); }
       return lines.join('\n');
     };
@@ -378,7 +380,7 @@ describe('phm node contributor status reads the local registry', () => {
       const lines: string[] = [];
       vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
       try {
-        expect(await cmdNodeContributor(['status'], { gitIdentity: () => gitIdentity, ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => null })).toBe(0);
+        expect(await cmdNodeContributor(['status'], { gitIdentity: () => gitIdentity, npmRegistry: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => null })).toBe(0);
       } finally { vi.restoreAllMocks(); }
       return lines.join('\n');
     };
@@ -426,7 +428,7 @@ describe('phm node contributor status reads the local registry', () => {
     vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
     try {
       expect(await cmdNodeContributor(['status', '--json'],
-        { git: () => 'ok', gitIdentity: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => null, disk: () => 80_000_000_000 })).toBe(0);
+        { git: () => 'ok', gitIdentity: () => 'ok', npmRegistry: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => null, disk: () => 80_000_000_000 })).toBe(0);
     } finally { vi.restoreAllMocks(); }
     const npm = (JSON.parse(lines.at(-1)!) as Record<string, unknown>)['npm'];
     expect(['ok', 'missing', 'unknown']).toContain(npm);
@@ -437,7 +439,7 @@ describe('phm node contributor status reads the local registry', () => {
       const lines: string[] = [];
       vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
       try {
-        expect(await cmdNodeContributor(['status'], { git: () => 'ok', gitIdentity: () => 'ok', npm: () => npm, ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => null, disk: () => 80_000_000_000 })).toBe(0);
+        expect(await cmdNodeContributor(['status'], { git: () => 'ok', gitIdentity: () => 'ok', npm: () => npm, npmRegistry: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => null, disk: () => 80_000_000_000 })).toBe(0);
       } finally { vi.restoreAllMocks(); }
       return lines.join('\n');
     };
@@ -463,6 +465,51 @@ describe('phm node contributor status reads the local registry', () => {
     } finally { vi.restoreAllMocks(); }
   });
 
+  it('reports npmRegistry — the configured registry\'s route verdict — on status --json', async () => {
+    // The dep seam owns the answer verbatim: ok means `npm ping` completed
+    // against the registry npm's own config resolves, unreachable a
+    // completed network/TLS-class failure `npm ci` hits identically, and
+    // unknown a check that could not complete — the route half of the
+    // install step the npm presence verdict cannot see, reported on every
+    // status since no other verdict gates it.
+    for (const npmRegistry of ['ok', 'unreachable', 'unknown'] as const) {
+      const { code, out } = await statusJson({ npmRegistry: () => npmRegistry });
+      expect(code).toBe(0);
+      expect(out).toMatchObject({ verb: 'status', npmRegistry });
+    }
+  });
+
+  it('prints the npm-registry clause per verdict in text mode', async () => {
+    const run = async (npmRegistry: 'ok' | 'unreachable' | 'unknown') => {
+      const lines: string[] = [];
+      vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+      try {
+        expect(await cmdNodeContributor(['status'], { git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => npmRegistry, ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => null, disk: () => 80_000_000_000 })).toBe(0);
+      } finally { vi.restoreAllMocks(); }
+      return lines.join('\n');
+    };
+    const ok = await run('ok');
+    expect(ok).toContain('npm registry answered `npm ping`');
+    expect(ok).toContain('npm ci');
+    const unreachable = await run('unreachable');
+    expect(unreachable).toContain('npm registry is unreachable');
+    expect(unreachable).toContain('npm_config_registry');
+    const unknown = await run('unknown');
+    expect(unknown).toContain('npm registry route could not be checked');
+    expect(unknown).toContain('npm_config_registry');
+  });
+
+  it('does not run the npm-registry probe on join or leave', async () => {
+    // npmRegistry is a status-only read: the public-session verbs never
+    // spawn `npm ping`, so a throwing seam would surface if either reached.
+    const boom = () => { throw new Error('npmRegistry must not run on join/leave'); };
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      expect(await cmdNodeContributor(['join', '--json'], { npmRegistry: boom })).toBe(1);
+      expect(await cmdNodeContributor(['leave', '--json'], { npmRegistry: boom })).toBe(0);
+    } finally { vi.restoreAllMocks(); }
+  });
+
   it('reports ghAuth — this machine\'s gh verdict — on status --json', async () => {
     // The dep seam owns the answer verbatim: the join's ok/missing/unknown
     // ghAuth vocabulary plus 'absent' — no gh binary resolved on PATH or at
@@ -480,7 +527,7 @@ describe('phm node contributor status reads the local registry', () => {
       const lines: string[] = [];
       vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
       try {
-        expect(await cmdNodeContributor(['status'], { gitIdentity: () => 'ok', npm: () => 'ok', ghAuth: () => ghAuth, fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => null })).toBe(0);
+        expect(await cmdNodeContributor(['status'], { gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', ghAuth: () => ghAuth, fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => null })).toBe(0);
       } finally { vi.restoreAllMocks(); }
       return lines.join('\n');
     };
@@ -537,7 +584,7 @@ describe('phm node contributor status reads the local registry', () => {
       const lines: string[] = [];
       vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
       try {
-        expect(await cmdNodeContributor(['status'], { gitIdentity: () => 'ok', npm: () => 'ok', ghAuth: () => ghAuth, fork: () => fork, providerSignIn: () => ({}), checkout: async () => null })).toBe(0);
+        expect(await cmdNodeContributor(['status'], { gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', ghAuth: () => ghAuth, fork: () => fork, providerSignIn: () => ({}), checkout: async () => null })).toBe(0);
       } finally { vi.restoreAllMocks(); }
       return lines.join('\n');
     };
@@ -596,7 +643,7 @@ describe('phm node contributor status reads the local registry', () => {
       const lines: string[] = [];
       vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
       try {
-        expect(await cmdNodeContributor(['status'], { gitIdentity: () => 'ok', npm: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => providerSignIn, checkout: async () => null })).toBe(0);
+        expect(await cmdNodeContributor(['status'], { gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => providerSignIn, checkout: async () => null })).toBe(0);
       } finally { vi.restoreAllMocks(); }
       return lines.join('\n');
     };
@@ -651,7 +698,7 @@ describe('phm node contributor status reads the local registry', () => {
       vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
       try {
         expect(await cmdNodeContributor(['status'], {
-          git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => checkout, gitRepo: () => 'ok',
+          git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => checkout, gitRepo: () => 'ok',
         })).toBe(0);
       } finally { vi.restoreAllMocks(); }
       return lines.join('\n');
@@ -702,7 +749,7 @@ describe('phm node contributor status reads the local registry', () => {
       vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
       try {
         expect(await cmdNodeContributor(['status'], {
-          git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => checkout, gitRepo: () => 'ok',
+          git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => checkout, gitRepo: () => 'ok',
         })).toBe(0);
       } finally { vi.restoreAllMocks(); }
       return lines.join('\n');
@@ -742,7 +789,7 @@ describe('phm node contributor status reads the local registry', () => {
       vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
       try {
         expect(await cmdNodeContributor(['status'], {
-          git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => checkout, gitRepo: () => 'ok',
+          git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => checkout, gitRepo: () => 'ok',
         })).toBe(0);
       } finally { vi.restoreAllMocks(); }
       return lines.join('\n');
@@ -791,7 +838,7 @@ describe('phm node contributor status reads the local registry', () => {
       vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
       try {
         expect(await cmdNodeContributor(['status'], {
-          git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}),
+          git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}),
           checkout: async () => checkout, gitRepo: () => gitRepo, disk: () => 80_000_000_000,
         })).toBe(0);
       } finally { vi.restoreAllMocks(); }
@@ -847,7 +894,7 @@ describe('phm node contributor status reads the local registry', () => {
     vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
     try {
       expect(await cmdNodeContributor(['status', '--json'],
-        { git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => null })).toBe(0);
+        { git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => null })).toBe(0);
     } finally { vi.restoreAllMocks(); }
     const disk = (JSON.parse(lines.at(-1)!) as Record<string, unknown>)['disk'] as Record<string, unknown>;
     expect(['ok', 'low', 'unknown']).toContain(disk['verdict']);
@@ -861,7 +908,7 @@ describe('phm node contributor status reads the local registry', () => {
       vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
       try {
         expect(await cmdNodeContributor(['status'], {
-          git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}),
+          git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}),
           checkout: async () => null, disk: () => disk,
         })).toBe(0);
       } finally { vi.restoreAllMocks(); }
@@ -963,7 +1010,7 @@ describe('phm version verdict on contributor status', () => {
       vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
       try {
         expect(await cmdNodeContributor(['status'], {
-          git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}),
+          git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}),
           checkout: async () => null, phm: () => phm,
         })).toBe(0);
       } finally { vi.restoreAllMocks(); }
@@ -1362,6 +1409,144 @@ describe('probeGitRepo reads the checkout repo-access verdict through git rev-pa
   });
 });
 
+describe('probeNpmRegistry reads the registry-route verdict through npm ping', () => {
+  const pingError = (code: string) => JSON.stringify({ error: { code, summary: 'npm ping failed' } });
+  const okRun = (() => ({ status: 0, stdout: '{"ok":true}\n', stderr: '', error: undefined })) as never;
+  const failRun = (status: number | null, stdout = '', stderr = '') =>
+    (() => ({ status, stdout, stderr, error: undefined })) as never;
+  const errRun = (code: string) => (() => ({ status: null, stdout: '', stderr: '', error: Object.assign(new Error(`spawn npm ${code}`), { code }) })) as never;
+  const noBinary = { executable: () => false };
+
+  it('spawns `npm ping` with retries and fetch timeout bounded and --json for the machine-readable error', () => {
+    // --fetch-retries=0 keeps npm's default retry backoff out of the read
+    // and --json makes the failure's error.code classifiable; the spawn
+    // timeout is the real bound since npm's fetch-timeout does not cover
+    // a blackholed connect.
+    const seen: { bin: string; args: string[]; opts: Record<string, unknown> }[] = [];
+    const run = ((bin: string, args: string[], opts: Record<string, unknown>) => {
+      seen.push({ bin, args, opts });
+      return { status: 0, stdout: '{"ok":true}\n', stderr: '', error: undefined };
+    }) as never;
+    expect(probeNpmRegistry(run, { platform: 'darwin' })).toBe('ok');
+    expect(seen).toHaveLength(1);
+    expect(seen[0]?.bin).toBe('npm');
+    expect(seen[0]?.args).toEqual(['ping', '--fetch-retries=0', '--fetch-timeout=8000', '--json']);
+    expect(seen[0]?.opts?.['timeout']).toBe(15_000);
+    expect(seen[0]?.opts?.['shell']).toBeUndefined();
+  });
+
+  it('answers ok when npm ping exits clean', () => {
+    expect(probeNpmRegistry(okRun, noBinary)).toBe('ok');
+  });
+
+  it('answers unreachable only on a completed network- or TLS-class failure', () => {
+    // The errno family `npm ci` dies on identically — DNS, refused or
+    // reset connects, timeouts, the certificate-verification set an
+    // SSL-inspection middlebox trips — is the same verdict the install
+    // would hit, so each reads 'unreachable'.
+    for (const code of ['ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT',
+      'EHOSTUNREACH', 'ENETUNREACH', 'UNABLE_TO_VERIFY_LEAF_SIGNATURE',
+      'DEPTH_ZERO_SELF_SIGNED_CERT', 'SELF_SIGNED_CERT_IN_CHAIN', 'CERT_HAS_EXPIRED',
+      'ERR_TLS_CERT_ALTNAME_INVALID']) {
+      expect(probeNpmRegistry(failRun(1, pingError(code)), noBinary), code).toBe('unreachable');
+    }
+  });
+
+  it('answers unknown on an HTTP-status answer — the route responded, so the verdict is unproven', () => {
+    // E<digits> is npm's spelling of an HTTP status: the registry or a
+    // middlebox answered, and a 404 on /-/ping says nothing about whether
+    // packument and tarball fetches work — never a verdict either way.
+    for (const code of ['E404', 'E403', 'E500', 'E503']) {
+      expect(probeNpmRegistry(failRun(1, pingError(code)), noBinary), code).toBe('unknown');
+    }
+  });
+
+  it('answers unknown on a completed failure whose code is not a proven network errno', () => {
+    // npm-internal codes and missing or unparseable output are checks
+    // that could not complete a verdict — never a guessed 'unreachable'.
+    expect(probeNpmRegistry(failRun(1, pingError('EUSAGE')), noBinary)).toBe('unknown');
+    expect(probeNpmRegistry(failRun(1, pingError('ERR_INVALID_URL')), noBinary)).toBe('unknown');
+    expect(probeNpmRegistry(failRun(1, 'npm ERR! code ENOTFOUND\n'), noBinary)).toBe('unknown');
+    expect(probeNpmRegistry(failRun(1), noBinary)).toBe('unknown');
+    expect(probeNpmRegistry(failRun(1, '{"ok":false}'), noBinary)).toBe('unknown');
+    expect(probeNpmRegistry(failRun(1, '{"error":{"code":42}}'), noBinary)).toBe('unknown');
+    // The error JSON may ride stderr on npm versions that split the
+    // streams — the classification reads it there too.
+    expect(probeNpmRegistry(failRun(1, '', pingError('ENOTFOUND')), noBinary)).toBe('unreachable');
+    expect(probeNpmRegistry(failRun(1, 'noise', pingError('ECONNREFUSED')), noBinary)).toBe('unreachable');
+  });
+
+  it('answers unknown when the check cannot complete — never a verdict', () => {
+    // A killed or timed-out probe reports null status; a spawn failure
+    // that is not ENOENT, a throwing spawn and an ENOENT with nothing
+    // resolvable are all checks that could not run — 'unknown', never
+    // probeNpm's 'missing': the route verdict has no absent state.
+    expect(probeNpmRegistry(failRun(null), noBinary)).toBe('unknown');
+    expect(probeNpmRegistry(errRun('EACCES'), noBinary)).toBe('unknown');
+    expect(probeNpmRegistry(errRun('ENOENT'), noBinary)).toBe('unknown');
+    expect(probeNpmRegistry((() => { throw new Error('spawn exploded'); }) as never, noBinary)).toBe('unknown');
+  });
+
+  it('falls back to an allowlisted npm when PATH found none, once', () => {
+    // The first ENOENT on the bare name re-spawns against the allowlisted
+    // install paths — the same PATH-stripped-session fallback probeNpm
+    // gives — and a resolved path that fails the same way is a check that
+    // could not complete, never a second guess (the loop cannot re-resolve
+    // itself forever).
+    const deps = { executable: (path: string) => path === '/opt/homebrew/bin/npm' };
+    const calls: string[] = [];
+    const run = ((bin: string) => {
+      calls.push(bin);
+      if (bin === 'npm') return { error: Object.assign(new Error('spawn npm ENOENT'), { code: 'ENOENT' }) };
+      return { status: 0, stdout: '{"ok":true}\n', stderr: '', error: undefined };
+    }) as never;
+    expect(probeNpmRegistry(run, deps)).toBe('ok');
+    expect(calls).toEqual(['npm', '/opt/homebrew/bin/npm']);
+    const stuck: string[] = [];
+    const alwaysEnoent = ((bin: string) => {
+      stuck.push(bin);
+      return { error: Object.assign(new Error(`spawn ${bin} ENOENT`), { code: 'ENOENT' }) };
+    }) as never;
+    expect(probeNpmRegistry(alwaysEnoent, deps)).toBe('unknown');
+    expect(stuck).toEqual(['npm', '/opt/homebrew/bin/npm']);
+  });
+
+  it('spawns through the shell on Windows and reads "not recognized" as the ENOENT spelling', () => {
+    // npm is a .cmd/.ps1 shim pair on Windows: without the shell,
+    // spawnSync cannot resolve npm.cmd through PATHEXT — and a shell
+    // that finds no npm exits nonzero with "not recognized" on stderr,
+    // the Windows spelling of POSIX's ENOENT that earns the allowlist
+    // fallback (including the .cmd/.exe spellings npmBinaryCandidates
+    // adds) rather than a guessed 'unknown'.
+    const win = { platform: 'win32' as const, executable: () => false };
+    const seen: { shell?: unknown }[] = [];
+    const unrecognized = ((bin: string, args: string[], opts: { shell?: unknown }) => {
+      seen.push(opts ?? {});
+      return { status: 1, stdout: '', stderr: "'npm' is not recognized as an internal or external command", error: undefined };
+    }) as never;
+    expect(probeNpmRegistry(unrecognized, win)).toBe('unknown');
+    expect(seen[0]?.['shell']).toBe(true);
+    // The same nonzero exit without the absence wording is classified by
+    // its error payload, not the fallback.
+    expect(probeNpmRegistry(failRun(1, pingError('ENOTFOUND')), win)).toBe('unreachable');
+    // PATH-stripped session with the .cmd spelling installed still gets
+    // a verdict: the fallback resolves npm.cmd at the allowlisted path.
+    const deps = {
+      platform: 'win32' as const,
+      execPath: '/opt/nodejs/node.exe',
+      executable: (path: string) => path === '/opt/nodejs/npm.cmd',
+    };
+    const calls: string[] = [];
+    const run = ((bin: string) => {
+      calls.push(bin);
+      if (bin === 'npm') return { status: 1, stdout: '', stderr: "'npm' is not recognized as an internal or external command", error: undefined };
+      return { status: 0, stdout: '{"ok":true}\n', stderr: '', error: undefined };
+    }) as never;
+    expect(probeNpmRegistry(run, deps)).toBe('ok');
+    expect(calls).toEqual(['npm', '/opt/nodejs/npm.cmd']);
+  });
+});
+
 describe('phm node contributor status nextStep', () => {
   // nextStep is the single highest-priority missing prerequisite
   // contributorNextStep derives from the same verdicts the clauses report —
@@ -1436,6 +1621,33 @@ describe('phm node contributor status nextStep', () => {
     })).out['nextStep']).toContain('Clone https://github.com/ashlrai/phantom.git');
   });
 
+  it('names the npm-registry route fix in fork-path order', async () => {
+    // npmRegistry is ungated — every status reports it — and 'unreachable'
+    // is its only blocking verdict: the route fix slots after the
+    // checkout's repo-access checks and before `npm ci`, since naming the
+    // install while the registry route is dead sends the contributor into
+    // the same fetch failure the probe just measured.
+    expect((await statusJson({ npmRegistry: () => 'unreachable' })).out['nextStep'])
+      .toContain('Restore the route to the npm registry');
+    // 'ok' and 'unknown' name no blocker — the route answered or the check
+    // could not complete, and an unreported verdict never invents one.
+    expect((await statusJson({ npmRegistry: () => 'ok' })).out['nextStep']).toBeNull();
+    expect((await statusJson({ npmRegistry: () => 'unknown' })).out['nextStep']).toBeNull();
+    // An absent checkout still leads: the clone is github.com's route, not
+    // the registry's, so the checkout fix outranks the registry fix.
+    expect((await statusJson({
+      checkout: async () => ({ present: false, root: null }), npmRegistry: () => 'unreachable',
+    })).out['nextStep']).toContain('Clone https://github.com/ashlrai/phantom.git');
+    // The route fix leads `npm ci`: with deps missing AND the registry
+    // unreachable, the shared cause names first; with the route ok the
+    // deps fix surfaces.
+    const withDeps = async () => ({ present: true, root: '/co', deps: 'missing' as const });
+    expect((await statusJson({ checkout: withDeps, npmRegistry: () => 'unreachable' })).out['nextStep'])
+      .toContain('Restore the route to the npm registry');
+    expect((await statusJson({ checkout: withDeps, npmRegistry: () => 'ok' })).out['nextStep'])
+      .toContain('npm ci');
+  });
+
   it('lets the earliest blocker win over later ones', async () => {
     // git missing and npm missing both block, but git is the clone's first
     // step, so nextStep names git — the contributor fixes prerequisites in
@@ -1451,6 +1663,7 @@ describe('phm node contributor status nextStep', () => {
     // nextStep null rather than inventing a fix for a check that never ran.
     const { out } = await statusJson({
       git: () => 'unknown', gitIdentity: () => 'unknown', npm: () => 'unknown',
+      npmRegistry: () => 'unknown',
       ghAuth: () => 'unknown', fork: () => 'unknown', checkout: async () => null, disk: () => null,
     });
     expect(out['nextStep']).toBeNull();
@@ -1462,7 +1675,7 @@ describe('phm node contributor status nextStep', () => {
       vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
       try {
         expect(await cmdNodeContributor(['status'], {
-          git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown',
+          git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown',
           providerSignIn: () => ({}), checkout: async () => null, disk: () => 80_000_000_000, ...deps,
         })).toBe(0);
       } finally { vi.restoreAllMocks(); }

@@ -1182,7 +1182,34 @@ No public broker is deployed, so the command is a plan, not a service:
   before any mutating step — and `unknown` means the check itself could
   not complete, never a verdict either way. npx ships inside npm, so the
   one verdict covers both. This probe too spawns on `status` only; `join`
-  and `leave` never touch it. `status` also
+  and `leave` never touch it. `status` also reports `npmRegistry`: this
+  machine's npm-registry route verdict — whether the configured registry
+  answers `npm ping`, the route `npm ci`, `npm install -g` and every
+  `npx`/`npm exec` fetch share. Every other status probe is local —
+  binary presence, config reads, file stats — and the one network read
+  that does exist, `ghFork`'s `gh api` pair, runs only on a working gh
+  sign-in and hits api.github.com, a host a contributor can do without:
+  `npm ci` is the documented flow's first step that talks to the npm
+  registry, and a machine behind a captive portal, a DNS failure, a proxy
+  that refuses the registry or an SSL-inspection middlebox passes every
+  tool check and still dies there — or at `npm install -g
+  @ashlr/phantom`, the install path a contributor with no clone takes
+  first. The ping runs with no `--registry` override, so project and
+  user `.npmrc`, `npm_config_registry` and npm's proxy/cert config
+  resolve the same endpoint the install would — a registry mirror reads
+  the verdict the install would get, and the registry URL itself never
+  leaves the probe. `ok` means `npm ping` completed against that
+  endpoint; `unreachable` means npm ran the ping to a completed
+  network- or TLS-class failure — the errno codes (`ENOTFOUND`,
+  `ECONNREFUSED`, `ETIMEDOUT`, the certificate-verification family)
+  `npm ci` fails on identically; `unknown` means the check could not
+  complete a verdict — no npm binary resolved, a spawn failure or
+  killed/timed-out probe, an HTTP-status answer (the registry or a
+  middlebox responded, so the route is unproven either way — a 404 on
+  `/-/ping` says nothing about whether packument and tarball fetches
+  work), or an unparseable reply — never a verdict either way. This
+  probe too spawns on `status` only; `join` and `leave` never touch it.
+  `status` also
   reports `ghAuth`: this machine's GitHub CLI verdict — the same
   exit-code-only `gh auth status` check `phm node join` prints as `ghAuth`,
   widened with the absence state `providerSignIn` already reports. `ok`
@@ -1270,10 +1297,11 @@ No public broker is deployed, so the command is a plan, not a service:
   join and leave never run the probe. `status` also reports `nextStep`:
   the single highest-priority missing prerequisite the same verdicts
   imply, in the order the documented fork pull-request path hits them —
-  the runtime floor, git, npm, the checkout and its deps, git identity,
+  the runtime floor, git, npm, the checkout's presence and repo access,
+  the npm-registry route, the checkout's deps, git identity,
   gh sign-in, the fork, disk and phm drift — as one fix string, or `null`
   when no reported verdict names a blocker. Only a positive `missing`,
-  `absent`, `low` or `behind` verdict blocks; an `unknown` or unreported
+  `absent`, `low`, `unreachable` or `behind` verdict blocks; an `unknown` or unreported
   field never produces a step, since a check that could not run is not a
   defect to fix, and text mode prints it as a `Next:` clause only when a
   blocker exists. It is a status-only derivation — join and leave never

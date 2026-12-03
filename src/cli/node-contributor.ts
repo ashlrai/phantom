@@ -1,10 +1,10 @@
-/** `phm node contributor [join|status|leave] [--json]`: planned public compute enrollment. Thin: core/drive/nodes/contributor.ts holds the plan; status alone reads this machine's Node.js runtime verdict, this build's phm version and its drift against the checkout, local-registry nodes, installed agent CLIs, git presence and author-identity verdict, npm verdict, gh verdict (sign-in state or absent), the signed-in account's fork verdict, provider sign-in verdicts, phantom-checkout presence — plus, when the working directory sits outside one, a conventional-location clone the elsewhere probe finds — that checkout's dependency state, whether git can run repository commands inside it and free disk space on the home filesystem. */
+/** `phm node contributor [join|status|leave] [--json]`: planned public compute enrollment. Thin: core/drive/nodes/contributor.ts holds the plan; status alone reads this machine's Node.js runtime verdict, this build's phm version and its drift against the checkout, local-registry nodes, installed agent CLIs, git presence and author-identity verdict, npm verdict and npm-registry route verdict, gh verdict (sign-in state or absent), the signed-in account's fork verdict, provider sign-in verdicts, phantom-checkout presence — plus, when the working directory sits outside one, a conventional-location clone the elsewhere probe finds — that checkout's dependency state, whether git can run repository commands inside it and free disk space on the home filesystem. */
 import { spawnSync } from 'node:child_process';
 import { statfsSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { CONTRIBUTOR_MIN_FREE_DISK_BYTES, CONTRIBUTOR_PLAN_COMMAND, CONTRIBUTOR_REPO_URL, CONTRIBUTOR_SPEC, CONTRIBUTOR_VERBS, CONTRIBUTOR_WORK_COMMAND, contributorCheckout, contributorDisk, contributorForkRepo, contributorLocalNodes, contributorNextStep, contributorPhm, contributorPlan, contributorProviderSignIn, contributorRuntime, contributorVerbAnswer, type ContributorCheckout, type ContributorDepsVerdict, type ContributorDisk, type ContributorForkVerdict, type ContributorGitIdentityVerdict, type ContributorGitRepoVerdict, type ContributorGitVerdict, type ContributorLocalNode, type ContributorNpmVerdict, type ContributorPhm, type ContributorProviderVerdict, type ContributorReadiness, type ContributorRuntime, type ContributorVerb } from '../core/drive/nodes/contributor.js';
+import { CONTRIBUTOR_MIN_FREE_DISK_BYTES, CONTRIBUTOR_PLAN_COMMAND, CONTRIBUTOR_REPO_URL, CONTRIBUTOR_SPEC, CONTRIBUTOR_VERBS, CONTRIBUTOR_WORK_COMMAND, contributorCheckout, contributorDisk, contributorForkRepo, contributorLocalNodes, contributorNextStep, contributorPhm, contributorPlan, contributorProviderSignIn, contributorRuntime, contributorVerbAnswer, type ContributorCheckout, type ContributorDepsVerdict, type ContributorDisk, type ContributorForkVerdict, type ContributorGitIdentityVerdict, type ContributorGitRepoVerdict, type ContributorGitVerdict, type ContributorLocalNode, type ContributorNpmRegistryVerdict, type ContributorNpmVerdict, type ContributorPhm, type ContributorProviderVerdict, type ContributorReadiness, type ContributorRuntime, type ContributorVerb } from '../core/drive/nodes/contributor.js';
 import { NODE_RUNTIME_MIN } from '../core/util/node-runtime.js';
 import { localPhmVersion } from '../core/drive/nodes/phm-version.js';
 import { NODE_PROVIDERS, PROVIDER_LOGIN_COMMANDS, binaryCandidates, executableFile, installedAgentClis, type NodeProvider, type ProviderBinaryDeps } from '../core/drive/nodes/provider-binary.js';
@@ -25,7 +25,8 @@ deployed yet, so the surface is a plan, not a service:
                 machine's Node.js runtime verdict, this build's phm version
                 and its drift against the checkout, local-registry nodes,
                 installed agent CLIs, git presence and author-identity
-                verdict, npm verdict, gh sign-in verdict, the signed-in
+                verdict, npm verdict and npm-registry route verdict, gh
+                sign-in verdict, the signed-in
                 account's fork verdict, provider (codex/claude) sign-in
                 verdicts, whether the working directory sits inside a
                 phantom checkout — and, when it does not, a phantom clone
@@ -133,6 +134,12 @@ export interface ContributorDeps {
    *  Default: probeNpm over cliBinaryDeps, with a probe that cannot run
    *  degrading to 'unknown'. Status-only: join and leave never spawn it. */
   npm?: () => ContributorNpmVerdict;
+  /** Test seam for status's npm-registry probe — the `npm ping` verdict
+   *  the `npm ci`/`npm install -g`/`npx` fetches share, the route half of
+   *  the install step the npm presence verdict cannot see. Default:
+   *  probeNpmRegistry over cliBinaryDeps, with a probe that cannot run
+   *  degrading to 'unknown'. Status-only: join and leave never spawn it. */
+  npmRegistry?: () => ContributorNpmRegistryVerdict | Promise<ContributorNpmRegistryVerdict>;
   /** Test seam for status's gh probe — the `gh auth status` verdict a join
    *  reports as ghAuth, widened with 'absent' when no gh binary resolved on
    *  PATH or at the checked install paths. Default: probeGhAuth, with a
@@ -594,6 +601,113 @@ export function probeNpm(run: typeof spawnSync = spawnSync, deps: ProviderBinary
   } catch { return 'unknown'; }
 }
 
+/** `npm ping` call bound: the probe is one small request, but npm's own
+ *  fetch-timeout does not cover a blackholed connect (a dead route can
+ *  hold the socket for minutes), so the spawn's timeout is the real bound
+ *  — a killed probe is a check that could not complete, 'unknown', never
+ *  a guessed verdict. `--fetch-retries=0` keeps npm's default retry
+ *  backoff (up to a minute between tries) out of the read. */
+const NPM_PING_TIMEOUT_MS = 15_000;
+
+/** npm's `--json` error `code` values that prove a network- or TLS-class
+ *  failure — the errno family `npm ci` dies on identically (DNS, refused
+ *  or reset connects, timeouts, the certificate-verification set an
+ *  SSL-inspection middlebox trips). An `E<digits>` code is an HTTP-status
+ *  answer instead: the registry or a middlebox responded, so the route
+ *  is unproven either way and the verdict stays 'unknown'. Anything else
+ *  — npm-internal codes, missing or unparseable output — is likewise a
+ *  check that could not complete, never a guessed 'unreachable'. */
+const NPM_REGISTRY_UNREACHABLE = /^(?:EAI_|ENOTFOUND|ECONNREFUSED|ECONNRESET|ECONNABORTED|ETIMEDOUT|EHOSTUNREACH|EHOSTDOWN|ENETUNREACH|ENETDOWN|ENETRESET|EPIPE|EPROTO|ESOCKETTIMEDOUT|ERR_SOCKET_TIMEOUT|UNABLE_TO_VERIFY_LEAF_SIGNATURE|DEPTH_ZERO_SELF_SIGNED_CERT|SELF_SIGNED_CERT_IN_CHAIN|CERT_HAS_EXPIRED|CERT_NOT_YET_VALID|UNABLE_TO_GET_ISSUER_CERT|UNABLE_TO_GET_ISSUER_CERT_LOCALLY|UNABLE_TO_GET_CRL|ERR_SSL_|ERR_TLS_)/;
+
+/** Classify one failed `npm ping --json` run by its error `code`: npm
+ *  writes the JSON error to stdout (stderr carries the notice noise), so
+ *  stdout is read first and stderr is the fallback for versions that
+ *  split it. 'unreachable' only on a proven network/TLS errno; every
+ *  other shape — an HTTP-status answer (`E404` and kin, where the route
+ *  answered but `/-/ping` proves nothing about packument fetches), a
+ *  missing or unparseable body — is 'unknown', never a verdict either
+ *  way. */
+function npmPingFailure(stdout: unknown, stderr: unknown): ContributorNpmRegistryVerdict {
+  for (const text of [stdout, stderr]) {
+    let code: unknown;
+    try {
+      const parsed: unknown = JSON.parse(String(text ?? ''));
+      if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) continue;
+      const error = (parsed as Record<string, unknown>)['error'];
+      if (error === null || typeof error !== 'object' || Array.isArray(error)) continue;
+      code = (error as Record<string, unknown>)['code'];
+    } catch { continue; }
+    if (typeof code !== 'string' || code.length === 0) continue;
+    if (/^E\d{3}$/.test(code)) return 'unknown';
+    return NPM_REGISTRY_UNREACHABLE.test(code) ? 'unreachable' : 'unknown';
+  }
+  return 'unknown';
+}
+
+/** status's npm-registry probe: `npm --version` proves the binary runs,
+ *  but `npm ci`, `npm install -g @ashlr/phantom` and every `npx`/`npm
+ *  exec` fetch still need the configured registry's route — the one
+ *  dependency every other probe is local to or pointed elsewhere
+ *  (ghFork's `gh api` hits api.github.com behind a working gh sign-in,
+ *  which a contributor's code path never requires). `npm ping` is the
+ *  check npm itself ships for exactly this question, run without a
+ *  `--registry` override so project/user `.npmrc`, `npm_config_registry`
+ *  and npm's proxy/cert config resolve the same endpoint `npm ci` would
+ *  — a mirror reads the verdict the install would get. `--json` makes the
+ *  failure machine-readable and `--fetch-retries=0` drops npm's retry
+ *  backoff; the spawn timeout is the real bound since npm's fetch-timeout
+ *  does not cover a blackholed connect. 'ok' is a clean exit — the
+ *  registry answered PONG; 'unreachable' is a completed network/TLS-class
+ *  failure npm ci hits identically; 'unknown' is a check that could not
+ *  complete — spawn failure, killed probe, no npm resolved on PATH or at
+ *  the checked install paths, an HTTP-status answer or garbage output —
+ *  never a verdict either way. The registry URL never leaves the probe:
+ *  only the verdict is reported. This probe spawns through the shell on
+ *  Windows for the same `.cmd`/`.ps1` shim reason probeNpm documents, and
+ *  an ENOENT — PATH found no npm — falls back to the allowlisted install
+ *  paths before 'unknown', so a PATH-stripped agent session still gets a
+ *  verdict. Status-only: join and leave never spawn it. Exported for the
+ *  suite's fake-run checks. */
+export function probeNpmRegistry(run: typeof spawnSync = spawnSync, deps: ProviderBinaryDeps = {}): ContributorNpmRegistryVerdict {
+  try {
+    const isWin = (deps.platform ?? process.platform) === 'win32';
+    const executable = deps.executable ?? executableFile;
+    let bin = 'npm';
+    for (;;) {
+      const r = run(bin, ['ping', '--fetch-retries=0', '--fetch-timeout=8000', '--json'], {
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+        timeout: NPM_PING_TIMEOUT_MS,
+        windowsHide: true,
+        // npm is a cmd/powershell shim pair on Windows: without the shell,
+        // spawnSync cannot resolve npm.cmd through PATHEXT — the same rule
+        // probeNpm applies.
+        ...(isWin ? { shell: true } : {}),
+      });
+      // Two spellings of "PATH found no npm" earn the allowlist fallback,
+      // and only while the bare name is still the binary tried — a resolved
+      // path that fails the same way is a check that could not complete,
+      // never a second guess (the loop cannot re-resolve itself forever).
+      const enoent = r.error !== undefined && (r.error as NodeJS.ErrnoException).code === 'ENOENT';
+      const unrecognized = r.error === undefined && isWin &&
+        /'npm' is not recognized|is not recognized as an internal or external command/i.test(String(r.stderr ?? ''));
+      if (enoent || unrecognized) {
+        if (bin !== 'npm') return 'unknown';
+        const resolved = npmBinaryCandidates(deps).find(executable);
+        if (resolved === undefined) return 'unknown';
+        bin = resolved;
+        continue;
+      }
+      if (r.error !== undefined) return 'unknown';
+      if (r.status === 0) return 'ok';
+      // A killed or timed-out probe reports a null status with no error —
+      // the check could not complete, so it is never a verdict.
+      if (r.status === null) return 'unknown';
+      return npmPingFailure(r.stdout, r.stderr);
+    }
+  } catch { return 'unknown'; }
+}
+
 /** `gh api` call bound: the fork read makes two sequential calls, so each
  *  gets the same 15 s budget the supply scan's gh transport uses — a slow
  *  tracker read degrades to 'unknown', never a hang. */
@@ -795,6 +909,22 @@ function npmLine(npm: ContributorNpmVerdict | undefined): string {
   if (npm === 'ok') return ' npm and npx are installed — `npm ci`, `npm run dev` and `npx tsx` can run.';
   if (npm === 'missing') return ' npm is not installed on this machine — every step after the clone needs it (`npm ci`, `npm run dev`, `npx tsx`, the test suites); reinstall Node.js with npm or add npm, then re-run status.';
   return ' npm could not be checked — if `npm ci` or `npx tsx` fails with "command not found", install npm alongside Node.js and re-run status.';
+}
+
+/** status's npm-registry clause: npm presence proves the binary runs but
+ *  says nothing about the route `npm ci`, `npm install -g @ashlr/phantom`
+ *  and `npx` fetch through — the last network dependency in the documented
+ *  contribution flow with no other verdict (ghFork's api.github.com read is
+ *  behind a gh sign-in the code path never needs). 'unreachable' names the
+ *  route fix outright — the same errno family `npm ci` would die on — while
+ *  'ok' names the configured endpoint's answer and 'unknown' stays a check
+ *  that could not complete, never a verdict either way. The registry URL
+ *  never leaves the probe. */
+function npmRegistryLine(npmRegistry: ContributorNpmRegistryVerdict | undefined): string {
+  if (npmRegistry === undefined) return '';
+  if (npmRegistry === 'ok') return ' the configured npm registry answered `npm ping` — `npm ci`, `npm install -g` and `npx` fetches have a working route.';
+  if (npmRegistry === 'unreachable') return ' the configured npm registry is unreachable — `npm ci`, `npm install -g` and `npx` fail the same way the status read did; check the network, proxy, SSL-inspection settings and any registry override (`.npmrc`, `npm_config_registry`), then re-run status.';
+  return ' the npm registry route could not be checked — if `npm ci`, `npm install -g` or `npx` fails on a network or TLS error, check the network, proxy, SSL-inspection settings and any registry override (`.npmrc`, `npm_config_registry`), then re-run status.';
 }
 
 /** status's gh clause: the GitHub CLI sign-in every "works today" code path
@@ -1049,6 +1179,19 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
   const npm = v === 'status'
     ? (deps.npm ?? (() => { try { return probeNpm(spawnSync, deps.cliBinaryDeps ?? {}); } catch { return 'unknown' as ContributorNpmVerdict; } }))()
     : undefined;
+  // status alone also pays the npm-registry probe: the npm verdict proves
+  // the binary runs, but `npm ci`, `npm install -g @ashlr/phantom` and
+  // every `npx`/`npm exec` fetch still need the configured registry's
+  // route — the one network dependency in the documented flow the other
+  // probes do not cover (ghFork's `gh api` hits api.github.com behind a
+  // working gh sign-in the code path never needs). `npm ping` runs with
+  // no --registry override so .npmrc/npm_config_registry resolve the same
+  // endpoint the install would. A probe that cannot complete degrades to
+  // 'unknown', never a crash: status reports, it does not gate. join and
+  // leave never spawn it.
+  const npmRegistry = v === 'status'
+    ? await (deps.npmRegistry ?? (() => { try { return probeNpmRegistry(spawnSync, deps.cliBinaryDeps ?? {}); } catch { return 'unknown' as ContributorNpmRegistryVerdict; } }))()
+    : undefined;
   // status alone also pays the gh probe a join reports as ghAuth: the
   // fork pull-request path — the contribution route that needs no Phantom
   // install at all — dies at `gh pr create` without it, and the supply scan's
@@ -1163,6 +1306,7 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
         ...(git === undefined ? {} : { git }),
         ...(gitIdentity === undefined ? {} : { gitIdentity }),
         ...(npm === undefined ? {} : { npm }),
+        ...(npmRegistry === undefined ? {} : { npmRegistry }),
         ...(ghAuth === undefined ? {} : { ghAuth }),
         ...(fork === undefined ? {} : { ghFork: fork }),
         ...(checkout === undefined ? {} : { checkout }),
@@ -1177,6 +1321,7 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
     ...(git === undefined ? {} : { git }),
     ...(gitIdentity === undefined ? {} : { gitIdentity }),
     ...(npm === undefined ? {} : { npm }),
+    ...(npmRegistry === undefined ? {} : { npmRegistry }),
     ...(ghAuth === undefined ? {} : { ghAuth }),
     ...(fork === undefined ? {} : { ghFork: fork }),
     ...(providerSignIn === undefined ? {} : { providerSignIn }),
@@ -1186,7 +1331,7 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
     ...(gitRepo === undefined ? {} : { gitRepo }),
     ...(disk === undefined ? {} : { disk }),
     ...(nextStep === undefined ? {} : { nextStep }) }));
-  else if (v === 'status') console.log(`No contributor enrollment: the public broker is not deployed (enrolled:false).${runtimeLine(runtime)}${phmLine(phm)}${localNodesLine(localNodes ?? null)}${installedClisLine(installedClis)}${gitLine(git ?? 'unknown')}${gitIdentityLine(gitIdentity ?? 'unknown')}${npmLine(npm)}${ghAuthLine(ghAuth ?? 'unknown')}${forkLine(fork)}${providerSignInLine(providerSignIn)}${checkoutLine(checkout)}${gitRepoLine(gitRepo, checkout)}${diskLine(disk)}${nextStepLine(nextStep)} ${JOIN_FIX}`);
+  else if (v === 'status') console.log(`No contributor enrollment: the public broker is not deployed (enrolled:false).${runtimeLine(runtime)}${phmLine(phm)}${localNodesLine(localNodes ?? null)}${installedClisLine(installedClis)}${gitLine(git ?? 'unknown')}${gitIdentityLine(gitIdentity ?? 'unknown')}${npmLine(npm)}${npmRegistryLine(npmRegistry)}${ghAuthLine(ghAuth ?? 'unknown')}${forkLine(fork)}${providerSignInLine(providerSignIn)}${checkoutLine(checkout)}${gitRepoLine(gitRepo, checkout)}${diskLine(disk)}${nextStepLine(nextStep)} ${JOIN_FIX}`);
   else console.log(`Nothing to revoke: no contributor session exists and the public broker is not deployed. ${JOIN_FIX}`);
   return 0;
 }
