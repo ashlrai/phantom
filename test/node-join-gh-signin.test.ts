@@ -1,11 +1,12 @@
 /**
  * `phm node join` gh sign-in honesty: the bare join's sign-in probe always
  * runs the gh login check, but only an 'ok' verdict advertises the gh lane —
- * a 'missing' or 'unknown' verdict used to vanish into "no gh sign-ins
- * detected", hiding that gh is installed but not logged in (the CLI the
- * contributor flow itself needs for the PR path). The reply now carries
- * `ghSignIn` for that skipped verdict and names `gh auth login` + rejoin as
- * the fix, in both --json and text output. gh is the auth lane, not a
+ * a 'missing', 'absent' or 'unknown' verdict used to vanish into "no gh
+ * sign-ins detected", hiding that gh is installed but not logged in, or not
+ * installed at all (the CLI the contributor flow itself needs for the PR
+ * path). The reply now carries `ghSignIn` for that skipped verdict and names
+ * `gh auth login` + rejoin as the fix — 'absent' names installing gh first —
+ * in both --json and text output. gh is the auth lane, not a
  * provider, so the verdict reports once — under `ghSignIn` — and never also
  * under `providerSignIn`, where it used to print the same login fix a second
  * time on the same reply.
@@ -80,6 +81,34 @@ describe('standalone join gh sign-in', () => {
       expect(text).toBe(0);
       expect(lines.at(-1)!).toContain('could not check its gh login');
       expect(lines.at(-1)!).toContain('gh auth login');
+    } finally { vi.restoreAllMocks(); }
+  });
+
+  it('reports ghSignIn absent when no gh binary resolved — a completed check whose fix names installing gh', async () => {
+    const lines = capture();
+    try {
+      const store = new MemoryStore();
+      // 'absent' is the probe's positive verdict — no gh binary on PATH or at
+      // the checked install paths — not a failed check: the reply says so and
+      // names the install fix outright instead of "could not check".
+      const code = await cmdNodeFleet('join', ['--node', 'laptop', '--owner', 'acme', '--json'],
+        { store, phmVersion: () => null, probeAuth: () => 'absent', providerStates: () => [], installedClis: () => [] });
+      expect(code).toBe(0);
+      const out = JSON.parse(lines.at(-1)!);
+      expect(out).toMatchObject({ command: 'join', ghSignIn: 'absent', autoCaps: [] });
+      expect(out['caps']).not.toContain('gh');
+      expect(out).not.toHaveProperty('ghAuth');
+      expect(out).not.toHaveProperty('providerSignIn');
+
+      lines.length = 0;
+      const text = await cmdNodeFleet('join', ['--node', 'desktop', '--owner', 'acme'],
+        { store, phmVersion: () => null, probeAuth: () => 'absent', providerStates: () => [], installedClis: () => [] });
+      expect(text).toBe(0);
+      expect(lines.at(-1)!).toContain('gh is not installed on this machine');
+      expect(lines.at(-1)!).toContain('gh auth login');
+      expect(lines.at(-1)!).toContain('join again');
+      // 'absent' never reads as the unverifiable 'unknown' line.
+      expect(lines.at(-1)!).not.toContain('could not check its gh login');
     } finally { vi.restoreAllMocks(); }
   });
 

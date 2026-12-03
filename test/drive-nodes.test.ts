@@ -1370,6 +1370,27 @@ describe('standalone join gh auth report', () => {
       expect(store.state.nodes.find(n => n.nodeId === 'laptop')!.caps).toContain('gh');
     } finally { vi.restoreAllMocks(); }
   });
+  it('folds an absent gh binary to unknown wherever the verdict is stored or routed', async () => {
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      const store = new MemoryStore();
+      // probeGhAuth's 'absent' — no gh binary resolved — is a read verdict the
+      // bare join's ghSignIn carries; the node record and ghAuth validate
+      // NodeAuth's three states, so the same probe folds 'absent' into
+      // 'unknown' here exactly as probeLocalAuth does on a --probe-auth beat.
+      const deps = { store, phmVersion: () => null, probeAuth: () => 'absent' as const };
+      expect(await cmdNodeFleet('join', ['--node', 'laptop', '--owner', 'acme', '--caps', 'gh', '--json'], deps)).toBe(0);
+      const joined = JSON.parse(lines.at(-1)!) as { session: number; ghAuth: string };
+      expect(joined).toMatchObject({ ghAuth: 'unknown' });
+      expect(store.state.nodes.find(n => n.nodeId === 'laptop')!.auth).toBe('unknown');
+      // beat --probe-auth runs the same fold: 'absent' is not a bad-auth
+      // refusal and never lands on the record — NodeAuth has no state for it.
+      expect(await cmdNodeFleet('beat', ['--node', 'laptop', '--session', String(joined.session), '--probe-auth', '--json'], deps)).toBe(0);
+      expect(JSON.parse(lines.at(-1)!)['auth']).toBe('unknown');
+      expect(store.state.nodes.find(n => n.nodeId === 'laptop')!.auth).toBe('unknown');
+    } finally { vi.restoreAllMocks(); }
+  });
   it('records the probed login on the node so a gh job routes at join, no beat needed', async () => {
     const lines: string[] = [];
     vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });

@@ -7,7 +7,8 @@ import { binaryCandidates, executableFile, type ProviderBinaryDeps } from './pro
  * PATH, so there is nothing to sign in (the same state providerSignIn reports
  * for a provider CLI with no binary). Node records keep NodeAuth's three
  * states; only reads that can act on the difference — the contributor status
- * clause, which names the install fix outright — report 'absent'. */
+ * clause and the join reply's ghSignIn, which name the install fix outright —
+ * report 'absent'. */
 export type GhAuthVerdict = NodeAuth | 'absent';
 
 /** Ask this machine's own GitHub CLI whether it is logged in, and whether a
@@ -34,12 +35,20 @@ export function probeGhAuth(run: typeof spawnSync = spawnSync, deps: ProviderBin
   return binary === undefined && enoent ? 'absent' : 'unknown';
 }
 
+/** The NodeAuth a GhAuthVerdict stores or routes as: 'absent' collapses to
+ * 'unknown' because node records validate NodeAuth's three states and a
+ * beat's auth field has no absence verdict to carry. Surfaces that only read
+ * and report — contributor status, the join reply's ghSignIn — keep the wide
+ * verdict instead. */
+export function nodeAuthOf(verdict: GhAuthVerdict): NodeAuth {
+  return verdict === 'absent' ? 'unknown' : verdict;
+}
+
 /** Ask this machine's own GitHub CLI whether it is logged in. Only the exit status is read:
  * output is discarded and no token is read, copied, logged or sent anywhere. A missing
  * `gh` is 'unknown' (not 'missing') so a node without the CLI is not mistaken for a logged-out one.
  * probeGhAuth's 'absent' collapses to 'unknown' here: node records validate
  * NodeAuth's three states and a beat's auth field has no absence verdict to carry. */
 export function probeLocalAuth(run: typeof spawnSync = spawnSync, deps: ProviderBinaryDeps = {}): NodeAuth {
-  const verdict = probeGhAuth(run, deps);
-  return verdict === 'absent' ? 'unknown' : verdict;
+  return nodeAuthOf(probeGhAuth(run, deps));
 }

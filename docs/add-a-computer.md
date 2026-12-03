@@ -118,8 +118,10 @@ beat reports ok — text mode says so at join instead of letting the first
 unrouted plan discover it, and the keep-alive beat's `--probe-auth`
 refreshes the verdict. When a bare join's gh check does not pass, the lane
 is simply not advertised — the reply names that skipped verdict under
-`ghSignIn` (`missing` or `unknown`) with the same `gh auth login` + rejoin
-fix, so an installed-but-logged-out gh never reads as "no sign-in detected".
+`ghSignIn` (`missing`, `absent` or `unknown` — `absent` means no gh binary
+resolved, so the fix names installing gh first) with the same
+`gh auth login` + rejoin fix, so an installed-but-logged-out or missing gh
+never reads as "no sign-in detected".
 An explicit `--caps` join runs no sign-in probe, so `ghSignIn` never appears
 there — `ghAuth` still reports when the advertised caps include `gh`.
 The reply also reports `lanes` in `--json` — the advertised caps minus the

@@ -107,9 +107,11 @@ check `beat --probe-auth` runs, paid once at join), so an `ok` routes gh
 jobs from the start while `missing` or `unknown` keeps them off until `gh
 auth login` runs here and a `--probe-auth` beat reports ok; text mode warns
 when it is not `ok`. The same bare-join probe reports a gh verdict that kept
-the lane out of the advertisement under `ghSignIn` (`missing` or `unknown`),
-with the `gh auth login` + rejoin fix — an installed-but-logged-out gh never
-reads as "no sign-in detected". A provider CLI the same probe found installed
+the lane out of the advertisement under `ghSignIn` (`missing`, `absent` or
+`unknown` — `absent` means no gh binary resolved on PATH or at the checked
+install paths, so the fix names installing gh before `gh auth login`),
+with the `gh auth login` + rejoin fix — an installed-but-logged-out or
+missing gh never reads as "no sign-in detected". A provider CLI the same probe found installed
 whose sign-in check did not pass is named under `providerSignIn` in `--json`
 — `signed-out` when the CLI's own status check refuses, `unknown` when the
 check could not complete — so an installed-but-logged-out `codex` or `claude`
