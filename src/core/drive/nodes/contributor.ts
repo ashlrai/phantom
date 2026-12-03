@@ -276,6 +276,53 @@ export function contributorProviderSignIn(
   return out;
 }
 
+/** status's GitHub-fork verdict — whether the gh-signed-in account already
+ *  holds the fork of the canonical repository the documented flow's
+ *  `gh repo fork ashlrai/phantom --clone=false` step creates, the artifact
+ *  `git remote add fork`, `git push fork` and `gh pr create` all need.
+ *  Every other status probe can pass on a machine whose account has no
+ *  fork: git, git-identity, gh sign-in, provider sign-ins, runtime, the
+ *  checkout and its deps all verify tools and trees, not the tracker-side
+ *  precondition the pull-request path ends at. 'present' means the account
+ *  visibly holds a usable fork — a repo document proving `fork:true` with
+ *  `parent` the canonical repository; 'absent' means the check completed
+ *  and no usable fork is visible to this sign-in — no repo by the
+ *  documented fork name, or one that is not a fork of the canonical
+ *  repository (a private fork a narrower token cannot see lands here too:
+ *  the flow needs repo scope regardless, so the fork fix still applies);
+ *  'unknown' means the check could not complete — no gh binary, a refused
+ *  or unparseable api read — never a verdict either way. Reported only
+ *  when `ghAuth` reads 'ok': every other gh verdict means gh cannot answer
+ *  the question, so the field stays absent rather than claiming a check
+ *  that never ran. */
+export type ContributorForkVerdict = 'present' | 'absent' | 'unknown';
+
+/** Project one `gh api repos/<owner>/<repo>` document to the fork verdict:
+ *  'present' only when the document proves a fork of the canonical
+ *  repository — `fork:true` and a `parent.full_name` matching it
+ *  case-insensitively (GitHub repository names are case-insensitive) —
+ *  'absent' when the document is a real repo that is not that fork —
+ *  `fork:false`, or a fork whose `parent.full_name` names a different
+ *  upstream — and 'unknown' when the document cannot be read as a repo at
+ *  all or a fork's parent cannot be proven: a malformed answer is a check
+ *  that could not complete, never a guessed absence. The owner and repo names in the
+ *  document are never emitted: only the verdict leaves the probe, so a
+ *  fork's owner handle stays off the report. */
+export function contributorForkRepo(repo: unknown, upstream: string = CONTRIBUTOR_REPO): ContributorForkVerdict {
+  if (repo === null || typeof repo !== 'object' || Array.isArray(repo)) return 'unknown';
+  const row = repo as Record<string, unknown>;
+  if (typeof row['full_name'] !== 'string' || row['full_name'].length === 0) return 'unknown';
+  // The api always sends fork as a boolean; a doc without it is malformed —
+  // a check that could not complete, never a guessed absence.
+  if (typeof row['fork'] !== 'boolean') return 'unknown';
+  if (row['fork'] !== true) return 'absent';
+  const parent = row['parent'];
+  if (parent === null || typeof parent !== 'object' || Array.isArray(parent)) return 'unknown';
+  const fullName = (parent as Record<string, unknown>)['full_name'];
+  if (typeof fullName !== 'string' || fullName.length === 0) return 'unknown';
+  return fullName.toLowerCase() === upstream.toLowerCase() ? 'present' : 'absent';
+}
+
 /** status's runtime verdict — the Node.js floor every contribution path
  *  shares: the engines floor package.json declares (which `npm ci` warns on
  *  and the test suites assume) and the same rule `phm node join` refuses

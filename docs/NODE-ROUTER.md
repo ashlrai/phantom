@@ -1176,7 +1176,31 @@ No public broker is deployed, so the command is a plan, not a service:
   resolved on PATH or at the checked install paths — install gh, then
   `gh auth login` — and `unknown` means the check itself could not
   complete — a resolved gh whose probe failed, never a verdict either way.
-  The probe spawns on `status` only; `join` and `leave` never touch it. `status` also reports `providerSignIn`: this machine's
+  The probe spawns on `status` only; `join` and `leave` never touch it.
+  `status` also reports `ghFork` — only when `ghAuth` reads `ok`, since
+  `gh api` can answer nothing under any other gh verdict: whether the
+  signed-in GitHub account already holds the fork of `ashlrai/phantom`
+  that the documented `gh repo fork ashlrai/phantom --clone=false` step
+  creates, the artifact `git remote add fork`, `git push fork` and
+  `gh pr create` all need. Every other probe can pass on an account that
+  never ran the fork step — git, git-identity, gh sign-in, provider
+  sign-ins, runtime, the checkout and its deps all verify tools and
+  trees, not the tracker-side precondition the pull-request path ends at
+  — so the fork gets its own read: `gh api user` resolves the signed-in
+  login (which never leaves the probe — only the verdict is reported, so
+  no handle reaches the output) and `gh api repos/<login>/phantom`
+  answers through the repo document. `present` means the document proves
+  `fork:true` with `parent` the canonical repository — case-insensitive,
+  since GitHub repository names are; `absent` means the check completed
+  with no usable fork visible to this sign-in — gh's 404 on the
+  documented fork name, or a repo by that name that is not that fork (a
+  private fork a narrower token cannot see lands here too, and the flow
+  needs repo scope regardless); `unknown` means the check could not
+  complete — an unparseable or refused api read, a fork whose parent
+  cannot be proven — never a verdict either way. On every gh verdict
+  other than `ok` the field stays absent rather than claiming a check
+  that never ran. This probe too spawns on `status` only; `join` and
+  `leave` never touch it. `status` also reports `providerSignIn`: this machine's
   codex/claude sign-in verdicts — the same exit-code-only probe a bare
   `phm node join` runs to auto-advertise provider lanes, projected per
   provider. Where the join reply's `providerSignIn` lists only the providers

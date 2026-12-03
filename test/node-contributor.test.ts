@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cmdNode } from '../src/cli/node.js';
 import { cmdNodeContributor, CONTRIBUTOR_USAGE } from '../src/cli/node-contributor.js';
-import { contributorLocalNodes, contributorPhm, contributorPlan, contributorProviderSignIn, contributorVerbAnswer, CONTRIBUTOR_PLAN_COMMAND, CONTRIBUTOR_SPEC, CONTRIBUTOR_WORK_COMMAND, type ContributorLocalNode } from '../src/core/drive/nodes/contributor.js';
+import { contributorForkRepo, contributorLocalNodes, contributorPhm, contributorPlan, contributorProviderSignIn, contributorVerbAnswer, CONTRIBUTOR_PLAN_COMMAND, CONTRIBUTOR_SPEC, CONTRIBUTOR_WORK_COMMAND, type ContributorLocalNode } from '../src/core/drive/nodes/contributor.js';
 import { emptyState, type NodesState } from '../src/core/drive/nodes/state.js';
 
 // The plan is pure: no process, file, fetch or store access may happen.
@@ -444,6 +444,52 @@ describe('contributorProviderSignIn projects the join probe verdicts', () => {
       { provider: 'claude', binary: '/opt/claude', signIn: 'unknown' },
     ])).toEqual({ codex: 'ok', claude: 'unknown' });
     expect(contributorProviderSignIn([])).toEqual({});
+  });
+});
+
+describe('contributorForkRepo projects the gh api repo document', () => {
+  it('answers present only on fork:true with parent the canonical repository', () => {
+    // The one shape that proves the documented `gh repo fork` step ran:
+    // fork:true and a parent naming ashlrai/phantom — case-insensitively,
+    // since GitHub repository names are.
+    expect(contributorForkRepo({
+      full_name: 'octocat/phantom', fork: true, parent: { full_name: 'ashlrai/phantom' },
+    })).toBe('present');
+    expect(contributorForkRepo({
+      full_name: 'octocat/phantom', fork: true, parent: { full_name: 'ASHLRAI/PHANTOM' },
+    })).toBe('present');
+    // The upstream parameter lets a non-default repo spelling stay honest.
+    expect(contributorForkRepo({
+      full_name: 'octocat/x', fork: true, parent: { full_name: 'up/stream' },
+    }, 'UP/STREAM')).toBe('present');
+  });
+
+  it('answers absent on a real repo that is not the needed fork', () => {
+    // fork:false is a completed check with a negative answer — the account
+    // owns a repo by the fork name that is not a fork at all.
+    expect(contributorForkRepo({ full_name: 'octocat/phantom', fork: false })).toBe('absent');
+    // A fork of a different upstream is not the canonical fork either.
+    expect(contributorForkRepo({
+      full_name: 'octocat/phantom', fork: true, parent: { full_name: 'other/project' },
+    })).toBe('absent');
+  });
+
+  it('keeps unknown on every malformed document — never a guessed verdict', () => {
+    // Non-objects, docs without a repo name, a missing or non-boolean fork
+    // flag, and fork:true docs whose parent cannot be proven all mean the
+    // check could not complete.
+    for (const doc of [
+      null, 'octocat/phantom', 42, [], {},
+      { full_name: 'octocat/phantom' },
+      { full_name: 'octocat/phantom', fork: 'yes' },
+      { full_name: 'octocat/phantom', fork: true },
+      { full_name: 'octocat/phantom', fork: true, parent: null },
+      { full_name: 'octocat/phantom', fork: true, parent: {} },
+      { full_name: 'octocat/phantom', fork: true, parent: { full_name: 7 } },
+      { full_name: '', fork: true, parent: { full_name: 'ashlrai/phantom' } },
+    ]) {
+      expect(contributorForkRepo(doc)).toBe('unknown');
+    }
   });
 });
 

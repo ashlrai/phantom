@@ -433,7 +433,12 @@ names the `git config --global user.name`/`user.email` fix in text),
 `ghAuth` (the
 GitHub CLI verdict — `ok`, `missing`, `unknown` or `absent`, the join's
 sign-in states plus "no gh binary installed", each naming its fix in
-text), `providerSignIn`
+text), `ghFork` (whether the gh-signed-in account already holds the fork
+`gh repo fork ashlrai/phantom --clone=false` creates — the artifact
+`git remote add fork`, `git push fork` and `gh pr create` need —
+`present`, `absent` or `unknown`, reported only when `ghAuth` reads `ok`
+since `gh api` cannot answer under any other gh verdict; `absent` names
+the fork command in text), `providerSignIn`
 (the codex/claude sign-in verdicts a bare `phm node join` advertises lanes
 from — `ok`, `signed-out`, `unknown` or `absent` per provider) and
 `checkout` (whether the working directory sits inside a phantom clone,

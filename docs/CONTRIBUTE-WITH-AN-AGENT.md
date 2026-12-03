@@ -551,7 +551,12 @@ verdict the first `git commit` needs — `missing` names the `git config
 --global user.name`/`user.email` fix in text), `ghAuth` (the GitHub CLI
 verdict — `ok`,
 `missing`, `unknown` or `absent`, the join's sign-in states plus "no gh
-binary installed", each naming its fix in text),
+binary installed", each naming its fix in text), `ghFork` (whether the
+gh-signed-in account already holds the fork `gh repo fork
+ashlrai/phantom --clone=false` creates — `git remote add fork`, `git
+push fork` and `gh pr create` all need it — `present`/`absent`/`unknown`,
+reported only when `ghAuth` reads `ok`; `absent` names the fork command
+in text),
 `providerSignIn` (the codex/claude sign-in verdicts a bare join advertises
 lanes from — `ok`/`signed-out`/`unknown`/`absent` per provider, with the
 login fix in text) and `checkout` (whether the working directory sits
