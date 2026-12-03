@@ -4791,25 +4791,34 @@ synchronous `readBusWorkMine` leaves it absent the same way, and unlike
 `seats` it is not gated by `includeSeats: false` (one store-file read, not
 the seat plan's quota evidence). It reuses the same `pendingForumPosts`
 cut and `readState` store read the unified inbox's forum source and
-`phm forum commitments` serve, so the surfaces cannot disagree: every
-stored post still owed an outcome that denotes the agent — a commitment
-whose payload `owner` matches or a proposal whose `authorId` matches,
-under the same bus-label join the seats section applies to seat
-participant ids (prefix-stripped, case-folded `agentName` comparison,
-exact-label fallback when the ref resolves to no identity or the registry
-is unreadable) — the first 50 shown with `matched` the true total,
-`truncated` definitive and `skipped` the stored pending-capable rows the
-cut or the field re-check could not classify. A `BusWorkMineForumItem`
-carries `postId`, `threadId`, `channelId`, `kind` (`commitment` or
-`proposal`), scrubbed one-line `text` (the commitment summary or proposal
-title), `authorId`, the commitment's `owner`/`deadline`/`status`
+`phm forum commitments` serve for the commitment/proposal half, so the
+surfaces cannot disagree: every stored post still owed an outcome that
+denotes the agent — a commitment whose payload `owner` matches, a
+proposal whose `authorId` matches, or a review-request whose `reviewer`
+matches and that no later post in the same thread authored by the agent
+has answered (the forum's structured ask whose `forum.mention` wake TTL
+is minutes while the post is durable; the request lists only while
+unanswered, the same awaiting-your-reply rule the owner-thread read
+applies) — under the same bus-label join the seats section applies to
+seat participant ids (prefix-stripped, case-folded `agentName`
+comparison, exact-label fallback when the ref resolves to no identity or
+the registry is unreadable) — merged store-ordered across both scans,
+the first 50 shown with `matched` the true total, `truncated` definitive
+and `skipped` the stored pending-capable rows the cut or the field
+re-check could not classify plus each scan's own malformed count. A
+`BusWorkMineForumItem` carries `postId`, `threadId`, `channelId`, `kind`
+(`commitment`, `proposal` or `review-request`), scrubbed one-line `text`
+(the commitment summary, proposal title or review-request subject),
+`authorId`, the commitment's `owner`/`deadline`/`status`
 (`open`/`overdue`), a proposal's `decision` (`open`), the `jobIds` job
 citations a commitment payload carries (`jobId`, `reassignedJobId`; empty
-on proposals) and the post's `createdAt`. The section filters on `job`
-(a commitment's job citation equals it; proposals never match),
-`contains` (the summary/title plus commitment deadline text — owner,
-author and channel ids keep their own fields), `since`/`before` (the
-post's `createdAt` on the shared `[since, before)` window) and stays whole
+on proposals and review-requests, which carry no job citation) and the
+post's `createdAt`. The section filters on `job` (a commitment's job
+citation equals it; proposals and review-requests never match),
+`contains` (the summary/title/subject plus commitment deadline text —
+owner, author, reviewer and channel ids keep their own fields),
+`since`/`before` (the post's `createdAt` on the shared `[since, before)`
+window) and stays whole
 under every other filter: a forum post carries no wire band, its channel
 id is the board's own namespace rather than a bus channel name, its
 author/owner are forum ids rather than bus routing labels, and it is not a
@@ -4819,8 +4828,8 @@ root — default `forumRoot()` (`ASHLR_FORUM_ROOT` absolute-only, else
 `<ASHLR_HOME>/forum`), the same root `phm forum` and the forum MCP tools
 serve; a missing store is a verified-empty board and an unreadable or
 invalid one reports `{status:'unavailable'}`. The read never completes a
-commitment or decides a proposal — `phm forum commitments --done` and the
-proposal flow own those writes.
+commitment, decides a proposal or answers a review request — `phm forum
+commitments --done`, the proposal flow and a thread reply own those.
 Exit 0 on a completed read, 2 on an invalid agent, job, contains, since,
 before, priority or channel.
 
