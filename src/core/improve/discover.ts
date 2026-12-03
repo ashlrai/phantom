@@ -3875,6 +3875,32 @@
  *     emit only for the fleet's own repository since the journal
  *     describes this install's supply machinery and carries no repo
  *     column;
+ *   - the restock queue producer's per-run RESTOCK verdicts: the
+ *     'RESTOCK queued <n> (<lane>=<count>,...) bold=<frac> sec=<n>
+ *     unpark=<n> parked_dep=<n>' rows contrib/mac/restock.py appends
+ *     to the runs-root dispatch-events.log at the end of every
+ *     mutating run — queued is the jobs that landed as new claims
+ *     after the queue gate's allowance trimmed the picks (the
+ *     parenthetical records each lane's pick count BEFORE any gate
+ *     trim), bold is the READY stock's bet=bold census before the
+ *     run's rewrites, sec is the lines parked HOLD-SECURITY, and
+ *     unpark/parked_dep are the dep-gate churn counts
+ *     (restockRunBacklogItems below). Until now the family had no
+ *     reader: the queue-gate fold owns the gate's own
+ *     allow/depth/target readings, ready-skip owns the per-candidate
+ *     skips, parked-dep owns the dep-gate rows, empty-gate owns the
+ *     jobs.jsonl skipped_empty twins and selfrun-backlog owns the
+ *     wrapper's nonzero exits — none reads the producer's own
+ *     per-run outcome line, so a producer that kept out-picking the
+ *     gate's allowance, a READY stock that stayed under the writer's
+ *     bold floor, and pinned-surface lines that kept being minted
+ *     into permanent HOLD-SECURITY rows never became work. Cells
+ *     emit only at the recorded-run bar across distinct UTC days,
+ *     impossible count relations land in the unrecognized drift
+ *     cell, truncated tails are stated as lower bounds, and items
+ *     emit only for the fleet's own repository since the journal
+ *     describes this install's queue machinery and carries no repo
+ *     column;
  *
  * Items land in the operator backlog (`appendUserBacklogItems`), which dedupes
  * by id and title: running discovery again adds only what is new and
@@ -4195,6 +4221,7 @@ import { devinStopBacklogItems } from './devin-stop-backlog.js';
 import { codexLocalHealthBacklogItems } from './codex-local-health-backlog.js';
 import { selfSupplyBacklogItems } from './self-supply-backlog.js';
 import { autofillBacklogItems } from './autofill-backlog.js';
+import { restockRunBacklogItems } from './restock-run-backlog.js';
 
 export interface DiscoverDeps {
   gh?: AutomationGh;
@@ -9219,6 +9246,33 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // only the fleet's own repository inherits the items since the
   // journal describes this install's feeder machinery.
   await feed('autofillBacklogItems', () => autofillBacklogItems({ repo }));
+  // Restock queue producer run verdicts: the runs-root
+  // dispatch-events.log's 'RESTOCK queued <n> (<lane>=<count>,...)
+  // bold=<frac> sec=<n> unpark=<n> parked_dep=<n>' rows — the
+  // per-run record contrib/mac/restock.py logs at the end of every
+  // mutating apply run: queued is the jobs that landed as new claims
+  // after the queue gate's allowance trimmed the picks (the
+  // parenthetical records each lane's pick count BEFORE any gate
+  // trim, bounded by need never by the gate), bold is the READY
+  // stock's bet=bold census before the run's rewrites (0.00 on an
+  // empty stock — ambiguous, stated in prompts), sec is the lines
+  // parked HOLD-SECURITY, and unpark/parked_dep are the dep-gate
+  // churn counts whose per-job twins parked-dep-backlog owns.
+  // Until now the family had no reader — the queue-gate fold owns
+  // the gate's allow/depth/target readings, ready-skip owns the
+  // per-candidate skips, parked-dep owns the dep-gate rows,
+  // empty-gate owns the skipped_empty twins and selfrun-backlog
+  // owns the wrapper's nonzero exits — so a producer that kept
+  // out-picking the gate's allowance, a stock that stayed under the
+  // bold floor, and pinned-surface lines that kept being minted
+  // never became work. A cell emits only at the recorded-run bar
+  // across distinct UTC days, impossible count relations (queued
+  // above the pick sum, repeated lane keys, bold above 1) land in
+  // the unrecognized drift cell, truncated tails are stated as
+  // lower bounds, and only the fleet's own repository inherits the
+  // items since the journal describes this install's queue
+  // machinery.
+  await feed('restockRunBacklogItems', () => restockRunBacklogItems({ repo }));
   return { items, errors };
 }
 
