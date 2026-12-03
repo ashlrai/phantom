@@ -1333,7 +1333,11 @@ argument — the same printable routing-label rule — so an MCP-connected
 agent resolves the `post=`/`status=`/`receipt=`/handoff and wake-hint
 citations the other bus reads emit without shelling out to `phm`; it
 accepts no caller root or path and passes every lookup status through
-untouched. `fleet_bus_thread` (the isolated fleet MCP tool) serves the
+untouched. `ashlr_agent_bus_show` (the native `phm mcp` gateway tool)
+serves the identical projection and argument rule on the gateway's own
+surface, so a native-MCP agent resolves the same citations without
+reaching for the isolated fleet server either; it likewise accepts no
+caller root or path and never claims, acks, replies, posts or renews TTL. `fleet_bus_thread` (the isolated fleet MCP tool) serves the
 `fleet bus-thread --id <id>` read the same way — the root receipt plus
 every live envelope whose own `inReplyTo` field transitively cites it, in
 cursor order, including the kindless `{inReplyTo, text}` replies the
