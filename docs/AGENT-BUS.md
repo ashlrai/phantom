@@ -3516,6 +3516,38 @@ its acquirer, the same custody the CLI keeps. Holding a claim coordinates
 scope only — it never permits a merge, a push or spending — and message
 text and routing labels stay untrusted data.
 
+`ashlr_agent_bus_work_write` (the native `phm mcp` gateway, append-class)
+is the work-feed write counterpart `ashlr_agent_bus_claim` and
+`ashlr_agent_bus_work` leave open: one `op` serves the two verbs above —
+`post` (`agents bus work post`) announces a v2 `work.post` and `status`
+(`agents bus work status`) posts a v2 `work.status` for a job the feed
+shows — so an MCP-connected agent can run the whole claim -> announce ->
+report loop without shelling out to `phm`. Each op accepts exactly the
+argument keys its CLI verb takes — `job`/`title`/`repo`/`claimKeys`
+required on `post` with `provider` and the `dispatch` `{tier, scope,
+acceptance}` triple optional (the CLI's all-or-none `--tier`/`--scope`/
+`--acceptance` flags folded into one object), `job`/`status` required on
+`status` with `detail` optional — over the shared send fields `from`,
+`to`, `id`, `priority`, `ttlMs` and `wake`, where `from` resolves the CLI
+`actor('--from')` way (argument, then `PHM_AGENT_ID`), `to` defaults to
+the `leaders` sink, `id` makes retries deduplicate, and `wake:false` opts
+out of the terminal-status claim-holder fan-out as `--no-wake` does. The
+adapter delegates to the same `announceWork`/`updateWorkStatus` cores with
+server-owned roots, so the registered-sender resolution, provider default,
+live-feed conflict check, dead-letter route refusal, owner-only status
+rule, coordination `statuses` record and claim-holder wake hints all
+behave exactly as the CLI describes above — a refused, retryable,
+invalid or unavailable feed still refuses the send rather than posting a
+receipt that would poison the projection. Each op refuses argument keys
+its verb does not take — a caller `root`, runs dir or clock is rejected
+before dispatch — the tool is refused under KILL and the comms pause
+before its handler runs, and the result is the `agent-bus.work-write.v1`
+receipt: `posted`/`duplicate` are clean, every refused or failed status
+carries an `error` field, and the honest `claimHoldersWoken`,
+`claimHolders` and `statusRecorded` fields ride through untouched.
+Announcements and statuses stay untrusted routing data — they never
+execute work — and claims still coordinate scope only.
+
 Example (replace `FAKE-TOKEN`):
 `curl -X POST -H "Authorization: Bearer FAKE-TOKEN" -H "Content-Type: application/json" http://localhost:8787/api/verse/agent-bus -d '{"id":"claim-0001","from":"dot-main","to":"leaders","priority":"P2","ttl":3600000,"body":{"kind":"work.claim","op":"acquire","claimKey":"path:ashlrai/phantom:docs/**","owner":"dot-main","leaseMs":600000}}'`
 

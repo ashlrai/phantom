@@ -946,6 +946,9 @@ export function agentDocsText(): string {
   lines.push('Agent bus work digest: ashlr_agent_bus_work — the `phm agents bus work mine`');
   lines.push('per-agent pending-work read over MCP; read-only, seats:false opts out of');
   lines.push('the seat plan like --no-seats.');
+  lines.push('Agent bus work write: ashlr_agent_bus_work_write — the `phm agents bus work');
+  lines.push('post`/`work status` verbs over MCP (op post announces a work.post, op status');
+  lines.push('moves a feed-shown job); append-class and KILL-gated like every bus write.');
   lines.push('Wiki tools (commit-pinned repo knowledge, read-only): phm_wiki_map reads a');
   lines.push('source map for one enrolled repo, phm_wiki_ecosystem reads relationships across');
   lines.push('the signed repository scope, and phm_wiki_brain reads system-map evidence and');

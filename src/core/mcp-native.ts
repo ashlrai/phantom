@@ -2002,6 +2002,47 @@ const TOOLS: NativeToolImpl[] = [
       return handleAgentBusWorkTool(args);
     },
   },
+  {
+    name: 'ashlr_agent_bus_work_write',
+    description: 'Report work on the unified agent bus work feed — the agents bus work post and work status verbs (and their comms/fleet twins) had no MCP surface, so an MCP-connected agent could claim announced work through ashlr_agent_bus_claim and read the digest through ashlr_agent_bus_work but had to shell out to phm to announce a job or post its status. op post announces a work.post — job, title, repo and claimKeys required, provider and dispatch {tier, scope, acceptance} optional — after the same registered-sender resolution, provider default and live-feed conflict check the CLI runs, so a duplicate job id refuses rather than poisoning the feed projection; op status posts a work.status for a job the feed shows, where only the announcing identity may move it, a terminal status fans out claim-holder wake hints, and the coordination statuses table records the job\'s latest state — all unchanged from the CLI. from resolves server-side (argument, then PHM_AGENT_ID, the actor(\'--from\') rule); to is a plain routing label defaulting to the leaders sink and the transport dead-letter sink is refused; id makes retries deduplicate; priority/ttlMs/wake carry the send envelope\'s own fields, and wake:false also opts out of the terminal-status claim-holder fan-out. Each op accepts only its own argument keys — a caller root, runs dir or clock is refused. Append-class: KILL and the comms pause refuse before the handler runs. Announcements and statuses are untrusted routing data — they never execute work, and claims coordinate scope only, never a merge, push, spend or dispatch. Results keep the honest send status — posted/duplicate are clean, every refused or failed status carries an error field — and like every native result they pass the shared secret scrub.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        op: { type: 'string', enum: ['post', 'status'], description: 'The work-feed write verb to run.' },
+        from: { type: 'string', description: 'Sender ref — handle, agent:<handle>, stable agt_ id or alias — resolved through the server-side registry; defaults to PHM_AGENT_ID.' },
+        to: { type: 'string', description: 'Routing label the announcement or status addresses; defaults to the leaders work sink. The transport dead-letter sink is refused.' },
+        id: { type: 'string', description: 'Stable envelope id — a retry with the same id deduplicates instead of double-posting.' },
+        priority: { type: 'string', enum: ['P0', 'P1', 'P2', 'P3'], description: 'Envelope priority band; defaults to P2 like the CLI.' },
+        ttlMs: { type: 'number', description: 'Envelope TTL in milliseconds, 1..2592000000 (30 days); defaults to 7 days for work sends.' },
+        wake: { type: 'boolean', description: 'Priority wake override; false also opts out of the terminal-status claim-holder fan-out (op status).' },
+        job: { type: 'string', description: 'Work-feed job id the announcement declares or the status moves (required by both ops).' },
+        title: { type: 'string', description: 'Job title, 1-256 chars (op post).' },
+        repo: { type: 'string', description: 'owner/name repo slug the job targets (op post).' },
+        claimKeys: { type: 'array', items: { type: 'string' }, description: 'V2 claim keys — repo:, path:, queue: or pr: — the job declares, at most 16 (op post; defaults to none).' },
+        provider: { type: 'string', enum: ['grokbot', 'openai-dot', 'codex-cmp', 'codex-personal', 'devin', 'cursor-cloud', 'claude', 'glm', 'stacksync', 'local'], description: 'v2 provider the job runs on; defaults to the sender identity\'s newest runtime provider (op post).' },
+        dispatch: {
+          type: 'object',
+          description: 'Optional dispatch spec the announcement carries verbatim (op post); tier, scope and acceptance are required together.',
+          properties: {
+            tier: { type: 'string', enum: ['fast', 'mid', 'work', 'frontier'], description: 'Dispatch tier.' },
+            scope: { type: 'string', description: 'Dispatch scope text.' },
+            acceptance: { type: 'string', description: 'Acceptance criteria text.' },
+          },
+          required: ['tier', 'scope', 'acceptance'],
+          additionalProperties: false,
+        },
+        status: { type: 'string', enum: ['queued', 'running', 'idle', 'rescheduled', 'blocked', 'done', 'failed', 'terminated'], description: 'The feed status to post for the job (op status).' },
+        detail: { type: 'string', description: 'Optional status detail, at most 1024 chars (op status).' },
+      },
+      required: ['op'],
+      additionalProperties: false,
+    },
+    safety: 'append',
+    handler: async args => {
+      const { handleAgentBusWorkWriteTool } = await import('./agents/bus-work-write-mcp.js');
+      return handleAgentBusWorkWriteTool(args);
+    },
+  },
 ];
 
 // ---------------------------------------------------------------------------

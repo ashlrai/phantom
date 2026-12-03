@@ -91,6 +91,7 @@ describe('native MCP tool surface lock', () => {
     expect(surface).toEqual([
       'ashlr_agent_bus_claim:append',
       'ashlr_agent_bus_work:read',
+      'ashlr_agent_bus_work_write:append',
       'ashlr_ask:read',
       'ashlr_backlog:read',
       'ashlr_browser_task:proposal',
