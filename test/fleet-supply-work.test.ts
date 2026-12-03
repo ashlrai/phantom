@@ -1729,6 +1729,111 @@ describe('fleet supply work', () => {
       } finally { rmSync(root, { recursive: true, force: true }); }
     });
 
+    it('names the feedback path when a complete scan verifies empty supply', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      try {
+        // The first-time contributor's dead end: every source read cleanly
+        // and nothing is pickable. "found 0 of 0" alone reads as broken or
+        // abandoned, so the report names the documented way to put work on
+        // the list — file a request, earn the agent-ready label.
+        const out: string[] = [];
+        vi.spyOn(console, 'log').mockImplementation((s: string) => { out.push(s); });
+        const code = await cmdFleetSupplyWork(['--contributor'], {
+          runsDir: root,
+          readIssues: async () => [],
+          readRoadmap: async () => [],
+          readTodos: async () => [],
+          readPrRefs: async () => ({ scanned: 0, refs: new Map<number, readonly number[]>() }),
+          readMergedRefs: async () => ({ refs: [], truncated: false }),
+          // Outside a checkout the local sources stay unknown — the note
+          // still prints: it claims only what the verified issues scan proved.
+          checkoutRoot: async () => null,
+        });
+        expect(code).toBe(0);
+        const text = out.join('\n');
+        expect(text).toContain('found 0 of 0 available');
+        expect(text).toContain('No pickable items');
+        expect(text).toContain('agent-ready');
+        expect(text).toContain('docs/COMMUNITY.md#how-feedback-gets-triaged');
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
+    it('stays silent on the empty-supply note when the issue scan cannot prove the tracker is empty', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      try {
+        const out: string[] = [];
+        vi.spyOn(console, 'log').mockImplementation((s: string) => { out.push(s); });
+        const code = await cmdFleetSupplyWork(['--contributor'], {
+          runsDir: root,
+          readIssues: async () => { throw new Error('github unavailable'); },
+          readRoadmap: async () => [],
+          readTodos: async () => [],
+          readPrRefs: async () => ({ scanned: 0, refs: new Map<number, readonly number[]>() }),
+          readMergedRefs: async () => ({ refs: [], truncated: false }),
+          checkoutRoot: async () => null,
+          ghPresence: () => 'ok',
+        });
+        expect(code).toBe(0);
+        const text = out.join('\n');
+        // An unreadable scan is unknown, not empty — the fix block carries
+        // the next step, and claiming "no open issue carries the labels"
+        // would fabricate a verdict the scan never reached.
+        expect(text).not.toContain('No pickable items');
+        expect(text).toContain('could not be read — it is not empty');
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
+    it('stays silent on the empty-supply note when the issue scan is partial', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      try {
+        const out: string[] = [];
+        vi.spyOn(console, 'log').mockImplementation((s: string) => { out.push(s); });
+        const code = await cmdFleetSupplyWork(['--contributor'], {
+          runsDir: root,
+          // GitHub flagged the page incomplete: zero rows came back, but the
+          // matching set is a lower bound — the tracker cannot be called empty.
+          readIssues: async (scan?: { incomplete?: { value: boolean } }) => {
+            if (scan?.incomplete !== undefined) scan.incomplete.value = true;
+            return [];
+          },
+          readRoadmap: async () => [],
+          readTodos: async () => [],
+          readPrRefs: async () => ({ scanned: 0, refs: new Map<number, readonly number[]>() }),
+          readMergedRefs: async () => ({ refs: [], truncated: false }),
+          checkoutRoot: async () => null,
+        });
+        expect(code).toBe(0);
+        const text = out.join('\n');
+        expect(text).not.toContain('No pickable items');
+        expect(text).toContain('reported incomplete results');
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
+    it('stays silent on the empty-supply note when checkout-local items fill the list', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      try {
+        const out: string[] = [];
+        vi.spyOn(console, 'log').mockImplementation((s: string) => { out.push(s); });
+        const code = await cmdFleetSupplyWork(['--contributor'], {
+          runsDir: root,
+          readIssues: async () => [],
+          readRoadmap: async () => [{ title: 'Roadmap only', source: 'ROADMAP.md:1' }],
+          readTodos: async () => [],
+          readPrRefs: async () => ({ scanned: 0, refs: new Map<number, readonly number[]>() }),
+          readMergedRefs: async () => ({ refs: [], truncated: false }),
+          // A non-null checkout is what lets the stubbed local readers run —
+          // outside() would reject them before the stubs could answer.
+          checkoutRoot: async () => root,
+        });
+        expect(code).toBe(0);
+        const text = out.join('\n');
+        // The page is not empty — a maintainer-side item listed — so the
+        // "no pickable items" claim would be false.
+        expect(text).toContain('ROADMAP.md:1 — Roadmap only');
+        expect(text).not.toContain('No pickable items');
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
     it('refuses --lane beside --contributor, valued or dangling', async () => {
       const err = vi.spyOn(console, 'error').mockImplementation(() => {});
       for (const args of [

@@ -345,6 +345,18 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
     if (sources.issues?.partial === true) {
       console.log('The issue scan reported incomplete results — the item list and available count are a lower bound on open supply; a retry may return the full set.');
     }
+    // An empty page is the moment a first-time contributor decides whether
+    // the project has pickable work at all, so a verified-empty tracker scan
+    // names the path that creates supply instead of leaving "found 0 of 0"
+    // silent. The claim needs a complete, non-partial issues read with zero
+    // supply candidates and no emitted items — an unknown or partial scan
+    // already printed its own fix or caveat above and cannot vouch the
+    // tracker is empty, and local items mean the list was never empty.
+    const issuesSource = sources.issues;
+    if (ranked.length === 0 && issuesSource !== undefined && issuesSource.status === 'ok' &&
+        issuesSource.count === 0 && issuesSource.partial !== true) {
+      console.log('No pickable items — the tracker scan found no open issue carrying the supply labels (agent-ready, good first issue, help wanted). To put work on this list, file a bug or feature request and ask for the agent-ready label once the expected outcome and a way to verify it are clear; triage details: docs/COMMUNITY.md#how-feedback-gets-triaged.');
+    }
     // The footer names the tracker and the flow doc's fetchable URL, not only
     // the repo-relative path: this command is the work-discovery surface a
     // contributor runs before cloning, so a text reader with no checkout
