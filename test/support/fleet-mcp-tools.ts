@@ -100,6 +100,7 @@ export const FLEET_MCP_TOOL_NAMES: readonly string[] = Object.freeze([
   'fleet_comms_agent_status',
   'fleet_drafts',
   'fleet_comms_diagnose',
+  'fleet_forum',
   'fleet_notify_rules',
   'fleet_notify_route',
   'fleet_email_diagnosis',
