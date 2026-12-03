@@ -442,7 +442,11 @@ the fork command in text), `providerSignIn`
 (the codex/claude sign-in verdicts a bare `phm node join` advertises lanes
 from — `ok`, `signed-out`, `unknown` or `absent` per provider) and
 `checkout` (whether the working directory sits inside a phantom clone,
-plus that checkout's dependency state). The bare plan itself —
+plus that checkout's dependency state) and `disk` (free space on the
+home filesystem — `{freeBytes, verdict}` with `ok`/`low`/`unknown`
+against the 20 GB floor the node pool holds jobs under, so a nearly-full
+disk names the free-space fix before `npm ci` or a clone hits ENOSPC).
+The bare plan itself —
 the command `phm node join` names under `contributorFleet` — carries
 `workDiscovery` (`phm fleet supply --contributor --json`) in `--json` and
 prints the same pointer in text, so the first surface already answers where

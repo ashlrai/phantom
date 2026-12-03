@@ -1,8 +1,10 @@
-/** `phm node contributor [join|status|leave] [--json]`: planned public compute enrollment. Thin: core/drive/nodes/contributor.ts holds the plan; status alone reads this machine's Node.js runtime verdict, this build's phm version and its drift against the checkout, local-registry nodes, installed agent CLIs, git presence and author-identity verdict, gh verdict (sign-in state or absent), the signed-in account's fork verdict, provider sign-in verdicts, phantom-checkout presence and that checkout's dependency state. */
+/** `phm node contributor [join|status|leave] [--json]`: planned public compute enrollment. Thin: core/drive/nodes/contributor.ts holds the plan; status alone reads this machine's Node.js runtime verdict, this build's phm version and its drift against the checkout, local-registry nodes, installed agent CLIs, git presence and author-identity verdict, gh verdict (sign-in state or absent), the signed-in account's fork verdict, provider sign-in verdicts, phantom-checkout presence, that checkout's dependency state and free disk space on the home filesystem. */
 import { spawnSync } from 'node:child_process';
+import { statfsSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { CONTRIBUTOR_PLAN_COMMAND, CONTRIBUTOR_REPO_URL, CONTRIBUTOR_SPEC, CONTRIBUTOR_VERBS, CONTRIBUTOR_WORK_COMMAND, contributorCheckout, contributorForkRepo, contributorLocalNodes, contributorPhm, contributorPlan, contributorProviderSignIn, contributorRuntime, contributorVerbAnswer, type ContributorCheckout, type ContributorDepsVerdict, type ContributorForkVerdict, type ContributorGitIdentityVerdict, type ContributorGitVerdict, type ContributorLocalNode, type ContributorPhm, type ContributorProviderVerdict, type ContributorRuntime, type ContributorVerb } from '../core/drive/nodes/contributor.js';
+import { CONTRIBUTOR_MIN_FREE_DISK_BYTES, CONTRIBUTOR_PLAN_COMMAND, CONTRIBUTOR_REPO_URL, CONTRIBUTOR_SPEC, CONTRIBUTOR_VERBS, CONTRIBUTOR_WORK_COMMAND, contributorCheckout, contributorDisk, contributorForkRepo, contributorLocalNodes, contributorPhm, contributorPlan, contributorProviderSignIn, contributorRuntime, contributorVerbAnswer, type ContributorCheckout, type ContributorDepsVerdict, type ContributorDisk, type ContributorForkVerdict, type ContributorGitIdentityVerdict, type ContributorGitVerdict, type ContributorLocalNode, type ContributorPhm, type ContributorProviderVerdict, type ContributorRuntime, type ContributorVerb } from '../core/drive/nodes/contributor.js';
 import { NODE_RUNTIME_MIN } from '../core/util/node-runtime.js';
 import { localPhmVersion } from '../core/drive/nodes/phm-version.js';
 import { NODE_PROVIDERS, PROVIDER_LOGIN_COMMANDS, binaryCandidates, executableFile, installedAgentClis, type NodeProvider, type ProviderBinaryDeps } from '../core/drive/nodes/provider-binary.js';
@@ -25,8 +27,9 @@ deployed yet, so the surface is a plan, not a service:
                 installed agent CLIs, git presence and author-identity
                 verdict, gh sign-in verdict, the signed-in account's fork
                 verdict, provider (codex/claude) sign-in verdicts, whether
-                the working directory sits inside a phantom checkout and
-                that checkout's dependency state (exit 0).
+                the working directory sits inside a phantom checkout, that
+                checkout's dependency state and free disk space on the
+                home filesystem (exit 0).
   leave         Reports left:false: there is no contributor session to revoke (exit 0).
 
 What works today instead: code via fork pull request (docs/CONTRIBUTE-WITH-AN-AGENT.md),
@@ -165,6 +168,13 @@ export interface ContributorDeps {
    *  Default: localPhmVersion(). Status-only: join and leave never read
    *  it. */
   phmVersion?: () => string | null;
+  /** Test seam for status's disk probe — free bytes on the filesystem
+   *  holding this machine's home directory, or null when the measurement
+   *  could not run; contributorDisk projects the reading to the {freeBytes,
+   *  verdict} field. Default: probeDiskFree — statfs of the home directory,
+   *  the same reader `phm node capacity` and `phm nodes doctor` pay.
+   *  Status-only: join and leave never run it. */
+  disk?: () => number | null;
 }
 
 /** The live file-presence verdict `phm node status` prints as
@@ -432,6 +442,28 @@ export function probeGhFork(run: typeof spawnSync = spawnSync, deps: ProviderBin
   } catch { return 'unknown'; }
 }
 
+/** status's disk probe: free bytes on the filesystem holding this
+ *  machine's home directory — where the clone, node_modules, npm's cache
+ *  and test artifacts land — the same statfs-of-home reader `phm node
+ *  capacity` (readNodeCapacity's readDisk) and `phm nodes doctor`'s self
+ *  probe pay, so the verdict measures the disk every other surface
+ *  already watches. Every other status verdict can pass on a machine
+ *  whose disk is nearly full, and below the pool's
+ *  CONTRIBUTOR_MIN_FREE_DISK_BYTES floor a joined node would hold
+ *  'disk-pressure' on its next capacity sample anyway — the readiness
+ *  read names the space before `npm ci` or a clone hits ENOSPC. A statfs
+ *  that cannot run — an unresolvable home, a filesystem that refuses the
+ *  call — or a reading that is not a usable byte count degrades to null,
+ *  the measurement's unknown state, never a guessed verdict.
+ *  Status-only: join and leave never run it. */
+function probeDiskFree(): number | null {
+  try {
+    const disk = statfsSync(homedir());
+    const free = disk.bavail * disk.bsize;
+    return Number.isFinite(free) && free >= 0 ? free : null;
+  } catch { return null; }
+}
+
 /** status's runtime clause: the Node.js floor is the one prerequisite no
  *  spawn probe can miss — `npm ci` warns below it, the test suites assume
  *  it and `phm node join` refuses under it — so an all-green status on an
@@ -631,6 +663,29 @@ function checkoutLine(checkout: ContributorCheckout | null | undefined): string 
   return ` No phantom checkout at or above the current directory — \`git clone ${CONTRIBUTOR_REPO_URL}.git\` and work from inside it; supply's checkout-local sources and the fork pull-request path need the clone.`;
 }
 
+/** status's disk clause: the room every "works today" path consumes — the
+ *  clone, node_modules, npm's cache and test artifacts all land on the
+ *  home filesystem the probe statfs'd — and the one resource every other
+ *  verdict can pass without: git, gh, sign-ins, runtime, the checkout and
+ *  its deps all verify tools and trees, not space, so an all-green status
+ *  on a nearly-full disk still dead-ends at `npm ci` or a clone with
+ *  ENOSPC. 'ok' reports the measured GB against the pool's 20 GB floor;
+ *  'low' names the free-space fix outright and notes a joined node would
+ *  hold disk-pressure on its next capacity sample anyway; 'unknown' is a
+ *  measurement that could not run, never a verdict either way. */
+function diskLine(disk: ContributorDisk | undefined): string {
+  if (disk === undefined) return '';
+  const gb = disk.freeBytes === null ? null : Math.round(disk.freeBytes / 1e8) / 10;
+  const floorGb = CONTRIBUTOR_MIN_FREE_DISK_BYTES / 1e9;
+  if (disk.verdict === 'ok') {
+    return ` Free disk on this machine's home filesystem is about ${gb} GB — above the ${floorGb} GB floor the node pool holds jobs under, so the clone, \`npm ci\` and test runs have room.`;
+  }
+  if (disk.verdict === 'low') {
+    return ` Free disk on this machine's home filesystem is only about ${gb} GB — below the ${floorGb} GB floor the node pool holds jobs under; free space before \`npm ci\`, clones and test runs fill it (a joined node would hold disk-pressure on its next capacity sample anyway).`;
+  }
+  return ' Free disk on this machine\'s home filesystem could not be measured — if `npm ci`, a clone or a test run fails with ENOSPC, free space and re-run status.';
+}
+
 export async function cmdNodeContributor(args: string[], deps: ContributorDeps = {}): Promise<number> {
   // Help never acts; cmdNode's dispatcher-level --help normally answers first.
   if (args.includes('--help') || args.includes('-h')) { console.log(CONTRIBUTOR_USAGE); return 0; }
@@ -655,8 +710,8 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
   }
   // status alone reads this machine's Node.js runtime verdict, this build's
   // phm version and its drift against the checkout, local-registry nodes,
-  // installed agent CLIs, git presence and author identity, gh sign-in, provider sign-ins and
-  // phantom-checkout presence: join and leave are
+  // installed agent CLIs, git presence and author identity, gh sign-in, provider sign-ins,
+  // phantom-checkout presence and free disk space: join and leave are
   // about the public session, which does not exist — but "what compute does
   // this machine already contribute, and what could it offer" is exactly what
   // status answers, and the standalone registry plus the local probes are
@@ -678,7 +733,9 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
   // inside a phantom clone or not — or null when the walk could not report.
   // phm is the running build's version against that checkout's declared
   // package.json version — the drift read that catches a stale global
-  // install every other probe passes.
+  // install every other probe passes. disk is the home filesystem's free
+  // space — the resource every path consumes and the one verdict that can
+  // pass every tool and tree check on a nearly-full disk.
   const localNodes = v === 'status' ? await (deps.localNodes ?? (() => readLocalNodes(deps.cliBinaryDeps ?? {})))() : undefined;
   const installedClis = v === 'status'
     ? (deps.installedClis ?? (() => installedAgentClis(deps.cliBinaryDeps ?? {})))()
@@ -775,6 +832,19 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
           ? await checkoutPackageVersion(checkout.root)
           : null)
     : undefined;
+  // status alone also pays the disk probe: free space on the home
+  // filesystem is the one resource every "works today" path consumes —
+  // the clone, node_modules, npm's cache and test artifacts all land
+  // there — yet every other verdict (git, gh, sign-ins, runtime, the
+  // checkout and its deps) can pass on a machine whose disk is nearly
+  // full, and below the pool's 20 GB floor a joined node would hold
+  // disk-pressure on its next capacity sample anyway. The statfs read
+  // cannot spawn-fail the way the tool probes can; a filesystem that
+  // refuses the call degrades to null — the field's unknown state,
+  // never a guessed verdict. join and leave never run it.
+  const disk = v === 'status'
+    ? contributorDisk((deps.disk ?? probeDiskFree)())
+    : undefined;
   if (json) console.log(JSON.stringify({ schemaVersion: 1, command: 'contributor', ...answer,
     ...(localNodes === undefined ? {} : { localNodes: localNodes === null ? null : [...localNodes] }),
     ...(installedClis === undefined ? {} : { installedClis: [...installedClis] }),
@@ -785,8 +855,9 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
     ...(providerSignIn === undefined ? {} : { providerSignIn }),
     ...(runtime === undefined ? {} : { runtime }),
     ...(phm === undefined ? {} : { phm }),
-    ...(checkout === undefined ? {} : { checkout }) }));
-  else if (v === 'status') console.log(`No contributor enrollment: the public broker is not deployed (enrolled:false).${runtimeLine(runtime)}${phmLine(phm)}${localNodesLine(localNodes ?? null)}${installedClisLine(installedClis)}${gitLine(git ?? 'unknown')}${gitIdentityLine(gitIdentity ?? 'unknown')}${ghAuthLine(ghAuth ?? 'unknown')}${forkLine(fork)}${providerSignInLine(providerSignIn)}${checkoutLine(checkout)} ${JOIN_FIX}`);
+    ...(checkout === undefined ? {} : { checkout }),
+    ...(disk === undefined ? {} : { disk }) }));
+  else if (v === 'status') console.log(`No contributor enrollment: the public broker is not deployed (enrolled:false).${runtimeLine(runtime)}${phmLine(phm)}${localNodesLine(localNodes ?? null)}${installedClisLine(installedClis)}${gitLine(git ?? 'unknown')}${gitIdentityLine(gitIdentity ?? 'unknown')}${ghAuthLine(ghAuth ?? 'unknown')}${forkLine(fork)}${providerSignInLine(providerSignIn)}${checkoutLine(checkout)}${diskLine(disk)} ${JOIN_FIX}`);
   else console.log(`Nothing to revoke: no contributor session exists and the public broker is not deployed. ${JOIN_FIX}`);
   return 0;
 }

@@ -436,6 +436,41 @@ export function contributorCheckout(root: string | null, deps?: ContributorDepsV
   };
 }
 
+/** The free-space floor every contribution path shares: the same 20 GB
+ *  bound the node pool's capacity admission holds jobs under
+ *  (drive/nodes/capacity.ts's `disk-pressure` check and nodes-doctor's
+ *  DOCTOR_MIN_DISK_GB) — below it `npm ci`, clones and test runs risk
+ *  ENOSPC, and a joined node would read `disk-pressure` on its next
+ *  capacity sample regardless of what status's other probes report. */
+export const CONTRIBUTOR_MIN_FREE_DISK_BYTES = 20_000_000_000;
+
+/** status's disk verdict — free space on the filesystem holding this
+ *  machine's home directory, where the clone, node_modules, npm's cache
+ *  and test artifacts land (the same statfs-of-home reader `phm node
+ *  capacity` and `phm nodes doctor` pay). Every other probe can pass on a
+ *  machine whose disk is nearly full — git, gh, sign-ins, runtime, the
+ *  checkout and its deps all verify tools and trees, not the room the
+ *  first `npm ci` or clone needs — so the readiness read names the space
+ *  before a mutating step hits ENOSPC. `freeBytes` is the measurement
+ *  verbatim, null when the read could not run (unknown stays unknown,
+ *  never 0); `verdict` is 'ok' at or above CONTRIBUTOR_MIN_FREE_DISK_BYTES,
+ *  'low' below it, 'unknown' when unmeasured — an unreadable, negative or
+ *  non-finite reading degrades to unknown rather than echoing a number
+ *  that is not a measurement. */
+export interface ContributorDisk {
+  freeBytes: number | null;
+  verdict: 'ok' | 'low' | 'unknown';
+}
+
+/** Project a free-bytes measurement to status's disk verdict. Pure — the
+ *  CLI supplies the statfs reading (or null when it could not run). */
+export function contributorDisk(freeBytes: number | null): ContributorDisk {
+  if (freeBytes === null || !Number.isFinite(freeBytes) || freeBytes < 0) {
+    return { freeBytes: null, verdict: 'unknown' };
+  }
+  return { freeBytes, verdict: freeBytes < CONTRIBUTOR_MIN_FREE_DISK_BYTES ? 'low' : 'ok' };
+}
+
 /** Per-verb answer while the broker is absent. `join` is the only mutating verb, so it is the only refusal. */
 export function contributorVerbAnswer(verb: ContributorVerb): Record<string, unknown> {
   // `today` rides every verb answer, not only the plan command's own reply: a

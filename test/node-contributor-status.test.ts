@@ -16,9 +16,10 @@
  * providerSignIn seam, `runtime`, the Node.js engines-floor verdict
  * through the nodeVersion seam, `phm`, this build's version and its drift
  * against the checkout's declared package.json version through the phm,
- * phmVersion and checkout seams, and `checkout`, the working-directory
- * phantom-checkout verdict through the checkout seam — the probes are
- * injected everywhere they run so no
+ * phmVersion and checkout seams, `checkout`, the working-directory
+ * phantom-checkout verdict through the checkout seam, and `disk`, the
+ * home filesystem's free-space verdict through the disk seam — the probes
+ * are injected everywhere they run so no
  * test spawns a real `git --version`, `git config --get`, `gh auth status`,
  * `codex login status`
  * or `claude auth status`, and no test walks the real filesystem for a
@@ -47,11 +48,13 @@ const statusJson = async (deps: ContributorDeps = {}) => {
     // status call spawns a real `git --version`, `gh auth status`, `gh api`
     // fork read, `codex login status` or `claude auth status`; checkout
     // defaults to the unknown state so no status call walks the real
-    // filesystem for a phantom checkout; a test exercising a probe passes
-    // its own. fork stays 'unknown' — the check could not complete — since
-    // ghAuth's 'ok' default would otherwise let the real gh api probe run.
+    // filesystem for a phantom checkout; disk defaults to a fixed
+    // above-floor reading so no status call statfs's the real home
+    // filesystem; a test exercising a probe passes its own. fork stays
+    // 'unknown' — the check could not complete — since ghAuth's 'ok'
+    // default would otherwise let the real gh api probe run.
     const code = await cmdNodeContributor(['status', '--json'],
-      { git: () => 'ok', gitIdentity: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => null, ...deps });
+      { git: () => 'ok', gitIdentity: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => null, disk: () => 80_000_000_000, ...deps });
     return { code, out: JSON.parse(lines.at(-1)!) as Record<string, unknown> };
   } finally { vi.restoreAllMocks(); }
 };
@@ -650,6 +653,71 @@ describe('phm node contributor status reads the local registry', () => {
     const bare = await run({ present: true, root: '/work/phantom' });
     expect(bare).toContain('phantom checkout at /work/phantom');
     expect(bare).not.toContain('Dependencies');
+  });
+
+  it('reports disk — the home filesystem\'s free-space verdict — on status --json', async () => {
+    // The dep seam owns the byte reading; contributorDisk projects it to
+    // {freeBytes, verdict} against the pool's 20 GB floor — the same bound
+    // capacity admission holds jobs under, so 'low' names the space before
+    // `npm ci` or a clone hits ENOSPC on an otherwise all-green machine.
+    const ok = await statusJson({ disk: () => 80_000_000_000 });
+    expect(ok.out).toMatchObject({ verb: 'status', disk: { freeBytes: 80_000_000_000, verdict: 'ok' } });
+    const low = await statusJson({ disk: () => 5_000_000_000 });
+    expect(low.out).toMatchObject({ disk: { freeBytes: 5_000_000_000, verdict: 'low' } });
+    const unknown = await statusJson({ disk: () => null });
+    expect(unknown.out).toMatchObject({ disk: { freeBytes: null, verdict: 'unknown' } });
+  });
+
+  it('defaults disk to the real statfs probe on the home filesystem', async () => {
+    // No disk seam: probeDiskFree statfs's os.homedir() — relocated to the
+    // scratch HOME by the suite setup — and the verdict is always present,
+    // never an 'unknown' the field cannot carry: a real reading or the
+    // measured-unknown {freeBytes:null}.
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      expect(await cmdNodeContributor(['status', '--json'],
+        { git: () => 'ok', gitIdentity: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => null })).toBe(0);
+    } finally { vi.restoreAllMocks(); }
+    const disk = (JSON.parse(lines.at(-1)!) as Record<string, unknown>)['disk'] as Record<string, unknown>;
+    expect(['ok', 'low', 'unknown']).toContain(disk['verdict']);
+    if (disk['verdict'] === 'unknown') expect(disk['freeBytes']).toBeNull();
+    else expect(disk['freeBytes']).toEqual(expect.any(Number));
+  });
+
+  it('prints the disk clause per verdict in text mode', async () => {
+    const run = async (disk: number | null) => {
+      const lines: string[] = [];
+      vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+      try {
+        expect(await cmdNodeContributor(['status'], {
+          git: () => 'ok', gitIdentity: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}),
+          checkout: async () => null, disk: () => disk,
+        })).toBe(0);
+      } finally { vi.restoreAllMocks(); }
+      return lines.join('\n');
+    };
+    const ok = await run(80_000_000_000);
+    expect(ok).toContain('Free disk on this machine\'s home filesystem is about 80 GB');
+    expect(ok).toContain('20 GB floor');
+    const low = await run(5_000_000_000);
+    expect(low).toContain('only about 5 GB');
+    expect(low).toContain('free space before');
+    expect(low).toContain('disk-pressure');
+    const unknown = await run(null);
+    expect(unknown).toContain('could not be measured');
+    expect(unknown).toContain('ENOSPC');
+  });
+
+  it('does not run the disk probe on join or leave', async () => {
+    // disk is a status-only read: the public-session verbs never statfs the
+    // home filesystem, so a throwing seam would surface if either reached.
+    const boom = () => { throw new Error('disk must not run on join/leave'); };
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      expect(await cmdNodeContributor(['join', '--json'], { disk: boom })).toBe(1);
+      expect(await cmdNodeContributor(['leave', '--json'], { disk: boom })).toBe(0);
+    } finally { vi.restoreAllMocks(); }
   });
 });
 

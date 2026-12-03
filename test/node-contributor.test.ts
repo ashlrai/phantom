@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cmdNode } from '../src/cli/node.js';
 import { cmdNodeContributor, CONTRIBUTOR_USAGE } from '../src/cli/node-contributor.js';
-import { contributorForkRepo, contributorLocalNodes, contributorPhm, contributorPlan, contributorProviderSignIn, contributorVerbAnswer, CONTRIBUTOR_PLAN_COMMAND, CONTRIBUTOR_SPEC, CONTRIBUTOR_WORK_COMMAND, type ContributorLocalNode } from '../src/core/drive/nodes/contributor.js';
+import { CONTRIBUTOR_MIN_FREE_DISK_BYTES, contributorDisk, contributorForkRepo, contributorLocalNodes, contributorPhm, contributorPlan, contributorProviderSignIn, contributorVerbAnswer, CONTRIBUTOR_PLAN_COMMAND, CONTRIBUTOR_SPEC, CONTRIBUTOR_WORK_COMMAND, type ContributorLocalNode } from '../src/core/drive/nodes/contributor.js';
 import { emptyState, type NodesState } from '../src/core/drive/nodes/state.js';
 
 // The plan is pure: no process, file, fetch or store access may happen.
@@ -522,5 +522,28 @@ describe('contributorPhm projects the version drift verdict', () => {
     // is unmeasured regardless of the checkout leg.
     expect(contributorPhm(null, '1.2.3')).toEqual({ running: null, checkout: '1.2.3', drift: 'unreported' });
     expect(contributorPhm(null, null)).toEqual({ running: null, checkout: null, drift: 'unreported' });
+  });
+});
+
+describe('contributorDisk projects the free-space verdict', () => {
+  it('reads ok at or above the pool\'s 20 GB floor and low below it', () => {
+    // The floor is the same bound the node pool's capacity admission holds
+    // jobs under (capacity.ts's disk-pressure check): at it the clone,
+    // npm ci and test runs have the room the pool already demands.
+    expect(CONTRIBUTOR_MIN_FREE_DISK_BYTES).toBe(20_000_000_000);
+    expect(contributorDisk(80_000_000_000)).toEqual({ freeBytes: 80_000_000_000, verdict: 'ok' });
+    expect(contributorDisk(20_000_000_000)).toEqual({ freeBytes: 20_000_000_000, verdict: 'ok' });
+    expect(contributorDisk(19_999_999_999)).toEqual({ freeBytes: 19_999_999_999, verdict: 'low' });
+    expect(contributorDisk(0)).toEqual({ freeBytes: 0, verdict: 'low' });
+  });
+
+  it('keeps an unmeasurable reading unknown, never a guessed verdict', () => {
+    // null is the probe's "could not run"; a negative, NaN or infinite
+    // reading is not a measurement either — all degrade to unknown with
+    // freeBytes null rather than echoing a number that is not real.
+    expect(contributorDisk(null)).toEqual({ freeBytes: null, verdict: 'unknown' });
+    expect(contributorDisk(-1)).toEqual({ freeBytes: null, verdict: 'unknown' });
+    expect(contributorDisk(NaN)).toEqual({ freeBytes: null, verdict: 'unknown' });
+    expect(contributorDisk(Infinity)).toEqual({ freeBytes: null, verdict: 'unknown' });
   });
 });

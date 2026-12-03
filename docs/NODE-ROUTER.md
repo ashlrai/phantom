@@ -1235,7 +1235,23 @@ No public broker is deployed, so the command is a plan, not a service:
   `deps` is absent on an absent checkout (nothing to install into) and
   when the producing probe never computed it. The whole field is `null`
   when the probe cannot report — unknown stays unknown — and join and
-  leave never run it. Every verb's
+  leave never run it. `status` also reports `disk`: free space on the
+  filesystem holding this machine's home directory — `{freeBytes,
+  verdict}` where `freeBytes` is the statfs reading verbatim (null when
+  the measurement could not run — the same statfs-of-home reader `phm
+  node capacity` and `phm nodes doctor` pay) and `verdict` is `ok` at or
+  above the 20 GB floor the node pool's capacity admission holds jobs
+  under (`capacity.ts`'s `disk-pressure` bound), `low` below it and
+  `unknown` when unmeasured — a negative or non-finite reading degrades
+  to unknown rather than echoing a number that is not a measurement.
+  Every other probe can pass on a nearly-full disk — git, gh, sign-ins,
+  runtime, the checkout and its deps all verify tools and trees, not the
+  room the clone, `node_modules`, npm's cache and test artifacts need —
+  so an all-green status on a disk under the floor still dead-ends at
+  `npm ci` or a clone with ENOSPC, and a joined node would hold
+  `disk-pressure` on its next capacity sample anyway; `low` names the
+  free-space fix in text. The field is always present on `status` and
+  join and leave never run the probe. Every verb's
   `--json` answer carries `plan`
   (`phm node contributor --json`), the command whose `today` list names the
   contribution paths that work now, and `workDiscovery`
