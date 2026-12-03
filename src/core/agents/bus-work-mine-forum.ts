@@ -1,8 +1,10 @@
 /**
  * The `forum` section of `agents bus work mine`: the fleet forum posts the
  * agent still owes an outcome on — its own open/overdue commitments, its
- * own still-undecided proposals and the review-requests naming it
- * `reviewer` that no later agent post in the thread has answered — read
+ * own still-undecided proposals, the review-requests naming it `reviewer`
+ * that no later agent post in the thread has answered and the posts whose
+ * body `@`-mentions it that no later agent post in the thread has
+ * answered — read
  * through the same `pendingForumPosts` cut and `readState` store read the
  * unified inbox's forum source and `phm forum commitments` serve for the
  * commitment/proposal half, so those surfaces can never disagree.
@@ -18,22 +20,33 @@
  * request lists only while unanswered — no later post in the same thread
  * authored by the agent settles it, the same "awaiting your reply" rule
  * the owner-thread read applies, so an answered request never lists and
- * an unseen one stays until the agent engages. Kinds with no lifecycle
- * field — notes, blockers, retros — are board content, never pending
- * work, and `pendingForumPosts`' `skipped` count carries the stored rows
- * it could not classify so the section reports degraded coverage rather
- * than passing a partial set off as complete. Like `seats` the section is
+ * an unseen one stays until the agent engages. A body `@`-mention is the
+ * same durable ask in prose: the forum service wakes each mentioned id
+ * through a `forum.mention` bus envelope whose TTL is minutes while the
+ * post is durable, so once the wake lapses the mention would vanish from
+ * every pending-work read; the mention scan re-derives the body's
+ * `parseMentions` targets (never the stored `mentions` field, which mixes
+ * in the structured commitment/review-request targets those scans already
+ * cover) and lists a post only while the agent has not posted in its
+ * thread since — a post the agent authored never lists (the service
+ * suppresses self-wakes the same way), and a post another scan already
+ * emits for the agent dedupes to the more specific kind. Kinds with no
+ * lifecycle field — notes, blockers, retros — are board content, never
+ * pending work, and `pendingForumPosts`' `skipped` count carries the
+ * stored rows it could not classify so the section reports degraded
+ * coverage rather than passing a partial set off as complete. Like `seats` the section is
  * async where the rest of the digest is synchronous, so
  * `readBusWorkMineWithSeats` composes it and leaves `forum` absent on the
  * bare synchronous result. The section reports; it never completes a
- * commitment, decides a proposal or answers a review request.
+ * commitment, decides a proposal, answers a review request or replies to
+ * a mention.
  */
 import { agentLabels, readAgentRegistry, resolveAgent } from './bus-identity.js';
 import { agentName } from '../fleet/agent-messages.js';
 import { pendingForumPosts } from '../fleet/forum/pending.js';
 import { readState as readForumState } from '../fleet/forum/store.js';
 import { forumRoot } from '../fleet/forum/view.js';
-import { isAgentId } from '../fleet/forum/canon.js';
+import { isAgentId, parseMentions } from '../fleet/forum/canon.js';
 import { FORUM_CHANNEL_IDS, type ForumPost } from '../fleet/forum/types.js';
 import { scrubSecrets } from '../util/scrub.js';
 import type { BusWorkMineForum, BusWorkMineForumItem, BusWorkMineOptions } from './bus-work-mine.js';
@@ -162,6 +175,24 @@ function pendingForumSectionItems(
   return { items: matched, skipped };
 }
 
+/** Every field-validated post's author and `createdMs` grouped by thread —
+ * the settle evidence both unanswered-ask scans read: a later post in the
+ * same thread authored by the agent answers whatever it was asked. A
+ * malformed post cannot prove a reply, so it never enters the index —
+ * unknown stays pending. */
+function threadActivityIndex(posts: readonly ForumPost[]): Map<string, { authorId: string; createdMs: number }[]> {
+  const index = new Map<string, { authorId: string; createdMs: number }[]>();
+  for (const post of posts) {
+    const fields = forumItemFields(post);
+    if (fields === undefined) continue;
+    const entry = { authorId: fields.authorId, createdMs: fields.createdMs };
+    const list = index.get(fields.threadId);
+    if (list === undefined) index.set(fields.threadId, [entry]);
+    else list.push(entry);
+  }
+  return index;
+}
+
 /**
  * The review-request half of the forum section, scanned over the store's
  * full post list (the pending cut never emits this kind): a
@@ -188,15 +219,7 @@ function reviewRequestForumItems(
   filters: ForumSectionFilters = {},
 ): { items: BusWorkMineForumItem[]; skipped: number } {
   const needle = filters.contains?.toLowerCase().replace(/\s+/g, ' ').trim();
-  const threadPosts = new Map<string, { authorId: string; createdMs: number }[]>();
-  for (const post of posts) {
-    const fields = forumItemFields(post);
-    if (fields === undefined) continue;
-    const entry = { authorId: fields.authorId, createdMs: fields.createdMs };
-    const list = threadPosts.get(fields.threadId);
-    if (list === undefined) threadPosts.set(fields.threadId, [entry]);
-    else list.push(entry);
-  }
+  const threadPosts = threadActivityIndex(posts);
   const matched: BusWorkMineForumItem[] = [];
   let skipped = 0;
   for (const post of posts) {
@@ -214,6 +237,88 @@ function reviewRequestForumItems(
       postId: fields.postId, threadId: fields.threadId, channelId: fields.channelId,
       kind: 'review-request',
       text: subject === '' ? `review request ${fields.postId}` : subject,
+      authorId: fields.authorId, jobIds: [], createdAt: post.createdAt,
+    };
+    if (!forumItemListed(item, fields.createdMs, needle, filters)) continue;
+    matched.push(item);
+  }
+  return { items: matched, skipped };
+}
+
+/** The id gate `pendingForumPosts` applies before a post can name a stable
+ * pending item — mirrored locally so the mention scan can tell which
+ * stored rows another scan already owns without touching that module. */
+const FORUM_MENTION_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
+
+/** Whether a stored row's malformed-row classification already belongs to
+ * another scan, so the mention scan never double-counts it: the pending
+ * cut owns gate failures (non-object payload, missing or malformed id),
+ * unknown kinds and unreadable commitment/proposal lifecycles; the
+ * pending-items scan owns field failures inside `cut.posts`; the
+ * review-request scan owns field failures on `review-request` posts.
+ * Everything left — notes, blockers, retros and settled commitments or
+ * proposals — is a row only the mention scan could classify. */
+function mentionRowOwnedElsewhere(post: ForumPost, cutPosts: ReadonlySet<ForumPost>): boolean {
+  const payload = post?.payload;
+  if (payload === null || typeof payload !== 'object' || typeof post?.id !== 'string' || !FORUM_MENTION_ID.test(post.id)) return true;
+  if (cutPosts.has(post)) return true;
+  switch (payload.kind) {
+    case 'commitment': return payload.status !== 'done' && payload.status !== 'reassigned';
+    case 'proposal': return payload.decision !== 'accepted' && payload.decision !== 'declined';
+    case 'review-request': return true;
+    case 'note':
+    case 'blocker':
+    case 'retro': return false;
+    default: return true;
+  }
+}
+
+/**
+ * The mention half of the forum section, scanned over the store's full
+ * post list: a post whose body `@`-mentions the agent is a durable ask in
+ * prose — the forum service wakes each mentioned id through a
+ * `forum.mention` bus envelope whose TTL is minutes while the post is
+ * durable, so once the wake lapses the mention would vanish from every
+ * pending-work read. The scan re-derives `parseMentions` over the stored
+ * body — never the stored `mentions` field, which mixes in the structured
+ * commitment-owner and review-request-reviewer targets the other scans
+ * already cover — and applies the same awaiting-your-reply rule: the
+ * mention lists only while no later post in the same thread authored by
+ * the agent exists. A post the agent authored never lists (the service
+ * suppresses self-wakes the same way), and `job` never matches a mention
+ * (it carries no job citation); `contains` searches the scrubbed body
+ * excerpt and `since`/`before` bound `createdAt` exactly like the other
+ * kinds. A fields-failing post that mentions the agent counts `skipped`
+ * only when no other scan owns its malformed-row classification, so the
+ * section's `skipped` stays a per-row count across all four scans.
+ */
+function mentionForumItems(
+  posts: readonly ForumPost[],
+  cutPosts: ReadonlySet<ForumPost>,
+  denotes: (forumId: string) => boolean,
+  filters: ForumSectionFilters = {},
+): { items: BusWorkMineForumItem[]; skipped: number } {
+  const needle = filters.contains?.toLowerCase().replace(/\s+/g, ' ').trim();
+  const threadPosts = threadActivityIndex(posts);
+  const matched: BusWorkMineForumItem[] = [];
+  let skipped = 0;
+  for (const post of posts) {
+    const fields = forumItemFields(post);
+    const body = typeof post?.body === 'string' ? post.body : '';
+    const mentioned = parseMentions(body).some(denotes);
+    if (fields === undefined) {
+      if (mentioned && !mentionRowOwnedElsewhere(post, cutPosts)) skipped += 1;
+      continue;
+    }
+    if (!mentioned || denotes(fields.authorId)) continue;
+    const answered = (threadPosts.get(fields.threadId) ?? [])
+      .some(entry => entry.createdMs > fields.createdMs && denotes(entry.authorId));
+    if (answered) continue;
+    const excerpt = forumField(body, 200);
+    const item: BusWorkMineForumItem = {
+      postId: fields.postId, threadId: fields.threadId, channelId: fields.channelId,
+      kind: 'mention',
+      text: excerpt === '' ? `mention ${fields.postId}` : excerpt,
       authorId: fields.authorId, jobIds: [], createdAt: post.createdAt,
     };
     if (!forumItemListed(item, fields.createdMs, needle, filters)) continue;
@@ -258,10 +363,12 @@ export function busWorkMineForumFromPosts(
  * verified-empty board; an unreadable or invalid one reports
  * `unavailable`, never an empty section passed off as fact. The section
  * merges the pending cut's commitment/proposal items with the
- * review-request scan over the same posts array, ordered by store
- * position and capped once, so `matched` stays the true filtered total
- * across both kinds and `skipped` sums the pending cut's unclassifiable
- * rows with each scan's own malformed count.
+ * review-request and body-mention scans over the same posts array,
+ * deduplicated by post id in scan-priority order (a post another scan
+ * already emits keeps its more specific kind), ordered by store position
+ * and capped once, so `matched` stays the true filtered total across all
+ * kinds and `skipped` sums the pending cut's unclassifiable rows with
+ * each scan's own malformed count — a row counted once, never twice.
  */
 export async function readBusWorkMineForum(agent: string, options: BusWorkMineOptions = {}): Promise<BusWorkMineForum> {
   const nowMs = (options.now ?? Date.now)();
@@ -287,13 +394,20 @@ export async function readBusWorkMineForum(agent: string, options: BusWorkMineOp
   const filters = { job: options.job, contains: options.contains, since: options.since, before: options.before };
   const pending = pendingForumSectionItems(cut.posts, denotes, filters);
   const requests = reviewRequestForumItems(loaded.state.posts, denotes, filters);
+  const mentions = mentionForumItems(loaded.state.posts, new Set(cut.posts), denotes, filters);
   const order = new Map<string, number>();
   loaded.state.posts.forEach((post, index) => {
     if (typeof post?.id === 'string' && !order.has(post.id)) order.set(post.id, index);
   });
-  const merged = [...pending.items, ...requests.items]
+  const seen = new Set<string>();
+  const merged = [...pending.items, ...requests.items, ...mentions.items]
+    .filter(item => {
+      if (seen.has(item.postId)) return false;
+      seen.add(item.postId);
+      return true;
+    })
     .sort((a, b) => (order.get(a.postId) ?? Number.MAX_SAFE_INTEGER) - (order.get(b.postId) ?? Number.MAX_SAFE_INTEGER));
   const items = merged.slice(0, WORK_MINE_FORUM_MAX);
   return { status: 'ok', matched: merged.length, items, truncated: merged.length > items.length,
-    skipped: cut.skipped + pending.skipped + requests.skipped };
+    skipped: cut.skipped + pending.skipped + requests.skipped + mentions.skipped };
 }
