@@ -126,6 +126,18 @@ describe('fleet_agent_follow argument parsing', () => {
     });
   });
 
+  it('parses untilReply only alongside inReplyTo', () => {
+    expect(parseFleetAgentFollowArgs({ agent: 'a', durationMs: 1_000, untilReply: true, inReplyTo: 'm-0' }))
+      .toMatchObject({ agent: 'a', durationMs: 1_000, untilReply: true, filters: { inReplyTo: 'm-0' } });
+    // untilReply names the awaited reply by the id its citations carry, so
+    // without inReplyTo the wait has no target — refused like the CLI.
+    expect(parseFleetAgentFollowArgs({ agent: 'a', durationMs: 1_000, untilReply: true })).toBeNull();
+    expect(parseFleetAgentFollowArgs({ agent: 'a', durationMs: 1_000, untilReply: true, inReplyTo: 'has space' })).toBeNull();
+    expect(parseFleetAgentFollowArgs({ agent: 'a', durationMs: 1_000, untilReply: 'yes', inReplyTo: 'm-0' })).toBeNull();
+    expect(parseFleetAgentFollowArgs({ agent: 'a', durationMs: 1_000, untilReply: false, inReplyTo: 'm-0' }))
+      .toMatchObject({ untilReply: false });
+  });
+
   it('rejects unknown keys, caller roots and malformed filter values', () => {
     for (const bad of [
       { agent: 'a', durationMs: 1, extra: 1 }, { agent: 'a', durationMs: 1, root: '/tmp/fake' },
@@ -192,6 +204,20 @@ describe('fleet_agent_follow reader', () => {
     });
   });
 
+  it('forwards untilReply into the follower request beside the inReplyTo filter', async () => {
+    let seenRequest: AgentBusFollowRequest | undefined;
+    const follow: typeof followAgentBus = async (request, _options, deps) => {
+      seenRequest = request;
+      await deps.emit(checkpoint(1));
+      return { status: 'replied', cursor: 1, delivered: 0, elapsedMs: 1 };
+    };
+    const result = await readFleetAgentFollow(
+      parseFleetAgentFollowArgs({ agent: 'a', durationMs: 1_000, untilReply: true, inReplyTo: 'm-0' })!,
+      undefined, { follow });
+    expect(seenRequest).toMatchObject({ agent: 'a', untilReply: true, inReplyTo: 'm-0' });
+    expect(result.outcome).toBe('replied');
+  });
+
   it('reports limit and a bounded record slice when the watch emits past the record bound', async () => {
     const records: AgentBusFollowRecord[] = [];
     for (let i = 0; i < MAX_FLEET_AGENT_FOLLOW_RECORDS + 5; i += 1) {
@@ -208,7 +234,7 @@ describe('fleet_agent_follow reader', () => {
   });
 
   it.each([
-    'expired', 'cancelled', 'source-unavailable', 'output-unavailable', 'invalid', 'unknown-agent',
+    'expired', 'cancelled', 'replied', 'source-unavailable', 'output-unavailable', 'invalid', 'unknown-agent',
   ] as const)('passes the follower terminal status through as outcome: %s', async status => {
     const result = await readFleetAgentFollow(
       parseFleetAgentFollowArgs({ agent: 'ghost', durationMs: 1_000 })!,
@@ -252,6 +278,7 @@ describe('fleet_agent_follow MCP tool', () => {
     expect(tool?.inputSchema.properties?.['result'])
       .toMatchObject({ type: 'string', enum: expect.arrayContaining(['reserved', 'admitted', 'complete', 'failed']) });
     expect(tool?.inputSchema.properties?.['with']).toMatchObject({ type: 'string' });
+    expect(tool?.inputSchema.properties?.['untilReply']).toMatchObject({ type: 'boolean' });
   });
 
   it('is documented in the fleet MCP tools table', () => {
@@ -269,6 +296,9 @@ describe('fleet_agent_follow MCP tool', () => {
     [{ agent: 'a', durationMs: 1, priority: 'P9' }], [{ agent: 'a', durationMs: 1, result: 'bogus' }],
     [{ agent: 'a', durationMs: 1, channel: 'Bad Channel!' }], [{ agent: 'a', durationMs: 1, since: 'never' }],
     [{ agent: 'a', durationMs: 1, contains: '' }], [{ agent: 'a', durationMs: 1, extra: 1 }],
+    [{ agent: 'a', durationMs: 1, untilReply: true }],
+    [{ agent: 'a', durationMs: 1, untilReply: 'yes', inReplyTo: 'm-0' }],
+    [{ agent: 'a', durationMs: 1, untilReply: true, inReplyTo: 'has space' }],
   ])('rejects invalid arguments before invoking the reader: %j', async args => {
     const agentFollow = vi.fn();
     const client = await connect({ status: async () => ({}), loop: async () => ({}), agentFollow });

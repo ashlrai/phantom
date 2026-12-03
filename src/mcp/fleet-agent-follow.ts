@@ -58,7 +58,7 @@ export const MAX_FLEET_AGENT_FOLLOW_RECORDS = 200;
 const BUS_LABEL = /^[\x21-\x7e]{1,128}$/;
 
 const FOLLOW_KEYS = new Set([
-  'agent', 'after', 'durationMs', 'intervalMs',
+  'agent', 'after', 'durationMs', 'intervalMs', 'untilReply',
   'thread', 'from', 'excludeFrom', 'with', 'priority', 'kind', 'job', 'since', 'before', 'channel', 'topic', 'contains', 'inReplyTo', 'id', 'bodyKind', 'result',
 ]);
 const LABEL_KEYS = ['thread', 'from', 'excludeFrom', 'with', 'job', 'inReplyTo', 'id', 'bodyKind'] as const;
@@ -72,6 +72,15 @@ export interface FleetAgentFollowArgs {
   durationMs: number;
   /** Poll interval in milliseconds; the follower's own 100..60000 bound applies when omitted. */
   intervalMs?: number;
+  /**
+   * Bounded wait-for-reply: end the watch `replied` on the first accepted
+   * page that emits a match instead of running the full `durationMs`. Only
+   * meaningful with the `inReplyTo` filter — every emitted row already cites
+   * that id — so the parser refuses `untilReply` without it, the same rule
+   * `phm agents bus follow --until-reply` and `comms bus watch
+   * --until-reply` apply.
+   */
+  untilReply?: boolean;
   /** The same page filters `fleet_agent_inbox` takes. */
   filters: FleetAgentInboxFilters;
 }
@@ -152,9 +161,17 @@ export function parseFleetAgentFollowArgs(args: Record<string, unknown>): FleetA
   if (contains === null) return null;
   if (contains !== undefined) filters.contains = contains;
 
+  const untilReply = args.untilReply;
+  if (untilReply !== undefined && typeof untilReply !== 'boolean') return null;
+  // `untilReply` waits on the reply citing one id, so it has no target
+  // without the `inReplyTo` filter — refuse the meaningless combination the
+  // same way the CLI's request validator and `comms bus watch` do.
+  if (untilReply === true && (typeof filters.inReplyTo !== 'string' || filters.inReplyTo.length === 0)) return null;
+
   return {
     agent, after, durationMs,
     ...(intervalMs === undefined ? {} : { intervalMs: intervalMs as number }),
+    ...(untilReply === undefined ? {} : { untilReply }),
     filters,
   };
 }
@@ -206,8 +223,11 @@ const NOTE = 'Bounded addressed-inbox watch only: the message records followAgen
  * accepted-message count, so under `limit` it can exceed `records.length`
  * — the honest "this many were emitted, this bounded slice is what fits".
  * The result keeps the follower's own terminal status — `expired`,
- * `cancelled`, `source-unavailable`, `output-unavailable`, `invalid`,
- * `unknown-agent` — never an invented empty watch.
+ * `cancelled`, `replied`, `source-unavailable`, `output-unavailable`,
+ * `invalid`, `unknown-agent` — never an invented empty watch. `replied`
+ * is the `untilReply` wait's answer-arrived outcome: the first accepted
+ * page emitted a mail citing the `inReplyTo` id, so the watch ended early
+ * instead of running to `durationMs` (`expired`, the no-answer timeout).
  */
 export async function readFleetAgentFollow(
   args: FleetAgentFollowArgs,
@@ -231,6 +251,7 @@ export async function readFleetAgentFollow(
   const request: AgentBusFollowRequest = {
     agent: args.agent, after: args.after, durationMs: args.durationMs,
     ...(args.intervalMs === undefined ? {} : { intervalMs: args.intervalMs }),
+    ...(args.untilReply === undefined ? {} : { untilReply: args.untilReply }),
     ...args.filters,
   };
   let result: AgentBusFollowResult;

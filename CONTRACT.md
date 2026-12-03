@@ -6003,16 +6003,24 @@ verified-absent store), absent only until an ok page first verifies the
 store, so a stream over a partially damaged store never passes as complete
 coverage. `AgentBusFollowRequest` requires `agent` and a
 mandatory bounded `durationMs` (1..`BUS_FOLLOW_MAX_DURATION_MS`), takes
-optional `after`/`intervalMs` (the shared `fleet bus-follow` bounds) and
-the full inbox filter set; `validAgentBusFollowRequest` is the shared
+optional `after`/`intervalMs` (the shared `fleet bus-follow` bounds),
+the full inbox filter set and an optional `untilReply` bounded
+wait-for-answer — `untilReply` requires the `inReplyTo` filter (the
+validator refuses the combination without it, the same rule `comms bus
+watch --until-reply` applies to `--in-reply-to`) and ends the stream
+`replied` on the first accepted page that emits a match, since under
+that filter every emitted row already cites the awaited id;
+`validAgentBusFollowRequest` is the shared
 validator. A page that fills its row cap re-polls without sleeping so a
 retained backlog drains inside the same deadline; a short page waits one
 interval, and `retryable` pages pause and re-read rather than ending the
 stream. The result is `expired`/`cancelled` on deadline or abort,
+`replied` when an `untilReply` watch's awaited mail arrived,
 `invalid` on a malformed request, `unknown-agent` for an unregistered
 ref, `source-unavailable` when the store cannot be read and
 `output-unavailable` when the output stream rejects a record — an output
-failure ends the stream rather than skipping rows, and an expired stream
+failure ends the stream rather than skipping rows, and an expired or
+replied stream
 emits one final checkpoint so the last accepted cursor is always on the
 wire. Read-only local observation: routing labels are data, never
 authenticated identity.
