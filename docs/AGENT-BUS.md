@@ -3198,7 +3198,15 @@ exchange pairwise, `channel`/`topic` on the
 original recipient's room address, `bodyKind`, `priority`, `since`/`before`,
 `contains` and `limit` — under server-owned roots, where `fleet_bus_status`
 reports only the pending count by reason and `fleet_comms_inbox` keeps
-letters inside its capped mixed page. On every shared bus read that lists
+letters inside its capped mixed page. `ashlr_agent_bus_dead_letters` (the
+native `phm mcp` gateway tool) serves the identical projection and argument
+rule on the gateway's own surface — both run the one shared adapter in
+`src/core/agents/bus-dead-letters-mcp.ts` — so a native-MCP agent reads the
+same letters, applies the same filters and sees the same honest
+`matched`/`omitted`/`skipped` counts without reaching for the isolated fleet
+server, and resolves each letter's `originalId` citation through
+`ashlr_agent_bus_show`; it likewise accepts no caller root or path and never
+claims, acks, replies, posts, retries or sends. On every shared bus read that lists
 or follows the raw store — `phm comms bus read`, `fleet bus-follow`,
 `agents bus show`/`thread` — a letter's body summarizes its own recorded
 facts (`dead letter <reason> · N attempts · kind <original kind> ·

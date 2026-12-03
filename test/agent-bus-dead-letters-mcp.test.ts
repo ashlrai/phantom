@@ -1,0 +1,267 @@
+/**
+ * ashlr_agent_bus_dead_letters: the transport dead-letter sink's retained
+ * delivery-failure reports over the native MCP surface — the same
+ * `readBusDeadLetters` projection `phm agents bus dead-letters` and
+ * `fleet_bus_dead_letters` serve, so an MCP-connected agent can answer
+ * "which sends provably never landed, fleet-wide, and why" — with the
+ * report's own filters — without shelling out to `phm` or reaching for the
+ * isolated fleet server, and can resolve each letter's `originalId`
+ * citation through `ashlr_agent_bus_show`.
+ *
+ * Two layers are covered: `callNativeTool` proves the gated pipeline —
+ * schema validation, the strict argument allowlist that refuses caller
+ * roots/runs dirs/clocks and every malformed filter before any store read,
+ * and the shared secret scrub every native result passes — while the read
+ * itself runs against the hermetic ASHLR_HOME exactly as `phm` resolves it:
+ * the bus store and identity registry roots stay server-owned and letters
+ * are appended through the same `appendBusInbox` the CLI uses.
+ *
+ * Hermetic: ASHLR_HOME/HOME/PHM_AGENT_ID are stubbed per test into a
+ * mkdtemp root; letters are appended through appendBusInbox and identities
+ * through registerAgentIdentity. No real ~/.ashlr is touched.
+ */
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { callNativeTool, listNativeTools, nativeToolSafety } from '../src/core/mcp-native.js';
+import { registerAgentIdentity } from '../src/core/agents/bus-identity.js';
+import { appendBusInbox } from '../src/core/fleet/bus-inbox.js';
+import type { BusEnvelope } from '../src/core/fleet/bus-envelope.js';
+
+const NAME = 'ashlr_agent_bus_dead_letters';
+
+let home: string;
+let fleetRoot: string;
+
+beforeEach(() => {
+  home = mkdtempSync(join(tmpdir(), 'bus-dead-letters-mcp-'));
+  // Mirror the h1 fixture: ASHLR_HOME relocates the data root while the
+  // policy authority (KILL sentinel) stays under HOME/.ashlr.
+  vi.stubEnv('ASHLR_HOME', join(home, '.ashlr'));
+  vi.stubEnv('HOME', home);
+  vi.stubEnv('PHM_AGENT_ID', '');
+  fleetRoot = join(home, '.ashlr', 'fleet');
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
+  rmSync(home, { recursive: true, force: true });
+});
+
+const payload = (result: Awaited<ReturnType<typeof callNativeTool>>) =>
+  JSON.parse(result.content[0]!.text) as Record<string, unknown>;
+
+function register(handle: string) {
+  expect(registerAgentIdentity({ handle }, { root: fleetRoot }).status).toBe('created');
+}
+
+/** The sink's wire body (bus-transport-file `createFileDeadLetterSink`): a
+ * protocol status whose payload carries the deadLetter summary, the
+ * payloadDropped flag and the kept original transport envelope or null. */
+const deadLetterBody = (over: { id?: string; from?: string; to?: string; kind?: string;
+    reason?: string; attempts?: number; payloadDropped?: boolean } = {}) => ({
+  protocol: { version: 1, kind: 'status' },
+  correlation_id: 'corr-dead-1',
+  payload: {
+    deadLetter: {
+      id: over.id ?? 'orig-env-1', from: over.from ?? 'agent:nova', to: over.to ?? 'agent:atlas',
+      kind: over.kind ?? 'task', priority: 'P1', correlationId: 'corr-dead-1',
+      reason: over.reason ?? 'exhausted', deadLetteredAt: 1_000,
+      attempts: Array.from({ length: over.attempts ?? 2 }, (_, i) => ({
+        attempt: i + 1, transport: 'fake-transport', outcome: 'retryable', at: 900 - i,
+      })),
+    },
+    payloadDropped: over.payloadDropped ?? false,
+    envelope: {
+      id: over.id ?? 'orig-env-1', from: over.from ?? 'agent:nova', to: over.to ?? 'agent:atlas',
+      kind: over.kind ?? 'task', priority: 'P1',
+      body: { kind: 'work', text: 'fake lost work' },
+      correlationId: 'corr-dead-1', ttlMs: 3_600_000,
+    },
+  },
+});
+
+function postLetter(id: string, body: unknown = deadLetterBody(), over: Record<string, unknown> = {}) {
+  const envelope: BusEnvelope = {
+    id, from: 'bus-router', to: 'bus.dead-letter', priority: 'P1', ttl: 120_000,
+    body: body as BusEnvelope['body'], ...over,
+  };
+  expect(appendBusInbox(envelope, { root: fleetRoot }).status).toBe('posted');
+}
+
+interface LetterRow {
+  cursor: number; id: string; priority: string; ts: string; expiresAt: string;
+  originalId: string | null; to: string | null; from: string | null; fromAgent: string | null;
+  kind: string | null; reason: string | null; reasonKind: string; attempts: number | null;
+  payloadDropped: boolean; summary: string;
+}
+
+describe('ashlr_agent_bus_dead_letters registration', () => {
+  it('is a read-class native tool with the shared filter schema', () => {
+    expect(nativeToolSafety(NAME)).toBe('read');
+    const tool = listNativeTools().find(candidate => candidate.name === NAME);
+    expect(tool).toBeDefined();
+    expect(tool!.inputSchema).toMatchObject({
+      type: 'object', required: [], additionalProperties: false,
+      properties: {
+        limit: { type: 'integer' }, reason: { type: 'string' },
+        id: { type: 'string' }, from: { type: 'string' }, excludeFrom: { type: 'string' },
+        to: { type: 'string' }, with: { type: 'string' }, channel: { type: 'string' },
+        topic: { type: 'string' }, bodyKind: { type: 'string' }, priority: { type: 'string' },
+        since: { type: 'string' }, before: { type: 'string' }, contains: { type: 'string' },
+      },
+    });
+  });
+});
+
+describe('ashlr_agent_bus_dead_letters argument gates', () => {
+  it('refuses malformed limits, enums, labels, grammars and times before any store read', async () => {
+    const bad: Record<string, unknown>[] = [
+      { limit: 0 }, { limit: 101 }, { limit: 2.5 }, { limit: '5' }, { limit: null },
+      { reason: 'bogus' }, { reason: 7 }, { priority: 'P9' }, { priority: 'p1' },
+      { id: 'has space' }, { id: '' }, { id: 'x'.repeat(129) }, { from: 5 }, { to: null },
+      { channel: 'Bad Channel' }, { channel: '-lead' }, { topic: 'has space' },
+      { since: 123 }, { since: '-1h' }, { before: 'soon' }, { contains: '' }, { contains: 'x'.repeat(513) },
+      { with: 'agent:peer' }, // `with` without `to` — no exchange to bind
+    ];
+    for (const args of bad) {
+      const result = await callNativeTool(NAME, args);
+      expect(result.isError, JSON.stringify(args)).toBe(true);
+    }
+  });
+
+  it('refuses caller roots, runs dirs, wait budgets, clocks and unknown keys', async () => {
+    for (const key of ['root', 'runsDir', 'cwd', 'now', 'waitMs', 'path', 'agent', 'extra', 'after']) {
+      const result = await callNativeTool(NAME, { [key]: '/tmp/evil' });
+      expect(result.isError, key).toBe(true);
+    }
+  });
+
+  it('keeps reading while the kill switch is engaged — reads are never KILL-gated', async () => {
+    mkdirSync(join(home, '.ashlr'), { recursive: true });
+    writeFileSync(join(home, '.ashlr', 'KILL'), 'killed\n');
+    const result = await callNativeTool(NAME, {});
+    expect(result.isError).not.toBe(true);
+    expect(payload(result)['status']).toBe('ok');
+    expect(payload(result)['source']).toBe('missing');
+  });
+});
+
+describe('ashlr_agent_bus_dead_letters read', () => {
+  it('reports a verified-empty sink on a missing store — never an invented error', async () => {
+    const page = payload(await callNativeTool(NAME, {}));
+    expect(page['status']).toBe('ok');
+    expect(page['source']).toBe('missing');
+    expect(page['letters']).toEqual([]);
+    expect(page['matched']).toBe(0);
+    expect(page['omitted']).toBe(0);
+    expect(page['truncated']).toBe(false);
+    expect(page['skipped']).toBe(0);
+    expect(page['schemaVersion']).toBe(1);
+    expect(page['snapshotKind']).toBe('local-persisted');
+    expect(page['authority']).toBe('none');
+    expect(typeof page['generatedAt']).toBe('string');
+    expect(typeof page['asOf']).toBe('string');
+  });
+
+  it('lists live letters with their parsed report, resolved sender and honest counts', async () => {
+    register('nova');
+    register('atlas');
+    postLetter('dl-1', deadLetterBody({ id: 'orig-1', from: 'agent:nova', to: 'agent:atlas', reason: 'exhausted', attempts: 3 }));
+    postLetter('dl-2', deadLetterBody({ id: 'orig-2', from: 'agent:nova', to: 'group:eng:alerts', kind: 'note', reason: 'no-route' }), { priority: 'P0' });
+    // Ordinary mail is never a letter.
+    appendBusInbox({ id: 'plain', from: 'agent:nova', to: 'agent:atlas', priority: 'P1', ttl: 60_000,
+      body: { kind: 'note', text: 'hello' } }, { root: fleetRoot });
+
+    const page = payload(await callNativeTool(NAME, {}));
+    expect(page['status']).toBe('ok');
+    expect(page['source']).toBe('available');
+    const letters = page['letters'] as LetterRow[];
+    // Claim order: priority band first, then cursor — the P0 letter leads.
+    expect(letters.map(letter => letter.id)).toEqual(['dl-2', 'dl-1']);
+    const first = letters[0]!;
+    expect(first.originalId).toBe('orig-2');
+    expect(first.to).toBe('group:eng:alerts');
+    expect(first.from).toBe('agent:nova');
+    expect(first.fromAgent).toBe('nova');
+    expect(first.kind).toBe('note');
+    expect(first.reason).toBe('no-route');
+    expect(first.reasonKind).toBe('no-route');
+    expect(first.priority).toBe('P0');
+    expect(first.attempts).toBe(2);
+    expect(first.payloadDropped).toBe(false);
+    expect(first.summary).toContain('dead letter');
+    expect(typeof first.cursor).toBe('number');
+    expect(typeof first.ts).toBe('string');
+    expect(typeof first.expiresAt).toBe('string');
+    const second = letters[1]!;
+    expect(second.originalId).toBe('orig-1');
+    expect(second.to).toBe('agent:atlas');
+    expect(second.attempts).toBe(3);
+    expect(page['matched']).toBe(2);
+    expect(page['omitted']).toBe(0);
+    expect(page['truncated']).toBe(false);
+    expect(page['skipped']).toBe(0);
+  });
+
+  it('applies the report filters — reason, dual id, sender/recipient refs, channel, topic, kind, priority, window, contains, limit', async () => {
+    register('nova');
+    register('atlas');
+    register('ghost');
+    postLetter('dl-a', deadLetterBody({ id: 'orig-a', from: 'agent:nova', to: 'agent:atlas', reason: 'exhausted', kind: 'task' }));
+    postLetter('dl-b', deadLetterBody({ id: 'orig-b', from: 'agent:ghost', to: 'group:eng:alerts', kind: 'note', reason: 'expired' }), { priority: 'P0' });
+    postLetter('dl-c', deadLetterBody({ id: 'orig-c', from: 'agent:nova', to: 'agent:ghost', reason: 'no-route', payloadDropped: true }));
+
+    const ids = async (args: Record<string, unknown>) => {
+      const page = payload(await callNativeTool(NAME, args));
+      expect(page['status'], JSON.stringify(args)).toBe('ok');
+      return (page['letters'] as LetterRow[]).map(letter => letter.id);
+    };
+
+    expect(await ids({ reason: 'expired' })).toEqual(['dl-b']);
+    // `other` classifies a letter whose body never parsed — none posted here.
+    expect(await ids({ reason: 'other' })).toEqual([]);
+    // `id` matches the letter's own wire id OR the original envelope id.
+    expect(await ids({ id: 'dl-a' })).toEqual(['dl-a']);
+    expect(await ids({ id: 'orig-b' })).toEqual(['dl-b']);
+    // Sender/recipient refs resolve through the registry: 'nova' matches agent:nova.
+    expect(await ids({ from: 'nova' })).toEqual(['dl-a', 'dl-c']);
+    expect(await ids({ to: 'agent:atlas' })).toEqual(['dl-a']);
+    expect(await ids({ from: 'nova', excludeFrom: 'agent:nova' })).toEqual([]);
+    // The exchange pairwise rule needs `to` and matches either direction.
+    expect(await ids({ to: 'atlas', with: 'nova' })).toEqual(['dl-a']);
+    expect(await ids({ to: 'nova', with: 'atlas' })).toEqual(['dl-a']);
+    // Room filters decide on the ORIGINAL recipient, never the sink address.
+    expect(await ids({ channel: 'eng' })).toEqual(['dl-b']);
+    expect(await ids({ channel: 'eng', topic: 'alerts' })).toEqual(['dl-b']);
+    expect(await ids({ topic: 'alerts' })).toEqual(['dl-b']);
+    expect(await ids({ topic: 'other' })).toEqual([]);
+    expect(await ids({ bodyKind: 'note' })).toEqual(['dl-b']);
+    expect(await ids({ priority: 'P0' })).toEqual(['dl-b']);
+    expect(await ids({ contains: 'payload dropped' })).toEqual(['dl-c']);
+    expect(await ids({ contains: 'no-route' })).toEqual(['dl-c']);
+    // A time window on the letter receipt: everything is "now", so a far
+    // past `before` is an honest empty page and a far past `since` keeps all.
+    expect(await ids({ before: '2000-01-01T00:00:00Z' })).toEqual([]);
+    expect(await ids({ since: '2000-01-01T00:00:00Z' })).toHaveLength(3);
+    // The page bound: matched still reports the true filtered total.
+    const page = payload(await callNativeTool(NAME, { limit: 1 }));
+    expect((page['letters'] as LetterRow[]).map(letter => letter.id)).toEqual(['dl-b']);
+    expect(page['matched']).toBe(3);
+    expect(page['omitted']).toBe(2);
+    expect(page['truncated']).toBe(true);
+  });
+
+  it('keeps unavailable honest — a damaged store never reads as an empty sink', async () => {
+    // A malformed messages.json fails the tolerant scan's file parse —
+    // unavailable, never an invented empty list or a thrown error.
+    const directory = join(fleetRoot, 'bus-inbox');
+    mkdirSync(directory, { recursive: true });
+    writeFileSync(join(directory, 'messages.json'), 'not json\n');
+    const result = await callNativeTool(NAME, {});
+    expect(result.isError).not.toBe(true);
+    const page = payload(result);
+    expect(page['status']).toBe('unavailable');
+    expect(page['letters']).toBeUndefined();
+  });
+});
