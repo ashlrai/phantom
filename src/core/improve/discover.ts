@@ -1470,6 +1470,28 @@
  *     state file no longer records as live, an absent or degraded
  *     projection and another repository all stay quiet, and items emit
  *     only for the fleet's own repository;
+ *   - the improve.experiment.v1 journal's recurring adverse evidence
+ *     and store health: the digest-chained runtime-policy experiment
+ *     journal at $ASHLR_HOME/improve/experiments.jsonl — every
+ *     accepted transition of the guarded pipeline that moves routing,
+ *     prompt, skill-card and loop policy candidates toward live
+ *     allocation — folded per (outcome, kind) cell: 'live-withdrawn'
+ *     transitions out of canary/expanded (a deployed self-change whose
+ *     exposure ended), pre-live 'contained' safety exits and 'failed'
+ *     terminal rows, plus stalled non-terminal experiments quiet past
+ *     a week, a journal readExperimentJournal cannot verify, and an
+ *     active-policy pointer readActivePolicy cannot prove. Until now
+ *     the journal's only readers were its own writers and tests — the
+ *     harness-* feeds cover the older learn/harness-* track whose
+ *     rows reach the authority ledger, while this journal never does,
+ *     so the runtime-policy track's verdicts, stalls and store health
+ *     were write-only evidence that never became work
+ *     (experimentBacklogItems below). Event cells emit only at three
+ *     adverse rows across two distinct UTC days inside the 7-day
+ *     window, stalled and health cells are current-state evidence
+ *     like the harness-queue feed's, a missing journal is the honest
+ *     empty source, and items emit only for the fleet's own repository
+ *     since the journal carries no repo column;
  *   - the spawn-proposal journal's recurring all-duplicate cells: the
  *     {v, at, parent, owner, proposed, applied, duplicates} rows
  *     QueueStore.propose (src/core/queue/store.ts) appends to
@@ -4088,6 +4110,7 @@ import { usageReadingsBacklogItems } from './usage-readings-backlog.js';
 import { harnessBacklogItems } from './harness-backlog.js';
 import { harnessOutcomeBacklogItems } from './harness-outcome-backlog.js';
 import { harnessQueueBacklogItems } from './harness-queue-backlog.js';
+import { experimentBacklogItems } from './experiment-backlog.js';
 import { spawnProposalsBacklogItems } from './spawn-proposals-backlog.js';
 import { betAuditBacklogItems } from './bet-audit-backlog.js';
 import { betOutcomeBacklogItems } from './bet-outcome-backlog.js';
@@ -6515,6 +6538,24 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // median dispatch cost above the adoption gate's +20% bound — and a
   // dead baseline row leaves only the absolute zero-merge cell honest.
   await feed('harnessOutcomeBacklogItems', () => harnessOutcomeBacklogItems({ repo }));
+
+  // improve.experiment.v1 journal: the digest-chained runtime-policy
+  // experiment record at $ASHLR_HOME/improve/experiments.jsonl — the
+  // guarded pipeline for routing/prompt/skill/loop policy candidates
+  // (experiments.ts, the strategy doc's "Proposed interfaces"). The
+  // harness-* feeds above cover the older learn/harness-* track whose
+  // lifecycle rows reach the authority ledger; this journal never
+  // does, and until now its only readers were its own writers and
+  // tests. Cells fold per (outcome, kind): 'live-withdrawn' exits out
+  // of canary/expanded, pre-live 'contained' and 'failed' rows at the
+  // recurring bars of three rows across two distinct UTC days inside
+  // the 7-day window; stalled non-terminal experiments quiet a week,
+  // an unverifiable journal and an unprovable active-policy pointer
+  // are current-state items like the harness-queue feed's. A missing
+  // journal is the honest empty source; only the fleet's own
+  // repository inherits the items since the journal carries no repo
+  // column.
+  await feed('experimentBacklogItems', () => experimentBacklogItems({ repo }));
 
   // Spawn-proposal journal: the {v, at, parent, owner, proposed,
   // applied, duplicates} rows QueueStore.propose appends to
