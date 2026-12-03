@@ -62,6 +62,14 @@ export interface ContributorPlan {
    *  --json caller that stops there still gets the runnable "where is the
    *  work" pointer the verb answers standardized as `workDiscovery`. */
   workDiscovery: string;
+  /** The repo-relative path of the contribution-flow walkthrough doc —
+   *  `guide`'s repo-relative spelling, like `path` in `today[]`. */
+  guide: string;
+  /** `guide`'s fetchable URL on the repository's default branch — the same
+   *  `guide`/`guideUrl` pairing `phm node join`'s reply and
+   *  `phm fleet supply --contributor` carry, so a --json consumer resolves
+   *  the walkthrough without a clone. */
+  guideUrl: string;
   broker: {
     status: 'not-deployed';
     spec: string;
@@ -96,6 +104,16 @@ function todayPath(path: string, does: string): ContributorPath {
  *  I contribute". */
 export const CONTRIBUTOR_WORK_COMMAND = 'phm fleet supply --contributor --json';
 
+/** The contribution-flow walkthrough doc every contributor --json surface
+ *  names under `guide`/`guideUrl` — the same `guide`/`guideUrl` pairing
+ *  `phm node join`'s reply and `phm fleet supply --contributor` already
+ *  carry, so a --json consumer that lands on `status` or `leave` first gets
+ *  the fetchable "how to contribute" pointer without knowing which
+ *  `today[]` entry it is. `today` stays the multi-path menu (code, local
+ *  node, team pool); `guide` names the one doc that walks the primary
+ *  fork-pull-request flow. */
+export const CONTRIBUTOR_GUIDE = 'docs/CONTRIBUTE-WITH-AN-AGENT.md';
+
 /** The enrollment contract and boundaries, verbatim in spirit from the spec. */
 export function contributorPlan(): ContributorPlan {
   return {
@@ -105,6 +123,8 @@ export function contributorPlan(): ContributorPlan {
     repo: CONTRIBUTOR_REPO,
     repoUrl: CONTRIBUTOR_REPO_URL,
     workDiscovery: CONTRIBUTOR_WORK_COMMAND,
+    guide: CONTRIBUTOR_GUIDE,
+    guideUrl: `${CONTRIBUTOR_REPO_URL}/blob/master/${CONTRIBUTOR_GUIDE}`,
     broker: {
       status: 'not-deployed',
       spec: CONTRIBUTOR_SPEC,
@@ -558,15 +578,19 @@ export function contributorVerbAnswer(verb: ContributorVerb): Record<string, unk
   // paths, but the command that lists the pickable work itself is a runnable
   // surface a verb-only caller would otherwise have to dig out of a doc. It
   // sources the plan's own field, so the bare plan and every verb answer can
-  // never name different commands.
-  const { repo, repoUrl, today, workDiscovery } = contributorPlan();
+  // never name different commands. `guide`/`guideUrl` ride them for the same
+  // reason `node join`'s reply and `fleet supply --contributor` already carry
+  // the pairing: `today` is the multi-path menu, but a --json consumer still
+  // benefits from the one fetchable doc that walks the primary contribution
+  // flow, named outright rather than left as `today[1]` to be discovered.
+  const { repo, repoUrl, today, workDiscovery, guide, guideUrl } = contributorPlan();
   switch (verb) {
     case 'join':
-      return { verb, registered: false, broker: 'not-deployed', repo, repoUrl, plan: CONTRIBUTOR_PLAN_COMMAND, workDiscovery, today };
+      return { verb, registered: false, broker: 'not-deployed', repo, repoUrl, plan: CONTRIBUTOR_PLAN_COMMAND, workDiscovery, guide, guideUrl, today };
     case 'status':
-      return { verb, enrolled: false, broker: 'not-deployed', repo, repoUrl, plan: CONTRIBUTOR_PLAN_COMMAND, workDiscovery, today };
+      return { verb, enrolled: false, broker: 'not-deployed', repo, repoUrl, plan: CONTRIBUTOR_PLAN_COMMAND, workDiscovery, guide, guideUrl, today };
     case 'leave':
-      return { verb, left: false, reason: 'no-contributor-session', broker: 'not-deployed', repo, repoUrl, plan: CONTRIBUTOR_PLAN_COMMAND, workDiscovery, today };
+      return { verb, left: false, reason: 'no-contributor-session', broker: 'not-deployed', repo, repoUrl, plan: CONTRIBUTOR_PLAN_COMMAND, workDiscovery, guide, guideUrl, today };
   }
 }
 

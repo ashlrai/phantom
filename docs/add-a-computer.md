@@ -471,9 +471,13 @@ verdicts imply, in the order the fork pull-request path hits them — a fix
 string, or `null` when no reported verdict names a blocker).
 The bare plan itself —
 the command `phm node join` names under `contributorFleet` — carries
-`workDiscovery` (`phm fleet supply --contributor --json`) in `--json` and
-prints the same pointer in text, so the first surface already answers where
-the pickable work is listed; every verb's `--json` answer carries it too.
+`workDiscovery` (`phm fleet supply --contributor --json`) and
+`guide`/`guideUrl` (the contribution-flow walkthrough's repo-relative path and
+its fetchable URL — the same pairing `phm node join`'s reply and the supply
+report carry) in `--json`, prints the work pointer in text and names the
+guide doc through the `today` list, so the first surface already answers where
+the pickable work is listed and which doc walks the flow; every verb's
+`--json` answer carries them too.
 The [node router guide](NODE-ROUTER.md) has the contract.
 
 ## Leave
