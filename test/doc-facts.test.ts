@@ -161,6 +161,9 @@ const DOCS = [
   'docs/SECRETS-FOR-ENROLLED-REPOS.md',
   'docs/SELF-SWAP.md',
   'docs/STIGMERGY.md',
+  // The bring-your-own-subscription capacity table the contributor plan's
+  // today paths name: `phm route seats`/`phm route decide` stay provable.
+  'docs/SUBSCRIPTION-CAPACITY.md',
   'docs/USAGE-SIGNALS.md',
   'docs/VERSE-CONTEXT.md',
   'docs/WORKER.md',

@@ -135,6 +135,8 @@ export function contributorPlan(): ContributorPlan {
         'Contribute code and intelligence: fork, one focused branch, local checks once, pull request through Merge Gate; phm fleet supply --contributor lists the open starter work to pick from.'),
       todayPath('docs/add-a-computer.md',
         'Run this machine as a node in a local owner scope it creates itself; single-host, no shared queue.'),
+      todayPath('docs/SUBSCRIPTION-CAPACITY.md',
+        'Which subscriptions give included, non-metered capacity — the provider table names each plan\'s cost class, so a contributor knows which seats their signed-in Claude, Codex, Gemini or Antigravity lane spends as included quota rather than metered tokens.'),
       todayPath('docs/OMLX-SMALL-MACS.md',
         'Serve a measured local model on an Apple Silicon Mac as omlx lane caps the node advertises at join — compute with no provider sign-in or token.'),
       todayPath('docs/NODES.md',

@@ -67,6 +67,14 @@ describe('node contributor plan', () => {
     // contributor whose only hardware is a small Mac has no provider
     // sign-in to detect, so the oMLX lane guide is their compute route.
     expect(plan.today.map((p: { path: string }) => p.path)).toContain('docs/OMLX-SMALL-MACS.md');
+    // It must also name the bring-your-own-subscription compute path the
+    // plan's custody field promises: a contributor who already pays for
+    // Claude Pro, ChatGPT Plus or Google AI has a signed-in lane whose jobs
+    // spend that plan's included quota — the capacity table is what tells
+    // them which seats are included versus metered before they join.
+    const seats = plan.today.find((p: { path: string }) => p.path === 'docs/SUBSCRIPTION-CAPACITY.md');
+    expect(seats?.does).toContain('included');
+    expect(seats?.does).toContain('metered');
     // It must also name the intelligence path: contributing is tokens,
     // compute AND signal, so the feedback loop that turns reports into
     // agent-ready fleet work belongs beside the code and compute paths.
