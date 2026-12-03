@@ -1099,3 +1099,100 @@ describe('probeNpm reads the package-manager verdict through npm --version', () 
     expect(probeNpm(failRun(1, "'npm' is not recognized as an internal or external command"), deps)).toBe('ok');
   });
 });
+
+describe('phm node contributor status nextStep', () => {
+  // nextStep is the single highest-priority missing prerequisite
+  // contributorNextStep derives from the same verdicts the clauses report —
+  // status --json carries it as `nextStep` (a fix string, or null when no
+  // reported verdict names a blocker) and text mode prints it as a "Next:"
+  // clause. join and leave never compute it.
+
+  it('reports nextStep:null when every verdict is green or unknown', async () => {
+    // The statusJson defaults are all-ok/unknown: git, gitIdentity, npm,
+    // ghAuth 'ok', fork 'unknown', checkout null, disk above the floor and a
+    // runtime/phm that cannot name a blocker — so no reported verdict names a
+    // missing prerequisite and nextStep stays null, never a guessed fix.
+    const { out } = await statusJson();
+    expect(out['nextStep']).toBeNull();
+  });
+
+  it('names the first missing prerequisite in fork-path order', async () => {
+    // Each blocker on its own names its fix; the order is the documented
+    // flow's — runtime, git, npm, checkout, deps, git identity, gh sign-in,
+    // fork, disk, phm drift.
+    expect((await statusJson({ nodeVersion: () => 'v16.0.0' })).out['nextStep'])
+      .toContain('Upgrade Node.js');
+    expect((await statusJson({ git: () => 'missing' })).out['nextStep'])
+      .toContain('Install git');
+    expect((await statusJson({ npm: () => 'missing' })).out['nextStep'])
+      .toContain('Install npm');
+    expect((await statusJson({ checkout: async () => ({ present: false, root: null }) })).out['nextStep'])
+      .toContain('Clone https://github.com/ashlrai/phantom.git');
+    expect((await statusJson({ checkout: async () => ({ present: true, root: '/co', deps: 'missing' }) })).out['nextStep'])
+      .toContain('npm ci');
+    expect((await statusJson({ gitIdentity: () => 'missing' })).out['nextStep'])
+      .toContain('git config --global user.name');
+    expect((await statusJson({ ghAuth: () => 'absent' })).out['nextStep'])
+      .toContain('Install GitHub CLI');
+    expect((await statusJson({ ghAuth: () => 'missing' })).out['nextStep'])
+      .toContain('gh auth login');
+    expect((await statusJson({ fork: () => 'absent' })).out['nextStep'])
+      .toContain('gh repo fork ashlrai/phantom');
+    expect((await statusJson({ disk: () => 5_000_000_000 })).out['nextStep'])
+      .toContain('Free disk space');
+    expect((await statusJson({ phm: () => ({ running: '1.0.0', checkout: '2.0.0', drift: 'behind' }) })).out['nextStep'])
+      .toContain('Update @ashlr/phantom');
+  });
+
+  it('lets the earliest blocker win over later ones', async () => {
+    // git missing and npm missing both block, but git is the clone's first
+    // step, so nextStep names git — the contributor fixes prerequisites in
+    // journey order, not verdict-list order.
+    const { out } = await statusJson({ git: () => 'missing', npm: () => 'missing' });
+    expect(out['nextStep']).toContain('Install git');
+    expect(out['nextStep']).not.toContain('npm');
+  });
+
+  it('never blocks on an unknown or unreported verdict', async () => {
+    // 'unknown' is a check that could not complete, not a defect — git,
+    // ghAuth, fork and checkout all unknown with everything else green leaves
+    // nextStep null rather than inventing a fix for a check that never ran.
+    const { out } = await statusJson({
+      git: () => 'unknown', gitIdentity: () => 'unknown', npm: () => 'unknown',
+      ghAuth: () => 'unknown', fork: () => 'unknown', checkout: async () => null, disk: () => null,
+    });
+    expect(out['nextStep']).toBeNull();
+  });
+
+  it('prints the Next clause in text mode only when a blocker exists', async () => {
+    const run = async (deps: ContributorDeps) => {
+      const lines: string[] = [];
+      vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+      try {
+        expect(await cmdNodeContributor(['status'], {
+          git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown',
+          providerSignIn: () => ({}), checkout: async () => null, disk: () => 80_000_000_000, ...deps,
+        })).toBe(0);
+      } finally { vi.restoreAllMocks(); }
+      return lines.join('\n');
+    };
+    const blocked = await run({ git: () => 'missing' });
+    expect(blocked).toContain('Next: Install git');
+    const ready = await run({});
+    expect(ready).not.toContain('Next:');
+  });
+
+  it('omits nextStep on join and leave', async () => {
+    // nextStep is a status-only derivation: the public-session verbs never
+    // compute it, so the field stays absent rather than riding a reply that
+    // did not measure the machine.
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      expect(await cmdNodeContributor(['join', '--json'])).toBe(1);
+      expect(await cmdNodeContributor(['leave', '--json'])).toBe(0);
+    } finally { vi.restoreAllMocks(); }
+    for (const line of lines) expect(JSON.parse(line)).not.toHaveProperty('nextStep');
+  });
+});
