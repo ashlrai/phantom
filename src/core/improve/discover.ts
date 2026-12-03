@@ -1944,6 +1944,28 @@
  *     stated as lower bounds, and items emit only for the fleet's own
  *     repository since the evidence describes this install's planner
  *     machinery and carries no repository column;
+ *   - the planner journal's queue steer verdicts: the same
+ *     queue/dispatch-events.log's QUEUE_TOP, QUEUE_DROPPED and
+ *     QUEUE_LANE rows (steerQueue in src/core/queue/order.ts,
+ *     appended only after the ready.tsv and router-queue.md rewrite
+ *     verifies, with src=phm-queue by=<cli|desktop|mobile> trailers)
+ *     and SUPERSEDED rows (supersedeQueue --apply in
+ *     src/core/queue/supersede.ts, one per archived older cycle of a
+ *     re-minted family, with src=phm-queue-supersede) — the queue's
+ *     own record that its minting, lane hints or cycle cadence
+ *     needed hand correction (queueSteerBacklogItems below). Until
+ *     now the kinds had no reader — planner-pass owns the LEADER
+ *     rows and autofill owns the AUTOFILL schema on the same file —
+ *     so recurring steering never became work. A cell emits only at
+ *     the recurring bars of QUEUE_STEER_MIN_ROWS rows across
+ *     QUEUE_STEER_MIN_DAYS distinct UTC days inside the 7-day
+ *     window: drops and top-promotions group by the jobKind family
+ *     stem, lane moves by the from->to lane pair, supersedes by
+ *     repo+cycleOf family, same-kind rows off the pinned grammar
+ *     land in one drift cell, truncated tails are stated as lower
+ *     bounds, and items emit only for the fleet's own repository
+ *     since the QUEUE_* rows carry no repository column and the
+ *     evidence describes this install's queue machinery;
  *   - the learned-skill evidence ledgers' own verdicts: the signed
  *     skill-card corpus read's sourceState
  *     (readSkillCardCorpus over ~/.ashlr/skills/cards), its
@@ -4204,6 +4226,7 @@ import { devinStopBacklogItems } from './devin-stop-backlog.js';
 import { codexLocalHealthBacklogItems } from './codex-local-health-backlog.js';
 import { selfSupplyBacklogItems } from './self-supply-backlog.js';
 import { autofillBacklogItems } from './autofill-backlog.js';
+import { queueSteerBacklogItems } from './queue-steer-backlog.js';
 import { restockRunBacklogItems } from './restock-run-backlog.js';
 
 export interface DiscoverDeps {
@@ -9211,6 +9234,26 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // only the fleet's own repository inherits the items since the
   // journal describes this install's feeder machinery.
   await feed('autofillBacklogItems', () => autofillBacklogItems({ repo }));
+  // Queue steer verdicts: the same planner journal's
+  // QUEUE_TOP/QUEUE_DROPPED/QUEUE_LANE rows (steerQueue in
+  // src/core/queue/order.ts, appended only after the ready.tsv and
+  // router-queue.md rewrite verifies) and SUPERSEDED rows
+  // (supersedeQueue --apply in src/core/queue/supersede.ts, one per
+  // archived older cycle of a re-minted family). planner-pass owns
+  // the LEADER rows and autofill owns the AUTOFILL schema on the
+  // same file; until now the steer kinds had no reader, so a job
+  // family that kept being hand-dropped, re-laned, promoted or
+  // superseded never became work. A cell emits only at the
+  // recurring bars of QUEUE_STEER_MIN_ROWS rows across
+  // QUEUE_STEER_MIN_DAYS distinct UTC days inside the 7-day window —
+  // drops and top-promotions group by jobKind family stem, lane
+  // moves by the from->to lane pair, supersedes by repo+cycleOf
+  // family — same-kind rows off the pinned grammar land in one
+  // drift cell, truncated tails are stated as lower bounds, and only
+  // the fleet's own repository inherits the items since the QUEUE_*
+  // rows carry no repository column and describe this install's
+  // queue machinery.
+  await feed('queueSteerBacklogItems', () => queueSteerBacklogItems({ repo }));
   // Restock queue producer run verdicts: the runs-root
   // dispatch-events.log's 'RESTOCK queued <n> (<lane>=<count>,...)
   // bold=<frac> sec=<n> unpark=<n> parked_dep=<n>' rows — the
