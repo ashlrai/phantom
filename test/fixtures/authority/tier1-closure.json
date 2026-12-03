@@ -574,6 +574,7 @@
     "src/core/agents/bot-templates.ts",
     "src/core/agents/bus-claim-mcp.ts",
     "src/core/agents/bus-claims.ts",
+    "src/core/agents/bus-conversations-mcp.ts",
     "src/core/agents/bus-dead-letter.ts",
     "src/core/agents/bus-dead-letters-mcp.ts",
     "src/core/agents/bus-dead-letters.ts",

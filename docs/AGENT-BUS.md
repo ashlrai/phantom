@@ -234,7 +234,16 @@ done" fleet-wide without reconstructing reply chains from the raw
 timeline; `matched`/`omitted`/`waiting`/`skipped`/`source` pass through untouched,
 an unreadable bus or registry stays null rather than an invented empty
 thread list, and the tool accepts no caller root or path and never posts,
-claims, acks, replies or renews TTL.
+claims, acks, replies or renews TTL. `ashlr_agent_bus_conversations` (the
+native `phm mcp` gateway tool) serves the identical projection and
+argument rule on the gateway's own surface — both run the one shared
+adapter in `src/core/agents/bus-conversations-mcp.ts`, which the
+`src/mcp/fleet-agent-conversations.ts` shim re-exports for the isolated
+fleet server — so a native-MCP agent reads the same threads, applies the
+same filters and sees the same honest `matched`/`omitted`/`waiting`/
+`skipped`/`source` counts without reaching for the isolated fleet server;
+it likewise accepts no caller root or path and never posts, claims, acks,
+replies or renews TTL.
 
 The fleet-wide catch-up reads carry the same bounded untrusted-data frame
 every `agents bus` read produces. `phm messages --frame <cli>`,
