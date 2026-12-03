@@ -1123,7 +1123,21 @@ No public broker is deployed, so the command is a plan, not a service:
   assume the floor). Unlike the spawn probes it needs no check at all —
   `process.version` is the running runtime — so the field is always present
   on `status` and never `unknown`, and join and leave never read it.
-  `status` also
+  `status` also reports `phm`: this build's own version and its drift
+  against the phantom checkout's declared package.json version —
+  `{running, checkout, drift}` where `running` is the build's version
+  verbatim (null when it cannot name itself), `checkout` is the resolved
+  checkout's declared version (null outside a checkout, on an unreadable
+  or versionless package.json, or when the checkout probe could not
+  report) and `drift` is the same `current`/`behind`/`ahead`/`unreported`/
+  `unknown` vocabulary `phm node self-update` reports — `unreported` when
+  this build names no version, `unknown` when no comparable checkout
+  target exists or either spelling fails the release pattern, never a
+  fabricated `current`. The read exists because an outside contributor
+  installs `@ashlr/phantom` once while the docs they follow track master:
+  a stale global install passes every other probe and still lacks
+  commands the docs name, so `behind` names the reinstall-or-`npm run
+  dev` fix in text mode. `status` also
   reports `git`: this machine's git verdict — the one tool every contribution
   path shares, since the documented flow starts at `git clone` and the
   pull-request path needs branch, commit and push, yet the sign-in and CLI

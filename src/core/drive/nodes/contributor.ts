@@ -1,5 +1,5 @@
 import { nodeRuntimeSupported } from '../../util/node-runtime.js';
-import { isVersionCap } from './phm-version.js';
+import { compareReleaseVersions, isVersionCap, type DriftStatus } from './phm-version.js';
 import { nodeCanAcceptWork, openJobsForNode } from './router.js';
 import type { NodeAuth, NodeCapacitySample, NodesState } from './state.js';
 import type { ProviderProbe } from './worker.js';
@@ -275,6 +275,43 @@ export interface ContributorRuntime {
  *  Pure — the CLI supplies the running runtime's spelling. */
 export function contributorRuntime(version: string): ContributorRuntime {
   return { version, supported: nodeRuntimeSupported(version) };
+}
+
+/** status's phm-version verdict — the running build's own version against
+ *  the phantom checkout's declared package.json version, the freshness read
+ *  every other status verdict cannot give: an outside contributor installs
+ *  `@ashlr/phantom` once, while the docs and commands they read track master,
+ *  so a stale global install can pass every probe here (git, gh, sign-ins,
+ *  runtime, checkout, deps) and still dead-end on a command this build does
+ *  not have — `phm fleet supply --contributor` itself postdates early
+ *  installs. `running` is the build's own version verbatim (null when it
+ *  cannot name itself — the SEA shim's ASHLR_VERSION or an unresolvable
+ *  package.json both degrade there), `checkout` is the resolved checkout's
+ *  declared version (null outside a checkout, on an unreadable or
+ *  versionless package.json, or when the checkout probe itself could not
+ *  report), and `drift` is the DriftStatus verdict `phm node self-update`
+ *  already speaks: 'unreported' when this build names no version, 'unknown'
+ *  when no comparable checkout target exists or either spelling fails the
+ *  release pattern — never a fabricated 'current' — and 'behind'/'ahead'/
+ *  'current' from compareReleaseVersions otherwise. */
+export interface ContributorPhm {
+  running: string | null;
+  checkout: string | null;
+  drift: DriftStatus;
+}
+
+/** Project the two version spellings to status's phm verdict. Pure — the
+ *  CLI supplies the running build's version (localPhmVersion) and the
+ *  resolved checkout's declared version (null when there is none to
+ *  compare). */
+export function contributorPhm(running: string | null, checkout: string | null): ContributorPhm {
+  let drift: DriftStatus = 'unknown';
+  if (running === null) drift = 'unreported';
+  else if (checkout !== null) {
+    const order = compareReleaseVersions(running, checkout);
+    if (order !== null) drift = order < 0 ? 'behind' : order > 0 ? 'ahead' : 'current';
+  }
+  return { running, checkout, drift };
 }
 
 /** status's checkout dependency verdict — whether the resolved phantom

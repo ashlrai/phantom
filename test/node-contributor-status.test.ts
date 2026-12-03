@@ -12,7 +12,9 @@
  * through the ghAuth seam,
  * `providerSignIn`, the codex/claude sign-in verdicts through the
  * providerSignIn seam, `runtime`, the Node.js engines-floor verdict
- * through the nodeVersion seam, and `checkout`, the working-directory
+ * through the nodeVersion seam, `phm`, this build's version and its drift
+ * against the checkout's declared package.json version through the phm,
+ * phmVersion and checkout seams, and `checkout`, the working-directory
  * phantom-checkout verdict through the checkout seam — the probes are
  * injected everywhere they run so no
  * test spawns a real `git --version`, `gh auth status`, `codex login status`
@@ -23,7 +25,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cmdNodeContributor, checkoutDepsState, type ContributorDeps } from '../src/cli/node-contributor.js';
+import { cmdNodeContributor, checkoutDepsState, checkoutPackageVersion, type ContributorDeps } from '../src/cli/node-contributor.js';
 import { DriveNodes, LocalNodesStore } from '../src/core/drive/nodes/index.js';
 import { canonicalPath, privateDirectory } from '../src/core/universe/artifacts.js';
 
@@ -541,6 +543,140 @@ describe('phm node contributor status reads the local registry', () => {
     const bare = await run({ present: true, root: '/work/phantom' });
     expect(bare).toContain('phantom checkout at /work/phantom');
     expect(bare).not.toContain('Dependencies');
+  });
+});
+
+describe('phm version verdict on contributor status', () => {
+  it('reports phm — the running build\'s version and checkout drift — on status --json', async () => {
+    // The dep seam owns the answer verbatim: running is this build's own
+    // version, checkout the resolved clone's declared package.json version
+    // (null with no comparable target), drift the DriftStatus verdict
+    // `phm node self-update` already speaks.
+    const { code, out } = await statusJson({
+      phm: () => ({ running: '1.2.3', checkout: '2.0.0', drift: 'behind' }),
+    });
+    expect(code).toBe(0);
+    expect(out).toMatchObject({ verb: 'status', phm: { running: '1.2.3', checkout: '2.0.0', drift: 'behind' } });
+  });
+
+  it('measures drift against the resolved checkout\'s declared version through the real path', async () => {
+    // A temp checkout whose package.json declares 9.9.9: the injected
+    // running version pins each drift direction without depending on this
+    // repo's real package.json — checkoutPackageVersion does the real read.
+    const root = join(dir, 'co-version');
+    mkdirSync(root, { recursive: true });
+    writeFileSync(join(root, 'package.json'), JSON.stringify({ name: '@ashlr/phantom', version: '9.9.9' }));
+    const checkout = async () => ({ present: true, root, deps: 'installed' as const });
+    const behind = await statusJson({ checkout, phmVersion: () => '1.2.3' });
+    expect(behind.out['phm']).toEqual({ running: '1.2.3', checkout: '9.9.9', drift: 'behind' });
+    const ahead = await statusJson({ checkout, phmVersion: () => '10.0.0' });
+    expect(ahead.out['phm']).toEqual({ running: '10.0.0', checkout: '9.9.9', drift: 'ahead' });
+    const current = await statusJson({ checkout, phmVersion: () => '9.9.9' });
+    expect(current.out['phm']).toEqual({ running: '9.9.9', checkout: '9.9.9', drift: 'current' });
+  });
+
+  it('keeps drift unknown when no checkout version can be compared', async () => {
+    // The default checkout:null leaves the checkout leg null; an absent
+    // checkout verdict and a present checkout whose package.json cannot be
+    // read land the same way — the walk proved a checkout, not a version.
+    const { out } = await statusJson({ phmVersion: () => '1.2.3' });
+    expect(out['phm']).toEqual({ running: '1.2.3', checkout: null, drift: 'unknown' });
+    const absent = await statusJson({
+      phmVersion: () => '1.2.3',
+      checkout: async () => ({ present: false, root: null }),
+    });
+    expect(absent.out['phm']).toEqual({ running: '1.2.3', checkout: null, drift: 'unknown' });
+    const bare = join(dir, 'co-bare');
+    mkdirSync(bare, { recursive: true });
+    const noPkg = await statusJson({
+      phmVersion: () => '1.2.3',
+      checkout: async () => ({ present: true, root: bare }),
+    });
+    expect(noPkg.out['phm']).toEqual({ running: '1.2.3', checkout: null, drift: 'unknown' });
+    // An unparseable running spelling cannot be ordered either — unknown
+    // stays unknown, never a fabricated 'current' off compareVersions' 0.
+    const junk = await statusJson({ phmVersion: () => 'not-a-version' });
+    expect(junk.out['phm']).toEqual({ running: 'not-a-version', checkout: null, drift: 'unknown' });
+  });
+
+  it('reports unreported when the build cannot name its version', async () => {
+    const { out } = await statusJson({ phmVersion: () => null });
+    expect(out['phm']).toEqual({ running: null, checkout: null, drift: 'unreported' });
+  });
+
+  it('defaults the running leg to the build\'s own localPhmVersion', async () => {
+    // No phm/phmVersion seam: localPhmVersion reads this checkout's real
+    // package.json — the same version `phm version` prints — while the
+    // default checkout:null keeps the comparison target honestly absent.
+    const { out } = await statusJson();
+    expect(out['phm']).toEqual({ running: expect.any(String), checkout: null, drift: 'unknown' });
+  });
+
+  it('prints the phm clause per drift verdict in text mode', async () => {
+    const run = async (phm: { running: string | null; checkout: string | null; drift: 'current' | 'behind' | 'ahead' | 'unreported' | 'unknown' }) => {
+      const lines: string[] = [];
+      vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+      try {
+        expect(await cmdNodeContributor(['status'], {
+          git: () => 'ok', ghAuth: () => 'ok', providerSignIn: () => ({}),
+          checkout: async () => null, phm: () => phm,
+        })).toBe(0);
+      } finally { vi.restoreAllMocks(); }
+      return lines.join('\n');
+    };
+    const behind = await run({ running: '1.2.3', checkout: '2.0.0', drift: 'behind' });
+    expect(behind).toContain('This phm is version 1.2.3 but the checkout declares 2.0.0');
+    expect(behind).toContain('reinstall @ashlr/phantom');
+    expect(behind).toContain('npm run dev');
+    const ahead = await run({ running: '3.0.0', checkout: '2.0.0', drift: 'ahead' });
+    expect(ahead).toContain('ahead of the checkout');
+    const current = await run({ running: '2.0.0', checkout: '2.0.0', drift: 'current' });
+    expect(current).toContain('matching the checkout');
+    const unknown = await run({ running: '1.2.3', checkout: null, drift: 'unknown' });
+    expect(unknown).toContain('drift against a checkout could not be measured');
+    const unreported = await run({ running: null, checkout: '2.0.0', drift: 'unreported' });
+    expect(unreported).toContain('cannot name its phm version');
+  });
+
+  it('does not run the phm probe on join or leave', async () => {
+    // phm is a status-only read: the public-session verbs never compare
+    // versions, so a throwing seam would surface if either reached.
+    const boom = () => { throw new Error('phm must not run on join/leave'); };
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      expect(await cmdNodeContributor(['join', '--json'], { phm: boom })).toBe(1);
+      expect(await cmdNodeContributor(['leave', '--json'], { phm: boom })).toBe(0);
+    } finally { vi.restoreAllMocks(); }
+  });
+});
+
+describe('checkoutPackageVersion reads the checkout\'s declared version', () => {
+  it('answers the package.json version string', async () => {
+    const root = join(dir, 'co-v');
+    mkdirSync(root, { recursive: true });
+    writeFileSync(join(root, 'package.json'), JSON.stringify({ name: '@ashlr/phantom', version: '1.2.3' }));
+    await expect(checkoutPackageVersion(root)).resolves.toBe('1.2.3');
+  });
+
+  it('answers null on missing, unparseable or versionless package.json', async () => {
+    // Every failure degrades to the "no comparable target" the drift
+    // verdict reports as unknown — never a guessed version.
+    await expect(checkoutPackageVersion(join(dir, 'co-absent'))).resolves.toBeNull();
+    const bad = join(dir, 'co-bad');
+    mkdirSync(bad, { recursive: true });
+    writeFileSync(join(bad, 'package.json'), 'not json');
+    await expect(checkoutPackageVersion(bad)).resolves.toBeNull();
+    for (const [name, pkg] of [
+      ['co-noversion', { name: '@ashlr/phantom' }],
+      ['co-nonstring', { name: '@ashlr/phantom', version: 42 }],
+      ['co-emptyversion', { name: '@ashlr/phantom', version: '' }],
+      ['co-array', ['1.2.3']],
+    ] as const) {
+      const root = join(dir, name);
+      mkdirSync(root, { recursive: true });
+      writeFileSync(join(root, 'package.json'), JSON.stringify(pkg));
+      await expect(checkoutPackageVersion(root)).resolves.toBeNull();
+    }
   });
 });
 
