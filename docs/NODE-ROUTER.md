@@ -1161,8 +1161,23 @@ No public broker is deployed, so the command is a plan, not a service:
   sources resolve from here" exactly — present inside a clone or worktree,
   absent from the home directory or a foreign repository, where text mode
   names the `git clone` fix since every "works today" code path runs inside
-  the clone. The whole field is `null` when the probe cannot report —
-  unknown stays unknown — and join and leave never run it. Every verb's
+  the clone. A present verdict also carries `deps`, the checkout's
+  dependency-install state — the last prerequisite the documented flow
+  needs before `npm test`, `npm run dev`, `npx tsx` or
+  `node scripts/verify-changed.mjs` can run, and the one every other probe can
+  pass without: a fresh clone has git, gh, npm, sign-ins and a checkout
+  verdict yet still dead-ends at the first test run until `npm ci`
+  completes. `installed` means a recognized install marker sits inside the
+  checkout's `node_modules` — npm's `.package-lock.json`, pnpm's
+  `.modules.yaml` or yarn's `.yarn-integrity`, the markers `npm ci` and
+  `npm run install:worktree` leave — `missing` means no `node_modules`
+  exists at the checkout root at all, and `unknown` means `node_modules`
+  exists but no recognized marker proves an install finished — a partial
+  or foreign install the check cannot vouch for, never a guessed verdict.
+  `deps` is absent on an absent checkout (nothing to install into) and
+  when the producing probe never computed it. The whole field is `null`
+  when the probe cannot report — unknown stays unknown — and join and
+  leave never run it. Every verb's
   `--json` answer carries `plan`
   (`phm node contributor --json`), the command whose `today` list names the
   contribution paths that work now, and `workDiscovery`

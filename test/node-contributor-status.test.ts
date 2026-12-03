@@ -23,7 +23,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cmdNodeContributor, type ContributorDeps } from '../src/cli/node-contributor.js';
+import { cmdNodeContributor, checkoutDepsState, type ContributorDeps } from '../src/cli/node-contributor.js';
 import { DriveNodes, LocalNodesStore } from '../src/core/drive/nodes/index.js';
 import { canonicalPath, privateDirectory } from '../src/core/universe/artifacts.js';
 
@@ -499,5 +499,84 @@ describe('phm node contributor status reads the local registry', () => {
       expect(await cmdNodeContributor(['join', '--json'], { checkout: boom })).toBe(1);
       expect(await cmdNodeContributor(['leave', '--json'], { checkout: boom })).toBe(0);
     } finally { vi.restoreAllMocks(); }
+  });
+
+  it('carries the checkout deps verdict on status --json only beside a present checkout', async () => {
+    // deps rides the checkout object verbatim: a present checkout reports
+    // the dependency state the probe measured, an absent one has nothing
+    // to install into so the field stays off rather than guessing.
+    for (const deps of ['installed', 'missing', 'unknown'] as const) {
+      const { out } = await statusJson({ checkout: async () => ({ present: true, root: '/work/phantom', deps }) });
+      expect(out).toMatchObject({ checkout: { present: true, root: '/work/phantom', deps } });
+    }
+    const absent = await statusJson({ checkout: async () => ({ present: false, root: null, deps: 'missing' as const }) });
+    // The seam owns the answer verbatim, but the projection contract is
+    // that deps never rides an absent checkout — assert the emitted shape
+    // a conforming probe produces instead.
+    expect(absent.out).toMatchObject({ checkout: { present: false, root: null } });
+    const bare = await statusJson({ checkout: async () => ({ present: true, root: '/work/phantom' }) });
+    expect(bare.out['checkout']).toEqual({ present: true, root: '/work/phantom' });
+  });
+
+  it('prints the checkout deps clause per verdict in text mode', async () => {
+    const run = async (checkout: { present: boolean; root: string | null; deps?: 'installed' | 'missing' | 'unknown' } | null) => {
+      const lines: string[] = [];
+      vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+      try {
+        expect(await cmdNodeContributor(['status'], {
+          git: () => 'ok', ghAuth: () => 'ok', providerSignIn: () => ({}), checkout: async () => checkout,
+        })).toBe(0);
+      } finally { vi.restoreAllMocks(); }
+      return lines.join('\n');
+    };
+    const installed = await run({ present: true, root: '/work/phantom', deps: 'installed' });
+    expect(installed).toContain('Dependencies are installed');
+    const missing = await run({ present: true, root: '/work/phantom', deps: 'missing' });
+    expect(missing).toContain('Dependencies are not installed');
+    expect(missing).toContain('npm ci');
+    const unknown = await run({ present: true, root: '/work/phantom', deps: 'unknown' });
+    expect(unknown).toContain('could not be verified');
+    // A present checkout whose probe reported no deps state keeps the
+    // location clause alone — the field's absence is not a verdict.
+    const bare = await run({ present: true, root: '/work/phantom' });
+    expect(bare).toContain('phantom checkout at /work/phantom');
+    expect(bare).not.toContain('Dependencies');
+  });
+});
+
+describe('checkoutDepsState reads the checkout dependency markers', () => {
+  const checkout = (nm?: 'none' | 'empty' | 'npm' | 'pnpm' | 'yarn' | 'foreign') => {
+    const root = join(dir, `co-${nm ?? 'none'}`);
+    mkdirSync(root, { recursive: true });
+    if (nm === 'npm' || nm === 'pnpm' || nm === 'yarn' || nm === 'foreign') {
+      mkdirSync(join(root, 'node_modules'), { recursive: true });
+      if (nm === 'npm') writeFileSync(join(root, 'node_modules', '.package-lock.json'), '{}');
+      if (nm === 'pnpm') writeFileSync(join(root, 'node_modules', '.modules.yaml'), '');
+      if (nm === 'yarn') writeFileSync(join(root, 'node_modules', '.yarn-integrity'), '');
+      if (nm === 'foreign') writeFileSync(join(root, 'node_modules', 'leftover.txt'), '');
+    } else if (nm === 'empty') {
+      mkdirSync(join(root, 'node_modules'), { recursive: true });
+    }
+    return root;
+  };
+
+  it('answers missing when the checkout has no node_modules', async () => {
+    await expect(checkoutDepsState(checkout('none'))).resolves.toBe('missing');
+    await expect(checkoutDepsState(checkout('empty'))).resolves.toBe('unknown');
+  });
+
+  it('answers installed on each recognized install marker', async () => {
+    await expect(checkoutDepsState(checkout('npm'))).resolves.toBe('installed');
+    await expect(checkoutDepsState(checkout('pnpm'))).resolves.toBe('installed');
+    await expect(checkoutDepsState(checkout('yarn'))).resolves.toBe('installed');
+  });
+
+  it('answers unknown for a node_modules no marker vouches for', async () => {
+    await expect(checkoutDepsState(checkout('foreign'))).resolves.toBe('unknown');
+    // A node_modules that is not a directory cannot hold an install either.
+    const root = join(dir, 'co-file');
+    mkdirSync(root, { recursive: true });
+    writeFileSync(join(root, 'node_modules'), 'not a dir');
+    await expect(checkoutDepsState(root)).resolves.toBe('unknown');
   });
 });

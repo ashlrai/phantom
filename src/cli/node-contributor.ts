@@ -1,6 +1,8 @@
-/** `phm node contributor [join|status|leave] [--json]`: planned public compute enrollment. Thin: core/drive/nodes/contributor.ts holds the plan; status alone reads this machine's Node.js runtime verdict, local-registry nodes, installed agent CLIs, git presence, gh verdict (sign-in state or absent), provider sign-in verdicts and phantom-checkout presence. */
+/** `phm node contributor [join|status|leave] [--json]`: planned public compute enrollment. Thin: core/drive/nodes/contributor.ts holds the plan; status alone reads this machine's Node.js runtime verdict, local-registry nodes, installed agent CLIs, git presence, gh verdict (sign-in state or absent), provider sign-in verdicts, phantom-checkout presence and that checkout's dependency state. */
 import { spawnSync } from 'node:child_process';
-import { CONTRIBUTOR_PLAN_COMMAND, CONTRIBUTOR_REPO_URL, CONTRIBUTOR_SPEC, CONTRIBUTOR_VERBS, CONTRIBUTOR_WORK_COMMAND, contributorCheckout, contributorLocalNodes, contributorPlan, contributorProviderSignIn, contributorRuntime, contributorVerbAnswer, type ContributorCheckout, type ContributorGitVerdict, type ContributorLocalNode, type ContributorProviderVerdict, type ContributorRuntime, type ContributorVerb } from '../core/drive/nodes/contributor.js';
+import { stat } from 'node:fs/promises';
+import { join } from 'node:path';
+import { CONTRIBUTOR_PLAN_COMMAND, CONTRIBUTOR_REPO_URL, CONTRIBUTOR_SPEC, CONTRIBUTOR_VERBS, CONTRIBUTOR_WORK_COMMAND, contributorCheckout, contributorLocalNodes, contributorPlan, contributorProviderSignIn, contributorRuntime, contributorVerbAnswer, type ContributorCheckout, type ContributorDepsVerdict, type ContributorGitVerdict, type ContributorLocalNode, type ContributorProviderVerdict, type ContributorRuntime, type ContributorVerb } from '../core/drive/nodes/contributor.js';
 import { NODE_RUNTIME_MIN } from '../core/util/node-runtime.js';
 import { NODE_PROVIDERS, PROVIDER_LOGIN_COMMANDS, binaryCandidates, executableFile, installedAgentClis, type NodeProvider, type ProviderBinaryDeps } from '../core/drive/nodes/provider-binary.js';
 import { probeGhAuth, type GhAuthVerdict } from '../core/drive/nodes/auth-probe.js';
@@ -19,8 +21,9 @@ deployed yet, so the surface is a plan, not a service:
   status        Reports enrolled:false while no broker exists, plus this
                 machine's Node.js runtime verdict, local-registry nodes,
                 installed agent CLIs, git presence, gh sign-in verdict,
-                provider (codex/claude) sign-in verdicts and whether the
-                working directory sits inside a phantom checkout (exit 0).
+                provider (codex/claude) sign-in verdicts, whether the
+                working directory sits inside a phantom checkout and that
+                checkout's dependency state (exit 0).
   leave         Reports left:false: there is no contributor session to revoke (exit 0).
 
 What works today instead: code via fork pull request (docs/CONTRIBUTE-WITH-AN-AGENT.md),
@@ -124,11 +127,12 @@ export interface ContributorDeps {
    *  running runtime. Status-only: join and leave never read it. */
   nodeVersion?: () => string;
   /** Test seam for status's phantom-checkout read: the verdict
-   *  contributorCheckout projects, or null when the probe could not
-   *  report — unknown stays unknown. Default: phantomCheckoutRoot over the
-   *  working directory, the same anchor `phm fleet supply --contributor`
-   *  uses for its checkout-local sources. Status-only: join and leave
-   *  never run it. */
+   *  contributorCheckout projects — location plus, on a present checkout,
+   *  its dependency state — or null when the probe could not report;
+   *  unknown stays unknown. Default: phantomCheckoutRoot over the working
+   *  directory, the same anchor `phm fleet supply --contributor` uses for
+   *  its checkout-local sources, then checkoutDepsState over the resolved
+   *  root. Status-only: join and leave never run it. */
   checkout?: () => Promise<ContributorCheckout | null>;
 }
 
@@ -196,6 +200,35 @@ async function readProviderSignIn(binaryDeps: ProviderBinaryDeps): Promise<Recor
   }
 }
 
+/** status's checkout dependency probe: whether the resolved phantom
+ *  checkout's dependencies are installed — the last prerequisite the
+ *  documented flow needs before `npm test`, `npm run dev`, `npx tsx` and
+ *  `node scripts/verify-changed.mjs` can run, and the one every other status
+ *  probe can pass without: a fresh clone has git, gh, npm, sign-ins and a
+ *  checkout verdict yet still dead-ends at the first test run until
+ *  `npm ci` completes. 'installed' requires a recognized install marker
+ *  inside the checkout's node_modules — npm's `.package-lock.json`,
+ *  pnpm's `.modules.yaml` or yarn's `.yarn-integrity`, the markers the
+ *  documented installs leave — so a node_modules that exists without one
+ *  (a partial or foreign install) reads 'unknown', never a guessed
+ *  installed. 'missing' is the positive no-node_modules answer — no
+ *  install has completed there — and any stat failure that is not ENOENT
+ *  stays 'unknown': the check could not complete, never a verdict either
+ *  way. Exported for the suite's temp-dir checks; status-only: join and
+ *  leave never call it. */
+export async function checkoutDepsState(root: string): Promise<ContributorDepsVerdict> {
+  const nm = join(root, 'node_modules');
+  let isDir = false;
+  try { isDir = (await stat(nm)).isDirectory(); }
+  catch (e) { return (e as NodeJS.ErrnoException).code === 'ENOENT' ? 'missing' : 'unknown'; }
+  if (!isDir) return 'unknown';
+  for (const marker of ['.package-lock.json', '.modules.yaml', '.yarn-integrity']) {
+    try { await stat(join(nm, marker)); return 'installed'; }
+    catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') return 'unknown'; }
+  }
+  return 'unknown';
+}
+
 /** status's phantom-checkout read: the same `phantomCheckoutRoot` ancestor
  *  walk `phm fleet supply --contributor` runs over the working directory for
  *  its checkout-local sources (ROADMAP.md, TODO comments), so the verdict
@@ -205,12 +238,19 @@ async function readProviderSignIn(binaryDeps: ProviderBinaryDeps): Promise<Recor
  *  "works today" code path needs the clone too — the fork pull-request flow
  *  branches and pushes inside it — so a contributor whose every other probe
  *  is green still needs this verdict before the first mutating step. A
- *  probe that cannot run degrades to null — the field's unknown state,
- *  never a guessed verdict. Status-only: join and leave never run it. */
+ *  present verdict also carries the checkout's dependency state: the clone
+ *  is necessary but not sufficient — `npm ci` still has to run before the
+ *  test suites, `npm run dev` or `npx tsx` resolve anything. A probe that
+ *  cannot run degrades to null — the field's unknown state, never a guessed
+ *  verdict; a deps read that fails degrades to the location verdict alone.
+ *  Status-only: join and leave never run it. */
 async function readCheckout(): Promise<ContributorCheckout | null> {
   try {
     const { phantomCheckoutRoot } = await import('../core/fleet/supply.js');
-    return contributorCheckout(await phantomCheckoutRoot(process.cwd()));
+    const root = await phantomCheckoutRoot(process.cwd());
+    if (root === null) return contributorCheckout(null);
+    const deps = await checkoutDepsState(root).catch(() => undefined);
+    return contributorCheckout(root, deps);
   } catch { return null; }
 }
 
@@ -356,7 +396,13 @@ function providerSignInLine(signIn: Record<string, ContributorProviderVerdict> |
  *  TODO comments) resolve only under it, anchored to the working directory
  *  exactly as the supply command anchors them. 'present' names the resolved
  *  root so a contributor can tell which clone — upstream, fork or worktree —
- *  status judged; 'absent' is the walk's positive "no phantom checkout at or
+ *  status judged, then the checkout's dependency state when the probe
+ *  reported one: 'installed' closes the readiness read, 'missing' names the
+ *  `npm ci` fix outright since every mutating step after the clone —
+ *  `npm test`, `npm run dev`, `npx tsx`, `node scripts/verify-changed.mjs` —
+ *  dead-ends without it even when every other probe is green, and
+ *  'unknown' is a node_modules the check cannot vouch for, never a guessed
+ *  verdict. 'absent' is the walk's positive "no phantom checkout at or
  *  above this directory" and names the clone command outright, since every
  *  other green verdict still dead-ends at the first mutating step without
  *  it. null means the probe could not report — the clause stays silent
@@ -364,7 +410,14 @@ function providerSignInLine(signIn: Record<string, ContributorProviderVerdict> |
 function checkoutLine(checkout: ContributorCheckout | null | undefined): string {
   if (checkout === undefined || checkout === null) return '';
   if (checkout.present) {
-    return ` The working directory is inside a phantom checkout at ${checkout.root} — \`phm fleet supply --contributor\`'s checkout-local sources (ROADMAP.md, TODO comments) resolve from here.`;
+    const deps = checkout.deps === 'installed'
+      ? ' Dependencies are installed — `npm test`, `npm run dev` and `npx tsx` can run.'
+      : checkout.deps === 'missing'
+        ? ' Dependencies are not installed — run `npm ci` before `npm test`, `npm run dev` or `npx tsx`.'
+        : checkout.deps === 'unknown'
+          ? ' The checkout\'s dependency state could not be verified — if `npm test` cannot resolve packages, run `npm ci`.'
+          : '';
+    return ` The working directory is inside a phantom checkout at ${checkout.root} — \`phm fleet supply --contributor\`'s checkout-local sources (ROADMAP.md, TODO comments) resolve from here.${deps}`;
   }
   return ` No phantom checkout at or above the current directory — \`git clone ${CONTRIBUTOR_REPO_URL}.git\` and work from inside it; supply's checkout-local sources and the fork pull-request path need the clone.`;
 }
@@ -456,8 +509,11 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
   // sits inside a phantom clone — the tree the fork pull-request flow works
   // in and the only place supply's checkout-local sources (ROADMAP.md, TODO
   // comments) resolve, anchored to cwd exactly as the supply command anchors
-  // them. A probe that cannot run degrades to null — the field's unknown
-  // state, never a guessed verdict; join and leave never run it.
+  // them — plus, on a present verdict, the checkout's dependency state: the
+  // clone is necessary but not sufficient, since `npm ci` still has to run
+  // before `npm test`, `npm run dev` or `npx tsx` resolve anything. A probe
+  // that cannot run degrades to null — the field's unknown state, never a
+  // guessed verdict; join and leave never run it.
   const checkout = v === 'status'
     ? await (deps.checkout ?? readCheckout)()
     : undefined;
