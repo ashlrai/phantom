@@ -969,7 +969,7 @@ function summarizeBusBody(body: unknown, depth: number): string | null {
       return composed('group.message', inner);
     }
     case 'forum.mention':
-      return simple('forum.mention', ['channelId'], 'excerpt');
+      return simple('forum.mention', ['channelId', 'threadId'], 'excerpt');
     case 'ci.failed-scheduled-run': {
       const runId = num('runId'), attempt = num('attempt'), failed = num('failedJobCount');
       const workflow = field('workflow'), branch = field('branch');

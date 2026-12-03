@@ -4936,7 +4936,7 @@ describe('CLI session adapters', () => {
     expect(busBodySummary({ kind: 'needs_mason.resolved', reply: 'confirmed' }))
       .toBe('needs_mason.resolved: confirmed');
     expect(busBodySummary({ type: 'forum.mention', channelId: 'goals', threadId: 't1', postId: 'p1', excerpt: 'ping @nova' }))
-      .toBe('forum.mention goals: ping @nova');
+      .toBe('forum.mention goals t1: ping @nova');
     expect(busBodySummary({ kind: 'desktopctl', phase: 'result', action: 'run', resource: 'claude', outcome: 'done', detail: 'opened' }))
       .toBe('desktopctl result run claude: done — opened');
     expect(busBodySummary({ kind: 'desktopctl', phase: 'start', action: 'status', resource: 'browser' }))
