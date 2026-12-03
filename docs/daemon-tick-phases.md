@@ -171,6 +171,22 @@ state file plus the ledger tail, first stamp wins per job even when the
 PR head moves, gh reads per pass and per-job misses are capped, and an
 unreadable jobs ledger blocks every append. It is best-effort, never
 throws, and writes only under the runs dir.
+An `eval-prs-export` off-tick job refreshes
+`<runs>/metrics/eval-prs.json` — the gh-shaped merged-PR export
+dispatchd's eval-report probe feeds `phm fleet eval-report --prs` and,
+through it, the fleet controller's post-merge quality weights — on a
+wall-clock interval (default 10 min, `evalPrsExport.intervalMinutes`,
+inside dispatchd's 900 s freshness bound; `evalPrsExport.enabled: false`
+opts out). One bounded `gh pr list --state merged` read per discovered
+fleet repo with the light scalar field set — the heavy
+`files`/`statusCheckRollup`/`commits` fields exceed GitHub's GraphQL
+node budget at fleet merge volume, so commit-subject and check evidence
+stay honestly absent while `stable` durability, gh-revert title refs and
+mergeCommit joins resolve (`src/core/fleet/eval-prs-export.ts`). The
+write is atomic under `metrics/` and newest-merges-first under the byte
+cap; a failed, incomplete, or cancelled pass leaves the previous export
+for the freshness check to age out. `phm fleet eval-prs-export` runs the same producer by hand
+(dry-run default, `--apply` writes).
 A job that ignores
 cancellation remains single-flight until its work settles; shutdown cancels
 running jobs with bounded waiting. Once ticks keep reflection in-tick;
@@ -254,6 +270,7 @@ and persists the outcome in a `finally`, whatever `tick()` did.
 | `visit-sync`     | 1 min            | `TICK_PHASE_VISIT_SYNC_MS`; resident off-tick queue-visit journal feed |
 | `swapout-sync`   | 1 min            | `TICK_PHASE_SWAPOUT_SYNC_MS`; resident off-tick memstat → swapout-rate ledger feed |
 | `ci-boundary-sync` | 2 min          | `TICK_PHASE_CI_BOUNDARY_SYNC_MS`; resident off-tick gh → jobs.jsonl CI-boundary feed |
+| `eval-prs-export` | 2 min          | `TICK_PHASE_EVAL_PRS_EXPORT_MS`; interval-gated resident off-tick gh → metrics/eval-prs.json feed |
 | `ci-rerun`       | 5 min            | `TICK_PHASE_CI_RERUN_MS`; optional resident off-tick flake maintenance |
 | `auto-merge`, `proposal-repair` | 5 min | `TICK_PHASE_MAINTENANCE_MS`                   |
 | `capacity`       | 30 s             | `TICK_PHASE_CAPACITY_MS`; internally probed             |
