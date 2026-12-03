@@ -1,8 +1,9 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createAgentChannel, registerAgentIdentity, stableAgentId } from '../src/core/agents/bus-identity.js';
+import { realHome } from '../src/core/real-home.js';
 import { acquireCoordination, releaseLiveClaimByOwner } from '../src/core/agents/claim-store.js';
 import { announceWork, readAgentInbox, sendDirectMessage, sendHandoff, sendWakeRequest,
   updateWorkStatus } from '../src/core/agents/bus-unified.js';
@@ -26,6 +27,22 @@ import { runAgentsBusUnified } from '../src/cli/agents-bus-unified.js';
 
 const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
+
+// The sendGate section reads realHome() — the worker's isolated HOME under
+// the test harness — never the digest's `root`, exactly like the send
+// path. Gate fixtures live outside `dirs`, so each test that engages one
+// cleans it up here.
+const gateKillPath = () => join(realHome()!, '.ashlr', 'KILL');
+const gatePausePath = () => join(realHome()!, '.ashlr', 'comms', 'pause.json');
+afterEach(() => {
+  // unlinkSync, not rmSync: rmSync leaves a dangling symlink in place
+  // (existsSync follows the dead target and reports it absent), and a
+  // later writeFileSync would write through the leftover link.
+  for (const path of [gateKillPath(), gatePausePath()]) {
+    try { unlinkSync(path); } catch { /* absent or not a link/file */ }
+  }
+  rmSync(dirname(gatePausePath()), { recursive: true, force: true });
+});
 
 function setup(at = 1_000): BusWorkMineOptions & { clock: { now: number }; root: string; runsRoot: string } {
   const base = mkdtempSync(join(tmpdir(), 'bus-work-mine-'));
@@ -1292,6 +1309,124 @@ describe('readBusWorkMine', () => {
     expect(narrowed.channels).toEqual({ status: 'unavailable',
       reason: 'Agent identity registry is unreadable.' });
     expect(formatBusWorkMine(narrowed).some(line => line === 'channels=unknown unavailable')).toBe(true);
+  });
+
+  it('reports the outbound send-gate verdict the send path enforces, open when neither source is engaged', () => {
+    const options = setup();
+    register(options, 'atlas');
+    const result = readBusWorkMine('atlas', options);
+    expect(result.status).toBe('ok');
+    if (result.status !== 'ok') throw new Error('unreachable');
+    // The same probeLocalWriteGate read agents bus status's sendGate
+    // section serves — the digest and the health probe cannot disagree.
+    expect(result.sendGate).toEqual({ state: 'open',
+      kill: { state: 'inactive', reason: 'missing' },
+      pause: { state: 'clear', since: null, reason: null } });
+    expect(formatBusWorkMine(result)).toContain('sendGate=open kill=inactive:missing pause=clear');
+  });
+
+  it('reports blocked with the kill verdict when the sentinel is present', () => {
+    const options = setup();
+    register(options, 'atlas');
+    mkdirSync(dirname(gateKillPath()), { recursive: true });
+    writeFileSync(gateKillPath(), 'kill switch active\n', { mode: 0o600 });
+    const result = readBusWorkMine('atlas', options);
+    expect(result.status).toBe('ok');
+    if (result.status !== 'ok') throw new Error('unreachable');
+    expect(result.sendGate).toEqual({ state: 'blocked',
+      kill: { state: 'active', reason: 'present' },
+      pause: { state: 'clear', since: null, reason: null } });
+    expect(formatBusWorkMine(result)).toContain('sendGate=blocked kill=active:present pause=clear');
+  });
+
+  it('reports blocked with the pause verdict and its recorded start', () => {
+    const options = setup();
+    register(options, 'atlas');
+    mkdirSync(dirname(gatePausePath()), { recursive: true });
+    writeFileSync(gatePausePath(), JSON.stringify({ paused: true, since: 1_700_000_000_000 }));
+    const result = readBusWorkMine('atlas', options);
+    expect(result.status).toBe('ok');
+    if (result.status !== 'ok') throw new Error('unreachable');
+    expect(result.sendGate).toEqual({ state: 'blocked',
+      kill: { state: 'inactive', reason: 'missing' },
+      pause: { state: 'paused', since: 1_700_000_000_000, reason: null } });
+    expect(formatBusWorkMine(result)).toContain('sendGate=blocked kill=inactive:missing pause=paused since=1700000000000');
+  });
+
+  it('keeps an uninspectable pause file unknown — never clear — while sends still fail closed', () => {
+    const options = setup();
+    register(options, 'atlas');
+    mkdirSync(dirname(gatePausePath()), { recursive: true });
+    writeFileSync(gatePausePath(), '{not json', { mode: 0o600 });
+    const result = readBusWorkMine('atlas', options);
+    expect(result.status).toBe('ok');
+    if (result.status !== 'ok') throw new Error('unreachable');
+    // isPaused() fails closed on the same file, so the send path refuses;
+    // the probe says unknown with the reason rather than calling it a pause.
+    expect(result.sendGate).toEqual({ state: 'unknown',
+      kill: { state: 'inactive', reason: 'missing' },
+      pause: { state: 'unknown', since: null, reason: 'is not valid JSON' } });
+  });
+
+  it('keeps an unsafe kill sentinel unknown rather than folding it into inactive', () => {
+    const options = setup();
+    register(options, 'atlas');
+    mkdirSync(dirname(gateKillPath()), { recursive: true });
+    // A symlink fails safeAuthorityFile — the same 'unsafe' verdict
+    // readKillSwitch reports, which killSwitchOn treats as engaged.
+    symlinkSync(join(realHome()!, '.ashlr', 'missing-target'), gateKillPath());
+    const result = readBusWorkMine('atlas', options);
+    expect(result.status).toBe('ok');
+    if (result.status !== 'ok') throw new Error('unreachable');
+    expect(result.sendGate).toEqual({ state: 'unknown',
+      kill: { state: 'unknown', reason: 'unsafe' },
+      pause: { state: 'clear', since: null, reason: null } });
+  });
+
+  it('stays blocked when one gate is provably engaged and the other is unknown', () => {
+    const options = setup();
+    register(options, 'atlas');
+    mkdirSync(dirname(gateKillPath()), { recursive: true });
+    writeFileSync(gateKillPath(), 'kill switch active\n', { mode: 0o600 });
+    mkdirSync(dirname(gatePausePath()), { recursive: true });
+    writeFileSync(gatePausePath(), '{not json', { mode: 0o600 });
+    const result = readBusWorkMine('atlas', options);
+    expect(result.status).toBe('ok');
+    if (result.status !== 'ok') throw new Error('unreachable');
+    // The armed kill switch is a positive block; the degraded pause file
+    // keeps its own unknown verdict instead of being hidden by it.
+    expect(result.sendGate).toEqual({ state: 'blocked',
+      kill: { state: 'active', reason: 'present' },
+      pause: { state: 'unknown', since: null, reason: 'is not valid JSON' } });
+  });
+
+  it('leaves the sendGate section whole under every filter — gate context, not pending work', () => {
+    const options = setup();
+    register(options, 'atlas');
+    const all = readBusWorkMine('atlas', options);
+    expect(all.status).toBe('ok');
+    if (all.status !== 'ok') throw new Error('unreachable');
+    for (const filtered of [
+      readBusWorkMine('atlas', { ...options, job: 'RQ-X' }),
+      readBusWorkMine('atlas', { ...options, contains: 'nothing' }),
+      readBusWorkMine('atlas', { ...options, since: 1 }),
+      readBusWorkMine('atlas', { ...options, before: 9_999_999_999_999 }),
+      readBusWorkMine('atlas', { ...options, priority: 'P0' }),
+      readBusWorkMine('atlas', { ...options, channel: 'eng' }),
+      readBusWorkMine('atlas', { ...options, topic: 'general' }),
+      readBusWorkMine('atlas', { ...options, from: 'nova' }),
+      readBusWorkMine('atlas', { ...options, excludeFrom: 'nova' }),
+      readBusWorkMine('atlas', { ...options, with: 'nova' }),
+      readBusWorkMine('atlas', { ...options, id: 'env-1' }),
+      readBusWorkMine('atlas', { ...options, inReplyTo: 'env-1' }),
+      readBusWorkMine('atlas', { ...options, bodyKind: 'work' }),
+      readBusWorkMine('atlas', { ...options, result: 'complete' }),
+      readBusWorkMine('atlas', { ...options, thread: 'eng' }),
+    ]) {
+      expect(filtered.status).toBe('ok');
+      if (filtered.status !== 'ok') throw new Error('unreachable');
+      expect(filtered.sendGate).toEqual(all.sendGate);
+    }
   });
 
   it('caps shown handoffs at twenty with the true total', () => {

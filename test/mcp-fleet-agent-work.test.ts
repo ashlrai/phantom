@@ -53,6 +53,9 @@ const digest = (
     proposals: { matched: 0, items: [], truncated: false },
     returns: { matched: 0, items: [], truncated: false } },
   channels: { status: 'ok', source: 'missing', channels: [] },
+  sendGate: { state: 'open',
+    kill: { state: 'inactive', reason: 'missing' },
+    pause: { state: 'clear', since: null, reason: null } },
   seats: { status: 'ok', matched: 0, seats: [], truncated: false },
   ...over,
 });
