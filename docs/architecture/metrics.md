@@ -88,11 +88,23 @@ merged list does not record the base ref, so a merge into a non-default
 base would over-credit, the recorded limitation of this evidence class.
 A newest revert verdict of 'yes' adds a `pr.reverted` row stamped at
 the journal's record time; 'no' and 'unknown' emit none, and
-closed-without-merge rows produce no row. First-write-wins dedup on
-`(kind, sessionId, repo#number)` and the same fail-closed
-unreadable-journal rule apply. `pr.opened`, `pr.rated` and
-the `tool.called` kind remain manual or producer-less until their own
-ingest lands.
+closed-without-merge rows produce no merge row. First-write-wins
+dedup on `(kind, sessionId, repo#number)` and the same fail-closed
+unreadable-journal rule apply. A fourth off-tick job,
+`pr-opened-telemetry-sync` (`src/core/metrics/pr-opened.ts`), fills the
+last producer-less PR kind from both recorded open-evidence channels:
+the jobs ledger's publish/open receipts — the same `openedAt` evidence
+`jobTimelines` derives for the loop-stage gaps, where a pull-URL row
+whose phase is not a resolution and whose event is `publish` or whose
+phase reads OPEN supplies the stamp, earliest per job — and the
+outside-PR journal's gh `createdAt` on merged and closed rows alike.
+Fleet candidates keep the unambiguous single-job claim rule and carry
+only repo/number (diff, CI and deployment evidence is merge-frozen or
+later); outside candidates use the `outside-pr:<repo>#<n>` pseudo-session
+with the journal's recorded agent or 'unknown' and never a model. The
+same first-write-wins dedup and fail-closed rule apply across both
+channels in one pass. `pr.rated` and `tool.called` remain manual or
+producer-less until their own ingest lands.
 
 Consumers fold the same journal into work: `tool.called` rows feed the
 `toolCalledBacklogItems` improvement-backlog fold
@@ -133,7 +145,12 @@ Secrets. Phantom ships no key and makes no network call here.
 
 `rollup()` aggregates value, tokens, wall time and cost by agent, model and
 strategy (leaderboards sorted by value per 1M tokens), plus per-day
-throughput. `recommend(taskType, arms)` is a UCB1 bandit: unseen arms are
+throughput. When a shipped merge's `repo#number` also carries a recorded
+`pr.opened` stamp, the rollup reports open→merge minutes — per PR on
+`prs[]`, pooled p50 per arm as `openToMergeP50Minutes`, and a rollup-level
+`openToMerge` `{samples, p50Minutes, p90Minutes}` that stays `null` when
+no shipped PR has both stamps; a missing or inverted pair stays unknown,
+never guessed. `recommend(taskType, arms)` is a UCB1 bandit: unseen arms are
 explored first, then the arm with the best normalized value per 1M tokens
 plus its confidence bonus wins. Phase 2 adds an LP allocator that respects
 subscription windows, local RAM/concurrency caps and budgets.
@@ -160,8 +177,8 @@ proposals withhold agent identities and measurements from public PR text.
   from the jobs ledger ship today via `pr-telemetry-sync`, session
   lifecycle plus the honest token split and per-attempt api-spend cost
   via `session-telemetry-sync`,
-  and outside-agent merges via `outside-pr-telemetry-sync`;
-  `pr.opened`, `tool.called`, CI first-pass detail and `gh` coverage
-  remain),
+  outside-agent merges via `outside-pr-telemetry-sync`, and PR opens via
+  `pr-opened-telemetry-sync`; `tool.called`, CI first-pass detail and
+  `gh` coverage remain),
   LLM-judge rubric job, DuckDB projection, Verse dashboard, team sharing.
 * Phase 3: LP allocator wired into dispatch; per-process A/B experiments.

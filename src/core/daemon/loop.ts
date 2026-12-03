@@ -223,6 +223,7 @@ import {
   TICK_PHASE_PR_TELEMETRY_SYNC_MS,
   TICK_PHASE_SESSION_TELEMETRY_SYNC_MS,
   TICK_PHASE_OUTSIDE_PR_TELEMETRY_SYNC_MS,
+  TICK_PHASE_PR_OPENED_TELEMETRY_SYNC_MS,
   TICK_PHASE_SKILL_NUDGE_MS,
   TICK_PHASE_EMPTY_TAG_SYNC_MS,
   TICK_PHASE_VISIT_SYNC_MS,
@@ -4898,6 +4899,17 @@ export async function tick(
         const { syncOutsidePrLifecycleTelemetry } = await import('../metrics/outside-pr-lifecycle.js');
         await syncOutsidePrLifecycleTelemetry({ signal });
       }, { deadlineMs: TICK_PHASE_OUTSIDE_PR_TELEMETRY_SYNC_MS, parentSignal: opts.signal, log: phaseLog });
+      // Telemetry pr.opened producer: fold the jobs ledger's publish/open
+      // receipts (the same openedAt evidence jobTimelines feeds
+      // loop-stages) plus the outside-PR journal's gh createdAt stamps
+      // into pr.opened rows — the open half of the PR lifecycle the merge
+      // producers leave implicit, so the rollup can score open→merge.
+      // First-write-wins dedup; best-effort; launchOffTickJob keeps it
+      // single-flight.
+      launchOffTickJob('pr-opened-telemetry-sync', async signal => {
+        const { syncPrOpenedTelemetry } = await import('../metrics/pr-opened.js');
+        await syncPrOpenedTelemetry({ signal });
+      }, { deadlineMs: TICK_PHASE_PR_OPENED_TELEMETRY_SYNC_MS, parentSignal: opts.signal, log: phaseLog });
       // Shadow skill learning: fold the same jobs-ledger tail into candidate
       // recovery skill cards, with the standing revert set so a merge that
       // did not hold never seeds a "recovery" draft. Best-effort and

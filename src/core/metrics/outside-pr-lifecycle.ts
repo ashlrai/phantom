@@ -24,8 +24,9 @@
  *     revert flip ('unknown' -> 'yes' when the revert ledger recovers)
  *     emits its pr.reverted row on the pass that first sees it.
  *     Closed-without-merge rows carry no merge evidence and produce no
- *     row — the vocabulary has no pr.closed kind and pr.opened stays
- *     producer-less for the same reason pr-lifecycle gives.
+ *     row here — the vocabulary has no pr.closed kind; their recorded
+ *     createdAt still feeds pr.opened through pr-opened.ts, which owns
+ *     the open half of the channel.
  *   - THE JOURNAL'S VERDICT IS THE EVIDENCE. `reverted: 'yes'` emits a
  *     pr.reverted row beside the merge; 'no' and 'unknown' emit none —
  *     an unproven revert is unknown, never a guessed 'no'. The merge row
