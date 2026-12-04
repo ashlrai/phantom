@@ -806,6 +806,44 @@ describe('fleet supply work', () => {
       expect(issues.map(i => i.reactionCount)).toEqual([12, undefined, undefined, undefined, 0, undefined]);
     });
 
+    it('carries the issue row\'s body opening onto the candidate as a bounded excerpt', async () => {
+      const issues = await readIssues({
+        fetchImpl: (async () => jsonResponse(page([
+          // Whitespace flattens to one line and control characters strip,
+          // the same clean() every emitted field passes.
+          { ...starterIssue(7), body: 'First line.\n\nSecond   paragraph\twith\ttabs.' },
+          // A body past the bound cuts at 280 code points with an ellipsis
+          // marking the truncation — the issue URL still carries the rest.
+          { ...starterIssue(8), body: `open ${'x'.repeat(400)}` },
+          // An exactly-at-bound body emits verbatim, no ellipsis.
+          { ...starterIssue(9), body: 'y'.repeat(280) },
+          // Empty, whitespace-only, missing and non-string bodies carry no
+          // excerpt — absent stays absent, never a guessed "".
+          { ...starterIssue(10), body: '   \n\t  ' },
+          { ...starterIssue(11), body: '' },
+          { ...starterIssue(12), body: null },
+          { ...starterIssue(13), body: 42 },
+          starterIssue(14),
+        ]))) as unknown as typeof fetch,
+      });
+      expect(issues[0]!.excerpt).toBe('First line. Second paragraph with tabs.');
+      expect(issues[1]!.excerpt).toBe(`open ${'x'.repeat(275)}…`);
+      expect(issues[1]!.excerpt).toHaveLength(281);
+      expect(issues[2]!.excerpt).toBe('y'.repeat(280));
+      for (const i of [3, 4, 5, 6, 7]) expect(issues[i]).not.toHaveProperty('excerpt');
+    });
+
+    it('bounds the excerpt in code points, never splitting a surrogate pair', async () => {
+      const issues = await readIssues({
+        fetchImpl: (async () => jsonResponse(page([
+          // 279 ASCII chars then an emoji: the emoji is one code point, so
+          // the 281st slot holds it whole rather than a lone surrogate.
+          { ...starterIssue(7), body: `${'a'.repeat(279)}🚀tail` },
+        ]))) as unknown as typeof fetch,
+      });
+      expect(issues[0]!.excerpt).toBe(`${'a'.repeat(279)}🚀…`);
+    });
+
     it('sets the incomplete latch on a flagged page while still returning its rows', async () => {
       const incomplete = { value: false };
       const issues = await readIssues({
@@ -1253,7 +1291,7 @@ describe('fleet supply work', () => {
         checkoutElsewhere?: string;
         requested: number; emitted: number; available: number; gap: number;
         sources: Record<string, { status: string; count: number | null; fix?: string; total?: number }>;
-        items: { kind: string; ref: string; title: string; url?: string; guidance?: string; labels?: string[]; createdAt?: string; updatedAt?: string; commentCount?: number; assigned?: boolean; triageHold?: string[]; authorAssociation?: string; reactionCount?: number }[];
+        items: { kind: string; ref: string; title: string; url?: string; excerpt?: string; guidance?: string; labels?: string[]; createdAt?: string; updatedAt?: string; commentCount?: number; assigned?: boolean; triageHold?: string[]; authorAssociation?: string; reactionCount?: number }[];
         inFlight: { issue: number; prs: number[] }[];
         mergedRefs: { issue: number; prs: number[]; truncated?: boolean }[];
         mergedRefsUnknown: number[];
@@ -1636,6 +1674,54 @@ describe('fleet supply work', () => {
         // verified zero stays silent — it is the unremarkable default.
         expect(text.match(/7 reactions/g)).toHaveLength(1);
         expect(text).not.toContain('0 reactions');
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
+    it('carries the issue body excerpt onto contributor items in JSON and text', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      try {
+        // The ask itself rides the item: a contributor or their agent reads
+        // the issue's opening without fetching the issue page first — the
+        // friction the URL alone left in place. Only issue items can carry
+        // it, and only a bounded cleaned string survives re-validation.
+        const deps = {
+          ...contributorDeps(root),
+          readIssues: async () => [
+            { title: 'Documented ask', source: 'GitHub issue #9030', dataClass: 'public' as const,
+              excerpt: 'Please document the fleet supply report flags.\n\nAcceptance: docs updated.',
+              guidance: 'Reference "Fixes #9030" in the PR body so the issue closes on merge. See docs/CONTRIBUTE-WITH-AN-AGENT.md for the contribution flow.' },
+            { title: 'No body', source: 'GitHub issue #9031', dataClass: 'public' as const,
+              guidance: 'Reference "Fixes #9031" in the PR body so the issue closes on merge. See docs/CONTRIBUTE-WITH-AN-AGENT.md for the contribution flow.' },
+          ],
+        };
+        const { code, report } = await runContributor(['--contributor', '--json'], deps);
+        expect(code).toBe(0);
+        // Whitespace flattens to one line on the emitted item.
+        expect(report.items.find(i => i.ref === 'GitHub issue #9030')).toMatchObject({
+          excerpt: 'Please document the fleet supply report flags. Acceptance: docs updated.',
+        });
+        expect(report.items.find(i => i.ref === 'GitHub issue #9031')).not.toHaveProperty('excerpt');
+        // Checkout-local items never carry tracker body text — even a
+        // hand-built candidate smuggling the field in emits nothing, an
+        // oversized one re-bounds to the same 280+ellipsis shape the scan
+        // applies, and a non-string one emits nothing either.
+        for (const item of report.items.filter(i => i.kind !== 'issue')) {
+          expect(item).not.toHaveProperty('excerpt');
+        }
+        const smuggledLocal = supplyContributorItems([{ title: 'Roadmap work', source: 'ROADMAP.md:2', excerpt: 'secret plan' }], 5);
+        expect(smuggledLocal[0]).not.toHaveProperty('excerpt');
+        const smuggledLong = supplyContributorItems([{ title: 'Issue work', source: 'GitHub issue #1', excerpt: 'z'.repeat(500) }], 5);
+        expect(smuggledLong[0]!.excerpt).toBe(`${'z'.repeat(280)}…`);
+        const smuggledBad = supplyContributorItems([{ title: 'Issue work', source: 'GitHub issue #2', excerpt: 12 as unknown as string }], 5);
+        expect(smuggledBad[0]).not.toHaveProperty('excerpt');
+        const out: string[] = [];
+        vi.spyOn(console, 'log').mockImplementation((s: string) => { out.push(s); });
+        expect(await cmdFleetSupplyWork(['--contributor'], deps)).toBe(0);
+        const text = out.join('\n');
+        // The flattened opening prints once under its issue's URL; the
+        // body-less item prints none.
+        expect(text.match(/Please document the fleet supply report flags\./g)).toHaveLength(1);
+        expect(text).toContain('Acceptance: docs updated.');
       } finally { rmSync(root, { recursive: true, force: true }); }
     });
 

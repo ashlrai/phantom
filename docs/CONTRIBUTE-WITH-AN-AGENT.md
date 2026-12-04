@@ -85,7 +85,9 @@ scanned — `repo`/`repoUrl` — and `guideUrl` fetches this contribution flow
 directly, while every item carries a fetchable `url` (the issue's page for
 tracker items, the file's `blob/master` URL anchored to its line for
 checkout-local ones), so nothing repo-relative dead-ends on a machine with
-no clone. Items an issue carries the
+no clone. Issue items also carry `excerpt` — the issue body's opening,
+flattened to one bounded line — so you or your agent can judge the work
+before opening the issue page, which still has the full text. Items an issue carries the
 `good first issue` label on list first — the maintainer's mark for small,
 well-scoped starter work — with every other item behind them in scan order.
 Each issue item also carries its tracker activity — when it was opened,

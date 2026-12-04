@@ -31,6 +31,14 @@ export interface SupplyCandidate {
    */
   guidance?: string;
   /**
+   * The issue body's opening, whitespace-flattened and bounded — the preview
+   * a contributor or their agent reads to judge the work without fetching
+   * the issue page first. Only the issue scan sets it; checkout-local
+   * sources carry no tracker body. Emitted on contributor items only — the
+   * READY queue lines planSupply emits never read it.
+   */
+  excerpt?: string;
+  /**
    * The issue's own label names, cleaned, deduplicated and sorted — public
    * tracker metadata the contributor view surfaces so the maintainer-applied
    * curation ('good first issue', 'help wanted', 'agent-ready') stays visible
@@ -472,6 +480,36 @@ function issueReactionCount(issue: unknown): number | undefined {
   return activityCount((reactions as Record<string, unknown>)['total_count']);
 }
 
+/** The most characters a contributor item's issue excerpt carries — enough
+ *  of the opening to judge the work, bounded so a long body never floods the
+ *  report; the item's `url` still resolves the full text. */
+const SUPPLY_EXCERPT_MAX = 280;
+
+/** A tracker body reduced to its bounded one-line preview: control
+ *  characters stripped and whitespace flattened by the same `clean` every
+ *  emitted field passes, then capped at SUPPLY_EXCERPT_MAX code points with
+ *  an ellipsis marking the cut — a body that fits emits verbatim, an empty
+ *  or non-string body emits nothing (absent stays absent, never a guessed
+ *  ""). Re-running it on an already-excerpted value is a no-op — the cut
+ *  ellipsis sits one code point past the bound, so the emit-time
+ *  re-validation of a hand-built candidate's excerpt applies the same
+ *  transform the scan did. */
+function boundExcerpt(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const text = clean(value);
+  if (text === '') return undefined;
+  const chars = Array.from(text);
+  return chars.length <= SUPPLY_EXCERPT_MAX ? text : `${chars.slice(0, SUPPLY_EXCERPT_MAX).join('')}…`;
+}
+
+/** The issue row's body reduced to the bounded preview the contributor item
+ *  surfaces — the opening the contributor or their agent reads before
+ *  deciding whether the issue page is worth fetching. */
+function issueExcerpt(issue: unknown): string | undefined {
+  if (issue === null || typeof issue !== 'object' || Array.isArray(issue)) return undefined;
+  return boundExcerpt((issue as Record<string, unknown>)['body']);
+}
+
 /** The public tracker every supply scan reads; issue and pull URLs share it. */
 export const ISSUES_REPO = 'ashlrai/phantom';
 /** The repository's HTTPS URL — the base every fetchable contributor link
@@ -513,6 +551,13 @@ export interface SupplyContributorItem {
    *  source attached no fetchable location: a checkout-local ref that does
    *  not end in `:<line>` stays a bare pointer. */
   url?: string;
+  /** Issue items only: the issue body's opening, whitespace-flattened to one
+   *  line and bounded to SUPPLY_EXCERPT_MAX characters with an ellipsis
+   *  marking the cut — the preview the contributor or their agent reads to
+   *  judge the work before opening the issue page, which still carries the
+   *  full text. Absent when the body is empty or failed validation;
+   *  checkout-local items never carry it. */
+  excerpt?: string;
   /** The producing scan's instruction for whoever works the item, carried
    * verbatim — today only issue items carry one: the "Fixes #N" PR-body
    * reference that closes the issue on merge. Absent when the scan attached
@@ -670,11 +715,13 @@ function checkoutItemUrl(ref: string): string | undefined {
  * title still collapses into the issue, which carries the richer tracker
  * metadata. There is no queue to hint and no lane to name — an outside
  * contributor picks work on the tracker, so items name their source
- * instead of emitting READY lines. Issue refs carry the issue's URL and the
+ * instead of emitting READY lines. Issue refs carry the issue's URL, the
  * producing scan's guidance verbatim — the "Fixes #N" closing instruction a
- * merged pull request needs, the same clause READY lines append — so the
- * item itself teaches the convention that keeps finished work from being
- * re-listed as open supply. Checkout-local refs stay file:line pointers into
+ * merged pull request needs, the same clause READY lines append — and the
+ * issue body's bounded opening as `excerpt`, so the item itself teaches the
+ * convention that keeps finished work from being re-listed as open supply
+ * and shows enough of the ask to judge the work before the issue page is
+ * worth fetching. Checkout-local refs stay file:line pointers into
  * the phantom checkout and now carry the file's blob URL beside them, so
  * every emitted item resolves on the report's named repo without a clone.
  * In-flight pull-request marks live on the command's report (`inFlight`),
@@ -727,11 +774,17 @@ export function supplyContributorItems(candidates: SupplyCandidate[], n: number)
       ? []
       : [...new Set(candidate.labels.map(clean).filter(l => l.length > 0))].sort();
     const reactionCount = issue ? activityCount(candidate.reactionCount) : undefined;
+    const excerpt = issue ? boundExcerpt(candidate.excerpt) : undefined;
     items.push({
       kind: issue ? 'issue' : ref.startsWith('ROADMAP.md:') ? 'roadmap' : 'todo',
       ref,
       title,
       ...(url === undefined ? {} : { url }),
+      // The body opening is tracker content too — issue items only, and only
+      // a bounded cleaned string: a hand-built candidate carrying anything
+      // else emits no field rather than unvalidated tracker text, the same
+      // re-validation the activity triple gets.
+      ...(excerpt === undefined ? {} : { excerpt }),
       ...(guidance ? { guidance } : {}),
       ...(labels.length > 0 ? { labels } : {}),
       // The assignment mark is tracker metadata too — issue items only, and
@@ -891,6 +944,7 @@ export async function readIssues(deps: SupplyIssueScanDeps = {}): Promise<Supply
         const labels = issueLabelNames(issue);
         const authorAssociation = issueAuthorAssociation(issue);
         const reactionCount = issueReactionCount(issue);
+        const excerpt = issueExcerpt(issue);
         results.push({
           title: issue.title,
           source: `GitHub issue #${issue.number}`,
@@ -899,6 +953,10 @@ export async function readIssues(deps: SupplyIssueScanDeps = {}): Promise<Supply
           // item can show the maintainer-applied curation the admission
           // check matched on; absent when the issue carries none.
           ...(labels.length > 0 ? { labels } : {}),
+          // And its body opening: the bounded preview the contributor item
+          // surfaces so the work can be judged without fetching the issue
+          // page first — absent when the body is empty or unreadable.
+          ...(excerpt === undefined ? {} : { excerpt }),
           // The row's activity triple rides the same way: filed-at,
           // last-touched and comment count, each only when it validated —
           // the freshness signal the contributor item surfaces.
