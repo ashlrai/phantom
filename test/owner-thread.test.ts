@@ -158,6 +158,7 @@ describe('owner thread', () => {
     const read = readOwnerAwaitingReplies({ runsDir: options.runsDir });
     expect(read).toEqual({
       status: 'ok',
+      archivesCoverage: { archives: 0, skipped: 0 },
       items: [
         { id: 'm1', idempotencyKey: 'telegram-msg-1', channel: 'telegram', at: '2023-11-14T22:13:20.000Z', text: 'first' },
         { id: 'm2', idempotencyKey: 'email-msg-0002', channel: 'email', at: '2023-11-14T22:13:21.000Z', text: 'second' },
@@ -170,7 +171,7 @@ describe('owner thread', () => {
 
   it('reads an absent thread as an honest empty list and a corrupt one as unavailable', () => {
     const { options } = fixture();
-    expect(readOwnerAwaitingReplies({ runsDir: options.runsDir })).toEqual({ status: 'ok', items: [] });
+    expect(readOwnerAwaitingReplies({ runsDir: options.runsDir })).toEqual({ status: 'ok', items: [], archivesCoverage: { archives: 0, skipped: 0 } });
     mkdirSync(join(options.runsDir, 'leader'), { recursive: true });
     writeFileSync(join(options.runsDir, 'leader', 'owner-thread.json'), 'not json', { mode: 0o600 });
     expect(readOwnerAwaitingReplies({ runsDir: options.runsDir })).toEqual({ status: 'unavailable' });

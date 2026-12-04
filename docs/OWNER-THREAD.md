@@ -61,11 +61,15 @@ exchange rooted at it: the message carrying that key plus every recorded
 reply whose `replyTo` cites it, across every channel the reply fanned out
 to; an outbound key matches only the message carrying it, and a key
 nothing carries is an honest empty slice) and `--awaiting` (keep only the
-live inbound messages the awaiting-reply mark names — the same set
-`awaitingReply` reports, sliced into the view itself, so "what is the owner
-still waiting on" is one filtered read composing with every other
-dimension; it is inherently inbound-only and live-window-only, so an
-outbound slice or an archived-history page answers it honestly empty) and
+live inbound messages the view's `awaitingReply` mark names — the live
+slice of the whole-thread awaiting fold the status count and `phm comms
+inbox` items report, sliced into the view itself, so "what inside the
+live window is the owner still waiting on" is one filtered read composing
+with every other dimension; it is inherently inbound-only and
+live-window-only — a rotated inbound keeps its mark through the status
+count, the inbox items and `send-owner --reply-to`, which resolves
+archived keys — so an outbound slice or an archived-history page answers
+it honestly empty) and
 `--undelivered` (keep only the live outbound replies the
 `undeliveredReplies` mark names — the same set `readOwnerUndeliveredReplies`
 reports, sliced into the view itself, so "which replies still have not
@@ -174,19 +178,37 @@ record). `phm comms status` reports the owed count as `pendingMirrors`
 (`null` when the thread is unreadable — unknown stays unknown, never `0`).
 
 The same read reports which live inbound messages still have no recorded
-reply: `awaitingReply` lists their message ids (`m<n>`), or `null` when the
-thread is unreadable — unknown stays unknown, never an empty list. `phm comms
-status` reports the count as `awaitingReply` (`null` when unreadable) and the
-human `phm comms thread` output appends `[awaiting reply]` to those inbound
-lines. Its `messages` count follows the same rule — the real total, or `null`,
+reply: the view's `awaitingReply` lists their message ids (`m<n>`), or `null`
+when the thread is unreadable — unknown stays unknown, never an empty list —
+and the human `phm comms thread` output appends `[awaiting reply]` to those
+inbound lines. The mark itself is whole-thread: `phm comms status` reports
+the count as `awaitingReply` (`null` when unreadable) folded over the live
+window plus every archive the bounded scan could read, so an unanswered
+inbound that rotated out of the live cap can never hide behind rotation.
+`readOwnerAwaitingReplies` returns the same set as items — archived awaiting
+inbounds first, then live, already thread order — and `phm comms inbox`
+lists each as an `owner-thread` item (kind `owner-message`) with
+`phm comms thread` and `phm comms send-owner --reply-to <key>` deep links,
+so the unified pending view and the Leader's comms brief see the same mark
+this status reports. A reply citation recorded after rotation still clears
+an archived mark — the fold reads citations from both windows — and
+`send-owner --reply-to` resolves an archived inbound's idempotency key the
+same way, so a rotated message stays answerable; with no `--reply-to` the
+reply still targets the newest live inbound, falling back to the newest
+archived inbound only when the live window holds none, and a scan that
+could not prove every archive refuses rather than guessing at an older
+message. How much of the archive set the fold could prove rides beside the
+count as `archivesCoverage` (`{ archives, skipped }` — `skipped > 0`, or
+`null` when the scan itself failed, makes `awaitingReply` a floor over the
+live window and readable archives, never a fabricated total; `null` when
+the thread is unreadable), the awaiting-items read carries the same field,
+and the inbox source reports `degraded` on partial coverage so the proven
+gaps still list without the fold passing as the whole thread's verdict. Its
+`messages` count follows the same rule — the real total, or `null`,
 never `0`, when the thread cannot be read. A message counts as answered once
 any recorded outbound reply cites its idempotency key — including a reply
 whose channel deliveries all failed, since delivery state stays with the
-receipts — while proactive notices never clear the mark. `phm comms inbox`
-lists each awaiting inbound as an `owner-thread` item (kind `owner-message`)
-with `phm comms thread` and `phm comms send-owner --reply-to <key>` deep
-links, so the unified pending view and the Leader's comms brief see the same
-mark this status reports.
+receipts — while proactive notices never clear the mark.
 
 The delivery side of that mark is a separate read: `readOwnerUndeliveredReplies`
 (and the additive `undeliveredReplies` count on `phm comms status`, `null` when

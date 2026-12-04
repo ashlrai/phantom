@@ -1775,7 +1775,7 @@ describe('owner-thread awaiting replies in the unified inbox', () => {
       readOwnerAwaiting: () => ({ status: 'ok', items: [{
         id: 'm9', idempotencyKey: 'stub-key-0001', channel: 'telegram' as const,
         at: new Date(now - 60_000).toISOString(), text: 'stubbed owner text',
-      }] }),
+      }], archivesCoverage: { archives: 0, skipped: 0 } }),
     });
     const item = stubbed.items.find(i => i.source === 'owner-thread')!;
     expect(item).toMatchObject({

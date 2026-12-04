@@ -6,12 +6,17 @@
  * items; this is the operational rollup behind them: the kill-switch and
  * comms-pause verdicts the thread's adapters answer to (the same gates
  * `fleet_bus_status`'s sendGate reports for bus writes), the live plus
- * archived message count, inbound messages awaiting a recorded reply,
- * recorded replies whose fanout delivery evidence cannot confirm, live
+ * archived message count, inbound messages awaiting a recorded reply
+ * counted over the live window and every readable archive (`archivesCoverage`
+ * reports how much of the archive set that count could prove — `skipped > 0`
+ * or null makes it a floor, never a fabricated total), recorded replies
+ * whose fanout delivery evidence cannot confirm, live
  * messages whose bus mirror still owes a post, the
  * per-channel owner adapter rollup (configured/enabled/halted with the
  * fixed reason and next step, secret handle names at most — never
- * values) and the teammate reply-gap read. An unreadable thread keeps
+ * values), the delivery-receipts tail coverage behind the
+ * undelivered-replies count (`receiptsCoverage`) and the teammate
+ * reply-gap read. An unreadable thread keeps
  * every count null — unknown stays unknown, never an invented zero.
  *
  * No arguments: the owner config dir and runs dir stay server-owned —

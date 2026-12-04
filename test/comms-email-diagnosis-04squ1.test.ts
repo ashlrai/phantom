@@ -287,7 +287,7 @@ describe('cmdCommsDiagnose owner-thread leg', () => {
     threadId: OWNER_THREAD_ID,
     kill: false, paused: false,
     messages: 0, awaitingReply: 0, undeliveredReplies: 0, pendingMirrors: 0,
-    adapters: [], replyGap: [],
+    adapters: [], replyGap: [], receiptsCoverage: null, archivesCoverage: null,
     ...over,
   });
   const ownerCheck = (result: { checks: { id: string; state: string; reason: string }[] }) =>
@@ -302,7 +302,7 @@ describe('cmdCommsDiagnose owner-thread leg', () => {
     const result = JSON.parse(logs[0]!);
     expect(ownerCheck(result)).toMatchObject({ state: 'ok', reason: 'owner-thread-clear' });
     expect(result.ownerThread).toEqual({
-      availability: 'ok', awaitingReply: 0, undeliveredReplies: 0, pendingMirrors: 0, halted: false,
+      availability: 'ok', awaitingReply: 0, archivesCoverage: null, undeliveredReplies: 0, pendingMirrors: 0, halted: false,
     });
     // The leg sits between the email checks and the always-last delivery check.
     const ids = result.checks.map((entry: { id: string }) => entry.id);
@@ -341,7 +341,7 @@ describe('cmdCommsDiagnose owner-thread leg', () => {
     const unreadable = JSON.parse(logs[0]!);
     expect(ownerCheck(unreadable)).toMatchObject({ state: 'unavailable', reason: 'owner-thread-unreadable' });
     expect(unreadable.ownerThread).toEqual({
-      availability: 'unavailable', awaitingReply: null, undeliveredReplies: null, pendingMirrors: null, halted: false,
+      availability: 'unavailable', awaitingReply: null, archivesCoverage: null, undeliveredReplies: null, pendingMirrors: null, halted: false,
     });
     await cmdCommsDiagnose(true, { runsDir, ownerStatus: () => { throw new Error('status exploded'); } });
     const thrown = JSON.parse(logs[1]!);

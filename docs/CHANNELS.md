@@ -294,9 +294,14 @@ a replied task's RESULT text stays under this source rather than listing
 twice, `expiresAt` is the task's real deadline while it is still the peer's
 obligation and null once replied or expired, and each item deep-links
 `phm fleet imessage-tasks dispatch --apply` and `list --job`),
-live owner-thread inbound messages no recorded outbound reply cites (the same
+owner-thread inbound messages — live or already rotated into the
+archives — no recorded outbound reply cites (the same whole-thread
 awaiting-reply mark `phm comms status` counts, each item deep-linking
-`phm comms thread` and `phm comms send-owner --reply-to`), recorded owner
+`phm comms thread` and `phm comms send-owner --reply-to`, which resolves
+archived keys too; the bounded archive scan's coverage rides on the read,
+so a truncated archive set or a failed scan reports the source `degraded`
+— the proven gaps still list, never a partial fold passed off as the
+whole thread's verdict), recorded owner
 replies whose channel fanout is not fully delivered — the delivery side of the
 same mark, which counts a reply answered even when every channel refused it
 (each `owner-delivery` item names the unconfirmed destinations as failed,

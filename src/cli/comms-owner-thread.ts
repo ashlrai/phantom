@@ -223,6 +223,9 @@ export async function cmdCommsOwnerStatus(json: boolean, options = ownerThreadOp
   if (status.receiptsCoverage !== null && (status.receiptsCoverage.truncated || status.receiptsCoverage.skipped > 0)) {
     console.log('  note: delivery-receipts tail partial — the undelivered count may overstate proven gaps');
   }
+  if (status.awaitingReply !== null && (status.archivesCoverage === null || status.archivesCoverage.skipped > 0)) {
+    console.log('  note: owner-thread archives partial — the awaiting count covers the live window and readable archives only');
+  }
   for (const adapter of status.adapters) {
     console.log(`  ${adapter.id}: ${adapter.enabled ? 'enabled' : 'disabled'} — ${adapter.reason}`);
     if (adapter.nextStep !== null) console.log(`    next: ${adapter.nextStep}`);
