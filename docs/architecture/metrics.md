@@ -103,7 +103,22 @@ never recorded a landing for (human merges, landings outside the
 retained tail) stay absent, and a missing or unreadable authority
 ledger withholds the field on every row rather than blocking the
 lifecycle rows. `significance()`'s boldness term (+1 medium vs the 0.3
-default) consumes the stamped class. A sibling
+default) consumes the stamped class. The same sync also stamps
+`reviewFindings` from the Devin review gate's own record: it folds the
+tail of `<ashlr>/devin/review-signals.jsonl` — the journal
+`recordDevinReviewSignal` appends one `v:1` row per `fleetDevinReview`
+gate call to — through the same per-PR verdict the router outcome read
+applies to `outcome.review_load` (`foldReviewSignals`), keeping each
+PR's latest non-conflicting observation, and stamps the recorded
+findings count onto the rows it emits. Only a recorded count stamps —
+a null count (the fetch failed or the gate refused) is unknown, never
+zero; a recorded zero is real evidence the gate ran clean; and a
+missing, unreadable or oversized journal withholds the field on every
+row rather than blocking the lifecycle rows. `quality()` deliberately
+does not score the field — review findings are normal iteration
+evidence, not a defect count — but the telemetry-quality backlog's
+`reviewFindings` cell quotes the stamped totals in its adverse detail.
+A sibling
 `session-telemetry-sync` off-tick job on the same
 cadence folds the same tail into the run-lifecycle kinds: each recorded
 `launch` event becomes a `session.started` row and each `finish` event a

@@ -286,6 +286,33 @@ describe('foldJobsLedgerPrLifecycle', () => {
     expect(candidates[1]!.pr).not.toHaveProperty('risk');
   });
 
+  it('stamps reviewFindings from the caller-folded findings map onto merged and reverted rows', () => {
+    const text = [claim('RQ-A'), merged('RQ-A'), reverted('RQ-A')].join('\n');
+    const findings = new Map<string, number>([['ashlrai/phantom#42', 4]]);
+    const { candidates } = foldJobsLedgerPrLifecycle(text, NOW_MS, null, null, null, findings);
+    expect(candidates).toHaveLength(2);
+    expect(candidates[0]!.pr.reviewFindings).toBe(4);
+    expect(candidates[1]!.pr.reviewFindings).toBe(4);
+  });
+
+  it('keeps reviewFindings absent for unrecorded PRs and stamps a recorded zero', () => {
+    const text = [
+      claim('RQ-A'), merged('RQ-A'),
+      claim('RQ-B'), merged('RQ-B', 'https://github.com/ashlrai/phantom/pull/43'),
+      claim('RQ-C'), merged('RQ-C', 'https://github.com/ashlrai/phantom/pull/44'),
+    ].join('\n');
+    const findings = new Map<string, number>([
+      ['ashlrai/phantom#42', 0],
+      ['ashlrai/phantom#43', 7],
+    ]);
+    const { candidates } = foldJobsLedgerPrLifecycle(text, NOW_MS, null, null, null, findings);
+    expect(candidates).toHaveLength(3);
+    // A recorded zero is real evidence — the gate ran and found nothing.
+    expect(candidates[0]!.pr.reviewFindings).toBe(0);
+    expect(candidates[1]!.pr.reviewFindings).toBe(7);
+    expect(candidates[2]!.pr).not.toHaveProperty('reviewFindings');
+  });
+
   it('skips future-dated verdicts and malformed lines', () => {
     const text = [
       'not json',
@@ -395,6 +422,17 @@ describe('syncPrLifecycleTelemetry', () => {
   const mergeEvent = (pr: number, type: string, extra: Record<string, unknown> = {}) =>
     JSON.stringify({ repo: 'ashlrai/phantom', pr, type, at: '2026-10-28T18:00:00.000Z', ...extra });
 
+  const HEAD = 'a'.repeat(40);
+  const reviewSignal = (pr: number, extra: Record<string, unknown> = {}) =>
+    JSON.stringify({
+      v: 1, at: '2026-10-28T14:00:00.000Z',
+      repo: 'ashlrai/phantom', number: pr, headSha: HEAD,
+      state: 'triggered', findingsCount: 3, findingsSampled: 3,
+      key: `ashlrai/phantom#${pr}@${HEAD}`,
+      engine: 'devin', model: 'swe-2', family: 'cognition', seatId: 'seat-1',
+      ...extra,
+    });
+
   it('stamps ciPassedFirstTry on pr.merged rows from merge-events evidence', async () => {
     const jobs = [
       claim('RQ-A'), merged('RQ-A'),
@@ -473,5 +511,44 @@ describe('syncPrLifecycleTelemetry', () => {
     const rows = journalRows().filter((e) => e.kind === 'pr.merged');
     expect(rows).toHaveLength(1);
     expect(rows[0]).not.toHaveProperty('pr.risk');
+  });
+
+  it('stamps reviewFindings on pr.merged rows from review-signals evidence', async () => {
+    const jobs = [
+      claim('RQ-A'), merged('RQ-A'),
+      claim('RQ-B'), merged('RQ-B', 'https://github.com/ashlrai/phantom/pull/43'),
+      claim('RQ-C'), merged('RQ-C', 'https://github.com/ashlrai/phantom/pull/44'),
+      claim('RQ-D'), merged('RQ-D', 'https://github.com/ashlrai/phantom/pull/45'),
+    ].join('\n');
+    const reviewSignals = [
+      // PR 42: a newer dated observation wins over the earlier one.
+      reviewSignal(42, { findingsCount: 5, findingsSampled: 5 }),
+      reviewSignal(42, { at: '2026-10-28T15:00:00.000Z', findingsCount: 2, findingsSampled: 2 }),
+      // PR 43: a recorded zero — the gate ran and found nothing.
+      reviewSignal(43, { findingsCount: 0, findingsSampled: 0 }),
+      // PR 44: the fetch failed — a null count is unknown, never zero.
+      reviewSignal(44, { findingsCount: null, findingsSampled: 0 }),
+      // PR 45: a refused observation carries no findings by contract.
+      reviewSignal(45, { state: 'refused', reason: 'quota-exhausted', findingsCount: null, findingsSampled: 0 }),
+    ].join('\n');
+    const result = await syncPrLifecycleTelemetry({ jobsText: jobs, reviewSignalsText: reviewSignals, now: NOW });
+    expect(result.recorded).toBe(4);
+    const rows = journalRows().filter((e) => e.kind === 'pr.merged');
+    expect(rows).toHaveLength(4);
+    expect(rows[0]).toMatchObject({ pr: { number: 42, reviewFindings: 2 } });
+    expect(rows[1]).toMatchObject({ pr: { number: 43, reviewFindings: 0 } });
+    expect(rows[2]).not.toHaveProperty('pr.reviewFindings');
+    expect(rows[3]).not.toHaveProperty('pr.reviewFindings');
+  });
+
+  it('withholds reviewFindings when the review-signals journal is absent while lifecycle rows still emit', async () => {
+    const jobs = [claim('RQ-A'), merged('RQ-A')].join('\n');
+    // No reviewSignalsText and no <ashlr>/devin/review-signals.jsonl under
+    // the relocated home — the field stays unknown, never guessed.
+    const result = await syncPrLifecycleTelemetry({ jobsText: jobs, now: NOW });
+    expect(result.recorded).toBe(1);
+    const rows = journalRows().filter((e) => e.kind === 'pr.merged');
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).not.toHaveProperty('pr.reviewFindings');
   });
 });

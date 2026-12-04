@@ -165,6 +165,24 @@ describe('foldTelemetryQualityEvents', () => {
     expect(devin.qualitySum).toBeCloseTo(0.51, 2);
   });
 
+  it('totals recorded reviewFindings without letting them move the quality score', () => {
+    const events = parse([
+      merged('devin', 1, 5, { ...LOW_QUALITY_PR, reviewFindings: 4 }),
+      merged('devin', 2, 4, { ...LOW_QUALITY_PR, reviewFindings: 0 }),
+      merged('devin', 3, 3, LOW_QUALITY_PR),
+      merged('claude', 4, 2, { ciPassedFirstTry: true, reviewFindings: 9 }),
+    ]);
+    const fold = foldTelemetryQualityEvents(events, { nowMs: NOW_MS });
+    const devin = fold.cells.find((c) => c.agent === 'devin')!;
+    expect(devin.reviewFindings).toBe(4);
+    // reviewFindings is recorded review evidence, not a quality() input —
+    // the same merges without it score identically (0.30 each).
+    expect(devin.qualitySum).toBeCloseTo(0.9, 5);
+    const claude = fold.cells.find((c) => c.agent === 'claude')!;
+    expect(claude.reviewFindings).toBe(9);
+    expect(claude.qualitySum).toBeCloseTo(0.85, 5);
+  });
+
   it('does not count merges without deployedToProduction or same-id replays', () => {
     const events = parse([
       merged('devin', 1, 5, { ...LOW_QUALITY_PR, deployedToProduction: false }),
@@ -230,6 +248,17 @@ describe('telemetryQualityBacklogItems', () => {
     // Empty journal.
     writeJournal('');
     expect(await telemetryQualityBacklogItems({ repo: REPO, now: NOW })).toEqual([]);
+  });
+
+  it('quotes recorded review findings in the adverse detail', async () => {
+    writeJournal([
+      merged('devin', 1, 5, { ciPassedFirstTry: false, followUpFixes: 3, reviewFindings: 6 }),
+      merged('devin', 2, 4, { ciPassedFirstTry: false, followUpFixes: 3, reviewFindings: 2 }),
+      merged('devin', 3, 3, { ciPassedFirstTry: false, followUpFixes: 3 }),
+    ]);
+    const items = await telemetryQualityBacklogItems({ repo: REPO, now: NOW });
+    expect(items).toHaveLength(1);
+    expect(items[0]!.prompt).toContain('8 recorded review finding(s) by the Devin review gate');
   });
 
   it('yields nothing when no journal exists or the repo is not the fleet repo', async () => {

@@ -226,6 +226,8 @@ export interface TelemetryQualityCell {
   followUpFixes: number;
   /** Shipped merges whose PR did not pass CI on the first try. */
   ciNotFirstTry: number;
+  /** Total Devin review-gate findings recorded on the shipped merges' reviewed heads. */
+  reviewFindings: number;
   /** pr.rated ratings joined onto the shipped merges. */
   ratings: number;
   ratingSum: number;
@@ -291,7 +293,7 @@ export function foldTelemetryQualityEvents(
     const cell = byAgent.get(agent) ?? {
       agent, shipped: 0, qualitySum: 0, days: new Set<string>(),
       firstSeen: iso, lastSeen: iso, reverted: 0, followUpFixes: 0,
-      ciNotFirstTry: 0, ratings: 0, ratingSum: 0,
+      ciNotFirstTry: 0, reviewFindings: 0, ratings: 0, ratingSum: 0,
     };
     cell.shipped += 1;
     cell.qualitySum += quality(e.pr, ratings.get(key) ?? [], reverted.has(key));
@@ -301,6 +303,7 @@ export function foldTelemetryQualityEvents(
     if (reverted.has(key)) cell.reverted += 1;
     cell.followUpFixes += e.pr.followUpFixes ?? 0;
     if (e.pr.ciPassedFirstTry === false) cell.ciNotFirstTry += 1;
+    cell.reviewFindings += e.pr.reviewFindings ?? 0;
     const joined = ratings.get(key) ?? [];
     cell.ratings += joined.length;
     cell.ratingSum += joined.reduce((a, b) => a + b, 0);
@@ -340,8 +343,9 @@ function agentPrompt(cell: TelemetryQualityCell, fold: TelemetryQualityFold, jou
   if (cell.reverted > 0) adverse.push(`${cell.reverted} of them later recorded a revert (quality 0)`);
   if (cell.followUpFixes > 0) adverse.push(`${cell.followUpFixes} follow-up fix(es) across the shipped PRs`);
   if (cell.ciNotFirstTry > 0) adverse.push(`${cell.ciNotFirstTry} without first-try CI green`);
+  if (cell.reviewFindings > 0) adverse.push(`${cell.reviewFindings} recorded review finding(s) by the Devin review gate`);
   if (cell.ratings > 0) adverse.push(`${cell.ratings} rating(s) averaging ${(cell.ratingSum / cell.ratings).toFixed(2)} of 5`);
-  const adverseText = adverse.length > 0 ? ` Recorded adverse detail: ${adverse.join('; ')}.` : ' No revert, follow-up-fix, CI-retry or rating detail was recorded on the shipped PRs — the low mean comes from the base score and coverage terms alone.';
+  const adverseText = adverse.length > 0 ? ` Recorded adverse detail: ${adverse.join('; ')}.` : ' No revert, follow-up-fix, CI-retry, review-finding or rating detail was recorded on the shipped PRs — the low mean comes from the base score and coverage terms alone.';
   return [
     `Phantom's agent-quality telemetry keeps recording '${clip(cell.agent, 80)}' shipping production-deployed PRs whose measured quality stays below the fleet's own bar — the self-improvement signal this backlog exists for.`,
     '',
