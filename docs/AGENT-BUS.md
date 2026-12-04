@@ -622,7 +622,17 @@ unregistered ref answers `unknown-agent` — under the identical
 `listBusChannels` validation, so an MCP-connected agent learns which
 rooms exist and who may post in them without shelling out to `phm`; it
 accepts no caller root or path and never posts, joins, leaves or renames
-a channel. `phm agents bus channel read <name> [--topic <t>]
+a channel. `ashlr_agent_bus_channels` (the native `phm mcp` gateway
+tool) serves the identical roster and argument rule on the gateway's own
+surface — both run the one shared adapter in
+`src/core/agents/bus-channels-mcp.ts`, which the
+`src/mcp/fleet-agent-channels.ts` shim re-exports for the isolated
+fleet server — so a native-MCP agent reads the same channels, sees the
+same `source` provenance, resolved-handle and `unknown-agent`/
+`unavailable` verdicts and never reaches for the isolated fleet server
+or shelling out to `phm`; it likewise accepts no caller root or path and
+never posts, joins, leaves or renames a channel.
+`phm agents bus channel read <name> [--topic <t>]
 [--from <agent>] [--exclude-from <agent>] [--with <agent>] [--thread <t>]
 [--priority P0..P3]
 [--job <id>]
