@@ -137,6 +137,14 @@ export interface NodeView {
   lanes: string[];
   /** Aggregate counts across owner scopes, including assignments waiting to be pulled. */
   routerSlots?: { running: number; reserved: number; hostRunning: number; hostReserved: number };
+  /** Routable jobs in the viewed owner scopes this node could claim — the
+   * same eligibility `phm node beat`'s `open` and contributor status's
+   * `localNodes[].openJobs` count: no cap, auth or decline fence, whether the
+   * router already sent the job elsewhere or it still waits on a free slot.
+   * Present only when nonzero, the same only-when-it-says-something rule
+   * those fields follow; eligibility, not liveness — an expired node's count
+   * says work waits for its rejoin. */
+  openJobs?: number;
 }
 
 export interface Pulled {
@@ -473,6 +481,25 @@ export class DriveNodes implements QueueV1 {
         increment(reservedByNode, route.nodeId);
         increment(reservedByHost, hosts.get(route.nodeId) ?? route.nodeId);
       }
+      // openJobs is the status-side counterpart of beat's `open` and
+      // contributor status's localNodes count: routable jobs inside this
+      // view's owner scopes that the node could claim — no cap, auth or
+      // decline fence — whether the router already sent them elsewhere or
+      // they still wait on a free slot. The count stays inside the requested
+      // scopes, so a node serving several owners never reports work this
+      // view filtered out; eligibility, not liveness, decides it — an
+      // expired node's count says work waits for its rejoin.
+      const scopedJobs = state.jobs.filter(j => j.owner !== undefined && scope.has(j.owner));
+      const openJobsByNode = new Map<string, number>();
+      for (const n of state.nodes) {
+        if (!n.owners?.some(o => scope.has(o))) continue;
+        const owners = n.owners ?? [];
+        let open = 0;
+        for (const j of scopedJobs) {
+          if (owners.includes(j.owner!) && routable(j, now) && jobBlockers(n, j).length === 0) open++;
+        }
+        if (open > 0) openJobsByNode.set(n.nodeId, open);
+      }
       return {
         owners: [...scope], asOf: now,
         nodes: state.nodes.filter(n => n.owners?.some(o => scope.has(o)))
@@ -488,10 +515,11 @@ export class DriveNodes implements QueueV1 {
               ...(n.capacity ? { capacity: n.capacity } : {}),
               ...(n.slots === undefined ? {} : { slots: n.slots }),
               routerSlots: { running: countByNode.get(n.nodeId) ?? 0, reserved: reservedByNode.get(n.nodeId) ?? 0,
-                hostRunning: countByHost.get(host) ?? 0, hostReserved: reservedByHost.get(host) ?? 0 } };
+                hostRunning: countByHost.get(host) ?? 0, hostReserved: reservedByHost.get(host) ?? 0 },
+              ...(openJobsByNode.has(n.nodeId) ? { openJobs: openJobsByNode.get(n.nodeId)! } : {}) };
           })
           .sort((a, b) => (a.nodeId < b.nodeId ? -1 : 1)),
-        jobs: state.jobs.filter(j => j.owner && scope.has(j.owner)).map(j => ({ ...this.jobView(j),
+        jobs: scopedJobs.map(j => ({ ...this.jobView(j),
           // enqueuedAt rides the status view only: pull's job payload feeds the
           // runner's closed request protocol, which a claimed job has no wait
           // age for anyway.

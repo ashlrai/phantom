@@ -3197,7 +3197,12 @@ even while the session lease is valid, and treats an absent field as `live`.
 `NodeView.routerSlots` counts running claims and assigned routes across owner
 scopes, including a shared host. The bridge subtracts those counts once.
 Older views that omit them use scoped claims and routes, or capability-based
-reservation estimates when routes are absent.
+reservation estimates when routes are absent. A status `NodeView` also carries
+`openJobs` when nonzero: the routable jobs inside the viewed owner scopes the
+node could claim — the same eligibility `phm node beat`'s `open` and
+contributor status's `localNodes[].openJobs` count (no cap, auth or decline
+fence), restricted to the requested scopes so a multi-owner node never reports
+work the view filtered out.
 Bridge manifests bind `owner` and
 optional `routerScope`; reconciliation holds owner mismatches as
 `hold-owner-mismatch` and missing or changed scopes as `hold-router-mismatch`,

@@ -298,7 +298,13 @@ session-live node whose heartbeat aged past the router's freshness window as
 `live (heartbeat stale)` — claim renewals keep the session live without
 beating, so the router offers it no new work — and name the
 `phm node beat --node <id> --session <n> --watch` that restores routing (the
-same `heartbeatStale` verdict an empty `pull` prints), show each live node's
+same `heartbeatStale` verdict an empty `pull` prints), mark the node line
+`open=<n>` only while routable jobs in the viewed scopes could claim it — the
+same eligibility count `beat`'s `open` reply and contributor status's
+`localNodes[].openJobs` carry (no cap, auth or decline fence; `--json` names it
+`openJobs` per node, and the count stays inside the requested scopes so a
+multi-owner node never reports work the view filtered out) — show each live
+node's
 session as `session=<n>` — the number `beat`, `pull`, `renew`, `release`,
 `complete` and `leave` accept, present only while the session lives so an
 expired record never hands out a dead one, and carried per node in `--json` —
