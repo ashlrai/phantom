@@ -1764,6 +1764,28 @@ never ran), and the skipped candidates are named under `inFlight` as
 reading as a silent shrink of `found`. READY lines are work orders, so —
 unlike `--contributor`, which lists claimed items with their marks for a
 person to judge — the lane path drops them before `planSupply`.
+The same per-issue timeline read `--contributor` runs for its `mergedRefs`
+marks also vets the lane suggestions — here covering every open issue
+candidate, because the ranking needs the verdict before the page bound. An
+issue a merged pull request referenced without a closing keyword — a `#N`
+mention, a `part of` note, a PR merged before the `Fixes` convention —
+stays open and unclaimed, so the open-PR scan cannot see possibly-landed
+work; the timeline still records the reference. A candidate carrying
+merged references is weaker supply than a verified-clean one — the work
+may already be partly or fully on master — so it ranks behind every clean
+candidate instead of dropping: when clean supply runs short the landed
+candidate still emits, last, and its READY line appends a verify-first
+note naming up to three of the merged PRs to check against.
+`sources.timelines` reports that read (`ok` with the issue timelines read,
+`unknown` when none could be read — in which case `mergedRefs` stays empty
+rather than guessing nothing merged), the report's `mergedRefs` names every
+checked candidate found with merged references as `{issue, prs}` pairs —
+`truncated: true` when the walk hit its page bound, the found set a lower
+bound on what referenced the issue — and `mergedRefsUnknown` names the
+checked issues whose timeline did not complete, so an absent `mergedRefs`
+entry is an unrun check, never a verified-clean one. Text mode names the
+landed set once when the check finds merged references and the incomplete
+checks once, beside the in-flight skip notice.
 Lines suggested from open issues carry `data_class=public` in their attrs:
 the issue text is public tracker data, so the suggestion arrives classified
 for the public contributor path, which fails closed on unclassified work.
@@ -1775,13 +1797,17 @@ it ever reached the queue. The same clause carries the issue's own
 `Reference "Fixes #N" in the PR body` instruction — the convention the
 improve loop's issue prompts already use — so a merged pull request closes
 the issue on merge instead of leaving completed work listed as open supply.
-The suggestion order is ranked before the bound, the same promotion
-`--contributor` applies: a candidate whose issue carries the maintainer's
+The suggestion order is ranked before the bound: landed candidates —
+issue work the timeline check found a merged pull request referencing —
+trail every verified-clean candidate regardless of marks, and within each
+of those two tiers a candidate whose issue carries the maintainer's
 `good first issue` label — the small, well-scoped starter mark — is
-suggested ahead of every other candidate, which keep scan order behind it,
-so bounded starter work is not crowded off the page by tracker rank; text
-mode names the ranking once when an emitted line carries the mark, and the
-JSON report counts those lines under `promoted` (zero when every marked
+suggested ahead of the tier's other candidates, which keep scan order
+behind it, so bounded starter work is not crowded off the page by tracker
+rank and possibly-landed work never leads it; text mode names the landed
+ranking once when the check finds merged references and the starter
+ranking once when an emitted line carries the mark, and the JSON report
+counts the starter lines under `promoted` (zero when every marked
 candidate was already queued or deduped away). Checkout-local suggestions
 (ROADMAP items, TODO comments) stay unclassified
 and keep their `file:line` source as the path evidence: their privacy

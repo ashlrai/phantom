@@ -184,8 +184,11 @@ describe('fleet supply work', () => {
     readTodos: async () => [],
     // --lane pays the same open-PR scan --contributor does: the real reader
     // hits GitHub, so every lane deps object stubs it like the contributor
-    // ones do — a clean scan claims nothing.
+    // ones do — a clean scan claims nothing. The per-issue timeline reads
+    // behind the landed-work check are stubbed the same way: a clean read
+    // finds no merged references, so nothing demotes.
     readPrRefs: async () => ({ scanned: 0, refs: new Map<number, readonly number[]>() }),
+    readMergedRefs: async () => ({ refs: [], truncated: false }),
   });
   const queuedTitle = '- READY RQ-OLD (P1, pool=codex-personal, tier=work, repo=phantom): Fix the first bug. Acceptance: Add a test.\n';
   const runSupply = async (deps: Parameters<typeof cmdFleetSupplyWork>[1]) => {
@@ -196,6 +199,8 @@ describe('fleet supply work', () => {
       sources: Record<string, { status: string; count: number | null; fix?: string; total?: number }>;
       lines: string[]; emitted: number; gap: number; promoted: number;
       inFlight: { issue: number; prs: number[] }[];
+      mergedRefs: { issue: number; prs: number[]; truncated?: boolean }[];
+      mergedRefsUnknown: number[];
     } };
   };
 
@@ -582,6 +587,219 @@ describe('fleet supply work', () => {
       // read inside a checkout names the file remedy, matching its JSON fix.
       expect(text).toContain('A source that reports unknown could not be read — it is not empty:');
       expect(text).toContain('roadmap: could not read ROADMAP.md inside the phantom checkout — check it is readable');
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  it('ranks possibly-landed candidates behind verified-clean supply and notes emitted landed lines', () => {
+    // The same landed-work evidence --contributor marks: a merged PR that
+    // referenced the issue without closing it means related work may already
+    // be on master. planSupply demotes those candidates behind every clean
+    // one — a landed starter never outranks clean ordinary work — and an
+    // emitted landed line carries the verify-first note naming the PRs.
+    const { lines, promoted } = planSupply([
+      { title: 'Landed starter work', source: 'GitHub issue #1', labels: ['good first issue'], landedRefs: [9001] },
+      { title: 'Clean ordinary work', source: 'GitHub issue #2' },
+      { title: 'Clean starter work', source: 'GitHub issue #3', labels: ['good first issue'] },
+      { title: 'Landed ordinary work', source: 'GitHub issue #4', landedRefs: [9002, 9003] },
+    ], '', 'codex-personal', 5);
+    expect(lines).toHaveLength(4);
+    // Clean tier keeps starter-first order, then the landed tier does too.
+    expect(lines[0]).toContain('Clean starter work');
+    expect(lines[1]).toContain('Clean ordinary work');
+    expect(lines[2]).toContain('Landed starter work');
+    expect(lines[3]).toContain('Landed ordinary work');
+    // Both emitted starter lines count as promoted — the mark still reached
+    // the page inside its tier.
+    expect(promoted).toBe(2);
+    // Only landed lines carry the note, naming the merged PRs to verify.
+    expect(lines[0]).not.toContain('merged pull request');
+    expect(lines[1]).not.toContain('merged pull request');
+    expect(lines[2]).toContain('merged pull request #9001 referenced this issue');
+    expect(lines[2]).toContain('verify the remaining scope before implementing');
+    expect(lines[3]).toContain('merged pull requests #9002, #9003 referenced this issue');
+    // The bound applies after the landed demotion: clean supply fills the
+    // page first, so a landed candidate beyond it never emits.
+    const bounded = planSupply([
+      { title: 'Landed work', source: 'GitHub issue #5', landedRefs: [9004] },
+      { title: 'First clean', source: 'GitHub issue #6' },
+      { title: 'Second clean', source: 'GitHub issue #7' },
+    ], '', 'codex-personal', 2);
+    expect(bounded.lines).toHaveLength(2);
+    expect(bounded.lines.some(l => l.includes('Landed work'))).toBe(false);
+    // An empty or invalid refs list is no landed verdict: the candidate
+    // stays clean and unmarked, the same unknown-stays-unknown rule.
+    const clean = planSupply([
+      { title: 'Empty refs', source: 'GitHub issue #8', landedRefs: [] },
+      { title: 'Bad refs', source: 'GitHub issue #9', landedRefs: [0, -4] },
+    ], '', 'codex-personal', 5);
+    expect(clean.lines[0]).toContain('Empty refs');
+    expect(clean.lines[1]).toContain('Bad refs');
+    expect(clean.lines.join('\n')).not.toContain('merged pull request');
+  });
+
+  it('demotes issue candidates a merged pull request referenced and names them in mergedRefs', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+    try {
+      mkdirSync(join(root, 'queue'), { recursive: true });
+      writeFileSync(join(root, 'queue', 'router-queue.md'), '');
+      const issueCandidate = (n: number, title: string, labels?: string[]) => ({
+        title, source: `GitHub issue #${n}`, dataClass: 'public' as const, labels,
+        guidance: `Reference "Fixes #${n}" in the PR body so the issue closes on merge. See docs/CONTRIBUTE-WITH-AN-AGENT.md for the contribution flow.`,
+      });
+      const seen: number[] = [];
+      const { code, report } = await runSupply({
+        ...supplyDeps(root),
+        readIssues: async () => [
+          issueCandidate(8582, 'Landed starter work', ['good first issue']),
+          issueCandidate(8583, 'Clean ordinary work'),
+          issueCandidate(8584, 'Clean starter work', ['good first issue']),
+        ],
+        readMergedRefs: async (issue: number) => {
+          seen.push(issue);
+          return issue === 8582 ? { refs: [8634], truncated: false } : { refs: [], truncated: false };
+        },
+      });
+      expect(code).toBe(0);
+      // Every open issue candidate's timeline is read — ranking needs the
+      // verdict before the page bound — while checkout-local candidates
+      // have no issue number to check.
+      expect(seen.sort()).toEqual([8582, 8583, 8584]);
+      expect(report.sources.timelines).toEqual({ status: 'ok', count: 3 });
+      expect(report.mergedRefs).toEqual([{ issue: 8582, prs: [8634] }]);
+      expect(report.mergedRefsUnknown).toEqual([]);
+      // The landed starter demotes behind both clean candidates despite its
+      // mark: clean starter, clean ordinary, then the landed line last with
+      // its verify-first note — suggested, never dropped.
+      const titles = ['Clean starter work', 'Clean ordinary work', 'Landed starter work'];
+      const landedAt = report.lines.findIndex(l => l.includes('Landed starter work'));
+      expect(landedAt).toBeGreaterThanOrEqual(0);
+      expect(report.lines[landedAt]).toContain('merged pull request #8634 referenced this issue');
+      for (const title of titles.slice(0, 2)) {
+        expect(report.lines.findIndex(l => l.includes(title))).toBeLessThan(landedAt);
+      }
+      expect(report.lines.filter(l => l.includes('merged pull request'))).toHaveLength(1);
+      // Both emitted starter lines count as promoted, landed tier included.
+      expect(report.promoted).toBe(2);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  it('reports the timeline source unknown and demotes nothing when every merged-refs read fails', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+    try {
+      mkdirSync(join(root, 'queue'), { recursive: true });
+      writeFileSync(join(root, 'queue', 'router-queue.md'), '');
+      const { code, report } = await runSupply({
+        ...supplyDeps(root),
+        readIssues: async () => [{
+          title: 'Maybe landed issue work', source: 'GitHub issue #8585', dataClass: 'public' as const,
+          guidance: 'Reference "Fixes #8585" in the PR body so the issue closes on merge. See docs/CONTRIBUTE-WITH-AN-AGENT.md for the contribution flow.',
+        }],
+        readMergedRefs: async () => null,
+        ghPresence: () => 'ok',
+      });
+      expect(code).toBe(0);
+      // An unverifiable landed-work check degrades like the PR scan: the
+      // source reports unknown with the remediation — never a guessed
+      // "nothing merged" — no candidate demotes on a check that never ran,
+      // and the issue is named so an absent mergedRefs entry is never
+      // mistaken for verified-clean.
+      expect(report.sources.timelines).toMatchObject({ status: 'unknown', count: null });
+      expect(report.sources.timelines.fix).toContain('gh auth login');
+      expect(report.mergedRefs).toEqual([]);
+      expect(report.mergedRefsUnknown).toEqual([8585]);
+      expect(report.lines.some(l => l.includes('Maybe landed issue work'))).toBe(true);
+      expect(report.lines.join('\n')).not.toContain('merged pull request');
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  it('demotes on a page-bound-truncated timeline and names the issue unknown', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+    try {
+      mkdirSync(join(root, 'queue'), { recursive: true });
+      writeFileSync(join(root, 'queue', 'router-queue.md'), '');
+      const issueCandidate = (n: number, title: string) => ({
+        title, source: `GitHub issue #${n}`, dataClass: 'public' as const,
+        guidance: `Reference "Fixes #${n}" in the PR body so the issue closes on merge. See docs/CONTRIBUTE-WITH-AN-AGENT.md for the contribution flow.`,
+      });
+      const { code, report } = await runSupply({
+        ...supplyDeps(root),
+        readIssues: async () => [
+          issueCandidate(8585, 'Truncated landed work'),
+          issueCandidate(8586, 'Clean work'),
+        ],
+        readMergedRefs: async (issue: number) => issue === 8585
+          ? { refs: [12099], truncated: true }
+          : { refs: [], truncated: false },
+      });
+      expect(code).toBe(0);
+      // The walk found a real merged reference inside the bound, so the
+      // candidate demotes — flagged truncated — but pages past the bound
+      // were never read, so the issue joins mergedRefsUnknown like an
+      // unreadable one: the found set is a lower bound, never the whole
+      // reference set.
+      expect(report.mergedRefs).toEqual([{ issue: 8585, prs: [12099], truncated: true }]);
+      expect(report.mergedRefsUnknown).toEqual([8585]);
+      expect(report.sources.timelines).toEqual({ status: 'ok', count: 2 });
+      const landedAt = report.lines.findIndex(l => l.includes('Truncated landed work'));
+      const cleanAt = report.lines.findIndex(l => l.includes('Clean work'));
+      expect(landedAt).toBeGreaterThan(cleanAt);
+      expect(report.lines[landedAt]).toContain('merged pull request #12099 referenced this issue');
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  it('reads no timelines and reports the source ok-empty when no issue candidates exist', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+    try {
+      mkdirSync(join(root, 'queue'), { recursive: true });
+      writeFileSync(join(root, 'queue', 'router-queue.md'), '');
+      const readMergedRefs = vi.fn(async () => ({ refs: [] as const, truncated: false }));
+      const { code, report } = await runSupply({
+        ...supplyDeps(root),
+        readIssues: async () => [],
+        readMergedRefs,
+      });
+      expect(code).toBe(0);
+      // Checkout-local candidates have no issue number to check, so the
+      // timeline read never runs — and the source reports ok with count 0,
+      // the same positive-empty read an absent ROADMAP.md gets.
+      expect(readMergedRefs).not.toHaveBeenCalled();
+      expect(report.sources.timelines).toEqual({ status: 'ok', count: 0 });
+      expect(report.mergedRefs).toEqual([]);
+      expect(report.mergedRefsUnknown).toEqual([]);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  it('prints the landed ranking, the verify-first line note and the unknown-check notice in text mode', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+    try {
+      mkdirSync(join(root, 'queue'), { recursive: true });
+      writeFileSync(join(root, 'queue', 'router-queue.md'), '');
+      const issueCandidate = (n: number, title: string) => ({
+        title, source: `GitHub issue #${n}`, dataClass: 'public' as const,
+        guidance: `Reference "Fixes #${n}" in the PR body so the issue closes on merge. See docs/CONTRIBUTE-WITH-AN-AGENT.md for the contribution flow.`,
+      });
+      const out: string[] = [];
+      vi.spyOn(console, 'log').mockImplementation((s: string) => { out.push(s); });
+      expect(await cmdFleetSupplyWork(['--lane', 'codex-personal', '--n', '5'], {
+        ...supplyDeps(root),
+        readIssues: async () => [issueCandidate(8582, 'Landed work'), issueCandidate(8585, 'Unchecked work')],
+        readMergedRefs: async (issue: number) => issue === 8582
+          ? { refs: [8634], truncated: false }
+          : null,
+        ghPresence: () => 'ok',
+      })).toBe(0);
+      const text = out.join('\n');
+      // The landed candidate's own line carries the verify-first note
+      // naming the merged PR — the instruction reaches the worker in-band.
+      expect(text).toContain('merged pull request #8634 referenced this issue');
+      expect(text).toContain('verify the remaining scope before implementing');
+      // The ranking is named once, like the in-flight skip notice.
+      expect(text).toContain('Possibly-landed work ranks last');
+      expect(text).toContain('issue #8582 (PR 8634)');
+      // And the issue whose timeline check failed is named once — an
+      // absent mark there is an unrun check, not verified-clean.
+      expect(text.match(/merged-reference check did not complete/g)).toHaveLength(1);
+      expect(text).toContain('neither confirmed nor ruled out');
     } finally { rmSync(root, { recursive: true, force: true }); }
   });
 

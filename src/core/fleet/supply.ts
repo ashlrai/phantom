@@ -97,6 +97,22 @@ export interface SupplyCandidate {
    * READY queue lines planSupply emits never read it.
    */
   reactionCount?: number;
+  /**
+   * The merged pull requests that referenced this issue without closing it —
+   * the landed-work evidence --contributor surfaces as `mergedRefs` marks.
+   * Only the --lane command sets it, from the same per-issue timeline read:
+   * a merged PR that mentioned the issue leaves it open and unclaimed, so
+   * the open-PR scan cannot see the possible landed work but the timeline
+   * records the reference. planSupply reads it two ways: candidates carrying
+   * refs rank behind verified-clean supply (a merged-PR mention is weaker
+   * than an open closing claim, so nothing is dropped — when clean supply
+   * runs short the line still suggests), and an emitted landed line appends
+   * a verify-first note naming the PRs so the worker checks what remains on
+   * master before implementing. A candidate whose timeline check did not
+   * complete carries none — unknown stays unknown, never a guessed verdict.
+   * The contributor item path never sees it: its marks live on the report.
+   */
+  landedRefs?: readonly number[];
 }
 export type SupplySource = {
   status: 'ok' | 'unknown';
@@ -254,8 +270,29 @@ export function planSupply(candidates: SupplyCandidate[], queue: string, lane: s
   // behind the promoted tier. `promoted` counts the emitted lines the
   // starter tier produced, so the report can say whether the ranking
   // actually reached the page rather than guessing from the pool.
+  //
+  // Landed-work evidence ranks behind it: a candidate whose issue a merged
+  // pull request already referenced (landedRefs, set by the command's
+  // per-issue timeline check) may be partly or fully on master, so it
+  // trails every verified-clean candidate — the starter mark says the work
+  // is small and well-scoped, never that it is still undone. Nothing is
+  // dropped: a merged-PR mention is weaker than an open closing claim, so
+  // when clean supply runs short the landed candidate still emits, last,
+  // carrying the verify-first note the worker needs. The two partitions
+  // compose — clean supply keeps starter-first order, then landed supply
+  // keeps it again — so a landed starter never outranks clean ordinary
+  // work. A candidate whose timeline check did not complete carries no
+  // landedRefs and stays in the clean tier: unknown is never demoted on a
+  // check that never finished.
   const isStarter = (candidate: SupplyCandidate) => hasGoodFirstIssueLabel(candidate.labels);
-  const ranked = [...candidates.filter(isStarter), ...candidates.filter(candidate => !isStarter(candidate))];
+  const landedPrs = (candidate: SupplyCandidate): number[] => {
+    const refs = candidate.landedRefs;
+    if (refs === undefined) return [];
+    return [...new Set(refs.filter(pr => Number.isInteger(pr) && pr > 0))].sort((a, b) => a - b);
+  };
+  const isLanded = (candidate: SupplyCandidate) => landedPrs(candidate).length > 0;
+  const tiered = (list: SupplyCandidate[]) => [...list.filter(isStarter), ...list.filter(candidate => !isStarter(candidate))];
+  const ranked = [...tiered(candidates.filter(candidate => !isLanded(candidate))), ...tiered(candidates.filter(isLanded))];
   let promoted = 0;
   for (const candidate of ranked) {
     const title = clean(candidate.title).replace(/\s*Acceptance\s*:/ig, ' -');
@@ -265,7 +302,14 @@ export function planSupply(candidates: SupplyCandidate[], queue: string, lane: s
     seen.add(hash);
     const dataClass = candidate.dataClass === 'public' ? ', data_class=public' : '';
     const guidance = candidate.guidance ? ` ${clean(candidate.guidance)}` : '';
-    lines.push(`- READY RQ-SUPPLY-${hash} (P1, ${laneAttrs}, tier=work, repo=phantom${dataClass}, size<=200): ${title} Acceptance: Complete the work described in ${clean(candidate.source)} and add or update relevant tests.${guidance}`);
+    // An emitted landed line carries its evidence in-band: the merged PRs
+    // that referenced the issue, capped like the contributor mark's link
+    // list, and the verify-first instruction — related work may already be
+    // on master, so the worker checks what remains before implementing.
+    const landed = landedPrs(candidate);
+    const landedNote = landed.length === 0 ? ''
+      : ` Note: merged pull request${landed.length === 1 ? '' : 's'} ${landed.slice(0, 3).map(pr => `#${pr}`).join(', ')}${landed.length > 3 ? ` +${landed.length - 3} more` : ''} referenced this issue — related work may already be on master; verify the remaining scope before implementing.`;
+    lines.push(`- READY RQ-SUPPLY-${hash} (P1, ${laneAttrs}, tier=work, repo=phantom${dataClass}, size<=200): ${title} Acceptance: Complete the work described in ${clean(candidate.source)} and add or update relevant tests.${guidance}${landedNote}`);
     if (isStarter(candidate)) promoted++;
     if (lines.length === n) break;
   }
