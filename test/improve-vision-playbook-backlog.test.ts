@@ -12,6 +12,7 @@ import {
 } from '../src/core/improve/vision-playbook-backlog.js';
 import { discoverBacklog } from '../src/core/improve/discover.js';
 import { appendUserBacklogItems, readUserBacklogItems, validBacklogItem } from '../src/core/cloud/backlog.js';
+import type { JudgeTrace, JudgeTracesReadResult } from '../src/core/fleet/judge-trace.js';
 
 let seq = 0;
 const entry = (over: Partial<VisionPlaybookRow> = {}): VisionPlaybookRow => ({
@@ -52,15 +53,15 @@ describe('parseVisionPlaybookLine', () => {
 });
 
 describe('foldVisionPlaybookCells', () => {
-  const base = { skipped: 0, truncated: false, fileBytes: 1024, acePlaybook: true };
+  const base = { skipped: 0, truncated: false, fileBytes: 1024, acePlaybook: true, judgePatterns: 1 };
 
-  it('emits judge-starved only when the flag is on, the read is whole, and no active judge row exists', () => {
+  it('emits judge-starved only when the flag is on, the read is whole, no active judge row exists, and recurring patterns are on record', () => {
     const cells = foldVisionPlaybookCells({
       ...base,
       rows: [entry({ section: 'strategy' }), entry({ section: 'strategy' })],
     });
     expect(cells.map((c) => c.key)).toEqual(['judge-starved']);
-    expect(cells[0]).toMatchObject({ judgeActive: 0, strategyActive: 2, lowerBound: false });
+    expect(cells[0]).toMatchObject({ judgeActive: 0, strategyActive: 2, lowerBound: false, judgePatterns: 1 });
 
     // An active judge row ends the starvation — even one retired judge row still starves.
     expect(foldVisionPlaybookCells({
@@ -83,6 +84,17 @@ describe('foldVisionPlaybookCells', () => {
       ...base, acePlaybook: false,
       rows: [entry({ section: 'strategy' })],
     }).map((c) => c.key)).toEqual(['unread-store']);
+
+    // An empty judge section is the expected state while no pattern
+    // recurs: zero proven patterns, an unproven (null) count, and an
+    // omitted count all stay quiet — the cell is producer health, not
+    // a missing feature.
+    for (const judgePatterns of [0, null, undefined] as const) {
+      expect(foldVisionPlaybookCells({
+        ...base, judgePatterns,
+        rows: [entry({ section: 'strategy' })],
+      })).toEqual([]);
+    }
   });
 
   it('emits unread-store whenever the flag is off and any valid row exists, truncated or not', () => {
@@ -168,6 +180,7 @@ describe('visionPlaybookBacklogItems', () => {
 
   const playbookPath = (): string => join(home, '.ashlr', 'vision', 'playbook.jsonl');
   const configPath = (): string => join(home, '.ashlr', 'config.json');
+  const judgeTracesDir = (): string => join(home, '.ashlr', 'judge-traces');
 
   const enableAce = async (): Promise<void> => {
     await mkdir(join(home, '.ashlr'), { recursive: true });
@@ -180,7 +193,49 @@ describe('visionPlaybookBacklogItems', () => {
     await writeFile(playbookPath(), `${lines.join('\n')}\n`);
   };
 
-  it('emits judge-starved for a flag-on store with no active judge rows', async () => {
+  const DAY_MS = 24 * 60 * 60 * 1000;
+  /** Three qualified adverse 'ship' outcomes for one engine across three UTC days — crosses the producer's bars. */
+  const adverseTraces = (): JudgeTrace[] => [1, 2, 3].map((daysAgo) => {
+    const at = new Date(Date.now() - daysAgo * DAY_MS).toISOString();
+    return {
+      proposalId: `prop-${daysAgo}`,
+      judgeEngine: 'engine-a',
+      verdict: 'ship',
+      scores: { value: 4, correctness: 4, scope: 4, alignment: 4 },
+      fullReasoning: '',
+      promptContext: '',
+      ts: at,
+      outcome: 'rejected',
+      outcomeBasis: 'proposal-rejection-v1',
+      outcomeAt: at,
+    };
+  });
+
+  const healthyRead = (traces: JudgeTrace[] = adverseTraces()): JudgeTracesReadResult => ({
+    sourceState: 'healthy',
+    sourcePresent: true,
+    complete: true,
+    stopReasons: [],
+    filesRead: 1,
+    bytesRead: 256,
+    rowsScanned: traces.length,
+    invalidRows: 0,
+    unreadableFiles: 0,
+    traces,
+  });
+  const readTraces = (): JudgeTracesReadResult => healthyRead();
+
+  /** Persist the same adverse traces as real day-partitioned ledger files for the discovery path's un-injected read. */
+  const writeJudgeTraces = async (): Promise<void> => {
+    await mkdir(judgeTracesDir(), { recursive: true });
+    for (const trace of adverseTraces()) {
+      const file = join(judgeTracesDir(), `${trace.ts.slice(0, 10)}.jsonl`);
+      const { appendFile } = await import('node:fs/promises');
+      await appendFile(file, `${JSON.stringify(trace)}\n`);
+    }
+  };
+
+  it('emits judge-starved for a flag-on store with no active judge rows while recurring adverse patterns are on record', async () => {
     await enableAce();
     await writePlaybook([
       entry({ section: 'strategy', text: 'Mason vetoed the Leader merge proposal' }),
@@ -188,7 +243,7 @@ describe('visionPlaybookBacklogItems', () => {
       'not json at all',
       JSON.stringify({ id: 'partial' }),
     ]);
-    const items = await visionPlaybookBacklogItems({ repo: 'ashlrai/phantom' });
+    const items = await visionPlaybookBacklogItems({ repo: 'ashlrai/phantom', readTraces });
     expect(items).toHaveLength(1);
     const item = items[0]!;
     expect(item.id).toMatch(/^vision-playbook-[0-9a-f]{16}$/);
@@ -202,9 +257,27 @@ describe('visionPlaybookBacklogItems', () => {
     expect(item.prompt).toContain('addDelta');
     expect(item.prompt).toContain('vetoPlaybook');
     expect(item.prompt).toContain('acePlaybook');
+    expect(item.prompt).toContain('1 judge engine has');
     expect(item.prompt).toContain('2 valid row(s)');
     expect(item.prompt).toContain('2 malformed line(s) skipped');
     expect(item.prompt).toContain('no-change');
+  });
+
+  it('stays quiet on an empty judge section while the trace ledger records no recurring pattern', async () => {
+    await enableAce();
+    await writePlaybook([entry({ section: 'strategy' })]);
+    // Healthy read, zero adverse outcomes: nothing should have been produced.
+    expect(await visionPlaybookBacklogItems({
+      repo: 'ashlrai/phantom',
+      readTraces: () => healthyRead([]),
+    })).toEqual([]);
+    // Degraded read: the pattern count is unproven, so the cell cannot fire.
+    expect(await visionPlaybookBacklogItems({
+      repo: 'ashlrai/phantom',
+      readTraces: () => ({ ...healthyRead(), sourceState: 'degraded', complete: false }),
+    })).toEqual([]);
+    // No injected read and no ledger on disk: 'missing' is a provably empty store.
+    expect(await visionPlaybookBacklogItems({ repo: 'ashlrai/phantom' })).toEqual([]);
   });
 
   it('emits unread-store for a flag-off store holding entries, and nothing for a missing journal', async () => {
@@ -220,10 +293,11 @@ describe('visionPlaybookBacklogItems', () => {
     await rm(playbookPath(), { force: true });
     expect(await visionPlaybookBacklogItems({ repo: 'ashlrai/phantom' })).toEqual([]);
 
-    // Flag on and no journal: judge-starved still fires — the rendered
-    // channel has no producer whether or not the file exists yet.
+    // Flag on and no journal: judge-starved still fires when recurring
+    // adverse patterns are on record — the rendered channel should hold
+    // the lessons the producer distilled.
     await enableAce();
-    const starved = await visionPlaybookBacklogItems({ repo: 'ashlrai/phantom' });
+    const starved = await visionPlaybookBacklogItems({ repo: 'ashlrai/phantom', readTraces });
     expect(starved.map((i) => i.id)).toHaveLength(1);
     expect(starved[0]!.prompt).toContain('0 active judge-section');
   });
@@ -244,10 +318,10 @@ describe('visionPlaybookBacklogItems', () => {
       entry({ section: 'strategy' }),
     ];
     await writePlaybook(rows);
-    const items = await visionPlaybookBacklogItems({ repo: 'ashlrai/phantom' });
+    const items = await visionPlaybookBacklogItems({ repo: 'ashlrai/phantom', readTraces });
     expect(items).toHaveLength(2);
     const dead = items.find((i) => i.prompt.includes('mostly dead rows'))!;
-    const starved = items.find((i) => i.prompt.includes('no producer'))!;
+    const starved = items.find((i) => i.prompt.includes('stays empty'))!;
     expect(dead).toBeDefined();
     expect(starved).toBeDefined();
     expect(dead.prompt).toContain(`${VISION_PLAYBOOK_DEAD_FLOOR} retired`);
@@ -260,8 +334,8 @@ describe('visionPlaybookBacklogItems', () => {
     await enableAce();
     await writePlaybook([entry({ section: 'strategy' })]);
     // Another repository inherits nothing — the playbook carries no repo coordinate.
-    expect(await visionPlaybookBacklogItems({ repo: 'ashlrai/other' })).toEqual([]);
-    expect(await visionPlaybookBacklogItems({ repo: 'AshlrAI/Phantom' })).toHaveLength(1);
+    expect(await visionPlaybookBacklogItems({ repo: 'ashlrai/other', readTraces })).toEqual([]);
+    expect(await visionPlaybookBacklogItems({ repo: 'AshlrAI/Phantom', readTraces })).toHaveLength(1);
 
     // Flag off, same file: the starvation verdict clears and the honest
     // write-only verdict takes its place — the cells track recorded state.
@@ -277,7 +351,7 @@ describe('visionPlaybookBacklogItems', () => {
       entry({ section: 'strategy' }),
       entry({ section: 'judge', retired: true }),
     ]);
-    const opts = { repo: 'ashlrai/phantom' };
+    const opts = { repo: 'ashlrai/phantom', readTraces };
     const first = await visionPlaybookBacklogItems(opts);
     const second = await visionPlaybookBacklogItems(opts);
     expect(first.map((i) => i.id)).toEqual(second.map((i) => i.id));
@@ -288,6 +362,10 @@ describe('visionPlaybookBacklogItems', () => {
   it('appends the vision-playbook items through discovery and dedupes on refresh', async () => {
     await enableAce();
     await writePlaybook([entry({ section: 'strategy', text: 'Mason vetoed the Leader merge proposal' })]);
+    // The discovery path reads the real judge-trace ledger — persist the
+    // adverse outcomes as day-partitioned files so judge-starved proves
+    // its pattern count end to end.
+    await writeJudgeTraces();
     const greenGh = async (args: string[]) => {
       const p = args[4] ?? '';
       if (p === 'repos/ashlrai/phantom') return { ok: true, stdout: 'HTTP/2.0 200 OK\n\n{"default_branch":"master"}', stderr: '' };
