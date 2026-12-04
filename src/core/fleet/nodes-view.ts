@@ -17,7 +17,7 @@ import { ashlrHome } from '../cloud/store.js';
 import { sampleHostStats } from '../drive/nodes/capacity.js';
 import { joinHintCommand } from '../drive/nodes/commands.js';
 import { readPoolConfig } from '../drive/nodes/pool-host.js';
-import { NODE_OFFLINE_MS, nodeCanAcceptWork } from '../drive/nodes/router.js';
+import { jobBlockers, nodeCanAcceptWork, NODE_OFFLINE_MS, routable } from '../drive/nodes/router.js';
 import { isHostStats, isNodeCapacity, parseState, type HostStats, type NodeAuth, type NodeRecord, type NodesState } from '../drive/nodes/state.js';
 import { isVersionCap } from '../drive/nodes/phm-version.js';
 import { isLocalModelCap } from '../local-runtime/omlx/models.js';
@@ -67,6 +67,16 @@ export interface NodeRow {
   auth: NodeAuth;
   /** IDs of jobs that computer holds a running claim on. */
   jobsRunning: string[] | Unknown;
+  /** Routable jobs waiting in the owner scopes this computer's live node
+   * sessions cover that at least one live session has no cap, auth or
+   * decline fence on — the same eligibility `phm node status`'s openJobs and
+   * an empty `pull` report, joined to the machine row so the fleet view shows
+   * work waiting beside the slots and claims it already shows. "unknown"
+   * where the registry cannot see the machine's jobs (the same coverage rule
+   * `jobsRunning` applies) or no live session exists to evaluate fences
+   * against — an offline or never-joined computer has no open work to
+   * report, not a verified zero. */
+  openJobs: number | Unknown;
   freeSlots: number | Unknown;
   stateCode: NodeStateCode;
   /** The same state in plain words. */
@@ -281,6 +291,23 @@ function buildNodesView(
       }
       slots = Math.max(0, total + [...byHost.values()].reduce((sum, free) => sum + free, 0));
     }
+    // Open work this computer's live sessions could claim: routable jobs in
+    // the union of their owner scopes that at least one live record has no
+    // cap, auth or decline fence on — the same eligibility `phm node status`'s
+    // openJobs and an empty `pull` report, deduplicated across sessions so a
+    // job two live records could both take counts once. Unknown under the
+    // same coverage rule `jobs` applies, and when no live session exists to
+    // evaluate fences against: an offline or expired node has no open work
+    // to report, not a verified zero.
+    const openJobs = state === null || mirrorStale || !covered || live.length === 0 ? UNKNOWN : (() => {
+      const ids = new Set<string>();
+      for (const job of state.jobs) {
+        const owner = job.owner;
+        if (owner === undefined || !routable(job, nowMs)) continue;
+        if (live.some(record => record.owners?.includes(owner) === true && jobBlockers(record, job).length === 0)) ids.add(job.id);
+      }
+      return ids.size;
+    })();
     const held = live.map(record => record.capacity?.held).find(Boolean);
     const newest = [...live].sort((a, b) => b.heartbeatAt - a.heartbeatAt)[0];
     const joined = machine.isSelf || machine.records.length > 0;
@@ -316,7 +343,7 @@ function buildNodesView(
       // refused but none passed, and 'unknown' when nothing live reported.
       auth: live.some(record => record.auth === 'ok') ? 'ok'
         : live.some(record => record.auth === 'missing') ? 'missing' : 'unknown',
-      jobsRunning: jobs, freeSlots: slots, stateCode, state: words,
+      jobsRunning: jobs, openJobs, freeSlots: slots, stateCode, state: words,
       joined, joinCommand: joined ? null : enroll,
     };
   });

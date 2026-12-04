@@ -48,7 +48,7 @@ describe('readNodesView', () => {
       schema: 'phantom.nodes-view.v1', schemaVersion: 1, asOf: '2026-11-17T12:00:00.000Z', self: 'node-a', registry: 'none',
       nodes: [{
         name: 'node-a', isSelf: true, reachable: true, lastSeen: '2026-11-17T12:00:00.000Z', phantom: 'not-running',
-        heartbeatAgeSeconds: 'unknown', freeMemoryBytes: 12 * GIB, freeMemoryPercent: 38, load: 2, cpuHeadroomPercent: 75, lanes: 'unknown', auth: 'unknown', jobsRunning: 'unknown', freeSlots: 'unknown',
+        heartbeatAgeSeconds: 'unknown', freeMemoryBytes: 12 * GIB, freeMemoryPercent: 38, load: 2, cpuHeadroomPercent: 75, lanes: 'unknown', auth: 'unknown', jobsRunning: 'unknown', openJobs: 'unknown', freeSlots: 'unknown',
         stateCode: 'not-running', state: 'reachable but Phantom not running: run `phm node join --owner <scope> --watch` here',
         joined: true, joinCommand: null,
       }],
@@ -128,6 +128,57 @@ describe('readNodesView', () => {
     expect(view.nodes.find(row => row.name === 'node-a')).toMatchObject({ jobsRunning: ['held'], freeSlots: 0, stateCode: 'busy' });
     expect(view.nodes.find(row => row.name === 'node-b')).toMatchObject({ jobsRunning: [], freeSlots: 1, stateCode: 'ready' });
     expect(nodesThatCanTake(view, 'codex').map(row => row.name)).toEqual(['node-b']);
+  });
+
+  it('reports open work a computer\'s live sessions could claim, deduplicated across them', () => {
+    // openJobs is the machine-level join of the per-node eligibility `phm node
+    // status` and an empty `pull` report: routable jobs in the union of the
+    // computer's live records' owner scopes that at least one live record has
+    // no cap, auth or decline fence on. A job two sessions could both take
+    // counts once; fenced, out-of-scope, unowned and already-claimed work
+    // stays out.
+    const capacity = { hostId: 'node-b', sampledAtMs: NOW, ramBytes: 32 * GIB, slots: 4, held: null };
+    const view = readNodesView(deps(tailnet([peer('node-b', true), peer('node-c', true)]), registry(
+      [
+        node('node-a', { owners: ['acme'], caps: ['claude'] }),
+        node('w1', { owners: ['acme'], caps: ['claude'], capacity }),
+        node('w2', { session: 2, owners: ['acme'], caps: ['claude'], capacity }),
+        node('node-c', { session: 3, owners: ['acme'], caps: ['claude'], expiresAt: NOW - 1 }),
+      ],
+      [
+        { id: 'open-1', state: 'pending', owner: 'acme', requires: ['claude'] },
+        { id: 'open-2', state: 'pending', owner: 'acme' },
+        { id: 'fenced', state: 'pending', owner: 'acme', requires: ['gemini'] },
+        { id: 'other-scope', state: 'pending', owner: 'globex', requires: ['claude'] },
+        { id: 'unowned', state: 'pending', requires: ['claude'] },
+        { id: 'claimed', state: 'running', owner: 'acme', requires: ['claude'], claim: { jobId: 'claimed', nodeId: 'node-a', session: 1, token: 2, leaderToken: 1, expiresAt: NOW + 5_000 } },
+        { id: 'lapsed-claim', state: 'running', owner: 'acme', requires: ['claude'], claim: { jobId: 'lapsed-claim', nodeId: 'node-a', session: 1, token: 3, leaderToken: 1, expiresAt: NOW - 1 } },
+      ],
+    )));
+    // node-a and node-b's two sessions all cover acme+claude unfenced: open-1,
+    // open-2 and the lapsed-claim rerun are open to each — counted once per
+    // machine, not once per session. fenced (caps), other-scope (owner) and
+    // unowned (no scope) never count; claimed is held, not routable.
+    expect(view.nodes.find(row => row.name === 'node-a')).toMatchObject({ openJobs: 3 });
+    expect(view.nodes.find(row => row.name === 'node-b')).toMatchObject({ openJobs: 3 });
+    // node-c's only record is expired: no live session exists to evaluate
+    // fences against, so the row reports unknown — never a claimed zero.
+    expect(view.nodes.find(row => row.name === 'node-c')).toMatchObject({ openJobs: 'unknown' });
+  });
+
+  it('openJobs stays unknown where the registry cannot see the machine\'s jobs', () => {
+    // The standalone store is single-host: only this computer's records can
+    // hold claims or scopes there, so a tailnet peer's open work is unknown —
+    // the same coverage rule jobsRunning applies — while self reports the
+    // real count.
+    const local = (nodes: NodeRecord[], jobs: NodesState['jobs']): NodesRegistry => ({ source: 'local', selfNode: null, pool: null, state: {
+      version: 'drive.nodes.v1', sequence: 3, observedAt: NOW - 1_000, nodes, leader: null, jobs } });
+    const view = readNodesView(deps(tailnet([peer('studio-mac', true)]), local(
+      [node('laptop', { owners: ['acme'], caps: ['claude'] })],
+      [{ id: 'job-1', state: 'pending', owner: 'acme', requires: ['claude'] }],
+    )));
+    expect(view.nodes.find(row => row.isSelf)).toMatchObject({ openJobs: 1 });
+    expect(view.nodes.find(row => row.name === 'studio-mac')).toMatchObject({ openJobs: 'unknown' });
   });
 
   it('pool workers sharing one measured host count its free slots once, not per session', () => {
@@ -481,7 +532,7 @@ describe('phm nodes', () => {
     const view = JSON.parse(first.out);
     expect(Object.keys(view)).toEqual(['schema', 'schemaVersion', 'asOf', 'self', 'registry', 'nodes', 'reasons']);
     expect(Object.keys(view.nodes[0])).toEqual(['name', 'isSelf', 'reachable', 'lastSeen', 'heartbeatAgeSeconds', 'phantom', 'freeMemoryBytes', 'freeMemoryPercent',
-      'load', 'cpuHeadroomPercent', 'lanes', 'auth', 'jobsRunning', 'freeSlots', 'stateCode', 'state', 'joined', 'joinCommand']);
+      'load', 'cpuHeadroomPercent', 'lanes', 'auth', 'jobsRunning', 'openJobs', 'freeSlots', 'stateCode', 'state', 'joined', 'joinCommand']);
   });
 
   it('--can-take lists only computers ready for that lane', async () => {
@@ -531,15 +582,15 @@ describe('phm nodes', () => {
 
   it('prints one plain row per computer and refuses bad flags', async () => {
     expect((await run([])).out).toBe([
-      'node-a (this computer): ready for work | memory free 12.0 GB | CPU free 75% | lanes claude,codex | free slots 2 | jobs 0',
-      'node-b: ready for work | memory free unknown | CPU free unknown | lanes codex | free slots 2 | jobs 0',
+      'node-a (this computer): ready for work | memory free 12.0 GB | CPU free 75% | lanes claude,codex | free slots 2 | jobs 0 | open 0',
+      'node-b: ready for work | memory free unknown | CPU free unknown | lanes codex | free slots 2 | jobs 0 | open 0',
     ].join('\n'));
     vi.restoreAllMocks();
     // A gh-advertising computer also names the login verdict its live sessions
     // last reported — the same fence routing applies to gh jobs.
     const gh = await run([], deps(tailnet([peer('node-b', true)]),
       registry([node('node-a'), node('node-b', { caps: ['gh'], auth: 'missing' })])));
-    expect(gh.out.split('\n')[1]).toBe('node-b: ready for work | memory free unknown | CPU free unknown | lanes gh | gh auth missing | free slots 2 | jobs 0');
+    expect(gh.out.split('\n')[1]).toBe('node-b: ready for work | memory free unknown | CPU free unknown | lanes gh | gh auth missing | free slots 2 | jobs 0 | open 0');
     vi.restoreAllMocks();
     for (const bad of [['--nope'], ['--can-take'], ['--can-take', 'Bad Lane'], ['--can-take='], ['--can-take==codex'],
       ['--can-take=codex', '--can-take', 'codex'], ['--json', '--json'], ['--json=x'], ['--discover=x']]) {

@@ -33,7 +33,8 @@ const USAGE = `Usage: phm nodes [--json] [--discover] [--can-take <lane>]
        phm nodes dispatch <job-id> --node <name> [--dry-run] [--json]
 
 One row per known computer: reachable or not, whether Phantom is running there,
-free memory, CPU headroom, lanes, free slots, running jobs and a plain-words state.
+free memory, CPU headroom, lanes, free slots, running jobs, open work its live
+sessions could claim and a plain-words state.
 This computer's row also names advertised agent-CLI caps whose binary is not at
 Phantom's checked install paths (unverified caps ...) — the same live check
 phm node status/list re-run; a peer's caps are checked on that computer by
@@ -103,6 +104,11 @@ function line(node: NodeRow, unverified?: ReadonlyMap<string, readonly string[]>
     // number `phm nodes plan` suggests and `phm nodes pool` totals.
     `free slots ${unknownOr(planNode(node).suggested_slots, String)}`,
     `jobs ${unknownOr(node.jobsRunning, jobs => String(jobs.length))}`,
+    // Open work this computer's live sessions could claim — shown only as a
+    // real count: "open unknown" on every peer row the registry cannot see
+    // would be noise, and a machine with no live session has nothing to
+    // report, not a verified zero.
+    ...(typeof node.openJobs === 'number' ? [`open ${node.openJobs}`] : []),
   ].join(' | ');
 }
 
