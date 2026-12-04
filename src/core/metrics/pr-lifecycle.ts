@@ -37,9 +37,15 @@
  *     machinery lands PRs only on the repository's default branch (the
  *     sanctioned production ref), so a resolved MERGED verdict is real
  *     deployment evidence and the flag is set true. Nothing else sets it:
- *     a revert row carries no deployment claim, and fields the ledger
- *     never recorded — CI first-pass, additions/deletions, review
- *     findings, coverage — stay absent rather than guessed.
+ *     a revert row carries no deployment claim, and fields no evidence
+ *     records — CI first-pass, additions/deletions, review findings,
+ *     coverage — stay absent rather than guessed.
+ *   - REGRESSIONS JOIN THE RED-MASTER JOURNAL. `pr.followUpFixes` — the
+ *     quality fold's recorded-regression count — is populated from the
+ *     caller-resolved `redMasterCulpritCounts` map (recorded
+ *     red-default-branch incidents per `owner/repo#n`, under both hub
+ *     labels), the same injection shape `revertedPrKeys` uses. Absent or
+ *     unmatched evidence leaves the field absent: unknown stays unknown.
  *   - FIRST WRITE WINS. `(kind, sessionId, repo#number)` tuples already
  *     in the telemetry journal are never reconsidered, so a sliding tail
  *     cannot rewrite history; `recordEvent` mints fresh row ids, so the
@@ -220,6 +226,7 @@ export interface PrLifecycleCandidate {
     number: number;
     deployedToProduction?: boolean;
     files?: number;
+    followUpFixes?: number;
   };
 }
 
@@ -378,6 +385,14 @@ export interface PrLifecycleSyncOptions {
    * nothing.
    */
   revertedPrKeys?: ReadonlySet<string> | null;
+  /**
+   * Recorded red-master culprit incidents per `owner/repo#n` (both hub
+   * labels), resolved by the caller from metrics/red-master.jsonl — the
+   * same injection shape revertedPrKeys uses. A pr.merged candidate
+   * whose PR key has a count carries it as pr.followUpFixes; absent or
+   * unmatched keys leave the field absent.
+   */
+  redMasterCulpritCounts?: ReadonlyMap<string, number> | null;
   now?: () => Date;
   signal?: AbortSignal;
 }
@@ -473,6 +488,14 @@ export async function syncPrLifecycleTelemetry(
     const { candidates, folded, ambiguous } = foldJobsLedgerPrLifecycle(
       jobs.text, nowMs, opts.revertedPrKeys,
     );
+    const culpritCounts = opts.redMasterCulpritCounts ?? null;
+    if (culpritCounts !== null) {
+      for (const candidate of candidates) {
+        if (candidate.kind !== 'pr.merged') continue;
+        const fixes = culpritCounts.get(`${candidate.pr.repo}#${candidate.pr.number}`);
+        if (fixes !== undefined) candidate.pr.followUpFixes = fixes;
+      }
+    }
     const result: PrLifecycleSyncResult = {
       ...emptyResult('read', jobsPath, path),
       truncated: jobs.truncated, folded, ambiguous,
@@ -495,6 +518,7 @@ export async function syncPrLifecycleTelemetry(
         number: pr.number,
         ...(pr.deployedToProduction !== undefined ? { deployedToProduction: pr.deployedToProduction } : {}),
         ...(pr.files !== undefined ? { files: pr.files } : {}),
+        ...(pr.followUpFixes !== undefined ? { followUpFixes: pr.followUpFixes } : {}),
       };
       // The kind literal must narrow per branch for TelemetryInput's
       // discriminated union.

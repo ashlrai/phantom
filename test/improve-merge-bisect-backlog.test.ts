@@ -18,7 +18,9 @@ import {
   parseGateTimesText,
   parseMergeBisectEtStamp,
   parseRedMasterText,
+  readRedMasterCulpritCounts,
   redMasterBreakageKeys,
+  redMasterCulpritCounts,
   type GateTimeRow,
   type RedMasterRow,
 } from '../src/core/improve/merge-bisect-backlog.js';
@@ -190,6 +192,65 @@ describe('redMasterBreakageKeys', () => {
     expect(redMasterBreakageKeys(journal([
       redLine(detected, { culpritSha: null, culpritPr: null }),
     ])).size).toBe(0);
+  });
+});
+
+describe('redMasterCulpritCounts', () => {
+  it('counts recorded incidents per culprit PR under both hub labels', () => {
+    const detected = NOW_MS - 2 * DAY_MS;
+    const counts = redMasterCulpritCounts(journal([
+      // Two distinct incidents for PR 100 (different detections), one resolved.
+      redLine(detected, { culpritPr: 100, fixPr: 200, fixedMs: detected + 2 * HOUR_MS }),
+      redLine(detected - DAY_MS, { culpritPr: 100, culpritSha: 'b'.repeat(40) }),
+      // One unresolved incident for PR 101 still counts — attribution is the evidence.
+      redLine(detected - HOUR_MS, { culpritPr: 101, culpritSha: 'c'.repeat(40) }),
+      // Unattributed and off-contract rows contribute nothing.
+      redLine(detected - 2 * HOUR_MS, { culpritSha: null, culpritPr: null, fixPr: 201, fixedMs: detected - HOUR_MS }),
+      'not json',
+      `{"detected_et":"garbage","culprit_sha":null,"culprit_pr":77,"fix_pr":null,"fixed_et":null,"minutes_to_fix":null}`,
+    ]));
+    expect(counts.get('ashlrai/phantom#100')).toBe(2);
+    expect(counts.get('ashlrai/ashlr-hub#100')).toBe(2);
+    expect(counts.get('ashlrai/phantom#101')).toBe(1);
+    expect(counts.get('ashlrai/ashlr-hub#101')).toBe(1);
+    expect(counts.get('ashlrai/phantom#77')).toBeUndefined();
+    expect(counts.size).toBe(4);
+  });
+
+  it('counts a replayed incident observation once — the last row per key stands', () => {
+    const detected = NOW_MS - DAY_MS;
+    const counts = redMasterCulpritCounts(journal([
+      redLine(detected, { culpritPr: 100 }),
+      // Same culprit identity and detection stamp: an update, not a second breakage.
+      redLine(detected, { culpritPr: 100, fixPr: 200, fixedMs: detected + HOUR_MS }),
+    ]));
+    expect(counts.get('ashlrai/phantom#100')).toBe(1);
+    expect(counts.get('ashlrai/ashlr-hub#100')).toBe(1);
+  });
+
+  it('returns an empty map for missing or unattributed evidence', () => {
+    expect(redMasterCulpritCounts('').size).toBe(0);
+    expect(redMasterCulpritCounts('not json\n').size).toBe(0);
+    const detected = NOW_MS - DAY_MS;
+    expect(redMasterCulpritCounts(journal([
+      redLine(detected, { culpritSha: null, culpritPr: null }),
+    ])).size).toBe(0);
+  });
+});
+
+describe('readRedMasterCulpritCounts', () => {
+  it('reads the bounded runs-dir tail into per-PR counts', async () => {
+    const detected = Date.now() - DAY_MS;
+    writeJournals({
+      red: [redLine(detected, { culpritPr: 100, fixPr: 200, fixedMs: detected + HOUR_MS })],
+    });
+    const counts = await readRedMasterCulpritCounts();
+    expect(counts?.get('ashlrai/phantom#100')).toBe(1);
+    expect(counts?.get('ashlrai/ashlr-hub#100')).toBe(1);
+  });
+
+  it('returns null when the journal is absent — missing evidence stays absent', async () => {
+    expect(await readRedMasterCulpritCounts({ runsDir: path.join(home, 'no-such-runs') })).toBeNull();
   });
 });
 

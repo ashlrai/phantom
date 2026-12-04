@@ -242,4 +242,26 @@ describe('syncOutsidePrLifecycleTelemetry', () => {
     expect(result.state).toBe('telemetry-unreadable');
     expect(result.recorded).toBe(0);
   });
+
+  it('joins recorded red-master incidents onto pr.merged only', async () => {
+    const counts = new Map([['ashlrai/phantom#42', 2]]);
+    const result = await syncOutsidePrLifecycleTelemetry({
+      journalText: outcome({ reverted: 'yes' }), now: NOW, redMasterCulpritCounts: counts,
+    });
+    expect(result.recorded).toBe(2);
+    const rows = journalRows().filter((e) => e.kind.startsWith('pr.'));
+    expect(rows[0]).toMatchObject({ kind: 'pr.merged', pr: { followUpFixes: 2 } });
+    expect(rows[1]).toMatchObject({ kind: 'pr.reverted' });
+    expect(rows[1]).not.toHaveProperty('pr.followUpFixes');
+  });
+
+  it('leaves followUpFixes absent for repos the red-master journal cannot vouch for', async () => {
+    const counts = new Map([['ashlrai/phantom#42', 2]]);
+    await syncOutsidePrLifecycleTelemetry({
+      journalText: outcome({ repo: 'ashlrai/lexicon' }), now: NOW, redMasterCulpritCounts: counts,
+    });
+    const rows = journalRows().filter((e) => e.kind === 'pr.merged');
+    expect(rows[0]).toMatchObject({ pr: { repo: 'ashlrai/lexicon', number: 42 } });
+    expect(rows[0]).not.toHaveProperty('pr.followUpFixes');
+  });
 });
