@@ -977,6 +977,10 @@ export function agentDocsText(): string {
   lines.push('`group:<room>:<topic>` room transcript (`phm comms bus group read`/');
   lines.push('`fleet_bus_group`) over MCP; read-only, required room+topic, an');
   lines.push('empty room answers an honest empty page.');
+  lines.push('Agent bus presence: ashlr_agent_bus_presence — one room\'s live');
+  lines.push('presence snapshot (`phm comms bus group presence`/');
+  lines.push('`fleet_bus_presence`) over MCP; read-only, required room, optional');
+  lines.push('topic/member, an unobserved room answers an honest empty snapshot.');
   lines.push('Agent bus dead letters: ashlr_agent_bus_dead_letters — the transport');
   lines.push('dead-letter sink\'s retained delivery-failure reports');
   lines.push('(`phm agents bus dead-letters`/`fleet_bus_dead_letters`) over MCP;');

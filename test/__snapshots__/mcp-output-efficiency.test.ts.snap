@@ -441,6 +441,10 @@ exports[`MCP CLI JSON inventory > keeps the inventory fields and native classifi
       "safety": "read",
     },
     {
+      "name": "ashlr_agent_bus_presence",
+      "safety": "read",
+    },
+    {
       "name": "ashlr_agent_bus_dead_letters",
       "safety": "read",
     },
@@ -4246,6 +4250,33 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
       "type": "object",
     },
     "name": "ashlr_agent_bus_group",
+  },
+  {
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "member": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
+          "type": "string",
+        },
+        "room": {
+          "description": "<description>",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,31}$",
+          "type": "string",
+        },
+        "topic": {
+          "description": "<description>",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,31}$",
+          "type": "string",
+        },
+      },
+      "required": [
+        "room",
+      ],
+      "type": "object",
+    },
+    "name": "ashlr_agent_bus_presence",
   },
   {
     "inputSchema": {

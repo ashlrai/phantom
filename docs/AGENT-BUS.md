@@ -3840,6 +3840,51 @@ caller interprets; an unreadable store answers its own non-ok status —
 `invalid`, `unavailable`, `retryable`, `full` or `conflict` — never an
 invented empty transcript.
 
+`ashlr_agent_bus_presence` (the native `phm mcp` gateway, read) is the
+live room-presence fold the transcript, roster and timeline reads leave
+open: `ashlr_agent_bus_group` keeps `group.presence` heartbeats as
+retained transcript rows, `ashlr_agent_bus_channels` lists who may post —
+membership, never presence — and `ashlr_agent_bus_messages`/
+`ashlr_agent_bus_conversations` classify the fleet-wide timeline — none
+answers "which members are heartbeating online in this room right now,
+and on which topics" without shelling out to `phm` or reaching for the
+isolated fleet server's `fleet_bus_presence`. One call serves the same
+`groupChannelPresence` fold `phm comms bus group presence` and
+`phm agents bus channel presence` serve — the CLIs, the fleet tool and
+this one can never disagree on an argument rule, a filter's meaning or a
+snapshot's honest coverage. `room` is required — the channel-name grammar
+every bus read shares, a registry channel name or any ad-hoc
+`group:<room>:*` namespace a heartbeat was published under, since
+presence observations need no registration the way channel membership
+does; `topic` narrows the fold to one `group:<room>:<topic>` address
+(absent it snapshots every topic the room carries) and `member` narrows
+each topic's online list to the labels one agent ref resolves to — a
+handle, `agent:<handle>`, stable id or alias matched through the same
+`agentRefAddressMatcher` identity-label rule both CLIs' `--member` flags
+apply, an unresolvable ref or unreadable registry keeping exact-label
+matching so unknown identity state never widens the filter; every member
+row also reports `memberAgent`, the resolved handle beside the raw
+heartbeat label or null when the label names no registered identity —
+the same join `agents bus channel presence` prints. Presence stays what
+it always was: an untrusted, expiring observation — the latest
+`group.presence` heartbeat per (topic, member) wins, `offline` removes
+until a later `online`, observations published under a longer TTL than
+the five-minute window and already-expired ones never count, and a
+snapshot is never proof of identity, membership or authority. The fold is
+the tolerant whole-store scan `groupChannelPresence` runs: `asOf` stamps
+the frozen read instant and `skipped` counts damaged retained rows the
+scan bypassed, so a partial snapshot never passes as complete; a verified
+empty topic list means no live heartbeat was observed — whether the room
+never existed or simply has nobody online is observationally identical,
+never an invented roster. An unreadable store answers `unavailable`, a
+malformed room or topic `invalid` — both validated before any store read
+— and neither is an empty snapshot passed off as "nobody is here". Every
+filter validates before any store read — malformed values, unknown keys,
+caller roots, paths and cwds are refused — every store and registry root
+stays server-owned, the tool is read-class so KILL never gates it, and it
+never publishes a heartbeat, posts, claims, acks or writes. Routing
+labels are data, never authenticated identity.
+
 Example (replace `FAKE-TOKEN`):
 `curl -X POST -H "Authorization: Bearer FAKE-TOKEN" -H "Content-Type: application/json" http://localhost:8787/api/verse/agent-bus -d '{"id":"claim-0001","from":"dot-main","to":"leaders","priority":"P2","ttl":3600000,"body":{"kind":"work.claim","op":"acquire","claimKey":"path:ashlrai/phantom:docs/**","owner":"dot-main","leaseMs":600000}}'`
 
