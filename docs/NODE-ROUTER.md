@@ -290,7 +290,14 @@ the node holding each running claim (`claimed by`, or `no live claim` once the
 claim lapsed or was fenced), show each node's advertised slot bound (`slots=N`,
 or `slots=unbounded` when no bound was ever reported — an absent bound is
 legacy routing, not a measured zero) and its last measured hold as
-`held=<reason>` while one is reported, name the `phm node join … --watch`
+`held=<reason>` while one is reported, show each node's open-work count as
+`open=N` — the same eligibility count `beat`'s `open` and an empty `pull`
+report (routable jobs in the intersection of the node's owner scopes and the
+read's `--owner` scope carrying no cap, auth or decline fence, whether the
+router sent them elsewhere or they wait on a free slot; a pool witness's jobs
+claim through the pool worker, so the field stays absent there rather than
+reading as an all-clear) — so status answers "is work waiting for this node"
+without a separate plan or a speculative pull, name the `phm node join … --watch`
 command that restores each expired node's last advertised profile and keeps it
 live (the same hint a session-expired error prints; the join-managed
 `phm-<version>` build marker is left out because join re-derives it), mark a

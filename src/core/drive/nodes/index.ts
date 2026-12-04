@@ -1,6 +1,6 @@
 import type { JobClaim, LeaderLease, NodeSession, QueueJobV1, QueueV1 } from './queue-v1.js';
 import { validNodeTask, type EmbeddedNodeTask } from './task.js';
-import { NODE_OFFLINE_MS, actionableClaim, jobBlockers, nodeCapacityView, nodeCanAcceptWork, planRoutes, routable, type RouteAssignment } from './router.js';
+import { NODE_OFFLINE_MS, actionableClaim, jobBlockers, nodeCapacityView, nodeCanAcceptWork, openJobsForNode, planRoutes, routable, type RouteAssignment } from './router.js';
 import { validCap, validId, validSecretName, type NodeAuth, type NodesState, type NodesStore } from './state.js';
 import { isLocalModelCap } from '../../local-runtime/omlx/models.js';
 import { isVersionCap } from './phm-version.js';
@@ -137,6 +137,17 @@ export interface NodeView {
   lanes: string[];
   /** Aggregate counts across owner scopes, including assignments waiting to be pulled. */
   routerSlots?: { running: number; reserved: number; hostRunning: number; hostReserved: number };
+  /** Routable jobs in the intersection of the node's owner scopes and the
+   * caller's requested scopes that carry no cap, auth or decline fence — the
+   * same `open` count `phm node beat` and an empty `pull` report, so status
+   * answers "is work waiting for this node" without a separate plan or a
+   * speculative pull. Eligibility, not a slot reservation and independent of
+   * the node's own liveness: routing and free capacity still decide which
+   * job a pull takes. Present only on a standalone registry — a pool
+   * witness's jobs claim through the pool worker, not `phm node pull`, the
+   * same rule beat's `open` follows — so the field stays absent there
+   * rather than reading as an all-clear. */
+  openJobs?: number;
 }
 
 export interface Pulled {
@@ -488,7 +499,13 @@ export class DriveNodes implements QueueV1 {
               ...(n.capacity ? { capacity: n.capacity } : {}),
               ...(n.slots === undefined ? {} : { slots: n.slots }),
               routerSlots: { running: countByNode.get(n.nodeId) ?? 0, reserved: reservedByNode.get(n.nodeId) ?? 0,
-                hostRunning: countByHost.get(host) ?? 0, hostReserved: reservedByHost.get(host) ?? 0 } };
+                hostRunning: countByHost.get(host) ?? 0, hostReserved: reservedByHost.get(host) ?? 0 },
+              // Standalone registries only: a pool witness's jobs claim through
+              // the pool worker, not `phm node pull`, so the open count would
+              // name work this node cannot take — the same rule beat's `open`
+              // follows. The caller's scope bounds the count so a scoped read
+              // never reports another owner scope's queue depth.
+              ...(state.pool === undefined ? { openJobs: openJobsForNode(state, n, scope) } : {}) };
           })
           .sort((a, b) => (a.nodeId < b.nodeId ? -1 : 1)),
         jobs: state.jobs.filter(j => j.owner && scope.has(j.owner)).map(j => ({ ...this.jobView(j),

@@ -589,7 +589,7 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
   }
   if (verb === 'status' || verb === 'list') {
     const nodes = out['nodes'] as { nodeId: string; live: boolean; routingLive?: boolean; session?: number; usage: number | null; auth: string; caps: string[];
-      slots?: number; capacity?: { held?: string | null } }[];
+      slots?: number; capacity?: { held?: string | null }; openJobs?: number }[];
     const jobs = out['jobs'] as { id: string; state: string; claimedBy?: string; completedBy?: string; producerWithdrawn?: true; secrets?: string[]; enqueuedAt?: number; requires?: string[]; pack?: string }[];
     const asOf = out['asOf'];
     const scope = (out['owners'] as string[]).join(',');
@@ -661,7 +661,7 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
         : ` — gh auth unverified: gh jobs route only while ${cmd} reports ok; install gh and run \`gh auth login\` if needed`;
     };
     const lines = [`Owner scope: ${scope}`,
-      ...nodes.map(n => `node ${n.nodeId} ${n.live ? (n.routingLive === false ? 'live (heartbeat stale)' : 'live') : 'expired'}${n.session === undefined ? '' : ` session=${n.session}`} usage=${n.usage ?? 'unknown'} auth=${n.auth} slots=${n.slots ?? 'unbounded'}${n.capacity?.held ? ` held=${n.capacity.held}` : ''} caps=${n.caps.join(',') || '-'}${driftFor(n.nodeId)}${unverifiedFor(n.nodeId)}${authFor(n.nodeId, n.auth)}${n.live ? staleFor(n.nodeId) : rejoinFor(n.nodeId)}`),
+      ...nodes.map(n => `node ${n.nodeId} ${n.live ? (n.routingLive === false ? 'live (heartbeat stale)' : 'live') : 'expired'}${n.session === undefined ? '' : ` session=${n.session}`} usage=${n.usage ?? 'unknown'} auth=${n.auth} slots=${n.slots ?? 'unbounded'}${n.capacity?.held ? ` held=${n.capacity.held}` : ''}${n.openJobs === undefined ? '' : ` open=${n.openJobs}`} caps=${n.caps.join(',') || '-'}${driftFor(n.nodeId)}${unverifiedFor(n.nodeId)}${authFor(n.nodeId, n.auth)}${n.live ? staleFor(n.nodeId) : rejoinFor(n.nodeId)}`),
       ...jobs.map(j => {
         // A secrets job awaiting a taker — pending, or running on a claim no
         // live session can act on — completes only through a manual pull, so

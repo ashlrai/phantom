@@ -3232,7 +3232,13 @@ protocol — so a pending job's wait age is `asOf - enqueuedAt`, never
 `Date.now` against stored state. A status `NodeView` carries `session`, the
 session number `beat`, `pull`, `renew`, `release`, `complete` and `leave`
 accept, only while the node is live (`expiresAt` ahead of `asOf`); an expired
-record omits it rather than hand out a dead session.
+record omits it rather than hand out a dead session. A status `NodeView` also
+carries `openJobs` on a standalone registry: the routable jobs in the
+intersection of the node's owner scopes and the caller's requested scopes
+that carry no cap, auth or decline fence — the same eligibility count `beat`'s
+`open` and an empty `pull` report, independent of the node's own liveness. A
+pool witness's jobs claim through the pool worker rather than `phm node pull`,
+so the field stays absent there exactly as `beat` omits `open`.
 `DriveNodes.rejoin(nodeId, profile)` is the standalone watch keep-alive's
 session-expired recovery: in one transaction it adopts the live record's
 current session (never replacing a newer join's profile), replaces an expired

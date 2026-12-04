@@ -2363,6 +2363,53 @@ describe('text output names outcomes in plain words', () => {
       expect(last(lines)).toContain('slots=0 held=memory-pressure');
     } finally { vi.restoreAllMocks(); }
   });
+  it('status names each node\'s open-work count, bounded to the read\'s scope', async () => {
+    const { deps, nodes, lines, advance } = harness();
+    try {
+      // 'box' serves two scopes; 'solo' serves only acme.
+      executeNodeFleet('join', ['--node', 'box', '--owner', 'acme,ops'], nodes());
+      executeNodeFleet('join', ['--node', 'solo', '--owner', 'acme'], nodes());
+      executeNodeFleet('enqueue', ['--job', 'j1', '--owner', 'acme'], nodes());
+      executeNodeFleet('enqueue', ['--job', 'j2', '--owner', 'acme', '--requires', 'gh'], nodes());
+      executeNodeFleet('enqueue', ['--job', 'j3', '--owner', 'ops'], nodes());
+      // j1 fits both acme nodes; j2 is fenced on the gh cap and auth no node
+      // advertised; j3 is ops work an acme read must not count. The count is
+      // eligibility, not assignment — j1 routes to one node yet both fit it.
+      expect(await cmdNodeFleet('status', ['--owner', 'acme'], deps)).toBe(0);
+      let out = last(lines);
+      expect(out).toMatch(/node box[^\n]* open=1/);
+      expect(out).toMatch(/node solo[^\n]* open=1/);
+      // An ops-scoped read shows only 'box' and counts only ops work — the
+      // acme queue's depth never leaks across the owner boundary.
+      expect(await cmdNodeFleet('status', ['--owner', 'ops'], deps)).toBe(0);
+      out = last(lines);
+      expect(out).not.toContain('node solo');
+      expect(out).toMatch(/node box[^\n]* open=1/);
+      // A read spanning both scopes counts each node's whole fit set.
+      expect(await cmdNodeFleet('status', ['--owner', 'acme,ops'], deps)).toBe(0);
+      out = last(lines);
+      expect(out).toMatch(/node box[^\n]* open=2/);
+      expect(out).toMatch(/node solo[^\n]* open=1/);
+      // --json carries the same count per node.
+      expect(await cmdNodeFleet('status', ['--owner', 'acme', '--json'], deps)).toBe(0);
+      const view = JSON.parse(last(lines)) as { nodes: { nodeId: string; openJobs?: number }[] };
+      expect(view.nodes.map(n => [n.nodeId, n.openJobs])).toEqual([['box', 1], ['solo', 1]]);
+      // The count is eligibility, not liveness: an expired node still reports
+      // the work its profile could claim once it rejoins.
+      advance(31_000);
+      expect(await cmdNodeFleet('status', ['--owner', 'acme'], deps)).toBe(0);
+      expect(last(lines)).toMatch(/node box expired[^\n]* open=1/);
+      // A pool witness's jobs claim through the pool worker, not `phm node
+      // pull` — the field stays absent rather than read as an all-clear.
+      (deps.store as MemoryStore).state.pool = { primary: 'primary', backup: 'backup', active: 'primary', epoch: 1, heartbeatAt: 1_000 };
+      expect(await cmdNodeFleet('status', ['--owner', 'acme', '--json'], deps)).toBe(0);
+      const pooled = JSON.parse(last(lines)) as { nodes: { nodeId: string; openJobs?: number }[] };
+      expect(pooled.nodes.length).toBeGreaterThan(0);
+      for (const n of pooled.nodes) expect(n).not.toHaveProperty('openJobs');
+      expect(await cmdNodeFleet('status', ['--owner', 'acme'], deps)).toBe(0);
+      expect(last(lines)).not.toContain('open=');
+    } finally { vi.restoreAllMocks(); }
+  });
   it('status names the rejoin command for each expired node, restoring its full profile', async () => {
     const { deps, nodes, lines, advance } = harness();
     try {
