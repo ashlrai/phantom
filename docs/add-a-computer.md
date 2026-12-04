@@ -443,7 +443,13 @@ registry's route verdict — whether `npm ping` completes against the
 endpoint `.npmrc`/`npm_config_registry` resolve, the route `npm ci`,
 `npm install -g` and `npx` fetch through — `ok`, `unreachable` or
 `unknown`; `unreachable` names the network, proxy,
-SSL-inspection and registry-override fix in text), `ghAuth` (the
+SSL-inspection and registry-override fix in text), `githubApi` (the
+api.github.com route verdict — whether an unauthenticated
+`GET /rate_limit` comes back carrying GitHub's `X-GitHub-Request-Id`,
+the host `phm fleet supply --contributor`'s anonymous issue/PR reads
+and every `gh api`/`gh pr create` call share — `ok`, `unreachable` or
+`unknown`; `unreachable` names the network, proxy, SSL-inspection and
+DNS fix in text), `ghAuth` (the
 GitHub CLI verdict — `ok`, `missing`, `unknown` or `absent`, the join's
 sign-in states plus "no gh binary installed", each naming its fix in
 text), `ghFork` (whether the gh-signed-in account already holds the fork

@@ -657,6 +657,38 @@ export type ContributorGitRepoVerdict = 'ok' | 'unsafe' | 'no-repo' | 'blocked' 
  *  stays off the report. */
 export type ContributorNpmRegistryVerdict = 'ok' | 'unreachable' | 'unknown';
 
+/** status's api.github.com verdict — whether the machine's route to
+ *  api.github.com answers an unauthenticated HTTPS request, the host
+ *  `phm fleet supply --contributor`'s anonymous issue/PR reads and every
+ *  `gh api` call — ghAuth's own sign-in verification, ghFork's fork
+ *  read, `gh pr create` — share. git's github.com route (clone, fetch,
+ *  push) and the npm-registry verdict cover different hosts a network
+ *  can route independently (github.com:443 for git smart-HTTP and the
+ *  web flow, the configured registry for npm fetches), and ghFork's
+ *  api.github.com read runs only behind a working gh sign-in — a
+ *  contributor without gh, or a signed-in gh whose api read failed into
+ *  'unknown', has no
+ *  other verdict naming this host even though the supply scan needs it
+ *  regardless of gh. 'ok' means the probe's GET /rate_limit came back
+ *  carrying GitHub's X-GitHub-Request-Id — the edge's own stamp, so a
+ *  captive portal or SSL-inspection block page that answers HTTPS
+ *  without it never reads as GitHub; any HTTP status counts, since a
+ *  403 rate-limit or 404 still proves the route the real reads share
+ *  works. 'unreachable' means the fetch failed on a completed
+ *  network- or TLS-class error — the errno family (ENOTFOUND,
+ *  ECONNREFUSED, ETIMEDOUT, the certificate-verification set an
+ *  SSL-inspection middlebox trips, undici's connect-timeout spelling)
+ *  the supply scan's fetch and `gh api` die on identically.
+ *  'unknown' means the check could not complete a verdict — the
+ *  probe's own timeout fired, a response arrived without the
+ *  X-GitHub-Request-Id stamp (something answered, but not provably
+ *  GitHub — the route unproven either way, the same verdict an
+ *  HTTP-status answer earns npmRegistry), a fetch failure outside the
+ *  errno family, or a throwing probe — never a verdict either way. No
+ *  credential leaves the probe: the request is unauthenticated and only
+ *  the verdict is reported. */
+export type ContributorGithubApiVerdict = 'ok' | 'unreachable' | 'unknown';
+
 /** The free-space floor every contribution path shares: the same 20 GB
  *  bound the node pool's capacity admission holds jobs under
  *  (drive/nodes/capacity.ts's `disk-pressure` check and nodes-doctor's
@@ -751,6 +783,14 @@ export interface ContributorReadiness {
    *  cannot see, since a machine that reaches GitHub can still be refused
    *  by the registry's own route. */
   npmRegistry?: ContributorNpmRegistryVerdict;
+  /** The api.github.com route verdict — reported on every status, gated
+   *  on nothing: the supply scan's anonymous issue/PR reads and every
+   *  `gh api`/`gh pr create` call share this host, which git's
+   *  github.com route and the npm-registry verdict do not cover. An
+   *  unreachable route reads ghAuth 'unknown' — a check that could not
+   *  complete, never a blocker — so this verdict is what names the
+   *  defect. */
+  githubApi?: ContributorGithubApiVerdict;
   disk?: ContributorDisk;
   phm?: ContributorPhm;
 }
@@ -766,8 +806,13 @@ export interface ContributorReadiness {
  *  `git switch` need, the registry route is the same install step's network
  *  half — `npm ci` cannot fetch a single tarball without it — its deps are
  *  what `npm test`/`npm run dev` need, git identity is what the first
- *  commit needs, gh sign-in and the fork are what push and `gh pr create`
- *  need, the fork remote is the local half of that push — the remote
+ *  commit needs, the api.github.com route is the host gh's own
+ *  verification, every `gh api` read, `gh pr create` and the supply
+ *  scan's anonymous issue/PR reads share — named before the gh
+ *  credential verdicts because an unreachable route reads ghAuth
+ *  'unknown', which never blocks — gh sign-in and the fork are what
+ *  push and `gh pr create` need, the fork remote is the local half of
+ *  that push — the remote
  *  `git push fork` names — disk is the room `npm ci` and clones consume, and phm drift —
  *  against the checkout's declared version, or the latest published
  *  release when no checkout target exists — is the freshness check that
@@ -813,6 +858,16 @@ export function contributorNextStep(v: ContributorReadiness): string | null {
   }
   if (v.gitIdentity === 'missing') {
     return 'Set the git author identity once — `git config --global user.name` and `git config --global user.email` — so the first `git commit` attributes to your account instead of failing or authoring an unattributed ident.';
+  }
+  // api.github.com is the route the gh stage's own reads share — ghAuth's
+  // verification, ghFork's `gh api` pair, `gh pr create` and the supply
+  // scan's anonymous issue/PR reads all die on it — and an unreachable
+  // route reads ghAuth 'unknown', a verdict that never blocks, so the
+  // route verdict must lead the credential verdicts to name the actual
+  // defect: `gh auth login` itself cannot complete while the host is
+  // unreachable.
+  if (v.githubApi === 'unreachable') {
+    return 'Restore the route to api.github.com — the supply scan\'s issue and pull-request reads and every `gh api`/`gh pr create` call fail the same way the status read did; check the network, proxy, SSL-inspection settings and DNS, then re-run status.';
   }
   if (v.ghAuth === 'absent') return 'Install GitHub CLI (gh), then run `gh auth login` once — `gh repo fork`, `gh pr create` and the supply scan\'s authenticated reads all need it.';
   if (v.ghAuth === 'missing') return 'Run `gh auth login` once on this machine — the fork pull-request path\'s `gh repo fork` and `gh pr create` steps need the sign-in.';
