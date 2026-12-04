@@ -66,7 +66,12 @@ additions plus deletions; null when untracked files make it unknowable)
 carries onto the rows as `diffLines` — the same churn measure the
 additions+deletions split sums to, so `significance()`'s size term sees
 fleet merges; the split itself is never fabricated and a missing or
-unparseable total stays absent. A sibling `session-telemetry-sync` off-tick job on the same
+unparseable total stays absent. `batch_claim` receipts also carry the
+dispatcher's recorded batch `area` (the source directory a task's prompt
+names most, or the job-id family fallback), which rides onto the rows as
+`areas` — latest recorded wins, and jobs the ledger never batched stay
+absent, so `significance()`'s area term sees real evidence instead of
+the default weight on every merge. A sibling `session-telemetry-sync` off-tick job on the same
 cadence folds the same tail into the run-lifecycle kinds: each recorded
 `launch` event becomes a `session.started` row and each `finish` event a
 `session.ended` row carrying the finish's own outcome verdict

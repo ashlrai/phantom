@@ -48,6 +48,18 @@
  *     fleet merges instead of reading every one as zero-line. The split
  *     itself is never fabricated: `diffLines` is emitted only when a
  *     nonnegative integer was actually recorded, latest measurement wins.
+ *   - AREAS ARE THE RECORDED BATCH LABEL. `batch_claim` receipts carry the
+ *     dispatcher's own `area` classification — contrib/mac/batcher.py's
+ *     area_of, the source directory a task's prompt names most (or the
+ *     job-id family fallback) — stamped on every member's claim row, and
+ *     batch members publish their own PRs under their member job ids, so
+ *     the fold sees it on exactly the jobs whose merges it emits. It rides
+ *     onto pr.merged/pr.reverted as `areas`, latest recorded wins like the
+ *     diff fields; a null or absent label never clears an earlier one, and
+ *     jobs the ledger never batched — plus the outside-PR channel, whose
+ *     journal records no paths — stay absent. Unknown stays unknown:
+ *     significance()'s area term then sees real fleet evidence instead of
+ *     scoring every merge at the default weight.
  *   - FIRST WRITE WINS. `(kind, sessionId, repo#number)` tuples already
  *     in the telemetry journal are never reconsidered, so a sliding tail
  *     cannot rewrite history; `recordEvent` mints fresh row ids, so the
@@ -185,6 +197,21 @@ function diffLinesOf(row: Record<string, unknown>): number | null {
   return null;
 }
 
+/**
+ * The recorded area label on the job's rows — dispatchd stamps the shared
+ * batch's `area` (batcher.area_of's output: `src/<a>/<b>`, `<top>/<a>`,
+ * `test/<a>` or `family:<PFX>`) on each member's `batch_claim` receipt.
+ * Bounded to the producer's own alphabet; anything else is not area
+ * evidence. Latest recorded wins, like the diff fields.
+ */
+const AREA_PATTERN = /^[A-Za-z0-9_][A-Za-z0-9_./:@-]{0,199}$/;
+function areaOf(row: Record<string, unknown>): string | null {
+  const value = row['area'];
+  if (typeof value !== 'string') return null;
+  const area = value.trim();
+  return AREA_PATTERN.test(area) ? area : null;
+}
+
 interface ResolutionMark {
   resolvedMs: number;
   prKeys: string[];
@@ -210,10 +237,12 @@ interface PrJobAccum {
   diffFiles: number | null;
   /** Latest recorded PR churn total (added+deleted lines); null stays unknown. */
   diffLines: number | null;
+  /** Latest recorded batch area label; null stays unknown. */
+  area: string | null;
 }
 
 function newAccum(): PrJobAccum {
-  return { merge: null, reverts: new Map(), lanes: new Set(), models: new Set(), diffFiles: null, diffLines: null };
+  return { merge: null, reverts: new Map(), lanes: new Set(), models: new Set(), diffFiles: null, diffLines: null, area: null };
 }
 
 /**
@@ -246,6 +275,7 @@ export interface PrLifecycleCandidate {
     deployedToProduction?: boolean;
     files?: number;
     diffLines?: number;
+    areas?: string[];
   };
 }
 
@@ -314,6 +344,8 @@ export function foldJobsLedgerPrLifecycle(
     if (files !== null) acc.diffFiles = files;
     const lines = diffLinesOf(row);
     if (lines !== null) acc.diffLines = lines;
+    const area = areaOf(row);
+    if (area !== null) acc.area = area;
     const revertedAtMs = explicitRevertMs ?? (hasRevertEvidence(row) ? at : null);
     if (revertedAtMs !== null && revertedAtMs <= nowMs) {
       const repo = repoLabelOf(row, prKeys);
@@ -357,6 +389,7 @@ export function foldJobsLedgerPrLifecycle(
         repo, number,
         ...(acc.diffFiles !== null ? { files: acc.diffFiles } : {}),
         ...(acc.diffLines !== null ? { diffLines: acc.diffLines } : {}),
+        ...(acc.area !== null ? { areas: [acc.area] } : {}),
       },
     };
     candidates.push({
@@ -525,6 +558,7 @@ export async function syncPrLifecycleTelemetry(
         ...(pr.deployedToProduction !== undefined ? { deployedToProduction: pr.deployedToProduction } : {}),
         ...(pr.files !== undefined ? { files: pr.files } : {}),
         ...(pr.diffLines !== undefined ? { diffLines: pr.diffLines } : {}),
+        ...(pr.areas !== undefined ? { areas: pr.areas } : {}),
       };
       // The kind literal must narrow per branch for TelemetryInput's
       // discriminated union.

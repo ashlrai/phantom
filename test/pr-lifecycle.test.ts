@@ -28,6 +28,8 @@ const diffStats = (job: string) =>
   line({ event: 'finish', job, lane: 'devin', diff_files: 7, wall_s: 60, exit_code: 0, ts: '2026-10-28T12:00:00-0400' });
 const diffLinesStats = (job: string, diffLines: unknown) =>
   line({ event: 'finish', job, lane: 'devin', diff_files: 7, diff_lines: diffLines, wall_s: 60, exit_code: 0, ts: '2026-10-28T12:00:00-0400' });
+const batchClaim = (job: string, area: unknown, ts = '2026-10-28T09:30:00-0400') =>
+  line({ event: 'batch_claim', job, batch: 'RQ-BATCH-1', repo: 'ashlrai/phantom', lane: 'devin', tier: 'mid', area, ts });
 
 let directory: string;
 let home: string;
@@ -84,6 +86,29 @@ describe('foldJobsLedgerPrLifecycle', () => {
     const { candidates } = foldJobsLedgerPrLifecycle(text, NOW_MS);
     expect(candidates).toHaveLength(3);
     for (const c of candidates) expect(c.pr).not.toHaveProperty('diffLines');
+  });
+
+  it('carries the recorded batch_claim area as pr.areas, latest recorded wins', () => {
+    const text = [
+      batchClaim('RQ-A', 'src/core/metrics'),
+      batchClaim('RQ-A', 'docs/guide', '2026-10-28T09:45:00-0400'),
+      merged('RQ-A'),
+    ].join('\n');
+    const { candidates } = foldJobsLedgerPrLifecycle(text, NOW_MS);
+    expect(candidates[0]!.pr.areas).toEqual(['docs/guide']);
+  });
+
+  it('keeps areas absent when the ledger records no usable area label', () => {
+    const text = [
+      claim('RQ-A'), merged('RQ-A'),
+      batchClaim('RQ-B', 'has space'), merged('RQ-B', 'https://github.com/ashlrai/phantom/pull/43'),
+      batchClaim('RQ-C', ''), merged('RQ-C', 'https://github.com/ashlrai/phantom/pull/44'),
+      batchClaim('RQ-D', 42), merged('RQ-D', 'https://github.com/ashlrai/phantom/pull/45'),
+      batchClaim('RQ-E', null), merged('RQ-E', 'https://github.com/ashlrai/phantom/pull/46'),
+    ].join('\n');
+    const { candidates } = foldJobsLedgerPrLifecycle(text, NOW_MS);
+    expect(candidates).toHaveLength(5);
+    for (const c of candidates) expect(c.pr).not.toHaveProperty('areas');
   });
 
   it('reports unknown agent when lane evidence conflicts', () => {
@@ -205,6 +230,14 @@ describe('syncPrLifecycleTelemetry', () => {
     expect(result.recorded).toBe(1);
     const rows = journalRows().filter((e) => e.kind === 'pr.merged');
     expect(rows[0]).toMatchObject({ pr: { repo: 'ashlrai/phantom', number: 42, files: 7, diffLines: 87 } });
+  });
+
+  it('writes the recorded batch area onto the journal row', async () => {
+    const text = [batchClaim('RQ-A', 'src/core/metrics'), merged('RQ-A')].join('\n');
+    const result = await syncPrLifecycleTelemetry({ jobsText: text, now: NOW });
+    expect(result.recorded).toBe(1);
+    const rows = journalRows().filter((e) => e.kind === 'pr.merged');
+    expect(rows[0]).toMatchObject({ pr: { repo: 'ashlrai/phantom', number: 42, areas: ['src/core/metrics'] } });
   });
 
   it('reports missing ledger state without writing', async () => {
