@@ -131,7 +131,19 @@ row rather than blocking the lifecycle rows. `quality()` deliberately
 does not score the field — review findings are normal iteration
 evidence, not a defect count — but the telemetry-quality backlog's
 `reviewFindings` cell quotes the stamped totals in its adverse detail.
-A sibling
+The same sync also stamps `followUpFixes` from the merge-bisect
+pipeline's own record: it folds the tail of
+`<runs>/metrics/red-master.jsonl` — the incident journal `redMasterRow`
+appends to — through `redMasterFollowUpFixCounts`, counting each
+resolved incident (the latest row per incident key records
+`fixed_et`/`minutes_to_fix`) that names the merge as `culprit_pr`,
+under both of the hub repository's reviewed labels since the journal
+carries no repo column. Only resolved incidents count — an open
+incident is breakage evidence, not a recorded fix — and a missing,
+unreadable or oversized journal withholds the field on every row
+rather than blocking the lifecycle rows. `quality()`'s
+−0.15-per-recorded-fix term (capped −0.5) and the telemetry-quality
+backlog's `followUpFixes` cell consume the stamped count. A sibling
 `session-telemetry-sync` off-tick job on the same
 cadence folds the same tail into the run-lifecycle kinds: each recorded
 `launch` event becomes a `session.started` row and each `finish` event a

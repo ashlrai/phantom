@@ -19,6 +19,7 @@ import {
   parseMergeBisectEtStamp,
   parseRedMasterText,
   redMasterBreakageKeys,
+  redMasterFollowUpFixCounts,
   type GateTimeRow,
   type RedMasterRow,
 } from '../src/core/improve/merge-bisect-backlog.js';
@@ -189,6 +190,59 @@ describe('redMasterBreakageKeys', () => {
     const detected = NOW_MS - DAY_MS;
     expect(redMasterBreakageKeys(journal([
       redLine(detected, { culpritSha: null, culpritPr: null }),
+    ])).size).toBe(0);
+  });
+});
+
+describe('redMasterFollowUpFixCounts', () => {
+  it('counts each resolved incident once per culprit PR under both hub labels', () => {
+    const detected = NOW_MS - 3 * DAY_MS;
+    const counts = redMasterFollowUpFixCounts(journal([
+      // Two resolved incidents naming PR 100 — two recorded fixes.
+      redLine(detected, { culpritPr: 100, fixPr: 200, fixedMs: detected + HOUR_MS }),
+      redLine(detected - DAY_MS, { culpritPr: 100, fixPr: 201, fixedMs: detected - DAY_MS + 2 * HOUR_MS }),
+      // One resolved incident naming PR 101.
+      redLine(detected - 2 * DAY_MS, { culpritPr: 101, fixPr: 202, fixedMs: detected - DAY_MS }),
+      // Unresolved incident — breakage evidence, not a recorded fix.
+      redLine(detected - 3 * DAY_MS, { culpritPr: 102 }),
+      // Resolved but unattributed — no culprit to credit.
+      redLine(detected - 4 * DAY_MS, { culpritSha: null, culpritPr: null, fixPr: 203, fixedMs: detected - 3 * DAY_MS }),
+      // Off-contract lines never count.
+      'not json',
+    ]));
+    expect(counts.get('ashlrai/phantom#100')).toBe(2);
+    expect(counts.get('ashlrai/ashlr-hub#100')).toBe(2);
+    expect(counts.get('ashlrai/phantom#101')).toBe(1);
+    expect(counts.get('ashlrai/ashlr-hub#101')).toBe(1);
+    expect(counts.has('ashlrai/phantom#102')).toBe(false);
+    expect(counts.size).toBe(4);
+  });
+
+  it('keeps the last row per incident — a re-recorded fix never double-counts and an unresolved last row retracts', () => {
+    const detected = NOW_MS - 2 * DAY_MS;
+    const counts = redMasterFollowUpFixCounts(journal([
+      // Same incident detected unresolved, then resolved — one fix, once.
+      redLine(detected, { culpritPr: 100 }),
+      redLine(detected, { culpritPr: 100, fixPr: 200, fixedMs: detected + HOUR_MS }),
+      // Same incident resolved twice under the same key — still one.
+      redLine(detected - DAY_MS, { culpritPr: 101, fixPr: 201, fixedMs: detected - DAY_MS + HOUR_MS }),
+      redLine(detected - DAY_MS, { culpritPr: 101, fixPr: 202, fixedMs: detected - DAY_MS + 2 * HOUR_MS }),
+      // Resolved then a later unresolved row for the same key — retracted.
+      redLine(detected - 2 * DAY_MS, { culpritPr: 102, fixPr: 203, fixedMs: detected - DAY_MS }),
+      redLine(detected - 2 * DAY_MS, { culpritPr: 102 }),
+    ]));
+    expect(counts.get('ashlrai/phantom#100')).toBe(1);
+    expect(counts.get('ashlrai/phantom#101')).toBe(1);
+    expect(counts.has('ashlrai/phantom#102')).toBe(false);
+    expect(counts.size).toBe(4);
+  });
+
+  it('returns an empty map for missing or off-contract evidence', () => {
+    expect(redMasterFollowUpFixCounts('').size).toBe(0);
+    expect(redMasterFollowUpFixCounts('not json\n').size).toBe(0);
+    const detected = NOW_MS - DAY_MS;
+    expect(redMasterFollowUpFixCounts(journal([
+      redLine(detected, { culpritPr: 100 }),
     ])).size).toBe(0);
   });
 });
