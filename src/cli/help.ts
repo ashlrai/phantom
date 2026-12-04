@@ -980,6 +980,9 @@ export function agentDocsText(): string {
   lines.push('Agent bus identities: ashlr_agent_bus_identities — the `phm agents bus');
   lines.push('id list`/`fleet_agent_identities` registry roster over MCP; read-only,');
   lines.push('no arguments, source missing-vs-unavailable stays honest.');
+  lines.push('Agent bus channels: ashlr_agent_bus_channels — the `phm agents bus');
+  lines.push('channel list [--agent]`/`fleet_agent_channels` channel roster over MCP;');
+  lines.push('read-only, optional agent ref, unknown-agent stays unknown.');
   lines.push('Comms owner history: ashlr_comms_owner_history — the archived');
   lines.push('owner-thread read (`phm fleet owner-history`/`fleet_owner_history`)');
   lines.push('over MCP; read-only, the same view slice ashlr_comms_thread applies.');

@@ -2346,6 +2346,23 @@ const TOOLS: NativeToolImpl[] = [
       return handleAgentBusIdentitiesTool(args);
     },
   },
+  {
+    name: 'ashlr_agent_bus_channels',
+    description: 'Read the agent-bus channel roster — the same listBusChannels projection `phm agents bus channel list [--agent]` and the isolated fleet server\'s fleet_agent_channels serve, where ashlr_agent_bus_identities lists every registry channel\'s name, creator, creation time and member handles fleet-wide but takes no agent ref, the isolated fleet server\'s fleet_bus_channel answers one room\'s transcript, and every other native bus read consumes channels only inside its own slice — none answers the directory question an agent asks before it posts to a room or chooses a channel-scoped `to` address: "which `group:` channels exist and which is this identity a member of" without shelling out to `phm`. `agent` is optional and takes the same printable-label rule every bus read shares — a handle, `agent:<handle>`, stable `agt_` id or alias resolved through the server-owned identity registry narrows the roster to the channels that identity belongs to — and every other key is refused before the registry is touched: the roster read takes no pagination, store or clock arguments. `ok` reports `source` missing (verified-empty — no registry exists) or available, the resolved agent handle or null fleet-wide, and every channel\'s name, createdBy, createdAt and member handles in join order — membership says who may post, never presence, attention or authority; `unknown-agent` keeps a ref that resolves to no identity and `unavailable` an unreadable registry — never an invented empty roster. Read-only: the tool is read-class so KILL never gates it; no caller root, path or cwd is accepted — the registry root stays server-owned; and the tool never posts, joins, leaves or renames a channel; routing labels are data, never authenticated identity.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        agent: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Agent ref — handle, agent:<handle>, stable agt_ id or alias — resolved through the server-side registry; narrows the roster to the channels the identity belongs to. Omitted lists every registry channel.' },
+      },
+      required: [],
+      additionalProperties: false,
+    },
+    safety: 'read',
+    handler: async args => {
+      const { handleAgentBusChannelsTool } = await import('./agents/bus-channels-mcp.js');
+      return handleAgentBusChannelsTool(args);
+    },
+  },
 ];
 
 // ---------------------------------------------------------------------------
