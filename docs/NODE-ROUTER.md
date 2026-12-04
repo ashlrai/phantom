@@ -258,7 +258,9 @@ report uses, so a `--json` join on a machine with no clone still resolves the
 doc — and `contributorFleet` names the planned public
 enrollment — `phm node contributor`, broker `not-deployed`, `workDiscovery`
 the read-only `phm fleet supply --contributor --json` that lists the
-pickable starter work, and `guide`/`guideUrl` the contribution-flow
+pickable starter work, `readiness` the read-only
+`phm node contributor status --json` that reports this machine's
+contributor-readiness verdicts, and `guide`/`guideUrl` the contribution-flow
 walkthrough's repo-relative path and fetchable URL — the same fields the
 plan and every verb answer carry, so the join reply resolves the walkthrough
 without a second command —
@@ -1399,17 +1401,20 @@ No public broker is deployed, so the command is a plan, not a service:
   (`phm node contributor --json`), the command whose `today` list names the
   contribution paths that work now, `workDiscovery`
   (`phm fleet supply --contributor --json`), the read-only command that lists
-  the open starter issues an outside contributor can pick up, and
+  the open starter issues an outside contributor can pick up, `readiness`
+  (`phm node contributor status --json`), the read-only command that reports
+  this machine's contributor-readiness verdicts and `nextStep`, and
   `guide`/`guideUrl` — the contribution-flow walkthrough's repo-relative path
   (docs/CONTRIBUTE-WITH-AN-AGENT.md) and its fetchable URL on the default
   branch, the same `guide`/`guideUrl` pairing the `phm node join` reply and
   the contributor supply report carry, so a `--json` consumer resolves the
   walkthrough without knowing which `today` entry it is. The plan's own
-  `--json` output carries `workDiscovery` and `guide`/`guideUrl` too — the bare plan is the first
+  `--json` output carries `workDiscovery`, `readiness` and `guide`/`guideUrl` too — the bare plan is the first
   surface a contributor lands on (`phm node join`'s `contributorFleet.command`
   names it), and its text mode already prints the same doc path through the
   `today` list — so "where is the
-  work" and "which doc walks the flow" are runnable fields on every
+  work", "is my machine ready" and "which doc walks the flow" are runnable
+  fields on every
   contributor surface, not only inside a
   doc path's description. A scripted first run never dead-ends on "not
   deployed".

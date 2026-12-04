@@ -4,6 +4,7 @@ import { defaultRunsDir } from './landed-closes-read.js';
 import { checkoutRemoteRepos as readCheckoutRemoteRepos } from './repo-identity.js';
 import { readSource } from './runs-parked-queue.js';
 import { ISSUES_REPO, SUPPLY_REPO_URL, isGoodFirstIssueItem, phantomCheckoutRoot, planSupply, probeCheckoutElsewhere, probeGhPresence, readIssueMergedRefs, readIssues, readOpenPrIssueRefs, readRoadmap, readTodos, supplyContributorItems, supplyIssueNumber, type IssueMergedRefs, type SupplyCandidate, type SupplyGhPresence, type SupplyIssueScanDeps, type SupplySource } from './supply.js';
+import { CONTRIBUTOR_GUIDE, CONTRIBUTOR_READINESS_COMMAND } from '../drive/nodes/contributor.js';
 
 const usage = 'Usage: phm fleet supply --lane <lane> --n <1-100> [--json]\n'
   + '       phm fleet supply --contributor [--n <1-100>] [--json]';
@@ -88,9 +89,11 @@ function sourceStatusLine(name: string, source: SupplySource): string {
   const total = source.total === undefined ? '' : ` of ${source.total} open`;
   return `${name}: ${value}${total}${source.partial === true ? ' (partial)' : ''}`;
 }
-// The doc every contributor item flow lands on; named once so the JSON
-// report's `guide` field and the text footer cannot drift apart.
-const CONTRIBUTOR_GUIDE = 'docs/CONTRIBUTE-WITH-AN-AGENT.md';
+// CONTRIBUTOR_GUIDE and CONTRIBUTOR_READINESS_COMMAND come from
+// drive/nodes/contributor.ts — the canonical contributor-surface constants —
+// so this report names the same walkthrough doc and readiness command the
+// contributor plan, every verb answer and `phm node join`'s reply carry,
+// never a drifted copy.
 // The remediation an unknown GitHub-backed source names: every one of them
 // reads through the same two transports — the anonymous REST read, then
 // `gh api` — so a single fix covers issues, prs and timelines. Signing in
@@ -339,6 +342,14 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
     // they do. Absent only when no checkout-local source ran.
     const report = { schema: 'fleet.supply-contributor.v1', repo: ISSUES_REPO, repoUrl: SUPPLY_REPO_URL,
       guide: CONTRIBUTOR_GUIDE, guideUrl: `${SUPPLY_REPO_URL}/blob/master/${CONTRIBUTOR_GUIDE}`,
+      // `readiness` names the read-only command that reports this machine's
+      // contributor-readiness verdicts — the "is my machine ready" check the
+      // contributor plan, every verb answer and `phm node join`'s reply all
+      // carry as `readiness`. This report is the work-discovery surface a
+      // contributor lands on, so it names the readiness read back the same
+      // way it names `guide`: a --json consumer that stops here still gets
+      // the runnable pointer instead of discovering `status` by running it.
+      readiness: CONTRIBUTOR_READINESS_COMMAND,
       ...(checkoutElsewhere === null ? {} : { checkoutElsewhere }),
       ...(checkoutRemotes === undefined ? {} : { checkoutRemotes }),
       requested: limit, emitted: items.length, available: ranked.length, gap: limit - items.length, sources, items, inFlight, mergedRefs, mergedRefsUnknown: mergedUnknownSorted };
@@ -503,12 +514,14 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
         : 'file a bug or feature request and ask for the agent-ready label';
       console.log(`No pickable items — ${scope}. To put work on this list, ${route} once the expected outcome and a way to verify it are clear; triage details: docs/COMMUNITY.md#how-feedback-gets-triaged.`);
     }
-    // The footer names the tracker and the flow doc's fetchable URL, not only
-    // the repo-relative path: this command is the work-discovery surface a
-    // contributor runs before cloning, so a text reader with no checkout
-    // still gets a link that resolves. The repo-relative `guide` path stays
-    // in the JSON report for consumers inside a clone.
-    console.log(`Open work for a contributor — pick an item and work it on a fork of ${SUPPLY_REPO_URL}; the contribution flow: ${SUPPLY_REPO_URL}/blob/master/${CONTRIBUTOR_GUIDE}. Suggestions only — nothing was written.`);
+    // The footer names the tracker, the flow doc's fetchable URL and the
+    // readiness command, not only the repo-relative path: this command is the
+    // work-discovery surface a contributor runs before cloning, so a text
+    // reader with no checkout still gets a link that resolves and the same
+    // "is my machine ready" pointer the JSON report's `readiness` field and
+    // every other contributor surface carry. The repo-relative `guide` path
+    // stays in the JSON report for consumers inside a clone.
+    console.log(`Open work for a contributor — pick an item and work it on a fork of ${SUPPLY_REPO_URL}; the contribution flow: ${SUPPLY_REPO_URL}/blob/master/${CONTRIBUTOR_GUIDE}; contributor readiness: ${CONTRIBUTOR_READINESS_COMMAND}. Suggestions only — nothing was written.`);
     return 0;
   }
   // The lane id is the work market's: a leading letter, then letters, digits
