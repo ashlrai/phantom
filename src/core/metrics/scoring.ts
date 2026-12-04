@@ -76,7 +76,11 @@ export function rollup(events: TelemetryEvent[]): Rollup {
     if (e.kind === 'pr.rated' || e.kind === 'pr.reverted' || e.kind === 'decision') continue;
     const x = s(e);
     if (e.kind === 'usage') { const t = usageTokens(e); x.tokens += t; x.cost += e.costUsd ?? 0; x.usageWallMs += e.wallMs ?? 0; x.wallMs = Math.max(x.usageWallMs, x.endedWallMs); day(e.ts).tokens += t; day(e.ts).costUsd += e.costUsd ?? 0; }
-    if (e.kind === 'session.ended') { x.endedWallMs = Math.max(x.endedWallMs, e.wallMs); x.wallMs = Math.max(x.usageWallMs, x.endedWallMs); x.success = e.outcome === 'success'; }
+    // One session.ended row is one recorded end — the fleet producer emits
+    // one per finish, so a retried job's session carries an ended wall per
+    // attempt. Like tokens and cost it accumulates; keeping only the
+    // longest attempt would overstate value per hour for retried work.
+    if (e.kind === 'session.ended') { x.endedWallMs += e.wallMs; x.wallMs = Math.max(x.usageWallMs, x.endedWallMs); x.success = e.outcome === 'success'; }
     if (e.kind === 'pr.merged' && e.pr.deployedToProduction === true && !shipped.has(prKey(e.pr))) {
       shipped.add(prKey(e.pr));
       const sig = significance(e.pr); const q = quality(e.pr, ratings.get(prKey(e.pr)), reverted.has(prKey(e.pr)));

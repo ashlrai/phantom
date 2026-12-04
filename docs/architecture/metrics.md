@@ -171,7 +171,12 @@ Secrets. Phantom ships no key and makes no network call here.
 
 `rollup()` aggregates value, tokens, wall time and cost by agent, model and
 strategy (leaderboards sorted by value per 1M tokens), plus per-day
-throughput. An efficiency ratio is `null` when the group recorded no
+throughput. A session's wall totals every `session.ended` event recorded
+for it — the fleet producer emits one per finish, so a retried job's wall
+covers each attempt, matching how tokens and cost already accumulate —
+while `usage.wallMs` and `session.ended.wallMs` stay alternative measures
+of the same period, so the rollup keeps the larger, never their sum. An
+efficiency ratio is `null` when the group recorded no
 denominator evidence — sessions that report no tokens have an unmeasured
 value per token, not a zero one, the same unknown-stays-unknown rule
 `valuePerUsd` follows for missing cost; leaderboards sort unmeasured arms
