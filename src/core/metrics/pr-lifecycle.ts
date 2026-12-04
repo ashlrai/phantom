@@ -38,8 +38,8 @@
  *     sanctioned production ref), so a resolved MERGED verdict is real
  *     deployment evidence and the flag is set true. Nothing else sets it:
  *     a revert row carries no deployment claim, and fields no evidence
- *     records — the additions/deletions split, CI first-pass, review
- *     findings, coverage — stay absent rather than guessed.
+ *     records — the additions/deletions split, follow-up fix counts,
+ *     coverage deltas — stay absent rather than guessed.
  *   - DIFF SIZE IS THE LEDGER'S TOTAL, NOT A SPLIT. Finish rows record
  *     `diff_lines` (numstat additions plus deletions; null when untracked
  *     files make the total unknowable), carried onto pr.merged/pr.reverted
@@ -108,6 +108,19 @@
  *     retained tail — keep the field absent: unknown stays unknown,
  *     and a missing or unreadable authority ledger withholds the
  *     field on every row rather than blocking the lifecycle rows.
+ *   - REVIEW FINDINGS ARE THE REVIEW GATE'S OWN RECORD.
+ *     `<ashlr>/devin/review-signals.jsonl` — the bounded journal
+ *     recordDevinReviewSignal appends one v:1 row per fleetDevinReview
+ *     gate call to — records each observed head's devin-bot findings
+ *     count. The sync folds the tail through the same foldReviewSignals
+ *     verdict the router outcome read applies to outcome.review_load —
+ *     the latest non-conflicting observation per `owner/repo#n` — and
+ *     stamps the recorded count onto pr.merged/pr.reverted as
+ *     `reviewFindings`. Only a recorded count stamps: a null
+ *     findingsCount (the fetch failed or the gate refused) is unknown,
+ *     never zero, and a missing, unreadable or oversized journal
+ *     withholds the field on every row rather than blocking the
+ *     lifecycle rows.
  *   - FIRST WRITE WINS. `(kind, sessionId, repo#number)` tuples already
  *     in the telemetry journal are never reconsidered, so a sliding tail
  *     cannot rewrite history; `recordEvent` mints fresh row ids, so the
@@ -124,15 +137,18 @@
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
+import { ashlrHome } from '../cloud/store.js';
 import { ledgerPath } from '../authority/ledger.js';
 import type { MergeRisk } from '../fleet/fleet-types.js';
 import { isNodePoolLedgerRow } from '../fleet/jobs-ledger-dialect.js';
 import { hasRevertEvidence } from '../fleet/slot-yield.js';
 import {
   foldMergeEventsCiFirstPass,
+  foldReviewSignals,
   readLedgerTail,
   ROUTER_MERGE_EVENTS_LEDGER_RELATIVE,
   ROUTER_OUTCOME_LEDGER_RELATIVE,
+  ROUTER_REVIEW_SIGNAL_LEDGER_RELATIVE,
   type LedgerReadState, type LedgerTailRead,
 } from '../router/outcomes.js';
 import {
@@ -346,6 +362,7 @@ export interface PrLifecycleCandidate {
     areas?: string[];
     userFacing?: boolean;
     ciPassedFirstTry?: boolean;
+    reviewFindings?: number;
     risk?: MergeRisk;
   };
 }
@@ -417,11 +434,20 @@ const iso = (ms: number): string => new Date(ms).toISOString();
  * absent from the map keep the field unset — a merge the ledger never
  * recorded (human merges, landings outside the retained tail) stays
  * unknown rather than scored at a guessed class.
+ *
+ * `reviewFindings` is the caller-folded per-PR Devin review-gate findings
+ * map (`owner/repo#n` → count, the sync's foldReviewSignals-derived map
+ * over the review-signals journal). Only a recorded count stamps
+ * `pr.reviewFindings` — including a recorded zero, which is real
+ * evidence the gate ran and found nothing; PRs absent from the map keep
+ * the field unset — an unobserved or fetch-failed review stays unknown
+ * rather than counted as clean.
  */
 export function foldJobsLedgerPrLifecycle(
   text: string, nowMs: number, revertedPrKeys?: ReadonlySet<string> | null,
   ciFirstPass?: ReadonlyMap<string, boolean> | null,
   mergeRisk?: ReadonlyMap<string, MergeRisk> | null,
+  reviewFindings?: ReadonlyMap<string, number> | null,
 ): { candidates: PrLifecycleCandidate[]; folded: number; ambiguous: number } {
   const jobs = new Map<string, PrJobAccum>();
   // Canonical PR key -> claiming job ids, collected for every row that
@@ -511,12 +537,14 @@ export function foldJobsLedgerPrLifecycle(
     const model = acc.models.size === 1 ? [...acc.models][0]! : undefined;
     const ciFirstTry = ciFirstPass?.get(key) ?? null;
     const risk = mergeRisk?.get(key) ?? null;
+    const findings = reviewFindings?.get(key) ?? null;
     const base = {
       sessionId: id, agent,
       ...(model !== undefined ? { model } : {}),
       pr: {
         repo, number,
         ...(ciFirstTry !== null ? { ciPassedFirstTry: ciFirstTry } : {}),
+        ...(findings !== null ? { reviewFindings: findings } : {}),
         ...(risk !== null ? { risk } : {}),
         ...(acc.diffFiles !== null ? { files: acc.diffFiles } : {}),
         ...(acc.diffLines !== null ? { diffLines: acc.diffLines } : {}),
@@ -579,6 +607,14 @@ export interface PrLifecycleSyncOptions {
    * oldest landings, so retained rows still stamp their recorded class.
    */
   authorityLedgerText?: string;
+  /**
+   * Injected review-signals journal tail text; skips the
+   * `<ashlr>/devin/review-signals.jsonl` read when set. A missing,
+   * unreadable or oversized journal tail withholds `reviewFindings` on
+   * every row — the field stays unknown rather than guessed, and pr
+   * lifecycle rows still emit.
+   */
+  reviewSignalsText?: string;
   /**
    * Standing revert keys (`owner/repo#n`) the caller resolved from the
    * outcome ledger, cloud tasks and the revert-outcomes scan ledger — the
@@ -647,6 +683,22 @@ async function tailOrInjected(
 }
 
 /**
+ * The per-PR Devin review-gate findings counts the lifecycle rows stamp —
+ * foldReviewSignals' latest non-conflicting observation per
+ * `owner/repo#n`, keeping only observations that recorded a findings
+ * count. A null count — the fetch failed or the gate refused — is
+ * unknown, never zero, so it contributes no map entry; a recorded zero
+ * is real evidence the gate ran and found nothing and does stamp.
+ */
+function foldReviewSignalFindings(text: string): Map<string, number> {
+  const findings = new Map<string, number>();
+  for (const [key, evidence] of foldReviewSignals(text)) {
+    if (evidence.findings !== null) findings.set(key, evidence.findings);
+  }
+  return findings;
+}
+
+/**
  * Refresh the telemetry PR-lifecycle channel from the fleet jobs ledger.
  * Runs inside the daemon's pr-telemetry-sync off-tick job; safe to call any
  * time. Never throws: ledger problems come back as `state`, an unreadable
@@ -701,8 +753,21 @@ export async function syncPrLifecycleTelemetry(
       ? foldAuthorityLedgerMergeRisk(authorityLedger.text, nowMs)
       : null;
 
+    // The review-signals journal is additive evidence on the same terms:
+    // only a 'read' state produces findings counts, and every other
+    // state — missing, unreadable, not-file — withholds reviewFindings
+    // rather than blocking the lifecycle rows the jobs ledger already
+    // proved. The journal lives under the ASHLR home root, not runsDir —
+    // the same root the router outcome read resolves it under.
+    const reviewSignals = await tailOrInjected(
+      opts.reviewSignalsText, join(ashlrHome(), ROUTER_REVIEW_SIGNAL_LEDGER_RELATIVE),
+    );
+    const reviewFindings = reviewSignals.state === 'read'
+      ? foldReviewSignalFindings(reviewSignals.text)
+      : null;
+
     const { candidates, folded, ambiguous } = foldJobsLedgerPrLifecycle(
-      jobs.text, nowMs, opts.revertedPrKeys, ciFirstPass, mergeRisk,
+      jobs.text, nowMs, opts.revertedPrKeys, ciFirstPass, mergeRisk, reviewFindings,
     );
     const result: PrLifecycleSyncResult = {
       ...emptyResult('read', jobsPath, path),
@@ -730,6 +795,7 @@ export async function syncPrLifecycleTelemetry(
         ...(pr.areas !== undefined ? { areas: pr.areas } : {}),
         ...(pr.userFacing !== undefined ? { userFacing: pr.userFacing } : {}),
         ...(pr.ciPassedFirstTry !== undefined ? { ciPassedFirstTry: pr.ciPassedFirstTry } : {}),
+        ...(pr.reviewFindings !== undefined ? { reviewFindings: pr.reviewFindings } : {}),
         ...(pr.risk !== undefined ? { risk: pr.risk } : {}),
       };
       // The kind literal must narrow per branch for TelemetryInput's
