@@ -731,10 +731,11 @@ export type ContributorNpmRegistryVerdict = 'ok' | 'unreachable' | 'unknown';
  *  api.github.com answers an unauthenticated HTTPS request, the host
  *  `phm fleet supply --contributor`'s anonymous issue/PR reads and every
  *  `gh api` call — ghAuth's own sign-in verification, ghFork's fork
- *  read, `gh pr create` — share. git's github.com route (clone, fetch,
- *  push) and the npm-registry verdict cover different hosts a network
- *  can route independently (github.com:443 for git smart-HTTP and the
- *  web flow, the configured registry for npm fetches), and ghFork's
+ *  read, `gh pr create` — share. the githubGit verdict's github.com
+ *  route (clone, fetch, push) and the npm-registry verdict cover
+ *  different hosts a network can route independently (github.com:443
+ *  for git smart-HTTP and the web flow, the configured registry for npm
+ *  fetches), and ghFork's
  *  api.github.com read runs only behind a working gh sign-in — a
  *  contributor without gh, or a signed-in gh whose api read failed into
  *  'unknown', has no
@@ -758,6 +759,48 @@ export type ContributorNpmRegistryVerdict = 'ok' | 'unreachable' | 'unknown';
  *  credential leaves the probe: the request is unauthenticated and only
  *  the verdict is reported. */
 export type ContributorGithubApiVerdict = 'ok' | 'unreachable' | 'unknown';
+
+/** status's github.com git-route verdict — whether the machine's route to
+ *  github.com answers git's smart-HTTP protocol for the canonical
+ *  repository, the host `git clone https://github.com/ashlrai/phantom.git`,
+ *  every `git fetch`/`git pull` on the upstream remote and an https
+ *  `git push` all share — github.com:443, a different host api.github.com's
+ *  verdict does not cover (a network can route the two independently:
+ *  proxies and DNS filters routinely allow one and refuse the other). The
+ *  documented flow's first mutating step is the clone itself, and every
+ *  other verdict can pass without it: git proves the binary runs,
+ *  gitRepo proves a repository exists to work in, forkRemote and pushAuth
+ *  prove a push target and credential — none of them proves the host the
+ *  clone and the fetch/push round-trips reach is reachable at all, so a
+ *  machine behind a portal, DNS failure, proxy refusal or
+ *  SSL-inspection middlebox passes every tool check and still dies at
+ *  `git clone` (or at `git push`/`git fetch` inside an existing clone).
+ *  'ok' means an unauthenticated `GET
+ *  <repo>.git/info/refs?service=git-upload-pack` — the exact front-door
+ *  request every https clone, fetch and pull issues first — returned the
+ *  smart-HTTP service advertisement: a 2xx whose body opens with the
+ *  protocol-mandated `# service=git-upload-pack` pkt-line, the payload
+ *  git itself parses, so a captive portal or block page that completes
+ *  HTTPS with HTML never reads as GitHub (the same stamp-check role
+ *  X-GitHub-Request-Id plays for api.github.com). 'unreachable' means
+ *  the fetch failed on a completed network- or TLS-class error — the
+ *  errno family (ENOTFOUND, ECONNREFUSED, ETIMEDOUT, the
+ *  certificate-verification set an SSL-inspection middlebox trips,
+ *  undici's connect-timeout spelling) `git clone` dies on identically.
+ *  'unknown' means the check could not complete a verdict — the probe's
+ *  own timeout fired, a non-2xx answer or a body without the
+ *  advertisement (something answered, but not provably the git
+ *  endpoint — the route unproven either way, the same verdict an
+ *  HTTP-status answer earns npmRegistry), a fetch failure outside the
+ *  errno family, or a throwing probe — never a verdict either way. The
+ *  verdict covers the documented https route only: an ssh remote speaks
+ *  github.com:22, a different route this check does not measure (the
+ *  pushAuth ssh half's bounded `ssh -T git@github.com` is the ssh-side
+ *  read). No credential leaves the probe: the request is
+ *  unauthenticated, only the advertisement head is read — the ref
+ *  listing cancels after the service line, so a metered link never
+ *  pays the full advertisement — and only the verdict is reported. */
+export type ContributorGithubGitVerdict = 'ok' | 'unreachable' | 'unknown';
 
 /** The free-space floor every contribution path shares: the same 20 GB
  *  bound the node pool's capacity admission holds jobs under
@@ -860,12 +903,18 @@ export interface ContributorReadiness {
   npmRegistry?: ContributorNpmRegistryVerdict;
   /** The api.github.com route verdict — reported on every status, gated
    *  on nothing: the supply scan's anonymous issue/PR reads and every
-   *  `gh api`/`gh pr create` call share this host, which git's
-   *  github.com route and the npm-registry verdict do not cover. An
+   *  `gh api`/`gh pr create` call share this host, which the github.com
+   *  git route and the npm-registry verdict do not cover. An
    *  unreachable route reads ghAuth 'unknown' — a check that could not
    *  complete, never a blocker — so this verdict is what names the
    *  defect. */
   githubApi?: ContributorGithubApiVerdict;
+  /** The github.com git-route verdict — reported on every status, gated
+   *  on nothing: `git clone`, `git fetch`/`git pull` and an https
+   *  `git push` share this host, which the api.github.com verdict does
+   *  not cover. An unreachable route blocks before the checkout fix —
+   *  the clone it prescribes cannot complete either. */
+  githubGit?: ContributorGithubGitVerdict;
   disk?: ContributorDisk;
   phm?: ContributorPhm;
 }
@@ -876,8 +925,10 @@ export interface ContributorReadiness {
  *  own check found; this names which one to act on FIRST, in the order the
  *  documented fork pull-request path actually hits them: a runtime below the
  *  floor dead-ends every command, git is the clone's first step, npm is the
- *  post-clone install's binary half, the checkout is the tree the whole flow
- *  runs in, git's access to that tree is what `git remote add` and
+ *  post-clone install's binary half, the github.com route is the clone
+ *  step's network half — `git clone` cannot fetch a single object without
+ *  it, so it leads the checkout fix it gates — the checkout is the tree
+ *  the whole flow runs in, git's access to that tree is what `git remote add` and
  *  `git switch` need, the registry route is the same install step's network
  *  half — `npm ci` cannot fetch a single tarball without it — its deps are
  *  what `npm test`/`npm run dev` need, git identity is what the first
@@ -903,6 +954,14 @@ export function contributorNextStep(v: ContributorReadiness): string | null {
   }
   if (v.git === 'missing') return 'Install git — the documented flow starts at `git clone` and every branch, commit and push needs it.';
   if (v.npm === 'missing') return 'Install npm alongside Node.js — `npm ci`, `npm run dev`, `npx tsx` and the test suites all need it once the clone exists.';
+  // github.com is the clone step's network half: the checkout fix below IS
+  // `git clone https://github.com/...`, and fetch/push inside an existing
+  // checkout hit the same host — naming "clone" while the route is dead
+  // sends the contributor into the same failure the probe measured, so the
+  // route fix leads it exactly as npmRegistry leads `npm ci`.
+  if (v.githubGit === 'unreachable') {
+    return 'Restore the route to github.com — `git clone`, `git fetch`/`git pull` and an https `git push` fail the same way the status read did; check the network, proxy, SSL-inspection settings and DNS, then re-run status (an ssh remote uses github.com:22 instead — a different route this check does not cover).';
+  }
   if (v.checkout !== undefined && v.checkout !== null && !v.checkout.present) {
     const elsewhere = v.checkout.foundElsewhere;
     if (typeof elsewhere === 'string' && elsewhere.length > 0) {

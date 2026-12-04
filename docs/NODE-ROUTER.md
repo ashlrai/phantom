@@ -1230,15 +1230,51 @@ No public broker is deployed, so the command is a plan, not a service:
   `/-/ping` says nothing about whether packument and tarball fetches
   work), or an unparseable reply — never a verdict either way. This
   probe too spawns on `status` only; `join` and `leave` never touch it.
+  `status` also reports `githubGit`: this machine's github.com git-route
+  verdict — whether an unauthenticated `GET
+  <repo>.git/info/refs?service=git-upload-pack`, the exact front-door
+  request every https `git clone`, `git fetch`/`git pull` and `git push`
+  issues first, comes back 2xx carrying the smart-HTTP service
+  advertisement — the `# service=git-upload-pack` pkt-line git itself
+  parses. github.com:443 is the host the documented flow's first
+  mutating step — the clone — and every fetch/push round-trip share, a
+  different host the api.github.com verdict does not cover (a network
+  can route the two independently: proxies and DNS filters routinely
+  allow one and refuse the other), and every other verdict passes
+  without it: git proves the binary runs, the checkout proves a tree
+  exists, `forkRemote` and `pushAuth` prove a push target and credential
+  — none proves the host the clone and the fetch/push round-trips reach
+  answers at all, so a machine behind a portal, DNS failure, proxy
+  refusal or SSL-inspection middlebox passes every tool check and still
+  dies at `git clone` (or at `git push`/`git fetch` inside an existing
+  checkout). `ok` means the body opened with the protocol-mandated
+  service announcement — only the advertisement head is read, so a
+  metered link never pays the full ref listing; `unreachable` means the
+  fetch failed on a completed network- or TLS-class error — the errno
+  family (`ENOTFOUND`, `ECONNREFUSED`, `ETIMEDOUT`, the
+  certificate-verification set an SSL-inspection middlebox trips,
+  undici's connect-timeout spelling) `git clone` dies on identically;
+  `unknown` means the check could not complete a verdict — the probe's
+  own 10 s timeout, a non-2xx answer or a body without the
+  advertisement (something answered, but not provably the git endpoint
+  — the route unproven either way, the same verdict an HTTP-status
+  answer earns `npmRegistry`), a non-errno fetch failure or a throwing
+  probe — never a verdict either way. The verdict covers the documented
+  https route only: an ssh remote speaks github.com:22, a different
+  route this check does not measure. The request is unauthenticated
+  and only the verdict is reported; no credential leaves the probe.
+  This probe too fetches on `status` only; `join` and `leave` never
+  touch it.
   `status` also reports `githubApi`: this machine's api.github.com route
   verdict — whether an unauthenticated `GET /rate_limit` comes back
   carrying GitHub's `X-GitHub-Request-Id`, the edge's own stamp on every
   API answer. api.github.com is the host `phm fleet supply
   --contributor`'s anonymous issue/PR reads and every `gh api` call —
   `ghAuth`'s own verification, `ghFork`'s fork read, `gh pr create` —
-  share, and no other verdict reaches it: git's github.com route
-  (clone, fetch, push) covers a different host a network can route
-  independently, the npm-registry verdict covers registry.npmjs.org,
+  share, and no other verdict reaches it: the githubGit verdict's
+  github.com route (clone, fetch, push) covers a different host a
+  network can route independently, the npm-registry verdict covers
+  registry.npmjs.org,
   and `ghFork`'s api read runs only behind a working gh sign-in — so a
   contributor without gh, or a signed-in gh whose api read failed into
   `unknown`, had no signal naming the host the supply scan needs
@@ -1348,9 +1384,9 @@ No public broker is deployed, so the command is a plan, not a service:
   join and leave never run the probe. `status` also reports `nextStep`:
   the single highest-priority missing prerequisite the same verdicts
   imply, in the order the documented fork pull-request path hits them —
-  the runtime floor, git, npm, the checkout's presence and repo access,
+  the runtime floor, git, npm, the github.com route, the checkout's presence and repo access,
   the npm-registry route, the checkout's deps, git identity,
-  the api.github.com route, gh sign-in, the fork, the fork remote, disk and phm drift — checkout drift first, then
+  the api.github.com route, gh sign-in, the fork, the fork remote, push auth, disk and phm drift — checkout drift first, then
   the published-release fallback when no checkout target exists — as one
   fix string, or `null`
   when no reported verdict names a blocker. Only a positive `missing`,

@@ -443,7 +443,13 @@ registry's route verdict — whether `npm ping` completes against the
 endpoint `.npmrc`/`npm_config_registry` resolve, the route `npm ci`,
 `npm install -g` and `npx` fetch through — `ok`, `unreachable` or
 `unknown`; `unreachable` names the network, proxy,
-SSL-inspection and registry-override fix in text), `githubApi` (the
+SSL-inspection and registry-override fix in text), `githubGit` (the
+github.com git-route verdict — whether an unauthenticated `GET
+<repo>.git/info/refs?service=git-upload-pack`, the front door `git
+clone`, `git fetch`/`git pull` and an https `git push` share, returns
+git's smart-HTTP service advertisement — `ok`, `unreachable` or
+`unknown`; `unreachable` names the network, proxy, SSL-inspection and
+DNS fix in text), `githubApi` (the
 api.github.com route verdict — whether an unauthenticated
 `GET /rate_limit` comes back carrying GitHub's `X-GitHub-Request-Id`,
 the host `phm fleet supply --contributor`'s anonymous issue/PR reads
