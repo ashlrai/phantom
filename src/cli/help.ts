@@ -974,6 +974,12 @@ export function agentDocsText(): string {
   lines.push('dead-letter sink\'s retained delivery-failure reports');
   lines.push('(`phm agents bus dead-letters`/`fleet_bus_dead_letters`) over MCP;');
   lines.push('read-only, the same filters and honest matched/omitted/skipped counts.');
+  lines.push('Agent bus identity: ashlr_agent_bus_identity — the `phm agents bus id');
+  lines.push('show <ref>`/`fleet_agent_identity` one-ref identity card over MCP;');
+  lines.push('read-only, required `agent` ref, unknown stays unknown.');
+  lines.push('Agent bus identities: ashlr_agent_bus_identities — the `phm agents bus');
+  lines.push('id list`/`fleet_agent_identities` registry roster over MCP; read-only,');
+  lines.push('no arguments, source missing-vs-unavailable stays honest.');
   lines.push('Wiki tools (commit-pinned repo knowledge, read-only): phm_wiki_map reads a');
   lines.push('source map for one enrolled repo, phm_wiki_ecosystem reads relationships across');
   lines.push('the signed repository scope, and phm_wiki_brain reads system-map evidence and');

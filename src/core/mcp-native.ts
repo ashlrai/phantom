@@ -2292,6 +2292,37 @@ const TOOLS: NativeToolImpl[] = [
       return handleAgentBusBoardTool(args);
     },
   },
+  {
+    name: 'ashlr_agent_bus_identity',
+    description: 'Resolve one agent ref to its bus identity card — the same busAgentView projection `phm agents bus id show <ref>` and the isolated fleet server\'s fleet_agent_identity serve, where every other native bus read resolves its agent/from/to/owner refs through the server-owned identity registry but none answers "what is this ref" in one call: ashlr_agent_bus_inbox, ashlr_agent_bus_work, ashlr_agent_bus_wakes, ashlr_agent_bus_messages, ashlr_agent_bus_conversations, ashlr_agent_bus_show, ashlr_agent_bus_work_feed and ashlr_agent_bus_identities each consume a resolved identity inside their own slice — but an agent that sees a from/to/owner label in a message row, claim owner or channel member list had no read that turns it into the canonical agt_ id, handle, display name, aliases and runtimes — plus the agent:<handle> address mail to it carries and the registry channels whose member list names its handle — without shelling out to `phm`. `agent` is required — a handle, agent:<handle>, stable agt_ id or alias under the printable-label rule every bus read shares — because the shared gateway has no per-caller PHM_AGENT_ID, so the no-ref self view `agents bus id show` serves would answer for the server, never the caller. A ref that resolves to no identity answers unknown — on a missing registry that is every ref, the same verified-empty verdict the CLI read reports — a malformed one invalid and an unreadable registry unavailable, never a guessed match. Read-only: no caller root, path or cwd is accepted — the registry root stays server-owned — and the tool never registers, aliases, joins channels or writes; an identity is a routing name and the labels it answers to, never authentication, presence or authority.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        agent: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Agent ref — handle, agent:<handle>, stable agt_ id or alias — resolved through the server-side registry; the card answers for exactly this ref.' },
+      },
+      required: ['agent'],
+      additionalProperties: false,
+    },
+    safety: 'read',
+    handler: async args => {
+      const { handleAgentBusIdentityTool } = await import('./agents/bus-identity-mcp.js');
+      return handleAgentBusIdentityTool(args);
+    },
+  },
+  {
+    name: 'ashlr_agent_bus_identities',
+    description: 'Read the agent-bus identity roster — the same readAgentRegistry + seatParticipants join `phm agents bus id list` and the isolated fleet server\'s fleet_agent_identities serve, where ashlr_agent_bus_identity resolves one ref to its card and every other bus read resolves its agent/from/to/owner refs through this same registry — none answers the directory question an agent asks before it addresses anyone: "which identities are registered on this bus, under which handles, aliases and runtimes, and which seat participants answer alongside them" without shelling out to `phm`. Takes no arguments — every store root stays server-owned and any argument is refused — because the shared gateway has no per-caller scope the roster could narrow to. `identities` reports each registered identity\'s stable agt_ id, handle, display name, aliases, runtimes and creation time; `channels` the registry channel names, creators, creation times and member handles; `participants` the bot-seat participant projection `id list` joins — participantId, provider, displayName, capabilities, wake and status, the routing labels seats answer under. `source` keeps registry provenance honest: `missing` is a verified-empty registry while an unreadable one stays `unavailable`, never an invented empty roster; a throwing seat-participant read reports `unavailable` with its own reason — never an empty participant list passed off as fact. Read-only: the tool is read-class so KILL never gates it; no caller root, path or cwd is accepted, and the tool never registers, aliases, joins channels or writes; an identity is a routing name and the labels it answers to — never authentication, presence or authority.',
+    inputSchema: {
+      type: 'object',
+      properties: {},
+      additionalProperties: false,
+    },
+    safety: 'read',
+    handler: async args => {
+      const { handleAgentBusIdentitiesTool } = await import('./agents/bus-identities-mcp.js');
+      return handleAgentBusIdentitiesTool(args);
+    },
+  },
 ];
 
 // ---------------------------------------------------------------------------

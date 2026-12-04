@@ -1,0 +1,143 @@
+/**
+ * ashlr_agent_bus_identities: the agent-bus identity roster over the
+ * native MCP surface — the same `readAgentRegistry` + `seatParticipants`
+ * join `phm agents bus id list` and the isolated fleet server's
+ * `fleet_agent_identities` serve, so an MCP-connected agent can answer
+ * "which identities are registered on this bus, under which handles,
+ * aliases and runtimes, and which seat participants answer alongside
+ * them" — the directory every other bus read resolves its refs through
+ * — without shelling out to `phm`.
+ *
+ * Two layers are covered: `callNativeTool` proves the gated pipeline —
+ * the zero-argument schema that refuses every key before any store
+ * read, the read-class KILL exemption and the shared secret scrub every
+ * native result passes — while the read itself runs against the
+ * hermetic ASHLR_HOME/HOME exactly as `phm` resolves it: the registry
+ * and seat-store roots stay server-owned and records are written
+ * through the same `registerAgentIdentity`/`createAgentChannel` the CLI
+ * uses.
+ *
+ * Hermetic: ASHLR_HOME/HOME/PHM_AGENT_ID are stubbed per test into a
+ * mkdtemp root; identities and channels are written through the same
+ * registry mutations the CLI runs. No real ~/.ashlr is touched.
+ */
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { callNativeTool, listNativeTools, nativeToolSafety } from '../src/core/mcp-native.js';
+import {
+  createAgentChannel, registerAgentIdentity, stableAgentId,
+} from '../src/core/agents/bus-identity.js';
+
+const NAME = 'ashlr_agent_bus_identities';
+
+let home: string;
+let fleetRoot: string;
+
+beforeEach(() => {
+  home = mkdtempSync(join(tmpdir(), 'bus-identities-mcp-'));
+  // Mirror the h1 fixture: ASHLR_HOME relocates the data root while the
+  // policy authority (KILL sentinel) stays under HOME/.ashlr.
+  vi.stubEnv('ASHLR_HOME', join(home, '.ashlr'));
+  vi.stubEnv('HOME', home);
+  vi.stubEnv('PHM_AGENT_ID', '');
+  fleetRoot = join(home, '.ashlr', 'fleet');
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
+  rmSync(home, { recursive: true, force: true });
+});
+
+const payload = (result: Awaited<ReturnType<typeof callNativeTool>>) =>
+  JSON.parse(result.content[0]!.text) as Record<string, unknown>;
+
+function seedRegistry() {
+  expect(registerAgentIdentity({
+    handle: 'devin', displayName: 'Devin', aliases: ['devin-cli'],
+    runtime: { cli: 'devin', provider: 'devin', model: null },
+  }, { root: fleetRoot }).status).toBe('created');
+  expect(registerAgentIdentity({ handle: 'comms' }, { root: fleetRoot }).status).toBe('created');
+  expect(createAgentChannel({ name: 'ops', createdBy: 'devin', members: ['comms'] }, { root: fleetRoot }).status).toBe('created');
+}
+
+describe('ashlr_agent_bus_identities registration', () => {
+  it('is a read-class native tool that takes no arguments', () => {
+    expect(nativeToolSafety(NAME)).toBe('read');
+    const tool = listNativeTools().find(candidate => candidate.name === NAME);
+    expect(tool).toBeDefined();
+    expect(tool!.inputSchema).toEqual({
+      type: 'object', properties: {}, additionalProperties: false,
+    });
+  });
+});
+
+describe('ashlr_agent_bus_identities argument gates', () => {
+  it('refuses every key — filters, roots and limits alike — before any store read', async () => {
+    for (const args of [
+      { agent: 'devin' }, { channel: 'ops' }, { limit: 10 }, { extra: 1 },
+      { root: '/tmp/fake' }, { path: '/tmp/x' }, { cwd: '/tmp' }, { runsDir: '/tmp' }, { home: '/tmp' },
+    ]) {
+      const result = await callNativeTool(NAME, args);
+      expect(result.isError, JSON.stringify(args)).toBe(true);
+    }
+  });
+
+  it('keeps reading while the kill switch is engaged — reads are never KILL-gated', async () => {
+    mkdirSync(join(home, '.ashlr'), { recursive: true });
+    writeFileSync(join(home, '.ashlr', 'KILL'), 'killed\n');
+    const result = await callNativeTool(NAME, {});
+    expect(result.isError).not.toBe(true);
+    expect(payload(result)['status']).toBe('ok');
+    expect(payload(result)['source']).toBe('missing');
+  });
+});
+
+describe('ashlr_agent_bus_identities read', () => {
+  it('reports a missing registry as a verified-empty roster — never unavailable, never invented', async () => {
+    const page = payload(await callNativeTool(NAME, {}));
+    expect(page['status']).toBe('ok');
+    expect(page['source']).toBe('missing');
+    expect(page['identities']).toEqual([]);
+    expect(page['channels']).toEqual([]);
+    expect(page['participants']).toEqual([]);
+    expect(page['schemaVersion']).toBe(1);
+    expect(page['snapshotKind']).toBe('local-persisted');
+    expect(page['authority']).toBe('none');
+    expect(typeof page['generatedAt']).toBe('string');
+  });
+
+  it('lists every registered identity, channel and seat participant', async () => {
+    seedRegistry();
+    const page = payload(await callNativeTool(NAME, {}));
+    expect(page['status']).toBe('ok');
+    expect(page['source']).toBe('available');
+    const identities = page['identities'] as Record<string, unknown>[];
+    expect(identities.map(identity => identity['handle'])).toEqual(['devin', 'comms']);
+    expect(identities[0]).toMatchObject({
+      id: stableAgentId('devin'), handle: 'devin', displayName: 'Devin',
+      aliases: ['devin-cli'], createdAt: expect.any(Number),
+    });
+    expect(identities[0]!['runtimes']).toEqual([
+      { cli: 'devin', provider: 'devin', model: null, lastSeenAt: expect.any(Number) },
+    ]);
+    expect(page['channels']).toEqual([{
+      name: 'ops', members: ['devin', 'comms'], createdBy: 'devin',
+      createdAt: expect.any(Number),
+    }]);
+    // No seats.json under the stubbed HOME — a verified-empty participant list.
+    expect(page['participants']).toEqual([]);
+  });
+
+  it('keeps unavailable honest — an unreadable registry never reads as an empty roster', async () => {
+    seedRegistry();
+    const registryFile = join(fleetRoot, 'agent-identities', 'registry.json');
+    writeFileSync(registryFile, 'not json\n', { mode: 0o600 });
+    const page = payload(await callNativeTool(NAME, {}));
+    expect(page['status']).toBe('unavailable');
+    expect(typeof page['reason']).toBe('string');
+    expect(page['identities']).toBeUndefined();
+    expect(page['channels']).toBeUndefined();
+    expect(page['participants']).toBeUndefined();
+  });
+});
