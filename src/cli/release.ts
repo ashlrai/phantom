@@ -29,7 +29,7 @@ async function notesCommand(args: string[], prs: PrSource): Promise<number> {
   try {
     if (repo !== undefined) {
       // Pull-request notes: PR titles and bodies hold the plain words that bridge commit subjects lack.
-      if (!since) throw new Error('--repo needs --since <tag>');
+      if (!since) throw new Error('--repo needs --since <tag-or-date>');
       const slug = resolveRepo(repo);
       const notes = buildPrNotes(slug, since, await prs.mergedSince(slug, since));
       if (json) emit(notes, true);
