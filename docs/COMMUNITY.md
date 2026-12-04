@@ -41,7 +41,10 @@ the tracker's close-out labels — `duplicate`, `invalid`, `question` or
 `wontfix`: an issue carrying one beside a supply label may already have been
 judged unpickable (or the mark may be stale), so the list marks it
 `notWorkable` and prints a `not workable:` line — again, check the issue and
-its latest comments before starting.
+its latest comments before starting. An issue whose conversation the
+tracker has locked is marked `locked`: commenting is disabled there, so you
+cannot ask questions on it — read the issue and its comments before
+starting.
 
 When deciding what to work on, consider how many distinct people reported the
 problem, whether it blocks installation or use, how broadly it applies, and

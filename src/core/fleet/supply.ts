@@ -75,6 +75,18 @@ export interface SupplyCandidate {
    */
   assigned?: boolean;
   /**
+   * True when the tracker row reports the issue's conversation locked —
+   * GitHub's `locked` flag, set when a maintainer disables commenting.
+   * The signal `inFlight`, `assigned` and the label marks cannot see:
+   * locked work still lists as open supply, but a contributor cannot ask
+   * clarifying questions or report problems on the issue itself, so the
+   * check-before-investing caveat matters more, not less. Only the issue
+   * scan sets it; checkout-local sources carry no tracker lock state.
+   * Emitted on contributor items only — the READY queue lines planSupply
+   * emits never read it.
+   */
+  locked?: boolean;
+  /**
    * The issue author's association with the repository — GitHub's
    * `author_association` value, reported only when it is one of the
    * documented spellings (OWNER, MEMBER, COLLABORATOR, CONTRIBUTOR,
@@ -483,6 +495,17 @@ function issueAssigned(issue: unknown): boolean {
   return assignee !== null && typeof assignee === 'object' && !Array.isArray(assignee);
 }
 
+/** The issue row's lock verdict: GitHub's search returns `locked` — true
+ *  when a maintainer has disabled commenting on the issue. Only a positive
+ *  true marks: a missing, non-boolean or false field carries no mark — the
+ *  same drop-never-guess rule the assignment verdict follows. The lock
+ *  reason (`active_lock_reason`) is not read: the mark is a boolean, so no
+ *  tracker enum spelling reaches the candidate. */
+function issueLocked(issue: unknown): boolean {
+  if (issue === null || typeof issue !== 'object' || Array.isArray(issue)) return false;
+  return (issue as Record<string, unknown>)['locked'] === true;
+}
+
 /** GitHub's documented `author_association` vocabulary for issue and pull
  *  request rows — how the author relates to the repository, from OWNER down
  *  to NONE. The set is the contract: a value outside it is not a tracker
@@ -636,6 +659,14 @@ export interface SupplyContributorItem {
    *  assignment or the field failed validation; checkout-local items never
    *  carry it. */
   assigned?: boolean;
+  /** Issue items only: true when the tracker reports the issue's
+   *  conversation locked — commenting disabled, so the contributor cannot
+   *  ask clarifying questions or report problems on the issue and must
+   *  judge the work from the issue text and its existing comments alone.
+   *  The mark is a boolean only — the lock reason stays on the issue page.
+   *  Absent when the scan attached no lock state or the field failed
+   *  validation; checkout-local items never carry it. */
+  locked?: boolean;
   /** Issue items only: the triage hold labels the issue carries —
    *  'needs-info' or 'needs-triage', docs/COMMUNITY.md's "not ready yet"
    *  half of the supply vocabulary — as canonical sorted spellings.
@@ -896,6 +927,10 @@ export function supplyContributorItems(candidates: SupplyCandidate[], n: number,
       // only a positive true: a hand-built candidate carrying anything else
       // emits no mark rather than a guessed "unassigned".
       ...(issue && candidate.assigned === true ? { assigned: true } : {}),
+      // The lock mark is tracker state too — issue items only, and only a
+      // positive true: a hand-built candidate carrying anything else emits
+      // no mark rather than a guessed "unlocked".
+      ...(issue && candidate.locked === true ? { locked: true } : {}),
       // The triage hold mark derives from the cleaned label names the item
       // already emits — issue items only, and only when a hold label
       // actually matched.
@@ -1074,6 +1109,11 @@ export async function readIssues(deps: SupplyIssueScanDeps = {}): Promise<Supply
           // work before any PR exists — the mark the contributor item
           // carries so picked supply never silently duplicates it.
           ...(issueAssigned(issue) ? { assigned: true } : {}),
+          // And its lock verdict: a conversation-locked issue still lists
+          // as open supply but takes no new comments — the mark the
+          // contributor item carries so picked work never silently asks
+          // questions nobody can answer there.
+          ...(issueLocked(issue) ? { locked: true } : {}),
           // And its author association: whether the spec came from the
           // project or a community report — the provenance signal the
           // contributor item surfaces beside the vetting marks.

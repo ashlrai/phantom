@@ -413,6 +413,14 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
       if (item.assigned === true) {
         console.log('  assigned on the tracker — someone may already own this issue; check the assignee and comments before starting');
       }
+      // The lock mark prints with the tracker-state caveats: the
+      // conversation is closed to new comments, so the contributor cannot
+      // ask clarifying questions or report problems on the issue — the
+      // issue text and its existing comments are all the information
+      // there is, and they are read before starting, not after.
+      if (item.locked === true) {
+        console.log('  conversation locked on the tracker — commenting is disabled, so you cannot ask questions there; read the issue and its comments before starting');
+      }
       // The triage hold mark prints with the readiness caveats: a hold label
       // ('needs-info', 'needs-triage') beside a supply label means the ready
       // marks may be stale or the report is being re-triaged, so the

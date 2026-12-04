@@ -991,6 +991,24 @@ describe('fleet supply work', () => {
       expect(JSON.stringify(issues)).not.toContain('legacy');
     });
 
+    it('carries the issue row\'s lock verdict onto the candidate as a boolean', async () => {
+      const issues = await readIssues({
+        fetchImpl: (async () => jsonResponse(page([
+          // A literal true is the only positive read: commenting is
+          // disabled on the issue, so picked work cannot ask questions
+          // there — the caveat the contributor item carries.
+          { ...starterIssue(7), locked: true },
+          // False, a missing field and a non-boolean spelling all carry no
+          // mark — the same drop-never-guess rule the assignment verdict
+          // follows; "unlocked" is never asserted, only the positive mark.
+          { ...starterIssue(8), locked: false },
+          starterIssue(9),
+          { ...starterIssue(10), locked: 'yes' },
+        ]))) as unknown as typeof fetch,
+      });
+      expect(issues.map(i => i.locked)).toEqual([true, undefined, undefined, undefined]);
+    });
+
     it('carries the issue row\'s author association onto the candidate, dropping undocumented spellings', async () => {
       const issues = await readIssues({
         fetchImpl: (async () => jsonResponse(page([
@@ -1807,6 +1825,39 @@ describe('fleet supply work', () => {
         const text = out.join('\n');
         expect(text.match(/assigned on the tracker/g)).toHaveLength(1);
         expect(text).toContain('check the assignee and comments before starting');
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
+    it('marks tracker-locked issues in JSON and text', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      try {
+        // The conversation-state signal the PR and label scans cannot see:
+        // the tracker itself reports commenting disabled, so picked work
+        // cannot ask clarifying questions on the issue — the mark is a
+        // boolean on the item and only issue items can carry it.
+        const deps = {
+          ...contributorDeps(root),
+          readIssues: async () => [
+            { title: 'Locked issue', source: 'GitHub issue #9014', dataClass: 'public' as const, locked: true,
+              guidance: 'Reference "Fixes #9014" in the PR body so the issue closes on merge. See docs/CONTRIBUTE-WITH-AN-AGENT.md for the contribution flow.' },
+            { title: 'Open issue', source: 'GitHub issue #9015', dataClass: 'public' as const,
+              guidance: 'Reference "Fixes #9015" in the PR body so the issue closes on merge. See docs/CONTRIBUTE-WITH-AN-AGENT.md for the contribution flow.' },
+          ],
+        };
+        const { code, report } = await runContributor(['--contributor', '--json'], deps);
+        expect(code).toBe(0);
+        expect(report.items.find(i => i.ref === 'GitHub issue #9014')).toMatchObject({ locked: true });
+        expect(report.items.find(i => i.ref === 'GitHub issue #9015')).not.toHaveProperty('locked');
+        // Checkout-local items never carry tracker lock state — even a
+        // hand-built candidate smuggling the flag in emits no mark.
+        const smuggled = supplyContributorItems([{ title: 'Roadmap work', source: 'ROADMAP.md:2', locked: true }], 5);
+        expect(smuggled[0]).not.toHaveProperty('locked');
+        const out: string[] = [];
+        vi.spyOn(console, 'log').mockImplementation((s: string) => { out.push(s); });
+        expect(await cmdFleetSupplyWork(['--contributor'], deps)).toBe(0);
+        const text = out.join('\n');
+        expect(text.match(/conversation locked on the tracker/g)).toHaveLength(1);
+        expect(text).toContain('commenting is disabled, so you cannot ask questions there');
       } finally { rmSync(root, { recursive: true, force: true }); }
     });
 

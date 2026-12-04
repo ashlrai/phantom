@@ -111,7 +111,12 @@ since the mark only sees closing references. An item the tracker itself has
 assigned already has an owner before any PR exists — the mark neither PR
 scan can see — so it carries `assigned` (a boolean; assignee identities
 stay on the issue page) and text mode prints an `assigned on the tracker`
-line: check the assignee and comments before starting. An issue still
+line: check the assignee and comments before starting. An issue whose
+conversation the tracker has locked takes no new comments — you cannot
+ask clarifying questions or report problems on it — so it carries
+`locked` (a boolean; the lock reason stays on the issue page) and text
+mode prints a `conversation locked on the tracker` line: read the issue
+and its comments before starting. An issue still
 carrying a triage hold label — `needs-info` or `needs-triage`, the "not
 ready yet" half of the
 [triage vocabulary](https://github.com/ashlrai/phantom/blob/master/docs/COMMUNITY.md#how-feedback-gets-triaged)
