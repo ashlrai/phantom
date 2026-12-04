@@ -680,6 +680,22 @@ describe('fleet supply work', () => {
       expect(JSON.stringify(issues)).not.toContain('legacy');
     });
 
+    it('carries the issue row\'s author association onto the candidate, dropping undocumented spellings', async () => {
+      const issues = await readIssues({
+        fetchImpl: (async () => jsonResponse(page([
+          { ...starterIssue(7), author_association: 'OWNER' },
+          { ...starterIssue(8), author_association: 'FIRST_TIME_CONTRIBUTOR' },
+          // Only GitHub's documented vocabulary survives: an unrecognized
+          // spelling and a missing field both carry no association rather
+          // than emitting unvalidated tracker text — the same
+          // drop-never-guess rule the activity triple follows.
+          { ...starterIssue(9), author_association: 'not-a-value' },
+          starterIssue(10),
+        ]))) as unknown as typeof fetch,
+      });
+      expect(issues.map(i => i.authorAssociation)).toEqual(['OWNER', 'FIRST_TIME_CONTRIBUTOR', undefined, undefined]);
+    });
+
     it('sets the incomplete latch on a flagged page while still returning its rows', async () => {
       const incomplete = { value: false };
       const issues = await readIssues({
@@ -1126,7 +1142,7 @@ describe('fleet supply work', () => {
         schema: string; repo: string; repoUrl: string; guide: string; guideUrl: string;
         requested: number; emitted: number; available: number; gap: number;
         sources: Record<string, { status: string; count: number | null; fix?: string; total?: number }>;
-        items: { kind: string; ref: string; title: string; url?: string; guidance?: string; labels?: string[]; createdAt?: string; updatedAt?: string; commentCount?: number; assigned?: boolean; triageHold?: string[] }[];
+        items: { kind: string; ref: string; title: string; url?: string; guidance?: string; labels?: string[]; createdAt?: string; updatedAt?: string; commentCount?: number; assigned?: boolean; triageHold?: string[]; authorAssociation?: string }[];
         inFlight: { issue: number; prs: number[] }[];
         mergedRefs: { issue: number; prs: number[]; truncated?: boolean }[];
         mergedRefsUnknown: number[];
@@ -1417,6 +1433,51 @@ describe('fleet supply work', () => {
         expect(text.match(/triage hold:/g)).toHaveLength(2);
         expect(text).toContain('triage hold: needs-triage — this issue may not be ready yet; check it and its latest comments before starting');
         expect(text).toContain('triage hold: needs-info, needs-triage — this issue may not be ready yet');
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
+    it('carries the issue author association onto contributor items in JSON and text', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      try {
+        // The provenance half of the trust signals: who filed the issue —
+        // a project member or a community report — rides the item beside
+        // the vetting marks, reported verbatim in GitHub's documented
+        // spelling. Only issue items can carry it, and only a documented
+        // value survives re-validation.
+        const deps = {
+          ...contributorDeps(root),
+          readIssues: async () => [
+            { title: 'Maintainer-filed', source: 'GitHub issue #9010', dataClass: 'public' as const,
+              authorAssociation: 'MEMBER',
+              guidance: 'Reference "Fixes #9010" in the PR body so the issue closes on merge. See docs/CONTRIBUTE-WITH-AN-AGENT.md for the contribution flow.' },
+            { title: 'Community-filed', source: 'GitHub issue #9011', dataClass: 'public' as const,
+              authorAssociation: 'NONE',
+              guidance: 'Reference "Fixes #9011" in the PR body so the issue closes on merge. See docs/CONTRIBUTE-WITH-AN-AGENT.md for the contribution flow.' },
+          ],
+        };
+        const { code, report } = await runContributor(['--contributor', '--json'], deps);
+        expect(code).toBe(0);
+        expect(report.items.find(i => i.ref === 'GitHub issue #9010')).toMatchObject({ authorAssociation: 'MEMBER' });
+        expect(report.items.find(i => i.ref === 'GitHub issue #9011')).toMatchObject({ authorAssociation: 'NONE' });
+        // Checkout-local items never carry tracker provenance — even a
+        // hand-built candidate smuggling the field in emits nothing, and a
+        // value outside GitHub's documented vocabulary emits nothing either.
+        for (const item of report.items.filter(i => i.kind !== 'issue')) {
+          expect(item).not.toHaveProperty('authorAssociation');
+        }
+        const smuggledLocal = supplyContributorItems([{ title: 'Roadmap work', source: 'ROADMAP.md:2', authorAssociation: 'OWNER' }], 5);
+        expect(smuggledLocal[0]).not.toHaveProperty('authorAssociation');
+        const smuggledValue = supplyContributorItems([{ title: 'Issue work', source: 'GitHub issue #1', authorAssociation: 'bogus' }], 5);
+        expect(smuggledValue[0]).not.toHaveProperty('authorAssociation');
+        const out: string[] = [];
+        vi.spyOn(console, 'log').mockImplementation((s: string) => { out.push(s); });
+        expect(await cmdFleetSupplyWork(['--contributor'], deps)).toBe(0);
+        const text = out.join('\n');
+        // One line per issue item carrying a validated association; the
+        // checkout-local items print none.
+        expect(text.match(/author association:/g)).toHaveLength(2);
+        expect(text).toContain('author association: MEMBER');
+        expect(text).toContain('author association: NONE');
       } finally { rmSync(root, { recursive: true, force: true }); }
     });
 

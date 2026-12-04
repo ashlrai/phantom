@@ -305,6 +305,13 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
         if (item.commentCount !== undefined) parts.push(`${item.commentCount} comment${item.commentCount === 1 ? '' : 's'}`);
         console.log(`  ${parts.join(', ')}`);
       }
+      // The author association prints beside the descriptive metadata:
+      // who filed the issue — a project member or a community report — is
+      // the provenance half of the trust signals, real tracker data the
+      // scan already read, printed only when it validated.
+      if (item.authorAssociation !== undefined) {
+        console.log(`  author association: ${item.authorAssociation}`);
+      }
       // The scan's instruction rides the item verbatim — the "Fixes #N"
       // closing reference a merged pull request needs — printed before the
       // in-flight caveat so the mark still closes the item block.

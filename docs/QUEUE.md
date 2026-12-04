@@ -1804,7 +1804,16 @@ hold labels the issue carries, `needs-info` or `needs-triage`,
 docs/COMMUNITY.md's "not ready yet" half of the supply vocabulary (labels
 are independent marks, so a hold label can sit beside a supply label when
 the ready marks are stale or the report is being re-triaged; absent when no
-hold label matched) — under
+hold label matched) — and, for issues only, `authorAssociation` — the
+issue author's GitHub `author_association` value, reported verbatim when
+it is one of the documented spellings (OWNER, MEMBER, COLLABORATOR,
+CONTRIBUTOR, FIRST_TIMER, FIRST_TIME_CONTRIBUTOR, NONE, MANNEQUIN): the
+provenance half of the trust signals — `labels` and `triageHold` say how
+the work was vetted, this says who filed it, so a maintainer-filed spec
+and a community-filed report that earned the supply marks read
+differently to a contributor deciding where to invest (a missing or
+unrecognized value carries no field rather than a guessed association) —
+under
 schema `fleet.supply-contributor.v1`, whose `guide`
 field names `docs/CONTRIBUTE-WITH-AN-AGENT.md` and whose `guideUrl` field
 carries that doc's fetchable `blob/master` URL. The report also names the
@@ -1901,7 +1910,8 @@ candidates means open work exists but none carries a supply mark — so
 the note names asking for the `agent-ready` label on a well-scoped
 existing issue as the faster route before filing a new one.
 Text mode prints one `ref — title` line per item with
-the item's URL, labels, activity dates and guidance beneath it and an
+the item's URL, labels, activity dates, author association and guidance
+beneath it and an
 `in flight:` line naming the
 claiming PRs when there are any, then the requested/found/available/gap
 counts — `found` is the emitted page while `available` is the whole
