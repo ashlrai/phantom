@@ -60,6 +60,20 @@
  *     journal records no paths — stay absent. Unknown stays unknown:
  *     significance()'s area term then sees real fleet evidence instead of
  *     scoring every merge at the default weight.
+ *   - USER-FACING IS THE AREA LABEL'S OWN VERDICT. The same recorded batch
+ *     `area` also carries the only surface evidence the ledger holds, so a
+ *     label naming a product surface a user touches — the console
+ *     (src/web-ui), the terminal UI (src/tui), the editor extension
+ *     (src/raycast), the CLI itself (src/cli), the desktop app (desktop),
+ *     the site and the published docs — stamps `userFacing: true` onto
+ *     pr.merged/pr.reverted, feeding significance()'s largest single term
+ *     (+2.5 vs the 0.5 default) instead of scoring every merge at the
+ *     default. The classification is deliberately narrow: internal
+ *     machinery areas (src/core, src/fleet, scripts, contrib, ci, test),
+ *     family:/rebase: labels that name no surface, and jobs with no
+ *     recorded area all leave the field absent — an unproven surface is
+ *     unknown, never claimed false, because a batch scoped to shared
+ *     code can still ship a user-visible change.
  *   - CI FIRST-PASS IS THE MERGE QUEUE'S OWN RECORD. The jobs ledger
  *     carries no CI verdict, but <runs>/metrics/merge-events.jsonl — the
  *     fleet merge observer's journal the router-outcome read already
@@ -230,6 +244,22 @@ function areaOf(row: Record<string, unknown>): string | null {
   return AREA_PATTERN.test(area) ? area : null;
 }
 
+/**
+ * The recorded area labels that name a product surface a user touches —
+ * matched as the whole label or a `/`-bounded prefix, so `src/web-ui-x`
+ * never reads as `src/web-ui`. Deliberately narrow: internal machinery
+ * areas, test trees and the family:/rebase: labels that name no surface
+ * are absent, and absence stays absent — the field is only ever stamped
+ * `true` on positive surface evidence, never `false` on a guess.
+ */
+const USER_FACING_AREA_ROOTS = [
+  'src/web-ui', 'src/tui', 'src/raycast', 'src/cli',
+  'desktop', 'site', 'docs',
+] as const;
+function userFacingArea(area: string): boolean {
+  return USER_FACING_AREA_ROOTS.some((root) => area === root || area.startsWith(`${root}/`));
+}
+
 interface ResolutionMark {
   resolvedMs: number;
   prKeys: string[];
@@ -294,6 +324,7 @@ export interface PrLifecycleCandidate {
     files?: number;
     diffLines?: number;
     areas?: string[];
+    userFacing?: boolean;
     ciPassedFirstTry?: boolean;
   };
 }
@@ -418,6 +449,7 @@ export function foldJobsLedgerPrLifecycle(
         ...(acc.diffFiles !== null ? { files: acc.diffFiles } : {}),
         ...(acc.diffLines !== null ? { diffLines: acc.diffLines } : {}),
         ...(acc.area !== null ? { areas: [acc.area] } : {}),
+        ...(acc.area !== null && userFacingArea(acc.area) ? { userFacing: true } : {}),
       },
     };
     candidates.push({
@@ -607,6 +639,7 @@ export async function syncPrLifecycleTelemetry(
         ...(pr.files !== undefined ? { files: pr.files } : {}),
         ...(pr.diffLines !== undefined ? { diffLines: pr.diffLines } : {}),
         ...(pr.areas !== undefined ? { areas: pr.areas } : {}),
+        ...(pr.userFacing !== undefined ? { userFacing: pr.userFacing } : {}),
         ...(pr.ciPassedFirstTry !== undefined ? { ciPassedFirstTry: pr.ciPassedFirstTry } : {}),
       };
       // The kind literal must narrow per branch for TelemetryInput's
