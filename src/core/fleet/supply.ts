@@ -37,7 +37,8 @@ export interface SupplyCandidate {
    * on the item instead of hiding behind the admission check. Only the issue
    * scan sets it; checkout-local sources carry no labels. Emitted on
    * contributor items only — the READY queue lines planSupply emits never
-   * read it.
+   * carry it; planSupply reads it to order the suggestions, promoting
+   * maintainer-marked starter work ahead of scan order.
    */
   labels?: string[];
   /**
@@ -235,7 +236,20 @@ export function planSupply(candidates: SupplyCandidate[], queue: string, lane: s
   // dies as invalid-requirements. The market's own preferred_lane= hint accepts
   // the full lane id, so a digit lane rides it with an honest pool=any.
   const laneAttrs = /^[a-z][a-z-]*$/.test(lane) ? `pool=${lane}` : `preferred_lane=${lane}, pool=any`;
-  for (const candidate of candidates) {
+  // Candidates carrying the maintainer's 'good first issue' mark suggest
+  // ahead of scan order — the same starter promotion the contributor page
+  // applies — so bounded, well-scoped tracker work is not crowded off the
+  // page by whichever issues the search happened to rank first. The
+  // partition is stable and the n bound applies after it, the same
+  // ranking-then-bound order supplyContributorItems keeps; candidates with
+  // no labels (checkout-local sources, hand-built rows) keep scan order
+  // behind the promoted tier. `promoted` counts the emitted lines the
+  // starter tier produced, so the report can say whether the ranking
+  // actually reached the page rather than guessing from the pool.
+  const isStarter = (candidate: SupplyCandidate) => hasGoodFirstIssueLabel(candidate.labels);
+  const ranked = [...candidates.filter(isStarter), ...candidates.filter(candidate => !isStarter(candidate))];
+  let promoted = 0;
+  for (const candidate of ranked) {
     const title = clean(candidate.title).replace(/\s*Acceptance\s*:/ig, ' -');
     if (!title) continue;
     const hash = titleHash(title);
@@ -244,9 +258,10 @@ export function planSupply(candidates: SupplyCandidate[], queue: string, lane: s
     const dataClass = candidate.dataClass === 'public' ? ', data_class=public' : '';
     const guidance = candidate.guidance ? ` ${clean(candidate.guidance)}` : '';
     lines.push(`- READY RQ-SUPPLY-${hash} (P1, ${laneAttrs}, tier=work, repo=phantom${dataClass}, size<=200): ${title} Acceptance: Complete the work described in ${clean(candidate.source)} and add or update relevant tests.${guidance}`);
+    if (isStarter(candidate)) promoted++;
     if (lines.length === n) break;
   }
-  return lines;
+  return { lines, promoted };
 }
 
 export async function readRoadmap(root: string): Promise<SupplyCandidate[]> {
@@ -581,6 +596,17 @@ export function supplyIssueNumber(ref: string): number | null {
  *  normalization isSupplyIssue's admission check uses. */
 const GOOD_FIRST_ISSUE_LABEL = 'good first issue';
 
+/** True when a label list — a supply candidate's or an emitted contributor
+ *  item's, both already cleaned — carries the maintainer's 'good first
+ *  issue' mark. Matched case-insensitively, the same normalization
+ *  isSupplyIssue's admission check and isGoodFirstIssueItem use, so a
+ *  tracker label spelled 'Good First Issue' promotes identically. The one
+ *  predicate both suggestion paths share: planSupply orders READY lines by
+ *  it and supplyContributorItems partitions the contributor page by it. */
+function hasGoodFirstIssueLabel(labels: readonly string[] | undefined): boolean {
+  return labels?.some(label => label.trim().toLowerCase() === GOOD_FIRST_ISSUE_LABEL) ?? false;
+}
+
 /** True when an emitted contributor item carries the maintainer's
  *  'good first issue' mark — the starter-queue label docs/COMMUNITY.md
  *  applies only to small, well-scoped work. Matched on the item's cleaned
@@ -588,7 +614,7 @@ const GOOD_FIRST_ISSUE_LABEL = 'good first issue';
  *  admission check uses. The command layer reuses it to name the ranking
  *  once in text mode. */
 export function isGoodFirstIssueItem(item: SupplyContributorItem): boolean {
-  return item.labels?.some(label => label.trim().toLowerCase() === GOOD_FIRST_ISSUE_LABEL) ?? false;
+  return hasGoodFirstIssueLabel(item.labels);
 }
 
 /** The triage hold labels docs/COMMUNITY.md names for work that is "not
