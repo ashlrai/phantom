@@ -111,7 +111,7 @@ export interface SupplyWorkDeps {
   readTodos?: typeof readTodos;
   /** The open-PR closing-reference scan behind both modes' in-flight verdicts: --contributor marks claimed issues on its items, --lane excludes them from the READY lines it suggests. The caller's deps.total latch carries the tracker's reported open-PR total_count onto sources.prs.total the same way deps.incomplete carries partial. Default: readOpenPrIssueRefs(). */
   readPrRefs?: typeof readOpenPrIssueRefs;
-  /** Per-issue merged-PR reference read behind --contributor's mergedRefs marks: the issue number in, the merged PRs that cross-referenced it plus whether the timeline walk finished inside its page bound, or null when the timeline cannot be read. Default: readIssueMergedRefs over the live transports, one shared anonymous-failure latch across the page. */
+  /** Per-issue merged-PR reference read behind both modes' landed-work verdicts: --contributor marks the emitted page's issues mergedRefs, --lane reads every open issue candidate's timeline to demote possibly-landed work behind verified-clean supply. The issue number in, the merged PRs that cross-referenced it plus whether the timeline walk finished inside its page bound, or null when the timeline cannot be read. Default: readIssueMergedRefs over the live transports, one shared anonymous-failure latch across the reads. */
   readMergedRefs?: (issue: number) => Promise<IssueMergedRefs | null>;
   /** This machine's gh presence verdict, read only when a GitHub-backed source reports unknown: 'ok' installed, 'absent' provably not, 'unknown' the check could not complete — which keeps the generic fix rather than claiming an absence it cannot prove. Default: probeGhPresence(). */
   ghPresence?: () => SupplyGhPresence;
@@ -555,7 +555,6 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
     : queueSource.state === 'missing' ? ''
     : null;
   sources.queue = { status: queue === null ? 'unknown' : 'ok', count: null };
-  applySourceFixes(sources, checkout, checkoutElsewhere, deps);
   // Claimed issue candidates leave before planSupply: READY lines are work
   // orders, so unlike the contributor items — which list claimed work with
   // its mark for a human to judge — the suggestion path drops them and
@@ -576,12 +575,68 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
     return issue === null || !inFlight.has(issue);
   });
   const inFlightList = [...inFlight.entries()].sort((a, b) => a[0] - b[0]).map(([issue, prs]) => ({ issue, prs }));
+  // The landed-work half of the vetting — the same per-issue timeline read
+  // --contributor runs on its emitted page, here covering every open issue
+  // candidate because ranking needs the verdict before the page bound. An
+  // issue a merged pull request referenced without a closing keyword stays
+  // open and unclaimed, so the open-PR scan above cannot see possibly-
+  // landed work; the timeline still records the reference. Candidates
+  // carrying refs demote behind verified-clean supply in planSupply and
+  // emit a verify-first note — a merged-PR mention is weaker evidence than
+  // an open closing claim, so nothing drops: when clean supply runs short
+  // the landed candidate still suggests, last. Reads run in the same small
+  // parallel batches; an unreadable or page-bound-truncated timeline leaves
+  // the candidate unmarked — unknown stays unknown, never a guessed verdict
+  // — and names the issue under mergedRefsUnknown so an absent mark never
+  // reads as verified-clean.
+  const issueNumbers = [...new Set(open.map(candidate => supplyIssueNumber(candidate.source)).filter((n): n is number => n !== null))];
+  const readMerged = deps.readMergedRefs ?? defaultMergedRefsReader();
+  const mergedByIssue = new Map<number, IssueMergedRefs>();
+  const mergedUnknown: number[] = [];
+  let timelinesRead = 0;
+  for (let i = 0; i < issueNumbers.length; i += TIMELINE_CONCURRENCY) {
+    await Promise.all(issueNumbers.slice(i, i + TIMELINE_CONCURRENCY).map(async issue => {
+      const res = await readMerged(issue).catch(() => null);
+      if (res === null) { mergedUnknown.push(issue); return; }
+      timelinesRead++;
+      mergedByIssue.set(issue, res);
+      // A truncated walk still found real merged references — they demote —
+      // but pages past the bound were never read, so the issue's
+      // landed-work verdict stays open alongside the unreadable ones.
+      if (res.truncated) mergedUnknown.push(issue);
+    }));
+  }
+  // Every checked issue's timeline read cleanly → ok with the count read;
+  // none could be read → unknown, never a guessed "nothing merged". A
+  // partial read still reports ok with the real count of reads that
+  // returned — mergedRefsUnknown names the issues whose check did not
+  // complete, so a missing mergedRefs entry is never mistaken for a
+  // verified-clean one.
+  sources.timelines = issueNumbers.length === 0 || timelinesRead > 0
+    ? { status: 'ok', count: timelinesRead }
+    : { status: 'unknown', count: null };
+  const supply = open.map(candidate => {
+    const issue = supplyIssueNumber(candidate.source);
+    if (issue === null) return candidate;
+    const res = mergedByIssue.get(issue);
+    return res !== undefined && res.refs.length > 0 ? { ...candidate, landedRefs: res.refs } : candidate;
+  });
+  applySourceFixes(sources, checkout, checkoutElsewhere, deps);
+  const mergedRefs = [...mergedByIssue.entries()].flatMap(([issue, res]) => res.refs.length === 0 ? [] : [{
+    issue, prs: [...res.refs].sort((a, b) => a - b),
+    // The walk hit its page bound: these PRs are the ones found inside it,
+    // a lower bound on what referenced the issue — the issue is also named
+    // under mergedRefsUnknown so the partial set is never read as whole.
+    ...(res.truncated ? { truncated: true as const } : {}),
+  }]).sort((a, b) => a.issue - b.issue);
+  const mergedRefsUnknown = [...new Set(mergedUnknown)].sort((a, b) => a - b);
   // planSupply ranks before it bounds: candidates carrying the maintainer's
-  // 'good first issue' mark emit ahead of scan order, and `promoted` counts
-  // the lines the starter tier actually produced — zero when every marked
-  // candidate was already queued or deduped away, so the report never claims
-  // a ranking the page did not carry.
-  const planned = queue === null ? { lines: [] as string[], promoted: 0 } : planSupply(open, queue, lane, n);
+  // 'good first issue' mark emit ahead of scan order within each landed
+  // tier, and `promoted` counts the lines the starter tier actually
+  // produced — zero when every marked candidate was already queued or
+  // deduped away, so the report never claims a ranking the page did not
+  // carry.
+  const planned = queue === null ? { lines: [] as string[], promoted: 0 } : planSupply(supply, queue, lane, n);
   const lines = planned.lines;
   // `checkoutElsewhere` rides only when cwd sits outside every phantom
   // checkout but the conventional-location probe found a clone — the same
@@ -589,7 +644,8 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
   // checkout-local sources could have been read from.
   const report = { schema: 'fleet.supply-work.v1', requested: n, emitted: lines.length, gap: n - lines.length,
     promoted: planned.promoted,
-    ...(checkoutElsewhere === null ? {} : { checkoutElsewhere }), sources, lines, inFlight: inFlightList };
+    ...(checkoutElsewhere === null ? {} : { checkoutElsewhere }), sources, lines, inFlight: inFlightList,
+    mergedRefs, mergedRefsUnknown };
   if (json) console.log(JSON.stringify(report));
   else {
     for (const line of lines) console.log(line);
@@ -602,6 +658,23 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
         .map(e => `issue #${e.issue} (PR${e.prs.length === 1 ? '' : 's'} ${e.prs.slice(0, 3).join(', ')}${e.prs.length > 3 ? ` +${e.prs.length - 3} more` : ''})`)
         .join(', ');
       console.log(`Skipped ${inFlightList.length} issue candidate${inFlightList.length === 1 ? '' : 's'} an open pull request already closes — claimed work, not open supply: ${shown}${inFlightList.length > 3 ? ` +${inFlightList.length - 3} more` : ''}.`);
+    }
+    // The landed-work ranking is named once, like the in-flight skips:
+    // possibly-landed candidates demote behind verified-clean supply
+    // rather than dropping, so "found" still counts them when they emit —
+    // last, with the referencing PRs named on the line itself. At most
+    // three entries show; the JSON report always carries the full list.
+    if (mergedRefs.length > 0) {
+      const shown = mergedRefs.slice(0, 3)
+        .map(e => `issue #${e.issue} (PR${e.prs.length === 1 ? '' : 's'} ${e.prs.slice(0, 3).join(', ')}${e.prs.length > 3 ? ` +${e.prs.length - 3} more` : ''})`)
+        .join(', ');
+      console.log(`Possibly-landed work ranks last, never dropped — ${mergedRefs.length} issue candidate${mergedRefs.length === 1 ? '' : 's'} a merged pull request referenced: ${shown}${mergedRefs.length > 3 ? ` +${mergedRefs.length - 3} more` : ''}. Emitted lines name the PRs to verify against.`);
+    }
+    // And the check that could not finish is named the same way
+    // --contributor names it: an absent mergedRefs entry for these issues
+    // is an unrun check, not a verified-clean one.
+    if (mergedRefsUnknown.length > 0) {
+      console.log(`The merged-reference check did not complete for ${mergedRefsUnknown.length} issue candidate${mergedRefsUnknown.length === 1 ? '' : 's'} — related merged work can be neither confirmed nor ruled out.`);
     }
     // The same ranking --contributor names once: the maintainer's
     // 'good first issue' mark promoted those candidates ahead of scan
