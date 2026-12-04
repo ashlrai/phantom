@@ -1010,6 +1010,10 @@ export function agentDocsText(): string {
   lines.push('`phm bots handoffs`/`fleet_seat_handoffs` fleet-wide handoff plan');
   lines.push('over MCP; read-only, apply stays false, the same seat/state/');
   lines.push('pending/job/contains filters.');
+  lines.push('Agent bus thread: ashlr_agent_bus_thread — the `phm agents bus');
+  lines.push('thread <id>`/`ashlr fleet bus-thread --id`/`fleet_bus_thread`');
+  lines.push('reply-chain read over MCP; read-only, the shared bus filter');
+  lines.push('set, rootFound:false stays a proven miss, never an empty chain.');
   lines.push('Comms owner history: ashlr_comms_owner_history — the archived');
   lines.push('owner-thread read (`phm fleet owner-history`/`fleet_owner_history`)');
   lines.push('over MCP; read-only, the same view slice ashlr_comms_thread applies.');
