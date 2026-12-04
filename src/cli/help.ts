@@ -955,6 +955,9 @@ export function agentDocsText(): string {
   lines.push('Agent bus conversations: ashlr_agent_bus_conversations — the `phm agents');
   lines.push('conversations`/`fleet_agent_conversations` grouped thread read over MCP;');
   lines.push('read-only, the same filters and honest matched/omitted/waiting counts.');
+  lines.push('Agent bus messages: ashlr_agent_bus_messages — the `phm messages`/');
+  lines.push('`fleet_agent_messages` fleet-wide classified timeline over MCP; read-only,');
+  lines.push('the same filters and honest matched/omitted/skipped counts.');
   lines.push('Wiki tools (commit-pinned repo knowledge, read-only): phm_wiki_map reads a');
   lines.push('source map for one enrolled repo, phm_wiki_ecosystem reads relationships across');
   lines.push('the signed repository scope, and phm_wiki_brain reads system-map evidence and');
