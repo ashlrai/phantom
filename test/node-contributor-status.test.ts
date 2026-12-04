@@ -2698,6 +2698,40 @@ describe('phm node contributor status nextStep', () => {
     expect((await statusJson({ phmVersion: () => '1.0.0', phmPublished: () => null })).out['nextStep']).toBeNull();
   });
 
+  it('names the run-from-source fix when the running build is behind a present checkout', async () => {
+    // drift 'behind' means the checkout's declared version resolved — the
+    // clone is present — so its own build is the version that cannot be
+    // behind: `npm run dev`/`npx tsx` run it directly. `npm install -g`
+    // reaches only the latest published release, which a master checkout
+    // stays ahead of between releases, so nextStep must name the source
+    // run rather than a reinstall that cannot satisfy the verdict until
+    // the next release ships. The checkout leg is real: checkoutPackage-
+    // Version reads the temp package.json the injected checkout resolves.
+    const root = join(dir, 'phantom');
+    mkdirSync(root, { recursive: true });
+    writeFileSync(join(root, 'package.json'), JSON.stringify({ name: '@ashlr/phantom', version: '2.0.0' }));
+    const { out } = await statusJson({
+      checkout: async () => ({ present: true, root }),
+      phmVersion: () => '1.0.0',
+    });
+    expect(out['nextStep']).toContain('npm run dev');
+    expect(out['nextStep']).not.toContain('npm install -g @ashlr/phantom`);');
+  });
+
+  it('keeps the generic update fix when drift is behind but no checkout resolved', async () => {
+    // The deps.phm seam can carry drift 'behind' beside a checkout verdict
+    // that never resolved — real wiring cannot produce that pair (the
+    // checkout version only reads inside a present clone), but a readiness
+    // built that way must still name an honest fix: the generic reinstall
+    // clause, never a `npm run dev` pointer at a clone that is not there.
+    const { out } = await statusJson({
+      phm: () => ({ running: '1.0.0', checkout: '2.0.0', drift: 'behind' }),
+      checkout: async () => null,
+    });
+    expect(out['nextStep']).toContain('Update @ashlr/phantom');
+    expect(out['nextStep']).not.toContain('npm run dev');
+  });
+
   it('lets the earliest blocker win over later ones', async () => {
     // git missing and npm missing both block, but git is the clone's first
     // step, so nextStep names git — the contributor fixes prerequisites in
