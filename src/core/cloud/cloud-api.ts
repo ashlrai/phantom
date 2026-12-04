@@ -519,7 +519,7 @@ export function refreshCloudPrPreviewsGuarded(): Promise<{ checked: number; upda
 // Guarded jobs (shared by the scheduler and the POST routes)
 // ---------------------------------------------------------------------------
 
-type JobName = 'refresh' | 'improve' | 'preview' | 'measure' | 'bets';
+type JobName = 'refresh' | 'improve' | 'preview' | 'measure' | 'bets' | 'loop';
 const inFlight: Partial<Record<JobName, Promise<unknown>>> = {};
 
 /**
@@ -561,6 +561,7 @@ export const CLOUD_REFRESH_EVERY_MS = 10 * 60 * 1000;
 export const CLOUD_IMPROVE_EVERY_MS = 60 * 60 * 1000;
 export const CLOUD_MEASURE_EVERY_MS = 60 * 60 * 1000;
 export const CLOUD_BETS_EVERY_MS = 60 * 60 * 1000;
+export const CLOUD_LOOP_EVERY_MS = 60 * 60 * 1000;
 export const CLOUD_IMPROVE_FIRST_DELAY_MS = 2 * 60 * 1000;
 
 /** Why this process must not run the scheduler; null when it may. */
@@ -589,6 +590,7 @@ export interface CloudSchedulerDeps {
   improve?: () => Promise<unknown>;
   measure?: () => Promise<unknown>;
   bets?: () => Promise<unknown>;
+  loop?: () => Promise<unknown>;
   log?: (message: string) => void;
 }
 
@@ -705,6 +707,29 @@ export function startCloudScheduler(env: NodeJS.ProcessEnv = process.env, deps: 
       return null;
     }
   });
+  // Refresh the self-awareness loop report — the report's missing scheduled
+  // leg: `phm metrics loop` stayed a manual verb, so metrics/loop-<day>.json,
+  // selection-hints.json, bets-share.json and the morning loop fields went
+  // stale past the 72h bound loop-hints-backlog.ts and bottleneck-ideas.ts
+  // enforce and both feeds starved. syncLoopReport gates on the hints stamp
+  // itself, so the hourly tick costs one small file read while the report is
+  // fresh and the full collectLoop (gh reads, Info.plist, node and teammate
+  // sources) runs about once a day. Stop/Pause hold it like the other
+  // unattended jobs; a degraded pass is logged once per distinct error.
+  const loop = deps.loop ?? (async () => {
+    const held = await unattendedHold();
+    if (held) { try { log(`cloud loop skipped: ${held}`); } catch { /* never throws */ } return null; }
+    try {
+      const { syncLoopReport } = await import('../metrics/loop-sync.js');
+      const res = await syncLoopReport();
+      if (res.wrote) try { log(`cloud loop: wrote self-awareness report (${res.at ?? 'unknown time'})`) } catch { /* never throws */ }
+      else if (res.reason !== undefined) try { log(`cloud loop degraded (${res.reason})`) } catch { /* never throws */ }
+      return res;
+    } catch (err) {
+      try { log(`cloud loop failed (${errorText(err)})`) } catch { /* never throws */ }
+      return null;
+    }
+  });
   const state: SchedulerState = { timers: [], running: {}, lastError: {} };
 
   const tick = (name: JobName, job: () => Promise<unknown>): void => {
@@ -738,6 +763,7 @@ export function startCloudScheduler(env: NodeJS.ProcessEnv = process.env, deps: 
     every(CLOUD_IMPROVE_EVERY_MS, () => tick('improve', improve));
     every(CLOUD_MEASURE_EVERY_MS, () => tick('measure', measure));
     every(CLOUD_BETS_EVERY_MS, () => tick('bets', bets));
+    every(CLOUD_LOOP_EVERY_MS, () => tick('loop', loop));
     const first = setTimeout(() => tick('improve', improve), CLOUD_IMPROVE_FIRST_DELAY_MS);
     first.unref?.();
     state.timers.push(first);
@@ -747,6 +773,9 @@ export function startCloudScheduler(env: NodeJS.ProcessEnv = process.env, deps: 
     const firstBets = setTimeout(() => tick('bets', bets), CLOUD_IMPROVE_FIRST_DELAY_MS);
     firstBets.unref?.();
     state.timers.push(firstBets);
+    const firstLoop = setTimeout(() => tick('loop', loop), CLOUD_IMPROVE_FIRST_DELAY_MS);
+    firstLoop.unref?.();
+    state.timers.push(firstLoop);
   } catch {
     for (const t of state.timers) clearInterval(t);
     return false;

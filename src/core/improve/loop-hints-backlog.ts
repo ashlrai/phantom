@@ -2,7 +2,10 @@
  * Self-awareness loop diagnosis → self-improvement backlog items.
  *
  * `phm metrics loop` (src/cli/metrics-loop.ts, listed under the daily
- * checks in docs/AGENT-OPERATIONS.md) folds the fleet's own telemetry —
+ * checks in docs/AGENT-OPERATIONS.md) and the cloud scheduler's hourly
+ * `loop` job (src/core/metrics/loop-sync.ts syncLoopReport, which gates
+ * the full collect on the hints stamp's age) fold the fleet's own
+ * telemetry —
  * the jobs ledger, queue slots/status/ready, the cost ledger, GitHub
  * merges and releases, the installed bundle's Info.plist and the node
  * inventory — into one metrics.loop.v1 report per run
@@ -112,8 +115,9 @@ import { scrubSecrets } from '../util/scrub.js';
 export const LOOP_HINTS_BACKLOG_MAX_ITEMS = 4;
 const LOOP_HINTS_ITEM_HARD_MAX = 25;
 /**
- * Evidence window for the report series: 14 days. `phm metrics loop` is a
- * daily check, so two weeks holds roughly two scheduled observations per
+ * Evidence window for the report series: 14 days. The loop report refreshes
+ * about daily — by hand under the daily check or on the scheduler's gated
+ * hourly tick — so two weeks holds roughly two scheduled observations per
  * side of the recurrence bar — long enough to prove a constraint is not a
  * one-off window, short enough that resolved history cannot pile up.
  */

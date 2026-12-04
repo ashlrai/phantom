@@ -10,7 +10,7 @@
 import type { Bet, BetObservation } from './bets.js';
 
 export const LOOP_SCHEMA = 'metrics.loop.v1';
-const HINTS_SCHEMA = 'metrics.selection-hints.v1' as const;
+export const HINTS_SCHEMA = 'metrics.selection-hints.v1' as const;
 
 export interface Missing { missing: string }
 export type Measured<T> = T | Missing;
