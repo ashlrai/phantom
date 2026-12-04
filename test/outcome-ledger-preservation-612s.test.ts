@@ -11,6 +11,7 @@ import {
   foldLaunchCosts,
   foldMarketHandoffAdvisories,
   foldMergeEvents,
+  foldMergeEventsCiFirstPass,
   foldRewardSignals,
   foldReviewSignals,
   foldRouteDecisionWorkClasses,
@@ -2608,6 +2609,52 @@ describe('router outcome merge-events join', () => {
     expect(byId.get('J5')?.ci_first_pass).toBe(true);
     expect(byId.get('J6')?.ci_first_pass).toBeNull();
     expect(byId.get('J7')?.ci_first_pass).toBe(true);
+  });
+
+  it('foldMergeEventsCiFirstPass resolves per-PR verdicts under the same rule the outcome join applies', () => {
+    const text = [
+      mergeEvent(51, 'check_observed', { conclusion: 'success', required: true }),
+      mergeEvent(51, 'checks_passed'),
+      mergeEvent(52, 'check_observed', { conclusion: 'failure', required: true }),
+      mergeEvent(52, 'checks_passed'),
+      mergeEvent(53, 'check_observed', { conclusion: 'pending' }),
+      // PR 54's only boundary is unproven: a retry receipt leaves the
+      // original check attempt unresolved.
+      mergeEvent(54, 'checks_passed'),
+      mergeEvent(54, 'retry_requested'),
+      // PR 55 records nothing at all.
+    ].map(row => JSON.stringify(row)).join('\n');
+    const verdicts = foldMergeEventsCiFirstPass(text);
+    expect(verdicts.get('ashlrai/phantom#51')).toBe(true);
+    expect(verdicts.get('ashlrai/phantom#52')).toBe(false);
+    // Pending-only observations and retry-shadowed boundaries stay unknown.
+    expect(verdicts.has('ashlrai/phantom#53')).toBe(false);
+    expect(verdicts.has('ashlrai/phantom#54')).toBe(false);
+    expect(verdicts.has('ashlrai/phantom#55')).toBe(false);
+    expect(verdicts.size).toBe(2);
+  });
+
+  it('foldMergeEventsCiFirstPass withholds inferred success on a cut tail but keeps recorded failures', () => {
+    const text = [
+      mergeEvent(51, 'check_observed', { conclusion: 'failure' }),
+      mergeEvent(51, 'checks_passed'),
+      mergeEvent(52, 'checks_passed'),
+    ].map(row => JSON.stringify(row)).join('\n');
+    const verdicts = foldMergeEventsCiFirstPass(text, { truncated: true });
+    // A recorded failure is real evidence even on a cut tail; an inferred
+    // first-pass success is not.
+    expect(verdicts.get('ashlrai/phantom#51')).toBe(false);
+    expect(verdicts.has('ashlrai/phantom#52')).toBe(false);
+  });
+
+  it('foldMergeEventsCiFirstPass bounds the fold to rows at or before throughMs', () => {
+    const text = [
+      mergeEvent(51, 'checks_passed', { at: '2026-11-20T00:00:00Z' }),
+      mergeEvent(52, 'checks_passed', { at: '2026-11-23T00:00:00Z' }),
+    ].map(row => JSON.stringify(row)).join('\n');
+    const verdicts = foldMergeEventsCiFirstPass(text, { throughMs: Date.parse('2026-11-21T00:00:00Z') });
+    expect(verdicts.get('ashlrai/phantom#51')).toBe(true);
+    expect(verdicts.has('ashlrai/phantom#52')).toBe(false);
   });
 
   it.each([true, false])('withholds disputed first-pass CI despite replay and queue evidence (first verdict %s)', async (first) => {

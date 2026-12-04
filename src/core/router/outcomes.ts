@@ -3327,6 +3327,34 @@ function mergeQueueCiFirstPass(evidence: MergeQueueEvidence, incomplete: boolean
 }
 
 /**
+ * Per-PR recorded CI first-pass verdicts the merge-events ledger supports —
+ * the same parseMergeEvents fold and mergeQueueCiFirstPass rule
+ * readRouterOutcomes applies to outcome.ci_first_pass, resolved for every
+ * PR the retained rows name so producers outside the router read (the
+ * pr-telemetry channel's ciPassedFirstTry) apply identical semantics.
+ * Only resolved verdicts appear: a PR whose evidence is absent,
+ * incomplete or unproven has no entry — unknown stays unknown, never a
+ * guessed pass or fail. `truncated` carries the caller's cut-tail flag
+ * (the same merge_events_truncated the router read reports) and
+ * `throughMs` bounds the fold to rows recorded at or before that instant,
+ * matching the report cutoff the router applies — pass the caller's own
+ * clock.
+ */
+export function foldMergeEventsCiFirstPass(
+  text: string,
+  opts: { truncated?: boolean; throughMs?: number } = {},
+): Map<string, boolean> {
+  const { evidence, coverage } = parseMergeEvents(text, opts.throughMs ?? Infinity);
+  const verdicts = new Map<string, boolean>();
+  for (const [key, ev] of evidence) {
+    const incomplete = opts.truncated === true || coverage.unattributed || coverage.incompletePrs.has(key);
+    const verdict = mergeQueueCiFirstPass(ev, incomplete);
+    if (verdict !== null) verdicts.set(key, verdict);
+  }
+  return verdicts;
+}
+
+/**
  * The per-job evidence one reward-signal row contributes to an outcome —
  * the resolved merge verdict plus the recorded measurements the jobs fold
  * may have lost to tail truncation. Every figure stays null when the row
