@@ -319,6 +319,10 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
     for (const item of items) {
       console.log(`${item.ref} — ${item.title}`);
       if (item.url !== undefined) console.log(`  ${item.url}`);
+      // The issue's opening rides under its URL: the bounded preview the
+      // contributor or their agent reads to judge the work before fetching
+      // the full issue page — real tracker text, cut honestly with '…'.
+      if (item.excerpt !== undefined) console.log(`  ${item.excerpt}`);
       // The issue's own labels print under the URL: the maintainer-applied
       // starter curation ('good first issue', 'help wanted') is what the
       // contributor weighs when picking work, so it stays visible on the item.

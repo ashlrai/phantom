@@ -1797,7 +1797,11 @@ the producing scan's `guidance` when it attached one, a fetchable `url`
 (the issue's page for issue items, the file's `blob/master` URL `#L<n>`
 anchored to the ref's line for checkout-local `file:line` refs — absent only
 when a checkout-local ref does not parse as a repo path), and, for issues
-only, the issue's `labels` (the issue's own tracker label names,
+only, `excerpt` — the issue body's opening, whitespace-flattened to one
+line and bounded to 280 characters with an ellipsis marking the cut, so
+the contributor or their agent can judge the work before opening the
+issue page, which still carries the full text (absent when the body is
+empty or failed validation) — together with the issue's `labels` (the issue's own tracker label names,
 sorted, so the maintainer-applied curation the scan matched on —
 `good first issue`, `help wanted`, `agent-ready` — stays visible on the
 item) and its activity triple `createdAt`/`updatedAt`/`commentCount` (when
@@ -1935,7 +1939,8 @@ candidates means open work exists but none carries a supply mark — so
 the note names asking for the `agent-ready` label on a well-scoped
 existing issue as the faster route before filing a new one.
 Text mode prints one `ref — title` line per item with
-the item's URL, labels, activity dates, author association and guidance
+the item's URL, opening excerpt, labels, activity dates, author association
+and guidance
 beneath it and an
 `in flight:` line naming the
 claiming PRs when there are any, then the requested/found/available/gap
