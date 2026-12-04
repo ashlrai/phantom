@@ -54,7 +54,7 @@ runs on two nodes.
   `release` is the fast path, not a requirement.
 - **Local auth only.** Jobs needing `gh` go only to nodes whose own join or
   heartbeat reports a working GitHub CLI login. A standalone join that
-  advertises `gh` records the exit-code-only `gh auth status` check it already
+  advertises `gh` records the `gh auth status --json hosts` check it already
   runs for the reply; `phm node beat --probe-auth` re-runs the same check on
   this machine. Phantom never copies, stores or sends a token. Jobs carry
   secret **names** (`DEPLOY_KEY`), which each node resolves from its own
@@ -102,8 +102,8 @@ manual advertisement and skips that lane probe (the local-model and
 refused (`bad-caps`) — omit the flag to auto-detect or name at least one
 capability. Whenever the advertised caps include `gh` — detected or
 explicit — the reply also reports this machine's gh login state as `ghAuth`
-in `--json` and records the same verdict on the node (the exit-code-only
-check `beat --probe-auth` runs, paid once at join), so an `ok` routes gh
+in `--json` and records the same verdict on the node (the
+`gh auth status --json hosts` check `beat --probe-auth` runs, paid once at join), so an `ok` routes gh
 jobs from the start while `missing` or `unknown` keeps them off until `gh
 auth login` runs here and a `--probe-auth` beat reports ok; text mode warns
 when it is not `ok`. The same bare-join probe reports a gh verdict that kept
@@ -1232,14 +1232,17 @@ No public broker is deployed, so the command is a plan, not a service:
   probe too spawns on `status` only; `join` and `leave` never touch it.
   `status` also
   reports `ghAuth`: this machine's GitHub CLI verdict — the same
-  exit-code-only `gh auth status` check `phm node join` prints as `ghAuth`,
+  `gh auth status --json hosts` check `phm node join` prints as `ghAuth`,
   widened with the absence state `providerSignIn` already reports. `ok`
   means `gh repo fork`, `gh pr create` and the supply scan's authenticated
-  fallback are ready, `missing` means gh ran and reported no login
-  (`gh auth login` is the one-time fix), `absent` means no gh binary
+  fallback are ready, `missing` means gh proved no usable login — no
+  configured account, or every failed check a dead credential
+  (`gh auth login` is the one-time fix) — `absent` means no gh binary
   resolved on PATH or at the checked install paths — install gh, then
   `gh auth login` — and `unknown` means the check itself could not
-  complete — a resolved gh whose probe failed, never a verdict either way.
+  complete — a resolved gh whose probe failed, a killed or timed-out read,
+  or a per-account failure that proves nothing about the sign-in such as
+  an unreachable api.github.com — never a verdict either way.
   The probe spawns on `status` only; `join` and `leave` never touch it.
   `status` also reports `ghFork` — only when `ghAuth` reads `ok`, since
   `gh api` can answer nothing under any other gh verdict: whether the

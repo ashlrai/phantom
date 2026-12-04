@@ -143,8 +143,9 @@ export interface ContributorDeps {
    *  probeNpmRegistry over cliBinaryDeps, with a probe that cannot run
    *  degrading to 'unknown'. Status-only: join and leave never spawn it. */
   npmRegistry?: () => ContributorNpmRegistryVerdict | Promise<ContributorNpmRegistryVerdict>;
-  /** Test seam for status's gh probe — the `gh auth status` verdict a join
-   *  reports as ghAuth, widened with 'absent' when no gh binary resolved on
+  /** Test seam for status's gh probe — the `gh auth status --json hosts`
+   *  verdict a join reports as ghAuth, widened with 'absent' when no gh
+   *  binary resolved on
    *  PATH or at the checked install paths. Default: probeGhAuth, with a
    *  probe that cannot run degrading to 'unknown'. Status-only: join and
    *  leave never spawn it. */
@@ -964,16 +965,19 @@ function npmRegistryLine(npmRegistry: ContributorNpmRegistryVerdict | undefined)
  *  shares — `gh repo fork`, `gh pr create` and the supply scan's authenticated
  *  fallback all need it, and `gh auth login` is the one-time setup
  *  CONTRIBUTING names. The verdict is probeGhAuth's, the join's ghAuth
- *  vocabulary plus 'absent': 'missing' means gh ran and reported no login,
+ *  vocabulary plus 'absent': 'missing' means gh proved no usable login —
+ *  no configured account or every failed check a dead credential,
  *  'absent' means no gh binary resolved on PATH or at the checked install
  *  paths — the install fix, named outright like git's 'missing' — and
  *  'unknown' means the check itself could not complete, never a verdict
- *  either way. */
+ *  either way: a signed-in gh lands there too when its api.github.com read
+ *  fails on the network, so the clause names that route rather than only
+ *  the install fix. */
 function ghAuthLine(ghAuth: GhAuthVerdict): string {
   if (ghAuth === 'ok') return ' GitHub CLI (gh) is signed in on this machine — the fork pull-request path\'s GitHub setup is done.';
   if (ghAuth === 'missing') return ' GitHub CLI (gh) is installed but not signed in — run `gh auth login` once on this machine to unlock `gh pr create` and the supply scan\'s authenticated reads.';
   if (ghAuth === 'absent') return ' GitHub CLI (gh) is not installed on this machine — install it, then run `gh auth login` once; the fork pull-request path and the supply scan\'s authenticated fallback need it.';
-  return ' GitHub CLI (gh) could not be checked — install it if it is missing and run `gh auth login`; the fork pull-request path and the supply scan\'s authenticated fallback need it.';
+  return ' GitHub CLI (gh) could not be checked — a signed-in gh lands here too when its api.github.com read fails on the network, proxy, SSL-inspection or DNS; install gh if it is missing and run `gh auth login` — the fork pull-request path and the supply scan\'s authenticated fallback need it.';
 }
 
 /** status's fork clause: `gh repo fork ashlrai/phantom --clone=false` is the

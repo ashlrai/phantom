@@ -115,7 +115,8 @@ capabilities and share their owner scope. For `gh` jobs, sign in locally
 with `gh auth login`. Whenever the join advertises `gh` — detected or
 passed explicitly — the join records this machine's login check on the
 node and the reply names it under `ghAuth` (`ok`, `missing` or `unknown`,
-the same exit-code-only check `--probe-auth` runs, paid once at join): an
+the same `gh auth status --json hosts` check `--probe-auth` runs, paid once
+at join): an
 `ok` routes GitHub jobs from the start, while anything but `ok` means gh
 jobs cannot route here until `gh auth login` runs and a `--probe-auth`
 beat reports ok — text mode says so at join instead of letting the first
