@@ -1,6 +1,6 @@
 import { execFile, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { readdir, readFile } from 'node:fs/promises';
+import { readdir, readFile, realpath } from 'node:fs/promises';
 import { dirname, join, relative, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { binaryCandidates, executableFile, type ProviderBinaryDeps } from '../drive/nodes/provider-binary.js';
@@ -142,6 +142,74 @@ export async function phantomCheckoutRoot(startDir: string): Promise<string | nu
     dir = parent;
   }
   return null;
+}
+
+/** The directories a first-run `git clone https://github.com/ashlrai/phantom.git`
+ *  plausibly lands in — a `phantom` child of the home folder's usual project
+ *  parents, an `ashlrai/phantom` org-nested child (the layout a clone under an
+ *  org account produces), and a `phantom` sibling of the directory the caller
+ *  ran from. Best-effort coverage of the conventional spots, not a filesystem
+ *  census: a clone outside these parents simply reports no find — the same
+ *  absent-checkout answer the ancestor walk gave — and every candidate is one
+ *  bounded package.json read, never a recursive walk. Shared by status's
+ *  foundElsewhere hint and the supply command's unknown-source fix. */
+export function checkoutElsewhereCandidates(home: string, cwd: string): string[] {
+  const parents = [
+    home,
+    join(home, 'Desktop'), join(home, 'Documents'), join(home, 'Downloads'),
+    join(home, 'Projects'), join(home, 'projects'),
+    join(home, 'code'), join(home, 'Code'), join(home, 'dev'), join(home, 'Dev'),
+    join(home, 'src'), join(home, 'repos'), join(home, 'work'), join(home, 'git'),
+    join(home, 'source'), join(home, 'GitHub'), join(home, 'gh'),
+    dirname(cwd),
+  ];
+  const dirs = new Set<string>();
+  for (const parent of parents) {
+    dirs.add(join(parent, 'phantom'));
+    dirs.add(join(parent, 'ashlrai', 'phantom'));
+  }
+  return [...dirs];
+}
+
+/** The conventional-location phantom-checkout probe: the ancestor walk
+ *  (phantomCheckoutRoot) proves whether the working directory sits inside a
+ *  phantom clone, but the common first-run split is a clone that exists —
+ *  just not at or above the directory the command ran from. An agent session
+ *  rooted at ~, or a shell left in another project, reads absent there and
+ *  the fix prescribes `git clone` — a second copy of a tree the machine
+ *  already has — when the real fix is `cd` into the existing one. On an
+ *  absent ancestor verdict this bounded candidate read applies the same
+ *  identity test the walk uses — a package.json naming @ashlr/phantom — over
+ *  checkoutElsewhereCandidates and reports the first match sorted by its
+ *  canonical (realpath'd) path, so case-variant spellings of one clone on
+ *  a case-insensitive filesystem collapse to a single find. Every
+ *  candidate failure (missing dir, unreadable or unparseable
+ *  package.json, a foreign package name) is a non-match, never a verdict;
+ *  no match returns null so the clone fix stands exactly as before. The
+ *  find is a hint layered on the absent verdict — supply's checkout-local
+ *  sources stay unknown either way — never a substitute read and never a
+ *  verdict of its own. */
+export async function probeCheckoutElsewhere(home: string, cwd: string = process.cwd()): Promise<string | null> {
+  const seen = new Set<string>();
+  const found: string[] = [];
+  for (const dir of checkoutElsewhereCandidates(home, cwd)) {
+    try {
+      const pkg: unknown = JSON.parse(await readFile(join(dir, 'package.json'), 'utf8'));
+      if (pkg === null || typeof pkg !== 'object' || Array.isArray(pkg) ||
+          (pkg as Record<string, unknown>)['name'] !== PHANTOM_PACKAGE_NAME) continue;
+      // Case-variant parents ('code'/'Code') resolve the same directory on
+      // a case-insensitive filesystem — dedupe by realpath so one clone
+      // reports once, under its canonical spelling; a realpath failure
+      // keeps the candidate spelling rather than dropping the find.
+      let real = dir;
+      try { real = await realpath(dir); } catch { /* keep the candidate spelling */ }
+      if (seen.has(real)) continue;
+      seen.add(real);
+      found.push(real);
+    } catch { /* not a readable phantom checkout at this candidate — keep looking */ }
+  }
+  found.sort();
+  return found[0] ?? null;
 }
 
 const clean = (s: string) => Array.from(s, c => { const code = c.charCodeAt(0); return code < 32 || code === 127 ? ' ' : c; }).join('').replace(/\s+/g, ' ').trim();

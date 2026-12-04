@@ -127,7 +127,11 @@ starting. A source that cannot be read reports `unknown` — never zero —
 with a `fix` naming what would let it read; for the GitHub scans that is
 `gh auth login`, naming an install of gh first when this machine has none
 (or a retry once an anonymous rate limit resets), and for the
-checkout-local scans it is running inside the clone. A source whose
+checkout-local scans it is running inside the clone — or, when a phantom
+clone already exists at a conventional location but not at or above the
+directory the command ran from, the fix names that path (`checkoutElsewhere`
+on the JSON report carries it too) so the next step is `cd` into the clone
+the machine already has rather than a second `git clone`. A source whose
 GitHub search the tracker flagged incomplete reports `partial` beside its
 `ok` count — the rows are real but the matching set may be larger, so
 counts and marks are lower bounds; a retry can return the full set.
