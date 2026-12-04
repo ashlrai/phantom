@@ -546,6 +546,15 @@ label it saw in a message row, claim owner or channel member list to the
 canonical id, `agent:<handle>` address, aliases, runtimes and member
 channels without shelling out to `phm`; it accepts no caller root or path
 and never registers, aliases, joins channels or writes.
+`ashlr_agent_bus_identity` (the native `phm mcp` gateway tool) serves the
+identical card and argument rule on the gateway's own surface — both run
+the one shared adapter in `src/core/agents/bus-identity-mcp.ts`, which the
+`src/mcp/fleet-agent-identity.ts` shim re-exports for the isolated fleet
+server — so a native-MCP agent resolves the same ref to the same card,
+sees the same `unknown`/`invalid`/`unavailable`/`unset` verdicts and never
+reaches for the isolated fleet server or shelling out to `phm`; it
+likewise accepts no caller root or path and never registers, aliases,
+joins channels or writes.
 `fleet_agent_identities` (the isolated fleet MCP tool) serves the
 `phm agents bus id list` roster join instead — every registered identity
 with its `agt_` id, handle, display name, aliases, runtimes and creation
@@ -555,6 +564,16 @@ participant projection — under the identical `readAgentRegistry` +
 exist and which labels they answer to before it addresses anyone; it takes
 no arguments, keeps `source` missing-vs-unreadable honest and never
 registers, aliases, joins channels or writes.
+`ashlr_agent_bus_identities` (the native `phm mcp` gateway tool) serves
+the identical roster and argument rule on the gateway's own surface —
+both run the one shared adapter in
+`src/core/agents/bus-identities-mcp.ts`, which the
+`src/mcp/fleet-agent-identities.ts` shim re-exports for the isolated
+fleet server — so a native-MCP agent reads the same identities, channels
+and seat participants, sees the same `source` provenance and `unavailable`
+verdicts and never reaches for the isolated fleet server; it likewise
+takes no arguments and never registers, aliases, joins channels or
+writes.
 
 **Addresses.** The envelope keeps its fields; the unified API fills in the
 channel metadata group (`sender.agent_id` is the `agt_` id, `sender.vendor` the
