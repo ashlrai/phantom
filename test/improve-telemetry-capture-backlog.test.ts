@@ -150,9 +150,11 @@ describe('telemetryCaptureBacklogItems', () => {
     expect(prompt).toContain('pr-lifecycle.ts');
     expect(prompt).toContain('outside-pr-lifecycle.ts');
     expect(prompt).toContain('tool-lifecycle.ts');
-    // And the kinds still manual or producer-less.
+    // And the kind still manual or producer-less — pr.rated alone now
+    // that both lifecycle syncs emit pr.opened.
     expect(prompt).toContain('gradeBatch caller');
-    expect(prompt).toContain('publish receipts carry no open timestamp');
+    expect(prompt).toContain('pr.rated waits on a gradeBatch');
+    expect(prompt).not.toContain('publish receipts carry no open timestamp');
     // One guidance bullet per absent family — all five here.
     expect(prompt.match(/^- /gm)).toHaveLength(5);
     expect(prompt).toContain('- session lifecycle:');
