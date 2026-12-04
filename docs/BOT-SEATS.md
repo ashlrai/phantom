@@ -139,10 +139,17 @@ MCP server serves the same plan as `fleet_seat_handoffs` — the
 agents read the same handoff posture the CLI prints, narrowed the same
 way. The roster itself —
 per-seat quota evidence, projected lifecycle state, `acceptsNewWork` and
-open claims/jobs — reads as `fleet_bot_seats`, the same seat views
-`phm bots seats --json` computes minus the persist-on-read lifecycle
-write (`persisted: false`), with secret-handle names and adapter
-internals kept out of the result.
+open claims/jobs — reads as `fleet_bot_seats` on the isolated fleet
+server and as `ashlr_agent_bus_bot_seats` on the native `phm mcp`
+gateway — both run the one shared adapter in
+`src/core/agents/bus-bot-seats-mcp.ts`, which the
+`src/mcp/fleet-bot-seats.ts` shim re-exports for the fleet surface —
+the same seat views `phm bots seats --json` computes minus the
+persist-on-read lifecycle write (`persisted: false`), with
+secret-handle names and adapter internals kept out of the result, so a
+native-MCP agent reads the same roster, sees the same `unavailable`
+verdict and never reaches for the isolated fleet server or shells out
+to `phm`.
 
 Every bots read that echoes stored agent-authored text — `seats`,
 `handoffs` and `handoff` (plan and `--apply` receipt), `list`, `show` and

@@ -2363,6 +2363,20 @@ const TOOLS: NativeToolImpl[] = [
       return handleAgentBusChannelsTool(args);
     },
   },
+  {
+    name: 'ashlr_agent_bus_bot_seats',
+    description: 'Read the bot-seat roster — the same `readBotSeats` projection `phm bots seats --json` and the isolated fleet server\'s `fleet_bot_seats` serve minus the persist-on-read lifecycle write, where the isolated fleet server\'s `fleet_seat_handoffs` reports only the handoff plan (seatId, participantId, state, eligible, pending records), `ashlr_agent_bus_identities` joins only the seat participant labels — participantId, provider, displayName, capabilities, wake and status — and `ashlr_agent_bus_work`\'s seats section narrows seat handoffs to the agent\'s own seats, so none answers the fleet-wide routing question an agent asks before it hands work to a seat or checks whether one can accept it: "which seats exist, what lifecycle state and quota evidence do they carry, and which accept new work right now" without shelling out to `phm` or reaching for the isolated fleet server. Takes no arguments — every seat, fleet, runs and node root stays server-owned and any argument is refused — because the shared gateway has no per-caller scope the roster could narrow to. Every roster seat reports its config seatId, kind, displayName, capabilities, bus participantId and participant view, projected lifecycle state (active, draining or idle), `acceptsNewWork` (active state plus measured quota — the same admission `seatMayClaim` applies), live quota evidence (measured usedPct/resetAt/asOf/source, or unknown with its reason — never an invented zero), its live coordination claims, in-flight node jobs and recent handoff records; `persisted` stays false — the read shares `listSeats`\' seat-view projection but never writes the lifecycle transition `phm bots seats` persists, takes no lock and releases, claims or sends nothing — and seat secret-handle names and adapter internals stay out of the result. `handoffsSkipped` carries the shared read\'s verified damaged-journal-row count so a per-seat `handoffs` list covering only verified records never passes as complete coverage. A throwing roster read reports `status: unavailable`, never an invented empty roster; seat ids, participant ids, claim keys and owners are routing labels, never authenticated identities, and the roster grants no claim, release, dispatch or execution authority. Read-only: the tool is read-class so KILL never gates it; no caller root, path or cwd is accepted.',
+    inputSchema: {
+      type: 'object',
+      properties: {},
+      additionalProperties: false,
+    },
+    safety: 'read',
+    handler: async args => {
+      const { handleAgentBusBotSeatsTool } = await import('./agents/bus-bot-seats-mcp.js');
+      return handleAgentBusBotSeatsTool(args);
+    },
+  },
 ];
 
 // ---------------------------------------------------------------------------
