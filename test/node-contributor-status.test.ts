@@ -42,9 +42,9 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cmdNodeContributor, checkoutDepsState, checkoutPackageVersion, probeForkRemote, probeGhFork, probeGitRepo, probeGithubApi, probeNpm, probeNpmRegistry, type ContributorDeps } from '../src/cli/node-contributor.js';
+import { cmdNodeContributor, checkoutDepsState, checkoutPackageVersion, probeForkRemote, probeGhFork, probeGitRepo, probeGithubApi, probeNpm, probeNpmRegistry, probePushAuth, type ContributorDeps } from '../src/cli/node-contributor.js';
 import { checkoutElsewhereCandidates, probeCheckoutElsewhere } from '../src/core/fleet/supply.js';
-import { contributorCheckout, contributorForkRemote } from '../src/core/drive/nodes/contributor.js';
+import { contributorCheckout, contributorForkPushUrl, contributorForkRemote, contributorPushTransport } from '../src/core/drive/nodes/contributor.js';
 import { DriveNodes, LocalNodesStore } from '../src/core/drive/nodes/index.js';
 import { canonicalPath, privateDirectory } from '../src/core/universe/artifacts.js';
 
@@ -67,7 +67,9 @@ const statusJson = async (deps: ContributorDeps = {}) => {
     // handing status a present checkout never spawns a real `git -C <root>
     // rev-parse`; forkRemote defaults to 'ok' for the same reason — a
     // present checkout with a working repo would otherwise spawn a real
-    // `git -C <root> remote -v`; disk defaults to a fixed
+    // `git -C <root> remote -v`; pushAuth defaults to 'ok' for the same
+    // reason — a present checkout with a fork remote would otherwise spawn
+    // a real `git credential fill`/`ssh -T`; disk defaults to a fixed
     // above-floor reading so no status call statfs's the real home
     // filesystem; a test exercising a probe passes its own. fork stays
     // 'unknown' — the check could not complete — since ghAuth's 'ok'
@@ -76,7 +78,7 @@ const statusJson = async (deps: ContributorDeps = {}) => {
     // so no status call fetches the real registry.npmjs.org /latest
     // packument; a test exercising the published drift leg passes its own.
     const code = await cmdNodeContributor(['status', '--json'],
-      { git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => null, phmPublished: () => null, gitRepo: () => 'ok', forkRemote: () => 'ok', disk: () => 80_000_000_000, ...deps });
+      { git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => null, phmPublished: () => null, gitRepo: () => 'ok', forkRemote: () => 'ok', pushAuth: () => 'ok', disk: () => 80_000_000_000, ...deps });
     return { code, out: JSON.parse(lines.at(-1)!) as Record<string, unknown> };
   } finally { vi.restoreAllMocks(); }
 };
@@ -759,7 +761,7 @@ describe('phm node contributor status reads the local registry', () => {
       vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
       try {
         expect(await cmdNodeContributor(['status'], {
-          git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => checkout, phmPublished: () => null, gitRepo: () => 'ok', forkRemote: () => 'ok',
+          git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => checkout, phmPublished: () => null, gitRepo: () => 'ok', forkRemote: () => 'ok', pushAuth: () => 'ok',
         })).toBe(0);
       } finally { vi.restoreAllMocks(); }
       return lines.join('\n');
@@ -810,7 +812,7 @@ describe('phm node contributor status reads the local registry', () => {
       vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
       try {
         expect(await cmdNodeContributor(['status'], {
-          git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => checkout, phmPublished: () => null, gitRepo: () => 'ok', forkRemote: () => 'ok',
+          git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => checkout, phmPublished: () => null, gitRepo: () => 'ok', forkRemote: () => 'ok', pushAuth: () => 'ok',
         })).toBe(0);
       } finally { vi.restoreAllMocks(); }
       return lines.join('\n');
@@ -850,7 +852,7 @@ describe('phm node contributor status reads the local registry', () => {
       vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
       try {
         expect(await cmdNodeContributor(['status'], {
-          git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => checkout, phmPublished: () => null, gitRepo: () => 'ok', forkRemote: () => 'ok',
+          git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => checkout, phmPublished: () => null, gitRepo: () => 'ok', forkRemote: () => 'ok', pushAuth: () => 'ok',
         })).toBe(0);
       } finally { vi.restoreAllMocks(); }
       return lines.join('\n');
@@ -900,7 +902,7 @@ describe('phm node contributor status reads the local registry', () => {
       try {
         expect(await cmdNodeContributor(['status'], {
           git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}),
-          checkout: async () => checkout, phmPublished: () => null, gitRepo: () => gitRepo, forkRemote: () => 'ok', disk: () => 80_000_000_000,
+          checkout: async () => checkout, phmPublished: () => null, gitRepo: () => gitRepo, forkRemote: () => 'ok', pushAuth: () => 'ok', disk: () => 80_000_000_000,
         })).toBe(0);
       } finally { vi.restoreAllMocks(); }
       return lines.join('\n');
@@ -978,7 +980,7 @@ describe('phm node contributor status reads the local registry', () => {
       try {
         expect(await cmdNodeContributor(['status'], {
           git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}),
-          checkout: async () => checkout, phmPublished: () => null, gitRepo: () => 'ok', forkRemote: () => forkRemote, disk: () => 80_000_000_000,
+          checkout: async () => checkout, phmPublished: () => null, gitRepo: () => 'ok', forkRemote: () => forkRemote, pushAuth: () => 'ok', disk: () => 80_000_000_000,
         })).toBe(0);
       } finally { vi.restoreAllMocks(); }
       return lines.join('\n');
@@ -1730,6 +1732,235 @@ describe('probeForkRemote reads the checkout fork-remote verdict through git rem
     }) as never;
     expect(probeForkRemote('/work/phantom', run, deps)).toBe('ok');
     expect(calls).toEqual(['git', '/opt/homebrew/bin/git']);
+  });
+});
+
+describe('contributorForkPushUrl and contributorPushTransport isolate the fork push target', () => {
+  it('returns the first fork-shaped push url and null when none parses', () => {
+    // Only (push) lines count — a fork fetch url behind an upstream push
+    // url is not a push target — and the first fork push url wins, in
+    // every spelling isForkRemoteUrl accepts.
+    expect(contributorForkPushUrl(
+      'fork\thttps://github.com/octocat/phantom.git (fetch)\nfork\thttps://github.com/octocat/phantom.git (push)\n',
+    )).toBe('https://github.com/octocat/phantom.git');
+    expect(contributorForkPushUrl(
+      'fork\thttps://github.com/octocat/phantom.git (fetch)\nfork\thttps://github.com/ashlrai/phantom.git (push)\n',
+    )).toBeNull();
+    expect(contributorForkPushUrl(
+      'origin\thttps://github.com/ashlrai/phantom.git (fetch)\norigin\thttps://github.com/ashlrai/phantom.git (push)\n',
+    )).toBeNull();
+    // An unparseable line before any fork push url means the remote set
+    // cannot be fully accounted — null, never a guessed url.
+    expect(contributorForkPushUrl('garbage\nfork\thttps://github.com/octocat/phantom.git (push)\n')).toBeNull();
+  });
+
+  it('classifies https, ssh and other transports', () => {
+    expect(contributorPushTransport('https://github.com/octocat/phantom.git')).toBe('https');
+    expect(contributorPushTransport('http://github.com/octocat/phantom')).toBe('https');
+    expect(contributorPushTransport('ssh://git@github.com/octocat/phantom.git')).toBe('ssh');
+    expect(contributorPushTransport('ssh://git@github.com:22/octocat/phantom.git')).toBe('ssh');
+    expect(contributorPushTransport('git@github.com:octocat/phantom.git')).toBe('ssh');
+    expect(contributorPushTransport('git://github.com/octocat/phantom.git')).toBe('other');
+    expect(contributorPushTransport('/local/path/phantom')).toBe('other');
+  });
+});
+
+describe('probePushAuth proves push authentication through the fork remote transport', () => {
+  const noBinary = { executable: () => false };
+  const httpsOut = 'fork\thttps://github.com/octocat/phantom.git (fetch)\nfork\thttps://github.com/octocat/phantom.git (push)\n';
+  const sshOut = 'fork\tgit@github.com:octocat/phantom.git (fetch)\nfork\tgit@github.com:octocat/phantom.git (push)\n';
+  const upstreamOut = 'origin\thttps://github.com/ashlrai/phantom.git (fetch)\norigin\thttps://github.com/ashlrai/phantom.git (push)\n';
+  const gitOut = 'fork\tgit://github.com/octocat/phantom.git (fetch)\nfork\tgit://github.com/octocat/phantom.git (push)\n';
+  /** A fake spawn answering `git remote -v` with `remoteOut`, then the
+   *  transport check with `check`: records every call for assertions. */
+  const runFor = (remoteOut: string, check: (bin: string, args: string[], opts: Record<string, unknown>) => unknown) => {
+    const calls: { bin: string; args: string[]; opts: Record<string, unknown> }[] = [];
+    const run = ((bin: string, args: string[], opts: Record<string, unknown> = {}) => {
+      calls.push({ bin, args, opts });
+      if (args[0] === '-C') return { status: 0, stdout: remoteOut, stderr: '', error: undefined };
+      return check(bin, args, opts);
+    }) as never;
+    return { run, calls };
+  };
+
+  it('spawns `git remote -v` then `git credential fill` for an https fork remote', () => {
+    // The fill feeds the same query `git push https://github.com/...`
+    // consults — protocol/host, blank line — with terminal prompts
+    // disabled so a prompting helper cannot hang status, and a stored
+    // password answers 'ok'.
+    const { run, calls } = runFor(httpsOut, () => ({ status: 0, stdout: 'username=octocat\npassword=secret-token\n', stderr: '', error: undefined }));
+    expect(probePushAuth('/work/phantom', run, noBinary)).toBe('ok');
+    expect(calls.map(c => [c.bin, c.args.join(' ')])).toEqual([
+      ['git', '-C /work/phantom remote -v'],
+      ['git', 'credential fill'],
+    ]);
+    const fill = calls[1]!;
+    expect(fill.opts?.['input']).toBe('protocol=https\nhost=github.com\n\n');
+    expect((fill.opts?.['env'] as Record<string, string>)['GIT_TERMINAL_PROMPT']).toBe('0');
+    expect(fill.opts?.['timeout']).toBe(10_000);
+  });
+
+  it('answers missing when the https credential fill completes with no stored password', () => {
+    // A clean fill that carries no password= field is the positive
+    // 'missing': git push would hit the same empty helper chain and die
+    // on the credential prompt. A username alone does not authenticate.
+    for (const stdout of ['', 'username=octocat\n', 'password=\n']) {
+      const { run } = runFor(httpsOut, () => ({ status: 0, stdout, stderr: '', error: undefined }));
+      expect(probePushAuth('/work/phantom', run, noBinary), JSON.stringify(stdout)).toBe('missing');
+    }
+  });
+
+  it('answers ok or missing per the ssh handshake text, never the exit code', () => {
+    // GitHub's `ssh -T` exits 1 even on success, so the verdict reads the
+    // answer: "successfully authenticated" proves the key, "Permission
+    // denied" is the completed refusal push would hit.
+    const authed = runFor(sshOut, () => ({ status: 1, stdout: '', stderr: "Hi octocat! You've successfully authenticated, but GitHub does not provide shell access.\n", error: undefined }));
+    expect(probePushAuth('/work/phantom', authed.run, noBinary)).toBe('ok');
+    const denied = runFor(sshOut, () => ({ status: 255, stdout: '', stderr: 'git@github.com: Permission denied (publickey).\n', error: undefined }));
+    expect(probePushAuth('/work/phantom', denied.run, noBinary)).toBe('missing');
+    // The ssh spawn is the bounded BatchMode auth-only probe: no prompts,
+    // no known-hosts reads or writes, a connect timeout inside the spawn
+    // bound.
+    const sshCall = denied.calls[1]!;
+    expect(sshCall.bin).toBe('ssh');
+    expect(sshCall.args).toEqual(['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=8',
+      '-o', 'StrictHostKeyChecking=no', '-o', 'UserKnownHostsFile=/dev/null', '-T', 'git@github.com']);
+    expect(sshCall.opts?.['timeout']).toBe(15_000);
+  });
+
+  it('answers unknown when the check cannot complete — never a verdict', () => {
+    // No fork push url on the re-read (the remote set changed mid-status
+    // or the listing did not parse), a nonzero or killed remote -v, a
+    // transport neither check covers, a failed/killed credential fill,
+    // an ssh answer that is neither authenticated nor denied, and spawn
+    // failures are all checks that could not complete.
+    expect(probePushAuth('/work/phantom', runFor(upstreamOut, () => ({ status: 0 })).run, noBinary)).toBe('unknown');
+    expect(probePushAuth('/work/phantom', runFor('garbage\n', () => ({ status: 0 })).run, noBinary)).toBe('unknown');
+    const failRemote = ((bin: string, args: string[]) =>
+      args[0] === '-C' ? { status: 128, stdout: '', stderr: '', error: undefined } : { status: 0 }) as never;
+    expect(probePushAuth('/work/phantom', failRemote, noBinary)).toBe('unknown');
+    expect(probePushAuth('/work/phantom', runFor(gitOut, () => ({ status: 0 })).run, noBinary)).toBe('unknown');
+    const fillFail = runFor(httpsOut, () => ({ status: 1, stdout: '', stderr: 'fatal: unable to get credential', error: undefined }));
+    expect(probePushAuth('/work/phantom', fillFail.run, noBinary)).toBe('unknown');
+    const fillKilled = runFor(httpsOut, () => ({ status: null, stdout: '', stderr: '', error: Object.assign(new Error('spawn git ETIMEDOUT'), { code: 'ETIMEDOUT' }) }));
+    expect(probePushAuth('/work/phantom', fillKilled.run, noBinary)).toBe('unknown');
+    const sshUnreachable = runFor(sshOut, () => ({ status: 255, stdout: '', stderr: 'ssh: connect to host github.com port 22: Operation timed out', error: undefined }));
+    expect(probePushAuth('/work/phantom', sshUnreachable.run, noBinary)).toBe('unknown');
+    const sshMissing = runFor(sshOut, () => ({ status: null, stdout: '', stderr: '', error: Object.assign(new Error('spawn ssh ENOENT'), { code: 'ENOENT' }) }));
+    expect(probePushAuth('/work/phantom', sshMissing.run, noBinary)).toBe('unknown');
+    const spawnFail = ((bin: string) => ({ status: null, stdout: '', stderr: '', error: Object.assign(new Error(`spawn ${bin} EACCES`), { code: 'EACCES' }) })) as never;
+    expect(probePushAuth('/work/phantom', spawnFail, noBinary)).toBe('unknown');
+  });
+
+  it('falls back to an allowlisted git when PATH found none', () => {
+    // The remote -v and credential fill spawns share the resolved binary:
+    // a PATH-stripped agent session still gets a verdict through the
+    // allowlisted install path, the same fallback probeForkRemote gives.
+    const deps = { executable: (path: string) => path === '/opt/homebrew/bin/git' };
+    const calls: string[] = [];
+    const run = ((bin: string, args: string[]) => {
+      calls.push(`${bin} ${args.join(' ')}`);
+      if (bin === 'git') return { error: Object.assign(new Error('spawn git ENOENT'), { code: 'ENOENT' }) };
+      if (args[0] === '-C') return { status: 0, stdout: httpsOut, stderr: '', error: undefined };
+      return { status: 0, stdout: 'password=token\n', stderr: '', error: undefined };
+    }) as never;
+    expect(probePushAuth('/work/phantom', run, deps)).toBe('ok');
+    expect(calls).toEqual([
+      'git -C /work/phantom remote -v',
+      '/opt/homebrew/bin/git -C /work/phantom remote -v',
+      '/opt/homebrew/bin/git credential fill',
+    ]);
+  });
+});
+
+describe('phm node contributor status pushAuth', () => {
+  const checkout = async () => ({ present: true, root: '/work/phantom' });
+
+  it('reports pushAuth on status --json only beside a fork remote that exists', async () => {
+    // The seam owns the verdict verbatim; the field exists only when the
+    // checkout resolved a present root, gitRepo read 'ok' AND forkRemote
+    // read 'ok' — every other state has no fork push target to
+    // authenticate, so pushAuth stays off the reply rather than claiming
+    // a check that never ran.
+    for (const pushAuth of ['ok', 'missing', 'unknown'] as const) {
+      const { out } = await statusJson({ checkout, pushAuth: () => pushAuth });
+      expect(out).toMatchObject({ pushAuth });
+    }
+    for (const forkRemote of ['missing', 'unknown'] as const) {
+      const { out } = await statusJson({ checkout, forkRemote: () => forkRemote, pushAuth: () => 'ok' });
+      expect(out).not.toHaveProperty('pushAuth');
+    }
+    const absent = await statusJson({
+      checkout: async () => ({ present: false, root: null }), pushAuth: () => 'ok',
+    });
+    expect(absent.out).not.toHaveProperty('pushAuth');
+    const unreported = await statusJson({ checkout: async () => null, phmPublished: () => null, pushAuth: () => 'ok' });
+    expect(unreported.out).not.toHaveProperty('pushAuth');
+    // The seam never fires without a fork push target: a throwing dep
+    // proves the gated paths never reach the probe.
+    const boom = () => { throw new Error('pushAuth must not run without a fork remote'); };
+    for (const deps of [
+      { checkout, forkRemote: () => 'missing' as const },
+      { checkout, forkRemote: () => 'unknown' as const },
+      { checkout: async () => ({ present: false as const, root: null }), forkRemote: () => 'ok' as const },
+    ]) {
+      const { code, out } = await statusJson({ ...deps, pushAuth: boom });
+      expect(code).toBe(0);
+      expect(out).not.toHaveProperty('pushAuth');
+    }
+  });
+
+  it('prints the pushAuth clause per verdict in text mode', async () => {
+    const run = async (pushAuth: 'ok' | 'missing' | 'unknown') => {
+      const lines: string[] = [];
+      vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+      try {
+        expect(await cmdNodeContributor(['status'], {
+          git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}),
+          checkout, phmPublished: () => null, gitRepo: () => 'ok', forkRemote: () => 'ok', pushAuth: () => pushAuth, disk: () => 80_000_000_000,
+        })).toBe(0);
+      } finally { vi.restoreAllMocks(); }
+      return lines.join('\n');
+    };
+    const ok = await run('ok');
+    expect(ok).toContain('push authentication to github.com is proven');
+    const missing = await run('missing');
+    expect(missing).toContain('no working push authentication');
+    expect(missing).toContain('gh auth setup-git');
+    expect(missing).toContain('ssh-agent');
+    const unknown = await run('unknown');
+    expect(unknown).toContain('could not be checked');
+  });
+
+  it('names the push-auth fix in nextStep only on a proven missing credential', async () => {
+    // pushAuth slots after the fork-remote fix — the remote must exist
+    // before its credential matters — and before disk/phm freshness,
+    // since the push path is the contribution flow's last step.
+    expect((await statusJson({ checkout, pushAuth: () => 'missing' })).out['nextStep'])
+      .toContain('push authentication');
+    expect((await statusJson({ checkout, pushAuth: () => 'missing' })).out['nextStep'])
+      .toContain('gh auth setup-git');
+    // 'ok' and 'unknown' name no blocker — the credential is proven or the
+    // check could not complete, and an unreported field never invents one.
+    expect((await statusJson({ checkout, pushAuth: () => 'ok' })).out['nextStep']).toBeNull();
+    expect((await statusJson({ checkout, pushAuth: () => 'unknown' })).out['nextStep']).toBeNull();
+    // The fork-remote fix still leads: with no fork push target there is
+    // nothing to authenticate, so `git remote add fork` outranks the
+    // credential fix.
+    expect((await statusJson({ checkout, forkRemote: () => 'missing', pushAuth: () => 'missing' })).out['nextStep'])
+      .toContain('git remote add fork');
+  });
+
+  it('does not run the pushAuth probe on join or leave', async () => {
+    // pushAuth is a status-only read: the public-session verbs never
+    // spawn `git credential fill` or `ssh -T`, so a throwing seam would
+    // surface if either reached.
+    const boom = () => { throw new Error('pushAuth must not run on join/leave'); };
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      expect(await cmdNodeContributor(['join', '--json'], { pushAuth: boom })).toBe(1);
+      expect(await cmdNodeContributor(['leave', '--json'], { pushAuth: boom })).toBe(0);
+    } finally { vi.restoreAllMocks(); }
   });
 });
 
