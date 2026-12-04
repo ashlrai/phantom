@@ -44,7 +44,7 @@
  * `/latest` packument, and no test walks the real filesystem for a
  * phantom checkout.
  */
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -2732,5 +2732,35 @@ describe('phm node contributor status nextStep', () => {
       expect(await cmdNodeContributor(['leave', '--json'])).toBe(0);
     } finally { vi.restoreAllMocks(); }
     for (const line of lines) expect(JSON.parse(line)).not.toHaveProperty('nextStep');
+  });
+});
+
+describe('phm node contributor status --json verdict coverage in the contributor docs', () => {
+  it('names every readiness field status --json emits in both onboarding guides', async () => {
+    // A fully-provisioned fixture — a present checkout whose repo, fork
+    // remote and push credential all read 'ok', gh signed in — emits
+    // every verdict field status --json can carry, so the key set below
+    // is the complete readiness surface rather than one probe's slice.
+    const { code, out } = await statusJson({
+      checkout: async () => ({ present: true, root: '/work/phantom' }),
+    });
+    expect(code).toBe(0);
+    // schemaVersion/command wrap the answer; the rest of the non-verdict
+    // keys are contributorPlan()'s navigation fields (where the work and
+    // the flow live), not readiness verdicts — the surface this check
+    // pins is the verdict list the guides enumerate.
+    const envelope = new Set(['schemaVersion', 'command', 'verb', 'enrolled', 'broker', 'repo', 'repoUrl', 'plan', 'workDiscovery', 'readiness', 'guide', 'guideUrl', 'today']);
+    const verdicts = Object.keys(out).filter((key) => !envelope.has(key)).sort();
+    expect(verdicts).toEqual([
+      'checkout', 'disk', 'forkRemote', 'ghAuth', 'ghFork', 'ghScopes',
+      'git', 'gitIdentity', 'gitRepo', 'githubApi', 'githubGit',
+      'installedClis', 'localNodes', 'nextStep', 'npm', 'npmRegistry',
+      'phm', 'providerSignIn', 'pushAuth', 'runtime',
+    ]);
+    for (const doc of ['add-a-computer.md', 'CONTRIBUTE-WITH-AN-AGENT.md']) {
+      const text = readFileSync(new URL(`../docs/${doc}`, import.meta.url), 'utf8');
+      const unnamed = verdicts.filter((field) => !text.includes(`\`${field}\``));
+      expect(unnamed, `${doc} does not name every status --json verdict`).toEqual([]);
+    }
   });
 });
