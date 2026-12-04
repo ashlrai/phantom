@@ -2179,6 +2179,9 @@ spec or its router-queue.md envelope when the row carries no spec, else the lane
 lane-open, or one it would reject, is not counted.
 The first valid dispatcher row for each job ID determines its hint, including
 when the hint leaves the job lane-open. Duplicate copies add no supply.
+A resolved hint is format-checked, not membership-checked: a job can name a lane no pool row reports (a mistyped or
+unprovisioned lane). Those jobs are counted under `ready_unpooled` with the lane names under `unpooled_lanes`, named
+in `gaps` and printed as a closing `Unpooled:` line — supply no pool can claim, never silently dropped.
 
 The hourly digest adds a `supply_low` line, naming the pool, when a pool that is behind (or has waste risk high or
 medium) has under an hour of work queued. The alert uses the observed ready and launch counts at full precision.
