@@ -4,17 +4,19 @@
  * snapshotScorecardIfDue (src/core/fleet/scorecard.ts) appends one
  * ScorecardSnapshotRecord per window ('7d' and '30d') to the
  * monthly-partitioned ~/.ashlr/scorecard-history/<YYYY-MM>.jsonl on a
- * self-throttled daily cadence — but its ONLY caller is the Verse
- * fleet-history service: runScorecardHistoryMaintenance
- * (src/core/verse/fleet-history.ts) attempts a pass at most hourly and
- * only while GET /api/verse/fleet/history trend views are being served
- * (the web console's Growth and Command sections poll it every 60s
- * while open). scorecard.ts's own doc comment names the resident
- * daemon's loop.ts tick — alongside sweepRejectionLearning — as the
- * better long-term home for the sweep; it was never wired there. So
- * journal freshness currently depends on someone viewing the console:
- * a frozen or dead snapshot pipeline is indistinguishable from a
- * fleet whose console simply went unviewed.
+ * self-throttled daily cadence. Two callers drive it, both safe because
+ * the throttle reads the persisted journal rather than in-process
+ * state: the resident daemon's self-improvement off-tick cadence
+ * launches a `scorecard-snapshot` job every 20th tick when
+ * foundry.selfImprove is on (src/core/daemon/loop.ts), and the Verse
+ * fleet-history service calls runScorecardHistoryMaintenance
+ * (src/core/verse/fleet-history.ts) at most hourly and only while GET
+ * /api/verse/fleet/history trend views are being served (the web
+ * console's Growth and Command sections poll it every 60s while open).
+ * Journal freshness therefore depends on the daemon's
+ * self-improvement cadence OR on console usage — a frozen journal now
+ * means both writers stalled (or appends are being refused), which is
+ * exactly the failure this feed watches for.
  *
  * scorecardTrendBacklogItems (src/core/improve/scorecard-trend-backlog.ts)
  * reads the same journal for ~17 week-over-week regression signals —
@@ -34,8 +36,9 @@
  *    rather than throwing into discovery.
  *  - Missing is a clean empty source: a journal that does not exist
  *    may simply mean snapshotScorecardIfDue never ran on this install
- *    (the Verse service never served a trend view, or ASHLR_HOME
- *    moved) — absence proves nothing, so it emits nothing. The same
+ *    (the daemon's self-improvement cadence never fired and the Verse
+ *    service never served a trend view, or ASHLR_HOME moved) —
+ *    absence proves nothing, so it emits nothing. The same
  *    applies when the platform withholds persistence entirely
  *    (win32 reports sourcePresent:false with an 'unsupported-platform'
  *    stop reason) or the read itself failed ('io-error'): those states
@@ -256,7 +259,7 @@ export function scorecardHistoryCells(
 
 const sha = (value: string): string => createHash('sha256').update(value).digest('hex').slice(0, 16);
 
-const NO_CHANGE_STALE = 'If no trend views were served inside the bound — the console genuinely went unviewed and the demand-driven writer idled by design — or the fleet-history service is intentionally down for maintenance, or a fresh snapshot already landed after this read, the staleness is expected quiet rather than a defect; report no-change and name the evidence.';
+const NO_CHANGE_STALE = 'If the daemon\'s self-improvement cadence is off (foundry.selfImprove unset or false) AND no trend views were served inside the bound — the console genuinely went unviewed and both writers idled by design — or the fleet-history service is intentionally down for maintenance, or a fresh snapshot already landed after this read, the staleness is expected quiet rather than a defect; report no-change and name the evidence.';
 
 const NO_CHANGE_EMPTY = 'If the read hit its own bounds before reaching valid records — a file-limit, byte-limit or row-limit stop reason on a deeply retained history can produce this shape — or the io-error or unsupported-platform stop reasons apply (this feed suppresses both), the empty read is an artifact of the bounded read rather than a damaged journal; report no-change and name the evidence.';
 
@@ -308,9 +311,9 @@ function stalePrompt(cell: Extract<ScorecardHistoryCell, { kind: 'journal-stale'
   return [
     `Phantom's fleet scorecard history journal (~/.ashlr/scorecard-history/<YYYY-MM>.jsonl) has gone stale for ${repo}: ${staleWindowsText(cell.staleWindows)} — past the ${ageText(staleMs)} staleness bound — while ${cell.recordsRead} valid record(s) were read inside the bounded newest-first read.`,
     '',
-    `The journal is written by snapshotScorecardIfDue (src/core/fleet/scorecard.ts), which self-throttles appends to at most one pass per 24h and whose ONLY caller is the Verse fleet-history service: runScorecardHistoryMaintenance (src/core/verse/fleet-history.ts) attempts a maintenance pass at most hourly, and only while GET /api/verse/fleet/history trend views are being served — the web console's Growth and Command sections poll it every 60s while open. scorecard.ts's own doc comment names the resident daemon's loop.ts tick, alongside sweepRejectionLearning, as the better long-term home for the sweep; it was never wired there, so journal freshness currently depends on someone viewing the console. Per-window newest snapshots: ${windowText(cell.windowNewestMs, nowMs)}. Read state: ${degradedBits.length > 0 ? degradedBits.join('; ') : 'healthy, complete'}.`,
+    `The journal is written by snapshotScorecardIfDue (src/core/fleet/scorecard.ts), which self-throttles appends to at most one pass per 24h. Two callers drive it: the resident daemon's self-improvement off-tick cadence launches a scorecard-snapshot job every 20th tick when foundry.selfImprove is on (src/core/daemon/loop.ts), and the Verse fleet-history service calls runScorecardHistoryMaintenance (src/core/verse/fleet-history.ts) at most hourly, only while GET /api/verse/fleet/history trend views are being served — the web console's Growth and Command sections poll it every 60s while open. Per-window newest snapshots: ${windowText(cell.windowNewestMs, nowMs)}. Read state: ${degradedBits.length > 0 ? degradedBits.join('; ') : 'healthy, complete'}.`,
     '',
-    `A stale window means the daily snapshot pipeline stopped landing records for it — and every consumer of that window's trend went dark with it: scorecardTrendBacklogItems (src/core/improve/scorecard-trend-backlog.ts) requires the window's newest snapshot inside its own 48h freshness bound before any of its regression signals can speak, and the Growth charts plus the fleet-history API read the same journal. Find which side stalled: whether trend views are still being served (is the console or daemon up — does GET /api/verse/fleet/history answer?), whether the maintenance worker is running (fleet-history-worker.ts, with the deferred inline fallback after repeated worker failures), or whether appends are being refused — appendScorecardSnapshot returns false silently on win32, on private-directory identity checks and on helper failure, and snapshotScorecardIfDue swallows the result; a window missing from the read while its sibling lands means that window's append specifically is failing. \`phm fleet scorecard --json\` computes the live window without the journal, so a healthy live scorecard beside a stale journal isolates the stall to the persistence path. If the durable fix is wanted, wire snapshotScorecardIfDue into the daemon tick as scorecard.ts's own comment prescribes — that makes freshness independent of console usage. Run the affected suite. ${NO_CHANGE_STALE}`,
+    `A stale window means the daily snapshot pipeline stopped landing records for it — and every consumer of that window's trend went dark with it: scorecardTrendBacklogItems (src/core/improve/scorecard-trend-backlog.ts) requires the window's newest snapshot inside its own 48h freshness bound before any of its regression signals can speak, and the Growth charts plus the fleet-history API read the same journal. Find which side stalled: whether the daemon's self-improvement cadence is running (is the resident daemon up with foundry.selfImprove on — does the scorecard-snapshot off-tick job appear in phm daemon status phases?), whether trend views are still being served (does GET /api/verse/fleet/history answer, and is the maintenance worker running — fleet-history-worker.ts, with the deferred inline fallback after repeated worker failures?), or whether appends are being refused — appendScorecardSnapshot returns false silently on win32, on private-directory identity checks and on helper failure, and snapshotScorecardIfDue swallows the result; a window missing from the read while its sibling lands means that window's append specifically is failing. \`phm fleet scorecard --json\` computes the live window without the journal, so a healthy live scorecard beside a stale journal isolates the stall to the persistence path. Run the affected suite. ${NO_CHANGE_STALE}`,
     '',
     EVIDENCE,
   ].join('\n');

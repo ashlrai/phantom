@@ -228,6 +228,7 @@ import {
   TICK_PHASE_VISIT_SYNC_MS,
   TICK_PHASE_SWAPOUT_SYNC_MS,
   TICK_PHASE_CI_BOUNDARY_SYNC_MS,
+  TICK_PHASE_SCORECARD_SNAPSHOT_MS,
   TICK_BUDGET_MS,
 } from './tick-phases.js';
 import { launchOffTickJob, cancelOffTickJobs, offTickJobsSnapshot } from './off-tick-jobs.js';
@@ -4932,6 +4933,16 @@ export async function tick(
         const { syncCiBoundaries } = await import('../fleet/ci-boundary-sync.js');
         await syncCiBoundaries({ signal });
       }, { deadlineMs: TICK_PHASE_CI_BOUNDARY_SYNC_MS, parentSignal: opts.signal, log: phaseLog });
+      // Fleet scorecard snapshot producer: fold both trailing windows into
+      // ~/.ashlr/scorecard-history/ on the same self-improvement cadence —
+      // the persistence the Verse fleet-history service also drives while
+      // trend views are served, now independent of console usage. The sync
+      // self-throttles to one pass per 24h against the persisted journal and
+      // never throws; launchOffTickJob keeps it single-flight.
+      launchOffTickJob('scorecard-snapshot', async () => {
+        const { snapshotScorecardIfDue } = await import('../fleet/scorecard.js');
+        snapshotScorecardIfDue();
+      }, { deadlineMs: TICK_PHASE_SCORECARD_SNAPSHOT_MS, parentSignal: opts.signal, log: phaseLog });
     } else {
       await runPhase('reflection', TICK_PHASE_REFLECTION_MS, run);
     }

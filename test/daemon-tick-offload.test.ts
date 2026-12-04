@@ -72,6 +72,7 @@ it('keeps fence-bound maintenance on-tick while the second tick runs beside off-
   expect(phase(first, 'self-heal')?.status).toBe('ok');
   expect(phase(first, 'ancillary')?.status).toBe('ok');
   expect(phase(first, 'reflection')?.offTick).toMatchObject({ state: 'started', run: 1 });
+  expect(offTickJobsSnapshot().map((job) => job.name)).toContain('scorecard-snapshot');
   const names = first.phases?.map((row) => row.name) ?? [];
   expect(names.indexOf('auto-merge')).toBeLessThan(names.indexOf('backlog-refresh'));
   await vi.waitFor(() => expect(mocks.reflection).toHaveBeenCalledTimes(1));

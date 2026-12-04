@@ -63,8 +63,8 @@
  *    stuck degradation. A healed reason simply stops re-adding (item
  *    ids name the (window, reason) cell, never the counts).
  *  - Freshness is required, same bound as the trend fold: the writer
- *    appends at most daily while the Verse fleet-history service is
- *    up, so a newest snapshot older than SCORECARD_SOURCE_FRESH_MS —
+ *    appends at most daily from its daemon and Verse callers, so a
+ *    newest snapshot older than SCORECARD_SOURCE_FRESH_MS —
  *    or dated past the future tolerance — means the journal is frozen
  *    and cannot evidence a current degradation.
  *  - The cost section's join reasons are suppressed while its own
