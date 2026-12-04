@@ -81,8 +81,16 @@
  *     lane/pool/arm (or the job's single observed lane, else 'unknown');
  *     `model` and `repo` come from the row or the job's single observed
  *     value and stay absent when evidence conflicts — the same
- *     honesty rule pr-lifecycle applies. `taskType` is never set: the
- *     ledger records no honest task type.
+ *     honesty rule pr-lifecycle applies. `taskType` is never a
+ *     jobs-ledger field — the ledger records no task type — so each
+ *     candidate instead joins the market's own classification: the
+ *     job's newest `work_class` across the work-market route_decision
+ *     tail, folded by the same latest-decision rule the router-outcome
+ *     report applies. That gives `recommend`'s per-task-type UCB1 real
+ *     session evidence instead of an always-empty channel. A job with
+ *     no recorded decision, an unparseable class, or same-timestamp
+ *     receipts that disagree stays unclassified, and first-write-wins
+ *     keeps already-journaled rows as recorded.
  *   - FIRST WRITE WINS. `(kind, sessionId, ts)` tuples already in the
  *     telemetry journal are never reconsidered, so a sliding tail cannot
  *     rewrite history; `recordEvent` mints fresh row ids, so the dedup
@@ -100,8 +108,9 @@ import { join } from 'node:path';
 import { isNodePoolLedgerRow } from '../fleet/jobs-ledger-dialect.js';
 import { ledgerEventName } from '../fleet/empty-cause.js';
 import {
-  foldSpendCalls,
-  readLedgerTail,
+  foldRouteDecisionWorkClasses, foldSpendCalls,
+  readLedgerTail, tailTruncated,
+  ROUTER_MARKET_LEDGER_RELATIVE,
   ROUTER_OUTCOME_LEDGER_RELATIVE,
   ROUTER_SPEND_LEDGER_RELATIVE,
   type JobSpendCalls, type LedgerReadState, type LedgerTailRead,
@@ -206,12 +215,12 @@ function finishOutcome(row: Record<string, unknown>): 'success' | 'failure' | 'a
 }
 
 export type SessionLifecycleCandidate =
-  | { kind: 'session.started'; sessionId: string; agent: string; model?: string; repo?: string; ts: string }
-  | { kind: 'session.ended'; sessionId: string; agent: string; model?: string; repo?: string; ts: string; outcome: 'success' | 'failure' | 'abandoned'; wallMs: number }
+  | { kind: 'session.started'; sessionId: string; agent: string; model?: string; repo?: string; taskType?: string; ts: string }
+  | { kind: 'session.ended'; sessionId: string; agent: string; model?: string; repo?: string; taskType?: string; ts: string; outcome: 'success' | 'failure' | 'abandoned'; wallMs: number }
   // One recorded token measure per usage candidate: the honest split, or
   // the total-only reading lanes like Codex record. Never both.
-  | { kind: 'usage'; sessionId: string; agent: string; model?: string; repo?: string; ts: string; inputTokens: number; outputTokens: number; totalTokens?: never; cachedTokens?: number; costUsd?: number }
-  | { kind: 'usage'; sessionId: string; agent: string; model?: string; repo?: string; ts: string; totalTokens: number; inputTokens?: never; outputTokens?: never; cachedTokens?: number; costUsd?: number };
+  | { kind: 'usage'; sessionId: string; agent: string; model?: string; repo?: string; taskType?: string; ts: string; inputTokens: number; outputTokens: number; totalTokens?: never; cachedTokens?: number; costUsd?: number }
+  | { kind: 'usage'; sessionId: string; agent: string; model?: string; repo?: string; taskType?: string; ts: string; totalTokens: number; inputTokens?: never; outputTokens?: never; cachedTokens?: number; costUsd?: number };
 
 interface PendingCandidate { seq: number; candidate: SessionLifecycleCandidate }
 
@@ -231,7 +240,9 @@ const iso = (ms: number): string => new Date(ms).toISOString();
  * finish whose wall time is derivable, and one usage row per finish
  * carrying the honest input/output token split. Pure; never throws.
  * Future-dated and undated rows contribute nothing; rows the dialect
- * does not recognize are skipped, never guessed.
+ * does not recognize are skipped, never guessed. `taskType` stays unset
+ * here — the jobs ledger records none; the sync stamps it from the
+ * work-market route_decision tail after this fold.
  */
 export function foldJobsLedgerSessionLifecycle(
   text: string, nowMs: number,
@@ -405,6 +416,8 @@ export interface SessionLifecycleSyncOptions {
   jobsText?: string;
   /** Injected api-spend tail text; skips that read when set. */
   spendText?: string;
+  /** Injected work-market tail text; skips that read when set. */
+  marketText?: string;
   now?: () => Date;
   signal?: AbortSignal;
 }
@@ -415,6 +428,10 @@ export interface SessionLifecycleSyncResult {
   jobsPath: string;
   /** Health of the api-spend tail behind usage.costUsd joins. */
   spendState: LedgerReadState | 'not-read';
+  /** Health of the work-market tail behind taskType joins; 'not-read' when the jobs tail never reached it. */
+  marketState: LedgerReadState | 'not-read';
+  /** True when the work-market tail dropped older bytes — a job's newest decision may sit outside it. */
+  marketTruncated: boolean;
   /** True when the jobs tail dropped older bytes — some sessions may be out of window. */
   truncated: boolean;
   /** Recorded launch rows folded into session.started candidates. */
@@ -436,7 +453,8 @@ function emptyResult(
   state: SessionLifecycleSyncResult['state'], jobsPath: string, path: string,
 ): SessionLifecycleSyncResult {
   return {
-    state, jobsPath, truncated: false, spendState: 'not-read', launches: 0, finishes: 0,
+    state, jobsPath, truncated: false, spendState: 'not-read', marketState: 'not-read',
+    marketTruncated: false, launches: 0, finishes: 0,
     candidates: 0, skippedRecorded: 0, recorded: 0, invalid: 0, path,
   };
 }
@@ -510,14 +528,31 @@ export async function syncSessionLifecycleTelemetry(
       ? foldSpendCalls(spend.text, nowMs)
       : undefined;
 
+    // jobs.jsonl records no task type, so taskType joins the market's own
+    // classification instead: each job's newest route_decision work_class
+    // in the work-market tail, under the same latest-decision fold (and
+    // observation-time bound) the router-outcome report applies. An
+    // unreadable or absent market ledger withholds every taskType — the
+    // rows still record, just unclassified.
+    const market = await tailOrInjected(opts.marketText, join(runsDir, ROUTER_MARKET_LEDGER_RELATIVE));
+    const workClasses = market.state === 'read'
+      ? foldRouteDecisionWorkClasses(market.text, nowMs / 1000)
+      : new Map<string, string>();
+
     const { candidates, launches, finishes } = foldJobsLedgerSessionLifecycle(jobs.text, nowMs);
     const attributed = spendCalls === undefined ? candidates : attachSpendCosts(candidates, spendCalls);
+    const classified = workClasses.size === 0 ? attributed : attributed.map((candidate) => {
+      const taskType = workClasses.get(candidate.sessionId);
+      return taskType === undefined ? candidate : { ...candidate, taskType };
+    });
     const result: SessionLifecycleSyncResult = {
       ...emptyResult('read', jobsPath, path),
       spendState: spend.state,
+      marketState: market.state,
+      marketTruncated: tailTruncated(market),
       truncated: jobs.truncated, launches, finishes, candidates: attributed.length,
     };
-    for (const candidate of attributed) {
+    for (const candidate of classified) {
       if (opts.signal?.aborted) break;
       const key = dedupKey(candidate.kind, candidate.sessionId, candidate.ts);
       if (seen.has(key)) {
@@ -529,6 +564,7 @@ export async function syncSessionLifecycleTelemetry(
         agent: candidate.agent,
         ...(candidate.model !== undefined ? { model: candidate.model } : {}),
         ...(candidate.repo !== undefined ? { repo: candidate.repo } : {}),
+        ...(candidate.taskType !== undefined ? { taskType: candidate.taskType } : {}),
         ts: candidate.ts,
       };
       // The kind literal must narrow per branch for TelemetryInput's

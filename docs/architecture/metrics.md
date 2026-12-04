@@ -77,7 +77,14 @@ receipts inside its own attempt window — (previous usage finish, this
 finish] — so every dated, priced call lands in exactly one row and the
 scoring rollup never counts a job-total once per attempt. A receipt
 that cannot be priced or dated withholds the job's costs, and a
-truncated spend tail withholds them all: unknown stays unknown. A third off-tick job,
+truncated spend tail withholds them all: unknown stays unknown. Every
+row the sync emits also carries `taskType` when the fleet market
+recorded a class for the job: jobs.jsonl stores no task type, so the
+sync joins each job's newest `work_class` across the
+`<runs>/metrics/work-market.jsonl` `route_decision` receipts — the same
+latest-decision fold the router-outcome report applies — leaving it
+absent for unclassified jobs, and first-write-wins keeps
+already-journaled rows as recorded. A third off-tick job,
 `outside-pr-telemetry-sync`, folds the outside-PR outcome journal the
 cloud scheduler writes hourly
 (`<runs>/metrics/outside-pr-outcomes.jsonl`,
@@ -156,7 +163,11 @@ Secrets. Phantom ships no key and makes no network call here.
 strategy (leaderboards sorted by value per 1M tokens), plus per-day
 throughput. `recommend(taskType, arms)` is a UCB1 bandit: unseen arms are
 explored first, then the arm with the best normalized value per 1M tokens
-plus its confidence bonus wins. Phase 2 adds an LP allocator that respects
+plus its confidence bonus wins. On fleet session rows `taskType` is the
+market's recorded `work_class` (§2), so a class pick compares arms on
+real per-class session evidence; `decision` rows carry their `use`
+label under the `decide` pseudo-session instead. Phase 2 adds an LP
+allocator that respects
 subscription windows, local RAM/concurrency caps and budgets.
 
 ## 5. Dashboard
