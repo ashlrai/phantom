@@ -267,10 +267,18 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
     // Only the emitted page can be marked: an in-flight issue beyond --n is
     // not listed, so its refs would be noise. Issue numbers join through the
     // same `GitHub issue #N` ref spelling supplyContributorItems emits.
+    // `claimActivity` rides each entry when the scan verified a claiming
+    // PR's `updated_at`: the freshest update among them is the claim's
+    // freshness read — a live claim to check carefully versus one untouched
+    // for months that reads as possibly abandoned. Absent stays absent: a
+    // stubbed or timestamp-less scan reports no recency, never a guessed date.
     const inFlight = prRefs === null ? [] : items.flatMap(item => {
       const issue = supplyIssueNumber(item.ref);
       const prs = issue === null ? undefined : prRefs.refs.get(issue);
-      return prs === undefined || prs.length === 0 ? [] : [{ issue, prs: [...prs].sort((a, b) => a - b) }];
+      if (issue === null || prs === undefined || prs.length === 0) return [];
+      const claimActivity = prRefs.claimActivity?.get(issue);
+      return [{ issue, prs: [...prs].sort((a, b) => a - b),
+        ...(claimActivity === undefined ? {} : { claimActivity }) }];
     });
     // The landed-work half of the marks: an issue whose work arrived through
     // a reference that was never a closing keyword stays open and unclaimed,
@@ -355,6 +363,12 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
       requested: limit, emitted: items.length, available: ranked.length, gap: limit - items.length, sources, items, inFlight, mergedRefs, mergedRefsUnknown: mergedUnknownSorted };
     if (json) { console.log(JSON.stringify(report)); return 0; }
     const flightByIssue = new Map(inFlight.map(entry => [entry.issue, entry.prs]));
+    // The claims' freshness read, kept beside the PR list it describes: the
+    // freshest claiming-PR `updated_at` the scan verified, printed as a date
+    // like the issue activity triple's — a live claim and a possibly
+    // abandoned one stop reading identically.
+    const activityByIssue = new Map(inFlight.flatMap(entry =>
+      entry.claimActivity === undefined ? [] : [[entry.issue, entry.claimActivity] as const]));
     const landedByIssue = new Map(mergedRefs.map(entry => [entry.issue, entry]));
     const unknownByIssue = new Set(mergedUnknownSorted);
     for (const item of items) {
@@ -403,7 +417,8 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
       const prs = issue === null ? undefined : flightByIssue.get(issue);
       if (prs !== undefined) {
         const shown = prs.slice(0, 3);
-        console.log(`  in flight: ${shown.map(pr => `PR #${pr} https://github.com/${ISSUES_REPO}/pull/${pr}`).join(', ')}${prs.length > shown.length ? ` +${prs.length - shown.length} more` : ''} — an open pull request already claims this issue; check it before starting duplicate work`);
+        const claimActivity = issue === null ? undefined : activityByIssue.get(issue);
+        console.log(`  in flight: ${shown.map(pr => `PR #${pr} https://github.com/${ISSUES_REPO}/pull/${pr}`).join(', ')}${prs.length > shown.length ? ` +${prs.length - shown.length} more` : ''}${claimActivity === undefined ? '' : ` (claim activity ${claimActivity.slice(0, 10)})`} — an open pull request already claims this issue; check it before starting duplicate work`);
       }
       // The assignment mark prints with the claimed-work caveats: the tracker
       // itself names an owner, so the issue may already be taken — the
@@ -595,7 +610,14 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
     const issue = supplyIssueNumber(candidate.source);
     return issue === null || !inFlight.has(issue);
   });
-  const inFlightList = [...inFlight.entries()].sort((a, b) => a[0] - b[0]).map(([issue, prs]) => ({ issue, prs }));
+  // `claimActivity` rides each entry when the scan verified a claiming PR's
+  // `updated_at` — the same freshness read --contributor's marks carry, so a
+  // held-back candidate's claim reads live or possibly abandoned, not just
+  // claimed. Absent stays absent: no verified timestamp, no guessed date.
+  const inFlightList = [...inFlight.entries()].sort((a, b) => a[0] - b[0]).map(([issue, prs]) => {
+    const claimActivity = prRefs?.claimActivity?.get(issue);
+    return { issue, prs, ...(claimActivity === undefined ? {} : { claimActivity }) };
+  });
   // The landed-work half of the vetting — the same per-issue timeline read
   // --contributor runs on its emitted page, here covering every open issue
   // candidate because ranking needs the verdict before the page bound. An
@@ -676,7 +698,7 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
     // show; the JSON report always carries the full list.
     if (inFlightList.length > 0) {
       const shown = inFlightList.slice(0, 3)
-        .map(e => `issue #${e.issue} (PR${e.prs.length === 1 ? '' : 's'} ${e.prs.slice(0, 3).join(', ')}${e.prs.length > 3 ? ` +${e.prs.length - 3} more` : ''})`)
+        .map(e => `issue #${e.issue} (PR${e.prs.length === 1 ? '' : 's'} ${e.prs.slice(0, 3).join(', ')}${e.prs.length > 3 ? ` +${e.prs.length - 3} more` : ''}${e.claimActivity === undefined ? '' : `; claim activity ${e.claimActivity.slice(0, 10)}`})`)
         .join(', ');
       console.log(`Skipped ${inFlightList.length} issue candidate${inFlightList.length === 1 ? '' : 's'} an open pull request already closes — claimed work, not open supply: ${shown}${inFlightList.length > 3 ? ` +${inFlightList.length - 3} more` : ''}.`);
     }

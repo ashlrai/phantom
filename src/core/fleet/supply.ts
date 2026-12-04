@@ -1144,6 +1144,16 @@ export interface OpenPrIssueRefs {
   scanned: number;
   /** Issue number → the open PR numbers whose title or body closes it, ascending. */
   refs: ReadonlyMap<number, readonly number[]>;
+  /** Issue number → the most recent `updated_at` among its claiming PRs that
+   *  reported a valid timestamp — the freshness half of the in-flight mark:
+   *  a claim touched yesterday is live work to check carefully, one
+   *  untouched for months reads as possibly abandoned. Only issues with at
+   *  least one claiming PR carrying a valid timestamp appear; an absent
+   *  entry means no claim reported one (or the reader never probed
+   *  activity), never a guessed date. The value is a lower bound on true
+   *  freshness — a claiming PR whose row lacked a valid timestamp could be
+   *  newer than the reported one. */
+  claimActivity?: ReadonlyMap<number, string>;
 }
 
 /**
@@ -1162,11 +1172,13 @@ export interface OpenPrIssueRefs {
  */
 const CLOSING_ISSUE_REF = /\b(?:fix(?:es|ed)?|close[sd]?|resolve[sd]?):?\s+(?:ashlrai\/phantom#|#|(?:https?:\/\/)?github\.com\/ashlrai\/phantom\/issues\/)(\d+)/gi;
 
-/** The PR row's number and the text its closing references are read from —
- * title and body, since a one-line PR can carry the reference in either.
- * Anything without a numeric PR number or the `pull_request` marker the
- * `is:pr` search guarantees is skipped rather than trusted. */
-function prRefText(item: unknown): { pr: number; text: string } | null {
+/** The PR row's number, the text its closing references are read from —
+ * title and body, since a one-line PR can carry the reference in either —
+ * and its last-activity timestamp. Anything without a numeric PR number or
+ * the `pull_request` marker the `is:pr` search guarantees is skipped rather
+ * than trusted; a malformed `updated_at` drops the timestamp field, never
+ * the row — the claim still counts, it just carries no freshness read. */
+function prRefText(item: unknown): { pr: number; text: string; updatedAt?: string } | null {
   if (item === null || typeof item !== 'object' || Array.isArray(item)) return null;
   const row = item as Record<string, unknown>;
   if (row['pull_request'] === null || typeof row['pull_request'] !== 'object') return null;
@@ -1174,7 +1186,8 @@ function prRefText(item: unknown): { pr: number; text: string } | null {
   if (typeof pr !== 'number' || !Number.isInteger(pr) || pr <= 0) return null;
   const title = typeof row['title'] === 'string' ? row['title'] : '';
   const body = typeof row['body'] === 'string' ? row['body'] : '';
-  return { pr, text: `${title}\n${body}` };
+  const updatedAt = activityTimestamp(row['updated_at']);
+  return { pr, text: `${title}\n${body}`, ...(updatedAt === undefined ? {} : { updatedAt }) };
 }
 
 /**
@@ -1187,6 +1200,10 @@ function prRefText(item: unknown): { pr: number; text: string } | null {
  */
 export async function readOpenPrIssueRefs(deps: SupplyIssueScanDeps = {}): Promise<OpenPrIssueRefs> {
   const byIssue = new Map<number, Set<number>>();
+  // PR number → its validated `updated_at`, kept flat so each issue's claim
+  // freshness is the max over exactly the PRs claiming it — a PR claiming
+  // several issues contributes the same timestamp to each.
+  const updatedByPr = new Map<number, string>();
   let scanned = 0;
   const anonymousDown = { value: false };
   for (let page = 1; page <= 10; page++) {
@@ -1195,6 +1212,7 @@ export async function readOpenPrIssueRefs(deps: SupplyIssueScanDeps = {}): Promi
       const pr = prRefText(item);
       if (pr === null) continue;
       scanned++;
+      if (pr.updatedAt !== undefined) updatedByPr.set(pr.pr, pr.updatedAt);
       for (const match of pr.text.matchAll(CLOSING_ISSUE_REF)) {
         const issue = Number(match[1]);
         let prs = byIssue.get(issue);
@@ -1204,8 +1222,22 @@ export async function readOpenPrIssueRefs(deps: SupplyIssueScanDeps = {}): Promi
     }
     if (data.length < 100) {
       const refs = new Map<number, readonly number[]>();
-      for (const [issue, prs] of byIssue) refs.set(issue, [...prs].sort((a, b) => a - b));
-      return { scanned, refs };
+      const claimActivity = new Map<number, string>();
+      for (const [issue, prs] of byIssue) {
+        const sorted = [...prs].sort((a, b) => a - b);
+        refs.set(issue, sorted);
+        // The freshest update any claiming PR reported: timestamps compare
+        // as instants (ISO offsets differ), and a PR whose row lacked a
+        // valid updated_at contributes nothing — the issue's entry is the
+        // max over reported values, a lower bound on true claim activity.
+        let latest: string | undefined;
+        for (const n of sorted) {
+          const u = updatedByPr.get(n);
+          if (u !== undefined && (latest === undefined || Date.parse(u) > Date.parse(latest))) latest = u;
+        }
+        if (latest !== undefined) claimActivity.set(issue, latest);
+      }
+      return { scanned, refs, claimActivity };
     }
   }
   throw new Error('GitHub PR scan exceeded its page limit');

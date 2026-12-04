@@ -199,7 +199,7 @@ describe('fleet supply work', () => {
     return { code, report: JSON.parse(out[0]!) as {
       sources: Record<string, { status: string; count: number | null; fix?: string; total?: number }>;
       lines: string[]; emitted: number; gap: number; promoted: number;
-      inFlight: { issue: number; prs: number[] }[];
+      inFlight: { issue: number; prs: number[]; claimActivity?: string }[];
       mergedRefs: { issue: number; prs: number[]; truncated?: boolean }[];
       mergedRefsUnknown: number[];
     } };
@@ -495,6 +495,28 @@ describe('fleet supply work', () => {
     } finally { rmSync(root, { recursive: true, force: true }); }
   });
 
+  it('carries the claiming pull requests\' freshest update on lane-mode in-flight entries', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+    try {
+      mkdirSync(join(root, 'queue'), { recursive: true });
+      writeFileSync(join(root, 'queue', 'router-queue.md'), '');
+      const { code, report } = await runSupply({
+        ...supplyDeps(root),
+        readIssues: async () => [{
+          title: 'Claimed issue work', source: 'GitHub issue #8585', dataClass: 'public' as const,
+          guidance: 'Reference "Fixes #8585" in the PR body so the issue closes on merge. See docs/CONTRIBUTE-WITH-AN-AGENT.md for the contribution flow.',
+        }],
+        readPrRefs: async () => ({ scanned: 2, refs: new Map<number, readonly number[]>([[8585, [12001]]]),
+          claimActivity: new Map<number, string>([[8585, '2026-11-20T10:00:00Z']]) }),
+      });
+      expect(code).toBe(0);
+      // The held-back candidate's claim carries the freshness read the
+      // contributor view prints — a live claim and a possibly abandoned
+      // one stop reading identically to the operator too.
+      expect(report.inFlight).toEqual([{ issue: 8585, prs: [12001], claimActivity: '2026-11-20T10:00:00Z' }]);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
   it('emits every candidate and names nothing in inFlight when the PR scan finds no claims', async () => {
     const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
     try {
@@ -574,15 +596,18 @@ describe('fleet supply work', () => {
           title: 'Claimed issue work', source: 'GitHub issue #8585', dataClass: 'public' as const,
           guidance: 'Reference "Fixes #8585" in the PR body so the issue closes on merge. See docs/CONTRIBUTE-WITH-AN-AGENT.md for the contribution flow.',
         }],
-        readPrRefs: async () => ({ scanned: 2, refs: new Map<number, readonly number[]>([[8585, [12001]]]) }),
+        readPrRefs: async () => ({ scanned: 2, refs: new Map<number, readonly number[]>([[8585, [12001]]]),
+          claimActivity: new Map<number, string>([[8585, '2026-11-20T10:00:00Z']]) }),
         readRoadmap: async () => { throw new Error('EACCES'); },
         checkoutRoot: async () => root,
       })).toBe(0);
       const text = out.join('\n');
       // The skip is named before the counts with the issue and its PR, and
-      // the held-back candidate never prints as a READY line.
+      // the held-back candidate never prints as a READY line. The claim's
+      // verified last-activity date rides the entry — a live claim and a
+      // possibly abandoned one stop reading identically.
       expect(text).toContain('Skipped 1 issue candidate an open pull request already closes');
-      expect(text).toContain('issue #8585 (PR 12001)');
+      expect(text).toContain('issue #8585 (PR 12001; claim activity 2026-11-20)');
       expect(text).not.toContain('Claimed issue work');
       // The same remediation block --contributor prints: the failed roadmap
       // read inside a checkout names the file remedy, matching its JSON fix.
@@ -1379,6 +1404,28 @@ describe('fleet supply work', () => {
       }
     });
 
+    it('reports each claimed issue\'s freshest claiming-PR update as claimActivity', async () => {
+      const { refs, claimActivity } = await readOpenPrIssueRefs({
+        fetchImpl: (async () => jsonResponse(page([
+          // 09:00-05:00 is 14:00Z — later than 10:00Z despite sorting earlier
+          // as a string, so the max must compare instants, not spellings.
+          pr(101, { body: 'Fixes #7', updated_at: '2026-11-20T10:00:00Z' }),
+          pr(102, { body: 'Closes #7', updated_at: '2026-11-20T09:00:00-05:00' }),
+          pr(103, { body: 'Fixes #8', updated_at: '2026-11-05T10:00:00+02:00' }),
+          // A malformed timestamp drops the freshness read but never the claim.
+          pr(104, { body: 'Fixes #9', updated_at: 'last tuesday' }),
+          pr(105, { body: 'Fixes #10' }),
+        ]))) as unknown as typeof fetch,
+      });
+      expect(refs.get(7)).toEqual([101, 102]);
+      expect(claimActivity?.get(7)).toBe('2026-11-20T09:00:00-05:00');
+      expect(claimActivity?.get(8)).toBe('2026-11-05T10:00:00+02:00');
+      // Issues whose claims reported no valid timestamp carry no entry — an
+      // absent read is unknown, never a guessed date.
+      expect(claimActivity?.get(9)).toBeUndefined();
+      expect(claimActivity?.get(10)).toBeUndefined();
+    });
+
     it('supplyIssueNumber reads only the GitHub issue ref spelling', () => {
       expect(supplyIssueNumber('GitHub issue #42')).toBe(42);
       expect(supplyIssueNumber('ROADMAP.md:7')).toBeNull();
@@ -1568,7 +1615,7 @@ describe('fleet supply work', () => {
         requested: number; emitted: number; available: number; gap: number;
         sources: Record<string, { status: string; count: number | null; fix?: string; total?: number }>;
         items: { kind: string; ref: string; title: string; url?: string; excerpt?: string; guidance?: string; labels?: string[]; createdAt?: string; updatedAt?: string; commentCount?: number; assigned?: boolean; triageHold?: string[]; notWorkable?: string[]; authorAssociation?: string; reactionCount?: number }[];
-        inFlight: { issue: number; prs: number[] }[];
+        inFlight: { issue: number; prs: number[]; claimActivity?: string }[];
         mergedRefs: { issue: number; prs: number[]; truncated?: boolean }[];
         mergedRefsUnknown: number[];
       } };
@@ -2162,6 +2209,23 @@ describe('fleet supply work', () => {
       } finally { rmSync(root, { recursive: true, force: true }); }
     });
 
+    it('carries the claiming pull requests\' freshest update on in-flight marks', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      try {
+        const { code, report } = await runContributor(['--contributor', '--json'], {
+          ...contributorDeps(root),
+          readPrRefs: async () => ({ scanned: 2, refs: new Map<number, readonly number[]>([[8585, [12001, 12002]]]),
+            claimActivity: new Map<number, string>([[8585, '2026-11-20T10:00:00Z']]) }),
+        });
+        expect(code).toBe(0);
+        // The claim's verified last-activity date rides the mark: a live
+        // claim to check carefully and a possibly abandoned one stop
+        // reading identically — the freshness half of "check before
+        // starting duplicate work".
+        expect(report.inFlight).toEqual([{ issue: 8585, prs: [12001, 12002], claimActivity: '2026-11-20T10:00:00Z' }]);
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
     it('prints the in-flight mark with its pull request links in text mode', async () => {
       const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
       try {
@@ -2169,10 +2233,13 @@ describe('fleet supply work', () => {
         vi.spyOn(console, 'log').mockImplementation((s: string) => { out.push(s); });
         expect(await cmdFleetSupplyWork(['--contributor', '--n', '4'], {
           ...contributorDeps(root),
-          readPrRefs: async () => ({ scanned: 1, refs: new Map<number, readonly number[]>([[8585, [12001]]]) }),
+          readPrRefs: async () => ({ scanned: 1, refs: new Map<number, readonly number[]>([[8585, [12001]]]),
+            claimActivity: new Map<number, string>([[8585, '2026-11-20T10:00:00Z']]) }),
         })).toBe(0);
         const text = out.join('\n');
-        expect(text).toContain('in flight: PR #12001 https://github.com/ashlrai/phantom/pull/12001');
+        // The claim's verified last-activity date rides the mark as a
+        // parenthetical — the freshness half of "check before duplicate work".
+        expect(text).toContain('in flight: PR #12001 https://github.com/ashlrai/phantom/pull/12001 (claim activity 2026-11-20)');
         expect(text).toContain('check it before starting duplicate work');
         // The unclaimed issue and the checkout-local items carry no mark.
         const blocks = text.split('\n').filter(l => l.includes('in flight:'));

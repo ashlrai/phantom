@@ -1760,7 +1760,10 @@ is claimed work, fleet or community, so it never reaches a READY line.
 `sources.prs` reports that scan (`ok` with the PRs read, or `unknown` when
 it could not run — in which case no candidate is excluded on a check that
 never ran), and the skipped candidates are named under `inFlight` as
-`{issue, prs}` pairs, so the held-back work stays visible instead of
+`{issue, prs}` pairs — `claimActivity` added when the scan verified a
+claiming pull request's `updated_at`, the freshest update among them so a
+live claim and a possibly abandoned one stop reading identically — so the
+held-back work stays visible instead of
 reading as a silent shrink of `found`. READY lines are work orders, so —
 unlike `--contributor`, which lists claimed items with their marks for a
 person to judge — the lane path drops them before `planSupply`.
@@ -1904,7 +1907,13 @@ or body closes one of the listed issues (`Fixes #N`, `Closes: #N`,
 keywords GitHub itself honors, with the optional colon separator and the
 `#N`, `owner/repo#N` or issue-URL reference spellings), so an item somebody
 already has a PR for reads as
-claimed work instead of untouched supply. `sources.prs` reports that scan's
+claimed work instead of untouched supply. Each `inFlight` entry also carries
+`claimActivity` when the scan verified a claiming pull request's
+`updated_at` — the freshest update among them, so a claim touched yesterday
+reads as live work to check carefully while one untouched for months reads
+as possibly abandoned; text mode prints it as a `claim activity` date beside
+the pull request links, and an entry whose claims reported no valid
+timestamp carries no field rather than a guessed date. `sources.prs` reports that scan's
 health — `ok` with the number of open PRs read and the tracker's reported
 open-PR `total` beside it when the response carried one (`partial: true`
 beside the count when GitHub flagged the search's `incomplete_results`, so

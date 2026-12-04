@@ -47,7 +47,9 @@ cannot ask questions on it — read the issue and its comments before
 starting. The list also marks work that is claimed or may already be done,
 whatever the labels say: an issue an open pull request already closes
 (`Fixes #N`-style reference) prints an `in flight` line naming the claiming
-pull requests, an issue the tracker itself has assigned prints
+pull requests and their freshest verified update — a claim touched recently
+is live work to check carefully, one untouched for months may be abandoned —
+an issue the tracker itself has assigned prints
 `assigned on the tracker`, and an issue a merged pull request referenced
 without closing it prints `merged PR #N … references this issue` — related
 work may already be on master, so verify the issue's acceptance criteria
