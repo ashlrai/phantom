@@ -228,6 +228,7 @@ import {
   TICK_PHASE_VISIT_SYNC_MS,
   TICK_PHASE_SWAPOUT_SYNC_MS,
   TICK_PHASE_CI_BOUNDARY_SYNC_MS,
+  TICK_PHASE_JUDGE_LESSONS_MS,
   TICK_BUDGET_MS,
 } from './tick-phases.js';
 import { launchOffTickJob, cancelOffTickJobs, offTickJobsSnapshot } from './off-tick-jobs.js';
@@ -4932,6 +4933,20 @@ export async function tick(
         const { syncCiBoundaries } = await import('../fleet/ci-boundary-sync.js');
         await syncCiBoundaries({ signal });
       }, { deadlineMs: TICK_PHASE_CI_BOUNDARY_SYNC_MS, parentSignal: opts.signal, log: phaseLog });
+      // Judge-lesson producer: the ACE judge playbook's 'judge' section renders
+      // into JUDGE_SYSTEM whenever foundry.acePlaybook is on, but addDelta('judge', ...)
+      // had no production caller — verdict→outcome pairs were calibrated yet never
+      // distilled back into the lessons the judge reads. This fold writes a lesson
+      // only where a systematic surprise pattern clears the bars, on the same
+      // self-improvement cadence; gated on acePlaybook so lessons are produced only
+      // where the render consumes them. Best-effort; launchOffTickJob keeps it
+      // single-flight.
+      if ((liveCfg.foundry as Record<string, unknown>)?.['acePlaybook'] === true) {
+        launchOffTickJob('judge-lessons', async signal => {
+          const { distillJudgeLessons } = await import('../vision/judge-lessons.js');
+          distillJudgeLessons({ signal });
+        }, { deadlineMs: TICK_PHASE_JUDGE_LESSONS_MS, parentSignal: opts.signal, log: phaseLog });
+      }
     } else {
       await runPhase('reflection', TICK_PHASE_REFLECTION_MS, run);
     }

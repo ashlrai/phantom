@@ -2237,6 +2237,7 @@
     "src/core/vision/agent-os-source-bundle-store.ts",
     "src/core/vision/agent-os-source-bundle.ts",
     "src/core/vision/context.ts",
+    "src/core/vision/judge-lessons.ts",
     "src/core/vision/leader-advice.ts",
     "src/core/vision/leader-apply.ts",
     "src/core/vision/leader-cadence.ts",
