@@ -465,7 +465,15 @@ repository commands inside that checkout — `ok`, `unsafe`, `no-repo`,
 there is no repository to probe otherwise; `unsafe` is the "detected
 dubious ownership" refusal container and multi-user filesystems raise
 and names the scoped `git config --global --add safe.directory <path>`
-fix in text, `no-repo` a checkout tree with no `.git`) and `disk` (free
+fix in text, `no-repo` a checkout tree with no `.git`), `forkRemote`
+(whether a configured remote in that checkout pushes to a GitHub fork
+of ashlrai/phantom — the local half of the artifact `ghFork` proves
+tracker-side, and the remote `git push fork` names — `ok`, `missing` or
+`unknown`, emitted only beside a present checkout whose `gitRepo` reads
+`ok` since every other state has no repository git will operate in;
+`missing` covers upstream-only remotes, unrelated remotes and a
+remote-less checkout alike and names the doc's `git remote add fork
+https://github.com/<you>/phantom.git` fix in text) and `disk` (free
 space on the
 home filesystem — `{freeBytes, verdict}` with `ok`/`low`/`unknown`
 against the 20 GB floor the node pool holds jobs under, so a nearly-full

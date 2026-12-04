@@ -24,10 +24,14 @@
  * phantom-checkout verdict through the checkout seam, `gitRepo`, the
  * checkout's repo-access verdict (`git -C <root> rev-parse
  * --is-inside-work-tree`) through the gitRepo seam — emitted only beside a
- * present checkout root — and `disk`, the
+ * present checkout root — `forkRemote`, the checkout's fork-remote verdict
+ * (`git -C <root> remote -v` classified for the github.com/<owner>/phantom
+ * push shape) through the forkRemote seam — emitted only beside a present
+ * checkout root whose gitRepo read 'ok' — and `disk`, the
  * home filesystem's free-space verdict through the disk seam — the probes
  * are injected everywhere they run so no
- * test spawns a real `git --version`, `git config --get`, `npm --version`,
+ * test spawns a real `git --version`, `git config --get`, `git -C <root>
+ * rev-parse`, `git -C <root> remote -v`, `npm --version`,
  * `npm ping`, `gh auth status`,
  * `codex login status`
  * or `claude auth status`, no test fetches the real registry.npmjs.org
@@ -38,8 +42,8 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cmdNodeContributor, checkoutDepsState, checkoutElsewhereCandidates, checkoutPackageVersion, probeCheckoutElsewhere, probeGhFork, probeGitRepo, probeNpm, probeNpmRegistry, type ContributorDeps } from '../src/cli/node-contributor.js';
-import { contributorCheckout } from '../src/core/drive/nodes/contributor.js';
+import { cmdNodeContributor, checkoutDepsState, checkoutElsewhereCandidates, checkoutPackageVersion, probeCheckoutElsewhere, probeForkRemote, probeGhFork, probeGitRepo, probeNpm, probeNpmRegistry, type ContributorDeps } from '../src/cli/node-contributor.js';
+import { contributorCheckout, contributorForkRemote } from '../src/core/drive/nodes/contributor.js';
 import { DriveNodes, LocalNodesStore } from '../src/core/drive/nodes/index.js';
 import { canonicalPath, privateDirectory } from '../src/core/universe/artifacts.js';
 
@@ -60,7 +64,9 @@ const statusJson = async (deps: ContributorDeps = {}) => {
     // defaults to the unknown state so no status call walks the real
     // filesystem for a phantom checkout; gitRepo defaults to 'ok' so a test
     // handing status a present checkout never spawns a real `git -C <root>
-    // rev-parse`; disk defaults to a fixed
+    // rev-parse`; forkRemote defaults to 'ok' for the same reason — a
+    // present checkout with a working repo would otherwise spawn a real
+    // `git -C <root> remote -v`; disk defaults to a fixed
     // above-floor reading so no status call statfs's the real home
     // filesystem; a test exercising a probe passes its own. fork stays
     // 'unknown' — the check could not complete — since ghAuth's 'ok'
@@ -69,7 +75,7 @@ const statusJson = async (deps: ContributorDeps = {}) => {
     // so no status call fetches the real registry.npmjs.org /latest
     // packument; a test exercising the published drift leg passes its own.
     const code = await cmdNodeContributor(['status', '--json'],
-      { git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => null, phmPublished: () => null, gitRepo: () => 'ok', disk: () => 80_000_000_000, ...deps });
+      { git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => null, phmPublished: () => null, gitRepo: () => 'ok', forkRemote: () => 'ok', disk: () => 80_000_000_000, ...deps });
     return { code, out: JSON.parse(lines.at(-1)!) as Record<string, unknown> };
   } finally { vi.restoreAllMocks(); }
 };
@@ -704,7 +710,7 @@ describe('phm node contributor status reads the local registry', () => {
       vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
       try {
         expect(await cmdNodeContributor(['status'], {
-          git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => checkout, phmPublished: () => null, gitRepo: () => 'ok',
+          git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => checkout, phmPublished: () => null, gitRepo: () => 'ok', forkRemote: () => 'ok',
         })).toBe(0);
       } finally { vi.restoreAllMocks(); }
       return lines.join('\n');
@@ -755,7 +761,7 @@ describe('phm node contributor status reads the local registry', () => {
       vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
       try {
         expect(await cmdNodeContributor(['status'], {
-          git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => checkout, phmPublished: () => null, gitRepo: () => 'ok',
+          git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => checkout, phmPublished: () => null, gitRepo: () => 'ok', forkRemote: () => 'ok',
         })).toBe(0);
       } finally { vi.restoreAllMocks(); }
       return lines.join('\n');
@@ -795,7 +801,7 @@ describe('phm node contributor status reads the local registry', () => {
       vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
       try {
         expect(await cmdNodeContributor(['status'], {
-          git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => checkout, phmPublished: () => null, gitRepo: () => 'ok',
+          git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => checkout, phmPublished: () => null, gitRepo: () => 'ok', forkRemote: () => 'ok',
         })).toBe(0);
       } finally { vi.restoreAllMocks(); }
       return lines.join('\n');
@@ -845,7 +851,7 @@ describe('phm node contributor status reads the local registry', () => {
       try {
         expect(await cmdNodeContributor(['status'], {
           git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}),
-          checkout: async () => checkout, phmPublished: () => null, gitRepo: () => gitRepo, disk: () => 80_000_000_000,
+          checkout: async () => checkout, phmPublished: () => null, gitRepo: () => gitRepo, forkRemote: () => 'ok', disk: () => 80_000_000_000,
         })).toBe(0);
       } finally { vi.restoreAllMocks(); }
       return lines.join('\n');
@@ -875,6 +881,86 @@ describe('phm node contributor status reads the local registry', () => {
     try {
       expect(await cmdNodeContributor(['join', '--json'], { gitRepo: boom })).toBe(1);
       expect(await cmdNodeContributor(['leave', '--json'], { gitRepo: boom })).toBe(0);
+    } finally { vi.restoreAllMocks(); }
+  });
+
+  it('reports forkRemote — the checkout fork-remote verdict — on status --json only beside a working checkout repo', async () => {
+    // The seam owns the verdict verbatim; the field exists only when the
+    // checkout resolved a present root AND gitRepo read 'ok' — every other
+    // state has no repository git will operate in, so forkRemote stays off
+    // the reply rather than claiming a check that never ran.
+    const checkout = async () => ({ present: true, root: '/work/phantom' });
+    for (const forkRemote of ['ok', 'missing', 'unknown'] as const) {
+      const { out } = await statusJson({ checkout, forkRemote: () => forkRemote });
+      expect(out).toMatchObject({ forkRemote });
+    }
+    // A gitRepo verdict other than 'ok' means git cannot be trusted to
+    // answer inside the checkout, so the remote read never runs and the
+    // field stays absent even when the seam would report one.
+    for (const gitRepo of ['unsafe', 'no-repo', 'blocked', 'unknown'] as const) {
+      const { out } = await statusJson({ checkout, gitRepo: () => gitRepo, forkRemote: () => 'ok' });
+      expect(out).not.toHaveProperty('forkRemote');
+    }
+    const absent = await statusJson({
+      checkout: async () => ({ present: false, root: null }), forkRemote: () => 'ok',
+    });
+    expect(absent.out).not.toHaveProperty('forkRemote');
+    const unreported = await statusJson({ checkout: async () => null, phmPublished: () => null, forkRemote: () => 'ok' });
+    expect(unreported.out).not.toHaveProperty('forkRemote');
+    // The seam never fires without a resolved root or a working repo: a
+    // throwing dep proves the gated paths never reach the probe.
+    const boom = () => { throw new Error('forkRemote must not run without a working checkout repo'); };
+    for (const deps of [
+      { checkout: async () => ({ present: false as const, root: null }), gitRepo: () => 'ok' as const },
+      { checkout: async () => ({ present: true as const, root: null }), gitRepo: () => 'ok' as const },
+      { checkout: async () => ({ present: true as const, root: '/co' }), gitRepo: () => 'unsafe' as const },
+    ]) {
+      const { code, out } = await statusJson({ ...deps, forkRemote: boom });
+      expect(code).toBe(0);
+      expect(out).not.toHaveProperty('forkRemote');
+    }
+  });
+
+  it('prints the forkRemote clause per verdict in text mode', async () => {
+    const run = async (forkRemote: 'ok' | 'missing' | 'unknown',
+      checkout: { present: boolean; root: string | null } | null = { present: true, root: '/work/phantom' }) => {
+      const lines: string[] = [];
+      vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+      try {
+        expect(await cmdNodeContributor(['status'], {
+          git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}),
+          checkout: async () => checkout, phmPublished: () => null, gitRepo: () => 'ok', forkRemote: () => forkRemote, disk: () => 80_000_000_000,
+        })).toBe(0);
+      } finally { vi.restoreAllMocks(); }
+      return lines.join('\n');
+    };
+    const ok = await run('ok');
+    expect(ok).toContain('pushes to a GitHub fork of ashlrai/phantom');
+    expect(ok).toContain('git remote -v');
+    const missing = await run('missing');
+    expect(missing).toContain('No remote in this checkout pushes to a GitHub fork of ashlrai/phantom');
+    expect(missing).toContain('git remote add fork https://github.com/<you>/phantom.git');
+    const unknown = await run('unknown');
+    expect(unknown).toContain('git remotes could not be read');
+    expect(unknown).toContain('git remote -v');
+    // The clause stays silent when the field is absent — no checkout or no
+    // working repo means no remote set to read, so nothing prints even if
+    // a verdict arrived.
+    const absent = await run('ok', { present: false, root: null });
+    expect(absent).not.toContain('GitHub fork of ashlrai/phantom');
+    expect(absent).not.toContain('git remote add fork');
+    expect(absent).not.toContain('git remotes could not be read');
+  });
+
+  it('does not run the forkRemote probe on join or leave', async () => {
+    // forkRemote is a status-only read: the public-session verbs never
+    // spawn a `git -C <root> remote -v`, so a throwing seam would surface
+    // if either reached.
+    const boom = () => { throw new Error('forkRemote must not run on join/leave'); };
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      expect(await cmdNodeContributor(['join', '--json'], { forkRemote: boom })).toBe(1);
+      expect(await cmdNodeContributor(['leave', '--json'], { forkRemote: boom })).toBe(0);
     } finally { vi.restoreAllMocks(); }
   });
 
@@ -1484,6 +1570,120 @@ describe('probeGitRepo reads the checkout repo-access verdict through git rev-pa
   });
 });
 
+describe('contributorForkRemote classifies git remote -v output for the fork push shape', () => {
+  it('answers ok when a push url addresses a GitHub fork of the canonical repo', () => {
+    // https, ssh://, scp-like and git@ spellings carry the same
+    // github.com/<owner>/phantom shape, matched case-insensitively; the
+    // remote name is irrelevant — `fork` per the doc, `origin` when the
+    // contributor cloned their fork directly.
+    for (const out of [
+      'fork\thttps://github.com/octocat/phantom.git (fetch)\nfork\thttps://github.com/octocat/phantom.git (push)\n',
+      'origin\thttps://github.com/octocat/phantom (fetch)\norigin\thttps://github.com/octocat/phantom (push)\n',
+      'fork\tgit@github.com:octocat/phantom.git (fetch)\nfork\tgit@github.com:octocat/phantom.git (push)\n',
+      'fork\tssh://git@github.com/octocat/phantom.git (fetch)\nfork\tssh://git@github.com/octocat/phantom.git (push)\n',
+      'fork\thttps://github.com/OctoCat/Phantom.GIT (fetch)\nfork\thttps://github.com/OctoCat/Phantom.GIT (push)\n',
+      'fork\thttps://github.com/octocat/phantom/ (fetch)\nfork\thttps://github.com/octocat/phantom/ (push)\n',
+    ]) {
+      expect(contributorForkRemote(out)).toBe('ok');
+    }
+  });
+
+  it('answers missing when the read completed with no fork-shaped push url', () => {
+    // Upstream-only remotes (the ashlrai/phantom clone the doc warns
+    // about), unrelated hosts, sibling or renamed repositories, a
+    // pushurl pinned to upstream behind a fork fetch url, fetch-only
+    // output and the remote-less checkout's empty output are all the
+    // positive 'missing': git ran and listed no push target that is a
+    // fork of the canonical repo.
+    for (const out of [
+      'origin\thttps://github.com/ashlrai/phantom.git (fetch)\norigin\thttps://github.com/ashlrai/phantom.git (push)\n',
+      'origin\thttps://gitlab.com/octocat/phantom.git (fetch)\norigin\thttps://gitlab.com/octocat/phantom.git (push)\n',
+      'origin\thttps://github.com.evil.com/octocat/phantom.git (fetch)\norigin\thttps://github.com.evil.com/octocat/phantom.git (push)\n',
+      'origin\thttps://github.com/octocat/other.git (fetch)\norigin\thttps://github.com/octocat/other.git (push)\n',
+      'origin\thttps://github.com/octocat/phantom-old.git (fetch)\norigin\thttps://github.com/octocat/phantom-old.git (push)\n',
+      'origin\thttps://github.com/octocat/phantom/tree/main (fetch)\norigin\thttps://github.com/octocat/phantom/tree/main (push)\n',
+      'fork\thttps://github.com/octocat/phantom.git (fetch)\nfork\thttps://github.com/ashlrai/phantom.git (push)\n',
+      'origin\thttps://github.com/ashlrai/phantom.git (fetch)\n',
+      '',
+      '\n\n',
+    ]) {
+      expect(contributorForkRemote(out)).toBe('missing');
+    }
+  });
+
+  it('answers unknown when a non-blank line does not parse as remote -v output', () => {
+    // A line the parser cannot account for means the remote set cannot be
+    // fully read — honestly 'unknown', never a guessed 'missing' that
+    // would prescribe `git remote add fork` over a remote that exists.
+    // The unparseable line must precede any fork push url: a valid fork
+    // push line already proves 'ok' on its own, so garbage after it
+    // cannot un-prove the remote that was found.
+    expect(contributorForkRemote('garbage line\n')).toBe('unknown');
+    expect(contributorForkRemote('trailing junk\nfork\thttps://github.com/octocat/phantom.git (push)\n')).toBe('unknown');
+  });
+});
+
+describe('probeForkRemote reads the checkout fork-remote verdict through git remote -v', () => {
+  const noBinary = { executable: () => false };
+  const forkOut = 'fork\thttps://github.com/octocat/phantom.git (fetch)\nfork\thttps://github.com/octocat/phantom.git (push)\n';
+  const upstreamOut = 'origin\thttps://github.com/ashlrai/phantom.git (fetch)\norigin\thttps://github.com/ashlrai/phantom.git (push)\n';
+
+  it('spawns `git -C <root> remote -v` — the read-only remote listing', () => {
+    // remote -v lists each remote's fetch and push urls — the push url is
+    // remote.<name>.pushurl when set, else the fetch url, exactly what
+    // `git push <remote>` targets — and writes nothing.
+    const seen: { bin: string; args: string[] }[] = [];
+    const run = ((bin: string, args: string[]) => {
+      seen.push({ bin, args });
+      return { status: 0, stdout: forkOut, stderr: '', error: undefined };
+    }) as never;
+    expect(probeForkRemote('/work/phantom', run, noBinary)).toBe('ok');
+    expect(seen).toEqual([{ bin: 'git', args: ['-C', '/work/phantom', 'remote', '-v'] }]);
+  });
+
+  it('answers ok or missing per the push urls the listing carried', () => {
+    const okRun = (() => ({ status: 0, stdout: forkOut, stderr: '', error: undefined })) as never;
+    const missingRun = (() => ({ status: 0, stdout: upstreamOut, stderr: '', error: undefined })) as never;
+    const emptyRun = (() => ({ status: 0, stdout: '', stderr: '', error: undefined })) as never;
+    expect(probeForkRemote('/work/phantom', okRun, noBinary)).toBe('ok');
+    expect(probeForkRemote('/work/phantom', missingRun, noBinary)).toBe('missing');
+    // A remote-less checkout lists nothing — the positive 'missing'.
+    expect(probeForkRemote('/work/phantom', emptyRun, noBinary)).toBe('missing');
+  });
+
+  it('answers unknown when the check cannot complete — never a verdict', () => {
+    // A killed or timed-out probe reports null status with no error; any
+    // nonzero exit means git ran and refused, so the remote set was never
+    // read; a spawn failure that is not ENOENT and an ENOENT with nothing
+    // resolvable on the allowlist are all checks that could not run; and
+    // output the classifier cannot fully parse is the same honest
+    // 'unknown', never a guessed 'missing'.
+    const failRun = (status: number | null, stdout = '') =>
+      (() => ({ status, stdout, stderr: '', error: undefined })) as never;
+    const errRun = (code: string) => (() => ({ status: null, stdout: '', stderr: '', error: Object.assign(new Error(`spawn git ${code}`), { code }) })) as never;
+    expect(probeForkRemote('/work/phantom', failRun(null), noBinary)).toBe('unknown');
+    expect(probeForkRemote('/work/phantom', failRun(128), noBinary)).toBe('unknown');
+    expect(probeForkRemote('/work/phantom', errRun('EACCES'), noBinary)).toBe('unknown');
+    expect(probeForkRemote('/work/phantom', errRun('ENOENT'), noBinary)).toBe('unknown');
+    expect(probeForkRemote('/work/phantom', failRun(0, 'not a remote -v line\n'), noBinary)).toBe('unknown');
+  });
+
+  it('falls back to an allowlisted git when PATH found none', () => {
+    // A PATH-stripped agent session still gets a verdict: the first ENOENT
+    // on the bare name re-spawns against the allowlisted install path —
+    // the same fallback probeGitRepo gives git.
+    const deps = { executable: (path: string) => path === '/opt/homebrew/bin/git' };
+    const calls: string[] = [];
+    const run = ((bin: string) => {
+      calls.push(bin);
+      if (bin === 'git') return { error: Object.assign(new Error('spawn git ENOENT'), { code: 'ENOENT' }) };
+      return { status: 0, stdout: forkOut, stderr: '', error: undefined };
+    }) as never;
+    expect(probeForkRemote('/work/phantom', run, deps)).toBe('ok');
+    expect(calls).toEqual(['git', '/opt/homebrew/bin/git']);
+  });
+});
+
 describe('probeNpmRegistry reads the registry-route verdict through npm ping', () => {
   const pingError = (code: string) => JSON.stringify({ error: { code, summary: 'npm ping failed' } });
   const okRun = (() => ({ status: 0, stdout: '{"ok":true}\n', stderr: '', error: undefined })) as never;
@@ -1694,6 +1894,31 @@ describe('phm node contributor status nextStep', () => {
     expect((await statusJson({
       checkout: async () => ({ present: false, root: null }), gitRepo: () => 'unsafe',
     })).out['nextStep']).toContain('Clone https://github.com/ashlrai/phantom.git');
+  });
+
+  it('names the fork-remote fix in fork-path order', async () => {
+    // forkRemote rides only a present checkout whose gitRepo read 'ok' and
+    // slots after the tracker-side fork (ghFork) — `git remote add fork`
+    // presumes `gh repo fork` already ran — and before disk and phm
+    // freshness, since the push path is the contribution flow's last
+    // local precondition.
+    const checkout = async () => ({ present: true, root: '/co' });
+    expect((await statusJson({ checkout, forkRemote: () => 'missing' })).out['nextStep'])
+      .toContain('git remote add fork https://github.com/<you>/phantom.git');
+    // The tracker-side fork fix still leads: ghFork 'absent' means
+    // `gh repo fork` never ran, so naming `git remote add fork` first
+    // would point at a fork that does not exist.
+    expect((await statusJson({ checkout, fork: () => 'absent', forkRemote: () => 'missing' })).out['nextStep'])
+      .toContain('gh repo fork');
+    // 'ok' and 'unknown' name no blocker — the remote exists or the check
+    // could not complete, and an unreported field never invents one.
+    expect((await statusJson({ checkout, forkRemote: () => 'ok' })).out['nextStep']).toBeNull();
+    expect((await statusJson({ checkout, forkRemote: () => 'unknown' })).out['nextStep']).toBeNull();
+    // With deps missing AND the remote missing, the earlier journey step
+    // wins: `npm ci` precedes the push path in the documented flow.
+    const withDeps = async () => ({ present: true, root: '/co', deps: 'missing' as const });
+    expect((await statusJson({ checkout: withDeps, forkRemote: () => 'missing' })).out['nextStep'])
+      .toContain('npm ci');
   });
 
   it('names the npm-registry route fix in fork-path order', async () => {

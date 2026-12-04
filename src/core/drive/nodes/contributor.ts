@@ -360,6 +360,111 @@ export function contributorForkRepo(repo: unknown, upstream: string = CONTRIBUTO
   return fullName.toLowerCase() === upstream.toLowerCase() ? 'present' : 'absent';
 }
 
+/** status's fork-remote verdict — whether the resolved phantom checkout
+ *  has a git remote whose PUSH url points at a GitHub fork of the
+ *  canonical repository, the local half of the artifact `ghFork` proves
+ *  tracker-side: `gh repo fork` creates github.com/<login>/phantom, and
+ *  the documented `git remote add fork https://github.com/<you>/phantom.git`
+ *  is what makes `git push fork <branch>` — and the `gh pr create` that
+ *  follows it — have somewhere to go. Every other status probe can pass
+ *  on a checkout that never ran the remote step: ghAuth, ghFork, git,
+ *  gitRepo, gitIdentity, the checkout verdict and its deps all verify
+ *  tools, trees and the tracker-side fork, not the local remote the push
+ *  command names — so a contributor inside an upstream-only clone reads
+ *  all-green and still dies at `git push fork` with "'fork' does not
+ *  appear to be a git repository". 'ok' means at least one configured
+ *  remote's push url has the fork shape — github.com/<owner>/<repo>
+ *  with <repo> the canonical repository's name and <owner> not the
+ *  upstream owner, https, ssh:// or scp-like spellings alike, matched
+ *  case-insensitively since GitHub names are — whichever remote name it
+ *  carries (`fork` per the doc, or `origin` when the contributor cloned
+ *  their fork directly); 'missing' means the read completed and no
+ *  push url has that shape — upstream-only remotes, unrelated remotes
+ *  and a remote-less checkout all land here, and the fix is the doc's
+ *  `git remote add fork` (or a push url on an existing remote); 'unknown'
+ *  means the check itself could not complete — no resolvable git, a
+ *  spawn failure, a nonzero `git remote -v`, or output a line of which
+ *  does not parse — never a verdict either way. Reported only beside a
+ *  present checkout whose gitRepo verdict reads 'ok': every other state
+ *  has no repository git will operate in, so the field stays absent
+ *  rather than claiming a check that never ran. The check is url-shape
+ *  evidence, not access proof — push permission is what the push itself
+ *  verifies — and a fork renamed on GitHub (its repo basename no longer
+ *  the canonical name) does not match the shape, an honest 'missing'
+ *  the `git remote -v` read resolves. Remote names and urls never leave
+ *  the probe: only the verdict is reported. */
+export type ContributorForkRemoteVerdict = 'ok' | 'missing' | 'unknown';
+
+/** True when `url` addresses github.com/<owner>/<repo> where <repo> is
+ *  the canonical repository's name and <owner> is not the upstream
+ *  owner — the push-target shape a fork remote carries, in every git
+ *  url spelling: `https?://`, `git://`, `ssh://` (with or without
+ *  user@/port) and scp-like `[user@]host:path`. Host and path compare
+ *  case-insensitively (GitHub names are); the repo segment must be
+ *  exactly the canonical name after an optional `.git` suffix and
+ *  trailing slashes, so `phantom-fork` or `phantom-old` — renamed or
+ *  sibling repositories — do not match, and a deeper path is not a
+ *  repository root. Anything that does not parse to that shape —
+ *  local paths, other hosts, missing segments — is simply not a fork
+ *  remote, never an error. */
+function isForkRemoteUrl(url: string, owner: string, repo: string): boolean {
+  const trimmed = url.trim();
+  if (trimmed.length === 0) return false;
+  let host: string | null = null;
+  let path: string | null = null;
+  const scheme = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.exec(trimmed);
+  if (scheme !== null) {
+    try {
+      const parsed = new URL(trimmed);
+      host = parsed.hostname;
+      path = parsed.pathname;
+    } catch { return false; }
+  } else {
+    // scp-like `[user@]host:path` — the host segment cannot contain '/'
+    // (a leading '/' or a second ':' before it means a local path, not a
+    // remote), and the path is everything after the first ':'.
+    const scp = /^(?:[^\s/@:]+@)?([^\s/@:]+):([^\s].*)$/.exec(trimmed);
+    if (scp === null) return false;
+    host = scp[1]!;
+    path = `/${scp[2]}`;
+  }
+  if (host === null || path === null || host.toLowerCase() !== 'github.com') return false;
+  const segments = path.replace(/\/+$/, '').replace(/\.git$/i, '').split('/').filter(s => s.length > 0);
+  if (segments.length !== 2) return false;
+  const [remoteOwner, remoteRepo] = segments;
+  return remoteRepo!.toLowerCase() === repo.toLowerCase() && remoteOwner!.toLowerCase() !== owner.toLowerCase();
+}
+
+/** Project `git remote -v` output to status's fork-remote verdict.
+ *  Pure — the CLI's probe supplies the stdout of a completed
+ *  `git -C <root> remote -v`. Only `(push)` lines count: the push url —
+ *  `remote.<name>.pushurl` when configured, else the fetch url — is what
+ *  `git push <remote>` actually targets, so a fetch-only fork behind an
+ *  upstream push url does not satisfy the check. Output with no remotes
+ *  is the positive 'missing' (git ran and listed nothing); a fork-shaped
+ *  push url proves 'ok' the moment it parses — later lines cannot
+ *  un-prove a remote that was found — but a non-blank line that fails to
+ *  parse as `<name>\t<url> (fetch|push)` before one does means the remote
+ *  set cannot be fully accounted, honestly 'unknown' rather than a
+ *  guessed 'missing'. The canonical owner/repo come from
+ *  CONTRIBUTOR_REPO so a repo rename follows the constant. */
+export function contributorForkRemote(remoteV: string): ContributorForkRemoteVerdict {
+  const [upstreamOwner, upstreamRepo] = CONTRIBUTOR_REPO.split('/');
+  if (upstreamOwner === undefined || upstreamRepo === undefined) return 'unknown';
+  for (const line of remoteV.split('\n')) {
+    if (line.trim().length === 0) continue;
+    const match = /^(.*?)\t(.*?) \((fetch|push)\)\r?$/.exec(line);
+    if (match === null) return 'unknown';
+    if (match[3] !== 'push') continue;
+    if (isForkRemoteUrl(match[2]!, upstreamOwner, upstreamRepo)) return 'ok';
+  }
+  // Every line parsed and none named a fork push target — upstream-only
+  // remotes, unrelated remotes, fetch-only output and a remote-less
+  // checkout (no lines at all) are all the positive 'missing': git
+  // completed the read and there is no push target.
+  return 'missing';
+}
+
 /** status's runtime verdict — the Node.js floor every contribution path
  *  shares: the engines floor package.json declares (which `npm ci` warns on
  *  and the test suites assume) and the same rule `phm node join` refuses
@@ -631,6 +736,11 @@ export interface ContributorReadiness {
    *  the probe import; it is exactly `GhAuthVerdict`. */
   ghAuth?: 'ok' | 'missing' | 'unknown' | 'absent';
   ghFork?: ContributorForkVerdict;
+  /** The checkout's fork-remote verdict — emitted only when the checkout
+   *  resolved a present root AND gitRepo read 'ok', so an absent field
+   *  means "no repository git will operate in, or the check never ran",
+   *  never a verdict. */
+  forkRemote?: ContributorForkRemoteVerdict;
   checkout?: ContributorCheckout | null;
   /** The checkout repo-access verdict — emitted only when the checkout
    *  resolved a present root, so an absent field means "no checkout to
@@ -657,7 +767,8 @@ export interface ContributorReadiness {
  *  half — `npm ci` cannot fetch a single tarball without it — its deps are
  *  what `npm test`/`npm run dev` need, git identity is what the first
  *  commit needs, gh sign-in and the fork are what push and `gh pr create`
- *  need, disk is the room `npm ci` and clones consume, and phm drift —
+ *  need, the fork remote is the local half of that push — the remote
+ *  `git push fork` names — disk is the room `npm ci` and clones consume, and phm drift —
  *  against the checkout's declared version, or the latest published
  *  release when no checkout target exists — is the freshness check that
  *  catches a stale CLI last. Only a positive 'missing',
@@ -706,6 +817,12 @@ export function contributorNextStep(v: ContributorReadiness): string | null {
   if (v.ghAuth === 'absent') return 'Install GitHub CLI (gh), then run `gh auth login` once — `gh repo fork`, `gh pr create` and the supply scan\'s authenticated reads all need it.';
   if (v.ghAuth === 'missing') return 'Run `gh auth login` once on this machine — the fork pull-request path\'s `gh repo fork` and `gh pr create` steps need the sign-in.';
   if (v.ghFork === 'absent') return `Run \`gh repo fork ${CONTRIBUTOR_REPO} --clone=false\` — the fork is what \`git remote add fork\`, \`git push fork\` and \`gh pr create\` all need (if a private fork already exists, check the token's repo scope).`;
+  // The remote half of the same push path: the tracker-side fork can
+  // exist while the checkout has no remote that pushes to it — the
+  // documented `git remote add fork` step skipped, or a clone whose only
+  // remote is upstream. The fix names the doc's command with the
+  // <you> placeholder, never a handle.
+  if (v.forkRemote === 'missing') return `Add the fork remote inside the checkout — \`git remote add fork https://github.com/<you>/phantom.git\` — \`git push fork\` has no remote to push to without it (docs/CONTRIBUTE-WITH-AN-AGENT.md).`;
   if (v.disk?.verdict === 'low') return 'Free disk space — the home filesystem is below the 20 GB floor the node pool holds jobs under, so `npm ci`, clones and test runs risk ENOSPC.';
   if (v.phm?.drift === 'behind') return 'Update @ashlr/phantom — the running build is behind the checkout\'s declared version, so commands the docs name may not exist in this install.';
   // The published-release fallback fires only when no checkout target could
