@@ -32,7 +32,10 @@ MCP tools: `ashlr_comms_thread` (read; optional `channel`, `direction`,
 narrow the same
 view),
 `ashlr_comms_send_owner`
-(append; KILL refuses it), `fleet_comms_thread` on the isolated fleet
+(append; KILL refuses it), `ashlr_comms_owner_history` (read; the archived
+pages `ashlr_comms_thread` cannot see — `before`/`limit` plus the same
+view slice, off the one shared adapter `fleet_owner_history` re-exports),
+`fleet_comms_thread` on the isolated fleet
 server (the same read with `limit` plus the same eight filters) and
 `fleet_owner_history` there too (the archived pages `fleet_comms_thread`
 cannot see, with `before`/`limit` plus the same view slice). `ashlr_comms`
@@ -243,9 +246,13 @@ still unconfirmed.
 
 The isolated fleet MCP server serves the same projection as
 `fleet_owner_history` (`before`/`limit` plus the same
-`channel`/`direction`/`since`/`beforeAt`/`contains`/`replyTo` slice, same bounds) — the only
-MCP read that reaches the archives `fleet_comms_thread`'s live window
-cannot see.
+`channel`/`direction`/`since`/`beforeAt`/`contains`/`replyTo` slice, same bounds),
+and the native `phm mcp` gateway serves it as `ashlr_comms_owner_history`
+— the two run the one shared adapter in
+`src/core/comms/owner-thread-history-mcp.ts`, so the argument rules and
+the honest `matched`/`omitted`/`skipped` counts can never diverge. Both
+are the only MCP reads that reach the archives `fleet_comms_thread`'s and
+`ashlr_comms_thread`'s live windows cannot see.
 
 `owner-pull` skips a channel that is not configured and enabled, and does
 nothing while `~/.ashlr/KILL` or the comms pause is set.

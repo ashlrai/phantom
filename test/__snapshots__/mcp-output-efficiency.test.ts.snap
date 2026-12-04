@@ -293,6 +293,10 @@ exports[`MCP CLI JSON inventory > keeps the inventory fields and native classifi
       "safety": "read",
     },
     {
+      "name": "ashlr_comms_owner_history",
+      "safety": "read",
+    },
+    {
       "name": "ashlr_comms_send_owner",
       "safety": "append",
     },
@@ -2483,6 +2487,64 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
       "type": "object",
     },
     "name": "ashlr_comms_thread",
+  },
+  {
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "before": {
+          "description": "<description>",
+          "minimum": 1,
+          "type": "integer",
+        },
+        "beforeAt": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "channel": {
+          "description": "<description>",
+          "enum": [
+            "desktop",
+            "telegram",
+            "email",
+            "imessage",
+            "slack",
+          ],
+          "type": "string",
+        },
+        "contains": {
+          "description": "<description>",
+          "maxLength": 512,
+          "minLength": 1,
+          "type": "string",
+        },
+        "direction": {
+          "description": "<description>",
+          "enum": [
+            "inbound",
+            "outbound",
+          ],
+          "type": "string",
+        },
+        "limit": {
+          "default": 50,
+          "description": "<description>",
+          "maximum": 500,
+          "minimum": 1,
+          "type": "integer",
+        },
+        "replyTo": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "since": {
+          "description": "<description>",
+          "type": "string",
+        },
+      },
+      "type": "object",
+    },
+    "name": "ashlr_comms_owner_history",
   },
   {
     "inputSchema": {
