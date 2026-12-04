@@ -29,6 +29,7 @@ import { inspectBusInbox } from '../fleet/bus-inbox.js';
 import { readInboxEntries } from '../fleet/mason-inbox.js';
 import { diagnoseEmailDrop, type EmailDiagnosis } from './email-diagnosis.js';
 import { readOwnerCommsStatus, type OwnerCommsStatus } from './owner-thread.js';
+import type { OwnerThreadArchiveCoverage } from './owner-thread-archive.js';
 import { fixedOwnerConfigDir, fixedOwnerRunsDir, loadOwnerThreadSettings } from './owner-channel.js';
 import type { AshlrConfig } from '../types.js';
 
@@ -70,10 +71,14 @@ export interface CommsDiagnoseResult {
   };
   /** The owner-thread leg's own counts, projected with the same
    * unknown-stays-unknown rule the check row applies: null counts mean the
-   * thread could not be read, never a fabricated zero. */
+   * thread could not be read, never a fabricated zero. `archivesCoverage`
+   * reports how much of the archive set the awaiting count could prove —
+   * `skipped > 0` or null means it is a floor over the live window and
+   * readable archives. */
   ownerThread: {
     availability: 'ok' | 'unavailable';
     awaitingReply: number | null;
+    archivesCoverage: OwnerThreadArchiveCoverage | null;
     undeliveredReplies: number | null;
     pendingMirrors: number | null;
     halted: boolean;
@@ -196,6 +201,7 @@ export async function diagnoseComms(deps: CommsDiagnoseDeps = {}): Promise<Comms
     ownerThread: ownerThread === null ? null : {
       availability: ownerThread.messages === null ? 'unavailable' : 'ok',
       awaitingReply: ownerThread.awaitingReply,
+      archivesCoverage: ownerThread.archivesCoverage,
       undeliveredReplies: ownerThread.undeliveredReplies,
       pendingMirrors: ownerThread.pendingMirrors,
       halted: ownerThread.kill || ownerThread.paused,

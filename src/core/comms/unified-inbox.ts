@@ -1908,18 +1908,28 @@ function teammateTaskItems(read: NonNullable<UnifiedInboxOptions['readTeammateTa
 }
 
 /**
- * Live inbound owner-thread messages no recorded outbound reply cites — the
+ * Inbound owner-thread messages no recorded outbound reply cites — the
  * same awaiting-reply mark `readOwnerThread`/`readOwnerCommsStatus` report,
- * here as items. The owner is waiting on the leader, so each lists as a warn
+ * here as items, folded over the live window and every archive the bounded
+ * scan could read so an unanswered inbound that rotated out of the live cap
+ * still lists. The owner is waiting on the leader, so each lists as a warn
  * with the thread read and a `send-owner --reply-to` deep link keyed by the
- * inbound's idempotency key. An unreadable thread reports 'unavailable'; it
- * never passes an empty list off as fact.
+ * inbound's idempotency key — a key that now resolves through the archives
+ * too. An unreadable thread reports 'unavailable'; it never passes an empty
+ * list off as fact. The items are folded from the bounded archive scan,
+ * whose `archivesCoverage` the read carries: on a truncated archive set or
+ * a failed scan an unanswered inbound or a reply citation may sit in an
+ * archive the fold never saw, so the set is decided on partial evidence and
+ * the source reports 'degraded' — the proven gaps still list, the state
+ * just never passes the fold off as the whole thread's verdict.
  */
 function ownerThreadItems(read: NonNullable<UnifiedInboxOptions['readOwnerAwaiting']>, runsDir: string | undefined): { report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] } {
   const dir = runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
   let result: OwnerAwaitingReplies;
   try { result = read({ runsDir: dir }); } catch { result = { status: 'unavailable' }; }
   if (result.status !== 'ok') return { report: { state: 'unavailable', pending: null }, items: [] };
+  // Missing coverage is unproven coverage — degraded, never a silent healthy.
+  const partialCoverage = !result.archivesCoverage || result.archivesCoverage.skipped > 0;
   const items = result.items.map((reply): Omit<UnifiedInboxItem, 'priority'> => ({
     id: `owner-thread:${reply.id}`,
     source: 'owner-thread',
@@ -1932,7 +1942,7 @@ function ownerThreadItems(read: NonNullable<UnifiedInboxOptions['readOwnerAwaiti
     expiresAt: null,
     act: ['phm comms thread', `phm comms send-owner --text "<reply>" --reply-to ${reply.idempotencyKey}`],
   }));
-  return { report: { state: 'healthy', pending: items.length }, items };
+  return { report: { state: partialCoverage ? 'degraded' : 'healthy', pending: items.length }, items };
 }
 
 /** Same shape guard `send-owner --reply-to` applies to inbound idempotency keys before one reaches a command line. */

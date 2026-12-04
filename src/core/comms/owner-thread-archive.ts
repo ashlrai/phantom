@@ -1,7 +1,8 @@
 import { lstatSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { OWNER_THREAD_ID, isOwnerChannel } from './leader-mailbox.js';
-import { ownerThreadViewPredicate, type OwnerThreadMessage, type OwnerThreadReadFilter } from './owner-thread.js';
+import { ownerThreadViewPredicate, type OwnerThreadReadFilter } from './owner-thread-view.js';
+import type { OwnerThreadMessage } from './owner-thread.js';
 import { scrubSecrets } from '../util/scrub.js';
 import { readStableRegularFile } from '../util/stable-file-read.js';
 
@@ -51,6 +52,136 @@ function canonicalKey(message: OwnerThreadMessage): string {
 }
 
 /**
+ * One archive file's validated messages, or null when the file could not be
+ * used — missing, unreadable, oversized, unparseable or failing the record
+ * contract. Callers count a null as `skipped` and move on; the byte budget
+ * is the caller's to spend (`remainingBytes` in, `bytesRead` out).
+ */
+function readArchiveMessages(dir: string, archive: Archive, remainingBytes: number): { messages: OwnerThreadMessage[]; bytesRead: number } | null {
+  const result = readStableRegularFile(join(dir, archive.file), { anchorPath: dir, maxFileBytes: FILE_BYTES, remainingBytes });
+  if (!result.ok) return null;
+  try {
+    const data: unknown = JSON.parse(result.text);
+    if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
+    const record = data as Record<string, unknown>;
+    if (record.v !== 1 || record.threadId !== OWNER_THREAD_ID || !Array.isArray(record.messages) ||
+        !record.messages.every(message => validMessage(message, archive))) return null;
+    return { messages: record.messages as OwnerThreadMessage[], bytesRead: result.bytesRead };
+  } catch { return null; }
+}
+
+/** How much of the discovered archive set a scan could prove it read. */
+export interface OwnerThreadArchiveCoverage {
+  /** Archive files discovery found under the thread directory. */
+  archives: number;
+  /** Files the read attempted but could not use — missing, unreadable, invalid or beyond the byte budget. `skipped > 0` makes every count over the scanned messages a floor over readable archives. */
+  skipped: number;
+}
+
+/** Every unique valid archived message the read budget could prove, seq order, plus the coverage the scan established. */
+export interface OwnerThreadArchiveScan {
+  messages: OwnerThreadMessage[];
+  coverage: OwnerThreadArchiveCoverage;
+}
+
+/**
+ * The whole-archive fold the live thread's marks need: rotation preserves
+ * every message but moves it out of the live window, so an unanswered
+ * inbound that aged past the cap still awaits its reply here and a `replyTo`
+ * citation recorded after rotation still resolves against these rows.
+ * Archives iterate newest-first under the same byte budget the history page
+ * spends; `coverage.skipped > 0` means an archive the scan could not use may
+ * hold messages or citations the fold never saw, so every count over
+ * `messages` is then a floor — `archives`/`skipped` say exactly how much was
+ * proven. Throws only when discovery itself fails (an unreadable thread
+ * directory), like `listOwnerThreadArchives`.
+ */
+export function scanOwnerThreadArchives(options: { runsDir: string }): OwnerThreadArchiveScan {
+  const archives = listOwnerThreadArchives(options);
+  const dir = join(options.runsDir, 'leader');
+  let remainingBytes = TOTAL_BYTES;
+  let skipped = 0;
+  const seen = new Set<string>();
+  const messages: OwnerThreadMessage[] = [];
+  for (let i = archives.length - 1; i >= 0; i--) {
+    const read = readArchiveMessages(dir, archives[i]!, remainingBytes);
+    if (!read) { skipped++; continue; }
+    remainingBytes -= read.bytesRead;
+    for (const message of read.messages) {
+      const key = canonicalKey(message);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      messages.push({ ...message, text: scrubSecrets(message.text) });
+    }
+  }
+  messages.sort((a, b) => a.seq - b.seq);
+  return { messages, coverage: { archives: archives.length, skipped } };
+}
+
+/**
+ * The result of an archived-message lookup: `message` is the row found (null
+ * on a miss) and `exhaustive` reports whether the answer is proven — true on
+ * every hit, and on a miss only when the scan read every discovered archive.
+ * A miss under `exhaustive: false` is a maybe (the row may sit in an archive
+ * the budget could not use), never a proven absence.
+ */
+export interface OwnerThreadArchiveLookup {
+  message: OwnerThreadMessage | null;
+  exhaustive: boolean;
+}
+
+/**
+ * Find one archived inbound message by idempotency key — the `replyTo`
+ * resolution `sendOwnerReply` needs once the live window rotated the
+ * question out. Archives scan newest-first and stop at the first match;
+ * `exhaustive` is only meaningful on a miss.
+ */
+export function findArchivedOwnerInbound(options: { runsDir: string }, idempotencyKey: string): OwnerThreadArchiveLookup {
+  const archives = listOwnerThreadArchives(options);
+  const dir = join(options.runsDir, 'leader');
+  let remainingBytes = TOTAL_BYTES;
+  let skipped = 0;
+  for (let i = archives.length - 1; i >= 0; i--) {
+    const read = readArchiveMessages(dir, archives[i]!, remainingBytes);
+    if (!read) { skipped++; continue; }
+    remainingBytes -= read.bytesRead;
+    for (let j = read.messages.length - 1; j >= 0; j--) {
+      const message = read.messages[j]!;
+      if (message.direction === 'inbound' && message.idempotencyKey === idempotencyKey) {
+        return { message: { ...message, text: scrubSecrets(message.text) }, exhaustive: true };
+      }
+    }
+  }
+  return { message: null, exhaustive: skipped === 0 };
+}
+
+/**
+ * The newest archived inbound message — the fallback `sendOwnerReply` target
+ * when the live window holds none. Newest archive first, newest row inside
+ * it first; archive ranges are disjoint seq windows in practice, so the
+ * first inbound found is the newest archived one. Same `exhaustive`
+ * contract as `findArchivedOwnerInbound`.
+ */
+export function latestArchivedOwnerInbound(options: { runsDir: string }): OwnerThreadArchiveLookup {
+  const archives = listOwnerThreadArchives(options);
+  const dir = join(options.runsDir, 'leader');
+  let remainingBytes = TOTAL_BYTES;
+  let skipped = 0;
+  for (let i = archives.length - 1; i >= 0; i--) {
+    const read = readArchiveMessages(dir, archives[i]!, remainingBytes);
+    if (!read) { skipped++; continue; }
+    remainingBytes -= read.bytesRead;
+    for (let j = read.messages.length - 1; j >= 0; j--) {
+      const message = read.messages[j]!;
+      if (message.direction === 'inbound') {
+        return { message: { ...message, text: scrubSecrets(message.text) }, exhaustive: true };
+      }
+    }
+  }
+  return { message: null, exhaustive: skipped === 0 };
+}
+
+/**
  * The page `readOwnerThreadHistory` serves: seq paging (`before`, `limit`)
  * plus the same `channel`/`direction`/`since`/`beforeAt`/`contains` slice
  * `readOwnerThread` applies — one `OwnerThreadReadFilter` vocabulary, so
@@ -72,11 +203,14 @@ export interface OwnerThreadHistoryPage extends OwnerThreadReadFilter {
 }
 
 export function readOwnerThreadHistory(options: { runsDir: string }, page: OwnerThreadHistoryPage = {}) {
-  // `awaiting` and `undelivered` are live-window marks: archived messages are
-  // outside both windows by contract (`awaitingReplyMessages` and
-  // `undeliveredReplyItems` read live state only — an archived reply's
-  // sent-marks leave with it), so either slice of history is honestly empty
-  // — never archived rows passed off as still waiting or still unconfirmed.
+  // `awaiting` and `undelivered` are thread-state marks, not row properties:
+  // the awaiting fold needs citations from the live window too (a reply
+  // recorded after rotation can still cite an archived inbound), which this
+  // archive-only read cannot see, and an archived reply's sent-marks leave
+  // with the live state they were folded from. `readOwnerAwaitingReplies`
+  // and `readOwnerCommsStatus` own the whole-thread awaiting mark; this
+  // page answers either slice honestly empty — never archived rows passed
+  // off as still waiting or still unconfirmed.
   if (page.awaiting === true || page.undelivered === true) {
     return { schema: 'comms.owner-thread-history.v1' as const, messages: [], archives: listOwnerThreadArchives(options).length, skipped: 0, matched: 0, omitted: 0 };
   }
@@ -95,26 +229,19 @@ export function readOwnerThreadHistory(options: { runsDir: string }, page: Owner
   for (let i = archives.length - 1; i >= 0; i--) {
     const archive = archives[i]!;
     if (page.before !== undefined && archive.firstSeq >= page.before) continue;
-    const result = readStableRegularFile(join(dir, archive.file), { anchorPath: dir, maxFileBytes: FILE_BYTES, remainingBytes });
-    if (!result.ok) { skipped++; continue; }
-    remainingBytes -= result.bytesRead;
-    try {
-      const data: unknown = JSON.parse(result.text);
-      if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('invalid archive');
-      const record = data as Record<string, unknown>;
-      if (record.v !== 1 || record.threadId !== OWNER_THREAD_ID || !Array.isArray(record.messages) ||
-          !record.messages.every(message => validMessage(message, archive))) throw new Error('invalid archive');
-      for (const message of record.messages as OwnerThreadMessage[]) {
-        if (page.before !== undefined && message.seq >= page.before) continue;
-        if (!inView(message)) continue;
-        const key = canonicalKey(message);
-        if (seen.has(key)) continue;
-        seen.add(key);
-        messages.push({ ...message, text: scrubSecrets(message.text) });
-      }
-      messages.sort((a, b) => a.seq - b.seq);
-      if (messages.length > limit) messages.splice(0, messages.length - limit);
-    } catch { skipped++; }
+    const read = readArchiveMessages(dir, archive, remainingBytes);
+    if (!read) { skipped++; continue; }
+    remainingBytes -= read.bytesRead;
+    for (const message of read.messages) {
+      if (page.before !== undefined && message.seq >= page.before) continue;
+      if (!inView(message)) continue;
+      const key = canonicalKey(message);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      messages.push({ ...message, text: scrubSecrets(message.text) });
+    }
+    messages.sort((a, b) => a.seq - b.seq);
+    if (messages.length > limit) messages.splice(0, messages.length - limit);
   }
   // `seen` keeps the canonical key of every unique in-window message the
   // slice accepted — including ones the `limit` splice later dropped — so

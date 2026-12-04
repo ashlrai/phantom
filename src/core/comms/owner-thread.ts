@@ -45,6 +45,17 @@ import {
   type OwnerChannelTransport,
   type OwnerThreadSettings,
 } from './owner-channel.js';
+import { ownerThreadViewPredicate, type OwnerThreadReadFilter } from './owner-thread-view.js';
+import {
+  findArchivedOwnerInbound,
+  latestArchivedOwnerInbound,
+  scanOwnerThreadArchives,
+  type OwnerThreadArchiveCoverage,
+  type OwnerThreadArchiveScan,
+} from './owner-thread-archive.js';
+
+export { ownerThreadViewPredicate };
+export type { OwnerThreadReadFilter };
 
 const MAX_MESSAGES = 2_000;
 const MAX_BYTES = 1_048_576;
@@ -125,7 +136,11 @@ export interface OwnerCommsStatus {
   adapters: OwnerAdapterStatus[];
   /** Additive: how long teammate texts have waited for a reply (metadata only). */
   replyGap: TeammateReplyGap[];
-  /** Additive: live inbound messages no recorded outbound reply cites; null when the thread is unreadable. */
+  /** Additive: inbound messages no recorded outbound reply cites, counted
+   * over the live window plus every archive the bounded scan could read —
+   * `archivesCoverage` says how much of the archive set that count could
+   * prove, so `skipped > 0` (or a null coverage) makes it a floor, never a
+   * fabricated total; null when the thread itself is unreadable. */
   awaitingReply: number | null;
   /** Additive: recorded replies with at least one fanout destination not confirmed delivered; null when the thread is unreadable. */
   undeliveredReplies: number | null;
@@ -136,6 +151,14 @@ export interface OwnerCommsStatus {
    * receipt may sit beyond the window or inside a damaged row, so the count
    * rests on partial evidence; null when the thread is unreadable. */
   receiptsCoverage: DeliveryReceiptCoverage | null;
+  /** Additive: coverage of the archived-window scan behind `awaitingReply` —
+   * `archives` discovered archive files, `skipped` the ones the scan could
+   * not use; `skipped > 0` means an unanswered inbound or a reply citation
+   * may sit in an archive the read never saw, so `awaitingReply` is a floor
+   * over readable archives. Null when the thread is unreadable or the
+   * archive scan itself failed — `awaitingReply` then covers the live
+   * window only and the archived side stays unknown. */
+  archivesCoverage: OwnerThreadArchiveCoverage | null;
 }
 
 function clock(options: OwnerThreadOptions): number {
@@ -410,9 +433,23 @@ export async function sendOwnerReply(input: OwnerReplyInput, options: OwnerThrea
       if (input.idempotencyKey && state.archivedKeys?.includes(keyDigest(input.idempotencyKey))) {
         return { status: 'duplicate' as const, idempotencyKey: input.idempotencyKey };
       }
-      const inbound = input.replyTo
+      let inbound = input.replyTo
         ? state.messages.find(message => message.direction === 'inbound' && message.idempotencyKey === input.replyTo)
         : [...state.messages].reverse().find(message => message.direction === 'inbound');
+      if (!inbound) {
+        // Rotation preserves every message but moves it out of the live
+        // window; the reply target still resolves through the archives so
+        // an unanswered inbound that aged past the cap stays answerable and
+        // its awaiting mark can clear. Archives are write-once, so the
+        // lookup inside the thread lock cannot race a rotation.
+        const lookup = input.replyTo
+          ? findArchivedOwnerInbound(options, input.replyTo)
+          : latestArchivedOwnerInbound(options);
+        if (lookup.message) inbound = lookup.message;
+        else if (!lookup.exhaustive) {
+          return { status: 'unavailable' as const, reason: 'Owner thread archives are incomplete.' };
+        }
+      }
       if (!inbound) return { status: 'refused' as const, reason: 'No owner message to answer.' };
       if (!ownerAllowed(inbound.channel, inbound.senderId, options.settings)) {
         return { status: 'refused' as const, reason: 'Sender is not the configured owner for that channel.' };
@@ -647,12 +684,43 @@ function recordedReplies(state: ThreadState): OwnerThreadMessage[] {
  * answered inbound's idempotency key in `replyTo`; a reply recorded but
  * undelivered still counts as answered — channel delivery stays with the
  * receipts. A proactive notice never clears the mark. Archived inbound
- * messages are outside the live window and are not reported.
+ * messages are outside the live window this read covers; the whole-thread
+ * awaiting mark `readOwnerAwaitingReplies` and `readOwnerCommsStatus`
+ * report folds them in through `archivedAwaitingMessages`.
  */
 function awaitingReplyMessages(state: ThreadState): OwnerThreadMessage[] {
-  const answered = new Set(recordedReplies(state).map(message => message.replyTo!));
+  const answered = replyCitationKeys(state.messages);
   return state.messages
     .filter(message => message.direction === 'inbound' && !answered.has(message.idempotencyKey));
+}
+
+/**
+ * The `replyTo` citations one message set carries — the same rule
+ * `recordedReplies` applies to the live window: a recorded reply cites the
+ * inbound it answers, and a live notice never counts.
+ */
+function replyCitationKeys(messages: readonly OwnerThreadMessage[]): Set<string> {
+  const cited = new Set<string>();
+  for (const message of messages) {
+    if (message.direction === 'outbound' && typeof message.replyTo === 'string' && !isOwnerLiveNoticeKey(message.idempotencyKey)) {
+      cited.add(message.replyTo);
+    }
+  }
+  return cited;
+}
+
+/**
+ * Archived inbound messages no recorded outbound reply cites — the
+ * archive-window half of the awaiting-reply mark. Citations fold from both
+ * windows: an archived reply can only cite an archived inbound (its target
+ * always predates it), while a live reply recorded after rotation can still
+ * cite an inbound that has since rotated out. `coverage.skipped > 0` means
+ * an archive the scan could not use may hold either side of that fold, so
+ * the result is a floor over readable archives.
+ */
+function archivedAwaitingMessages(state: ThreadState, scan: OwnerThreadArchiveScan): OwnerThreadMessage[] {
+  const answered = replyCitationKeys([...scan.messages, ...state.messages]);
+  return scan.messages.filter(message => message.direction === 'inbound' && !answered.has(message.idempotencyKey));
 }
 
 function awaitingReplyIds(state: ThreadState): string[] {
@@ -665,100 +733,6 @@ export const OWNER_THREAD_CONTAINS_MAX = 512;
 /** The idempotency-key grammar every stored message key — and every `replyTo` citation of one — satisfies. */
 export function isOwnerThreadKey(value: string): boolean {
   return KEY.test(value);
-}
-
-/** Optional read slice for `readOwnerThread`: one channel, one direction, a recorded-time window, a text needle and/or one reply exchange. */
-export interface OwnerThreadReadFilter {
-  /** Keep only messages recorded on this channel. */
-  channel?: OwnerChannel;
-  /** Keep only messages in this direction — what the owner sent (`inbound`) or what we answered (`outbound`). */
-  direction?: OwnerThreadMessage['direction'];
-  /** Epoch ms; keeps messages whose `at` parses at or after it. An unparseable `at` never satisfies a `since` filter. */
-  since?: number;
-  /**
-   * Epoch ms; keeps messages whose `at` parses strictly before it — the
-   * exclusive recorded-time ceiling that pairs with `since`'s inclusive
-   * floor, the same `[since, before)` window every other comms and bus
-   * read applies. Named `beforeAt` rather than `before` because the
-   * archive page already spends `before` on its seq cursor. An
-   * unparseable `at` never satisfies a `beforeAt` filter.
-   */
-  beforeAt?: number;
-  /**
-   * Case-insensitive substring over the stored message text, whitespace
-   * collapsed on both sides — the same `--contains` rule every other comms
-   * and bus read applies. This is the only text search the thread offers:
-   * iMessage bodies are redacted on the bus mirror, so the private thread is
-   * the one place they can be found.
-   */
-  contains?: string;
-  /**
-   * Keep only the exchange rooted at one message key: the message carrying
-   * that `idempotencyKey` plus every recorded reply whose `replyTo` cites it —
-   * the same key `send-owner --reply-to` takes, so "what did we already say
-   * about this inbound" is one filtered read across every channel the reply
-   * fanned out to. An outbound key matches only the message carrying it (no
-   * `replyTo` ever cites an outbound key), and a key nothing carries is an
-   * honest empty slice.
-   */
-  replyTo?: string;
-  /**
-   * Keep only live inbound messages no recorded outbound reply cites — the
-   * awaiting-reply mark this read reports, applied as a slice so "what is
-   * the owner still waiting on" is one filtered read composing with every
-   * other dimension. It is inherently inbound-only and live-window-only:
-   * archived messages are outside the awaiting window by contract, so
-   * `readOwnerThreadHistory` answers an awaiting page honestly empty.
-   */
-  awaiting?: boolean;
-  /**
-   * Keep only live outbound recorded replies (`replyTo` set, `fanout`
-   * declared) with at least one fanout destination delivery evidence cannot
-   * confirm — the same set `readOwnerUndeliveredReplies` reports and this
-   * read's `undeliveredReplies` mark lists, applied as a slice so "which
-   * replies still have not landed on every channel" is one filtered read
-   * composing with every other dimension. It is inherently outbound-only
-   * and live-window-only: archived messages are outside the undelivered
-   * window by contract, so `readOwnerThreadHistory` answers an undelivered
-   * page honestly empty, and it is disjoint with `awaiting` — both
-   * together is an honest empty slice.
-   */
-  undelivered?: boolean;
-}
-
-/**
- * The one slice predicate the live `readOwnerThread` view and the archive
- * `readOwnerThreadHistory` read share: a message stays when it passes every
- * supplied dimension — its recorded channel, its direction, the `since`
- * recorded-time floor and `beforeAt` recorded-time ceiling (an unparseable
- * `at` never satisfies either bound) and the
- * `contains` needle as a case-insensitive substring over the stored text
- * with whitespace collapsed on both sides, and `replyTo` the one-key
- * exchange — the message carrying that `idempotencyKey` plus every reply
- * citing it. Exported so the archived pages
- * `phm fleet owner-history` and `fleet_owner_history` apply the identical
- * rule `phm comms thread` does — the two reads can never disagree about
- * what a filter keeps.
- */
-export function ownerThreadViewPredicate(filter?: OwnerThreadReadFilter): (message: OwnerThreadMessage) => boolean {
-  const needle = filter?.contains === undefined ? undefined
-    : filter.contains.toLowerCase().replace(/\s+/g, ' ').trim();
-  return message => {
-    if (filter?.channel !== undefined && message.channel !== filter.channel) return false;
-    if (filter?.direction !== undefined && message.direction !== filter.direction) return false;
-    if (filter?.replyTo !== undefined && message.idempotencyKey !== filter.replyTo && message.replyTo !== filter.replyTo) return false;
-    if (filter?.since !== undefined) {
-      const at = Date.parse(message.at);
-      if (!Number.isFinite(at) || at < filter.since) return false;
-    }
-    if (filter?.beforeAt !== undefined) {
-      const at = Date.parse(message.at);
-      if (!Number.isFinite(at) || at >= filter.beforeAt) return false;
-    }
-    if (needle !== undefined && needle !== '' &&
-        !message.text.toLowerCase().replace(/\s+/g, ' ').includes(needle)) return false;
-    return true;
-  };
 }
 
 /**
@@ -866,28 +840,52 @@ export interface OwnerAwaitingReply {
 }
 
 export type OwnerAwaitingReplies =
-  | { status: 'ok'; items: OwnerAwaitingReply[] }
+  | { status: 'ok'; items: OwnerAwaitingReply[];
+      /** Coverage of the archived-window scan behind `items` — `skipped > 0`
+       * means an archive the scan could not use may hold an unanswered
+       * inbound or a reply citation, so `items` is a floor over readable
+       * archives; null when the archive scan itself failed and the archived
+       * side of the thread is unknown. */
+      archivesCoverage: OwnerThreadArchiveCoverage | null }
   | { status: 'unavailable' };
 
 /**
- * The item-level form of the awaiting-reply mark `readOwnerThread` reports as
- * ids and `readOwnerCommsStatus` reports as a count: every live inbound owner
- * message in thread order, with the fields a pending-comms surface needs. An
- * unreadable thread reports `unavailable` — never an empty list passed off as
- * fact. Archived inbound messages stay outside the live window.
+ * The item-level form of the awaiting-reply mark, whole thread: every
+ * inbound owner message in thread order — the archived window
+ * `scanOwnerThreadArchives` could prove first (every archived seq sits below
+ * the live base), then the live window — with the
+ * fields a pending-comms surface needs. An unanswered inbound that rotated
+ * out of the live cap still lists here and stays answerable through
+ * `send-owner --reply-to`, so its mark can never hide behind rotation. A
+ * reply citation recorded after rotation still clears it — citations fold
+ * from both windows. An unreadable thread reports `unavailable` — never an
+ * empty list passed off as fact. `archivesCoverage` reports how much of the
+ * archive set the fold could prove: `skipped > 0` or null means `items` is
+ * a floor over the live window and readable archives, not the whole
+ * thread's verdict.
  */
 export function readOwnerAwaitingReplies(options: { runsDir: string }): OwnerAwaitingReplies {
   try {
     const state = readState(options);
+    let archived: OwnerThreadMessage[] = [];
+    let archivesCoverage: OwnerThreadArchiveCoverage | null = null;
+    try {
+      const scan = scanOwnerThreadArchives(options);
+      archivesCoverage = scan.coverage;
+      archived = archivedAwaitingMessages(state, scan);
+    } catch { /* archive coverage unknown: the live marks still stand proven */ }
     return {
       status: 'ok',
-      items: awaitingReplyMessages(state).map(message => ({
+      // Archived seqs all sit below the live base, so archived-then-live is
+      // already thread order.
+      items: [...archived, ...awaitingReplyMessages(state)].map(message => ({
         id: message.id,
         idempotencyKey: message.idempotencyKey,
         channel: message.channel,
         at: message.at,
         text: message.text,
       })),
+      archivesCoverage,
     };
   } catch {
     return { status: 'unavailable' };
@@ -1007,10 +1005,17 @@ export function readOwnerCommsStatus(options: OwnerThreadOptions): OwnerCommsSta
   let undeliveredReplies: number | null = null;
   let pendingMirrors: number | null = null;
   let receiptsCoverage: DeliveryReceiptCoverage | null = null;
+  let archivesCoverage: OwnerThreadArchiveCoverage | null = null;
   try {
     const state = readState(options);
     messages = (state.base ?? 0) + state.messages.length;
-    awaitingReply = awaitingReplyIds(state).length;
+    let archivedAwaiting = 0;
+    try {
+      const scan = scanOwnerThreadArchives(options);
+      archivesCoverage = scan.coverage;
+      archivedAwaiting = archivedAwaitingMessages(state, scan).length;
+    } catch { /* archive coverage unknown: awaitingReply stays the proven live count */ }
+    awaitingReply = awaitingReplyIds(state).length + archivedAwaiting;
     const undelivered = undeliveredReplyItems(state, options.runsDir);
     undeliveredReplies = undelivered.items.length;
     receiptsCoverage = undelivered.coverage;
@@ -1021,7 +1026,7 @@ export function readOwnerCommsStatus(options: OwnerThreadOptions): OwnerCommsSta
     claimKey: OWNER_THREAD_CLAIM_KEY,
     threadId: OWNER_THREAD_ID,
     kill, paused: hold, messages, awaitingReply, undeliveredReplies, pendingMirrors,
-    receiptsCoverage,
+    receiptsCoverage, archivesCoverage,
     adapters: listAdapterStatus(options.settings, kill, hold),
     replyGap: teammateReplyGapFromInbox(clock(options), options.runsDir),
   };
