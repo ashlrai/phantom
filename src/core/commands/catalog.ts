@@ -29,7 +29,7 @@ export const READ_ONLY_COMMANDS: ReadonlySet<string> = new Set([
   'admission explain', 'agents bus contract', 'agents mesh status', 'agents roster', 'app update status', 'approvals', 'audit', 'authority status',
   'budget get', 'chain verify', 'ci reruns', 'commands', 'companions', 'config effective', 'config path', 'constitution check',
   'daemon activation-preflight', 'daemon service-status', 'disk', 'doctor merge-path', 'ecosystem doctor', 'empties', 'enroll list',
-  'estates', 'feed', 'fleet direction', 'fleet evidence doctor', 'fleet status', 'fleet vitals', 'gh', 'goals', 'goals status',
+  'estates', 'feed', 'fleet direction', 'fleet evidence doctor', 'fleet status', 'fleet supply', 'fleet vitals', 'gh', 'goals', 'goals status',
   'graph', 'graph status', 'growth', 'help', 'home', 'host load', 'inbox show', 'jobs empty', 'knowledge graph', 'knowledge impact', 'lanes',
   'lanes fit', 'library', 'log', 'ls', 'map', 'mcp list', 'metrics idle', 'metrics levers', 'metrics merges', 'models', 'models check', 'nodes',
 
