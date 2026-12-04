@@ -230,6 +230,7 @@ import {
   TICK_PHASE_SWAPOUT_SYNC_MS,
   TICK_PHASE_CI_BOUNDARY_SYNC_MS,
   TICK_PHASE_JUDGE_PLAYBOOK_SYNC_MS,
+  TICK_PHASE_SCORECARD_SNAPSHOT_MS,
   TICK_BUDGET_MS,
 } from './tick-phases.js';
 import { launchOffTickJob, cancelOffTickJobs, offTickJobsSnapshot } from './off-tick-jobs.js';
@@ -4946,6 +4947,21 @@ export async function tick(
         const { syncCiBoundaries } = await import('../fleet/ci-boundary-sync.js');
         await syncCiBoundaries({ signal });
       }, { deadlineMs: TICK_PHASE_CI_BOUNDARY_SYNC_MS, parentSignal: opts.signal, log: phaseLog });
+      // Fleet scorecard history producer: snapshotScorecardIfDue's only
+      // caller was the Verse fleet-history service, which attempts a
+      // maintenance pass at most hourly and only while
+      // GET /api/verse/fleet/history trend views are being served — the
+      // daily scorecard-history journal went stale whenever nobody had
+      // the console open, and scorecardTrendBacklogItems plus the Growth
+      // charts went dark with it. The snapshot self-throttles to one
+      // append per 24h against the persisted journal and never throws;
+      // launchOffTickJob keeps it single-flight and records each pass as
+      // an off-tick phase.
+      launchOffTickJob('scorecard-snapshot', async signal => {
+        if (signal.aborted) return;
+        const { snapshotScorecardIfDue } = await import('../fleet/scorecard.js');
+        snapshotScorecardIfDue();
+      }, { deadlineMs: TICK_PHASE_SCORECARD_SNAPSHOT_MS, parentSignal: opts.signal, log: phaseLog });
       // ACE judge playbook producer: distill the judge-trace ledger's
       // qualified verdict↔outcome record into 'judge' playbook lessons —
       // the channel manager.ts renders into every judgeProposal prompt

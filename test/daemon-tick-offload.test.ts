@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { AshlrConfig, DaemonTick } from '../src/core/types.js';
 import { makeFixture, makeCfg, type H1Fixture } from './helpers/h1-fixture.js';
 
-const mocks = vi.hoisted(() => ({ heal: vi.fn(), ancillary: vi.fn(), reflection: vi.fn(), backlog: vi.fn(), dispatch: vi.fn(), merge: vi.fn(), bridge: vi.fn() }));
+const mocks = vi.hoisted(() => ({ heal: vi.fn(), ancillary: vi.fn(), reflection: vi.fn(), backlog: vi.fn(), dispatch: vi.fn(), merge: vi.fn(), bridge: vi.fn(), scorecard: vi.fn(() => ({ wrote: false })) }));
 vi.mock('node:child_process', async original => {
   const actual = await original<typeof import('node:child_process')>();
   return { ...actual, spawn: (...args: Parameters<typeof actual.spawn>) =>
@@ -18,6 +18,9 @@ vi.mock('../src/core/fleet/self-heal.js', () => ({ runSelfHealCycle: mocks.heal,
 vi.mock('../src/core/fleet/counterfactual.js', () => ({ runCounterfactualReplay: mocks.ancillary }));
 vi.mock('../src/core/fleet/self-improve.js', () => ({ sweepRejectionLearning: () => ({ scanned: 0, written: 0, skipped: 0, sourceComplete: true }) }));
 vi.mock('../src/core/learn/reflect.js', () => ({ runReflectionCycle: mocks.reflection }));
+// Wholesale mock: keeps the scorecard-snapshot off-tick job deterministic —
+// the real snapshotScorecardIfDue spawns synchronous history workers.
+vi.mock('../src/core/fleet/scorecard.js', () => ({ snapshotScorecardIfDue: mocks.scorecard }));
 vi.mock('../src/core/portfolio/backlog.js', () => ({ buildBacklog: mocks.backlog }));
 vi.mock('../src/core/swarm/runner.js', () => ({ runSwarm: mocks.dispatch }));
 vi.mock('../src/core/fleet/automerge-pass.js', () => ({ runAutoMergePass: mocks.merge }));
@@ -72,9 +75,11 @@ it('keeps fence-bound maintenance on-tick while the second tick runs beside off-
   expect(phase(first, 'self-heal')?.status).toBe('ok');
   expect(phase(first, 'ancillary')?.status).toBe('ok');
   expect(phase(first, 'reflection')?.offTick).toMatchObject({ state: 'started', run: 1 });
+  expect(phase(first, 'scorecard-snapshot')?.offTick).toMatchObject({ state: 'started', run: 1 });
   const names = first.phases?.map((row) => row.name) ?? [];
   expect(names.indexOf('auto-merge')).toBeLessThan(names.indexOf('backlog-refresh'));
   await vi.waitFor(() => expect(mocks.reflection).toHaveBeenCalledTimes(1));
+  await vi.waitFor(() => expect(mocks.scorecard).toHaveBeenCalledTimes(1));
   clearCadence();
   const second = await tickWithLedger(true, false, true);
   expect(second.reason).toBe('ok');

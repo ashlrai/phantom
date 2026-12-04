@@ -202,6 +202,18 @@ applies) gate each lesson, `addDelta`'s near-duplicate dedupe bumps hits
 on re-derived lessons, and the same pass runs the only `curate('judge')`
 call. It is best-effort, never throws, and writes only under the user's
 `~/.ashlr/vision` playbook store.
+A `scorecard-snapshot` off-tick job on the same `selfImprove` cadence
+calls `snapshotScorecardIfDue`
+(`src/core/fleet/scorecard.ts`), which appends the daily '7d' and '30d'
+fleet scorecard snapshots to `~/.ashlr/scorecard-history/<YYYY-MM>.jsonl`
+— the journal `readScorecardTrend`, the Growth charts, the fleet-history
+API and the scorecard trend/history/source backlog feeds all read. Until
+now the Verse fleet-history service was the journal's only caller, so
+freshness depended on someone viewing the console; the daemon cadence
+makes it independent. The snapshot self-throttles to one append per 24h
+against the persisted journal, so most launches are a bounded history
+read; it is best-effort, never throws, and writes only under
+`~/.ashlr`.
 A job that ignores
 cancellation remains single-flight until its work settles; shutdown cancels
 running jobs with bounded waiting. Once ticks keep reflection in-tick;
@@ -287,6 +299,7 @@ and persists the outcome in a `finally`, whatever `tick()` did.
 | `swapout-sync`   | 1 min            | `TICK_PHASE_SWAPOUT_SYNC_MS`; resident off-tick memstat → swapout-rate ledger feed |
 | `ci-boundary-sync` | 2 min          | `TICK_PHASE_CI_BOUNDARY_SYNC_MS`; resident off-tick gh → jobs.jsonl CI-boundary feed |
 | `judge-playbook-sync` | 1 min       | `TICK_PHASE_JUDGE_PLAYBOOK_SYNC_MS`; resident off-tick judge-trace → playbook lesson feed, acePlaybook-gated |
+| `scorecard-snapshot` | 2 min          | `TICK_PHASE_SCORECARD_SNAPSHOT_MS`; resident off-tick fleet scorecard → scorecard-history journal feed |
 | `ci-rerun`       | 5 min            | `TICK_PHASE_CI_RERUN_MS`; optional resident off-tick flake maintenance |
 | `auto-merge`, `proposal-repair` | 5 min | `TICK_PHASE_MAINTENANCE_MS`                   |
 | `capacity`       | 30 s             | `TICK_PHASE_CAPACITY_MS`; internally probed             |

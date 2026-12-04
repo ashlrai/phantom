@@ -2192,8 +2192,9 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   regressions, the ScorecardSnapshotRecord lines appendScorecardSnapshot
   writes to ~/.ashlr/scorecard-history/<YYYY-MM>.jsonl — one '7d' and
   one '30d' computeFleetScorecard snapshot per daily
-  snapshotScorecardIfDue pass while the Verse fleet-history service is
-  up (otherwise only visible through readScorecardTrend's Growth
+  snapshotScorecardIfDue pass driven by the daemon's self-improvement
+  off-tick cadence or a served fleet-history view (otherwise only visible through
+  readScorecardTrend's Growth
   charts and the fleet-history API — trend surfaces answering what the
   scorecard looks like now, never what kept getting worse). A
   (window, signal) cell becomes an item when the window's newest
