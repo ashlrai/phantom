@@ -10,7 +10,7 @@ import { validId, type NodeAuth, type NodesState } from '../core/drive/nodes/sta
 import type { GhAuthVerdict } from '../core/drive/nodes/auth-probe.js';
 import { NODE_RUNTIME_MIN, nodeRuntimeSupported } from '../core/util/node-runtime.js';
 import { isVersionCap, type SelfUpdatePlan } from '../core/drive/nodes/phm-version.js';
-import { CONTRIBUTOR_GUIDE, CONTRIBUTOR_REPO_URL, CONTRIBUTOR_WORK_COMMAND } from '../core/drive/nodes/contributor.js';
+import { CONTRIBUTOR_GUIDE, CONTRIBUTOR_READINESS_COMMAND, CONTRIBUTOR_REPO_URL, CONTRIBUTOR_WORK_COMMAND } from '../core/drive/nodes/contributor.js';
 import type { LocalLaneJoinReport, LocalLaneProbeDeps } from '../core/drive/nodes/local-model-caps.js';
 import type { OmlxLanePlan } from '../core/local-runtime/omlx/models.js';
 import { parseNodeWatchFlags, type NodeWatchFlags } from './node-watch.js';
@@ -365,8 +365,11 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
       // paths that work today; the broker is not deployed. The work-discovery
       // command rides the same line — the --json reply carries it as
       // contributorFleet.workDiscovery — so text mode names where the
-      // pickable starter work is listed, not only where the plan lives.
-      'Shared public work is the planned contributor fleet — not deployed: `phm node contributor` prints its plan and the paths that work today; `phm fleet supply --contributor` lists the open starter work.',
+      // pickable starter work is listed, not only where the plan lives. The
+      // readiness command rides it too — contributorFleet.readiness — so text
+      // mode names the deployed "can this machine contribute" check the plan's
+      // not-deployed verbs cannot.
+      'Shared public work is the planned contributor fleet — not deployed: `phm node contributor` prints its plan and the paths that work today; `phm fleet supply --contributor` lists the open starter work; `phm node contributor status` reports this machine\'s contributor readiness.',
       // The standalone join just proved this machine can hold a session; the
       // guided exercise that follows — verify, enqueue, plan and pull a job on
       // this computer — lives in add-a-computer.md, the doc this output's
@@ -1425,8 +1428,14 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
       // with no clone. It names docs/CONTRIBUTE-WITH-AN-AGENT.md, the
       // contribution flow, distinct from this reply's top-level `guide`,
       // which is the join walkthrough (docs/add-a-computer.md) the join
-      // itself just walked.
+      // itself just walked. `readiness` rides it for the same parity the plan
+      // and verb answers keep: the join reply is the first contributor surface
+      // an outside machine's agent sees, and `phm node contributor status` is
+      // the deployed read that reports this machine's contributor-readiness
+      // verdicts — the "can this machine contribute" check the plan's verbs
+      // list cannot name because they are all not-deployed.
       out['contributorFleet'] = { command: 'phm node contributor', broker: 'not-deployed', workDiscovery: CONTRIBUTOR_WORK_COMMAND,
+        readiness: CONTRIBUTOR_READINESS_COMMAND,
         guide: CONTRIBUTOR_GUIDE, guideUrl: `${CONTRIBUTOR_REPO_URL}/blob/master/${CONTRIBUTOR_GUIDE}` };
       if (autoCaps !== undefined) {
         out['autoCaps'] = autoCaps;

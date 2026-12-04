@@ -564,6 +564,7 @@ describe('phm node CLI', () => {
     // this reply's own top-level join-walkthrough guide.
     expect(joined.contributorFleet).toEqual({ command: 'phm node contributor', broker: 'not-deployed',
       workDiscovery: 'phm fleet supply --contributor --json',
+      readiness: 'phm node contributor status --json',
       guide: 'docs/CONTRIBUTE-WITH-AN-AGENT.md',
       guideUrl: 'https://github.com/ashlrai/phantom/blob/master/docs/CONTRIBUTE-WITH-AN-AGENT.md' });
     const text = await cli('join', '--node', 'desktop', '--owner', 'acme');
@@ -585,6 +586,10 @@ describe('phm node CLI', () => {
     expect(text.out).toContain('phm node contributor');
     expect(text.out).toContain('not deployed');
     expect(text.out).toContain('phm fleet supply --contributor');
+    // And the readiness read the --json reply carries as
+    // contributorFleet.readiness: `status` is the deployed "can this machine
+    // contribute" check the plan's not-deployed verbs cannot name.
+    expect(text.out).toContain('phm node contributor status');
     // The beat keep-alive hint is unchanged; the boundary line follows it.
     expect(text.out.indexOf('phm node beat --node desktop')).toBeLessThan(text.out.indexOf('local to this machine'));
   });

@@ -4,7 +4,7 @@ import { statfsSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { CONTRIBUTOR_MIN_FREE_DISK_BYTES, CONTRIBUTOR_PLAN_COMMAND, CONTRIBUTOR_REPO_URL, CONTRIBUTOR_SPEC, CONTRIBUTOR_VERBS, CONTRIBUTOR_WORK_COMMAND, contributorCheckout, contributorDisk, contributorForkPushUrl, contributorForkRemote, contributorForkRepo, contributorLocalNodes, contributorNextStep, contributorPhm, contributorPlan, contributorProviderSignIn, contributorPushTransport, contributorRuntime, contributorVerbAnswer, type ContributorCheckout, type ContributorDepsVerdict, type ContributorDisk, type ContributorForkRemoteVerdict, type ContributorForkVerdict, type ContributorGitIdentityVerdict, type ContributorGitRepoVerdict, type ContributorGitVerdict, type ContributorGithubApiVerdict, type ContributorGithubGitVerdict, type ContributorLocalNode, type ContributorNpmRegistryVerdict, type ContributorNpmVerdict, type ContributorPhm, type ContributorProviderVerdict, type ContributorPushAuthVerdict, type ContributorReadiness, type ContributorRuntime, type ContributorVerb } from '../core/drive/nodes/contributor.js';
+import { CONTRIBUTOR_MIN_FREE_DISK_BYTES, CONTRIBUTOR_PLAN_COMMAND, CONTRIBUTOR_READINESS_COMMAND, CONTRIBUTOR_REPO_URL, CONTRIBUTOR_SPEC, CONTRIBUTOR_VERBS, CONTRIBUTOR_WORK_COMMAND, contributorCheckout, contributorDisk, contributorForkPushUrl, contributorForkRemote, contributorForkRepo, contributorLocalNodes, contributorNextStep, contributorPhm, contributorPlan, contributorProviderSignIn, contributorPushTransport, contributorRuntime, contributorVerbAnswer, type ContributorCheckout, type ContributorDepsVerdict, type ContributorDisk, type ContributorForkRemoteVerdict, type ContributorForkVerdict, type ContributorGitIdentityVerdict, type ContributorGitRepoVerdict, type ContributorGitVerdict, type ContributorGithubApiVerdict, type ContributorGithubGitVerdict, type ContributorLocalNode, type ContributorNpmRegistryVerdict, type ContributorNpmVerdict, type ContributorPhm, type ContributorProviderVerdict, type ContributorPushAuthVerdict, type ContributorReadiness, type ContributorRuntime, type ContributorVerb } from '../core/drive/nodes/contributor.js';
 import { NODE_RUNTIME_MIN } from '../core/util/node-runtime.js';
 import { localPhmVersion } from '../core/drive/nodes/phm-version.js';
 import { NODE_PROVIDERS, PROVIDER_LOGIN_COMMANDS, binaryCandidates, executableFile, installedAgentClis, type NodeProvider, type ProviderBinaryDeps } from '../core/drive/nodes/provider-binary.js';
@@ -18,8 +18,9 @@ public-only jobs over outbound authenticated connections. No public broker is
 deployed yet, so the surface is a plan, not a service:
 
   (no verb)     Print the enrollment plan: broker status, tiers, data boundary,
-                custody rules, the proposed verbs, the paths that work today
-                and the read-only command that lists the pickable work.
+                custody rules, the proposed verbs, the paths that work today,
+                the read-only command that lists the pickable work and the
+                command that reports this machine's contributor readiness.
   join          Cannot enroll: the broker is not deployed (exit 1).
   status        Reports enrolled:false while no broker exists, plus this
                 machine's Node.js runtime verdict, this build's phm version
@@ -70,8 +71,16 @@ const TODAY_PATHS = 'Contribute code via a fork pull request (docs/CONTRIBUTE-WI
 // The bare plan prints it too: the plan is the first surface a contributor
 // lands on, so "where is the work" is as explicit there as on the verb answers.
 const WORK_POINTER = `Pickable work: \`${CONTRIBUTOR_WORK_COMMAND}\` lists the open starter issues an outside contributor can take — read-only, nothing written (docs/CONTRIBUTE-WITH-AN-AGENT.md).`;
+// The readiness pointer every plan and verb answer names beside the work and
+// walkthrough pointers: `today`/`workDiscovery`/`guide` answer "where is the
+// work" and "how do I contribute", but the first question a contributor's
+// agent asks is "can this machine contribute" — and `status` is the deployed
+// read that answers it, not one of the not-deployed verbs the plan's verb
+// list describes. Naming it keeps a first run from dead-ending on
+// "enrolled:false" without ever learning the readiness verdicts exist.
+const READINESS_POINTER = `Machine readiness: \`${CONTRIBUTOR_READINESS_COMMAND}\` reports this machine's contributor-readiness verdicts and nextStep — the "can this machine contribute" check that runs today (docs/CONTRIBUTE-WITH-AN-AGENT.md).`;
 const PLAN_POINTER = `The full plan: ${CONTRIBUTOR_PLAN_COMMAND}`;
-const JOIN_FIX = `${TODAY_PATHS} ${WORK_POINTER} ${PLAN_POINTER}`;
+const JOIN_FIX = `${TODAY_PATHS} ${WORK_POINTER} ${READINESS_POINTER} ${PLAN_POINTER}`;
 
 function planText(): string {
   const plan = contributorPlan();
@@ -101,6 +110,8 @@ function planText(): string {
     ...plan.today.map(p => `  ${p.path}: ${p.does}`),
     '',
     WORK_POINTER,
+    '',
+    READINESS_POINTER,
     '',
     'When the broker ships:',
     ...plan.steps.map((s, i) => `  ${i + 1}. ${s}`),

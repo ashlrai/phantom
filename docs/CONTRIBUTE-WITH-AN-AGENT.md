@@ -660,14 +660,19 @@ order the fork pull-request path hits them — a fix string, or `null`
 when no reported verdict names a blocker and text mode stays silent;
 `unknown` verdicts never produce one, since a check that could not run
 is not a defect to fix). The plan's JSON output also
-includes `workDiscovery`.
+includes `workDiscovery` and `readiness`.
 Every verb's `--json` answer carries `plan` (the command that prints this
 plan), `workDiscovery` (`phm fleet supply --contributor
---json`, the read-only command that lists the pickable starter work) and
+--json`, the read-only command that lists the pickable starter work),
+`readiness` (`phm node contributor status --json`, the read-only command that
+reports this machine's contributor-readiness verdicts and `nextStep` — the
+"can this machine contribute" check that runs today while every verb stays
+not-deployed) and
 `guide`/`guideUrl` (this document's repo-relative path and its fetchable URL
 on the default branch — the same `guide`/`guideUrl` pairing `phm node join`'s
 reply and the supply report carry), so a
-scripted first run lands on the work and the walkthrough, not only the
+scripted first run lands on the work, the readiness check and the
+walkthrough, not only the
 enrollment contract. The
 plan
 names its repository (`repo`/`repoUrl`, with a Repository line in text)
