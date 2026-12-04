@@ -548,9 +548,14 @@ path assumes), `phm` (this build's own version and its drift against the
 checkout's declared package.json version — `{running, checkout, drift}`
 in the `current`/`behind`/`ahead`/`unreported`/`unknown` vocabulary `phm
 node self-update` reports, `checkout` null when no comparable target
-exists; a stale global install passes every other probe yet still lacks
-commands the docs on master name, so `behind` names the
-reinstall-or-`npm run dev` fix in text), `localNodes` (the compute
+exists; when no checkout version exists to compare — a global install on
+a machine that has not cloned — the verdict adds `published` (the latest
+@ashlr/phantom release on registry.npmjs.org, null when the read cannot
+resolve one) and `publishedDrift` (this build's drift against it), so a
+stale global install still gets its freshness verdict; a stale install
+passes every other probe yet still lacks
+commands the docs on master name, so `behind` — on either drift leg —
+names the reinstall fix in text), `localNodes` (the compute
 it already offers), `installedClis` (the agent CLIs `--caps` could
 advertise), `git` (the git verdict every path needs first — `missing`
 names the install fix in text), `gitIdentity` (the git author-identity

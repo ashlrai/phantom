@@ -426,7 +426,11 @@ paths: `runtime` (the Node.js verdict — `supported:false` names the stable
 assume it), `phm` (this build's version and its drift against the
 checkout's declared package.json version — `behind` names the
 reinstall-or-`npm run dev` fix in text, so a stale global install does not
-pass silently), `localNodes`, `installedClis`, `git` (the git verdict every path
+pass silently; when no checkout version exists to compare — a global
+install outside a clone — the verdict adds `published`, the latest
+@ashlr/phantom release on registry.npmjs.org, and `publishedDrift`, this
+build's drift against it, so the same stale-install read still answers),
+`localNodes`, `installedClis`, `git` (the git verdict every path
 needs first — `missing` names the install fix in text), `gitIdentity` (the
 git author-identity verdict the first `git commit` needs — `missing`
 names the `git config --global user.name`/`user.email` fix in text),
