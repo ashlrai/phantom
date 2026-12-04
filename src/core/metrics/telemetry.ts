@@ -31,7 +31,7 @@ export type TelemetryEvent =
   | ({ kind: 'pr.rated'; pr: PrRef; rater: 'human' | 'llm-judge'; rating: number /* 1..5 */; rubric?: string } & Base);
 
 interface Base extends Attribution { v: 1; id: string; ts: string }
-export interface PrRef { repo: string; number: number; additions?: number; deletions?: number; files?: number; areas?: string[]; userFacing?: boolean; risk?: 'low' | 'medium' | 'high'; ciPassedFirstTry?: boolean; reviewFindings?: number; followUpFixes?: number; coverageDelta?: number; deployedToProduction?: boolean }
+export interface PrRef { repo: string; number: number; additions?: number; deletions?: number; files?: number; diffLines?: number; areas?: string[]; userFacing?: boolean; risk?: 'low' | 'medium' | 'high'; ciPassedFirstTry?: boolean; reviewFindings?: number; followUpFixes?: number; coverageDelta?: number; deployedToProduction?: boolean }
 
 export function metricsFile(): string { return join(ashlrHome(), 'metrics', 'events.jsonl'); }
 
@@ -127,7 +127,7 @@ function validInput(v: unknown): v is TelemetryInput {
   if (v.kind.startsWith('pr.')) {
     const p = v.pr;
     if (!object(p) || !text(p.repo) || !/^[a-z0-9-]+\/[a-z0-9._-]+$/i.test(p.repo) || !nonnegative(p.number) || !Number.isInteger(p.number) || p.number < 1) return false;
-    const counts = ['additions', 'deletions', 'files', 'reviewFindings', 'followUpFixes'];
+    const counts = ['additions', 'deletions', 'files', 'diffLines', 'reviewFindings', 'followUpFixes'];
     const flags = ['userFacing', 'ciPassedFirstTry', 'deployedToProduction'];
     if (Object.keys(p).some((k) => !['repo', 'number', ...counts, ...flags, 'areas', 'risk', 'coverageDelta'].includes(k))) return false;
     if (counts.some((k) => p[k] !== undefined && (!nonnegative(p[k]) || !Number.isInteger(p[k])))) return false;

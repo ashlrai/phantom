@@ -63,6 +63,19 @@ describe('metrics scoring evidence', () => {
     expect(quality(pr)).toBe(0.75);
     expect(quality({ ...pr, ciPassedFirstTry: true, coverageDelta: 2 })).toBe(0.95);
   });
+
+  it('scores diff size from the recorded split, the ledger total, or a partial split', () => {
+    const bare = { repo: 'a/b', number: 1 };
+    // The jobs ledger's diff_lines total is the same churn measure the
+    // additions+deletions split sums to — fleet merges carry only it.
+    expect(significance({ ...bare, diffLines: 999 })).toBeGreaterThan(significance(bare));
+    expect(significance({ ...bare, diffLines: 999 })).toBe(significance({ ...bare, additions: 600, deletions: 399 }));
+    // The exact split wins when both halves exist; a lone half is a lower
+    // bound the recorded total beats.
+    expect(significance({ ...bare, additions: 100, deletions: 50, diffLines: 9999 })).toBe(significance({ ...bare, additions: 100, deletions: 50 }));
+    expect(significance({ ...bare, additions: 100, diffLines: 150 })).toBe(significance({ ...bare, diffLines: 150 }));
+    expect(significance({ ...bare, additions: 100 })).toBe(significance({ ...bare, diffLines: 100 }));
+  });
 });
 
 describe('metrics grading evidence', () => {

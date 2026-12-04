@@ -162,7 +162,7 @@ function validTelemetryInput(v: Record<string, unknown>): boolean {
   if (kind.startsWith('pr.')) {
     const p = v['pr'];
     if (!object(p) || !text(p['repo']) || !/^[a-z0-9-]+\/[a-z0-9._-]+$/i.test(p['repo']) || !nonnegative(p['number']) || !Number.isInteger(p['number']) || (p['number'] as number) < 1) return false;
-    const counts = ['additions', 'deletions', 'files', 'reviewFindings', 'followUpFixes'];
+    const counts = ['additions', 'deletions', 'files', 'diffLines', 'reviewFindings', 'followUpFixes'];
     const flags = ['userFacing', 'ciPassedFirstTry', 'deployedToProduction'];
     if (Object.keys(p).some((k) => !['repo', 'number', ...counts, ...flags, 'areas', 'risk', 'coverageDelta'].includes(k))) return false;
     if (counts.some((k) => p[k] !== undefined && (!nonnegative(p[k]) || !Number.isInteger(p[k])))) return false;
