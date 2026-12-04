@@ -55,9 +55,21 @@
  * `changedFiles` triple the same merged-list read returns, frozen at
  * merge — or null when the row carries none (pre-fields rows) or the
  * record is malformed; a partial triple never counts as real zeros.
+ * `areas` is the surface-label set the sync derives from gh's recorded
+ * per-PR `files` paths through the shared area vocabulary
+ * (metrics/telemetry.ts + metrics/pr-areas.ts — the same
+ * directory-prefix rule the fleet's
+ * batch `area` label uses) — or null when the row carries none
+ * (pre-fields rows, a failed or capped evidence read, gh returning no
+ * usable file paths) or the record is malformed; an empty array is the
+ * real "recorded paths named no directory" answer, never missing
+ * evidence. gh caps `files` at 100 entries, so a larger diff's areas
+ * are partial by construction — bounded evidence, same as every other
+ * field in the row.
  */
 import { join } from 'node:path';
 
+import { PR_AREA_PATTERN, PR_AREAS_MAX } from '../metrics/telemetry.js';
 import type { OutsidePrCiVerdict, OutsidePrDiffEvidence, OutsidePrReviewDecision, OutsidePrReviewEvidence, OutsidePrRevertVerdict } from './outside-pr-outcomes.js';
 
 export const OUTSIDE_PR_OUTCOME_SCHEMA = 'fleet.outside-pr-outcome.v1';
@@ -113,6 +125,13 @@ export interface OutsidePrOutcomeJournalRow {
   ci: OutsidePrCiVerdict | null;
   /** gh's recorded diff size for the merge; null when the row carries none or the record is malformed. */
   diff: OutsidePrDiffEvidence | null;
+  /**
+   * Area labels derived from gh's recorded file paths; null when the
+   * row carries none (pre-fields rows, a failed or capped evidence
+   * read) or the record is malformed — [] is the real "no directory
+   * surface recorded" answer.
+   */
+  areas: string[] | null;
   reverted: OutsidePrRevertVerdict;
 }
 
@@ -149,6 +168,11 @@ export interface OutsidePrClosedJournalRow {
   ci: OutsidePrCiVerdict | null;
   /** gh's recorded diff size; null when the row carries none or the record is malformed. */
   diff: OutsidePrDiffEvidence | null;
+  /**
+   * Area labels derived from gh's recorded file paths — the same
+   * evidence the outcome row carries; null under the same rules.
+   */
+  areas: string[] | null;
 }
 
 export interface OutsidePrScanRepoRow {
@@ -224,6 +248,23 @@ function parseDiffRow(raw: unknown): OutsidePrDiffEvidence | null {
   return { additions, deletions, changedFiles };
 }
 
+/**
+ * The journaled area-label list, or null when the row carries none or
+ * the record is malformed — every element must be a label in the
+ * shared area alphabet and the list must stay inside the telemetry
+ * bound, so a partial or off-contract record never counts. An empty
+ * array is the real "no directory surface" answer and parses as [].
+ */
+function parseAreasRow(raw: unknown): string[] | null {
+  if (!Array.isArray(raw) || raw.length > PR_AREAS_MAX) return null;
+  const areas: string[] = [];
+  for (const entry of raw) {
+    if (typeof entry !== 'string' || !PR_AREA_PATTERN.test(entry)) return null;
+    areas.push(entry);
+  }
+  return areas;
+}
+
 function parseOutcomeRow(row: Record<string, unknown>): OutsidePrOutcomeJournalRow | null {
   const repo = str(row['repo']);
   const number = int(row['number']);
@@ -242,6 +283,7 @@ function parseOutcomeRow(row: Record<string, unknown>): OutsidePrOutcomeJournalR
   const ciRaw = row['ci'];
   const ci = typeof ciRaw === 'string' && CI_VERDICTS.has(ciRaw) ? ciRaw as OutsidePrCiVerdict : null;
   const diff = row['diff'] === undefined || row['diff'] === null ? null : parseDiffRow(row['diff']);
+  const areas = row['areas'] === undefined || row['areas'] === null ? null : parseAreasRow(row['areas']);
   return {
     v: 1,
     kind: OUTSIDE_PR_OUTCOME_SCHEMA,
@@ -257,6 +299,7 @@ function parseOutcomeRow(row: Record<string, unknown>): OutsidePrOutcomeJournalR
     reviews,
     ci,
     diff,
+    areas,
     reverted: reverted as OutsidePrRevertVerdict,
   };
 }
@@ -282,6 +325,7 @@ function parseClosedRow(row: Record<string, unknown>): OutsidePrClosedJournalRow
   const ciRaw = row['ci'];
   const ci = typeof ciRaw === 'string' && CI_VERDICTS.has(ciRaw) ? ciRaw as OutsidePrCiVerdict : null;
   const diff = row['diff'] === undefined || row['diff'] === null ? null : parseDiffRow(row['diff']);
+  const areas = row['areas'] === undefined || row['areas'] === null ? null : parseAreasRow(row['areas']);
   return {
     v: 1,
     kind: OUTSIDE_PR_CLOSED_SCHEMA,
@@ -297,6 +341,7 @@ function parseClosedRow(row: Record<string, unknown>): OutsidePrClosedJournalRow
     reviews,
     ci,
     diff,
+    areas,
   };
 }
 

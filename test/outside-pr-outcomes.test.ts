@@ -317,6 +317,53 @@ describe('listOutsidePrOutcomes', () => {
     expect(views.sort()).toEqual(['40', '41', '42', '43', '44', '46']);
   });
 
+  it('derives area labels from the bounded per-PR files read', async () => {
+    const rows = [
+      { number: 60, title: 'mixed', author: { login: 'ext-dev' }, headRefName: 'fix/a', mergedAt: '2026-11-15T00:00:00Z' },
+      { number: 61, title: 'docs only', author: { login: 'ext-dev' }, headRefName: 'fix/b', mergedAt: '2026-11-14T00:00:00Z' },
+      { number: 62, title: 'tests only', author: { login: 'ext-dev' }, headRefName: 'fix/c', mergedAt: '2026-11-13T00:00:00Z' },
+      { number: 63, title: 'no files field', author: { login: 'ext-dev' }, headRefName: 'fix/d', mergedAt: '2026-11-12T00:00:00Z' },
+      { number: 64, title: 'root files', author: { login: 'ext-dev' }, headRefName: 'fix/e', mergedAt: '2026-11-11T00:00:00Z' },
+      { number: 65, title: 'malformed files', author: { login: 'ext-dev' }, headRefName: 'fix/f', mergedAt: '2026-11-10T00:00:00Z' },
+    ];
+    const files: Record<string, unknown> = {
+      '60': [
+        { path: 'src/core/router/outcomes.ts', additions: 5, deletions: 1 },
+        { path: 'src/cli/metrics.ts', additions: 2, deletions: 0 },
+        // Test trees never dilute a change that names a product surface.
+        { path: 'test/outcomes.test.ts', additions: 9, deletions: 0 },
+        { path: 'README.md', additions: 1, deletions: 0 },
+      ],
+      '61': [{ path: 'docs/guide.md', additions: 3, deletions: 0 }],
+      '62': [
+        { path: 'test/foo.test.ts', additions: 4, deletions: 0 },
+        { path: 'tests/unit/bar.test.ts', additions: 2, deletions: 0 },
+      ],
+      '64': [{ path: 'README.md', additions: 1, deletions: 0 }, { path: 'LICENSE', additions: 0, deletions: 0 }],
+      // A non-empty files list with no usable path strings is malformed — null, never [].
+      '65': [{ additions: 3, deletions: 1 }],
+    };
+    const gh: NonNullable<ListOutsidePrOutcomesOptions['gh']> = async (_cwd, args) => {
+      const key = args.join(' ');
+      if (key === '--version') return 'gh version 2.99.0';
+      if (key.startsWith('pr list')) return JSON.stringify(rows);
+      if (key.startsWith('pr view')) {
+        const n = args[2]!;
+        return JSON.stringify({ statusCheckRollup: [], ...(n in files ? { files: files[n] } : {}) });
+      }
+      return null;
+    };
+    const result = await listOutsidePrOutcomes(await fixtureOpts({ gh }));
+    const byNumber = new Map(result.repos[0]!.prs.map((pr) => [pr.number, pr]));
+    expect(byNumber.get(60)?.areas).toEqual(['src/cli', 'src/core/router']);
+    expect(byNumber.get(61)?.areas).toEqual(['docs']);
+    expect(byNumber.get(62)?.areas).toEqual(['test', 'tests/unit']);
+    // No files field, root-only files and malformed entries each read honestly.
+    expect(byNumber.get(63)?.areas).toBeNull();
+    expect(byNumber.get(64)?.areas).toEqual([]);
+    expect(byNumber.get(65)?.areas).toBeNull();
+  });
+
   it('honours --days window and drops malformed rows', async () => {
     const rows = [
       ...MERGED_ROWS,
@@ -492,11 +539,11 @@ describe('listOutsidePrOutcomes', () => {
     // Only convention-silent PRs pay for the body field; #71's convention
     // match never asks for it.
     const fieldsFor = (n: string) => views.find((v) => v.n === n)?.fields;
-    expect(fieldsFor('70')).toBe('statusCheckRollup,body');
-    expect(fieldsFor('71')).toBe('statusCheckRollup');
-    expect(fieldsFor('72')).toBe('statusCheckRollup,body');
-    expect(fieldsFor('73')).toBe('statusCheckRollup,body');
-    expect(fieldsFor('74')).toBe('statusCheckRollup,body');
+    expect(fieldsFor('70')).toBe('statusCheckRollup,files,body');
+    expect(fieldsFor('71')).toBe('statusCheckRollup,files');
+    expect(fieldsFor('72')).toBe('statusCheckRollup,files,body');
+    expect(fieldsFor('73')).toBe('statusCheckRollup,files,body');
+    expect(fieldsFor('74')).toBe('statusCheckRollup,files,body');
   });
 });
 
@@ -600,7 +647,10 @@ describe('listOutsidePrClosures', () => {
           '50': [{ name: 'Merge Gate', conclusion: 'SUCCESS', status: 'COMPLETED' }],
           '51': [{ name: 'test', conclusion: 'FAILURE', status: 'COMPLETED' }],
         };
-        return JSON.stringify({ statusCheckRollup: rollups[n] });
+        return JSON.stringify({
+          statusCheckRollup: rollups[n],
+          ...(n === '50' ? { files: [{ path: 'src/web-ui/panel.tsx', additions: 4, deletions: 0 }] } : {}),
+        });
       }
       return null;
     };
@@ -609,6 +659,11 @@ describe('listOutsidePrClosures', () => {
     expect(byNumber.get(50)?.ci).toBe('success');
     expect(byNumber.get(51)?.ci).toBe('failure');
     expect(byNumber.get(53)?.ci).toBeNull();
+    // The same files read feeds closure rows: #50's web-ui path derives
+    // its area label; the unread rollup on #53 leaves areas null too.
+    expect(byNumber.get(50)?.areas).toEqual(['src/web-ui']);
+    expect(byNumber.get(51)?.areas).toBeNull();
+    expect(byNumber.get(53)?.areas).toBeNull();
     // Fleet-branch rows are filtered before the CI pass — no pr view call for #52.
     expect(views.sort()).toEqual(['50', '51', '53']);
   });
@@ -660,8 +715,8 @@ describe('listOutsidePrClosures', () => {
     expect(byNumber.get(80)).toMatchObject({ agent: 'claude', model: null });
     expect(byNumber.get(81)).toMatchObject({ agent: 'cursor' });
     // Same rule as the merged pass: only the convention-silent closure pays for body.
-    expect(fieldsSeen['80']).toBe('statusCheckRollup,body');
-    expect(fieldsSeen['81']).toBe('statusCheckRollup');
+    expect(fieldsSeen['80']).toBe('statusCheckRollup,files,body');
+    expect(fieldsSeen['81']).toBe('statusCheckRollup,files');
   });
 });
 

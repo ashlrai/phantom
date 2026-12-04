@@ -33,6 +33,49 @@ export type TelemetryEvent =
 interface Base extends Attribution { v: 1; id: string; ts: string }
 export interface PrRef { repo: string; number: number; additions?: number; deletions?: number; files?: number; diffLines?: number; areas?: string[]; userFacing?: boolean; risk?: 'low' | 'medium' | 'high'; ciPassedFirstTry?: boolean; reviewFindings?: number; followUpFixes?: number; coverageDelta?: number; deployedToProduction?: boolean }
 
+/**
+ * The recorded `areas` label alphabet — directory-ish labels like
+ * `src/core/router`, `docs`, `contrib/mac`, `test`, `family:PHX` or
+ * `rebase:cluster`. Bounded to the producer's own alphabet; anything
+ * else is not area evidence. Both `areas` producers validate against
+ * it — pr-lifecycle.ts's jobs-ledger fold and the outside-PR channel's
+ * path derivation (pr-areas.ts) — so the fleet and community vocabularies
+ * cannot drift apart.
+ */
+export const PR_AREA_PATTERN = /^[A-Za-z0-9_][A-Za-z0-9_./:@-]{0,199}$/;
+
+/** Most area labels one PR may record — the validator below refuses longer lists, so producers must stay under it. */
+export const PR_AREAS_MAX = 50;
+
+/**
+ * The recorded area labels that name a product surface a user touches —
+ * matched as the whole label or a `/`-bounded prefix, so `src/web-ui-x`
+ * never reads as `src/web-ui`. Deliberately narrow: internal machinery
+ * areas, test trees and the family:/rebase: labels that name no surface
+ * are absent, and absence stays absent — the field is only ever stamped
+ * `true` on positive surface evidence, never `false` on a guess, because
+ * a change scoped to shared code can still ship a user-visible result.
+ */
+export const USER_FACING_AREA_ROOTS = [
+  'src/web-ui', 'src/tui', 'src/raycast', 'src/cli',
+  'desktop', 'site', 'docs',
+] as const;
+
+export function userFacingArea(area: string): boolean {
+  return USER_FACING_AREA_ROOTS.some((root) => area === root || area.startsWith(`${root}/`));
+}
+
+/**
+ * Trim and validate one recorded area label; null when the value is not
+ * a usable label — the contract every `areas` producer applies to its
+ * evidence before stamping.
+ */
+export function prAreaLabel(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const area = value.trim();
+  return PR_AREA_PATTERN.test(area) ? area : null;
+}
+
 export function metricsFile(): string { return join(ashlrHome(), 'metrics', 'events.jsonl'); }
 
 /**
@@ -132,7 +175,7 @@ function validInput(v: unknown): v is TelemetryInput {
     if (Object.keys(p).some((k) => !['repo', 'number', ...counts, ...flags, 'areas', 'risk', 'coverageDelta'].includes(k))) return false;
     if (counts.some((k) => p[k] !== undefined && (!nonnegative(p[k]) || !Number.isInteger(p[k])))) return false;
     if (flags.some((k) => p[k] !== undefined && typeof p[k] !== 'boolean')) return false;
-    if (p.areas !== undefined && (!Array.isArray(p.areas) || p.areas.length > 50 || !p.areas.every(text))) return false;
+    if (p.areas !== undefined && (!Array.isArray(p.areas) || p.areas.length > PR_AREAS_MAX || !p.areas.every(text))) return false;
     if (p.risk !== undefined && !['low', 'medium', 'high'].includes(String(p.risk))) return false;
     if (p.coverageDelta !== undefined && (typeof p.coverageDelta !== 'number' || !Number.isFinite(p.coverageDelta) || Math.abs(p.coverageDelta) > 100)) return false;
   }

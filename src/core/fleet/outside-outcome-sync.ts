@@ -32,9 +32,10 @@
  *     journaled before the declared "Agent used:" fill existed reads
  *     agent:null until the next pass's body read attributes it), or
  *     the merge's open timestamp / review evidence / CI verdict /
- *     recorded diff size changing as gh reports them (a review landing
- *     after merge, a bounded evidence read arriving late, or a row
- *     journaled before the fields existed being rewritten once).
+ *     recorded diff size / area labels changing as gh reports them (a
+ *     review landing after merge, a bounded evidence read arriving
+ *     late, or a row journaled before the fields existed being
+ *     rewritten once).
  *     An unchanged evidence tuple appends nothing, so steady state
  *     costs one scan row per pass.
  *   - SCAN ROW IS THE RECEIPT. Every pass that got a real gh read
@@ -123,14 +124,15 @@ function skipped(
 /**
  * The mutable evidence one outcome row records, as the dedup compares it:
  * the revert verdict plus the recorded agent attribution, the merge's
- * open timestamp, review evidence, CI verdict and recorded diff size.
- * gh's fields are frozen at merge except reviews (a review can land
- * after merge), ci and agent (the bounded per-PR evidence read can fail,
- * arrive after the row was first journaled, or newly fill the declared
- * "Agent used:" line on a row journaled before that read existed) and
- * diff (a row journaled before the fields existed gets its first
- * recorded triple once), so any change here is a real evidence change
- * worth a new row — last-line-wins keeps the newest.
+ * open timestamp, review evidence, CI verdict, recorded diff size and
+ * area labels. gh's fields are frozen at merge except reviews (a review
+ * can land after merge), ci, agent and areas (the bounded per-PR
+ * evidence read can fail, arrive after the row was first journaled, or
+ * newly fill the declared "Agent used:" line / file-path labels on a
+ * row journaled before those reads existed) and diff (a row journaled
+ * before the fields existed gets its first recorded triple once), so
+ * any change here is a real evidence change worth a new row —
+ * last-line-wins keeps the newest.
  */
 function outcomeEvidence(row: {
   reverted: OutsidePrOutcomeJournalRow['reverted'];
@@ -139,10 +141,12 @@ function outcomeEvidence(row: {
   reviews: OutsidePrReviewEvidence | null;
   ci: OutsidePrOutcomeJournalRow['ci'];
   diff: OutsidePrOutcomeJournalRow['diff'];
+  areas: OutsidePrOutcomeJournalRow['areas'];
 }): string {
   return JSON.stringify([
     row.reverted, row.agent ?? null, row.createdAt, row.reviews?.decision ?? null, row.reviews?.latest ?? null, row.ci ?? null,
     row.diff === null ? null : [row.diff.additions, row.diff.deletions, row.diff.changedFiles],
+    row.areas ?? null,
   ]);
 }
 
@@ -166,6 +170,7 @@ function outcomeJournalRow(at: string, repo: string, pr: OutsidePrOutcomeV1): Ou
     reviews: pr.reviews,
     ci: pr.ci,
     diff: pr.diff,
+    areas: pr.areas,
     reverted: pr.reverted,
   };
 }
@@ -174,9 +179,9 @@ function outcomeJournalRow(at: string, repo: string, pr: OutsidePrOutcomeV1): Ou
  * The mutable evidence one closed row records, as the dedup compares it —
  * the outcome tuple minus `reverted` (a PR that never landed has nothing
  * to revert) and minus the close stamp itself (gh freezes closedAt once
- * the PR closes). A review, CI or declared-agent read arriving after the
- * row was first journaled, or a pre-fields row being rewritten, appends
- * once.
+ * the PR closes). A review, CI, declared-agent or file-path read
+ * arriving after the row was first journaled, or a pre-fields row
+ * being rewritten, appends once.
  */
 function closedEvidence(row: {
   agent: OutsidePrClosedJournalRow['agent'];
@@ -185,10 +190,12 @@ function closedEvidence(row: {
   reviews: OutsidePrReviewEvidence | null;
   ci: OutsidePrClosedJournalRow['ci'];
   diff: OutsidePrClosedJournalRow['diff'];
+  areas: OutsidePrClosedJournalRow['areas'];
 }): string {
   return JSON.stringify([
     row.agent ?? null, row.closedAt, row.createdAt, row.reviews?.decision ?? null, row.reviews?.latest ?? null, row.ci ?? null,
     row.diff === null ? null : [row.diff.additions, row.diff.deletions, row.diff.changedFiles],
+    row.areas ?? null,
   ]);
 }
 
@@ -208,6 +215,7 @@ function closedJournalRow(at: string, repo: string, pr: OutsidePrClosureV1): Out
     reviews: pr.reviews,
     ci: pr.ci,
     diff: pr.diff,
+    areas: pr.areas,
   };
 }
 

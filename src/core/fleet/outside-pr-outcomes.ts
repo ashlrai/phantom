@@ -46,7 +46,15 @@
  * `changedFiles`, three fields of the same merged-list read so they
  * cost no extra gh calls and are frozen at merge — or null when any of
  * the three is missing or malformed, an honest unknown never a guessed
- * zero. An absent
+ * zero. `areas` carries the surface labels gh's recorded file paths
+ * name, derived through the same directory-prefix rule the fleet's
+ * batch `area` label uses (metrics/pr-areas.ts prAreasFromPaths) from
+ * the `files` field of the same bounded per-PR evidence read — gh caps
+ * that list at 100 entries, so a larger diff records partial area
+ * evidence, the same bounded honesty every field in this read carries;
+ * null when the read failed, the PR sat past MAX_CI_READS or gh
+ * returned no usable file paths, [] when the recorded paths named no
+ * directory. An absent
  * `gh` reports
  * sourceState 'missing'; an unreadable revert ledger marks every revert
  * verdict 'unknown' rather than implying "not reverted"; a missing ledger
@@ -66,6 +74,7 @@
  * "closed without merging" evidence — never a rejection verdict.
  */
 import { credentialExecFile as execFile } from '../integrations/secrets.js';
+import { prAreasFromPaths } from '../metrics/pr-areas.js';
 import { scrubSecrets } from '../util/scrub.js';
 import { prKey } from '../improve/lesson-trial.js';
 import { readRevertOutcomeRecords, standingRevertKeys } from '../improve/revert-ledger.js';
@@ -93,10 +102,12 @@ const MERGED_PR_FIELDS = 'number,title,author,mergedAt,headRefName,createdAt,lat
  * state, so the two scans never see the same PR).
  */
 const CLOSED_PR_FIELDS = 'number,title,author,closedAt,headRefName,createdAt,latestReviews,reviewDecision,additions,deletions,changedFiles';
-/** The `gh pr view --json` field the bounded per-PR CI read always asks for. */
-const CI_PR_FIELDS = 'statusCheckRollup';
+/** The `gh pr view --json` fields the bounded per-PR evidence read always asks for: the check rollup plus the recorded file paths the area labels derive from. */
+const EVIDENCE_PR_FIELDS = 'statusCheckRollup,files';
 /** The extra `gh pr view --json` field requested only when the declared-agent line is needed. */
 const BODY_PR_FIELD = 'body';
+/** Bound on file entries one evidence read parses — gh itself caps `files` at 100. */
+const MAX_FILE_ENTRIES = 200;
 /**
  * Global per-pass bound on `gh pr view` evidence reads across every
  * repo — surviving outside merges are rare, but a wide window on a
@@ -388,6 +399,14 @@ export interface OutsidePrOutcomeV1 {
   ci: OutsidePrCiVerdict | null;
   /** gh's recorded diff size for the merge; null when any of the three fields was missing or malformed. */
   diff: OutsidePrDiffEvidence | null;
+  /**
+   * Area labels derived from gh's recorded file paths (the bounded
+   * per-PR `files` read through prAreasFromPaths); null when the
+   * evidence read failed, the PR sat past the read cap or gh returned
+   * no usable file paths — [] when the recorded paths named no
+   * directory surface.
+   */
+  areas: string[] | null;
   /** Agent product attributed by recorded evidence — branch/login convention first, else the body's declared "Agent used:" product; null = nothing recorded matched. */
   agent: string | null;
   /** gh never records which model produced a change — always null. */
@@ -603,25 +622,47 @@ function parseDiffEvidence(raw: Record<string, unknown>): OutsidePrDiffEvidence 
 }
 
 /**
+ * gh's recorded file paths for one PR as area labels, or null when gh
+ * returned no parseable `files` list — or a non-empty list carrying no
+ * usable path strings, which is malformed evidence, never a guessed
+ * empty set. An empty `files` array is gh's own "no files" answer and
+ * derives to []; paths that name no directory (root-level files)
+ * contribute nothing, so a real list of only those derives to [] too.
+ * gh caps `files` at 100 entries, so a larger diff records partial
+ * area evidence — bounded honesty, same as every field in this read.
+ */
+function parseFileAreas(files: unknown): string[] | null {
+  if (!Array.isArray(files)) return null;
+  const paths: string[] = [];
+  for (const entry of files.slice(0, MAX_FILE_ENTRIES)) {
+    if (isRecord(entry) && typeof entry['path'] === 'string') paths.push(entry['path']);
+  }
+  if (files.length > 0 && paths.length === 0) return null;
+  return prAreasFromPaths(paths);
+}
+
+/**
  * One bounded `gh pr view` evidence read per surviving outside PR:
- * the check-rollup verdict always, plus the body's declared "Agent
- * used:" product when `wantDeclaredAgent` is set (the caller sets it
- * only for PRs the branch/login convention left unattributed — a
- * convention match keeps precedence and never pays for the body).
- * `body` stays out of the `pr list` read either way: bodies are
- * unbounded text and would swamp the merged/closed list payload.
- * Null fields on any gh/parse failure; declaredAgent null when no
- * clean single-product declaration was recorded.
+ * the check-rollup verdict and recorded file paths always, plus the
+ * body's declared "Agent used:" product when `wantDeclaredAgent` is set
+ * (the caller sets it only for PRs the branch/login convention left
+ * unattributed — a convention match keeps precedence and never pays for
+ * the body). `body` stays out of the `pr list` read either way: bodies
+ * are unbounded text and would swamp the merged/closed list payload.
+ * Null fields on any gh/parse failure; declaredAgent null when no clean
+ * single-product declaration was recorded; areas null when no usable
+ * file-path evidence arrived.
  */
 async function readPrEvidence(
   gh: OutsidePrsGhRunner, cwd: string, repo: string, number: number, wantDeclaredAgent: boolean,
-): Promise<{ ci: OutsidePrCiVerdict | null; declaredAgent: string | null }> {
-  const fields = wantDeclaredAgent ? `${CI_PR_FIELDS},${BODY_PR_FIELD}` : CI_PR_FIELDS;
+): Promise<{ ci: OutsidePrCiVerdict | null; declaredAgent: string | null; areas: string[] | null }> {
+  const fields = wantDeclaredAgent ? `${EVIDENCE_PR_FIELDS},${BODY_PR_FIELD}` : EVIDENCE_PR_FIELDS;
   const raw = safeJson(await gh(cwd, ['pr', 'view', String(number), '--repo', repo, '--json', fields]));
-  if (!isRecord(raw)) return { ci: null, declaredAgent: null };
+  if (!isRecord(raw)) return { ci: null, declaredAgent: null, areas: null };
   return {
     ci: parseCheckRollupCi(raw['statusCheckRollup']),
     declaredAgent: wantDeclaredAgent ? declaredOutsidePrAgent(raw['body']) : null,
+    areas: parseFileAreas(raw['files']),
   };
 }
 
@@ -730,7 +771,7 @@ async function computeOutsidePrOutcomes(opts: ListOutsidePrOutcomesOptions): Pro
         const reverted: OutsidePrRevertVerdict = !revertKnown ? 'unknown' : revertedKeys.has(prKey(repo, pr.number)) ? 'yes' : 'no';
         return {
           repo, number: pr.number, title: pr.title, author: pr.author, head: pr.head, mergedAt: pr.mergedAt,
-          createdAt: pr.createdAt, reviews: pr.reviews, ci: null, diff: pr.diff,
+          createdAt: pr.createdAt, reviews: pr.reviews, ci: null, diff: pr.diff, areas: null,
           agent: outsidePrAgentAttribution(pr.head, pr.author), model: null, reverted,
         };
       });
@@ -741,13 +782,14 @@ async function computeOutsidePrOutcomes(opts: ListOutsidePrOutcomesOptions): Pro
   // Bounded per-PR evidence reads: one `gh pr view` per surviving
   // outside merge, capped globally at MAX_CI_READS so a wide window
   // cannot turn the read into a call storm. Each read fetches the CI
-  // rollup and — only for PRs the branch/login convention left
-  // unattributed — the body, whose declared "Agent used:" line fills
-  // the silent bucket (a convention match keeps precedence and never
-  // pays for the body). PRs past the cap keep ci:null and
-  // convention-only attribution — the honest unknowns — and a failed
-  // read degrades nothing: this evidence is additive, never a reason
-  // to mark the repo read unhealthy.
+  // rollup, the recorded file paths the area labels derive from and —
+  // only for PRs the branch/login convention left unattributed — the
+  // body, whose declared "Agent used:" line fills the silent bucket (a
+  // convention match keeps precedence and never pays for the body). PRs
+  // past the cap keep ci:null, areas:null and convention-only
+  // attribution — the honest unknowns — and a failed read degrades
+  // nothing: this evidence is additive, never a reason to mark the repo
+  // read unhealthy.
   const evidenceTargets: Array<{ cwd: string; repo: string; pr: OutsidePrOutcomeV1; wantDeclaredAgent: boolean }> = [];
   for (const repoRow of result.repos) {
     const cwd = discovery.repoCwds.get(repoRow.repo);
@@ -759,6 +801,7 @@ async function computeOutsidePrOutcomes(opts: ListOutsidePrOutcomesOptions): Pro
   await mapConcurrent(evidenceTargets.slice(0, MAX_CI_READS), 6, async (target) => {
     const evidence = await readPrEvidence(gh, target.cwd, target.repo, target.pr.number, target.wantDeclaredAgent);
     target.pr.ci = evidence.ci;
+    target.pr.areas = evidence.areas;
     if (target.pr.agent === null) target.pr.agent = evidence.declaredAgent;
   });
 
@@ -834,6 +877,11 @@ export interface OutsidePrClosureV1 {
   ci: OutsidePrCiVerdict | null;
   /** gh's recorded diff size; null when any of the three fields was missing or malformed. */
   diff: OutsidePrDiffEvidence | null;
+  /**
+   * Area labels derived from gh's recorded file paths — the same
+   * evidence the merged rows carry; null under the same rules.
+   */
+  areas: string[] | null;
   /** Agent product attributed by recorded evidence — branch/login convention first, else the body's declared "Agent used:" product; null = nothing recorded matched. */
   agent: string | null;
   /** gh never records which model produced a change — always null. */
@@ -933,7 +981,7 @@ async function computeOutsidePrClosures(opts: ListOutsidePrClosuresOptions): Pro
       .sort((a, b) => Date.parse(b.closedAt) - Date.parse(a.closedAt) || b.number - a.number)
       .map((pr) => ({
         repo, number: pr.number, title: pr.title, author: pr.author, head: pr.head, closedAt: pr.closedAt,
-        createdAt: pr.createdAt, reviews: pr.reviews, ci: null, diff: pr.diff,
+        createdAt: pr.createdAt, reviews: pr.reviews, ci: null, diff: pr.diff, areas: null,
         agent: outsidePrAgentAttribution(pr.head, pr.author), model: null,
       }));
     return { repo, state: 'healthy' as const, listed: rows.length, hitLimit: rows.length >= limit, prs };
@@ -942,9 +990,10 @@ async function computeOutsidePrClosures(opts: ListOutsidePrClosuresOptions): Pro
 
   // Bounded per-PR evidence reads, the same cap and fields the merged
   // pass applies — a closed PR's head-check verdict at close is the
-  // same rollup read, and an unattributed closure's body can carry the
-  // same declared "Agent used:" line. PRs past the cap keep ci:null
-  // and convention-only attribution, the honest unknowns.
+  // same rollup read, its files list the same area evidence, and an
+  // unattributed closure's body can carry the same declared "Agent
+  // used:" line. PRs past the cap keep ci:null, areas:null and
+  // convention-only attribution, the honest unknowns.
   const evidenceTargets: Array<{ cwd: string; repo: string; pr: OutsidePrClosureV1; wantDeclaredAgent: boolean }> = [];
   for (const repoRow of result.repos) {
     const cwd = discovery.repoCwds.get(repoRow.repo);
@@ -956,6 +1005,7 @@ async function computeOutsidePrClosures(opts: ListOutsidePrClosuresOptions): Pro
   await mapConcurrent(evidenceTargets.slice(0, MAX_CI_READS), 6, async (target) => {
     const evidence = await readPrEvidence(gh, target.cwd, target.repo, target.pr.number, target.wantDeclaredAgent);
     target.pr.ci = evidence.ci;
+    target.pr.areas = evidence.areas;
     if (target.pr.agent === null) target.pr.agent = evidence.declaredAgent;
   });
   return result;

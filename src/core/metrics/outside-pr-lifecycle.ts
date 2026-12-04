@@ -9,8 +9,9 @@
  * only in the sibling journal src/core/fleet/outside-outcome-sync.ts
  * writes: `<runs>/metrics/outside-pr-outcomes.jsonl`, one
  * fleet.outside-pr-outcome.v1 row per (repo, PR) verdict, with the
- * recorded agent attribution, gh's merge stamp, the recorded diff size
- * and the standing-set revert verdict already resolved. This module
+ * recorded agent attribution, gh's merge stamp, the recorded diff size,
+ * the file-path-derived area labels, the review/CI evidence and the
+ * standing-set revert verdict already resolved. This module
  * folds that journal into the same telemetry kinds on the daemon's
  * self-improvement cadence (the `outside-pr-telemetry-sync` off-tick
  * job), so community merges count in the outcome metrics by agent —
@@ -45,6 +46,20 @@
  *     the outside scan's own repo surface. Without the flag no consumer
  *     counts the merge at all, and first-write-wins would make that
  *     loss permanent.
+ *   - AREAS AND USER-FACING ARE THE JOURNALED PATH DERIVATION. The
+ *     outcome journal's `areas` carries the surface labels the sync
+ *     derived from gh's recorded per-PR file paths through the shared
+ *     telemetry.ts area vocabulary — the same directory-prefix rule the fleet's
+ *     batch `area` label uses — so a community merge scores
+ *     significance()'s area term on real surface evidence instead of
+ *     the default weight. When any label names a product surface a
+ *     user touches (the shared USER_FACING_AREA_ROOTS list), the rows
+ *     stamp `userFacing: true`, feeding the +2.5 term; internal-only
+ *     labels, an empty recorded set and absent evidence all leave the
+ *     field unstamped — an unproven surface is unknown, never claimed
+ *     false, matching the fleet channel's own rule. gh caps its files
+ *     list at 100 entries, so a larger diff's labels are partial — the
+ *     same bounded evidence every journaled field carries.
  *   - CI FIRST-PASS IS ONLY EVER THE RECORDED FAILURE. The journal's
  *     `ci` verdict is gh's final check-rollup state on the merge head —
  *     'failure' means at least one recorded head check ended in a
@@ -86,7 +101,7 @@ import {
   type LedgerReadState, type LedgerTailRead,
 } from '../router/outcomes.js';
 import {
-  metricsFile, readTelemetry, recordEvent,
+  metricsFile, readTelemetry, recordEvent, userFacingArea,
   type TelemetryEvent, type TelemetryInput,
 } from './telemetry.js';
 
@@ -121,6 +136,8 @@ export interface OutsidePrLifecycleCandidate {
     additions?: number;
     deletions?: number;
     files?: number;
+    areas?: string[];
+    userFacing?: boolean;
     ciPassedFirstTry?: boolean;
   };
 }
@@ -176,10 +193,18 @@ export function foldOutsidePrOutcomeJournal(
     // gh's rollup shows each check's latest state, so 'success' cannot
     // prove the first attempt was green and stays absent.
     const ciFirstTry = row.ci === 'failure' ? false : null;
+    // Journaled area labels feed significance()'s area term; an empty
+    // recorded set and absent evidence both stay unstamped — unknown
+    // stays unknown. userFacing stamps only on positive surface
+    // evidence, the same never-claim-false rule the fleet channel runs.
+    const areas = row.areas !== null && row.areas.length > 0 ? row.areas : undefined;
+    const userFacing = areas !== undefined && areas.some(userFacingArea);
     const base = {
       sessionId, agent,
       pr: {
         repo, number: row.number, ...diffFields(row),
+        ...(areas !== undefined ? { areas } : {}),
+        ...(userFacing ? { userFacing: true } : {}),
         ...(ciFirstTry !== null ? { ciPassedFirstTry: ciFirstTry } : {}),
       },
     };
@@ -323,6 +348,8 @@ export async function syncOutsidePrLifecycleTelemetry(
         ...(pr.additions !== undefined ? { additions: pr.additions } : {}),
         ...(pr.deletions !== undefined ? { deletions: pr.deletions } : {}),
         ...(pr.files !== undefined ? { files: pr.files } : {}),
+        ...(pr.areas !== undefined ? { areas: pr.areas } : {}),
+        ...(pr.userFacing !== undefined ? { userFacing: pr.userFacing } : {}),
         ...(pr.ciPassedFirstTry !== undefined ? { ciPassedFirstTry: pr.ciPassedFirstTry } : {}),
       };
       // The kind literal must narrow per branch for TelemetryInput's

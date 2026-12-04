@@ -109,7 +109,7 @@ const row = (
 ): OutsidePrOutcomeJournalRow => ({
   v: 1, kind: OUTSIDE_PR_OUTCOME_SCHEMA, at: AT,
   repo, number, title: `fix ${number}`, author: 'ext-dev', agent, model: null,
-  mergedAt, createdAt: null, reviews: null, ci: null, diff: null, reverted: verdict, ...over,
+  mergedAt, createdAt: null, reviews: null, ci: null, diff: null, areas: null, reverted: verdict, ...over,
 });
 
 const closedRow = (
@@ -121,7 +121,7 @@ const closedRow = (
 ): OutsidePrClosedJournalRow => ({
   v: 1, kind: OUTSIDE_PR_CLOSED_SCHEMA, at: AT,
   repo, number, title: `close ${number}`, author: 'ext-dev', agent, model: null,
-  closedAt, createdAt: null, reviews: null, ci: null, diff: null, ...over,
+  closedAt, createdAt: null, reviews: null, ci: null, diff: null, areas: null, ...over,
 });
 
 /** The evidence tallies every seat reports when its journaled rows carry no createdAt/reviews/ci/diff and no closures. */
