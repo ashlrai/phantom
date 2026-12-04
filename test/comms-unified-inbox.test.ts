@@ -3255,9 +3255,9 @@ describe('readUnifiedInbox session handoffs', () => {
     repoState: { root: '/fake/host/root', head: 'a'.repeat(40), digest: 'b'.repeat(64), entireCheckpoint: null },
     ...over,
   });
-  /** `<runsDir>/handoffs/<job>.jsonl` — the default reader's real path, private modes like the writer's. */
+  /** `<runsDir>/handffs/<job>.jsonl` — the default reader's real path, private modes like the writer's. */
   const writeJournal = (job: string, records: object[]) => {
-    const dir = join(runsDir, 'handoffs');
+    const dir = join(runsDir, 'handffs');
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     writeFileSync(join(dir, `${job}.jsonl`), records.map(r => JSON.stringify(r)).join('\n') + '\n', { mode: 0o600 });
   };
@@ -3317,7 +3317,7 @@ describe('readUnifiedInbox session handoffs', () => {
 
     // A corrupt journal degrades the source but the readable one still lists.
     writeJournal('RQ-SESS-1', [record('RQ-SESS-1')]);
-    const dir = join(runsDir, 'handoffs');
+    const dir = join(runsDir, 'handffs');
     writeFileSync(join(dir, 'RQ-BAD.jsonl'), 'not json at all\n', { mode: 0o600 });
     const degraded = await read();
     expect(degraded.sources['session-handoff']).toEqual({ state: 'degraded', pending: 1 });

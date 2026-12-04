@@ -2188,10 +2188,12 @@ the same split the unified inbox keeps between its `bus` and
 grants no authority.
 The `sessions` section is the digest's window into the fleet's open
 session-handoff checkpoints — the same `listSessionHandoffs` bounded
-scan `phm checkpoint handoff list`, `fleet_session_handoffs` and the
+scan `phm checkpoint handoff list`, `fleet_session_handoffs`, the
+native `phm mcp` gateway's `ashlr_agent_bus_session_handoff`/
+`ashlr_agent_bus_session_handoffs` and the
 `agents bus status` probe serve, so checkpointed work awaiting resume
 or failover lists beside feed jobs and seat handoffs instead of behind
-a third command: every journal under `<runsRoot>/handoffs` (the same
+a third command: every journal under `<runsRoot>/handffs` (the same
 runs root the wakes section resolves — `runsRoot`, else
 `ASHLR_RUNS_DIR`, else `~/.ashlr-runs`) whose latest signal is not
 `completed`, newest revision first, the first 20 shown with `matched`
@@ -3051,7 +3053,7 @@ retained rows and a `truncated` flag marking the tally a floor when
 coverage was partial; 0 on a verified-missing or verified-empty store,
 null when unreadable, never envelope ids, original parties or bodies),
 the session-handoff journal store
-`<runsRoot>/handoffs` that `phm checkpoint handoff list|show` and
+`<runsRoot>/handffs` that `phm checkpoint handoff list|show` and
 `fleet_session_handoffs` read through the same `listSessionHandoffs`
 bounded scan under the same runs root the wake probe resolves
 (`ASHLR_RUNS_DIR` or `~/.ashlr-runs` by default — `source` plus `journals`

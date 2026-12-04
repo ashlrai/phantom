@@ -497,6 +497,14 @@ exports[`MCP CLI JSON inventory > keeps the inventory fields and native classifi
       "safety": "read",
     },
     {
+      "name": "ashlr_agent_bus_session_handoff",
+      "safety": "read",
+    },
+    {
+      "name": "ashlr_agent_bus_session_handoffs",
+      "safety": "read",
+    },
+    {
       "name": "phantom_fleet_apps_history",
       "safety": "read",
     },
@@ -5033,6 +5041,128 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
       "type": "object",
     },
     "name": "ashlr_agent_bus_thread",
+  },
+  {
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "job": {
+          "description": "<description>",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$",
+          "type": "string",
+        },
+      },
+      "required": [
+        "job",
+      ],
+      "type": "object",
+    },
+    "name": "ashlr_agent_bus_session_handoff",
+  },
+  {
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "before": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "capabilities": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$",
+              "type": "string",
+            },
+            {
+              "items": {
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$",
+                "type": "string",
+              },
+              "maxItems": 32,
+              "type": "array",
+            },
+          ],
+          "description": "<description>",
+        },
+        "job": {
+          "description": "<description>",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$",
+          "type": "string",
+        },
+        "lane": {
+          "description": "<description>",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$",
+          "type": "string",
+        },
+        "model": {
+          "description": "<description>",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$",
+          "type": "string",
+        },
+        "needs": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$",
+              "type": "string",
+            },
+            {
+              "items": {
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$",
+                "type": "string",
+              },
+              "maxItems": 32,
+              "type": "array",
+            },
+          ],
+          "description": "<description>",
+        },
+        "pressure": {
+          "description": "<description>",
+          "type": "boolean",
+        },
+        "repo": {
+          "description": "<description>",
+          "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$",
+          "type": "string",
+        },
+        "signal": {
+          "description": "<description>",
+          "enum": [
+            "checkpoint",
+            "rate-limit",
+            "quota-exhausted",
+            "budget",
+            "completed",
+          ],
+          "type": "string",
+        },
+        "since": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "state": {
+          "description": "<description>",
+          "enum": [
+            "open",
+            "completed",
+          ],
+          "type": "string",
+        },
+        "tier": {
+          "description": "<description>",
+          "enum": [
+            "fast",
+            "mid",
+            "work",
+            "frontier",
+          ],
+          "type": "string",
+        },
+      },
+      "required": [],
+      "type": "object",
+    },
+    "name": "ashlr_agent_bus_session_handoffs",
   },
   {
     "inputSchema": {

@@ -287,7 +287,7 @@ export function listSessionHandoffs(runs: string, filter?: SessionHandoffListFil
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return handoffList('missing');
     return handoffList('unavailable');
   }
-  const dir = join(root, 'handoffs'); // Wire spelling is intentional: runs/handffs/<job>.jsonl.
+  const dir = join(root, 'handffs'); // Wire spelling is intentional: runs/handffs/<job>.jsonl.
   try { lstatSync(dir); }
   catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return handoffList('missing');
