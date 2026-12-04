@@ -8615,16 +8615,22 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // Agent-quality telemetry capture coverage (same
   // $ASHLR_HOME/metrics/events.jsonl journal): recordEvent's closed kind
   // vocabulary was designed for auto-ingest — session lifecycle, usage,
-  // tool.called and the pr.* lifecycle/rating kinds — but the only
-  // in-tree producers are `phm decide` (decision rows) and manual
-  // `phm metrics record`, and the pr.rated raters have no caller
-  // either. telemetryQualityBacklogItems folds the pr.* rows that would
-  // arrive; with none arriving it sees zero shipped merges, so the dead
-  // channel stayed invisible to every feed that only reads rows that DO
-  // land (telemetryCaptureBacklogItems below). The feed tallies
-  // contract-valid events per kind family inside the retained tail and
-  // emits one item naming the families with zero recorded rows; rows
-  // count only under recordEvent's own validInput contract (the same
+  // tool.called and the pr.* lifecycle/rating kinds. Producers have
+  // since landed for most of it — the daemon's session-telemetry-sync,
+  // pr-telemetry-sync and outside-pr-telemetry-sync off-tick jobs fold
+  // jobs.jsonl and the outside-PR outcomes journal into session.*,
+  // usage and pr.merged/pr.reverted, and `phm decide` writes decision
+  // rows — while tool.called remains manual-only, gradeBatch has no
+  // caller for pr.rated, and pr.opened has no producer. A designed
+  // family at zero rows is indistinguishable in the journal whether
+  // its auto-ingest was never wired or a wired producer stopped
+  // producing, and telemetryQualityBacklogItems folds only the pr.*
+  // rows that arrive (telemetryCaptureBacklogItems below). The feed
+  // tallies contract-valid events per kind family inside the retained
+  // tail and emits one item naming the families with zero recorded
+  // rows, with per-family guidance distinguishing a silent wired
+  // producer from a never-wired kind; rows count only under
+  // recordEvent's own validInput contract (the same
   // parseTelemetryQualityText the sibling feed uses), the item needs at
   // least TELEMETRY_CAPTURE_MIN_ROWS contract-valid rows before absent
   // kinds mean anything, a missing or non-'read' journal yields nothing
