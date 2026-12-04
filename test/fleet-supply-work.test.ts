@@ -192,7 +192,7 @@ describe('fleet supply work', () => {
     vi.spyOn(console, 'log').mockImplementation((s: string) => { out.push(s); });
     const code = await cmdFleetSupplyWork(['--lane', 'codex-personal', '--n', '5', '--json'], deps);
     return { code, report: JSON.parse(out[0]!) as {
-      sources: Record<string, { status: string; count: number | null; fix?: string }>;
+      sources: Record<string, { status: string; count: number | null; fix?: string; total?: number }>;
       lines: string[]; emitted: number; gap: number;
       inFlight: { issue: number; prs: number[] }[];
     } };
@@ -706,6 +706,60 @@ describe('fleet supply work', () => {
         ghApi: async () => JSON.stringify({ total_count: 0, incomplete_results: 'yes', items: [] }),
       })).rejects.toThrow('Invalid issues response');
     });
+
+    it('sets the total latch to the tracker-reported total_count, not the rows kept', async () => {
+      const total = { value: null as number | null };
+      const issues = await readIssues({
+        // The query matches every open issue; the supply filter keeps only
+        // the labeled one, so count (1) and the reported total (847) answer
+        // different questions — the funnel the report surfaces.
+        fetchImpl: (async () => jsonResponse({
+          total_count: 847, incomplete_results: false,
+          items: [starterIssue(7), { title: 'Plain bug', number: 8, labels: [] }],
+        })) as unknown as typeof fetch,
+        total,
+      });
+      expect(total.value).toBe(847);
+      expect(issues).toHaveLength(1);
+    });
+
+    it('keeps the same reported total across pages and through the gh fallback', async () => {
+      const paged = { value: null as number | null };
+      const fetchImpl = vi.fn()
+        .mockResolvedValueOnce(jsonResponse({ total_count: 250, incomplete_results: false, items: Array.from({ length: 100 }, (_, i) => starterIssue(i + 1)) }))
+        .mockResolvedValueOnce(jsonResponse({ total_count: 250, incomplete_results: false, items: Array.from({ length: 100 }, (_, i) => starterIssue(i + 101)) }))
+        .mockResolvedValueOnce(jsonResponse({ total_count: 250, incomplete_results: false, items: Array.from({ length: 50 }, (_, i) => starterIssue(i + 201)) }));
+      await readIssues({ fetchImpl: fetchImpl as unknown as typeof fetch, total: paged });
+      expect(paged.value).toBe(250);
+      // A gh-served page reports the same field — whichever transport answered,
+      // the latch carries the tracker's total.
+      const viaGh = { value: null as number | null };
+      await readIssues({
+        fetchImpl: failingFetch() as unknown as typeof fetch,
+        ghApi: async () => JSON.stringify({ total_count: 42, incomplete_results: false, items: [starterIssue(7)] }),
+        total: viaGh,
+      });
+      expect(viaGh.value).toBe(42);
+    });
+
+    it('leaves the total latch unset when total_count is missing or malformed, without failing the scan', async () => {
+      for (const body of [
+        { incomplete_results: false, items: [starterIssue(3)] },
+        { total_count: 'many', incomplete_results: false, items: [starterIssue(3)] },
+        { total_count: -1, incomplete_results: false, items: [starterIssue(3)] },
+        { total_count: 1.5, incomplete_results: false, items: [starterIssue(3)] },
+      ]) {
+        const total = { value: null as number | null };
+        const issues = await readIssues({
+          fetchImpl: (async () => jsonResponse(body)) as unknown as typeof fetch,
+          total,
+        });
+        // total_count is report metadata, not scan input: an unusable value
+        // drops the field — the rows still read, the latch stays unset.
+        expect(total.value).toBeNull();
+        expect(issues).toHaveLength(1);
+      }
+    });
   });
 
   describe('probeGhPresence', () => {
@@ -1019,7 +1073,7 @@ describe('fleet supply work', () => {
       return { code, report: JSON.parse(out[0]!) as {
         schema: string; repo: string; repoUrl: string; guide: string; guideUrl: string;
         requested: number; emitted: number; available: number; gap: number;
-        sources: Record<string, { status: string; count: number | null; fix?: string }>;
+        sources: Record<string, { status: string; count: number | null; fix?: string; total?: number }>;
         items: { kind: string; ref: string; title: string; url?: string; guidance?: string; labels?: string[]; createdAt?: string; updatedAt?: string; commentCount?: number; assigned?: boolean; triageHold?: string[] }[];
         inFlight: { issue: number; prs: number[] }[];
         mergedRefs: { issue: number; prs: number[]; truncated?: boolean }[];
@@ -1888,6 +1942,105 @@ describe('fleet supply work', () => {
         // "no pickable items" claim would be false.
         expect(text).toContain('ROADMAP.md:1 — Roadmap only');
         expect(text).not.toContain('No pickable items');
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
+    it('reports the tracker open-issue total beside the supply count', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      try {
+        const { code, report } = await runContributor(['--contributor', '--json'], {
+          ...contributorDeps(root),
+          // A scan that attaches the tracker's reported total: count is the
+          // supply-marked subset, total is every open issue the query
+          // matched — "1 of 847" is thin labeling on a large tracker, not a
+          // small one.
+          readIssues: async (scan?: { total?: { value: number | null } }) => {
+            if (scan?.total !== undefined) scan.total.value = 847;
+            return [issueCandidate(8585)];
+          },
+        });
+        expect(code).toBe(0);
+        expect(report.sources.issues).toEqual({ status: 'ok', count: 1, total: 847 });
+        // A scan attaching no total leaves the field absent — the report
+        // never guesses a tracker size it was not told.
+        const bare = await runContributor(['--contributor', '--json'], contributorDeps(root));
+        expect(bare.report.sources.issues).toEqual({ status: 'ok', count: 2 });
+        expect(bare.report.sources.issues).not.toHaveProperty('total');
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
+    it('prints the open-issue total on the issues source line in text mode', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      try {
+        const out: string[] = [];
+        vi.spyOn(console, 'log').mockImplementation((s: string) => { out.push(s); });
+        expect(await cmdFleetSupplyWork(['--contributor'], {
+          ...contributorDeps(root),
+          readIssues: async (scan?: { total?: { value: number | null } }) => {
+            if (scan?.total !== undefined) scan.total.value = 847;
+            return [issueCandidate(8585)];
+          },
+        })).toBe(0);
+        const text = out.join('\n');
+        expect(text).toContain('issues: 1 of 847 open');
+        // Sources with no tracker total keep their bare count lines.
+        expect(text).toContain('prs: 0');
+        expect(text).toContain('timelines: 1');
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
+    it('names an empty tracker when the reported open-issue total is zero', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      try {
+        const out: string[] = [];
+        vi.spyOn(console, 'log').mockImplementation((s: string) => { out.push(s); });
+        const code = await cmdFleetSupplyWork(['--contributor'], {
+          runsDir: root,
+          readIssues: async (scan?: { total?: { value: number | null } }) => {
+            if (scan?.total !== undefined) scan.total.value = 0;
+            return [];
+          },
+          readRoadmap: async () => [],
+          readTodos: async () => [],
+          readPrRefs: async () => ({ scanned: 0, refs: new Map<number, readonly number[]>() }),
+          readMergedRefs: async () => ({ refs: [], truncated: false }),
+          checkoutRoot: async () => null,
+        });
+        expect(code).toBe(0);
+        const text = out.join('\n');
+        expect(text).toContain('issues: 0 of 0 open');
+        // Zero open issues means file the first — the label ask still rides
+        // the shared tail since a new report earns it the same way.
+        expect(text).toContain('the tracker reports no open issues');
+        expect(text).toContain('file a bug or feature request and ask for the agent-ready label');
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
+    it('points at labeling existing work when open issues exist but none is supply-marked', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      try {
+        const out: string[] = [];
+        vi.spyOn(console, 'log').mockImplementation((s: string) => { out.push(s); });
+        const code = await cmdFleetSupplyWork(['--contributor'], {
+          runsDir: root,
+          // The tracker reports 640 open issues and the complete scan kept
+          // zero supply candidates: the gap is labeling, not filing — the
+          // faster route names asking for the label on a well-scoped one.
+          readIssues: async (scan?: { total?: { value: number | null } }) => {
+            if (scan?.total !== undefined) scan.total.value = 640;
+            return [];
+          },
+          readRoadmap: async () => [],
+          readTodos: async () => [],
+          readPrRefs: async () => ({ scanned: 0, refs: new Map<number, readonly number[]>() }),
+          readMergedRefs: async () => ({ refs: [], truncated: false }),
+          checkoutRoot: async () => null,
+        });
+        expect(code).toBe(0);
+        const text = out.join('\n');
+        expect(text).toContain('issues: 0 of 640 open');
+        expect(text).toContain('the tracker reports 640 open issues and none carries the supply labels');
+        expect(text).toContain('ask for the agent-ready label on a well-scoped open issue');
       } finally { rmSync(root, { recursive: true, force: true }); }
     });
 

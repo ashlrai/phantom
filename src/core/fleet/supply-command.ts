@@ -65,6 +65,20 @@ function unknownSourceFixLines(sources: Record<string, SupplySource>): string[] 
   return Object.entries(sources).flatMap(([name, s]) =>
     s.status === 'unknown' && s.fix !== undefined ? [`  ${name}: ${s.fix}`] : []);
 }
+
+/** One source's status line in the text report — `name: count`, `unknown`
+ *  when the scan could not read, `available` when a source reports no
+ *  count. A GitHub-search source that reported the tracker's `total_count`
+ *  adds `of <total> open` after the count: the issues count is only the
+ *  supply-marked subset the client-side filter kept, so "5 of 847 open"
+ *  reads as thin labeling on a large tracker where a bare "5" would read
+ *  as a tiny one. `(partial)` rides last — the same lower-bound marker the
+ *  JSON `partial` field carries. */
+function sourceStatusLine(name: string, source: SupplySource): string {
+  const value = source.status === 'unknown' ? 'unknown' : source.count ?? 'available';
+  const total = source.total === undefined ? '' : ` of ${source.total} open`;
+  return `${name}: ${value}${total}${source.partial === true ? ' (partial)' : ''}`;
+}
 // The doc every contributor item flow lands on; named once so the JSON
 // report's `guide` field and the text footer cannot drift apart.
 const CONTRIBUTOR_GUIDE = 'docs/CONTRIBUTE-WITH-AN-AGENT.md';
@@ -113,15 +127,23 @@ async function gatherSupplyCandidates(deps: SupplyWorkDeps): Promise<{ sources: 
   // a lower bound on the matching set rather than proof of coverage. A
   // stubbed reader never sets it — a stub defines the complete scan.
   const issuesIncomplete = { value: false };
+  // The same scan's reported-total latch: the tracker's total_count is the
+  // whole open-issue count the client-side supply filter narrowed `count`
+  // down from, so the report can say "5 of 847" instead of letting a thin
+  // supply list read as a tiny tracker. Only the issues query gets the
+  // latch — the other sources have no tracker total to report.
+  const issuesTotal = { value: null as number | null };
   const scans = await Promise.allSettled([
-    (deps.readIssues ?? readIssues)({ incomplete: issuesIncomplete }),
+    (deps.readIssues ?? readIssues)({ incomplete: issuesIncomplete, total: issuesTotal }),
     checkout === null ? outside() : (deps.readRoadmap ?? readRoadmap)(checkout),
     checkout === null ? outside() : (deps.readTodos ?? readTodos)(checkout),
   ]);
   for (const [i, name] of ['issues', 'roadmap', 'todos'].entries()) {
     const scan = scans[i]!;
     sources[name] = scan.status === 'fulfilled'
-      ? { status: 'ok', count: scan.value.length, ...(name === 'issues' && issuesIncomplete.value ? { partial: true as const } : {}) }
+      ? { status: 'ok', count: scan.value.length,
+          ...(name === 'issues' && issuesTotal.value !== null ? { total: issuesTotal.value } : {}),
+          ...(name === 'issues' && issuesIncomplete.value ? { partial: true as const } : {}) }
       : { status: 'unknown', count: null };
     if (scan.status === 'fulfilled') candidates.push(...scan.value);
   }
@@ -334,7 +356,7 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
     // like the scan found only twenty items. The same numbers the JSON
     // report's requested/emitted/available/gap fields carry.
     console.log(`Requested ${limit}; found ${items.length} of ${ranked.length} available; gap ${limit - items.length}.`);
-    for (const [name, source] of Object.entries(sources)) console.log(`${name}: ${source.status === 'unknown' ? 'unknown' : source.count ?? 'available'}${source.partial === true ? ' (partial)' : ''}`);
+    for (const [name, source] of Object.entries(sources)) console.log(sourceStatusLine(name, source));
     // Each unknown source already carries its fix in the JSON entry; print
     // the same remediation here so a human reading the text report sees the
     // next step instead of a bare "unknown" that reads as empty.
@@ -359,11 +381,26 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
     // silent. The claim needs a complete, non-partial issues read with zero
     // supply candidates and no emitted items — an unknown or partial scan
     // already printed its own fix or caveat above and cannot vouch the
-    // tracker is empty, and local items mean the list was never empty.
+    // tracker is empty, and local items mean the list was never empty. The
+    // tracker's reported open-issue total sharpens the read when the scan
+    // carried one: zero open issues means file the first; a nonzero total
+    // means open work exists but none carries a supply mark, so labeling a
+    // well-scoped existing issue is the faster route than filing a new one.
+    // An unreported total keeps the scan-only wording — unknown stays
+    // unknown, never a guessed tracker size.
     const issuesSource = sources.issues;
     if (ranked.length === 0 && issuesSource !== undefined && issuesSource.status === 'ok' &&
         issuesSource.count === 0 && issuesSource.partial !== true) {
-      console.log('No pickable items — the tracker scan found no open issue carrying the supply labels (agent-ready, good first issue, help wanted). To put work on this list, file a bug or feature request and ask for the agent-ready label once the expected outcome and a way to verify it are clear; triage details: docs/COMMUNITY.md#how-feedback-gets-triaged.');
+      const total = issuesSource.total;
+      const scope = total === undefined
+        ? 'the tracker scan found no open issue carrying the supply labels (agent-ready, good first issue, help wanted)'
+        : total === 0
+          ? 'the tracker reports no open issues'
+          : `the tracker reports ${total} open issues and none carries the supply labels (agent-ready, good first issue, help wanted)`;
+      const route = typeof total === 'number' && total > 0
+        ? 'ask for the agent-ready label on a well-scoped open issue — or file a bug or feature request and ask for the label'
+        : 'file a bug or feature request and ask for the agent-ready label';
+      console.log(`No pickable items — ${scope}. To put work on this list, ${route} once the expected outcome and a way to verify it are clear; triage details: docs/COMMUNITY.md#how-feedback-gets-triaged.`);
     }
     // The footer names the tracker and the flow doc's fetchable URL, not only
     // the repo-relative path: this command is the work-discovery surface a
@@ -447,7 +484,7 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
       console.log(`Skipped ${inFlightList.length} issue candidate${inFlightList.length === 1 ? '' : 's'} an open pull request already closes — claimed work, not open supply: ${shown}${inFlightList.length > 3 ? ` +${inFlightList.length - 3} more` : ''}.`);
     }
     console.log(`Requested ${n}; found ${lines.length}; gap ${n - lines.length}.`);
-    for (const [name, source] of Object.entries(sources)) console.log(`${name}: ${source.status === 'unknown' ? 'unknown' : source.count ?? 'available'}${source.partial === true ? ' (partial)' : ''}`);
+    for (const [name, source] of Object.entries(sources)) console.log(sourceStatusLine(name, source));
     // The same remediation block --contributor prints: every unknown source
     // already carries its fix in the JSON entry, and a human reading text
     // mode sees the next step instead of a bare "unknown" that reads empty.

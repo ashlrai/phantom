@@ -1882,6 +1882,21 @@ and every item, mark or in-flight exclusion derived from it are a lower
 bound, never proof of coverage. Text mode prints `(partial)` on the
 source line and a caveat naming which verdict to doubt; a retry can
 return the full set.
+A `sources` entry can also carry `total`: the `issues` scan reports the
+tracker's own `total_count` — every open issue on the tracker the
+client-side supply filter narrowed `count` down from — so `count: 5`
+beside `total: 847` reads as thin labeling on a large tracker rather
+than a small one. The value is reported verbatim even when it disagrees
+with the rows read, a `partial` source already marks that coverage as
+a lower bound, and the field stays absent when the response carried no
+usable total — unknown stays absent, never a guessed 0. Text mode
+prints it as `of <total> open` on the source line (`issues: 5 of 847
+open`). The empty-supply note reads it too: a reported `total: 0`
+means the tracker has no open issues at all, while a nonzero total
+with zero supply candidates means open work exists but none carries a
+supply mark — so the note names asking for the `agent-ready` label on
+a well-scoped existing issue as the faster route before filing a new
+one.
 Text mode prints one `ref — title` line per item with
 the item's URL, labels, activity dates and guidance beneath it and an
 `in flight:` line naming the
