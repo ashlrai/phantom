@@ -1330,7 +1330,7 @@ describe('fleet supply work', () => {
         checkoutElsewhere?: string; checkoutRemotes?: string[];
         requested: number; emitted: number; available: number; gap: number;
         sources: Record<string, { status: string; count: number | null; fix?: string; total?: number }>;
-        items: { kind: string; ref: string; title: string; url?: string; excerpt?: string; guidance?: string; labels?: string[]; createdAt?: string; updatedAt?: string; commentCount?: number; assigned?: boolean; triageHold?: string[]; authorAssociation?: string; reactionCount?: number }[];
+        items: { kind: string; ref: string; title: string; url?: string; excerpt?: string; guidance?: string; labels?: string[]; createdAt?: string; updatedAt?: string; commentCount?: number; assigned?: boolean; triageHold?: string[]; notWorkable?: string[]; authorAssociation?: string; reactionCount?: number }[];
         inFlight: { issue: number; prs: number[] }[];
         mergedRefs: { issue: number; prs: number[]; truncated?: boolean }[];
         mergedRefsUnknown: number[];
@@ -1621,6 +1621,63 @@ describe('fleet supply work', () => {
         expect(text.match(/triage hold:/g)).toHaveLength(2);
         expect(text).toContain('triage hold: needs-triage — this issue may not be ready yet; check it and its latest comments before starting');
         expect(text).toContain('triage hold: needs-info, needs-triage — this issue may not be ready yet');
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
+    it('marks issues carrying a not-workable label beside a supply label', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      try {
+        // GitHub's default close-out labels — 'duplicate', 'invalid',
+        // 'question', 'wontfix' — are the tracker's own "probably not
+        // workable" vocabulary. Labels are independent marks, so one can
+        // sit beside 'agent-ready' when the ready marks are stale or the
+        // negative mark is: the item keeps its place in the list — the
+        // mark is a caveat, not an exclusion — but names the labels in
+        // canonical spelling so the contributor checks the issue and its
+        // latest comments before investing.
+        const deps = {
+          ...contributorDeps(root),
+          readIssues: async () => [
+            { title: 'Wontfix issue', source: 'GitHub issue #9011', dataClass: 'public' as const,
+              labels: ['agent-ready', 'WontFix'],
+              guidance: 'Reference "Fixes #9011" in the PR body so the issue closes on merge. See docs/CONTRIBUTE-WITH-AN-AGENT.md for the contribution flow.' },
+            { title: 'Double marked', source: 'GitHub issue #9012', dataClass: 'public' as const,
+              labels: ['duplicate', 'question', 'help wanted'],
+              guidance: 'Reference "Fixes #9012" in the PR body so the issue closes on merge. See docs/CONTRIBUTE-WITH-AN-AGENT.md for the contribution flow.' },
+            { title: 'Clean issue', source: 'GitHub issue #9013', dataClass: 'public' as const,
+              labels: ['good first issue'],
+              guidance: 'Reference "Fixes #9013" in the PR body so the issue closes on merge. See docs/CONTRIBUTE-WITH-AN-AGENT.md for the contribution flow.' },
+          ],
+        };
+        const { code, report } = await runContributor(['--contributor', '--json'], deps);
+        expect(code).toBe(0);
+        // The mark lists the canonical sorted spellings — 'WontFix' matches
+        // case-insensitively and emits lowercase; both marks on one issue
+        // sort together. The item itself is unchanged: still listed,
+        // still carrying its own labels and guidance.
+        expect(report.items.find(i => i.ref === 'GitHub issue #9011')).toMatchObject({
+          notWorkable: ['wontfix'], labels: ['WontFix', 'agent-ready'],
+        });
+        expect(report.items.find(i => i.ref === 'GitHub issue #9012')).toMatchObject({
+          notWorkable: ['duplicate', 'question'],
+        });
+        // A supply label with no close-out mark beside it carries no field —
+        // 'good first issue' alone reads as verified starter work.
+        expect(report.items.find(i => i.ref === 'GitHub issue #9013')).not.toHaveProperty('notWorkable');
+        // Checkout-local items never carry tracker labels, so they never
+        // carry the mark either.
+        for (const item of report.items.filter(i => i.kind !== 'issue')) {
+          expect(item).not.toHaveProperty('notWorkable');
+        }
+        const out: string[] = [];
+        vi.spyOn(console, 'log').mockImplementation((s: string) => { out.push(s); });
+        expect(await cmdFleetSupplyWork(['--contributor'], deps)).toBe(0);
+        const text = out.join('\n');
+        // One caveat line per marked item, naming the labels; the clean
+        // issue and the checkout-local items print none.
+        expect(text.match(/not workable:/g)).toHaveLength(2);
+        expect(text).toContain('not workable: wontfix — the tracker may already have judged this issue unpickable; check it and its latest comments before starting');
+        expect(text).toContain('not workable: duplicate, question — the tracker may already have judged this issue unpickable');
       } finally { rmSync(root, { recursive: true, force: true }); }
     });
 
@@ -2961,6 +3018,35 @@ describe('fleet supply work', () => {
       ], 10);
       expect(promoted.map(i => i.ref)).toEqual(['GitHub issue #74', 'GitHub issue #73']);
       expect(promoted[0]).toMatchObject({ triageHold: ['needs-triage'] });
+    });
+
+    it('supplyContributorItems emits notWorkable on issue items only, canonical and sorted', () => {
+      const items = supplyContributorItems([
+        { title: 'Marked issue', source: 'GitHub issue #90', labels: ['agent-ready', 'WontFix'] },
+        // Both close-out labels on one row sort together in canonical
+        // lowercase; a case-variant duplicate collapses into the one
+        // canonical name.
+        { title: 'Double mark', source: 'GitHub issue #91', labels: ['question', 'DUPLICATE', 'duplicate'] },
+        // Supply labels without a close-out mark beside them emit no field.
+        { title: 'Clean issue', source: 'GitHub issue #92', labels: ['good first issue', 'help wanted'] },
+        // Checkout-local work never carries tracker labels — even a
+        // hand-built candidate smuggling close-out spellings in emits none.
+        { title: 'Roadmap work', source: 'ROADMAP.md:2', labels: ['wontfix'] },
+      ], 10);
+      const byRef = new Map(items.map(item => [item.ref, item]));
+      expect(byRef.get('GitHub issue #90')).toMatchObject({ kind: 'issue', notWorkable: ['wontfix'] });
+      expect(byRef.get('GitHub issue #91')).toMatchObject({ kind: 'issue', notWorkable: ['duplicate', 'question'] });
+      expect(byRef.get('GitHub issue #92')).not.toHaveProperty('notWorkable');
+      expect(byRef.get('ROADMAP.md:2')).not.toHaveProperty('notWorkable');
+      // The mark does not demote: an issue carrying 'good first issue'
+      // beside a close-out label still promotes to the starter tier — the
+      // mark is a caveat for the reader, not an exclusion.
+      const promoted = supplyContributorItems([
+        { title: 'Plain work', source: 'GitHub issue #93' },
+        { title: 'Marked starter', source: 'GitHub issue #94', labels: ['good first issue', 'invalid'] },
+      ], 10);
+      expect(promoted.map(i => i.ref)).toEqual(['GitHub issue #94', 'GitHub issue #93']);
+      expect(promoted[0]).toMatchObject({ notWorkable: ['invalid'] });
     });
 
     it('supplyContributorItems lists good-first-issue items first, stable within each group and bounded after ranking', () => {

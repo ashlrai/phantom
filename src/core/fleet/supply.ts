@@ -602,6 +602,17 @@ export interface SupplyContributorItem {
    *  check-first caveat `assigned` carries. Present only when a hold
    *  label matched; checkout-local items never carry it. */
   triageHold?: string[];
+  /** Issue items only: the not-workable labels the issue carries —
+   *  'duplicate', 'invalid', 'question' or 'wontfix', the close-out half
+   *  of the tracker's own label vocabulary — as canonical sorted
+   *  spellings. Labels are independent marks, so one can sit stale
+   *  beside a supply label: the ready marks may be stale, the negative
+   *  mark may be, or the work may genuinely be unpickable — either way
+   *  the contributor checks the issue and its latest comments before
+   *  investing, the same check-first caveat `triageHold` and `assigned`
+   *  carry. Present only when a not-workable label matched;
+   *  checkout-local items never carry it. */
+  notWorkable?: string[];
   /** Issue items only: the issue author's association with the repository —
    *  GitHub's `author_association` value, reported verbatim when it is one
    *  of the documented spellings (OWNER, MEMBER, COLLABORATOR, CONTRIBUTOR,
@@ -686,6 +697,30 @@ function triageHoldField(labels: readonly string[]): { triageHold?: string[] } {
   return hold.length > 0 ? { triageHold: hold } : {};
 }
 
+/** GitHub's default close-out labels — the tracker's own "this is
+ *  probably not workable code" vocabulary: 'duplicate' names work
+ *  already covered by another issue, 'invalid' says the report is not
+ *  a real problem, 'question' marks a Q&A rather than a change request
+ *  and 'wontfix' is the maintainer's "this will not be worked" verdict.
+ *  Labels are independent marks, so one can sit stale beside a supply
+ *  label — 'agent-ready' next to 'wontfix' reads as vetted starter work
+ *  while the tracker itself may already have judged it unpickable — and
+ *  the contributor checks the issue and its latest comments before
+ *  investing, the same check-first caveat `triageHold` carries. Matched
+ *  on the cleaned label names case-insensitively, the same
+ *  normalization the admission check, the starter-queue promotion and
+ *  the other marks use. */
+const NOT_WORKABLE_LABELS = new Set(['duplicate', 'invalid', 'question', 'wontfix']);
+
+/** The canonical sorted not-workable-label spellings an issue item's
+ *  cleaned label list carries, or an empty object when none matched —
+ *  the emit-time re-validation `triageHold` and `assigned` get, applied
+ *  to the label names the item already emits. */
+function notWorkableField(labels: readonly string[]): { notWorkable?: string[] } {
+  const marks = [...new Set(labels.map(label => label.trim().toLowerCase()).filter(label => NOT_WORKABLE_LABELS.has(label)))].sort();
+  return marks.length > 0 ? { notWorkable: marks } : {};
+}
+
 /** The fetchable blob URL for a checkout-local ref on the repository's
  *  default branch — `<repo path>:<line>` becomes `.../blob/master/<path>#L<line>`,
  *  the same resolution the contributor plan's `url` fields give doc paths,
@@ -735,6 +770,10 @@ function checkoutItemUrl(ref: string): string | undefined {
  * 'needs-info' or 'needs-triage' beside a supply label means the ready
  * marks may be stale or the report is being re-triaged, so the contributor
  * checks the issue first rather than reading it as untouched supply.
+ * The tracker's close-out labels ride it as `notWorkable` — 'duplicate',
+ * 'invalid', 'question' or 'wontfix' beside a supply label means the
+ * tracker itself may already have judged the work unpickable, so the
+ * contributor checks the issue and its latest comments before investing.
  *
  * `options.checkoutItemUrls === false` withholds the canonical blob URL
  * from checkout-local items only — issue items keep their tracker link
@@ -817,6 +856,10 @@ export function supplyContributorItems(candidates: SupplyCandidate[], n: number,
       // already emits — issue items only, and only when a hold label
       // actually matched.
       ...(issue ? triageHoldField(labels) : {}),
+      // The not-workable mark derives from the same cleaned label names —
+      // issue items only, and only when a close-out label actually
+      // matched.
+      ...(issue ? notWorkableField(labels) : {}),
       // The activity triple is tracker metadata — issue items only; the URL
       // every item kind can carry is not. Checkout-local candidates carry
       // no tracker activity and emit none.

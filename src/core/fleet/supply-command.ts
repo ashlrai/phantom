@@ -410,6 +410,15 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
       if (item.triageHold !== undefined && item.triageHold.length > 0) {
         console.log(`  triage hold: ${item.triageHold.join(', ')} — this issue may not be ready yet; check it and its latest comments before starting`);
       }
+      // The not-workable mark prints with the readiness caveats: a close-out
+      // label ('duplicate', 'invalid', 'question', 'wontfix') beside a supply
+      // label means the tracker itself may already have judged this issue
+      // unpickable — the ready marks can be stale or the negative mark can
+      // be, and either way the contributor checks before investing, the
+      // same check-first reading `triageHold` carries.
+      if (item.notWorkable !== undefined && item.notWorkable.length > 0) {
+        console.log(`  not workable: ${item.notWorkable.join(', ')} — the tracker may already have judged this issue unpickable; check it and its latest comments before starting`);
+      }
       // The landed-work mark prints last: merged PRs that referenced the
       // issue without closing it mean related work may already be on master,
       // so the contributor verifies what remains instead of redoing it. A

@@ -1827,7 +1827,12 @@ hold labels the issue carries, `needs-info` or `needs-triage`,
 docs/COMMUNITY.md's "not ready yet" half of the supply vocabulary (labels
 are independent marks, so a hold label can sit beside a supply label when
 the ready marks are stale or the report is being re-triaged; absent when no
-hold label matched) — and, for issues only, `authorAssociation` — the
+hold label matched) — and, for issues only, `notWorkable` — the canonical
+sorted names of the close-out labels the issue carries, `duplicate`,
+`invalid`, `question` or `wontfix`, the tracker's own "probably not
+workable" vocabulary (labels are independent marks, so one can sit beside a
+supply label when the ready marks are stale or the negative mark is;
+absent when none matched) — and, for issues only, `authorAssociation` — the
 issue author's GitHub `author_association` value, reported verbatim when
 it is one of the documented spellings (OWNER, MEMBER, COLLABORATOR,
 CONTRIBUTOR, FIRST_TIMER, FIRST_TIME_CONTRIBUTOR, NONE, MANNEQUIN): the
@@ -1883,10 +1888,14 @@ vocabulary: an issue still carrying `needs-info` or `needs-triage` beside a
 supply label may not be ready — the ready marks can be stale or the report
 is being re-triaged — so the item names the hold labels and text mode
 prints a `triage hold:` line under it, and the contributor checks the issue
-and its latest comments before investing. The mark never excludes or
-demotes: a hold label beside `good first issue` still lists in the starter
-tier, because the caveat is for the reader to judge, not a verdict the scan
-can prove. The report's `mergedRefs` is the landed-work half of
+and its latest comments before investing. The `notWorkable` item field is
+the same check-first caveat for the tracker's close-out vocabulary: an
+issue still carrying `duplicate`, `invalid`, `question` or `wontfix` beside
+a supply label may already have been judged unpickable — or the mark may be
+stale — so the item names the labels and text mode prints a `not workable:`
+line under it. Neither mark excludes or demotes: a hold or close-out label
+beside `good first issue` still lists in the starter tier, because the
+caveat is for the reader to judge, not a verdict the scan can prove. The report's `mergedRefs` is the landed-work half of
 the same honesty: for each listed issue it reads the issue's timeline and
 collects the merged pull requests that cross-referenced it — work that
 arrived through a `#N` mention or any other non-closing reference leaves
