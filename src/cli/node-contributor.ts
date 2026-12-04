@@ -1,10 +1,10 @@
-/** `phm node contributor [join|status|leave] [--json]`: planned public compute enrollment. Thin: core/drive/nodes/contributor.ts holds the plan; status alone reads this machine's Node.js runtime verdict, this build's phm version and its drift against the checkout — or, when no checkout version exists to compare, against the latest published release — local-registry nodes, installed agent CLIs, git presence and author-identity verdict, npm verdict, npm-registry route verdict and api.github.com route verdict, gh verdict (sign-in state or absent), the signed-in account's fork verdict, provider sign-in verdicts, phantom-checkout presence — plus, when the working directory sits outside one, a conventional-location clone the elsewhere probe finds — that checkout's dependency state, whether git can run repository commands inside it, whether a configured remote pushes to a GitHub fork of it, whether git can authenticate a push to that fork remote, and free disk space on the home filesystem. */
+/** `phm node contributor [join|status|leave] [--json]`: planned public compute enrollment. Thin: core/drive/nodes/contributor.ts holds the plan; status alone reads this machine's Node.js runtime verdict, this build's phm version and its drift against the checkout — or, when no checkout version exists to compare, against the latest published release — local-registry nodes, installed agent CLIs, git presence and author-identity verdict, npm verdict, npm-registry route verdict, github.com git-route verdict and api.github.com route verdict, gh verdict (sign-in state or absent), the signed-in account's fork verdict, provider sign-in verdicts, phantom-checkout presence — plus, when the working directory sits outside one, a conventional-location clone the elsewhere probe finds — that checkout's dependency state, whether git can run repository commands inside it, whether a configured remote pushes to a GitHub fork of it, whether git can authenticate a push to that fork remote, and free disk space on the home filesystem. */
 import { spawnSync } from 'node:child_process';
 import { statfsSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { CONTRIBUTOR_MIN_FREE_DISK_BYTES, CONTRIBUTOR_PLAN_COMMAND, CONTRIBUTOR_REPO_URL, CONTRIBUTOR_SPEC, CONTRIBUTOR_VERBS, CONTRIBUTOR_WORK_COMMAND, contributorCheckout, contributorDisk, contributorForkPushUrl, contributorForkRemote, contributorForkRepo, contributorLocalNodes, contributorNextStep, contributorPhm, contributorPlan, contributorProviderSignIn, contributorPushTransport, contributorRuntime, contributorVerbAnswer, type ContributorCheckout, type ContributorDepsVerdict, type ContributorDisk, type ContributorForkRemoteVerdict, type ContributorForkVerdict, type ContributorGitIdentityVerdict, type ContributorGitRepoVerdict, type ContributorGitVerdict, type ContributorGithubApiVerdict, type ContributorLocalNode, type ContributorNpmRegistryVerdict, type ContributorNpmVerdict, type ContributorPhm, type ContributorProviderVerdict, type ContributorPushAuthVerdict, type ContributorReadiness, type ContributorRuntime, type ContributorVerb } from '../core/drive/nodes/contributor.js';
+import { CONTRIBUTOR_MIN_FREE_DISK_BYTES, CONTRIBUTOR_PLAN_COMMAND, CONTRIBUTOR_REPO_URL, CONTRIBUTOR_SPEC, CONTRIBUTOR_VERBS, CONTRIBUTOR_WORK_COMMAND, contributorCheckout, contributorDisk, contributorForkPushUrl, contributorForkRemote, contributorForkRepo, contributorLocalNodes, contributorNextStep, contributorPhm, contributorPlan, contributorProviderSignIn, contributorPushTransport, contributorRuntime, contributorVerbAnswer, type ContributorCheckout, type ContributorDepsVerdict, type ContributorDisk, type ContributorForkRemoteVerdict, type ContributorForkVerdict, type ContributorGitIdentityVerdict, type ContributorGitRepoVerdict, type ContributorGitVerdict, type ContributorGithubApiVerdict, type ContributorGithubGitVerdict, type ContributorLocalNode, type ContributorNpmRegistryVerdict, type ContributorNpmVerdict, type ContributorPhm, type ContributorProviderVerdict, type ContributorPushAuthVerdict, type ContributorReadiness, type ContributorRuntime, type ContributorVerb } from '../core/drive/nodes/contributor.js';
 import { NODE_RUNTIME_MIN } from '../core/util/node-runtime.js';
 import { localPhmVersion } from '../core/drive/nodes/phm-version.js';
 import { NODE_PROVIDERS, PROVIDER_LOGIN_COMMANDS, binaryCandidates, executableFile, installedAgentClis, type NodeProvider, type ProviderBinaryDeps } from '../core/drive/nodes/provider-binary.js';
@@ -27,7 +27,8 @@ deployed yet, so the surface is a plan, not a service:
                 version exists to compare, against the latest published
                 release — local-registry nodes,
                 installed agent CLIs, git presence and author-identity
-                verdict, npm verdict, npm-registry route verdict and
+                verdict, npm verdict, npm-registry route verdict,
+                github.com git-route verdict and
                 api.github.com route verdict, gh
                 sign-in verdict, the signed-in
                 account's fork verdict, provider (codex/claude) sign-in
@@ -146,11 +147,17 @@ export interface ContributorDeps {
   npmRegistry?: () => ContributorNpmRegistryVerdict | Promise<ContributorNpmRegistryVerdict>;
   /** Test seam for status's api.github.com probe — the route verdict the
    *  supply scan's anonymous issue/PR reads and every `gh api`/`gh pr
-   *  create` call share, the host git's github.com route and the
+   *  create` call share, the host the github.com git-route and the
    *  npm-registry verdict do not cover. Default: probeGithubApi over
    *  fetch, with a probe that cannot run degrading to 'unknown'.
    *  Status-only: join and leave never fetch. */
   githubApi?: () => ContributorGithubApiVerdict | Promise<ContributorGithubApiVerdict>;
+  /** Test seam for status's github.com git-route probe — the route verdict
+   *  `git clone`, `git fetch`/`git pull` and an https `git push` share,
+   *  the host the api.github.com verdict does not cover. Default:
+   *  probeGithubGit over fetch, with a probe that cannot run degrading to
+   *  'unknown'. Status-only: join and leave never fetch. */
+  githubGit?: () => ContributorGithubGitVerdict | Promise<ContributorGithubGitVerdict>;
   /** Test seam for status's gh probe — the `gh auth status --json hosts`
    *  verdict a join reports as ghAuth, widened with 'absent' when no gh
    *  binary resolved on
@@ -861,21 +868,22 @@ const GITHUB_API_TIMEOUT_MS = 10_000;
  *  certificate-verification set an SSL-inspection middlebox trips) plus
  *  undici's own connect/socket spellings. An HTTP response — any status
  *  — is NOT in this family: something answered, so the route verdict
- *  rides the X-GitHub-Request-Id header check instead. */
-const GITHUB_API_UNREACHABLE = /^(?:EAI_|ENOTFOUND|ECONNREFUSED|ECONNRESET|ECONNABORTED|ETIMEDOUT|EHOSTUNREACH|EHOSTDOWN|ENETUNREACH|ENETDOWN|ENETRESET|EPIPE|EPROTO|UND_ERR_CONNECT_TIMEOUT|UND_ERR_SOCKET|UNABLE_TO_VERIFY_LEAF_SIGNATURE|DEPTH_ZERO_SELF_SIGNED_CERT|SELF_SIGNED_CERT_IN_CHAIN|CERT_HAS_EXPIRED|CERT_NOT_YET_VALID|UNABLE_TO_GET_ISSUER_CERT|UNABLE_TO_GET_ISSUER_CERT_LOCALLY|UNABLE_TO_GET_CRL|ERR_SSL_|ERR_TLS_)/;
+ *  rides the GitHub stamp checks instead. */
+const GITHUB_FETCH_UNREACHABLE = /^(?:EAI_|ENOTFOUND|ECONNREFUSED|ECONNRESET|ECONNABORTED|ETIMEDOUT|EHOSTUNREACH|EHOSTDOWN|ENETUNREACH|ENETDOWN|ENETRESET|EPIPE|EPROTO|UND_ERR_CONNECT_TIMEOUT|UND_ERR_SOCKET|UNABLE_TO_VERIFY_LEAF_SIGNATURE|DEPTH_ZERO_SELF_SIGNED_CERT|SELF_SIGNED_CERT_IN_CHAIN|CERT_HAS_EXPIRED|CERT_NOT_YET_VALID|UNABLE_TO_GET_ISSUER_CERT|UNABLE_TO_GET_ISSUER_CERT_LOCALLY|UNABLE_TO_GET_CRL|ERR_SSL_|ERR_TLS_)/;
 
-/** Classify one rejected api.github.com fetch: 'unreachable' only on a
- *  proven network/TLS errno somewhere in the error's cause chain —
- *  undici wraps the socket failure in `cause` and layers can nest —
- *  while the probe's own AbortSignal firing (TimeoutError/AbortError)
- *  and every other shape are checks that could not complete, 'unknown',
- *  never a guessed verdict. */
-function githubApiFailure(err: unknown): ContributorGithubApiVerdict {
+/** Classify one rejected GitHub fetch — api.github.com's rate-limit probe
+ *  or github.com's git-route probe share the same fetch path and die on
+ *  the same failures: 'unreachable' only on a proven network/TLS errno
+ *  somewhere in the error's cause chain — undici wraps the socket failure
+ *  in `cause` and layers can nest — while the probe's own AbortSignal
+ *  firing (TimeoutError/AbortError) and every other shape are checks that
+ *  could not complete, 'unknown', never a guessed verdict. */
+function githubFetchFailure(err: unknown): 'unreachable' | 'unknown' {
   if (err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError')) return 'unknown';
   let cur: unknown = err;
   for (let depth = 0; depth < 4 && cur !== null && cur !== undefined; depth += 1) {
     const code = (cur as { code?: unknown }).code;
-    if (typeof code === 'string' && code.length > 0 && GITHUB_API_UNREACHABLE.test(code)) return 'unreachable';
+    if (typeof code === 'string' && code.length > 0 && GITHUB_FETCH_UNREACHABLE.test(code)) return 'unreachable';
     cur = (cur as { cause?: unknown }).cause;
   }
   return 'unknown';
@@ -885,7 +893,7 @@ function githubApiFailure(err: unknown): ContributorGithubApiVerdict {
  *  anonymous issue/PR reads — the work-discovery command every
  *  contributor runs — and every `gh api` call ghAuth's own verification,
  *  ghFork's fork read and `gh pr create` make share this one host, which
- *  no other verdict reaches: git's github.com route covers git
+ *  no other verdict reaches: the github.com git-route verdict covers git
  *  smart-HTTP on a different host a network can route independently, the
  *  npm-registry verdict covers registry.npmjs.org, and ghFork's api read
  *  runs only behind a working gh sign-in — so a contributor without gh,
@@ -915,7 +923,103 @@ export async function probeGithubApi(fetchImpl: typeof fetch = fetch): Promise<C
     });
     return response.headers.get('x-github-request-id') !== null ? 'ok' : 'unknown';
   } catch (err) {
-    return githubApiFailure(err);
+    return githubFetchFailure(err);
+  }
+}
+
+/** Bound on the git advertisement head read: the smart-HTTP service
+ *  announcement is the body's first pkt-line — `001e# service=git-upload-
+ *  pack\n` — so the first stream chunk always carries it, and 4 KiB is
+ *  generous headroom for a pathological chunk split. Cancelling after
+ *  the head keeps the ~1 MB ref advertisement a full clone's info/refs
+ *  returns from downloading whole on a metered link. */
+const GITHUB_GIT_HEAD_BYTES = 4096;
+/** The service announcement every https clone, fetch and pull parses
+ *  first: a 4-hex-digit pkt-line length, `# service=`, then the verb —
+ *  protocol-fixed, so a captive portal or block page that answers 200
+ *  with HTML never matches. */
+const GIT_UPLOAD_PACK_HEAD = /^[0-9a-fA-F]{4}# service=git-upload-pack[\r\n]/;
+
+/** Read only the head of a git smart-HTTP advertisement response. Real
+ *  fetch bodies are streams, so the reader pulls chunks until the
+ *  announcement is certainly inside (256 chars covers the ~30-byte
+ *  pkt-line with chunk-boundary margin) or the stream ends, then cancels
+ *  — the ref listing behind the service line is never fetched. A body
+ *  shape without a stream reader (a fake fetch's plain Response, or a
+ *  runtime that buffers) falls back to `.text()` sliced to the same
+ *  bound. */
+async function gitAdvertisementHead(response: Response): Promise<string> {
+  const body = response.body as ReadableStream<Uint8Array> | null | undefined;
+  if (body === null || body === undefined || typeof body.getReader !== 'function') {
+    return (await response.text()).slice(0, GITHUB_GIT_HEAD_BYTES);
+  }
+  const reader = body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  try {
+    while (size < 256) {
+      const { value, done } = await reader.read();
+      if (done || value === undefined) break;
+      chunks.push(value);
+      size += value.byteLength;
+    }
+  } finally {
+    await reader.cancel().catch(() => undefined);
+    reader.releaseLock();
+  }
+  const head = new Uint8Array(Math.min(size, GITHUB_GIT_HEAD_BYTES));
+  let offset = 0;
+  for (const chunk of chunks) {
+    const take = Math.min(chunk.byteLength, head.byteLength - offset);
+    if (take <= 0) break;
+    head.set(chunk.subarray(0, take), offset);
+    offset += take;
+  }
+  return new TextDecoder().decode(head);
+}
+
+/** status's github.com git-route probe: `git clone
+ *  https://github.com/ashlrai/phantom.git` — the documented flow's first
+ *  mutating step — and every `git fetch`/`git pull` on the upstream
+ *  remote and an https `git push` share this one host:443, which the
+ *  api.github.com verdict does not cover (a network can route the two
+ *  independently — proxies and DNS filters routinely allow one and
+ *  refuse the other), and every other verdict passes without it: git
+ *  proves the binary runs, gitRepo proves a repository exists, forkRemote
+ *  and pushAuth prove a push target and credential — none of them proves
+ *  the host the clone and the fetch/push round-trips reach answers at
+ *  all, so a machine behind a portal, DNS failure, proxy refusal or
+ *  SSL-inspection middlebox passes every tool check and still dies at
+ *  `git clone` (or at `git push`/`git fetch` inside an existing clone).
+ *  One unauthenticated GET
+ *  <repo>.git/info/refs?service=git-upload-pack answers it — the exact
+ *  front-door request every https clone, fetch and pull issues first,
+ *  sent with git's own Accept header since the endpoint is
+ *  content-negotiated. 'ok' requires a 2xx whose body opens with the
+ *  protocol-mandated `# service=git-upload-pack` pkt-line — the payload
+ *  git itself parses — so a captive portal or block page that completes
+ *  HTTPS with HTML reads 'unknown', the route unproven either way (the
+ *  same verdict an HTTP-status answer earns npmRegistry); only the
+ *  advertisement head is read, so a metered link never pays the full
+ *  ref listing. 'unreachable' is a completed network/TLS-class fetch
+ *  failure `git clone` dies on identically; 'unknown' is a check that
+ *  could not complete — the probe's own timeout, a non-2xx answer or a
+ *  body without the advertisement, a non-errno fetch failure or a
+ *  throwing probe — never a verdict either way. The verdict covers the
+ *  documented https route only: an ssh remote speaks github.com:22, a
+ *  different route this check does not measure. No credential leaves the
+ *  probe and only the verdict is reported. Status-only: join and leave
+ *  never fetch. Exported for the suite's fake-fetch checks. */
+export async function probeGithubGit(fetchImpl: typeof fetch = fetch): Promise<ContributorGithubGitVerdict> {
+  try {
+    const response = await fetchImpl(`${CONTRIBUTOR_REPO_URL}.git/info/refs?service=git-upload-pack`, {
+      headers: { 'User-Agent': 'phantom-contributor-status', Accept: 'application/x-git-upload-pack-advertisement' },
+      signal: AbortSignal.timeout(GITHUB_API_TIMEOUT_MS),
+    });
+    if (!response.ok) return 'unknown';
+    return GIT_UPLOAD_PACK_HEAD.test(await gitAdvertisementHead(response)) ? 'ok' : 'unknown';
+  } catch (err) {
+    return githubFetchFailure(err);
   }
 }
 
@@ -1149,10 +1253,29 @@ function npmRegistryLine(npmRegistry: ContributorNpmRegistryVerdict | undefined)
   return ' the npm registry route could not be checked — if `npm ci`, `npm install -g` or `npx` fails on a network or TLS error, check the network, proxy, SSL-inspection settings and any registry override (`.npmrc`, `npm_config_registry`), then re-run status.';
 }
 
+/** status's github.com git-route clause: `git clone`, every `git fetch`/
+ *  `git pull` on the upstream remote and an https `git push` share this
+ *  one host — the api.github.com verdict's sibling, a different host a
+ *  network can route independently — and every other probe (git binary,
+ *  the checkout, forkRemote, pushAuth) passes without it, so a machine
+ *  behind a portal, DNS failure, proxy refusal or SSL-inspection
+ *  middlebox passes every tool check and still dies at the clone (or at
+ *  fetch/push inside an existing checkout). 'unreachable' names the route
+ *  fix outright — the same network/TLS failure `git clone` dies on —
+ *  while 'ok' names the answered route and 'unknown' stays a check that
+ *  could not complete, never a verdict either way. The clause covers the
+ *  documented https route only; an ssh remote uses github.com:22. */
+function githubGitLine(githubGit: ContributorGithubGitVerdict | undefined): string {
+  if (githubGit === undefined) return '';
+  if (githubGit === 'ok') return ' github.com answered git\'s smart-HTTP protocol — `git clone`, `git fetch`/`git pull` and an https `git push` have a working route.';
+  if (githubGit === 'unreachable') return ' github.com is unreachable — `git clone`, `git fetch`/`git pull` and an https `git push` fail the same way the status read did; check the network, proxy, SSL-inspection settings and DNS, then re-run status (an ssh remote uses github.com:22 instead — a different route this check does not cover).';
+  return ' the github.com git route could not be checked — if `git clone`, `git fetch`/`git pull` or `git push` fails on a network or TLS error, check the network, proxy, SSL-inspection settings and DNS, then re-run status.';
+}
+
 /** status's api.github.com clause: the supply scan's anonymous issue/PR
  *  reads — the work-discovery command every contributor runs — and every
  *  `gh api` call ghAuth's own verification, ghFork's fork read and `gh
- *  pr create` make share this one host, which git's github.com route
+ *  pr create` make share this one host, which the github.com git route
  *  and the npm-registry verdict do not cover (different hosts a network
  *  can route independently). 'unreachable' names the route fix outright —
  *  the same network/TLS failure the supply scan's fetch and `gh api`
@@ -1485,11 +1608,30 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
   const npmRegistry = v === 'status'
     ? await (deps.npmRegistry ?? (() => { try { return probeNpmRegistry(spawnSync, deps.cliBinaryDeps ?? {}); } catch { return 'unknown' as ContributorNpmRegistryVerdict; } }))()
     : undefined;
+  // status alone also pays the github.com git-route probe: `git clone
+  // https://github.com/ashlrai/phantom.git` — the documented flow's first
+  // mutating step — and every `git fetch`/`git pull` on the upstream
+  // remote and an https `git push` share this one host:443, which the
+  // api.github.com verdict does not cover (different hosts a network can
+  // route independently). Every other probe passes without it — git
+  // proves the binary runs, the checkout proves a tree exists,
+  // forkRemote and pushAuth prove a push target and credential — so a
+  // machine behind a portal, DNS failure, proxy refusal or
+  // SSL-inspection middlebox passes every tool check and still dies at
+  // the clone or at fetch/push inside an existing checkout. An
+  // unreachable route leads nextStep before the checkout fix it gates —
+  // naming "clone" while the route is dead sends the contributor into
+  // the same failure the probe measured. A probe that cannot complete
+  // degrades to 'unknown', never a crash: status reports, it does not
+  // gate. join and leave never fetch.
+  const githubGit = v === 'status'
+    ? await (deps.githubGit ?? (async () => { try { return await probeGithubGit(); } catch { return 'unknown' as ContributorGithubGitVerdict; } }))()
+    : undefined;
   // status alone also pays the api.github.com probe: the supply scan's
   // anonymous issue/PR reads — the work-discovery command every
   // contributor runs — and every `gh api` call ghAuth's own verification,
   // ghFork's fork read and `gh pr create` make share this one host, which
-  // git's github.com route and the npm-registry verdict do not cover
+  // the github.com git route and the npm-registry verdict do not cover
   // (different hosts a network can route independently). An unreachable
   // route reads ghAuth 'unknown' — a check that could not complete, never
   // a blocker — so this verdict is what names the defect. A probe that
@@ -1654,6 +1796,7 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
         ...(gitIdentity === undefined ? {} : { gitIdentity }),
         ...(npm === undefined ? {} : { npm }),
         ...(npmRegistry === undefined ? {} : { npmRegistry }),
+        ...(githubGit === undefined ? {} : { githubGit }),
         ...(githubApi === undefined ? {} : { githubApi }),
         ...(ghAuth === undefined ? {} : { ghAuth }),
         ...(fork === undefined ? {} : { ghFork: fork }),
@@ -1672,6 +1815,7 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
     ...(gitIdentity === undefined ? {} : { gitIdentity }),
     ...(npm === undefined ? {} : { npm }),
     ...(npmRegistry === undefined ? {} : { npmRegistry }),
+    ...(githubGit === undefined ? {} : { githubGit }),
     ...(githubApi === undefined ? {} : { githubApi }),
     ...(ghAuth === undefined ? {} : { ghAuth }),
     ...(fork === undefined ? {} : { ghFork: fork }),
@@ -1684,7 +1828,7 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
     ...(pushAuth === undefined ? {} : { pushAuth }),
     ...(disk === undefined ? {} : { disk }),
     ...(nextStep === undefined ? {} : { nextStep }) }));
-  else if (v === 'status') console.log(`No contributor enrollment: the public broker is not deployed (enrolled:false).${runtimeLine(runtime)}${phmLine(phm)}${localNodesLine(localNodes ?? null)}${installedClisLine(installedClis)}${gitLine(git ?? 'unknown')}${gitIdentityLine(gitIdentity ?? 'unknown')}${npmLine(npm)}${npmRegistryLine(npmRegistry)}${githubApiLine(githubApi)}${ghAuthLine(ghAuth ?? 'unknown')}${forkLine(fork)}${providerSignInLine(providerSignIn)}${checkoutLine(checkout)}${gitRepoLine(gitRepo, checkout)}${forkRemoteLine(forkRemote)}${pushAuthLine(pushAuth)}${diskLine(disk)}${nextStepLine(nextStep)} ${JOIN_FIX}`);
+  else if (v === 'status') console.log(`No contributor enrollment: the public broker is not deployed (enrolled:false).${runtimeLine(runtime)}${phmLine(phm)}${localNodesLine(localNodes ?? null)}${installedClisLine(installedClis)}${gitLine(git ?? 'unknown')}${gitIdentityLine(gitIdentity ?? 'unknown')}${npmLine(npm)}${npmRegistryLine(npmRegistry)}${githubGitLine(githubGit)}${githubApiLine(githubApi)}${ghAuthLine(ghAuth ?? 'unknown')}${forkLine(fork)}${providerSignInLine(providerSignIn)}${checkoutLine(checkout)}${gitRepoLine(gitRepo, checkout)}${forkRemoteLine(forkRemote)}${pushAuthLine(pushAuth)}${diskLine(disk)}${nextStepLine(nextStep)} ${JOIN_FIX}`);
   else console.log(`Nothing to revoke: no contributor session exists and the public broker is not deployed. ${JOIN_FIX}`);
   return 0;
 }

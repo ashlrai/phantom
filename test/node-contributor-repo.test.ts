@@ -98,12 +98,12 @@ describe('contributor CLI surfaces the repository', () => {
   it('verb --json answers carry repo and repoUrl beside the local-registry fields', async () => {
     const { log } = capture();
     const localNodes = vi.fn(async () => []);
-    // ghAuth, fork, providerSignIn, npmRegistry and githubApi are injected
-    // so the status read never spawns a real `gh auth status`, `gh api`
-    // fork read, `codex login status`, `claude auth status`, `npm ping` or
-    // api.github.com fetch.
+    // ghAuth, fork, providerSignIn, npmRegistry, githubGit and githubApi
+    // are injected so the status read never spawns a real `gh auth status`,
+    // `gh api` fork read, `codex login status`, `claude auth status`,
+    // `npm ping` or github.com/api.github.com fetch.
     expect(await cmdNodeContributor(['status', '--json'],
-      { localNodes, ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}), npmRegistry: () => 'ok', githubApi: () => 'ok' })).toBe(0);
+      { localNodes, ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}), npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok' })).toBe(0);
     const out = JSON.parse(log.mock.calls[0]![0] as string);
     expect(out).toMatchObject({
       verb: 'status', enrolled: false, repo: 'ashlrai/phantom',

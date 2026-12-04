@@ -11,7 +11,10 @@
  * machine's git author-identity verdict (`git config --get user.name`/
  * `user.email`) through the gitIdentity seam, `npm`, this machine's npm
  * verdict through the npm seam, `npmRegistry`, the configured registry's
- * route verdict (`npm ping`) through the npmRegistry seam, `ghAuth`,
+ * route verdict (`npm ping`) through the npmRegistry seam, `githubGit`,
+ * the github.com git-route verdict (`git clone`/`fetch`/`push`'s host)
+ * through the githubGit seam, `githubApi`, the api.github.com route
+ * verdict through the githubApi seam, `ghAuth`,
  * this machine's gh verdict — the join's sign-in states plus 'absent' —
  * through the ghAuth seam,
  * `providerSignIn`, the codex/claude sign-in verdicts through the
@@ -42,7 +45,7 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cmdNodeContributor, checkoutDepsState, checkoutPackageVersion, probeForkRemote, probeGhFork, probeGitRepo, probeGithubApi, probeNpm, probeNpmRegistry, probePushAuth, type ContributorDeps } from '../src/cli/node-contributor.js';
+import { cmdNodeContributor, checkoutDepsState, checkoutPackageVersion, probeForkRemote, probeGhFork, probeGitRepo, probeGithubApi, probeGithubGit, probeNpm, probeNpmRegistry, probePushAuth, type ContributorDeps } from '../src/cli/node-contributor.js';
 import { checkoutElsewhereCandidates, probeCheckoutElsewhere } from '../src/core/fleet/supply.js';
 import { contributorCheckout, contributorForkPushUrl, contributorForkRemote, contributorPushTransport } from '../src/core/drive/nodes/contributor.js';
 import { DriveNodes, LocalNodesStore } from '../src/core/drive/nodes/index.js';
@@ -59,8 +62,8 @@ const statusJson = async (deps: ContributorDeps = {}) => {
   const lines: string[] = [];
   vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
   try {
-    // ghAuth, git, npm, npmRegistry, githubApi, fork and providerSignIn default to fixed verdicts so no
-    // status call spawns a real `git --version`, `npm --version`, `npm ping`, api.github.com fetch, `gh auth status`, `gh api`
+    // ghAuth, git, npm, npmRegistry, githubGit, githubApi, fork and providerSignIn default to fixed verdicts so no
+    // status call spawns a real `git --version`, `npm --version`, `npm ping`, github.com or api.github.com fetch, `gh auth status`, `gh api`
     // fork read, `codex login status` or `claude auth status`; checkout
     // defaults to the unknown state so no status call walks the real
     // filesystem for a phantom checkout; gitRepo defaults to 'ok' so a test
@@ -78,7 +81,7 @@ const statusJson = async (deps: ContributorDeps = {}) => {
     // so no status call fetches the real registry.npmjs.org /latest
     // packument; a test exercising the published drift leg passes its own.
     const code = await cmdNodeContributor(['status', '--json'],
-      { git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => null, phmPublished: () => null, gitRepo: () => 'ok', forkRemote: () => 'ok', pushAuth: () => 'ok', disk: () => 80_000_000_000, ...deps });
+      { git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => null, phmPublished: () => null, gitRepo: () => 'ok', forkRemote: () => 'ok', pushAuth: () => 'ok', disk: () => 80_000_000_000, ...deps });
     return { code, out: JSON.parse(lines.at(-1)!) as Record<string, unknown> };
   } finally { vi.restoreAllMocks(); }
 };
@@ -213,7 +216,7 @@ describe('phm node contributor status reads the local registry', () => {
     const lines: string[] = [];
     vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
     try {
-      expect(await cmdNodeContributor(['status'], { cliBinaryDeps: { executable: () => false }, gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => null, phmPublished: () => null })).toBe(0);
+      expect(await cmdNodeContributor(['status'], { cliBinaryDeps: { executable: () => false }, gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => null, phmPublished: () => null })).toBe(0);
     } finally { vi.restoreAllMocks(); }
     expect(lines.join('\n')).toContain('unverified-caps=aider');
   });
@@ -224,7 +227,7 @@ describe('phm node contributor status reads the local registry', () => {
     const lines: string[] = [];
     vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
     try {
-      expect(await cmdNodeContributor(['status'], { gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => null, phmPublished: () => null })).toBe(0);
+      expect(await cmdNodeContributor(['status'], { gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => null, phmPublished: () => null })).toBe(0);
     } finally { vi.restoreAllMocks(); }
     const body = lines.join('\n');
     expect(body).toContain('enrolled:false');
@@ -254,7 +257,7 @@ describe('phm node contributor status reads the local registry', () => {
     const lines: string[] = [];
     vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
     try {
-      expect(await cmdNodeContributor(['status'], { installedClis: () => ['aider', 'cursor'], gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => null, phmPublished: () => null })).toBe(0);
+      expect(await cmdNodeContributor(['status'], { installedClis: () => ['aider', 'cursor'], gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => null, phmPublished: () => null })).toBe(0);
     } finally { vi.restoreAllMocks(); }
     const body = lines.join('\n');
     expect(body).toContain('aider, cursor');
@@ -266,7 +269,7 @@ describe('phm node contributor status reads the local registry', () => {
     const lines: string[] = [];
     vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
     try {
-      expect(await cmdNodeContributor(['status'], { installedClis: () => [], gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => null, phmPublished: () => null })).toBe(0);
+      expect(await cmdNodeContributor(['status'], { installedClis: () => [], gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => null, phmPublished: () => null })).toBe(0);
     } finally { vi.restoreAllMocks(); }
     expect(lines.join('\n')).not.toContain('could advertise');
   });
@@ -313,7 +316,7 @@ describe('phm node contributor status reads the local registry', () => {
       vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
       try {
         expect(await cmdNodeContributor(['status'], {
-          nodeVersion: () => version, gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}),
+          nodeVersion: () => version, gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}),
           checkout: async () => null, phmPublished: () => null,
         })).toBe(0);
       } finally { vi.restoreAllMocks(); }
@@ -354,7 +357,7 @@ describe('phm node contributor status reads the local registry', () => {
       const lines: string[] = [];
       vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
       try {
-        expect(await cmdNodeContributor(['status'], { git: () => git, gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => null, phmPublished: () => null })).toBe(0);
+        expect(await cmdNodeContributor(['status'], { git: () => git, gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => null, phmPublished: () => null })).toBe(0);
       } finally { vi.restoreAllMocks(); }
       return lines.join('\n');
     };
@@ -395,7 +398,7 @@ describe('phm node contributor status reads the local registry', () => {
       const lines: string[] = [];
       vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
       try {
-        expect(await cmdNodeContributor(['status'], { gitIdentity: () => gitIdentity, npmRegistry: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => null, phmPublished: () => null })).toBe(0);
+        expect(await cmdNodeContributor(['status'], { gitIdentity: () => gitIdentity, npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => null, phmPublished: () => null })).toBe(0);
       } finally { vi.restoreAllMocks(); }
       return lines.join('\n');
     };
@@ -443,7 +446,7 @@ describe('phm node contributor status reads the local registry', () => {
     vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
     try {
       expect(await cmdNodeContributor(['status', '--json'],
-        { git: () => 'ok', gitIdentity: () => 'ok', npmRegistry: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => null, phmPublished: () => null, disk: () => 80_000_000_000 })).toBe(0);
+        { git: () => 'ok', gitIdentity: () => 'ok', npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => null, phmPublished: () => null, disk: () => 80_000_000_000 })).toBe(0);
     } finally { vi.restoreAllMocks(); }
     const npm = (JSON.parse(lines.at(-1)!) as Record<string, unknown>)['npm'];
     expect(['ok', 'missing', 'unknown']).toContain(npm);
@@ -454,7 +457,7 @@ describe('phm node contributor status reads the local registry', () => {
       const lines: string[] = [];
       vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
       try {
-        expect(await cmdNodeContributor(['status'], { git: () => 'ok', gitIdentity: () => 'ok', npm: () => npm, npmRegistry: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => null, phmPublished: () => null, disk: () => 80_000_000_000 })).toBe(0);
+        expect(await cmdNodeContributor(['status'], { git: () => 'ok', gitIdentity: () => 'ok', npm: () => npm, npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => null, phmPublished: () => null, disk: () => 80_000_000_000 })).toBe(0);
       } finally { vi.restoreAllMocks(); }
       return lines.join('\n');
     };
@@ -499,7 +502,7 @@ describe('phm node contributor status reads the local registry', () => {
       const lines: string[] = [];
       vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
       try {
-        expect(await cmdNodeContributor(['status'], { git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => npmRegistry, githubApi: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => null, phmPublished: () => null, disk: () => 80_000_000_000 })).toBe(0);
+        expect(await cmdNodeContributor(['status'], { git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => npmRegistry, githubGit: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => null, phmPublished: () => null, disk: () => 80_000_000_000 })).toBe(0);
       } finally { vi.restoreAllMocks(); }
       return lines.join('\n');
     };
@@ -546,7 +549,7 @@ describe('phm node contributor status reads the local registry', () => {
       const lines: string[] = [];
       vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
       try {
-        expect(await cmdNodeContributor(['status'], { git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubApi: () => githubApi, ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => null, phmPublished: () => null, disk: () => 80_000_000_000 })).toBe(0);
+        expect(await cmdNodeContributor(['status'], { git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => githubApi, ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => null, phmPublished: () => null, disk: () => 80_000_000_000 })).toBe(0);
       } finally { vi.restoreAllMocks(); }
       return lines.join('\n');
     };
@@ -573,6 +576,55 @@ describe('phm node contributor status reads the local registry', () => {
     } finally { vi.restoreAllMocks(); }
   });
 
+  it('reports githubGit — the github.com git-route verdict — on status --json', async () => {
+    // The dep seam owns the answer verbatim: ok means the probe's
+    // unauthenticated GET <repo>.git/info/refs?service=git-upload-pack
+    // returned git's smart-HTTP service advertisement — the front door
+    // `git clone`, `git fetch`/`git pull` and an https `git push` share —
+    // unreachable a completed network/TLS-class failure `git clone` dies
+    // on identically, and unknown a check that could not complete — the
+    // route half of the documented flow's first mutating step that the
+    // api.github.com verdict does not cover, reported on every status
+    // since no other verdict gates it.
+    for (const githubGit of ['ok', 'unreachable', 'unknown'] as const) {
+      const { code, out } = await statusJson({ githubGit: () => githubGit });
+      expect(code).toBe(0);
+      expect(out).toMatchObject({ verb: 'status', githubGit });
+    }
+  });
+
+  it('prints the github.com clause per verdict in text mode', async () => {
+    const run = async (githubGit: 'ok' | 'unreachable' | 'unknown') => {
+      const lines: string[] = [];
+      vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+      try {
+        expect(await cmdNodeContributor(['status'], { git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubGit: () => githubGit, githubApi: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => null, phmPublished: () => null, disk: () => 80_000_000_000 })).toBe(0);
+      } finally { vi.restoreAllMocks(); }
+      return lines.join('\n');
+    };
+    const ok = await run('ok');
+    expect(ok).toContain('github.com answered git\'s smart-HTTP protocol');
+    expect(ok).toContain('git clone');
+    const unreachable = await run('unreachable');
+    expect(unreachable).toContain('github.com is unreachable');
+    expect(unreachable).toContain('SSL-inspection');
+    expect(unreachable).toContain('github.com:22');
+    const unknown = await run('unknown');
+    expect(unknown).toContain('github.com git route could not be checked');
+  });
+
+  it('does not run the github.com git-route probe on join or leave', async () => {
+    // githubGit is a status-only read: the public-session verbs never
+    // fetch github.com, so a throwing seam would surface if either
+    // reached.
+    const boom = () => { throw new Error('githubGit must not run on join/leave'); };
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      expect(await cmdNodeContributor(['join', '--json'], { githubGit: boom })).toBe(1);
+      expect(await cmdNodeContributor(['leave', '--json'], { githubGit: boom })).toBe(0);
+    } finally { vi.restoreAllMocks(); }
+  });
+
   it('reports ghAuth — this machine\'s gh verdict — on status --json', async () => {
     // The dep seam owns the answer verbatim: the join's ok/missing/unknown
     // ghAuth vocabulary plus 'absent' — no gh binary resolved on PATH or at
@@ -590,7 +642,7 @@ describe('phm node contributor status reads the local registry', () => {
       const lines: string[] = [];
       vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
       try {
-        expect(await cmdNodeContributor(['status'], { gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubApi: () => 'ok', ghAuth: () => ghAuth, fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => null, phmPublished: () => null })).toBe(0);
+        expect(await cmdNodeContributor(['status'], { gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok', ghAuth: () => ghAuth, fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => null, phmPublished: () => null })).toBe(0);
       } finally { vi.restoreAllMocks(); }
       return lines.join('\n');
     };
@@ -647,7 +699,7 @@ describe('phm node contributor status reads the local registry', () => {
       const lines: string[] = [];
       vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
       try {
-        expect(await cmdNodeContributor(['status'], { gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubApi: () => 'ok', ghAuth: () => ghAuth, fork: () => fork, providerSignIn: () => ({}), checkout: async () => null, phmPublished: () => null })).toBe(0);
+        expect(await cmdNodeContributor(['status'], { gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok', ghAuth: () => ghAuth, fork: () => fork, providerSignIn: () => ({}), checkout: async () => null, phmPublished: () => null })).toBe(0);
       } finally { vi.restoreAllMocks(); }
       return lines.join('\n');
     };
@@ -706,7 +758,7 @@ describe('phm node contributor status reads the local registry', () => {
       const lines: string[] = [];
       vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
       try {
-        expect(await cmdNodeContributor(['status'], { gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => providerSignIn, checkout: async () => null, phmPublished: () => null })).toBe(0);
+        expect(await cmdNodeContributor(['status'], { gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => providerSignIn, checkout: async () => null, phmPublished: () => null })).toBe(0);
       } finally { vi.restoreAllMocks(); }
       return lines.join('\n');
     };
@@ -761,7 +813,7 @@ describe('phm node contributor status reads the local registry', () => {
       vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
       try {
         expect(await cmdNodeContributor(['status'], {
-          git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => checkout, phmPublished: () => null, gitRepo: () => 'ok', forkRemote: () => 'ok', pushAuth: () => 'ok',
+          git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => checkout, phmPublished: () => null, gitRepo: () => 'ok', forkRemote: () => 'ok', pushAuth: () => 'ok',
         })).toBe(0);
       } finally { vi.restoreAllMocks(); }
       return lines.join('\n');
@@ -812,7 +864,7 @@ describe('phm node contributor status reads the local registry', () => {
       vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
       try {
         expect(await cmdNodeContributor(['status'], {
-          git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => checkout, phmPublished: () => null, gitRepo: () => 'ok', forkRemote: () => 'ok', pushAuth: () => 'ok',
+          git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => checkout, phmPublished: () => null, gitRepo: () => 'ok', forkRemote: () => 'ok', pushAuth: () => 'ok',
         })).toBe(0);
       } finally { vi.restoreAllMocks(); }
       return lines.join('\n');
@@ -852,7 +904,7 @@ describe('phm node contributor status reads the local registry', () => {
       vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
       try {
         expect(await cmdNodeContributor(['status'], {
-          git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => checkout, phmPublished: () => null, gitRepo: () => 'ok', forkRemote: () => 'ok', pushAuth: () => 'ok',
+          git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => checkout, phmPublished: () => null, gitRepo: () => 'ok', forkRemote: () => 'ok', pushAuth: () => 'ok',
         })).toBe(0);
       } finally { vi.restoreAllMocks(); }
       return lines.join('\n');
@@ -860,7 +912,10 @@ describe('phm node contributor status reads the local registry', () => {
     const elsewhere = await run({ present: false, root: null, foundElsewhere: '/work/phantom' });
     expect(elsewhere).toContain('one exists at /work/phantom');
     expect(elsewhere).toContain('cd /work/phantom');
-    expect(elsewhere).not.toContain('git clone');
+    // No clause prescribes a fresh clone — the route verdicts may name
+    // `git clone` as covered work, but the fix stays `cd` into the clone
+    // that already exists.
+    expect(elsewhere).not.toContain('Clone https://github.com');
     const bare = await run({ present: false, root: null });
     expect(bare).toContain('git clone https://github.com/ashlrai/phantom.git');
   });
@@ -901,7 +956,7 @@ describe('phm node contributor status reads the local registry', () => {
       vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
       try {
         expect(await cmdNodeContributor(['status'], {
-          git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}),
+          git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}),
           checkout: async () => checkout, phmPublished: () => null, gitRepo: () => gitRepo, forkRemote: () => 'ok', pushAuth: () => 'ok', disk: () => 80_000_000_000,
         })).toBe(0);
       } finally { vi.restoreAllMocks(); }
@@ -979,7 +1034,7 @@ describe('phm node contributor status reads the local registry', () => {
       vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
       try {
         expect(await cmdNodeContributor(['status'], {
-          git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}),
+          git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}),
           checkout: async () => checkout, phmPublished: () => null, gitRepo: () => 'ok', forkRemote: () => forkRemote, pushAuth: () => 'ok', disk: () => 80_000_000_000,
         })).toBe(0);
       } finally { vi.restoreAllMocks(); }
@@ -1037,7 +1092,7 @@ describe('phm node contributor status reads the local registry', () => {
     vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
     try {
       expect(await cmdNodeContributor(['status', '--json'],
-        { git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => null, phmPublished: () => null })).toBe(0);
+        { git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => null, phmPublished: () => null })).toBe(0);
     } finally { vi.restoreAllMocks(); }
     const disk = (JSON.parse(lines.at(-1)!) as Record<string, unknown>)['disk'] as Record<string, unknown>;
     expect(['ok', 'low', 'unknown']).toContain(disk['verdict']);
@@ -1051,7 +1106,7 @@ describe('phm node contributor status reads the local registry', () => {
       vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
       try {
         expect(await cmdNodeContributor(['status'], {
-          git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}),
+          git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}),
           checkout: async () => null, phmPublished: () => null, disk: () => disk,
         })).toBe(0);
       } finally { vi.restoreAllMocks(); }
@@ -1196,7 +1251,7 @@ describe('phm version verdict on contributor status', () => {
       vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
       try {
         expect(await cmdNodeContributor(['status'], {
-          git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}),
+          git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}),
           checkout: async () => null, phmPublished: () => phmPublished, phmVersion: () => running,
         })).toBe(0);
       } finally { vi.restoreAllMocks(); }
@@ -1221,7 +1276,7 @@ describe('phm version verdict on contributor status', () => {
       vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
       try {
         expect(await cmdNodeContributor(['status'], {
-          git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}),
+          git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}),
           checkout: async () => null, phmPublished: () => null, phm: () => phm,
         })).toBe(0);
       } finally { vi.restoreAllMocks(); }
@@ -1916,7 +1971,7 @@ describe('phm node contributor status pushAuth', () => {
       vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
       try {
         expect(await cmdNodeContributor(['status'], {
-          git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}),
+          git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown', providerSignIn: () => ({}),
           checkout, phmPublished: () => null, gitRepo: () => 'ok', forkRemote: () => 'ok', pushAuth: () => pushAuth, disk: () => 80_000_000_000,
         })).toBe(0);
       } finally { vi.restoreAllMocks(); }
@@ -2195,6 +2250,129 @@ describe('probeGithubApi reads the api.github.com route verdict through fetch', 
   });
 });
 
+describe('probeGithubGit reads the github.com git-route verdict through fetch', () => {
+  // The smart-HTTP front door every https clone, fetch and pull issues
+  // first: a 2xx whose body opens with the protocol-mandated
+  // `# service=git-upload-pack` pkt-line, then the ref advertisement.
+  const ADVERTISEMENT = '001e# service=git-upload-pack\n0000' + 'a'.repeat(256);
+  const adResponse = (body: string | ReadableStream<Uint8Array>, status = 200) =>
+    (async () => new Response(body, { status })) as never;
+  const failFetch = (err: unknown) => (async () => { throw err; }) as never;
+  const fetchError = (code: string) => Object.assign(new TypeError('fetch failed'), {
+    cause: Object.assign(new Error(`connect ${code}`), { code }),
+  });
+
+  it('fetches the repo\'s info/refs?service=git-upload-pack unauthenticated with git\'s Accept header and a bounded signal', async () => {
+    // One GET against the exact endpoint `git clone
+    // https://github.com/ashlrai/phantom.git` opens with — no credential
+    // leaves the probe — sent with git's own content-negotiation Accept
+    // since the endpoint is service-selected, plus the same User-Agent
+    // and 10 s AbortSignal budget the api.github.com probe uses.
+    const seen: { url: string; init: Record<string, unknown> }[] = [];
+    const fetchImpl = (async (url: string, init: Record<string, unknown>) => {
+      seen.push({ url, init });
+      return new Response(ADVERTISEMENT, { status: 200 });
+    }) as never;
+    expect(await probeGithubGit(fetchImpl)).toBe('ok');
+    expect(seen).toHaveLength(1);
+    expect(seen[0]?.url).toBe('https://github.com/ashlrai/phantom.git/info/refs?service=git-upload-pack');
+    const headers = seen[0]?.init?.['headers'] as Record<string, string>;
+    expect(headers['User-Agent']).toBeTruthy();
+    expect(headers['Accept']).toBe('application/x-git-upload-pack-advertisement');
+    expect(seen[0]?.init?.['signal']).toBeInstanceOf(AbortSignal);
+  });
+
+  it('answers ok on a 2xx carrying the service advertisement — through the stream reader and the text fallback', async () => {
+    // `new Response(string)` gives a real ReadableStream body — the path
+    // undici fetch takes — while a plain fake response exercises the
+    // `.text()` fallback a buffered body takes.
+    expect(await probeGithubGit(adResponse(ADVERTISEMENT))).toBe('ok');
+    expect(await probeGithubGit((async () => ({
+      ok: true, status: 200, text: async () => ADVERTISEMENT,
+    })) as never)).toBe('ok');
+  });
+
+  it('reads only the advertisement head — the ref listing is never fetched', async () => {
+    // The service announcement is the body's first pkt-line; everything
+    // behind it is the ~1 MB ref advertisement a full clone downloads.
+    // A bounded read pulls the head then cancels the stream, so a metered
+    // link never pays for refs the verdict does not need — an unbounded
+    // read of this infinite source would never return.
+    let pulls = 0;
+    let cancelled = false;
+    const encoder = new TextEncoder();
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pulls += 1;
+        controller.enqueue(pulls === 1
+          ? encoder.encode('001e# service=git-upload-pack\n')
+          : encoder.encode('x'.repeat(512)));
+      },
+      cancel() { cancelled = true; },
+    });
+    expect(await probeGithubGit(adResponse(stream))).toBe('ok');
+    expect(cancelled).toBe(true);
+    expect(pulls).toBeLessThanOrEqual(3);
+  });
+
+  it('answers unknown on a non-2xx answer — something answered, but not provably the git endpoint', async () => {
+    // A proxy block page or captive portal can complete HTTPS with a 4xx;
+    // without the service advertisement the route is unproven either
+    // way — the same verdict an HTTP-status answer earns npmRegistry.
+    for (const status of [403, 404, 503]) {
+      expect(await probeGithubGit(adResponse(ADVERTISEMENT, status)), String(status)).toBe('unknown');
+      expect(await probeGithubGit(adResponse('<html>blocked</html>', status)), String(status)).toBe('unknown');
+    }
+  });
+
+  it('answers unknown on a 2xx whose body lacks the service advertisement', async () => {
+    // The pkt-line announcement is protocol-fixed and must open the body:
+    // an HTML block page, the push-side receive-pack advertisement, or
+    // the service string appearing later in the body all fail the same
+    // anchored check — git itself would not parse any of them as the
+    // upload-pack endpoint clone/fetch/pull need.
+    expect(await probeGithubGit(adResponse('<html><body>captive portal</body></html>'))).toBe('unknown');
+    expect(await probeGithubGit(adResponse('001f# service=git-receive-pack\n0000aaaa'))).toBe('unknown');
+    expect(await probeGithubGit(adResponse('junk prefix 001e# service=git-upload-pack\n'))).toBe('unknown');
+    // A response shape the probe cannot read a body from degrades the
+    // same way — the check could not complete a verdict.
+    expect(await probeGithubGit((async () => ({ ok: true, status: 200 })) as never)).toBe('unknown');
+    expect(await probeGithubGit((async () => ({ status: 200 })) as never)).toBe('unknown');
+  });
+
+  it('answers unreachable only on a completed network- or TLS-class fetch failure', async () => {
+    // The errno family `git clone` dies on identically — DNS, refused or
+    // reset connects, timeouts, the certificate-verification set an
+    // SSL-inspection middlebox trips — including a code nested in the
+    // cause chain.
+    for (const code of ['ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT',
+      'EHOSTUNREACH', 'ENETUNREACH', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_SOCKET',
+      'UNABLE_TO_VERIFY_LEAF_SIGNATURE', 'DEPTH_ZERO_SELF_SIGNED_CERT', 'SELF_SIGNED_CERT_IN_CHAIN',
+      'CERT_HAS_EXPIRED', 'ERR_TLS_CERT_ALTNAME_INVALID']) {
+      expect(await probeGithubGit(failFetch(fetchError(code))), code).toBe('unreachable');
+    }
+    const nested = Object.assign(new TypeError('fetch failed'), {
+      cause: Object.assign(new Error('terminated'), { cause: Object.assign(new Error('dns'), { code: 'ENOTFOUND' }) }),
+    });
+    expect(await probeGithubGit(failFetch(nested))).toBe('unreachable');
+  });
+
+  it('answers unknown when the check cannot complete — never a verdict', async () => {
+    // The probe's own AbortSignal firing (TimeoutError/AbortError), a
+    // fetch failure outside the errno family, a non-Error throw and a
+    // throwing fetchImpl are all checks that could not complete —
+    // 'unknown', never a guessed 'unreachable'.
+    const timeout = Object.assign(new Error('The operation timed out'), { name: 'TimeoutError' });
+    const abort = Object.assign(new Error('This operation was aborted'), { name: 'AbortError' });
+    expect(await probeGithubGit(failFetch(timeout))).toBe('unknown');
+    expect(await probeGithubGit(failFetch(abort))).toBe('unknown');
+    expect(await probeGithubGit(failFetch(new TypeError('fetch failed')))).toBe('unknown');
+    expect(await probeGithubGit(failFetch(Object.assign(new Error('weird'), { code: 'EUNKNOWN' })))).toBe('unknown');
+    expect(await probeGithubGit(failFetch('string failure'))).toBe('unknown');
+    expect(await probeGithubGit((() => { throw new Error('fetch exploded'); }) as never)).toBe('unknown');
+  });
+});
+
 describe('phm node contributor status nextStep', () => {
   // nextStep is the single highest-priority missing prerequisite
   // contributorNextStep derives from the same verdicts the clauses report —
@@ -2341,7 +2519,7 @@ describe('phm node contributor status nextStep', () => {
     // 'ok' and 'unknown' name no blocker — the route answered or the
     // check could not complete, and an unreported verdict never invents
     // one.
-    expect((await statusJson({ githubApi: () => 'ok' })).out['nextStep']).toBeNull();
+    expect((await statusJson({ githubGit: () => 'ok', githubApi: () => 'ok' })).out['nextStep']).toBeNull();
     expect((await statusJson({ githubApi: () => 'unknown' })).out['nextStep']).toBeNull();
     // Earlier journey steps still win: an absent checkout is github.com's
     // git route, not api.github.com's REST route, so the clone fix
@@ -2354,6 +2532,42 @@ describe('phm node contributor status nextStep', () => {
     // unreachable, so "run gh repo fork" would fail the same way.
     expect((await statusJson({ githubApi: () => 'unreachable', fork: () => 'absent' })).out['nextStep'])
       .toContain('api.github.com');
+  });
+
+  it('names the github.com route fix in fork-path order', async () => {
+    // githubGit is ungated — every status reports it — and
+    // 'unreachable' is its only blocking verdict: the route fix slots
+    // after npm presence and before the checkout fix, since the
+    // checkout fix IS `git clone https://github.com/...` — naming
+    // "clone" while the route is dead sends the contributor into the
+    // same failure the probe measured, exactly as npmRegistry leads
+    // `npm ci`. Inside an existing checkout the same host serves every
+    // `git fetch`/`git pull` and an https `git push`, so the route fix
+    // also leads the deps and push-path verdicts.
+    expect((await statusJson({ githubGit: () => 'unreachable' })).out['nextStep'])
+      .toContain('Restore the route to github.com');
+    // It leads the clone fix outright: with no checkout AND the route
+    // dead, the route names the shared cause first — the clone cannot
+    // complete either way.
+    const noCheckout = async () => ({ present: false, root: null });
+    expect((await statusJson({ checkout: noCheckout, githubGit: () => 'unreachable' })).out['nextStep'])
+      .toContain('github.com');
+    expect((await statusJson({ checkout: noCheckout, githubGit: () => 'unreachable' })).out['nextStep'])
+      .not.toContain('Clone https://github.com');
+    // And it leads `npm ci` inside a present checkout: the install's
+    // fetches share the dead host with clone/fetch/push.
+    const withDeps = async () => ({ present: true, root: '/co', deps: 'missing' as const });
+    expect((await statusJson({ checkout: withDeps, githubGit: () => 'unreachable' })).out['nextStep'])
+      .toContain('Restore the route to github.com');
+    // 'ok' and 'unknown' name no blocker — the route answered or the
+    // check could not complete, and an unreported verdict never invents
+    // one.
+    expect((await statusJson({ githubGit: () => 'ok' })).out['nextStep']).toBeNull();
+    expect((await statusJson({ githubGit: () => 'unknown' })).out['nextStep']).toBeNull();
+    // Earlier journey steps still win: a missing npm binary is the
+    // install step's own prerequisite and leads the route fix.
+    expect((await statusJson({ npm: () => 'missing', githubGit: () => 'unreachable' })).out['nextStep'])
+      .toContain('Install npm');
   });
 
   it('names the published-release fix when drift could not be measured but the build is behind', async () => {
@@ -2399,7 +2613,7 @@ describe('phm node contributor status nextStep', () => {
       vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
       try {
         expect(await cmdNodeContributor(['status'], {
-          git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown',
+          git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', fork: () => 'unknown',
           providerSignIn: () => ({}), checkout: async () => null, phmPublished: () => null, disk: () => 80_000_000_000, ...deps,
         })).toBe(0);
       } finally { vi.restoreAllMocks(); }
