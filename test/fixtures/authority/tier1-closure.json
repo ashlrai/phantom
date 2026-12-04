@@ -589,6 +589,7 @@
     "src/core/agents/bus-identity.ts",
     "src/core/agents/bus-inbox-mcp.ts",
     "src/core/agents/bus-messages-mcp.ts",
+    "src/core/agents/bus-presence-mcp.ts",
     "src/core/agents/bus-seat-handoffs-mcp.ts",
     "src/core/agents/bus-show-mcp.ts",
     "src/core/agents/bus-unified.ts",
