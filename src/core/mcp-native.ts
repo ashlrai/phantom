@@ -2639,6 +2639,30 @@ const TOOLS: NativeToolImpl[] = [
       return handleAgentBusSessionHandoffsTool(args);
     },
   },
+  {
+    name: 'ashlr_agent_bus_hops',
+    description: 'Read the bus hop log — the newest validated cross-agent send attempts (message id, from/to routing labels, nullable token usage) in append order — the same readBusHops projection `phm fleet bus-hops`, `ashlr fleet bus-hops --json` and the isolated fleet server\'s fleet_bus_hops serve, where every other native bus read answers message content: ashlr_agent_bus_inbox pages one agent\'s addressed mail, ashlr_agent_bus_work carries one agent\'s pending digest, ashlr_agent_bus_page pages the raw durable store, ashlr_agent_bus_show resolves one envelope, ashlr_agent_bus_group reads a room transcript, ashlr_agent_bus_messages lists the classified timeline, ashlr_agent_bus_thread/ashlr_agent_bus_conversations group reply threads and the claims/work-feed/dead-letters/wakes/presence/board/seat reads each answer their own slice — none enumerates the hop audit itself, so an MCP-connected agent that wanted to verify a send it made was recorded, which route carried it and what usage the attempt reported had to shell out to `phm fleet bus-hops` or reach for the isolated fleet server. A hop is only a recorded send attempt: no bodies, no delivery or lifecycle claims, and its usage totals are subtotals of the returned tail — not provider usage or proof of delivery. `limit` bounds the returned page (1–50, default 20), oldest first; `from`/`to`/`excludeFrom`/`with`/`id` take the shared bus-read filter grammar — routing refs resolve through the server-owned identity registry under the same identity-label rule every sibling applies (a ref naming one registered identity matches every label it answers to, an unresolvable ref or unreadable registry keeps exact-label matching so unknown identity state never widens the read), `with` keeps only the peer→`to` leg of the named exchange and requires `to`, and `id` is an exact message-id match, never a substring; `channel`/`topic` keep hops whose `to` carries group:<channel>:* or parses to that exact topic component through the shared groupAddressTopicOf match, composing into one room AND one topic on the hop\'s own `to` label with no registry dependence. The hop log carries no timestamps, so there is deliberately no time filter — position in append order is the only ordering the store proves. `matched` counts the filter hits inside the bounded scanned tail — a lower bound when `truncated` reports rows beyond it, never a fleet-wide total — `omitted` the matched hops beyond the shown page (matched = returnedHops + omitted on every read), `skippedRows` the damaged rows the tolerant tail scan passed over and `sourceState` keeps missing (verified-absent log), unreadable and ok distinct with null counts — never an invented hop list. Read-only: the store root and registry stay server-owned — no caller root, path or cwd is accepted — the read writes nothing and grants no send, claim, ack or dispatch authority; a hop is routing data, never authenticated identity.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        limit: { type: 'integer', minimum: 1, maximum: 50, default: 20, description: 'Cap on returned hops after filtering, oldest first; matched still reports the filtered count inside the scanned tail and omitted the matched hops beyond the page.' },
+        from: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Sender routing label; a handle, agent:<handle>, stable id or alias of one registered identity matches every label of that identity, an unresolvable ref keeps exact-label matching.' },
+        to: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Recipient routing label under the same identity-label rule from applies.' },
+        excludeFrom: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Sender routing label to drop under the same identity-label rule, inverted; composes with from so a sender both included and excluded matches nothing.' },
+        with: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Peer routing label in the to↔peer exchange; requires `to` — keeps only hops whose `to` satisfies the `to` ref\'s labels and whose `from` the peer\'s, the same pairwise rule `phm fleet edges --with` applies.' },
+        id: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Keep only the hop whose message id is strictly equal to this value — never a substring.' },
+        channel: { type: 'string', pattern: '^[a-z0-9][a-z0-9_-]{0,31}$', description: 'Keep only hops addressed to group:<channel>:* — the room\'s whole traffic under every topic; the same raw to-prefix rule every bus read\'s channel filter applies.' },
+        topic: { type: 'string', pattern: '^[a-z0-9][a-z0-9_-]{0,31}$', description: 'Keep only hops addressed to a well-formed group:<room>:<topic> label carrying this exact topic component — the same groupAddressTopicOf match every bus read\'s topic filter applies; composes with channel into one room AND one topic.' },
+      },
+      required: [],
+      additionalProperties: false,
+    },
+    safety: 'read',
+    handler: async args => {
+      const { handleAgentBusHopsTool } = await import('./agents/bus-hops-mcp.js');
+      return handleAgentBusHopsTool(args);
+    },
+  },
 ];
 
 // ---------------------------------------------------------------------------

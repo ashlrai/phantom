@@ -509,6 +509,10 @@ exports[`MCP CLI JSON inventory > keeps the inventory fields and native classifi
       "safety": "read",
     },
     {
+      "name": "ashlr_agent_bus_hops",
+      "safety": "read",
+    },
+    {
       "name": "phantom_fleet_apps_history",
       "safety": "read",
     },
@@ -5175,6 +5179,58 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
       "type": "object",
     },
     "name": "ashlr_agent_bus_session_handoffs",
+  },
+  {
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "channel": {
+          "description": "<description>",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,31}$",
+          "type": "string",
+        },
+        "excludeFrom": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
+          "type": "string",
+        },
+        "from": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
+          "type": "string",
+        },
+        "id": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
+          "type": "string",
+        },
+        "limit": {
+          "default": 20,
+          "description": "<description>",
+          "maximum": 50,
+          "minimum": 1,
+          "type": "integer",
+        },
+        "to": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
+          "type": "string",
+        },
+        "topic": {
+          "description": "<description>",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,31}$",
+          "type": "string",
+        },
+        "with": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
+          "type": "string",
+        },
+      },
+      "required": [],
+      "type": "object",
+    },
+    "name": "ashlr_agent_bus_hops",
   },
   {
     "inputSchema": {
