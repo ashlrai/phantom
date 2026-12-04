@@ -122,6 +122,62 @@ describe('buildQueueSupply', () => {
     expect(formatQueueSupplyText(data).split('\n')).toHaveLength(2);
     expect(supplyLowLine(supply([lane('x', { usedPct: 40, burnPctPerHour: 0.6 })], { x: 5 }, { x: 6 }))).toBeNull();
   });
+
+  it('counts ready jobs whose lane hint names no pool row as unpooled, never inside a pool', () => {
+    const data = supply([lane('claude', { usedPct: 40, burnPctPerHour: 0.6 })],
+      { claude: 4, claud: 2, 'retired-lane': 1 }, { claude: 6 });
+    expect(row(data, 'claude')).toMatchObject({ ready: 4 });
+    expect(data.ready_unpooled).toBe(3);
+    expect(data.unpooled_lanes).toEqual(['claud', 'retired-lane']);
+    expect(data.gaps.some(g => g.includes('3 ready jobs hint lanes with no pool row (claud, retired-lane)'))).toBe(true);
+    const text = formatQueueSupplyText(data);
+    expect(text.split('\n')).toHaveLength(2);
+    expect(text).toContain('Unpooled: 3 ready jobs hint lanes with no pool row (claud, retired-lane)');
+  });
+
+  it('reports zero unpooled jobs when every hint names a pool, and null when the queue is unreadable', () => {
+    const clean = supply([lane('claude')], { claude: 2 }, { claude: 6 });
+    expect(clean.ready_unpooled).toBe(0);
+    expect(clean.unpooled_lanes).toEqual([]);
+    expect(clean.gaps.some(g => g.includes('no pool row'))).toBe(false);
+    expect(formatQueueSupplyText(clean)).not.toContain('Unpooled');
+    const unreadable = supply([lane('claude')], null, { claude: 6 });
+    expect(unreadable.ready_unpooled).toBeNull();
+    expect(unreadable.unpooled_lanes).toEqual([]);
+  });
+
+  it('keeps the unpooled job count exact while prose names only the first few lanes', () => {
+    const hints: Record<string, number> = { claude: 1 };
+    for (let i = 0; i < 11; i++) hints[`lane-${String(i).padStart(2, '0')}`] = i + 1;
+    const data = supply([lane('claude')], hints, { claude: 6 });
+    expect(data.ready_unpooled).toBe(66);
+    expect(data.unpooled_lanes).toHaveLength(11);
+    const text = formatQueueSupplyText(data);
+    expect(text).toContain('Unpooled: 66 ready jobs');
+    expect(text).toContain('lane-00');
+    expect(text).toContain('and 3 more');
+    expect(text).not.toContain('lane-10,');
+  });
+
+  it('surfaces unpooled supply even when no pools are reported', () => {
+    const data = buildQueueSupply({
+      view: { generatedAt: at(0), pools: [] },
+      readyByLane: { 'typo-lane': 2 }, startsByLane: {},
+    });
+    expect(data.ready_unpooled).toBe(2);
+    expect(formatQueueSupplyText(data)).toBe(
+      'No pools reported.\nUnpooled: 2 ready jobs hint lanes with no pool row (typo-lane); counted in no pool above — check the lane names in queue/ready.tsv.');
+  });
+
+  it('carries a spec-preferred lane with no pool row from ready.tsv through to the unpooled count', () => {
+    const tsv = 'RQ-A\tphantom\tclaude\twork\t/p/a\t' + JSON.stringify({ preferred_lane: 'claud' }) + '\n';
+    const ready = countReady(tsv);
+    expect(ready).toEqual({ claud: 1 });
+    const data = supply([lane('claude', { usedPct: 40, burnPctPerHour: 0.6 })], ready, { claude: 6 });
+    expect(row(data, 'claude').ready).toBe(0);
+    expect(data.ready_unpooled).toBe(1);
+    expect(data.unpooled_lanes).toEqual(['claud']);
+  });
 });
 
 describe('readers', () => {

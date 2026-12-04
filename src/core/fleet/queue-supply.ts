@@ -11,7 +11,9 @@
  *                    not counted);
  *   starts per hour  LAUNCH lines of dispatch-events.log over the last 6 hours.
  * "Hours of work queued" = ready jobs / starts per hour. A source that cannot be read is null and shown as unknown,
- * never as zero. Pure `buildQueueSupply`; `readQueueSupply` does the reads.
+ * never as zero. Ready jobs whose resolved lane hint names no pool row are counted under `ready_unpooled` with the
+ * lane names under `unpooled_lanes` — a mistyped or unprovisioned lane is supply no pool can claim, never silently
+ * dropped. Pure `buildQueueSupply`; `readQueueSupply` does the reads.
  */
 import { constants } from 'node:fs';
 import { open } from 'node:fs/promises';
@@ -29,6 +31,8 @@ export const QUEUE_SUPPLY_SCHEMA = 'queue.supply.v1';
 export const SUPPLY_STARTS_WINDOW_H = 6;
 /** The digest speaks when a pool at risk of waste has less work than this queued. */
 export const SUPPLY_LOW_HOURS = 1;
+/** Lane names the unpooled note spells out; the job count stays exact past the cap. */
+const UNPOOLED_LANES_NAMED = 8;
 
 /** empty: usage left, nothing queued. low: under an hour queued. healthy: at least an hour queued. used-up and held: work waits on the pool. unknown: usage, queue depth, or queue duration is unavailable. */
 export type SupplyState = 'empty' | 'low' | 'healthy' | 'used-up' | 'held' | 'unknown';
@@ -66,13 +70,19 @@ export interface QueueSupplyV1 {
   generated_at: string;
   /** Pools with a supply problem first (empty, low), then used-up, then the rest as `phm pools` orders them. */
   pools: SupplyRow[];
+  /** Ready jobs whose market-resolved lane hint names no pool row — supply no
+   *  reported pool can claim (a mistyped or unprovisioned lane). null when the
+   *  queue could not be read; never 0 for an unreadable queue. */
+  ready_unpooled: number | null;
+  /** The distinct unmatched lane hints, sorted; empty when none or when the queue could not be read. */
+  unpooled_lanes: string[];
   /** What this view cannot see. */
   gaps: string[];
 }
 
 export interface QueueSupplyInput {
   view: Pick<PoolsViewV1, 'pools' | 'generatedAt'>;
-  /** Ready jobs per lane the market resolves; null when ready.tsv could not be read. */
+  /** Ready jobs per lane the market resolves; null when ready.tsv could not be read. Keys may name lanes with no pool row — they surface under `ready_unpooled`, never inside a pool's `ready`. */
   readyByLane: Readonly<Record<string, number>> | null;
   /** Launches per lane inside the window; null when log coverage is unavailable. */
   startsByLane: Readonly<Record<string, number>> | null;
@@ -162,15 +172,42 @@ export function buildQueueSupply(input: QueueSupplyInput): QueueSupplyV1 {
     'Each job ID is counted at most once, using the first valid dispatcher row. Its lane comes from preferred_lane in the row\'s spec or router-queue.md envelope, or from the lane column when neither applies. Lane-open jobs contribute to no pool.',
     `Starts per hour is the last ${windowH} hours of launches, so a pool that has not launched lately shows its hours of work as unknown.`,
   ];
+  // Ready jobs whose resolved lane hint names no pool row: the hint checks are
+  // format-only, so a mistyped or unprovisioned lane still resolves and the
+  // market cannot place the row — no pool claims it and it would otherwise be
+  // dropped from the report without a trace.
+  let readyUnpooled: number | null = null;
+  const unpooledLanes: string[] = [];
+  if (input.readyByLane !== null) {
+    const poolIds = new Set(input.view.pools.map(pool => pool.id));
+    let unpooled = 0;
+    for (const [lane, count] of Object.entries(input.readyByLane)) {
+      if (poolIds.has(lane)) continue;
+      unpooled += count;
+      unpooledLanes.push(lane);
+    }
+    readyUnpooled = unpooled;
+    unpooledLanes.sort();
+    if (unpooled > 0) {
+      const named = unpooledLanes.slice(0, UNPOOLED_LANES_NAMED);
+      const rest = unpooledLanes.length - named.length;
+      gaps.push(`${plural(unpooled, 'ready job', 'ready jobs')} hint ${unpooled === 1 ? 'a lane' : 'lanes'} with no pool row (${named.join(', ')}${rest > 0 ? `, and ${rest} more` : ''}); counted in no pool above — check the lane names in queue/ready.tsv.`);
+    }
+  }
   if (input.readyByLane === null) gaps.unshift('The ready queue could not be read.');
   if (input.startsByLane === null) gaps.unshift('The dispatch event log did not establish coverage of the launch window.');
-  return { schema: QUEUE_SUPPLY_SCHEMA, generated_at: input.view.generatedAt, pools, gaps };
+  return { schema: QUEUE_SUPPLY_SCHEMA, generated_at: input.view.generatedAt, pools, ready_unpooled: readyUnpooled, unpooled_lanes: unpooledLanes, gaps };
 }
 
-/** `phm queue supply`: one verdict line per pool. */
+/** `phm queue supply`: one verdict line per pool, plus an unpooled line when ready jobs hint lanes no pool row claims. */
 export function formatQueueSupplyText(data: QueueSupplyV1): string {
-  if (data.pools.length === 0) return 'No pools reported.';
-  return data.pools.map(row => row.verdict).join('\n');
+  const lines = data.pools.length === 0 ? ['No pools reported.'] : data.pools.map(row => row.verdict);
+  if (data.ready_unpooled !== null && data.ready_unpooled > 0) {
+    const named = data.unpooled_lanes.slice(0, UNPOOLED_LANES_NAMED);
+    const rest = data.unpooled_lanes.length - named.length;
+    lines.push(`Unpooled: ${plural(data.ready_unpooled, 'ready job', 'ready jobs')} hint ${data.ready_unpooled === 1 ? 'a lane' : 'lanes'} with no pool row (${named.join(', ')}${rest > 0 ? `, and ${rest} more` : ''}); counted in no pool above — check the lane names in queue/ready.tsv.`);
+  }
+  return lines.join('\n');
 }
 
 /** The digest line: `supply_low: Claude (0 queued, 16% left)`; null when no pool needs work. */
