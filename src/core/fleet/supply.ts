@@ -65,6 +65,20 @@ export interface SupplyCandidate {
    * read it.
    */
   assigned?: boolean;
+  /**
+   * The issue author's association with the repository — GitHub's
+   * `author_association` value, reported only when it is one of the
+   * documented spellings (OWNER, MEMBER, COLLABORATOR, CONTRIBUTOR,
+   * FIRST_TIMER, FIRST_TIME_CONTRIBUTOR, NONE, MANNEQUIN). The provenance
+   * half of the trust signals the item already carries: `labels` and
+   * `triageHold` say how the work was vetted, this says who filed it —
+   * maintainer-filed specs and community-filed reports that earned the
+   * supply marks read differently to a contributor deciding where to
+   * invest. Only the issue scan sets it; checkout-local sources carry no
+   * tracker author. Emitted on contributor items only — the READY queue
+   * lines planSupply emits never read it.
+   */
+  authorAssociation?: string;
 }
 export type SupplySource = {
   status: 'ok' | 'unknown';
@@ -325,6 +339,30 @@ function issueAssigned(issue: unknown): boolean {
   return assignee !== null && typeof assignee === 'object' && !Array.isArray(assignee);
 }
 
+/** GitHub's documented `author_association` vocabulary for issue and pull
+ *  request rows — how the author relates to the repository, from OWNER down
+ *  to NONE. The set is the contract: a value outside it is not a tracker
+ *  association, so it is dropped rather than emitted as item text. */
+const AUTHOR_ASSOCIATIONS: ReadonlySet<string> = new Set([
+  'OWNER', 'MEMBER', 'COLLABORATOR', 'CONTRIBUTOR',
+  'FIRST_TIMER', 'FIRST_TIME_CONTRIBUTOR', 'NONE', 'MANNEQUIN',
+]);
+
+/** The issue row's author-association verdict: GitHub's search returns
+ *  `author_association` on every item — the provenance signal that says
+ *  whether the spec came from the project itself (OWNER, MEMBER,
+ *  COLLABORATOR) or from a community report triage still had to vet
+ *  (CONTRIBUTOR, FIRST_TIMER, FIRST_TIME_CONTRIBUTOR, NONE). Only a
+ *  documented spelling survives: a missing or unrecognized value carries
+ *  no field rather than emitting unvalidated tracker text — the same
+ *  drop-never-guess rule the activity triple and assignment verdict
+ *  follow. */
+function issueAuthorAssociation(issue: unknown): string | undefined {
+  if (issue === null || typeof issue !== 'object' || Array.isArray(issue)) return undefined;
+  const value = (issue as Record<string, unknown>)['author_association'];
+  return typeof value === 'string' && AUTHOR_ASSOCIATIONS.has(value) ? value : undefined;
+}
+
 /** The public tracker every supply scan reads; issue and pull URLs share it. */
 export const ISSUES_REPO = 'ashlrai/phantom';
 /** The repository's HTTPS URL — the base every fetchable contributor link
@@ -406,6 +444,17 @@ export interface SupplyContributorItem {
    *  check-first caveat `assigned` carries. Present only when a hold
    *  label matched; checkout-local items never carry it. */
   triageHold?: string[];
+  /** Issue items only: the issue author's association with the repository —
+   *  GitHub's `author_association` value, reported verbatim when it is one
+   *  of the documented spellings (OWNER, MEMBER, COLLABORATOR, CONTRIBUTOR,
+   *  FIRST_TIMER, FIRST_TIME_CONTRIBUTOR, NONE, MANNEQUIN). The provenance
+   *  half of the trust signals the item already carries: `labels` and
+   *  `triageHold` say how the work was vetted, this says who filed it —
+   *  maintainer-filed specs and community-filed reports that earned the
+   *  supply marks read differently to a contributor deciding where to
+   *  invest. A missing or unrecognized value emits no field rather than a
+   *  guessed association; checkout-local items never carry it. */
+  authorAssociation?: string;
 }
 
 /** readIssues' source spelling; the captured number builds the issue URL. */
@@ -566,6 +615,12 @@ export function supplyContributorItems(candidates: SupplyCandidate[], n: number)
       // every item kind can carry is not. Checkout-local candidates carry
       // no tracker activity and emit none.
       ...(issue ? candidateActivity(candidate) : {}),
+      // The author association is tracker provenance too — issue items
+      // only, and only a documented spelling: a hand-built candidate
+      // carrying anything else emits no field rather than unvalidated
+      // tracker text, the same re-validation assigned gets.
+      ...(issue && candidate.authorAssociation !== undefined && AUTHOR_ASSOCIATIONS.has(candidate.authorAssociation)
+        ? { authorAssociation: candidate.authorAssociation } : {}),
     });
   }
   const starter = items.filter(isGoodFirstIssueItem);
@@ -698,6 +753,7 @@ export async function readIssues(deps: SupplyIssueScanDeps = {}): Promise<Supply
     for (const issue of data) {
       if (isSupplyIssue(issue)) {
         const labels = issueLabelNames(issue);
+        const authorAssociation = issueAuthorAssociation(issue);
         results.push({
           title: issue.title,
           source: `GitHub issue #${issue.number}`,
@@ -714,6 +770,10 @@ export async function readIssues(deps: SupplyIssueScanDeps = {}): Promise<Supply
           // work before any PR exists — the mark the contributor item
           // carries so picked supply never silently duplicates it.
           ...(issueAssigned(issue) ? { assigned: true } : {}),
+          // And its author association: whether the spec came from the
+          // project or a community report — the provenance signal the
+          // contributor item surfaces beside the vetting marks.
+          ...(authorAssociation === undefined ? {} : { authorAssociation }),
           // The worker that lands this work must name the issue in its pull
           // request — the same "Fixes #N" convention the improve loop's issue
           // prompts already use — or the merge leaves the issue open and the

@@ -91,7 +91,13 @@ well-scoped starter work — with every other item behind them in scan order.
 Each issue item also carries its tracker activity — when it was opened,
 when it was last touched and how many comments it has — so a fresh,
 discussed issue reads differently from one untouched since it was filed;
-check that signal before investing in older-looking items.
+check that signal before investing in older-looking items. It also carries
+`authorAssociation`, the issue author's GitHub association verbatim
+(`OWNER`, `MEMBER`, `COLLABORATOR`, `CONTRIBUTOR`, `FIRST_TIMER`,
+`FIRST_TIME_CONTRIBUTOR`, `NONE` or `MANNEQUIN`): the provenance half of
+the trust signals — the labels say how the work was vetted, this says who
+filed it, so a maintainer-filed spec and a community-filed report that
+earned the supply marks read differently when you decide where to invest.
 An item an open
 pull request already closes (`Fixes #N`-style reference) is marked
 `in flight` with the claiming PRs, so claimed work does not read as
