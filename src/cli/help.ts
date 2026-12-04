@@ -973,6 +973,9 @@ export function agentDocsText(): string {
   lines.push('Agent bus inbox: ashlr_agent_bus_inbox — one agent\'s addressed bus');
   lines.push('inbox (`phm agents bus inbox`/`fleet_agent_inbox`) over MCP; read-only,');
   lines.push('the same filters and honest matched/omitted counts.');
+  lines.push('Agent bus page: ashlr_agent_bus_page — one durable page of the raw');
+  lines.push('bus (`phm comms bus read`/`fleet_bus_inbox`) over MCP; read-only,');
+  lines.push('the same filters, cursor resume and honest sourceState/counts.');
   lines.push('Agent bus show: ashlr_agent_bus_show — one retained envelope by wire id');
   lines.push('(`phm agents bus show <id>`/`fleet_bus_show`) over MCP; read-only, the');
   lines.push('citation resolver every other bus read points at.');
