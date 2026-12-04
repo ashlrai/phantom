@@ -1758,6 +1758,8 @@
     "src/core/metrics/loop.ts",
     "src/core/metrics/outside-pr-lifecycle.ts",
     "src/core/metrics/pr-lifecycle.ts",
+    "src/core/metrics/pr-rating-sync.ts",
+    "src/core/metrics/raters.ts",
     "src/core/metrics/reward-feed.ts",
     "src/core/metrics/reward-signal.ts",
     "src/core/metrics/scoring.ts",
