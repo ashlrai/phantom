@@ -1770,6 +1770,7 @@
     "src/core/metrics/scoring.ts",
     "src/core/metrics/session-lifecycle.ts",
     "src/core/metrics/telemetry.ts",
+    "src/core/metrics/tool-lifecycle.ts",
     "src/core/needs-you/classify.ts",
     "src/core/nodes/view.ts",
     "src/core/observability/budget-alert.ts",

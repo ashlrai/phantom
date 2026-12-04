@@ -223,6 +223,7 @@ import {
   TICK_PHASE_PR_TELEMETRY_SYNC_MS,
   TICK_PHASE_SESSION_TELEMETRY_SYNC_MS,
   TICK_PHASE_OUTSIDE_PR_TELEMETRY_SYNC_MS,
+  TICK_PHASE_TOOL_TELEMETRY_SYNC_MS,
   TICK_PHASE_SKILL_NUDGE_MS,
   TICK_PHASE_EMPTY_TAG_SYNC_MS,
   TICK_PHASE_VISIT_SYNC_MS,
@@ -4898,6 +4899,17 @@ export async function tick(
         const { syncOutsidePrLifecycleTelemetry } = await import('../metrics/outside-pr-lifecycle.js');
         await syncOutsidePrLifecycleTelemetry({ signal });
       }, { deadlineMs: TICK_PHASE_OUTSIDE_PR_TELEMETRY_SYNC_MS, parentSignal: opts.signal, log: phaseLog });
+      // Telemetry tool-call producer: fold the Verse session event logs
+      // (~/.ashlr/verse/sessions/*.events.jsonl tails) into tool.called rows
+      // in metrics/events.jsonl — the per-tool verdict channel the
+      // tool-called backlog feed reads but nothing wrote. Only paired
+      // tool-use/tool-result calls emit, with the session record's engine
+      // as agent; first-write-wins dedup keeps it idempotent. Best-effort;
+      // launchOffTickJob keeps it single-flight.
+      launchOffTickJob('tool-telemetry-sync', async signal => {
+        const { syncToolCallTelemetry } = await import('../metrics/tool-lifecycle.js');
+        await syncToolCallTelemetry({ signal });
+      }, { deadlineMs: TICK_PHASE_TOOL_TELEMETRY_SYNC_MS, parentSignal: opts.signal, log: phaseLog });
       // Shadow skill learning: fold the same jobs-ledger tail into candidate
       // recovery skill cards, with the standing revert set so a merge that
       // did not hold never seeds a "recovery" draft. Best-effort and
