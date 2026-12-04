@@ -465,6 +465,76 @@ export function contributorForkRemote(remoteV: string): ContributorForkRemoteVer
   return 'missing';
 }
 
+/** The first fork-shaped PUSH url `git remote -v` output carries — the
+ *  remote `git push <name>` would target for the fork contributorForkRemote
+ *  proved exists — or null when the listing has none or a non-blank line
+ *  fails to parse (the remote set cannot be fully accounted, so no url is
+ *  claimed). Same parse rule contributorForkRemote applies: only `(push)`
+ *  lines count, since `remote.<name>.pushurl` when set else the fetch url
+ *  is what the push actually uses. The caller re-reads the listing only
+ *  after contributorForkRemote already answered 'ok', so a null here means
+ *  the remote set changed mid-status or the read did not complete — never
+ *  a guessed url. Remote names stay behind: only the url leaves, and only
+ *  its transport is ever classified from it. */
+export function contributorForkPushUrl(remoteV: string): string | null {
+  const [upstreamOwner, upstreamRepo] = CONTRIBUTOR_REPO.split('/');
+  if (upstreamOwner === undefined || upstreamRepo === undefined) return null;
+  for (const line of remoteV.split('\n')) {
+    if (line.trim().length === 0) continue;
+    const match = /^(.*?)\t(.*?) \((fetch|push)\)\r?$/.exec(line);
+    if (match === null) return null;
+    if (match[3] !== 'push') continue;
+    if (isForkRemoteUrl(match[2]!, upstreamOwner, upstreamRepo)) return match[2]!;
+  }
+  return null;
+}
+
+/** The transport a fork push url speaks, for the push-auth probe's choice
+ *  of check: 'https' covers `https?://` spellings (the documented
+ *  `git remote add fork https://github.com/<you>/phantom.git` path, whose
+ *  credential is what `git credential fill` answers for github.com), 'ssh'
+ *  covers `ssh://` and the scp-like `[user@]host:path` spelling (the
+ *  deploy-key path `ssh -T git@github.com` proves), and 'other' is every
+ *  remaining scheme — `git://`, local paths, anything git accepts that
+ *  neither check can vouch for. The input is already a fork-shaped
+ *  github.com url (contributorForkPushUrl matched it), so a scp-like
+ *  spelling is ssh by construction; an unparseable url is 'other', never
+ *  a guessed transport. */
+export type ContributorPushTransport = 'https' | 'ssh' | 'other';
+export function contributorPushTransport(url: string): ContributorPushTransport {
+  const trimmed = url.trim();
+  if (/^https?:\/\//i.test(trimmed)) return 'https';
+  if (/^ssh:\/\//i.test(trimmed)) return 'ssh';
+  if (/^(?:[^\s/@:]+@)?[^\s/@:]+:[^\s]/.test(trimmed) && !trimmed.includes('://')) return 'ssh';
+  return 'other';
+}
+
+/** status's push-auth verdict — whether git can authenticate a push to
+ *  the checkout's fork remote, the last prerequisite `git push fork`
+ *  checks that no other verdict reads: forkRemote proves a remote's push
+ *  url has the github.com/<owner>/phantom fork shape — url evidence, not
+ *  access proof — and every tool, sign-in and tracker-side check can pass
+ *  on a machine whose git holds no credential for it, so the push still
+ *  dies on "could not read Username" (https with no credential helper or
+ *  stored login) or "Permission denied (publickey)" (ssh with no
+ *  authorized key). 'ok' means the transport's own check answered: for an
+ *  https remote, `git credential fill` — the same helper chain `git push`
+ *  consults, run with terminal prompts disabled — returned a non-empty
+ *  password for github.com; for an ssh remote, a bounded BatchMode
+ *  `ssh -T git@github.com` reported a successful authentication. 'missing'
+ *  means the check completed and proved no credential: https answered
+ *  with no stored password, ssh answered Permission denied. 'unknown'
+ *  means the check could not complete — no fork push url on the re-read,
+ *  an unparseable remote listing, a spawn failure, a killed or timed-out
+ *  probe, a transport neither check covers, or an ssh answer that is
+ *  neither authenticated nor denied (an unreachable host is a network
+ *  verdict, not an auth one) — never a verdict either way. Reported only
+ *  beside forkRemote 'ok': every other state has no fork push target to
+ *  authenticate, so the field stays absent rather than claiming a check
+ *  that never ran. Credential values never leave the probe: only the
+ *  verdict is reported. */
+export type ContributorPushAuthVerdict = 'ok' | 'missing' | 'unknown';
+
 /** status's runtime verdict — the Node.js floor every contribution path
  *  shares: the engines floor package.json declares (which `npm ci` warns on
  *  and the test suites assume) and the same rule `phm node join` refuses
@@ -773,6 +843,11 @@ export interface ContributorReadiness {
    *  means "no repository git will operate in, or the check never ran",
    *  never a verdict. */
   forkRemote?: ContributorForkRemoteVerdict;
+  /** The fork remote's push-auth verdict — emitted only when forkRemote
+   *  read 'ok' (a fork push target exists to authenticate), so an absent
+   *  field means "no fork push target, or the check never ran", never a
+   *  verdict. */
+  pushAuth?: ContributorPushAuthVerdict;
   checkout?: ContributorCheckout | null;
   /** The checkout repo-access verdict — emitted only when the checkout
    *  resolved a present root, so an absent field means "no checkout to
@@ -813,7 +888,8 @@ export interface ContributorReadiness {
  *  'unknown', which never blocks — gh sign-in and the fork are what
  *  push and `gh pr create` need, the fork remote is the local half of
  *  that push — the remote
- *  `git push fork` names — disk is the room `npm ci` and clones consume, and phm drift —
+ *  `git push fork` names — push auth is the credential half of the same
+ *  push, disk is the room `npm ci` and clones consume, and phm drift —
  *  against the checkout's declared version, or the latest published
  *  release when no checkout target exists — is the freshness check that
  *  catches a stale CLI last. Only a positive 'missing',
@@ -878,6 +954,11 @@ export function contributorNextStep(v: ContributorReadiness): string | null {
   // remote is upstream. The fix names the doc's command with the
   // <you> placeholder, never a handle.
   if (v.forkRemote === 'missing') return `Add the fork remote inside the checkout — \`git remote add fork https://github.com/<you>/phantom.git\` — \`git push fork\` has no remote to push to without it (docs/CONTRIBUTE-WITH-AN-AGENT.md).`;
+  // The credential half of the same push: the remote exists but git holds
+  // no proof it can authenticate to it — the fix names both documented
+  // paths since the verdict does not say which transport the remote
+  // speaks.
+  if (v.pushAuth === 'missing') return 'Configure git push authentication for the fork remote — `gh auth setup-git` after `gh auth login` for an https remote, or an ssh-agent/deploy key for an ssh remote — `git push fork` cannot authenticate without it (docs/CONTRIBUTE-WITH-AN-AGENT.md).';
   if (v.disk?.verdict === 'low') return 'Free disk space — the home filesystem is below the 20 GB floor the node pool holds jobs under, so `npm ci`, clones and test runs risk ENOSPC.';
   if (v.phm?.drift === 'behind') return 'Update @ashlr/phantom — the running build is behind the checkout\'s declared version, so commands the docs name may not exist in this install.';
   // The published-release fallback fires only when no checkout target could

@@ -1,10 +1,10 @@
-/** `phm node contributor [join|status|leave] [--json]`: planned public compute enrollment. Thin: core/drive/nodes/contributor.ts holds the plan; status alone reads this machine's Node.js runtime verdict, this build's phm version and its drift against the checkout — or, when no checkout version exists to compare, against the latest published release — local-registry nodes, installed agent CLIs, git presence and author-identity verdict, npm verdict, npm-registry route verdict and api.github.com route verdict, gh verdict (sign-in state or absent), the signed-in account's fork verdict, provider sign-in verdicts, phantom-checkout presence — plus, when the working directory sits outside one, a conventional-location clone the elsewhere probe finds — that checkout's dependency state, whether git can run repository commands inside it, whether a configured remote pushes to a GitHub fork of it and free disk space on the home filesystem. */
+/** `phm node contributor [join|status|leave] [--json]`: planned public compute enrollment. Thin: core/drive/nodes/contributor.ts holds the plan; status alone reads this machine's Node.js runtime verdict, this build's phm version and its drift against the checkout — or, when no checkout version exists to compare, against the latest published release — local-registry nodes, installed agent CLIs, git presence and author-identity verdict, npm verdict, npm-registry route verdict and api.github.com route verdict, gh verdict (sign-in state or absent), the signed-in account's fork verdict, provider sign-in verdicts, phantom-checkout presence — plus, when the working directory sits outside one, a conventional-location clone the elsewhere probe finds — that checkout's dependency state, whether git can run repository commands inside it, whether a configured remote pushes to a GitHub fork of it, whether git can authenticate a push to that fork remote, and free disk space on the home filesystem. */
 import { spawnSync } from 'node:child_process';
 import { statfsSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { CONTRIBUTOR_MIN_FREE_DISK_BYTES, CONTRIBUTOR_PLAN_COMMAND, CONTRIBUTOR_REPO_URL, CONTRIBUTOR_SPEC, CONTRIBUTOR_VERBS, CONTRIBUTOR_WORK_COMMAND, contributorCheckout, contributorDisk, contributorForkRemote, contributorForkRepo, contributorLocalNodes, contributorNextStep, contributorPhm, contributorPlan, contributorProviderSignIn, contributorRuntime, contributorVerbAnswer, type ContributorCheckout, type ContributorDepsVerdict, type ContributorDisk, type ContributorForkRemoteVerdict, type ContributorForkVerdict, type ContributorGitIdentityVerdict, type ContributorGitRepoVerdict, type ContributorGitVerdict, type ContributorGithubApiVerdict, type ContributorLocalNode, type ContributorNpmRegistryVerdict, type ContributorNpmVerdict, type ContributorPhm, type ContributorProviderVerdict, type ContributorReadiness, type ContributorRuntime, type ContributorVerb } from '../core/drive/nodes/contributor.js';
+import { CONTRIBUTOR_MIN_FREE_DISK_BYTES, CONTRIBUTOR_PLAN_COMMAND, CONTRIBUTOR_REPO_URL, CONTRIBUTOR_SPEC, CONTRIBUTOR_VERBS, CONTRIBUTOR_WORK_COMMAND, contributorCheckout, contributorDisk, contributorForkPushUrl, contributorForkRemote, contributorForkRepo, contributorLocalNodes, contributorNextStep, contributorPhm, contributorPlan, contributorProviderSignIn, contributorPushTransport, contributorRuntime, contributorVerbAnswer, type ContributorCheckout, type ContributorDepsVerdict, type ContributorDisk, type ContributorForkRemoteVerdict, type ContributorForkVerdict, type ContributorGitIdentityVerdict, type ContributorGitRepoVerdict, type ContributorGitVerdict, type ContributorGithubApiVerdict, type ContributorLocalNode, type ContributorNpmRegistryVerdict, type ContributorNpmVerdict, type ContributorPhm, type ContributorProviderVerdict, type ContributorPushAuthVerdict, type ContributorReadiness, type ContributorRuntime, type ContributorVerb } from '../core/drive/nodes/contributor.js';
 import { NODE_RUNTIME_MIN } from '../core/util/node-runtime.js';
 import { localPhmVersion } from '../core/drive/nodes/phm-version.js';
 import { NODE_PROVIDERS, PROVIDER_LOGIN_COMMANDS, binaryCandidates, executableFile, installedAgentClis, type NodeProvider, type ProviderBinaryDeps } from '../core/drive/nodes/provider-binary.js';
@@ -210,6 +210,18 @@ export interface ContributorDeps {
    *  will operate in, so the field stays absent. Default: probeForkRemote
    *  over cliBinaryDeps. Status-only: join and leave never spawn it. */
   forkRemote?: () => ContributorForkRemoteVerdict | Promise<ContributorForkRemoteVerdict>;
+  /** Test seam for status's push-auth probe — whether git can authenticate
+   *  a push to the checkout's fork remote, the last prerequisite `git
+   *  push fork` checks that no other verdict reads: 'ok' the transport's
+   *  own check proved a credential (https: `git credential fill` returned
+   *  a stored github.com password; ssh: a bounded BatchMode `ssh -T
+   *  git@github.com` authenticated), 'missing' the check completed with
+   *  no credential, 'unknown' a check that could not complete. Runs only
+   *  when forkRemote reported 'ok' — every other state has no fork push
+   *  target to authenticate, so the field stays absent. Default:
+   *  probePushAuth over cliBinaryDeps. Status-only: join and leave never
+   *  spawn it. */
+  pushAuth?: () => ContributorPushAuthVerdict | Promise<ContributorPushAuthVerdict>;
   /** Test seam for status's phm-version verdict — the running build's own
    *  version against the resolved checkout's declared package.json version,
    *  projected by contributorPhm. Default: localPhmVersion() for the
@@ -567,6 +579,99 @@ export function probeForkRemote(root: string, run: typeof spawnSync = spawnSync,
       const resolved = binaryCandidates('git', deps).find(executable);
       if (resolved === undefined) return 'unknown';
       bin = resolved;
+    }
+  } catch { return 'unknown'; }
+}
+
+/** The https half of probePushAuth: `git credential fill` answers the
+ *  credential `git push https://github.com/...` would use — the same
+ *  helper chain `git push` consults (credential.helper config, gh's `gh
+ *  auth git-credential`, osxkeychain and kin) — with GIT_TERMINAL_PROMPT=0
+ *  so a helper that would block on a TTY/GUI ask answers empty instead of
+ *  hanging status. A completed fill carrying a non-empty `password=`
+ *  field is 'ok' — the secret push needs exists; a completed fill
+ *  without one is 'missing'. stdout carries the credential itself, so
+ *  only the field's presence is tested and the value never leaves the
+ *  probe; a killed, timed-out, failed or unspawnable fill is 'unknown'. */
+function probeHttpsPushAuth(git: string, run: typeof spawnSync): ContributorPushAuthVerdict {
+  try {
+    const r = run(git, ['credential', 'fill'], {
+      input: 'protocol=https\nhost=github.com\n\n',
+      encoding: 'utf8',
+      stdio: ['pipe', 'pipe', 'pipe'],
+      timeout: 10_000,
+      env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+    });
+    if (r.error !== undefined || r.status !== 0) return 'unknown';
+    return /^password=\S.*$/m.test(String(r.stdout ?? '')) ? 'ok' : 'missing';
+  } catch { return 'unknown'; }
+}
+
+/** The ssh half of probePushAuth: GitHub's auth-only handshake —
+ *  `ssh -T git@github.com` exits 1 even on success ("Hi <user>! You've
+ *  successfully authenticated"), so the verdict reads the answer text,
+ *  not the exit code. BatchMode refuses passphrase and host-key prompts —
+ *  the same non-interactive ceiling an agent-driven push has — the null
+ *  known-hosts file keeps the probe from reading or writing host keys
+ *  (it proves authentication only, which is all the push needs answered),
+ *  and ConnectTimeout plus the spawn timeout bound a blackholed route.
+ *  "successfully authenticated" is 'ok', "Permission denied" is
+ *  'missing' — the completed refusal `git push` would hit — and anything
+ *  else (timeout, unreachable host, missing ssh, an unrecognized answer)
+ *  is 'unknown': a network verdict is not an auth verdict. */
+function probeSshPushAuth(run: typeof spawnSync): ContributorPushAuthVerdict {
+  try {
+    const r = run('ssh', ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=8',
+      '-o', 'StrictHostKeyChecking=no', '-o', 'UserKnownHostsFile=/dev/null',
+      '-T', 'git@github.com'],
+      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 15_000 });
+    if (r.error !== undefined) return 'unknown';
+    const text = `${String(r.stdout ?? '')}\n${String(r.stderr ?? '')}`;
+    if (/successfully authenticated/i.test(text)) return 'ok';
+    if (/permission denied/i.test(text)) return 'missing';
+    return 'unknown';
+  } catch { return 'unknown'; }
+}
+
+/** status's push-auth probe: forkRemote proves a remote's push url has the
+ *  github.com/<owner>/phantom fork shape — url evidence, not access proof —
+ *  and `git push fork` is the one step every other verdict cannot vouch
+ *  for: https dies on "could not read Username" with no credential helper
+ *  or stored login, ssh on "Permission denied (publickey)" with no
+ *  authorized key. The probe re-reads `git -C <root> remote -v` for the
+ *  fork push url — the same read forkRemote ran, so a remote set that
+ *  changed mid-status or a read that does not complete is 'unknown',
+ *  never a guessed transport — classifies its transport with
+ *  contributorPushTransport, then pays the transport's own check:
+ *  `git credential fill` for https, the bounded BatchMode `ssh -T` for
+ *  ssh, 'unknown' for a transport neither covers. The spawn resolves git
+ *  through this process's PATH like probeForkRemote, falling back to the
+ *  allowlisted install paths on ENOENT so a PATH-stripped agent session
+ *  still gets a verdict; ssh stays on PATH since no allowlisted spelling
+ *  exists for it — an unresolvable ssh is a check that could not
+ *  complete, 'unknown'. Status-only: join and leave never spawn it, and
+ *  the caller runs it only when forkRemote reports 'ok'. Exported for the
+ *  suite's fake-run checks. */
+export function probePushAuth(root: string, run: typeof spawnSync = spawnSync, deps: ProviderBinaryDeps = {}): ContributorPushAuthVerdict {
+  try {
+    const executable = deps.executable ?? executableFile;
+    let git = 'git';
+    for (;;) {
+      const r = run(git, ['-C', root, 'remote', '-v'],
+        { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 5_000 });
+      if (r.error === undefined) {
+        if (r.status !== 0) return 'unknown';
+        const url = contributorForkPushUrl(String(r.stdout ?? ''));
+        if (url === null) return 'unknown';
+        const transport = contributorPushTransport(url);
+        if (transport === 'https') return probeHttpsPushAuth(git, run);
+        if (transport === 'ssh') return probeSshPushAuth(run);
+        return 'unknown';
+      }
+      if ((r.error as NodeJS.ErrnoException).code !== 'ENOENT' || git !== 'git') return 'unknown';
+      const resolved = binaryCandidates('git', deps).find(executable);
+      if (resolved === undefined) return 'unknown';
+      git = resolved;
     }
   } catch { return 'unknown'; }
 }
@@ -1212,6 +1317,24 @@ function forkRemoteLine(forkRemote: ContributorForkRemoteVerdict | undefined): s
   return ' This checkout\'s git remotes could not be read — if `git push fork` fails with "\'fork\' does not appear to be a git repository", run `git remote -v` and add the fork remote the doc names.';
 }
 
+/** status's push-auth clause: rides only a forkRemote 'ok' — the same
+ *  absent-on-absent rule the verdict it extends follows, since with no
+ *  fork push target there is nothing to authenticate. forkRemote's 'ok'
+ *  is url-shape evidence; this verdict is the access proof `git push
+ *  fork` itself would run — `git credential fill` for an https remote,
+ *  a bounded BatchMode `ssh -T git@github.com` for an ssh remote.
+ *  'ok' names the proven credential; 'missing' names both documented
+ *  fixes outright — `gh auth setup-git` for https, an ssh-agent or
+ *  deploy key for ssh — since `git push fork` dies on the credential
+ *  prompt either way; 'unknown' is a check that could not complete,
+ *  never a verdict either way. */
+function pushAuthLine(pushAuth: ContributorPushAuthVerdict | undefined): string {
+  if (pushAuth === undefined) return '';
+  if (pushAuth === 'ok') return ' Git push authentication to github.com is proven — the fork remote\'s push url has a working credential, so `git push fork` can authenticate.';
+  if (pushAuth === 'missing') return ' Git has no working push authentication for this checkout\'s fork remote — `git push fork` fails or hangs on a credential prompt; for an https remote run `gh auth setup-git` after `gh auth login` (or store a github.com credential), for an ssh remote load a key into ssh-agent or add a deploy key (docs/CONTRIBUTE-WITH-AN-AGENT.md names both paths).';
+  return ' Push authentication for this checkout\'s fork remote could not be checked — if `git push fork` fails on credentials, run `gh auth setup-git` for an https remote or fix the ssh key for an ssh remote.';
+}
+
 /** status's disk clause: the room every "works today" path consumes — the
  *  clone, node_modules, npm's cache and test artifacts all land on the
  *  home filesystem the probe statfs'd — and the one resource every other
@@ -1308,7 +1431,11 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
   // push url points at a GitHub fork of ashlrai/phantom, the local half of
   // the artifact ghFork proves tracker-side — emitted only beside a
   // present root whose gitRepo read 'ok', since every other state has no
-  // repository git will operate in. disk is the
+  // repository git will operate in. pushAuth is the fork remote's
+  // push-auth verdict — whether git can authenticate a push to it, the
+  // access proof forkRemote's url shape cannot give — emitted only
+  // beside a forkRemote 'ok', since every other state has no fork push
+  // target to authenticate. disk is the
   // home filesystem's free
   // space — the resource every path consumes and the one verdict that can
   // pass every tool and tree check on a nearly-full disk.
@@ -1459,6 +1586,23 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
   const forkRemote = v === 'status' && gitRepoRoot !== null && gitRepo === 'ok'
     ? await (deps.forkRemote ?? (() => { try { return probeForkRemote(gitRepoRoot, spawnSync, deps.cliBinaryDeps ?? {}); } catch { return 'unknown' as ContributorForkRemoteVerdict; } }))()
     : undefined;
+  // status alone also pays the push-auth probe when forkRemote read 'ok':
+  // the remote's push url has the fork shape — url evidence, not access
+  // proof — and `git push fork` is the one step every other verdict
+  // cannot vouch for: https dies on "could not read Username" with no
+  // credential, ssh on "Permission denied (publickey)" with no authorized
+  // key, so an all-green status could still dead-end at the push. The
+  // probe re-reads `git remote -v` for the push url's transport, then pays
+  // that transport's own check — `git credential fill` for https, a
+  // bounded BatchMode `ssh -T git@github.com` for ssh. Every other
+  // forkRemote verdict means no fork push target exists to authenticate,
+  // so the field stays absent — the same absent-on-absent rule the verdict
+  // it extends follows; a probe that cannot run degrades to 'unknown',
+  // never a crash: status reports, it does not gate. join and leave never
+  // spawn it.
+  const pushAuth = v === 'status' && gitRepoRoot !== null && forkRemote === 'ok'
+    ? await (deps.pushAuth ?? (() => { try { return probePushAuth(gitRepoRoot, spawnSync, deps.cliBinaryDeps ?? {}); } catch { return 'unknown' as ContributorPushAuthVerdict; } }))()
+    : undefined;
   // status alone also reads this build's own version against the resolved
   // checkout's declared package.json version: an outside contributor
   // installs @ashlr/phantom once while the docs they read track master, so
@@ -1516,6 +1660,7 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
         ...(checkout === undefined ? {} : { checkout }),
         ...(gitRepo === undefined ? {} : { gitRepo }),
         ...(forkRemote === undefined ? {} : { forkRemote }),
+        ...(pushAuth === undefined ? {} : { pushAuth }),
         ...(disk === undefined ? {} : { disk }),
         ...(phm === undefined ? {} : { phm }),
       } satisfies ContributorReadiness)
@@ -1536,9 +1681,10 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
     ...(checkout === undefined ? {} : { checkout }),
     ...(gitRepo === undefined ? {} : { gitRepo }),
     ...(forkRemote === undefined ? {} : { forkRemote }),
+    ...(pushAuth === undefined ? {} : { pushAuth }),
     ...(disk === undefined ? {} : { disk }),
     ...(nextStep === undefined ? {} : { nextStep }) }));
-  else if (v === 'status') console.log(`No contributor enrollment: the public broker is not deployed (enrolled:false).${runtimeLine(runtime)}${phmLine(phm)}${localNodesLine(localNodes ?? null)}${installedClisLine(installedClis)}${gitLine(git ?? 'unknown')}${gitIdentityLine(gitIdentity ?? 'unknown')}${npmLine(npm)}${npmRegistryLine(npmRegistry)}${githubApiLine(githubApi)}${ghAuthLine(ghAuth ?? 'unknown')}${forkLine(fork)}${providerSignInLine(providerSignIn)}${checkoutLine(checkout)}${gitRepoLine(gitRepo, checkout)}${forkRemoteLine(forkRemote)}${diskLine(disk)}${nextStepLine(nextStep)} ${JOIN_FIX}`);
+  else if (v === 'status') console.log(`No contributor enrollment: the public broker is not deployed (enrolled:false).${runtimeLine(runtime)}${phmLine(phm)}${localNodesLine(localNodes ?? null)}${installedClisLine(installedClis)}${gitLine(git ?? 'unknown')}${gitIdentityLine(gitIdentity ?? 'unknown')}${npmLine(npm)}${npmRegistryLine(npmRegistry)}${githubApiLine(githubApi)}${ghAuthLine(ghAuth ?? 'unknown')}${forkLine(fork)}${providerSignInLine(providerSignIn)}${checkoutLine(checkout)}${gitRepoLine(gitRepo, checkout)}${forkRemoteLine(forkRemote)}${pushAuthLine(pushAuth)}${diskLine(disk)}${nextStepLine(nextStep)} ${JOIN_FIX}`);
   else console.log(`Nothing to revoke: no contributor session exists and the public broker is not deployed. ${JOIN_FIX}`);
   return 0;
 }
