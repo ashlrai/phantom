@@ -100,7 +100,14 @@ since the mark only sees closing references. An item the tracker itself has
 assigned already has an owner before any PR exists — the mark neither PR
 scan can see — so it carries `assigned` (a boolean; assignee identities
 stay on the issue page) and text mode prints an `assigned on the tracker`
-line: check the assignee and comments before starting. An item a merged pull request
+line: check the assignee and comments before starting. An issue still
+carrying a triage hold label — `needs-info` or `needs-triage`, the "not
+ready yet" half of the
+[triage vocabulary](https://github.com/ashlrai/phantom/blob/master/docs/COMMUNITY.md#how-feedback-gets-triaged)
+— beside a supply label may not be ready: the ready marks can be stale or
+the report is being re-triaged, so it carries `triageHold` naming the hold
+labels and text mode prints a `triage hold:` line: check the issue and its
+latest comments before starting. An item a merged pull request
 referenced without closing it is marked `mergedRefs`: related work may
 already be on master, so verify the issue's acceptance criteria against
 current `master` before starting — and if they are already satisfied, say

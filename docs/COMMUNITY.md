@@ -32,6 +32,11 @@ carrying `agent-ready`, `good first issue` or `help wanted` is what
 `phm fleet supply --contributor` lists for outside contributors' agents and
 `phm fleet supply --lane <lane> --n <N>` suggests for an idle fleet lane —
 the bare `phm fleet supply` prints the 24-hour supply report instead.
+Labels are independent marks, not a state: an issue can carry `agent-ready`
+beside `needs-info` or `needs-triage` while it is being re-triaged or its
+ready mark is stale. The `--contributor` list still shows such an issue but
+marks it `triageHold` and prints a `triage hold:` line, so the contributor
+checks the issue and its latest comments before investing.
 
 When deciding what to work on, consider how many distinct people reported the
 problem, whether it blocks installation or use, how broadly it applies, and
