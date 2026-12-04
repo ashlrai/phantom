@@ -79,6 +79,15 @@ export interface SupplyCandidate {
    * lines planSupply emits never read it.
    */
   authorAssociation?: string;
+  /**
+   * The issue's tracker reaction total — `reactions.total_count`, the
+   * community-interest signal docs/COMMUNITY.md names when picking work:
+   * how many people reacted to the report is evidence about demand, not a
+   * priority override. Only the issue scan sets it; checkout-local sources
+   * carry no tracker reactions. Emitted on contributor items only — the
+   * READY queue lines planSupply emits never read it.
+   */
+  reactionCount?: number;
 }
 export type SupplySource = {
   status: 'ok' | 'unknown';
@@ -363,6 +372,23 @@ function issueAuthorAssociation(issue: unknown): string | undefined {
   return typeof value === 'string' && AUTHOR_ASSOCIATIONS.has(value) ? value : undefined;
 }
 
+/** The issue row's reaction total: GitHub's search returns `reactions` —
+ *  an object whose `total_count` sums every reaction type (+1, heart,
+ *  rocket, eyes, ...). The count is the community-interest half of the
+ *  trust signals the item already carries: `labels` and `triageHold` say
+ *  how the work was vetted, `authorAssociation` who filed it, and this
+ *  how many people reacted — the "votes as evidence" docs/COMMUNITY.md
+ *  names when deciding what to work on. Only a non-negative safe-integer
+ *  `total_count` survives: a missing, non-object or malformed reactions
+ *  field emits nothing rather than a guessed 0 — the same
+ *  drop-never-guess rule the activity triple follows. */
+function issueReactionCount(issue: unknown): number | undefined {
+  if (issue === null || typeof issue !== 'object' || Array.isArray(issue)) return undefined;
+  const reactions = (issue as Record<string, unknown>)['reactions'];
+  if (reactions === null || typeof reactions !== 'object' || Array.isArray(reactions)) return undefined;
+  return activityCount((reactions as Record<string, unknown>)['total_count']);
+}
+
 /** The public tracker every supply scan reads; issue and pull URLs share it. */
 export const ISSUES_REPO = 'ashlrai/phantom';
 /** The repository's HTTPS URL — the base every fetchable contributor link
@@ -455,6 +481,16 @@ export interface SupplyContributorItem {
    *  invest. A missing or unrecognized value emits no field rather than a
    *  guessed association; checkout-local items never carry it. */
   authorAssociation?: string;
+  /** Issue items only: the issue's tracker reaction total —
+   *  `reactions.total_count`, the community-interest signal
+   *  docs/COMMUNITY.md names when deciding what to work on — reported
+   *  verbatim when the tracker value validated as a non-negative integer
+   *  (a verified 0 is real data and stays in the JSON; text mode prints
+   *  the count only when positive, since zero reactions is the
+   *  unremarkable default). A missing or malformed reactions object
+   *  carries no field rather than a guessed count; checkout-local items
+   *  never carry it. */
+  reactionCount?: number;
 }
 
 /** readIssues' source spelling; the captured number builds the issue URL. */
@@ -596,6 +632,7 @@ export function supplyContributorItems(candidates: SupplyCandidate[], n: number)
     const labels = candidate.labels === undefined
       ? []
       : [...new Set(candidate.labels.map(clean).filter(l => l.length > 0))].sort();
+    const reactionCount = issue ? activityCount(candidate.reactionCount) : undefined;
     items.push({
       kind: issue ? 'issue' : ref.startsWith('ROADMAP.md:') ? 'roadmap' : 'todo',
       ref,
@@ -621,6 +658,11 @@ export function supplyContributorItems(candidates: SupplyCandidate[], n: number)
       // tracker text, the same re-validation assigned gets.
       ...(issue && candidate.authorAssociation !== undefined && AUTHOR_ASSOCIATIONS.has(candidate.authorAssociation)
         ? { authorAssociation: candidate.authorAssociation } : {}),
+      // The reaction total is tracker metadata too — issue items only, and
+      // only a validated count: a hand-built candidate carrying anything
+      // else emits no field rather than an unvalidated tracker number, the
+      // same re-validation the activity triple gets.
+      ...(reactionCount === undefined ? {} : { reactionCount }),
     });
   }
   const starter = items.filter(isGoodFirstIssueItem);
@@ -754,6 +796,7 @@ export async function readIssues(deps: SupplyIssueScanDeps = {}): Promise<Supply
       if (isSupplyIssue(issue)) {
         const labels = issueLabelNames(issue);
         const authorAssociation = issueAuthorAssociation(issue);
+        const reactionCount = issueReactionCount(issue);
         results.push({
           title: issue.title,
           source: `GitHub issue #${issue.number}`,
@@ -774,6 +817,10 @@ export async function readIssues(deps: SupplyIssueScanDeps = {}): Promise<Supply
           // project or a community report — the provenance signal the
           // contributor item surfaces beside the vetting marks.
           ...(authorAssociation === undefined ? {} : { authorAssociation }),
+          // And its reaction total: how many people reacted to the report
+          // — the community-interest signal the contributor item surfaces
+          // beside the vetting and provenance marks.
+          ...(reactionCount === undefined ? {} : { reactionCount }),
           // The worker that lands this work must name the issue in its pull
           // request — the same "Fixes #N" convention the improve loop's issue
           // prompts already use — or the merge leaves the issue open and the
