@@ -1,19 +1,22 @@
 /**
  * Fleet runs-history journal recurring evidence → self-improvement backlog items.
  *
- * The fleet-runs API samples what the lanes actually held over time:
- * GET /api/verse/runs-history (src/core/verse/runs-history-api.ts) offers
- * sampleIfDue before every read, and collectRunsSample
+ * The fleet-runs samplers record what the lanes actually held over
+ * time: GET /api/verse/runs-history
+ * (src/core/verse/runs-history-api.ts) offers sampleIfDue before every
+ * read, the daemon's runs-history-sample off-tick job offers it on the
+ * self-improvement cadence, and collectRunsSample
  * (src/core/fleet/runs-history.ts) appends one RunsSample line to
  * runs-history.jsonl — {at, lanes:[{lane, running, target, queued, held}],
- * workers, leaders, paused} — at most once per minute while the API is
- * read. The file lives beside the fleet state, never inside the runs
+ * workers, leaders, paused} — at most once per minute per driver. The
+ * file lives beside the fleet state, never inside the runs
  * directory: $ASHLR_RUNS_HISTORY_FILE (absolute) wins, else
  * $ASHLR_HOME/fleet/runs-history.jsonl, else ~/.ashlr/fleet/. Appends
  * past 2 MiB trigger a compaction keeping only lines provably newer
  * than seven days; reads serve at most the newest 2 MiB of a larger
- * file. Because sampling is on-read, the series honestly covers only
- * watched time — gaps are expected, never backfilled.
+ * file. Because sampling is demand- and cadence-driven, the series
+ * honestly covers only measured time — gaps are expected, never
+ * backfilled.
  *
  * Until now the file's only readers were point-in-time or display
  * surfaces: the API's own windowed response, the Command capacity
@@ -362,7 +365,7 @@ const KEEP_DAYS = Math.round(RUNS_HISTORY_WINDOW_MS / 86_400_000);
 
 const NO_CHANGE = 'If the window has rolled forward, the lane filled its target or drained its queue on a fresh read, the lane was legitimately retargeted, held or retired inside the window, the pause was a deliberate operator or guard state that has since lifted, both sampler and store verified healthy, or the right fix is owner-only (provider credentials, billing, a protected gate) — report no-change and name the evidence.';
 
-const EVIDENCE = 'The evidence is fleet/runs-history.jsonl under the Phantom home ($ASHLR_HOME/fleet/runs-history.jsonl, ~/.ashlr/fleet/ by default; ASHLR_RUNS_HISTORY_FILE absolute overrides — runsHistoryFile() in src/core/fleet/runs-history.ts resolves it). sampleIfDue appends one RunsSample per read of GET /api/verse/runs-history — collectRunsSample folds readFleetRunsDirState (queue/status.json lanes and the pause flag) plus listLiveWorkers (this host\'s launch.sh/orch-pass.sh process counts) into {at, lanes:[{lane, running, target, queued, held}], workers, leaders, paused} — counts only, at most one sample per minute while the API is read, compaction past 2 MiB keeping seven days, reads capped at the newest 2 MiB. Its only readers until this feed were the API window itself and display projections (Command capacity panes, lane-streaks, stall windows) — surfaces someone had to open.';
+const EVIDENCE = 'The evidence is fleet/runs-history.jsonl under the Phantom home ($ASHLR_HOME/fleet/runs-history.jsonl, ~/.ashlr/fleet/ by default; ASHLR_RUNS_HISTORY_FILE absolute overrides — runsHistoryFile() in src/core/fleet/runs-history.ts resolves it). sampleIfDue appends one RunsSample per read of GET /api/verse/runs-history and per pass of the daemon\'s runs-history-sample off-tick job on the self-improvement cadence — collectRunsSample folds readFleetRunsDirState (queue/status.json lanes and the pause flag) plus listLiveWorkers (this host\'s launch.sh/orch-pass.sh process counts) into {at, lanes:[{lane, running, target, queued, held}], workers, leaders, paused} — counts only, at most one sample per minute per driver, compaction past 2 MiB keeping seven days, reads capped at the newest 2 MiB. Its only readers until this feed were the API window itself and display projections (Command capacity panes, lane-streaks, stall windows) — surfaces someone had to open.';
 
 const truncationNote = (truncated: boolean): string =>
   truncated ? ' The journal tail was truncated, so these counts cover only the retained bytes — treat every tally as a lower bound.' : '';
