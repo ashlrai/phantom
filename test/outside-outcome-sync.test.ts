@@ -25,7 +25,7 @@ const AT = NOW.toISOString();
 const pr = (number: number, reverted: OutsidePrOutcomeV1['reverted'], over: Partial<OutsidePrOutcomeV1> = {}): OutsidePrOutcomeV1 => ({
   repo: 'acme/widgets', number, title: `outside fix ${number}`,
   author: 'ext-dev', head: 'fix/x', mergedAt: '2026-11-15T00:00:00.000Z',
-  createdAt: null, reviews: null, ci: null, diff: null, agent: null, model: null, reverted, ...over,
+  createdAt: null, reviews: null, ci: null, diff: null, areas: null, agent: null, model: null, reverted, ...over,
 });
 
 const outcomes = (prs: OutsidePrOutcomeV1[], over: Partial<OutsidePrOutcomesV1> = {}): OutsidePrOutcomesV1 => ({
@@ -42,7 +42,7 @@ const readJournal = (runsDir: string): Record<string, unknown>[] =>
 const closedPr = (number: number, over: Partial<OutsidePrClosureV1> = {}): OutsidePrClosureV1 => ({
   repo: 'acme/widgets', number, title: `outside fix ${number}`,
   author: 'ext-dev', head: 'fix/x', closedAt: '2026-11-15T00:00:00.000Z',
-  createdAt: null, reviews: null, ci: null, diff: null, agent: null, model: null, ...over,
+  createdAt: null, reviews: null, ci: null, diff: null, areas: null, agent: null, model: null, ...over,
 });
 
 const closures = (prs: OutsidePrClosureV1[], over: Partial<OutsidePrClosuresV1> = {}): OutsidePrClosuresV1 => ({
@@ -249,6 +249,55 @@ describe('syncOutsidePrOutcomes', () => {
       list: async () => outcomes([pr(7, 'no', { diff })]),
     });
     expect(third.appended).toBe(0);
+  });
+
+  it('re-journals a PR when its recorded area labels arrive or change', async () => {
+    const areas = ['src/core', 'src/cli'];
+    const first = await syncOutsidePrOutcomes({
+      runsDir, now: () => NOW,
+      list: async () => outcomes([pr(7, 'no')]),
+    });
+    expect(first.appended).toBe(1);
+
+    // The bounded files read lands after the first journal: same revert
+    // verdict, new area evidence → one new row carrying the labels, then quiet.
+    const second = await syncOutsidePrOutcomes({
+      runsDir, now: () => NOW,
+      list: async () => outcomes([pr(7, 'no', { areas })]),
+    });
+    expect(second.appended).toBe(1);
+    const rows = readJournal(runsDir).filter((r) => r['kind'] === OUTSIDE_PR_OUTCOME_SCHEMA && r['number'] === 7);
+    expect(rows).toHaveLength(2);
+    expect(rows[1]).toMatchObject({ reverted: 'no', areas });
+    const parsed = parseOutsidePrOutcomeJournal(readFileSync(join(runsDir, JOURNAL), 'utf8'));
+    expect(parsed.outcomes.at(-1)).toMatchObject({ number: 7, reverted: 'no', areas });
+
+    const third = await syncOutsidePrOutcomes({
+      runsDir, now: () => NOW,
+      list: async () => outcomes([pr(7, 'no', { areas })]),
+    });
+    expect(third.appended).toBe(0);
+  });
+
+  it('re-journals a closure when its recorded area labels arrive', async () => {
+    const first = await syncOutsidePrOutcomes({
+      runsDir, now: () => NOW,
+      list: async () => outcomes([]),
+      listClosures: async () => closures([closedPr(40)]),
+    });
+    expect(first.closuresAppended).toBe(1);
+
+    const second = await syncOutsidePrOutcomes({
+      runsDir, now: () => NOW,
+      list: async () => outcomes([]),
+      listClosures: async () => closures([closedPr(40, { areas: ['docs'] })]),
+    });
+    expect(second.closuresAppended).toBe(1);
+    const rows = readJournal(runsDir).filter((r) => r['kind'] === OUTSIDE_PR_CLOSED_SCHEMA && r['number'] === 40);
+    expect(rows).toHaveLength(2);
+    expect(rows[1]).toMatchObject({ areas: ['docs'] });
+    const parsed = parseOutsidePrOutcomeJournal(readFileSync(join(runsDir, JOURNAL), 'utf8'));
+    expect(parsed.closures.at(-1)).toMatchObject({ number: 40, areas: ['docs'] });
   });
 
   it('writes nothing when gh is absent — no tool, no evidence', async () => {

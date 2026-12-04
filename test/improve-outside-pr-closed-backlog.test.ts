@@ -84,7 +84,7 @@ const closedRow = (
 ): OutsidePrClosedJournalRow => ({
   v: 1, kind: OUTSIDE_PR_CLOSED_SCHEMA, at: AT,
   repo, number, title: `fix ${number}`, author: 'ext-dev', agent: null, model: null,
-  closedAt, createdAt: null, reviews: null, ci: null, diff: null, ...over,
+  closedAt, createdAt: null, reviews: null, ci: null, diff: null, areas: null, ...over,
 });
 
 const outcomeRow = (
@@ -94,7 +94,7 @@ const outcomeRow = (
 ): OutsidePrOutcomeJournalRow => ({
   v: 1, kind: OUTSIDE_PR_OUTCOME_SCHEMA, at: AT,
   repo, number, title: `fix ${number}`, author: 'ext-dev', agent: null, model: null,
-  mergedAt, createdAt: null, reviews: null, ci: null, diff: null, reverted: 'no',
+  mergedAt, createdAt: null, reviews: null, ci: null, diff: null, areas: null, reverted: 'no',
 });
 
 describe('foldOutsidePrClosedCells', () => {

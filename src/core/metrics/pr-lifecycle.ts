@@ -55,9 +55,11 @@
  *     batch members publish their own PRs under their member job ids, so
  *     the fold sees it on exactly the jobs whose merges it emits. It rides
  *     onto pr.merged/pr.reverted as `areas`, latest recorded wins like the
- *     diff fields; a null or absent label never clears an earlier one, and
- *     jobs the ledger never batched — plus the outside-PR channel, whose
- *     journal records no paths — stay absent. Unknown stays unknown:
+ *     diff fields; a null or absent label never clears an earlier one.
+ *     Jobs the ledger never batched stay absent here — the outside-PR
+ *     channel derives its own `areas` from gh's recorded file paths
+ *     (outside-pr-outcomes.ts → outside-pr-lifecycle.ts) through the
+ *     same telemetry.ts area vocabulary. Unknown stays unknown:
  *     significance()'s area term then sees real fleet evidence instead of
  *     scoring every merge at the default weight.
  *   - USER-FACING IS THE AREA LABEL'S OWN VERDICT. The same recorded batch
@@ -157,7 +159,7 @@ import {
 } from './loop.js';
 import { REWARD_JOB_ID_PATTERN, REWARD_POOL_PATTERN, REWARD_REPO_PATTERN } from './reward-signal.js';
 import {
-  metricsFile, readTelemetry, recordEvent,
+  metricsFile, prAreaLabel, readTelemetry, recordEvent, userFacingArea,
   type TelemetryEvent, type TelemetryInput,
 } from './telemetry.js';
 
@@ -269,31 +271,11 @@ function diffLinesOf(row: Record<string, unknown>): number | null {
  * The recorded area label on the job's rows — dispatchd stamps the shared
  * batch's `area` (batcher.area_of's output: `src/<a>/<b>`, `<top>/<a>`,
  * `test/<a>` or `family:<PFX>`) on each member's `batch_claim` receipt.
- * Bounded to the producer's own alphabet; anything else is not area
- * evidence. Latest recorded wins, like the diff fields.
+ * Latest recorded wins, like the diff fields; the label alphabet and
+ * validation live in ./telemetry.js, shared with the outside-PR channel.
  */
-const AREA_PATTERN = /^[A-Za-z0-9_][A-Za-z0-9_./:@-]{0,199}$/;
 function areaOf(row: Record<string, unknown>): string | null {
-  const value = row['area'];
-  if (typeof value !== 'string') return null;
-  const area = value.trim();
-  return AREA_PATTERN.test(area) ? area : null;
-}
-
-/**
- * The recorded area labels that name a product surface a user touches —
- * matched as the whole label or a `/`-bounded prefix, so `src/web-ui-x`
- * never reads as `src/web-ui`. Deliberately narrow: internal machinery
- * areas, test trees and the family:/rebase: labels that name no surface
- * are absent, and absence stays absent — the field is only ever stamped
- * `true` on positive surface evidence, never `false` on a guess.
- */
-const USER_FACING_AREA_ROOTS = [
-  'src/web-ui', 'src/tui', 'src/raycast', 'src/cli',
-  'desktop', 'site', 'docs',
-] as const;
-function userFacingArea(area: string): boolean {
-  return USER_FACING_AREA_ROOTS.some((root) => area === root || area.startsWith(`${root}/`));
+  return prAreaLabel(row['area']);
 }
 
 interface ResolutionMark {

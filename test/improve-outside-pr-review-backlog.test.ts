@@ -72,7 +72,7 @@ const row = (
 ): OutsidePrOutcomeJournalRow => ({
   v: 1, kind: OUTSIDE_PR_OUTCOME_SCHEMA, at: AT,
   repo, number, title: `fix ${number}`, author: 'ext-dev', agent: null, model: null,
-  mergedAt, createdAt: null, reviews, ci: null, diff: null, reverted: 'no', ...over,
+  mergedAt, createdAt: null, reviews, ci: null, diff: null, areas: null, reverted: 'no', ...over,
 });
 
 const unreviewed = (decision: OutsidePrReviewDecision | null = null): OutsidePrReviewEvidence => ({ decision, latest: 0 });

@@ -154,6 +154,18 @@ model so none is emitted), gh's merge stamp, the recorded diff size and
 `deployedToProduction` under the same fleet-repo convention — gh's
 merged list does not record the base ref, so a merge into a non-default
 base would over-credit, the recorded limitation of this evidence class.
+The journal's `areas` — surface labels the sync derives from gh's
+recorded per-PR file paths through the same directory-prefix rule the
+fleet's batch `area` label uses (`src/core/metrics/pr-areas.ts` for the
+path derivation, `src/core/metrics/telemetry.ts` for the recorded-label
+contract both channels share, so the vocabularies cannot drift) — ride
+onto the rows as `areas`, and a label naming a user-facing surface stamps
+`userFacing: true`, feeding `significance()`'s area and user-facing
+terms on real community-merge evidence instead of the defaults; absent
+or internal-only labels leave the fields unstamped — an unproven
+surface is unknown, never claimed false, and gh's 100-file cap makes a
+large diff's labels partial, the same bounded evidence every journaled
+field carries.
 A newest revert verdict of 'yes' adds a `pr.reverted` row stamped at
 the journal's record time; 'no' and 'unknown' emit none, and
 closed-without-merge rows produce no row. The journal's recorded `ci`

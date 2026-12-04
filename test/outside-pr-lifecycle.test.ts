@@ -216,6 +216,23 @@ describe('foldOutsidePrOutcomeJournal', () => {
     expect(red.candidates[0]!.pr.ciPassedFirstTry).toBe(false);
   });
 
+  it('stamps journaled area labels and userFacing only on positive surface evidence', () => {
+    const web = foldOutsidePrOutcomeJournal(outcome({ areas: ['src/web-ui', 'src/core'] }), NOW_MS);
+    expect(web.candidates[0]!.pr.areas).toEqual(['src/web-ui', 'src/core']);
+    expect(web.candidates[0]!.pr.userFacing).toBe(true);
+
+    const internal = foldOutsidePrOutcomeJournal(outcome({ areas: ['src/core/router', 'contrib/mac'] }), NOW_MS);
+    expect(internal.candidates[0]!.pr.areas).toEqual(['src/core/router', 'contrib/mac']);
+    expect(internal.candidates[0]!.pr).not.toHaveProperty('userFacing');
+
+    // An empty recorded set and absent/malformed evidence all stay unstamped.
+    for (const areas of [[], null, 'src/core', ['bad label!'], [42]] as const) {
+      const { candidates } = foldOutsidePrOutcomeJournal(outcome({ areas }), NOW_MS);
+      expect(candidates[0]!.pr).not.toHaveProperty('areas');
+      expect(candidates[0]!.pr).not.toHaveProperty('userFacing');
+    }
+  });
+
   it('drops receipts stamped ahead of the read bound', () => {
     const text = outcome({ at: '2026-10-28T21:00:00.000Z' });
     const { candidates, folded } = foldOutsidePrOutcomeJournal(text, NOW_MS);
@@ -265,6 +282,19 @@ describe('syncOutsidePrLifecycleTelemetry', () => {
     expect(green).toHaveLength(1);
     expect(green[0]).toMatchObject({ pr: { repo: 'ashlrai/phantom', number: 77 } });
     expect(green[0]).not.toHaveProperty('pr.ciPassedFirstTry');
+  });
+
+  it('stamps areas and userFacing from journaled labels onto telemetry rows', async () => {
+    const result = await syncOutsidePrLifecycleTelemetry({
+      journalText: outcome({ areas: ['src/web-ui'], reverted: 'yes' }), now: NOW,
+    });
+    expect(result.state).toBe('read');
+    expect(result.recorded).toBe(2);
+    const rows = journalRows().filter((e) => e.kind.startsWith('pr.'));
+    expect(rows).toHaveLength(2);
+    for (const row of rows) {
+      expect(row).toMatchObject({ pr: { areas: ['src/web-ui'], userFacing: true } });
+    }
   });
 
   it('reads the journal from the runs dir when no text is injected', async () => {
