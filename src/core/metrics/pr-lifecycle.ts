@@ -38,8 +38,7 @@
  *     sanctioned production ref), so a resolved MERGED verdict is real
  *     deployment evidence and the flag is set true. Nothing else sets it:
  *     a revert row carries no deployment claim, and fields no evidence
- *     records — follow-up fix counts, coverage deltas — stay absent
- *     rather than guessed.
+ *     records — coverage deltas — stay absent rather than guessed.
  *   - DIFF SIZE IS THE LEDGER'S TOTAL, NOT A SPLIT. Finish rows record
  *     `diff_lines` (numstat additions plus deletions; null when untracked
  *     files make the total unknowable), carried onto pr.merged/pr.reverted
@@ -141,6 +140,27 @@
  *     never zero, and a missing, unreadable or oversized journal
  *     withholds the field on every row rather than blocking the
  *     lifecycle rows.
+ *   - FOLLOW-UP FIXES ARE THE BISECT PIPELINE'S OWN RECORD.
+ *     `<runs>/metrics/red-master.jsonl` — the merge-throughput pipeline's
+ *     incident journal `redMasterRow` appends to — records each
+ *     red-default-branch incident's culprit PR and, once the fix lands,
+ *     the fix PR and span. The sync folds the tail through
+ *     redMasterFollowUpFixCounts — the same last-row-per-incident
+ *     contract foldRedMasterRows applies — into a per-PR count of
+ *     resolved incidents naming the merge as culprit, and stamps it
+ *     onto pr.merged/pr.reverted as `followUpFixes`, the count
+ *     quality()'s −0.15-per-fix term (capped −0.5) and the
+ *     telemetry-quality backlog's followUpFixes cell consume. Only
+ *     resolved incidents count: an open incident is breakage evidence
+ *     (the breakage-key fold outcome-learning already consumes), not a
+ *     recorded fix, and a culprit the journal never attributes
+ *     contributes nothing. The journal carries no repo column, so each
+ *     count lands under both of the hub repository's reviewed labels —
+ *     the same claim rule redMasterBreakageKeys applies — and a
+ *     truncated tail counts only the incidents it still carries:
+ *     recorded floors, never fabricated totals. A missing, unreadable
+ *     or oversized journal withholds the field on every row rather than
+ *     blocking the lifecycle rows.
  *   - FIRST WRITE WINS. `(kind, sessionId, repo#number)` tuples already
  *     in the telemetry journal are never reconsidered, so a sliding tail
  *     cannot rewrite history; `recordEvent` mints fresh row ids, so the
@@ -162,6 +182,9 @@ import { ledgerPath } from '../authority/ledger.js';
 import type { MergeRisk } from '../fleet/fleet-types.js';
 import { isNodePoolLedgerRow } from '../fleet/jobs-ledger-dialect.js';
 import { hasRevertEvidence } from '../fleet/slot-yield.js';
+import {
+  MERGE_BISECT_TAIL_BYTES, redMasterFollowUpFixCounts, RED_MASTER_JOURNAL_RELATIVE,
+} from '../improve/merge-bisect-backlog.js';
 import {
   foldMergeEventsCiFirstPass,
   foldReviewSignals,
@@ -365,6 +388,7 @@ export interface PrLifecycleCandidate {
     userFacing?: boolean;
     ciPassedFirstTry?: boolean;
     reviewFindings?: number;
+    followUpFixes?: number;
     risk?: MergeRisk;
   };
 }
@@ -525,6 +549,14 @@ const iso = (ms: number): string => new Date(ms).toISOString();
  * PRs absent from the map keep every field unset — a merge the ledger
  * never recorded, or one whose scope measurement failed, stays unknown
  * rather than scored at a guessed size.
+ *
+ * `followUpFixes` is the caller-folded per-PR fix count map
+ * (`owner/repo#n` → count, redMasterFollowUpFixCounts's output over the
+ * red-master incident journal). Only recorded counts stamp
+ * `pr.followUpFixes` — each resolved incident naming the merge as
+ * culprit is one recorded follow-up fix; PRs absent from the map keep
+ * the field unset — a merge the journal never blamed, or one whose
+ * incidents are still open, stays unknown rather than counted.
  */
 export function foldJobsLedgerPrLifecycle(
   text: string, nowMs: number, revertedPrKeys?: ReadonlySet<string> | null,
@@ -532,6 +564,7 @@ export function foldJobsLedgerPrLifecycle(
   mergeRisk?: ReadonlyMap<string, MergeRisk> | null,
   reviewFindings?: ReadonlyMap<string, number> | null,
   mergeDiff?: ReadonlyMap<string, MergeLandingDiff> | null,
+  followUpFixes?: ReadonlyMap<string, number> | null,
 ): { candidates: PrLifecycleCandidate[]; folded: number; ambiguous: number } {
   const jobs = new Map<string, PrJobAccum>();
   // Canonical PR key -> claiming job ids, collected for every row that
@@ -623,6 +656,7 @@ export function foldJobsLedgerPrLifecycle(
     const risk = mergeRisk?.get(key) ?? null;
     const findings = reviewFindings?.get(key) ?? null;
     const diffSize = mergeDiff?.get(key) ?? null;
+    const fixes = followUpFixes?.get(key) ?? null;
     const base = {
       sessionId: id, agent,
       ...(model !== undefined ? { model } : {}),
@@ -630,6 +664,7 @@ export function foldJobsLedgerPrLifecycle(
         repo, number,
         ...(ciFirstTry !== null ? { ciPassedFirstTry: ciFirstTry } : {}),
         ...(findings !== null ? { reviewFindings: findings } : {}),
+        ...(fixes !== null ? { followUpFixes: fixes } : {}),
         ...(risk !== null ? { risk } : {}),
         ...(diffSize !== null ? { additions: diffSize.additions, deletions: diffSize.deletions } : {}),
         ...(acc.diffFiles !== null ? { files: acc.diffFiles } : diffSize !== null ? { files: diffSize.files } : {}),
@@ -702,6 +737,14 @@ export interface PrLifecycleSyncOptions {
    */
   reviewSignalsText?: string;
   /**
+   * Injected red-master incident journal tail text; skips the
+   * `<runs>/metrics/red-master.jsonl` read when set. A missing,
+   * unreadable or oversized journal tail withholds `followUpFixes` on
+   * every row — the field stays unknown rather than guessed, and pr
+   * lifecycle rows still emit.
+   */
+  redMasterText?: string;
+  /**
    * Standing revert keys (`owner/repo#n`) the caller resolved from the
    * outcome ledger, cloud tasks and the revert-outcomes scan ledger — the
    * same set reward-feed and skill-nudge consume. A merge whose key stands
@@ -762,10 +805,10 @@ function existingKeys(events: readonly TelemetryEvent[]): Set<string> {
 }
 
 async function tailOrInjected(
-  injected: string | undefined, path: string,
+  injected: string | undefined, path: string, maxBytes?: number,
 ): Promise<LedgerTailRead> {
   if (injected !== undefined) return { state: 'read', text: injected, truncated: false };
-  return readLedgerTail(path);
+  return maxBytes === undefined ? readLedgerTail(path) : readLedgerTail(path, maxBytes);
 }
 
 /**
@@ -858,8 +901,21 @@ export async function syncPrLifecycleTelemetry(
       ? foldReviewSignalFindings(reviewSignals.text)
       : null;
 
+    // The red-master incident journal is additive evidence on the same
+    // terms: only a 'read' state produces fix counts, and every other
+    // state — missing, unreadable, not-file — withholds followUpFixes
+    // rather than blocking the lifecycle rows the jobs ledger already
+    // proved. It lives under runsDir beside jobs.jsonl at the
+    // merge-bisect feeds' own 4 MiB tail bound.
+    const redMaster = await tailOrInjected(
+      opts.redMasterText, join(runsDir, RED_MASTER_JOURNAL_RELATIVE), MERGE_BISECT_TAIL_BYTES,
+    );
+    const followUpFixes = redMaster.state === 'read'
+      ? redMasterFollowUpFixCounts(redMaster.text)
+      : null;
+
     const { candidates, folded, ambiguous } = foldJobsLedgerPrLifecycle(
-      jobs.text, nowMs, opts.revertedPrKeys, ciFirstPass, mergeRisk, reviewFindings, mergeDiff,
+      jobs.text, nowMs, opts.revertedPrKeys, ciFirstPass, mergeRisk, reviewFindings, mergeDiff, followUpFixes,
     );
     const result: PrLifecycleSyncResult = {
       ...emptyResult('read', jobsPath, path),
@@ -890,6 +946,7 @@ export async function syncPrLifecycleTelemetry(
         ...(pr.userFacing !== undefined ? { userFacing: pr.userFacing } : {}),
         ...(pr.ciPassedFirstTry !== undefined ? { ciPassedFirstTry: pr.ciPassedFirstTry } : {}),
         ...(pr.reviewFindings !== undefined ? { reviewFindings: pr.reviewFindings } : {}),
+        ...(pr.followUpFixes !== undefined ? { followUpFixes: pr.followUpFixes } : {}),
         ...(pr.risk !== undefined ? { risk: pr.risk } : {}),
       };
       // The kind literal must narrow per branch for TelemetryInput's

@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   foldAuthorityLedgerMergeDiff, foldAuthorityLedgerMergeRisk, foldJobsLedgerPrLifecycle, syncPrLifecycleTelemetry,
 } from '../src/core/metrics/pr-lifecycle.js';
+import { redMasterRow } from '../src/core/fleet/merge-bisect.js';
 import { metricsFile, readTelemetry } from '../src/core/metrics/telemetry.js';
 
 const NOW_MS = Date.parse('2026-10-28T20:00:00.000Z');
@@ -357,6 +358,29 @@ describe('foldJobsLedgerPrLifecycle', () => {
     }
   });
 
+  it('stamps followUpFixes from the caller-folded fix count map onto merged and reverted rows', () => {
+    const text = [claim('RQ-A'), merged('RQ-A'), reverted('RQ-A')].join('\n');
+    const fixes = new Map<string, number>([['ashlrai/phantom#42', 2]]);
+    const { candidates } = foldJobsLedgerPrLifecycle(text, NOW_MS, null, null, null, null, null, fixes);
+    expect(candidates).toHaveLength(2);
+    expect(candidates[0]!.pr.followUpFixes).toBe(2);
+    expect(candidates[1]!.pr.followUpFixes).toBe(2);
+  });
+
+  it('keeps followUpFixes absent for PRs the fix map does not record or when no map is supplied', () => {
+    const text = [
+      claim('RQ-A'), merged('RQ-A'),
+      claim('RQ-B'), merged('RQ-B', 'https://github.com/ashlrai/phantom/pull/43'),
+    ].join('\n');
+    const fixes = new Map<string, number>([['ashlrai/phantom#42', 1]]);
+    const { candidates } = foldJobsLedgerPrLifecycle(text, NOW_MS, null, null, null, null, null, fixes);
+    expect(candidates).toHaveLength(2);
+    expect(candidates[0]!.pr.followUpFixes).toBe(1);
+    expect(candidates[1]!.pr).not.toHaveProperty('followUpFixes');
+    const bare = foldJobsLedgerPrLifecycle(text, NOW_MS);
+    for (const c of bare.candidates) expect(c.pr).not.toHaveProperty('followUpFixes');
+  });
+
   it('skips future-dated verdicts and malformed lines', () => {
     const text = [
       'not json',
@@ -679,5 +703,56 @@ describe('syncPrLifecycleTelemetry', () => {
     const rows = journalRows().filter((e) => e.kind === 'pr.merged');
     expect(rows).toHaveLength(1);
     expect(rows[0]).not.toHaveProperty('pr.reviewFindings');
+  });
+
+  const DAY = 24 * 60 * 60 * 1000;
+  const redMaster = (detectedMs: number, over: {
+    culpritSha?: string | null; culpritPr?: number | null; fixPr?: number | null; fixedMs?: number | null;
+  } = {}) => redMasterRow({
+    detectedMs,
+    culpritSha: over.culpritSha === undefined ? 'a'.repeat(40) : over.culpritSha,
+    culpritPr: over.culpritPr === undefined ? 42 : over.culpritPr,
+    fixPr: over.fixPr === undefined ? null : over.fixPr,
+    fixedMs: over.fixedMs === undefined ? null : over.fixedMs,
+  }).trim();
+
+  it('stamps followUpFixes on pr.merged rows from red-master incident evidence', async () => {
+    const jobs = [
+      claim('RQ-A'), merged('RQ-A'),
+      claim('RQ-B'), merged('RQ-B', 'https://github.com/ashlrai/phantom/pull/43'),
+      claim('RQ-C'), merged('RQ-C', 'https://github.com/ashlrai/phantom/pull/44'),
+      claim('RQ-D'), merged('RQ-D', 'https://github.com/ashlrai/phantom/pull/45'),
+    ].join('\n');
+    const detected = NOW_MS - 4 * DAY;
+    const redMasterJournal = [
+      // PR 42: two resolved incidents — two recorded follow-up fixes.
+      redMaster(detected, { culpritPr: 42, fixPr: 100, fixedMs: detected + 3_600_000 }),
+      redMaster(detected - DAY, { culpritPr: 42, fixPr: 101, fixedMs: detected - DAY + 7_200_000 }),
+      // PR 43: one resolved incident.
+      redMaster(detected - 2 * DAY, { culpritSha: 'b'.repeat(40), culpritPr: 43, fixPr: 102, fixedMs: detected - DAY }),
+      // PR 44: incident still open — breakage evidence, not a recorded fix.
+      redMaster(detected - 3 * DAY, { culpritSha: 'c'.repeat(40), culpritPr: 44 }),
+      // PR 45: resolved incident but no culprit attribution — nothing to credit.
+      redMaster(detected - 3 * DAY, { culpritSha: null, culpritPr: null, fixPr: 103, fixedMs: detected - 2 * DAY }),
+    ].join('\n');
+    const result = await syncPrLifecycleTelemetry({ jobsText: jobs, redMasterText: redMasterJournal, now: NOW });
+    expect(result.recorded).toBe(4);
+    const rows = journalRows().filter((e) => e.kind === 'pr.merged');
+    expect(rows).toHaveLength(4);
+    expect(rows[0]).toMatchObject({ pr: { number: 42, followUpFixes: 2 } });
+    expect(rows[1]).toMatchObject({ pr: { number: 43, followUpFixes: 1 } });
+    expect(rows[2]).not.toHaveProperty('pr.followUpFixes');
+    expect(rows[3]).not.toHaveProperty('pr.followUpFixes');
+  });
+
+  it('withholds followUpFixes when the red-master journal is absent while lifecycle rows still emit', async () => {
+    const jobs = [claim('RQ-A'), merged('RQ-A')].join('\n');
+    // No redMasterText and no <runs>/metrics/red-master.jsonl under the
+    // relocated runs dir — the field stays unknown, never guessed.
+    const result = await syncPrLifecycleTelemetry({ jobsText: jobs, now: NOW });
+    expect(result.recorded).toBe(1);
+    const rows = journalRows().filter((e) => e.kind === 'pr.merged');
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).not.toHaveProperty('pr.followUpFixes');
   });
 });

@@ -474,6 +474,47 @@ export function foldRedMasterRows(
   };
 }
 
+/**
+ * `owner/repo#n` (lowercase) → recorded follow-up fix count, folded from
+ * the same contract-valid red-master rows. Each incident whose latest
+ * journal row records a fix — `fixed_et`/`minutes_to_fix` set, the
+ * writer's resolved half — and names a culprit PR counts once against
+ * that PR: the merge observably broke the default branch and the
+ * journal recorded the fix that put it back. That is exactly the
+ * pr.* telemetry `followUpFixes` field's evidence — the count
+ * scoring.ts's quality() subtracts per recorded fix.
+ *
+ * Only resolved incidents count. An open incident is breakage evidence
+ * (the breakage-key fold outcome-learning already consumes), not a
+ * recorded fix — an in-flight fix is not yet a fix — and a culprit the
+ * journal never attributes contributes nothing. Rows group into
+ * incidents by culprit identity + detection stamp with the last row per
+ * key standing, the same contract foldRedMasterRows applies, so a
+ * re-recorded fix never double-counts and a later unresolved row
+ * retracts the count. The repo caveat is redMasterBreakageKeys' own:
+ * the journal carries no repo column, so each count lands under BOTH
+ * of the hub repository's reviewed labels — a jobs-ledger PR URL
+ * recorded under either spelling claims the same merge. No window
+ * applies: every resolved incident the bounded tail still carries is
+ * evidence, and a truncated tail simply counts fewer — recorded
+ * floors, never fabricated totals.
+ */
+export function redMasterFollowUpFixCounts(contents: string): ReadonlyMap<string, number> {
+  const byKey = new Map<string, RedMasterRow>();
+  for (const row of parseRedMasterText(contents).rows) {
+    byKey.set(incidentKey(row), row); // append order: the last row per key stands
+  }
+  const counts = new Map<string, number>();
+  for (const row of byKey.values()) {
+    if (row.fixedMs === null || row.culpritPr === null) continue;
+    for (const repo of [HUB_REPOSITORY_IDENTITY.renamedName, HUB_REPOSITORY_IDENTITY.legacyName]) {
+      const key = `${repo}#${row.culpritPr}`;
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+  }
+  return counts;
+}
+
 // ---------------------------------------------------------------------------
 // Items
 // ---------------------------------------------------------------------------
