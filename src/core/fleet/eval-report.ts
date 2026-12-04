@@ -1107,8 +1107,9 @@ export function formatFleetEvalReport(report: FleetEvalReport): string {
           : `${s.diff_lines_mean} lines/${s.diff_files_mean} files mean over ${s.diff_known}`;
         const ttc = s.closed === 0 ? ''
           : `, closed-ttc ${s.closed_ttc_known === 0 ? 'unknown' : `${s.closed_ttc_minutes_mean}m mean over ${s.closed_ttc_known}`}`;
+        const durability = `durability ${pct(s.durability.rate)} (${s.durability.resolved} resolved)`;
         lines.push(`  ${s.agent ?? 'unattributed'}: ${s.prs} merged (${s.kept} kept/${s.reverted} reverted/${s.unknown} unknown), ` +
-          `${s.closed} closed-unmerged${ttc}, ${s.repos} repos, ttm ${ttm}, reviews ${reviews}, ci ${seatCi}, diff ${diff}`);
+          `${durability}, ${s.closed} closed-unmerged${ttc}, ${s.repos} repos, ttm ${ttm}, reviews ${reviews}, ci ${seatCi}, diff ${diff}`);
       }
     }
     const seatSrc = report.sources.communitySeats;

@@ -1797,7 +1797,14 @@ gh's recorded `additions`/`deletions`/`changedFiles` merge size, frozen
 at merge — and `diff_lines_mean`/`diff_files_mean` are the mean lines
 changed (additions plus deletions) and files touched over that
 denominator (null when it is empty); a null or malformed `diff` never
-counts, matching the same rule. `closed_ttc_known` counts closures
+counts, matching the same rule. `durability` is the seat's
+merge-survival measure, comparable to a fleet group's `durability`:
+`resolved` is kept+reverted — outside merges record no regressed or
+follow-up verdict, and 'unknown' never enters the denominator —
+`rate` is kept/resolved and `ci95` the Wilson interval on that
+proportion; `rate` and `ci95` are null when `resolved` is 0 (every
+merge unknown or none recorded), an honest unknown rather than 0.
+`closed_ttc_known` counts closures
 whose `createdAt` parses at or before `closedAt` and
 `closed_ttc_minutes_mean` is the mean open→close minutes over them
 (`null` when none qualify) — the same honest-denominator rule `ttm`
@@ -6933,7 +6940,11 @@ required-check bucket lacks resolved outcomes.
 `readOutsidePrCommunitySeats` result for the outside-PR outcome journal —
 and reports it as `communitySeats` (`windowDays`, `since`, `seats`,
 `coverage`) plus `sources.communitySeats` (`state`, `truncated`,
-`ignored`). The section is advisory context: outside PRs carry no
+`ignored`). Each seat carries the derived `durability` merge-survival
+measure described in the community-seats contract above, so an outside
+agent's kept-vs-reverted rate and Wilson interval read alongside the
+fleet lanes' `durability` without entering the fleet cohort, group
+rollups or rankings. The section is advisory context: outside PRs carry no
 lane/work_class and never enter the merged cohort, group rollups or
 rankings. `communitySeats` is null unless the read state is 'read';
 `sources.communitySeats.state` is 'unreported' when the caller supplies no

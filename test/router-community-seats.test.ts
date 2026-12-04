@@ -10,7 +10,9 @@ import {
   COMMUNITY_SEATS_JOURNAL_MAX_BYTES,
   foldCommunitySeats,
   readOutsidePrCommunitySeats,
+  type CommunitySeatOutcome,
 } from '../src/core/router/community-seats.js';
+import { wilsonInterval } from '../src/core/eval/router-eval.js';
 import { readRouterOutcomes } from '../src/core/router/outcomes.js';
 import { buildRouterWeightProposalReport } from '../src/core/router/weight-proposals.js';
 import {
@@ -132,6 +134,23 @@ const NO_EVIDENCE = {
   diff_known: 0, diff_lines_mean: null, diff_files_mean: null,
 };
 
+/**
+ * Bulk seat assertions predate the derived `durability` field; strip it so
+ * the exact-shape comparisons keep covering every recorded tally. The
+ * dedicated durability test below owns that field's coverage.
+ */
+const seatCore = (seat: CommunitySeatOutcome): Omit<CommunitySeatOutcome, 'durability'> => {
+  const copy = { ...seat } as Partial<CommunitySeatOutcome>;
+  delete copy.durability;
+  return copy as Omit<CommunitySeatOutcome, 'durability'>;
+};
+
+/** Expected merge durability for a seat with the given kept/reverted tallies. */
+const seatDur = (kept: number, reverted: number): CommunitySeatOutcome['durability'] => {
+  const resolved = kept + reverted;
+  return { resolved, rate: resolved > 0 ? kept / resolved : null, ci95: wilsonInterval(kept, resolved) };
+};
+
 describe('foldCommunitySeats', () => {
   const opts = { nowMs: NOW, windowDays: COMMUNITY_SEATS_DEFAULT_WINDOW_DAYS };
 
@@ -144,7 +163,7 @@ describe('foldCommunitySeats', () => {
       row('acme/widgets', 5, 'unknown', null, daysAgo(6)),
       row('acme/widgets', 6, 'no', null, daysAgo(7)),
     ], [], opts);
-    expect(seats).toEqual([
+    expect(seats.map(seatCore)).toEqual([
       { agent: 'devin', model: null, repos: 2, prs: 3, reverted: 2, kept: 1, unknown: 0, ...NO_EVIDENCE },
       { agent: null, model: null, repos: 1, prs: 2, reverted: 0, kept: 1, unknown: 1, ...NO_EVIDENCE },
       { agent: 'cursor', model: null, repos: 1, prs: 1, reverted: 1, kept: 0, unknown: 0, ...NO_EVIDENCE },
@@ -171,7 +190,7 @@ describe('foldCommunitySeats', () => {
         reviews: { decision: 'CHANGES_REQUESTED', latest: 1 },
       }),
     ], [], opts);
-    expect(seats).toEqual([
+    expect(seats.map(seatCore)).toEqual([
       {
         agent: 'devin', model: null, repos: 1, prs: 3, reverted: 2, kept: 1, unknown: 0,
         ttm_known: 2, ttm_minutes_mean: 90,
@@ -205,7 +224,7 @@ describe('foldCommunitySeats', () => {
       row('acme/widgets', 6, 'no', 'cursor', daysAgo(7)),
       row('acme/widgets', 7, 'no', 'cursor', daysAgo(8), { ci: null }),
     ], [], opts);
-    expect(seats).toEqual([
+    expect(seats.map(seatCore)).toEqual([
       {
         agent: 'devin', model: null, repos: 1, prs: 5, reverted: 1, kept: 4, unknown: 0,
         ...NO_EVIDENCE,
@@ -229,7 +248,7 @@ describe('foldCommunitySeats', () => {
       row('acme/widgets', 4, 'no', 'cursor', daysAgo(5)),
       row('acme/widgets', 5, 'no', 'cursor', daysAgo(6), { diff: null }),
     ], [], opts);
-    expect(seats).toEqual([
+    expect(seats.map(seatCore)).toEqual([
       {
         agent: 'devin', model: null, repos: 1, prs: 3, reverted: 1, kept: 2, unknown: 0,
         ...NO_EVIDENCE,
@@ -242,6 +261,20 @@ describe('foldCommunitySeats', () => {
     ]);
   });
 
+  it('derives per-seat merge durability from kept/reverted with unknown excluded', () => {
+    const seats = foldCommunitySeats([
+      row('acme/widgets', 1, 'no', 'devin', daysAgo(2)),
+      row('acme/widgets', 2, 'yes', 'devin', daysAgo(3)),
+      row('acme/widgets', 3, 'no', 'devin', daysAgo(4)),
+      row('acme/widgets', 4, 'unknown', 'devin', daysAgo(5)),
+      row('acme/widgets', 5, 'unknown', 'cursor', daysAgo(6)),
+    ], [], opts);
+    // devin: kept=2, reverted=1, unknown=1 → resolved=3, rate=2/3.
+    expect(seats.find(s => s.agent === 'devin')?.durability).toEqual(seatDur(2, 1));
+    // cursor: every merge unknown → resolved=0, honest nulls rather than 0 or 1.
+    expect(seats.find(s => s.agent === 'cursor')?.durability).toEqual({ resolved: 0, rate: null, ci95: null });
+  });
+
   it('windows on mergedAt and never counts merges stamped past the future skew', () => {
     const seats = foldCommunitySeats([
       row('acme/widgets', 1, 'yes', 'devin', daysAgo(COMMUNITY_SEATS_DEFAULT_WINDOW_DAYS + 1)),
@@ -251,7 +284,7 @@ describe('foldCommunitySeats', () => {
       row('acme/widgets', 5, 'yes', 'devin', new Date(NOW + 30_000).toISOString()),
     ], [], opts);
     // Only #2 (in window) and #5 (inside the one-minute skew) count.
-    expect(seats).toEqual([
+    expect(seats.map(seatCore)).toEqual([
       { agent: 'devin', model: null, repos: 1, prs: 2, reverted: 2, kept: 0, unknown: 0, ...NO_EVIDENCE },
     ]);
   });
@@ -277,7 +310,7 @@ describe('foldCommunitySeats', () => {
     // unattributed bucket exist on closures alone — the seats a
     // merges-only fold could never show. The 1-submission tie sorts the
     // null bucket before 'cursor' (empty agent key compares first).
-    expect(seats).toEqual([
+    expect(seats.map(seatCore)).toEqual([
       {
         agent: 'devin', model: null, repos: 2, prs: 1, reverted: 0, kept: 1, unknown: 0,
         ...NO_EVIDENCE, closed: 2,
@@ -313,7 +346,7 @@ describe('foldCommunitySeats', () => {
     // #1's closure is superseded by its later merge; #2's merge is
     // out-of-window and #3's merge predates its close, so both closures
     // count. In-window merges: #1 and #3 → prs=2.
-    expect(seats).toEqual([
+    expect(seats.map(seatCore)).toEqual([
       {
         agent: 'devin', model: null, repos: 1, prs: 2, reverted: 0, kept: 2, unknown: 0,
         ...NO_EVIDENCE, closed: 2,
@@ -331,7 +364,7 @@ describe('foldCommunitySeats', () => {
     ], opts);
     // Neither merge is in-window provable evidence: #2 merged before the
     // window opened, #4's stamp does not parse — both closures count.
-    expect(seats).toEqual([
+    expect(seats.map(seatCore)).toEqual([
       {
         agent: 'devin', model: null, repos: 1, prs: 0, reverted: 0, kept: 0, unknown: 0,
         ...NO_EVIDENCE, closed: 2,
@@ -362,7 +395,7 @@ describe('foldCommunitySeats', () => {
       // Inside the one-minute skew bound it still counts.
       closedRow('acme/widgets', 8, 'devin', new Date(NOW + 30_000).toISOString()),
     ], opts);
-    expect(seats).toEqual([
+    expect(seats.map(seatCore)).toEqual([
       {
         agent: 'devin', model: null, repos: 1, prs: 0, reverted: 0, kept: 0, unknown: 0,
         ...NO_EVIDENCE, closed: 5, closed_ttc_known: 2, closed_ttc_minutes_mean: 90,
@@ -401,7 +434,7 @@ describe('readOutsidePrCommunitySeats', () => {
     expect(read.state).toBe('read');
     expect(read.truncated).toBe(false);
     expect(read.ignored_rows).toBe(1);
-    expect(read.seats).toEqual([
+    expect(read.seats.map(seatCore)).toEqual([
       { agent: 'devin', model: null, repos: 1, prs: 2, reverted: 1, kept: 1, unknown: 0, ...NO_EVIDENCE },
       { agent: null, model: null, repos: 1, prs: 1, reverted: 0, kept: 0, unknown: 1, ...NO_EVIDENCE },
       { agent: 'cursor', model: null, repos: 1, prs: 1, reverted: 1, kept: 0, unknown: 0, ...NO_EVIDENCE },
@@ -433,7 +466,7 @@ describe('readOutsidePrCommunitySeats', () => {
     ]);
     const read = await readOutsidePrCommunitySeats({ runsDir: runs, now: new Date(NOW) });
     expect(read.state).toBe('read');
-    expect(read.seats).toEqual([
+    expect(read.seats.map(seatCore)).toEqual([
       // devin: merges #11 + #12 (prs=2), closures: #12 superseded, #14
       // outside the window → closed=0.
       { agent: 'devin', model: null, repos: 1, prs: 2, reverted: 1, kept: 1, unknown: 0, ...NO_EVIDENCE },
@@ -477,7 +510,7 @@ describe('readOutsidePrCommunitySeats', () => {
     const read = await readOutsidePrCommunitySeats({ runsDir: runs, now: new Date(NOW) });
     expect(read.state).toBe('read');
     expect(read.truncated).toBe(true);
-    expect(read.seats).toEqual([
+    expect(read.seats.map(seatCore)).toEqual([
       { agent: 'devin', model: null, repos: 1, prs: 2, reverted: 1, kept: 1, unknown: 0, ...NO_EVIDENCE },
     ]);
   });
@@ -504,7 +537,7 @@ describe('router weight proposal report', () => {
     expect(report.community_seats_truncated).toBe(false);
     expect(report.community_seats_ignored).toBe(0);
     expect(report.community_seats_window_days).toBe(COMMUNITY_SEATS_DEFAULT_WINDOW_DAYS);
-    expect(report.community_seats).toEqual([
+    expect((report.community_seats ?? []).map(seatCore)).toEqual([
       { agent: 'devin', model: null, repos: 1, prs: 2, reverted: 1, kept: 1, unknown: 0, ...NO_EVIDENCE },
     ]);
     expect(report.community_seats_coverage).toMatchObject({ source_state: 'healthy', revert_ledger: 'read' });
@@ -565,7 +598,7 @@ describe('phm fleet router-weights', () => {
     expect(code).toBe(0);
     const report = JSON.parse(logged.join('\n'));
     expect(report.community_seats_state).toBe('read');
-    expect(report.community_seats).toEqual([
+    expect((report.community_seats ?? []).map(seatCore)).toEqual([
       {
         agent: 'devin', model: null, repos: 1, prs: 2, reverted: 1, kept: 1, unknown: 0,
         closed: 1, closed_ttc_known: 1, closed_ttc_minutes_mean: 45,
@@ -584,8 +617,8 @@ describe('phm fleet router-weights', () => {
     const out = logged.join('\n');
     expect(out).toContain('community_seats=read');
     expect(out).toContain('community seats (outside-pr-outcomes.jsonl');
-    expect(out).toContain('devin: prs=2 reverted=1 kept=1 unknown=0 closed=1 cttc=45m mean over 1 closures repos=1 ttm=90m mean over 1 merges reviews=1 reviewed/0 unreviewed/1 approved/0 changes-requested/0 review-required over 1 merges ci=1 green/0 red/0 pending/0 no-checks over 1 merges diff=50 lines/4 files mean over 1 merges');
-    expect(out).toContain('unattributed: prs=1 reverted=0 kept=0 unknown=1 closed=0 repos=1 ttm=unknown reviews=unknown ci=unknown diff=unknown');
+    expect(out).toContain('devin: prs=2 reverted=1 kept=1 unknown=0 durability=50.0% over 2 resolved closed=1 cttc=45m mean over 1 closures repos=1 ttm=90m mean over 1 merges reviews=1 reviewed/0 unreviewed/1 approved/0 changes-requested/0 review-required over 1 merges ci=1 green/0 red/0 pending/0 no-checks over 1 merges diff=50 lines/4 files mean over 1 merges');
+    expect(out).toContain('unattributed: prs=1 reverted=0 kept=0 unknown=1 durability=unknown closed=0 repos=1 ttm=unknown reviews=unknown ci=unknown diff=unknown');
     expect(out).toContain('model is never recorded');
   });
 

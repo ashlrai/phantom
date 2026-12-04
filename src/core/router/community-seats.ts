@@ -92,6 +92,7 @@ import {
   type OutsidePrOutcomeJournalRow,
   type OutsidePrScanJournalRow,
 } from '../fleet/outside-pr-outcome-ledger.js';
+import { wilsonInterval } from '../eval/router-eval.js';
 import { readLedgerTail, resolveRouterRunsDir, type LedgerTailState } from './outcomes.js';
 
 /** Journal tail cap — the same 8 MiB bound the improve fold's dedup read applies. */
@@ -140,6 +141,15 @@ export interface CommunitySeatOutcome {
   kept: number;
   /** Merges whose revert verdict the ledger could not support ('unknown'). */
   unknown: number;
+  /**
+   * Merge durability over the seat's resolved outside merges, comparable to
+   * a fleet group's `durability`: `resolved` is kept+reverted — the journal
+   * records no regressed or follow-up verdict for outside PRs, and 'unknown'
+   * never enters the denominator. `rate` is kept/resolved and `ci95` the
+   * Wilson interval on that proportion; both are null when resolved is 0
+   * (every merge unknown or none recorded), an honest unknown rather than 0.
+   */
+  durability: { resolved: number; rate: number | null; ci95: [number, number] | null };
   /**
    * In-window outside PRs closed without merging attributed to the
    * seat. gh records no who-or-why on a close, so this is honest
@@ -337,34 +347,42 @@ export function foldCommunitySeats(
     }
   }
   return [...byAgent.entries()]
-    .map(([agent, c]) => ({
-      agent,
-      model: null,
-      repos: c.repos.size,
-      prs: c.prs,
-      reverted: c.reverted,
-      kept: c.kept,
-      unknown: c.unknown,
-      closed: c.closed,
-      closed_ttc_known: c.closedTtcKnown,
-      closed_ttc_minutes_mean: c.closedTtcKnown === 0 ? null : Math.round((c.closedTtcMinutes / c.closedTtcKnown) * 10) / 10,
-      ttm_known: c.ttmKnown,
-      ttm_minutes_mean: c.ttmKnown === 0 ? null : Math.round((c.ttmMinutes / c.ttmKnown) * 10) / 10,
-      reviews_known: c.reviewsKnown,
-      reviewed: c.reviewed,
-      unreviewed: c.unreviewed,
-      approved: c.approved,
-      changes_requested: c.changesRequested,
-      review_required: c.reviewRequired,
-      ci_known: c.ciKnown,
-      ci_passed: c.ciPassed,
-      ci_failed: c.ciFailed,
-      ci_pending: c.ciPending,
-      ci_none: c.ciNone,
-      diff_known: c.diffKnown,
-      diff_lines_mean: c.diffKnown === 0 ? null : Math.round((c.diffLines / c.diffKnown) * 10) / 10,
-      diff_files_mean: c.diffKnown === 0 ? null : Math.round((c.diffFiles / c.diffKnown) * 10) / 10,
-    }))
+    .map(([agent, c]) => {
+      const resolved = c.kept + c.reverted;
+      return {
+        agent,
+        model: null,
+        repos: c.repos.size,
+        prs: c.prs,
+        reverted: c.reverted,
+        kept: c.kept,
+        unknown: c.unknown,
+        durability: {
+          resolved,
+          rate: resolved > 0 ? c.kept / resolved : null,
+          ci95: wilsonInterval(c.kept, resolved),
+        },
+        closed: c.closed,
+        closed_ttc_known: c.closedTtcKnown,
+        closed_ttc_minutes_mean: c.closedTtcKnown === 0 ? null : Math.round((c.closedTtcMinutes / c.closedTtcKnown) * 10) / 10,
+        ttm_known: c.ttmKnown,
+        ttm_minutes_mean: c.ttmKnown === 0 ? null : Math.round((c.ttmMinutes / c.ttmKnown) * 10) / 10,
+        reviews_known: c.reviewsKnown,
+        reviewed: c.reviewed,
+        unreviewed: c.unreviewed,
+        approved: c.approved,
+        changes_requested: c.changesRequested,
+        review_required: c.reviewRequired,
+        ci_known: c.ciKnown,
+        ci_passed: c.ciPassed,
+        ci_failed: c.ciFailed,
+        ci_pending: c.ciPending,
+        ci_none: c.ciNone,
+        diff_known: c.diffKnown,
+        diff_lines_mean: c.diffKnown === 0 ? null : Math.round((c.diffLines / c.diffKnown) * 10) / 10,
+        diff_files_mean: c.diffKnown === 0 ? null : Math.round((c.diffFiles / c.diffKnown) * 10) / 10,
+      };
+    })
     .sort((a, b) => (b.prs + b.closed) - (a.prs + a.closed) || (a.agent ?? '').localeCompare(b.agent ?? ''))
     .slice(0, COMMUNITY_SEATS_MAX_SEATS);
 }
