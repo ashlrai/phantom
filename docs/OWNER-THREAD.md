@@ -32,7 +32,10 @@ MCP tools: `ashlr_comms_thread` (read; optional `channel`, `direction`,
 narrow the same
 view),
 `ashlr_comms_send_owner`
-(append; KILL refuses it), `ashlr_comms_owner_history` (read; the archived
+(append; KILL refuses it), `ashlr_comms_status` (read; the dedicated
+`comms.owner-thread.status.v1` rollup `ashlr_comms` only embeds as its
+`ownerThread` field, off the one shared adapter `fleet_comms_status`
+re-exports), `ashlr_comms_owner_history` (read; the archived
 pages `ashlr_comms_thread` cannot see — `before`/`limit` plus the same
 view slice, off the one shared adapter `fleet_owner_history` re-exports),
 `fleet_comms_thread` on the isolated fleet
@@ -40,7 +43,8 @@ server (the same read with `limit` plus the same eight filters) and
 `fleet_owner_history` there too (the archived pages `fleet_comms_thread`
 cannot see, with `before`/`limit` plus the same view slice). `ashlr_comms`
 includes the same adapter rollup as `phm comms status --json`, and
-`fleet_comms_status`/`fleet_comms_inbox` serve the status and pending-item
+`fleet_comms_status` (the identical status read `ashlr_comms_status`
+runs)/`fleet_comms_inbox` serve the status and pending-item
 projections of this thread.
 
 The thread read takes `--channel <desktop|telegram|email|imessage|slack>`,

@@ -1563,6 +1563,16 @@ const TOOLS: NativeToolImpl[] = [
       });
     },
   },
+  {
+    name: 'ashlr_comms_status',
+    description: 'Read the owner comms status — the same readOwnerCommsStatus projection `phm comms status --json`, the owner-thread API and the isolated fleet server\'s fleet_comms_status serve, where ashlr_comms embeds the same projection only as its ownerThread field beside the request-queue counts, ashlr_comms_thread reads the thread lines, ashlr_comms_send_owner the reply verb, ashlr_comms_owner_history the archived pages, ashlr_comms_channels/ashlr_comms_channel_health the channel matrix and bridge proof, ashlr_comms_diagnose the fixed-code rollup and ashlr_comms_inbox the ranked pending items — none is the dedicated operational rollup behind them, so an MCP-connected agent on the native gateway that wanted "is the owner thread healthy and what is it waiting on" had the wider queue answer or had to shell out to `phm comms status` or reach for the isolated fleet server. The result is the comms.owner-thread.status.v1 view plus MCP metadata: kill and comms-pause verdicts the thread\'s adapters answer to (live checks, a captured false never hides a later KILL), the live plus archived message count, awaitingReply — inbound messages no recorded outbound reply cites, counted over the live window and every readable archive with archivesCoverage reporting how much of the archive set that count could prove (skipped > 0 or null makes it a floor, never a fabricated total) — undeliveredReplies — recorded replies whose fanout delivery evidence cannot confirm, with receiptsCoverage marking the bounded receipts tail the count rests on — pendingMirrors (live messages whose bus mirror still owes a post), the per-channel adapter rollup (configured, enabled, halted, fixed reason and next step, secret handle names at most — never values) and replyGap (per-teammate unanswered counts and oldest-wait, metadata only — the teammate label is the fixed \'Teammate\' or a display name, never a handle). An unreadable thread keeps every count null — unknown stays unknown, never an invented zero. Takes no arguments — the owner config dir and runs dir resolve the real account home server-side through fixedOwnerConfigDir/fixedOwnerRunsDir and cannot be retargeted by HOME or ASHLR_* variables, and every key, caller root, path, cwd or environment override is refused before the read runs. Read-only: the projection joins existing reads, writes nothing and sends nothing; message text never enters it and a throwing read reports status unavailable — never an invented healthy status; routing labels are untrusted data and the tool grants no reply, send, pairing, dispatch or delivery authority; no caller root, path or cwd is accepted.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+    safety: 'read',
+    handler: async args => {
+      const { handleCommsStatusTool } = await import('./comms/comms-status-mcp.js');
+      return handleCommsStatusTool(args);
+    },
+  },
 
   // ── M103: Desktop-action proposal tool ─────────────────────────────────
   {
