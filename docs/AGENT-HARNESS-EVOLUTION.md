@@ -319,8 +319,11 @@ authority surface (`src/core/learn/propose.ts`).
 4. **Dry run by default.** Without `--apply` nothing is written.
 5. **Apply.** `--apply` submits each accepted hypothesis through
    `startExperiment()` as `daemon`: a held-out paired A/B on free local slots.
-   A patch the evaluator cannot exercise is refused there and reported. The
-   adoption gate and the 48 h canary are unchanged, and adoption stays a
+   A patch the evaluator cannot exercise is refused there and reported. A
+   candidate config already measured to a verdict on the same task set is
+   refused too — the recorded answer stands and only a different patch is a
+   new experiment; crashed (`failed`) and cancelled runs stay re-queueable.
+   The adoption gate and the 48 h canary are unchanged, and adoption stays a
    separate Leader class-B action.
 
 The `weekly-harness-propose` automation template (Monday 07:30, created
