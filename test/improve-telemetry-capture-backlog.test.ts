@@ -136,6 +136,50 @@ describe('telemetryCaptureBacklogItems', () => {
     expect(allAbsent[0]!.id).not.toBe(item.id);
   });
 
+  it('names the wired producers and gives every absent family its own guidance', async () => {
+    writeJournal(decisionRows(TELEMETRY_CAPTURE_MIN_ROWS));
+    const items = await telemetryCaptureBacklogItems({ repo: REPO });
+    expect(items).toHaveLength(1);
+    const prompt = items[0]!.prompt;
+    // The evidence paragraph names the producers that have since landed.
+    expect(prompt).toContain('session-telemetry-sync');
+    expect(prompt).toContain('pr-telemetry-sync');
+    expect(prompt).toContain('outside-pr-telemetry-sync');
+    expect(prompt).toContain('session-lifecycle.ts');
+    expect(prompt).toContain('pr-lifecycle.ts');
+    expect(prompt).toContain('outside-pr-lifecycle.ts');
+    // And the kinds still manual or producer-less.
+    expect(prompt).toContain('no auto-ingest producer');
+    expect(prompt).toContain('gradeBatch caller');
+    expect(prompt).toContain('publish receipts carry no open timestamp');
+    // One guidance bullet per absent family — all five here.
+    expect(prompt.match(/^- /gm)).toHaveLength(5);
+    expect(prompt).toContain('- session lifecycle:');
+    expect(prompt).toContain('- usage accounting:');
+    expect(prompt).toContain('- tool telemetry:');
+    expect(prompt).toContain('- PR lifecycle:');
+    expect(prompt).toContain('- PR ratings:');
+  });
+
+  it('scopes per-family guidance to the absent families only', async () => {
+    writeJournal([
+      ...decisionRows(3),
+      sessionStart(2), sessionEnd(1), usage(1),
+    ]);
+    const items = await telemetryCaptureBacklogItems({ repo: REPO });
+    expect(items).toHaveLength(1);
+    const prompt = items[0]!.prompt;
+    // tool telemetry, PR lifecycle and PR ratings are absent — three bullets.
+    expect(prompt.match(/^- /gm)).toHaveLength(3);
+    expect(prompt).toContain('- tool telemetry:');
+    expect(prompt).toContain('- PR lifecycle:');
+    expect(prompt).toContain('- PR ratings:');
+    expect(prompt).not.toContain('- session lifecycle:');
+    expect(prompt).not.toContain('- usage accounting:');
+    // The wired-but-silent guidance still names the sync to check first.
+    expect(prompt).toContain('daemon sync tick');
+  });
+
   it('yields nothing for a missing journal, a non-fleet repo or a withheld read', async () => {
     writeJournal(decisionRows(TELEMETRY_CAPTURE_MIN_ROWS));
     expect(await telemetryCaptureBacklogItems({ repo: 'ashlrai/other' })).toEqual([]);
