@@ -894,3 +894,362 @@ export function experimentJournalPath(dir: string = experimentStateDir()): strin
 export function activePolicyPath(dir: string = experimentStateDir()): string {
   return join(dir, 'active-policy.json');
 }
+
+// ---------------------------------------------------------------------------
+// Operator surface — the JSON/event inputs `phm improve experiment` (and a
+// later daemon cadence) hand to the state machine.
+//
+// Parsing stays shape-strict — exact key sets, container objects, scalar
+// types — so the file an operator writes is exactly the documented event.
+// Semantic refusals (stale digests, open windows, stop-frozen, terminal
+// states) still come from planExperimentTransition and are identical for
+// the read-only plan and the --apply write: a malformed file can refuse,
+// never bypass a guard.
+// ---------------------------------------------------------------------------
+
+const EXPERIMENT_EVENT_TYPES = [
+  'begin-evaluation', 'record-eval', 'fail-eval', 'open-canary',
+  'expand', 'contain', 'close', 'fail',
+] as const;
+
+const EVENT_RECEIPT_KEYS = ['reportId', 'datasetDigest', 'verifierDigest', 'headSha', 'verifier', 'verdict'] as const;
+const EVENT_VERDICTS = ['improved', 'noninferior', 'regressed', 'inconclusive'] as const;
+const EVENT_OBSERVATION_KEYS = ['windowComplete', 'guardrailBreaches', 'observedDelta'] as const;
+const EVENT_OUTCOME_KEYS = ['windowComplete', 'guardrailBreaches', 'completedPerArm', 'observedDelta'] as const;
+const EVENT_ARM_KEYS = ['candidate', 'control'] as const;
+
+function exactKeys(raw: Record<string, unknown>, keys: readonly string[]): boolean {
+  const expected = new Set(keys);
+  const actual = Object.keys(raw);
+  return actual.length === expected.size && actual.every((key) => expected.has(key));
+}
+
+const allStrings = (raw: Record<string, unknown>, keys: readonly string[]): boolean =>
+  keys.every((key) => typeof raw[key] === 'string');
+
+const nonnegInt = (v: unknown): v is number =>
+  typeof v === 'number' && Number.isInteger(v) && v >= 0;
+
+const deltaOrNull = (v: unknown): v is number | null =>
+  v === null || (typeof v === 'number' && Number.isFinite(v));
+
+/** The window/guardrail fields every exposure observation shares. */
+function observationFieldsOk(raw: Record<string, unknown>): boolean {
+  return typeof raw['windowComplete'] === 'boolean' &&
+    nonnegInt(raw['guardrailBreaches']) &&
+    deltaOrNull(raw['observedDelta']);
+}
+
+export type ExperimentEventParse =
+  | { ok: true; event: ExperimentEvent; reason?: undefined }
+  | { ok: false; reason: string; event?: undefined };
+
+/**
+ * Validate one transition event from its JSON form. Returns the typed
+ * event or a refusal reason; planExperimentTransition still owns every
+ * semantic check, so this parser never has to know the current state.
+ */
+export function parseExperimentEvent(raw: unknown): ExperimentEventParse {
+  if (!isObj(raw) || typeof raw['type'] !== 'string' ||
+      !(EXPERIMENT_EVENT_TYPES as readonly string[]).includes(raw['type'])) {
+    return { ok: false, reason: 'unknown-event-type' };
+  }
+  const type = raw['type'] as ExperimentEvent['type'];
+  switch (type) {
+    case 'begin-evaluation': {
+      if (!exactKeys(raw, ['type', 'datasetDigest', 'verifierDigest', 'reportId']) ||
+          !allStrings(raw, ['datasetDigest', 'verifierDigest', 'reportId'])) {
+        return { ok: false, reason: 'invalid-begin-evaluation' };
+      }
+      return {
+        ok: true,
+        event: {
+          type,
+          datasetDigest: raw['datasetDigest'] as string,
+          verifierDigest: raw['verifierDigest'] as string,
+          reportId: raw['reportId'] as string,
+        },
+      };
+    }
+    case 'record-eval': {
+      const receipt = raw['receipt'];
+      if (!exactKeys(raw, ['type', 'receipt']) || !isObj(receipt) ||
+          !exactKeys(receipt, EVENT_RECEIPT_KEYS) || !allStrings(receipt, EVENT_RECEIPT_KEYS) ||
+          !(EVENT_VERDICTS as readonly string[]).includes(receipt['verdict'] as string)) {
+        return { ok: false, reason: 'invalid-record-eval' };
+      }
+      return {
+        ok: true,
+        event: {
+          type,
+          receipt: {
+            reportId: receipt['reportId'] as string,
+            datasetDigest: receipt['datasetDigest'] as string,
+            verifierDigest: receipt['verifierDigest'] as string,
+            headSha: receipt['headSha'] as string,
+            verifier: receipt['verifier'] as string,
+            verdict: receipt['verdict'] as ExperimentEvalReceipt['verdict'],
+          },
+        },
+      };
+    }
+    case 'fail-eval':
+    case 'contain':
+    case 'close':
+    case 'fail': {
+      if (!exactKeys(raw, ['type', 'reason']) || typeof raw['reason'] !== 'string') {
+        return { ok: false, reason: `invalid-${type}` };
+      }
+      return { ok: true, event: { type, reason: raw['reason'] } };
+    }
+    case 'open-canary': {
+      const observation = raw['observation'];
+      if (!exactKeys(raw, ['type', 'observation']) || !isObj(observation) ||
+          !exactKeys(observation, EVENT_OBSERVATION_KEYS) || !observationFieldsOk(observation)) {
+        return { ok: false, reason: 'invalid-open-canary' };
+      }
+      return {
+        ok: true,
+        event: {
+          type,
+          observation: {
+            windowComplete: observation['windowComplete'] as boolean,
+            guardrailBreaches: observation['guardrailBreaches'] as number,
+            observedDelta: observation['observedDelta'] as number | null,
+          },
+        },
+      };
+    }
+    case 'expand': {
+      const outcome = raw['outcome'];
+      const arms = isObj(outcome) ? outcome['completedPerArm'] : undefined;
+      if (!exactKeys(raw, ['type', 'outcome']) || !isObj(outcome) ||
+          !exactKeys(outcome, EVENT_OUTCOME_KEYS) || !observationFieldsOk(outcome) ||
+          !isObj(arms) || !exactKeys(arms, EVENT_ARM_KEYS) ||
+          !nonnegInt(arms['candidate']) || !nonnegInt(arms['control'])) {
+        return { ok: false, reason: 'invalid-expand' };
+      }
+      return {
+        ok: true,
+        event: {
+          type,
+          outcome: {
+            windowComplete: outcome['windowComplete'] as boolean,
+            guardrailBreaches: outcome['guardrailBreaches'] as number,
+            observedDelta: outcome['observedDelta'] as number | null,
+            completedPerArm: {
+              candidate: arms['candidate'],
+              control: arms['control'],
+            },
+          },
+        },
+      };
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Registration + transition planning (read-only previews)
+// ---------------------------------------------------------------------------
+
+export type ExperimentRegistrationPlan =
+  | {
+      ok: true;
+      record: ExperimentRecord;
+      /** experimentRecordDigest of the record registration would journal. */
+      digest: string;
+      journalState: ExperimentJournalRead['state'];
+      /** True when the id is already journaled; register would refuse 'experiment-exists'. */
+      alreadyRegistered: boolean;
+      reason?: undefined;
+    }
+  | {
+      ok: false;
+      reason: string;
+      record?: undefined;
+      digest?: undefined;
+      journalState?: undefined;
+      alreadyRegistered?: undefined;
+    };
+
+/**
+ * Read-only preview of `registerExperiment`: validate the proposed record
+ * and report what registration would do — never writes.
+ */
+export function planExperimentRegistration(journalPath: string, raw: unknown): ExperimentRegistrationPlan {
+  const created = createExperiment(raw);
+  if (!created.ok) return { ok: false, reason: created.reason };
+  const journal = readExperimentJournal(journalPath);
+  return {
+    ok: true,
+    record: created.record,
+    digest: experimentRecordDigest(created.record),
+    journalState: journal.state,
+    alreadyRegistered: experimentStates(journal).has(created.record.id),
+  };
+}
+
+export type ExperimentAdvancePreview =
+  | { ok: true; applied: false; from: ExperimentState; to: ExperimentState; record: ExperimentRecord; reason?: undefined }
+  | {
+      ok: false;
+      reason: string;
+      applied?: undefined;
+      from?: undefined;
+      to?: undefined;
+      record?: undefined;
+    };
+
+/**
+ * Read-only preview of one guarded transition: parse the event, load the
+ * journaled record and run planExperimentTransition with the same guards
+ * the apply path uses. Writes nothing.
+ */
+export function planExperimentAdvance(
+  journalPath: string,
+  id: string,
+  rawEvent: unknown,
+  guards: ExperimentGuards = {},
+): ExperimentAdvancePreview {
+  const parsed = parseExperimentEvent(rawEvent);
+  if (!parsed.ok) return { ok: false, reason: `invalid-event: ${parsed.reason}` };
+  const journal = readExperimentJournal(journalPath);
+  if (journal.state !== 'read' && journal.state !== 'missing') {
+    return { ok: false, reason: `journal-${journal.state}` };
+  }
+  const current = experimentStates(journal).get(id);
+  if (!current) return { ok: false, reason: 'unknown-experiment' };
+  const plan = planExperimentTransition(current, parsed.event, guards);
+  if (!plan.ok) return { ok: false, reason: plan.reason };
+  return { ok: true, applied: false, from: current.state, to: plan.record.state, record: plan.record };
+}
+
+/**
+ * Parse a JSON-form event and apply it through advanceExperiment — the
+ * write half of `advance --apply`. Idempotent replay and every journal
+ * refusal behave exactly as advanceExperiment documents.
+ */
+export function advanceExperimentEvent(
+  journalPath: string,
+  id: string,
+  rawEvent: unknown,
+  opts: { now?: () => string; guards?: ExperimentGuards } = {},
+): ExperimentWriteResult {
+  const parsed = parseExperimentEvent(rawEvent);
+  if (!parsed.ok) return { ok: false, reason: `invalid-event: ${parsed.reason}` };
+  return advanceExperiment(journalPath, id, parsed.event, opts);
+}
+
+// ---------------------------------------------------------------------------
+// Status projection (read-only)
+// ---------------------------------------------------------------------------
+
+export interface ExperimentStatusEntry {
+  id: string;
+  kind: ExperimentKind;
+  state: ExperimentState;
+  ownerScope: string;
+  dataClass: string;
+  /** experimentRecordDigest — the value the active-policy pointer pins. */
+  digest: string;
+  /** Live candidate share authorized right now (0 outside canary/expanded). */
+  candidatePermille: number;
+  evalBound: boolean;
+  evalReportId: string | null;
+  metric: ExperimentRecord['metric'];
+  outcome: ExperimentRecord['outcome'];
+  journalRows: number;
+  lastTransitionAt: string | null;
+}
+
+export interface ExperimentStatusReport {
+  schema: 'improve.experiment-status.v1';
+  journal: {
+    state: ExperimentJournalRead['state'];
+    path: string;
+    rows: number;
+    /** Chain head digest; null unless the journal verified. */
+    head: string | null;
+  };
+  pointer: {
+    path: string;
+    /** Pointer file parse state, before journal verification. */
+    file: ActivePolicyRead['state'];
+    /** True only when the pointer verifies against an intact journal's expanded record. */
+    verified: boolean;
+    experimentId: string | null;
+    policyDigest: string | null;
+    activatedAt: string | null;
+    activatedBy: string | null;
+  };
+  experiments: ExperimentStatusEntry[];
+}
+
+export interface ExperimentStatusOptions {
+  journalPath?: string;
+  pointerPath?: string;
+}
+
+/**
+ * The read-only operator view: journal health, the verified active-policy
+ * pointer, and the latest journaled record per experiment. A missing
+ * journal reports 'missing' with zero experiments; a corrupt one reports
+ * 'corrupt' and still lists nothing — never an empty success.
+ */
+export function readExperimentStatus(opts: ExperimentStatusOptions = {}): ExperimentStatusReport {
+  const journalPath = opts.journalPath ?? experimentJournalPath();
+  const pointerPath = opts.pointerPath ?? activePolicyPath();
+  const journal = readExperimentJournal(journalPath);
+  const states = experimentStates(journal);
+  const activity = new Map<string, { rows: number; lastAt: string | null }>();
+  if (journal.state === 'read') {
+    for (const row of journal.rows) {
+      const seen = activity.get(row.id) ?? { rows: 0, lastAt: null };
+      seen.rows += 1;
+      seen.lastAt = row.at;
+      activity.set(row.id, seen);
+    }
+  }
+  const experiments = [...states.entries()]
+    .map(([id, record]): ExperimentStatusEntry => {
+      const seen = activity.get(id) ?? { rows: 0, lastAt: null };
+      return {
+        id,
+        kind: record.kind,
+        state: record.state,
+        ownerScope: record.ownerScope,
+        dataClass: record.dataClass,
+        digest: experimentRecordDigest(record),
+        candidatePermille: authorizedCandidatePermille(record),
+        evalBound: record.eval.datasetDigest !== null &&
+          record.eval.verifierDigest !== null && record.eval.reportId !== null,
+        evalReportId: record.eval.reportId,
+        metric: { ...record.metric },
+        outcome: { ...record.outcome },
+        journalRows: seen.rows,
+        lastTransitionAt: seen.lastAt,
+      };
+    })
+    .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  const pointerFile = readActivePolicy(pointerPath);
+  const pointerVerified = readActivePolicy(pointerPath, journalPath).state === 'read';
+  return {
+    schema: 'improve.experiment-status.v1',
+    journal: {
+      state: journal.state,
+      path: journalPath,
+      rows: journal.rows.length,
+      head: journal.state === 'read' ? journal.head : null,
+    },
+    pointer: {
+      path: pointerPath,
+      file: pointerFile.state,
+      verified: pointerVerified,
+      experimentId: pointerFile.pointer?.experimentId ?? null,
+      policyDigest: pointerFile.pointer?.policyDigest ?? null,
+      activatedAt: pointerFile.pointer?.activatedAt ?? null,
+      activatedBy: pointerFile.pointer?.activatedBy ?? null,
+    },
+    experiments,
+  };
+}

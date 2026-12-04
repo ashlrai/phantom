@@ -12,13 +12,18 @@ import {
   ACTIVE_POLICY_SCHEMA,
   EXPERIMENT_SCHEMA,
   advanceExperiment,
+  advanceExperimentEvent,
   authorizedCandidatePermille,
   createExperiment,
   experimentJournalPath,
   experimentRecordDigest,
+  parseExperimentEvent,
   parseExperimentRecord,
+  planExperimentAdvance,
+  planExperimentRegistration,
   readActivePolicy,
   readExperimentJournal,
+  readExperimentStatus,
   registerExperiment,
   writeActivePolicy,
 } from '../src/core/improve/experiments.js';
@@ -338,5 +343,142 @@ describe('record digest stability', () => {
       for (const k of Object.keys(rec).reverse()) reordered[k] = rec[k];
       expect(experimentRecordDigest(parseExperimentRecord(reordered)!)).toBe(experimentRecordDigest(a.record));
     }
+  });
+});
+
+describe('operator surface: event parsing', () => {
+  it('accepts every documented event shape', () => {
+    expect(parseExperimentEvent({ type: 'begin-evaluation', datasetDigest: D('3'), verifierDigest: D('4'), reportId: 'r1' }).ok).toBe(true);
+    expect(parseExperimentEvent({ type: 'record-eval', receipt: RECEIPT }).ok).toBe(true);
+    for (const type of ['fail-eval', 'contain', 'close', 'fail'] as const) {
+      expect(parseExperimentEvent({ type, reason: 'why' }).ok).toBe(true);
+    }
+    expect(parseExperimentEvent({ type: 'open-canary', observation: SHADOW_OK }).ok).toBe(true);
+    expect(parseExperimentEvent({ type: 'open-canary', observation: { windowComplete: false, guardrailBreaches: 0, observedDelta: null } }).ok).toBe(true);
+    expect(parseExperimentEvent({ type: 'expand', outcome: CANARY_OK }).ok).toBe(true);
+  });
+
+  it('refuses non-objects, unknown types, missing or extra keys and wrong scalar types', () => {
+    expect(parseExperimentEvent(null).ok).toBe(false);
+    expect(parseExperimentEvent('x').ok).toBe(false);
+    expect(parseExperimentEvent({}).reason).toBe('unknown-event-type');
+    expect(parseExperimentEvent({ type: 'bogus' }).reason).toBe('unknown-event-type');
+    expect(parseExperimentEvent({ type: 'begin-evaluation', datasetDigest: D('3'), verifierDigest: D('4') }).reason).toBe('invalid-begin-evaluation');
+    expect(
+      parseExperimentEvent({ type: 'begin-evaluation', datasetDigest: D('3'), verifierDigest: D('4'), reportId: 'r', extra: 1 }).reason,
+    ).toBe('invalid-begin-evaluation');
+    expect(parseExperimentEvent({ type: 'contain', reason: 'x', extra: 1 }).reason).toBe('invalid-contain');
+    expect(parseExperimentEvent({ type: 'record-eval', receipt: { ...RECEIPT, verdict: 'bogus' } }).reason).toBe('invalid-record-eval');
+    expect(parseExperimentEvent({ type: 'record-eval', receipt: { reportId: 'r' } }).reason).toBe('invalid-record-eval');
+    expect(parseExperimentEvent({ type: 'open-canary', observation: { ...SHADOW_OK, observedDelta: 'x' } }).reason).toBe('invalid-open-canary');
+    expect(parseExperimentEvent({ type: 'expand', outcome: { ...CANARY_OK, completedPerArm: { candidate: -1, control: 2 } } }).reason).toBe('invalid-expand');
+    expect(parseExperimentEvent({ type: 'expand', outcome: { ...CANARY_OK, completedPerArm: { candidate: 1 } } }).reason).toBe('invalid-expand');
+  });
+});
+
+describe('operator surface: registration plan', () => {
+  it('previews a valid proposed record without writing', () => {
+    const j = journal();
+    const plan = planExperimentRegistration(j.journalPath, baseRecord());
+    expect(plan.ok).toBe(true);
+    if (plan.ok) {
+      expect(plan.record.id).toBe('exp-routing-weights-1');
+      expect(plan.journalState).toBe('missing');
+      expect(plan.alreadyRegistered).toBe(false);
+      expect(plan.digest).toMatch(/^[a-f0-9]{64}$/);
+    }
+    expect(readExperimentJournal(j.journalPath).state).toBe('missing');
+  });
+
+  it('reports invalid records and already-registered ids honestly', () => {
+    const j = journal();
+    expect(planExperimentRegistration(j.journalPath, baseRecord({ state: 'canary' })).ok).toBe(false);
+    registered(j);
+    const plan = planExperimentRegistration(j.journalPath, baseRecord());
+    expect(plan.ok && plan.alreadyRegistered).toBe(true);
+    expect(plan.ok && plan.journalState).toBe('read');
+  });
+});
+
+describe('operator surface: guarded advance', () => {
+  it('previews a transition without journaling, then applies the same event idempotently', () => {
+    const j = registered();
+    const event = { type: 'begin-evaluation', datasetDigest: D('3'), verifierDigest: D('4'), reportId: 'passk-report-1' };
+    const preview = planExperimentAdvance(j.journalPath, 'exp-routing-weights-1', event);
+    expect(preview.ok && preview.applied).toBe(false);
+    expect(preview.ok && preview.from).toBe('proposed');
+    expect(preview.ok && preview.to).toBe('evaluating');
+    const read = readExperimentJournal(j.journalPath);
+    expect(read.state === 'read' && read.rows).toHaveLength(1);
+    const applied = advanceExperimentEvent(j.journalPath, 'exp-routing-weights-1', event);
+    expect(applied.ok && applied.record.state).toBe('evaluating');
+    const replay = advanceExperimentEvent(j.journalPath, 'exp-routing-weights-1', event);
+    expect(replay.ok && replay.replayed).toBe(true);
+  });
+
+  it('surfaces parse, journal and guard refusals identically for plan and apply', () => {
+    const j = registered();
+    expect(planExperimentAdvance(j.journalPath, 'exp-routing-weights-1', { type: 'nope' }).reason).toBe('invalid-event: unknown-event-type');
+    expect(advanceExperimentEvent(j.journalPath, 'exp-routing-weights-1', { type: 'nope' }).reason).toBe('invalid-event: unknown-event-type');
+    expect(planExperimentAdvance(j.journalPath, 'missing-id', { type: 'fail', reason: 'x' }).reason).toBe('unknown-experiment');
+    advanceExperiment(j.journalPath, 'exp-routing-weights-1', { type: 'begin-evaluation', ...EVAL_BIND });
+    advanceExperiment(j.journalPath, 'exp-routing-weights-1', { type: 'record-eval', receipt: RECEIPT });
+    const canary = { type: 'open-canary', observation: SHADOW_OK };
+    expect(planExperimentAdvance(j.journalPath, 'exp-routing-weights-1', canary, { stopped: true }).reason).toBe('stop-frozen');
+    expect(advanceExperimentEvent(j.journalPath, 'exp-routing-weights-1', canary, { guards: { stopped: true } }).reason).toBe('stop-frozen');
+    const contain = advanceExperimentEvent(j.journalPath, 'exp-routing-weights-1', { type: 'contain', reason: 'stop' }, { guards: { stopped: true } });
+    expect(contain.ok && contain.record.state).toBe('contained');
+  });
+});
+
+describe('operator surface: status', () => {
+  it('reports a missing journal and pointer honestly, then the live experiment', () => {
+    const j = journal();
+    const empty = readExperimentStatus({ journalPath: j.journalPath, pointerPath: j.pointerPath });
+    expect(empty.schema).toBe('improve.experiment-status.v1');
+    expect(empty.journal.state).toBe('missing');
+    expect(empty.journal.head).toBeNull();
+    expect(empty.pointer.file).toBe('missing');
+    expect(empty.pointer.verified).toBe(false);
+    expect(empty.experiments).toEqual([]);
+
+    registered(j);
+    advanceExperiment(j.journalPath, 'exp-routing-weights-1', { type: 'begin-evaluation', ...EVAL_BIND });
+    const status = readExperimentStatus({ journalPath: j.journalPath, pointerPath: j.pointerPath });
+    expect(status.journal.state).toBe('read');
+    expect(status.journal.rows).toBe(2);
+    expect(status.experiments).toHaveLength(1);
+    const e = status.experiments[0]!;
+    expect(e.id).toBe('exp-routing-weights-1');
+    expect(e.state).toBe('evaluating');
+    expect(e.evalBound).toBe(true);
+    expect(e.evalReportId).toBe('passk-report-1');
+    expect(e.candidatePermille).toBe(0);
+    expect(e.journalRows).toBe(2);
+    expect(e.digest).toMatch(/^[a-f0-9]{64}$/);
+  });
+
+  it('marks the pointer verified only for an expanded experiment', () => {
+    const j = journal();
+    registered(j);
+    let status = readExperimentStatus({ journalPath: j.journalPath, pointerPath: j.pointerPath });
+    expect(status.pointer.file).toBe('missing');
+    expect(status.pointer.verified).toBe(false);
+    advanceExperiment(j.journalPath, 'exp-routing-weights-1', { type: 'begin-evaluation', ...EVAL_BIND });
+    advanceExperiment(j.journalPath, 'exp-routing-weights-1', { type: 'record-eval', receipt: RECEIPT });
+    advanceExperiment(j.journalPath, 'exp-routing-weights-1', { type: 'open-canary', observation: SHADOW_OK });
+    advanceExperiment(j.journalPath, 'exp-routing-weights-1', { type: 'expand', outcome: CANARY_OK });
+    writeActivePolicy(j.pointerPath, j.journalPath, 'exp-routing-weights-1', 'activator');
+    status = readExperimentStatus({ journalPath: j.journalPath, pointerPath: j.pointerPath });
+    expect(status.pointer.file).toBe('read');
+    expect(status.pointer.verified).toBe(true);
+    expect(status.pointer.experimentId).toBe('exp-routing-weights-1');
+    expect(status.experiments[0]!.state).toBe('expanded');
+    expect(status.experiments[0]!.candidatePermille).toBe(900);
+    advanceExperiment(j.journalPath, 'exp-routing-weights-1', { type: 'contain', reason: 'regression' });
+    status = readExperimentStatus({ journalPath: j.journalPath, pointerPath: j.pointerPath });
+    expect(status.pointer.file).toBe('read');
+    expect(status.pointer.verified).toBe(false);
+    expect(status.experiments[0]!.candidatePermille).toBe(0);
   });
 });
