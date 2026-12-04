@@ -325,3 +325,17 @@ authority surface (`src/core/learn/propose.ts`).
 
 The `weekly-harness-propose` automation template (Monday 07:30, created
 disabled) runs the apply form once a week.
+
+The daemon's `learn-propose` off-tick job runs the same fold on the
+self-improvement cadence (`foundry.selfImprove`, every 20th resident tick,
+beside `reward-sync` and `skill-nudge`) and records the accepted
+hypotheses as OPEN through `recordHypotheses`
+(`src/core/learn/propose-sync.ts`) — the DATA-only write the reflection
+cycle's tuning derivation already uses, so dispatch-outcome failure
+clusters reach the hypothesis pool without a human running the CLI. It is
+a dry run only: no experiment is started, nothing is adopted, and cluster
+scoring runs without lane health (raw failure counts). Hypothesis ids are
+content-stable (`loop-<digest>` over the cluster key and patch), so a
+cadence re-deriving the same evidence is refused 'already recorded'
+instead of accumulating daily duplicates; a hypothesis the Leader or
+`--apply` already tested is never re-offered.

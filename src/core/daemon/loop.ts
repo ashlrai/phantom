@@ -228,6 +228,7 @@ import {
   TICK_PHASE_VISIT_SYNC_MS,
   TICK_PHASE_SWAPOUT_SYNC_MS,
   TICK_PHASE_CI_BOUNDARY_SYNC_MS,
+  TICK_PHASE_LEARN_PROPOSE_MS,
   TICK_BUDGET_MS,
 } from './tick-phases.js';
 import { launchOffTickJob, cancelOffTickJobs, offTickJobsSnapshot } from './off-tick-jobs.js';
@@ -4932,6 +4933,17 @@ export async function tick(
         const { syncCiBoundaries } = await import('../fleet/ci-boundary-sync.js');
         await syncCiBoundaries({ signal });
       }, { deadlineMs: TICK_PHASE_CI_BOUNDARY_SYNC_MS, parentSignal: opts.signal, log: phaseLog });
+      // Harness proposals: fold the same jobs-ledger tail plus the dispatch
+      // event log into failure clusters and record the surviving
+      // hypotheses as OPEN in the harness registry — the DATA-only write
+      // the reflection cycle's tuning derivation already uses, now fed by
+      // dispatch outcomes too. Content-stable `loop-<digest>` ids dedupe
+      // repeat passes; no experiment is started and nothing is adopted.
+      // launchOffTickJob keeps it single-flight.
+      launchOffTickJob('learn-propose', async signal => {
+        const { syncHarnessProposals } = await import('../learn/propose-sync.js');
+        await syncHarnessProposals({ signal });
+      }, { deadlineMs: TICK_PHASE_LEARN_PROPOSE_MS, parentSignal: opts.signal, log: phaseLog });
     } else {
       await runPhase('reflection', TICK_PHASE_REFLECTION_MS, run);
     }

@@ -209,6 +209,17 @@ weight proposals' `unknown_empty_tags` tally and dupcheck skip precision
 stay fed without anyone running the CLI. Best-effort, bounded per pass,
 writes only under the runs dir. See `src/core/fleet/empty-tag-sync.ts`.
 
+Harness proposals: on the same self-improvement ticks the resident daemon's
+`learn-propose` off-tick job runs the `phm learn propose` dry-run fold —
+the last 7 days of `metrics/jobs.jsonl` plus the dispatch event log
+clustered by engine / tier / failure theme — and records the surviving
+bounded harness patch hypotheses as OPEN in the harness registry
+(`src/core/learn/propose-sync.ts`), the same DATA-only write the
+reflection cycle's tuning derivation uses. Content-stable `loop-<digest>`
+ids dedupe repeat passes ('already recorded', never daily duplicates); no
+experiment is started, nothing is adopted, and cluster scoring runs
+without lane health. Best-effort, never throws.
+
 Research loop (RQ-SWE5-RESEARCH-LOOP): `phm fleet research-digest --file
 <digest.md> --json` scores a digest's `## Proposals` bullets (impact x
 confidence - effort), dedups them against the queue and shipped work, and
