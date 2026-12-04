@@ -78,6 +78,16 @@ export type SupplySource = {
    *  matching set, never proof of coverage. The scan still returned real
    *  rows; it just cannot vouch that it saw all of them. */
   partial?: true;
+  /** Present only on a GitHub-search source whose response carried a usable
+   *  `total_count`: the tracker's own reported total for the scanned query —
+   *  for `issues`, every open issue on the tracker the client-side supply
+   *  filter narrowed `count` down from, so "5 of 847" reads as thin labeling
+   *  on a large tracker rather than a small one. Reported verbatim even when
+   *  it disagrees with the rows read — it is what the tracker said, and a
+   *  `partial` source already marks that coverage as a lower bound. Absent
+   *  when the response carried no usable total — unknown stays absent,
+   *  never a guessed 0. */
+  total?: number;
 };
 
 /** The published package name that identifies a phantom checkout. Exported
@@ -586,6 +596,14 @@ export interface SupplyIssueScanDeps {
    *  per scan; a stubbed reader that ignores deps simply never sets it, which
    *  is honest — a stub defines the complete scan. */
   incomplete?: { value: boolean };
+  /** Optional out-latch the scans set to the tracker's reported `total_count`
+   *  — the query's full match count, identical on every page of one scan.
+   *  Pass a fresh `{ value: null }` per scan; a stubbed reader that ignores
+   *  deps leaves it null and the report omits the total rather than guessing
+   *  one. Only a page whose `total_count` validated as a non-negative safe
+   *  integer writes the latch — a missing or malformed total on a later page
+   *  never erases an earlier real reading. */
+  total?: { value: number | null };
 }
 
 /** The real gh path: one bounded `gh api` call whose stdout is the response body. */
@@ -620,14 +638,20 @@ export function probeGhPresence(run: typeof spawnSync = spawnSync, deps: Provide
  *  the items are real rows, but the matching set is larger than what came back —
  *  so the page carries the flag beside the rows and the caller decides how to
  *  report the partial coverage. A non-boolean flag is not a search response at
- *  all — the same strictness fleet-truth's merge search applies. */
-function issuePage(data: unknown): { items: unknown[]; incomplete: boolean } {
+ *  all — the same strictness fleet-truth's merge search applies. `total_count`
+ *  gets the field-level tolerance the activity triple gets instead: it is
+ *  report metadata, not scan input, so a missing or malformed total drops to
+ *  null — the scan still reads — rather than failing a page whose rows and
+ *  completeness flag are sound. */
+function issuePage(data: unknown): { items: unknown[]; incomplete: boolean; total: number | null } {
   if (data === null || typeof data !== 'object' || Array.isArray(data)) throw new Error('Invalid issues response');
   const row = data as Record<string, unknown>;
   const items = row['items'];
   const incomplete = row['incomplete_results'];
+  const totalCount = row['total_count'];
   if (!Array.isArray(items) || typeof incomplete !== 'boolean') throw new Error('Invalid issues response');
-  return { items, incomplete };
+  const total = typeof totalCount === 'number' && Number.isSafeInteger(totalCount) && totalCount >= 0 ? totalCount : null;
+  return { items, incomplete, total };
 }
 
 /**
@@ -636,9 +660,9 @@ function issuePage(data: unknown): { items: unknown[]; incomplete: boolean } {
  * `anonymousDown` so later pages go straight to gh instead of spending a
  * doomed request each. gh failure propagates — there is no third transport.
  */
-async function searchPage(query: string, page: number, deps: SupplyIssueScanDeps, anonymousDown: { value: boolean }): Promise<{ items: unknown[]; incomplete: boolean }> {
+async function searchPage(query: string, page: number, deps: SupplyIssueScanDeps, anonymousDown: { value: boolean }): Promise<{ items: unknown[]; incomplete: boolean; total: number | null }> {
   const q = `${query}&per_page=100&page=${page}`;
-  let result: { items: unknown[]; incomplete: boolean } | null = null;
+  let result: { items: unknown[]; incomplete: boolean; total: number | null } | null = null;
   if (!anonymousDown.value) {
     try {
       const fetchImpl = deps.fetchImpl ?? fetch;
@@ -659,6 +683,10 @@ async function searchPage(query: string, page: number, deps: SupplyIssueScanDeps
   // The tracker's own completeness flag rides every page either transport
   // served: one flagged page makes the whole scan's coverage a lower bound.
   if (result.incomplete && deps.incomplete !== undefined) deps.incomplete.value = true;
+  // The reported total is the query's match count — identical on every page —
+  // so each page's write is the same value; only a validated total writes,
+  // so a malformed later page never erases an earlier real reading.
+  if (result.total !== null && deps.total !== undefined) deps.total.value = result.total;
   return result;
 }
 
