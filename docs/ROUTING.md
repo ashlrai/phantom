@@ -1557,6 +1557,27 @@ touches `weights.json`, and changes no live routing, rank or admission. A
 missing or unreadable ledger reports `status: "unavailable"` with null
 counts rather than an empty success.
 
+The proposals' counterfactual check is also recorded automatically. On the
+daemon's self-improvement cadence a `weight-replay-sync` off-tick job
+(`src/core/router/weight-replay-sync.ts`, documented in
+[daemon-tick-phases](daemon-tick-phases.md)) folds the same bounded outcome
+projection `phm eval dataset` uses into a router-eval.v1 dataset, replays
+both the learned weight table these proposals imply and the `logged`
+baseline policy through the eval harness, and appends one
+`router.weight-replay.v1` row to `<runs>/metrics/router-weight-replay.jsonl`.
+Each row records the dataset fold (job count, outcome mix, content sha),
+the proposal summary and weight table actually replayed, per-source ledger
+read states, both policies' merge-rate/cost/wall-time metric reports with
+intervals, and an `evidence_sha` content hash — deduplicated so an
+unchanged evidence window appends nothing. The verdict is in-sample
+evidence: the weights were computed from the same window they are scored
+on, an upper bound on fit rather than held-out proof, and changed
+decisions replay `unobserved` because live folds carry no counterfactual
+arms. `phm fleet router-weights` surfaces the newest row as
+`latest_replay` in `--json` (with `replay_state` reporting the journal
+read) and as a `replay …` line in text, so the recorded verdict sits
+beside the proposals it evaluates.
+
 ## Revert outcome scan
 
 `phm fleet reverts --repo-dir <dir> --prs <file> [--prs <file>]... [--ref <ref>] [--json]`
