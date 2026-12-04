@@ -58,6 +58,64 @@ describe('metrics scoring evidence', () => {
     expect(() => recommend([], 'bugfix', [])).toThrow(/at least one/);
   });
 
+  it('reports efficiency ratios as unmeasured when the group recorded no denominator evidence', () => {
+    // A shipped PR with no usage or ended rows: value landed, but tokens and
+    // wall time were never recorded — the ratios are unknown, not zero.
+    const bare = rollup([{ ...base, id: 'merge-only', kind: 'pr.merged', pr }]);
+    expect(bare.totals.prsShipped).toBe(1);
+    expect(bare.totals.value).toBeGreaterThan(0);
+    expect(bare.totals.tokens).toBe(0);
+    expect(bare.totals.valuePerMTok).toBeNull();
+    expect(bare.totals.valuePerHour).toBeNull();
+    expect(bare.totals.valuePerUsd).toBeNull();
+    // A real zero stays zero: recorded tokens against no shipped value.
+    const spent = rollup([{ ...base, id: 'spent', kind: 'usage', totalTokens: 5000 }]);
+    expect(spent.totals.valuePerMTok).toBe(0);
+    // Wall time alone still measures value per hour while tokens stay unknown.
+    const timed = rollup([
+      { ...base, id: 'ended', kind: 'session.ended', outcome: 'success', wallMs: 3_600_000 },
+      { ...base, id: 'merge', kind: 'pr.merged', pr },
+    ]);
+    expect(timed.totals.valuePerMTok).toBeNull();
+    expect(timed.totals.valuePerHour).not.toBeNull();
+  });
+
+  it('sorts arms with unmeasured efficiency below measured ones', () => {
+    const r = rollup([
+      { ...base, id: 'u-merge', sessionId: 'unmeasured', agent: 'quiet', kind: 'pr.merged', pr },
+      { ...base, id: 'm-usage', sessionId: 'measured', agent: 'loud', kind: 'usage', inputTokens: 1000, outputTokens: 0 },
+      { ...base, id: 'm-merge', sessionId: 'measured', agent: 'loud', kind: 'pr.merged', pr: { ...pr, number: 698 } },
+    ]);
+    expect(r.byAgent[0]!.key).toBe('loud');
+    expect(r.byAgent.at(-1)!.key).toBe('quiet');
+    expect(r.byAgent.at(-1)!.valuePerMTok).toBeNull();
+  });
+
+  it('explores an arm whose efficiency is unmeasured instead of scoring it as zero reward', () => {
+    const loudEvents: TelemetryEvent[] = [];
+    for (let i = 0; i < 10; i++) {
+      loudEvents.push(
+        { ...base, id: `ls${i}`, sessionId: `ls${i}`, agent: 'loud', kind: 'session.started', taskType: 'bugfix' },
+        { ...base, id: `lu${i}`, sessionId: `ls${i}`, agent: 'loud', kind: 'usage', inputTokens: 1000, outputTokens: 0 },
+        { ...base, id: `lm${i}`, sessionId: `ls${i}`, agent: 'loud', kind: 'pr.merged', pr: { ...pr, number: 700 + i } },
+      );
+    }
+    const events: TelemetryEvent[] = [
+      { ...base, id: 'qs', sessionId: 'qs', agent: 'quiet', kind: 'session.started', taskType: 'bugfix' },
+      { ...base, id: 'qm', sessionId: 'qs', agent: 'quiet', kind: 'pr.merged', pr },
+      ...loudEvents,
+    ];
+    const chosen = recommend(events, 'bugfix', ['loud', 'quiet']);
+    // 'quiet' shipped a PR but recorded no tokens: unmeasured, not zero —
+    // its under-sampled exploration bonus can still win, and the reason
+    // says the mean is unmeasured rather than quoting a fabricated 0.
+    expect(chosen.arm).toBe('quiet');
+    expect(chosen.reason).toContain('mean=unmeasured');
+    const loudOnly = recommend(events, 'bugfix', ['loud']);
+    expect(loudOnly.reason).toContain('mean=');
+    expect(loudOnly.reason).not.toContain('unmeasured');
+  });
+
   it('retains the original upside-weighted scoring formula', () => {
     expect(significance({ repo: 'a/b', number: 1 })).toBe(1.3);
     expect(quality(pr)).toBe(0.75);
