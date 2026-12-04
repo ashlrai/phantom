@@ -980,6 +980,9 @@ export function agentDocsText(): string {
   lines.push('Agent bus identities: ashlr_agent_bus_identities — the `phm agents bus');
   lines.push('id list`/`fleet_agent_identities` registry roster over MCP; read-only,');
   lines.push('no arguments, source missing-vs-unavailable stays honest.');
+  lines.push('Comms owner history: ashlr_comms_owner_history — the archived');
+  lines.push('owner-thread read (`phm fleet owner-history`/`fleet_owner_history`)');
+  lines.push('over MCP; read-only, the same view slice ashlr_comms_thread applies.');
   lines.push('Wiki tools (commit-pinned repo knowledge, read-only): phm_wiki_map reads a');
   lines.push('source map for one enrolled repo, phm_wiki_ecosystem reads relationships across');
   lines.push('the signed repository scope, and phm_wiki_brain reads system-map evidence and');
