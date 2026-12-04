@@ -473,6 +473,10 @@ exports[`MCP CLI JSON inventory > keeps the inventory fields and native classifi
       "safety": "read",
     },
     {
+      "name": "ashlr_agent_bus_seat_handoffs",
+      "safety": "read",
+    },
+    {
       "name": "phantom_fleet_apps_history",
       "safety": "read",
     },
@@ -4690,6 +4694,45 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
       "type": "object",
     },
     "name": "ashlr_agent_bus_bot_seats",
+  },
+  {
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "contains": {
+          "description": "<description>",
+          "maxLength": 512,
+          "minLength": 1,
+          "type": "string",
+        },
+        "job": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
+          "type": "string",
+        },
+        "pending": {
+          "description": "<description>",
+          "type": "boolean",
+        },
+        "seat": {
+          "description": "<description>",
+          "pattern": "^[a-z][a-z0-9-]{1,23}$",
+          "type": "string",
+        },
+        "state": {
+          "description": "<description>",
+          "enum": [
+            "active",
+            "draining",
+            "idle",
+          ],
+          "type": "string",
+        },
+      },
+      "required": [],
+      "type": "object",
+    },
+    "name": "ashlr_agent_bus_seat_handoffs",
   },
   {
     "inputSchema": {

@@ -135,9 +135,13 @@ where a partial apply stopped. The isolated fleet
 MCP server serves the same plan as `fleet_seat_handoffs` — the
 `phm bots handoffs` dry-run filters (`seat`, `state`, `pending`,
 `job`, `contains`) as its only optional arguments, server-owned roots,
-`apply` always false — so MCP-connected
-agents read the same handoff posture the CLI prints, narrowed the same
-way. The roster itself —
+`apply` always false — and the native `phm mcp` gateway serves the
+identical read as `ashlr_agent_bus_seat_handoffs`, both running the one
+shared adapter in `src/core/agents/bus-seat-handoffs-mcp.ts` which the
+`src/mcp/fleet-seat-handoffs.ts` shim re-exports for the fleet surface —
+so MCP-connected agents on either surface read the same handoff posture
+the CLI prints, narrowed the same way, and a native-MCP agent never
+reaches for the isolated fleet server or shells out to `phm`. The roster itself —
 per-seat quota evidence, projected lifecycle state, `acceptsNewWork` and
 open claims/jobs — reads as `fleet_bot_seats` on the isolated fleet
 server and as `ashlr_agent_bus_bot_seats` on the native `phm mcp`
