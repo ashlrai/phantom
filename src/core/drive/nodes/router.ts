@@ -75,12 +75,16 @@ export function jobBlockers(node: NodeRecord, job: QueueJobV1): string[] {
  * twice, and fenced work stays out the same way pull's fenced breakdown keeps
  * it out. `beat` reports this count so a keep-alive pass can say work is
  * waiting without a separate plan; it is eligibility, not a slot reservation —
- * routing and free capacity still decide which job a pull actually takes. */
-export function openJobsForNode(state: NodesState, node: NodeRecord): number {
+ * routing and free capacity still decide which job a pull actually takes.
+ * `owners`, when given, further restricts the count to jobs owned by those
+ * scopes — the status view passes its caller's scope so a scoped read never
+ * counts another owner scope's queue depth. */
+export function openJobsForNode(state: NodesState, node: NodeRecord, owners?: ReadonlySet<string>): number {
   const now = state.observedAt;
   let open = 0;
   for (const job of state.jobs) {
     if (job.owner === undefined || node.owners?.includes(job.owner) !== true) continue;
+    if (owners !== undefined && !owners.has(job.owner)) continue;
     if (!routable(job, now)) continue;
     if (jobBlockers(node, job).length === 0) open++;
   }
