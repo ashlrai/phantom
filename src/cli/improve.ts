@@ -10,6 +10,7 @@
  *   promote  <id> --repo <dir> [--queue-merge] [--json]      evaluate the promotion gate; --queue-merge queues auto-merge when admitted
  *   lessons  [--json]                                        lessons trial: cloud runs with lessons vs the holdout without them
  *   nightly  [--json] [--limit <1-200>]                      read-only report of the nightly self-improvement state
+ *   experiment <verb> [args] [--json]                        runtime-policy experiment journal (improve.experiment.v1)
  */
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -28,7 +29,8 @@ const USAGE = `Usage:
   phm improve observe --repo <dir>
   phm improve promote <id> --repo <dir> [--queue-merge] [--json]
   phm improve lessons [--json]
-  phm improve nightly [--json] [--limit <1-200>]`;
+  phm improve nightly [--json] [--limit <1-200>]
+  phm improve experiment <status|plan|register|advance|activate> [args] [--json]`;
 
 export async function cmdImprove(argv: string[]): Promise<number> {
   const args = [...argv];
@@ -44,6 +46,7 @@ export async function cmdImprove(argv: string[]): Promise<number> {
     case 'promote': return promote(args[1], val('--repo'), !args.includes('--queue-merge'), args.includes('--json'));
     case 'lessons': return lessons(args.includes('--json'));
     case 'nightly': return nightly(args.slice(1));
+    case 'experiment': return experiment(args.slice(1));
     default: console.error(USAGE); return 2;
   }
 }
@@ -391,4 +394,192 @@ function nightlyLines(report: NightlyReport): string[] {
     if (c.priors > report.priors.length) lines.push(`  … ${c.priors - report.priors.length} more (raise --limit or --json)`);
   }
   return lines;
+}
+
+// ---------------------------------------------------------------------------
+// phm improve experiment — the improve.experiment.v1 operator surface.
+// Thin dispatch over src/core/improve/experiments.ts: status/plan are
+// read-only; register journals a proposed record; advance previews a
+// guarded transition by default and writes only with --apply (Stop/Pause
+// freezes exposure-increasing transitions); activate publishes the
+// active-policy pointer for an expanded experiment.
+// ---------------------------------------------------------------------------
+
+const EXPERIMENT_USAGE = `Usage:
+  phm improve experiment status [--json]
+  phm improve experiment plan <record.json> [--json]
+  phm improve experiment register <record.json> [--json]
+  phm improve experiment advance <id> --event <event.json> [--apply] [--json]
+  phm improve experiment activate <id> --actor <who> [--json]`;
+
+function experimentUsageError(message?: string): number {
+  if (message) console.error(message);
+  console.error(EXPERIMENT_USAGE);
+  return 2;
+}
+
+/** --json failures print one JSON object on stdout; human failures use the `! ` stderr convention. */
+function experimentFail(json: boolean, error: string, code: number): number {
+  if (json) console.log(JSON.stringify({ ok: false, error }, null, 2));
+  else console.error(`! ${error}`);
+  return code;
+}
+
+/** Positional args with boolean flags and each value-flag's argument removed. */
+function experimentPositionals(args: string[], valueFlags: readonly string[]): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const token = args[i]!;
+    if (token === '--') break;
+    if (valueFlags.includes(token)) { i++; continue; }
+    if (token.startsWith('-')) continue;
+    out.push(token);
+  }
+  return out;
+}
+
+function experimentFlagValue(args: string[], name: string): string | undefined {
+  const i = args.indexOf(name);
+  return i >= 0 ? args[i + 1] : undefined;
+}
+
+function readExperimentJson(file: string): { ok: true; raw: unknown } | { ok: false; error: string } {
+  try {
+    return { ok: true, raw: JSON.parse(readFileSync(file, 'utf8')) as unknown };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+/** Stop/Pause as the experiment guards see it: KILL or soft-pause freezes exposure-increasing transitions. */
+async function experimentStopGuards(): Promise<{ stopped: boolean }> {
+  const [{ killSwitchOn }, { isPaused }] = await Promise.all([
+    import('../core/sandbox/policy.js'),
+    import('../core/comms/pause.js'),
+  ]);
+  return { stopped: killSwitchOn() || isPaused() };
+}
+
+async function experiment(args: string[]): Promise<number> {
+  const [verb, ...rest] = args;
+  switch (verb) {
+    case 'status': return experimentStatusCmd(rest);
+    case 'plan': return experimentPlanCmd(rest);
+    case 'register': return experimentRegisterCmd(rest);
+    case 'advance': return experimentAdvanceCmd(rest);
+    case 'activate': return experimentActivateCmd(rest);
+    default: return experimentUsageError(verb ? `unknown experiment verb: ${verb}` : undefined);
+  }
+}
+
+async function experimentStatusCmd(args: string[]): Promise<number> {
+  const json = args.includes('--json');
+  const bad = rejectUnknownOptions(args, { flags: ['--json'] });
+  if (bad) return experimentUsageError(bad.message);
+  const { readExperimentStatus } = await import('../core/improve/experiments.js');
+  const report = readExperimentStatus();
+  if (json) { console.log(JSON.stringify(report, null, 2)); }
+  else {
+    const j = report.journal;
+    console.log(`journal ${j.state} rows=${j.rows} ${j.path}${j.head ? ` head=${j.head.slice(0, 12)}` : ''}`);
+    const p = report.pointer;
+    console.log(`pointer file=${p.file} verified=${p.verified}${p.experimentId ? ` experiment=${p.experimentId} by=${p.activatedBy}` : ''} ${p.path}`);
+    if (!report.experiments.length) console.log('no experiments');
+    for (const e of report.experiments) {
+      console.log(`  ${e.id} ${e.state} ${e.kind} permille=${e.candidatePermille} eval=${e.evalBound ? 'bound' : 'unbound'} digest=${e.digest.slice(0, 12)} rows=${e.journalRows}`);
+    }
+  }
+  return ['missing', 'read'].includes(report.journal.state) ? 0 : 1;
+}
+
+async function experimentPlanCmd(args: string[]): Promise<number> {
+  const json = args.includes('--json');
+  const bad = rejectUnknownOptions(args, { flags: ['--json'] });
+  if (bad) return experimentUsageError(bad.message);
+  const positional = experimentPositionals(args, []);
+  if (positional.length !== 1) return experimentUsageError('Usage: phm improve experiment plan <record.json> [--json]');
+  const input = readExperimentJson(positional[0]!);
+  if (!input.ok) return experimentFail(json, input.error, 1);
+  const { planExperimentRegistration, experimentJournalPath } = await import('../core/improve/experiments.js');
+  const plan = planExperimentRegistration(experimentJournalPath(), input.raw);
+  if (!plan.ok) return experimentFail(json, plan.reason, 1);
+  if (json) { console.log(JSON.stringify(plan, null, 2)); return 0; }
+  console.log(`ok ${plan.record.id} validates as '${plan.record.state}' (${plan.record.kind}, metric ${plan.record.metric.name})`);
+  console.log(`  digest=${plan.digest.slice(0, 12)} journal=${plan.journalState}${plan.alreadyRegistered ? ' already-registered=experiment-exists' : ''}`);
+  return 0;
+}
+
+async function experimentRegisterCmd(args: string[]): Promise<number> {
+  const json = args.includes('--json');
+  const bad = rejectUnknownOptions(args, { flags: ['--json'] });
+  if (bad) return experimentUsageError(bad.message);
+  const positional = experimentPositionals(args, []);
+  if (positional.length !== 1) return experimentUsageError('Usage: phm improve experiment register <record.json> [--json]');
+  const input = readExperimentJson(positional[0]!);
+  if (!input.ok) return experimentFail(json, input.error, 1);
+  const { registerExperiment, experimentJournalPath, experimentRecordDigest } = await import('../core/improve/experiments.js');
+  const res = registerExperiment(experimentJournalPath(), input.raw);
+  if (!res.ok) return experimentFail(json, res.reason, 1);
+  const digest = experimentRecordDigest(res.record);
+  if (json) console.log(JSON.stringify({ ok: true, id: res.record.id, state: res.record.state, digest }, null, 2));
+  else console.log(`ok registered ${res.record.id} (${res.record.state}) digest=${digest.slice(0, 12)}`);
+  return 0;
+}
+
+async function experimentAdvanceCmd(args: string[]): Promise<number> {
+  const json = args.includes('--json');
+  const apply = args.includes('--apply');
+  const bad = rejectUnknownOptions(args, { flags: ['--apply', '--json'], values: ['--event'] });
+  if (bad) return experimentUsageError(bad.message);
+  const positional = experimentPositionals(args, ['--event']);
+  const eventFile = experimentFlagValue(args, '--event');
+  if (positional.length !== 1 || !eventFile) {
+    return experimentUsageError('Usage: phm improve experiment advance <id> --event <event.json> [--apply] [--json]');
+  }
+  const id = positional[0]!;
+  const input = readExperimentJson(eventFile);
+  if (!input.ok) return experimentFail(json, input.error, 1);
+  const { advanceExperimentEvent, planExperimentAdvance, experimentJournalPath, experimentRecordDigest } =
+    await import('../core/improve/experiments.js');
+  const guards = await experimentStopGuards();
+  const journalPath = experimentJournalPath();
+  if (!apply) {
+    const plan = planExperimentAdvance(journalPath, id, input.raw, guards);
+    if (!plan.ok) return experimentFail(json, plan.reason, 1);
+    if (json) {
+      console.log(JSON.stringify({ ok: true, applied: false, from: plan.from, to: plan.to, record: plan.record }, null, 2));
+      return 0;
+    }
+    console.log(`-> ${plan.from} => ${plan.to} for ${id} (dry run; pass --apply to journal)`);
+    return 0;
+  }
+  const res = advanceExperimentEvent(journalPath, id, input.raw, { guards });
+  if (!res.ok) return experimentFail(json, res.reason, 1);
+  if (json) {
+    console.log(JSON.stringify({
+      ok: true, applied: true, id, state: res.record.state,
+      replayed: res.replayed === true, digest: experimentRecordDigest(res.record),
+    }, null, 2));
+  } else {
+    console.log(`ok ${id} -> ${res.record.state}${res.replayed ? ' (replayed)' : ''}`);
+  }
+  return 0;
+}
+
+async function experimentActivateCmd(args: string[]): Promise<number> {
+  const json = args.includes('--json');
+  const bad = rejectUnknownOptions(args, { flags: ['--json'], values: ['--actor'] });
+  if (bad) return experimentUsageError(bad.message);
+  const positional = experimentPositionals(args, ['--actor']);
+  const actor = experimentFlagValue(args, '--actor');
+  if (positional.length !== 1 || !actor) {
+    return experimentUsageError('Usage: phm improve experiment activate <id> --actor <who> [--json]');
+  }
+  const id = positional[0]!;
+  const { writeActivePolicy, experimentJournalPath, activePolicyPath } = await import('../core/improve/experiments.js');
+  const res = writeActivePolicy(activePolicyPath(), experimentJournalPath(), id, actor);
+  if (!res.ok || !res.pointer) return experimentFail(json, res.reason ?? 'activation refused', 1);
+  if (json) console.log(JSON.stringify({ ok: true, pointer: res.pointer }, null, 2));
+  else console.log(`ok activated ${id} policy=${res.pointer.policyDigest.slice(0, 12)} by ${res.pointer.activatedBy}`);
+  return 0;
 }

@@ -498,7 +498,7 @@ function policyPrompt(detail: string): string {
     '',
     EVIDENCE,
     '',
-    `Find out which side is wrong: read the pointer's experimentId and compare it against the journal's latest record for that id (phm improve experiment status once the operator surface lands, or readExperimentJournal directly). If the experiment was contained or closed after activation, the pointer is stale — it should be removed or rewritten through writeActivePolicy's guarded path, never hand-edited. If the journal record's digest moved, the pointer pinned a superseded record. Run the affected suite. ${NO_CHANGE}`,
+    `Find out which side is wrong: read the pointer's experimentId and compare it against the journal's latest record for that id (phm improve experiment status, or readExperimentJournal directly). If the experiment was contained or closed after activation, the pointer is stale — it should be removed or rewritten through writeActivePolicy's guarded path, never hand-edited. If the journal record's digest moved, the pointer pinned a superseded record. Run the affected suite. ${NO_CHANGE}`,
   ].join('\n');
 }
 
