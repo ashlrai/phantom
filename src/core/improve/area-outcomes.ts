@@ -57,7 +57,7 @@ export interface AreaOutcomeCell {
 export interface AreaOutcomeTask {
   /** Backlog item this task worked; absent/null = not self-improvement work. */
   backlogItemId?: string | null;
-  /** Task creation time; orders retries of the same item (newest resolved wins). */
+  /** Task creation time; orders retries of the same item (newest resolved wins). An unparseable value leaves the task unordered — it contributes no verdict. */
   createdAt?: string;
   repo?: string;
   state?: CloudTaskState | 'blocked';
@@ -136,6 +136,11 @@ export function backlogAreaOutcomes(
       const ev = evidence.get(prKey(task.repo, prNumber));
       if (!ev || (ev.mergeSha === null && ev.revertSha === null && ev.relandSha === null)) continue;
       const at = Date.parse(task.createdAt ?? '');
+      // "Newest resolved wins" needs an orderable timestamp: NaN compares
+      // false against every later task, so an undated task reaching `best`
+      // first would shadow all dated evidence for the item. Same
+      // fail-closed rule claimOf applies to unparseable updatedAt.
+      if (!Number.isFinite(at)) continue;
       if (best !== null && !(at > best.at)) continue;
       best = { at, reverted: ev.revertSha !== null };
     }

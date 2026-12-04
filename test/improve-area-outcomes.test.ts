@@ -90,6 +90,36 @@ describe('backlogAreaOutcomes', () => {
     expect(revertedAgain.get('fleet-fixes')).toEqual({ held: 0, reverted: 1 });
   });
 
+  it('an undated task cannot shadow dated evidence for the same item', () => {
+    const items = [item('b1', 'fleet-fixes')];
+    // The undated attempt sorts first in input order; before the guard its
+    // NaN timestamp became `best` and every dated task compared false
+    // against it, so the stale standing revert won over the newer held merge.
+    const undated = cloudTask({ id: 'ct_undated', createdAt: 'not-a-date' });
+    const dated = cloudTask({
+      id: 'ct_dated', createdAt: '2026-11-22T00:00:00Z',
+      pr: { number: 6, url: 'u', state: 'merged', draft: false, title: 't' },
+      outcome: { mergeSha: M1 },
+    });
+    const cells = backlogAreaOutcomes(
+      [undated, dated],
+      items,
+      { reverts: () => revertRead([revertRecord()]), fleetState: missingFleet },
+    );
+    expect(cells.get('fleet-fixes')).toEqual({ held: 1, reverted: 0 });
+  });
+
+  it('an item whose only resolved evidence is undated contributes no verdict', () => {
+    const narrow: AreaOutcomeTask = {
+      backlogItemId: 'b1',
+      repo: REPO, state: 'merged',
+      pr: { number: 5, url: 'u', state: 'merged', draft: false, title: 't' },
+      outcome: { mergeSha: M1 },
+    };
+    const cells = backlogAreaOutcomes([narrow], [item('b1', 'fleet-fixes')], { reverts: noReverts, fleetState: missingFleet });
+    expect(cells.size).toBe(0);
+  });
+
   it('an in-flight retry does not erase the resolved verdict before it', () => {
     const cells = backlogAreaOutcomes(
       [
