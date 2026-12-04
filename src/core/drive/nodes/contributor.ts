@@ -1091,7 +1091,17 @@ export function contributorNextStep(v: ContributorReadiness): string | null {
   // speaks.
   if (v.pushAuth === 'missing') return 'Configure git push authentication for the fork remote — `gh auth setup-git` after `gh auth login` for an https remote, or an ssh-agent/deploy key for an ssh remote — `git push fork` cannot authenticate without it (docs/CONTRIBUTE-WITH-AN-AGENT.md).';
   if (v.disk?.verdict === 'low') return 'Free disk space — the home filesystem is below the 20 GB floor the node pool holds jobs under, so `npm ci`, clones and test runs risk ENOSPC.';
-  if (v.phm?.drift === 'behind') return 'Update @ashlr/phantom — the running build is behind the checkout\'s declared version, so commands the docs name may not exist in this install.';
+  // drift 'behind' means a checkout version resolved to compare against, so
+  // the clone the command ran inside is present — and its own build is the
+  // one version that cannot be behind: `npm run dev`/`npx tsx` run it
+  // directly. `npm install -g` reaches only the latest published release,
+  // which a master checkout stays ahead of between releases, so naming a
+  // reinstall alone prescribes a fix that cannot satisfy the verdict until
+  // the next release ships. The generic clause stays for a readiness whose
+  // checkout leg never resolved.
+  if (v.phm?.drift === 'behind') return v.checkout?.present === true
+    ? 'Run phm from the checkout\'s own build — `npm run dev -- <command>` (or `npx tsx src/cli/index.ts <command>`) inside the clone — the running install is behind the checkout\'s declared version; `npm install -g @ashlr/phantom` catches up only when a release reaches that version.'
+    : 'Update @ashlr/phantom — the running build is behind the checkout\'s declared version, so commands the docs name may not exist in this install.';
   // The published-release fallback fires only when no checkout target could
   // be compared — the same stale-install defect drift names, measured
   // against the latest release instead of a checkout's package.json — so
