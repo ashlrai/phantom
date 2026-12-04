@@ -105,7 +105,7 @@ describe('fleet supply work', () => {
       writeFileSync(join(root, 'queue', 'router-queue.md'), '');
       const roadmap = vi.fn(async () => [{ title: 'Foreign work', source: 'ROADMAP.md:1' }]);
       const todos = vi.fn(async () => [{ title: 'Foreign todo', source: 'src/x.ts:1' }]);
-      const { report } = await runSupply({ ...supplyDeps(root), checkoutRoot: async () => null, readRoadmap: roadmap, readTodos: todos });
+      const { report } = await runSupply({ ...supplyDeps(root), checkoutRoot: async () => null, checkoutElsewhere: async () => null, readRoadmap: roadmap, readTodos: todos });
       // The issue scan is checkout-independent and still reports; the local
       // sources stay unknown — each naming the run-inside-the-clone remedy —
       // and their readers never run on a foreign tree.
@@ -1159,6 +1159,7 @@ describe('fleet supply work', () => {
       const code = await cmdFleetSupplyWork(args, deps);
       return { code, report: JSON.parse(out[0]!) as {
         schema: string; repo: string; repoUrl: string; guide: string; guideUrl: string;
+        checkoutElsewhere?: string;
         requested: number; emitted: number; available: number; gap: number;
         sources: Record<string, { status: string; count: number | null; fix?: string; total?: number }>;
         items: { kind: string; ref: string; title: string; url?: string; guidance?: string; labels?: string[]; createdAt?: string; updatedAt?: string; commentCount?: number; assigned?: boolean; triageHold?: string[]; authorAssociation?: string; reactionCount?: number }[];
@@ -1824,6 +1825,7 @@ describe('fleet supply work', () => {
           runsDir: root,
           readIssues: contributorDeps(root).readIssues,
           checkoutRoot: async () => null,
+          checkoutElsewhere: async () => null,
           readPrRefs: async () => ({ scanned: 0, refs: new Map<number, readonly number[]>() }),
           readMergedRefs: async () => ({ refs: [], truncated: false }),
         });
@@ -1838,6 +1840,78 @@ describe('fleet supply work', () => {
         expect(report.sources.issues).not.toHaveProperty('fix');
         expect(report.items.every(i => i.kind === 'issue')).toBe(true);
       } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
+    it('names the conventional-location clone the elsewhere probe finds in the unknown-source fix', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      const found = mkdtempSync(join(tmpdir(), 'supply-elsewhere-'));
+      try {
+        const { code, report } = await runContributor(['--contributor', '--json'], {
+          runsDir: root,
+          readIssues: contributorDeps(root).readIssues,
+          checkoutRoot: async () => null,
+          checkoutElsewhere: async () => found,
+          readPrRefs: async () => ({ scanned: 0, refs: new Map<number, readonly number[]>() }),
+          readMergedRefs: async () => ({ refs: [], truncated: false }),
+        });
+        expect(code).toBe(0);
+        // The find is a fix-text hint, never a substitute read: the
+        // checkout-local sources stay unknown — only a checkout containing
+        // the working directory may feed them — but each fix now names the
+        // clone that exists instead of sending the reader hunting for one.
+        expect(report.checkoutElsewhere).toBe(found);
+        expect(report.sources.roadmap).toMatchObject({ status: 'unknown', count: null });
+        expect(report.sources.todos).toMatchObject({ status: 'unknown', count: null });
+        expect(report.sources.roadmap.fix).toContain(found);
+        expect(report.sources.roadmap.fix).toContain('run the command from inside it');
+        expect(report.sources.todos.fix).toContain(found);
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+        rmSync(found, { recursive: true, force: true });
+      }
+    });
+
+    it('degrades a failed elsewhere probe to the generic fix and reports no path', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      try {
+        const { code, report } = await runContributor(['--contributor', '--json'], {
+          runsDir: root,
+          readIssues: contributorDeps(root).readIssues,
+          checkoutRoot: async () => null,
+          checkoutElsewhere: async () => { throw new Error('probe failed'); },
+          readPrRefs: async () => ({ scanned: 0, refs: new Map<number, readonly number[]>() }),
+          readMergedRefs: async () => ({ refs: [], truncated: false }),
+        });
+        expect(code).toBe(0);
+        // A probe that cannot complete keeps the pre-probe wording exactly —
+        // unknown stays unknown and no path is claimed.
+        expect(report.checkoutElsewhere).toBeUndefined();
+        expect(report.sources.roadmap.fix).toContain('run the command from the clone');
+        expect(report.sources.roadmap.fix).not.toContain('a clone exists at');
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
+    it('never runs the elsewhere probe when the working directory sits inside a checkout', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      const checkout = mkdtempSync(join(tmpdir(), 'supply-co-'));
+      try {
+        const elsewhere = vi.fn(async () => '/nowhere');
+        const { code, report } = await runContributor(['--contributor', '--json'], {
+          ...contributorDeps(root),
+          checkoutRoot: async () => checkout,
+          checkoutElsewhere: elsewhere,
+        });
+        expect(code).toBe(0);
+        // checkoutElsewhere rides the report only on the absent ancestor
+        // verdict; inside a checkout the local sources read and no hint
+        // exists to report.
+        expect(elsewhere).not.toHaveBeenCalled();
+        expect(report.checkoutElsewhere).toBeUndefined();
+        expect(report.sources.roadmap.status).toBe('ok');
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+        rmSync(checkout, { recursive: true, force: true });
+      }
     });
 
     it('names the file remedy, not the location one, when a checkout-local read fails inside the checkout', async () => {
@@ -1869,6 +1943,7 @@ describe('fleet supply work', () => {
           ...contributorDeps(root),
           readPrRefs: async () => { throw new Error('github unavailable'); },
           checkoutRoot: async () => null,
+          checkoutElsewhere: async () => null,
         })).toBe(0);
         const text = out.join('\n');
         // The remediation block follows the bare source statuses: a human
@@ -2038,6 +2113,7 @@ describe('fleet supply work', () => {
           // Outside a checkout the local sources stay unknown — the note
           // still prints: it claims only what the verified issues scan proved.
           checkoutRoot: async () => null,
+          checkoutElsewhere: async () => null,
         });
         expect(code).toBe(0);
         const text = out.join('\n');
@@ -2061,6 +2137,7 @@ describe('fleet supply work', () => {
           readPrRefs: async () => ({ scanned: 0, refs: new Map<number, readonly number[]>() }),
           readMergedRefs: async () => ({ refs: [], truncated: false }),
           checkoutRoot: async () => null,
+          checkoutElsewhere: async () => null,
           ghPresence: () => 'ok',
         });
         expect(code).toBe(0);
@@ -2091,6 +2168,7 @@ describe('fleet supply work', () => {
           readPrRefs: async () => ({ scanned: 0, refs: new Map<number, readonly number[]>() }),
           readMergedRefs: async () => ({ refs: [], truncated: false }),
           checkoutRoot: async () => null,
+          checkoutElsewhere: async () => null,
         });
         expect(code).toBe(0);
         const text = out.join('\n');
@@ -2225,6 +2303,7 @@ describe('fleet supply work', () => {
           readPrRefs: async () => ({ scanned: 0, refs: new Map<number, readonly number[]>() }),
           readMergedRefs: async () => ({ refs: [], truncated: false }),
           checkoutRoot: async () => null,
+          checkoutElsewhere: async () => null,
         });
         expect(code).toBe(0);
         const text = out.join('\n');
@@ -2255,6 +2334,7 @@ describe('fleet supply work', () => {
           readPrRefs: async () => ({ scanned: 0, refs: new Map<number, readonly number[]>() }),
           readMergedRefs: async () => ({ refs: [], truncated: false }),
           checkoutRoot: async () => null,
+          checkoutElsewhere: async () => null,
         });
         expect(code).toBe(0);
         const text = out.join('\n');

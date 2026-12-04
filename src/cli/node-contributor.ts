@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { statfsSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import { CONTRIBUTOR_MIN_FREE_DISK_BYTES, CONTRIBUTOR_PLAN_COMMAND, CONTRIBUTOR_REPO_URL, CONTRIBUTOR_SPEC, CONTRIBUTOR_VERBS, CONTRIBUTOR_WORK_COMMAND, contributorCheckout, contributorDisk, contributorForkRemote, contributorForkRepo, contributorLocalNodes, contributorNextStep, contributorPhm, contributorPlan, contributorProviderSignIn, contributorRuntime, contributorVerbAnswer, type ContributorCheckout, type ContributorDepsVerdict, type ContributorDisk, type ContributorForkRemoteVerdict, type ContributorForkVerdict, type ContributorGitIdentityVerdict, type ContributorGitRepoVerdict, type ContributorGitVerdict, type ContributorLocalNode, type ContributorNpmRegistryVerdict, type ContributorNpmVerdict, type ContributorPhm, type ContributorProviderVerdict, type ContributorReadiness, type ContributorRuntime, type ContributorVerb } from '../core/drive/nodes/contributor.js';
 import { NODE_RUNTIME_MIN } from '../core/util/node-runtime.js';
 import { localPhmVersion } from '../core/drive/nodes/phm-version.js';
@@ -326,76 +326,6 @@ export async function checkoutDepsState(root: string): Promise<ContributorDepsVe
   return 'unknown';
 }
 
-/** status's elsewhere-checkout candidate list: the directories a first-run
- *  `git clone https://github.com/ashlrai/phantom.git` plausibly lands in —
- *  a `phantom` child of the home folder's usual project parents, an
- *  `ashlrai/phantom` org-nested child (the layout a clone under an org
- *  account produces), and a `phantom` sibling of the directory status ran
- *  from. Best-effort coverage of the conventional spots, not a filesystem
- *  census: a clone outside these parents simply reports no hint — the same
- *  absent-checkout answer status gave before the probe existed — and every
- *  candidate is one bounded package.json read, never a recursive walk.
- *  Exported for the suite's temp-dir checks. */
-export function checkoutElsewhereCandidates(home: string, cwd: string): string[] {
-  const parents = [
-    home,
-    join(home, 'Desktop'), join(home, 'Documents'), join(home, 'Downloads'),
-    join(home, 'Projects'), join(home, 'projects'),
-    join(home, 'code'), join(home, 'Code'), join(home, 'dev'), join(home, 'Dev'),
-    join(home, 'src'), join(home, 'repos'), join(home, 'work'), join(home, 'git'),
-    join(home, 'source'), join(home, 'GitHub'), join(home, 'gh'),
-    dirname(cwd),
-  ];
-  const dirs = new Set<string>();
-  for (const parent of parents) {
-    dirs.add(join(parent, 'phantom'));
-    dirs.add(join(parent, 'ashlrai', 'phantom'));
-  }
-  return [...dirs];
-}
-
-/** status's elsewhere-checkout probe: the ancestor walk
- *  (phantomCheckoutRoot) proves whether the working directory sits inside a
- *  phantom clone, but the common first-run split is a clone that exists —
- *  just not at or above the directory status ran from. An agent session
- *  rooted at ~, or a shell left in another project, reads absent there and
- *  the fix prescribes `git clone` — a second copy of a tree the machine
- *  already has — when the real fix is `cd` into the existing one. On an
- *  absent verdict this bounded candidate read applies the same identity
- *  test the walk uses — a package.json naming @ashlr/phantom — over
- *  checkoutElsewhereCandidates and reports the first match sorted by its
- *  canonical (realpath'd) path, so case-variant spellings of one clone on
- *  a case-insensitive filesystem collapse to a single find. Every
- *  candidate failure (missing dir, unreadable or unparseable
- *  package.json, a foreign package name) is a non-match, never a verdict;
- *  no match returns null and the field stays absent, so the clone fix
- *  stands exactly as before. Status-only: it rides inside readCheckout,
- *  which join and leave never run. */
-export async function probeCheckoutElsewhere(home: string, cwd: string = process.cwd()): Promise<string | null> {
-  const { PHANTOM_PACKAGE_NAME } = await import('../core/fleet/supply.js');
-  const { realpath } = await import('node:fs/promises');
-  const seen = new Set<string>();
-  const found: string[] = [];
-  for (const dir of checkoutElsewhereCandidates(home, cwd)) {
-    try {
-      const pkg: unknown = JSON.parse(await readFile(join(dir, 'package.json'), 'utf8'));
-      if (pkg === null || typeof pkg !== 'object' || Array.isArray(pkg) ||
-          (pkg as Record<string, unknown>)['name'] !== PHANTOM_PACKAGE_NAME) continue;
-      // Case-variant parents ('code'/'Code') resolve the same directory on
-      // a case-insensitive filesystem — dedupe by realpath so one clone
-      // reports once, under its canonical spelling; a realpath failure
-      // keeps the candidate spelling rather than dropping the find.
-      let real = dir;
-      try { real = await realpath(dir); } catch { /* keep the candidate spelling */ }
-      if (seen.has(real)) continue;
-      seen.add(real);
-      found.push(real);
-    } catch { /* not a readable phantom checkout at this candidate — keep looking */ }
-  }
-  found.sort();
-  return found[0] ?? null;
-}
-
 /** status's phantom-checkout read: the same `phantomCheckoutRoot` ancestor
  *  walk `phm fleet supply --contributor` runs over the working directory for
  *  its checkout-local sources (ROADMAP.md, TODO comments), so the verdict
@@ -415,7 +345,7 @@ export async function probeCheckoutElsewhere(home: string, cwd: string = process
  *  location verdict alone. Status-only: join and leave never run it. */
 async function readCheckout(): Promise<ContributorCheckout | null> {
   try {
-    const { phantomCheckoutRoot } = await import('../core/fleet/supply.js');
+    const { phantomCheckoutRoot, probeCheckoutElsewhere } = await import('../core/fleet/supply.js');
     const root = await phantomCheckoutRoot(process.cwd());
     if (root === null) {
       // The elsewhere read is a hint layered on the absent verdict, never

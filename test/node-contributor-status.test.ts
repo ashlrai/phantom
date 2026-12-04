@@ -42,7 +42,8 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cmdNodeContributor, checkoutDepsState, checkoutElsewhereCandidates, checkoutPackageVersion, probeCheckoutElsewhere, probeForkRemote, probeGhFork, probeGitRepo, probeNpm, probeNpmRegistry, type ContributorDeps } from '../src/cli/node-contributor.js';
+import { cmdNodeContributor, checkoutDepsState, checkoutPackageVersion, probeForkRemote, probeGhFork, probeGitRepo, probeNpm, probeNpmRegistry, type ContributorDeps } from '../src/cli/node-contributor.js';
+import { checkoutElsewhereCandidates, probeCheckoutElsewhere } from '../src/core/fleet/supply.js';
 import { contributorCheckout, contributorForkRemote } from '../src/core/drive/nodes/contributor.js';
 import { DriveNodes, LocalNodesStore } from '../src/core/drive/nodes/index.js';
 import { canonicalPath, privateDirectory } from '../src/core/universe/artifacts.js';

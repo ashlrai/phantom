@@ -1738,7 +1738,9 @@ other name stays a `pool=` tag. The JSON
 reports the requested count, emitted lines, gap, each source's status and
 the in-flight skips described below. An
 unavailable source is `unknown` and carries a `fix` naming what would let it
-read — the same remediation `--contributor` prints — though an absent root
+read — the same remediation `--contributor` prints, `checkoutElsewhere`
+field included when the elsewhere probe finds a conventional-location
+clone — though an absent root
 `ROADMAP.md` is not
 unavailable: it is a positive read of zero unchecked items (`ok`, count 0),
 the same missing-file split an absent `router-queue.md` gets below; if the
@@ -1887,9 +1889,16 @@ carries `fix`, naming what would let that scan read — the GitHub scans
 (`issues`, `prs`, `timelines`) need the anonymous REST read or `gh api`
 under `gh auth login`, while the checkout-local scans (`roadmap`, `todos`)
 name the file and split on where the run happened: outside a phantom
-checkout they never ran, so the fix is to run inside the clone; inside one
-a failed read is a file problem. Text mode prints the same fixes under
-the source list, so a bare `unknown` never reads as an empty source.
+checkout they never ran, so the fix is to run inside the clone — or, when
+the conventional-location probe finds a phantom clone the machine already
+has (the same bounded candidate read `phm node contributor status` applies
+for its `foundElsewhere` hint), the fix names that path and the report
+carries it as `checkoutElsewhere`, present only on that absent-checkout
+verdict; inside a checkout a failed read is a file problem. The find is a
+hint layered on the unknown verdict, never a substitute read — the sources
+stay `unknown` either way, and a probe that cannot complete degrades to
+the generic fix with no path claimed. Text mode prints the same fixes
+under the source list, so a bare `unknown` never reads as an empty source.
 A `sources` entry that reports `ok` can still carry `partial: true`: the
 two GitHub search scans (`issues`, `prs`) pass through the tracker's own
 `incomplete_results` flag — set when a query timed out or the search

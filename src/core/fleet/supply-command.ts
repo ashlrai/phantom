@@ -1,7 +1,8 @@
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { defaultRunsDir } from './landed-closes-read.js';
 import { readSource } from './runs-parked-queue.js';
-import { ISSUES_REPO, SUPPLY_REPO_URL, isGoodFirstIssueItem, planSupply, phantomCheckoutRoot, probeGhPresence, readIssueMergedRefs, readIssues, readOpenPrIssueRefs, readRoadmap, readTodos, supplyContributorItems, supplyIssueNumber, type IssueMergedRefs, type SupplyCandidate, type SupplyGhPresence, type SupplyIssueScanDeps, type SupplySource } from './supply.js';
+import { ISSUES_REPO, SUPPLY_REPO_URL, isGoodFirstIssueItem, phantomCheckoutRoot, planSupply, probeCheckoutElsewhere, probeGhPresence, readIssueMergedRefs, readIssues, readOpenPrIssueRefs, readRoadmap, readTodos, supplyContributorItems, supplyIssueNumber, type IssueMergedRefs, type SupplyCandidate, type SupplyGhPresence, type SupplyIssueScanDeps, type SupplySource } from './supply.js';
 
 const usage = 'Usage: phm fleet supply --lane <lane> --n <1-100> [--json]\n'
   + '       phm fleet supply --contributor [--n <1-100>] [--json]';
@@ -39,7 +40,7 @@ function defaultMergedRefsReader(): (issue: number) => Promise<IssueMergedRefs |
  *  inside one a failed read is a file problem, not a location problem.
  *  Sources outside both sets — the queue file in --lane mode — keep no fix:
  *  their unknown already names a local read the operator can inspect. */
-function applySourceFixes(sources: Record<string, SupplySource>, checkout: string | null, deps: SupplyWorkDeps): void {
+function applySourceFixes(sources: Record<string, SupplySource>, checkout: string | null, elsewhere: string | null, deps: SupplyWorkDeps): void {
   const githubUnknown = [...GITHUB_SOURCES].some(name => sources[name]?.status === 'unknown');
   let githubFix = GITHUB_SOURCE_FIX;
   if (githubUnknown) {
@@ -52,8 +53,15 @@ function applySourceFixes(sources: Record<string, SupplySource>, checkout: strin
     if (GITHUB_SOURCES.has(name)) { source.fix = githubFix; continue; }
     if (name === 'roadmap' || name === 'todos') {
       const what = name === 'roadmap' ? 'ROADMAP.md' : 'the src/ TODO comments';
+      // checkout===null means the ancestor walk found no phantom checkout at
+      // or above the working directory — but the elsewhere probe may still
+      // have found a conventional-location clone, and naming it beats a
+      // generic "run from the clone" that sends the reader hunting (or
+      // cloning a second copy) for a tree the machine already has.
       source.fix = checkout === null
-        ? `reads ${what} inside the phantom checkout — run the command from the clone`
+        ? elsewhere !== null
+          ? `reads ${what} inside the phantom checkout — a clone exists at ${elsewhere}; run the command from inside it`
+          : `reads ${what} inside the phantom checkout — run the command from the clone`
         : `could not read ${what} inside the phantom checkout — check it is readable`;
     }
   }
@@ -108,6 +116,8 @@ export interface SupplyWorkDeps {
   ghPresence?: () => SupplyGhPresence;
   /** Resolves the phantom checkout containing the working directory; null outside one. Default: phantomCheckoutRoot(process.cwd()). */
   checkoutRoot?: (startDir: string) => Promise<string | null>;
+  /** The conventional-location phantom-checkout probe, run only when checkoutRoot resolves none: the same bounded candidate read `phm node contributor status` applies for its foundElsewhere hint. Its find never changes a source verdict — the unknown-source fix only names the path — so a missing or failed probe degrades to the generic fix, never a guessed location. Default: probeCheckoutElsewhere over the real home and cwd. */
+  checkoutElsewhere?: (home: string, cwd: string) => Promise<string | null>;
 }
 
 /** The three supply scans every mode shares: open starter issues plus the
@@ -117,10 +127,21 @@ export interface SupplyWorkDeps {
  * can sit inside the checkout at any depth, or inside a foreign repository
  * entirely — work borrowed from another project's ROADMAP.md or src/ tree
  * would be mislabeled repo=phantom. */
-async function gatherSupplyCandidates(deps: SupplyWorkDeps): Promise<{ sources: Record<string, SupplySource>; candidates: SupplyCandidate[]; checkout: string | null }> {
+async function gatherSupplyCandidates(deps: SupplyWorkDeps): Promise<{ sources: Record<string, SupplySource>; candidates: SupplyCandidate[]; checkout: string | null; checkoutElsewhere: string | null }> {
   const sources: Record<string, SupplySource> = {};
   const candidates: SupplyCandidate[] = [];
   const checkout = await (deps.checkoutRoot ?? phantomCheckoutRoot)(process.cwd());
+  // The elsewhere probe runs only on the absent ancestor verdict — the same
+  // boundary status's foundElsewhere keeps — and its find is a fix-text hint,
+  // never a substitute read: checkout-local sources stay unknown outside a
+  // checkout either way. A probe failure degrades to no hint rather than
+  // sinking the scan.
+  let checkoutElsewhere: string | null = null;
+  if (checkout === null) {
+    try {
+      checkoutElsewhere = await (deps.checkoutElsewhere ?? probeCheckoutElsewhere)(homedir(), process.cwd());
+    } catch { checkoutElsewhere = null; }
+  }
   const outside = () => Promise.reject<SupplyCandidate[]>(new Error('cwd is outside a phantom checkout'));
   // The issues scan's completeness latch: GitHub flags a timed-out search
   // with incomplete_results, and the report must say the returned rows are
@@ -147,7 +168,7 @@ async function gatherSupplyCandidates(deps: SupplyWorkDeps): Promise<{ sources: 
       : { status: 'unknown', count: null };
     if (scan.status === 'fulfilled') candidates.push(...scan.value);
   }
-  return { sources, candidates, checkout };
+  return { sources, candidates, checkout, checkoutElsewhere };
 }
 
 export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = {}): Promise<number> {
@@ -203,7 +224,7 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
       gatherSupplyCandidates(deps),
       (deps.readPrRefs ?? readOpenPrIssueRefs)({ incomplete: prsIncomplete, total: prsTotal }).catch((): null => null),
     ]);
-    const { sources, candidates, checkout } = gathered;
+    const { sources, candidates, checkout, checkoutElsewhere } = gathered;
     sources.prs = prRefs === null
       ? { status: 'unknown', count: null }
       : { status: 'ok', count: prRefs.scanned,
@@ -260,7 +281,7 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
     sources.timelines = issueNumbers.length === 0 || timelinesRead > 0
       ? { status: 'ok', count: timelinesRead }
       : { status: 'unknown', count: null };
-    applySourceFixes(sources, checkout, deps);
+    applySourceFixes(sources, checkout, checkoutElsewhere, deps);
     const mergedRefs = issueNumbers.flatMap(issue => {
       const res = mergedByIssue.get(issue);
       return res === undefined || res.refs.length === 0 ? [] : [{
@@ -280,8 +301,16 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
     // which repository the pointers belong to. `guideUrl` is `guide`'s
     // fetchable URL on the default branch, the specUrl/url pairing the plan's
     // paths carry.
+    // `checkoutElsewhere` rides only when the working directory sits outside
+    // every phantom checkout but the conventional-location probe still found
+    // a clone: the checkout-local sources stayed unknown (they read only a
+    // checkout containing cwd), and this names the existing clone the
+    // unknown-source fix points at — the same foundElsewhere hint
+    // `phm node contributor status` reports, so a --json consumer need not
+    // parse fix prose to learn where to `cd`.
     const report = { schema: 'fleet.supply-contributor.v1', repo: ISSUES_REPO, repoUrl: SUPPLY_REPO_URL,
       guide: CONTRIBUTOR_GUIDE, guideUrl: `${SUPPLY_REPO_URL}/blob/master/${CONTRIBUTOR_GUIDE}`,
+      ...(checkoutElsewhere === null ? {} : { checkoutElsewhere }),
       requested: limit, emitted: items.length, available: ranked.length, gap: limit - items.length, sources, items, inFlight, mergedRefs, mergedRefsUnknown: mergedUnknownSorted };
     if (json) { console.log(JSON.stringify(report)); return 0; }
     const flightByIssue = new Map(inFlight.map(entry => [entry.issue, entry.prs]));
@@ -450,7 +479,7 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
   // reads "57 of 340 open" — the in-flight exclusion's coverage made
   // visible — rather than a bare scanned count.
   const prsTotal = { value: null as number | null };
-  const [{ sources, candidates, checkout }, prRefs, queueSource] = await Promise.all([
+  const [{ sources, candidates, checkout, checkoutElsewhere }, prRefs, queueSource] = await Promise.all([
     gatherSupplyCandidates(deps),
     (deps.readPrRefs ?? readOpenPrIssueRefs)({ incomplete: prsIncomplete, total: prsTotal }).catch((): null => null),
     readSource(queuePath, ROUTER_QUEUE_MAX_BYTES, false),
@@ -476,7 +505,7 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
     : queueSource.state === 'missing' ? ''
     : null;
   sources.queue = { status: queue === null ? 'unknown' : 'ok', count: null };
-  applySourceFixes(sources, checkout, deps);
+  applySourceFixes(sources, checkout, checkoutElsewhere, deps);
   // Claimed issue candidates leave before planSupply: READY lines are work
   // orders, so unlike the contributor items — which list claimed work with
   // its mark for a human to judge — the suggestion path drops them and
@@ -498,7 +527,12 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
   });
   const inFlightList = [...inFlight.entries()].sort((a, b) => a[0] - b[0]).map(([issue, prs]) => ({ issue, prs }));
   const lines = queue === null ? [] : planSupply(open, queue, lane, n);
-  const report = { schema: 'fleet.supply-work.v1', requested: n, emitted: lines.length, gap: n - lines.length, sources, lines, inFlight: inFlightList };
+  // `checkoutElsewhere` rides only when cwd sits outside every phantom
+  // checkout but the conventional-location probe found a clone — the same
+  // hint --contributor's report carries, naming where the unknown
+  // checkout-local sources could have been read from.
+  const report = { schema: 'fleet.supply-work.v1', requested: n, emitted: lines.length, gap: n - lines.length,
+    ...(checkoutElsewhere === null ? {} : { checkoutElsewhere }), sources, lines, inFlight: inFlightList };
   if (json) console.log(JSON.stringify(report));
   else {
     for (const line of lines) console.log(line);
