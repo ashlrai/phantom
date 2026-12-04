@@ -2235,6 +2235,27 @@ const TOOLS: NativeToolImpl[] = [
       return handleAgentBusConversationsTool(args);
     },
   },
+  {
+    name: 'ashlr_agent_bus_seat_handoffs',
+    description: 'Read the fleet-wide bot-seat handoff plan — the same readSeatHandoffsPlan projection `phm bots handoffs` and the isolated fleet server\'s fleet_seat_handoffs serve, where ashlr_agent_bus_work\'s seats section narrows the same planSeatHandoffs projection to one agent\'s seats and ashlr_comms_inbox\'s seats source keeps only eligible seats still carrying pending records as ranked inbox items — no other native read answers "which seats are draining or idle with work still to hand off, which seats would apply accept, and what held work would move" fleet-wide, so an MCP-connected agent on the native gateway had to shell out to `phm bots handoffs` or reach for the isolated fleet server. Every argument is optional and takes the same value rules the `phm bots handoffs` dry-run flags share, all conjunctive: `seat` keeps one roster entry by its config seat id — the seat-id grammar the roster schema enforces, the same exact match `--seat` applies; `state` keeps seats in one projected lifecycle state (active, draining or idle) — a selected entry still reports its honest eligible/handoffs, so an active seat apply would refuse still shows; `pending` keeps only seats still carrying pending handoff records (false is the same as absent); `job` keeps only records whose held work is that job — a node-job ref equal to the id, or a bus-claim key the work feed proves blocks it, the same overlap verdict `phm agents bus work mine --job` applies, the feed citation join running lazily inside the shared plan read so an unprovable citation stays out; `contains` keeps only records whose scrubbed ref/branch/pr text carries the needle as a case-insensitive substring. job and contains narrow each entry\'s records and drop seats left with none — filters never fabricate rows and apply stays false; with no arguments the whole roster plan answers exactly as before. Every roster seat reports its config seatId, bus participantId, projected lifecycle state and handoff eligibility under the same rule plan and apply enforce, plus its pending handoff records — the deterministic handoffIds `phm bots handoff --seat <id> --apply` dedupes on — for eligible seats only; ineligible seats report eligible false with no records. apply stays false: the read never releases work, writes journals or notices, takes no lock and persists no lifecycle transition — unlike `phm bots seats`, whose roster read does persist seat state. A throwing plan read reports status unavailable with reason seat-handoff-plan-unreadable, never an invented empty roster; seat ids and participant ids are routing labels, never authenticated identities, and the plan grants no claim, release, dispatch or execution authority; no caller root, path or cwd is accepted — every seat, fleet, runs and node root stays server-owned. Read-only: the tool is read-class so KILL never gates it, and it never claims, releases, applies, posts or sends.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        seat: { type: 'string', pattern: '^[a-z][a-z0-9-]{1,23}$', description: 'Keep only the roster seat with this config seat id — the seat-id grammar the roster schema enforces, the same exact match `phm bots handoffs --seat` applies.' },
+        state: { type: 'string', enum: ['active', 'draining', 'idle'], description: 'Keep only seats in this projected lifecycle state — the `--state` grammar; a selected entry still reports its honest eligible/handoffs.' },
+        pending: { type: 'boolean', description: 'Keep only seats still carrying pending handoff records — the `--pending` flag; false is the same as absent.' },
+        job: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Keep only records whose held work is this job — a node-job ref equal to the id or a bus-claim key the work feed proves blocks it, the `--job` rule.' },
+        contains: { type: 'string', minLength: 1, maxLength: 512, description: 'Case-insensitive substring over each pending record\'s scrubbed ref/branch/pr text — the `--contains` rule every bus read shares.' },
+      },
+      required: [],
+      additionalProperties: false,
+    },
+    safety: 'read',
+    handler: async args => {
+      const { handleAgentBusSeatHandoffsTool } = await import('./agents/bus-seat-handoffs-mcp.js');
+      return handleAgentBusSeatHandoffsTool(args);
+    },
+  },
 ];
 
 // ---------------------------------------------------------------------------

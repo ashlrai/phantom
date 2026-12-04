@@ -2016,7 +2016,15 @@ bots handoffs`, `phm comms inbox --source seats` and an unflagged `work
 mine`. The section rides the async digest read
 (`readBusWorkMineWithSeats`, what the CLI serves); the synchronous
 `readBusWorkMine` leaves `seats` absent rather than reporting a section
-it never read.
+it never read. The fleet-wide plan the section narrows — every roster
+seat's projected state, eligibility and pending handoff records under
+the `phm bots handoffs` dry-run filters — also reads on the native
+gateway as `ashlr_agent_bus_seat_handoffs`, the same shared
+`readSeatHandoffsPlan` adapter the isolated fleet server's
+`fleet_seat_handoffs` re-exports, so an MCP-connected agent answers
+"which seats still have work to hand off" without shelling out to
+`phm`; the read stays `apply:false`, takes no caller root or path and
+never releases, applies or sends.
 The `forum` section is the digest's window into fleet-forum pending
 work — the same `pendingForumPosts` cut and `readState` store read the
 unified inbox's `forum` source and `phm forum commitments` serve, so
