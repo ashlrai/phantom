@@ -608,7 +608,17 @@ and every `gh api`/`gh pr create` call share — `ok`, `unreachable` or
 DNS fix in text), `ghAuth` (the GitHub CLI
 verdict — `ok`,
 `missing`, `unknown` or `absent`, the join's sign-in states plus "no gh
-binary installed", each naming its fix in text), `ghFork` (whether the
+binary installed", each naming its fix in text), `ghScopes` (the gh
+credential's OAuth-scope verdict — whether the credential gh resolves
+for github.com carries the `repo`/`public_repo` scope `gh repo fork`,
+`gh pr create` and gh-helper pushes need, the authorization half
+`ghAuth`'s "the token validates" cannot see; the deciding credential is
+the `active` entry `gh auth status --json hosts` reports, so a
+GH_TOKEN/GITHUB_TOKEN environment token that shadows the stored login
+is the one measured — `ok`, `missing` or `unknown`, reported only when
+`ghAuth` reads `ok`; `missing` names the env-token shadow and the
+re-login fix in text, `unknown` is the fine-grained-token shape whose
+permissions stay unproven rather than guessed), `ghFork` (whether the
 gh-signed-in account already holds the fork `gh repo fork
 ashlrai/phantom --clone=false` creates — `git remote add fork`, `git
 push fork` and `gh pr create` all need it — `present`/`absent`/`unknown`,

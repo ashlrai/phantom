@@ -1,14 +1,14 @@
-/** `phm node contributor [join|status|leave] [--json]`: planned public compute enrollment. Thin: core/drive/nodes/contributor.ts holds the plan; status alone reads this machine's Node.js runtime verdict, this build's phm version and its drift against the checkout — or, when no checkout version exists to compare, against the latest published release — local-registry nodes, installed agent CLIs, git presence and author-identity verdict, npm verdict, npm-registry route verdict, github.com git-route verdict and api.github.com route verdict, gh verdict (sign-in state or absent), the signed-in account's fork verdict, provider sign-in verdicts, phantom-checkout presence — plus, when the working directory sits outside one, a conventional-location clone the elsewhere probe finds — that checkout's dependency state, whether git can run repository commands inside it, whether a configured remote pushes to a GitHub fork of it, whether git can authenticate a push to that fork remote, and free disk space on the home filesystem. */
+/** `phm node contributor [join|status|leave] [--json]`: planned public compute enrollment. Thin: core/drive/nodes/contributor.ts holds the plan; status alone reads this machine's Node.js runtime verdict, this build's phm version and its drift against the checkout — or, when no checkout version exists to compare, against the latest published release — local-registry nodes, installed agent CLIs, git presence and author-identity verdict, npm verdict, npm-registry route verdict, github.com git-route verdict and api.github.com route verdict, gh verdict (sign-in state or absent), the gh credential's repo-scope verdict, the signed-in account's fork verdict, provider sign-in verdicts, phantom-checkout presence — plus, when the working directory sits outside one, a conventional-location clone the elsewhere probe finds — that checkout's dependency state, whether git can run repository commands inside it, whether a configured remote pushes to a GitHub fork of it, whether git can authenticate a push to that fork remote, and free disk space on the home filesystem. */
 import { spawnSync } from 'node:child_process';
 import { statfsSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { CONTRIBUTOR_MIN_FREE_DISK_BYTES, CONTRIBUTOR_PLAN_COMMAND, CONTRIBUTOR_READINESS_COMMAND, CONTRIBUTOR_REPO_URL, CONTRIBUTOR_SPEC, CONTRIBUTOR_VERBS, CONTRIBUTOR_WORK_COMMAND, contributorCheckout, contributorDisk, contributorForkPushUrl, contributorForkRemote, contributorForkRepo, contributorLocalNodes, contributorNextStep, contributorPhm, contributorPlan, contributorProviderSignIn, contributorPushTransport, contributorRuntime, contributorVerbAnswer, type ContributorCheckout, type ContributorDepsVerdict, type ContributorDisk, type ContributorForkRemoteVerdict, type ContributorForkVerdict, type ContributorGitIdentityVerdict, type ContributorGitRepoVerdict, type ContributorGitVerdict, type ContributorGithubApiVerdict, type ContributorGithubGitVerdict, type ContributorLocalNode, type ContributorNpmRegistryVerdict, type ContributorNpmVerdict, type ContributorPhm, type ContributorProviderVerdict, type ContributorPushAuthVerdict, type ContributorReadiness, type ContributorRuntime, type ContributorVerb } from '../core/drive/nodes/contributor.js';
+import { CONTRIBUTOR_MIN_FREE_DISK_BYTES, CONTRIBUTOR_PLAN_COMMAND, CONTRIBUTOR_READINESS_COMMAND, CONTRIBUTOR_REPO_URL, CONTRIBUTOR_SPEC, CONTRIBUTOR_VERBS, CONTRIBUTOR_WORK_COMMAND, contributorCheckout, contributorDisk, contributorForkPushUrl, contributorForkRemote, contributorForkRepo, contributorLocalNodes, contributorNextStep, contributorPhm, contributorPlan, contributorProviderSignIn, contributorPushTransport, contributorRuntime, contributorVerbAnswer, type ContributorCheckout, type ContributorDepsVerdict, type ContributorDisk, type ContributorForkRemoteVerdict, type ContributorForkVerdict, type ContributorGhScopesVerdict, type ContributorGitIdentityVerdict, type ContributorGitRepoVerdict, type ContributorGitVerdict, type ContributorGithubApiVerdict, type ContributorGithubGitVerdict, type ContributorLocalNode, type ContributorNpmRegistryVerdict, type ContributorNpmVerdict, type ContributorPhm, type ContributorProviderVerdict, type ContributorPushAuthVerdict, type ContributorReadiness, type ContributorRuntime, type ContributorVerb } from '../core/drive/nodes/contributor.js';
 import { NODE_RUNTIME_MIN } from '../core/util/node-runtime.js';
 import { localPhmVersion } from '../core/drive/nodes/phm-version.js';
 import { NODE_PROVIDERS, PROVIDER_LOGIN_COMMANDS, binaryCandidates, executableFile, installedAgentClis, type NodeProvider, type ProviderBinaryDeps } from '../core/drive/nodes/provider-binary.js';
-import { probeGhAuth, type GhAuthVerdict } from '../core/drive/nodes/auth-probe.js';
+import { probeGhAuth, probeGhScopes, type GhAuthVerdict } from '../core/drive/nodes/auth-probe.js';
 
 export const CONTRIBUTOR_USAGE = `Usage: phm node contributor [join|status|leave] [--json]
 
@@ -31,16 +31,17 @@ deployed yet, so the surface is a plan, not a service:
                 verdict, npm verdict, npm-registry route verdict,
                 github.com git-route verdict and
                 api.github.com route verdict, gh
-                sign-in verdict, the signed-in
-                account's fork verdict, provider (codex/claude) sign-in
-                verdicts, whether the working directory sits inside a
+                sign-in verdict, the gh credential's repo-scope verdict,
+                the signed-in account's fork verdict, provider
+                (codex/claude) sign-in verdicts, whether the working
+                directory sits inside a
                 phantom checkout — and, when it does not, a phantom clone
                 found at a conventional location — that checkout's
                 dependency state, whether
                 git can run repository commands inside that checkout,
                 whether a configured remote pushes to a GitHub fork of it
-                and free disk space on the home filesystem — and nextStep, the
-                single
+                and free disk space on the home filesystem — and nextStep,
+                the single
                 highest-priority missing prerequisite those verdicts imply
                 (exit 0).
   leave         Reports left:false: there is no contributor session to revoke (exit 0).
@@ -185,6 +186,19 @@ export interface ContributorDeps {
    *  cliBinaryDeps, with a probe that cannot run degrading to 'unknown'.
    *  Status-only: join and leave never spawn it. */
   fork?: () => ContributorForkVerdict | Promise<ContributorForkVerdict>;
+  /** Test seam for status's gh-scope probe — whether the credential gh
+   *  resolves for github.com commands carries the `repo`/`public_repo`
+   *  OAuth scope `gh repo fork`, `gh pr create` and gh-helper pushes
+   *  need, the authorization half ghAuth's "the token validates" cannot
+   *  see; the deciding credential is the `active` entry a
+   *  GH_TOKEN/GITHUB_TOKEN environment token wins over the stored
+   *  login. Runs only when ghAuth reports 'ok' — every other gh verdict
+   *  means gh cannot answer what its credential may do, so the field
+   *  stays absent rather than claiming a check that never ran. Default:
+   *  probeGhScopes over cliBinaryDeps, with a probe that cannot run
+   *  degrading to 'unknown'. Status-only: join and leave never spawn
+   *  it. */
+  ghScopes?: () => ContributorGhScopesVerdict | Promise<ContributorGhScopesVerdict>;
   /** Test seam for status's provider sign-in read — the per-provider
    *  verdicts `phm node join` reports under providerSignIn, here covering
    *  every probed provider including 'ok' and 'absent'. Default:
@@ -1318,6 +1332,25 @@ function ghAuthLine(ghAuth: GhAuthVerdict): string {
   return ' GitHub CLI (gh) could not be checked — a signed-in gh lands here too when its api.github.com read fails on the network, proxy, SSL-inspection or DNS; install gh if it is missing and run `gh auth login` — the fork pull-request path and the supply scan\'s authenticated fallback need it.';
 }
 
+/** status's gh-scope clause: rides only a working gh sign-in — the same
+ *  gate ghFork follows, since every other gh verdict means gh cannot
+ *  answer what its credential may do. ghAuth 'ok' proves the token
+ *  validates, not that it may write: the credential gh resolves for
+ *  github.com commands — the `active` entry, which a
+ *  GH_TOKEN/GITHUB_TOKEN environment token wins over the stored login —
+ *  either carries the `repo`/`public_repo` scope `gh repo fork`,
+ *  `gh pr create` and gh-helper pushes need ('ok'), provably lacks it
+ *  ('missing', naming the env-token shadow first since `gh auth login`
+ *  cannot help while it overrides the stored login), or cannot be
+ *  scope-checked at all ('unknown' — the fine-grained-token shape, whose
+ *  permissions stay unproven rather than guessed). */
+function ghScopesLine(ghScopes: ContributorGhScopesVerdict | undefined): string {
+  if (ghScopes === undefined) return '';
+  if (ghScopes === 'ok') return ' The credential gh resolves for github.com carries the `repo` scope — `gh repo fork` and `gh pr create` are authorized.';
+  if (ghScopes === 'missing') return ' The credential gh resolves for github.com lacks the `repo` scope `gh repo fork` and `gh pr create` need — if GH_TOKEN or GITHUB_TOKEN is set it shadows `gh auth login`, so replace it or unset it; otherwise re-run `gh auth login` and grant repo scope.';
+  return ' The credential gh resolves for github.com could not be scope-checked — a fine-grained token reports no OAuth scopes; if `gh repo fork` or `gh pr create` is refused for permissions, re-run `gh auth login` granting repo scope.';
+}
+
 /** status's fork clause: `gh repo fork ashlrai/phantom --clone=false` is the
  *  documented step that creates the fork `git remote add fork`, `git push
  *  fork` and `gh pr create` all need — and every other probe (git,
@@ -1677,6 +1710,22 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
   const fork = v === 'status' && ghAuth === 'ok'
     ? await (deps.fork ?? (() => probeGhFork(spawnSync, deps.cliBinaryDeps ?? {})))()
     : undefined;
+  // status alone also pays the gh-scope probe, gated on the same ghAuth
+  // 'ok' the fork read rides: `gh auth status` proves the credential
+  // validates, not what it may do — a token without the `repo`/
+  // `public_repo` scope dies at `gh repo fork` or `gh pr create` with a
+  // permissions refusal while every other verdict stays green, and a
+  // GH_TOKEN/GITHUB_TOKEN environment token shadows the stored login
+  // whose scopes a naive read would report. probeGhScopes parses the
+  // same `gh auth status --json hosts` document for the `active`
+  // entry's scope list. Only 'ok' lets gh answer what its credential
+  // may do: any other gh verdict means gh cannot answer the question,
+  // so the field stays absent — the same gate ghFork follows; a probe
+  // that cannot run degrades to 'unknown', never a crash: status
+  // reports, it does not gate. join and leave never spawn it.
+  const ghScopes = v === 'status' && ghAuth === 'ok'
+    ? await (deps.ghScopes ?? (() => { try { return probeGhScopes(spawnSync, deps.cliBinaryDeps ?? {}); } catch { return 'unknown' as ContributorGhScopesVerdict; } }))()
+    : undefined;
   // status alone also pays the provider sign-in probe a bare join runs to
   // auto-advertise codex/claude lanes: a contributor previews which provider
   // lanes this machine could serve — and which need a login first — before
@@ -1810,6 +1859,7 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
         ...(githubGit === undefined ? {} : { githubGit }),
         ...(githubApi === undefined ? {} : { githubApi }),
         ...(ghAuth === undefined ? {} : { ghAuth }),
+        ...(ghScopes === undefined ? {} : { ghScopes }),
         ...(fork === undefined ? {} : { ghFork: fork }),
         ...(checkout === undefined ? {} : { checkout }),
         ...(gitRepo === undefined ? {} : { gitRepo }),
@@ -1829,6 +1879,7 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
     ...(githubGit === undefined ? {} : { githubGit }),
     ...(githubApi === undefined ? {} : { githubApi }),
     ...(ghAuth === undefined ? {} : { ghAuth }),
+    ...(ghScopes === undefined ? {} : { ghScopes }),
     ...(fork === undefined ? {} : { ghFork: fork }),
     ...(providerSignIn === undefined ? {} : { providerSignIn }),
     ...(runtime === undefined ? {} : { runtime }),
@@ -1839,7 +1890,7 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
     ...(pushAuth === undefined ? {} : { pushAuth }),
     ...(disk === undefined ? {} : { disk }),
     ...(nextStep === undefined ? {} : { nextStep }) }));
-  else if (v === 'status') console.log(`No contributor enrollment: the public broker is not deployed (enrolled:false).${runtimeLine(runtime)}${phmLine(phm)}${localNodesLine(localNodes ?? null)}${installedClisLine(installedClis)}${gitLine(git ?? 'unknown')}${gitIdentityLine(gitIdentity ?? 'unknown')}${npmLine(npm)}${npmRegistryLine(npmRegistry)}${githubGitLine(githubGit)}${githubApiLine(githubApi)}${ghAuthLine(ghAuth ?? 'unknown')}${forkLine(fork)}${providerSignInLine(providerSignIn)}${checkoutLine(checkout)}${gitRepoLine(gitRepo, checkout)}${forkRemoteLine(forkRemote)}${pushAuthLine(pushAuth)}${diskLine(disk)}${nextStepLine(nextStep)} ${JOIN_FIX}`);
+  else if (v === 'status') console.log(`No contributor enrollment: the public broker is not deployed (enrolled:false).${runtimeLine(runtime)}${phmLine(phm)}${localNodesLine(localNodes ?? null)}${installedClisLine(installedClis)}${gitLine(git ?? 'unknown')}${gitIdentityLine(gitIdentity ?? 'unknown')}${npmLine(npm)}${npmRegistryLine(npmRegistry)}${githubGitLine(githubGit)}${githubApiLine(githubApi)}${ghAuthLine(ghAuth ?? 'unknown')}${ghScopesLine(ghScopes)}${forkLine(fork)}${providerSignInLine(providerSignIn)}${checkoutLine(checkout)}${gitRepoLine(gitRepo, checkout)}${forkRemoteLine(forkRemote)}${pushAuthLine(pushAuth)}${diskLine(disk)}${nextStepLine(nextStep)} ${JOIN_FIX}`);
   else console.log(`Nothing to revoke: no contributor session exists and the public broker is not deployed. ${JOIN_FIX}`);
   return 0;
 }

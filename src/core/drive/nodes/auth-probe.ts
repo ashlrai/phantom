@@ -119,6 +119,94 @@ export function nodeAuthOf(verdict: GhAuthVerdict): NodeAuth {
   return verdict === 'absent' ? 'unknown' : verdict;
 }
 
+/** The OAuth-scope verdict a readiness read can report for the credential gh
+ * resolves github.com commands to: 'ok' the deciding entry's `scopes` list
+ * carries `repo` or `public_repo` — the write scope `gh repo fork`,
+ * `gh pr create` and a gh-credential-helper `git push` need on this public
+ * repository (`repo` implies `public_repo`; `public_repo` alone covers
+ * fork and pull-request writes on public repos), 'missing' the scopes list
+ * is proven and carries neither, 'unknown' the check itself could not
+ * complete — no deciding credential identifiable, a non-success entry, a
+ * scopes field that is absent, empty or not a string (a fine-grained
+ * personal access token reports no OAuth scopes at all, so its permissions
+ * can be neither confirmed nor ruled out), a malformed body or a probe
+ * that could not run — never a verdict either way. */
+export type GhScopesVerdict = 'ok' | 'missing' | 'unknown';
+
+/** The scopes that satisfy the fork pull-request path's writes on the
+ * public canonical repository: full `repo` (which implies `public_repo`)
+ * or `public_repo` alone — GitHub's own scope docs define it as read/write
+ * access to public repositories, covering fork creation and pull-request
+ * writes without granting private-repository access. */
+const GH_WRITE_SCOPES: ReadonlySet<string> = new Set(['repo', 'public_repo']);
+
+/** Reduce one `gh auth status --json hosts` body to the scope verdict for
+ * github.com — the only host the contribution path writes to. Each host's
+ * entry list can hold several credentials (a GH_TOKEN/GITHUB_TOKEN
+ * environment token beside the stored login), and gh marks the one its
+ * commands actually resolve `active: true` — the environment token wins
+ * over the keyring login, so the stored login's scopes say nothing about
+ * what `gh repo fork` will send. The deciding entry is the single active
+ * one; a body with no active marker falls back to a single-entry host
+ * (its one credential is the answer by construction) and anything else —
+ * several entries and none marked, several marked — cannot prove which
+ * credential commands use, honestly 'unknown'. Only the verdict leaves
+ * the probe: logins, token sources and scope lists stay inside it. */
+function ghScopesHostsVerdict(stdout: unknown): GhScopesVerdict {
+  let parsed: unknown;
+  try { parsed = JSON.parse(String(stdout ?? '')); } catch { return 'unknown'; }
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return 'unknown';
+  const hosts = (parsed as Record<string, unknown>)['hosts'];
+  if (hosts === null || typeof hosts !== 'object' || Array.isArray(hosts)) return 'unknown';
+  const github = (hosts as Record<string, unknown>)['github.com'];
+  const entries: unknown[] = Array.isArray(github) ? [...github] : github === undefined || github === null ? [] : [github];
+  const records = entries.filter((e): e is Record<string, unknown> => e !== null && typeof e === 'object' && !Array.isArray(e));
+  if (records.length !== entries.length) return 'unknown';
+  const active = records.filter(e => e['active'] === true);
+  let deciding: Record<string, unknown> | null = null;
+  if (active.length === 1) deciding = active[0]!;
+  else if (active.length === 0 && records.length === 1) deciding = records[0]!;
+  if (deciding === null || deciding['state'] !== 'success') return 'unknown';
+  const scopes = deciding['scopes'];
+  // A missing, empty or non-string scopes field is gh's "this credential
+  // reports no OAuth scopes" — the fine-grained-token shape — never a
+  // proven absence: 'unknown' stays unknown. A non-empty list IS the
+  // proven grant set, so a list without a write scope reads 'missing'.
+  if (typeof scopes !== 'string' || scopes.trim().length === 0) return 'unknown';
+  const granted = scopes.split(',').map(s => s.trim().toLowerCase()).filter(s => s.length > 0);
+  if (granted.length === 0) return 'unknown';
+  return granted.some(s => GH_WRITE_SCOPES.has(s)) ? 'ok' : 'missing';
+}
+
+/** Ask this machine's own GitHub CLI which OAuth scopes the credential it
+ * resolves for github.com carries — the authorization half `gh auth
+ * status`'s sign-in verdict cannot see: a token can validate ('ok') yet
+ * lack the `repo`/`public_repo` scope `gh repo fork`, `gh pr create` and
+ * gh-helper pushes need, and a GH_TOKEN/GITHUB_TOKEN environment token
+ * shadows the stored login gh prefers, so the stored login's scopes are
+ * not the answer either — the `active` entry is. Runs the same
+ * `gh auth status --json hosts` probeGhAuth does through the same
+ * allowlisted binary resolution; only the verdict leaves, so no login,
+ * token source or scope list is ever reported. Every failure — no binary,
+ * a spawn error, a non-zero exit, an unparseable or ambiguous body —
+ * degrades to 'unknown', never a verdict: the caller emits the field only
+ * beside a working ghAuth 'ok', where 'unknown' reads as the fine-grained
+ * -token case it usually is. */
+export function probeGhScopes(run: typeof spawnSync = spawnSync, deps: ProviderBinaryDeps = {}): GhScopesVerdict {
+  try {
+    const executable = deps.executable ?? executableFile;
+    const binary = binaryCandidates('gh', deps).find(path => executable(path));
+    const result = run(binary ?? 'gh', ['auth', 'status', '--json', 'hosts'], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+      timeout: 5_000,
+      maxBuffer: GH_AUTH_MAX_BUFFER,
+    });
+    if (result.error !== undefined || result.status !== 0) return 'unknown';
+    return ghScopesHostsVerdict(result.stdout);
+  } catch { return 'unknown'; }
+}
+
 /** Ask this machine's own GitHub CLI whether it is logged in. The --json
  * per-account states carry the verdict probeGhAuth classifies; output beyond
  * the verdict is discarded and no token is read, copied, logged or sent
