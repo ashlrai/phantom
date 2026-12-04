@@ -288,6 +288,66 @@ export function redMasterBreakageKeys(contents: string): ReadonlySet<string> {
   return keys;
 }
 
+/**
+ * `owner/repo#n` -> recorded incident count for every contract-valid
+ * red-master row naming a culprit PR — the magnitude sibling of
+ * redMasterBreakageKeys for consumers that score how often a merge
+ * broke the default branch (telemetry's `pr.followUpFixes`), not just
+ * whether it ever did.
+ *
+ * Rows group into incidents exactly as foldRedMasterRows does — culprit
+ * identity plus detection stamp, journal order deciding so the last row
+ * per key is the incident's current record — so a replayed or
+ * later-resolved observation counts once, never twice. Unresolved
+ * incidents count: the culprit attribution is the regression evidence,
+ * whatever the fix state. Each count lands under BOTH of the hub
+ * repository's reviewed labels, the same one-repositoryId rule
+ * redMasterBreakageKeys applies. A truncated tail or invalid lines make
+ * every count a recorded floor, not a total.
+ */
+export function redMasterCulpritCounts(contents: string): ReadonlyMap<string, number> {
+  const byIncident = new Map<string, RedMasterRow>();
+  for (const row of parseRedMasterText(contents).rows) {
+    byIncident.set(incidentKey(row), row); // append order: the last row per incident stands
+  }
+  const counts = new Map<string, number>();
+  for (const row of byIncident.values()) {
+    if (row.culpritPr === null) continue;
+    for (const label of [HUB_REPOSITORY_IDENTITY.renamedName, HUB_REPOSITORY_IDENTITY.legacyName]) {
+      const key = `${label}#${row.culpritPr}`;
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+  }
+  return counts;
+}
+
+export interface RedMasterCulpritCountsOptions {
+  /** Runs dir holding metrics/red-master.jsonl; $ASHLR_RUNS_DIR wins when set (same resolution as mergeBisectBacklogItems). */
+  runsDir?: string;
+  /** Home for the default runs dir (default: os.homedir()). */
+  homeDir?: string;
+}
+
+/**
+ * Read the bounded red-master tail and count recorded culprit incidents
+ * per PR — the journal-evidence half of the telemetry `followUpFixes`
+ * join. Returns null when the journal is absent or unreadable: missing
+ * evidence stays absent, never a fabricated zero. Never throws.
+ */
+export async function readRedMasterCulpritCounts(
+  opts: RedMasterCulpritCountsOptions = {},
+): Promise<ReadonlyMap<string, number> | null> {
+  try {
+    const home = opts.homeDir ?? homedir();
+    const envRuns = process.env['ASHLR_RUNS_DIR']?.trim();
+    const runsDir = opts.runsDir ?? (envRuns !== undefined && envRuns !== '' ? envRuns : join(home, '.ashlr-runs'));
+    const tail = await readLedgerTail(join(runsDir, RED_MASTER_JOURNAL_RELATIVE), MERGE_BISECT_TAIL_BYTES);
+    return tail.state === 'read' ? redMasterCulpritCounts(tail.text) : null;
+  } catch {
+    return null;
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Fold — windowed cells
 // ---------------------------------------------------------------------------

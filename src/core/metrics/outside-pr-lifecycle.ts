@@ -45,6 +45,15 @@
  *     the outside scan's own repo surface. Without the flag no consumer
  *     counts the merge at all, and first-write-wins would make that
  *     loss permanent.
+ *   - REGRESSIONS JOIN THE RED-MASTER JOURNAL. `pr.followUpFixes` — the
+ *     quality fold's recorded-regression count — is populated from the
+ *     caller-resolved `redMasterCulpritCounts` map (recorded
+ *     red-default-branch incidents per `owner/repo#n`, under both hub
+ *     labels), the same injection shape pr-lifecycle's
+ *     `revertedPrKeys` uses. The journal only covers the hub
+ *     repository's merge pipeline, so outside-repo merges simply never
+ *     match; absent or unmatched evidence leaves the field absent:
+ *     unknown stays unknown.
  *   - FIRST WRITE WINS, CONTENT-KEYED. `(kind, sessionId, repo#number)`
  *     tuples already in the telemetry journal are never reconsidered —
  *     the same dedup pr-lifecycle runs. The pseudo-session id
@@ -107,6 +116,7 @@ export interface OutsidePrLifecycleCandidate {
     additions?: number;
     deletions?: number;
     files?: number;
+    followUpFixes?: number;
   };
 }
 
@@ -180,6 +190,13 @@ export interface OutsidePrLifecycleSyncOptions {
   runsDir?: string;
   /** Injected journal text; skips the outside-pr-outcomes.jsonl read when set. */
   journalText?: string;
+  /**
+   * Recorded red-master culprit incidents per `owner/repo#n` (both hub
+   * labels), resolved by the caller from metrics/red-master.jsonl. A
+   * pr.merged candidate whose PR key has a count carries it as
+   * pr.followUpFixes; absent or unmatched keys leave the field absent.
+   */
+  redMasterCulpritCounts?: ReadonlyMap<string, number> | null;
   now?: () => Date;
   signal?: AbortSignal;
 }
@@ -276,6 +293,14 @@ export async function syncOutsidePrLifecycleTelemetry(
     }
 
     const { candidates, folded, ignored, undated } = foldOutsidePrOutcomeJournal(journal.text, nowMs);
+    const culpritCounts = opts.redMasterCulpritCounts ?? null;
+    if (culpritCounts !== null) {
+      for (const candidate of candidates) {
+        if (candidate.kind !== 'pr.merged') continue;
+        const fixes = culpritCounts.get(`${candidate.pr.repo}#${candidate.pr.number}`);
+        if (fixes !== undefined) candidate.pr.followUpFixes = fixes;
+      }
+    }
     const result: OutsidePrLifecycleSyncResult = {
       ...emptyResult('read', journalPath, path),
       truncated: journal.truncated, folded, ignored, undated,
@@ -299,6 +324,7 @@ export async function syncOutsidePrLifecycleTelemetry(
         ...(pr.additions !== undefined ? { additions: pr.additions } : {}),
         ...(pr.deletions !== undefined ? { deletions: pr.deletions } : {}),
         ...(pr.files !== undefined ? { files: pr.files } : {}),
+        ...(pr.followUpFixes !== undefined ? { followUpFixes: pr.followUpFixes } : {}),
       };
       // The kind literal must narrow per branch for TelemetryInput's
       // discriminated union.

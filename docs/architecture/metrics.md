@@ -61,7 +61,13 @@ on the default branch, plus a `pr.reverted` row when revert evidence (the
 ledger's own receipts or the standing revert set) proves the merge did not
 hold. Attribution comes from the recorded lane/model and stays `unknown`
 when the ledger's evidence conflicts; fields the ledger never recorded
-stay absent. A sibling `session-telemetry-sync` off-tick job on the same
+stay absent, except `followUpFixes`: each `pr.merged` row joins the
+recorded red-master incidents per `owner/repo#n` that the daemon
+resolves from `<runs>/metrics/red-master.jsonl` (both hub repository
+labels; a merge the pipeline recorded as a culprit carries its incident
+count, unresolved incidents included, and absent or unmatched evidence
+leaves the field absent). A sibling `session-telemetry-sync` off-tick
+job on the same
 cadence folds the same tail into the run-lifecycle kinds: each recorded
 `launch` event becomes a `session.started` row and each `finish` event a
 `session.ended` row carrying the finish's own outcome verdict
@@ -91,7 +97,10 @@ merged list does not record the base ref, so a merge into a non-default
 base would over-credit, the recorded limitation of this evidence class.
 A newest revert verdict of 'yes' adds a `pr.reverted` row stamped at
 the journal's record time; 'no' and 'unknown' emit none, and
-closed-without-merge rows produce no row. First-write-wins dedup on
+closed-without-merge rows produce no row. Its `pr.merged` rows take the
+same `followUpFixes` join — meaningful only for hub-repository merges,
+since the red-master journal covers this install's merge pipeline.
+First-write-wins dedup on
 `(kind, sessionId, repo#number)` and the same fail-closed
 unreadable-journal rule apply. `pr.opened`, `pr.rated` and
 the `tool.called` kind remain manual or producer-less until their own

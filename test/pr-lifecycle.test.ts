@@ -191,4 +191,49 @@ describe('syncPrLifecycleTelemetry', () => {
     expect(result.state).toBe('telemetry-unreadable');
     expect(result.recorded).toBe(0);
   });
+
+  it('joins recorded red-master incidents onto pr.merged as followUpFixes', async () => {
+    const text = [claim('RQ-A'), launch('RQ-A'), merged('RQ-A')].join('\n');
+    const counts = new Map([['ashlrai/phantom#42', 2], ['ashlrai/ashlr-hub#42', 2]]);
+    const result = await syncPrLifecycleTelemetry({ jobsText: text, now: NOW, redMasterCulpritCounts: counts });
+    expect(result.recorded).toBe(1);
+    const rows = journalRows().filter((e) => e.kind === 'pr.merged');
+    expect(rows[0]).toMatchObject({
+      sessionId: 'RQ-A',
+      pr: { repo: 'ashlrai/phantom', number: 42, followUpFixes: 2 },
+    });
+  });
+
+  it('leaves followUpFixes absent when no culprit evidence is supplied', async () => {
+    const text = [claim('RQ-A'), merged('RQ-A')].join('\n');
+    await syncPrLifecycleTelemetry({ jobsText: text, now: NOW });
+    const rows = journalRows().filter((e) => e.kind === 'pr.merged');
+    expect(rows[0]).not.toHaveProperty('pr.followUpFixes');
+  });
+
+  it('never puts followUpFixes on pr.reverted and never leaks hub counts onto other repos', async () => {
+    const text = [
+      claim('RQ-A'), merged('RQ-A'), reverted('RQ-A'),
+      claim('RQ-B'), merged('RQ-B', 'https://github.com/ashlrai/lexicon/pull/7'),
+    ].join('\n');
+    const counts = new Map([['ashlrai/phantom#42', 3], ['ashlrai/phantom#7', 5]]);
+    const result = await syncPrLifecycleTelemetry({ jobsText: text, now: NOW, redMasterCulpritCounts: counts });
+    expect(result.recorded).toBe(3);
+    const rows = journalRows();
+    const mergedRows = rows.filter((e) => e.kind === 'pr.merged');
+    expect(mergedRows).toHaveLength(2);
+    expect(mergedRows[0]).toMatchObject({
+      sessionId: 'RQ-A',
+      pr: { repo: 'ashlrai/phantom', number: 42, followUpFixes: 3 },
+    });
+    // ashlrai/lexicon#7 is not a hub PR — the journal cannot vouch for it.
+    expect(mergedRows[1]).toMatchObject({
+      sessionId: 'RQ-B',
+      pr: { repo: 'ashlrai/lexicon', number: 7 },
+    });
+    expect(mergedRows[1]).not.toHaveProperty('pr.followUpFixes');
+    const revertedRow = rows.find((e) => e.kind === 'pr.reverted');
+    expect(revertedRow).toMatchObject({ sessionId: 'RQ-A' });
+    expect(revertedRow).not.toHaveProperty('pr.followUpFixes');
+  });
 });

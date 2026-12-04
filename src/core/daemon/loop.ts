@@ -4818,6 +4818,23 @@ export async function tick(
     if (!revertedCache || now - revertedCache.at > 60_000) revertedCache = { at: now, keys: revertedPrKeys() };
     return revertedCache.keys;
   };
+  // Recorded red-master culprit incidents per hub PR — the evidence
+  // pr.followUpFixes joins on the telemetry PR rows. Read at most once a
+  // minute beside the standing revert set; a missing or unreadable
+  // journal resolves null and the field simply stays absent.
+  let culpritCountsCache: { at: number; counts: Promise<ReadonlyMap<string, number> | null> } | null = null;
+  const culpritCounts = (): Promise<ReadonlyMap<string, number> | null> => {
+    const now = Date.now();
+    if (!culpritCountsCache || now - culpritCountsCache.at > 60_000) {
+      culpritCountsCache = {
+        at: now,
+        counts: import('../improve/merge-bisect-backlog.js')
+          .then((m) => m.readRedMasterCulpritCounts())
+          .catch(() => null),
+      };
+    }
+    return culpritCountsCache.counts;
+  };
   const runReflectionMaintenance = async (): Promise<void> => {
     const ci = liveCfg.ciRerun;
     const lastCiLaunch = offTickJobsSnapshot().find(job => job.name === 'ci-rerun');
@@ -4872,7 +4889,9 @@ export async function tick(
       // launchOffTickJob keeps it single-flight.
       launchOffTickJob('pr-telemetry-sync', async signal => {
         const { syncPrLifecycleTelemetry } = await import('../metrics/pr-lifecycle.js');
-        await syncPrLifecycleTelemetry({ signal, revertedPrKeys: revertedKeys() });
+        await syncPrLifecycleTelemetry({
+          signal, revertedPrKeys: revertedKeys(), redMasterCulpritCounts: await culpritCounts(),
+        });
       }, { deadlineMs: TICK_PHASE_PR_TELEMETRY_SYNC_MS, parentSignal: opts.signal, log: phaseLog });
       // Telemetry session/usage producer: fold the same jobs-ledger tail into
       // session.started/session.ended/usage rows in metrics/events.jsonl —
@@ -4896,7 +4915,7 @@ export async function tick(
       // single-flight.
       launchOffTickJob('outside-pr-telemetry-sync', async signal => {
         const { syncOutsidePrLifecycleTelemetry } = await import('../metrics/outside-pr-lifecycle.js');
-        await syncOutsidePrLifecycleTelemetry({ signal });
+        await syncOutsidePrLifecycleTelemetry({ signal, redMasterCulpritCounts: await culpritCounts() });
       }, { deadlineMs: TICK_PHASE_OUTSIDE_PR_TELEMETRY_SYNC_MS, parentSignal: opts.signal, log: phaseLog });
       // Shadow skill learning: fold the same jobs-ledger tail into candidate
       // recovery skill cards, with the standing revert set so a merge that
