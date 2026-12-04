@@ -116,6 +116,12 @@ phm channels          # the table
 phm channels --json   # schema phantom.channels.v1, same as GET /api/channels
 ```
 
+The same `phantom.channels.v1` matrix is served to MCP-connected agents as
+`ashlr_comms_channels` on the native `phm mcp` gateway and as
+`fleet_channels_overview` on the isolated fleet server — one shared
+`readChannelsOverview` read, no arguments, masked addresses and
+unknown-stays-unknown honesty intact.
+
 The desktop app's **Channels** pane (⌘K → "Open pane: Channels") draws the
 same JSON as one card per channel. A value no source can prove reads
 `unknown`, never a guessed zero; last outbound is the newest proven send —
