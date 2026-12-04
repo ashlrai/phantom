@@ -4879,9 +4879,10 @@ export async function tick(
       // session.started/session.ended/usage rows in metrics/events.jsonl —
       // the run-lifecycle kinds the scoring rollup and UCB1 allocator read
       // but nothing wrote. Launch rows start sessions, finish rows close
-      // them with the row's own outcome verdict and wall time, and only the
-      // honest input/output token split becomes a usage row. Same
-      // first-write-wins dedup; best-effort; launchOffTickJob keeps it
+      // them with the row's own outcome verdict and wall time, classified
+      // launch_failed receipts close them abandoned on the stamp delta,
+      // and only the honest input/output token split becomes a usage row.
+      // Same first-write-wins dedup; best-effort; launchOffTickJob keeps it
       // single-flight.
       launchOffTickJob('session-telemetry-sync', async signal => {
         const { syncSessionLifecycleTelemetry } = await import('../metrics/session-lifecycle.js');
