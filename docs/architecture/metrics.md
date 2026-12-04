@@ -48,7 +48,7 @@ columns. Every event carries attribution:
 | `usage` | `inputTokens, outputTokens` (the recorded split, both or neither) **or** `totalTokens` (a recorded total with no split) — at least one token measure is required; `cachedTokens?, costUsd?, wallMs?` |
 | `tool.called` | `tool, ok, ms?` |
 | `decision` | `choice` (one of the caller's options, or `unknown`), `options` (how many), `confidence` 0..1, `ms`, `attempts`; written by `decide` / `phm decide`, never the question or context |
-| `pr.opened / pr.merged / pr.reverted` | `pr: {repo, number, additions, deletions, files, areas[], userFacing, risk, ciPassedFirstTry, reviewFindings, followUpFixes, coverageDelta, deployedToProduction}` |
+| `pr.opened / pr.merged / pr.reverted` | `pr: {repo, number, additions, deletions, files, diffLines, areas[], userFacing, risk, ciPassedFirstTry, reviewFindings, followUpFixes, coverageDelta, deployedToProduction}` |
 | `pr.rated` | `pr, rater: human/llm-judge, rating 1..5, rubric?` |
 
 Record with `phm metrics record '<json>'` (or `recordEvent()` in-process).
@@ -61,7 +61,12 @@ on the default branch, plus a `pr.reverted` row when revert evidence (the
 ledger's own receipts or the standing revert set) proves the merge did not
 hold. Attribution comes from the recorded lane/model and stays `unknown`
 when the ledger's evidence conflicts; fields the ledger never recorded
-stay absent. A sibling `session-telemetry-sync` off-tick job on the same
+stay absent. Finish rows' recorded `diff_lines` total (numstat
+additions plus deletions; null when untracked files make it unknowable)
+carries onto the rows as `diffLines` — the same churn measure the
+additions+deletions split sums to, so `significance()`'s size term sees
+fleet merges; the split itself is never fabricated and a missing or
+unparseable total stays absent. A sibling `session-telemetry-sync` off-tick job on the same
 cadence folds the same tail into the run-lifecycle kinds: each recorded
 `launch` event becomes a `session.started` row and each `finish` event a
 `session.ended` row carrying the finish's own outcome verdict

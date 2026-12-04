@@ -92,6 +92,17 @@ describe('parseTelemetryQualityText', () => {
     expect(events[0]!.id).toBe(good['id']);
   });
 
+  it('accepts pr rows carrying the recorded diffLines churn total', () => {
+    const { events, invalidRows } = parseTelemetryQualityText(journal([
+      merged('devin', 1, 1, { diffLines: 240, files: 7 }),
+      merged('devin', 2, 1, { diffLines: -3 }),
+      merged('devin', 3, 1, { diffLines: 1.5 }),
+    ]));
+    expect(invalidRows).toBe(2);
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({ kind: 'pr.merged', pr: { diffLines: 240, files: 7 } });
+  });
+
   it('accepts usage rows carrying the recorded split or total and rejects measure-less rows', () => {
     const { events, invalidRows } = parseTelemetryQualityText(journal([
       ev('usage', 1, { inputTokens: 10, outputTokens: 2 }),

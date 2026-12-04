@@ -37,9 +37,17 @@
  *     machinery lands PRs only on the repository's default branch (the
  *     sanctioned production ref), so a resolved MERGED verdict is real
  *     deployment evidence and the flag is set true. Nothing else sets it:
- *     a revert row carries no deployment claim, and fields the ledger
- *     never recorded — CI first-pass, additions/deletions, review
+ *     a revert row carries no deployment claim, and fields no evidence
+ *     records — the additions/deletions split, CI first-pass, review
  *     findings, coverage — stay absent rather than guessed.
+ *   - DIFF SIZE IS THE LEDGER'S TOTAL, NOT A SPLIT. Finish rows record
+ *     `diff_lines` (numstat additions plus deletions; null when untracked
+ *     files make the total unknowable), carried onto pr.merged/pr.reverted
+ *     as `diffLines` — the same churn measure the outside-PR channel's
+ *     additions+deletions sum records, so significance()'s size term sees
+ *     fleet merges instead of reading every one as zero-line. The split
+ *     itself is never fabricated: `diffLines` is emitted only when a
+ *     nonnegative integer was actually recorded, latest measurement wins.
  *   - FIRST WRITE WINS. `(kind, sessionId, repo#number)` tuples already
  *     in the telemetry journal are never reconsidered, so a sliding tail
  *     cannot rewrite history; `recordEvent` mints fresh row ids, so the
@@ -162,6 +170,21 @@ function diffFilesOf(row: Record<string, unknown>): number | null {
   return null;
 }
 
+/**
+ * The latest recorded diff_lines/diffLines total on the job's rows —
+ * numstat additions plus deletions, or null on the row when untracked
+ * files made the measurement unknowable. A null never clears an earlier
+ * recorded total: it is this receipt's absent measurement, not a
+ * retraction.
+ */
+function diffLinesOf(row: Record<string, unknown>): number | null {
+  for (const key of ['diff_lines', 'diffLines'] as const) {
+    const value = row[key];
+    if (typeof value === 'number' && Number.isInteger(value) && value >= 0) return value;
+  }
+  return null;
+}
+
 interface ResolutionMark {
   resolvedMs: number;
   prKeys: string[];
@@ -185,10 +208,12 @@ interface PrJobAccum {
   models: Set<string>;
   /** Latest recorded PR file count; null stays unknown. */
   diffFiles: number | null;
+  /** Latest recorded PR churn total (added+deleted lines); null stays unknown. */
+  diffLines: number | null;
 }
 
 function newAccum(): PrJobAccum {
-  return { merge: null, reverts: new Map(), lanes: new Set(), models: new Set(), diffFiles: null };
+  return { merge: null, reverts: new Map(), lanes: new Set(), models: new Set(), diffFiles: null, diffLines: null };
 }
 
 /**
@@ -220,6 +245,7 @@ export interface PrLifecycleCandidate {
     number: number;
     deployedToProduction?: boolean;
     files?: number;
+    diffLines?: number;
   };
 }
 
@@ -286,6 +312,8 @@ export function foldJobsLedgerPrLifecycle(
     if (model !== null) acc.models.add(model);
     const files = diffFilesOf(row);
     if (files !== null) acc.diffFiles = files;
+    const lines = diffLinesOf(row);
+    if (lines !== null) acc.diffLines = lines;
     const revertedAtMs = explicitRevertMs ?? (hasRevertEvidence(row) ? at : null);
     if (revertedAtMs !== null && revertedAtMs <= nowMs) {
       const repo = repoLabelOf(row, prKeys);
@@ -328,6 +356,7 @@ export function foldJobsLedgerPrLifecycle(
       pr: {
         repo, number,
         ...(acc.diffFiles !== null ? { files: acc.diffFiles } : {}),
+        ...(acc.diffLines !== null ? { diffLines: acc.diffLines } : {}),
       },
     };
     candidates.push({
@@ -495,6 +524,7 @@ export async function syncPrLifecycleTelemetry(
         number: pr.number,
         ...(pr.deployedToProduction !== undefined ? { deployedToProduction: pr.deployedToProduction } : {}),
         ...(pr.files !== undefined ? { files: pr.files } : {}),
+        ...(pr.diffLines !== undefined ? { diffLines: pr.diffLines } : {}),
       };
       // The kind literal must narrow per branch for TelemetryInput's
       // discriminated union.

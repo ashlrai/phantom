@@ -26,6 +26,8 @@ const reverted = (job: string, url = PR_URL, at = '2026-10-28T18:00:00.000Z') =>
   line({ event: 'outcome', job, state: 'REVERTED', url, revertedAt: at, ts: at });
 const diffStats = (job: string) =>
   line({ event: 'finish', job, lane: 'devin', diff_files: 7, wall_s: 60, exit_code: 0, ts: '2026-10-28T12:00:00-0400' });
+const diffLinesStats = (job: string, diffLines: unknown) =>
+  line({ event: 'finish', job, lane: 'devin', diff_files: 7, diff_lines: diffLines, wall_s: 60, exit_code: 0, ts: '2026-10-28T12:00:00-0400' });
 
 let directory: string;
 let home: string;
@@ -60,6 +62,28 @@ describe('foldJobsLedgerPrLifecycle', () => {
       ts: MERGED_AT,
       pr: { repo: 'ashlrai/phantom', number: 42, files: 7, deployedToProduction: true },
     }]);
+  });
+
+  it('carries the recorded diff_lines total as diffLines, latest measurement wins', () => {
+    const text = [
+      claim('RQ-A'),
+      diffLinesStats('RQ-A', 150),
+      line({ event: 'finish', job: 'RQ-A', lane: 'devin', diff_files: 7, diff_lines: 240, wall_s: 61, exit_code: 0, ts: '2026-10-28T13:00:00-0400' }),
+      merged('RQ-A'),
+    ].join('\n');
+    const { candidates } = foldJobsLedgerPrLifecycle(text, NOW_MS);
+    expect(candidates[0]!.pr).toMatchObject({ files: 7, diffLines: 240 });
+  });
+
+  it('keeps diffLines absent when the ledger records no usable total', () => {
+    const text = [
+      claim('RQ-A'), diffLinesStats('RQ-A', null), merged('RQ-A'),
+      claim('RQ-B'), diffLinesStats('RQ-B', -4), merged('RQ-B', 'https://github.com/ashlrai/phantom/pull/43'),
+      claim('RQ-C'), diffLinesStats('RQ-C', 12.5), merged('RQ-C', 'https://github.com/ashlrai/phantom/pull/44'),
+    ].join('\n');
+    const { candidates } = foldJobsLedgerPrLifecycle(text, NOW_MS);
+    expect(candidates).toHaveLength(3);
+    for (const c of candidates) expect(c.pr).not.toHaveProperty('diffLines');
   });
 
   it('reports unknown agent when lane evidence conflicts', () => {
@@ -173,6 +197,14 @@ describe('syncPrLifecycleTelemetry', () => {
     expect(result.recorded).toBe(2);
     const kinds = journalRows().map((e) => e.kind);
     expect(kinds).toEqual(['pr.merged', 'pr.reverted']);
+  });
+
+  it('writes the recorded diff size onto the journal row', async () => {
+    const text = [claim('RQ-A'), diffLinesStats('RQ-A', 87), merged('RQ-A')].join('\n');
+    const result = await syncPrLifecycleTelemetry({ jobsText: text, now: NOW });
+    expect(result.recorded).toBe(1);
+    const rows = journalRows().filter((e) => e.kind === 'pr.merged');
+    expect(rows[0]).toMatchObject({ pr: { repo: 'ashlrai/phantom', number: 42, files: 7, diffLines: 87 } });
   });
 
   it('reports missing ledger state without writing', async () => {

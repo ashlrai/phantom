@@ -6,7 +6,14 @@ import type { PrRef, TelemetryEvent } from './telemetry.js';
  * higher. Size and risk are never penalties (high risk tolerance).
  */
 export function significance(pr: PrRef): number {
-  const size = Math.log10(1 + (pr.additions ?? 0) + (pr.deletions ?? 0)) * 1.4; // grows without a penalty cap
+  // Total churn lines, best recorded measure first: the exact
+  // additions+deletions split when both halves exist, else the jobs
+  // ledger's diff_lines total (fleet PRs never record the split), else a
+  // lone recorded half — a partial split is a lower bound, not a total.
+  const churn = pr.additions !== undefined && pr.deletions !== undefined
+    ? pr.additions + pr.deletions
+    : pr.diffLines ?? (pr.additions ?? 0) + (pr.deletions ?? 0);
+  const size = Math.log10(1 + churn) * 1.4; // grows without a penalty cap
   const bold = pr.risk === 'high' ? 2 : pr.risk === 'medium' ? 1 : 0.3;
   const user = pr.userFacing ? 2.5 : 0.5;
   const area = (pr.areas ?? []).some((a) => /security|auth|secrets|release|billing|core|infra/i.test(a)) ? 1.5 : 0.5;
