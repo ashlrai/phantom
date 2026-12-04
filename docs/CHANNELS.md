@@ -122,6 +122,18 @@ The same `phantom.channels.v1` matrix is served to MCP-connected agents as
 `readChannelsOverview` read, no arguments, masked addresses and
 unknown-stays-unknown honesty intact.
 
+The deeper per-bridge proof behind `phm fleet channel-health` — the
+`readChannelHealth` report with each bridge's `LIVE`/`DEGRADED`/`BLOCKED`/
+`UNKNOWN` state, request-coverage proof, answered and durable-ingress
+tallies and missing-reason names — is served to MCP-connected agents as
+`ashlr_comms_channel_health` on the native `phm mcp` gateway and as
+`fleet_channel_health` on the isolated fleet server, both running the one
+shared adapter in `src/core/comms/channel-health-mcp.ts` the
+`src/mcp/fleet-channel-health.ts` shim re-exports for the fleet surface —
+so an agent on either surface reads the same sanitized, five-second-bounded
+health the CLI prints, and a native-MCP agent never reaches for the
+isolated fleet server or shells out to `phm` for it.
+
 The desktop app's **Channels** pane (⌘K → "Open pane: Channels") draws the
 same JSON as one card per channel. A value no source can prove reads
 `unknown`, never a guessed zero; last outbound is the newest proven send —

@@ -55,10 +55,15 @@ describe('fleet runtime identity and channel health MCP tools', () => {
     }
   });
 
-  it('fleet_channel_health returns the reader report as is', async () => {
+  it('fleet_channel_health returns the reader report beside the envelope metadata', async () => {
     const report = { schemaVersion: 1, asOf: '2026-01-01T00:00:00.000Z', channels: [] };
     const { text } = await call(await connect({ channelHealth: async () => report }), 'fleet_channel_health');
-    expect(JSON.parse(text)).toEqual(report);
+    const parsed = JSON.parse(text) as Record<string, unknown>;
+    expect(parsed).toMatchObject({
+      schemaVersion: 1, snapshotKind: 'local-persisted', authority: 'none',
+      asOf: '2026-01-01T00:00:00.000Z', channels: [],
+    });
+    expect(typeof parsed.generatedAt).toBe('string');
   });
 
   it('a throwing channel-health reader reports unknown, never ok', async () => {
@@ -66,7 +71,7 @@ describe('fleet runtime identity and channel health MCP tools', () => {
       channelHealth: async () => { throw new Error('boom /Users/someone sk-secret'); },
     }), 'fleet_channel_health');
     expect(result.isError).toBeFalsy();
-    expect(JSON.parse(text)).toEqual({ status: 'unknown', reason: 'channel-health-unavailable' });
+    expect(JSON.parse(text)).toMatchObject({ status: 'unknown', reason: 'channel-health-unavailable' });
     expect(text).not.toMatch(/boom|sk-|Users/);
   });
 
