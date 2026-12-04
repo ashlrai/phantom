@@ -7,7 +7,7 @@ import {
   registerAgentIdentity, resolveAgent, stableAgentId,
 } from '../src/core/agents/bus-identity.js';
 import {
-  agentWakeClaimHolderSuffix, agentWakeMessageSuffix, announceWork, busBodyForumMention, busBodySummary, busPageResumeCursor, busReadContainsMatch, listBusChannels, postChannelHeartbeat, postChannelMessage, postLabelMessage,
+  agentWakeClaimHolderSuffix, agentWakeMessageSuffix, announceWork, busBodyForumMention, busBodyJobId, busBodyJobIds, busBodyJobMatch, busBodySummary, busPageResumeCursor, busReadContainsMatch, listBusChannels, postChannelHeartbeat, postChannelMessage, postLabelMessage,
   readAgentBusHops, readAgentChannel, readAgentChannelPresence, readAgentInbox, readAgentWakes, readAllWakes, readBusEnvelopeById, sendDirectMessage, sendHandoff,
   sendWakeRequest, shouldWake, updateWorkStatus, type AgentWakeRow, type UnifiedBusOptions,
 } from '../src/core/agents/bus-unified.js';
@@ -24,7 +24,7 @@ import type { BusEnvelope, BusJsonValue } from '../src/core/fleet/bus-envelope.j
 import { appendBusInbox, listBusInboxAfter } from '../src/core/fleet/bus-inbox.js';
 import { enqueueBusWake } from '../src/core/fleet/bus-wake-queue.js';
 import { publishGroupPresence, subscribeGroup } from '../src/core/fleet/bus-group.js';
-import { busBodyKind, busBodySchema, busV2ContractSummary } from '../src/core/agents/bus-v2-schema.js';
+import { busBodyKind, busBodySchema, busBodyThread, busV2ContractSummary } from '../src/core/agents/bus-v2-schema.js';
 import { appendBusHop } from '../src/core/fleet/bus-hoplog.js';
 
 const dirs: string[] = [];
@@ -5221,5 +5221,90 @@ describe('hops read', () => {
     expect(readAgentBusHops({ channel: 'Bad Room' }, options).status).toBe('invalid');
     expect(readAgentBusHops({ channel: '' }, options).status).toBe('invalid');
     expect(readAgentBusHops({ topic: 'UPPER' }, options).status).toBe('invalid');
+  });
+});
+
+describe('bus body job citation', () => {
+  // The one job-citation rule every `--job`/`--thread` bus read shares:
+  // `busBodyJobMatch(body, job)` is true exactly when `job` is one of
+  // `busBodyJobIds(body)` — the feed `jobId`/`taskId` citation plus the
+  // `job:<id>` v2 thread bucket — so inbox, channel, messages, work-mine
+  // and conversations can never disagree about what names a job. These
+  // predicates are pure own-field reads: a malformed or non-object body
+  // cites nothing rather than guessing.
+  const cited = (body: unknown): string[] => busBodyJobIds(body);
+  const matches = (body: unknown, job: string): boolean => busBodyJobMatch(body, job);
+
+  it('cites the feed jobId only on the feed body kinds that declare one', () => {
+    for (const kind of ['work.post', 'work.status', 'work.result', 'wake']) {
+      expect(busBodyJobId({ kind, jobId: 'RQ-JOB-9' })).toBe('RQ-JOB-9');
+      expect(cited({ kind, jobId: 'RQ-JOB-9' })).toEqual(['RQ-JOB-9']);
+      expect(matches({ kind, jobId: 'RQ-JOB-9' }, 'RQ-JOB-9')).toBe(true);
+    }
+    // A note/context body carrying a `jobId` field cites nothing through it —
+    // the field only counts on the feed kinds; the body's own `job:` thread
+    // is the citation that survives.
+    expect(busBodyJobId({ kind: 'note', jobId: 'RQ-JOB-9' })).toBeUndefined();
+    expect(cited({ kind: 'note', jobId: 'RQ-JOB-9', thread: 'job:RQ-T-1' })).toEqual(['RQ-T-1']);
+  });
+
+  it('cites a worker-handoff taskId as the fleet job it assigns', () => {
+    const handoff = { kind: 'worker-handoff', taskId: 'fleet-job-1', prompt: 'do the thing' };
+    expect(busBodyJobId(handoff)).toBe('fleet-job-1');
+    expect(cited(handoff)).toEqual(['fleet-job-1']);
+    expect(matches(handoff, 'fleet-job-1')).toBe(true);
+    // A handoff-shaped body with an extra key is no longer the receivable
+    // contract, so it cites nothing through taskId.
+    expect(busBodyJobId({ kind: 'worker-handoff', taskId: 'fleet-job-1', prompt: 'p', extra: 1 })).toBeUndefined();
+  });
+
+  it('reads the job:<id> v2 thread bucket only on note/context bodies', () => {
+    expect(busBodyThread({ kind: 'note', thread: 'job:RQ-T-1' })).toBe('job:RQ-T-1');
+    expect(cited({ kind: 'note', thread: 'job:RQ-T-1' })).toEqual(['RQ-T-1']);
+    expect(matches({ kind: 'context', thread: 'job:RQ-T-2' }, 'RQ-T-2')).toBe(true);
+    // A bare or differently-prefixed thread is a different conversation
+    // bucket and never names a job.
+    expect(cited({ kind: 'note', thread: 'chat-9' })).toEqual([]);
+    expect(matches({ kind: 'note', thread: 'chat-9' }, 'chat-9')).toBe(false);
+    // `job:` with no id names nothing.
+    expect(cited({ kind: 'note', thread: 'job:' })).toEqual([]);
+    // A feed body's own `thread` field is not a v2 thread — the kind gate
+    // keeps it out of the bucket, so only its `jobId` cites.
+    expect(busBodyThread({ kind: 'work.post', thread: 'job:RQ-T-3' })).toBeNull();
+    expect(cited({ kind: 'work.post', thread: 'job:RQ-T-3', jobId: 'RQ-J-3' })).toEqual(['RQ-J-3']);
+  });
+
+  it('rejects malformed and non-object bodies instead of guessing a citation', () => {
+    for (const body of [null, undefined, 42, 'x', [], { kind: 'work.post' },
+      { kind: 'work.post', jobId: 'has space' }, { kind: 'note', thread: '' }]) {
+      expect(busBodyJobId(body)).toBeUndefined();
+      expect(cited(body)).toEqual([]);
+      expect(matches(body, 'RQ-JOB-9')).toBe(false);
+    }
+    // A `jobId` outside the printable-label grammar cites nothing.
+    expect(cited({ kind: 'work.post', jobId: 'has space' })).toEqual([]);
+  });
+
+  it('keeps busBodyJobMatch and busBodyJobIds in agreement for every citation', () => {
+    const bodies: unknown[] = [
+      { kind: 'work.post', jobId: 'RQ-A' },
+      { kind: 'work.status', jobId: 'RQ-B' },
+      { kind: 'note', thread: 'job:RQ-C' },
+      { kind: 'note', thread: 'job:' },
+      { kind: 'note', thread: 'plain' },
+      { kind: 'worker-handoff', taskId: 'fleet-job-2', prompt: 'p' },
+      { kind: 'work.post', jobId: 'RQ-A', thread: 'job:RQ-IGNORED' },
+      {},
+      'nope',
+    ];
+    const jobs = ['RQ-A', 'RQ-B', 'RQ-C', 'RQ-IGNORED', 'fleet-job-2', 'plain', 'job:'];
+    for (const body of bodies) {
+      for (const job of jobs) {
+        // The contract's non-empty-job guarantee: an empty `job` would make
+        // `busBodyThread(body) === 'job:'` match a bare `job:` thread, but no
+        // validated `--job`/filter ever supplies one.
+        expect(matches(body, job)).toBe(cited(body).includes(job));
+      }
+    }
   });
 });
