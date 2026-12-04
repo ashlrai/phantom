@@ -2948,20 +2948,21 @@
  *     seam's own validation — writes the atomic writer cannot
  *     produce. Items emit only for the fleet's own repository
  *     since the ledger is this install's machinery;
- *   - the prompt-variant promotion registry's stranded winners:
+ *   - the prompt-variant promotion registry's unattributed winners:
  *     `phm eval prompts --promote` merges gate verdicts into
  *     <ashlr home>/eval/prompts/promotions.json — `promoted[]` the
  *     job classes whose challenger cleared the promotion gate —
- *     and assignPromptVariant (src/core/eval/prompt-variants.ts),
- *     the dispatch-time seam docs/router/prompt-ab.md describes,
- *     has no call site: the registry's only readers are the eval
- *     CLI that writes it and `phm pulse`'s dashboard, so a
- *     gate-passed merge-rate lift never reaches a dispatched job
+ *     and dispatchPromptVariant (src/core/eval/prompt-dispatch.ts),
+ *     the dispatch-time seam docs/router/prompt-ab.md describes, is
+ *     wired into the daemon fleet loop but its decision is consumed
+ *     for prompt text only: no dispatched-job record carries which
+ *     variant arm ran, so a gate-passed merge-rate lift reaches
+ *     dispatch yet stays unmeasurable in outcome evidence
  *     (promptVariantBacklogItems below). The registry is a
  *     current-winners snapshot, not a journal, so there is no
  *     window or recurrence bar: while promoted[] is non-empty the
- *     stranding is present-tense and one item — the shared seam,
- *     not one per class — asks for the wire or the recorded
+ *     attribution gap is present-tense and one item — the shared
+ *     arm stamp, not one per class — asks for it or the recorded
  *     blocker; an empty promoted[] emits nothing because the gate
  *     working as designed is not a defect. Records count only
  *     under the writer's contract (bounded classId/variant/control,
@@ -8237,17 +8238,18 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   await feed('routerWeightBacklogItems', () => routerWeightBacklogItems({ repo }));
 
   // Prompt-variant promotion registry (~/.ashlr/eval/prompts/
-  // promotions.json): gate-passed prompt-variant winners that
-  // dispatch never applies because assignPromptVariant — the
-  // documented dispatch-time seam — has no call site; until now the
-  // registry's only readers were the eval CLI and `phm pulse`
+  // promotions.json): gate-passed prompt-variant winners whose
+  // dispatch decision (dispatchPromptVariant — wired into the
+  // daemon fleet loop) is never stamped into outcome evidence, so
+  // merges cannot be attributed back to the variant arm
   // (promptVariantBacklogItems below). The registry is a
   // current-winners snapshot: while promoted[] is non-empty one item
-  // — the shared seam, not one per class — asks for the wire or the
-  // recorded blocker; held-only or absent registries emit nothing.
-  // Records count only under the writer's contract, malformed rows
-  // are skipped and counted, quoted fields are scrubbed and capped,
-  // and items emit only for the fleet's own repository.
+  // — the shared attribution stamp, not one per class — asks for it
+  // or the recorded blocker; held-only or absent registries emit
+  // nothing. Records count only under the writer's contract,
+  // malformed rows are skipped and counted, quoted fields are
+  // scrubbed and capped, and items emit only for the fleet's own
+  // repository.
   await feed('promptVariantBacklogItems', () => promptVariantBacklogItems({ repo }));
 
   // Scheduled steward disk-guardrail journal (~/.ashlr/logs/

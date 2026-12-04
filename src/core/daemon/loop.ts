@@ -462,6 +462,7 @@ import { revertedPrKeys } from '../improve/reverted.js';
 import { recordKnowledgeHits, recordKnowledgeRuns } from '../learn/retro/store.js';
 import { withFleetPlaybook, prepareFleetPlaybook, type PreparedFleetPlaybook } from '../playbooks/lanes.js';
 import { recordPlaybookUse } from '../playbooks/store.js';
+import { dispatchPromptVariant } from '../eval/prompt-dispatch.js';
 import { ROUTING_SESSION_OVERHEAD_TOKENS } from '../fleet/dispatch-router.js';
 
 type FleetQuotaReservationRefusal = Extract<
@@ -7982,7 +7983,20 @@ export async function tick(
       // V3.10 (B-U9): a standing tick's producers run with the active harness —
       // its producer prompt overlay rides on the goal (baseline: none).
       const itemGoal = outcomeDispatch ? outcomeDispatch.prompt() : buildItemGoal(item);
-      const goal = producerGoalWithGuidance(itemGoal, item, attemptId, managerCandidate);
+      // RQ-SELFOPT-PROMPT-OPT: a job class with a promoted prompt variant
+      // (or a live A/B bucket for an undecided class) dispatches the
+      // variant render instead of the incumbent goal. Manager-context
+      // prompts are composed separately and keep their prepared bytes;
+      // classification runs on the raw item text, never the assembled
+      // goal's fixed boilerplate. Null keeps incumbent behavior.
+      const promptVariant = managerCandidate ? null : dispatchPromptVariant({
+        id: item.id,
+        task: itemGoal,
+        matchTask: [item.title, item.detail].map((s) => s.trim()).filter((s) => s !== '').join('\n'),
+        repo: item.repo.split(/[\\/]/).filter(Boolean).pop(),
+        candidates: [],
+      });
+      const goal = producerGoalWithGuidance(promptVariant?.prompt ?? itemGoal, item, attemptId, managerCandidate);
       if (managerCandidate && goal !== preparedManagerPrompts.get(item.id)?.prompt) {
         return { item, spentUsd: 0, dispatched: false, dispatch: dispatchTrace(item, {
           backend, tier: backendTier, model: selectedModel, assignedBy: 'manager-context',
