@@ -223,6 +223,7 @@ import {
   TICK_PHASE_PR_TELEMETRY_SYNC_MS,
   TICK_PHASE_SESSION_TELEMETRY_SYNC_MS,
   TICK_PHASE_OUTSIDE_PR_TELEMETRY_SYNC_MS,
+  TICK_PHASE_PR_RATING_SYNC_MS,
   TICK_PHASE_SKILL_NUDGE_MS,
   TICK_PHASE_EMPTY_TAG_SYNC_MS,
   TICK_PHASE_VISIT_SYNC_MS,
@@ -4898,6 +4899,20 @@ export async function tick(
         const { syncOutsidePrLifecycleTelemetry } = await import('../metrics/outside-pr-lifecycle.js');
         await syncOutsidePrLifecycleTelemetry({ signal });
       }, { deadlineMs: TICK_PHASE_OUTSIDE_PR_TELEMETRY_SYNC_MS, parentSignal: opts.signal, log: phaseLog });
+      // PR-rating producer: fold unjudged pr.merged telemetry rows into
+      // sampled pr.rated rows through the llm-judge — the rating blend in
+      // scoring.quality() only moved when `phm metrics rate` ran by hand.
+      // The producer module (metrics/pr-rating.ts) is a sibling change; the
+      // sync resolves it lazily and reports 'producer-missing' — surfaced
+      // here as skipped, never a tick failure — until it lands. Bounded
+      // fetch limit, deterministic sampled() gate, llm-judge dedup;
+      // best-effort; launchOffTickJob keeps it single-flight.
+      launchOffTickJob('pr-rating-sync', async signal => {
+        const { syncPrRating } = await import('../metrics/pr-rating-sync.js');
+        const result = await syncPrRating({ signal });
+        if (result.state === 'producer-missing') return skipTickPhase(result.detail ?? 'pr-rating producer not shipped');
+        if (result.state === 'error') throw new Error(result.detail ?? 'pr-rating sync failed');
+      }, { deadlineMs: TICK_PHASE_PR_RATING_SYNC_MS, parentSignal: opts.signal, log: phaseLog });
       // Shadow skill learning: fold the same jobs-ledger tail into candidate
       // recovery skill cards, with the standing revert set so a merge that
       // did not hold never seeds a "recovery" draft. Best-effort and
