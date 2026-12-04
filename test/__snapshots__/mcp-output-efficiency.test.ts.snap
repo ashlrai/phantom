@@ -405,6 +405,10 @@ exports[`MCP CLI JSON inventory > keeps the inventory fields and native classifi
       "safety": "append",
     },
     {
+      "name": "ashlr_agent_bus_claims",
+      "safety": "read",
+    },
+    {
       "name": "ashlr_agent_bus_work",
       "safety": "read",
     },
@@ -3411,6 +3415,73 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
       "type": "object",
     },
     "name": "ashlr_agent_bus_claim",
+  },
+  {
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "before": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "contains": {
+          "description": "<description>",
+          "maxLength": 512,
+          "minLength": 1,
+          "type": "string",
+        },
+        "excludeOwner": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,256}$",
+          "type": "string",
+        },
+        "job": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
+          "type": "string",
+        },
+        "jobs": {
+          "description": "<description>",
+          "type": "boolean",
+        },
+        "key": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "limit": {
+          "description": "<description>",
+          "maximum": 1024,
+          "minimum": 1,
+          "type": "integer",
+        },
+        "origin": {
+          "description": "<description>",
+          "enum": [
+            "resource",
+            "message",
+            "team",
+            "board",
+          ],
+          "type": "string",
+        },
+        "owner": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,256}$",
+          "type": "string",
+        },
+        "repo": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "since": {
+          "description": "<description>",
+          "type": "string",
+        },
+      },
+      "required": [],
+      "type": "object",
+    },
+    "name": "ashlr_agent_bus_claims",
   },
   {
     "inputSchema": {

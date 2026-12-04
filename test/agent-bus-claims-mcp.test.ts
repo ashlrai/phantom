@@ -1,0 +1,276 @@
+/**
+ * ashlr_agent_bus_claims: the live coordination-claims read over the native
+ * MCP surface — the same `listBusClaims` projection `phm agents bus claim
+ * list` and the isolated fleet server's `fleet_bus_claims` serve, so an
+ * MCP-connected agent can answer "who holds this claim key" and "what is
+ * live across every origin" fleet-wide — with every claim filter — without
+ * shelling out to `phm` or reaching for the isolated fleet server, beside
+ * the `ashlr_agent_bus_claim` mutation that acquires, renews, releases and
+ * completes the leases this read reports.
+ *
+ * Two layers are covered: `callNativeTool` proves the gated pipeline —
+ * schema validation, the strict argument allowlist that refuses caller
+ * roots/paths/clocks and every malformed filter before any store read,
+ * the KILL switch never gating a read, and the shared secret scrub every
+ * native result passes — while the read itself runs against the hermetic
+ * ASHLR_HOME exactly as `phm` resolves it: the coordination table and
+ * identity registry roots stay server-owned and claims are written through
+ * the same `acquireCoordination` the claim verbs use.
+ *
+ * Hermetic: ASHLR_HOME/HOME/PHM_AGENT_ID are stubbed per test into a
+ * mkdtemp root; claims land at the derived `<ASHLR_HOME>/fleet`
+ * coordination store `listBusClaims` reads with no root override, and
+ * identities through `registerAgentIdentity`. No real ~/.ashlr is touched.
+ */
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { callNativeTool, listNativeTools, nativeToolSafety } from '../src/core/mcp-native.js';
+import { acquireCoordination, type CoordinationOrigin } from '../src/core/agents/claim-store.js';
+import { registerAgentIdentity, stableAgentId } from '../src/core/agents/bus-identity.js';
+
+const NAME = 'ashlr_agent_bus_claims';
+
+let home: string;
+let fleetRoot: string;
+
+beforeEach(() => {
+  home = mkdtempSync(join(tmpdir(), 'bus-claims-mcp-'));
+  // Mirror the board fixture: ASHLR_HOME relocates the data root while the
+  // policy authority (KILL sentinel) and config stay under HOME/.ashlr —
+  // here the same directory, exactly as a default install resolves it.
+  vi.stubEnv('ASHLR_HOME', join(home, '.ashlr'));
+  vi.stubEnv('HOME', home);
+  vi.stubEnv('PHM_AGENT_ID', '');
+  fleetRoot = join(home, '.ashlr', 'fleet');
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
+  rmSync(home, { recursive: true, force: true });
+});
+
+const payload = (result: Awaited<ReturnType<typeof callNativeTool>>) =>
+  JSON.parse(result.content[0]!.text) as Record<string, unknown>;
+
+const NOW = 1_800_000_000_000;
+const STARTED = new Date(NOW).toISOString();
+
+/** One live claim at the server-owned coordination root — the same store
+ * `listBusClaims` reads when the tool passes no root. Distinct scopes keep
+ * every acquire conflict-free. */
+function claim(key: string, owner: string, opts: {
+  origin?: CoordinationOrigin; started?: string | null; teamTarget?: { repo: string; branch?: string; path?: string };
+} = {}) {
+  const result = acquireCoordination({
+    root: fleetRoot, origin: opts.origin ?? 'resource', key, owner,
+    leaseMs: 600_000, leaseUntil: NOW + 600_000, sourceId: `op-${key}`,
+    now: NOW, started: opts.started === undefined ? STARTED : opts.started,
+    ...(opts.teamTarget === undefined ? {} : { teamTarget: opts.teamTarget }),
+  });
+  expect(result.status).toBe('acquired');
+}
+
+interface ClaimsPage {
+  source: string;
+  claims: { key: string; owner: string; origin: string; live: boolean; started: string | null }[];
+  matched?: number;
+  omitted?: number;
+  owner?: { ref: string; identity: string | null; registry: string };
+  feed?: string;
+}
+
+const read = async (args: Record<string, unknown> = {}) => {
+  const result = await callNativeTool(NAME, args);
+  expect(result.isError, JSON.stringify(args)).not.toBe(true);
+  return payload(result) as unknown as ClaimsPage & Record<string, unknown>;
+};
+
+/** Five claims across every origin and owner label — every filter has a live target. */
+function populatedClaims() {
+  registerAgentIdentity({ handle: 'worker', aliases: ['lane-worker'] }, { root: fleetRoot });
+  claim('repo:ashlrai/phantom', 'worker');
+  claim('queue:RQ-ALPHA', 'agent:worker');
+  claim('pr:ashlrai/phantom#7', 'agent:other', { started: null });
+  claim('path:beta/repo:src/**', 'lane-worker');
+  claim('team:gamma/repo:feat', 'agent:lead', {
+    origin: 'team', teamTarget: { repo: 'gamma/repo', branch: 'feat' },
+  });
+  claim('board:delivery-9', 'agent:boardop', { origin: 'board', started: null });
+}
+
+describe('ashlr_agent_bus_claims registration', () => {
+  it('is a read-class native tool with the shared filter schema', () => {
+    expect(nativeToolSafety(NAME)).toBe('read');
+    const tool = listNativeTools().find(candidate => candidate.name === NAME);
+    expect(tool).toBeDefined();
+    expect(tool!.inputSchema).toMatchObject({
+      type: 'object', required: [], additionalProperties: false,
+      properties: {
+        key: { type: 'string' }, owner: { type: 'string' }, excludeOwner: { type: 'string' },
+        contains: { type: 'string' }, origin: { type: 'string', enum: ['resource', 'message', 'team', 'board'] },
+        repo: { type: 'string' }, since: { type: 'string' }, before: { type: 'string' },
+        job: { type: 'string' }, jobs: { type: 'boolean' }, limit: { type: 'integer' },
+      },
+    });
+  });
+});
+
+describe('ashlr_agent_bus_claims argument gates', () => {
+  it('refuses malformed claim keys, labels, needles, origins, repos, times and pages before any store read', async () => {
+    const bad: Record<string, unknown>[] = [
+      { key: 'bogus' }, { key: 'path:ashlrai/phantom' }, { key: 'repo:not-a-repo' }, { key: 'queue:' }, { key: 5 }, { key: null },
+      { owner: 'has space' }, { owner: '' }, { owner: 5 }, { owner: null },
+      { excludeOwner: 'has space' }, { excludeOwner: '' }, { excludeOwner: 5 }, { excludeOwner: null },
+      { contains: '' }, { contains: '   ' }, { contains: 'x'.repeat(513) }, { contains: 5 }, { contains: null },
+      { origin: 'bogus' }, { origin: 'RESOURCE' }, { origin: 1 }, { origin: null },
+      { repo: 'not-a-repo' }, { repo: 'a/b/c' }, { repo: '' }, { repo: ' has space ' }, { repo: 5 }, { repo: null },
+      { since: 5 }, { since: 'bogus' }, { since: null }, { since: '' },
+      { before: 5 }, { before: 'bogus' }, { before: null }, { before: '' },
+      { job: 'has space' }, { job: '' }, { job: 'x'.repeat(129) }, { job: 5 }, { job: null },
+      { jobs: 'yes' }, { jobs: 1 }, { jobs: null },
+      { limit: 0 }, { limit: -1 }, { limit: 1.5 }, { limit: '5' }, { limit: null }, { limit: 1025 },
+    ];
+    for (const args of bad) {
+      const result = await callNativeTool(NAME, args);
+      expect(result.isError, JSON.stringify(args)).toBe(true);
+    }
+  });
+
+  it('refuses caller roots, runs dirs, clocks and unknown keys', async () => {
+    for (const key of ['root', 'runsDir', 'cwd', 'now', 'path', 'home', 'fleetRoot', 'agent', 'extra', 'op']) {
+      const result = await callNativeTool(NAME, { [key]: '/tmp/evil' });
+      expect(result.isError, key).toBe(true);
+    }
+  });
+
+  it('keeps reading while the kill switch is engaged — reads are never KILL-gated', async () => {
+    mkdirSync(join(home, '.ashlr'), { recursive: true });
+    writeFileSync(join(home, '.ashlr', 'KILL'), 'killed\n');
+    const page = await read({});
+    expect(page['source']).toBe('missing');
+  });
+});
+
+describe('ashlr_agent_bus_claims read', () => {
+  it('reports a verified-empty table on missing state — never an invented list', async () => {
+    const page = await read({});
+    expect(page['source']).toBe('missing');
+    expect(page['claims']).toEqual([]);
+    expect(page['schemaVersion']).toBe(1);
+    expect(page['snapshotKind']).toBe('local-persisted');
+    expect(page['authority']).toBe('none');
+    expect(typeof page['generatedAt']).toBe('string');
+  });
+
+  it('lists live claims across every origin with honest fields and no fencing tokens', async () => {
+    populatedClaims();
+    const page = await read({});
+    expect(page['source']).toBe('available');
+    const keys = page.claims.map(row => row.key).sort();
+    expect(keys).toEqual([
+      'board:delivery-9', 'path:beta/repo:src/**', 'pr:ashlrai/phantom#7',
+      'queue:RQ-ALPHA', 'repo:ashlrai/phantom', 'team:gamma/repo:feat',
+    ]);
+    expect(page.claims.every(row => row.live === true)).toBe(true);
+    // The fencing token is a bearer capability: it never leaves the store.
+    expect(JSON.stringify(page)).not.toMatch(/[a-f0-9]{64}/);
+  });
+
+  it('narrows to claims that would block an acquire of the given key', async () => {
+    populatedClaims();
+    // repo:ashlrai/phantom blocks a path acquire inside it; the queue and
+    // board claims block nothing it names.
+    const blocked = await read({ key: 'path:ashlrai/phantom:src/**' });
+    expect(blocked.claims.map(row => row.key)).toEqual(['repo:ashlrai/phantom']);
+    const free = await read({ key: 'queue:RQ-FREE' });
+    expect(free.claims).toEqual([]);
+    // A pr: key blocks only its own number.
+    expect((await read({ key: 'pr:ashlrai/phantom#8' })).claims).toEqual([]);
+    expect((await read({ key: 'pr:ashlrai/phantom#7' })).claims.map(row => row.key)).toEqual(['pr:ashlrai/phantom#7']);
+  });
+
+  it('resolves owner and excludeOwner through the identity registry', async () => {
+    populatedClaims();
+    const workerId = stableAgentId('worker');
+    for (const ref of ['worker', 'agent:worker', 'lane-worker', workerId]) {
+      const page = await read({ owner: ref });
+      expect(page.owner).toMatchObject({ ref, identity: workerId, registry: 'available' });
+      expect(page.claims.map(row => row.owner).sort()).toEqual(['agent:worker', 'lane-worker', 'worker']);
+    }
+    // excludeOwner drops every label of the same identity, inverted.
+    const others = await read({ excludeOwner: 'worker' });
+    expect(others.claims.every(row => !['worker', 'agent:worker', 'lane-worker'].includes(row.owner))).toBe(true);
+    expect(others.claims.map(row => row.key).sort()).toEqual([
+      'board:delivery-9', 'pr:ashlrai/phantom#7', 'team:gamma/repo:feat',
+    ]);
+    // An unresolvable ref keeps exact-label matching and says so.
+    const labelOnly = await read({ owner: 'unregistered' });
+    expect(labelOnly.owner).toMatchObject({ ref: 'unregistered', identity: null, registry: 'available' });
+    expect(labelOnly.claims).toEqual([]);
+  });
+
+  it('filters by origin class and repo scope', async () => {
+    populatedClaims();
+    const team = await read({ origin: 'team' });
+    expect(team.claims.map(row => row.key)).toEqual(['team:gamma/repo:feat']);
+    const board = await read({ origin: 'board' });
+    expect(board.claims.map(row => row.key)).toEqual(['board:delivery-9']);
+    // repo: keeps claims scoped to the slug — a repo:/path:/pr: key naming
+    // it or a team claim whose recorded repo target equals it; queue: and
+    // board: claims record no provable repo and never match.
+    const phantom = await read({ repo: 'AshlrAI/Phantom' });
+    expect(phantom.claims.map(row => row.key).sort()).toEqual(['pr:ashlrai/phantom#7', 'repo:ashlrai/phantom']);
+    // gamma/repo matches only the team claim — its recorded repo target —
+    // never the beta/repo path claim, a different repo.
+    const gamma = await read({ repo: 'gamma/repo' });
+    expect(gamma.claims.map(row => row.key)).toEqual(['team:gamma/repo:feat']);
+  });
+
+  it('applies contains over the claim row text and the [since, before) window on started', async () => {
+    populatedClaims();
+    const needle = await read({ contains: 'PHANTOM' });
+    expect(needle.claims.map(row => row.key).sort()).toEqual(['pr:ashlrai/phantom#7', 'repo:ashlrai/phantom']);
+    // started is the lease's ISO acquisition time; the two claims keeping
+    // no start stamp never match a time bound — unknown stays out.
+    const since = await read({ since: '2000-01-01T00:00:00Z' });
+    expect(since.claims.every(row => row.started !== null)).toBe(true);
+    expect(since.claims.map(row => row.key).sort()).toEqual([
+      'path:beta/repo:src/**', 'queue:RQ-ALPHA', 'repo:ashlrai/phantom', 'team:gamma/repo:feat',
+    ]);
+    const window = await read({ since: '2000-01-01T00:00:00Z', before: '2000-01-02T00:00:00Z' });
+    expect(window.claims).toEqual([]);
+  });
+
+  it('pages with limit and reports the honest matched/omitted totals', async () => {
+    populatedClaims();
+    const page = await read({ limit: 2 });
+    expect(page.claims).toHaveLength(2);
+    expect(page.matched).toBe(6);
+    expect(page.omitted).toBe(4);
+  });
+
+  it('joins each claim with the feed jobs its keys block and reports the feed state', async () => {
+    populatedClaims();
+    const page = await read({ jobs: true });
+    // No work feed was announced under this root, so the feed read resolves
+    // honestly — the join reports its own state, never an invented match.
+    expect(typeof page.feed).toBe('string');
+    expect(page.claims.length).toBe(6);
+    // The job scope resolves the named id through the same feed read.
+    const scoped = await read({ job: 'RQ-ALPHA' });
+    expect(typeof scoped.feed).toBe('string');
+    expect(scoped.claims.length).toBeLessThanOrEqual(6);
+  });
+
+  it('keeps unavailable honest — a damaged store never reads as an empty list', async () => {
+    populatedClaims();
+    mkdirSync(join(fleetRoot, 'coordination'), { recursive: true });
+    writeFileSync(join(fleetRoot, 'coordination', 'claims.json'), 'invalid JSON');
+    const result = await callNativeTool(NAME, {});
+    expect(result.isError).not.toBe(true);
+    const page = payload(result);
+    expect(page['status']).toBe('unavailable');
+    expect(page).not.toHaveProperty('claims');
+  });
+});

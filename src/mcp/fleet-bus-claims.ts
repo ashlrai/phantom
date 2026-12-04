@@ -1,211 +1,37 @@
 /**
- * `fleet_bus_claims` MCP adapter: the live coordination-claims read —
- * `listBusClaims`, the same read `phm agents bus claim list` serves. Every
- * other bus tool reports claims only inside its own slice —
- * `fleet_agent_work`'s digest carries the claims one agent holds,
- * `fleet_work_feed`'s `claims` join annotates the jobs one feed page
- * lists, and `fleet_coordination_claims` reads the separate host advisory
- * ledger — none answers "who holds this claim key" or "what is live across
- * every origin" fleet-wide. This tool is the claim table's own read: the
- * live `resource`/`message`/`team`/`board` leases the one coordination
- * store keeps, narrowed by the same `key` overlap preview, `owner`
- * identity-label match and `excludeOwner` sender-exclusion, `contains`
- * row-text search, `origin` class filter, `repo` repo-scope filter,
- * `since`/`before` start-time
- * window, `job` feed-job scope filter and `jobs` feed join the
- * CLI flags apply, with `source` keeping a missing table verified-empty
- * and an unreadable one `unavailable` — never an invented empty list.
+ * `fleet_bus_claims` MCP adapter — a re-export shim. The parser, reader and
+ * claims listing live in `src/core/agents/bus-claims-mcp.ts` so the isolated
+ * fleet server and the native `phm mcp` gateway (`ashlr_agent_bus_claims`)
+ * validate identically and can never disagree on the argument rule, a
+ * filter's meaning or a page's honest counts. See that module's header for
+ * the full contract.
  *
- * `key` validates through the same `parseClaimKey` grammar claim acquire
- * enforces, `owner` takes the claim store's own printable-label bound
- * (wider than the 128-char bus address cap because claim owners are
- * coordination labels, not routing addresses), `origin` is the
- * COORDINATION_ORIGINS enum and `jobs` a JSON boolean — every value is
- * checked before the store is touched, so an MCP client can never
- * disagree with the CLI about what a filter means. Read-only: no caller
- * root, path or cwd is accepted — the coordination and feed roots stay
- * server-owned — and the tool never acquires, renews, releases or
- * completes a claim. Routing labels are data, never authenticated
- * identity; claims coordinate scope and grant no execution, claim, merge,
- * push, spend or dispatch authority, and fencing tokens never leave the
- * store.
+ * This module keeps only the fleet-facing names `fleet-server.ts` and the
+ * fleet tests import.
  */
-import { COORDINATION_ORIGINS, type CoordinationOrigin } from '../core/agents/claim-store.js';
 import {
-  BUS_CLAIMS_LIST_LIMIT_MAX, listBusClaims,
-  type BusClaimsListOptions, type BusClaimsListResult,
-} from '../core/agents/bus-claims.js';
-import { parseClaimKey } from '../core/agents/bus-v2-schema.js';
-import { busWorkFeedRepoKey } from '../core/agents/bus-work-feed-read.js';
-import { BUS_READ_CONTAINS_MAX } from '../core/agents/bus-unified.js';
-import { parseSince } from '../core/fleet/agent-messages.js';
+  parseAgentBusClaimsArgs, readAgentBusClaims,
+} from '../core/agents/bus-claims-mcp.js';
+import type {
+  AgentBusClaimsArgs, AgentBusClaimsDeps, AgentBusClaimsResult,
+} from '../core/agents/bus-claims-mcp.js';
 
-/** The claim store's own owner-label bound — printable ASCII, 1–256 chars. */
-const CLAIM_OWNER = /^[\x21-\x7e]{1,256}$/;
+export type FleetBusClaimsArgs = AgentBusClaimsArgs;
+export type FleetBusClaimsDeps = AgentBusClaimsDeps;
+export type FleetBusClaimsResult = AgentBusClaimsResult;
 
-const CLAIMS_KEYS = new Set(['key', 'owner', 'excludeOwner', 'contains', 'origin', 'repo', 'since', 'before', 'job', 'jobs', 'limit']);
-
-/** The feed `--job` grammar `claim list --job` shares: a printable routing label of 1-128 characters. */
-const JOB_LABEL = /^[\x21-\x7e]{1,128}$/;
-
-export interface FleetBusClaimsArgs {
-  /** Keep only live claims that would block an acquire of this v2 claim key — the same overlap rule `claim list --key` applies. */
-  key?: string;
-  /** Keep only live claims owned by this routing ref — a handle, `agent:<handle>`, stable id or alias resolved through the server-side registry, exact-label fallback when unresolvable. */
-  owner?: string;
-  /** Drop live claims owned by this routing ref — the same identity-label resolution `owner` applies, inverted; composes with `owner`. */
-  excludeOwner?: string;
-  /** Keep only live claims whose key, sourceId or repo/branch/path target fields carry this text — the same case-insensitive substring rule every bus read's `--contains` applies. */
-  contains?: string;
-  /** Keep only live claims of this origin class — resource, message, team or board. */
-  origin?: CoordinationOrigin;
-  /** Keep only live claims scoped to this repo — the lowercase `owner/name` key `claim list --repo` applies: a `repo:`/`path:`/`pr:` claim key naming it, or a team claim whose recorded repo target equals it case-insensitively; `queue:` keys, `board:` claims and rows recording no repo never match. */
-  repo?: string;
-  /** Keep only live claims whose recorded `started` is at or after this cutoff — 15m, 2h, 1d, epoch ms or an ISO time, the same grammar `claim list --since` takes; claims keeping no start stamp never match. */
-  since?: number;
-  /** Keep only live claims whose recorded `started` is strictly before this cutoff on the same grammar — the exclusive upper bound composing with `since` into one [since, before) window, the same rule `claim list --before` applies. */
-  before?: number;
-  /** Keep only live claims that block the named feed job — the same declared-claim-key overlap `claim list --job` applies, resolved through the server-side work-feed read. */
-  job?: string;
-  /** Also join each claim with the announced feed jobs its keys block and report the feed read state. */
-  jobs?: boolean;
-  /** Keep only the first `limit` claims of the filtered list in the store's own order; the result then reports `matched` (the filtered total before the slice) and `omitted` (the claims beyond the shown page) — the same page bound `phm agents bus claim list --limit` applies. */
-  limit?: number;
-}
-
-/**
- * Runtime argument validation: low-level SDK servers never check the
- * tools/list schema, so the server re-validates on every call. `key`
- * takes the same `parseClaimKey` grammar `work.claim` bodies and
- * `claim list --key` enforce, `owner` and `excludeOwner` the claim
- * store's printable-label bound, `contains` the shared bus `--contains`
- * bound (non-empty, at most `BUS_READ_CONTAINS_MAX`), `origin` the
- * COORDINATION_ORIGINS enum, `repo` the same `owner/name` slug grammar
- * `claim list --repo` and the work feed's `repo` filter share — normalized
- * through `busWorkFeedRepoKey` — `job` the feed `--job` printable-label
- * grammar, `since`/`before` the shared bus time grammar
- * resolved through `parseSince` — `since` inclusive and `before` exclusive
- * on the claim's recorded `started`, one [since, before) window — `jobs` a
- * JSON boolean and `limit` an integer page bound of 1..BUS_CLAIMS_LIST_LIMIT_MAX.
- * Unknown keys, wrong types, caller roots and malformed values are all
- * refused before the store is touched.
- */
+/** Validate MCP arguments into the shared claims listing — the shared core parser. */
 export function parseFleetBusClaimsArgs(args: Record<string, unknown>): FleetBusClaimsArgs | null {
-  if (Object.keys(args).some(key => !CLAIMS_KEYS.has(key))) return null;
-  const parsed: FleetBusClaimsArgs = {};
-  const key = args.key;
-  if (key !== undefined) {
-    if (typeof key !== 'string' || parseClaimKey(key) === undefined) return null;
-    parsed.key = key;
-  }
-  const job = args.job;
-  if (job !== undefined) {
-    if (typeof job !== 'string' || !JOB_LABEL.test(job)) return null;
-    parsed.job = job;
-  }
-  const owner = args.owner;
-  if (owner !== undefined) {
-    if (typeof owner !== 'string' || !CLAIM_OWNER.test(owner)) return null;
-    parsed.owner = owner;
-  }
-  const excludeOwner = args.excludeOwner;
-  if (excludeOwner !== undefined) {
-    if (typeof excludeOwner !== 'string' || !CLAIM_OWNER.test(excludeOwner)) return null;
-    parsed.excludeOwner = excludeOwner;
-  }
-  const contains = args.contains;
-  if (contains !== undefined) {
-    if (typeof contains !== 'string' || contains.trim() === '' || contains.length > BUS_READ_CONTAINS_MAX) return null;
-    parsed.contains = contains;
-  }
-  const origin = args.origin;
-  if (origin !== undefined) {
-    if (typeof origin !== 'string' || !(COORDINATION_ORIGINS as readonly string[]).includes(origin)) return null;
-    parsed.origin = origin as CoordinationOrigin;
-  }
-  const repo = args.repo;
-  if (repo !== undefined) {
-    if (typeof repo !== 'string') return null;
-    const normalized = busWorkFeedRepoKey(repo);
-    if (normalized === undefined) return null;
-    parsed.repo = normalized;
-  }
-  const since = args.since;
-  if (since !== undefined) {
-    if (typeof since !== 'string') return null;
-    const resolved = parseSince(since);
-    if (resolved === null) return null;
-    parsed.since = resolved;
-  }
-  const before = args.before;
-  if (before !== undefined) {
-    if (typeof before !== 'string') return null;
-    const resolved = parseSince(before);
-    if (resolved === null) return null;
-    parsed.before = resolved;
-  }
-  const jobs = args.jobs;
-  if (jobs !== undefined) {
-    if (typeof jobs !== 'boolean') return null;
-    parsed.jobs = jobs;
-  }
-  const limit = args.limit;
-  if (limit !== undefined) {
-    if (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > BUS_CLAIMS_LIST_LIMIT_MAX) return null;
-    parsed.limit = limit;
-  }
-  return parsed;
+  return parseAgentBusClaimsArgs(args);
 }
-
-export interface FleetBusClaimsDeps {
-  list?: (options: BusClaimsListOptions) => BusClaimsListResult;
-}
-
-interface FleetBusClaimsMeta {
-  schemaVersion: 1;
-  snapshotKind: 'local-persisted';
-  authority: 'none';
-  generatedAt: string;
-}
-
-/** The shared list union with the MCP envelope metadata on every member. */
-export type FleetBusClaimsResult = FleetBusClaimsMeta & BusClaimsListResult;
 
 /**
- * One claims listing through the shared `listBusClaims` read — the
- * identical read `phm agents bus claim list` runs, so live-row filtering,
- * owner identity matching, origin classes, the `repo` scope filter, the
- * `started` time window,
- * the `job` feed-job scope filter, the `jobs` feed join and the
- * `missing`/`available`/`unavailable` source honesty can never diverge
- * between the CLI and this tool. Non-ok results pass through untouched:
- * `invalid` and `unavailable` keep their own status, `asOf` and `feed`
- * state, never an
- * invented empty claim list, and `ok` keeps `claims`, the resolved `owner`
- * match, the `feed` read state and the `job` resolution exactly as the
- * projection reports them.
+ * One claims listing through the shared `listBusClaims` projection — the
+ * shared core read `ashlr_agent_bus_claims` runs identically.
  */
-export async function readFleetBusClaims(
+export function readFleetBusClaims(
   args: FleetBusClaimsArgs,
   deps: FleetBusClaimsDeps = {},
 ): Promise<FleetBusClaimsResult> {
-  const list = deps.list ?? listBusClaims;
-  const result = list({
-    ...(args.key === undefined ? {} : { key: args.key }),
-    ...(args.owner === undefined ? {} : { owner: args.owner }),
-    ...(args.excludeOwner === undefined ? {} : { excludeOwner: args.excludeOwner }),
-    ...(args.contains === undefined ? {} : { contains: args.contains }),
-    ...(args.origin === undefined ? {} : { origin: args.origin }),
-    ...(args.repo === undefined ? {} : { repo: args.repo }),
-    ...(args.since === undefined ? {} : { since: args.since }),
-    ...(args.before === undefined ? {} : { before: args.before }),
-    ...(args.job === undefined ? {} : { job: args.job }),
-    ...(args.jobs === undefined ? {} : { jobs: args.jobs }),
-    ...(args.limit === undefined ? {} : { limit: args.limit }),
-  });
-  return {
-    schemaVersion: 1 as const, snapshotKind: 'local-persisted' as const,
-    authority: 'none' as const, generatedAt: new Date().toISOString(),
-    ...result,
-  };
+  return readAgentBusClaims(args, deps);
 }
