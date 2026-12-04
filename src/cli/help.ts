@@ -973,6 +973,10 @@ export function agentDocsText(): string {
   lines.push('Agent bus wakes: ashlr_agent_bus_wakes — the wake-hint read');
   lines.push('(`phm agents bus wakes`/`fleet_agent_wakes`) over MCP; read-only, the');
   lines.push('same filters and honest counts.');
+  lines.push('Agent bus group: ashlr_agent_bus_group — the ad-hoc');
+  lines.push('`group:<room>:<topic>` room transcript (`phm comms bus group read`/');
+  lines.push('`fleet_bus_group`) over MCP; read-only, required room+topic, an');
+  lines.push('empty room answers an honest empty page.');
   lines.push('Agent bus dead letters: ashlr_agent_bus_dead_letters — the transport');
   lines.push('dead-letter sink\'s retained delivery-failure reports');
   lines.push('(`phm agents bus dead-letters`/`fleet_bus_dead_letters`) over MCP;');
