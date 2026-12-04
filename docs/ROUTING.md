@@ -1619,3 +1619,20 @@ unsupported rows counted separately) are reported alongside a
 `promotion_gate` requiring prospective
 matched evidence before any live routing change. When `metrics/route.shadow.jsonl`
 exists, `phm route explain --json` exposes the same report as `shadow_comparison`.
+
+The journal does not depend on the manual verb alone. `phm route decide` —
+the call dispatchd's per-tick `observe_typed_route` samples on the first
+ready queue row — appends each request together with the live pick it
+returned as a `route.shadow-request.v1` row to
+`metrics/route.shadow-requests.jsonl` (`ASHLR_ROUTE_SHADOW_RECORD=0` opts
+out; the append is advisory and can never change the decision). On the
+daemon's self-improvement cadence the `route-shadow-eval-sync` off-tick job
+(`syncRouteShadowEvaluations` in `src/core/router/shadow-request-sync.ts`)
+replays the rows past its `metrics/route.shadow-eval.json` byte-offset
+watermark through `evaluateShadowPolicy` on fresh route sources, router
+outcomes and controller-quality receipts, and appends the same
+`route.shadow.v1` records — capped per run, abortable, and deferred rather
+than guessed when the evidence reads fail. The recorded live lane is passed
+through as `live_lane`, so `live` in each record is what production
+actually chose while candidate ranking and outcome support reflect
+evaluation-time evidence.

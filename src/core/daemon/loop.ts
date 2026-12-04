@@ -221,6 +221,7 @@ import {
   TICK_PHASE_CI_RERUN_MS,
   TICK_PHASE_REWARD_SYNC_MS,
   TICK_PHASE_PR_TELEMETRY_SYNC_MS,
+  TICK_PHASE_ROUTE_SHADOW_SYNC_MS,
   TICK_PHASE_SESSION_TELEMETRY_SYNC_MS,
   TICK_PHASE_OUTSIDE_PR_TELEMETRY_SYNC_MS,
   TICK_PHASE_TOOL_TELEMETRY_SYNC_MS,
@@ -4959,6 +4960,18 @@ export async function tick(
           await syncJudgePlaybookLessons({ signal });
         }, { deadlineMs: TICK_PHASE_JUDGE_PLAYBOOK_SYNC_MS, parentSignal: opts.signal, log: phaseLog });
       }
+      // Lane-shadow producer: `phm route decide` journals each sampled
+      // dispatch request (route.shadow-request.v1); this pass replays the
+      // backlog through evaluateShadowPolicy on fresh sources, outcomes and
+      // quality receipts and appends the route.shadow.v1 records
+      // route-shadow-starvation-backlog and shadow-route-backlog read — the
+      // channel whose only writer used to be the manual `route shadow eval
+      // --record` verb. Watermark-bounded, capped per run, best-effort;
+      // launchOffTickJob keeps it single-flight.
+      launchOffTickJob('route-shadow-eval-sync', async signal => {
+        const { syncRouteShadowEvaluations } = await import('../router/shadow-request-sync.js');
+        await syncRouteShadowEvaluations({ signal });
+      }, { deadlineMs: TICK_PHASE_ROUTE_SHADOW_SYNC_MS, parentSignal: opts.signal, log: phaseLog });
     } else {
       await runPhase('reflection', TICK_PHASE_REFLECTION_MS, run);
     }

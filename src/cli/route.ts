@@ -51,7 +51,18 @@ async function routeDecide(args: string[]): Promise<number> {
     const { loadRouteSources } = await import('../core/routing/decision-candidates.js');
     const { decideRoute } = await import('../core/routing/decision.js');
     const { withRunwayYield } = await import('../core/queue/route-yield.js');
-    console.log(JSON.stringify(await decideRoute(request.data, await withRunwayYield(root, await loadRouteSources(root)))));
+    const decision = await decideRoute(request.data, await withRunwayYield(root, await loadRouteSources(root)));
+    console.log(JSON.stringify(decision));
+    // Advisory shadow evidence: dispatchd samples this verb on real queue
+    // rows, so the request+live pair is the production stream the lane-shadow
+    // journal needs. One bounded append after the answer is printed; a write
+    // failure can never change the decision or the exit code. ASHLR_ROUTE_SHADOW_RECORD=0 opts out.
+    if (process.env['ASHLR_ROUTE_SHADOW_RECORD'] !== '0') {
+      try {
+        const { buildShadowRouteRequestRow, recordShadowRouteRequest } = await import('../core/router/shadow-policy.js');
+        await recordShadowRouteRequest(root, buildShadowRouteRequestRow(request.data, decision));
+      } catch { /* observation only */ }
+    }
     return 0;
   } catch {
     console.error(JSON.stringify({ error: 'Route input or decision unavailable' })); return 1;
