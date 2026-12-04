@@ -62,6 +62,15 @@ export interface ContributorPlan {
    *  --json caller that stops there still gets the runnable "where is the
    *  work" pointer the verb answers standardized as `workDiscovery`. */
   workDiscovery: string;
+  /** The read-only command that reports this machine's contributor-readiness
+   *  verdicts and `nextStep` — the "can this machine contribute" check that
+   *  runs today while the broker is absent. On the plan itself — not only the
+   *  verb answers — for the same reason `workDiscovery` is: the bare plan is
+   *  the first surface a contributor lands on, and `workDiscovery`/`guide`/
+   *  `today` name the work and the flow but not the readiness read, so a
+   *  --json caller that stops there still gets the runnable "is my machine
+   *  ready" pointer the verb answers standardized as `readiness`. */
+  readiness: string;
   /** The repo-relative path of the contribution-flow walkthrough doc —
    *  `guide`'s repo-relative spelling, like `path` in `today[]`. */
   guide: string;
@@ -104,6 +113,21 @@ function todayPath(path: string, does: string): ContributorPath {
  *  I contribute". */
 export const CONTRIBUTOR_WORK_COMMAND = 'phm fleet supply --contributor --json';
 
+/** The command that reports this machine's contributor-readiness verdicts —
+ *  the "can this machine contribute" check that runs today while the broker
+ *  is absent: `phm node contributor status` still answers `enrolled:false`
+ *  for the planned enrollment, but it also emits the runtime, phm-drift,
+ *  local-node, installed-CLI, git, git-identity, npm, registry-route,
+ *  github-route, gh, fork, provider sign-in, checkout, repo-access,
+ *  fork-remote, push-auth and disk verdicts plus `nextStep`, the single
+ *  highest-priority missing prerequisite. The plan carries it as
+ *  `readiness` — the bare plan is the first surface a contributor lands on,
+ *  and `workDiscovery`/`guide`/`today` answer "where is the work" and "how do
+ *  I contribute" but none of them names the command that answers "is my
+ *  machine ready", so a first-time contributor would otherwise have to
+ *  discover `status` by running it. */
+export const CONTRIBUTOR_READINESS_COMMAND = 'phm node contributor status --json';
+
 /** The contribution-flow walkthrough doc every contributor --json surface
  *  names under `guide`/`guideUrl` — the same `guide`/`guideUrl` pairing
  *  `phm node join`'s reply and `phm fleet supply --contributor` already
@@ -123,6 +147,7 @@ export function contributorPlan(): ContributorPlan {
     repo: CONTRIBUTOR_REPO,
     repoUrl: CONTRIBUTOR_REPO_URL,
     workDiscovery: CONTRIBUTOR_WORK_COMMAND,
+    readiness: CONTRIBUTOR_READINESS_COMMAND,
     guide: CONTRIBUTOR_GUIDE,
     guideUrl: `${CONTRIBUTOR_REPO_URL}/blob/master/${CONTRIBUTOR_GUIDE}`,
     broker: {
@@ -854,14 +879,20 @@ export function contributorVerbAnswer(verb: ContributorVerb): Record<string, unk
   // the pairing: `today` is the multi-path menu, but a --json consumer still
   // benefits from the one fetchable doc that walks the primary contribution
   // flow, named outright rather than left as `today[1]` to be discovered.
-  const { repo, repoUrl, today, workDiscovery, guide, guideUrl } = contributorPlan();
+  // `readiness` rides them for the same reason `workDiscovery` does: `today`
+  // and `guide` name the work and the flow, but the command that reports this
+  // machine's contributor-readiness verdicts — the "is my machine ready" check
+  // that runs today — is a runnable surface a verb-only caller would otherwise
+  // have to discover by running `status`. It sources the plan's own field, so
+  // the bare plan and every verb answer can never name different commands.
+  const { repo, repoUrl, today, workDiscovery, readiness, guide, guideUrl } = contributorPlan();
   switch (verb) {
     case 'join':
-      return { verb, registered: false, broker: 'not-deployed', repo, repoUrl, plan: CONTRIBUTOR_PLAN_COMMAND, workDiscovery, guide, guideUrl, today };
+      return { verb, registered: false, broker: 'not-deployed', repo, repoUrl, plan: CONTRIBUTOR_PLAN_COMMAND, workDiscovery, readiness, guide, guideUrl, today };
     case 'status':
-      return { verb, enrolled: false, broker: 'not-deployed', repo, repoUrl, plan: CONTRIBUTOR_PLAN_COMMAND, workDiscovery, guide, guideUrl, today };
+      return { verb, enrolled: false, broker: 'not-deployed', repo, repoUrl, plan: CONTRIBUTOR_PLAN_COMMAND, workDiscovery, readiness, guide, guideUrl, today };
     case 'leave':
-      return { verb, left: false, reason: 'no-contributor-session', broker: 'not-deployed', repo, repoUrl, plan: CONTRIBUTOR_PLAN_COMMAND, workDiscovery, guide, guideUrl, today };
+      return { verb, left: false, reason: 'no-contributor-session', broker: 'not-deployed', repo, repoUrl, plan: CONTRIBUTOR_PLAN_COMMAND, workDiscovery, readiness, guide, guideUrl, today };
   }
 }
 

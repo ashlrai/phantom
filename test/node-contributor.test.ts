@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cmdNode } from '../src/cli/node.js';
 import { cmdNodeContributor, CONTRIBUTOR_USAGE } from '../src/cli/node-contributor.js';
-import { CONTRIBUTOR_GUIDE, CONTRIBUTOR_MIN_FREE_DISK_BYTES, CONTRIBUTOR_REPO_URL, contributorDisk, contributorForkRepo, contributorLocalNodes, contributorPhm, contributorPlan, contributorProviderSignIn, contributorVerbAnswer, CONTRIBUTOR_PLAN_COMMAND, CONTRIBUTOR_SPEC, CONTRIBUTOR_WORK_COMMAND, type ContributorLocalNode } from '../src/core/drive/nodes/contributor.js';
+import { CONTRIBUTOR_GUIDE, CONTRIBUTOR_MIN_FREE_DISK_BYTES, CONTRIBUTOR_READINESS_COMMAND, CONTRIBUTOR_REPO_URL, contributorDisk, contributorForkRepo, contributorLocalNodes, contributorPhm, contributorPlan, contributorProviderSignIn, contributorVerbAnswer, CONTRIBUTOR_PLAN_COMMAND, CONTRIBUTOR_SPEC, CONTRIBUTOR_WORK_COMMAND, type ContributorLocalNode } from '../src/core/drive/nodes/contributor.js';
 import { emptyState, type NodesState } from '../src/core/drive/nodes/state.js';
 
 // The plan is pure: no process, file, fetch or store access may happen.
@@ -131,11 +131,34 @@ describe('node contributor plan', () => {
     expect(CONTRIBUTOR_GUIDE).toBe('docs/CONTRIBUTE-WITH-AN-AGENT.md');
   });
 
+  it('names the machine-readiness command on the plan and on every verb answer', () => {
+    // `workDiscovery`/`guide`/`today` answer "where is the work" and "how do I
+    // contribute", but the first question a contributor's agent asks is "can
+    // this machine contribute" — and `status` is the deployed read that
+    // answers it, not one of the not-deployed verbs the plan lists. The plan
+    // carries `readiness` for the same reason it carries `workDiscovery`, and
+    // the verb answers source the same value so the two can never name
+    // different commands.
+    expect(contributorPlan()).toMatchObject({ readiness: CONTRIBUTOR_READINESS_COMMAND });
+    for (const v of ['join', 'status', 'leave'] as const) {
+      expect(contributorVerbAnswer(v)).toMatchObject({ readiness: CONTRIBUTOR_READINESS_COMMAND });
+    }
+    expect(CONTRIBUTOR_READINESS_COMMAND).toBe('phm node contributor status --json');
+  });
+
   it('the bare plan prints the work-discovery pointer in text mode', async () => {
     const { log, error } = capture();
     expect(await cmdNode(['contributor'])).toBe(0);
     const out = log.mock.calls.map(([line]) => line).join('\n');
     expect(out).toContain('Pickable work: `phm fleet supply --contributor --json`');
+    expect(error).not.toHaveBeenCalled();
+  });
+
+  it('the bare plan prints the machine-readiness pointer in text mode', async () => {
+    const { log, error } = capture();
+    expect(await cmdNode(['contributor'])).toBe(0);
+    const out = log.mock.calls.map(([line]) => line).join('\n');
+    expect(out).toContain('Machine readiness: `phm node contributor status --json`');
     expect(error).not.toHaveBeenCalled();
   });
 

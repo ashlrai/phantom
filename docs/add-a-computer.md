@@ -507,12 +507,16 @@ verdicts imply, in the order the fork pull-request path hits them — a fix
 string, or `null` when no reported verdict names a blocker).
 The bare plan itself —
 the command `phm node join` names under `contributorFleet` — carries
-`workDiscovery` (`phm fleet supply --contributor --json`) and
+`workDiscovery` (`phm fleet supply --contributor --json`),
+`readiness` (`phm node contributor status --json`, the read-only command that
+reports this machine's contributor-readiness verdicts and `nextStep`) and
 `guide`/`guideUrl` (the contribution-flow walkthrough's repo-relative path and
 its fetchable URL — the same pairing `phm node join`'s reply and the supply
-report carry) in `--json`, prints the work pointer in text and names the
+report carry) in `--json`, prints the work and readiness pointers in text and
+names the
 guide doc through the `today` list, so the first surface already answers where
-the pickable work is listed and which doc walks the flow; every verb's
+the pickable work is listed, whether this machine is ready to contribute and
+which doc walks the flow; every verb's
 `--json` answer carries them too.
 The [node router guide](NODE-ROUTER.md) has the contract.
 
@@ -538,10 +542,12 @@ line in text — so a first-time node never mistakes this for a shared fleet.
 It also names the planned public enrollment under `contributorFleet` in
 `--json` (`phm node contributor`, broker `not-deployed`, `workDiscovery` the
 read-only `phm fleet supply --contributor --json` that lists the pickable
-starter work, and `guide`/`guideUrl` the contribution-flow walkthrough's
+starter work, `readiness` the read-only `phm node contributor status --json`
+that reports this machine's contributor-readiness verdicts, and
+`guide`/`guideUrl` the contribution-flow walkthrough's
 repo-relative path and fetchable URL — the same fields the plan and every
 verb answer carry) and in a
-plain-words line naming both commands — the honest answer for a machine that
+plain-words line naming those commands — the honest answer for a machine that
 wants shared work beyond the SSH pool's computers-you-control scope (see
 [The open contributor fleet](#the-open-contributor-fleet-planned) above).
 See the [node router guide](NODE-ROUTER.md) for routing, leases, and this
