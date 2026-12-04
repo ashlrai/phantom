@@ -43,6 +43,16 @@ describe('taskCheck', () => {
     expect(r.likely_empty).toBe(true);
   });
 
+  it('reads jobId-keyed rows and the type/kind, phase-field and timestamp dialects', async () => {
+    const r = await taskCheck('RQ-X-FILL09', reader([
+      JSON.stringify({ jobId: 'RQ-X-FILL01', event: 'skipped_empty', at: hoursAgo(1) }),
+      JSON.stringify({ jobId: 'RQ-X-FILL02', type: 'precheck_skip', timestamp: hoursAgo(2) }),
+      JSON.stringify({ job: 'RQ-X-FILL03', status: 'SKIPPED_EMPTY', time: hoursAgo(3) }),
+      JSON.stringify({ job: 'RQ-X-FILL04', kind: 'precheck_skip', recordedAt: hoursAgo(4) }),
+    ]), now);
+    expect(r).toMatchObject({ known: true, likely_empty: true, skipped_empty: 2, precheck_skip: 2 });
+  });
+
   it('returns known:false when the file is unread or the reader throws', async () => {
     for (const read of [async () => null, async () => { throw new Error('boom'); }]) {
       expect(await taskCheck('RQ-X-FILL04', read, now)).toMatchObject({ known: false, likely_empty: false, skipped_empty: 0, precheck_skip: 0 });
