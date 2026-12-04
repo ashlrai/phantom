@@ -21,7 +21,7 @@ const caps = ['codex', 'agy'];
 const deadline = iso(now + 2 * hr);
 const node: nodesView.NodeRow = { name: 'fixture', isSelf: true, reachable: true, lastSeen: iso(now), heartbeatAgeSeconds: 0,
   phantom: 'running', freeMemoryBytes: 8_000_000_000, freeMemoryPercent: 60, load: 1, cpuHeadroomPercent: 75,
-  lanes: caps, auth: 'unknown', jobsRunning: ['current'], freeSlots: 2, stateCode: 'ready', state: 'ready', joined: true, joinCommand: null };
+  lanes: caps, auth: 'unknown', jobsRunning: ['current'], openJobs: 'unknown', freeSlots: 2, stateCode: 'ready', state: 'ready', joined: true, joinCommand: null };
 const status = (last_tick = iso(now)) => ({ schema: 'dispatchd.status.v1', last_tick, lanes: Object.fromEntries(lanes.map(lane =>
   [lane, { running: 1, ceiling: 3, hard_cap: 2, held: false, queued: 10 }])) });
 const readings = [{ id: 'codex-personal', used: 18 }, { id: 'antigravity', used: 20 }].map(row =>
