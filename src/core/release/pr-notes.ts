@@ -21,7 +21,7 @@ export interface MergedPr { number: number; title: string; body: string; mergedA
 /** Result of a read. `complete` is false when the source hit a page limit. */
 export interface MergedPrs { prs: MergedPr[]; complete: boolean }
 export interface PrSource {
-  /** Merged PRs after tag `since` in `repo` (`owner/name`, or the current repository when undefined). */
+  /** Merged PRs after tag or YYYY-MM-DD date `since` in `repo` (`owner/name`, or the current repository when undefined). */
   mergedSince(repo: string | undefined, since: string): Promise<MergedPrs>;
 }
 export interface PrNoteLine { text: string; prs: number[] }
@@ -134,6 +134,10 @@ export function formatPrNotesMarkdown(notes: PrReleaseNotes): string {
 
 const REPO = /^(?:[A-Za-z0-9][A-Za-z0-9-]*\/)?[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const TAG = /^[\w][\w./-]*$/;
+/** The date grammar the local path's `git log --since` reads; on this path a
+ *  date is already the `merged:>=` bound the PR search takes, so it needs no
+ *  ref lookup at all. */
+const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
 const DEFAULT_OWNER = 'ashlrai';
 const PAGE = 200;
 /** Every gh read in this command shares one budget. The tag-stamp read is the
@@ -157,7 +161,19 @@ export const ghPrSource: PrSource = {
     if (!TAG.test(since)) throw new Error('Invalid release tag');
     const cwd = process.cwd();
     const slug = repo ?? '{owner}/{repo}';
-    const stamp = await runGhAsync(cwd, ['api', `repos/${slug}/commits/${since}`, '--jq', '.commit.committer.date'], undefined, GH_READ_TIMEOUT_MS);
+    // A YYYY-MM-DD date is the merged bound itself — the same grammar the
+    // local path's `git log --since` reads — so it skips the commits lookup
+    // entirely: no gh call can fail for a ref that was never a ref, and an
+    // impossible date is refused before any read rather than surfacing as an
+    // unreadable tag. Every other value resolves as a git ref (tag or
+    // branch) through the commits endpoint.
+    let stamp: string | null;
+    if (DATE_ONLY.test(since)) {
+      if (Number.isNaN(Date.parse(since))) throw new Error('Invalid date; use YYYY-MM-DD');
+      stamp = since;
+    } else {
+      stamp = await runGhAsync(cwd, ['api', `repos/${slug}/commits/${since}`, '--jq', '.commit.committer.date'], undefined, GH_READ_TIMEOUT_MS);
+    }
     if (!isValidReleaseDate(stamp)) {
       // A null answer conflates "gh cannot run or read" with "the ref is
       // missing". Probe the repo itself: an unreadable repo means the gh
