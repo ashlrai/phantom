@@ -1,10 +1,10 @@
-/** `phm node contributor [join|status|leave] [--json]`: planned public compute enrollment. Thin: core/drive/nodes/contributor.ts holds the plan; status alone reads this machine's Node.js runtime verdict, this build's phm version and its drift against the checkout — or, when no checkout version exists to compare, against the latest published release — local-registry nodes, installed agent CLIs, git presence and author-identity verdict, npm verdict and npm-registry route verdict, gh verdict (sign-in state or absent), the signed-in account's fork verdict, provider sign-in verdicts, phantom-checkout presence — plus, when the working directory sits outside one, a conventional-location clone the elsewhere probe finds — that checkout's dependency state, whether git can run repository commands inside it and free disk space on the home filesystem. */
+/** `phm node contributor [join|status|leave] [--json]`: planned public compute enrollment. Thin: core/drive/nodes/contributor.ts holds the plan; status alone reads this machine's Node.js runtime verdict, this build's phm version and its drift against the checkout — or, when no checkout version exists to compare, against the latest published release — local-registry nodes, installed agent CLIs, git presence and author-identity verdict, npm verdict and npm-registry route verdict, gh verdict (sign-in state or absent), the signed-in account's fork verdict, provider sign-in verdicts, phantom-checkout presence — plus, when the working directory sits outside one, a conventional-location clone the elsewhere probe finds — that checkout's dependency state, whether git can run repository commands inside it, whether a configured remote pushes to a GitHub fork of it and free disk space on the home filesystem. */
 import { spawnSync } from 'node:child_process';
 import { statfsSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { CONTRIBUTOR_MIN_FREE_DISK_BYTES, CONTRIBUTOR_PLAN_COMMAND, CONTRIBUTOR_REPO_URL, CONTRIBUTOR_SPEC, CONTRIBUTOR_VERBS, CONTRIBUTOR_WORK_COMMAND, contributorCheckout, contributorDisk, contributorForkRepo, contributorLocalNodes, contributorNextStep, contributorPhm, contributorPlan, contributorProviderSignIn, contributorRuntime, contributorVerbAnswer, type ContributorCheckout, type ContributorDepsVerdict, type ContributorDisk, type ContributorForkVerdict, type ContributorGitIdentityVerdict, type ContributorGitRepoVerdict, type ContributorGitVerdict, type ContributorLocalNode, type ContributorNpmRegistryVerdict, type ContributorNpmVerdict, type ContributorPhm, type ContributorProviderVerdict, type ContributorReadiness, type ContributorRuntime, type ContributorVerb } from '../core/drive/nodes/contributor.js';
+import { CONTRIBUTOR_MIN_FREE_DISK_BYTES, CONTRIBUTOR_PLAN_COMMAND, CONTRIBUTOR_REPO_URL, CONTRIBUTOR_SPEC, CONTRIBUTOR_VERBS, CONTRIBUTOR_WORK_COMMAND, contributorCheckout, contributorDisk, contributorForkRemote, contributorForkRepo, contributorLocalNodes, contributorNextStep, contributorPhm, contributorPlan, contributorProviderSignIn, contributorRuntime, contributorVerbAnswer, type ContributorCheckout, type ContributorDepsVerdict, type ContributorDisk, type ContributorForkRemoteVerdict, type ContributorForkVerdict, type ContributorGitIdentityVerdict, type ContributorGitRepoVerdict, type ContributorGitVerdict, type ContributorLocalNode, type ContributorNpmRegistryVerdict, type ContributorNpmVerdict, type ContributorPhm, type ContributorProviderVerdict, type ContributorReadiness, type ContributorRuntime, type ContributorVerb } from '../core/drive/nodes/contributor.js';
 import { NODE_RUNTIME_MIN } from '../core/util/node-runtime.js';
 import { localPhmVersion } from '../core/drive/nodes/phm-version.js';
 import { NODE_PROVIDERS, PROVIDER_LOGIN_COMMANDS, binaryCandidates, executableFile, installedAgentClis, type NodeProvider, type ProviderBinaryDeps } from '../core/drive/nodes/provider-binary.js';
@@ -34,8 +34,9 @@ deployed yet, so the surface is a plan, not a service:
                 phantom checkout — and, when it does not, a phantom clone
                 found at a conventional location — that checkout's
                 dependency state, whether
-                git can run repository commands inside that checkout and
-                free disk space on the home filesystem — and nextStep, the
+                git can run repository commands inside that checkout,
+                whether a configured remote pushes to a GitHub fork of it
+                and free disk space on the home filesystem — and nextStep, the
                 single
                 highest-priority missing prerequisite those verdicts imply
                 (exit 0).
@@ -190,6 +191,16 @@ export interface ContributorDeps {
    *  stays absent. Default: probeGitRepo over cliBinaryDeps. Status-only:
    *  join and leave never spawn it. */
   gitRepo?: () => ContributorGitRepoVerdict | Promise<ContributorGitRepoVerdict>;
+  /** Test seam for status's fork-remote probe — the `git -C <root> remote
+   *  -v` verdict proving the checkout has a remote whose push url points
+   *  at a GitHub fork of ashlrai/phantom, the local half of the artifact
+   *  ghFork proves tracker-side: 'ok' a fork-shaped push url exists,
+   *  'missing' the read completed with none, 'unknown' a check that could
+   *  not complete. Runs only when the checkout resolved a present root
+   *  AND gitRepo reported 'ok' — every other state has no repository git
+   *  will operate in, so the field stays absent. Default: probeForkRemote
+   *  over cliBinaryDeps. Status-only: join and leave never spawn it. */
+  forkRemote?: () => ContributorForkRemoteVerdict | Promise<ContributorForkRemoteVerdict>;
   /** Test seam for status's phm-version verdict — the running build's own
    *  version against the resolved checkout's declared package.json version,
    *  projected by contributorPhm. Default: localPhmVersion() for the
@@ -567,6 +578,51 @@ export function probeGitRepo(root: string, run: typeof spawnSync = spawnSync, de
         if (/dubious ownership/i.test(stderr)) return 'unsafe';
         if (/not a git repository/i.test(stderr)) return 'no-repo';
         return 'blocked';
+      }
+      if ((r.error as NodeJS.ErrnoException).code !== 'ENOENT' || bin !== 'git') return 'unknown';
+      const resolved = binaryCandidates('git', deps).find(executable);
+      if (resolved === undefined) return 'unknown';
+      bin = resolved;
+    }
+  } catch { return 'unknown'; }
+}
+
+/** status's fork-remote probe: `git --version` proves the binary runs,
+ *  gitRepo proves it will operate inside the checkout, and ghFork proves
+ *  the account holds the fork on GitHub — but the documented
+ *  `git remote add fork https://github.com/<you>/phantom.git` step that
+ *  makes `git push fork` name a real remote is the one prerequisite no
+ *  other verdict reads: a contributor inside an upstream-only clone
+ *  passes every probe and still dies at push time. `git -C <root>
+ *  remote -v` is the read — one spawn listing each remote's fetch and
+ *  push urls (the push url is `remote.<name>.pushurl` when set, else the
+ *  fetch url, exactly what `git push <remote>` targets) — and
+ *  contributorForkRemote classifies the push urls for the
+ *  github.com/<owner>/phantom fork shape. A clean exit is the completed
+ *  read, 'ok' or 'missing' per the urls it carried; a nonzero exit, a
+ *  killed or timed-out probe, a spawn failure or output the classifier
+ *  cannot fully parse is 'unknown' — the check could not complete,
+ *  never a verdict either way. The spawn resolves git through this
+ *  process's PATH like probeGitRepo, falling back to the allowlisted
+ *  install paths on ENOENT so a PATH-stripped agent session still gets
+ *  a verdict. Remote names and urls never leave the probe: only the
+ *  verdict is reported. Status-only: join and leave never spawn it, and
+ *  the caller runs it only when gitRepo reports 'ok'. Exported for the
+ *  suite's fake-run checks. */
+export function probeForkRemote(root: string, run: typeof spawnSync = spawnSync, deps: ProviderBinaryDeps = {}): ContributorForkRemoteVerdict {
+  try {
+    const executable = deps.executable ?? executableFile;
+    let bin = 'git';
+    for (;;) {
+      const r = run(bin, ['-C', root, 'remote', '-v'],
+        { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 5_000 });
+      if (r.error === undefined) {
+        if (r.status === 0) return contributorForkRemote(String(r.stdout ?? ''));
+        // A killed or timed-out probe reports a null status with no error —
+        // the check could not complete, so it is never a verdict; only a
+        // real exit code means git ran and refused.
+        if (r.status === null) return 'unknown';
+        return 'unknown';
       }
       if ((r.error as NodeJS.ErrnoException).code !== 'ENOENT' || bin !== 'git') return 'unknown';
       const resolved = binaryCandidates('git', deps).find(executable);
@@ -1100,6 +1156,29 @@ function gitRepoLine(gitRepo: ContributorGitRepoVerdict | undefined, checkout: C
   return ` Git's access to repository commands inside the checkout${at} could not be checked — if \`git status\` fails there, check ownership (\`safe.directory\`) and re-run status.`;
 }
 
+/** status's fork-remote clause: rides only a present checkout whose
+ *  gitRepo verdict read 'ok' — the same absent-on-absent-checkout rule
+ *  the deps verdict follows, since with no working repository there is
+ *  no remote set to read. `git --version`, repo access and the
+ *  tracker-side fork (ghFork) can all pass on a checkout that never ran
+ *  the documented `git remote add fork` step, so `git push fork` — the
+ *  pull-request path's last local precondition — gets its own verdict.
+ *  'ok' means a configured remote's push url has the
+ *  github.com/<owner>/phantom fork shape — `fork` per the doc, or
+ *  `origin` when the contributor cloned their fork directly — and names
+ *  `git remote -v` for which remote carries it; 'missing' means the
+ *  read completed with no fork-shaped push url — upstream-only remotes,
+ *  unrelated remotes and a remote-less checkout alike — and names the
+ *  doc's `git remote add fork` fix outright; 'unknown' is a check that
+ *  could not complete, never a verdict either way. The check is
+ *  url-shape evidence: push permission is what the push itself proves. */
+function forkRemoteLine(forkRemote: ContributorForkRemoteVerdict | undefined): string {
+  if (forkRemote === undefined) return '';
+  if (forkRemote === 'ok') return ' A configured remote in this checkout pushes to a GitHub fork of ashlrai/phantom — `git push` has a fork target (`git remote -v` names which remote); push permission is what the push itself proves.';
+  if (forkRemote === 'missing') return ' No remote in this checkout pushes to a GitHub fork of ashlrai/phantom — `git push fork` has no remote to push to; run `git remote add fork https://github.com/<you>/phantom.git` inside the checkout (docs/CONTRIBUTE-WITH-AN-AGENT.md), or point an existing remote\'s push url at your fork.';
+  return ' This checkout\'s git remotes could not be read — if `git push fork` fails with "\'fork\' does not appear to be a git repository", run `git remote -v` and add the fork remote the doc names.';
+}
+
 /** status's disk clause: the room every "works today" path consumes — the
  *  clone, node_modules, npm's cache and test artifacts all land on the
  *  home filesystem the probe statfs'd — and the one resource every other
@@ -1191,7 +1270,12 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
   // gitRepo is the checkout's
   // repo-access verdict — whether git will run repository commands inside
   // that clone — emitted only beside a present root, the same
-  // absent-on-absent-checkout rule the deps verdict follows. disk is the
+  // absent-on-absent-checkout rule the deps verdict follows. forkRemote is
+  // the checkout's fork-remote verdict — whether a configured remote's
+  // push url points at a GitHub fork of ashlrai/phantom, the local half of
+  // the artifact ghFork proves tracker-side — emitted only beside a
+  // present root whose gitRepo read 'ok', since every other state has no
+  // repository git will operate in. disk is the
   // home filesystem's free
   // space — the resource every path consumes and the one verdict that can
   // pass every tool and tree check on a nearly-full disk.
@@ -1313,6 +1397,22 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
   const gitRepo = v === 'status' && gitRepoRoot !== null
     ? await (deps.gitRepo ?? (() => { try { return probeGitRepo(gitRepoRoot, spawnSync, deps.cliBinaryDeps ?? {}); } catch { return 'unknown' as ContributorGitRepoVerdict; } }))()
     : undefined;
+  // status alone also pays the fork-remote probe when the checkout verdict
+  // resolved a present root AND gitRepo read 'ok': git presence, repo
+  // access and the tracker-side fork (ghFork) can all pass on a checkout
+  // that never ran the documented `git remote add fork` step — the one
+  // prerequisite `git push fork` names — so the local remote gets its own
+  // read. `git remote -v` lists each remote's push url (pushurl when set,
+  // else fetch — exactly what `git push <remote>` targets) and
+  // contributorForkRemote classifies them for the github.com/<owner>/
+  // phantom fork shape. Every other gitRepo verdict means git cannot be
+  // trusted to answer inside the checkout, so the field stays absent —
+  // the same absent-on-absent-checkout rule the deps verdict follows; a
+  // probe that cannot run degrades to 'unknown', never a crash: status
+  // reports, it does not gate. join and leave never spawn it.
+  const forkRemote = v === 'status' && gitRepoRoot !== null && gitRepo === 'ok'
+    ? await (deps.forkRemote ?? (() => { try { return probeForkRemote(gitRepoRoot, spawnSync, deps.cliBinaryDeps ?? {}); } catch { return 'unknown' as ContributorForkRemoteVerdict; } }))()
+    : undefined;
   // status alone also reads this build's own version against the resolved
   // checkout's declared package.json version: an outside contributor
   // installs @ashlr/phantom once while the docs they read track master, so
@@ -1368,6 +1468,7 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
         ...(fork === undefined ? {} : { ghFork: fork }),
         ...(checkout === undefined ? {} : { checkout }),
         ...(gitRepo === undefined ? {} : { gitRepo }),
+        ...(forkRemote === undefined ? {} : { forkRemote }),
         ...(disk === undefined ? {} : { disk }),
         ...(phm === undefined ? {} : { phm }),
       } satisfies ContributorReadiness)
@@ -1386,9 +1487,10 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
     ...(phm === undefined ? {} : { phm }),
     ...(checkout === undefined ? {} : { checkout }),
     ...(gitRepo === undefined ? {} : { gitRepo }),
+    ...(forkRemote === undefined ? {} : { forkRemote }),
     ...(disk === undefined ? {} : { disk }),
     ...(nextStep === undefined ? {} : { nextStep }) }));
-  else if (v === 'status') console.log(`No contributor enrollment: the public broker is not deployed (enrolled:false).${runtimeLine(runtime)}${phmLine(phm)}${localNodesLine(localNodes ?? null)}${installedClisLine(installedClis)}${gitLine(git ?? 'unknown')}${gitIdentityLine(gitIdentity ?? 'unknown')}${npmLine(npm)}${npmRegistryLine(npmRegistry)}${ghAuthLine(ghAuth ?? 'unknown')}${forkLine(fork)}${providerSignInLine(providerSignIn)}${checkoutLine(checkout)}${gitRepoLine(gitRepo, checkout)}${diskLine(disk)}${nextStepLine(nextStep)} ${JOIN_FIX}`);
+  else if (v === 'status') console.log(`No contributor enrollment: the public broker is not deployed (enrolled:false).${runtimeLine(runtime)}${phmLine(phm)}${localNodesLine(localNodes ?? null)}${installedClisLine(installedClis)}${gitLine(git ?? 'unknown')}${gitIdentityLine(gitIdentity ?? 'unknown')}${npmLine(npm)}${npmRegistryLine(npmRegistry)}${ghAuthLine(ghAuth ?? 'unknown')}${forkLine(fork)}${providerSignInLine(providerSignIn)}${checkoutLine(checkout)}${gitRepoLine(gitRepo, checkout)}${forkRemoteLine(forkRemote)}${diskLine(disk)}${nextStepLine(nextStep)} ${JOIN_FIX}`);
   else console.log(`Nothing to revoke: no contributor session exists and the public broker is not deployed. ${JOIN_FIX}`);
   return 0;
 }
