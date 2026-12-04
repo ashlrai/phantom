@@ -197,7 +197,9 @@ export function checkoutElsewhereCandidates(home: string, cwd: string): string[]
     join(home, 'Projects'), join(home, 'projects'),
     join(home, 'code'), join(home, 'Code'), join(home, 'dev'), join(home, 'Dev'),
     join(home, 'src'), join(home, 'repos'), join(home, 'work'), join(home, 'git'),
-    join(home, 'source'), join(home, 'GitHub'), join(home, 'gh'),
+    join(home, 'source'), join(home, 'GitHub'), join(home, 'github'), join(home, 'gh'),
+    join(home, 'workspace'), join(home, 'workspaces'),
+    join(home, 'oss'), join(home, 'opensource'), join(home, 'Developer'),
     dirname(cwd),
   ];
   const dirs = new Set<string>();

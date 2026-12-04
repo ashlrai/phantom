@@ -1473,6 +1473,9 @@ describe('checkoutElsewhereCandidates and probeCheckoutElsewhere find a conventi
     expect(candidates).toContain(join(probeHome, 'Projects', 'ashlrai', 'phantom'));
     expect(candidates).toContain(join(probeHome, 'code', 'phantom'));
     expect(candidates).toContain(join(probeHome, 'gh', 'ashlrai', 'phantom'));
+    expect(candidates).toContain(join(probeHome, 'github', 'phantom'));
+    expect(candidates).toContain(join(probeHome, 'workspace', 'ashlrai', 'phantom'));
+    expect(candidates).toContain(join(probeHome, 'opensource', 'phantom'));
     expect(candidates).toContain(join(dir, 'phantom')); // dirname(cwd) sibling
     expect(new Set(candidates).size).toBe(candidates.length);
   });
@@ -1493,6 +1496,20 @@ describe('checkoutElsewhereCandidates and probeCheckoutElsewhere find a conventi
     rmSync(probeHome, { recursive: true, force: true });
     phantomPkg(join(probeHome, 'code', 'ashlrai', 'phantom'));
     await expect(probeCheckoutElsewhere(probeHome, cwd())).resolves.toBe(realpathSync(join(probeHome, 'code', 'ashlrai', 'phantom')));
+  });
+
+  it('finds a clone under a lowercase github, workspace or opensource parent', async () => {
+    // The lowercase 'github' spelling is a distinct directory on a
+    // case-sensitive filesystem, and 'workspace'/'opensource' are common
+    // first-run clone parents — each must resolve the same foundElsewhere
+    // hint the capitalized and project-dir spellings already give.
+    const probeHome = join(dir, 'probehome');
+    for (const parent of ['github', 'workspace', 'opensource']) {
+      rmSync(probeHome, { recursive: true, force: true });
+      const found = join(probeHome, parent, 'phantom');
+      phantomPkg(found);
+      await expect(probeCheckoutElsewhere(probeHome, cwd())).resolves.toBe(realpathSync(found));
+    }
   });
 
   it('finds a clone beside the directory status ran from', async () => {
