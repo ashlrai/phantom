@@ -45,6 +45,20 @@
  *     the outside scan's own repo surface. Without the flag no consumer
  *     counts the merge at all, and first-write-wins would make that
  *     loss permanent.
+ *   - CI FIRST-PASS IS ONLY EVER THE RECORDED FAILURE. The journal's
+ *     `ci` verdict is gh's final check-rollup state on the merge head —
+ *     'failure' means at least one recorded head check ended in a
+ *     failure verdict, so the merge observably landed on red checks and
+ *     the rows carry `ciPassedFirstTry: false`, the same adverse reading
+ *     the fleet channel's merge-events fold gives any recorded check
+ *     failure. Every other verdict stays absent: 'success' shows each
+ *     check's latest state only — a failed-then-rerun check reads
+ *     identical to a first-try pass and the journal records no retry
+ *     evidence — 'pending' and 'none' record no pass and no failure,
+ *     and null is evidence never captured. Claiming first-try success
+ *     on 'success' would fabricate the one thing the rollup cannot
+ *     prove, so unknown stays unknown: outside merges can record the
+ *     adverse half of the signal, never the bonus.
  *   - FIRST WRITE WINS, CONTENT-KEYED. `(kind, sessionId, repo#number)`
  *     tuples already in the telemetry journal are never reconsidered —
  *     the same dedup pr-lifecycle runs. The pseudo-session id
@@ -107,6 +121,7 @@ export interface OutsidePrLifecycleCandidate {
     additions?: number;
     deletions?: number;
     files?: number;
+    ciPassedFirstTry?: boolean;
   };
 }
 
@@ -132,7 +147,9 @@ function diffFields(row: OutsidePrOutcomeJournalRow): { additions?: number; dele
  * Fold outside-pr-outcomes.jsonl text into pr.merged/pr.reverted
  * telemetry inputs — one merge row per journaled outside PR whose
  * mergedAt parses and is not future-dated, plus a revert row when the
- * newest recorded verdict is 'yes'. Pure; never throws.
+ * newest recorded verdict is 'yes'. A journaled `ci` verdict of
+ * 'failure' stamps `ciPassedFirstTry: false` on both rows; every other
+ * verdict leaves the field absent. Pure; never throws.
  *
  * `throughMs` bounds journal receipts the same way the backlog folds do:
  * pass nowMs so a receipt stamped ahead of the local clock is not read
@@ -155,9 +172,16 @@ export function foldOutsidePrOutcomeJournal(
     const repo = canonicalRepo(row.repo);
     const sessionId = sessionIdOf(repo, row.number);
     const agent = row.agent ?? 'unknown';
+    // Only a recorded check failure resolves the first-pass question —
+    // gh's rollup shows each check's latest state, so 'success' cannot
+    // prove the first attempt was green and stays absent.
+    const ciFirstTry = row.ci === 'failure' ? false : null;
     const base = {
       sessionId, agent,
-      pr: { repo, number: row.number, ...diffFields(row) },
+      pr: {
+        repo, number: row.number, ...diffFields(row),
+        ...(ciFirstTry !== null ? { ciPassedFirstTry: ciFirstTry } : {}),
+      },
     };
     candidates.push({
       ...base, kind: 'pr.merged', ts: iso(mergedMs),
@@ -299,6 +323,7 @@ export async function syncOutsidePrLifecycleTelemetry(
         ...(pr.additions !== undefined ? { additions: pr.additions } : {}),
         ...(pr.deletions !== undefined ? { deletions: pr.deletions } : {}),
         ...(pr.files !== undefined ? { files: pr.files } : {}),
+        ...(pr.ciPassedFirstTry !== undefined ? { ciPassedFirstTry: pr.ciPassedFirstTry } : {}),
       };
       // The kind literal must narrow per branch for TelemetryInput's
       // discriminated union.
