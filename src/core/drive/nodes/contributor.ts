@@ -395,25 +395,46 @@ export function contributorRuntime(version: string): ContributorRuntime {
  *  already speaks: 'unreported' when this build names no version, 'unknown'
  *  when no comparable checkout target exists or either spelling fails the
  *  release pattern — never a fabricated 'current' — and 'behind'/'ahead'/
- *  'current' from compareReleaseVersions otherwise. */
+ *  'current' from compareReleaseVersions otherwise. `published` and
+ *  `publishedDrift` are the fallback comparison for exactly the case
+ *  `drift` cannot measure: no checkout version exists to compare against
+ *  (outside a checkout, an absent or unreadable package.json, or a checkout
+ *  probe that could not report). `published` is then the latest
+ *  @ashlr/phantom release the registry read resolved (null when it could
+ *  not — unknown stays unknown) and `publishedDrift` this build's
+ *  DriftStatus against it, the same vocabulary `drift` speaks. Both stay
+ *  absent when a checkout target exists — the checkout comparison already
+ *  answered the freshness question, so the registry read is never paid
+ *  for a verdict that would add nothing. */
 export interface ContributorPhm {
   running: string | null;
   checkout: string | null;
   drift: DriftStatus;
+  published?: string | null;
+  publishedDrift?: DriftStatus;
 }
 
-/** Project the two version spellings to status's phm verdict. Pure — the
- *  CLI supplies the running build's version (localPhmVersion) and the
+/** Project the version spellings to status's phm verdict. Pure — the
+ *  CLI supplies the running build's version (localPhmVersion), the
  *  resolved checkout's declared version (null when there is none to
- *  compare). */
-export function contributorPhm(running: string | null, checkout: string | null): ContributorPhm {
+ *  compare) and, only when that checkout leg is null, the published
+ *  release the registry probe resolved (undefined when the probe never
+ *  ran, null when it could not resolve one). */
+export function contributorPhm(running: string | null, checkout: string | null, published?: string | null): ContributorPhm {
   let drift: DriftStatus = 'unknown';
   if (running === null) drift = 'unreported';
   else if (checkout !== null) {
     const order = compareReleaseVersions(running, checkout);
     if (order !== null) drift = order < 0 ? 'behind' : order > 0 ? 'ahead' : 'current';
   }
-  return { running, checkout, drift };
+  if (published === undefined) return { running, checkout, drift };
+  let publishedDrift: DriftStatus = 'unknown';
+  if (running === null) publishedDrift = 'unreported';
+  else if (published !== null) {
+    const order = compareReleaseVersions(running, published);
+    if (order !== null) publishedDrift = order < 0 ? 'behind' : order > 0 ? 'ahead' : 'current';
+  }
+  return { running, checkout, drift, published, publishedDrift };
 }
 
 /** status's checkout dependency verdict — whether the resolved phantom
@@ -636,9 +657,11 @@ export interface ContributorReadiness {
  *  half — `npm ci` cannot fetch a single tarball without it — its deps are
  *  what `npm test`/`npm run dev` need, git identity is what the first
  *  commit needs, gh sign-in and the fork are what push and `gh pr create`
- *  need, disk is the room `npm ci` and clones consume, and phm drift is the
- *  freshness check that catches a stale CLI last. Only a positive 'missing',
- *  'absent', 'low' or 'unreachable' verdict blocks — 'unknown' and
+ *  need, disk is the room `npm ci` and clones consume, and phm drift —
+ *  against the checkout's declared version, or the latest published
+ *  release when no checkout target exists — is the freshness check that
+ *  catches a stale CLI last. Only a positive 'missing',
+ *  'absent', 'low', 'unreachable' or 'behind' verdict blocks — 'unknown' and
  *  unreported fields never do, because a check that could not run is not a
  *  defect to fix. Pure: verdicts in, one fix string or null out; the caller
  *  decides how to print it. */
@@ -685,5 +708,11 @@ export function contributorNextStep(v: ContributorReadiness): string | null {
   if (v.ghFork === 'absent') return `Run \`gh repo fork ${CONTRIBUTOR_REPO} --clone=false\` — the fork is what \`git remote add fork\`, \`git push fork\` and \`gh pr create\` all need (if a private fork already exists, check the token's repo scope).`;
   if (v.disk?.verdict === 'low') return 'Free disk space — the home filesystem is below the 20 GB floor the node pool holds jobs under, so `npm ci`, clones and test runs risk ENOSPC.';
   if (v.phm?.drift === 'behind') return 'Update @ashlr/phantom — the running build is behind the checkout\'s declared version, so commands the docs name may not exist in this install.';
+  // The published-release fallback fires only when no checkout target could
+  // be compared — the same stale-install defect drift names, measured
+  // against the latest release instead of a checkout's package.json — so
+  // its fix is the reinstall alone: there is no clone here for `npm run
+  // dev` to run inside.
+  if (v.phm?.publishedDrift === 'behind') return 'Update @ashlr/phantom — the running build is behind the latest published release, so commands the docs name may not exist in this install; reinstall it with `npm install -g @ashlr/phantom`.';
   return null;
 }

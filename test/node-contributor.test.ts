@@ -551,6 +551,28 @@ describe('contributorPhm projects the version drift verdict', () => {
     expect(contributorPhm(null, '1.2.3')).toEqual({ running: null, checkout: '1.2.3', drift: 'unreported' });
     expect(contributorPhm(null, null)).toEqual({ running: null, checkout: null, drift: 'unreported' });
   });
+
+  it('orders the running build against the published release when no checkout target exists', () => {
+    // The published leg is the fallback for exactly the case drift cannot
+    // measure — checkout null — and speaks the same DriftStatus vocabulary
+    // against the latest release the registry read resolved. published
+    // undefined means the read never ran (a checkout target existed), so
+    // the fields stay absent entirely.
+    expect(contributorPhm('1.2.3', null, '2.0.0')).toEqual({ running: '1.2.3', checkout: null, drift: 'unknown', published: '2.0.0', publishedDrift: 'behind' });
+    expect(contributorPhm('3.0.0', null, '2.0.0').publishedDrift).toBe('ahead');
+    expect(contributorPhm('2.0.0', null, '2.0.0').publishedDrift).toBe('current');
+    expect(contributorPhm('1.2.3', null)).toEqual({ running: '1.2.3', checkout: null, drift: 'unknown' });
+  });
+
+  it('keeps the published fallback honest when its read cannot resolve a version', () => {
+    // published null is the probe's "could not resolve" — the field still
+    // reports the attempt and publishedDrift stays unknown (or
+    // unreported when the build cannot name itself), never a guessed
+    // verdict; an unparseable spelling orders nothing either.
+    expect(contributorPhm('1.2.3', null, null)).toEqual({ running: '1.2.3', checkout: null, drift: 'unknown', published: null, publishedDrift: 'unknown' });
+    expect(contributorPhm(null, null, '2.0.0').publishedDrift).toBe('unreported');
+    expect(contributorPhm('1.2.3', null, 'not-a-version').publishedDrift).toBe('unknown');
+  });
 });
 
 describe('contributorDisk projects the free-space verdict', () => {

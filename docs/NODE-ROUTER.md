@@ -1139,11 +1139,22 @@ No public broker is deployed, so the command is a plan, not a service:
   `unknown` vocabulary `phm node self-update` reports — `unreported` when
   this build names no version, `unknown` when no comparable checkout
   target exists or either spelling fails the release pattern, never a
-  fabricated `current`. The read exists because an outside contributor
+  fabricated `current`. When no checkout version exists to compare —
+  exactly the first-run shape of a global `npm install -g
+  @ashlr/phantom` on a machine that has not cloned — the verdict pays one
+  bounded registry read and adds `published` (the latest @ashlr/phantom
+  release on registry.npmjs.org, the same packument `phm update` reads;
+  null when it cannot resolve one) and `publishedDrift` (this build's
+  `current`/`behind`/`ahead`/`unreported`/`unknown` against it), so a
+  stale global install still gets its freshness verdict; a resolved
+  checkout version never pays the read and both fields stay absent. The
+  read exists because an outside contributor
   installs `@ashlr/phantom` once while the docs they follow track master:
   a stale global install passes every other probe and still lacks
-  commands the docs name, so `behind` names the reinstall-or-`npm run
-  dev` fix in text mode. `status` also
+  commands the docs name, so `behind` — on either drift leg — names the
+  reinstall fix in text mode (`npm run dev` inside the clone when a
+  checkout exists, `npm install -g @ashlr/phantom` when only the
+  published release could be compared). `status` also
   reports `git`: this machine's git verdict — the one tool every contribution
   path shares, since the documented flow starts at `git clone` and the
   pull-request path needs branch, commit and push, yet the sign-in and CLI
@@ -1302,7 +1313,9 @@ No public broker is deployed, so the command is a plan, not a service:
   imply, in the order the documented fork pull-request path hits them —
   the runtime floor, git, npm, the checkout's presence and repo access,
   the npm-registry route, the checkout's deps, git identity,
-  gh sign-in, the fork, disk and phm drift — as one fix string, or `null`
+  gh sign-in, the fork, disk and phm drift — checkout drift first, then
+  the published-release fallback when no checkout target exists — as one
+  fix string, or `null`
   when no reported verdict names a blocker. Only a positive `missing`,
   `absent`, `low`, `unreachable` or `behind` verdict blocks; an `unknown` or unreported
   field never produces a step, since a check that could not run is not a

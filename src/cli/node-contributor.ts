@@ -1,4 +1,4 @@
-/** `phm node contributor [join|status|leave] [--json]`: planned public compute enrollment. Thin: core/drive/nodes/contributor.ts holds the plan; status alone reads this machine's Node.js runtime verdict, this build's phm version and its drift against the checkout, local-registry nodes, installed agent CLIs, git presence and author-identity verdict, npm verdict and npm-registry route verdict, gh verdict (sign-in state or absent), the signed-in account's fork verdict, provider sign-in verdicts, phantom-checkout presence — plus, when the working directory sits outside one, a conventional-location clone the elsewhere probe finds — that checkout's dependency state, whether git can run repository commands inside it and free disk space on the home filesystem. */
+/** `phm node contributor [join|status|leave] [--json]`: planned public compute enrollment. Thin: core/drive/nodes/contributor.ts holds the plan; status alone reads this machine's Node.js runtime verdict, this build's phm version and its drift against the checkout — or, when no checkout version exists to compare, against the latest published release — local-registry nodes, installed agent CLIs, git presence and author-identity verdict, npm verdict and npm-registry route verdict, gh verdict (sign-in state or absent), the signed-in account's fork verdict, provider sign-in verdicts, phantom-checkout presence — plus, when the working directory sits outside one, a conventional-location clone the elsewhere probe finds — that checkout's dependency state, whether git can run repository commands inside it and free disk space on the home filesystem. */
 import { spawnSync } from 'node:child_process';
 import { statfsSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
@@ -23,7 +23,9 @@ deployed yet, so the surface is a plan, not a service:
   join          Cannot enroll: the broker is not deployed (exit 1).
   status        Reports enrolled:false while no broker exists, plus this
                 machine's Node.js runtime verdict, this build's phm version
-                and its drift against the checkout, local-registry nodes,
+                and its drift against the checkout — or, when no checkout
+                version exists to compare, against the latest published
+                release — local-registry nodes,
                 installed agent CLIs, git presence and author-identity
                 verdict, npm verdict and npm-registry route verdict, gh
                 sign-in verdict, the signed-in
@@ -201,6 +203,16 @@ export interface ContributorDeps {
    *  Default: localPhmVersion(). Status-only: join and leave never read
    *  it. */
   phmVersion?: () => string | null;
+  /** Test seam for status's published-version read — the latest
+   *  @ashlr/phantom release on registry.npmjs.org, the drift fallback the
+   *  phm verdict compares against only when no checkout version exists to
+   *  compare (outside a checkout, an absent or unreadable package.json, or
+   *  a checkout probe that could not report). The resolved version string,
+   *  or null when the registry read could not resolve one — unknown stays
+   *  unknown. Default: probePublishedPhmVersion over the update channel's
+   *  registry probe. Status-only: join and leave never read it, and a
+   *  resolved checkout version never pays the read. */
+  phmPublished?: () => string | null | Promise<string | null>;
   /** Test seam for status's disk probe — free bytes on the filesystem
    *  holding this machine's home directory, or null when the measurement
    *  could not run; contributorDisk projects the reading to the {freeBytes,
@@ -422,6 +434,30 @@ export async function checkoutPackageVersion(root: string): Promise<string | nul
     if (pkg === null || typeof pkg !== 'object' || Array.isArray(pkg)) return null;
     const version = (pkg as Record<string, unknown>)['version'];
     return typeof version === 'string' && version.length > 0 ? version : null;
+  } catch { return null; }
+}
+
+/** status's published-version read: the latest @ashlr/phantom release on
+ *  registry.npmjs.org — the fallback drift target the phm verdict compares
+ *  the running build against only when no checkout version exists to
+ *  compare, which is exactly the first-run shape the checkout comparison
+ *  cannot serve: a global `npm install -g @ashlr/phantom` on a machine
+ *  that has not cloned yet. Reuses the update channel's registry probe —
+ *  credentials omitted, no redirects, a bounded read of the `/latest`
+ *  packument — so the version it reports is the same one `phm update`
+ *  would offer. A registry that cannot answer, a packument naming a
+ *  different package, or a version spelling outside the strict x.y.z
+ *  release shape all degrade to null — 'unknown', never a guessed
+ *  version. Status-only: join and leave never read it, and a resolved
+ *  checkout version never pays the read. */
+async function probePublishedPhmVersion(): Promise<string | null> {
+  try {
+    const [{ probeNpmRegistry: fetchLatestPhantom }, { PHANTOM_PACKAGE_NAME }] = await Promise.all([
+      import('../core/update/registry.js'), import('../core/fleet/supply.js')]);
+    const probe = await fetchLatestPhantom(PHANTOM_PACKAGE_NAME);
+    const metadata = probe.metadata as { name?: string; version?: string } | null;
+    return metadata?.name === PHANTOM_PACKAGE_NAME && typeof metadata.version === 'string' && /^\d+\.\d+\.\d+$/.test(metadata.version)
+      ? metadata.version : null;
   } catch { return null; }
 }
 
@@ -815,14 +851,25 @@ function runtimeLine(runtime: ContributorRuntime | undefined): string {
  *  name. 'behind' names the reinstall-or-run-from-source fix outright;
  *  'current' closes the read in one clause; 'ahead' and 'unknown' stay
  *  honest about which side could not be compared — the version itself is
- *  always reported when the build can name it. */
+ *  always reported when the build can name it. When no checkout version
+ *  could be compared at all, the published-release fallback still answers
+ *  the freshness question for the first-run global install: a resolved
+ *  `published` earns its own clause per publishedDrift, while an
+ *  unresolved one leaves the honest "could not be measured" — unknown
+ *  stays unknown. */
 function phmLine(phm: ContributorPhm | undefined): string {
   if (phm === undefined) return '';
   if (phm.running === null) return ' This build cannot name its phm version, so drift against any checkout is unmeasured.';
   if (phm.drift === 'behind') return ` This phm is version ${phm.running} but the checkout declares ${phm.checkout} — the installed CLI may predate the commands and docs on this branch; reinstall @ashlr/phantom or run \`npm run dev --\` inside the clone.`;
   if (phm.drift === 'ahead') return ` This phm is version ${phm.running}, ahead of the checkout's declared ${phm.checkout} — a newer build than this clone; its docs may describe an older CLI.`;
   if (phm.drift === 'current') return ` This phm is version ${phm.running}, matching the checkout's declared version.`;
-  return ` This phm is version ${phm.running}; drift against a checkout could not be measured.`;
+  const base = ` This phm is version ${phm.running}; drift against a checkout could not be measured`;
+  if (typeof phm.published === 'string' && phm.publishedDrift !== undefined) {
+    if (phm.publishedDrift === 'behind') return `${base}, but the latest published @ashlr/phantom is ${phm.published} — this build is behind it; reinstall @ashlr/phantom before trusting doc-named commands.`;
+    if (phm.publishedDrift === 'ahead') return `${base}, and this build is ahead of the latest published ${phm.published} — a dev or pre-release install.`;
+    if (phm.publishedDrift === 'current') return `${base}, but it matches the latest published ${phm.published}.`;
+  }
+  return `${base}.`;
 }
 
 /** The status verb's local-registry clause: names each joined node with its
@@ -1139,7 +1186,9 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
   // inside a phantom clone or not — or null when the walk could not report.
   // phm is the running build's version against that checkout's declared
   // package.json version — the drift read that catches a stale global
-  // install every other probe passes. gitRepo is the checkout's
+  // install every other probe passes — with the latest published release
+  // as the fallback target when no checkout version exists to compare.
+  // gitRepo is the checkout's
   // repo-access verdict — whether git will run repository commands inside
   // that clone — emitted only beside a present root, the same
   // absent-on-absent-checkout rule the deps verdict follows. disk is the
@@ -1273,14 +1322,22 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
   // null — 'unreported' — when neither resolves); the checkout leg reuses
   // the checkout verdict's resolved root, so a null or absent checkout —
   // or one whose package.json cannot be read — leaves it null and drift
-  // 'unknown', never a guessed 'current'. join and leave never read it.
+  // 'unknown', never a guessed 'current'. That same null is exactly the
+  // first-run shape the checkout comparison cannot serve — a global
+  // install on a machine that has not cloned — so the verdict then pays
+  // one bounded registry read for the latest published release and
+  // reports published/publishedDrift beside it; a resolved checkout
+  // version never pays the read, since the checkout comparison already
+  // answered the freshness question. join and leave never read it.
+  const phmCheckoutVersion = v === 'status' && deps.phm === undefined && checkout !== undefined && checkout !== null && checkout.present && checkout.root !== null
+    ? await checkoutPackageVersion(checkout.root)
+    : null;
   const phm = v === 'status'
     ? deps.phm !== undefined ? await deps.phm()
     : contributorPhm(
         (deps.phmVersion ?? localPhmVersion)(),
-        checkout !== undefined && checkout !== null && checkout.present && checkout.root !== null
-          ? await checkoutPackageVersion(checkout.root)
-          : null)
+        phmCheckoutVersion,
+        phmCheckoutVersion === null ? await (deps.phmPublished ?? probePublishedPhmVersion)() : undefined)
     : undefined;
   // status alone also pays the disk probe: free space on the home
   // filesystem is the one resource every "works today" path consumes —
