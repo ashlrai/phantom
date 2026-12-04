@@ -1001,6 +1001,40 @@ describe('fleet supply work', () => {
       for (const issue of [11, 12, 13, 14]) expect(refs.get(issue)).toBeUndefined();
     });
 
+    it('reads the colon separator and the issue-URL spelling of a closing reference', async () => {
+      const { refs } = await readOpenPrIssueRefs({
+        fetchImpl: (async () => jsonResponse(page([
+          pr(101, { body: 'Closes: #7' }),
+          pr(102, { title: 'FIXES: ashlrai/phantom#8' }),
+          pr(103, { body: 'Resolves https://github.com/ashlrai/phantom/issues/9' }),
+          pr(104, { body: 'Fixes github.com/ashlrai/phantom/issues/10' }),
+          pr(105, { body: 'Fixes http://github.com/ashlrai/phantom/issues/11' }),
+          pr(106, { body: 'Fixes #7' }),
+        ]))) as unknown as typeof fetch,
+      });
+      // Every spelling lands on the same issue-number map, so #7 merges the
+      // colon-form PR with the plain-form one exactly like same-spelling refs do.
+      expect(refs.get(7)).toEqual([101, 106]);
+      expect(refs.get(8)).toEqual([102]);
+      expect(refs.get(9)).toEqual([103]);
+      expect(refs.get(10)).toEqual([104]);
+      expect(refs.get(11)).toEqual([105]);
+    });
+
+    it("never claims another repo's issue URL, a pull URL, or a keyword-less URL mention", async () => {
+      const { refs } = await readOpenPrIssueRefs({
+        fetchImpl: (async () => jsonResponse(page([
+          pr(101, { body: 'Fixes https://github.com/other/repo/issues/7' }),
+          pr(102, { body: 'Fixes https://github.com/ashlrai/phantom/pull/8' }),
+          pr(103, { body: 'See https://github.com/ashlrai/phantom/issues/9 for context' }),
+          pr(104, { body: 'Fixes https://github.com/ashlrai/phantom/issues/' }),
+          pr(105, { body: 'prefixes https://github.com/ashlrai/phantom/issues/10 are not keywords' }),
+          pr(106, { body: 'Fixes https://mygithub.com/ashlrai/phantom/issues/11' }),
+        ]))) as unknown as typeof fetch,
+      });
+      for (const issue of [7, 8, 9, 10, 11]) expect(refs.get(issue)).toBeUndefined();
+    });
+
     it('merges refs across PRs, dedupes repeats and sorts the PR numbers', async () => {
       const { refs } = await readOpenPrIssueRefs({
         fetchImpl: (async () => jsonResponse(page([

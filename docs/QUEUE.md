@@ -1854,9 +1854,11 @@ once when the page carries the mark. It takes no `--lane` (there is
 no fleet lane to hint) and never reads `queue/router-queue.md`, so a missing
 or oversized queue file cannot degrade it; `--n` bounds the page and defaults
 to 20. The report also carries `inFlight`: the open pull requests whose title
-or body closes one of the listed issues (`Fixes #N`, `Closes #N`,
-`Resolves #N` — the same closing keywords GitHub itself honors, in either
-reference spelling), so an item somebody already has a PR for reads as
+or body closes one of the listed issues (`Fixes #N`, `Closes: #N`,
+`Resolves https://github.com/ashlrai/phantom/issues/N` — the same closing
+keywords GitHub itself honors, with the optional colon separator and the
+`#N`, `owner/repo#N` or issue-URL reference spellings), so an item somebody
+already has a PR for reads as
 claimed work instead of untouched supply. `sources.prs` reports that scan's
 health — `ok` with the number of open PRs read and the tracker's reported
 open-PR `total` beside it when the response carried one (`partial: true`
