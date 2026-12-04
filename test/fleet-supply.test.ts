@@ -24,9 +24,35 @@ describe('fleetSupply', () => {
     expect(r.known).toBe(true);
     const batches = r.batches as Exclude<typeof r.batches, 'unknown'>;
     expect(batches.map(b => b.batch)).toEqual(['RQ-X-FILL', 'RQ-Y-OTHER']);
-    expect(batches[0]!.total).toEqual({ launch: 3, skipped_empty: 1, precheck_skip: 1, pr_opened: 1, merged: 1 });
+    // Both publish rows claim a PR — the class-less one is still a publish
+    // claim now that the count keys on the publish event plus a PR link
+    // rather than the reaper's class stamp.
+    expect(batches[0]!.total).toEqual({ launch: 3, skipped_empty: 1, precheck_skip: 1, pr_opened: 2, merged: 1 });
     expect(batches[0]!.hours.map(h => h.hour)).toEqual(['2026-11-02T09:00:00.000Z', '2026-11-02T11:00:00.000Z', '2026-11-02T12:00:00.000Z']);
-    expect(batches[0]!.hours[1]).toMatchObject({ launch: 2, skipped_empty: 1, pr_opened: 1, merged: 0 });
+    expect(batches[0]!.hours[1]).toMatchObject({ launch: 2, skipped_empty: 1, pr_opened: 2, merged: 0 });
+  });
+
+  it('counts reconciler, PUBLISHED and dialect-spelled rows the narrow parse missed', async () => {
+    const r = await fleetSupply(reader([
+      // metrics-outcomes reconciler row: keeps the publish event spelling,
+      // swaps outcome to MERGED, links via prUrl, keyed by jobId.
+      JSON.stringify({ jobId: 'RQ-X-FILL01', event: 'publish', prUrl: 'https://github.com/o/r/pull/9', outcome: 'MERGED', ts: hoursAgo(1), source: 'metrics-outcomes-reconciler' }),
+      // Eventless reconciler row on the status dialect with a timestamp alias.
+      JSON.stringify({ job: 'RQ-X-FILL02', prUrl: 'https://github.com/o/r/pull/10', status: 'MERGED', timestamp: hoursAgo(2) }),
+      // A PUBLISHED outcome row is itself the publish claim (pr link field, no class stamp).
+      JSON.stringify({ jobId: 'RQ-X-FILL03', outcome: 'PUBLISHED', pr: 'https://github.com/o/r/pull/11', at: hoursAgo(1) }),
+      // Bare merged event under the type/kind dialect.
+      JSON.stringify({ job: 'RQ-X-FILL04', type: 'merged', time: hoursAgo(1) }),
+      // A resolved outcome row carrying url+class is merge evidence, never a fresh open.
+      JSON.stringify({ job: 'RQ-X-FILL05', event: 'outcome', state: 'MERGED', url: 'https://github.com/o/r/pull/13', class: 'work', ts: hoursAgo(1) }),
+      // CLOSED and OPEN outcomes open nothing and merge nothing here.
+      JSON.stringify({ job: 'RQ-X-FILL06', event: 'outcome', state: 'CLOSED', url: 'https://github.com/o/r/pull/14', class: 'work', ts: hoursAgo(1) }),
+      JSON.stringify({ job: 'RQ-X-FILL07', event: 'outcome', state: 'OPEN', url: 'https://github.com/o/r/pull/15', ts: hoursAgo(1) }),
+    ]), now);
+    const batches = r.batches as Exclude<typeof r.batches, 'unknown'>;
+    expect(batches).toHaveLength(1);
+    expect(batches[0]!.batch).toBe('RQ-X-FILL');
+    expect(batches[0]!.total).toEqual({ launch: 0, skipped_empty: 0, precheck_skip: 0, pr_opened: 1, merged: 4 });
   });
 
   it('ignores old, future, undated, malformed and non-object rows', async () => {

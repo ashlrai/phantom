@@ -2,9 +2,9 @@
 import { readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { defaultRunsDir } from '../core/fleet/landed-closes-read.js';
+import { ledgerEventName, ledgerPhase, ledgerRows } from '../core/fleet/empty-cause.js';
 
 const usage = 'Usage: ashlr fleet task-check <job-id> [--json]';
-const DAY_MS = 24 * 60 * 60 * 1000;
 const THRESHOLD = 3;
 const MAX_BYTES = 32 * 1024 * 1024;
 
@@ -25,6 +25,18 @@ export interface TaskCheckReport {
 /** The job id with its trailing number removed: RQ-PHX-FOO03 -> RQ-PHX-FOO. */
 export const taskBatch = (job: string): string => job.replace(/\d+$/, '') || job;
 
+/** The skip marker one jobs-ledger row carries, in the ledger's full dialect:
+ * the skip name under event|type|kind, or the same token in a phase field
+ * (phase|state|outcome|status|result|conclusion). skipped_empty wins over
+ * precheck_skip, the precedence the batch counts always applied. */
+export function skipKindOf(row: Record<string, unknown>): 'skipped_empty' | 'precheck_skip' | null {
+  const event = ledgerEventName(row);
+  const phase = ledgerPhase(row);
+  if (event === 'skipped_empty' || phase === 'SKIPPED_EMPTY') return 'skipped_empty';
+  if (event === 'precheck_skip' || phase === 'PRECHECK_SKIP') return 'precheck_skip';
+  return null;
+}
+
 /** Default reader: null when the file is missing, unreadable, not a file or too large. */
 export const readTaskCheckJobs: TaskCheckReader = async () => {
   const path = join(defaultRunsDir(), 'metrics', 'jobs.jsonl');
@@ -43,21 +55,12 @@ export async function taskCheck(job: string, read: TaskCheckReader, now = Date.n
   if (text === null) return { ...base, known: false, likely_empty: false, skipped_empty: 0, precheck_skip: 0 };
   let skipped = 0;
   let precheck = 0;
-  for (const line of text.split(/\r?\n/)) {
-    if (!line.trim()) continue;
-    let row: Record<string, unknown>;
-    try {
-      const parsed: unknown = JSON.parse(line);
-      if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) continue;
-      row = parsed as Record<string, unknown>;
-    } catch { continue; }
-    const id = row.job ?? row.job_id ?? row.id;
-    if (typeof id !== 'string' || taskBatch(id) !== batch) continue;
-    const at = typeof row.ts === 'string' ? Date.parse(row.ts) : NaN;
-    if (!Number.isFinite(at) || at > now || now - at > DAY_MS) continue;
-    const kinds = [row.event, row.outcome, row.state];
-    if (kinds.includes('skipped_empty')) skipped++;
-    else if (kinds.includes('precheck_skip')) precheck++;
+  const { rows } = ledgerRows(text, now, 24);
+  for (const { row, id } of rows) {
+    if (taskBatch(id) !== batch) continue;
+    const kind = skipKindOf(row);
+    if (kind === 'skipped_empty') skipped++;
+    else if (kind === 'precheck_skip') precheck++;
   }
   return { ...base, known: true, likely_empty: skipped + precheck >= THRESHOLD, skipped_empty: skipped, precheck_skip: precheck };
 }

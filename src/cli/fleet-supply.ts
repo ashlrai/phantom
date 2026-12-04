@@ -1,5 +1,6 @@
 /** Read-only: counts what each batch did in the last 24 h, per hour; with --lane and --n it suggests READY queue lines, with --contributor it lists open starter work for an outside contributor. Never changes dispatch or merge authority. */
-import { readTaskCheckJobs, taskBatch, type TaskCheckReader } from './fleet-task-check.js';
+import { readTaskCheckJobs, skipKindOf, taskBatch, type TaskCheckReader } from './fleet-task-check.js';
+import { ledgerEventName, ledgerPhase, ledgerPrUrl, ledgerRows } from '../core/fleet/empty-cause.js';
 
 const usage = 'Usage: ashlr fleet supply [--json] | fleet supply --lane <lane> --n <N> [--json] | fleet supply --contributor [--n <N>] [--json]';
 const HOUR_MS = 3_600_000;
@@ -24,15 +25,27 @@ export interface SupplyReport {
 
 const empty = (): SupplyCounts => ({ launch: 0, skipped_empty: 0, precheck_skip: 0, pr_opened: 0, merged: 0 });
 
-/** Which counts one metrics row adds to. A row can be both a launch-style and a PR row only if it says so. */
+/** Which counts one metrics row adds to. Reads the jobs ledger's full dialect
+ * (event|type|kind, phase|state|outcome|status|result|conclusion, the jobId
+ * alias and every timestamp/PR-link spelling) through the shared empty-cause
+ * readers, so reconciler and PUBLISHED rows count like the dispatcher's own. */
 function classify(row: Record<string, unknown>): Count[] {
-  const kinds = [row.event, row.outcome, row.state];
+  const event = ledgerEventName(row);
+  const phase = ledgerPhase(row);
   const hit: Count[] = [];
-  if (kinds.includes('launch')) hit.push('launch');
-  if (kinds.includes('skipped_empty')) hit.push('skipped_empty');
-  else if (kinds.includes('precheck_skip')) hit.push('precheck_skip');
-  if (typeof row.url === 'string' && row.url !== '' && 'class' in row) hit.push('pr_opened');
-  if (row.event === 'outcome' && typeof row.state === 'string' && row.state.toUpperCase() === 'MERGED') hit.push('merged');
+  if (event === 'launch' || phase === 'LAUNCH') hit.push('launch');
+  const skip = skipKindOf(row);
+  if (skip !== null) hit.push(skip);
+  // A publish claim — the publish event or a PUBLISHED phase — carrying a PR
+  // link is a PR opened. A resolved phase on a publish-spelled row is the
+  // reconciler's verdict on an already-open PR, never a fresh open.
+  const resolved = phase === 'MERGED' || phase === 'CLOSED';
+  if (!resolved && (event === 'publish' || phase === 'PUBLISHED') && ledgerPrUrl(row) !== null) hit.push('pr_opened');
+  // Merge evidence is the terminal phase on any event spelling — the
+  // metrics-outcomes reconciler keeps the publish row's event (or none)
+  // while swapping in MERGED — or a bare `merged` event name, the same read
+  // queue/job-outcomes' outcomeState makes.
+  if (phase === 'MERGED' || (phase === null && event === 'merged')) hit.push('merged');
   return hit;
 }
 
@@ -42,18 +55,8 @@ export async function fleetSupply(read: SupplyReader, now = Date.now()): Promise
   try { text = await read(); } catch { text = null; }
   if (text === null) return { ...base, known: false, batches: 'unknown' };
   const byBatch = new Map<string, Map<string, SupplyHour>>();
-  for (const line of text.split(/\r?\n/)) {
-    if (!line.trim()) continue;
-    let row: Record<string, unknown>;
-    try {
-      const parsed: unknown = JSON.parse(line);
-      if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) continue;
-      row = parsed as Record<string, unknown>;
-    } catch { continue; }
-    const id = row.job ?? row.job_id ?? row.id;
-    if (typeof id !== 'string' || id === '') continue;
-    const at = typeof row.ts === 'string' ? Date.parse(row.ts) : NaN;
-    if (!Number.isFinite(at) || at > now || now - at > WINDOW_HOURS * HOUR_MS) continue;
+  const { rows } = ledgerRows(text, now, WINDOW_HOURS);
+  for (const { row, id, at } of rows) {
     const hit = classify(row);
     if (!hit.length) continue;
     const batch = taskBatch(id);
