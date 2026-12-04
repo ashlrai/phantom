@@ -6,8 +6,11 @@
  * ScorecardSnapshotRecord per window — '7d' and '30d' trailing views of
  * the same computeFleetScorecard fold — to the append-only,
  * monthly-partitioned ~/.ashlr/scorecard-history/<YYYY-MM>.jsonl on a
- * self-throttled daily cadence while the Verse fleet-history service is
- * up. Until now the journal's only readers were point-in-time surfaces:
+ * self-throttled daily cadence — driven by the resident daemon's
+ * scorecard-snapshot off-tick job on the self-improvement cadence and,
+ * while the Verse fleet-history service is up, by its hourly
+ * demand-driven maintenance. Until now the journal's only readers were
+ * point-in-time surfaces:
  * `readScorecardTrend` feeding the Growth charts and the fleet-history
  * API, each answering what the trend looks like now, never what kept
  * getting worse. A fleet whose realized merges kept halving week over
@@ -46,11 +49,12 @@
  *    snapshots or no point old enough to compare emits nothing.
  *  - Freshness is required. The newest snapshot must sit inside
  *    SCORECARD_FRESH_MS of the fold's clock — the writer appends at
- *    most daily while Verse is up, so a staler newest point means the
- *    trend is frozen (console closed, host asleep, writer broken) and
- *    a frozen journal cannot evidence a current regression; it emits
- *    nothing rather than grading old data as today's news. A snapshot
- *    dated more than a day in the future is equally unusable.
+ *    most daily from its daemon and Verse callers, so a staler newest
+ *    point means the trend is frozen (daemon down or selfImprove off,
+ *    console closed, host asleep, writer broken) and a frozen journal
+ *    cannot evidence a current regression; it emits nothing rather
+ *    than grading old data as today's news. A snapshot dated more than
+ *    a day in the future is equally unusable.
  *  - Healthy endpoints only. Each scorecard section carries the
  *    sourceQuality of the ledger read it was computed from; a signal
  *    fires only when BOTH endpoints' section reads were 'healthy' and
@@ -1427,7 +1431,8 @@ function engineScorecardItem(
 /**
  * The comparable endpoint pair for one window series, or undefined when
  * the series cannot speak: too few snapshots, a frozen or future-dated
- * newest point (the writer appends at most daily while Verse is up, so
+ * newest point (the writer appends at most daily from its daemon and
+ * Verse callers, so
  * silence is ambiguous, never proof), or no snapshot at least
  * SCORECARD_COMPARE_LAG_MS older than the newest.
  */
