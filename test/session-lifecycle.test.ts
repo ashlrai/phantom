@@ -12,11 +12,14 @@ import { metricsFile, readTelemetry } from '../src/core/metrics/telemetry.js';
 const NOW_MS = Date.parse('2026-10-28T20:00:00.000Z');
 const NOW = () => new Date(NOW_MS);
 const LAUNCH_TS = '2026-10-28T10:00:00-0400';
+const FAILED_TS = '2026-10-28T11:00:00-0400';
 const FINISH_TS = '2026-10-28T12:00:00-0400';
 
 const line = (row: Record<string, unknown>): string => JSON.stringify(row);
 const launch = (job: string, extra: Record<string, unknown> = {}) =>
   line({ event: 'launch', job, repo: 'ashlrai/phantom', lane: 'devin', model: 'swe-2', tier: 'work', ts: LAUNCH_TS, ...extra });
+const launchFailed = (job: string, extra: Record<string, unknown> = {}) =>
+  line({ event: 'launch_failed', job, lane: 'devin', reason: 'provider_unavailable', class: 'retryable', attempt: 1, max_attempts: 3, action: 'retry', ts: FAILED_TS, ...extra });
 const finish = (job: string, extra: Record<string, unknown> = {}) =>
   line({ event: 'finish', job, lane: 'devin', wall_s: 600, ts: FINISH_TS, ...extra });
 
@@ -105,6 +108,55 @@ describe('foldJobsLedgerSessionLifecycle', () => {
     const { candidates } = foldJobsLedgerSessionLifecycle(text, NOW_MS);
     const ended = candidates.find((c) => c.kind === 'session.ended');
     expect(ended).toMatchObject({ wallMs: 30 * 60_000 });
+  });
+
+  it('closes a launch_failed attempt as session.ended abandoned on the stamp delta', () => {
+    const text = [
+      launch('RQ-A'),
+      launchFailed('RQ-A'),
+      launch('RQ-B'),
+      launchFailed('RQ-B', { action: 'give_up', attempt: 3, retry_at: null }),
+      launch('RQ-C'),
+      launchFailed('RQ-C', { ts: '2026-10-28T09:00:00-0400' }),
+    ].join('\n');
+    const { candidates, launchFailures } = foldJobsLedgerSessionLifecycle(text, NOW_MS);
+    expect(launchFailures).toBe(3);
+    const ended = candidates.filter((c) => c.kind === 'session.ended');
+    // RQ-A and RQ-B died one hour after launch; RQ-C's failure predates
+    // its launch — no honest wall, so no ended row for it.
+    expect(ended).toEqual([
+      expect.objectContaining({ sessionId: 'RQ-A', outcome: 'abandoned', wallMs: 60 * 60_000, ts: '2026-10-28T15:00:00.000Z' }),
+      expect.objectContaining({ sessionId: 'RQ-B', outcome: 'abandoned', wallMs: 60 * 60_000, ts: '2026-10-28T15:00:00.000Z' }),
+    ]);
+  });
+
+  it('keeps per-attempt walls across a failed launch retried to success', () => {
+    const text = [
+      launch('RQ-A', { ts: '2026-10-28T10:00:00.000Z' }),
+      launchFailed('RQ-A', { ts: '2026-10-28T10:05:00.000Z' }),
+      launch('RQ-A', { ts: '2026-10-28T10:10:00.000Z' }),
+      finish('RQ-A', { wall_s: null, ts: '2026-10-28T10:40:00.000Z', exit_code: 0 }),
+    ].join('\n');
+    const { candidates } = foldJobsLedgerSessionLifecycle(text, NOW_MS);
+    const ended = candidates.filter((c) => c.kind === 'session.ended');
+    expect(ended).toEqual([
+      expect.objectContaining({ outcome: 'abandoned', wallMs: 5 * 60_000 }),
+      expect.objectContaining({ outcome: 'success', wallMs: 30 * 60_000 }),
+    ]);
+  });
+
+  it('emits no ended row for launch_failed without an in-window launch', () => {
+    const text = [
+      launchFailed('RQ-A'),
+      line({ event: 'launch_terminal', job: 'RQ-B', reason: 'launcher-exited', ts: FAILED_TS }),
+      launch('RQ-B'),
+    ].join('\n');
+    const { candidates, launchFailures } = foldJobsLedgerSessionLifecycle(text, NOW_MS);
+    expect(launchFailures).toBe(1);
+    // launch_terminal is queue machinery (deferrals, skips, spawn
+    // failures), not a session death — it never closes a session here.
+    expect(candidates.filter((c) => c.kind === 'session.ended')).toEqual([]);
+    expect(candidates.map((c) => c.kind)).toEqual(['session.started']);
   });
 
   it('skips session.ended when no honest wall time exists but still emits usage', () => {
@@ -291,6 +343,28 @@ describe('syncSessionLifecycleTelemetry', () => {
     expect(second.recorded).toBe(0);
     expect(second.skippedRecorded).toBe(3);
     expect(journalRows()).toHaveLength(3);
+  });
+
+  it('journals launch_failed attempts as abandoned session.ended rows and dedups replay', async () => {
+    const text = [
+      launch('RQ-A'),
+      launchFailed('RQ-A', { action: 'give_up', attempt: 3, retry_at: null }),
+    ].join('\n');
+    const first = await syncSessionLifecycleTelemetry({ jobsText: text, now: NOW });
+    expect(first.state).toBe('read');
+    expect(first.launches).toBe(1);
+    expect(first.launchFailures).toBe(1);
+    expect(first.recorded).toBe(2);
+    const rows = journalRows();
+    expect(rows.map((e) => e.kind)).toEqual(['session.started', 'session.ended']);
+    expect(rows[1]).toMatchObject({
+      kind: 'session.ended', sessionId: 'RQ-A', outcome: 'abandoned', wallMs: 60 * 60_000,
+    });
+
+    const second = await syncSessionLifecycleTelemetry({ jobsText: text, now: NOW });
+    expect(second.recorded).toBe(0);
+    expect(second.skippedRecorded).toBe(2);
+    expect(journalRows()).toHaveLength(2);
   });
 
   it('reports missing ledger state without writing', async () => {

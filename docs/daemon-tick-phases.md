@@ -102,8 +102,13 @@ a `session.ended` row carrying the finish's own outcome verdict
 (success/failure/abandoned — launch timeouts and verdict-less empty
 finishes are `abandoned`, never guessed) and wall time (`wall_s`, else
 the launch-to-finish stamp delta; no honest wall time means no ended
-row), and a `usage` row only when the finish recorded an honest token
-measure (the input/output split, or a total-only reading). Every emitted
+row), each `launch_failed` — the dispatcher's classified dead-launch
+verdict — a `session.ended` row with outcome `abandoned` and the
+launch-to-failure stamp delta as its wall (`launch_terminal` stays
+unfolded: it also fires on deferrals, skips and spawn failures, queue
+machinery rather than session deaths), and a `usage` row only when the
+finish recorded an honest token measure (the input/output split, or a
+total-only reading). Every emitted
 row also carries `taskType` when the job's newest work-market
 `route_decision` receipt recorded a `work_class`. Batch session wrappers
 and node-pool rows never session; first-write-wins dedup on

@@ -141,7 +141,16 @@ launch-to-finish stamp delta), plus a `usage` row when the finish
 recorded an honest token measure — the input/output split as
 `inputTokens`/`outputTokens`, or, for lanes like Codex that record only
 `tokens_total`, that total as `totalTokens` with no fabricated split; a
-finish recording neither emits none. The scoring rollup counts the
+finish recording neither emits none. Each `launch_failed` event — the
+dispatcher's classified verdict that the launcher exited without the
+`launched` marker — also becomes a `session.ended` row, outcome
+`abandoned` (the attempt ended without a run verdict) with the
+launch-to-failure stamp delta as its wall, since the receipt records no
+`wall_s`; both `retry` and `give_up` actions count, each a dead attempt
+whose retry replacement is a fresh `launch`. `launch_terminal` produces
+no row — it also fires on PAUSED/HELD deferrals, BRANCH_IN_WORKTREE
+skips and spawn failures that never wrote a `launch` row: queue
+machinery, not a session death. The scoring rollup counts the
 complete split when present and `totalTokens` otherwise, never both. Each usage row's
 `costUsd` joins the dispatch collector's `<runs>/metrics/api-spend.jsonl`
 receipts inside its own attempt window — (previous usage finish, this

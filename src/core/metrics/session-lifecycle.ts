@@ -15,16 +15,26 @@
  * `usage` telemetry inputs and appends them with `recordEvent`.
  *
  * THE RULES, and why:
- *   - LAUNCH/FINISH ROWS ONLY. A `session.started` row is emitted per
- *     recorded `launch` event — dispatchd's own attempt boundary, the same
- *     row yieldTally and outcome-learning treat as a run start. A
- *     `session.ended` row is emitted per recorded `finish` event — the
- *     reap that closed the attempt. `claim`, `batch_claim`, `publish`,
- *     `outcome`, `launch_failed`, `launch_terminal` and every other event
- *     name produce no session row: they are queue, publish or launch
- *     machinery evidence, not session lifecycle. A job whose launch or
- *     finish falls outside the retained tail simply has no row — open
- *     sessions stay open, never fabricated closed.
+ *   - LAUNCH/FINISH/LAUNCH_FAILED ROWS ONLY. A `session.started` row is
+ *     emitted per recorded `launch` event — dispatchd's own attempt
+ *     boundary, the same row yieldTally and outcome-learning treat as a
+ *     run start. A `session.ended` row is emitted per recorded `finish`
+ *     event — the reap that closed the attempt — and per recorded
+ *     `launch_failed` event, dispatchd's classified verdict that the
+ *     launcher exited without the `launched` marker: that attempt ended
+ *     without a run verdict, so the row is `abandoned` and its wall is
+ *     the launch→failure stamp delta (the receipt records no `wall_s`).
+ *     Both `action: 'retry'` and `action: 'give_up'` receipts count —
+ *     each is one dead attempt, and a retry's replacement is a fresh
+ *     `launch`. `claim`, `batch_claim`, `publish`, `outcome`,
+ *     `launch_terminal` and every other event name produce no session
+ *     row: `launch_terminal` fires on PAUSED/HELD deferrals,
+ *     BRANCH_IN_WORKTREE skips and spawn failures that never wrote a
+ *     `launch` row — queue machinery, not a session death — and the
+ *     rest are queue, publish or launch machinery evidence, not session
+ *     lifecycle. A job whose launch, finish or failure falls outside
+ *     the retained tail simply has no row — open sessions stay open,
+ *     never fabricated closed.
  *   - BATCH WRAPPERS AND NODE-POOL ROWS NEVER SESSION. `RQ-BATCH-*`
  *     session ids, launch/finish rows carrying a positive `batch_size`,
  *     and the node-pool producer schemas are shared infrastructure or a
@@ -237,21 +247,23 @@ const iso = (ms: number): string => new Date(ms).toISOString();
 /**
  * Fold jobs.jsonl text into session.started/session.ended/usage
  * candidates — one started row per recorded launch, one ended row per
- * finish whose wall time is derivable, and one usage row per finish
- * carrying the honest input/output token split. Pure; never throws.
- * Future-dated and undated rows contribute nothing; rows the dialect
- * does not recognize are skipped, never guessed. `taskType` stays unset
- * here — the jobs ledger records none; the sync stamps it from the
- * work-market route_decision tail after this fold.
+ * finish whose wall time is derivable, one ended row per launch_failed
+ * whose launch→failure stamp delta is derivable, and one usage row per
+ * finish carrying the honest input/output token split. Pure; never
+ * throws. Future-dated and undated rows contribute nothing; rows the
+ * dialect does not recognize are skipped, never guessed. `taskType`
+ * stays unset here — the jobs ledger records none; the sync stamps it
+ * from the work-market route_decision tail after this fold.
  */
 export function foldJobsLedgerSessionLifecycle(
   text: string, nowMs: number,
-): { candidates: SessionLifecycleCandidate[]; launches: number; finishes: number } {
+): { candidates: SessionLifecycleCandidate[]; launches: number; finishes: number; launchFailures: number } {
   const jobs = new Map<string, JobAccum>();
   const pending: PendingCandidate[] = [];
   let seq = 0;
   let launches = 0;
   let finishes = 0;
+  let launchFailures = 0;
   const accum = (id: string): JobAccum => {
     let acc = jobs.get(id);
     if (!acc) {
@@ -302,6 +314,21 @@ export function foldJobsLedgerSessionLifecycle(
       pending.push({ seq: seq++, candidate: { ...base, kind: 'session.started' } });
       continue;
     }
+    if (event === 'launch_failed') {
+      launchFailures++;
+      // The receipt records no wall_s — the honest wall is the
+      // launch→failure stamp delta, the same fallback finish applies.
+      // No prior in-window launch means the attempt's start is
+      // unrecorded, so no ended row rather than a fabricated wall.
+      const prior = acc.launchMs.filter(ms => ms <= at).at(-1);
+      if (prior !== undefined && at >= prior) {
+        pending.push({
+          seq: seq++,
+          candidate: { ...base, kind: 'session.ended', outcome: 'abandoned', wallMs: at - prior },
+        });
+      }
+      continue;
+    }
     if (event !== 'finish') continue;
     finishes++;
     // wallMs: the dispatcher's own wall_s first, then the honest
@@ -348,7 +375,7 @@ export function foldJobsLedgerSessionLifecycle(
     }
   }
   pending.sort((a, b) => a.seq - b.seq);
-  return { candidates: pending.map(p => p.candidate), launches, finishes };
+  return { candidates: pending.map(p => p.candidate), launches, finishes, launchFailures };
 }
 
 /**
@@ -438,6 +465,8 @@ export interface SessionLifecycleSyncResult {
   launches: number;
   /** Recorded finish rows folded (ended and/or usage candidates). */
   finishes: number;
+  /** Recorded launch_failed rows folded into session.ended 'abandoned' candidates. */
+  launchFailures: number;
   /** Candidates the fold produced before dedup. */
   candidates: number;
   /** Candidates already present in the telemetry journal — never reconsidered. */
@@ -454,7 +483,7 @@ function emptyResult(
 ): SessionLifecycleSyncResult {
   return {
     state, jobsPath, truncated: false, spendState: 'not-read', marketState: 'not-read',
-    marketTruncated: false, launches: 0, finishes: 0,
+    marketTruncated: false, launches: 0, finishes: 0, launchFailures: 0,
     candidates: 0, skippedRecorded: 0, recorded: 0, invalid: 0, path,
   };
 }
@@ -539,7 +568,7 @@ export async function syncSessionLifecycleTelemetry(
       ? foldRouteDecisionWorkClasses(market.text, nowMs / 1000)
       : new Map<string, string>();
 
-    const { candidates, launches, finishes } = foldJobsLedgerSessionLifecycle(jobs.text, nowMs);
+    const { candidates, launches, finishes, launchFailures } = foldJobsLedgerSessionLifecycle(jobs.text, nowMs);
     const attributed = spendCalls === undefined ? candidates : attachSpendCosts(candidates, spendCalls);
     const classified = workClasses.size === 0 ? attributed : attributed.map((candidate) => {
       const taskType = workClasses.get(candidate.sessionId);
@@ -550,7 +579,7 @@ export async function syncSessionLifecycleTelemetry(
       spendState: spend.state,
       marketState: market.state,
       marketTruncated: tailTruncated(market),
-      truncated: jobs.truncated, launches, finishes, candidates: attributed.length,
+      truncated: jobs.truncated, launches, finishes, launchFailures, candidates: attributed.length,
     };
     for (const candidate of classified) {
       if (opts.signal?.aborted) break;
