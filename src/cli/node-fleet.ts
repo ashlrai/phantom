@@ -19,8 +19,8 @@ import { beatMeasurementFlags, type NodeBeatWatchDeps } from './node-beat-watch.
 export interface NodeFleetDeps {
   store?: NodesStore;
   now?: () => number;
-  /** This machine's gh login check — exit code only, never a credential;
-   * defaults to `gh auth status` via probeGhAuth. Feeds `beat
+  /** This machine's gh login check — `gh auth status --json hosts`, never a
+   * credential; defaults to probeGhAuth. Feeds `beat
    * --probe-auth`, the bare join's gh lane detection, and the gh verdict a
    * standalone join records on the node and reports as ghAuth when the
    * advertised caps include gh. The verdict keeps probeGhAuth's wide
@@ -1260,7 +1260,7 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
         flags.set('--node', id);
       }
       // A bare join (no --caps) advertises the lanes this machine's own
-      // sign-ins support — the same exit-code-only probe a pool worker runs —
+      // sign-ins support — the same sign-in probe a pool worker runs —
       // so a first node does not have to know the cap names: sign in to codex,
       // claude or gh here and the join advertises that lane. An explicit
       // --caps stays the complete manual advertisement and skips the probe.
@@ -1322,7 +1322,7 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
       // gh jobs from the start, `missing`/`unknown` keeps the auth fence up
       // with the same fix a later plan would print. The bare join's sign-in
       // probe already answered; an explicit --caps pays the same
-      // exit-code-only check a --probe-auth beat runs, once, here instead of
+      // `gh auth status --json hosts` check a --probe-auth beat runs, once, here instead of
       // after the join. A probe seam that throws stamps 'unknown': the check
       // could not verify the login. joinGhAuth's wide verdict folds through
       // nodeAuthOf — 'absent' has no NodeAuth state, so the record (and the

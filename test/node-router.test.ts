@@ -905,14 +905,20 @@ describe('phm node CLI', () => {
 });
 
 describe('local auth probe', () => {
-  it('reads only the exit status and never captures output', () => {
-    const run = vi.fn().mockReturnValue({ status: 0, error: undefined });
+  const hostsJson = (hosts: Record<string, unknown>) => JSON.stringify({ hosts });
+  const successBody = hostsJson({ 'github.com': [{ state: 'success', active: true, host: 'github.com', login: 'octocat' }] });
+
+  it('reads the --json hosts body and captures only stdout', () => {
+    const run = vi.fn().mockReturnValue({ status: 0, error: undefined, stdout: successBody });
     // executable: () => false leaves no allowlisted gh, so the probe falls back
     // to the bare name — the PATH-only behavior this machine's real gh would
     // otherwise resolve past.
     expect(probeLocalAuth(run as never, { executable: () => false })).toBe('ok');
-    expect(run).toHaveBeenCalledWith('gh', ['auth', 'status'], expect.objectContaining({ stdio: 'ignore' }));
-    expect(probeLocalAuth((() => ({ status: 1 })) as never)).toBe('missing');
+    expect(run).toHaveBeenCalledWith('gh', ['auth', 'status', '--json', 'hosts'],
+      expect.objectContaining({ stdio: ['ignore', 'pipe', 'ignore'] }));
+    // A non-zero exit is a fatal gh error (or a gh too old for --json), never
+    // an auth state — and a spawn failure is a check that could not complete.
+    expect(probeLocalAuth((() => ({ status: 1, stdout: '' })) as never)).toBe('unknown');
     expect(probeLocalAuth((() => ({ error: new Error('ENOENT') })) as never)).toBe('unknown');
   });
 
@@ -920,16 +926,19 @@ describe('local auth probe', () => {
     // A sanitized environment (sandboxed agent, launchd) can strip PATH while gh
     // still sits at a standard install path; the probe must find it there and
     // report the real verdict instead of 'unknown'.
-    const run = vi.fn().mockReturnValue({ status: 0, error: undefined });
+    const run = vi.fn().mockReturnValue({ status: 0, error: undefined, stdout: successBody });
     const deps = { home: '/nonexistent-home', execPath: '/nonexistent-node',
       executable: (path: string) => path === '/opt/homebrew/bin/gh' };
     expect(probeLocalAuth(run as never, deps)).toBe('ok');
-    expect(run).toHaveBeenCalledWith('/opt/homebrew/bin/gh', ['auth', 'status'], expect.objectContaining({ stdio: 'ignore' }));
+    expect(run).toHaveBeenCalledWith('/opt/homebrew/bin/gh', ['auth', 'status', '--json', 'hosts'],
+      expect.objectContaining({ stdio: ['ignore', 'pipe', 'ignore'] }));
   });
 });
 
 describe('gh auth probe with absence', () => {
   const enoent = () => Object.assign(new Error('spawn gh ENOENT'), { code: 'ENOENT' });
+  const hostsJson = (hosts: Record<string, unknown>) => JSON.stringify({ hosts });
+  const ghRun = (stdout: string) => (() => ({ status: 0, error: undefined, stdout })) as never;
 
   it('reports absent only when no allowlisted binary resolved and PATH found no gh', () => {
     // executable: () => false leaves the allowlist empty, so the probe falls
@@ -958,9 +967,32 @@ describe('gh auth probe with absence', () => {
       { executable: () => false })).toBe('unknown');
   });
 
-  it('reports the sign-in verdicts unchanged when gh runs', () => {
-    expect(probeGhAuth((() => ({ status: 0, error: undefined })) as never, { executable: () => false })).toBe('ok');
-    expect(probeGhAuth((() => ({ status: 1, error: undefined })) as never, { executable: () => false })).toBe('missing');
+  it('reports the sign-in verdicts the --json hosts body proves', () => {
+    const deps = { executable: () => false };
+    expect(probeGhAuth(ghRun(hostsJson({ 'github.com': [{ state: 'success' }] })), deps)).toBe('ok');
+    // gh's own "not logged into any GitHub hosts" body — the one shape that
+    // proves signed-out outright.
+    expect(probeGhAuth(ghRun('{"hosts":{}}'), deps)).toBe('missing');
+    // A dead credential still reads missing: HTTP 401 and gh's removed-
+    // credential state are the only failures that prove sign-out.
+    expect(probeGhAuth(ghRun(hostsJson({ 'github.com': [{ state: 'error', error: 'HTTP 401: Bad credentials (https://api.github.com/user)' }] })), deps)).toBe('missing');
+    expect(probeGhAuth(ghRun(hostsJson({ 'github.com': [{ state: 'refresh_expired', error: 'refresh token for github.com was rejected' }] })), deps)).toBe('missing');
+    // The misdiagnosis this probe exists to fix: gh's human report calls a
+    // transport failure "token is invalid" too (cli/cli#12891), but --json
+    // keeps the real error on the entry — a failed api.github.com read proves
+    // nothing about the sign-in, so it is 'unknown', never 'missing'.
+    expect(probeGhAuth(ghRun(hostsJson({ 'github.com': [{ state: 'error', error: 'lookup api.github.com: no such host' }] })), deps)).toBe('unknown');
+    expect(probeGhAuth(ghRun(hostsJson({ 'github.com': [{ state: 'timeout', error: 'net/http: request canceled' }] })), deps)).toBe('unknown');
+    expect(probeGhAuth(ghRun(hostsJson({ 'github.com': [{ state: 'error', error: 'HTTP 403: API rate limit exceeded for user ID 1.' }] })), deps)).toBe('unknown');
+    // One dead credential beside one unproven failure keeps the whole check
+    // unknown — the transport failure means the sign-in state is not proven.
+    expect(probeGhAuth(ghRun(hostsJson({
+      'github.com': [{ state: 'error', error: 'HTTP 401: Bad credentials' }],
+      'ghe.example.com': [{ state: 'error', error: 'dial tcp: i/o timeout' }],
+    })), deps)).toBe('unknown');
+    // Garbage bodies and fatal exits never guess a verdict.
+    expect(probeGhAuth(ghRun('not json'), deps)).toBe('unknown');
+    expect(probeGhAuth((() => ({ status: 1, stdout: '' })) as never, deps)).toBe('unknown');
   });
 });
 
