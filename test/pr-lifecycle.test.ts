@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
-  foldAuthorityLedgerMergeRisk, foldJobsLedgerPrLifecycle, syncPrLifecycleTelemetry,
+  foldAuthorityLedgerMergeDiff, foldAuthorityLedgerMergeRisk, foldJobsLedgerPrLifecycle, syncPrLifecycleTelemetry,
 } from '../src/core/metrics/pr-lifecycle.js';
 import { metricsFile, readTelemetry } from '../src/core/metrics/telemetry.js';
 
@@ -30,7 +30,7 @@ const diffLinesStats = (job: string, diffLines: unknown) =>
   line({ event: 'finish', job, lane: 'devin', diff_files: 7, diff_lines: diffLines, wall_s: 60, exit_code: 0, ts: '2026-10-28T12:00:00-0400' });
 const batchClaim = (job: string, area: unknown, ts = '2026-10-28T09:30:00-0400') =>
   line({ event: 'batch_claim', job, batch: 'RQ-BATCH-1', repo: 'ashlrai/phantom', lane: 'devin', tier: 'mid', area, ts });
-const landed = (pr: number, risk: unknown, opts: { repo?: string; kind?: string; entryKind?: string; at?: string } = {}) =>
+const landed = (pr: number, risk: unknown, opts: { repo?: string; kind?: string; entryKind?: string; at?: string; diff?: Record<string, unknown> } = {}) =>
   line({
     v: 1, seq: 1, at: opts.at ?? '2026-10-28T18:30:00.000Z', actor: 'daemon', grantId: 'g1',
     repo: opts.repo ?? 'ashlrai/phantom', prevHash: 'p', hash: 'h',
@@ -43,6 +43,7 @@ const landed = (pr: number, risk: unknown, opts: { repo?: string; kind?: string;
       enforcement: 'server', risk, files: 3, linesAdded: 10, linesDeleted: 2,
       producer: null, judgeId: null, proposedAt: null,
       landedAt: opts.at ?? '2026-10-28T18:30:00.000Z', watchUntil: '2026-10-28T20:30:00.000Z',
+      ...(opts.diff ?? {}),
     },
   });
 
@@ -313,6 +314,49 @@ describe('foldJobsLedgerPrLifecycle', () => {
     expect(candidates[2]!.pr).not.toHaveProperty('reviewFindings');
   });
 
+  it('stamps additions/deletions from the caller-folded landing diff map onto merged and reverted rows', () => {
+    const text = [claim('RQ-A'), merged('RQ-A'), reverted('RQ-A')].join('\n');
+    const diffs = new Map([['ashlrai/phantom#42', { files: 3, additions: 10, deletions: 2 }]]);
+    const { candidates } = foldJobsLedgerPrLifecycle(text, NOW_MS, null, null, null, null, diffs);
+    expect(candidates).toHaveLength(2);
+    expect(candidates[0]!.pr).toMatchObject({ additions: 10, deletions: 2 });
+    expect(candidates[1]!.pr).toMatchObject({ additions: 10, deletions: 2 });
+  });
+
+  it('lets recorded job diff_files win over the landing files fallback', () => {
+    const text = [
+      claim('RQ-A'), diffStats('RQ-A'), merged('RQ-A'),
+      claim('RQ-B'), merged('RQ-B', 'https://github.com/ashlrai/phantom/pull/43'),
+    ].join('\n');
+    const diffs = new Map([
+      ['ashlrai/phantom#42', { files: 3, additions: 10, deletions: 2 }],
+      ['ashlrai/phantom#43', { files: 9, additions: 5, deletions: 1 }],
+    ]);
+    const { candidates } = foldJobsLedgerPrLifecycle(text, NOW_MS, null, null, null, null, diffs);
+    expect(candidates).toHaveLength(2);
+    // RQ-A's finish rows recorded diff_files: 7 — recorded evidence wins.
+    expect(candidates[0]!.pr.files).toBe(7);
+    // RQ-B recorded no diff stats — the landing's measured count fills in.
+    expect(candidates[1]!.pr).toMatchObject({ files: 9, additions: 5, deletions: 1 });
+  });
+
+  it('keeps the diff fields absent for PRs the landing map does not record or when no map is supplied', () => {
+    const text = [
+      claim('RQ-A'), merged('RQ-A'),
+      claim('RQ-B'), merged('RQ-B', 'https://github.com/ashlrai/phantom/pull/43'),
+    ].join('\n');
+    const diffs = new Map([['ashlrai/phantom#42', { files: 3, additions: 10, deletions: 2 }]]);
+    const { candidates } = foldJobsLedgerPrLifecycle(text, NOW_MS, null, null, null, null, diffs);
+    expect(candidates[0]!.pr).toMatchObject({ additions: 10, deletions: 2 });
+    expect(candidates[1]!.pr).not.toHaveProperty('additions');
+    expect(candidates[1]!.pr).not.toHaveProperty('deletions');
+    const bare = foldJobsLedgerPrLifecycle(text, NOW_MS);
+    for (const c of bare.candidates) {
+      expect(c.pr).not.toHaveProperty('additions');
+      expect(c.pr).not.toHaveProperty('deletions');
+    }
+  });
+
   it('skips future-dated verdicts and malformed lines', () => {
     const text = [
       'not json',
@@ -357,6 +401,54 @@ describe('foldAuthorityLedgerMergeRisk', () => {
     const risks = foldAuthorityLedgerMergeRisk(text, NOW_MS);
     expect([...risks.keys()]).toEqual(['ashlrai/phantom#48']);
     expect(risks.get('ashlrai/phantom#48')).toBe('medium');
+  });
+});
+
+describe('foldAuthorityLedgerMergeDiff', () => {
+  it('folds measured merge:landed diff scopes into per-PR sizes, newest row wins', () => {
+    const text = [
+      landed(42, 'medium'),
+      landed(43, 'low', { repo: 'AshlrAI/Phantom' }),
+      landed(42, 'low', { at: '2026-10-28T19:00:00.000Z', diff: { linesAdded: 99, linesDeleted: 1 } }),
+    ].join('\n');
+    const diffs = foldAuthorityLedgerMergeDiff(text, NOW_MS);
+    expect(diffs.get('ashlrai/phantom#42')).toEqual({ files: 3, additions: 99, deletions: 1 });
+    expect(diffs.get('ashlrai/phantom#43')).toEqual({ files: 3, additions: 10, deletions: 2 });
+    expect(diffs.size).toBe(2);
+  });
+
+  it('stamps the diff triple even when the landing risk is off-contract', () => {
+    const text = [landed(42, 'high'), landed(43, 'medium', { diff: { files: 0 } })].join('\n');
+    const diffs = foldAuthorityLedgerMergeDiff(text, NOW_MS);
+    // Diff evidence is independent of the risk class — a 'high' landing
+    // still recorded a measured scope.
+    expect(diffs.get('ashlrai/phantom#42')).toEqual({ files: 3, additions: 10, deletions: 2 });
+    // files: 0 is the writer's unmeasured-scope default — the whole
+    // triple stays absent rather than stamping fabricated zeros.
+    expect(diffs.has('ashlrai/phantom#43')).toBe(false);
+  });
+
+  it('keeps only measured positive-merge landings — reverts, unmeasured scopes and off-contract rows contribute nothing', () => {
+    const text = [
+      'not json',
+      landed(42, 'medium', { entryKind: 'revert:landed' }),
+      landed(43, 'medium', { kind: 'revert' }),
+      landed(44, 'medium', { entryKind: 'gate:would-merge' }),
+      landed(45, 'medium', { diff: { files: 0 } }),
+      landed(46, 'medium', { diff: { files: 'x' } }),
+      landed(47, 'medium', { diff: { files: -2 } }),
+      landed(48, 'medium', { diff: { linesAdded: -1 } }),
+      landed(49, 'medium', { diff: { linesDeleted: 'x' } }),
+      landed(50, 'medium', { diff: { files: 1, linesAdded: 0, linesDeleted: 0 } }),
+      landed(51, 'medium', { repo: 'not a repo' }),
+      landed(52, 'medium', { at: '2026-10-29T00:00:00.000Z' }),
+      landed(53, 'medium'),
+    ].join('\n');
+    const diffs = foldAuthorityLedgerMergeDiff(text, NOW_MS);
+    // PR 50's measured mode-only landing is real evidence: files>0 proves
+    // the scope ran, so recorded 0/0 line counts stamp honestly.
+    expect([...diffs.keys()].sort()).toEqual(['ashlrai/phantom#50', 'ashlrai/phantom#53']);
+    expect(diffs.get('ashlrai/phantom#50')).toEqual({ files: 1, additions: 0, deletions: 0 });
   });
 });
 
@@ -511,6 +603,43 @@ describe('syncPrLifecycleTelemetry', () => {
     const rows = journalRows().filter((e) => e.kind === 'pr.merged');
     expect(rows).toHaveLength(1);
     expect(rows[0]).not.toHaveProperty('pr.risk');
+  });
+
+  it('stamps additions/deletions/files on pr.merged rows from the authority ledger landing records', async () => {
+    const jobs = [
+      claim('RQ-A'), diffLinesStats('RQ-A', 87), merged('RQ-A'),
+      claim('RQ-B'), merged('RQ-B', 'https://github.com/ashlrai/phantom/pull/43'),
+      claim('RQ-C'), merged('RQ-C', 'https://github.com/ashlrai/phantom/pull/44'),
+    ].join('\n');
+    const authority = [
+      landed(42, 'medium', { diff: { files: 5, linesAdded: 120, linesDeleted: 30 } }),
+      landed(43, 'low'),
+      // PR 44's landing never measured its scope — files: 0, the writer's
+      // unmeasured default — so its triple stays absent.
+      landed(44, 'medium', { diff: { files: 0, linesAdded: 0, linesDeleted: 0 } }),
+    ].join('\n');
+    const result = await syncPrLifecycleTelemetry({ jobsText: jobs, authorityLedgerText: authority, now: NOW });
+    expect(result.recorded).toBe(3);
+    const rows = journalRows().filter((e) => e.kind === 'pr.merged');
+    expect(rows[0]).toMatchObject({
+      pr: { number: 42, files: 7, diffLines: 87, additions: 120, deletions: 30 },
+    });
+    // No job diff stats for PR 43 — the landing's measured count fills files.
+    expect(rows[1]).toMatchObject({ pr: { number: 43, files: 3, additions: 10, deletions: 2 } });
+    expect(rows[2]).toMatchObject({ pr: { number: 44 } });
+    for (const field of ['files', 'diffLines', 'additions', 'deletions']) {
+      expect(rows[2]).not.toHaveProperty(`pr.${field}`);
+    }
+  });
+
+  it('withholds additions/deletions when the authority ledger is absent while lifecycle rows still emit', async () => {
+    const jobs = [claim('RQ-A'), merged('RQ-A')].join('\n');
+    const result = await syncPrLifecycleTelemetry({ jobsText: jobs, now: NOW });
+    expect(result.recorded).toBe(1);
+    const rows = journalRows().filter((e) => e.kind === 'pr.merged');
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).not.toHaveProperty('pr.additions');
+    expect(rows[0]).not.toHaveProperty('pr.deletions');
   });
 
   it('stamps reviewFindings on pr.merged rows from review-signals evidence', async () => {

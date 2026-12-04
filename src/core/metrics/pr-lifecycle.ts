@@ -38,16 +38,34 @@
  *     sanctioned production ref), so a resolved MERGED verdict is real
  *     deployment evidence and the flag is set true. Nothing else sets it:
  *     a revert row carries no deployment claim, and fields no evidence
- *     records — the additions/deletions split, follow-up fix counts,
- *     coverage deltas — stay absent rather than guessed.
+ *     records — follow-up fix counts, coverage deltas — stay absent
+ *     rather than guessed.
  *   - DIFF SIZE IS THE LEDGER'S TOTAL, NOT A SPLIT. Finish rows record
  *     `diff_lines` (numstat additions plus deletions; null when untracked
  *     files make the total unknowable), carried onto pr.merged/pr.reverted
  *     as `diffLines` — the same churn measure the outside-PR channel's
  *     additions+deletions sum records, so significance()'s size term sees
  *     fleet merges instead of reading every one as zero-line. The split
- *     itself is never fabricated: `diffLines` is emitted only when a
- *     nonnegative integer was actually recorded, latest measurement wins.
+ *     itself is never fabricated by this channel: `diffLines` is emitted
+ *     only when a nonnegative integer was actually recorded, latest
+ *     measurement wins.
+ *   - THE ADDITIONS/DELETIONS SPLIT IS THE MERGE GATE'S OWN RECORD.
+ *     The same authority-ledger `merge:landed` tail the risk fold reads
+ *     carries each landing's measured diff scope — `files`,
+ *     `linesAdded`, `linesDeleted` — which the sync folds through
+ *     foldAuthorityLedgerMergeDiff into `pr.additions`/`pr.deletions`,
+ *     the numstat split scoring.ts's significance() prefers over the
+ *     diffLines total (and the only source of it: the jobs ledger
+ *     records no split). `files` stamps from the landing only when the
+ *     job's finish rows recorded no diff_files count — recorded
+ *     evidence always wins over the fallback. A positive `files` count
+ *     is the measured-scope proof: the landing writer defaults the
+ *     triple to 0 when the diff measure failed, so `files: 0` means
+ *     unmeasured and the whole triple stays absent — unknown stays
+ *     unknown, never a fabricated zero. Only positive merge landings
+ *     count, on the same row contract as risk; a missing or unreadable
+ *     authority ledger withholds the split on every row rather than
+ *     blocking the lifecycle rows.
  *   - AREAS ARE THE RECORDED BATCH LABEL. `batch_claim` receipts carry the
  *     dispatcher's own `area` classification — contrib/mac/batcher.py's
  *     area_of, the source directory a task's prompt names most (or the
@@ -341,6 +359,8 @@ export interface PrLifecycleCandidate {
     deployedToProduction?: boolean;
     files?: number;
     diffLines?: number;
+    additions?: number;
+    deletions?: number;
     areas?: string[];
     userFacing?: boolean;
     ciPassedFirstTry?: boolean;
@@ -390,6 +410,76 @@ export function foldAuthorityLedgerMergeRisk(
   return risks;
 }
 
+/** The merge gate's measured diff triple for one landed PR. */
+export interface MergeLandingDiff {
+  files: number;
+  additions: number;
+  deletions: number;
+}
+
+/**
+ * The diff size each landed PR's merge gate measured — folded from the
+ * same authority-ledger `merge:landed` tail foldAuthorityLedgerMergeRisk
+ * reads, into `owner/repo#n` (lowercase) → {files, additions, deletions}.
+ * The LandingRecord's `files`/`linesAdded`/`linesDeleted` are the scope
+ * measurement the merge pass ran on the landed diff — the same numstat
+ * additions/deletions split the telemetry schema's `additions`/
+ * `deletions` fields and scoring.ts's significance() churn term consume,
+ * which the jobs ledger never records (its finish rows carry only the
+ * diff_files count and diff_lines total).
+ *
+ * MEASURED OR NOTHING. The landing writer defaults all three fields to 0
+ * when measureAutoMergeDiffScope returned !ok — an unmeasured scope is
+ * indistinguishable from a real zero-churn landing on the record alone.
+ * `files` is the proof: a parsed scope always names at least one changed
+ * file (empty diffs fail the measure), so a positive `files` count means
+ * the triple was measured and `linesAdded`/`linesDeleted` are real values
+ * — including a recorded 0 on a mode-only or pure-deletion landing. A
+ * row whose `files` is absent, non-integer or below 1, or whose line
+ * counts are missing or negative, contributes nothing: unknown stays
+ * unknown, never a fabricated zero.
+ *
+ * The row contract mirrors the risk fold exactly — `merge:landed` entry
+ * kind, `data.kind: 'merge'` (revert payloads name the revert PR, never
+ * the shipped change), the bounded repo-label shape, a positive
+ * prNumber, and an `at` that parses and does not postdate `throughMs`.
+ * Risk validity is deliberately NOT required here: the diff triple is
+ * independent evidence of what landed, so a landing whose risk field is
+ * off-contract still stamps its measured size. A later row for the same
+ * PR wins — append order is landing order. Malformed lines and
+ * off-contract rows are skipped, never partially trusted; the fold never
+ * throws.
+ */
+export function foldAuthorityLedgerMergeDiff(
+  text: string, throughMs: number,
+): Map<string, MergeLandingDiff> {
+  const diffs = new Map<string, MergeLandingDiff>();
+  for (const line of text.split('\n')) {
+    if (!line.trim()) continue;
+    let entry: unknown;
+    try {
+      entry = JSON.parse(line);
+    } catch { continue; }
+    if (!isPlainRecord(entry) || entry['kind'] !== 'merge:landed') continue;
+    const at = parseLedgerTs(entry['at']);
+    if (at === null || at > throughMs) continue;
+    const data = entry['data'];
+    if (!isPlainRecord(data) || data['kind'] !== 'merge') continue;
+    const repo = data['repo'];
+    if (typeof repo !== 'string' || !REWARD_REPO_PATTERN.test(repo)) continue;
+    const prNumber = data['prNumber'];
+    if (typeof prNumber !== 'number' || !Number.isSafeInteger(prNumber) || prNumber < 1) continue;
+    const files = data['files'];
+    if (typeof files !== 'number' || !Number.isSafeInteger(files) || files < 1) continue;
+    const additions = data['linesAdded'];
+    const deletions = data['linesDeleted'];
+    if (typeof additions !== 'number' || !Number.isSafeInteger(additions) || additions < 0) continue;
+    if (typeof deletions !== 'number' || !Number.isSafeInteger(deletions) || deletions < 0) continue;
+    diffs.set(`${repo.toLowerCase()}#${prNumber}`, { files, additions, deletions });
+  }
+  return diffs;
+}
+
 const iso = (ms: number): string => new Date(ms).toISOString();
 
 /**
@@ -424,12 +514,24 @@ const iso = (ms: number): string => new Date(ms).toISOString();
  * evidence the gate ran and found nothing; PRs absent from the map keep
  * the field unset — an unobserved or fetch-failed review stays unknown
  * rather than counted as clean.
+ *
+ * `mergeDiff` is the caller-folded per-PR merge-gate diff map
+ * (`owner/repo#n` → {files, additions, deletions},
+ * foldAuthorityLedgerMergeDiff's output over the authority ledger). Only
+ * measured landings stamp `pr.additions`/`pr.deletions` — the numstat
+ * split the jobs ledger never records — and `pr.files` only when the
+ * job's own finish rows recorded no diff_files count (the landing's
+ * measured count fills the gap, never overrides recorded evidence).
+ * PRs absent from the map keep every field unset — a merge the ledger
+ * never recorded, or one whose scope measurement failed, stays unknown
+ * rather than scored at a guessed size.
  */
 export function foldJobsLedgerPrLifecycle(
   text: string, nowMs: number, revertedPrKeys?: ReadonlySet<string> | null,
   ciFirstPass?: ReadonlyMap<string, boolean> | null,
   mergeRisk?: ReadonlyMap<string, MergeRisk> | null,
   reviewFindings?: ReadonlyMap<string, number> | null,
+  mergeDiff?: ReadonlyMap<string, MergeLandingDiff> | null,
 ): { candidates: PrLifecycleCandidate[]; folded: number; ambiguous: number } {
   const jobs = new Map<string, PrJobAccum>();
   // Canonical PR key -> claiming job ids, collected for every row that
@@ -520,6 +622,7 @@ export function foldJobsLedgerPrLifecycle(
     const ciFirstTry = ciFirstPass?.get(key) ?? null;
     const risk = mergeRisk?.get(key) ?? null;
     const findings = reviewFindings?.get(key) ?? null;
+    const diffSize = mergeDiff?.get(key) ?? null;
     const base = {
       sessionId: id, agent,
       ...(model !== undefined ? { model } : {}),
@@ -528,7 +631,8 @@ export function foldJobsLedgerPrLifecycle(
         ...(ciFirstTry !== null ? { ciPassedFirstTry: ciFirstTry } : {}),
         ...(findings !== null ? { reviewFindings: findings } : {}),
         ...(risk !== null ? { risk } : {}),
-        ...(acc.diffFiles !== null ? { files: acc.diffFiles } : {}),
+        ...(diffSize !== null ? { additions: diffSize.additions, deletions: diffSize.deletions } : {}),
+        ...(acc.diffFiles !== null ? { files: acc.diffFiles } : diffSize !== null ? { files: diffSize.files } : {}),
         ...(acc.diffLines !== null ? { diffLines: acc.diffLines } : {}),
         ...(acc.area !== null ? { areas: [acc.area] } : {}),
         ...(acc.area !== null && userFacingArea(acc.area) ? { userFacing: true } : {}),
@@ -734,6 +838,12 @@ export async function syncPrLifecycleTelemetry(
     const mergeRisk = authorityLedger.state === 'read'
       ? foldAuthorityLedgerMergeRisk(authorityLedger.text, nowMs)
       : null;
+    // The same authority tail carries the merge gate's measured diff
+    // triple — a second fold over the identical rows, withheld on the
+    // same terms as risk: only a 'read' state produces sizes.
+    const mergeDiff = authorityLedger.state === 'read'
+      ? foldAuthorityLedgerMergeDiff(authorityLedger.text, nowMs)
+      : null;
 
     // The review-signals journal is additive evidence on the same terms:
     // only a 'read' state produces findings counts, and every other
@@ -749,7 +859,7 @@ export async function syncPrLifecycleTelemetry(
       : null;
 
     const { candidates, folded, ambiguous } = foldJobsLedgerPrLifecycle(
-      jobs.text, nowMs, opts.revertedPrKeys, ciFirstPass, mergeRisk, reviewFindings,
+      jobs.text, nowMs, opts.revertedPrKeys, ciFirstPass, mergeRisk, reviewFindings, mergeDiff,
     );
     const result: PrLifecycleSyncResult = {
       ...emptyResult('read', jobsPath, path),
@@ -774,6 +884,8 @@ export async function syncPrLifecycleTelemetry(
         ...(pr.deployedToProduction !== undefined ? { deployedToProduction: pr.deployedToProduction } : {}),
         ...(pr.files !== undefined ? { files: pr.files } : {}),
         ...(pr.diffLines !== undefined ? { diffLines: pr.diffLines } : {}),
+        ...(pr.additions !== undefined ? { additions: pr.additions } : {}),
+        ...(pr.deletions !== undefined ? { deletions: pr.deletions } : {}),
         ...(pr.areas !== undefined ? { areas: pr.areas } : {}),
         ...(pr.userFacing !== undefined ? { userFacing: pr.userFacing } : {}),
         ...(pr.ciPassedFirstTry !== undefined ? { ciPassedFirstTry: pr.ciPassedFirstTry } : {}),
