@@ -572,6 +572,7 @@
     "src/core/agents/adapters/handoff.ts",
     "src/core/agents/agent-profile.ts",
     "src/core/agents/bot-templates.ts",
+    "src/core/agents/bus-board-mcp.ts",
     "src/core/agents/bus-claim-mcp.ts",
     "src/core/agents/bus-claims.ts",
     "src/core/agents/bus-conversations-mcp.ts",

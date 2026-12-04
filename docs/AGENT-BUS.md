@@ -2245,7 +2245,15 @@ MCP-connected agent reads the whole pending board, fleet-wide and
 job-scoped, without flattening it into inbox items or knowing peer
 labels ahead of time; it accepts no caller root or path, reports `source`
 missing verified-empty versus unavailable, and never acknowledges or
-claims.
+claims. `ashlr_agent_bus_board` (the native `phm mcp` gateway tool) serves
+the identical projection and argument rule on the gateway's own surface —
+both run the one shared adapter in `src/core/agents/bus-board-mcp.ts`,
+which the `src/mcp/fleet-bus-board.ts` shim re-exports for the isolated
+fleet server — so a native-MCP agent reads the same pending board, applies
+the same filters and sees the same honest `source`/`peers`/`claims`/
+`matched`/`truncated` counts without reaching for the isolated fleet server
+or shelling out to `phm`; it likewise accepts no caller root or path and
+never acknowledges a delivery or claims a task.
 `addressed` marks jobs that are pending work for the agent under the same
 rule the feed `--to` filter applies — any label of its identity or a
 `group:<channel>:<topic>` address of a registry channel it belongs to, minus
