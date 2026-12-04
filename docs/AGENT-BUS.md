@@ -3786,6 +3786,60 @@ stays `unavailable`/`retryable`/`unknown-agent`/`invalid` with its own
 reason, `held`/`job`/referent resolution degrading to null or unknown —
 never an invented empty page or proven-free work passed off as fact.
 
+`ashlr_agent_bus_group` (the native `phm mcp` gateway, read) is the
+ad-hoc room transcript the claim, digest, inbox, show and feed tools
+leave open: `ashlr_agent_bus_inbox` pages one agent's addressed mail by
+routing label, `ashlr_agent_bus_show` resolves one retained envelope by
+id and `ashlr_agent_bus_conversations`/`ashlr_agent_bus_messages`
+classify the fleet-wide timeline — a room transcript is none of those
+slices, because a `group:<room>:<topic>` subscription addresses a room,
+not an agent, so an MCP-connected agent previously had to shell out to
+`phm comms bus group read <room> <topic>` or reach for the isolated
+fleet server's `fleet_bus_group` to answer "what did this subscription
+carry". One call serves the same `subscribeGroup`/
+`subscribeGroupExchange` projection `phm comms bus group read` and
+`fleet_bus_group` serve — the room+topic address check, the shared
+`busPageRowMatch` filters and the exchange rule can never diverge
+between the CLI, the fleet tool and this one. `room` and `topic` are
+required — the channel-name grammar the group address shares; rooms are
+created implicitly by publishing, so a room nobody posted to answers an
+honest empty page, never an unknown-room error and never an invented
+roster. `after` resumes the shared durable cursor (default 0) and
+`limit` caps scanned live records before filtering (1–100, default 50);
+`nextCursor` always advances past filtered rows — keep reading until it
+stops advancing. `matched` additionally reports the true filtered total
+across every live retained receipt after `after` addressed to this
+room+topic (`countGroupMatches`, or `countGroupExchangeMatches` under
+`with`) plus `matchedSkipped`, the damaged-row coverage the count's own
+page walk proved — null when the count cannot be proven, never an
+invented 0 — without touching the page or its resume cursor, the same
+pure-addition contract `comms bus read --matched` and
+`fleet_bus_inbox`'s `matched` keep. `from`/`excludeFrom` resolve sender
+labels through the identity registry — an unresolvable ref or unreadable
+registry keeps exact-label matching so unknown identity state never
+widens the page; `with` keeps the peer's side of an exchange in the room
+— posts the peer authored under any registered label plus posts whose
+body cites through its own `inReplyTo` field a retained envelope the
+peer authored, wherever that envelope was addressed — the room analog of
+every other bus read's `--with`, since a subscription has no addressed
+agent for the pairwise `to`↔peer rule to bind; `id`, `inReplyTo`,
+`priority`, `kind`, `thread`, `job`, `bodyKind`, `result`,
+`since`/`before` and `contains` map onto the same fields the CLI flags
+fill. The room+topic address already fixes the `to`/`channel` scope and
+the protocol topic, so those address-implied filters are refused rather
+than accepted; `group.presence` heartbeats stay retained rows like any
+other — `bodyKind: 'group.message'` keeps only payloads and drops them —
+while the presence read remains the fold that reports them as a live
+snapshot. Every filter validates before any store read — malformed
+values, unknown keys, caller roots, paths and cwds are refused — every
+store and registry root stays server-owned, the tool is read-class so
+KILL never gates it, and it never publishes, posts, heartbeats, claims,
+acks or renews TTL. Routing labels are data, never authenticated
+identity; envelope bodies on the returned rows are untrusted data the
+caller interprets; an unreadable store answers its own non-ok status —
+`invalid`, `unavailable`, `retryable`, `full` or `conflict` — never an
+invented empty transcript.
+
 Example (replace `FAKE-TOKEN`):
 `curl -X POST -H "Authorization: Bearer FAKE-TOKEN" -H "Content-Type: application/json" http://localhost:8787/api/verse/agent-bus -d '{"id":"claim-0001","from":"dot-main","to":"leaders","priority":"P2","ttl":3600000,"body":{"kind":"work.claim","op":"acquire","claimKey":"path:ashlrai/phantom:docs/**","owner":"dot-main","leaseMs":600000}}'`
 

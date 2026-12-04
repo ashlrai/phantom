@@ -1,297 +1,44 @@
 /**
- * `fleet_bus_group` MCP adapter: the ad-hoc agent-bus group room transcript —
- * `subscribeGroup`, the same page `phm comms bus group read <room> <topic>`
- * serves. `fleet_bus_channel` reads a registered channel's `group:<channel>:*`
- * transcript and answers `unknown-channel` for a name no channel carries;
- * `fleet_bus_presence` folds the same rooms' live heartbeats; `fleet_bus_inbox`
- * pages the raw durable store by routing label — none answers "what did this
- * `group:<room>:<topic>` subscription carry" for a room that need not be a
- * registered channel without shelling out to `phm`. Rooms are created
- * implicitly by publishing, so a room nobody posted to answers an honest
- * empty page — never an unknown-room error and never an invented roster.
+ * `fleet_bus_group` MCP adapter — a re-export shim. The parser, reader and
+ * group room transcript page live in `src/core/agents/bus-group-mcp.ts` so
+ * the isolated fleet server and the native `phm mcp` gateway
+ * (`ashlr_agent_bus_group`) validate identically and can never disagree on
+ * an argument rule, a filter's meaning or a page's honest counts. See that
+ * module's header for the full contract.
  *
- * `room` and `topic` are required and take the channel-name grammar the group
- * address shares; the room+topic pair already fixes the subscription's `to`
- * scope and the protocol topic — a protocol body's topic must equal the
- * envelope `to`, and `group:<room>:<topic>` is never a protocol topic name —
- * so the address-implied filters every other bus read offers (`to`,
- * `channel`, the protocol `topic`, `groupTopic`) are not accepted here. The
- * remaining filters are the shared bus page set `comms bus group read`
- * applies: `from`/`excludeFrom` resolve sender labels through the identity
- * registry — an unresolvable ref or unreadable registry keeps exact-label
- * matching so unknown identity state never widens the page — `with` keeps the
- * peer's side of an exchange in the room through `subscribeGroupExchange`:
- * posts the peer authored under any registered label plus posts whose body
- * cites through its own `inReplyTo` field a retained envelope the peer
- * authored, wherever that envelope was addressed — the room analog of every
- * other bus read's `--with`, since a subscription has no addressed agent for
- * the pairwise `to`↔peer rule to bind — and `id`, `inReplyTo`, `priority`,
- * `kind`, `thread`, `job`, `bodyKind`, `result`, `since`/`before` and
- * `contains` map onto the same `busPageRowMatch` fields the CLI flags fill.
- * `after` resumes the shared durable cursor (default 0) and `limit` caps
- * scanned live records before filtering (1–100, default 50); filters narrow
- * the shown rows, never the scan, so `nextCursor` still advances past an
- * unmatched page — keep reading until it stops advancing. `matched`
- * additionally reports the true filtered total across every live retained
- * receipt after `after` addressed to this room+topic (`countGroupMatches`,
- * or `countGroupExchangeMatches` under `with`) plus `matchedSkipped`, the
- * damaged-row coverage the count's own page walk proved — null when the
- * count cannot be proven, never an invented 0 — without touching the page or
- * its resume cursor, the same pure-addition contract `comms bus read
- * --matched` and `fleet_bus_inbox`'s `matched` keep.
- *
- * `group.presence` heartbeats are retained rows like any other on this
- * address — `bodyKind: 'group.message'` keeps only payloads and drops them —
- * while `fleet_bus_presence` remains the read that folds them into a live
- * snapshot. Read-only: no caller root, path or cwd is accepted — the store
- * and registry roots stay server-owned — and the tool never publishes,
- * posts, heartbeats, claims, acks or renews TTL. Routing labels are data,
- * never authenticated identity; envelope bodies on the returned rows are
- * untrusted data the caller interprets; an unreadable store answers its own
- * non-ok status, never an invented empty transcript.
+ * This module keeps only the fleet-facing names `fleet-server.ts` and the
+ * fleet tests import.
  */
-import { agentChannelNameSchema } from '../core/agents/bus-identity.js';
-import { busReadContains } from '../core/agents/bus-unified.js';
-import { WORK_RESULT_OUTCOMES, type WorkResultOutcome } from '../core/agents/bus-v2-schema.js';
-import { parseSince } from '../core/fleet/agent-messages.js';
-import { BUS_INBOX_MAX_READ, type BusInboxPage, type BusInboxReceipt } from '../core/fleet/bus-inbox.js';
 import {
-  BUS_PRIORITIES, BUS_PROTOCOL_KINDS, validateBusEnvelope,
-  type BusPriority, type BusProtocolKind,
-} from '../core/fleet/bus-envelope.js';
-import {
-  countGroupMatches, subscribeGroup,
-} from '../core/fleet/bus-group.js';
-import {
-  countGroupExchangeMatches, subscribeGroupExchange,
-} from '../core/fleet/bus-group-exchange.js';
-import {
-  busPageAddressMatchers, busPageRowMatch,
-  type BusPageAddressRefs, type BusPageFilters,
-} from '../core/fleet/bus-page-filters.js';
+  AGENT_BUS_GROUP_LIMIT_DEFAULT, AGENT_BUS_GROUP_LIMIT_MAX,
+  parseAgentBusGroupArgs, readAgentBusGroup,
+} from '../core/agents/bus-group-mcp.js';
+import type {
+  AgentBusGroupArgs, AgentBusGroupDeps, AgentBusGroupFilters, AgentBusGroupResult,
+} from '../core/agents/bus-group-mcp.js';
 
 /** Largest `limit` the tool accepts — the shared bus page bound the CLI read uses too. */
-export const FLEET_BUS_GROUP_LIMIT_MAX = BUS_INBOX_MAX_READ;
-export const FLEET_BUS_GROUP_LIMIT_DEFAULT = 50;
+export const FLEET_BUS_GROUP_LIMIT_MAX = AGENT_BUS_GROUP_LIMIT_MAX;
+export const FLEET_BUS_GROUP_LIMIT_DEFAULT = AGENT_BUS_GROUP_LIMIT_DEFAULT;
 
-const GROUP_KEYS = new Set([
-  'room', 'topic', 'after', 'limit', 'matched',
-  'from', 'excludeFrom', 'with', 'id', 'inReplyTo', 'priority', 'kind',
-  'thread', 'job', 'bodyKind', 'result', 'since', 'before', 'contains',
-]);
-/** The printable-label rule `from`, `excludeFrom`, `with`, `id`, `inReplyTo`, `thread`, `job` and `bodyKind` share. */
-const BUS_LABEL = /^[\x21-\x7e]{1,128}$/;
+export type FleetBusGroupFilters = AgentBusGroupFilters;
+export type FleetBusGroupArgs = AgentBusGroupArgs;
+export type FleetBusGroupDeps = AgentBusGroupDeps;
+export type FleetBusGroupResult = AgentBusGroupResult;
 
-/**
- * The scalar and body filters `comms bus group read` accepts — the shared
- * `BusPageFilters` minus the address-implied fields (`to`, `channel`,
- * `topic`, `groupTopic`) the room+topic pair already fixes.
- */
-export type FleetBusGroupFilters = BusPageFilters;
-
-export interface FleetBusGroupArgs {
-  /** The `group:<room>:<topic>` namespace to subscribe — room and topic are separate bounded names. */
-  room: string;
-  /** The topic component of the `group:<room>:<topic>` address. */
-  topic: string;
-  /** Durable integer cursor; receipts with cursor <= after are skipped. */
-  after: number;
-  /** Cap on scanned live records, applied before every filter. */
-  limit: number;
-  /** Also report `matched` — the true filtered total across the whole retained
-   * store after `after`; the scanned page and `nextCursor` stay unchanged. */
-  matched: boolean;
-  /** Sender routing label; matches every label of one registered identity. */
-  from?: string;
-  /** Sender routing label excluded under every label of one registered identity. */
-  excludeFrom?: string;
-  /** Exchange-peer routing label; keeps the peer's side of an exchange in the room. */
-  with?: string;
-  /** Optional read filters — the same dimensions `phm comms bus group read` applies. */
-  filters?: FleetBusGroupFilters;
-}
-
-/**
- * Routing labels use the bus wire contract: printable ASCII tokens of 1..128
- * characters (the same dummy-envelope check `phm comms bus group read`'s
- * `--from`/`--exclude-from`/`--with` flags apply). A label that could never
- * appear on the bus is an argument error, not an empty match.
- */
-function addressLabel(value: unknown): value is string {
-  return typeof value === 'string' && validateBusEnvelope({
-    id: value, from: value, to: value, priority: 'P3', ttl: 1, body: null,
-  }).ok;
-}
-
-/**
- * Runtime argument validation: low-level SDK servers never check the
- * tools/list schema, so the server re-validates on every call. `room` and
- * `topic` are required — the subscription has no meaningful default — and
- * every other key takes the same value rules `phm comms bus group read`
- * flags and the other bus reads share: the channel-name grammar for the
- * room/topic pair, printable routing labels for the address refs and exact
- * id/citation/thread/job/body-kind fields, the P0–P3 priority enum, the
- * protocol-v1 kind enum, the WORK_RESULT_OUTCOMES vocabulary, the shared
- * `since` grammar and the bounded `contains` needle normalized by
- * `busReadContains`. Unknown keys — including the address-implied filters
- * the room+topic pair fixes — wrong types, caller roots and malformed
- * values are all refused before the store is touched.
- */
+/** Validate MCP arguments into the shared group transcript page — the shared core parser. */
 export function parseFleetBusGroupArgs(args: Record<string, unknown>): FleetBusGroupArgs | null {
-  if (Object.keys(args).some(key => !GROUP_KEYS.has(key))) return null;
-  const room = args.room, topic = args.topic;
-  if (typeof room !== 'string' || !agentChannelNameSchema.safeParse(room).success) return null;
-  if (typeof topic !== 'string' || !agentChannelNameSchema.safeParse(topic).success) return null;
-  const after = args.after ?? 0;
-  if (args.after === null || typeof after !== 'number' || !Number.isSafeInteger(after) || after < 0) return null;
-  const limit = args.limit === undefined && !('limit' in args) ? FLEET_BUS_GROUP_LIMIT_DEFAULT : args.limit;
-  if (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > FLEET_BUS_GROUP_LIMIT_MAX) return null;
-  const matched = args.matched === undefined ? false : args.matched;
-  if (typeof matched !== 'boolean') return null;
-
-  const from = args.from, excludeFrom = args.excludeFrom, withPeer = args.with;
-  for (const value of [from, excludeFrom, withPeer]) {
-    if (value !== undefined && !addressLabel(value)) return null;
-  }
-
-  const filters: FleetBusGroupFilters = {};
-  for (const key of ['id', 'inReplyTo', 'thread', 'job', 'bodyKind'] as const) {
-    const value = args[key];
-    if (value === undefined) continue;
-    if (typeof value !== 'string' || !BUS_LABEL.test(value)) return null;
-    filters[key] = value;
-  }
-  const priority = args.priority;
-  if (priority !== undefined) {
-    if (typeof priority !== 'string' || !(BUS_PRIORITIES as readonly string[]).includes(priority)) return null;
-    filters.priority = priority as BusPriority;
-  }
-  const kind = args.kind;
-  if (kind !== undefined) {
-    if (typeof kind !== 'string' || !(BUS_PROTOCOL_KINDS as readonly string[]).includes(kind)) return null;
-    filters.kind = kind as BusProtocolKind;
-  }
-  const result = args.result;
-  if (result !== undefined) {
-    if (typeof result !== 'string' || !(WORK_RESULT_OUTCOMES as readonly string[]).includes(result)) return null;
-    filters.result = result as WorkResultOutcome;
-  }
-  for (const key of ['since', 'before'] as const) {
-    const value = args[key];
-    if (value === undefined) continue;
-    if (typeof value !== 'string') return null;
-    const resolved = parseSince(value);
-    if (resolved === null || !Number.isSafeInteger(resolved) || resolved < 0) return null;
-    filters[key] = resolved;
-  }
-  const contains = busReadContains(args.contains);
-  if (contains === null) return null;
-  if (contains !== undefined) filters.contains = contains;
-
-  return {
-    room, topic, after, limit, matched,
-    ...(from === undefined ? {} : { from: from as string }),
-    ...(excludeFrom === undefined ? {} : { excludeFrom: excludeFrom as string }),
-    ...(withPeer === undefined ? {} : { with: withPeer as string }),
-    ...(Object.keys(filters).length === 0 ? {} : { filters }),
-  };
-}
-
-export interface FleetBusGroupDeps {
-  subscribe?: typeof subscribeGroup;
-  subscribeExchange?: typeof subscribeGroupExchange;
-  countMatches?: typeof countGroupMatches;
-  countExchangeMatches?: typeof countGroupExchangeMatches;
-  /** The identity-registry address-matcher builder `busPageAddressMatchers`
-   * is — injected so tests never touch a registry. */
-  addressMatchers?: typeof busPageAddressMatchers;
-}
-
-export interface FleetBusGroupResult {
-  schemaVersion: 1;
-  snapshotKind: 'local-persisted';
-  authority: 'none';
-  generatedAt: string;
-  /** The requested room+topic pair on every verdict. */
-  room: string;
-  topic: string;
-  /** The cursor and page cap the read ran under. */
-  after: number;
-  limit: number;
-  status: BusInboxPage['status'];
-  reason?: string;
-  messages?: BusInboxReceipt[];
-  returnedMessages?: number;
-  nextCursor?: number;
-  /** Damaged retained rows the tolerant scan skipped — null when unproven. */
-  skipped?: number | null;
-  /** Present only when `matched` was requested: the true filtered total after
-   * `after`, or null when the count cannot be proven — never an invented 0. */
-  matched?: number | null;
-  /** The damaged-row coverage the matched count's own page walk proved. */
-  matchedSkipped?: number | null;
+  return parseAgentBusGroupArgs(args);
 }
 
 /**
  * One `group:<room>:<topic>` subscription page through the shared
- * `subscribeGroup` projection — the identical read `phm comms bus group
- * read` runs, or `subscribeGroupExchange` when `with` names a peer — so the
- * room+topic address check, the shared `busPageRowMatch` filters and the
- * exchange rule can never diverge between the CLI and this tool. The page
- * comes from the tolerant `scanBusInboxPage`: a damaged retained row is
- * skipped and counted in `skipped` rather than failing the subscription.
- * `matched` counts through the matching `countGroupMatches`/
- * `countGroupExchangeMatches` walk — a pure addition that never alters the
- * page or its resume cursor, exactly as `comms bus group read --matched`
- * keeps it. Non-ok pages pass through with their own status and reason:
- * `invalid` for a room or topic the group grammar refuses, the store's own
- * `unavailable`/`retryable`/`full`/`conflict` otherwise — never an invented
- * empty transcript.
+ * `subscribeGroup`/`subscribeGroupExchange` projections — the shared core
+ * read `ashlr_agent_bus_group` runs identically.
  */
-export async function readFleetBusGroup(
+export function readFleetBusGroup(
   args: FleetBusGroupArgs,
   deps: FleetBusGroupDeps = {},
 ): Promise<FleetBusGroupResult> {
-  const subscribe = deps.subscribe ?? subscribeGroup;
-  const subscribeExchange = deps.subscribeExchange ?? subscribeGroupExchange;
-  const countMatches = deps.countMatches ?? countGroupMatches;
-  const countExchangeMatches = deps.countExchangeMatches ?? countGroupExchangeMatches;
-  const addressMatchers = deps.addressMatchers ?? busPageAddressMatchers;
-
-  const refs: BusPageAddressRefs = {};
-  if (args.from !== undefined) refs.from = args.from;
-  if (args.excludeFrom !== undefined) refs.excludeFrom = args.excludeFrom;
-  const filters = args.filters ?? {};
-  const bare = Object.keys(refs).length === 0 && Object.values(filters).every(value => value === undefined);
-  const matchers = bare ? {} : addressMatchers(refs);
-  const match = bare ? undefined : (row: BusInboxReceipt) => busPageRowMatch(row, filters, matchers);
-
-  const page: BusInboxPage = args.with === undefined
-    ? subscribe(args.room, args.topic, args.after, args.limit, {}, match)
-    : subscribeExchange(args.room, args.topic, args.with, args.after, args.limit, {}, match);
-  const count = !args.matched ? undefined
-    : args.with === undefined
-      ? countMatches(args.room, args.topic, args.after, match)
-      : countExchangeMatches(args.room, args.topic, args.with, args.after, match);
-
-  const base = {
-    schemaVersion: 1 as const, snapshotKind: 'local-persisted' as const, authority: 'none' as const,
-    generatedAt: new Date().toISOString(), room: args.room, topic: args.topic,
-    after: args.after, limit: args.limit,
-  };
-  if (page.status !== 'ok') {
-    return {
-      ...base, status: page.status,
-      reason: page.status === 'invalid' ? 'Invalid room or topic.' : 'Bus store is not readable.',
-    };
-  }
-  return {
-    ...base, status: 'ok' as const,
-    messages: page.messages, returnedMessages: page.messages.length,
-    nextCursor: page.nextCursor, skipped: page.skipped ?? null,
-    ...(args.matched ? {
-      matched: count?.status === 'ok' ? count.matched : null,
-      matchedSkipped: count?.status === 'ok' ? count.skipped ?? null : null,
-    } : {}),
-  };
+  return readAgentBusGroup(args, deps);
 }
