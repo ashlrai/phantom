@@ -221,7 +221,7 @@ describe('visionPlaybookBacklogItems', () => {
     expect(await visionPlaybookBacklogItems({ repo: 'ashlrai/phantom' })).toEqual([]);
 
     // Flag on and no journal: judge-starved still fires — the rendered
-    // channel has no producer whether or not the file exists yet.
+    // channel holds no lessons whether or not the file exists yet.
     await enableAce();
     const starved = await visionPlaybookBacklogItems({ repo: 'ashlrai/phantom' });
     expect(starved.map((i) => i.id)).toHaveLength(1);
@@ -247,7 +247,7 @@ describe('visionPlaybookBacklogItems', () => {
     const items = await visionPlaybookBacklogItems({ repo: 'ashlrai/phantom' });
     expect(items).toHaveLength(2);
     const dead = items.find((i) => i.prompt.includes('mostly dead rows'))!;
-    const starved = items.find((i) => i.prompt.includes('no producer'))!;
+    const starved = items.find((i) => i.prompt.includes('judge-playbook-sync'))!;
     expect(dead).toBeDefined();
     expect(starved).toBeDefined();
     expect(dead.prompt).toContain(`${VISION_PLAYBOOK_DEAD_FLOOR} retired`);
