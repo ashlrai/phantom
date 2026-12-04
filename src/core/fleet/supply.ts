@@ -997,14 +997,19 @@ export interface OpenPrIssueRefs {
 
 /**
  * GitHub's closing keywords — the same set that auto-closes an issue on
- * merge — followed by this repo's issue reference: a bare `#N` (which on an
- * ashlrai/phantom pull request always means this repo's issue N) or the
- * explicit `ashlrai/phantom#N` spelling. A `#N` with no closing keyword is a
- * mention, not a claim, and an `owner/repo#N` for another repo never matches:
+ * merge, with the optional colon separator the docs allow (`Closes: #10`)
+ * — followed by this repo's issue reference in any spelling that names it:
+ * a bare `#N` (which on an ashlrai/phantom pull request always means this
+ * repo's issue N), the explicit `ashlrai/phantom#N` spelling, or the
+ * issue's URL (`https://github.com/ashlrai/phantom/issues/N`, scheme
+ * optional). A `#N` or URL with no closing keyword is a mention, not a
+ * claim, and an `owner/repo#N` or URL for another repo never matches:
  * only positive closing intent marks an item in-flight. `\b` keeps
- * "prefixes"/"suffixes"-style substrings from reading as keywords.
+ * "prefixes"/"suffixes"-style substrings from reading as keywords, and the
+ * URL alternative's `ashlrai/phantom/issues/` path anchor keeps
+ * `github.com` lookalikes (`mygithub.com`, `phantom-fork`) from claiming.
  */
-const CLOSING_ISSUE_REF = /\b(?:fix(?:es|ed)?|close[sd]?|resolve[sd]?)\s+(?:ashlrai\/phantom#|#)(\d+)/gi;
+const CLOSING_ISSUE_REF = /\b(?:fix(?:es|ed)?|close[sd]?|resolve[sd]?):?\s+(?:ashlrai\/phantom#|#|(?:https?:\/\/)?github\.com\/ashlrai\/phantom\/issues\/)(\d+)/gi;
 
 /** The PR row's number and the text its closing references are read from —
  * title and body, since a one-line PR can carry the reference in either.
