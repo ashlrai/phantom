@@ -1775,7 +1775,15 @@ it ever reached the queue. The same clause carries the issue's own
 `Reference "Fixes #N" in the PR body` instruction — the convention the
 improve loop's issue prompts already use — so a merged pull request closes
 the issue on merge instead of leaving completed work listed as open supply.
-Checkout-local suggestions (ROADMAP items, TODO comments) stay unclassified
+The suggestion order is ranked before the bound, the same promotion
+`--contributor` applies: a candidate whose issue carries the maintainer's
+`good first issue` label — the small, well-scoped starter mark — is
+suggested ahead of every other candidate, which keep scan order behind it,
+so bounded starter work is not crowded off the page by tracker rank; text
+mode names the ranking once when an emitted line carries the mark, and the
+JSON report counts those lines under `promoted` (zero when every marked
+candidate was already queued or deduped away). Checkout-local suggestions
+(ROADMAP items, TODO comments) stay unclassified
 and keep their `file:line` source as the path evidence: their privacy
 depends on which checkout they were read from.
 Without `--lane` and `--n`, `fleet supply` retains its batch activity report,

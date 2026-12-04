@@ -526,12 +526,19 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
     return issue === null || !inFlight.has(issue);
   });
   const inFlightList = [...inFlight.entries()].sort((a, b) => a[0] - b[0]).map(([issue, prs]) => ({ issue, prs }));
-  const lines = queue === null ? [] : planSupply(open, queue, lane, n);
+  // planSupply ranks before it bounds: candidates carrying the maintainer's
+  // 'good first issue' mark emit ahead of scan order, and `promoted` counts
+  // the lines the starter tier actually produced — zero when every marked
+  // candidate was already queued or deduped away, so the report never claims
+  // a ranking the page did not carry.
+  const planned = queue === null ? { lines: [] as string[], promoted: 0 } : planSupply(open, queue, lane, n);
+  const lines = planned.lines;
   // `checkoutElsewhere` rides only when cwd sits outside every phantom
   // checkout but the conventional-location probe found a clone — the same
   // hint --contributor's report carries, naming where the unknown
   // checkout-local sources could have been read from.
   const report = { schema: 'fleet.supply-work.v1', requested: n, emitted: lines.length, gap: n - lines.length,
+    promoted: planned.promoted,
     ...(checkoutElsewhere === null ? {} : { checkoutElsewhere }), sources, lines, inFlight: inFlightList };
   if (json) console.log(JSON.stringify(report));
   else {
@@ -545,6 +552,14 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
         .map(e => `issue #${e.issue} (PR${e.prs.length === 1 ? '' : 's'} ${e.prs.slice(0, 3).join(', ')}${e.prs.length > 3 ? ` +${e.prs.length - 3} more` : ''})`)
         .join(', ');
       console.log(`Skipped ${inFlightList.length} issue candidate${inFlightList.length === 1 ? '' : 's'} an open pull request already closes — claimed work, not open supply: ${shown}${inFlightList.length > 3 ? ` +${inFlightList.length - 3} more` : ''}.`);
+    }
+    // The same ranking --contributor names once: the maintainer's
+    // 'good first issue' mark promoted those candidates ahead of scan
+    // order. Printed only when an emitted line actually carries the mark —
+    // planned.promoted is the emitted count, so a page whose marked
+    // candidates were all already queued makes no ranking claim.
+    if (planned.promoted > 0) {
+      console.log('Candidates labelled "good first issue" are suggested first — the maintainer\'s mark for small, well-scoped starter work.');
     }
     console.log(`Requested ${n}; found ${lines.length}; gap ${n - lines.length}.`);
     for (const [name, source] of Object.entries(sources)) console.log(sourceStatusLine(name, source));

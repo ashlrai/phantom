@@ -14,7 +14,7 @@ afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); });
 describe('fleet supply work', () => {
   it('deduplicates queue titles and emits parseable READY lines', () => {
     const queue = readFileSync('test/fixtures/fleet-supply/queue.md', 'utf8');
-    const lines = planSupply([
+    const { lines } = planSupply([
       { title: 'Fix the first bug', source: 'src/a.ts:1' },
       { title: 'Fix the second bug', source: 'src/b.ts:2' },
       { title: 'Fix the second bug.', source: 'src/c.ts:3' },
@@ -25,7 +25,7 @@ describe('fleet supply work', () => {
     const report = lintRestockDocument(lines.join('\n'), { isDir: () => true });
     expect(report.accepted).toHaveLength(2);
     expect(report.drops).toEqual([]);
-    expect(planSupply([{ title: 'Fix the second bug', source: 'src/b.ts:2' }], lines.join('\n'), 'codex-personal', 1)).toEqual([]);
+    expect(planSupply([{ title: 'Fix the second bug', source: 'src/b.ts:2' }], lines.join('\n'), 'codex-personal', 1).lines).toEqual([]);
   });
   it('reads unchecked roadmap items and real TODO comment lines', async () => {
     const root = mkdtempSync(join(tmpdir(), 'supply-'));
@@ -193,7 +193,7 @@ describe('fleet supply work', () => {
     const code = await cmdFleetSupplyWork(['--lane', 'codex-personal', '--n', '5', '--json'], deps);
     return { code, report: JSON.parse(out[0]!) as {
       sources: Record<string, { status: string; count: number | null; fix?: string; total?: number }>;
-      lines: string[]; emitted: number; gap: number;
+      lines: string[]; emitted: number; gap: number; promoted: number;
       inFlight: { issue: number; prs: number[] }[];
     } };
   };
@@ -288,7 +288,7 @@ describe('fleet supply work', () => {
 
   it('emits a digit lane as preferred_lane with pool=any, never a truncated pool tag', () => {
     // restock reads pool= with [a-z-]+ only: pool=lane2 would route as "lane".
-    const lines = planSupply([{ title: 'Fix the digit bug', source: 'src/d.ts:4' }], '', 'lane2', 3);
+    const { lines } = planSupply([{ title: 'Fix the digit bug', source: 'src/d.ts:4' }], '', 'lane2', 3);
     expect(lines).toHaveLength(1);
     expect(lines[0]).toMatch(/^- READY RQ-[\w-]+ \(P1, preferred_lane=lane2, pool=any, tier=work, repo=phantom, size<=200\): /);
     expect(lines[0]).not.toContain('pool=lane2');
@@ -298,7 +298,7 @@ describe('fleet supply work', () => {
   });
 
   it('keeps pool=<lane> for lanes the queue pool tag can carry whole', () => {
-    const lines = planSupply([{ title: 'Fix the hyphen bug', source: 'src/e.ts:5' }], '', 'claude-api', 3);
+    const { lines } = planSupply([{ title: 'Fix the hyphen bug', source: 'src/e.ts:5' }], '', 'claude-api', 3);
     expect(lines[0]).toContain('(P1, pool=claude-api, tier=work');
     expect(lines[0]).not.toContain('preferred_lane=');
   });
@@ -312,7 +312,7 @@ describe('fleet supply work', () => {
     // the doc pointer that keeps the line inside restock lint's
     // no-file-path admission — without it the suggestion never reaches
     // the queue.
-    const lines = planSupply([
+    const { lines } = planSupply([
       {
         title: 'Fix the public bug', source: 'GitHub issue #7', dataClass: 'public',
         guidance: 'Reference "Fixes #7" in the PR body so the issue closes on merge. See docs/CONTRIBUTE-WITH-AN-AGENT.md for the contribution flow.',
@@ -342,6 +342,97 @@ describe('fleet supply work', () => {
       expect((spec as Record<string, unknown>)['data_class'] ?? null)
         .toBe(index === 0 ? 'public' : null);
     }
+  });
+
+  it('suggests good-first-issue candidates ahead of scan order and counts them', () => {
+    // The same starter promotion --contributor applies: the maintainer's
+    // 'good first issue' mark — small, well-scoped work — leads the READY
+    // suggestions, matched case-insensitively like the admission check,
+    // while every other candidate keeps scan order behind it.
+    const { lines, promoted } = planSupply([
+      { title: 'Ordinary tracker work', source: 'GitHub issue #1', dataClass: 'public' },
+      { title: 'Starter tracker work', source: 'GitHub issue #2', dataClass: 'public', labels: ['bug', 'Good First Issue'] },
+      { title: 'Checkout-local work', source: 'ROADMAP.md:9' },
+    ], '', 'codex-personal', 5);
+    expect(lines).toHaveLength(3);
+    expect(lines[0]).toContain('Starter tracker work');
+    expect(lines[1]).toContain('Ordinary tracker work');
+    expect(lines[2]).toContain('Checkout-local work');
+    expect(promoted).toBe(1);
+    // Unrelated supply labels never promote: 'help wanted' and 'agent-ready'
+    // mark pickable work but carry no scope order of their own.
+    const plain = planSupply([
+      { title: 'First', source: 'GitHub issue #3', labels: ['help wanted'] },
+      { title: 'Second', source: 'GitHub issue #4', labels: ['agent-ready'] },
+    ], '', 'codex-personal', 5);
+    expect(plain.lines[0]).toContain('First');
+    expect(plain.promoted).toBe(0);
+  });
+
+  it('lets a late-scanned starter candidate make the bounded page', () => {
+    // Ranking applies before the n bound, the same order the contributor
+    // page keeps: a marked issue the tracker ranked last still emits
+    // instead of reading as absent supply.
+    const { lines, promoted } = planSupply([
+      { title: 'First ordinary', source: 'GitHub issue #1' },
+      { title: 'Second ordinary', source: 'GitHub issue #2' },
+      { title: 'Late starter', source: 'GitHub issue #3', labels: ['good first issue'] },
+    ], '', 'codex-personal', 1);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain('Late starter');
+    expect(promoted).toBe(1);
+  });
+
+  it('reports promoted zero when every marked candidate was already queued', () => {
+    // The count is emitted lines, not pool marks: a starter candidate the
+    // queue already holds dedupes away, so the report never claims a
+    // ranking the page did not carry.
+    const queued = '- READY RQ-OLD (P1, pool=codex-personal, tier=work, repo=phantom): Starter work. Acceptance: Add a test.\n';
+    const { lines, promoted } = planSupply([
+      { title: 'Starter work', source: 'GitHub issue #2', labels: ['good first issue'] },
+      { title: 'Ordinary work', source: 'GitHub issue #3' },
+    ], queued, 'codex-personal', 5);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain('Ordinary work');
+    expect(promoted).toBe(0);
+  });
+
+  it('carries the starter-first ranking through the lane report and names it in text', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+    try {
+      mkdirSync(join(root, 'queue'), { recursive: true });
+      writeFileSync(join(root, 'queue', 'router-queue.md'), '');
+      const issueCandidate = (n: number, title: string, labels?: string[]) => ({
+        title, source: `GitHub issue #${n}`, dataClass: 'public' as const, labels,
+        guidance: `Reference "Fixes #${n}" in the PR body so the issue closes on merge. See docs/CONTRIBUTE-WITH-AN-AGENT.md for the contribution flow.`,
+      });
+      const deps = {
+        ...supplyDeps(root),
+        readIssues: async () => [
+          issueCandidate(11, 'Plain issue work'),
+          issueCandidate(12, 'Starter issue work', ['good first issue']),
+        ],
+        readRoadmap: async () => [],
+      };
+      const { code, report } = await runSupply(deps);
+      expect(code).toBe(0);
+      expect(report.lines[0]).toContain('Starter issue work');
+      expect(report.promoted).toBe(1);
+      // Text mode names the ranking once, the same sentence --contributor
+      // prints for its promoted page.
+      const out: string[] = [];
+      vi.spyOn(console, 'log').mockImplementation((s: string) => { out.push(s); });
+      expect(await cmdFleetSupplyWork(['--lane', 'codex-personal', '--n', '5'], deps)).toBe(0);
+      const text = out.join('\n');
+      expect(text).toContain('Candidates labelled "good first issue" are suggested first');
+      // And a page with no marked candidate makes no ranking claim.
+      out.length = 0;
+      expect(await cmdFleetSupplyWork(['--lane', 'codex-personal', '--n', '5'], {
+        ...deps,
+        readIssues: async () => [issueCandidate(13, 'Only plain work')],
+      })).toBe(0);
+      expect(out.join('\n')).not.toContain('suggested first');
+    } finally { rmSync(root, { recursive: true, force: true }); }
   });
 
   it('refuses a leading-digit lane and emits preferred_lane for an embedded one', async () => {
