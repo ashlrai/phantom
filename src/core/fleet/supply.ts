@@ -386,6 +386,16 @@ export interface SupplyContributorItem {
    *  assignment or the field failed validation; checkout-local items never
    *  carry it. */
   assigned?: boolean;
+  /** Issue items only: the triage hold labels the issue carries —
+   *  'needs-info' or 'needs-triage', docs/COMMUNITY.md's "not ready yet"
+   *  half of the supply vocabulary — as canonical sorted spellings.
+   *  Labels are independent marks, not a state machine, so a hold label
+   *  can sit beside a supply label: the ready marks may be stale, or the
+   *  report is being re-triaged, and either way the contributor checks
+   *  the issue and its latest comments before investing — the same
+   *  check-first caveat `assigned` carries. Present only when a hold
+   *  label matched; checkout-local items never carry it. */
+  triageHold?: string[];
 }
 
 /** readIssues' source spelling; the captured number builds the issue URL. */
@@ -416,6 +426,26 @@ const GOOD_FIRST_ISSUE_LABEL = 'good first issue';
  *  once in text mode. */
 export function isGoodFirstIssueItem(item: SupplyContributorItem): boolean {
   return item.labels?.some(label => label.trim().toLowerCase() === GOOD_FIRST_ISSUE_LABEL) ?? false;
+}
+
+/** The triage hold labels docs/COMMUNITY.md names for work that is "not
+ *  ready yet": 'needs-info' asks the reporter for detail before triage can
+ *  proceed and 'needs-triage' says nobody has triaged the report yet. Labels
+ *  are independent marks rather than a state machine, so a hold label can
+ *  sit beside a supply label — the ready marks may be stale, or the report
+ *  is being re-triaged — and the contributor checks the issue and its
+ *  latest comments before investing, the same check-first caveat `assigned`
+ *  carries. Matched on the cleaned label names case-insensitively, the same
+ *  normalization the admission check and the starter-queue promotion use. */
+const TRIAGE_HOLD_LABELS = new Set(['needs-info', 'needs-triage']);
+
+/** The canonical sorted hold-label spellings an issue item's cleaned label
+ *  list carries, or an empty object when none matched — the emit-time
+ *  re-validation `assigned` and the activity triple get, applied to the
+ *  label names the item already emits. */
+function triageHoldField(labels: readonly string[]): { triageHold?: string[] } {
+  const hold = [...new Set(labels.map(label => label.trim().toLowerCase()).filter(label => TRIAGE_HOLD_LABELS.has(label)))].sort();
+  return hold.length > 0 ? { triageHold: hold } : {};
 }
 
 /** The fetchable blob URL for a checkout-local ref on the repository's
@@ -460,7 +490,11 @@ function checkoutItemUrl(ref: string): string | undefined {
  * every emitted item resolves on the report's named repo without a clone.
  * In-flight pull-request marks live on the command's report (`inFlight`),
  * not on the items; the tracker's own assignment mark rides the item as
- * `assigned`, since it arrives on the same issue row the scan already read.
+ * `assigned`, since it arrives on the same issue row the scan already read,
+ * and the triage hold labels the row carries ride it as `triageHold` —
+ * 'needs-info' or 'needs-triage' beside a supply label means the ready
+ * marks may be stale or the report is being re-triaged, so the contributor
+ * checks the issue first rather than reading it as untouched supply.
  *
  * Items carrying the maintainer's 'good first issue' mark list first — the
  * label names small, well-scoped starter work, which is exactly what a
@@ -514,6 +548,10 @@ export function supplyContributorItems(candidates: SupplyCandidate[], n: number)
       // only a positive true: a hand-built candidate carrying anything else
       // emits no mark rather than a guessed "unassigned".
       ...(issue && candidate.assigned === true ? { assigned: true } : {}),
+      // The triage hold mark derives from the cleaned label names the item
+      // already emits — issue items only, and only when a hold label
+      // actually matched.
+      ...(issue ? triageHoldField(labels) : {}),
       // The activity triple is tracker metadata — issue items only; the URL
       // every item kind can carry is not. Checkout-local candidates carry
       // no tracker activity and emit none.

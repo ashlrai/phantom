@@ -1798,7 +1798,13 @@ filed; a field whose tracker value failed validation is absent, never
 guessed), and, for issues only, `assigned` — a boolean that is `true` when
 the tracker row named at least one assignee, the issue's own "someone owns
 this" mark (assignee identities never reach the report; a missing or
-malformed field carries no mark rather than guessing "unassigned") — under
+malformed field carries no mark rather than guessing "unassigned") — and,
+for issues only, `triageHold` — the canonical sorted names of the triage
+hold labels the issue carries, `needs-info` or `needs-triage`,
+docs/COMMUNITY.md's "not ready yet" half of the supply vocabulary (labels
+are independent marks, so a hold label can sit beside a supply label when
+the ready marks are stale or the report is being re-triaged; absent when no
+hold label matched) — under
 schema `fleet.supply-contributor.v1`, whose `guide`
 field names `docs/CONTRIBUTE-WITH-AN-AGENT.md` and whose `guideUrl` field
 carries that doc's fetchable `blob/master` URL. The report also names the
@@ -1829,7 +1835,15 @@ nothing is in flight. The `assigned` item flag is the claim signal neither
 PR scan can see before a PR exists: an issue the tracker itself has assigned
 already has an owner, so text mode prints an `assigned on the tracker` line
 under the item and the contributor checks the assignee and comments before
-starting. The report's `mergedRefs` is the landed-work half of
+starting. The `triageHold` item field is the readiness half of the same
+vocabulary: an issue still carrying `needs-info` or `needs-triage` beside a
+supply label may not be ready — the ready marks can be stale or the report
+is being re-triaged — so the item names the hold labels and text mode
+prints a `triage hold:` line under it, and the contributor checks the issue
+and its latest comments before investing. The mark never excludes or
+demotes: a hold label beside `good first issue` still lists in the starter
+tier, because the caveat is for the reader to judge, not a verdict the scan
+can prove. The report's `mergedRefs` is the landed-work half of
 the same honesty: for each listed issue it reads the issue's timeline and
 collects the merged pull requests that cross-referenced it — work that
 arrived through a `#N` mention or any other non-closing reference leaves

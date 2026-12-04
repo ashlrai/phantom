@@ -295,6 +295,14 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
       if (item.assigned === true) {
         console.log('  assigned on the tracker — someone may already own this issue; check the assignee and comments before starting');
       }
+      // The triage hold mark prints with the readiness caveats: a hold label
+      // ('needs-info', 'needs-triage') beside a supply label means the ready
+      // marks may be stale or the report is being re-triaged, so the
+      // contributor checks the issue and its latest comments before
+      // investing — the same check-first reading `assigned` carries.
+      if (item.triageHold !== undefined && item.triageHold.length > 0) {
+        console.log(`  triage hold: ${item.triageHold.join(', ')} — this issue may not be ready yet; check it and its latest comments before starting`);
+      }
       // The landed-work mark prints last: merged PRs that referenced the
       // issue without closing it mean related work may already be on master,
       // so the contributor verifies what remains instead of redoing it. A

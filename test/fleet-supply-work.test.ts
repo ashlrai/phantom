@@ -1020,7 +1020,7 @@ describe('fleet supply work', () => {
         schema: string; repo: string; repoUrl: string; guide: string; guideUrl: string;
         requested: number; emitted: number; available: number; gap: number;
         sources: Record<string, { status: string; count: number | null; fix?: string }>;
-        items: { kind: string; ref: string; title: string; url?: string; guidance?: string; labels?: string[]; createdAt?: string; updatedAt?: string; commentCount?: number; assigned?: boolean }[];
+        items: { kind: string; ref: string; title: string; url?: string; guidance?: string; labels?: string[]; createdAt?: string; updatedAt?: string; commentCount?: number; assigned?: boolean; triageHold?: string[] }[];
         inFlight: { issue: number; prs: number[] }[];
         mergedRefs: { issue: number; prs: number[]; truncated?: boolean }[];
         mergedRefsUnknown: number[];
@@ -1254,6 +1254,63 @@ describe('fleet supply work', () => {
         const text = out.join('\n');
         expect(text.match(/assigned on the tracker/g)).toHaveLength(1);
         expect(text).toContain('check the assignee and comments before starting');
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
+    it('marks issues carrying a triage hold label beside a supply label', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      try {
+        // docs/COMMUNITY.md's triage vocabulary names 'needs-info' and
+        // 'needs-triage' as the "not ready yet" half of the supply labels —
+        // labels are independent marks, not a state machine, so a hold label
+        // can sit beside 'agent-ready' when the ready marks are stale or the
+        // report is being re-triaged. The item keeps its place in the list —
+        // the mark is a caveat, not an exclusion — but names the hold
+        // labels in canonical spelling so the contributor checks the issue
+        // and its latest comments before investing.
+        const deps = {
+          ...contributorDeps(root),
+          readIssues: async () => [
+            { title: 'Held issue', source: 'GitHub issue #9006', dataClass: 'public' as const,
+              labels: ['agent-ready', 'Needs-Triage'],
+              guidance: 'Reference "Fixes #9006" in the PR body so the issue closes on merge. See docs/CONTRIBUTE-WITH-AN-AGENT.md for the contribution flow.' },
+            { title: 'Doubly held', source: 'GitHub issue #9007', dataClass: 'public' as const,
+              labels: ['needs-info', 'needs-triage', 'help wanted'],
+              guidance: 'Reference "Fixes #9007" in the PR body so the issue closes on merge. See docs/CONTRIBUTE-WITH-AN-AGENT.md for the contribution flow.' },
+            { title: 'Clean issue', source: 'GitHub issue #9008', dataClass: 'public' as const,
+              labels: ['good first issue'],
+              guidance: 'Reference "Fixes #9008" in the PR body so the issue closes on merge. See docs/CONTRIBUTE-WITH-AN-AGENT.md for the contribution flow.' },
+          ],
+        };
+        const { code, report } = await runContributor(['--contributor', '--json'], deps);
+        expect(code).toBe(0);
+        // The mark lists the canonical sorted hold spellings — 'Needs-Triage'
+        // matches case-insensitively and emits lowercase; both holds on one
+        // issue sort together. The item itself is unchanged: still listed,
+        // still carrying its own labels and guidance.
+        expect(report.items.find(i => i.ref === 'GitHub issue #9006')).toMatchObject({
+          triageHold: ['needs-triage'], labels: ['Needs-Triage', 'agent-ready'],
+        });
+        expect(report.items.find(i => i.ref === 'GitHub issue #9007')).toMatchObject({
+          triageHold: ['needs-info', 'needs-triage'],
+        });
+        // A supply label with no hold beside it carries no mark — 'good
+        // first issue' alone reads as verified starter work.
+        expect(report.items.find(i => i.ref === 'GitHub issue #9008')).not.toHaveProperty('triageHold');
+        // Checkout-local items never carry tracker labels, so they never
+        // carry the mark either.
+        for (const item of report.items.filter(i => i.kind !== 'issue')) {
+          expect(item).not.toHaveProperty('triageHold');
+        }
+        const out: string[] = [];
+        vi.spyOn(console, 'log').mockImplementation((s: string) => { out.push(s); });
+        expect(await cmdFleetSupplyWork(['--contributor'], deps)).toBe(0);
+        const text = out.join('\n');
+        // One caveat line per held item, naming the hold labels; the clean
+        // issue and the checkout-local items print none.
+        expect(text.match(/triage hold:/g)).toHaveLength(2);
+        expect(text).toContain('triage hold: needs-triage — this issue may not be ready yet; check it and its latest comments before starting');
+        expect(text).toContain('triage hold: needs-info, needs-triage — this issue may not be ready yet');
       } finally { rmSync(root, { recursive: true, force: true }); }
     });
 
@@ -2027,6 +2084,36 @@ describe('fleet supply work', () => {
       ], 10);
       expect(items[0]).toMatchObject({ kind: 'issue', ref: 'GitHub issue #60', assigned: true });
       for (const item of items.slice(1)) expect(item).not.toHaveProperty('assigned');
+    });
+
+    it('supplyContributorItems emits triageHold on issue items only, canonical and sorted', () => {
+      const items = supplyContributorItems([
+        { title: 'Held issue', source: 'GitHub issue #70', labels: ['agent-ready', 'Needs-Info'] },
+        // Both hold labels on one row sort together in canonical lowercase;
+        // a case-variant duplicate collapses into the one canonical name.
+        { title: 'Double hold', source: 'GitHub issue #71', labels: ['needs-triage', 'NEEDS-TRIAGE', 'needs-info'] },
+        // Supply labels without a hold beside them emit no mark. ('good
+        // first issue' promotes this item to the starter tier, so the marks
+        // are matched by ref, not position.)
+        { title: 'Clean issue', source: 'GitHub issue #72', labels: ['good first issue', 'help wanted'] },
+        // Checkout-local work never carries tracker labels — even a
+        // hand-built candidate smuggling hold spellings in emits none.
+        { title: 'Roadmap work', source: 'ROADMAP.md:2', labels: ['needs-info'] },
+      ], 10);
+      const byRef = new Map(items.map(item => [item.ref, item]));
+      expect(byRef.get('GitHub issue #70')).toMatchObject({ kind: 'issue', triageHold: ['needs-info'] });
+      expect(byRef.get('GitHub issue #71')).toMatchObject({ kind: 'issue', triageHold: ['needs-info', 'needs-triage'] });
+      expect(byRef.get('GitHub issue #72')).not.toHaveProperty('triageHold');
+      expect(byRef.get('ROADMAP.md:2')).not.toHaveProperty('triageHold');
+      // The hold does not demote: an issue carrying 'good first issue'
+      // beside a hold label still promotes to the starter tier — the mark
+      // is a caveat for the reader, not an exclusion.
+      const promoted = supplyContributorItems([
+        { title: 'Plain work', source: 'GitHub issue #73' },
+        { title: 'Held starter', source: 'GitHub issue #74', labels: ['good first issue', 'needs-triage'] },
+      ], 10);
+      expect(promoted.map(i => i.ref)).toEqual(['GitHub issue #74', 'GitHub issue #73']);
+      expect(promoted[0]).toMatchObject({ triageHold: ['needs-triage'] });
     });
 
     it('supplyContributorItems lists good-first-issue items first, stable within each group and bounded after ranking', () => {
