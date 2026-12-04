@@ -37,7 +37,13 @@ export function quality(pr: PrRef, ratings: number[] = [], reverted = false): nu
   return Math.round(q * 1000) / 1000;
 }
 
-export interface ArmStats { key: string; sessions: number; successes: number; prsShipped: number; value: number; tokens: number; wallMs: number; costUsd: number; valuePerMTok: number; valuePerHour: number; valuePerUsd: number | null; avgQuality: number | null }
+/**
+ * Efficiency ratios are null when the group recorded no denominator
+ * evidence — an agent whose sessions report no tokens has an unmeasured
+ * value per token, not a zero one, the same unknown-stays-unknown rule
+ * valuePerUsd already follows for missing cost.
+ */
+export interface ArmStats { key: string; sessions: number; successes: number; prsShipped: number; value: number; tokens: number; wallMs: number; costUsd: number; valuePerMTok: number | null; valuePerHour: number | null; valuePerUsd: number | null; avgQuality: number | null }
 export interface Rollup { totals: ArmStats; byAgent: ArmStats[]; byModel: ArmStats[]; byStrategy: ArmStats[]; byDay: { day: string; prs: number; value: number; tokens: number; costUsd: number }[]; prs: { repo: string; number: number; significance: number; quality: number; value: number; agent: string; strategy?: string }[] }
 
 const prKey = (p: PrRef) => `${p.repo.toLowerCase()}#${p.number}`;
@@ -83,13 +89,14 @@ export function rollup(events: TelemetryEvent[]): Rollup {
     const m = new Map<string, ArmStats & { qs: number[] }>();
     for (const v of sess.values()) {
       const k = keyOf(v) ?? 'unknown';
-      const a = m.get(k) ?? { key: k, sessions: 0, successes: 0, prsShipped: 0, value: 0, tokens: 0, wallMs: 0, costUsd: 0, valuePerMTok: 0, valuePerHour: 0, valuePerUsd: null, avgQuality: null, qs: [] };
+      const a = m.get(k) ?? { key: k, sessions: 0, successes: 0, prsShipped: 0, value: 0, tokens: 0, wallMs: 0, costUsd: 0, valuePerMTok: null, valuePerHour: null, valuePerUsd: null, avgQuality: null, qs: [] };
       a.sessions++; a.successes += v.success || v.prs > 0 ? 1 : 0; a.prsShipped += v.prs; a.value += v.value; a.tokens += v.tokens; a.wallMs += v.wallMs; a.costUsd += v.cost; a.qs.push(...v.q);
       m.set(k, a);
     }
-    return [...m.values()].map(({ qs, ...a }) => ({ ...a, value: Math.round(a.value * 100) / 100, valuePerMTok: a.tokens ? Math.round((a.value / a.tokens) * 1e6 * 100) / 100 : 0, valuePerHour: a.wallMs ? Math.round((a.value / (a.wallMs / 3.6e6)) * 100) / 100 : 0, valuePerUsd: a.costUsd ? Math.round((a.value / a.costUsd) * 100) / 100 : null, avgQuality: qs.length ? Math.round((qs.reduce((p, c) => p + c, 0) / qs.length) * 1000) / 1000 : null })).sort((a, b) => b.valuePerMTok - a.valuePerMTok);
+    // Leaderboards rank measured efficiency; an unmeasured ratio sorts last rather than posing as zero.
+    return [...m.values()].map(({ qs, ...a }) => ({ ...a, value: Math.round(a.value * 100) / 100, valuePerMTok: a.tokens ? Math.round((a.value / a.tokens) * 1e6 * 100) / 100 : null, valuePerHour: a.wallMs ? Math.round((a.value / (a.wallMs / 3.6e6)) * 100) / 100 : null, valuePerUsd: a.costUsd ? Math.round((a.value / a.costUsd) * 100) / 100 : null, avgQuality: qs.length ? Math.round((qs.reduce((p, c) => p + c, 0) / qs.length) * 1000) / 1000 : null })).sort((a, b) => (b.valuePerMTok ?? -1) - (a.valuePerMTok ?? -1));
   };
-  const empty: ArmStats = { key: 'all', sessions: 0, successes: 0, prsShipped: 0, value: 0, tokens: 0, wallMs: 0, costUsd: 0, valuePerMTok: 0, valuePerHour: 0, valuePerUsd: null, avgQuality: null };
+  const empty: ArmStats = { key: 'all', sessions: 0, successes: 0, prsShipped: 0, value: 0, tokens: 0, wallMs: 0, costUsd: 0, valuePerMTok: null, valuePerHour: null, valuePerUsd: null, avgQuality: null };
   return { totals: group(() => 'all')[0] ?? empty, byAgent: group((v) => v.agent), byModel: group((v) => v.model), byStrategy: group((v) => v.strategy), byDay: [...days.values()].sort((a, b) => a.day.localeCompare(b.day)), prs };
 }
 
@@ -110,12 +117,16 @@ export function recommend(events: TelemetryEvent[], taskType: string, arms: stri
     const prs = new Set(selected.flatMap((e) => e.kind === 'pr.merged' ? [prKey(e.pr)] : []));
     return [...selected, ...events.filter((e) => (e.kind === 'pr.rated' || e.kind === 'pr.reverted') && prs.has(prKey(e.pr)))];
   };
+  // An arm with sessions but no recorded token evidence has an unmeasured
+  // efficiency, not a zero one: it contributes no mean term and is not a
+  // zero-reward arm — its score is the exploration bonus alone, so it is
+  // tried while under-sampled and loses to measured arms as evidence lands.
   const stats = arms.map((arm) => { const r = rollup(sessionsOfArm(arm)); return { arm, n: r.totals.sessions, mean: r.totals.valuePerMTok }; });
   const N = stats.reduce((a, b) => a + b.n, 0);
   const unseen = stats.find((x) => x.n === 0);
-  const maxMean = Math.max(1, ...stats.map((x) => x.mean));
-  const scores = Object.fromEntries(stats.map((x) => [x.arm, x.n ? Math.round((x.mean / maxMean + Math.sqrt((2 * Math.log(Math.max(N, 1))) / x.n)) * 1000) / 1000 : Infinity]));
+  const maxMean = Math.max(1, ...stats.map((x) => x.mean ?? 0));
+  const scores = Object.fromEntries(stats.map((x) => [x.arm, x.n ? Math.round(((x.mean ?? 0) / maxMean + Math.sqrt((2 * Math.log(Math.max(N, 1))) / x.n)) * 1000) / 1000 : Infinity]));
   if (unseen) return { arm: unseen.arm, reason: 'explore: no evidence yet for this arm', scores };
   const best = stats.reduce((a, b) => (scores[b.arm]! > scores[a.arm]! ? b : a));
-  return { arm: best.arm, reason: `UCB1 over value per 1M tokens (n=${best.n}, mean=${best.mean})`, scores };
+  return { arm: best.arm, reason: `UCB1 over value per 1M tokens (n=${best.n}, mean=${best.mean ?? 'unmeasured'})`, scores };
 }

@@ -166,9 +166,15 @@ Secrets. Phantom ships no key and makes no network call here.
 
 `rollup()` aggregates value, tokens, wall time and cost by agent, model and
 strategy (leaderboards sorted by value per 1M tokens), plus per-day
-throughput. `recommend(taskType, arms)` is a UCB1 bandit: unseen arms are
+throughput. An efficiency ratio is `null` when the group recorded no
+denominator evidence — sessions that report no tokens have an unmeasured
+value per token, not a zero one, the same unknown-stays-unknown rule
+`valuePerUsd` follows for missing cost; leaderboards sort unmeasured arms
+last. `recommend(taskType, arms)` is a UCB1 bandit: unseen arms are
 explored first, then the arm with the best normalized value per 1M tokens
-plus its confidence bonus wins. On fleet session rows `taskType` is the
+plus its confidence bonus wins; an arm with sessions but unmeasured
+efficiency scores on its exploration bonus alone and the reason says the
+mean is unmeasured rather than quoting a fabricated zero. On fleet session rows `taskType` is the
 market's recorded `work_class` (§2), so a class pick compares arms on
 real per-class session evidence; `decision` rows carry their `use`
 label under the `decide` pseudo-session instead. Phase 2 adds an LP

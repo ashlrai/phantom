@@ -98,7 +98,7 @@ export function gatherProposals(team: string, steward?: StewardReport): Proposal
       // Attribution and scores remain local, like team feedback and steward data.
       const localTitle = `Improve PR quality for ${a.key}`;
       const id = pid(localTitle);
-      const evidence = [{ ref: `metrics:agent/${a.key}`, summary: `value/1M tok ${a.valuePerMTok}` }];
+      const evidence = [{ ref: `metrics:agent/${a.key}`, summary: `value/1M tok ${a.valuePerMTok ?? 'unknown'}` }];
       out.push({ id, kind: 'metrics-quality', title: `Improve PR quality for agent ${id}`,
         rationale: 'Local telemetry indicates repeated low-quality PR outcomes (private details withheld).',
         evidence: publicEvidence(evidence), local: { title: localTitle,
