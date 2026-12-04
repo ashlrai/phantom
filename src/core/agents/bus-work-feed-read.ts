@@ -1,12 +1,12 @@
 /** Read the bounded local work feed. Labels grant no execution authority. */
 import { scanBusInbox } from '../fleet/bus-inbox.js';
 import { groupAddressTopicOf } from '../fleet/bus-group.js';
-import { coordinationRowBlocks, listCoordination, type CoordinationOrigin } from './claim-store.js';
+import { coordinationRowBlocks, listCoordination, type CoordinationOrigin, type CoordinationView } from './claim-store.js';
 import { projectBusWorkFeed, type WorkFeedOwnerKeyFor, type WorkFeedProviderFor, type WorkFeedRefusalReceipt,
   type WorkFeedResult, type WorkFeedResultCitation } from './bus-work-feed.js';
 import { agentPendingAddressMatcher, agentRefAddressMatcher, readAgentRegistry, resolveAgent, type AgentIdentity } from './bus-identity.js';
 import { scrubSecrets } from '../util/scrub.js';
-import { claimKeysOverlap, repoSlugSchema } from './bus-v2-schema.js';
+import { claimKeysOverlap, parseClaimKey, repoSlugSchema } from './bus-v2-schema.js';
 import type { Participant, WorkDispatch, WorkJob, WorkResultOutcome } from './bus-v2-schema.js';
 
 /** One live coordination lease blocking a job's declared claim key. */
@@ -263,10 +263,63 @@ export function readBusWorkFeed(options: BusWorkFeedReadOptions = {}): BusWorkFe
   const holds: BusWorkFeedHold[] = [];
   let truncated = false;
   if (listed.source === 'available') {
+    // Index the live rows once by the scope a claim key can conflict with, so
+    // each distinct claim key scans only rows that could overlap it instead of
+    // the whole table. This join runs on every claims-joined feed read —
+    // `work feed --claims`, the `work mine` digest, `claim-next`'s candidate
+    // scan and the MCP feed tool — where the naive job × key × row walk costs
+    // up to ~16M overlap checks on a full store. `coordinationRowBlocks` stays
+    // the per-candidate oracle: a row lands in a bucket only when it shares the
+    // claim key's repo (team claims by their recorded repo target, resource and
+    // message claims by their parsed key) or, for a queue key, its exact key —
+    // conditions overlap provably requires — so every skipped row could never
+    // have blocked and the emitted holds, order and HOLDS_MAX truncation
+    // included, are identical. Dead rows are filtered up front because
+    // overlapRows already answers false for them.
+    const live = listed.claims.filter(row => row.live);
+    const byRepo = new Map<string, CoordinationView[]>();
+    const byQueueKey = new Map<string, CoordinationView[]>();
+    for (const row of live) {
+      if (row.origin === 'team') {
+        const repo = row.repo?.toLowerCase();
+        if (repo !== undefined && repo !== '') {
+          const bucket = byRepo.get(repo) ?? [];
+          bucket.push(row);
+          byRepo.set(repo, bucket);
+        }
+        continue;
+      }
+      const parsed = parseClaimKey(row.key);
+      if (parsed === undefined) continue;
+      if (parsed.kind === 'queue') {
+        const bucket = byQueueKey.get(row.key) ?? [];
+        bucket.push(row);
+        byQueueKey.set(row.key, bucket);
+      } else {
+        const bucket = byRepo.get(parsed.repo) ?? [];
+        bucket.push(row);
+        byRepo.set(parsed.repo, bucket);
+      }
+    }
+    // The blocking rows of one claim key, computed once and reused by every
+    // job that declares it — a shared key's overlap verdict cannot differ per
+    // job. Lazily filled in emission order, so a walk that stops at HOLDS_MAX
+    // never pays for keys it never reached.
+    const blockers = new Map<string, CoordinationView[]>();
+    const blockingRows = (claimKey: string): readonly CoordinationView[] => {
+      const cached = blockers.get(claimKey);
+      if (cached !== undefined) return cached;
+      const parsed = parseClaimKey(claimKey);
+      const candidates = parsed === undefined ? live
+        : parsed.kind === 'queue' ? byQueueKey.get(claimKey) ?? []
+        : byRepo.get(parsed.repo) ?? [];
+      const rows = candidates.filter(row => coordinationRowBlocks(row, claimKey));
+      blockers.set(claimKey, rows);
+      return rows;
+    };
     outer: for (const job of result.feed.jobs) {
       for (const claimKey of job.claimKeys) {
-        for (const row of listed.claims) {
-          if (!coordinationRowBlocks(row, claimKey)) continue;
+        for (const row of blockingRows(claimKey)) {
           if (holds.length >= HOLDS_MAX) { truncated = true; break outer; }
           holds.push({ jobId: job.id, claimKey, owner: row.owner, leaseUntil: row.leaseUntil,
             origin: row.origin, sourceId: row.sourceId });

@@ -382,6 +382,83 @@ describe('bus work feed reader and CLI', { timeout: 60_000 }, () => {
     expect(byId.get('fake-late')).toMatchObject({ claimable: null, heldKeys: [], freeKeys: null });
   });
 
+  it('joins holds identically across repos, origins, queue keys and dead rows', () => {
+    // Two jobs whose declared keys span repos, path globs, a queue key and a PR
+    // key; fake-job-b repeats repo:fake/repo so the per-key blocker cache is
+    // exercised across jobs. The coordination rows cover every origin —
+    // resource, message, team (with and without a repo target) and board
+    // (unparseable and queue keys) — plus a released and an expired row that
+    // must never list. Every emitted hold must match the overlap oracle's
+    // verdict exactly: a bucketed candidate scan can skip only rows that
+    // provably cannot overlap, never one that can.
+    append({ ...post, jobId: 'fake-job-a',
+      claimKeys: ['repo:fake/repo', 'path:fake/repo:src/**', 'queue:job-a', 'pr:fake/repo#7'] }, 1);
+    append({ ...post, jobId: 'fake-job-b',
+      claimKeys: ['repo:fake/repo', 'repo:other/repo', 'path:fake/repo:docs/*.md', 'queue:job-b'] }, 2);
+    const row = (origin: string, key: string, owner: string, patch: Record<string, unknown> = {}) => ({
+      origin, key, owner, token: 'b'.repeat(64), leaseMs: 60_000, leaseUntil: now + 60_000,
+      state: 'live', sourceId: `lease-${owner}`, repo: null, branch: null, path: null, ...patch,
+    });
+    const claims = [
+      row('resource', 'repo:fake/repo', 'res-repo'),
+      row('resource', 'path:fake/repo:src/core/**', 'res-path-src'),
+      row('resource', 'path:fake/repo:docs/**', 'res-path-docs'),
+      row('resource', 'queue:job-a', 'res-queue'),
+      row('resource', 'pr:fake/repo#7', 'res-pr'),
+      row('resource', 'repo:other/repo', 'res-other'),
+      row('message', 'path:fake/repo:lib/**', 'msg-path'),
+      row('team', 'team:fake/repo::src', 'team-owner', { repo: 'fake/repo', path: 'src' }),
+      row('team', 'team:::', 'team-null'),
+      row('board', 'board:task-9', 'board-item'),
+      row('board', 'queue:job-b', 'board-queue'),
+      row('resource', 'repo:fake/repo', 'dead-holder', { state: 'released' }),
+      row('resource', 'path:fake/repo:src/**', 'expired-holder', { leaseUntil: now - 1 }),
+    ];
+    mkdirSync(join(root, 'coordination'), { mode: 0o700 });
+    writeFileSync(join(root, 'coordination', 'claims.json'),
+      JSON.stringify({ version: 1, claims, statuses: [] }));
+
+    const result = readBusWorkFeed({ root, claims: true });
+    expect(result).toMatchObject({ status: 'ok', claims: { source: 'available', truncated: false } });
+    if (result.status !== 'ok') throw new Error('fixture refused');
+    const seen = result.claims!.holds.map(hold => `${hold.jobId} ${hold.claimKey} ${hold.owner} ${hold.origin}`);
+    expect(seen).toEqual([
+      // repo:/path: claims on fake/repo block both the repo and path keys in it;
+      // queue:, pr: and other-repo keys stay out, and the team claim joins by
+      // its recorded repo target.
+      'fake-job-a repo:fake/repo res-repo resource',
+      'fake-job-a repo:fake/repo res-path-src resource',
+      'fake-job-a repo:fake/repo res-path-docs resource',
+      'fake-job-a repo:fake/repo msg-path message',
+      'fake-job-a repo:fake/repo team-owner team',
+      'fake-job-a path:fake/repo:src/** res-repo resource',
+      'fake-job-a path:fake/repo:src/** res-path-src resource',
+      'fake-job-a path:fake/repo:src/** team-owner team',
+      'fake-job-a queue:job-a res-queue resource',
+      'fake-job-a pr:fake/repo#7 res-pr resource',
+      // The shared repo:fake/repo key resolves to the same five blockers; the
+      // docs glob meets only the repo and docs claims, and the board queue
+      // lease blocks its own queue key alone.
+      'fake-job-b repo:fake/repo res-repo resource',
+      'fake-job-b repo:fake/repo res-path-src resource',
+      'fake-job-b repo:fake/repo res-path-docs resource',
+      'fake-job-b repo:fake/repo msg-path message',
+      'fake-job-b repo:fake/repo team-owner team',
+      'fake-job-b repo:other/repo res-other resource',
+      'fake-job-b path:fake/repo:docs/*.md res-repo resource',
+      'fake-job-b path:fake/repo:docs/*.md res-path-docs resource',
+      'fake-job-b queue:job-b board-queue board',
+    ]);
+    // The released and expired rows never listed, and the unparseable board
+    // key and repo-less team claim blocked nothing.
+    expect(seen.some(line => line.includes('dead-holder') || line.includes('expired-holder') ||
+      line.includes('board-item') || line.includes('team-null'))).toBe(false);
+    // Every declared key of both jobs is provably held under complete coverage.
+    const byId = new Map(result.jobs.map(job => [job.id, job]));
+    expect(byId.get('fake-job-a')).toMatchObject({ claimable: false });
+    expect(byId.get('fake-job-b')).toMatchObject({ claimable: false });
+  });
+
   it('prints claimable=yes|no|unknown on annotated job lines', async () => {
     append(post);
     append({ ...post, jobId: 'fake-free', claimKeys: ['repo:fake/repo', 'queue:fake-free'] }, 2);
