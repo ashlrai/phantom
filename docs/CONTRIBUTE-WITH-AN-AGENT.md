@@ -583,7 +583,18 @@ verdict the first `git commit` needs — `missing` names the `git config
 verdict every post-clone step needs — `npm ci`, `npm run dev`, `npx tsx`,
 the test suites — in the same `ok`/`missing`/`unknown` vocabulary;
 `runtime` proves the Node.js floor but a Node install without npm still
-passes it, so `missing` names the install fix in text), `ghAuth` (the GitHub CLI
+passes it, so `missing` names the install fix in text), `npmRegistry`
+(the configured registry's route verdict — whether `npm ping` completes
+against the endpoint `.npmrc`/`npm_config_registry` resolve, the route
+`npm ci`, `npm install -g` and `npx` fetch through — `ok`,
+`unreachable` or `unknown`; `unreachable` names the network, proxy,
+SSL-inspection and registry-override fix in text), `githubApi` (the
+api.github.com route verdict — whether an unauthenticated
+`GET /rate_limit` comes back carrying GitHub's `X-GitHub-Request-Id`,
+the host `phm fleet supply --contributor`'s anonymous issue/PR reads
+and every `gh api`/`gh pr create` call share — `ok`, `unreachable` or
+`unknown`; `unreachable` names the network, proxy, SSL-inspection and
+DNS fix in text), `ghAuth` (the GitHub CLI
 verdict — `ok`,
 `missing`, `unknown` or `absent`, the join's sign-in states plus "no gh
 binary installed", each naming its fix in text), `ghFork` (whether the
@@ -603,7 +614,20 @@ inside a phantom clone — `{present, root}` naming the resolved checkout,
 `node_modules` marker, `missing` when no `node_modules` exists (the `npm
 ci` fix text names), `unknown` when none can be proven — since the clone
 is necessary but not sufficient before `npm test` or `npm run dev` run;
-absent names the `git clone` fix) and `disk` (free space on the home
+absent names the `git clone` fix), `gitRepo` (whether git can run
+repository commands inside that checkout — `ok`, `unsafe`, `no-repo`,
+`blocked` or `unknown`, emitted only beside a present checkout since
+there is no repository to probe otherwise; `unsafe` is the "detected
+dubious ownership" refusal container and multi-user filesystems raise
+and names the scoped `git config --global --add safe.directory
+<path>` fix in text, `no-repo` a checkout tree with no `.git`) and
+`forkRemote` (whether a configured remote in that checkout pushes to a
+GitHub fork of ashlrai/phantom — the local half of the artifact `ghFork`
+proves tracker-side, and the remote `git push fork` names — `ok`,
+`missing` or `unknown`, emitted only beside a present checkout whose
+`gitRepo` reads `ok` since every other state has no repository git will
+operate in; `missing` names the doc's `git remote add fork
+https://github.com/<you>/phantom.git` fix in text) and `disk` (free space on the home
 filesystem — `{freeBytes, verdict}` where `verdict` is `ok` at or above
 the 20 GB floor the node pool holds jobs under, `low` below it and
 `unknown` when the measurement could not run; every other probe can pass
