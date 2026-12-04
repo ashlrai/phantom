@@ -111,6 +111,51 @@ describe('foldJobsLedgerPrLifecycle', () => {
     for (const c of candidates) expect(c.pr).not.toHaveProperty('areas');
   });
 
+  it('stamps userFacing when the recorded batch area names a user-facing surface', () => {
+    const text = [
+      batchClaim('RQ-A', 'src/web-ui/routes'), merged('RQ-A'),
+      batchClaim('RQ-B', 'desktop', '2026-10-28T09:45:00-0400'), merged('RQ-B', 'https://github.com/ashlrai/phantom/pull/43'),
+      batchClaim('RQ-C', 'src/cli', '2026-10-28T09:50:00-0400'), merged('RQ-C', 'https://github.com/ashlrai/phantom/pull/44'),
+    ].join('\n');
+    const { candidates } = foldJobsLedgerPrLifecycle(text, NOW_MS);
+    expect(candidates).toHaveLength(3);
+    for (const c of candidates) expect(c.pr.userFacing).toBe(true);
+    expect(candidates[0]!.pr.areas).toEqual(['src/web-ui/routes']);
+  });
+
+  it('keeps userFacing absent for internal, family and prefix-collision areas', () => {
+    const text = [
+      batchClaim('RQ-A', 'src/core/metrics'), merged('RQ-A'),
+      batchClaim('RQ-B', 'family:PHX', '2026-10-28T09:45:00-0400'), merged('RQ-B', 'https://github.com/ashlrai/phantom/pull/43'),
+      batchClaim('RQ-C', 'src/web-ui-x', '2026-10-28T09:50:00-0400'), merged('RQ-C', 'https://github.com/ashlrai/phantom/pull/44'),
+      batchClaim('RQ-D', 'rebase:cluster-1', '2026-10-28T09:55:00-0400'), merged('RQ-D', 'https://github.com/ashlrai/phantom/pull/45'),
+      claim('RQ-E'), merged('RQ-E', 'https://github.com/ashlrai/phantom/pull/46'),
+    ].join('\n');
+    const { candidates } = foldJobsLedgerPrLifecycle(text, NOW_MS);
+    expect(candidates).toHaveLength(5);
+    for (const c of candidates) expect(c.pr).not.toHaveProperty('userFacing');
+  });
+
+  it('lets the latest recorded area decide userFacing, like areas itself', () => {
+    const text = [
+      batchClaim('RQ-A', 'src/web-ui/routes'),
+      batchClaim('RQ-A', 'src/core/metrics', '2026-10-28T09:45:00-0400'),
+      merged('RQ-A'),
+    ].join('\n');
+    const { candidates } = foldJobsLedgerPrLifecycle(text, NOW_MS);
+    expect(candidates[0]!.pr.areas).toEqual(['src/core/metrics']);
+    expect(candidates[0]!.pr).not.toHaveProperty('userFacing');
+  });
+
+  it('carries userFacing onto the pr.reverted row the same merge emits', () => {
+    const text = [
+      batchClaim('RQ-A', 'site/docs'), merged('RQ-A'), reverted('RQ-A'),
+    ].join('\n');
+    const { candidates } = foldJobsLedgerPrLifecycle(text, NOW_MS);
+    expect(candidates.map((c) => c.kind)).toEqual(['pr.merged', 'pr.reverted']);
+    for (const c of candidates) expect(c.pr.userFacing).toBe(true);
+  });
+
   it('reports unknown agent when lane evidence conflicts', () => {
     const text = [
       claim('RQ-A', 'devin'),
@@ -262,6 +307,22 @@ describe('syncPrLifecycleTelemetry', () => {
     expect(result.recorded).toBe(1);
     const rows = journalRows().filter((e) => e.kind === 'pr.merged');
     expect(rows[0]).toMatchObject({ pr: { repo: 'ashlrai/phantom', number: 42, areas: ['src/core/metrics'] } });
+    expect(rows[0]).not.toHaveProperty('pr.userFacing');
+  });
+
+  it('writes userFacing onto the journal row when the batch area names a user-facing surface', async () => {
+    const text = [
+      batchClaim('RQ-A', 'src/web-ui/routes'), merged('RQ-A'),
+      batchClaim('RQ-B', 'src/core/metrics', '2026-10-28T09:45:00-0400'),
+      merged('RQ-B', 'https://github.com/ashlrai/phantom/pull/43'),
+    ].join('\n');
+    const result = await syncPrLifecycleTelemetry({ jobsText: text, now: NOW });
+    expect(result.recorded).toBe(2);
+    const rows = journalRows().filter((e) => e.kind === 'pr.merged');
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toMatchObject({ pr: { number: 42, areas: ['src/web-ui/routes'], userFacing: true } });
+    expect(rows[1]).toMatchObject({ pr: { number: 43, areas: ['src/core/metrics'] } });
+    expect(rows[1]).not.toHaveProperty('pr.userFacing');
   });
 
   const mergeEvent = (pr: number, type: string, extra: Record<string, unknown> = {}) =>

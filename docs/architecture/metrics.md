@@ -71,7 +71,15 @@ dispatcher's recorded batch `area` (the source directory a task's prompt
 names most, or the job-id family fallback), which rides onto the rows as
 `areas` — latest recorded wins, and jobs the ledger never batched stay
 absent, so `significance()`'s area term sees real evidence instead of
-the default weight on every merge. The same sync also stamps
+the default weight on every merge. The same label is the only surface
+evidence the ledger holds, so when it names a product surface a user
+touches — the console (`src/web-ui`), terminal UI (`src/tui`), editor
+extension (`src/raycast`), CLI (`src/cli`), desktop app, site or
+published docs — the rows also stamp `userFacing: true`, feeding
+`significance()`'s largest single term (+2.5 vs the 0.5 default).
+Internal-machinery areas, `family:`/`rebase:` labels and unbatched jobs
+leave the field absent — an unproven surface is unknown, never claimed
+false. The same sync also stamps
 `ciPassedFirstTry` from the merge-queue's own record: it folds the tail
 of `<runs>/metrics/merge-events.jsonl` through the same per-PR verdict
 rule the router outcome read applies to `outcome.ci_first_pass`
