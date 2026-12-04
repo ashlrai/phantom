@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { lintRestockDocument } from '../src/core/portfolio/restock-lint.js';
 import { cmdFleetSupplyWork } from '../src/core/fleet/supply-command.js';
+import { checkoutRemoteRepos, remoteUrlsFromConfig } from '../src/core/fleet/repo-identity.js';
 import { isSupplyIssue, phantomCheckoutRoot, planSupply, probeGhPresence, readIssueMergedRefs, readIssues, readOpenPrIssueRefs, readRoadmap, readTodos, supplyContributorItems, supplyIssueNumber } from '../src/core/fleet/supply.js';
 import { readyEnvelopeSpec } from '../src/core/fleet/unfed-market.js';
 import { FLEET_SUBCOMMAND_LOADERS } from '../src/cli/fleet-subcommand-registry.js';
@@ -1312,9 +1313,13 @@ describe('fleet supply work', () => {
       readTodos: async () => [{ title: 'Fix the flaky probe', source: 'src/core/x.ts:9' }],
       // Every contributor-mode deps object must stub the PR scan and the
       // per-issue timeline reads: the real readers hit GitHub, and tests
-      // stay hermetic like every other source.
+      // stay hermetic like every other source. checkoutRemoteRepos is
+      // stubbed to the canonical repo so the blob-URL verdict does not
+      // depend on which remote the test checkout happens to carry — a
+      // fork-only clone would withhold the links these tests assert.
       readPrRefs: async () => ({ scanned: 0, refs: new Map<number, readonly number[]>() }),
       readMergedRefs: async () => ({ refs: [], truncated: false }),
+      checkoutRemoteRepos: () => ['ashlrai/phantom'],
     });
     const runContributor = async (args: string[], deps: Parameters<typeof cmdFleetSupplyWork>[1]) => {
       const out: string[] = [];
@@ -1322,7 +1327,7 @@ describe('fleet supply work', () => {
       const code = await cmdFleetSupplyWork(args, deps);
       return { code, report: JSON.parse(out[0]!) as {
         schema: string; repo: string; repoUrl: string; guide: string; guideUrl: string;
-        checkoutElsewhere?: string;
+        checkoutElsewhere?: string; checkoutRemotes?: string[];
         requested: number; emitted: number; available: number; gap: number;
         sources: Record<string, { status: string; count: number | null; fix?: string; total?: number }>;
         items: { kind: string; ref: string; title: string; url?: string; excerpt?: string; guidance?: string; labels?: string[]; createdAt?: string; updatedAt?: string; commentCount?: number; assigned?: boolean; triageHold?: string[]; authorAssociation?: string; reactionCount?: number }[];
@@ -2125,6 +2130,135 @@ describe('fleet supply work', () => {
       }
     });
 
+    it('withholds checkout-local blob URLs when the checkout remotes name only other repositories', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      const checkout = mkdtempSync(join(tmpdir(), 'supply-co-'));
+      try {
+        // A fork-only clone passes phantomCheckoutRoot's package.json test,
+        // but its ROADMAP/TODO content may diverge from upstream — pairing a
+        // local file:line ref with an ashlrai/phantom@master blob URL would
+        // point at content the read may not match, so the link is withheld
+        // and the report names the remotes that proved the divergence.
+        const { code, report } = await runContributor(['--contributor', '--json'], {
+          ...contributorDeps(root),
+          checkoutRoot: async () => checkout,
+          checkoutRemoteRepos: () => ['contributor/phantom'],
+        });
+        expect(code).toBe(0);
+        expect(report.checkoutRemotes).toEqual(['contributor/phantom']);
+        const local = report.items.filter(i => i.kind !== 'issue');
+        expect(local.length).toBe(2);
+        for (const item of local) expect(item).not.toHaveProperty('url');
+        // Issue items keep their tracker link either way — it names the
+        // issue page the scan read, not the checkout.
+        for (const item of report.items.filter(i => i.kind === 'issue')) {
+          expect(item.url).toMatch(/^https:\/\/github\.com\/ashlrai\/phantom\/issues\/\d+$/);
+        }
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+        rmSync(checkout, { recursive: true, force: true });
+      }
+    });
+
+    it('keeps checkout-local blob URLs when any remote tracks the canonical repo', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      const checkout = mkdtempSync(join(tmpdir(), 'supply-co-'));
+      try {
+        // The documented contributor layout pairs a fork origin with an
+        // upstream tracking ashlrai/phantom — one canonical remote is
+        // evidence the local content can be upstream's, so the links stay
+        // and the report names every remote it resolved.
+        const { code, report } = await runContributor(['--contributor', '--json'], {
+          ...contributorDeps(root),
+          checkoutRoot: async () => checkout,
+          checkoutRemoteRepos: () => ['contributor/phantom', 'ashlrai/phantom'],
+        });
+        expect(code).toBe(0);
+        expect(report.checkoutRemotes).toEqual(['contributor/phantom', 'ashlrai/phantom']);
+        expect(report.items.find(i => i.ref === 'ROADMAP.md:4')).toMatchObject({
+          url: 'https://github.com/ashlrai/phantom/blob/master/ROADMAP.md#L4',
+        });
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+        rmSync(checkout, { recursive: true, force: true });
+      }
+    });
+
+    it('keeps checkout-local blob URLs when no GitHub remote resolves', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      const checkout = mkdtempSync(join(tmpdir(), 'supply-co-'));
+      try {
+        // An empty remote read — no .git, an unreadable config, or only
+        // non-GitHub remotes — is no canonical evidence either way, not
+        // proof of divergence, so the links stay exactly as before and the
+        // report carries the empty list as the evidence.
+        const { code, report } = await runContributor(['--contributor', '--json'], {
+          ...contributorDeps(root),
+          checkoutRoot: async () => checkout,
+          checkoutRemoteRepos: () => [],
+        });
+        expect(code).toBe(0);
+        expect(report.checkoutRemotes).toEqual([]);
+        expect(report.items.find(i => i.ref === 'ROADMAP.md:4')).toMatchObject({
+          url: 'https://github.com/ashlrai/phantom/blob/master/ROADMAP.md#L4',
+        });
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+        rmSync(checkout, { recursive: true, force: true });
+      }
+    });
+
+    it('omits checkoutRemotes and never probes remotes when no checkout-local source ran', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      try {
+        const probe = vi.fn(() => ['ashlrai/phantom']);
+        const { code, report } = await runContributor(['--contributor', '--json'], {
+          runsDir: root,
+          readIssues: contributorDeps(root).readIssues,
+          checkoutRoot: async () => null,
+          checkoutElsewhere: async () => null,
+          readPrRefs: async () => ({ scanned: 0, refs: new Map<number, readonly number[]>() }),
+          readMergedRefs: async () => ({ refs: [], truncated: false }),
+          checkoutRemoteRepos: probe,
+        });
+        expect(code).toBe(0);
+        // checkout === null means roadmap/todos never ran, so there is no
+        // checkout to name remotes for — the field stays absent and the
+        // probe is never paid.
+        expect(probe).not.toHaveBeenCalled();
+        expect(report.checkoutRemotes).toBeUndefined();
+        expect(report.items.every(i => i.kind === 'issue')).toBe(true);
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
+    it('prints the withheld-URL note naming the remotes in text mode', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      const checkout = mkdtempSync(join(tmpdir(), 'supply-co-'));
+      try {
+        const out: string[] = [];
+        vi.spyOn(console, 'log').mockImplementation((s: string) => { out.push(s); });
+        expect(await cmdFleetSupplyWork(['--contributor', '--n', '4'], {
+          ...contributorDeps(root),
+          checkoutRoot: async () => checkout,
+          checkoutRemoteRepos: () => ['contributor/phantom'],
+        })).toBe(0);
+        const text = out.join('\n');
+        // The note names why the checkout-local items printed no blob URL —
+        // a bare missing link never reads as a scan gap — and the remotes
+        // the JSON report's checkoutRemotes field carries.
+        expect(text).toContain('carry no blob URL');
+        expect(text).toContain('contributor/phantom');
+        expect(text).toContain('not ashlrai/phantom');
+        // Issue items still print their tracker URL; the local refs print
+        // with no blob line under them.
+        expect(text).toContain('https://github.com/ashlrai/phantom/issues/8585');
+        expect(text).not.toContain('blob/master/ROADMAP.md');
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+        rmSync(checkout, { recursive: true, force: true });
+      }
+    });
+
     it('names the file remedy, not the location one, when a checkout-local read fails inside the checkout', async () => {
       const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
       try {
@@ -2707,6 +2841,32 @@ describe('fleet supply work', () => {
       for (const item of items.slice(1)) expect(item).not.toHaveProperty('url');
     });
 
+    it('supplyContributorItems withholds checkout-local urls only when checkoutItemUrls is false', () => {
+      const candidates = [
+        { title: 'Issue work', source: 'GitHub issue #70' },
+        { title: 'Roadmap work', source: 'ROADMAP.md:4' },
+        { title: 'Todo work', source: 'src/core/x.ts:9' },
+      ];
+      // The default and explicit-true spellings emit the canonical blob URL
+      // for checkout-local items exactly as before.
+      for (const options of [undefined, {}, { checkoutItemUrls: true }]) {
+        const items = supplyContributorItems(candidates, 10, options);
+        expect(items.find(i => i.ref === 'ROADMAP.md:4')).toMatchObject({
+          url: 'https://github.com/ashlrai/phantom/blob/master/ROADMAP.md#L4',
+        });
+      }
+      // checkoutItemUrls:false withholds the blob URL from checkout-local
+      // items only — issue items keep their tracker link, since it names
+      // the issue page the scan read rather than the checkout.
+      const withheld = supplyContributorItems(candidates, 10, { checkoutItemUrls: false });
+      for (const item of withheld.filter(i => i.kind !== 'issue')) {
+        expect(item).not.toHaveProperty('url');
+      }
+      expect(withheld.find(i => i.kind === 'issue')).toMatchObject({
+        url: 'https://github.com/ashlrai/phantom/issues/70',
+      });
+    });
+
     it('supplyContributorItems emits the activity triple on issue items only, re-validated at emit', () => {
       const items = supplyContributorItems([
         {
@@ -2833,5 +2993,71 @@ describe('fleet supply work', () => {
       expect(bounded.map(i => i.ref)).toEqual(['GitHub issue #13', 'GitHub issue #10']);
       expect(bounded[0]!.labels).toEqual(['good first issue']);
     });
+  });
+});
+
+describe('checkout remote repos', () => {
+  const writeCheckout = (config: string): string => {
+    const dir = mkdtempSync(join(tmpdir(), 'supply-git-'));
+    mkdirSync(join(dir, '.git'));
+    writeFileSync(join(dir, '.git', 'config'), config);
+    return dir;
+  };
+
+  it('remoteUrlsFromConfig collects every remote url and pushurl, gated by section', () => {
+    const text = [
+      '[core]',
+      '\trepositoryformatversion = 0',
+      '[remote "origin"]',
+      '\turl = https://github.com/ashlrai/phantom',
+      '\tfetch = +refs/heads/*:refs/remotes/origin/*',
+      '[remote "fork"]',
+      '\turl = git@github.com:contributor/phantom.git',
+      '\tpushurl = https://github.com/contributor/phantom',
+      '[branch "main"]',
+      '\tremote = origin',
+      // A [url ...] insteadOf section is not a remote — its keys never count.
+      '[url "https://github.com/"]',
+      '\tinsteadOf = gh:',
+    ].join('\n');
+    expect(remoteUrlsFromConfig(text)).toEqual([
+      'https://github.com/ashlrai/phantom',
+      'git@github.com:contributor/phantom.git',
+      'https://github.com/contributor/phantom',
+    ]);
+  });
+
+  it('checkoutRemoteRepos resolves every remote to distinct owner/name, sorted and deduped', () => {
+    const dir = writeCheckout([
+      '[remote "origin"]',
+      '\turl = https://github.com/contributor/phantom',
+      '[remote "upstream"]',
+      '\turl = git@github.com:ashlrai/phantom.git',
+      // A case-variant spelling of the same repo dedupes into one entry.
+      '[remote "mirror"]',
+      '\turl = https://github.com/AshlrAI/Phantom',
+      '\tpushurl = https://github.com/ashlrai/phantom',
+      // A non-GitHub remote resolves to no owner/name and drops out.
+      '[remote "gitlab"]',
+      '\turl = https://gitlab.com/some/phantom',
+    ].join('\n'));
+    try {
+      expect(checkoutRemoteRepos(dir)).toEqual(['ashlrai/phantom', 'contributor/phantom']);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  it('checkoutRemoteRepos returns empty on no git, no remotes or only foreign remotes', () => {
+    // No .git at all — a tarball or copied tree has no remote evidence.
+    const plain = mkdtempSync(join(tmpdir(), 'supply-plain-'));
+    try { expect(checkoutRemoteRepos(plain)).toEqual([]); }
+    finally { rmSync(plain, { recursive: true, force: true }); }
+    // A .git whose config names no remote sections.
+    const bare = writeCheckout('[core]\n\tbare = false\n');
+    try { expect(checkoutRemoteRepos(bare)).toEqual([]); }
+    finally { rmSync(bare, { recursive: true, force: true }); }
+    // Only non-GitHub remotes resolve to no owner/name.
+    const foreign = writeCheckout('[remote "origin"]\n\turl = https://gitlab.com/x/phantom\n');
+    try { expect(checkoutRemoteRepos(foreign)).toEqual([]); }
+    finally { rmSync(foreign, { recursive: true, force: true }); }
   });
 });
