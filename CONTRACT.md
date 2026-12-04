@@ -934,7 +934,8 @@ decisions only) and `fallback_used` (job receipts). See [gates and inert status]
 `foldSpendCalls(text, asOfMs?)`,
 `foldRouteDecisionWorkClasses(text)`, `foldRouteDecisions(text)`,
 `foldMarketHandoffAdvisories(text)`,
-`foldEmptyTags(text, throughMs?)`, `foldMergeEvents(text)`, `foldRewardSignals(text)`,
+`foldEmptyTags(text, throughMs?)`, `foldMergeEvents(text)`,
+`foldMergeEventsCiFirstPass(text, {truncated?, throughMs?})`, `foldRewardSignals(text)`,
 `foldLaunchCosts(text)`,
 `readLedgerFile(path, limit?)`,
 `readLedgerTail(path, maxBytes?)` and
@@ -1128,6 +1129,13 @@ rerun or a new head got it green, which is not a first pass). A
 and no recorded failures, retries or recuts. A cut tail or a nonblank
 line that fails to decode as a JSON object prevents inferred success
 in `readRouterOutcomes`. Valid queue tallies and check failures still join.
+`foldMergeEventsCiFirstPass` exposes that same per-PR verdict rule as a
+standalone `owner/repo#n` → boolean map over the same parse and coverage
+rules — resolved verdicts only, unknown PRs absent rather than null, and
+the `truncated`/`throughMs` options mirroring the read's bounds — so
+producers outside the router outcome join (the pr-telemetry sync stamps
+`ciPassedFirstTry` on `pr.merged`/`pr.reverted` rows from it) apply
+identical semantics instead of re-deriving them.
 A merge verdict, including one filled from the reward journal, and
 individual check observations leave CI first-pass evidence unknown
 (`null`) when the all-required-checks-passed boundary is absent. The read degrades

@@ -71,7 +71,20 @@ dispatcher's recorded batch `area` (the source directory a task's prompt
 names most, or the job-id family fallback), which rides onto the rows as
 `areas` — latest recorded wins, and jobs the ledger never batched stay
 absent, so `significance()`'s area term sees real evidence instead of
-the default weight on every merge. A sibling `session-telemetry-sync` off-tick job on the same
+the default weight on every merge. The same sync also stamps
+`ciPassedFirstTry` from the merge-queue's own record: it folds the tail
+of `<runs>/metrics/merge-events.jsonl` through the same per-PR verdict
+rule the router outcome read applies to `outcome.ci_first_pass`
+(`foldMergeEventsCiFirstPass`), stamping the resolved boolean onto the
+`pr.merged`/`pr.reverted` rows it emits. A recorded check failure reads
+`false` even beside a later green boundary; a `checks_passed` boundary
+with complete coverage and no failures, retries or recuts reads `true`;
+absent, cut, unattributed or unproven evidence leaves the field absent —
+unknown stays unknown, and a missing or unreadable merge-events ledger
+withholds the flag on every row rather than blocking the lifecycle
+rows. `quality()`'s +0.1 first-try term and the telemetry-quality
+backlog's `ciNotFirstTry` cell consume the stamped field. A sibling
+`session-telemetry-sync` off-tick job on the same
 cadence folds the same tail into the run-lifecycle kinds: each recorded
 `launch` event becomes a `session.started` row and each `finish` event a
 `session.ended` row carrying the finish's own outcome verdict

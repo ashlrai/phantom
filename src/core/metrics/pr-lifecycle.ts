@@ -60,6 +60,22 @@
  *     journal records no paths — stay absent. Unknown stays unknown:
  *     significance()'s area term then sees real fleet evidence instead of
  *     scoring every merge at the default weight.
+ *   - CI FIRST-PASS IS THE MERGE QUEUE'S OWN RECORD. The jobs ledger
+ *     carries no CI verdict, but <runs>/metrics/merge-events.jsonl — the
+ *     fleet merge observer's journal the router-outcome read already
+ *     folds — records each watched PR's check observations, retries,
+ *     recuts and the once-per-PR checks_passed boundary. The sync folds
+ *     that tail through the same foldMergeEventsCiFirstPass verdict the
+ *     router read applies to outcome.ci_first_pass and stamps the
+ *     resolved boolean onto pr.merged/pr.reverted as
+ *     `ciPassedFirstTry` — the field scoring.ts's quality() (+0.1) and
+ *     telemetryQualityBacklogItems' ciNotFirstTry cell already consume.
+ *     A recorded check failure reads false even beside a later green
+ *     boundary; a checks_passed boundary with complete coverage and no
+ *     failures, retries or recuts reads true; absent, cut, unattributed
+ *     or unproven evidence leaves the field absent — unknown stays
+ *     unknown. An unreadable or missing merge-events ledger withholds
+ *     the flag on every row rather than guessing.
  *   - FIRST WRITE WINS. `(kind, sessionId, repo#number)` tuples already
  *     in the telemetry journal are never reconsidered, so a sliding tail
  *     cannot rewrite history; `recordEvent` mints fresh row ids, so the
@@ -79,7 +95,9 @@ import { join } from 'node:path';
 import { isNodePoolLedgerRow } from '../fleet/jobs-ledger-dialect.js';
 import { hasRevertEvidence } from '../fleet/slot-yield.js';
 import {
+  foldMergeEventsCiFirstPass,
   readLedgerTail,
+  ROUTER_MERGE_EVENTS_LEDGER_RELATIVE,
   ROUTER_OUTCOME_LEDGER_RELATIVE,
   type LedgerReadState, type LedgerTailRead,
 } from '../router/outcomes.js';
@@ -276,6 +294,7 @@ export interface PrLifecycleCandidate {
     files?: number;
     diffLines?: number;
     areas?: string[];
+    ciPassedFirstTry?: boolean;
   };
 }
 
@@ -292,9 +311,16 @@ const iso = (ms: number): string => new Date(ms).toISOString();
  * the same set reward-feed and skill-nudge consume). When supplied, a merge
  * whose key stands in the set emits its revert row; absent or unmatched
  * keys change nothing.
+ *
+ * `ciFirstPass` is the caller-folded per-PR CI first-pass verdict map
+ * (`owner/repo#n` → boolean, foldMergeEventsCiFirstPass's output over the
+ * merge-events ledger). Only resolved verdicts stamp
+ * `pr.ciPassedFirstTry`; PRs absent from the map keep the field unset —
+ * unknown stays unknown.
  */
 export function foldJobsLedgerPrLifecycle(
   text: string, nowMs: number, revertedPrKeys?: ReadonlySet<string> | null,
+  ciFirstPass?: ReadonlyMap<string, boolean> | null,
 ): { candidates: PrLifecycleCandidate[]; folded: number; ambiguous: number } {
   const jobs = new Map<string, PrJobAccum>();
   // Canonical PR key -> claiming job ids, collected for every row that
@@ -382,11 +408,13 @@ export function foldJobsLedgerPrLifecycle(
     if (!Number.isSafeInteger(number) || number < 1) { ambiguous++; continue; }
     const agent = acc.lanes.size === 1 ? [...acc.lanes][0]! : 'unknown';
     const model = acc.models.size === 1 ? [...acc.models][0]! : undefined;
+    const ciFirstTry = ciFirstPass?.get(key) ?? null;
     const base = {
       sessionId: id, agent,
       ...(model !== undefined ? { model } : {}),
       pr: {
         repo, number,
+        ...(ciFirstTry !== null ? { ciPassedFirstTry: ciFirstTry } : {}),
         ...(acc.diffFiles !== null ? { files: acc.diffFiles } : {}),
         ...(acc.diffLines !== null ? { diffLines: acc.diffLines } : {}),
         ...(acc.area !== null ? { areas: [acc.area] } : {}),
@@ -432,6 +460,13 @@ export interface PrLifecycleSyncOptions {
   runsDir?: string;
   /** Injected jobs-ledger tail text; skips the jobs.jsonl read when set. */
   jobsText?: string;
+  /**
+   * Injected merge-events ledger tail text; skips the merge-events.jsonl
+   * read when set. A missing, unreadable or oversized merge-events tail
+   * withholds `ciPassedFirstTry` on every row — the flag stays unknown
+   * rather than guessed, and pr lifecycle rows still emit.
+   */
+  mergeEventsText?: string;
   /**
    * Standing revert keys (`owner/repo#n`) the caller resolved from the
    * outcome ledger, cloud tasks and the revert-outcomes scan ledger — the
@@ -532,8 +567,21 @@ export async function syncPrLifecycleTelemetry(
       return { ...emptyResult('read', jobsPath, path), state: 'telemetry-unreadable', truncated: jobs.truncated };
     }
 
+    // The merge-events tail is additive evidence: only a 'read' state
+    // produces verdicts, and every other state — missing, unreadable,
+    // not-file — withholds ciPassedFirstTry rather than blocking the
+    // lifecycle rows the jobs ledger already proved.
+    const mergeEvents = await tailOrInjected(
+      opts.mergeEventsText, join(runsDir, ROUTER_MERGE_EVENTS_LEDGER_RELATIVE),
+    );
+    const ciFirstPass = mergeEvents.state === 'read'
+      ? foldMergeEventsCiFirstPass(mergeEvents.text, {
+        truncated: mergeEvents.truncated, throughMs: nowMs,
+      })
+      : null;
+
     const { candidates, folded, ambiguous } = foldJobsLedgerPrLifecycle(
-      jobs.text, nowMs, opts.revertedPrKeys,
+      jobs.text, nowMs, opts.revertedPrKeys, ciFirstPass,
     );
     const result: PrLifecycleSyncResult = {
       ...emptyResult('read', jobsPath, path),
@@ -559,6 +607,7 @@ export async function syncPrLifecycleTelemetry(
         ...(pr.files !== undefined ? { files: pr.files } : {}),
         ...(pr.diffLines !== undefined ? { diffLines: pr.diffLines } : {}),
         ...(pr.areas !== undefined ? { areas: pr.areas } : {}),
+        ...(pr.ciPassedFirstTry !== undefined ? { ciPassedFirstTry: pr.ciPassedFirstTry } : {}),
       };
       // The kind literal must narrow per branch for TelemetryInput's
       // discriminated union.

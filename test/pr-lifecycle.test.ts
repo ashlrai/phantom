@@ -181,6 +181,30 @@ describe('foldJobsLedgerPrLifecycle', () => {
     expect(candidates[0]!.ts).toBe(later);
   });
 
+  it('stamps ciPassedFirstTry from the caller-folded verdict map, resolved verdicts only', () => {
+    const text = [
+      claim('RQ-A'), merged('RQ-A'),
+      claim('RQ-B'), merged('RQ-B', 'https://github.com/ashlrai/phantom/pull/43'),
+      claim('RQ-C'), merged('RQ-C', 'https://github.com/ashlrai/phantom/pull/44'),
+    ].join('\n');
+    const verdicts = new Map<string, boolean>([
+      ['ashlrai/phantom#42', true],
+      ['ashlrai/phantom#43', false],
+    ]);
+    const { candidates } = foldJobsLedgerPrLifecycle(text, NOW_MS, null, verdicts);
+    expect(candidates).toHaveLength(3);
+    expect(candidates[0]!.pr.ciPassedFirstTry).toBe(true);
+    expect(candidates[1]!.pr.ciPassedFirstTry).toBe(false);
+    // PR 44 has no recorded verdict — the field stays absent, never guessed.
+    expect(candidates[2]!.pr).not.toHaveProperty('ciPassedFirstTry');
+  });
+
+  it('keeps ciPassedFirstTry absent when no verdict map is supplied', () => {
+    const text = [claim('RQ-A'), merged('RQ-A')].join('\n');
+    const { candidates } = foldJobsLedgerPrLifecycle(text, NOW_MS);
+    expect(candidates[0]!.pr).not.toHaveProperty('ciPassedFirstTry');
+  });
+
   it('skips future-dated verdicts and malformed lines', () => {
     const text = [
       'not json',
@@ -238,6 +262,48 @@ describe('syncPrLifecycleTelemetry', () => {
     expect(result.recorded).toBe(1);
     const rows = journalRows().filter((e) => e.kind === 'pr.merged');
     expect(rows[0]).toMatchObject({ pr: { repo: 'ashlrai/phantom', number: 42, areas: ['src/core/metrics'] } });
+  });
+
+  const mergeEvent = (pr: number, type: string, extra: Record<string, unknown> = {}) =>
+    JSON.stringify({ repo: 'ashlrai/phantom', pr, type, at: '2026-10-28T18:00:00.000Z', ...extra });
+
+  it('stamps ciPassedFirstTry on pr.merged rows from merge-events evidence', async () => {
+    const jobs = [
+      claim('RQ-A'), merged('RQ-A'),
+      claim('RQ-B'), merged('RQ-B', 'https://github.com/ashlrai/phantom/pull/43'),
+      claim('RQ-C'), merged('RQ-C', 'https://github.com/ashlrai/phantom/pull/44'),
+    ].join('\n');
+    const mergeEvents = [
+      // PR 42: clean checks_passed boundary, no failures -> true.
+      mergeEvent(42, 'check_observed', { conclusion: 'success', required: true }),
+      mergeEvent(42, 'checks_passed'),
+      // PR 43: a recorded failure beside a later green boundary -> false.
+      mergeEvent(43, 'check_observed', { conclusion: 'failure', required: true }),
+      mergeEvent(43, 'checks_passed'),
+      // PR 44: merge with pending-only observations -> no verdict.
+      mergeEvent(44, 'check_observed', { conclusion: 'pending' }),
+      mergeEvent(44, 'merged'),
+    ].join('\n');
+    const result = await syncPrLifecycleTelemetry({ jobsText: jobs, mergeEventsText: mergeEvents, now: NOW });
+    expect(result.recorded).toBe(3);
+    const rows = journalRows().filter((e) => e.kind === 'pr.merged');
+    expect(rows).toHaveLength(3);
+    expect(rows[0]).toMatchObject({ pr: { number: 42, ciPassedFirstTry: true } });
+    expect(rows[1]).toMatchObject({ pr: { number: 43, ciPassedFirstTry: false } });
+    expect(rows[2]).not.toHaveProperty('pr.ciPassedFirstTry');
+  });
+
+  it('withholds ciPassedFirstTry when the merge-events ledger is absent or unreadable', async () => {
+    const jobs = [claim('RQ-A'), merged('RQ-A')].join('\n');
+    // runsDir holds no merge-events.jsonl — the flag stays unknown while
+    // the lifecycle row still emits.
+    const runs = join(directory, 'runs-no-events');
+    mkdirSync(join(runs, 'metrics'), { recursive: true });
+    const result = await syncPrLifecycleTelemetry({ jobsText: jobs, runsDir: runs, now: NOW });
+    expect(result.recorded).toBe(1);
+    const rows = journalRows().filter((e) => e.kind === 'pr.merged');
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).not.toHaveProperty('pr.ciPassedFirstTry');
   });
 
   it('reports missing ledger state without writing', async () => {
