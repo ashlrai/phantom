@@ -81,8 +81,11 @@ read-only, writing nothing (`phm fleet supply --contributor` is the same
 command once Phantom is installed; the `npx tsx` spelling keeps `--json`
 output clean, since `npm run` prints its own banner ahead of it). `--json`
 prints the same list typed for an agent. The report names the repository it
-scanned — `repo`/`repoUrl` — and `guideUrl` fetches this contribution flow
-directly, while every item carries a fetchable `url` (the issue's page for
+scanned — `repo`/`repoUrl` — `guideUrl` fetches this contribution flow
+directly, and `readiness` names the `phm node contributor status --json`
+command that reports this machine's contributor-readiness verdicts (the same
+pointer the plan, the verb answers and `phm node join`'s reply carry), while
+every item carries a fetchable `url` (the issue's page for
 tracker items, the file's `blob/master` URL anchored to its line for
 checkout-local ones), so nothing repo-relative dead-ends on a machine with
 no clone. Issue items also carry `excerpt` — the issue body's opening,

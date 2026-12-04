@@ -7,6 +7,7 @@ import { cmdFleetSupplyWork } from '../src/core/fleet/supply-command.js';
 import { checkoutRemoteRepos, remoteUrlsFromConfig } from '../src/core/fleet/repo-identity.js';
 import { isSupplyIssue, phantomCheckoutRoot, planSupply, probeGhPresence, readIssueMergedRefs, readIssues, readOpenPrIssueRefs, readRoadmap, readTodos, supplyContributorItems, supplyIssueNumber } from '../src/core/fleet/supply.js';
 import { readyEnvelopeSpec } from '../src/core/fleet/unfed-market.js';
+import { CONTRIBUTOR_READINESS_COMMAND } from '../src/core/drive/nodes/contributor.js';
 import { FLEET_SUBCOMMAND_LOADERS } from '../src/cli/fleet-subcommand-registry.js';
 import { cmdFleet } from '../src/cli/fleet-entry.js';
 
@@ -1544,7 +1545,7 @@ describe('fleet supply work', () => {
       vi.spyOn(console, 'log').mockImplementation((s: string) => { out.push(s); });
       const code = await cmdFleetSupplyWork(args, deps);
       return { code, report: JSON.parse(out[0]!) as {
-        schema: string; repo: string; repoUrl: string; guide: string; guideUrl: string;
+        schema: string; repo: string; repoUrl: string; guide: string; guideUrl: string; readiness: string;
         checkoutElsewhere?: string; checkoutRemotes?: string[];
         requested: number; emitted: number; available: number; gap: number;
         sources: Record<string, { status: string; count: number | null; fix?: string; total?: number }>;
@@ -1571,6 +1572,12 @@ describe('fleet supply work', () => {
         expect(report.repoUrl).toBe('https://github.com/ashlrai/phantom');
         expect(report.guide).toBe('docs/CONTRIBUTE-WITH-AN-AGENT.md');
         expect(report.guideUrl).toBe('https://github.com/ashlrai/phantom/blob/master/docs/CONTRIBUTE-WITH-AN-AGENT.md');
+        // The report is the work-discovery surface, so it names the same
+        // readiness command the contributor plan, every verb answer and
+        // `phm node join`'s reply carry as `readiness` — sourced from the
+        // canonical constant, never a drifted copy.
+        expect(report.readiness).toBe(CONTRIBUTOR_READINESS_COMMAND);
+        expect(report.readiness).toBe('phm node contributor status --json');
         expect(report.requested).toBe(20);
         expect(report.emitted).toBe(4);
         // The page held every deduplicated item, so available matches emitted.
@@ -1613,6 +1620,24 @@ describe('fleet supply work', () => {
         expect(report.mergedRefs).toEqual([]);
         // Every timeline read succeeded, so no issue's landed-work verdict is unknown.
         expect(report.mergedRefsUnknown).toEqual([]);
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
+    it('names the contributor-readiness command in the JSON report and the text footer', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      try {
+        // The work-discovery surface is where a contributor lands first, so
+        // both output shapes point back at the readiness read the plan, the
+        // verb answers and `phm node join`'s reply all carry — a text reader
+        // gets the same pointer a --json consumer does.
+        const deps = contributorDeps(root);
+        const { code, report } = await runContributor(['--contributor', '--json'], deps);
+        expect(code).toBe(0);
+        expect(report.readiness).toBe(CONTRIBUTOR_READINESS_COMMAND);
+        const out: string[] = [];
+        vi.spyOn(console, 'log').mockImplementation((s: string) => { out.push(s); });
+        expect(await cmdFleetSupplyWork(['--contributor'], deps)).toBe(0);
+        expect(out.join('\n')).toContain(`contributor readiness: ${CONTRIBUTOR_READINESS_COMMAND}`);
       } finally { rmSync(root, { recursive: true, force: true }); }
     });
 

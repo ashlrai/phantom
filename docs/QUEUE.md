@@ -1877,8 +1877,13 @@ count only when positive, since zero reactions is the unremarkable
 default) —
 under
 schema `fleet.supply-contributor.v1`, whose `guide`
-field names `docs/CONTRIBUTE-WITH-AN-AGENT.md` and whose `guideUrl` field
-carries that doc's fetchable `blob/master` URL. The report also names the
+field names `docs/CONTRIBUTE-WITH-AN-AGENT.md`, whose `guideUrl` field
+carries that doc's fetchable `blob/master` URL, and whose `readiness` field
+names the `phm node contributor status --json` command that reports this
+machine's contributor-readiness verdicts — the same `readiness` pointer the
+contributor plan, every verb answer and `phm node join`'s reply carry, so a
+consumer that lands on this work-discovery report still gets the "is my
+machine ready" read. The report also names the
 tracker every repo-relative string resolves against: `repo` is
 `ashlrai/phantom` and `repoUrl` is `https://github.com/ashlrai/phantom`, the
 same repo/repoUrl pair the contributor plan carries for its doc paths, so a
