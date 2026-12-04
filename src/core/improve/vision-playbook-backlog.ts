@@ -26,8 +26,16 @@
  *
  *  - judge-starved: with foundry.acePlaybook enabled the manager
  *    renders an '=== ACCUMULATED JUDGE LESSONS ===' block into every
- *    judgeProposal system prompt, but the judge section can never
- *    hold an entry — the rendered channel has no producer.
+ *    judgeProposal system prompt. The producer now exists —
+ *    syncJudgePlaybookLessons (src/core/fleet/judge-playbook.ts)
+ *    distills material verdict→outcome patterns from the judge-trace
+ *    ledger into addDelta('judge', ...) on the daemon's
+ *    self-improvement off-tick cadence — so the cell fires only while
+ *    that evidence says lessons SHOULD exist: acePlaybook on, a
+ *    whole-file zero of active judge rows, AND at least one material
+ *    discordant pattern in the qualified outcome window. A well-
+ *    calibrated judge (no material pattern) correctly holds an empty
+ *    section and never emits.
  *  - unread-store: with the flag off, vetoPlaybook still appends
  *    strategy deltas on every Mason veto while every render and the
  *    only curate call sit behind the same flag — the store is
@@ -51,9 +59,11 @@
  *    regular-file discipline every sibling feed applies. Nothing is
  *    written and no network is touched; a missing journal folds as a
  *    provably empty store (readEntries returns [] for it exactly as
- *    for a zero-byte file, so only judge-starved — which needs no
- *    rows — can fire), while an existing path that refuses the read
- *    or another repository yields no items, a clean empty source.
+ *    for a zero-byte file, so judge-starved — which needs no playbook
+ *    rows, only flag + whole-file zero + material judge-outcome
+ *    evidence — can still prove its verdict on an empty store),
+ *    while an existing path that refuses the read or another
+ *    repository yields no items, a clean empty source.
  *  - Writer-contract validation. A row counts only when id, section,
  *    text, addedAt, hits and lastUsedAt satisfy the exact
  *    isValidEntry bar every real reader (readEntries → getEntries,
@@ -70,6 +80,11 @@
  *  - Truncated tails prove less. judge-starved and dead-majority
  *    need whole-file counts (a zero or a ratio cannot be proven from
  *    a tail slice), so they emit only on an untruncated read;
+ *    judge-starved additionally needs the producer's own evidence —
+ *    at least one material discordant verdict→outcome pattern in a
+ *    healthy, complete judge-trace read over the lesson window, the
+ *    same fold syncJudgePlaybookLessons applies, so a well-calibrated
+ *    judge's correctly-empty section never emits;
  *    unread-store needs only proof that valid rows exist, so it
  *    still fires on a truncated tail with counts stated as lower
  *    bounds; oversized keys off the exact stat size and always fires.
@@ -102,6 +117,11 @@ import { join } from 'node:path';
 import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { loadConfigReadOnly } from '../config.js';
+import {
+  foldJudgeLessonPatterns,
+  JUDGE_LESSON_WINDOW_MS,
+} from '../fleet/judge-playbook.js';
+import { readJudgeTracesDetailed, type JudgeTracesReadResult } from '../fleet/judge-trace.js';
 import { readPrivateFileTailCapped } from '../verse/preferences.js';
 
 /**
@@ -218,6 +238,8 @@ export interface VisionPlaybookCell {
   fileBytes: number | null;
   /** True when the bounded read could not see the whole file — counts are floors. */
   lowerBound: boolean;
+  /** Material discordant judge verdict→outcome patterns in the qualified window (0 = none provable). */
+  judgeLessonPatterns: number;
 }
 
 export interface VisionPlaybookFoldInput {
@@ -231,6 +253,13 @@ export interface VisionPlaybookFoldInput {
   fileBytes: number | null;
   /** The effective foundry.acePlaybook flag (=== true semantics, same as every consumer). */
   acePlaybook: boolean;
+  /**
+   * Material discordant verdict→outcome patterns in the judge-trace
+   * ledger's qualified window (the producer's own evidence bar). The
+   * judge-starved cell fires only when this is nonzero — an empty
+   * judge section is correct while no pattern qualifies.
+   */
+  judgeLessonPatterns?: number;
 }
 
 function tally(rows: readonly VisionPlaybookRow[]): Pick<VisionPlaybookCell, 'strategyActive' | 'strategyRetired' | 'judgeActive' | 'judgeRetired' | 'otherRows'> {
@@ -267,13 +296,25 @@ export function foldVisionPlaybookCells(input: VisionPlaybookFoldInput): VisionP
     ...counts,
     fileBytes: input.fileBytes,
     lowerBound: input.truncated,
+    judgeLessonPatterns: input.judgeLessonPatterns ?? 0,
   };
   const cells: VisionPlaybookCell[] = [];
 
-  // --- judge-starved: the rendered judge channel has no producer ---
+  // --- judge-starved: material judge lessons should exist but the
+  // rendered channel still holds none ---
   // Needs a whole-file read: a zero active-judge count cannot be proven
-  // from a tail slice that may have dropped older judge rows.
-  if (input.acePlaybook && !input.truncated && counts.judgeActive === 0) {
+  // from a tail slice that may have dropped older judge rows. And it
+  // needs the producer's own evidence: with syncJudgePlaybookLessons
+  // wired, an empty judge section is the correct state whenever no
+  // discordant verdict→outcome pattern is material — only a proven
+  // material pattern beside a proven zero means the sync is not
+  // running, not qualifying, or not writing.
+  if (
+    input.acePlaybook &&
+    !input.truncated &&
+    counts.judgeActive === 0 &&
+    (input.judgeLessonPatterns ?? 0) > 0
+  ) {
     cells.push({ ...base, key: 'judge-starved' });
   }
 
@@ -307,7 +348,7 @@ export function foldVisionPlaybookCells(input: VisionPlaybookFoldInput): VisionP
 const NO_CHANGE = 'If the flag state changed deliberately since the evidence was recorded (acePlaybook enabled or disabled on purpose), the playbook entries are genuine one-off lessons rather than the structural patterns the cells describe, the retired rows are deliberate audit retention the owner wants kept, the oversized file reflects a deliberate retention choice, or the cause is owner-only (editing ~/.ashlr/vision/playbook.jsonl itself, host permissions) — report no-change and name the evidence.';
 
 /** The evidence pointers every prompt shares; the journal path and call sites are named so the session can reproduce the fold. */
-const EVIDENCE = 'The evidence is ~/.ashlr/vision/playbook.jsonl (playbookPath in src/core/vision/playbook.ts — resolved under the user\'s home directly, not $ASHLR_HOME): addDelta is the only append API, curate the only compaction, renderPlaybook the only renderer, and readEntries parses the whole file on every call. Production writers: the strategist\'s acePlaybook block (src/core/vision/strategist.ts — strategy deltas and the only curate call, both gated on foundry.acePlaybook === true) and leader-apply\'s vetoPlaybook (src/core/vision/leader-apply.ts — strategy deltas on every Mason veto, ungated). Production readers: renderPlaybook(\'strategy\') into the strategist prompt (strategist.ts) and renderPlaybook(\'judge\') into the fleet manager\'s JUDGE_SYSTEM rubric (src/core/fleet/manager.ts), each only when the same flag is on. addDelta(\'judge\', ...) appears only in tests.';
+const EVIDENCE = 'The evidence is ~/.ashlr/vision/playbook.jsonl (playbookPath in src/core/vision/playbook.ts — resolved under the user\'s home directly, not $ASHLR_HOME): addDelta is the only append API, curate the only compaction, renderPlaybook the only renderer, and readEntries parses the whole file on every call. Production writers: the strategist\'s acePlaybook block (src/core/vision/strategist.ts — strategy deltas and the only curate call, both gated on foundry.acePlaybook === true), leader-apply\'s vetoPlaybook (src/core/vision/leader-apply.ts — strategy deltas on every Mason veto, ungated) and syncJudgePlaybookLessons (src/core/fleet/judge-playbook.ts — judge-section deltas distilled from qualified judge-trace verdict→outcome patterns, run by the daemon\'s judge-playbook-sync off-tick job under the same self-improvement cadence and the same acePlaybook gate). Production readers: renderPlaybook(\'strategy\') into the strategist prompt (strategist.ts) and renderPlaybook(\'judge\') into the fleet manager\'s JUDGE_SYSTEM rubric (src/core/fleet/manager.ts), each only when the same flag is on.';
 
 const sectionSummary = (cell: VisionPlaybookCell): string =>
   `${cell.validRows} valid row(s) — strategy ${cell.strategyActive} active / ${cell.strategyRetired} retired, judge ${cell.judgeActive} active / ${cell.judgeRetired} retired${cell.otherRows > 0 ? `, other sections ${cell.otherRows}` : ''}${cell.skippedRows > 0 ? `, ${cell.skippedRows} malformed line(s) skipped` : ''}`;
@@ -317,13 +358,13 @@ const boundText = (cell: VisionPlaybookCell): string =>
 
 function judgeStarvedPrompt(cell: VisionPlaybookCell): string {
   return [
-    `Phantom's ACE judge playbook channel is wired read-side but has no producer — foundry.acePlaybook is enabled, so the fleet manager renders an '=== ACCUMULATED JUDGE LESSONS ===' block into every judgeProposal system prompt, yet the playbook journal holds ${cell.judgeActive} active judge-section ${cell.judgeActive === 1 ? 'entry' : 'entries'} (${sectionSummary(cell)}).`,
+    `Phantom's ACE judge playbook channel is starved despite material evidence — foundry.acePlaybook is enabled, so the fleet manager renders an '=== ACCUMULATED JUDGE LESSONS ===' block into every judgeProposal system prompt, the playbook journal holds ${cell.judgeActive} active judge-section ${cell.judgeActive === 1 ? 'entry' : 'entries'} (${sectionSummary(cell)}), and the judge-trace ledger's qualified outcome window holds ${cell.judgeLessonPatterns} material discordant verdict→outcome ${cell.judgeLessonPatterns === 1 ? 'pattern' : 'patterns'} that should have become lessons.`,
     '',
-    `addDelta is the only way a lesson enters the store, and its only production callers write 'strategy' rows: the strategist's acePlaybook block delta-curates strategy lessons, and leader-apply's vetoPlaybook records Mason's Leader vetoes as strategy deltas. addDelta('judge', ...) appears only in tests — no judge-verdict distillation, no leader-feedback path and no scheduled job ever calls it, and curate is likewise only ever invoked for 'strategy'. The judge render path (manager.ts judgePlaybookCtx → JUDGE_SYSTEM) therefore always renders an empty block: judge proposals run without the accumulated-judgment context the flag exists to provide, and judge lessons can never accumulate no matter how many verdicts the fleet records.${cell.judgeRetired > 0 ? ` ${cell.judgeRetired} retired judge row(s) exist, so judge entries were written at some point and then curated away — or written by hand.` : ''}`,
+    `The producer exists: syncJudgePlaybookLessons (src/core/fleet/judge-playbook.ts) folds the same qualified judge-trace outcomes this fold counted into addDelta('judge', ...) — stable lesson texts whose hits accumulate on each confirming sync — and the daemon launches it as the 'judge-playbook-sync' off-tick job on the self-improvement cadence (src/core/daemon/loop.ts), gated on the same foundry.acePlaybook === true flag the render side reads. A material pattern beside a proven zero therefore means one of: the daemon is not running its off-tick maintenance (off, dry-run, metered budget spent, selfImprove off — the job rides the self-improvement gate before its own flag check), the trace read the sync performs is degraded where this fold's was not, the playbook writes are failing silently (addDelta never throws), or the sync's window/materiality bars drifted from this feed's. ${cell.judgeRetired > 0 ? `${cell.judgeRetired} retired judge row(s) exist, so judge entries were written at some point and then curated away.` : ''}`,
     '',
     EVIDENCE,
     '',
-    `Decide the honest fix in this repository's src/: wire a judge-lesson producer — for example distilling recurring judge-verdict patterns from the judge-trace store into addDelta('judge', ...) on a bounded cadence, mirroring how the strategy side learns — or remove the dead render path (the judge half of the acePlaybook flag: manager.ts's judgePlaybookCtx and the JUDGE_SYSTEM injection) if judge lessons were deliberately dropped. If a producer exists on a path this fold cannot see (another store feeding judge entries), report no-change and name the evidence. ` + NO_CHANGE,
+    `Decide the honest fix in this repository's src/: verify the daemon's off-tick path actually reaches judge-playbook-sync (the launch sits inside the selfImprove-gated block before the acePlaybook check — confirm that ordering is intended), check whether syncJudgePlaybookLessons' read bar (healthy + complete) is stricter than what the live ledger can satisfy, and confirm addDelta('judge', ...) writes land in the same playbook.jsonl renderPlaybook('judge') reads. If the sync ran and correctly wrote nothing because the patterns this fold counted are not material under the producer's own bars, report no-change and name the evidence. ` + NO_CHANGE,
   ].join('\n');
 }
 
@@ -368,7 +409,7 @@ function oversizedPrompt(cell: VisionPlaybookCell): string {
 
 function cellItem(cell: VisionPlaybookCell, repo: string): CloudBacklogItem {
   const titles: Record<VisionPlaybookCellKey, string> = {
-    'judge-starved': 'ACE judge playbook channel renders but has no producer',
+    'judge-starved': 'ACE judge playbook channel holds no lessons despite material judge-outcome patterns',
     'unread-store': 'ACE playbook store accumulates lessons nothing reads while acePlaybook is off',
     'dead-majority': 'ACE playbook journal is mostly retired audit rows',
     oversized: 'ACE playbook journal exceeds the bounded read with no size cap',
@@ -399,6 +440,15 @@ export interface VisionPlaybookItemsOptions {
   playbookPath?: string;
   /** Most items one call emits (default VISION_PLAYBOOK_MAX_ITEMS, hard-capped). */
   limit?: number;
+  /** Clock anchoring the judge-outcome evidence window (default: now, ms epoch). */
+  nowMs?: number;
+  /**
+   * Injected judge-trace read for the judge-starved evidence bar
+   * (tests); skips the real read when set. Same contract as
+   * readJudgeTracesDetailed — the caller still applies the
+   * healthy-and-complete bar before any pattern counts as evidence.
+   */
+  readTraces?: (filter: { sinceMs?: number; outcomeOnly?: boolean }) => JudgeTracesReadResult;
 }
 
 /**
@@ -446,12 +496,33 @@ export async function visionPlaybookBacklogItems(opts: VisionPlaybookItemsOption
       ? { rows: [] as VisionPlaybookRow[], skipped: 0 }
       : parsePlaybookLines(read.text, read.truncated);
 
+    // The judge-starved evidence bar: count the producer's own material
+    // patterns over the same qualified judge-trace window
+    // syncJudgePlaybookLessons folds. Only a healthy, complete read can
+    // prove patterns — a degraded read, a missing ledger or any read
+    // failure resolves to zero evidence, which can only suppress the
+    // cell, never invent it.
+    let judgeLessonPatterns = 0;
+    try {
+      const nowMs = opts.nowMs ?? Date.now();
+      const readTraces = opts.readTraces
+        ?? ((filter: { sinceMs?: number; outcomeOnly?: boolean }) => readJudgeTracesDetailed(filter));
+      const traceRead = readTraces({ sinceMs: nowMs - JUDGE_LESSON_WINDOW_MS, outcomeOnly: true });
+      if (traceRead.sourceState === 'healthy' && traceRead.complete === true) {
+        judgeLessonPatterns = foldJudgeLessonPatterns(traceRead.traces, nowMs)
+          .filter((pattern) => pattern.material).length;
+      }
+    } catch {
+      judgeLessonPatterns = 0;
+    }
+
     const cells = foldVisionPlaybookCells({
       rows: parsed.rows,
       skipped: parsed.skipped,
       truncated: read?.truncated ?? false,
       fileBytes: read?.bytes ?? null,
       acePlaybook: acePlaybookEnabled(),
+      judgeLessonPatterns,
     });
     const limit = Math.max(1, Math.min(opts.limit ?? VISION_PLAYBOOK_MAX_ITEMS, VISION_PLAYBOOK_ITEM_HARD_MAX));
     return cells.slice(0, limit).map((cell) => cellItem(cell, repo));
