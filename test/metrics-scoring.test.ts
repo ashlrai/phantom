@@ -58,6 +58,26 @@ describe('metrics scoring evidence', () => {
     expect(() => recommend([], 'bugfix', [])).toThrow(/at least one/);
   });
 
+  it('totals a retried session\'s wall across its ended events, like tokens and cost', () => {
+    // The fleet producer emits one session.ended per finish, so a job
+    // retried twice records two ended walls on the same sessionId. Wall
+    // accumulates like tokens and cost — the recorded total, not the
+    // longest single attempt — so value per hour is not inflated.
+    const retried: TelemetryEvent[] = [
+      { ...base, id: 'ended-fail', kind: 'session.ended', outcome: 'failure', wallMs: 1_800_000 },
+      { ...base, id: 'ended-ok', kind: 'session.ended', outcome: 'success', wallMs: 2_700_000 },
+      usage,
+      merged('merge', true),
+    ];
+    const r = rollup(retried);
+    expect(r.totals.sessions).toBe(1);
+    expect(r.totals.successes).toBe(1);
+    expect(r.totals.wallMs).toBe(4_500_000);
+    expect(r.totals.valuePerHour).toBeCloseTo(r.totals.value / 1.25, 2);
+    // Event order does not change the accumulated wall.
+    expect(rollup([...retried].reverse()).totals.wallMs).toBe(4_500_000);
+  });
+
   it('reports efficiency ratios as unmeasured when the group recorded no denominator evidence', () => {
     // A shipped PR with no usage or ended rows: value landed, but tokens and
     // wall time were never recorded — the ratios are unknown, not zero.
