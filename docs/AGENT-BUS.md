@@ -3599,6 +3599,16 @@ own projection without shelling out. Every coordination and feed root stays
 server-owned, `source` keeps `missing` verified-empty and `unavailable` an
 unreadable table (never an invented empty list), and the tool never acquires,
 renews, releases or completes a claim.
+`ashlr_agent_bus_claims` (the native `phm mcp` gateway, read-class) serves
+the identical `listBusClaims` read off the same `bus-claims-mcp.ts`
+implementation `fleet_bus_claims` re-exports, so the two surfaces can never
+disagree on an argument rule, a filter's meaning or a page's honest counts —
+the claim table's own read an MCP-connected agent on the native gateway
+needed beside `ashlr_agent_bus_claim`, which mutates the table but reports
+claims only inside its own op results. Every coordination and feed root
+stays server-owned, `source` keeps `missing` verified-empty and
+`unavailable` an unreadable table, and the tool never acquires, renews,
+releases or completes a claim.
 
 `ashlr_agent_bus_claim` (the native `phm mcp` gateway, append-class) is the
 write counterpart `fleet_bus_claims` is not: one `op` serves every claim verb

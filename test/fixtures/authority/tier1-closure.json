@@ -576,6 +576,7 @@
     "src/core/agents/bus-bot-seats-mcp.ts",
     "src/core/agents/bus-channels-mcp.ts",
     "src/core/agents/bus-claim-mcp.ts",
+    "src/core/agents/bus-claims-mcp.ts",
     "src/core/agents/bus-claims.ts",
     "src/core/agents/bus-cli-adapters.ts",
     "src/core/agents/bus-conversations-mcp.ts",
