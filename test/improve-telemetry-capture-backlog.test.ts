@@ -145,11 +145,12 @@ describe('telemetryCaptureBacklogItems', () => {
     expect(prompt).toContain('session-telemetry-sync');
     expect(prompt).toContain('pr-telemetry-sync');
     expect(prompt).toContain('outside-pr-telemetry-sync');
+    expect(prompt).toContain('tool-telemetry-sync');
     expect(prompt).toContain('session-lifecycle.ts');
     expect(prompt).toContain('pr-lifecycle.ts');
     expect(prompt).toContain('outside-pr-lifecycle.ts');
+    expect(prompt).toContain('tool-lifecycle.ts');
     // And the kinds still manual or producer-less.
-    expect(prompt).toContain('no auto-ingest producer');
     expect(prompt).toContain('gradeBatch caller');
     expect(prompt).toContain('publish receipts carry no open timestamp');
     // One guidance bullet per absent family — all five here.

@@ -193,9 +193,21 @@ pass and the journal records no retry evidence; 'pending' and 'none'
 record no pass and no failure; null is evidence never captured.
 First-write-wins dedup on
 `(kind, sessionId, repo#number)` and the same fail-closed
-unreadable-journal rule apply. `pr.opened`, `pr.rated` and
-the `tool.called` kind remain manual or producer-less until their own
-ingest lands.
+unreadable-journal rule apply. The `tool-telemetry-sync` off-tick job
+produces the `tool.called` kind from the Verse session event logs:
+`~/.ashlr/verse/sessions/<id>.events.jsonl` and their whole-turn
+`.events.archive.jsonl` archives carry the adapters' `tool-use`/
+`tool-result` pairs (turnId + toolUseId, `isError`, `at` stamps), and the
+sync tail-reads the hottest logs (bounded files, bounded bytes per file),
+emits one row per paired call — `ts` the attempt stamp, `ms` the measured
+result-minus-use duration when both stamps parse, `ok` the recorded
+verdict — with `agent`/`model` taken from the session record's engine and
+model (`agent: 'unknown'` when the record cannot be read). Calls without a
+paired result in the scanned window have unknown `ok` and emit nothing,
+and tool arguments and outputs never leave the log — only the name,
+verdict and duration are recorded. First-write-wins dedup on the emitted
+content keeps the fold idempotent. `pr.opened` and `pr.rated` remain
+manual or producer-less until their own ingest lands.
 
 Consumers fold the same journal into work: `tool.called` rows feed the
 `toolCalledBacklogItems` improvement-backlog fold
@@ -296,8 +308,9 @@ proposals withhold agent identities and measurements from public PR text.
   from the jobs ledger ship today via `pr-telemetry-sync`, session
   lifecycle plus the honest token split-or-total and per-attempt api-spend cost
   via `session-telemetry-sync`,
-  and outside-agent merges via `outside-pr-telemetry-sync`;
-  `pr.opened`, `tool.called`, CI first-pass detail and `gh` coverage
+  and outside-agent merges via `outside-pr-telemetry-sync`,
+  per-tool call verdicts via `tool-telemetry-sync`;
+  `pr.opened`, `pr.rated`, CI first-pass detail and `gh` coverage
   remain),
   LLM-judge rubric job, DuckDB projection, Verse dashboard, team sharing.
 * Phase 3: LP allocator wired into dispatch; per-process A/B experiments.

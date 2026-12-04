@@ -127,6 +127,18 @@ pr-telemetry-sync applies; a newest verdict of 'yes' adds a
 `(kind, session, repo#n)`, the same fail-closed unreadable-journal rule
 and the same bounded best-effort posture apply, and the job writes only
 under `~/.ashlr/metrics`. A
+`tool-telemetry-sync`
+off-tick job on the same cadence folds the Verse session event logs
+(`~/.ashlr/verse/sessions/<id>.events.jsonl` tails and their whole-turn
+`.events.archive.jsonl` archives,
+`src/core/metrics/tool-lifecycle.ts`) into `tool.called` telemetry rows —
+the per-tool verdict channel the tool-called backlog feed reads but
+nothing wrote. Only paired `tool-use`/`tool-result` calls emit, with the
+session record's engine as `agent` ('unknown' when the record cannot be
+read); arguments and outputs never leave the log. First-write-wins dedup
+on the emitted content, the same fail-closed unreadable-journal rule and
+the same bounded best-effort posture apply, and the job writes only under
+`~/.ashlr/metrics`. A
 `skill-nudge`
 off-tick job on the same cadence folds the same tail into candidate shadow
 skill cards (`src/core/fleet/skill-nudge.ts`), discounting merges the
@@ -252,6 +264,7 @@ and persists the outcome in a `finally`, whatever `tick()` did.
 | `pr-telemetry-sync` | 1 min         | `TICK_PHASE_PR_TELEMETRY_SYNC_MS`; resident off-tick telemetry PR-lifecycle feed |
 | `session-telemetry-sync` | 1 min    | `TICK_PHASE_SESSION_TELEMETRY_SYNC_MS`; resident off-tick telemetry session/usage feed |
 | `outside-pr-telemetry-sync` | 1 min | `TICK_PHASE_OUTSIDE_PR_TELEMETRY_SYNC_MS`; resident off-tick telemetry outside-PR merge feed |
+| `tool-telemetry-sync` | 1 min   | `TICK_PHASE_TOOL_TELEMETRY_SYNC_MS`; resident off-tick telemetry tool-call feed |
 | `skill-nudge`    | 1 min            | `TICK_PHASE_SKILL_NUDGE_MS`; resident off-tick shadow skill-card feed |
 | `empty-tag-sync` | 1 min            | `TICK_PHASE_EMPTY_TAG_SYNC_MS`; resident off-tick empty-tag/dupcheck evidence feed |
 | `visit-sync`     | 1 min            | `TICK_PHASE_VISIT_SYNC_MS`; resident off-tick queue-visit journal feed |
