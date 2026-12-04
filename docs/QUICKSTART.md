@@ -55,6 +55,12 @@ See the [first-session guide](VERSE.md#first-local-session) for the same checkli
 To lend a computer's compute to the fleet, see
 [Add a computer in 60 seconds](https://github.com/ashlrai/phantom/blob/master/docs/add-a-computer.md): each machine joins with its
 own sign-in and jobs carry secret names, never values.
+To contribute code to Phantom itself — a fork, one focused branch, a pull
+request through Merge Gate — the workbench tour above is not needed at all:
+[Contribute with an agent](https://github.com/ashlrai/phantom/blob/master/docs/CONTRIBUTE-WITH-AN-AGENT.md)
+walks the path from clone to auto-merge, `phm node contributor status --json`
+reports whether this machine is ready for it and `phm fleet supply --contributor`
+lists the open starter work to pick from.
 
 <a id="open-verse"></a>
 
