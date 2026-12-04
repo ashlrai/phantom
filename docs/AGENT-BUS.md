@@ -3747,6 +3747,58 @@ authenticated identity, and an unreadable store, registry or hold table
 stays `unavailable`/`retryable` with `held`/`job` evidence null or unknown,
 never an invented empty inbox or proven-free work.
 
+`ashlr_agent_bus_page` (the native `phm mcp` gateway, read) is the raw
+durable bus page every other native bus read derives from: the claim,
+digest, write, feed, inbox, show, wakes, group, presence, board,
+conversations and messages tools each answer a classified or projected
+slice, so an MCP-connected agent that needed the actual retained envelope
+a citation names — a `work.post` body's declared claimKeys, a
+`worker-handoff` prompt, a notice discriminator the classified
+projections drop — previously had to page `phm comms bus read` in a
+shell or reach for the isolated fleet server's `fleet_bus_inbox`. One
+call serves the same tolerant `scanBusInboxPage` read `phm comms bus
+read|watch`, `phm comms bus next`, the verse `/api/verse/agent-bus` page
+and `fleet_bus_inbox` serve — every retained envelope oldest-first with
+its opaque body, protocol-v1 fields, claim keys and thread labels
+intact. `after` is the durable integer cursor (receipts at or below it
+are already handled, default 0) and `limit` caps scanned live records
+BEFORE every filter (1–100, default 50) — an unmatched page still
+advances `nextCursor` so resuming never replays, and expired records
+advance it unseen. `to`/`from`/`excludeFrom`/`with` resolve routing
+labels through the server-owned identity registry under the same
+`busPageAddressMatchers` rule the CLI and HTTP reads share — a ref
+naming one registered identity matches every label it answers to, an
+unresolvable ref or unreadable registry keeps exact-label matching so
+unknown identity state never widens a page, and `with` keeps only the
+`to`↔peer exchange, requiring `to` the same pairwise refusal
+`phm comms bus read --with` applies. The remaining filters are the
+shared `BusPageFilters` set `filterBusInboxPage` applies identically for
+the CLI, the verse page and this tool: `id`/`inReplyTo` exact matches,
+`priority` one P0–P3 band, `kind` one protocol-v1 body kind, `topic` a
+protocol topic name or namespace prefix, `thread` the v2 note/context
+label, `job` one job id, `bodyKind` the body's own kind discriminator,
+`result` one `work.result` outcome, `channel` the `group:<channel>:*`
+address prefix, `groupTopic` the exact topic component of a well-formed
+group address, `since`/`before` the shared `[since, before)` receipt
+window and `contains` the bounded case-insensitive needle over each
+envelope's scrubbed one-line summary. `matched: true` additionally
+reports the true filtered total across every live retained receipt after
+`after` — the same count walk the addressed inbox reads run — without
+touching the page or its resume cursor, with `matchedSkipped` the
+damaged-row coverage that count's own page walk proved. Honesty rules
+hold end to end: `sourceState` reports `missing` for a verified-absent
+store or the page's own ok/invalid/unavailable/retryable/full/conflict
+status otherwise — never an invented successful empty page — and
+`retainedCount`/`liveCount`/`expiredCount`/`skipped` stay null when the
+strict inspection or tolerant scan cannot prove them; envelope ttl is
+the remaining lifetime measured from the original receipt, reading never
+renews it. Every filter validates before any store read — malformed
+values, unknown keys and caller roots, paths or cwds are refused — every
+store and registry root stays server-owned, the tool is read-class so
+KILL never gates it, and it never posts, claims, acks, renews TTL or
+writes. Envelope bodies are untrusted data and routing labels are data,
+never authenticated identity.
+
 `ashlr_agent_bus_wakes` (the native `phm mcp` gateway, read) is the
 wake-hint page the claim, digest, inbox, show and feed tools leave open:
 `ashlr_agent_bus_work`'s digest carries only a capped newest slice of the
