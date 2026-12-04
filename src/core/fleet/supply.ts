@@ -547,9 +547,13 @@ export interface SupplyContributorItem {
   /** Where the work lives, fetchable without a clone: the issue's page on
    *  the tracker the scan read for issue items, the file's blob URL on the
    *  repository's default branch — `#L<n>` anchored to the ref's line — for
-   *  checkout-local items whose ref parses as a repo path. Absent when the
-   *  source attached no fetchable location: a checkout-local ref that does
-   *  not end in `:<line>` stays a bare pointer. */
+   *  checkout-local items whose ref parses as a repo path AND whose scan
+   *  proved the checkout tracks the canonical repo (the command withholds
+   *  the link when the checkout's git remotes name only other repositories,
+   *  since the blob URL would point at upstream content the local read may
+   *  not match). Absent when the source attached no fetchable location: a
+   *  checkout-local ref that does not end in `:<line>` stays a bare pointer,
+   *  and a non-canonical checkout's local items keep only their `ref`. */
   url?: string;
   /** Issue items only: the issue body's opening, whitespace-flattened to one
    *  line and bounded to SUPPLY_EXCERPT_MAX characters with an ellipsis
@@ -732,6 +736,15 @@ function checkoutItemUrl(ref: string): string | undefined {
  * marks may be stale or the report is being re-triaged, so the contributor
  * checks the issue first rather than reading it as untouched supply.
  *
+ * `options.checkoutItemUrls === false` withholds the canonical blob URL
+ * from checkout-local items only — issue items keep their tracker link
+ * either way, since that URL names the issue page the scan actually read.
+ * The command sets it when the checkout's git remotes prove the local
+ * sources were read from a repository that does not track ashlrai/phantom:
+ * the blob URL resolves on the named repo's default branch, so a fork-only
+ * checkout's `ref` would pair local content with an upstream link that may
+ * not carry it — the item keeps its honest `ref` pointer instead.
+ *
  * Items carrying the maintainer's 'good first issue' mark list first — the
  * label names small, well-scoped starter work, which is exactly what a
  * first-time contributor should see at the top of the page. The other
@@ -742,10 +755,18 @@ function checkoutItemUrl(ref: string): string | undefined {
  * that scanned past position n still makes the emitted page instead of
  * reading as absent supply.
  */
-export function supplyContributorItems(candidates: SupplyCandidate[], n: number): SupplyContributorItem[] {
+export function supplyContributorItems(candidates: SupplyCandidate[], n: number,
+  options?: { checkoutItemUrls?: boolean }): SupplyContributorItem[] {
   const seenTitles = new Set<string>();
   const seenIssues = new Set<number>();
   const items: SupplyContributorItem[] = [];
+  // Checkout-local blob URLs resolve on the canonical repo's default branch;
+  // the command withholds them (checkoutItemUrls:false) when the checkout's
+  // remotes prove the local read came from a repository that does not track
+  // it, so a fork-only checkout never pairs local content with an upstream
+  // link that may not carry it. Issue links are unaffected — they name the
+  // tracker page the scan read, not the checkout.
+  const checkoutUrls = options?.checkoutItemUrls !== false;
   for (const candidate of candidates) {
     const title = clean(candidate.title);
     if (!title) continue;
@@ -764,9 +785,10 @@ export function supplyContributorItems(candidates: SupplyCandidate[], n: number)
     const guidance = candidate.guidance ? clean(candidate.guidance) : '';
     // Every emitted item names a fetchable location on the report's named
     // repo: issue items link the tracker's issue page, checkout-local items
-    // link the file's blob URL when the ref carries a line — a --json
-    // consumer with no clone never holds a bare repo-relative pointer.
-    const url = issue ? `${SUPPLY_REPO_URL}/issues/${issue[1]}` : checkoutItemUrl(ref);
+    // link the file's blob URL when the ref carries a line and the scan
+    // vouched the checkout tracks that repo — a --json consumer with no
+    // clone never holds a bare repo-relative pointer it cannot resolve.
+    const url = issue ? `${SUPPLY_REPO_URL}/issues/${issue[1]}` : checkoutUrls ? checkoutItemUrl(ref) : undefined;
     // Label names pass through cleaned like title and ref — a control
     // character or blank entry never reaches the printed item — and sorted
     // so the emitted list reads the same however the candidate was built.

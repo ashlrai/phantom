@@ -1,6 +1,7 @@
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { defaultRunsDir } from './landed-closes-read.js';
+import { checkoutRemoteRepos as readCheckoutRemoteRepos } from './repo-identity.js';
 import { readSource } from './runs-parked-queue.js';
 import { ISSUES_REPO, SUPPLY_REPO_URL, isGoodFirstIssueItem, phantomCheckoutRoot, planSupply, probeCheckoutElsewhere, probeGhPresence, readIssueMergedRefs, readIssues, readOpenPrIssueRefs, readRoadmap, readTodos, supplyContributorItems, supplyIssueNumber, type IssueMergedRefs, type SupplyCandidate, type SupplyGhPresence, type SupplyIssueScanDeps, type SupplySource } from './supply.js';
 
@@ -118,6 +119,8 @@ export interface SupplyWorkDeps {
   checkoutRoot?: (startDir: string) => Promise<string | null>;
   /** The conventional-location phantom-checkout probe, run only when checkoutRoot resolves none: the same bounded candidate read `phm node contributor status` applies for its foundElsewhere hint. Its find never changes a source verdict — the unknown-source fix only names the path — so a missing or failed probe degrades to the generic fix, never a guessed location. Default: probeCheckoutElsewhere over the real home and cwd. */
   checkoutElsewhere?: (home: string, cwd: string) => Promise<string | null>;
+  /** The GitHub `owner/name`s the resolved checkout's git remotes point at — every remote's fetch and push url, deduped. --contributor reads it to decide whether checkout-local items may carry the canonical blob URL: a checkout whose remotes name only other repositories (a fork-only clone) would pair local file:line content with an upstream link that may not carry it, so those items keep only their `ref` and the report names the remotes under `checkoutRemotes`. An empty list — no .git, unreadable config, or no GitHub remote — is "no canonical evidence either way", not proof of divergence, so the links stay. Default: checkoutRemoteRepos (a bounded .git/config read, never a git subprocess). */
+  checkoutRemoteRepos?: (root: string) => string[] | Promise<string[]>;
 }
 
 /** The three supply scans every mode shares: open starter issues plus the
@@ -236,7 +239,27 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
     // page that fills --n reads identically whether the scan found exactly that
     // many items or many more, and a contributor cannot tell --n 100 would show
     // work this page hid.
-    const ranked = supplyContributorItems(candidates, candidates.length);
+    //
+    // Checkout-local items link the file's blob URL on the named repo — but
+    // that link resolves on ashlrai/phantom@master, so it is only honest when
+    // the checkout the local sources read from actually tracks that repo. A
+    // fork-only clone passes phantomCheckoutRoot's package.json test while its
+    // ROADMAP/TODO content may diverge from upstream, so its remotes naming
+    // only other repositories withhold the link: the item keeps its `ref`
+    // pointer and the report names the remotes under `checkoutRemotes`. An
+    // empty remote read — no .git, unreadable config, or no GitHub remote —
+    // is no canonical evidence either way, not proof of divergence, so the
+    // links stay exactly as before. The read is a bounded .git/config parse,
+    // never a git subprocess, and a failure degrades to the same empty list.
+    const checkoutRemotes = checkout === null ? undefined
+      : await Promise.resolve((deps.checkoutRemoteRepos ?? readCheckoutRemoteRepos)(checkout)).catch(() => [] as string[]);
+    // Withheld only on positive divergence evidence: the checkout's remotes
+    // resolved to GitHub repos and none is the canonical one. An empty read
+    // (no .git, unreadable config, no GitHub remote) is no evidence either
+    // way, so it keeps the links.
+    const checkoutUrlsWithheld = checkoutRemotes !== undefined && checkoutRemotes.length > 0 &&
+      !checkoutRemotes.some(repo => repo.toLowerCase() === ISSUES_REPO);
+    const ranked = supplyContributorItems(candidates, candidates.length, { checkoutItemUrls: !checkoutUrlsWithheld });
     const items = ranked.slice(0, limit);
     // Only the emitted page can be marked: an in-flight issue beyond --n is
     // not listed, so its refs would be noise. Issue numbers join through the
@@ -308,9 +331,16 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
     // unknown-source fix points at — the same foundElsewhere hint
     // `phm node contributor status` reports, so a --json consumer need not
     // parse fix prose to learn where to `cd`.
+    // `checkoutRemotes` names the GitHub repos the checkout's git remotes
+    // resolve to, present whenever the local sources ran (checkout !== null)
+    // — the evidence behind the blob-URL decision: a list naming only other
+    // repositories is why checkout-local items carry no `url`, while a list
+    // containing ashlrai/phantom or empty (no GitHub remote proven) is why
+    // they do. Absent only when no checkout-local source ran.
     const report = { schema: 'fleet.supply-contributor.v1', repo: ISSUES_REPO, repoUrl: SUPPLY_REPO_URL,
       guide: CONTRIBUTOR_GUIDE, guideUrl: `${SUPPLY_REPO_URL}/blob/master/${CONTRIBUTOR_GUIDE}`,
       ...(checkoutElsewhere === null ? {} : { checkoutElsewhere }),
+      ...(checkoutRemotes === undefined ? {} : { checkoutRemotes }),
       requested: limit, emitted: items.length, available: ranked.length, gap: limit - items.length, sources, items, inFlight, mergedRefs, mergedRefsUnknown: mergedUnknownSorted };
     if (json) { console.log(JSON.stringify(report)); return 0; }
     const flightByIssue = new Map(inFlight.map(entry => [entry.issue, entry.prs]));
@@ -405,6 +435,13 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
     // scan order. supplyContributorItems already put those items first.
     if (items.some(isGoodFirstIssueItem)) {
       console.log('Items labelled "good first issue" list first — the maintainer\'s mark for small, well-scoped starter work.');
+    }
+    // When the checkout's remotes prove it does not track the canonical repo,
+    // checkout-local items printed no blob URL — name why once, with the
+    // remotes the report's checkoutRemotes field carries, so a bare missing
+    // link never reads as a scan gap. Issue items are unaffected.
+    if (checkoutUrlsWithheld) {
+      console.log(`Checkout-local items carry no blob URL — this checkout's remotes track ${checkoutRemotes!.join(', ')}, not ${ISSUES_REPO}; their refs are file:line pointers into that checkout.`);
     }
     // `found` is the emitted page; `available` is the whole deduplicated
     // supply, so a full page reads "20 of 137 available" rather than looking

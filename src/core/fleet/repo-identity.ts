@@ -52,6 +52,29 @@ export function originUrlFromConfig(text: string): string | null {
   return null;
 }
 
+/** Every `url` and `pushurl` value under any `[remote "..."]` section of a
+ *  git config file's text — the fetch and push targets of every configured
+ *  remote, in file order. Section headers gate the match so a `url` under
+ *  `[branch]`, `[credential]` or `[url ...]` insteadOf never counts as a
+ *  remote. A remote's fetch `url` is the source its content came from; its
+ *  `pushurl` (when set) is where pushes go — both name repositories the
+ *  checkout works with, so both feed the remote-repo read. */
+export function remoteUrlsFromConfig(text: string): string[] {
+  const urls: string[] = [];
+  let inRemote = false;
+  for (const raw of text.split('\n')) {
+    const line = raw.trim();
+    if (line.startsWith('[')) {
+      inRemote = /^\[remote\s+"[^"]+"\]$/.test(line);
+      continue;
+    }
+    if (!inRemote) continue;
+    const kv = /^(?:url|pushurl)\s*=\s*(.+)$/.exec(line);
+    if (kv) urls.push(kv[1]!.trim());
+  }
+  return urls;
+}
+
 function readSmall(path: string): string | null {
   try {
     const stat = statSync(path);
@@ -117,6 +140,40 @@ export function repoIdentityOfPath(repoPath: string): string | null {
     return value;
   } catch {
     return null;
+  }
+}
+
+/**
+ * The distinct GitHub `owner/name`s a checkout's git remotes resolve to —
+ * every configured remote's fetch `url` and `pushurl` run through the same
+ * githubRepositoryFromRemote parse repoIdentityOfPath applies to origin,
+ * deduped case-insensitively and sorted. Unlike repoIdentityOfPath this is
+ * not enrolled-path-scoped and reads every remote, not only origin: a
+ * contributor checkout commonly pairs a fork `origin` with an `upstream`
+ * tracking ashlrai/phantom, and either remote naming the canonical repo is
+ * evidence the checkout's content can be upstream's.
+ *
+ * Best-effort like the rest of this module and never throws: a checkout
+ * with no `.git`, an unreadable or oversized config, no remote sections or
+ * only non-GitHub remotes yields `[]` — "no GitHub remote could be proven",
+ * not "no remotes exist" and never a guessed identity. A worktree's `.git`
+ * file is followed through `gitdir`/`commondir` by gitConfigPathOf, so a
+ * linked worktree reports the remotes of the repository it belongs to.
+ */
+export function checkoutRemoteRepos(repoPath: string): string[] {
+  try {
+    const configPath = gitConfigPathOf(repoPath);
+    if (!configPath) return [];
+    const text = readSmall(configPath);
+    if (text === null) return [];
+    const repos = new Map<string, string>();
+    for (const url of remoteUrlsFromConfig(text)) {
+      const nwo = nameWithOwnerFromRemote(url);
+      if (nwo !== null && !repos.has(nwo.toLowerCase())) repos.set(nwo.toLowerCase(), nwo);
+    }
+    return [...repos.values()].sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()));
+  } catch {
+    return [];
   }
 }
 

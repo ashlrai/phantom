@@ -1795,8 +1795,17 @@ lists the deduplicated candidates as items — `kind` (`issue`, `roadmap` or
 `todo`), `ref` (the issue number, `ROADMAP.md` line or `file:line`), `title`,
 the producing scan's `guidance` when it attached one, a fetchable `url`
 (the issue's page for issue items, the file's `blob/master` URL `#L<n>`
-anchored to the ref's line for checkout-local `file:line` refs — absent only
-when a checkout-local ref does not parse as a repo path), and, for issues
+anchored to the ref's line for checkout-local `file:line` refs — absent when
+a checkout-local ref does not parse as a repo path, and also absent when the
+checkout's git remotes prove it does not track `ashlrai/phantom`: a
+fork-only clone passes the checkout test while its ROADMAP/TODO content may
+diverge from upstream, so pairing its local `file:line` ref with an
+upstream blob URL could point at content the read never saw — those items
+keep only their `ref`, and the report's `checkoutRemotes` field names the
+GitHub `owner/name`s the checkout's remotes resolved to, the evidence behind
+the decision; an empty `checkoutRemotes` — no `.git`, an unreadable config,
+or no GitHub remote — is no canonical evidence either way, not proof of
+divergence, so the links stay), and, for issues
 only, `excerpt` — the issue body's opening, whitespace-flattened to one
 line and bounded to 280 characters with an ellipsis marking the cut, so
 the contributor or their agent can judge the work before opening the
