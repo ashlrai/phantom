@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
-  foldJobsLedgerPrLifecycle, syncPrLifecycleTelemetry,
+  foldAuthorityLedgerMergeRisk, foldJobsLedgerPrLifecycle, syncPrLifecycleTelemetry,
 } from '../src/core/metrics/pr-lifecycle.js';
 import { metricsFile, readTelemetry } from '../src/core/metrics/telemetry.js';
 
@@ -30,6 +30,21 @@ const diffLinesStats = (job: string, diffLines: unknown) =>
   line({ event: 'finish', job, lane: 'devin', diff_files: 7, diff_lines: diffLines, wall_s: 60, exit_code: 0, ts: '2026-10-28T12:00:00-0400' });
 const batchClaim = (job: string, area: unknown, ts = '2026-10-28T09:30:00-0400') =>
   line({ event: 'batch_claim', job, batch: 'RQ-BATCH-1', repo: 'ashlrai/phantom', lane: 'devin', tier: 'mid', area, ts });
+const landed = (pr: number, risk: unknown, opts: { repo?: string; kind?: string; entryKind?: string; at?: string } = {}) =>
+  line({
+    v: 1, seq: 1, at: opts.at ?? '2026-10-28T18:30:00.000Z', actor: 'daemon', grantId: 'g1',
+    repo: opts.repo ?? 'ashlrai/phantom', prevHash: 'p', hash: 'h',
+    kind: opts.entryKind ?? 'merge:landed',
+    data: {
+      v: 1, id: `${opts.repo ?? 'ashlrai/phantom'}#${pr}@deadbeef`, kind: opts.kind ?? 'merge',
+      repo: opts.repo ?? 'ashlrai/phantom', baseBranch: 'master', prNumber: pr,
+      headSha: 'h', mergeSha: 'm', proposalId: 'p1', revertsLandingId: null,
+      grantId: 'g1', rolloutStageId: 's1', gatesDigest: 'd', ledgerHead: 'l',
+      enforcement: 'server', risk, files: 3, linesAdded: 10, linesDeleted: 2,
+      producer: null, judgeId: null, proposedAt: null,
+      landedAt: opts.at ?? '2026-10-28T18:30:00.000Z', watchUntil: '2026-10-28T20:30:00.000Z',
+    },
+  });
 
 let directory: string;
 let home: string;
@@ -250,6 +265,27 @@ describe('foldJobsLedgerPrLifecycle', () => {
     expect(candidates[0]!.pr).not.toHaveProperty('ciPassedFirstTry');
   });
 
+  it('stamps risk from the caller-folded landing map onto merged and reverted rows', () => {
+    const text = [claim('RQ-A'), merged('RQ-A'), reverted('RQ-A')].join('\n');
+    const risks = new Map<string, 'low' | 'medium'>([['ashlrai/phantom#42', 'medium']]);
+    const { candidates } = foldJobsLedgerPrLifecycle(text, NOW_MS, null, null, risks);
+    expect(candidates).toHaveLength(2);
+    expect(candidates[0]!.pr.risk).toBe('medium');
+    expect(candidates[1]!.pr.risk).toBe('medium');
+  });
+
+  it('keeps risk absent for PRs the landing map does not record', () => {
+    const text = [
+      claim('RQ-A'), merged('RQ-A'),
+      claim('RQ-B'), merged('RQ-B', 'https://github.com/ashlrai/phantom/pull/43'),
+    ].join('\n');
+    const risks = new Map<string, 'low' | 'medium'>([['ashlrai/phantom#42', 'low']]);
+    const { candidates } = foldJobsLedgerPrLifecycle(text, NOW_MS, null, null, risks);
+    expect(candidates).toHaveLength(2);
+    expect(candidates[0]!.pr.risk).toBe('low');
+    expect(candidates[1]!.pr).not.toHaveProperty('risk');
+  });
+
   it('skips future-dated verdicts and malformed lines', () => {
     const text = [
       'not json',
@@ -263,6 +299,37 @@ describe('foldJobsLedgerPrLifecycle', () => {
     expect(folded).toBe(1);
     expect(ambiguous).toBe(1);
     expect(candidates).toEqual([]);
+  });
+});
+
+describe('foldAuthorityLedgerMergeRisk', () => {
+  it('folds merge:landed records into per-PR risk, newest row wins', () => {
+    const text = [
+      landed(42, 'medium'),
+      landed(43, 'low', { repo: 'AshlrAI/Phantom' }),
+      landed(42, 'low', { at: '2026-10-28T19:00:00.000Z' }),
+    ].join('\n');
+    const risks = foldAuthorityLedgerMergeRisk(text, NOW_MS);
+    expect(risks.get('ashlrai/phantom#42')).toBe('low');
+    expect(risks.get('ashlrai/phantom#43')).toBe('low');
+    expect(risks.size).toBe(2);
+  });
+
+  it('keeps only positive merge landings — reverts, other kinds and off-contract rows contribute nothing', () => {
+    const text = [
+      'not json',
+      landed(42, 'medium', { entryKind: 'revert:landed' }),
+      landed(43, 'medium', { kind: 'revert' }),
+      landed(44, 'medium', { entryKind: 'gate:would-merge' }),
+      landed(45, 'high'),
+      landed(46, 'medium', { repo: 'not a repo' }),
+      landed(47, 'medium', { at: '2026-10-29T00:00:00.000Z' }),
+      line({ kind: 'merge:landed', at: '2026-10-28T18:30:00.000Z', data: { kind: 'merge', repo: 'ashlrai/phantom', prNumber: 'x', risk: 'medium' } }),
+      landed(48, 'medium'),
+    ].join('\n');
+    const risks = foldAuthorityLedgerMergeRisk(text, NOW_MS);
+    expect([...risks.keys()]).toEqual(['ashlrai/phantom#48']);
+    expect(risks.get('ashlrai/phantom#48')).toBe('medium');
   });
 });
 
@@ -382,5 +449,29 @@ describe('syncPrLifecycleTelemetry', () => {
     const result = await syncPrLifecycleTelemetry({ jobsText: text, now: NOW });
     expect(result.state).toBe('telemetry-unreadable');
     expect(result.recorded).toBe(0);
+  });
+
+  it('stamps the recorded merge-gate risk onto pr.merged rows from the authority ledger', async () => {
+    const jobs = [
+      claim('RQ-A'), merged('RQ-A'),
+      claim('RQ-B'), merged('RQ-B', 'https://github.com/ashlrai/phantom/pull/43'),
+    ].join('\n');
+    const authority = [landed(42, 'medium'), landed(43, 'low')].join('\n');
+    const result = await syncPrLifecycleTelemetry({ jobsText: jobs, authorityLedgerText: authority, now: NOW });
+    expect(result.recorded).toBe(2);
+    const rows = journalRows().filter((e) => e.kind === 'pr.merged');
+    expect(rows[0]).toMatchObject({ pr: { number: 42, risk: 'medium' } });
+    expect(rows[1]).toMatchObject({ pr: { number: 43, risk: 'low' } });
+  });
+
+  it('withholds risk when the authority ledger is absent while lifecycle rows still emit', async () => {
+    const jobs = [claim('RQ-A'), merged('RQ-A')].join('\n');
+    // No authorityLedgerText and no ~/.ashlr/authority/ledger.jsonl under
+    // the relocated home — the field stays unknown, never guessed.
+    const result = await syncPrLifecycleTelemetry({ jobsText: jobs, now: NOW });
+    expect(result.recorded).toBe(1);
+    const rows = journalRows().filter((e) => e.kind === 'pr.merged');
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).not.toHaveProperty('pr.risk');
   });
 });

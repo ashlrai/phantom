@@ -90,6 +90,24 @@
  *     or unproven evidence leaves the field absent — unknown stays
  *     unknown. An unreadable or missing merge-events ledger withholds
  *     the flag on every row rather than guessing.
+ *   - RISK IS THE MERGE GATE'S OWN VERDICT. The authority ledger's
+ *     `merge:landed` entries carry the LandingRecord the standing
+ *     merge pass wrote at landing time — including `risk`, the
+ *     low/medium class the merge gates computed from the landed
+ *     diff's path classes (`high` is path-class only and is never
+ *     mergeable, so a landed record can only ever record low or
+ *     medium). The sync folds the ledger tail into a per-PR risk map
+ *     and stamps it onto pr.merged/pr.reverted as `risk`, feeding
+ *     significance()'s boldness term (+1 medium vs the 0.3 default)
+ *     instead of scoring every merge at the default. Entries count
+ *     only as positive merge landings: `revert:landed` rows and
+ *     merge:landed rows whose payload says `kind: 'revert'` name the
+ *     revert PR, not the shipped change, and malformed, future-dated
+ *     or off-contract rows contribute nothing. PRs with no recorded
+ *     landing — human merges, closes, and landings outside the
+ *     retained tail — keep the field absent: unknown stays unknown,
+ *     and a missing or unreadable authority ledger withholds the
+ *     field on every row rather than blocking the lifecycle rows.
  *   - FIRST WRITE WINS. `(kind, sessionId, repo#number)` tuples already
  *     in the telemetry journal are never reconsidered, so a sliding tail
  *     cannot rewrite history; `recordEvent` mints fresh row ids, so the
@@ -106,6 +124,8 @@
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
+import { ledgerPath } from '../authority/ledger.js';
+import type { MergeRisk } from '../fleet/fleet-types.js';
 import { isNodePoolLedgerRow } from '../fleet/jobs-ledger-dialect.js';
 import { hasRevertEvidence } from '../fleet/slot-yield.js';
 import {
@@ -326,7 +346,49 @@ export interface PrLifecycleCandidate {
     areas?: string[];
     userFacing?: boolean;
     ciPassedFirstTry?: boolean;
+    risk?: MergeRisk;
   };
+}
+
+/**
+ * The merge-gate risk class each landed PR recorded — folded from the
+ * authority ledger's `merge:landed` tail into `owner/repo#n` (lowercase)
+ * → MergeRisk. Only positive merge landings count: the entry kind must
+ * be `merge:landed` and the LandingRecord payload must say
+ * `kind: 'merge'` — `revert:landed` rows and merge:landed rows carrying
+ * a revert payload name the revert PR, never the shipped change.
+ * `risk` must be one of the recorded MergeRisk values ('low' | 'medium';
+ * 'high' is path-class only and is never mergeable, so no landed record
+ * can carry it), `repo` must match the bounded repo-label shape and
+ * `prNumber` must be a positive safe integer; the entry's own `at` must
+ * parse and not postdate `throughMs`. A later row for the same PR wins —
+ * append order is landing order. Malformed lines and off-contract rows
+ * are skipped, never partially trusted; the fold never throws.
+ */
+export function foldAuthorityLedgerMergeRisk(
+  text: string, throughMs: number,
+): Map<string, MergeRisk> {
+  const risks = new Map<string, MergeRisk>();
+  for (const line of text.split('\n')) {
+    if (!line.trim()) continue;
+    let entry: unknown;
+    try {
+      entry = JSON.parse(line);
+    } catch { continue; }
+    if (!isPlainRecord(entry) || entry['kind'] !== 'merge:landed') continue;
+    const at = parseLedgerTs(entry['at']);
+    if (at === null || at > throughMs) continue;
+    const data = entry['data'];
+    if (!isPlainRecord(data) || data['kind'] !== 'merge') continue;
+    const risk = data['risk'];
+    if (risk !== 'low' && risk !== 'medium') continue;
+    const repo = data['repo'];
+    if (typeof repo !== 'string' || !REWARD_REPO_PATTERN.test(repo)) continue;
+    const prNumber = data['prNumber'];
+    if (typeof prNumber !== 'number' || !Number.isSafeInteger(prNumber) || prNumber < 1) continue;
+    risks.set(`${repo.toLowerCase()}#${prNumber}`, risk);
+  }
+  return risks;
 }
 
 const iso = (ms: number): string => new Date(ms).toISOString();
@@ -348,10 +410,18 @@ const iso = (ms: number): string => new Date(ms).toISOString();
  * merge-events ledger). Only resolved verdicts stamp
  * `pr.ciPassedFirstTry`; PRs absent from the map keep the field unset —
  * unknown stays unknown.
+ *
+ * `mergeRisk` is the caller-folded per-PR merge-gate risk map
+ * (`owner/repo#n` → MergeRisk, foldAuthorityLedgerMergeRisk's output over
+ * the authority ledger). Only recorded landings stamp `pr.risk`; PRs
+ * absent from the map keep the field unset — a merge the ledger never
+ * recorded (human merges, landings outside the retained tail) stays
+ * unknown rather than scored at a guessed class.
  */
 export function foldJobsLedgerPrLifecycle(
   text: string, nowMs: number, revertedPrKeys?: ReadonlySet<string> | null,
   ciFirstPass?: ReadonlyMap<string, boolean> | null,
+  mergeRisk?: ReadonlyMap<string, MergeRisk> | null,
 ): { candidates: PrLifecycleCandidate[]; folded: number; ambiguous: number } {
   const jobs = new Map<string, PrJobAccum>();
   // Canonical PR key -> claiming job ids, collected for every row that
@@ -440,12 +510,14 @@ export function foldJobsLedgerPrLifecycle(
     const agent = acc.lanes.size === 1 ? [...acc.lanes][0]! : 'unknown';
     const model = acc.models.size === 1 ? [...acc.models][0]! : undefined;
     const ciFirstTry = ciFirstPass?.get(key) ?? null;
+    const risk = mergeRisk?.get(key) ?? null;
     const base = {
       sessionId: id, agent,
       ...(model !== undefined ? { model } : {}),
       pr: {
         repo, number,
         ...(ciFirstTry !== null ? { ciPassedFirstTry: ciFirstTry } : {}),
+        ...(risk !== null ? { risk } : {}),
         ...(acc.diffFiles !== null ? { files: acc.diffFiles } : {}),
         ...(acc.diffLines !== null ? { diffLines: acc.diffLines } : {}),
         ...(acc.area !== null ? { areas: [acc.area] } : {}),
@@ -499,6 +571,14 @@ export interface PrLifecycleSyncOptions {
    * rather than guessed, and pr lifecycle rows still emit.
    */
   mergeEventsText?: string;
+  /**
+   * Injected authority-ledger tail text; skips the ledger.jsonl read when
+   * set. A missing, unreadable or oversized authority-ledger tail
+   * withholds `risk` on every row — the field stays unknown rather than
+   * guessed, and pr lifecycle rows still emit. Truncation only loses the
+   * oldest landings, so retained rows still stamp their recorded class.
+   */
+  authorityLedgerText?: string;
   /**
    * Standing revert keys (`owner/repo#n`) the caller resolved from the
    * outcome ledger, cloud tasks and the revert-outcomes scan ledger — the
@@ -612,8 +692,17 @@ export async function syncPrLifecycleTelemetry(
       })
       : null;
 
+    // The authority-ledger tail is additive evidence on the same terms:
+    // only a 'read' state produces risk verdicts, and every other state —
+    // missing, unreadable, not-file — withholds `risk` rather than
+    // blocking the lifecycle rows the jobs ledger already proved.
+    const authorityLedger = await tailOrInjected(opts.authorityLedgerText, ledgerPath());
+    const mergeRisk = authorityLedger.state === 'read'
+      ? foldAuthorityLedgerMergeRisk(authorityLedger.text, nowMs)
+      : null;
+
     const { candidates, folded, ambiguous } = foldJobsLedgerPrLifecycle(
-      jobs.text, nowMs, opts.revertedPrKeys, ciFirstPass,
+      jobs.text, nowMs, opts.revertedPrKeys, ciFirstPass, mergeRisk,
     );
     const result: PrLifecycleSyncResult = {
       ...emptyResult('read', jobsPath, path),
@@ -641,6 +730,7 @@ export async function syncPrLifecycleTelemetry(
         ...(pr.areas !== undefined ? { areas: pr.areas } : {}),
         ...(pr.userFacing !== undefined ? { userFacing: pr.userFacing } : {}),
         ...(pr.ciPassedFirstTry !== undefined ? { ciPassedFirstTry: pr.ciPassedFirstTry } : {}),
+        ...(pr.risk !== undefined ? { risk: pr.risk } : {}),
       };
       // The kind literal must narrow per branch for TelemetryInput's
       // discriminated union.
