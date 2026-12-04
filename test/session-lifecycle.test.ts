@@ -353,4 +353,81 @@ describe('syncSessionLifecycleTelemetry', () => {
     const usage = journalRows().find((e) => e.kind === 'usage');
     expect(usage).not.toHaveProperty('costUsd');
   });
+
+  it('stamps taskType from each job\'s newest work-market route_decision', async () => {
+    const text = [
+      launch('RQ-A'),
+      finish('RQ-A', { exit_code: 0, wall_s: 60, ts: FINISH_TS, tokens_in: 10, tokens_out: 5 }),
+      launch('RQ-B'),
+      finish('RQ-B', { exit_code: 0, wall_s: 60, ts: FINISH_TS, tokens_in: 10, tokens_out: 5 }),
+      launch('RQ-C'),
+      finish('RQ-C', { exit_code: 0, wall_s: 60, ts: FINISH_TS, tokens_in: 10, tokens_out: 5 }),
+    ].join('\n');
+    const market = [
+      line({ schema: 'work-market.v1', event: 'route_decision', job: 'RQ-A', work_class: 'bulk', ts: 1 }),
+      line({ schema: 'work-market.v1', event: 'route_decision', job: 'RQ-A', work_class: 'judgment', ts: 2 }),
+      line({ schema: 'work-market.v1', event: 'route_decision', job: 'RQ-B', work_class: 'Unknown', ts: 2 }),
+      line({ schema: 'work-market.v1', event: 'route_decision', job: 'RQ-B', work_class: 'repair', ts: 4102444800 }),
+      line({ schema: 'work-market.v1', event: 'route_decision', job: 'RQ-D', work_class: 'feature', ts: 2 }),
+    ].join('\n');
+    const result = await syncSessionLifecycleTelemetry({ jobsText: text, marketText: market, now: NOW });
+    expect(result.state).toBe('read');
+    expect(result.marketState).toBe('read');
+    expect(result.marketTruncated).toBe(false);
+    expect(result.recorded).toBe(9);
+    const rows = journalRows();
+    // RQ-A's newest decision (ts 2) wins over the older bulk receipt.
+    for (const e of rows.filter((r) => r.sessionId === 'RQ-A')) expect(e.taskType).toBe('judgment');
+    // RQ-B's only in-window receipt recorded 'Unknown' (rejected) and its
+    // newer receipt is future-dated — the job stays unclassified.
+    for (const e of rows.filter((r) => r.sessionId === 'RQ-B')) expect(e).not.toHaveProperty('taskType');
+    // RQ-C has no route_decision at all; RQ-D's class has no session rows.
+    for (const e of rows.filter((r) => r.sessionId === 'RQ-C')) expect(e).not.toHaveProperty('taskType');
+  });
+
+  it('reads work-market.jsonl from the runs dir when marketText is not injected', async () => {
+    const runs = join(directory, 'runs');
+    mkdirSync(join(runs, 'metrics'), { recursive: true });
+    const text = [
+      launch('RQ-A'),
+      finish('RQ-A', { exit_code: 0, wall_s: 60, ts: FINISH_TS, tokens_in: 10, tokens_out: 5 }),
+    ].join('\n');
+    writeFileSync(join(runs, 'metrics', 'jobs.jsonl'), `${text}\n`);
+    writeFileSync(join(runs, 'metrics', 'work-market.jsonl'), `${line({
+      schema: 'work-market.v1', event: 'route_decision', job: 'RQ-A', work_class: 'standard', ts: 2,
+    })}\n`);
+    const result = await syncSessionLifecycleTelemetry({ runsDir: runs, now: NOW });
+    expect(result.marketState).toBe('read');
+    for (const e of journalRows()) expect(e.taskType).toBe('standard');
+  });
+
+  it('reports marketState and leaves taskType absent when the market tail is missing', async () => {
+    const text = [
+      launch('RQ-A'),
+      finish('RQ-A', { exit_code: 0, wall_s: 600, ts: FINISH_TS, tokens_in: 10, tokens_out: 5 }),
+    ].join('\n');
+    const result = await syncSessionLifecycleTelemetry({
+      jobsText: text, runsDir: join(directory, 'empty-runs'), now: NOW,
+    });
+    expect(result.marketState).toBe('missing');
+    expect(result.marketTruncated).toBe(false);
+    expect(result.recorded).toBe(3);
+    for (const e of journalRows()) expect(e).not.toHaveProperty('taskType');
+  });
+
+  it('does not backfill taskType onto already-recorded rows', async () => {
+    const text = [
+      launch('RQ-A'),
+      finish('RQ-A', { exit_code: 0, wall_s: 60, ts: FINISH_TS, tokens_in: 10, tokens_out: 5 }),
+    ].join('\n');
+    await syncSessionLifecycleTelemetry({ jobsText: text, now: NOW });
+    const market = line({
+      schema: 'work-market.v1', event: 'route_decision', job: 'RQ-A', work_class: 'judgment', ts: 2,
+    });
+    const second = await syncSessionLifecycleTelemetry({ jobsText: text, marketText: market, now: NOW });
+    expect(second.marketState).toBe('read');
+    expect(second.skippedRecorded).toBe(3);
+    expect(second.recorded).toBe(0);
+    for (const e of journalRows()) expect(e).not.toHaveProperty('taskType');
+  });
 });

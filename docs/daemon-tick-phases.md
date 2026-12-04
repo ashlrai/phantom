@@ -102,9 +102,12 @@ a `session.ended` row carrying the finish's own outcome verdict
 (success/failure/abandoned — launch timeouts and verdict-less empty
 finishes are `abandoned`, never guessed) and wall time (`wall_s`, else
 the launch-to-finish stamp delta; no honest wall time means no ended
-row), and a `usage` row only when the finish recorded the real
-input/output token split. Batch session wrappers and node-pool rows
-never session; first-write-wins dedup on `(kind, sessionId, ts)` and the
+row), and a `usage` row only when the finish recorded an honest token
+measure (the input/output split, or a total-only reading). Every emitted
+row also carries `taskType` when the job's newest work-market
+`route_decision` receipt recorded a `work_class`. Batch session wrappers
+and node-pool rows never session; first-write-wins dedup on
+`(kind, sessionId, ts)` and the
 same fail-closed unreadable-journal rule apply, and the job is
 best-effort, never throws, writing only under `~/.ashlr/metrics`. An
 `outside-pr-telemetry-sync`
