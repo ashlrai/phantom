@@ -18,6 +18,7 @@ import type {
   CommunitySeatOutcome,
   OutsidePrCommunitySeatsRead,
 } from '../src/core/router/community-seats.js';
+import { wilsonInterval } from '../src/core/eval/router-eval.js';
 
 const NOW = Date.parse('2026-11-07T12:00:00Z');
 const FIXTURES = join(__dirname, 'fixtures', 'fleet-eval-report');
@@ -29,6 +30,7 @@ const observations = (rows: EvalObservationRow[]): NonNullable<Parameters<typeof
 
 const SEAT: CommunitySeatOutcome = {
   agent: 'cursor', model: null, repos: 2, prs: 2, reverted: 1, kept: 1, unknown: 0,
+  durability: { resolved: 2, rate: 0.5, ci95: wilsonInterval(1, 2) },
   closed: 1, closed_ttc_known: 1, closed_ttc_minutes_mean: 45,
   ttm_known: 2, ttm_minutes_mean: 30.5,
   reviews_known: 1, reviewed: 1, unreviewed: 0, approved: 1, changes_requested: 0, review_required: 0,
@@ -441,7 +443,7 @@ describe('formatFleetEvalReport', () => {
       }),
     }));
     expect(text).toContain('Community seats (outside-PR outcome journal, 7d');
-    expect(text).toContain('cursor: 2 merged (1 kept/1 reverted/0 unknown), 1 closed-unmerged, closed-ttc 45m mean over 1, 2 repos');
+    expect(text).toContain('cursor: 2 merged (1 kept/1 reverted/0 unknown), durability 50.0% (2 resolved), 1 closed-unmerged, closed-ttc 45m mean over 1, 2 repos');
     expect(text).toContain('ttm 30.5m mean over 2');
     expect(text).toContain('1 reviewed/0 unreviewed/1 approved/0 changes-requested/0 review-required over 1');
     expect(text).toContain('1 green/1 red/0 pending/0 no-checks over 2');

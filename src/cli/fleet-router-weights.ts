@@ -177,7 +177,8 @@ function seatLine(s: CommunitySeatOutcome): string {
     : `${s.ci_passed} green/${s.ci_failed} red/${s.ci_pending} pending/${s.ci_none} no-checks over ${s.ci_known} merges`;
   const diff = s.diff_known === 0 ? 'unknown'
     : `${s.diff_lines_mean} lines/${s.diff_files_mean} files mean over ${s.diff_known} merges`;
-  return `  ${s.agent ?? 'unattributed'}: prs=${s.prs} reverted=${s.reverted} kept=${s.kept} unknown=${s.unknown} closed=${s.closed}${cttc} repos=${s.repos} ttm=${ttm} reviews=${reviews} ci=${ci} diff=${diff}`;
+  const durability = s.durability.rate === null ? 'unknown' : `${(s.durability.rate * 100).toFixed(1)}% over ${s.durability.resolved} resolved`;
+  return `  ${s.agent ?? 'unattributed'}: prs=${s.prs} reverted=${s.reverted} kept=${s.kept} unknown=${s.unknown} durability=${durability} closed=${s.closed}${cttc} repos=${s.repos} ttm=${ttm} reviews=${reviews} ci=${ci} diff=${diff}`;
 }
 
 /**
