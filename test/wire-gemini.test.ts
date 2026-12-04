@@ -1,5 +1,6 @@
 /**
- * Gemini CLI target: status-only. Hermetic temp files, no vendor CLI.
+ * Gemini CLI target: writable through the shared JSON registry path.
+ * Hermetic temp files, no vendor CLI.
  * Config format source: google-gemini/gemini-cli docs/tools/mcp-server.md
  * (`mcpServers` object in ~/.gemini/settings.json).
  */
@@ -28,12 +29,13 @@ afterEach(() => {
 });
 
 describe('gemini status', () => {
-  it('documents Gemini as a status-only target in wire help', async () => {
+  it('documents Gemini as a wire target in wire help', async () => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     expect(await cmdWire(['--help'])).toBe(0);
     const help = log.mock.calls.map((args) => args.join(' ')).join('\n');
+    expect(help).toContain('wire [claude|codex|cursor|gemini|all]');
     expect(help).toContain('wire status [claude|codex|cursor|gemini|all]');
-    expect(help).toContain('status-only gemini target');
+    expect(help).not.toContain('status-only gemini');
   });
 
   it('is listed in all targets', () => {
@@ -69,37 +71,91 @@ describe('gemini status', () => {
     expect(fs.readdirSync(dir)).toEqual([]);
   });
 
-  it('detects ~/.gemini for status but never feeds it to the writing path', () => {
+  it('detects ~/.gemini for both status and the writing path', () => {
     const dir = root();
     fs.mkdirSync(path.join(dir, '.gemini'));
-    expect(detectEditors({ home: dir, pathEnv: '' })).not.toContain('gemini');
+    expect(detectEditors({ home: dir, pathEnv: '' })).toContain('gemini');
     expect(detectEditors({ home: dir, pathEnv: '', includeStatusOnly: true })).toContain('gemini');
     expect(inspectEditorWiring('gemini', { home: dir, pathEnv: '' }).detected).toBe(true);
   });
 });
 
-describe('gemini write is refused', () => {
-  it('wireEditor does not touch the config', async () => {
+describe('gemini write', () => {
+  it('merges the gateway entry and preserves unrelated settings and servers', async () => {
     const dir = root();
     const file = path.join(dir, 'settings.json');
-    fs.writeFileSync(file, '{"a":1}');
+    fs.writeFileSync(file, JSON.stringify({
+      theme: 'dark',
+      mcpServers: { other: { command: 'y', args: ['--flag'] } },
+    }));
     const res = await wireEditor('gemini', { configPath: file });
-    expect(res.ok).toBe(false);
-    expect(res.detail).toMatch(/status-only/);
-    expect(fs.readFileSync(file, 'utf8')).toBe('{"a":1}');
-    expect(fs.readdirSync(dir)).toEqual(['settings.json']);
+    expect(res.ok).toBe(true);
+    const written = JSON.parse(fs.readFileSync(file, 'utf8')) as {
+      theme?: string;
+      mcpServers: Record<string, { command: string; args?: string[] }>;
+    };
+    expect(written.theme).toBe('dark');
+    expect(written.mcpServers['other']).toEqual({ command: 'y', args: ['--flag'] });
+    expect(written.mcpServers['ashlr-hub']).toEqual({ command: 'ashlr', args: ['mcp'] });
+    // Backup-first: the pre-write bytes are preserved next to the config.
+    const bak = `${file}.bak`;
+    expect(fs.existsSync(bak)).toBe(true);
+    expect(JSON.parse(fs.readFileSync(bak, 'utf8'))).toEqual({
+      theme: 'dark',
+      mcpServers: { other: { command: 'y', args: ['--flag'] } },
+    });
+    expect(inspectEditorWiring('gemini', { configPath: file, home: dir, pathEnv: '' }))
+      .toMatchObject({ wired: true, matchesExpected: true });
   });
 
-  it('wire gemini exits 1 and wire status gemini --json works', async () => {
+  it('is idempotent and creates the config when absent', async () => {
     const dir = root();
     const file = path.join(dir, 'settings.json');
-    fs.writeFileSync(file, JSON.stringify({ mcpServers: { 'ashlr-hub': { command: 'ashlr', args: ['mcp'] } } }));
+    const first = await wireEditor('gemini', { configPath: file });
+    expect(first.ok).toBe(true);
+    const bytes = fs.readFileSync(file, 'utf8');
+    const second = await wireEditor('gemini', { configPath: file });
+    expect(second.ok).toBe(true);
+    expect(second.detail).toMatch(/already wired/);
+    expect(fs.readFileSync(file, 'utf8')).toBe(bytes);
+  });
+
+  it('refuses to overwrite a different ashlr-hub entry or invalid JSON', async () => {
+    const dir = root();
+    const conflict = path.join(dir, 'conflict.json');
+    fs.writeFileSync(conflict, JSON.stringify({
+      mcpServers: { 'ashlr-hub': { command: 'other', args: [] } },
+    }));
+    const refused = await wireEditor('gemini', { configPath: conflict });
+    expect(refused.ok).toBe(false);
+    expect(refused.detail).toMatch(/different gemini configuration/);
+    expect(JSON.parse(fs.readFileSync(conflict, 'utf8'))).toEqual({
+      mcpServers: { 'ashlr-hub': { command: 'other', args: [] } },
+    });
+
+    const bad = path.join(dir, 'bad.json');
+    fs.writeFileSync(bad, '{not json');
+    const invalid = await wireEditor('gemini', { configPath: bad });
+    expect(invalid.ok).toBe(false);
+    expect(invalid.detail).toMatch(/refusing to write/);
+    expect(fs.readFileSync(bad, 'utf8')).toBe('{not json');
+  });
+
+  it('wire gemini exits 0 and wire status gemini --json reports the write', async () => {
+    const dir = root();
+    const file = path.join(dir, 'settings.json');
     let out = '';
     vi.spyOn(process.stdout, 'write').mockImplementation((c: string | Uint8Array) => { out += String(c); return true; });
     vi.spyOn(console, 'log').mockImplementation(() => {});
+    expect(await cmdWire(['gemini', '--config', file, '--json'])).toBe(0);
+    const wired = JSON.parse(fs.readFileSync(file, 'utf8')) as {
+      mcpServers: Record<string, { command: string; args?: string[] }>;
+    };
+    expect(wired.mcpServers['ashlr-hub']).toEqual({ command: 'ashlr', args: ['mcp'] });
+
+    out = '';
     expect(await cmdWire(['status', 'gemini', '--config', file, '--json'])).toBe(0);
     const parsed = JSON.parse(out) as { clients: Array<Record<string, unknown>> };
     expect(parsed.clients[0]).toMatchObject({ target: 'gemini', wired: true, matchesExpected: true });
-    expect(await cmdWire(['gemini', '--config', file, '--json'])).toBe(1);
   });
 });

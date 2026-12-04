@@ -131,8 +131,11 @@ export function listDeploys(cwd: string): DeploySummary[];
 ## MODULE: `src/core/integrations/editors.ts` (reuse M3 install pattern; backup+merge+idempotent)
 
 ```ts
-/** Detect installed editors by their config dirs (~/.claude, ~/.codex, ~/.cursor). */
-export function detectEditors(): string[]; // subset of ['claude','codex','cursor']
+/** Detect installed editors by their config dirs or CLI binaries on PATH
+ *  (~/.claude, ~/.codex, ~/.cursor, ~/.gemini, or the claude/codex/cursor/gemini
+ *  binary). `includeStatusOnly` is retained for source compatibility; every
+ *  target is writable now so it makes no difference. */
+export function detectEditors(opts?: DetectEditorsOptions): string[]; // subset of ['claude','codex','cursor','gemini']
 
 /**
  * Wire the ashlr MCP gateway (and note genome) into one editor's MCP config,
@@ -140,10 +143,12 @@ export function detectEditors(): string[]; // subset of ['claude','codex','curso
  * mcpServers, idempotent (re-run is a no-op), never clobber existing entries.
  * LOCAL only — writes only the target's config file. `configPath` overrides the
  * default path so tests run against a TEMP file (never a real editor config).
+ * Codex is delegated to `codex mcp`; the JSON registries (claude, cursor,
+ * gemini) share the parse-first, backup-first, deep-merge path.
  */
 export async function wireEditor(
-  target: 'claude' | 'codex' | 'cursor',
-  opts: { configPath?: string }
+  target: 'claude' | 'codex' | 'cursor' | 'gemini',
+  opts?: WireEditorOptions
 ): Promise<{ ok: boolean; detail: string }>;
 ```
 
