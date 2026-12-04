@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DriveNodes, LocalNodesStore, type NodesState, type NodesStore } from '../src/core/drive/nodes/index.js';
 import { initializePool } from '../src/core/drive/nodes/pool.js';
-import { probeGhAuth, probeLocalAuth } from '../src/core/drive/nodes/auth-probe.js';
+import { probeGhAuth, probeGhScopes, probeLocalAuth } from '../src/core/drive/nodes/auth-probe.js';
 import { emptyState, parseState } from '../src/core/drive/nodes/state.js';
 import { localPhmVersion, versionCap } from '../src/core/drive/nodes/phm-version.js';
 import { cmdNode } from '../src/cli/node.js';
@@ -998,6 +998,86 @@ describe('gh auth probe with absence', () => {
     // Garbage bodies and fatal exits never guess a verdict.
     expect(probeGhAuth(ghRun('not json'), deps)).toBe('unknown');
     expect(probeGhAuth((() => ({ status: 1, stdout: '' })) as never, deps)).toBe('unknown');
+  });
+});
+
+describe('gh scopes probe', () => {
+  const hostsJson = (hosts: Record<string, unknown>) => JSON.stringify({ hosts });
+  const ghRun = (stdout: string) => (() => ({ status: 0, error: undefined, stdout })) as never;
+  const deps = { executable: () => false };
+
+  it('reports ok when the deciding credential carries repo or public_repo', () => {
+    // repo implies public_repo; public_repo alone covers fork and
+    // pull-request writes on this public repository.
+    expect(probeGhScopes(ghRun(hostsJson({ 'github.com': [{ state: 'success', active: true, scopes: 'repo, gist, workflow' }] })), deps)).toBe('ok');
+    expect(probeGhScopes(ghRun(hostsJson({ 'github.com': [{ state: 'success', active: true, scopes: 'public_repo, gist' }] })), deps)).toBe('ok');
+    // Scope matching is exact and case-insensitive: 'Repo:status' style
+    // granular subsets and unrelated names never satisfy the write scope.
+    expect(probeGhScopes(ghRun(hostsJson({ 'github.com': [{ state: 'success', active: true, scopes: ' Repo , gist' }] })), deps)).toBe('ok');
+    // A single entry with no active marker is still the one credential —
+    // the fallback for a gh too old to mark `active`.
+    expect(probeGhScopes(ghRun(hostsJson({ 'github.com': [{ state: 'success', scopes: 'gist, repo' }] })), deps)).toBe('ok');
+  });
+
+  it('reads the active entry — an environment token shadows the stored login', () => {
+    // GH_TOKEN set: gh marks the env credential active and the stored login
+    // inactive, so the env token's scopes are what `gh repo fork` sends —
+    // the stored login's repo scope cannot vouch for it.
+    expect(probeGhScopes(ghRun(hostsJson({ 'github.com': [
+      { state: 'success', active: true, tokenSource: 'GH_TOKEN', scopes: 'gist, read:org' },
+      { state: 'success', active: false, tokenSource: 'hosts.yml', scopes: 'repo, workflow' },
+    ] })), deps)).toBe('missing');
+    // And the reverse: a scopeless stored login cannot mask an env token
+    // that does carry the write scope.
+    expect(probeGhScopes(ghRun(hostsJson({ 'github.com': [
+      { state: 'success', active: true, tokenSource: 'GITHUB_TOKEN', scopes: 'repo' },
+      { state: 'success', active: false, tokenSource: 'hosts.yml', scopes: 'gist' },
+    ] })), deps)).toBe('ok');
+  });
+
+  it('reports missing only on a proven scope list without a write scope', () => {
+    expect(probeGhScopes(ghRun(hostsJson({ 'github.com': [{ state: 'success', active: true, scopes: 'gist, read:org' }] })), deps)).toBe('missing');
+    // Granular subsets are not the write scope: repo:status grants
+    // commit-status access, never fork or pull-request writes.
+    expect(probeGhScopes(ghRun(hostsJson({ 'github.com': [{ state: 'success', active: true, scopes: 'repo:status, gist' }] })), deps)).toBe('missing');
+  });
+
+  it('keeps unknown when the scopes cannot be proven', () => {
+    // A fine-grained PAT reports no OAuth scopes — permissions unproven,
+    // never a guessed 'missing'.
+    expect(probeGhScopes(ghRun(hostsJson({ 'github.com': [{ state: 'success', active: true }] })), deps)).toBe('unknown');
+    expect(probeGhScopes(ghRun(hostsJson({ 'github.com': [{ state: 'success', active: true, scopes: '' }] })), deps)).toBe('unknown');
+    expect(probeGhScopes(ghRun(hostsJson({ 'github.com': [{ state: 'success', active: true, scopes: '  ' }] })), deps)).toBe('unknown');
+    expect(probeGhScopes(ghRun(hostsJson({ 'github.com': [{ state: 'success', active: true, scopes: 42 }] })), deps)).toBe('unknown');
+    // No github.com host — the contribution path writes nowhere else.
+    expect(probeGhScopes(ghRun(hostsJson({ 'ghe.example.com': [{ state: 'success', active: true, scopes: 'repo' }] })), deps)).toBe('unknown');
+    expect(probeGhScopes(ghRun('{"hosts":{}}'), deps)).toBe('unknown');
+    // Several credentials and none marked active cannot prove which one
+    // commands resolve; several marked is malformed the same way.
+    expect(probeGhScopes(ghRun(hostsJson({ 'github.com': [
+      { state: 'success', scopes: 'repo' }, { state: 'success', scopes: 'gist' },
+    ] })), deps)).toBe('unknown');
+    expect(probeGhScopes(ghRun(hostsJson({ 'github.com': [
+      { state: 'success', active: true, scopes: 'repo' }, { state: 'success', active: true, scopes: 'gist' },
+    ] })), deps)).toBe('unknown');
+    // A dead deciding entry, a non-object entry, a malformed body, a
+    // fatal exit and a spawn failure all stay unproven.
+    expect(probeGhScopes(ghRun(hostsJson({ 'github.com': [{ state: 'error', active: true, scopes: 'repo' }] })), deps)).toBe('unknown');
+    expect(probeGhScopes(ghRun(hostsJson({ 'github.com': [null] })), deps)).toBe('unknown');
+    expect(probeGhScopes(ghRun('not json'), deps)).toBe('unknown');
+    expect(probeGhScopes((() => ({ status: 1, stdout: '' })) as never, deps)).toBe('unknown');
+    expect(probeGhScopes((() => ({ status: null, signal: 'SIGTERM' })) as never, deps)).toBe('unknown');
+    expect(probeGhScopes((() => ({ error: Object.assign(new Error('spawn gh ENOENT'), { code: 'ENOENT' }) })) as never, deps)).toBe('unknown');
+  });
+
+  it('spawns the same allowlisted gh auth status command', () => {
+    const run = vi.fn().mockReturnValue({ status: 0, error: undefined,
+      stdout: hostsJson({ 'github.com': [{ state: 'success', active: true, scopes: 'repo' }] }) });
+    const d = { home: '/nonexistent-home', execPath: '/nonexistent-node',
+      executable: (path: string) => path === '/opt/homebrew/bin/gh' };
+    expect(probeGhScopes(run as never, d)).toBe('ok');
+    expect(run).toHaveBeenCalledWith('/opt/homebrew/bin/gh', ['auth', 'status', '--json', 'hosts'],
+      expect.objectContaining({ stdio: ['ignore', 'pipe', 'ignore'] }));
   });
 });
 

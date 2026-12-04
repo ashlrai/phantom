@@ -359,6 +359,32 @@ export function contributorProviderSignIn(
  *  that never ran. */
 export type ContributorForkVerdict = 'present' | 'absent' | 'unknown';
 
+/** status's gh-scope verdict — whether the credential gh resolves for
+ *  github.com commands carries the OAuth scope the fork pull-request
+ *  path's writes need, the authorization half `ghAuth`'s "the token
+ *  validates" cannot see: `gh auth status` proves a login works, not
+ *  what it may do, so a contributor whose token lacks `repo` (or
+ *  `public_repo`, which covers fork and pull-request writes on this
+ *  public repository) reads every other verdict green and still dies at
+ *  `gh repo fork` or `gh pr create` with a permissions refusal. The
+ *  deciding credential is the entry gh marks `active` — a
+ *  GH_TOKEN/GITHUB_TOKEN environment token shadows the stored login,
+ *  so the stored login's scopes are not the answer when both exist.
+ *  'ok' means the active credential's proven scope list carries `repo`
+ *  or `public_repo`; 'missing' means the list is proven and carries
+ *  neither — the fix is re-running `gh auth login` and granting repo
+ *  scope, or replacing/unsetting the environment token when one
+ *  shadows the login; 'unknown' means the check could not complete —
+ *  no single credential identifiable, a non-success entry, or a scopes
+ *  field that is absent, empty or not a string, which is also the
+ *  fine-grained personal access token's shape (those report no OAuth
+ *  scopes, so their permissions can be neither confirmed nor ruled
+ *  out) — never a verdict either way. Reported only when `ghAuth`
+ *  reads 'ok': every other gh verdict means gh cannot answer the
+ *  question, so the field stays absent rather than claiming a check
+ *  that never ran. */
+export type ContributorGhScopesVerdict = 'ok' | 'missing' | 'unknown';
+
 /** Project one `gh api repos/<owner>/<repo>` document to the fork verdict:
  *  'present' only when the document proves a fork of the canonical
  *  repository — `fork:true` and a `parent.full_name` matching it
@@ -911,6 +937,12 @@ export interface ContributorReadiness {
    *  complete. Typed as the literal union so this pure module stays free of
    *  the probe import; it is exactly `GhAuthVerdict`. */
   ghAuth?: 'ok' | 'missing' | 'unknown' | 'absent';
+  /** The gh credential's OAuth-scope verdict — emitted only when ghAuth
+   *  reads 'ok', the same gate ghFork follows: every other gh verdict
+   *  means gh cannot answer what its credential may do, so an absent
+   *  field is "no working sign-in, or the check never ran", never a
+   *  verdict. */
+  ghScopes?: ContributorGhScopesVerdict;
   ghFork?: ContributorForkVerdict;
   /** The checkout's fork-remote verdict — emitted only when the checkout
    *  resolved a present root AND gitRepo read 'ok', so an absent field
@@ -967,8 +999,10 @@ export interface ContributorReadiness {
  *  verification, every `gh api` read, `gh pr create` and the supply
  *  scan's anonymous issue/PR reads share — named before the gh
  *  credential verdicts because an unreachable route reads ghAuth
- *  'unknown', which never blocks — gh sign-in and the fork are what
- *  push and `gh pr create` need, the fork remote is the local half of
+ *  'unknown', which never blocks — gh sign-in, its credential's repo
+ *  scope and the fork are what push and `gh pr create` need (the scope
+ *  leads the fork because `gh repo fork` itself is a scoped write), the
+ *  fork remote is the local half of
  *  that push — the remote
  *  `git push fork` names — push auth is the credential half of the same
  *  push, disk is the room `npm ci` and clones consume, and phm drift —
@@ -1037,6 +1071,13 @@ export function contributorNextStep(v: ContributorReadiness): string | null {
   }
   if (v.ghAuth === 'absent') return 'Install GitHub CLI (gh), then run `gh auth login` once — `gh repo fork`, `gh pr create` and the supply scan\'s authenticated reads all need it.';
   if (v.ghAuth === 'missing') return 'Run `gh auth login` once on this machine — the fork pull-request path\'s `gh repo fork` and `gh pr create` steps need the sign-in.';
+  // The scope half of the same credential: ghAuth 'ok' proves the token
+  // validates, not that it may write — a token without `repo`/
+  // `public_repo` dies at `gh repo fork` or `gh pr create` with a
+  // permissions refusal, so the scope fix leads the fork command it
+  // gates. The env-token shadow is named first since re-running
+  // `gh auth login` cannot help while GH_TOKEN/GITHUB_TOKEN overrides it.
+  if (v.ghScopes === 'missing') return 'The credential gh resolves for github.com lacks the `repo` scope `gh repo fork` and `gh pr create` need — if GH_TOKEN or GITHUB_TOKEN is set it shadows the stored login, so replace it or unset it; otherwise re-run `gh auth login` and grant repo scope (docs/CONTRIBUTE-WITH-AN-AGENT.md).';
   if (v.ghFork === 'absent') return `Run \`gh repo fork ${CONTRIBUTOR_REPO} --clone=false\` — the fork is what \`git remote add fork\`, \`git push fork\` and \`gh pr create\` all need (if a private fork already exists, check the token's repo scope).`;
   // The remote half of the same push path: the tracker-side fork can
   // exist while the checkout has no remote that pushes to it — the
