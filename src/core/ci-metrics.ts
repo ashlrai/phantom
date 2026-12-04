@@ -122,3 +122,105 @@ export async function saveMetrics(metrics: CiMetrics): Promise<string> {
   writePrivateFileAtomic(path, JSON.stringify(metrics, null, 2));
   return path;
 }
+
+/**
+ * Fold one fresh compute pass over the retained file: every fleet repo the
+ * pass read replaces its row, a repo the pass could not pair keeps the
+ * saved pair only while the same last red run still stands (a red run
+ * that found its green is a new measurement, not a reason to keep the
+ * old one), and repos the pass never covered keep their saved rows.
+ * Shared by the manual `phm ci-metrics` verb and the scheduled sync so
+ * both write the same merged shape.
+ */
+export function mergeCiMetrics(
+  existing: CiMetrics | null,
+  fresh: Record<string, CiMetricEntry>,
+  generatedAt: string,
+): CiMetrics {
+  const merged: Record<string, CiMetricEntry> = { ...(existing?.repos || {}) };
+  for (const [repo, entry] of Object.entries(fresh)) {
+    if (entry.daily_ttg_s === null && merged[repo] && entry.lastRedRunId === merged[repo].lastRedRunId) {
+      // Reuse a known pair only when this read has no fresh measurement.
+      entry.daily_ttg_s = merged[repo].daily_ttg_s;
+      entry.lastGreenRunId = merged[repo].lastGreenRunId;
+    }
+    merged[repo] = entry;
+  }
+  return { v: 1, generatedAt, target_s: DAILY_TTG_TARGET_S, repos: merged };
+}
+
+/**
+ * Refresh floor for the scheduled sync: the world model's ci fields read
+ * this file, and the daily CI schedule moves slowly, so one compute pass
+ * a day keeps the evidence fresh at a fraction of the gh read cost. The
+ * hourly scheduler tick pays one small file read while the stamp is
+ * inside the interval.
+ */
+export const CI_METRICS_SYNC_MIN_AGE_MS = 20 * 60 * 60 * 1000;
+
+export interface SyncCiMetricsDeps {
+  /** gh runner override (tests); defaults to computeDailyTtgS's own defaultGh. */
+  gh?: Gh;
+  now?: () => number;
+  /** Disk read override (tests); defaults to loadExistingMetrics. */
+  load?: () => Promise<CiMetrics | null>;
+  /** Disk write override (tests); defaults to saveMetrics. */
+  save?: (metrics: CiMetrics) => Promise<unknown>;
+  /** Compute override (tests); defaults to computeDailyTtgS. */
+  compute?: (gh?: Gh) => Promise<Record<string, CiMetricEntry>>;
+}
+
+export interface SyncCiMetricsResult {
+  /** The freshness gate's file read completed; false only when the load path itself failed. */
+  intact: boolean;
+  /** True when the saved stamp was inside the refresh interval — compute never ran. */
+  fresh: boolean;
+  /** True when save persisted this pass's metrics. */
+  wrote: boolean;
+  /** The generatedAt stamp the gate saw, null when the file was absent or unparseable. */
+  generatedAt: string | null;
+  /** Repo rows in the written (or would-be written) metrics; absent until a compute pass lands. */
+  repos?: number;
+  /** Why no write happened: metrics read failed, compute threw, or save threw. */
+  reason?: 'metrics-unreadable' | 'compute-failed' | 'write-failed';
+}
+
+/**
+ * The scheduled leg of `phm ci-metrics`: ci-metrics.json feeds the world
+ * model's ci.repos / ci.medianDailyTtgSeconds fields, and the file's only
+ * writer was the manual verb — the evidence went stale between operator
+ * runs. This sync gates on the saved generatedAt stamp (missing, corrupt
+ * or stale all compute), merges the fresh pass through mergeCiMetrics and
+ * saves through the same private-file path the CLI uses. Never throws:
+ * failures come back as `reason` so the scheduler logs each distinct
+ * error once and retries on the next tick.
+ */
+export async function syncCiMetrics(deps: SyncCiMetricsDeps = {}): Promise<SyncCiMetricsResult> {
+  const now = deps.now ?? (() => Date.now());
+  const load = deps.load ?? loadExistingMetrics;
+  const save = deps.save ?? (async (metrics: CiMetrics) => { await saveMetrics(metrics); });
+  const compute = deps.compute ?? computeDailyTtgS;
+  let existing: CiMetrics | null;
+  try {
+    existing = await load();
+  } catch {
+    return { intact: false, fresh: false, wrote: false, generatedAt: null, reason: 'metrics-unreadable' };
+  }
+  const stamp = typeof existing?.generatedAt === 'string' ? existing.generatedAt : null;
+  if (stamp !== null && now() - Date.parse(stamp) < CI_METRICS_SYNC_MIN_AGE_MS) {
+    return { intact: true, fresh: true, wrote: false, generatedAt: stamp };
+  }
+  let fresh: Record<string, CiMetricEntry>;
+  try {
+    fresh = await compute(deps.gh);
+  } catch {
+    return { intact: true, fresh: false, wrote: false, generatedAt: stamp, reason: 'compute-failed' };
+  }
+  const metrics = mergeCiMetrics(existing, fresh, new Date(now()).toISOString());
+  try {
+    await save(metrics);
+  } catch {
+    return { intact: true, fresh: false, wrote: false, generatedAt: stamp, repos: Object.keys(metrics.repos).length, reason: 'write-failed' };
+  }
+  return { intact: true, fresh: false, wrote: true, generatedAt: metrics.generatedAt, repos: Object.keys(metrics.repos).length };
+}

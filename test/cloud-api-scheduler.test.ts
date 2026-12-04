@@ -57,6 +57,12 @@ const loopReport = vi.hoisted(() => ({
   })),
 }));
 vi.mock('../src/core/metrics/loop-sync.js', () => ({ syncLoopReport: loopReport.syncLoopReport }));
+const ciMetricsSync = vi.hoisted(() => ({
+  syncCiMetrics: vi.fn(async () => ({
+    intact: true, fresh: true, wrote: false, generatedAt: '2026-11-24T12:00:00.000Z',
+  })),
+}));
+vi.mock('../src/core/ci-metrics.js', () => ({ syncCiMetrics: ciMetricsSync.syncCiMetrics }));
 const outsideOutcomes = vi.hoisted(() => ({
   syncOutsidePrOutcomes: vi.fn(async () => ({
     state: 'missing' as const, journalPath: '/x', sourceState: 'missing' as const,
@@ -70,6 +76,7 @@ vi.mock('../src/core/comms/pause.js', () => ({ isPaused: () => stop.paused }));
 
 const {
   CLOUD_BETS_EVERY_MS,
+  CLOUD_CI_METRICS_EVERY_MS,
   CLOUD_IMPROVE_EVERY_MS,
   CLOUD_IMPROVE_FIRST_DELAY_MS,
   CLOUD_LOOP_EVERY_MS,
@@ -99,6 +106,7 @@ beforeEach(() => {
   measurements.syncImproveMeasurements.mockClear();
   betScoring.syncBetScoring.mockClear();
   loopReport.syncLoopReport.mockClear();
+  ciMetricsSync.syncCiMetrics.mockClear();
   outsideOutcomes.syncOutsidePrOutcomes.mockClear();
   vi.useFakeTimers();
 });
@@ -234,6 +242,28 @@ describe('cadence', () => {
     startCloudScheduler({}, { log: () => undefined });
     await vi.advanceTimersByTimeAsync(CLOUD_IMPROVE_FIRST_DELAY_MS);
     expect(loopReport.syncLoopReport).not.toHaveBeenCalled();
+    Object.assign(stop, { kill: false, paused: false });
+  });
+
+  it('refreshes ci-metrics on its own hourly job', async () => {
+    const ciMetrics = vi.fn(async () => ({ wrote: true }));
+    startCloudScheduler({}, { refresh: async () => undefined, improve: async () => undefined, measure: async () => undefined, bets: async () => undefined, loop: async () => undefined, ciMetrics, log: () => undefined });
+    await vi.advanceTimersByTimeAsync(CLOUD_IMPROVE_FIRST_DELAY_MS);
+    expect(ciMetrics).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(CLOUD_CI_METRICS_EVERY_MS);
+    expect(ciMetrics).toHaveBeenCalledTimes(2);
+  });
+
+  it('the default ci-metrics job runs the sync and Stop holds it', async () => {
+    startCloudScheduler({}, { log: () => undefined });
+    await vi.advanceTimersByTimeAsync(CLOUD_IMPROVE_FIRST_DELAY_MS);
+    expect(ciMetricsSync.syncCiMetrics).toHaveBeenCalledTimes(1);
+    stopCloudScheduler();
+    ciMetricsSync.syncCiMetrics.mockClear();
+    Object.assign(stop, { kill: true, paused: false });
+    startCloudScheduler({}, { log: () => undefined });
+    await vi.advanceTimersByTimeAsync(CLOUD_IMPROVE_FIRST_DELAY_MS);
+    expect(ciMetricsSync.syncCiMetrics).not.toHaveBeenCalled();
     Object.assign(stop, { kill: false, paused: false });
   });
 
