@@ -696,6 +696,25 @@ describe('fleet supply work', () => {
       expect(issues.map(i => i.authorAssociation)).toEqual(['OWNER', 'FIRST_TIME_CONTRIBUTOR', undefined, undefined]);
     });
 
+    it('carries the issue row\'s reaction total onto the candidate, dropping malformed values', async () => {
+      const issues = await readIssues({
+        fetchImpl: (async () => jsonResponse(page([
+          { ...starterIssue(7), reactions: { total_count: 12, '+1': 9, heart: 3 } },
+          // Only a non-negative safe-integer total_count survives: a
+          // non-numeric total, a non-object reactions value, a negative
+          // count and a missing field all carry no count rather than a
+          // guessed one — the same drop-never-guess rule the activity
+          // triple follows. A verified zero is real data and stays.
+          { ...starterIssue(8), reactions: { total_count: 'many' } },
+          { ...starterIssue(9), reactions: 'not-an-object' },
+          { ...starterIssue(10), reactions: { total_count: -1 } },
+          { ...starterIssue(11), reactions: { total_count: 0 } },
+          starterIssue(12),
+        ]))) as unknown as typeof fetch,
+      });
+      expect(issues.map(i => i.reactionCount)).toEqual([12, undefined, undefined, undefined, 0, undefined]);
+    });
+
     it('sets the incomplete latch on a flagged page while still returning its rows', async () => {
       const incomplete = { value: false };
       const issues = await readIssues({
@@ -1142,7 +1161,7 @@ describe('fleet supply work', () => {
         schema: string; repo: string; repoUrl: string; guide: string; guideUrl: string;
         requested: number; emitted: number; available: number; gap: number;
         sources: Record<string, { status: string; count: number | null; fix?: string; total?: number }>;
-        items: { kind: string; ref: string; title: string; url?: string; guidance?: string; labels?: string[]; createdAt?: string; updatedAt?: string; commentCount?: number; assigned?: boolean; triageHold?: string[]; authorAssociation?: string }[];
+        items: { kind: string; ref: string; title: string; url?: string; guidance?: string; labels?: string[]; createdAt?: string; updatedAt?: string; commentCount?: number; assigned?: boolean; triageHold?: string[]; authorAssociation?: string; reactionCount?: number }[];
         inFlight: { issue: number; prs: number[] }[];
         mergedRefs: { issue: number; prs: number[]; truncated?: boolean }[];
         mergedRefsUnknown: number[];
@@ -1478,6 +1497,53 @@ describe('fleet supply work', () => {
         expect(text.match(/author association:/g)).toHaveLength(2);
         expect(text).toContain('author association: MEMBER');
         expect(text).toContain('author association: NONE');
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
+    it('carries the issue reaction total onto contributor items in JSON and text', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      try {
+        // The community-interest half of the trust signals: how many people
+        // reacted to the report rides the item beside the vetting and
+        // provenance marks — the "votes as evidence" docs/COMMUNITY.md
+        // names when deciding what to work on. Only issue items can carry
+        // it, and only a validated count survives re-validation; text mode
+        // prints the count only when positive, since zero reactions is the
+        // unremarkable default.
+        const deps = {
+          ...contributorDeps(root),
+          readIssues: async () => [
+            { title: 'Wanted issue', source: 'GitHub issue #9020', dataClass: 'public' as const,
+              reactionCount: 7,
+              guidance: 'Reference "Fixes #9020" in the PR body so the issue closes on merge. See docs/CONTRIBUTE-WITH-AN-AGENT.md for the contribution flow.' },
+            { title: 'Unloved issue', source: 'GitHub issue #9021', dataClass: 'public' as const,
+              reactionCount: 0,
+              guidance: 'Reference "Fixes #9021" in the PR body so the issue closes on merge. See docs/CONTRIBUTE-WITH-AN-AGENT.md for the contribution flow.' },
+          ],
+        };
+        const { code, report } = await runContributor(['--contributor', '--json'], deps);
+        expect(code).toBe(0);
+        expect(report.items.find(i => i.ref === 'GitHub issue #9020')).toMatchObject({ reactionCount: 7 });
+        // A validated zero is real tracker data and stays in the JSON.
+        expect(report.items.find(i => i.ref === 'GitHub issue #9021')).toMatchObject({ reactionCount: 0 });
+        // Checkout-local items never carry tracker reactions — even a
+        // hand-built candidate smuggling the field in emits nothing, and a
+        // malformed count emits nothing either.
+        for (const item of report.items.filter(i => i.kind !== 'issue')) {
+          expect(item).not.toHaveProperty('reactionCount');
+        }
+        const smuggledLocal = supplyContributorItems([{ title: 'Roadmap work', source: 'ROADMAP.md:2', reactionCount: 9 }], 5);
+        expect(smuggledLocal[0]).not.toHaveProperty('reactionCount');
+        const smuggledValue = supplyContributorItems([{ title: 'Issue work', source: 'GitHub issue #1', reactionCount: -3 }], 5);
+        expect(smuggledValue[0]).not.toHaveProperty('reactionCount');
+        const out: string[] = [];
+        vi.spyOn(console, 'log').mockImplementation((s: string) => { out.push(s); });
+        expect(await cmdFleetSupplyWork(['--contributor'], deps)).toBe(0);
+        const text = out.join('\n');
+        // The positive count prints once inside the activity line; the
+        // verified zero stays silent — it is the unremarkable default.
+        expect(text.match(/7 reactions/g)).toHaveLength(1);
+        expect(text).not.toContain('0 reactions');
       } finally { rmSync(root, { recursive: true, force: true }); }
     });
 
@@ -2391,6 +2457,29 @@ describe('fleet supply work', () => {
       ], 10);
       expect(items[0]).toMatchObject({ kind: 'issue', ref: 'GitHub issue #60', assigned: true });
       for (const item of items.slice(1)) expect(item).not.toHaveProperty('assigned');
+    });
+
+    it('supplyContributorItems emits reactionCount on issue items only, re-validated at emit', () => {
+      const items = supplyContributorItems([
+        { title: 'Reacted issue', source: 'GitHub issue #80', reactionCount: 4 },
+        // Only a non-negative safe integer is a count: fractional, negative
+        // and non-number values emit no field rather than an unvalidated
+        // tracker number.
+        { title: 'Fractional count', source: 'GitHub issue #81', reactionCount: 1.5 },
+        { title: 'Negative count', source: 'GitHub issue #82', reactionCount: -2 },
+        { title: 'String count', source: 'GitHub issue #83', reactionCount: 'many' as unknown as number },
+        // A verified zero is real data and emits; checkout-local work never
+        // carries tracker reactions — even a hand-built candidate smuggling
+        // the field in emits none.
+        { title: 'Zero reactions', source: 'GitHub issue #84', reactionCount: 0 },
+        { title: 'Roadmap work', source: 'ROADMAP.md:2', reactionCount: 6 },
+      ], 10);
+      const byRef = new Map(items.map(item => [item.ref, item]));
+      expect(byRef.get('GitHub issue #80')).toMatchObject({ kind: 'issue', reactionCount: 4 });
+      expect(byRef.get('GitHub issue #84')).toMatchObject({ kind: 'issue', reactionCount: 0 });
+      for (const ref of ['GitHub issue #81', 'GitHub issue #82', 'GitHub issue #83', 'ROADMAP.md:2']) {
+        expect(byRef.get(ref)).not.toHaveProperty('reactionCount');
+      }
     });
 
     it('supplyContributorItems emits triageHold on issue items only, canonical and sorted', () => {

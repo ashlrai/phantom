@@ -297,12 +297,18 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
       // The activity triple prints under the labels: filed-at, last-touched
       // and comment count are the freshness signal that separates live work
       // from an issue untouched since it was filed — real tracker data the
-      // scan already read, printed only for the fields that validated.
-      if (item.createdAt !== undefined || item.updatedAt !== undefined || item.commentCount !== undefined) {
+      // scan already read, printed only for the fields that validated. The
+      // reaction count rides the same line but only when positive: it is
+      // the community-interest signal ("votes as evidence"), and zero
+      // reactions is the unremarkable default every unloved issue shares,
+      // while a positive total is worth a reader's eye.
+      if (item.createdAt !== undefined || item.updatedAt !== undefined || item.commentCount !== undefined
+        || (item.reactionCount !== undefined && item.reactionCount > 0)) {
         const parts: string[] = [];
         if (item.createdAt !== undefined) parts.push(`opened ${item.createdAt.slice(0, 10)}`);
         if (item.updatedAt !== undefined) parts.push(`last activity ${item.updatedAt.slice(0, 10)}`);
         if (item.commentCount !== undefined) parts.push(`${item.commentCount} comment${item.commentCount === 1 ? '' : 's'}`);
+        if (item.reactionCount !== undefined && item.reactionCount > 0) parts.push(`${item.reactionCount} reaction${item.reactionCount === 1 ? '' : 's'}`);
         console.log(`  ${parts.join(', ')}`);
       }
       // The author association prints beside the descriptive metadata:

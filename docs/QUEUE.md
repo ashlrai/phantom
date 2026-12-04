@@ -1812,7 +1812,15 @@ provenance half of the trust signals — `labels` and `triageHold` say how
 the work was vetted, this says who filed it, so a maintainer-filed spec
 and a community-filed report that earned the supply marks read
 differently to a contributor deciding where to invest (a missing or
-unrecognized value carries no field rather than a guessed association) —
+unrecognized value carries no field rather than a guessed association),
+and, for issues only, `reactionCount` — the issue's tracker reaction
+total (`reactions.total_count` on the search row): how many people
+reacted to the report, the community-interest signal docs/COMMUNITY.md's
+"votes as evidence" names when deciding what to work on (a missing or
+malformed reactions object carries no field rather than a guessed count;
+a validated 0 reports verbatim in the JSON while text mode prints the
+count only when positive, since zero reactions is the unremarkable
+default) —
 under
 schema `fleet.supply-contributor.v1`, whose `guide`
 field names `docs/CONTRIBUTE-WITH-AN-AGENT.md` and whose `guideUrl` field
