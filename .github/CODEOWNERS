@@ -1388,6 +1388,7 @@
 /test/merge-queue-loop.test.ts @masonwyatt23
 /test/merge-temp-worktree-reaper.test.ts @masonwyatt23
 /test/metrics-boundary.test.ts @masonwyatt23
+/test/metrics-loop-sync.test.ts @masonwyatt23
 /test/metrics-pillar.test.ts @masonwyatt23
 /test/mirror-git-bounded.test.ts @masonwyatt23
 /test/mirror-repo-deadline.test.ts @masonwyatt23

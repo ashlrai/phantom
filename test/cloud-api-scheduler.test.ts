@@ -51,6 +51,12 @@ const betScoring = vi.hoisted(() => ({
   })),
 }));
 vi.mock('../src/core/metrics/bets-score-sync.js', () => ({ syncBetScoring: betScoring.syncBetScoring }));
+const loopReport = vi.hoisted(() => ({
+  syncLoopReport: vi.fn(async () => ({
+    intact: true, fresh: true, wrote: false, hintsAt: '2026-11-24T12:00:00.000Z',
+  })),
+}));
+vi.mock('../src/core/metrics/loop-sync.js', () => ({ syncLoopReport: loopReport.syncLoopReport }));
 const outsideOutcomes = vi.hoisted(() => ({
   syncOutsidePrOutcomes: vi.fn(async () => ({
     state: 'missing' as const, journalPath: '/x', sourceState: 'missing' as const,
@@ -66,6 +72,7 @@ const {
   CLOUD_BETS_EVERY_MS,
   CLOUD_IMPROVE_EVERY_MS,
   CLOUD_IMPROVE_FIRST_DELAY_MS,
+  CLOUD_LOOP_EVERY_MS,
   CLOUD_MEASURE_EVERY_MS,
   CLOUD_REFRESH_EVERY_MS,
   cloudSchedulerRefusal,
@@ -91,6 +98,7 @@ beforeEach(() => {
   });
   measurements.syncImproveMeasurements.mockClear();
   betScoring.syncBetScoring.mockClear();
+  loopReport.syncLoopReport.mockClear();
   outsideOutcomes.syncOutsidePrOutcomes.mockClear();
   vi.useFakeTimers();
 });
@@ -204,6 +212,28 @@ describe('cadence', () => {
     startCloudScheduler({}, { log: () => undefined });
     await vi.advanceTimersByTimeAsync(CLOUD_IMPROVE_FIRST_DELAY_MS);
     expect(betScoring.syncBetScoring).not.toHaveBeenCalled();
+    Object.assign(stop, { kill: false, paused: false });
+  });
+
+  it('refreshes the self-awareness loop report on its own hourly job', async () => {
+    const loop = vi.fn(async () => ({ wrote: true }));
+    startCloudScheduler({}, { refresh: async () => undefined, improve: async () => undefined, measure: async () => undefined, bets: async () => undefined, loop, log: () => undefined });
+    await vi.advanceTimersByTimeAsync(CLOUD_IMPROVE_FIRST_DELAY_MS);
+    expect(loop).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(CLOUD_LOOP_EVERY_MS);
+    expect(loop).toHaveBeenCalledTimes(2);
+  });
+
+  it('the default loop job runs the report sync and Stop holds it', async () => {
+    startCloudScheduler({}, { log: () => undefined });
+    await vi.advanceTimersByTimeAsync(CLOUD_IMPROVE_FIRST_DELAY_MS);
+    expect(loopReport.syncLoopReport).toHaveBeenCalledTimes(1);
+    stopCloudScheduler();
+    loopReport.syncLoopReport.mockClear();
+    Object.assign(stop, { kill: true, paused: false });
+    startCloudScheduler({}, { log: () => undefined });
+    await vi.advanceTimersByTimeAsync(CLOUD_IMPROVE_FIRST_DELAY_MS);
+    expect(loopReport.syncLoopReport).not.toHaveBeenCalled();
     Object.assign(stop, { kill: false, paused: false });
   });
 

@@ -2404,8 +2404,15 @@ There are two ways to launch backlog items:
   launched bets (`syncBetScoring`, the same cycle `phm bets score` runs): it
   folds `metrics/bets.jsonl` first and only pays for the full loop collection
   — `gh` reads, the installed-bundle probe, node and teammate sources — while
-  a bet is actually launched, so the common tick is one small file read. The
-  jobs never overlap themselves, and each distinct error is logged once.
+  a bet is actually launched, so the common tick is one small file read. A
+  sibling hourly job refreshes the self-awareness loop report
+  (`syncLoopReport`): `phm metrics loop` stayed a manual verb, so
+  `metrics/loop-<day>.json`, `metrics/selection-hints.json`,
+  `metrics/bets-share.json` and the morning loop fields went stale past the
+  72 h bound their consumers enforce. The sync gates on the hints stamp —
+  a fresh report costs one small file read per tick and the full collection
+  runs about once a day. The jobs never overlap themselves, and each
+  distinct error is logged once.
 
 ---
 
