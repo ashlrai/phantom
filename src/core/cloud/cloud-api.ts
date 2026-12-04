@@ -519,7 +519,7 @@ export function refreshCloudPrPreviewsGuarded(): Promise<{ checked: number; upda
 // Guarded jobs (shared by the scheduler and the POST routes)
 // ---------------------------------------------------------------------------
 
-type JobName = 'refresh' | 'improve' | 'preview' | 'measure' | 'bets' | 'loop';
+type JobName = 'refresh' | 'improve' | 'preview' | 'measure' | 'bets' | 'loop' | 'ciMetrics';
 const inFlight: Partial<Record<JobName, Promise<unknown>>> = {};
 
 /**
@@ -562,6 +562,7 @@ export const CLOUD_IMPROVE_EVERY_MS = 60 * 60 * 1000;
 export const CLOUD_MEASURE_EVERY_MS = 60 * 60 * 1000;
 export const CLOUD_BETS_EVERY_MS = 60 * 60 * 1000;
 export const CLOUD_LOOP_EVERY_MS = 60 * 60 * 1000;
+export const CLOUD_CI_METRICS_EVERY_MS = 60 * 60 * 1000;
 export const CLOUD_IMPROVE_FIRST_DELAY_MS = 2 * 60 * 1000;
 
 /** Why this process must not run the scheduler; null when it may. */
@@ -591,6 +592,7 @@ export interface CloudSchedulerDeps {
   measure?: () => Promise<unknown>;
   bets?: () => Promise<unknown>;
   loop?: () => Promise<unknown>;
+  ciMetrics?: () => Promise<unknown>;
   log?: (message: string) => void;
 }
 
@@ -730,6 +732,28 @@ export function startCloudScheduler(env: NodeJS.ProcessEnv = process.env, deps: 
       return null;
     }
   });
+  // Refresh ci-metrics.json — the file's missing scheduled leg: `phm
+  // ci-metrics` stayed a manual verb, so the world model's ci.repos /
+  // ci.medianDailyTtgSeconds fields read stale or missing evidence between
+  // operator runs. syncCiMetrics gates on the saved generatedAt stamp
+  // itself, so the hourly tick costs one small file read while the metrics
+  // are fresh and the full gh sweep runs about once a day. Stop/Pause hold
+  // it like the other unattended jobs; a degraded pass is logged once per
+  // distinct error.
+  const ciMetrics = deps.ciMetrics ?? (async () => {
+    const held = await unattendedHold();
+    if (held) { try { log(`cloud ci-metrics skipped: ${held}`); } catch { /* never throws */ } return null; }
+    try {
+      const { syncCiMetrics } = await import('../ci-metrics.js');
+      const res = await syncCiMetrics();
+      if (res.wrote) try { log(`cloud ci-metrics: refreshed ${res.repos ?? 'unknown'} repo row(s)`) } catch { /* never throws */ }
+      else if (res.reason !== undefined) try { log(`cloud ci-metrics degraded (${res.reason})`) } catch { /* never throws */ }
+      return res;
+    } catch (err) {
+      try { log(`cloud ci-metrics failed (${errorText(err)})`) } catch { /* never throws */ }
+      return null;
+    }
+  });
   const state: SchedulerState = { timers: [], running: {}, lastError: {} };
 
   const tick = (name: JobName, job: () => Promise<unknown>): void => {
@@ -764,6 +788,7 @@ export function startCloudScheduler(env: NodeJS.ProcessEnv = process.env, deps: 
     every(CLOUD_MEASURE_EVERY_MS, () => tick('measure', measure));
     every(CLOUD_BETS_EVERY_MS, () => tick('bets', bets));
     every(CLOUD_LOOP_EVERY_MS, () => tick('loop', loop));
+    every(CLOUD_CI_METRICS_EVERY_MS, () => tick('ciMetrics', ciMetrics));
     const first = setTimeout(() => tick('improve', improve), CLOUD_IMPROVE_FIRST_DELAY_MS);
     first.unref?.();
     state.timers.push(first);
@@ -776,6 +801,9 @@ export function startCloudScheduler(env: NodeJS.ProcessEnv = process.env, deps: 
     const firstLoop = setTimeout(() => tick('loop', loop), CLOUD_IMPROVE_FIRST_DELAY_MS);
     firstLoop.unref?.();
     state.timers.push(firstLoop);
+    const firstCiMetrics = setTimeout(() => tick('ciMetrics', ciMetrics), CLOUD_IMPROVE_FIRST_DELAY_MS);
+    firstCiMetrics.unref?.();
+    state.timers.push(firstCiMetrics);
   } catch {
     for (const t of state.timers) clearInterval(t);
     return false;

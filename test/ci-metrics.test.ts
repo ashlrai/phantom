@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, sym
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { computeDailyTtgS, loadExistingMetrics, saveMetrics, type CiMetrics } from '../src/core/ci-metrics.js';
+import { computeDailyTtgS, loadExistingMetrics, mergeCiMetrics, saveMetrics, syncCiMetrics, CI_METRICS_SYNC_MIN_AGE_MS, type CiMetricEntry, type CiMetrics } from '../src/core/ci-metrics.js';
 import { cmdCiMetrics } from '../src/cli/ci-metrics.js';
 import { FLEET_REPOS } from '../src/core/portfolio/restock-lint.js';
 import { ashlrHome } from '../src/core/cloud/store.js';
@@ -123,7 +123,7 @@ describe('computeDailyTtgS', () => {
   });
 
   it('handles empty repos (no runs) gracefully', async () => {
-    const gh = fixture({} as Record<string, { workflow_runs: Array<{ id: number }> }>);
+    const gh = fixture({});
     const result = await computeDailyTtgS(gh);
 
     for (const repo of FLEET_REPOS) {
@@ -249,6 +249,170 @@ describe('loadExistingMetrics / saveMetrics', () => {
     vi.spyOn(console, 'log').mockImplementation(() => {});
     expect(await cmdCiMetrics(['--json'], { gh: fixture(data) })).toBe(0);
     expect((await loadExistingMetrics())?.repos['ashlrai/phantom']).toEqual(metrics.repos['ashlrai/phantom']);
+  });
+});
+
+describe('syncCiMetrics', () => {
+  const NOW = Date.parse('2026-02-01T12:00:00.000Z');
+  const freshStamp = new Date(NOW - 60 * 60 * 1000).toISOString(); // 1h old — inside the gate
+  const staleStamp = new Date(NOW - CI_METRICS_SYNC_MIN_AGE_MS - 60 * 1000).toISOString();
+
+  function savedMetrics(stamp: string): CiMetrics {
+    return {
+      v: 1, generatedAt: stamp, target_s: 7200,
+      repos: {
+        'ashlrai/phantom': { repo: 'ashlrai/phantom', daily_ttg_s: 1040, lastRedRunId: 100, lastGreenRunId: 200 },
+      },
+    };
+  }
+
+  function freshRepos(): Record<string, CiMetricEntry> {
+    return {
+      'ashlrai/phantom': { repo: 'ashlrai/phantom', daily_ttg_s: 550, lastRedRunId: 300, lastGreenRunId: 301 },
+      'ashlrai/phantom-secrets': { repo: 'ashlrai/phantom-secrets', daily_ttg_s: null, lastRedRunId: null, lastGreenRunId: null },
+    };
+  }
+
+  it('skips the compute pass while the saved stamp is inside the interval', async () => {
+    const compute = vi.fn(async () => freshRepos());
+    const save = vi.fn(async () => 'unused');
+    const res = await syncCiMetrics({
+      now: () => NOW,
+      load: async () => savedMetrics(freshStamp),
+      save,
+      compute,
+    });
+    expect(res).toEqual({ intact: true, fresh: true, wrote: false, generatedAt: freshStamp });
+    expect(compute).not.toHaveBeenCalled();
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it('computes, merges and saves when the file is missing', async () => {
+    const compute = vi.fn(async () => freshRepos());
+    const saved: CiMetrics[] = [];
+    const res = await syncCiMetrics({
+      now: () => NOW,
+      load: async () => null,
+      save: async (m) => { saved.push(m); },
+      compute,
+    });
+    expect(res.wrote).toBe(true);
+    expect(res.fresh).toBe(false);
+    expect(res.generatedAt).toBe(new Date(NOW).toISOString());
+    expect(res.repos).toBe(2);
+    expect(compute).toHaveBeenCalledTimes(1);
+    expect(saved).toHaveLength(1);
+    expect(saved[0]!.repos['ashlrai/phantom']!.daily_ttg_s).toBe(550);
+  });
+
+  it('computes when the saved stamp is stale', async () => {
+    const compute = vi.fn(async () => freshRepos());
+    const res = await syncCiMetrics({
+      now: () => NOW,
+      load: async () => savedMetrics(staleStamp),
+      save: async () => undefined,
+      compute,
+    });
+    expect(res.wrote).toBe(true);
+    expect(res.fresh).toBe(false);
+    expect(compute).toHaveBeenCalledTimes(1);
+  });
+
+  it('reuses a saved pair when the fresh read still cannot pair the same red run', async () => {
+    const existing = savedMetrics(staleStamp);
+    const compute = vi.fn(async () => ({
+      'ashlrai/phantom': { repo: 'ashlrai/phantom', daily_ttg_s: null, lastRedRunId: 100, lastGreenRunId: null },
+    }));
+    const saved: CiMetrics[] = [];
+    await syncCiMetrics({
+      now: () => NOW,
+      load: async () => existing,
+      save: async (m) => { saved.push(m); },
+      compute,
+    });
+    // Same lastRedRunId 100 → the saved pair (1040s) survives the merge.
+    expect(saved[0]!.repos['ashlrai/phantom']).toEqual(existing.repos['ashlrai/phantom']);
+  });
+
+  it('drops a saved pair when the fresh read pairs a newer red run', async () => {
+    const compute = vi.fn(async () => freshRepos()); // lastRedRunId 300 ≠ saved 100
+    const saved: CiMetrics[] = [];
+    await syncCiMetrics({
+      now: () => NOW,
+      load: async () => savedMetrics(staleStamp),
+      save: async (m) => { saved.push(m); },
+      compute,
+    });
+    expect(saved[0]!.repos['ashlrai/phantom']).toEqual(freshRepos()['ashlrai/phantom']);
+  });
+
+  it('reports compute-failed without writing when compute throws', async () => {
+    const compute = vi.fn(async () => { throw new Error('gh down'); });
+    const save = vi.fn(async () => undefined);
+    const res = await syncCiMetrics({
+      now: () => NOW,
+      load: async () => null,
+      save,
+      compute,
+    });
+    expect(res).toEqual({ intact: true, fresh: false, wrote: false, generatedAt: null, reason: 'compute-failed' });
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it('reports write-failed when save throws', async () => {
+    const res = await syncCiMetrics({
+      now: () => NOW,
+      load: async () => null,
+      save: async () => { throw new Error('disk full'); },
+      compute: async () => freshRepos(),
+    });
+    expect(res.wrote).toBe(false);
+    expect(res.reason).toBe('write-failed');
+    expect(res.repos).toBe(2);
+  });
+
+  it('reports metrics-unreadable when the load path throws', async () => {
+    const compute = vi.fn(async () => freshRepos());
+    const res = await syncCiMetrics({
+      now: () => NOW,
+      load: async () => { throw new Error('read failed'); },
+      compute,
+    });
+    expect(res).toEqual({ intact: false, fresh: false, wrote: false, generatedAt: null, reason: 'metrics-unreadable' });
+    expect(compute).not.toHaveBeenCalled();
+  });
+
+  it('writes through the real file path end-to-end on a stale stamp', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'ci-metrics-sync-'));
+    vi.stubEnv('ASHLR_HOME', join(dir, 'nested', 'ashlr'));
+    try {
+      await saveMetrics(savedMetrics(staleStamp));
+      const gh = fixture(phantomFixture());
+      const res = await syncCiMetrics({ now: () => NOW, gh });
+      expect(res.wrote).toBe(true);
+      const onDisk = await loadExistingMetrics();
+      expect(onDisk?.generatedAt).toBe(new Date(NOW).toISOString());
+      expect(onDisk?.repos['ashlrai/phantom']!.daily_ttg_s).toBe(1040);
+    } finally {
+      vi.unstubAllEnvs();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('mergeCiMetrics', () => {
+  it('keeps rows for repos the fresh pass never covered', () => {
+    const existing: CiMetrics = {
+      v: 1, generatedAt: '2026-01-01T00:00:00Z', target_s: 7200,
+      repos: {
+        'ashlrai/phantom': { repo: 'ashlrai/phantom', daily_ttg_s: 1040, lastRedRunId: 100, lastGreenRunId: 200 },
+        'ashlrai/other': { repo: 'ashlrai/other', daily_ttg_s: 300, lastRedRunId: 1, lastGreenRunId: 2 },
+      },
+    };
+    const merged = mergeCiMetrics(existing, {}, '2026-02-01T00:00:00.000Z');
+    expect(merged.repos['ashlrai/other']).toEqual(existing.repos['ashlrai/other']);
+    expect(merged.generatedAt).toBe('2026-02-01T00:00:00.000Z');
+    expect(merged.target_s).toBe(7200);
   });
 });
 

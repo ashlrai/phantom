@@ -2411,7 +2411,13 @@ There are two ways to launch backlog items:
   `metrics/bets-share.json` and the morning loop fields went stale past the
   72 h bound their consumers enforce. The sync gates on the hints stamp —
   a fresh report costs one small file read per tick and the full collection
-  runs about once a day. The jobs never overlap themselves, and each
+  runs about once a day. A sibling hourly job refreshes
+  `~/.ashlr/ci-metrics.json` (`syncCiMetrics`): `phm ci-metrics` stayed a
+  manual verb, so the world model's `ci.repos` /
+  `ci.medianDailyTtgSeconds` fields read stale or missing evidence between
+  operator runs. The sync gates on the saved `generatedAt` stamp — a fresh
+  file costs one small file read per tick and the full `gh` sweep runs
+  about once a day. The jobs never overlap themselves, and each
   distinct error is logged once.
 
 ---
