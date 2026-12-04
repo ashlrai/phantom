@@ -65,8 +65,9 @@ stay absent. Finish rows' recorded `diff_lines` total (numstat
 additions plus deletions; null when untracked files make it unknowable)
 carries onto the rows as `diffLines` — the same churn measure the
 additions+deletions split sums to, so `significance()`'s size term sees
-fleet merges; the split itself is never fabricated and a missing or
-unparseable total stays absent. `batch_claim` receipts also carry the
+fleet merges; a missing or unparseable total stays absent. The split
+itself is never fabricated by this channel — it is stamped only from
+the merge gate's own record, described below. `batch_claim` receipts also carry the
 dispatcher's recorded batch `area` (the source directory a task's prompt
 names most, or the job-id family fallback), which rides onto the rows as
 `areas` — latest recorded wins, and jobs the ledger never batched stay
@@ -103,7 +104,19 @@ never recorded a landing for (human merges, landings outside the
 retained tail) stay absent, and a missing or unreadable authority
 ledger withholds the field on every row rather than blocking the
 lifecycle rows. `significance()`'s boldness term (+1 medium vs the 0.3
-default) consumes the stamped class. The same sync also stamps
+default) consumes the stamped class. The same authority tail also
+stamps the additions/deletions split: `foldAuthorityLedgerMergeDiff`
+reads each `merge:landed` record's measured diff scope — `files`,
+`linesAdded`, `linesDeleted` — into `pr.additions`/`pr.deletions`, the
+numstat split `significance()` prefers over the `diffLines` total.
+`files` stamps from the landing only when the job's finish rows recorded
+no `diff_files` count — recorded evidence wins over the fallback. A
+positive `files` count is the measured-scope proof: the landing writer
+defaults the triple to 0 when the diff measure failed, so `files: 0`
+means unmeasured and the whole triple stays absent — unknown stays
+unknown, never a fabricated zero. A missing or unreadable authority
+ledger withholds the split on every row on the same terms as `risk`.
+The same sync also stamps
 `reviewFindings` from the Devin review gate's own record: it folds the
 tail of `<ashlr>/devin/review-signals.jsonl` — the journal
 `recordDevinReviewSignal` appends one `v:1` row per `fleetDevinReview`
