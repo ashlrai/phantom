@@ -2449,6 +2449,27 @@ const TOOLS: NativeToolImpl[] = [
       return handleAgentBusBotSeatsTool(args);
     },
   },
+  {
+    name: 'ashlr_agent_bus_seat_handoffs',
+    description: 'Read the fleet-wide bot-seat handoff plan — the same `readSeatHandoffsPlan` projection `phm bots handoffs` and the isolated fleet server\'s `fleet_seat_handoffs` serve, where `ashlr_agent_bus_bot_seats` reports only the roster (seatId, participantId, state, eligible, quota, acceptsNewWork — never the pending records), `ashlr_agent_bus_work`\'s seats section narrows the plan to the seats one agent denotes and `ashlr_comms_inbox`\'s seats source keeps only eligible seats still carrying pending records as ranked items, so an MCP-connected agent planning a drain or checking which seats hold releasable work had to shell out to `phm` or reach for the isolated fleet server to see the whole-roster plan: every configured seat\'s projected lifecycle state, handoff eligibility and pending (not yet journaled) handoff records, including seats with nothing to move. `seat`, `state`, `pending`, `job` and `contains` are the only arguments, all optional and conjunctive — the same `phm bots handoffs` dry-run filters, with `job`\'s work-feed citation join running lazily inside the shared plan read so an unprovable citation stays out; every other argument is refused and every seat, fleet, runs and node root stays server-owned. Every roster seat reports its config seatId, bus participantId, projected lifecycle state (active, draining or idle) and handoff eligibility under the same rule plan and apply enforce, plus its pending handoff records — the deterministic handoffIds `phm bots handoff --seat <id> --apply` dedupes on — for eligible seats only; ineligible seats report eligible false with no records. `apply` stays false: the read never releases work, writes journals or notices, takes no lock and persists no lifecycle transition — unlike `phm bots seats`, whose roster read does persist seat state. A throwing plan read reports `status: "unavailable"`, never an invented empty roster; seat ids and participant ids are routing labels, never authenticated identities, and the plan grants no claim, release, dispatch or execution authority; no caller root, path or cwd is accepted. Read-only: the tool is read-class so KILL never gates it.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        seat: { type: 'string', pattern: '^[a-z][a-z0-9-]{1,23}$', description: 'Keep only the roster seat with this config seat id — the seat-id grammar the roster schema enforces, the same exact match `phm bots handoffs --seat` applies.' },
+        state: { type: 'string', enum: ['active', 'draining', 'idle'], description: 'Keep only seats in this projected lifecycle state — the `--state` grammar; a selected entry still reports its honest eligible/handoffs.' },
+        pending: { type: 'boolean', description: 'Keep only seats still carrying pending handoff records — the `--pending` flag; false is the same as absent.' },
+        job: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Keep only records whose held work is this job — a node-job ref equal to the id or a bus-claim key the work feed proves blocks it, the `--job` rule.' },
+        contains: { type: 'string', minLength: 1, maxLength: 512, description: 'Case-insensitive substring over each pending record\'s scrubbed ref/branch/pr text — the `--contains` rule every bus read shares.' },
+      },
+      required: [],
+      additionalProperties: false,
+    },
+    safety: 'read',
+    handler: async args => {
+      const { handleAgentBusSeatHandoffsTool } = await import('./agents/bus-seat-handoffs-mcp.js');
+      return handleAgentBusSeatHandoffsTool(args);
+    },
+  },
 ];
 
 // ---------------------------------------------------------------------------
