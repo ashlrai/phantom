@@ -115,7 +115,12 @@ ready yet" half of the
 — beside a supply label may not be ready: the ready marks can be stale or
 the report is being re-triaged, so it carries `triageHold` naming the hold
 labels and text mode prints a `triage hold:` line: check the issue and its
-latest comments before starting. An item a merged pull request
+latest comments before starting. An issue still carrying a close-out label —
+`duplicate`, `invalid`, `question` or `wontfix`, the tracker's own
+"probably not workable" vocabulary — beside a supply label may already have
+been judged unpickable or the mark may be stale, so it carries `notWorkable`
+naming the labels and text mode prints a `not workable:` line: check the
+issue and its latest comments before starting. An item a merged pull request
 referenced without closing it is marked `mergedRefs`: related work may
 already be on master, so verify the issue's acceptance criteria against
 current `master` before starting — and if they are already satisfied, say

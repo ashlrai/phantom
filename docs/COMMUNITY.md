@@ -36,7 +36,12 @@ Labels are independent marks, not a state: an issue can carry `agent-ready`
 beside `needs-info` or `needs-triage` while it is being re-triaged or its
 ready mark is stale. The `--contributor` list still shows such an issue but
 marks it `triageHold` and prints a `triage hold:` line, so the contributor
-checks the issue and its latest comments before investing.
+checks the issue and its latest comments before investing. The same goes for
+the tracker's close-out labels — `duplicate`, `invalid`, `question` or
+`wontfix`: an issue carrying one beside a supply label may already have been
+judged unpickable (or the mark may be stale), so the list marks it
+`notWorkable` and prints a `not workable:` line — again, check the issue and
+its latest comments before starting.
 
 When deciding what to work on, consider how many distinct people reported the
 problem, whether it blocks installation or use, how broadly it applies, and
