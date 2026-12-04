@@ -1230,6 +1230,33 @@ No public broker is deployed, so the command is a plan, not a service:
   `/-/ping` says nothing about whether packument and tarball fetches
   work), or an unparseable reply — never a verdict either way. This
   probe too spawns on `status` only; `join` and `leave` never touch it.
+  `status` also reports `githubApi`: this machine's api.github.com route
+  verdict — whether an unauthenticated `GET /rate_limit` comes back
+  carrying GitHub's `X-GitHub-Request-Id`, the edge's own stamp on every
+  API answer. api.github.com is the host `phm fleet supply
+  --contributor`'s anonymous issue/PR reads and every `gh api` call —
+  `ghAuth`'s own verification, `ghFork`'s fork read, `gh pr create` —
+  share, and no other verdict reaches it: git's github.com route
+  (clone, fetch, push) covers a different host a network can route
+  independently, the npm-registry verdict covers registry.npmjs.org,
+  and `ghFork`'s api read runs only behind a working gh sign-in — so a
+  contributor without gh, or a signed-in gh whose api read failed into
+  `unknown`, had no signal naming the host the supply scan needs
+  regardless of gh. `ok` means the response carried the stamp at any
+  HTTP status — a 403 rate-limit or 404 still proves the route the real
+  reads share works; `unreachable` means the fetch failed on a completed
+  network- or TLS-class error — the errno family (`ENOTFOUND`,
+  `ECONNREFUSED`, `ETIMEDOUT`, the certificate-verification set an
+  SSL-inspection middlebox trips, undici's connect-timeout spelling)
+  the supply scan's fetch and `gh api` die on identically; `unknown`
+  means the check could not complete a verdict — the probe's own 10 s
+  timeout, a response without the stamp (something answered, but not
+  provably GitHub — the route unproven either way, the same verdict an
+  HTTP-status answer earns `npmRegistry`), a non-errno fetch failure or
+  a throwing probe — never a verdict either way. The request is
+  unauthenticated and only the verdict is reported; no credential or
+  handle leaves the probe. This probe too fetches on `status` only;
+  `join` and `leave` never touch it.
   `status` also
   reports `ghAuth`: this machine's GitHub CLI verdict — the same
   `gh auth status --json hosts` check `phm node join` prints as `ghAuth`,
@@ -1323,7 +1350,7 @@ No public broker is deployed, so the command is a plan, not a service:
   imply, in the order the documented fork pull-request path hits them —
   the runtime floor, git, npm, the checkout's presence and repo access,
   the npm-registry route, the checkout's deps, git identity,
-  gh sign-in, the fork, the fork remote, disk and phm drift — checkout drift first, then
+  the api.github.com route, gh sign-in, the fork, the fork remote, disk and phm drift — checkout drift first, then
   the published-release fallback when no checkout target exists — as one
   fix string, or `null`
   when no reported verdict names a blocker. Only a positive `missing`,
