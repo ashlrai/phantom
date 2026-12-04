@@ -100,7 +100,7 @@ export interface SupplyWorkDeps {
   readIssues?: typeof readIssues;
   readRoadmap?: typeof readRoadmap;
   readTodos?: typeof readTodos;
-  /** The open-PR closing-reference scan behind both modes' in-flight verdicts: --contributor marks claimed issues on its items, --lane excludes them from the READY lines it suggests. Default: readOpenPrIssueRefs(). */
+  /** The open-PR closing-reference scan behind both modes' in-flight verdicts: --contributor marks claimed issues on its items, --lane excludes them from the READY lines it suggests. The caller's deps.total latch carries the tracker's reported open-PR total_count onto sources.prs.total the same way deps.incomplete carries partial. Default: readOpenPrIssueRefs(). */
   readPrRefs?: typeof readOpenPrIssueRefs;
   /** Per-issue merged-PR reference read behind --contributor's mergedRefs marks: the issue number in, the merged PRs that cross-referenced it plus whether the timeline walk finished inside its page bound, or null when the timeline cannot be read. Default: readIssueMergedRefs over the live transports, one shared anonymous-failure latch across the page. */
   readMergedRefs?: (issue: number) => Promise<IssueMergedRefs | null>;
@@ -192,14 +192,23 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
     // GitHub flagged incomplete still returns real rows, so it reports ok
     // with partial — the in-flight marks are a lower bound on the claims.
     const prsIncomplete = { value: false };
+    // The same reported-total latch the issues scan carries, fresh per scan:
+    // the PR query's total_count is the tracker's open-PR count, so a partial
+    // or row-skipping scan reads "57 of 340 open" — how much of the in-flight
+    // check the marks could miss — instead of a bare count that looks like
+    // full coverage. A stubbed reader that ignores deps leaves it null and
+    // the field stays absent, never a guessed total.
+    const prsTotal = { value: null as number | null };
     const [gathered, prRefs] = await Promise.all([
       gatherSupplyCandidates(deps),
-      (deps.readPrRefs ?? readOpenPrIssueRefs)({ incomplete: prsIncomplete }).catch((): null => null),
+      (deps.readPrRefs ?? readOpenPrIssueRefs)({ incomplete: prsIncomplete, total: prsTotal }).catch((): null => null),
     ]);
     const { sources, candidates, checkout } = gathered;
     sources.prs = prRefs === null
       ? { status: 'unknown', count: null }
-      : { status: 'ok', count: prRefs.scanned, ...(prsIncomplete.value ? { partial: true as const } : {}) };
+      : { status: 'ok', count: prRefs.scanned,
+          ...(prsTotal.value !== null ? { total: prsTotal.value } : {}),
+          ...(prsIncomplete.value ? { partial: true as const } : {}) };
     // Dedupe and rank the whole candidate set once — items can never outnumber
     // candidates, so candidates.length is already an unbounded page — then take
     // the requested slice. `available` is the full pickable supply: without it a
@@ -423,9 +432,14 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
   // Three independent reads run together: the candidate scans, the open-PR
   // closing-reference scan and the queue file dedupe reads.
   const prsIncomplete = { value: false };
+  // The same reported-total latch --contributor's PR scan carries: the
+  // tracker's open-PR total_count rides sources.prs.total so the source line
+  // reads "57 of 340 open" — the in-flight exclusion's coverage made
+  // visible — rather than a bare scanned count.
+  const prsTotal = { value: null as number | null };
   const [{ sources, candidates, checkout }, prRefs, queueSource] = await Promise.all([
     gatherSupplyCandidates(deps),
-    (deps.readPrRefs ?? readOpenPrIssueRefs)({ incomplete: prsIncomplete }).catch((): null => null),
+    (deps.readPrRefs ?? readOpenPrIssueRefs)({ incomplete: prsIncomplete, total: prsTotal }).catch((): null => null),
     readSource(queuePath, ROUTER_QUEUE_MAX_BYTES, false),
   ]);
   // The PR scan is the in-flight half of supply, the same verdict the
@@ -438,7 +452,9 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
   // reports partial — the exclusion set is a lower bound on the claims.
   sources.prs = prRefs === null
     ? { status: 'unknown', count: null }
-    : { status: 'ok', count: prRefs.scanned, ...(prsIncomplete.value ? { partial: true as const } : {}) };
+    : { status: 'ok', count: prRefs.scanned,
+        ...(prsTotal.value !== null ? { total: prsTotal.value } : {}),
+        ...(prsIncomplete.value ? { partial: true as const } : {}) };
   // 'missing' is a positive read — the file is absent, so the queue holds no
   // proposals and the dedupe set is verifiably empty (a first run emits its
   // candidates). 'degraded' means the file exists but cannot be read within

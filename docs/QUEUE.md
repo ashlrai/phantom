@@ -1827,9 +1827,10 @@ or body closes one of the listed issues (`Fixes #N`, `Closes #N`,
 `Resolves #N` — the same closing keywords GitHub itself honors, in either
 reference spelling), so an item somebody already has a PR for reads as
 claimed work instead of untouched supply. `sources.prs` reports that scan's
-health — `ok` with the number of open PRs read (`partial: true` beside the
-count when GitHub flagged the search's `incomplete_results`, so the marks
-are a lower bound on the claims), `unknown` when the tracker
+health — `ok` with the number of open PRs read and the tracker's reported
+open-PR `total` beside it when the response carried one (`partial: true`
+beside the count when GitHub flagged the search's `incomplete_results`, so
+the marks are a lower bound on the claims), `unknown` when the tracker
 could not be read, in which case `inFlight` stays empty rather than guessing
 nothing is in flight. The `assigned` item flag is the claim signal neither
 PR scan can see before a PR exists: an issue the tracker itself has assigned
@@ -1882,21 +1883,23 @@ and every item, mark or in-flight exclusion derived from it are a lower
 bound, never proof of coverage. Text mode prints `(partial)` on the
 source line and a caveat naming which verdict to doubt; a retry can
 return the full set.
-A `sources` entry can also carry `total`: the `issues` scan reports the
-tracker's own `total_count` — every open issue on the tracker the
-client-side supply filter narrowed `count` down from — so `count: 5`
-beside `total: 847` reads as thin labeling on a large tracker rather
-than a small one. The value is reported verbatim even when it disagrees
-with the rows read, a `partial` source already marks that coverage as
-a lower bound, and the field stays absent when the response carried no
-usable total — unknown stays absent, never a guessed 0. Text mode
-prints it as `of <total> open` on the source line (`issues: 5 of 847
-open`). The empty-supply note reads it too: a reported `total: 0`
-means the tracker has no open issues at all, while a nonzero total
-with zero supply candidates means open work exists but none carries a
-supply mark — so the note names asking for the `agent-ready` label on
-a well-scoped existing issue as the faster route before filing a new
-one.
+A `sources` entry can also carry `total`: each GitHub search scan reports
+the tracker's own `total_count` for its query — `issues` counts every open
+issue the client-side supply filter narrowed `count` down from, and `prs`
+counts every open pull request the in-flight scan's `count` of rows read
+came from — so `count: 5` beside `total: 847` reads as thin labeling on a
+large tracker rather than a small one, and a partial `prs` scan reads
+"57 of 340 open" as how much of the claim check it could see. The value
+is reported verbatim even when it disagrees with the rows read, a
+`partial` source already marks that coverage as a lower bound, and the
+field stays absent when the response carried no usable total — unknown
+stays absent, never a guessed 0. Text mode prints it as `of <total>
+open` on the source line (`issues: 5 of 847 open`). The empty-supply
+note reads the issues total too: a reported `total: 0` means the tracker
+has no open issues at all, while a nonzero total with zero supply
+candidates means open work exists but none carries a supply mark — so
+the note names asking for the `agent-ready` label on a well-scoped
+existing issue as the faster route before filing a new one.
 Text mode prints one `ref — title` line per item with
 the item's URL, labels, activity dates and guidance beneath it and an
 `in flight:` line naming the

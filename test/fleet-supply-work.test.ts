@@ -519,6 +519,27 @@ describe('fleet supply work', () => {
     } finally { rmSync(root, { recursive: true, force: true }); }
   });
 
+  it('carries the tracker open-PR total onto the lane-mode prs source', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+    try {
+      mkdirSync(join(root, 'queue'), { recursive: true });
+      writeFileSync(join(root, 'queue', 'router-queue.md'), '');
+      const { code, report } = await runSupply({
+        ...supplyDeps(root),
+        // The same latch --contributor's PR scan carries: a READY-line
+        // suggestion drops in-flight candidates on this scan's claims, so
+        // its coverage reads "57 of 340 open" — how much of the open-PR set
+        // the exclusion could see — not a bare scanned count.
+        readPrRefs: async (scan?: { total?: { value: number | null } }) => {
+          if (scan?.total !== undefined) scan.total.value = 340;
+          return { scanned: 57, refs: new Map<number, readonly number[]>() };
+        },
+      });
+      expect(code).toBe(0);
+      expect(report.sources.prs).toEqual({ status: 'ok', count: 57, total: 340 });
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
   describe('readIssues gh fallback', () => {
     const starterIssue = (n: number) => ({ title: `Starter ${n}`, number: n, labels: [{ name: 'good first issue' }] });
     // The issue-search endpoint wraps each page in { total_count, items }.
@@ -889,6 +910,37 @@ describe('fleet supply work', () => {
       expect(incomplete.value).toBe(true);
       expect(scanned).toBe(1);
       expect(refs.get(7)).toEqual([101]);
+    });
+
+    it('sets the total latch to the tracker-reported open-PR total_count', async () => {
+      const total = { value: null as number | null };
+      // total_count counts every open PR the query matched, not only the
+      // rows scanned kept: a partial page or skipped malformed rows still
+      // leave the tracker's own count on the latch for sources.prs.total.
+      const { scanned } = await readOpenPrIssueRefs({
+        fetchImpl: (async () => jsonResponse({
+          total_count: 340, incomplete_results: true,
+          items: [pr(101, { body: 'Fixes #7' }), { number: 'bad' }, { title: 'no marker' }],
+        })) as unknown as typeof fetch,
+        total,
+      });
+      expect(total.value).toBe(340);
+      expect(scanned).toBe(1);
+    });
+
+    it('leaves the total latch unset when total_count is missing or malformed', async () => {
+      for (const body of [
+        { incomplete_results: false, items: [pr(1)] },
+        { total_count: 'many', incomplete_results: false, items: [pr(1)] },
+        { total_count: -2, incomplete_results: false, items: [pr(1)] },
+      ]) {
+        const total = { value: null as number | null };
+        await readOpenPrIssueRefs({
+          fetchImpl: (async () => jsonResponse(body)) as unknown as typeof fetch,
+          total,
+        });
+        expect(total.value).toBeNull();
+      }
     });
 
     it('supplyIssueNumber reads only the GitHub issue ref spelling', () => {
@@ -1986,6 +2038,47 @@ describe('fleet supply work', () => {
         // Sources with no tracker total keep their bare count lines.
         expect(text).toContain('prs: 0');
         expect(text).toContain('timelines: 1');
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
+    it('reports the tracker open-PR total beside the scanned count', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      try {
+        const { code, report } = await runContributor(['--contributor', '--json'], {
+          ...contributorDeps(root),
+          // The PR scan's own reported total: scanned counts the PR rows the
+          // in-flight check read, total is every open PR the query matched —
+          // on a partial scan "57 of 340" says how much of the claim check
+          // the marks could miss, where a bare count reads as full coverage.
+          readPrRefs: async (scan?: { total?: { value: number | null } }) => {
+            if (scan?.total !== undefined) scan.total.value = 340;
+            return { scanned: 57, refs: new Map<number, readonly number[]>() };
+          },
+        });
+        expect(code).toBe(0);
+        expect(report.sources.prs).toEqual({ status: 'ok', count: 57, total: 340 });
+        // A scan attaching no total leaves the field absent — the report
+        // never guesses a tracker size it was not told.
+        const bare = await runContributor(['--contributor', '--json'], contributorDeps(root));
+        expect(bare.report.sources.prs).toEqual({ status: 'ok', count: 0 });
+        expect(bare.report.sources.prs).not.toHaveProperty('total');
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
+    it('prints the open-PR total on the prs source line in text mode', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      try {
+        const out: string[] = [];
+        vi.spyOn(console, 'log').mockImplementation((s: string) => { out.push(s); });
+        expect(await cmdFleetSupplyWork(['--contributor'], {
+          ...contributorDeps(root),
+          readPrRefs: async (scan?: { total?: { value: number | null } }) => {
+            if (scan?.total !== undefined) scan.total.value = 340;
+            return { scanned: 57, refs: new Map<number, readonly number[]>() };
+          },
+        })).toBe(0);
+        const text = out.join('\n');
+        expect(text).toContain('prs: 57 of 340 open');
       } finally { rmSync(root, { recursive: true, force: true }); }
     });
 
