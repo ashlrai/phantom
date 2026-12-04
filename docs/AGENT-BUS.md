@@ -219,7 +219,16 @@ identical `readAgentMessages` validation, so an MCP-connected agent reads
 the fleet-wide timeline, its classified kinds, conversation/job/pr links
 and `matched`/`omitted`/`skipped`/`source` honesty without shelling out to `phm`; it
 accepts no caller root or path and passes a missing or unavailable store
-through untouched. `fleet_agent_conversations` (the same isolated fleet
+through untouched. `ashlr_agent_bus_messages` (the
+native `phm mcp` gateway tool) serves the identical projection and
+argument rule on the gateway's own surface — both run the one shared
+adapter in `src/core/agents/bus-messages-mcp.ts`, which the
+`src/mcp/fleet-agent-messages.ts` shim re-exports for the isolated
+fleet server — so a native-MCP agent reads the same classified timeline,
+applies the same filters and sees the same honest `matched`/`omitted`/
+`skipped`/`source` counts without reaching for the isolated fleet server
+or shelling out to `phm`; it likewise accepts no caller root or path and
+never claims, acks, replies, posts or renews TTL. `fleet_agent_conversations` (the same isolated fleet
 MCP server) serves the shared `agents.conversations.v1` thread read —
 `phm agents conversations`, GET
 `/api/verse/fleet/control/agent-conversations` and the Map pane's thread
