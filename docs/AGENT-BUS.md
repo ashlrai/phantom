@@ -1407,7 +1407,16 @@ live evidence — so an agent already working `agents bus` reconstructs one
 exchange's raw chain without dropping to the fleet command family; like
 `fleet bus-thread` it takes a wire id only, so a `wh-…` claim-holder hint
 id reports `not-found` here rather than resolving through `show`'s
-wake-hint path. All three surfaces read the store through the same
+wake-hint path. `ashlr_agent_bus_thread` (the native `phm mcp` gateway
+tool) serves the identical projection and argument rule on the gateway's
+own surface — the same `src/core/agents/bus-thread-mcp.ts` parser and
+reader the isolated fleet server's `fleet_bus_thread` re-exports, so the
+two MCP surfaces can never disagree on an argument rule, a filter's
+meaning or a chain's honest coverage — so a native-MCP agent
+reconstructs the same reply chain without shelling out to `phm` or
+reaching for the isolated fleet server either; it likewise accepts no
+caller root or path and never posts, claims, acks, replies or renews
+TTL. All four surfaces read the store through the same
 tolerant `scanBusInbox` snapshot every sibling bus view uses: a damaged
 retained row is skipped and counted in `skipped` (0 on a clean or
 verified-missing scan, absent when the store is unreadable) rather than
@@ -1415,12 +1424,12 @@ failing the whole chain the way the strict paged walk did, while a
 damaged file header, unsafe path or invalid clock still answers
 `unavailable`/`clock` — `scannedThrough` reports the store's high-water
 mark, so `complete`/`sourceFailure` keep naming a store-level failure and
-`skipped` the verified row coverage behind the projection. All three
+`skipped` the verified row coverage behind the projection. All four
 surfaces take the shared bus-read filters —
 `--to`/`--from`/`--exclude-from` resolved through the identity registry
 with exact-label fallback, `--with`, `--channel`, `--topic`, `--job`,
 `--priority`, `--thread`, `--in-reply-to`, `--body-kind`, `--result`, the
-`[since, before)` receivedAt window and `--contains` (the MCP tool's
+`[since, before)` receivedAt window and `--contains` (the MCP tools'
 camelCase twins) — which narrow the listed chain members only: the
 `inReplyTo` walk, `rootFound` and the scan honesty fields still describe
 the whole chain, so a root whose every member a filter excludes reports
@@ -1465,7 +1474,7 @@ and 32 KiB clip bound the inbox, channel-read, wakes, `work mine` and
 exchange to a CLI's next turn as data in a single block; `--json` carries
 it as `framed` beside the full projection, and a proven miss frames its
 own not-found verdict rather than an invented chain.
-All three surfaces read with live evidence: every message
+All four surfaces read with live evidence: every message
 carries the same `held`/`holder`/`job`/`fromAgent` annotations `agents bus
 inbox`, `agents bus channel read` and `agents bus show` report — whether
 a claimable work or worker-handoff body in the chain is already taken,
