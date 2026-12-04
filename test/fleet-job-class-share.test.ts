@@ -116,6 +116,22 @@ describe('cmdFleetJobClassShare', () => {
     expect(report.rows).toEqual([{ lane: 'total', jobs: 0, tokens: 0, author_pct: null, drain_pct: null, real_pct: null }]);
   });
 
+  it('defaults the ledger root to ASHLR_RUNS_DIR when set, --root still wins', async () => {
+    const seen: string[] = [];
+    const read = vi.fn(async (r: string) => { seen.push(r); return ''; });
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    const prior = process.env.ASHLR_RUNS_DIR;
+    process.env.ASHLR_RUNS_DIR = root;
+    try {
+      expect(await cmdFleetJobClassShare(['--json'], read, now)).toBe(0);
+      expect(seen).toEqual([root]);
+      expect(await cmdFleetJobClassShare(['--root', '/tmp/explicit', '--json'], read, now)).toBe(0);
+      expect(seen).toEqual([root, '/tmp/explicit']);
+    } finally {
+      if (prior === undefined) delete process.env.ASHLR_RUNS_DIR; else process.env.ASHLR_RUNS_DIR = prior;
+    }
+  });
+
   it('rejects invalid flags before reading', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     const read = vi.fn(async () => '');

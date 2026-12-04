@@ -1,6 +1,6 @@
 /** Offline accounting only; never changes dispatch or merge authority. */
-import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { runsRoot } from '../core/metrics/loop-collect.js';
 import { laneClassShare } from '../core/fleet/lane-class-share.js';
 import { readJobsTail } from '../core/fleet/report-ledger.js';
 
@@ -10,9 +10,11 @@ Read-only event totals in the trailing window. Missing finishes contribute zero 
 /** Retained tail bound for the class-share ledger read. */
 const CLASS_SHARE_JOBS_TAIL_BYTES = 32 * 1024 * 1024;
 
-/** Newest CLASS_SHARE_JOBS_TAIL_BYTES of metrics/jobs.jsonl; any read failure throws. */
+/** Newest CLASS_SHARE_JOBS_TAIL_BYTES of metrics/jobs.jsonl under the runs
+ * root (ASHLR_RUNS_DIR, else ~/.ashlr-runs — the same resolution fleet unfed
+ * and the other fleet reads apply); any read failure throws. */
 export async function readClassShareJobs(): Promise<string> {
-  const read = await readJobsTail(join(homedir(), '.ashlr-runs', 'metrics', 'jobs.jsonl'), CLASS_SHARE_JOBS_TAIL_BYTES);
+  const read = await readJobsTail(join(runsRoot(), 'metrics', 'jobs.jsonl'), CLASS_SHARE_JOBS_TAIL_BYTES);
   if (read.text === null) throw new Error('Unavailable metrics');
   return read.text;
 }

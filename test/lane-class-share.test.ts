@@ -1,5 +1,6 @@
 import { appendFileSync, mkdirSync, rmSync, truncateSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { mkdtemp } from 'node:fs/promises';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { classifyLaneJob, laneClassShare } from '../src/core/fleet/lane-class-share.js';
@@ -76,6 +77,23 @@ describe('lane class share', () => {
       expect(report.rows).toContainEqual({ lane: 'codex-personal', class: 'phx', launches: 1, tokens_total: 50, prs_opened: 0, prs_merged: 0 });
     } finally {
       rmSync(path, { force: true });
+    }
+  });
+
+  it('reads the ledger under ASHLR_RUNS_DIR when set, like the other fleet reads', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'class-share-runs-'));
+    try {
+      mkdirSync(join(dir, 'metrics'), { recursive: true });
+      writeFileSync(join(dir, 'metrics', 'jobs.jsonl'), `${JSON.stringify(row('RQ-PHX-ENVRUNS', 'launch'))}\n`);
+      const prior = process.env.ASHLR_RUNS_DIR;
+      process.env.ASHLR_RUNS_DIR = dir;
+      try {
+        expect(await readClassShareJobs()).toContain('RQ-PHX-ENVRUNS');
+      } finally {
+        if (prior === undefined) delete process.env.ASHLR_RUNS_DIR; else process.env.ASHLR_RUNS_DIR = prior;
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 
