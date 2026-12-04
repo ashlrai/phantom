@@ -344,6 +344,23 @@ describe('M170 — best-of-N dispatch: bestOfN > 1 routes through runBestOfN', (
     expect(passedOpts.budget).toEqual(scope.budget);
   });
 
+  it('passes the guided producer goal to runBestOfN for ordinary items', async () => {
+    enrollRepo();
+    const cfg = makeFrontierCfg({ bestOfN: 3 } as unknown as Partial<AshlrConfig['foundry']>);
+
+    await tick(cfg, { dryRun: false });
+
+    expect(mockRunBestOfN).toHaveBeenCalledTimes(1);
+    const opts = mockRunBestOfN.mock.calls[0]?.[2] as { goal?: string };
+    // The same prompt runGoal receives on the single-dispatch path:
+    // buildItemGoal's repo anchor, behavioral guidance and M507 completion
+    // contract — never runBestOfN's bare title+detail goalFor fallback.
+    expect(opts.goal).toEqual(expect.stringContaining('Repo:'));
+    expect(opts.goal).toContain('Make the smallest focused change');
+    expect(opts.goal).toContain('Do not delete, regenerate, or wholesale-rewrite');
+    expect(opts.goal).toContain('M170 test item 0');
+  });
+
   it('clamps an oversized daemon candidate count before invoking runBestOfN', async () => {
     enrollRepo();
     const cfg = makeFrontierCfg({
