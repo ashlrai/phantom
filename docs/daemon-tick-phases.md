@@ -191,6 +191,17 @@ state file plus the ledger tail, first stamp wins per job even when the
 PR head moves, gh reads per pass and per-job misses are capped, and an
 unreadable jobs ledger blocks every append. It is best-effort, never
 throws, and writes only under the runs dir.
+A `judge-playbook-sync` off-tick job on the same `selfImprove` cadence —
+launched only while `foundry.acePlaybook` is enabled — folds the
+judge-trace ledger's qualified verdict/outcome record into `judge`
+playbook lessons (`src/core/fleet/judge-playbook-sync.ts`), the producer
+the manager's JUDGE_SYSTEM playbook render had been missing. Only a
+healthy, complete trace read produces lessons; recurring evidence bars
+(same adverse-count and distinct-day minimums the judge backlog feed
+applies) gate each lesson, `addDelta`'s near-duplicate dedupe bumps hits
+on re-derived lessons, and the same pass runs the only `curate('judge')`
+call. It is best-effort, never throws, and writes only under the user's
+`~/.ashlr/vision` playbook store.
 A job that ignores
 cancellation remains single-flight until its work settles; shutdown cancels
 running jobs with bounded waiting. Once ticks keep reflection in-tick;
@@ -275,6 +286,7 @@ and persists the outcome in a `finally`, whatever `tick()` did.
 | `visit-sync`     | 1 min            | `TICK_PHASE_VISIT_SYNC_MS`; resident off-tick queue-visit journal feed |
 | `swapout-sync`   | 1 min            | `TICK_PHASE_SWAPOUT_SYNC_MS`; resident off-tick memstat → swapout-rate ledger feed |
 | `ci-boundary-sync` | 2 min          | `TICK_PHASE_CI_BOUNDARY_SYNC_MS`; resident off-tick gh → jobs.jsonl CI-boundary feed |
+| `judge-playbook-sync` | 1 min       | `TICK_PHASE_JUDGE_PLAYBOOK_SYNC_MS`; resident off-tick judge-trace → playbook lesson feed, acePlaybook-gated |
 | `ci-rerun`       | 5 min            | `TICK_PHASE_CI_RERUN_MS`; optional resident off-tick flake maintenance |
 | `auto-merge`, `proposal-repair` | 5 min | `TICK_PHASE_MAINTENANCE_MS`                   |
 | `capacity`       | 30 s             | `TICK_PHASE_CAPACITY_MS`; internally probed             |

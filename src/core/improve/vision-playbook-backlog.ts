@@ -16,9 +16,13 @@
  * reader is gated the other way: renderPlaybook('strategy') feeds the
  * strategist prompt and renderPlaybook('judge') feeds the fleet
  * manager's JUDGE_SYSTEM rubric (src/core/fleet/manager.ts), each only
- * when the same flag is on. addDelta('judge', ...) appears only in
- * tests — no production path ever writes a judge-section entry, and
- * curate is never invoked for 'judge' either.
+ * when the same flag is on. addDelta('judge', ...) gained its producer
+ * in judge-playbook-sync (src/core/fleet/judge-playbook-sync.ts — the
+ * daemon off-tick job distilling qualified judge-trace verdict/outcome
+ * evidence into lessons on the selfImprove cadence, gated on the same
+ * flag), which also runs the only curate('judge') call; zero active
+ * judge rows now means the sync has not yet accumulated qualifying
+ * evidence or is not running, not that no producer exists.
  *
  * Until now the journal's only readers were the playbook module's own
  * render/curate paths, so three recorded states produced evidence only
@@ -26,8 +30,10 @@
  *
  *  - judge-starved: with foundry.acePlaybook enabled the manager
  *    renders an '=== ACCUMULATED JUDGE LESSONS ===' block into every
- *    judgeProposal system prompt, but the judge section can never
- *    hold an entry — the rendered channel has no producer.
+ *    judgeProposal system prompt, and the judge section's only
+ *    producer is the judge-playbook-sync off-tick job — zero active
+ *    judge entries means the sync has not yet accumulated qualifying
+ *    judge-trace evidence or is not running.
  *  - unread-store: with the flag off, vetoPlaybook still appends
  *    strategy deltas on every Mason veto while every render and the
  *    only curate call sit behind the same flag — the store is
@@ -307,7 +313,7 @@ export function foldVisionPlaybookCells(input: VisionPlaybookFoldInput): VisionP
 const NO_CHANGE = 'If the flag state changed deliberately since the evidence was recorded (acePlaybook enabled or disabled on purpose), the playbook entries are genuine one-off lessons rather than the structural patterns the cells describe, the retired rows are deliberate audit retention the owner wants kept, the oversized file reflects a deliberate retention choice, or the cause is owner-only (editing ~/.ashlr/vision/playbook.jsonl itself, host permissions) — report no-change and name the evidence.';
 
 /** The evidence pointers every prompt shares; the journal path and call sites are named so the session can reproduce the fold. */
-const EVIDENCE = 'The evidence is ~/.ashlr/vision/playbook.jsonl (playbookPath in src/core/vision/playbook.ts — resolved under the user\'s home directly, not $ASHLR_HOME): addDelta is the only append API, curate the only compaction, renderPlaybook the only renderer, and readEntries parses the whole file on every call. Production writers: the strategist\'s acePlaybook block (src/core/vision/strategist.ts — strategy deltas and the only curate call, both gated on foundry.acePlaybook === true) and leader-apply\'s vetoPlaybook (src/core/vision/leader-apply.ts — strategy deltas on every Mason veto, ungated). Production readers: renderPlaybook(\'strategy\') into the strategist prompt (strategist.ts) and renderPlaybook(\'judge\') into the fleet manager\'s JUDGE_SYSTEM rubric (src/core/fleet/manager.ts), each only when the same flag is on. addDelta(\'judge\', ...) appears only in tests.';
+const EVIDENCE = 'The evidence is ~/.ashlr/vision/playbook.jsonl (playbookPath in src/core/vision/playbook.ts — resolved under the user\'s home directly, not $ASHLR_HOME): addDelta is the only append API, curate the only compaction, renderPlaybook the only renderer, and readEntries parses the whole file on every call. Production writers: the strategist\'s acePlaybook block (src/core/vision/strategist.ts — strategy deltas and a curate call, both gated on foundry.acePlaybook === true) and leader-apply\'s vetoPlaybook (src/core/vision/leader-apply.ts — strategy deltas on every Mason veto, ungated). Production readers: renderPlaybook(\'strategy\') into the strategist prompt (strategist.ts) and renderPlaybook(\'judge\') into the fleet manager\'s JUDGE_SYSTEM rubric (src/core/fleet/manager.ts), each only when the same flag is on. addDelta(\'judge\', ...) has one production caller: the judge-playbook-sync off-tick job (src/core/fleet/judge-playbook-sync.ts), which folds the judge-trace ledger\'s qualified verdict/outcome record into judge lessons on the selfImprove cadence and runs the only curate(\'judge\') call — both gated on the same flag.';
 
 const sectionSummary = (cell: VisionPlaybookCell): string =>
   `${cell.validRows} valid row(s) — strategy ${cell.strategyActive} active / ${cell.strategyRetired} retired, judge ${cell.judgeActive} active / ${cell.judgeRetired} retired${cell.otherRows > 0 ? `, other sections ${cell.otherRows}` : ''}${cell.skippedRows > 0 ? `, ${cell.skippedRows} malformed line(s) skipped` : ''}`;
@@ -317,13 +323,13 @@ const boundText = (cell: VisionPlaybookCell): string =>
 
 function judgeStarvedPrompt(cell: VisionPlaybookCell): string {
   return [
-    `Phantom's ACE judge playbook channel is wired read-side but has no producer — foundry.acePlaybook is enabled, so the fleet manager renders an '=== ACCUMULATED JUDGE LESSONS ===' block into every judgeProposal system prompt, yet the playbook journal holds ${cell.judgeActive} active judge-section ${cell.judgeActive === 1 ? 'entry' : 'entries'} (${sectionSummary(cell)}).`,
+    `Phantom's ACE judge playbook channel renders but still holds no lessons — foundry.acePlaybook is enabled, so the fleet manager renders an '=== ACCUMULATED JUDGE LESSONS ===' block into every judgeProposal system prompt, yet the playbook journal holds ${cell.judgeActive} active judge-section ${cell.judgeActive === 1 ? 'entry' : 'entries'} (${sectionSummary(cell)}).`,
     '',
-    `addDelta is the only way a lesson enters the store, and its only production callers write 'strategy' rows: the strategist's acePlaybook block delta-curates strategy lessons, and leader-apply's vetoPlaybook records Mason's Leader vetoes as strategy deltas. addDelta('judge', ...) appears only in tests — no judge-verdict distillation, no leader-feedback path and no scheduled job ever calls it, and curate is likewise only ever invoked for 'strategy'. The judge render path (manager.ts judgePlaybookCtx → JUDGE_SYSTEM) therefore always renders an empty block: judge proposals run without the accumulated-judgment context the flag exists to provide, and judge lessons can never accumulate no matter how many verdicts the fleet records.${cell.judgeRetired > 0 ? ` ${cell.judgeRetired} retired judge row(s) exist, so judge entries were written at some point and then curated away — or written by hand.` : ''}`,
+    `The producer now exists: the daemon's judge-playbook-sync off-tick job (src/core/fleet/judge-playbook-sync.ts) folds the judge-trace ledger's qualified verdict/outcome record into addDelta('judge', ...) lessons on the selfImprove cadence — but only when recurring evidence clears the same bars the judge-backlog feed applies (enough qualified adverse 'ship' outcomes across enough UTC days in the window, outnumbering held merges), and only while the flag stays on. Zero active judge entries therefore means one of: the job has not run yet on a fresh install, qualified judge-trace outcomes are too sparse to distill honestly (check \`phm fleet judge-traces --outcome-only --json\` and \`phm fleet judge-health --json\`), foundry.selfImprove is off so the cadence never fires, or the job is failing — its lastStatus/lastError ride the off-tick phase record in \`phm daemon status --json\`. addDelta's near-duplicate dedupe bumps hits on a re-derived lesson, and curate('judge') inside the same job retires stale low-hit entries.${cell.judgeRetired > 0 ? ` ${cell.judgeRetired} retired judge row(s) exist — judge entries were written at some point and then curated away, or written by hand.` : ''}`,
     '',
     EVIDENCE,
     '',
-    `Decide the honest fix in this repository's src/: wire a judge-lesson producer — for example distilling recurring judge-verdict patterns from the judge-trace store into addDelta('judge', ...) on a bounded cadence, mirroring how the strategy side learns — or remove the dead render path (the judge half of the acePlaybook flag: manager.ts's judgePlaybookCtx and the JUDGE_SYSTEM injection) if judge lessons were deliberately dropped. If a producer exists on a path this fold cannot see (another store feeding judge entries), report no-change and name the evidence. ` + NO_CHANGE,
+    `Decide the honest fix in this repository's src/: if qualified outcome evidence exists and clears the recurrence bars yet no judge entries appear, find why the sync is not writing (the flag gate, a degraded trace read, a job error in the off-tick record) and fix it; if the trace ledger genuinely lacks recurring qualified outcomes the empty channel is correct — the lessons have nothing honest to say — so either improve outcome-linking coverage (the 'merged' basis still waits on its proof-bound release writer) or report no-change and name the evidence. If judge lessons were deliberately dropped instead, remove the dead render path (manager.ts's judgePlaybookCtx and the JUDGE_SYSTEM injection). If a producer exists on a path this fold cannot see (another store feeding judge entries), report no-change and name the evidence. ` + NO_CHANGE,
   ].join('\n');
 }
 

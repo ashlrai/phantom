@@ -229,6 +229,7 @@ import {
   TICK_PHASE_VISIT_SYNC_MS,
   TICK_PHASE_SWAPOUT_SYNC_MS,
   TICK_PHASE_CI_BOUNDARY_SYNC_MS,
+  TICK_PHASE_JUDGE_PLAYBOOK_SYNC_MS,
   TICK_BUDGET_MS,
 } from './tick-phases.js';
 import { launchOffTickJob, cancelOffTickJobs, offTickJobsSnapshot } from './off-tick-jobs.js';
@@ -4945,6 +4946,19 @@ export async function tick(
         const { syncCiBoundaries } = await import('../fleet/ci-boundary-sync.js');
         await syncCiBoundaries({ signal });
       }, { deadlineMs: TICK_PHASE_CI_BOUNDARY_SYNC_MS, parentSignal: opts.signal, log: phaseLog });
+      // ACE judge playbook producer: distill the judge-trace ledger's
+      // qualified verdict↔outcome record into 'judge' playbook lessons —
+      // the channel manager.ts renders into every judgeProposal prompt
+      // when foundry.acePlaybook is on had no producer (addDelta('judge')
+      // appeared only in tests). Gated on the same flag so lessons never
+      // accumulate unread; the sync re-checks the flag itself. Best-effort;
+      // launchOffTickJob keeps it single-flight.
+      if ((liveCfg.foundry as Record<string, unknown>)?.['acePlaybook'] === true) {
+        launchOffTickJob('judge-playbook-sync', async signal => {
+          const { syncJudgePlaybookLessons } = await import('../fleet/judge-playbook-sync.js');
+          await syncJudgePlaybookLessons({ signal });
+        }, { deadlineMs: TICK_PHASE_JUDGE_PLAYBOOK_SYNC_MS, parentSignal: opts.signal, log: phaseLog });
+      }
     } else {
       await runPhase('reflection', TICK_PHASE_REFLECTION_MS, run);
     }

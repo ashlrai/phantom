@@ -933,6 +933,7 @@
 /test/intent-stale-native-recovery-212s.test.ts @masonwyatt23
 /test/job-memory-accounting.test.ts @masonwyatt23
 /test/judge-credential-export-r3b-310b.test.ts @masonwyatt23
+/test/judge-playbook-sync.test.ts @masonwyatt23
 /test/judge-seat-lanes-310b.test.ts @masonwyatt23
 /test/knowledge-cli-machine-31r.test.ts @masonwyatt23
 /test/knowledge-context-budget-override-u3.test.ts @masonwyatt23
