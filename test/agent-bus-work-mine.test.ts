@@ -5651,7 +5651,7 @@ describe('sessions section', () => {
   }
 
   function writeHandoffJournal(runsRoot: string, job: string, records: object[]): void {
-    const dir = join(runsRoot, 'handoffs');
+    const dir = join(runsRoot, 'handffs');
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, `${job}.jsonl`), records.map(record => JSON.stringify(record)).join('\n') + '\n');
   }
@@ -5698,9 +5698,9 @@ describe('sessions section', () => {
       sessions: [], unreadable: 0, truncated: false });
 
     writeHandoffJournal(options.runsRoot, 'job-open', [handoffRecord('job-open')]);
-    mkdirSync(join(options.runsRoot, 'handoffs'), { recursive: true });
-    writeFileSync(join(options.runsRoot, 'handoffs', 'corrupt.jsonl'), 'not json\n');
-    const torn = join(options.runsRoot, 'handoffs', 'torn.jsonl');
+    mkdirSync(join(options.runsRoot, 'handffs'), { recursive: true });
+    writeFileSync(join(options.runsRoot, 'handffs', 'corrupt.jsonl'), 'not json\n');
+    const torn = join(options.runsRoot, 'handffs', 'torn.jsonl');
     writeFileSync(torn, JSON.stringify(handoffRecord('torn'))); // no trailing newline
     const result = readBusWorkMine('atlas', options);
     expect(result.status).toBe('ok');

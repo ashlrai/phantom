@@ -2578,6 +2578,57 @@ const TOOLS: NativeToolImpl[] = [
       return handleAgentBusThreadTool(args);
     },
   },
+  {
+    name: 'ashlr_agent_bus_session_handoff',
+    description: 'Read one job\'s latest session-handoff checkpoint — the same `readSessionHandoff` journal projection `phm checkpoint handoff show <runs> <job>` and the isolated fleet server\'s `fleet_session_handoff` serve, where `ashlr_agent_bus_work`\'s sessions section and `ashlr_comms_inbox`\'s session-handoff source already rank every open journal as pending work — job, lane, repo, signal, state and HEAD — but carry no packet, `ashlr_agent_bus_work_feed` never projects journals and every other native bus read consumes envelopes, claims or channels — none answers "where did the worker holding this checkpoint stop" in one call, so an MCP-connected agent that saw an open handoff in its digest had to shell out to `phm checkpoint handoff show` or reach for the isolated fleet server. `job` is the only argument — the handoff-id grammar every journal filename enforces, validated before any store read; every other key is refused and every runs root stays server-owned at `~/.ashlr-runs`. The result is the latest validated revision\'s checkpoint projection — revision, at, signal, attempt, repo, lane, model, minTier, needs, goal, plan, filesTouched, decisions, evidence, nextAction and `repoState.head` — with the absolute `repoState.root` and the opaque `contextDigest` dropped exactly as the fleet tool has always dropped them; the checkpoint\'s authored fields are agent-authored untrusted data the caller interprets. A missing journal reports `status: "none"`, an unreadable or invalid one `status: "unavailable"` with `session-handoff-reader-failed` — never raw exception text or an invented checkpoint. Read-only: the tool is read-class so KILL never gates it; no caller root, path or cwd is accepted, the journal read writes nothing and takes no lock, and the read grants no claim, resume, failover, merge, push, spend or dispatch authority.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        job: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$', description: 'Handoff job id — the grammar every journal filename under the runs handoffs directory enforces; the same id `phm checkpoint handoff show` and `fleet_session_handoff` take.' },
+      },
+      required: ['job'],
+      additionalProperties: false,
+    },
+    safety: 'read',
+    handler: async args => {
+      const { handleAgentBusSessionHandoffTool } = await import('./agents/session-handoff-mcp.js');
+      return handleAgentBusSessionHandoffTool(args);
+    },
+  },
+  {
+    name: 'ashlr_agent_bus_session_handoffs',
+    description: 'Read the fleet-wide session-handoff index — the same `listSessionHandoffs` projection `phm checkpoint handoff list <runs>` and the isolated fleet server\'s `fleet_session_handoffs` serve, where `ashlr_agent_bus_work`\'s sessions section narrows the same journals to the pending items one agent\'s labels denote, `ashlr_comms_inbox`\'s session-handoff source flattens them into capped ranked items and `ashlr_agent_bus_session_handoff` reads one job\'s full packet — none answers "which checkpointed jobs across this computer\'s journals await resume or failover, under these filters" in one call, so an MCP-connected agent on the native gateway had to shell out to `phm checkpoint handoff list` or reach for the isolated fleet server. `state` open|completed, `job` and `lane` ids, `repo` owner/name (case-insensitive), `signal` kind, `pressure` true|false (the same failover verdict `planSessionFailover` applies), `capabilities`/`needs` id-or-list filters (the `planSessionResume` admission rule and its dual), `model`, `tier` fast|mid|work|frontier and `since`/`before` on the shared 15m/2h/1d/epoch-ms/ISO grammar composing into one [since, before) window are the only arguments — the same `SessionHandoffListFilter` fields the CLI flags and the fleet args share, parsed once so the surfaces can never disagree; unknown keys, malformed values, caller roots, paths and cwds are refused before any store read and every runs root stays server-owned at `~/.ashlr-runs`. Every journal-validated entry reports job, attempt, revision, at, lane, model, minTier, repo, signal, needs, open-or-completed `state` and `head` — never goal, plan, decisions or context digest, which stay behind `ashlr_agent_bus_session_handoff`; journals failing the same validation `show` applies land in `unreadable` by job id — only `job` narrows that list — and `truncated` marks journals beyond the bounded 256-file scan. A never-written store reports `status: "missing"` (verified absent, empty lists); an unreadable one `status: "unavailable"` with null lists and a throwing read `session-handoff-list-reader-failed` — unknown stays unknown, never a fabricated empty index. Read-only: the tool is read-class so KILL never gates it; the index read writes nothing, takes no lock and sends nothing, and it grants no claim, resume, failover, merge, push, spend or dispatch authority.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        state: { type: 'string', enum: ['open', 'completed'], description: 'Keep only entries whose projected state is this — open awaits resume or failover, completed is retained history; the `--state` grammar.' },
+        job: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$', description: 'Keep only the journal for this job id — the `--job` grammar; the filename proves an unreadable journal\'s id, so `unreadable` narrows by this field alone.' },
+        lane: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$', description: 'Keep only checkpoints taken on this lane label — the `--lane` grammar.' },
+        repo: { type: 'string', pattern: '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$', description: 'Keep only checkpoints for this repo — owner/name compared case-insensitively, the `--repo` grammar.' },
+        signal: { type: 'string', enum: ['checkpoint', 'rate-limit', 'quota-exhausted', 'budget', 'completed'], description: 'Keep only checkpoints whose latest signal kind is this — the wire union\'s kinds, the `--signal` grammar.' },
+        pressure: { type: 'boolean', description: 'Keep only checkpoints whose latest signal asks for failover — the same `handoffPressure` verdict `planSessionFailover` applies; the `--pressure` flag.' },
+        capabilities: { anyOf: [
+          { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$' },
+          { type: 'array', items: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$' }, maxItems: 32 },
+        ], description: 'A capability id or up to 32 of them — a checkpoint matches when every need it declares is covered, the same admission rule `planSessionResume` applies; an empty set keeps only checkpoints that declare no needs. The `--capabilities` grammar.' },
+        model: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$', description: 'Keep only checkpoints whose recorded model id strictly equals this — the `--model` grammar.' },
+        tier: { type: 'string', enum: ['fast', 'mid', 'work', 'frontier'], description: 'Keep only checkpoints whose recorded minimum tier strictly equals this — the entry\'s minTier, the `--tier` grammar.' },
+        needs: { anyOf: [
+          { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$' },
+          { type: 'array', items: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$' }, maxItems: 32 },
+        ], description: 'A capability id or up to 32 of them — a checkpoint matches when it declares every listed need, the dual of `capabilities`: that filter asks what a candidate could take, this one asks which checkpoints a capability is blocking; an empty list narrows nothing. The `--needs` grammar.' },
+        since: { type: 'string', description: 'Keep only checkpoints whose latest revision `at` is at or after the cutoff: 15m, 2h, 1d, epoch ms or an ISO time — the `--since` grammar.' },
+        before: { type: 'string', description: 'Keep only checkpoints whose latest revision `at` is strictly before the cutoff on the same grammar — the exclusive upper bound composing with `since` into one [since, before) window; the `--before` grammar.' },
+      },
+      required: [],
+      additionalProperties: false,
+    },
+    safety: 'read',
+    handler: async args => {
+      const { handleAgentBusSessionHandoffsTool } = await import('./agents/session-handoff-mcp.js');
+      return handleAgentBusSessionHandoffsTool(args);
+    },
+  },
 ];
 
 // ---------------------------------------------------------------------------

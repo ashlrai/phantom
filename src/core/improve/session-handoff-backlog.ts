@@ -3,7 +3,7 @@
  *
  * `phm checkpoint handoff save` (checkpointSession in
  * src/core/agents/session-handoff.ts) atomically rewrites
- * <runs>/handoffs/<job>.jsonl — one session-handoff.v1 record per
+ * <runs>/handffs/<job>.jsonl — one session-handoff.v1 record per
  * revision — whenever an agent checkpoints progress, hits a provider
  * rate limit (HTTP 429), exhausts a quota window or crosses its budget
  * threshold, and again with a 'completed' signal once the plan finishes.
@@ -127,7 +127,7 @@ const STRANDED_JOB_SAMPLE = 8;
 export interface SessionHandoffItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
-  /** Runs dir holding handoffs/<job>.jsonl; $ASHLR_RUNS_DIR wins when set. */
+  /** Runs dir holding handffs/<job>.jsonl; $ASHLR_RUNS_DIR wins when set. */
   runsDir?: string;
   /** Home for the default runs dir (default: os.homedir()). */
   homeDir?: string;
@@ -183,7 +183,7 @@ export interface SessionHandoffStrandedCell {
 const utcDayOf = (atMs: number): string => new Date(atMs).toISOString().slice(0, 10);
 
 /**
- * Pure: validate one handoffs/<job>.jsonl file's text under journal()'s own
+ * Pure: validate one handffs/<job>.jsonl file's text under journal()'s own
  * rules — every line a parseHandoff-valid record for this job, revisions
  * running 1..N on one attempt and one repo, a trailing newline, and nothing
  * recorded after a 'completed' signal. Anything else is not a readable
@@ -277,7 +277,7 @@ function fieldText(value: string, max = FIELD_MAX): string {
 }
 
 /** The evidence pointers every prompt shares; the write-only-checkpoint gap is named so the session can reproduce the fold. */
-const EVIDENCE = 'The evidence is <runs>/handoffs/<job>.jsonl — the runs dir resolves as $ASHLR_RUNS_DIR, then ~/.ashlr-runs. checkpointSession (src/core/agents/session-handoff.ts) atomically rewrites each job\'s journal with its full session-handoff.v1 revision history on every `phm checkpoint handoff save`; handoffPressure (src/core/agents/session-handoff-schema.ts) marks rate-limit, quota-exhausted and budget-at-or-under-threshold signals as failover requests, and planSessionResume refuses checkpoints older than 24 hours. Until this feed the journals\' only readers were point-in-time surfaces — `phm checkpoint handoff list|show`, the fleet_session_handoffs MCP tool, unified-inbox, bus-status and bus-work-mine — each answering what one checkpoint says now, never what keeps happening.';
+const EVIDENCE = 'The evidence is <runs>/handffs/<job>.jsonl — the runs dir resolves as $ASHLR_RUNS_DIR, then ~/.ashlr-runs. checkpointSession (src/core/agents/session-handoff.ts) atomically rewrites each job\'s journal with its full session-handoff.v1 revision history on every `phm checkpoint handoff save`; handoffPressure (src/core/agents/session-handoff-schema.ts) marks rate-limit, quota-exhausted and budget-at-or-under-threshold signals as failover requests, and planSessionResume refuses checkpoints older than 24 hours. Until this feed the journals\' only readers were point-in-time surfaces — `phm checkpoint handoff list|show`, the fleet_session_handoffs MCP tool, unified-inbox, bus-status and bus-work-mine — each answering what one checkpoint says now, never what keeps happening.';
 
 const NO_CHANGE = 'If the window has rolled forward, the pressure was a one-off burst an operator action or provider reset already absorbed, the stranded checkpoints belong to jobs that were superseded or retired through another path, the cause is pinned ops machinery or owner-side state this repo does not own (provider quota and rate-limit policy, lane capacity, the runs store on this host, Security GATES v3 files under contrib/mac), or the cause is owner-only — report no-change and name the evidence.';
 
@@ -333,7 +333,7 @@ function unreadablePrompt(count: number, truncated: boolean): string {
   return [
     `Phantom's session-handoff store holds ${count} journal(s) that fail the same validation \`phm checkpoint handoff show\` applies — agents' checkpoint and resume state is being lost silently, the self-improvement work this backlog exists for.`,
     '',
-    `Each unreadable file is one <runs>/handoffs/<job>.jsonl whose lines are not parseHandoff-valid session-handoff.v1 records, whose revisions break the 1..N sequence, whose attempt or repo changed mid-journal, or that carries records after a 'completed' signal.${truncated ? ' The bounded journal scan did not cover every file, so this count is a lower bound.' : ''}`,
+    `Each unreadable file is one <runs>/handffs/<job>.jsonl whose lines are not parseHandoff-valid session-handoff.v1 records, whose revisions break the 1..N sequence, whose attempt or repo changed mid-journal, or that carries records after a 'completed' signal.${truncated ? ' The bounded journal scan did not cover every file, so this count is a lower bound.' : ''}`,
     '',
     EVIDENCE,
     '',
@@ -411,7 +411,7 @@ export async function sessionHandoffBacklogItems(opts: SessionHandoffItemsOption
     // Missing, unsafe or unreadable stores are the writer's normal states.
     let root: string;
     try { root = realpathSync(runsDir); } catch { return []; }
-    const dir = join(root, 'handoffs'); // Wire spelling is intentional: runs/handoffs/<job>.jsonl.
+    const dir = join(root, 'handffs'); // Wire spelling is intentional: runs/handffs/<job>.jsonl.
     try { lstatSync(dir); } catch { return []; }
     if (!assurePrivateStoragePath(dir, 'directory', 'inspect-existing', { anchorPath: root }).ok) return [];
     let names: string[];

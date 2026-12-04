@@ -414,7 +414,7 @@ export interface UnifiedBusStatus {
      * the store state is unknown. */
     truncated: boolean | null;
   };
-  /** Session-handoff journal store (`<runsRoot>/handoffs/*.jsonl`) behind
+  /** Session-handoff journal store (`<runsRoot>/handffs/*.jsonl`) behind
    * `phm checkpoint handoff list|show` and `fleet_session_handoffs` — read
    * by `listSessionHandoffs`,
    * the same bounded fleet-wide scan those surfaces serve under the same
@@ -922,7 +922,7 @@ export function readUnifiedBusStatus(options: UnifiedBusStatusOptions = {}): Uni
   }
 
   // `phm checkpoint handoff list|show` and `fleet_session_handoffs` both
-  // serve `listSessionHandoffs` over `<runsRoot>/handoffs` — the same
+  // serve `listSessionHandoffs` over `<runsRoot>/handffs` — the same
   // bounded scan under the same runs root the wake probe resolves
   // (`ASHLR_RUNS_DIR` or `~/.ashlr-runs` by default) — so a corrupt
   // journal, unreadable directory or unsafe store is named here instead of

@@ -623,6 +623,7 @@
     "src/core/agents/peer-inbox-admission.ts",
     "src/core/agents/send-gate.ts",
     "src/core/agents/send-policy.ts",
+    "src/core/agents/session-handoff-mcp.ts",
     "src/core/agents/session-handoff-repo.ts",
     "src/core/agents/session-handoff-schema.ts",
     "src/core/agents/session-handoff.ts",

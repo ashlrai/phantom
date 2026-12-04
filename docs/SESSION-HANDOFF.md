@@ -80,7 +80,16 @@ capability is blocking) and
 [since, before) window on each entry's revision time — so "which sessions await
 failover on this lane or repo" is one read instead of a client-side pass;
 `fleet_session_handoffs` accepts the same arguments (`capabilities` and
-`needs` as an id or list of ids). Only `--job` narrows
+`needs` as an id or list of ids), and the native `phm mcp` gateway serves
+the identical reads as `ashlr_agent_bus_session_handoff` (one job's
+checkpoint packet) and `ashlr_agent_bus_session_handoffs` (the filtered
+index) — both running the one shared adapter in
+`src/core/agents/session-handoff-mcp.ts` which the
+`src/mcp/fleet-session-handoff.ts`/`fleet-session-handoffs.ts` shims
+re-export for the fleet surface — so MCP-connected agents on either
+surface read the same journals the CLI prints, narrowed the same way,
+and a native-MCP agent never reaches for the isolated fleet server or
+shells out to `phm`. Only `--job` narrows
 `unreadable`, since no other field is provable for a journal that cannot be
 read. A never-written store reports `status: "missing"` (verified absent,
 empty lists); a store that cannot be read reports `status: "unavailable"` with

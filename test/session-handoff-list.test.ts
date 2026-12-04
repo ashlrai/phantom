@@ -41,7 +41,7 @@ function journalRecord(job: string, extra: Record<string, unknown> = {}) {
 }
 
 function writeJournal(runs: string, job: string, records: object[]) {
-  const dir = join(runs, 'handoffs');
+  const dir = join(runs, 'handffs');
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   writeFileSync(join(dir, `${job}.jsonl`), records.map(record => JSON.stringify(record)).join('\n') + '\n', { mode: 0o600 });
 }
@@ -81,7 +81,7 @@ it('reports missing for absent runs and handoffs directories', () => {
 it('isolates a corrupt journal in unreadable while listing the rest', () => {
   const runs = runsDir(tmpdir_());
   writeJournal(runs, 'good', [journalRecord('good')]);
-  const dir = join(runs, 'handoffs');
+  const dir = join(runs, 'handffs');
   writeFileSync(join(dir, 'bad.jsonl'), 'not json at all\n', { mode: 0o600 });
   writeFileSync(join(dir, 'torn.jsonl'), JSON.stringify(journalRecord('torn')) , { mode: 0o600 }); // no trailing newline
   const result = listSessionHandoffs(runs);
@@ -92,7 +92,7 @@ it('isolates a corrupt journal in unreadable while listing the rest', () => {
 
 it('ignores non-journal names but reports an unreadable *.jsonl directory', () => {
   const runs = runsDir(tmpdir_());
-  const dir = join(runs, 'handoffs');
+  const dir = join(runs, 'handffs');
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   for (const name of ['job.lock', 'job.jsonl.tmp', 'bad name.jsonl', 'also-bad!.jsonl', 'plain.txt']) {
     writeFileSync(join(dir, name), 'x', { mode: 0o600 });

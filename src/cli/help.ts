@@ -1014,6 +1014,11 @@ export function agentDocsText(): string {
   lines.push('thread <id>`/`ashlr fleet bus-thread --id`/`fleet_bus_thread`');
   lines.push('reply-chain read over MCP; read-only, the shared bus filter');
   lines.push('set, rootFound:false stays a proven miss, never an empty chain.');
+  lines.push('Agent bus session handoffs: ashlr_agent_bus_session_handoff and');
+  lines.push('ashlr_agent_bus_session_handoffs — the `phm checkpoint handoff');
+  lines.push('show|list`/`fleet_session_handoff(s)` journal reads over MCP;');
+  lines.push('read-only, server-owned runs root, missing-vs-unavailable stays');
+  lines.push('honest and the index takes the shared list filters.');
   lines.push('Comms owner history: ashlr_comms_owner_history — the archived');
   lines.push('owner-thread read (`phm fleet owner-history`/`fleet_owner_history`)');
   lines.push('over MCP; read-only, the same view slice ashlr_comms_thread applies.');

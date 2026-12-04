@@ -68,11 +68,11 @@ const budgetSeries = (job: string): SessionHandoff[] =>
 const journalsOf = (...entries: [string, SessionHandoff[]][]): SessionHandoffJournal[] =>
   entries.map(([job, records]) => ({ job, records }));
 
-/** A runs dir holding handoff journals under handoffs/, matching the writer's own path and mode. */
+/** A runs dir holding handoff journals under handffs/, matching the writer's own path and mode. */
 const runsDirWith = async (name: string, files: Record<string, string>): Promise<string> => {
   const dir = join(home, name);
-  await mkdir(join(dir, 'handoffs'), { recursive: true, mode: 0o700 });
-  for (const [file, text] of Object.entries(files)) await writeFile(join(dir, 'handoffs', file), text);
+  await mkdir(join(dir, 'handffs'), { recursive: true, mode: 0o700 });
+  for (const [file, text] of Object.entries(files)) await writeFile(join(dir, 'handffs', file), text);
   return dir;
 };
 
@@ -306,8 +306,8 @@ describe('sessionHandoffBacklogItems', () => {
     const liveSeries = (job: string): SessionHandoff[] =>
       [1, 2, 3].map((d, i) => rec(i + 1, dayAgo(d), { job, lane: 'lane-live', signal: { kind: 'quota-exhausted' } }));
     const runsDir = join(home, '.ashlr-runs');
-    await mkdir(join(runsDir, 'handoffs'), { recursive: true, mode: 0o700 });
-    await writeFile(join(runsDir, 'handoffs', 'job-live.jsonl'), journalText(liveSeries('job-live')));
+    await mkdir(join(runsDir, 'handffs'), { recursive: true, mode: 0o700 });
+    await writeFile(join(runsDir, 'handffs', 'job-live.jsonl'), journalText(liveSeries('job-live')));
     const greenGh = async (args: string[]) => {
       const p = args[4] ?? '';
       if (p === 'repos/ashlrai/phantom') return { ok: true, stdout: 'HTTP/2.0 200 OK\n\n{"default_branch":"master"}', stderr: '' };

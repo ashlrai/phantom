@@ -1199,7 +1199,7 @@ describe('sendGate section', () => {
 });
 
 describe('sessionHandoffs section', () => {
-  const handoffsDir = (options: UnifiedBusStatusOptions) => join(options.runsRoot!, 'handoffs');
+  const handoffsDir = (options: UnifiedBusStatusOptions) => join(options.runsRoot!, 'handffs');
 
   function journalRecord(job: string, signal: unknown = { kind: 'checkpoint' }, planState = 'pending') {
     return {

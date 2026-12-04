@@ -3064,7 +3064,7 @@
  *   - the session-handoff checkpoint journals' recurring failover
  *     pressure and stranded state: the session-handoff.v1 revision
  *     records checkpointSession atomically rewrites to
- *     <runs>/handoffs/<job>.jsonl on every `phm checkpoint handoff
+ *     <runs>/handffs/<job>.jsonl on every `phm checkpoint handoff
  *     save` — rate-limit, quota-exhausted and budget signals beside
  *     plain checkpoints and completions — whose only readers were
  *     point-in-time surfaces (`phm checkpoint handoff list|show`,

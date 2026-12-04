@@ -1641,7 +1641,7 @@ describe('session-handoff advisory evidence', () => {
    *  closed vocabulary on the jobs ledger. */
   const advisory = (job: string, trigger: string, extra: Record<string, unknown> = {}): object => ({
     schema: 'session-failover.v1', event: 'session_handoff_advisory', advisory: true,
-    job, lane: 'alpha', trigger, target: null, packet: `handoffs/${job}.jsonl`,
+    job, lane: 'alpha', trigger, target: null, packet: `handffs/${job}.jsonl`,
     next: 'validate-packet-repo-capabilities-and-claim', dispatched: false, ...extra,
   });
 
