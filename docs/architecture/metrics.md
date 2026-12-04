@@ -91,7 +91,19 @@ absent, cut, unattributed or unproven evidence leaves the field absent —
 unknown stays unknown, and a missing or unreadable merge-events ledger
 withholds the flag on every row rather than blocking the lifecycle
 rows. `quality()`'s +0.1 first-try term and the telemetry-quality
-backlog's `ciNotFirstTry` cell consume the stamped field. A sibling
+backlog's `ciNotFirstTry` cell consume the stamped field. The same sync
+also stamps `risk` from the merge gate's own verdict: it folds the tail
+of `~/.ashlr/authority/ledger.jsonl`'s `merge:landed` entries
+(`foldAuthorityLedgerMergeRisk`) into a per-PR map of the `risk` class
+the standing merge pass recorded on each `LandingRecord` — `low` or
+`medium`, since `high` is path-class only and is never mergeable — and
+stamps it onto the rows it emits. Only positive merge landings count:
+revert entries and off-contract rows contribute nothing, PRs the ledger
+never recorded a landing for (human merges, landings outside the
+retained tail) stay absent, and a missing or unreadable authority
+ledger withholds the field on every row rather than blocking the
+lifecycle rows. `significance()`'s boldness term (+1 medium vs the 0.3
+default) consumes the stamped class. A sibling
 `session-telemetry-sync` off-tick job on the same
 cadence folds the same tail into the run-lifecycle kinds: each recorded
 `launch` event becomes a `session.started` row and each `finish` event a
