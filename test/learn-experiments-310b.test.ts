@@ -541,6 +541,70 @@ describe('startExperiment / runNextExperiment / cancelExperiment', () => {
     expect(r.ok).toBe(false);
     expect(!r.ok && r.reason).toMatch(/adoption gate does not hold/);
   });
+
+  it('refuses to re-queue a candidate config already measured to a verdict', async () => {
+    startExperiment({ hypothesis: hyp(), requestedBy: 'leader' });
+    const ran = await runNextExperiment({ executor: fakeExecutor(WINNING) });
+    expect(ran.ran).toMatchObject({ status: 'done', verdict: 'adopt' });
+    // The same patch on the same base is the same held-out question: the
+    // recorded verdict stands and nothing new is queued or versioned.
+    const again = startExperiment({ hypothesis: hyp(), requestedBy: 'daemon' });
+    expect(again.ok).toBe(false);
+    expect(!again.ok && again.reason).toMatch(/already measured by x-0001 \(verdict adopt/);
+    const state = loadHarnessState();
+    expect(state.experiments).toHaveLength(1);
+    expect(state.versions).toHaveLength(2);
+    // A different patch is a different config and still queues.
+    const other = startExperiment({ hypothesis: hyp('hyp-2', 'Read the failing test output before editing.'), requestedBy: 'daemon' });
+    expect(other).toEqual({ ok: true, experimentId: 'x-0002' });
+  });
+
+  it('refuses re-queue after a reject verdict without leaving a candidate version behind', async () => {
+    startExperiment({ hypothesis: hyp(), requestedBy: 'leader' });
+    const losing: Table = (taskId, arm) => ({ passed: arm === 'base' || REFUSE.includes(taskId) });
+    const ran = await runNextExperiment({ executor: fakeExecutor(losing) });
+    expect(ran.ran).toMatchObject({ verdict: 'reject' });
+    expect(loadHarnessState().versions.find((v) => v.id === 'h-0001')!.status).toBe('rejected');
+    // The rejected version is re-created under a new id for the same config;
+    // the settled check must still see the measured experiment and refuse
+    // atomically — no orphan candidate version survives the refusal.
+    const again = startExperiment({ hypothesis: hyp(), requestedBy: 'daemon' });
+    expect(again.ok).toBe(false);
+    expect(!again.ok && again.reason).toMatch(/already measured by x-0001 \(verdict reject/);
+    const state = loadHarnessState();
+    expect(state.experiments).toHaveLength(1);
+    expect(state.versions.map((v) => v.id)).toEqual([BASELINE_VERSION_ID, 'h-0001']);
+  });
+
+  it('refuses re-queue after an inconclusive verdict but allows it after failed or cancelled runs', async () => {
+    startExperiment({ hypothesis: hyp(), requestedBy: 'leader' });
+    const tie: Table = () => ({ passed: true });
+    const ran = await runNextExperiment({ executor: fakeExecutor(tie) });
+    expect(ran.ran).toMatchObject({ status: 'done', verdict: 'inconclusive' });
+    const settled = startExperiment({ hypothesis: hyp(), requestedBy: 'daemon' });
+    expect(settled.ok).toBe(false);
+    expect(!settled.ok && settled.reason).toMatch(/already measured by x-0001 \(verdict inconclusive/);
+
+    // A crashed runner leaves 'failed' — the recovery path the runner's own
+    // message names ("re-queue the hypothesis") must keep working. Each arm
+    // uses a distinct patch so it is a different candidate config.
+    startExperiment({ hypothesis: hyp('hyp-b', 'Check the test suite output before finishing.'), requestedBy: 'leader' });
+    mutateHarnessState((s) => {
+      const e = s.experiments.find((x) => x.id === 'x-0002')!;
+      e.status = 'running';
+      s.experimentMeta['x-0002']!.runner = { pid: 2_147_483_000, host: hostname(), startedAt: new Date().toISOString(), heartbeatAt: new Date().toISOString() };
+    });
+    await runNextExperiment({ executor: fakeExecutor(WINNING) });
+    expect(loadHarnessState().experiments.find((e) => e.id === 'x-0002')).toMatchObject({ status: 'failed', verdict: 'inconclusive' });
+    const retry = startExperiment({ hypothesis: hyp('hyp-b', 'Check the test suite output before finishing.'), requestedBy: 'daemon' });
+    expect(retry).toEqual({ ok: true, experimentId: 'x-0003' });
+
+    // A cancelled run is likewise re-queueable.
+    startExperiment({ hypothesis: hyp('hyp-c', 'Summarize the changed files in the final report.'), requestedBy: 'leader' });
+    cancelExperiment({ experimentId: 'x-0004', reason: 'vetoed', actor: 'mason' });
+    const requeue = startExperiment({ hypothesis: hyp('hyp-c', 'Summarize the changed files in the final report.'), requestedBy: 'daemon' });
+    expect(requeue).toEqual({ ok: true, experimentId: 'x-0005' });
+  });
 });
 
 // ---------------------------------------------------------------------------

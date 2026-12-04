@@ -545,7 +545,11 @@ function queuedResult(id: string, hypothesisId: string, base: HarnessVersion, ca
  * Queue an experiment for a hypothesis (config-only patches; a code diff is
  * refused). Builds the candidate version (base = the active harness) and
  * refuses a change the runner cannot exercise. Idempotent: a hypothesis whose
- * candidate is already queued or running returns that experiment.
+ * candidate is already queued or running returns that experiment, and a
+ * candidate config already measured to a verdict on the same task set is
+ * refused — the recorded answer stands and only a different patch is a new
+ * experiment. 'failed' and 'cancelled' runs stay re-queueable: the runner's
+ * own recovery path depends on it.
  *
  * Starting an experiment spends nothing and changes nothing in force, so it
  * is a Leader class-A action; its inverse is cancelExperiment.
@@ -564,6 +568,28 @@ export function startExperiment(req: StartExperimentRequest, opts: { now?: Date 
     if (why) throw new HarnessRefusal(why);
     const pending = state.experiments.find((e) => e.candidateVersionId === cand.id && (e.status === 'queued' || e.status === 'running'));
     if (pending) return pending.id;
+    // A candidate config already measured to a verdict is a settled question:
+    // re-queueing the identical base+candidate on the same task set re-runs
+    // the same held-out comparison and burns local eval slots on a recorded
+    // answer (the weekly `learn propose --apply` cadence would re-test every
+    // settled cluster forever). Config identity spans version rows — a
+    // rejected candidate is re-created under a new id, so match every version
+    // sharing this base and config digest, and only a 'done' verdict settles
+    // it: 'failed' and 'cancelled' runs stay re-queueable by design.
+    const configVersionIds = new Set(
+      state.versions
+        .filter((v) => v.parentId === cand.parentId && v.configDigest === cand.configDigest)
+        .map((v) => v.id),
+    );
+    const taskSetDigestNow = taskSetDigest(HELD_OUT_TASKS);
+    const settled = state.experiments.find(
+      (e) => e.status === 'done' && configVersionIds.has(e.candidateVersionId) && e.taskSet.digest === taskSetDigestNow,
+    );
+    if (settled) {
+      throw new HarnessRefusal(
+        `this candidate was already measured by ${settled.id} (verdict ${settled.verdict ?? 'unrecorded'} on the same task set); a different patch is a new experiment`,
+      );
+    }
     state.experimentSeq += 1;
     const id = `x-${String(state.experimentSeq).padStart(4, '0')}`;
     state.experiments.push(queuedResult(id, hypothesis.id, base, cand));
