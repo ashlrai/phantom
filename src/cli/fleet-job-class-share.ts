@@ -1,6 +1,6 @@
 /** Offline accounting only; never changes dispatch or merge authority. */
-import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { runsRoot } from '../core/metrics/loop-collect.js';
 import { jobClassShare } from '../core/fleet/job-class-share.js';
 import { readJobsTail } from '../core/fleet/report-ledger.js';
 
@@ -21,10 +21,10 @@ const percent = (value: number | null): string => value === null ? '-' : value.t
 
 export async function cmdFleetJobClassShare(args: string[], readJobs = readJobClassShareJobs, now = Date.now()): Promise<number> {
   if (args.length === 1 && ['--help', '-h'].includes(args[0]!)) {
-    console.log(`${usage}\nShare of each lane's finished-job tokens by class in the trailing window: author (auto-authored filler), drain and real. Reads <root>/metrics/jobs.jsonl (default ~/.ashlr-runs); a missing file reports empty totals.`);
+    console.log(`${usage}\nShare of each lane's finished-job tokens by class in the trailing window: author (auto-authored filler), drain and real. Reads <root>/metrics/jobs.jsonl (default the runs root: ASHLR_RUNS_DIR, else ~/.ashlr-runs); a missing file reports empty totals.`);
     return 0;
   }
-  let root = join(homedir(), '.ashlr-runs');
+  let root = runsRoot();
   let hours = 6;
   let json = false;
   const seen = new Set<string>();
