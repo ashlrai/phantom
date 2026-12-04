@@ -1,7 +1,6 @@
 import { readFleetEmpties } from '../core/fleet/empties.js';
 /** Isolated MCP adapter: no gateway discovery, forwarding, or mutation tools. */
 import { createRequire } from 'node:module';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
@@ -18,8 +17,7 @@ import { defaultTailnetPeersDeps, readTailnetPeers } from '../core/fleet/tailnet
 import { defaultPoolReachDeps, readPoolReach } from '../core/fleet/pool-reach.js';
 import type { CoordinationClaimsFilters } from '../core/fleet/coordination-claims-view.js';
 import { readClaimNoticeView } from '../core/fleet/claim-notice-view.js';
-import { readChannelHealth } from '../core/fleet/channel-health.js';
-import { defaultRuntimeIdentityDeps, readRuntimeIdentity, sanitizeIdentityText } from '../core/fleet/runtime-identity.js';
+import { defaultRuntimeIdentityDeps, readRuntimeIdentity } from '../core/fleet/runtime-identity.js';
 import { scrubPrivateText } from '../core/util/scrub.js';
 import { MAX_FLEET_TICKS, MAX_FLEET_BUS_HOPS, readFleetLoop, readFleetStatus, readFleetBusHops,
   parseFleetBusHopsArgs, type FleetBusHopsArgs } from './fleet.js';
@@ -74,6 +72,7 @@ import { BUS_DEAD_LETTER_REASONS } from '../core/agents/bus-dead-letter.js';
 import { parseFleetSeatHandoffsArgs, readFleetSeatHandoffs, type FleetSeatHandoffsArgs } from './fleet-seat-handoffs.js';
 import { parseFleetBotSeatsArgs, readFleetBotSeats } from './fleet-bot-seats.js';
 import { parseFleetChannelsOverviewArgs, readFleetChannelsOverview } from './fleet-channels-overview.js';
+import { parseFleetChannelHealthArgs, readFleetChannelHealth } from './fleet-channel-health.js';
 import { parseFleetRuntimeArgs, readFleetRuntime } from './fleet-runtime.js';
 import { SURFACES } from '../core/fleet/surface-owner.js';
 import { NOTE as SESSION_HANDOFF_NOTE, parseFleetSessionHandoffArgs, readFleetSessionHandoff } from './fleet-session-handoff.js';
@@ -341,19 +340,6 @@ async function readFleetRuntimeIdentity() {
   return readRuntimeIdentity(defaultRuntimeIdentityDeps());
 }
 
-/** The bridge report with runtimeHost redacted like runtime-identity output (as the verse API does). */
-async function readSanitizedChannelHealth() {
-  const report = await readChannelHealth();
-  const home = homedir();
-  return {
-    ...report,
-    channels: report.channels.map(channel => ({
-      ...channel,
-      runtimeHost: channel.runtimeHost === null ? null : sanitizeIdentityText(channel.runtimeHost, home),
-    })),
-  };
-}
-
 /** Bounded read. A throw or timeout is reported as status 'unknown' with a
  * short code — never an invented report. */
 async function readBounded(
@@ -375,9 +361,6 @@ async function readBounded(
     if (timer !== undefined) clearTimeout(timer);
   }
 }
-
-const readFleetChannelHealth = (read: () => Promise<unknown> = readSanitizedChannelHealth, timeoutMs?: number) =>
-  readBounded(read, 'channel-health', timeoutMs);
 
 /** Sanitized tailnet peers (reader never throws; deps are fixed, no caller input). */
 const readFleetTailnetPeers = (read: () => Promise<unknown> = async () => readTailnetPeers(defaultTailnetPeersDeps()), timeoutMs?: number) =>
@@ -2202,6 +2185,7 @@ export function createFleetServer(readers: FleetReaders = { status: readFleetSta
     const emailOutboxBatchAwait = name === 'fleet_email_outbox_batch_await' ? parseFleetEmailOutboxBatchAwaitArgs(args) : null;
     const commsReadinessArgs = name === 'fleet_comms_readiness' ? parseFleetCommsReadinessArgs(args) : null;
     const channelsOverviewArgs = name === 'fleet_channels_overview' ? parseFleetChannelsOverviewArgs(args) : null;
+    const channelHealthArgs = name === 'fleet_channel_health' ? parseFleetChannelHealthArgs(args) : null;
     const commsInboxArgs = name === 'fleet_comms_inbox' ? parseFleetCommsInboxArgs(args) : null;
     const commsRequestsArgs = name === 'fleet_comms_requests' ? parseFleetCommsRequestsArgs(args) : null;
     const commsStatusArgs = name === 'fleet_comms_status' ? parseFleetCommsStatusArgs(args) : null;
@@ -2263,6 +2247,7 @@ export function createFleetServer(readers: FleetReaders = { status: readFleetSta
         name === 'fleet_ci_resume_inputs' ? ciResumeInputs === null :
         name === 'fleet_comms_readiness' ? commsReadinessArgs === null :
         name === 'fleet_channels_overview' ? channelsOverviewArgs === null :
+        name === 'fleet_channel_health' ? channelHealthArgs === null :
         name === 'fleet_imessage_path' ? imessagePathArgs === null :
         name === 'fleet_imessage_acks' ? imessageAcks === null :
         name === 'fleet_imessage_tasks' ? imessageTasks === null :
