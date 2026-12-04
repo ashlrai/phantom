@@ -1,12 +1,14 @@
 /**
- * outside-pr-lifecycle.ts — the telemetry producer for outside-PR merges.
+ * outside-pr-lifecycle.ts — the telemetry producer for outside-PR
+ * lifecycle rows.
  *
- * `metrics/events.jsonl` carries `pr.merged`/`pr.reverted` rows that the
- * scoring rollup, the telemetry-quality fold and the capture feeds all
- * read, and pr-lifecycle.ts already fills them from the fleet jobs
- * ledger — but jobs.jsonl only ever sees `codex-bridge/*` work. A merged
- * PR from an outside contributor or their agent leaves outcome evidence
- * only in the sibling journal src/core/fleet/outside-outcome-sync.ts
+ * `metrics/events.jsonl` carries `pr.opened`/`pr.merged`/`pr.reverted`
+ * rows that the scoring rollup, the telemetry-quality fold and the
+ * capture feeds all read, and pr-lifecycle.ts already fills them from
+ * the fleet jobs ledger — but jobs.jsonl only ever sees
+ * `codex-bridge/*` work. A merged or closed PR from an outside
+ * contributor or their agent leaves outcome evidence only in the
+ * sibling journal src/core/fleet/outside-outcome-sync.ts
  * writes: `<runs>/metrics/outside-pr-outcomes.jsonl`, one
  * fleet.outside-pr-outcome.v1 row per (repo, PR) verdict, with the
  * recorded agent attribution, gh's merge stamp, the recorded diff size,
@@ -24,9 +26,17 @@
  *     parser's last-line-wins gives the current verdict per key, so a
  *     revert flip ('unknown' -> 'yes' when the revert ledger recovers)
  *     emits its pr.reverted row on the pass that first sees it.
- *     Closed-without-merge rows carry no merge evidence and produce no
- *     row — the vocabulary has no pr.closed kind and pr.opened stays
- *     producer-less for the same reason pr-lifecycle gives.
+ *     Closed-without-merge rows carry no merge evidence — the vocabulary
+ *     has no pr.closed kind — but gh's `createdAt` is still the recorded
+ *     open stamp, so a closed row whose stamp parses at or before its
+ *     close emits a `pr.opened` row under the same pseudo-session: an
+ *     opened PR that never converted is funnel-top evidence the
+ *     merge-only rows cannot show. A journaled `createdAt` that parses
+ *     at or before `mergedAt` is likewise gh's recorded open stamp, so
+ *     each outcome row also emits a `pr.opened` row — rows lacking a
+ *     usable createdAt (pre-fields rows, gh gaps), one ordered after the
+ *     resolution stamp, or a close stamp that cannot bound the open
+ *     stay silent: unknown stays unknown.
  *   - THE JOURNAL'S VERDICT IS THE EVIDENCE. `reverted: 'yes'` emits a
  *     pr.reverted row beside the merge; 'no' and 'unknown' emit none —
  *     an unproven revert is unknown, never a guessed 'no'. The merge row
@@ -123,7 +133,7 @@ const OUTSIDE_PR_JOURNAL_TAIL_BYTES = 8 * 1024 * 1024;
 const MERGED_AT_FUTURE_SKEW_MS = 60_000;
 
 export interface OutsidePrLifecycleCandidate {
-  kind: 'pr.merged' | 'pr.reverted';
+  kind: 'pr.opened' | 'pr.merged' | 'pr.reverted';
   /** `outside-pr:<repo>#<n>` — one pseudo-session per outside PR; the producing session is unrecorded, the PR is the evidence unit. */
   sessionId: string;
   /** Recorded agent slug, or 'unknown' when the journal attributed nothing. */
@@ -161,10 +171,12 @@ function diffFields(row: OutsidePrOutcomeJournalRow): { additions?: number; dele
 }
 
 /**
- * Fold outside-pr-outcomes.jsonl text into pr.merged/pr.reverted
- * telemetry inputs — one merge row per journaled outside PR whose
- * mergedAt parses and is not future-dated, plus a revert row when the
- * newest recorded verdict is 'yes'. A journaled `ci` verdict of
+ * Fold outside-pr-outcomes.jsonl text into pr.opened/pr.merged/
+ * pr.reverted telemetry inputs — one open row per journaled PR whose
+ * createdAt parses at or before its resolution stamp, one merge row
+ * per journaled outside PR whose mergedAt parses and is not
+ * future-dated, plus a revert row when the newest recorded verdict is
+ * 'yes'. A journaled `ci` verdict of
  * 'failure' stamps `ciPassedFirstTry: false` on both rows; every other
  * verdict leaves the field absent. Pure; never throws.
  *
@@ -176,10 +188,11 @@ function diffFields(row: OutsidePrOutcomeJournalRow): { additions?: number; dele
  */
 export function foldOutsidePrOutcomeJournal(
   text: string, nowMs: number,
-): { candidates: OutsidePrLifecycleCandidate[]; folded: number; ignored: number; undated: number } {
+): { candidates: OutsidePrLifecycleCandidate[]; folded: number; ignored: number; undated: number; opened: number } {
   const parsed = parseOutsidePrOutcomeJournal(text, nowMs);
   const candidates: OutsidePrLifecycleCandidate[] = [];
   let undated = 0;
+  let opened = 0;
   for (const row of parsed.outcomes) {
     const mergedMs = Date.parse(row.mergedAt);
     if (!Number.isFinite(mergedMs) || mergedMs > nowMs + MERGED_AT_FUTURE_SKEW_MS) {
@@ -208,6 +221,19 @@ export function foldOutsidePrOutcomeJournal(
         ...(ciFirstTry !== null ? { ciPassedFirstTry: ciFirstTry } : {}),
       },
     };
+    // gh's createdAt is the PR's recorded open stamp: a parseable stamp
+    // ordered at or before the merge is honest open evidence, carried
+    // as repo/number plus attribution only — diff size, areas and
+    // deployment are merge-time facts the open cannot know. Absent,
+    // unparseable or merge-ordered stamps stay silent — never a guess.
+    const openedMs = row.createdAt === null ? NaN : Date.parse(row.createdAt);
+    if (Number.isFinite(openedMs) && openedMs <= mergedMs) {
+      opened++;
+      candidates.push({
+        sessionId, agent, kind: 'pr.opened', ts: iso(openedMs),
+        pr: { repo, number: row.number },
+      });
+    }
     candidates.push({
       ...base, kind: 'pr.merged', ts: iso(mergedMs),
       pr: { ...base.pr, deployedToProduction: true },
@@ -221,7 +247,27 @@ export function foldOutsidePrOutcomeJournal(
       });
     }
   }
-  return { candidates, folded: parsed.outcomes.length, ignored: parsed.ignored, undated };
+  // Closed-without-merge rows carry no merge evidence, but gh's createdAt
+  // is still the recorded open stamp: an opened PR that never converted
+  // is funnel-top evidence. The same pseudo-session and honesty rules
+  // apply — the stamp must parse and sit at or before the recorded close,
+  // which itself must parse and not sit beyond the future skew; absent
+  // or contradictory stamps stay silent.
+  for (const row of parsed.closures) {
+    const closedMs = Date.parse(row.closedAt);
+    if (!Number.isFinite(closedMs) || closedMs > nowMs + MERGED_AT_FUTURE_SKEW_MS) continue;
+    const openedMs = row.createdAt === null ? NaN : Date.parse(row.createdAt);
+    if (!Number.isFinite(openedMs) || openedMs > closedMs) continue;
+    opened++;
+    const repo = canonicalRepo(row.repo);
+    candidates.push({
+      sessionId: sessionIdOf(repo, row.number),
+      agent: row.agent ?? 'unknown',
+      kind: 'pr.opened', ts: iso(openedMs),
+      pr: { repo, number: row.number },
+    });
+  }
+  return { candidates, folded: parsed.outcomes.length, ignored: parsed.ignored, undated, opened };
 }
 
 export interface OutsidePrLifecycleSyncOptions {
@@ -245,6 +291,8 @@ export interface OutsidePrLifecycleSyncResult {
   ignored: number;
   /** Outcome rows skipped: mergedAt missing, unparseable or future-dated. */
   undated: number;
+  /** pr.opened candidates the fold produced from journaled createdAt stamps. */
+  opened: number;
   /** Events already present in the telemetry journal — never reconsidered. */
   skippedRecorded: number;
   recorded: number;
@@ -258,7 +306,7 @@ function emptyResult(
   state: OutsidePrLifecycleSyncResult['state'], journalPath: string, path: string,
 ): OutsidePrLifecycleSyncResult {
   return {
-    state, journalPath, truncated: false, folded: 0, ignored: 0, undated: 0,
+    state, journalPath, truncated: false, folded: 0, ignored: 0, undated: 0, opened: 0,
     skippedRecorded: 0, recorded: 0, invalid: 0, path,
   };
 }
@@ -275,7 +323,7 @@ function dedupKey(kind: string, sessionId: string, repo: string, number: number)
 function existingKeys(events: readonly TelemetryEvent[]): Set<string> {
   const keys = new Set<string>();
   for (const e of events) {
-    if (e.kind !== 'pr.merged' && e.kind !== 'pr.reverted') continue;
+    if (e.kind !== 'pr.opened' && e.kind !== 'pr.merged' && e.kind !== 'pr.reverted') continue;
     const pr = e.pr;
     if (typeof pr?.repo !== 'string' || typeof pr?.number !== 'number') continue;
     keys.add(dedupKey(e.kind, e.sessionId, pr.repo, pr.number));
@@ -324,10 +372,10 @@ export async function syncOutsidePrLifecycleTelemetry(
       return { ...emptyResult('read', journalPath, path), state: 'telemetry-unreadable', truncated: journal.truncated };
     }
 
-    const { candidates, folded, ignored, undated } = foldOutsidePrOutcomeJournal(journal.text, nowMs);
+    const { candidates, folded, ignored, undated, opened } = foldOutsidePrOutcomeJournal(journal.text, nowMs);
     const result: OutsidePrLifecycleSyncResult = {
       ...emptyResult('read', journalPath, path),
-      truncated: journal.truncated, folded, ignored, undated,
+      truncated: journal.truncated, folded, ignored, undated, opened,
     };
     for (const candidate of candidates) {
       if (opts.signal?.aborted) break;
@@ -356,7 +404,9 @@ export async function syncOutsidePrLifecycleTelemetry(
       // discriminated union.
       const input: TelemetryInput = candidate.kind === 'pr.merged'
         ? { ...attribution, kind: 'pr.merged', pr: prRef }
-        : { ...attribution, kind: 'pr.reverted', pr: prRef };
+        : candidate.kind === 'pr.reverted'
+          ? { ...attribution, kind: 'pr.reverted', pr: prRef }
+          : { ...attribution, kind: 'pr.opened', pr: prRef };
       try {
         recordEvent(input);
         seen.add(dedupKey(candidate.kind, candidate.sessionId, pr.repo, pr.number));

@@ -161,6 +161,19 @@
  *     recorded floors, never fabricated totals. A missing, unreadable
  *     or oversized journal withholds the field on every row rather than
  *     blocking the lifecycle rows.
+ *   - pr.opened IS THE PUBLISH RECEIPT'S OWN STAMP. A publish/open row —
+ *     the same evidence jobTimelines folds into `openedAt` for the loop
+ *     report's opens_per_hour — records when the fleet opened the PR: a
+ *     named 'publish'/'published' event or a PUBLISHED/OPEN phase on a
+ *     row carrying a pull URL, and never a MERGED/CLOSED-resolved row,
+ *     which is merge/close evidence rather than a fresh open. Each job
+ *     keeps the earliest stamp per claimed PR and emits one pr.opened
+ *     row under the same unambiguous-claim rule merges apply,
+ *     independent of whether the merge verdict sits inside the tail —
+ *     an opened PR is funnel-top evidence even when its merge lands
+ *     later or never does. The row carries repo/number and attribution
+ *     only: diff size, areas and deployment are merge-time facts the
+ *     open cannot know, so they stay absent.
  *   - FIRST WRITE WINS. `(kind, sessionId, repo#number)` tuples already
  *     in the telemetry journal are never reconsidered, so a sliding tail
  *     cannot rewrite history; `recordEvent` mints fresh row ids, so the
@@ -170,9 +183,6 @@
  *     come back as `state`, an unreadable telemetry journal fails closed
  *     (no dedup possible means no writes), and per-row write failures are
  *     counted, never raised.
- *   - pr.opened IS NOT EMITTED. No consumer reads it and the jobs ledger
- *     records no honest opened timestamp — publish receipts carry none —
- *     so the family fills through merged/reverted rows alone.
  */
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -218,6 +228,12 @@ const BATCH_SESSION_PREFIX = 'RQ-BATCH-';
 const GITHUB_PULL_URL = /^https:\/\/github\.com\/([^/?#\s]+)\/([^/?#\s]+)\/pull\/([1-9]\d*)\/?$/i;
 
 const MERGE_STATES: ReadonlySet<string> = new Set(['MERGED']);
+// Open evidence mirrors jobTimelines' openedAt rule (src/core/metrics/
+// loop.ts): a PUBLISHED or OPEN phase claims the PR was seen open. Any
+// MERGED or CLOSED phase anywhere on the row resolves it instead — a
+// resolved row is merge/close evidence, never a fresh open claim.
+const OPEN_PHASES: ReadonlySet<string> = new Set(['PUBLISHED', 'OPEN']);
+const RESOLVED_PHASES: ReadonlySet<string> = new Set(['MERGED', 'CLOSED']);
 
 const MAX_EPOCH_MS = 8_640_000_000_000_000;
 
@@ -263,6 +279,30 @@ function receiptPrKeys(row: Record<string, unknown>): string[] {
     if (key !== null) keys.add(key);
   }
   return [...keys];
+}
+
+/**
+ * The PR keys a row claims as freshly opened, or null. Mirrors
+ * jobTimelines' openedAt rule (src/core/metrics/loop.ts): a named
+ * 'publish'/'published' event or a PUBLISHED/OPEN phase on a row
+ * carrying pull URLs, and never a MERGED/CLOSED-resolved row — a
+ * resolved state makes the row merge/close evidence, not a fresh open.
+ * Every phase alias is scanned, the same resolution outcomeStateOf
+ * applies to merges: a terminal value anywhere vetoes the claim.
+ */
+function openClaimPrKeys(row: Record<string, unknown>, prKeys: readonly string[]): string[] | null {
+  if (prKeys.length === 0) return null;
+  let openPhase = false;
+  for (const key of STATE_KEYS) {
+    const value = row[key];
+    if (typeof value !== 'string') continue;
+    const state = value.trim().toUpperCase();
+    if (RESOLVED_PHASES.has(state)) return null;
+    if (OPEN_PHASES.has(state)) openPhase = true;
+  }
+  const named = firstLedgerString(row, LEDGER_EVENT_KEYS);
+  if (named !== 'publish' && named !== 'published' && !openPhase) return null;
+  return [...prKeys];
 }
 
 /** A unique lane label observed on the job's rows; null when none recorded. */
@@ -346,10 +386,12 @@ interface PrJobAccum {
   diffLines: number | null;
   /** Latest recorded batch area label; null stays unknown. */
   area: string | null;
+  /** Earliest recorded open stamp per claimed PR key; empty when none recorded. */
+  opened: Map<string, number>;
 }
 
 function newAccum(): PrJobAccum {
-  return { merge: null, reverts: new Map(), lanes: new Set(), models: new Set(), diffFiles: null, diffLines: null, area: null };
+  return { merge: null, reverts: new Map(), lanes: new Set(), models: new Set(), diffFiles: null, diffLines: null, area: null, opened: new Map() };
 }
 
 /**
@@ -371,7 +413,7 @@ function standingReverted(
 }
 
 export interface PrLifecycleCandidate {
-  kind: 'pr.merged' | 'pr.reverted';
+  kind: 'pr.opened' | 'pr.merged' | 'pr.reverted';
   sessionId: string;
   agent: string;
   model?: string;
@@ -507,10 +549,11 @@ export function foldAuthorityLedgerMergeDiff(
 const iso = (ms: number): string => new Date(ms).toISOString();
 
 /**
- * Fold jobs.jsonl text into pr.merged/pr.reverted telemetry inputs — one
- * merge row per resolved merge with an unambiguous single-PR claim, plus a
- * revert row when revert evidence proves the merge did not hold. Pure;
- * never throws. Future-dated verdicts and receipts contribute nothing.
+ * Fold jobs.jsonl text into pr.opened/pr.merged/pr.reverted telemetry
+ * inputs — one open row per publish/open receipt with an unambiguous
+ * single-PR claim, one merge row per resolved merge, plus a revert row
+ * when revert evidence proves the merge did not hold. Pure; never
+ * throws. Future-dated verdicts and receipts contribute nothing.
  *
  * `revertedPrKeys` is the caller-resolved standing revert set (`owner/repo#n`
  * keys from the outcome ledger, cloud tasks and the revert-outcomes scan —
@@ -565,7 +608,7 @@ export function foldJobsLedgerPrLifecycle(
   reviewFindings?: ReadonlyMap<string, number> | null,
   mergeDiff?: ReadonlyMap<string, MergeLandingDiff> | null,
   followUpFixes?: ReadonlyMap<string, number> | null,
-): { candidates: PrLifecycleCandidate[]; folded: number; ambiguous: number } {
+): { candidates: PrLifecycleCandidate[]; folded: number; ambiguous: number; opened: number } {
   const jobs = new Map<string, PrJobAccum>();
   // Canonical PR key -> claiming job ids, collected for every row that
   // names a pull URL — the same unambiguous-claim evidence pass the reward
@@ -629,6 +672,13 @@ export function foldJobsLedgerPrLifecycle(
       }
     }
     if (at === null) continue;
+    const openedKeys = openClaimPrKeys(row, prKeys);
+    if (openedKeys !== null) {
+      for (const key of openedKeys) {
+        const prev = acc.opened.get(key);
+        if (prev === undefined || at < prev) acc.opened.set(key, at);
+      }
+    }
     if (isMerge) {
       acc.merge = latestResolution(acc.merge, {
         resolvedMs: resolvedAt ?? at, prKeys,
@@ -638,7 +688,31 @@ export function foldJobsLedgerPrLifecycle(
   const candidates: PrLifecycleCandidate[] = [];
   let folded = 0;
   let ambiguous = 0;
+  let opened = 0;
   for (const [id, acc] of jobs) {
+    const agent = acc.lanes.size === 1 ? [...acc.lanes][0]! : 'unknown';
+    const model = acc.models.size === 1 ? [...acc.models][0]! : undefined;
+    const attribution = {
+      sessionId: id, agent,
+      ...(model !== undefined ? { model } : {}),
+    };
+    // pr.opened rows are independent of merge resolution: an opened PR is
+    // funnel-top evidence even when its merge verdict sits outside the
+    // tail or never lands. The same unambiguous-claim and key-parse rules
+    // merges apply; contested or malformed claims simply never emit.
+    for (const [key, openedMs] of acc.opened) {
+      const claimants = claims.get(key);
+      if (claimants === undefined || claimants.size !== 1 || !claimants.has(id)) continue;
+      const hash = key.lastIndexOf('#');
+      const oRepo = key.slice(0, hash);
+      const oNumber = Number(key.slice(hash + 1));
+      if (!Number.isSafeInteger(oNumber) || oNumber < 1) continue;
+      opened++;
+      candidates.push({
+        ...attribution, kind: 'pr.opened', ts: iso(openedMs),
+        pr: { repo: oRepo, number: oNumber },
+      });
+    }
     const merge = acc.merge;
     if (merge === null) continue;
     folded++;
@@ -650,16 +724,13 @@ export function foldJobsLedgerPrLifecycle(
     const repo = key.slice(0, hash);
     const number = Number(key.slice(hash + 1));
     if (!Number.isSafeInteger(number) || number < 1) { ambiguous++; continue; }
-    const agent = acc.lanes.size === 1 ? [...acc.lanes][0]! : 'unknown';
-    const model = acc.models.size === 1 ? [...acc.models][0]! : undefined;
     const ciFirstTry = ciFirstPass?.get(key) ?? null;
     const risk = mergeRisk?.get(key) ?? null;
     const findings = reviewFindings?.get(key) ?? null;
     const diffSize = mergeDiff?.get(key) ?? null;
     const fixes = followUpFixes?.get(key) ?? null;
     const base = {
-      sessionId: id, agent,
-      ...(model !== undefined ? { model } : {}),
+      ...attribution,
       pr: {
         repo, number,
         ...(ciFirstTry !== null ? { ciPassedFirstTry: ciFirstTry } : {}),
@@ -690,7 +761,7 @@ export function foldJobsLedgerPrLifecycle(
       candidates.push({ ...base, kind: 'pr.reverted', ts, pr: { ...base.pr } });
     }
   }
-  return { candidates, folded, ambiguous };
+  return { candidates, folded, ambiguous, opened };
 }
 
 /**
@@ -766,6 +837,8 @@ export interface PrLifecycleSyncResult {
   folded: number;
   /** Merges withheld because the PR claim was missing, contested or malformed. */
   ambiguous: number;
+  /** pr.opened candidates the fold produced from publish/open receipts. */
+  opened: number;
   /** Events already present in the telemetry journal — never reconsidered. */
   skippedRecorded: number;
   recorded: number;
@@ -779,7 +852,7 @@ function emptyResult(
   state: PrLifecycleSyncResult['state'], jobsPath: string, path: string,
 ): PrLifecycleSyncResult {
   return {
-    state, jobsPath, truncated: false, folded: 0, ambiguous: 0,
+    state, jobsPath, truncated: false, folded: 0, ambiguous: 0, opened: 0,
     skippedRecorded: 0, recorded: 0, invalid: 0, path,
   };
 }
@@ -796,7 +869,7 @@ function dedupKey(kind: string, sessionId: string, repo: string, number: number)
 function existingKeys(events: readonly TelemetryEvent[]): Set<string> {
   const keys = new Set<string>();
   for (const e of events) {
-    if (e.kind !== 'pr.merged' && e.kind !== 'pr.reverted') continue;
+    if (e.kind !== 'pr.opened' && e.kind !== 'pr.merged' && e.kind !== 'pr.reverted') continue;
     const pr = e.pr;
     if (typeof pr?.repo !== 'string' || typeof pr?.number !== 'number') continue;
     keys.add(dedupKey(e.kind, e.sessionId, pr.repo, pr.number));
@@ -914,12 +987,12 @@ export async function syncPrLifecycleTelemetry(
       ? redMasterFollowUpFixCounts(redMaster.text)
       : null;
 
-    const { candidates, folded, ambiguous } = foldJobsLedgerPrLifecycle(
+    const { candidates, folded, ambiguous, opened } = foldJobsLedgerPrLifecycle(
       jobs.text, nowMs, opts.revertedPrKeys, ciFirstPass, mergeRisk, reviewFindings, mergeDiff, followUpFixes,
     );
     const result: PrLifecycleSyncResult = {
       ...emptyResult('read', jobsPath, path),
-      truncated: jobs.truncated, folded, ambiguous,
+      truncated: jobs.truncated, folded, ambiguous, opened,
     };
     for (const candidate of candidates) {
       if (opts.signal?.aborted) break;
@@ -953,7 +1026,9 @@ export async function syncPrLifecycleTelemetry(
       // discriminated union.
       const input: TelemetryInput = candidate.kind === 'pr.merged'
         ? { ...attribution, kind: 'pr.merged', pr: prRef }
-        : { ...attribution, kind: 'pr.reverted', pr: prRef };
+        : candidate.kind === 'pr.reverted'
+          ? { ...attribution, kind: 'pr.reverted', pr: prRef }
+          : { ...attribution, kind: 'pr.opened', pr: prRef };
       try {
         recordEvent(input);
         seen.add(dedupKey(candidate.kind, candidate.sessionId, pr.repo, pr.number));

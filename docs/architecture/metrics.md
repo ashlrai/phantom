@@ -54,12 +54,21 @@ columns. Every event carries attribution:
 Record with `phm metrics record '<json>'` (or `recordEvent()` in-process).
 The daemon's `pr-telemetry-sync` off-tick job auto-ingests the fleet's own
 merge evidence: on the self-improvement cadence it folds the jobs-ledger
-tail (`<runs>/metrics/jobs.jsonl`) into `pr.merged`/`pr.reverted` rows —
+tail (`<runs>/metrics/jobs.jsonl`) into `pr.opened`/`pr.merged`/`pr.reverted`
+rows —
 only authoritative MERGED verdicts whose pull request is claimed by
 exactly one job, with `deployedToProduction` set because fleet merges land
 on the default branch, plus a `pr.reverted` row when revert evidence (the
 ledger's own receipts or the standing revert set) proves the merge did not
-hold. Attribution comes from the recorded lane/model and stays `unknown`
+hold, and a `pr.opened` row for each publish/open receipt — the same
+evidence the loop report's `opens_per_hour` folds into `openedAt`: a named
+`publish`/`published` event or a `PUBLISHED`/`OPEN` phase on a row
+carrying a pull URL, never a `MERGED`/`CLOSED`-resolved row, with the
+earliest stamp per claimed PR under the same unambiguous-claim rule, so
+an opened PR counts as funnel-top evidence even when its merge verdict
+sits outside the tail or never lands. The open row carries repo/number
+and attribution only — diff size, areas and deployment are merge-time
+facts the open cannot know. Attribution comes from the recorded lane/model and stays `unknown`
 when the ledger's evidence conflicts; fields the ledger never recorded
 stay absent. Finish rows' recorded `diff_lines` total (numstat
 additions plus deletions; null when untracked files make it unknowable)
@@ -181,7 +190,8 @@ already-journaled rows as recorded. A third off-tick job,
 cloud scheduler writes hourly
 (`<runs>/metrics/outside-pr-outcomes.jsonl`,
 `src/core/metrics/outside-pr-lifecycle.ts`) into the same
-`pr.merged`/`pr.reverted` kinds: each journaled merged outside PR emits
+`pr.opened`/`pr.merged`/`pr.reverted` kinds: each journaled merged outside
+PR emits
 a merge row under the pseudo-session `outside-pr:<repo>#<n>` with the
 recorded agent attribution ('unknown' when none matched; gh records no
 model so none is emitted), gh's merge stamp, the recorded diff size and
@@ -201,8 +211,14 @@ surface is unknown, never claimed false, and gh's 100-file cap makes a
 large diff's labels partial, the same bounded evidence every journaled
 field carries.
 A newest revert verdict of 'yes' adds a `pr.reverted` row stamped at
-the journal's record time; 'no' and 'unknown' emit none, and
-closed-without-merge rows produce no row. The journal's recorded `ci`
+the journal's record time; 'no' and 'unknown' emit none. gh's recorded
+`createdAt` is the open stamp on both row kinds: an outcome row whose
+`createdAt` parses at or before `mergedAt`, and a closed-without-merge
+row whose `createdAt` parses at or before `closedAt`, each emit a
+`pr.opened` row under the same pseudo-session — an opened PR that never
+converted is funnel-top evidence the merge-only rows cannot show —
+while absent, unparseable or resolution-ordered stamps stay silent.
+The journal's recorded `ci`
 check-rollup verdict also stamps `ciPassedFirstTry`, but only its
 adverse half: a 'failure' verdict — at least one recorded head check
 ended failed, so the merge observably landed on red checks — sets
@@ -227,8 +243,8 @@ model (`agent: 'unknown'` when the record cannot be read). Calls without a
 paired result in the scanned window have unknown `ok` and emit nothing,
 and tool arguments and outputs never leave the log — only the name,
 verdict and duration are recorded. First-write-wins dedup on the emitted
-content keeps the fold idempotent. `pr.opened` and `pr.rated` remain
-manual or producer-less until their own ingest lands.
+content keeps the fold idempotent. `pr.rated` remains
+manual or producer-less until its own ingest lands.
 
 Consumers fold the same journal into work: `tool.called` rows feed the
 `toolCalledBacklogItems` improvement-backlog fold
@@ -330,8 +346,9 @@ proposals withhold agent identities and measurements from public PR text.
   lifecycle plus the honest token split-or-total and per-attempt api-spend cost
   via `session-telemetry-sync`,
   and outside-agent merges via `outside-pr-telemetry-sync`,
-  per-tool call verdicts via `tool-telemetry-sync`;
-  `pr.opened`, `pr.rated`, CI first-pass detail and `gh` coverage
+  per-tool call verdicts via `tool-telemetry-sync`, and PR opens via the
+  two lifecycle syncs' publish-receipt and `createdAt` folds;
+  `pr.rated`, CI first-pass detail and `gh` coverage
   remain),
   LLM-judge rubric job, DuckDB projection, Verse dashboard, team sharing.
 * Phase 3: LP allocator wired into dispatch; per-process A/B experiments.

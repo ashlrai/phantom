@@ -31,6 +31,8 @@ const diffLinesStats = (job: string, diffLines: unknown) =>
   line({ event: 'finish', job, lane: 'devin', diff_files: 7, diff_lines: diffLines, wall_s: 60, exit_code: 0, ts: '2026-10-28T12:00:00-0400' });
 const batchClaim = (job: string, area: unknown, ts = '2026-10-28T09:30:00-0400') =>
   line({ event: 'batch_claim', job, batch: 'RQ-BATCH-1', repo: 'ashlrai/phantom', lane: 'devin', tier: 'mid', area, ts });
+const publish = (job: string, url = PR_URL, ts = '2026-10-28T11:00:00-0400', extra: Record<string, unknown> = {}) =>
+  line({ event: 'publish', job, url, ts, ...extra });
 const landed = (pr: number, risk: unknown, opts: { repo?: string; kind?: string; entryKind?: string; at?: string; diff?: Record<string, unknown> } = {}) =>
   line({
     v: 1, seq: 1, at: opts.at ?? '2026-10-28T18:30:00.000Z', actor: 'daemon', grantId: 'g1',
@@ -381,6 +383,78 @@ describe('foldJobsLedgerPrLifecycle', () => {
     for (const c of bare.candidates) expect(c.pr).not.toHaveProperty('followUpFixes');
   });
 
+  it('emits pr.opened from a publish receipt stamped at the recorded open time', () => {
+    const text = [claim('RQ-A'), launch('RQ-A'), publish('RQ-A'), merged('RQ-A')].join('\n');
+    const { candidates, opened } = foldJobsLedgerPrLifecycle(text, NOW_MS);
+    expect(opened).toBe(1);
+    expect(candidates.map((c) => c.kind)).toEqual(['pr.opened', 'pr.merged']);
+    expect(candidates[0]).toEqual({
+      kind: 'pr.opened', sessionId: 'RQ-A', agent: 'devin', model: 'swe-2',
+      ts: '2026-10-28T15:00:00.000Z',
+      pr: { repo: 'ashlrai/phantom', number: 42 },
+    });
+    // Merge-time facts the open cannot know stay absent.
+    expect(candidates[0]!.pr).not.toHaveProperty('deployedToProduction');
+    expect(candidates[0]!.pr).not.toHaveProperty('files');
+  });
+
+  it('keeps the earliest open stamp when a job republishes the same PR', () => {
+    const text = [
+      claim('RQ-A'),
+      publish('RQ-A', PR_URL, '2026-10-28T10:30:00-0400'),
+      publish('RQ-A', PR_URL, '2026-10-28T11:30:00-0400'),
+      merged('RQ-A'),
+    ].join('\n');
+    const { candidates } = foldJobsLedgerPrLifecycle(text, NOW_MS);
+    const openedRow = candidates.find((c) => c.kind === 'pr.opened');
+    expect(openedRow!.ts).toBe('2026-10-28T14:30:00.000Z');
+  });
+
+  it('emits pr.opened without a merge verdict when the PR never resolved in the tail', () => {
+    const text = [claim('RQ-A'), publish('RQ-A'), closed('RQ-A')].join('\n');
+    const { candidates, folded } = foldJobsLedgerPrLifecycle(text, NOW_MS);
+    expect(folded).toBe(0);
+    expect(candidates.map((c) => c.kind)).toEqual(['pr.opened']);
+  });
+
+  it('accepts PUBLISHED/OPEN phases and the published event spelling as open evidence', () => {
+    const text = [
+      claim('RQ-A'),
+      line({ event: 'outcome', job: 'RQ-A', state: 'PUBLISHED', url: PR_URL, ts: '2026-10-28T11:00:00-0400' }),
+      claim('RQ-B'),
+      line({ event: 'published', job: 'RQ-B', url: 'https://github.com/ashlrai/phantom/pull/43', ts: '2026-10-28T11:00:00-0400' }),
+    ].join('\n');
+    const { candidates } = foldJobsLedgerPrLifecycle(text, NOW_MS);
+    expect(candidates.map((c) => [c.kind, c.pr.number])).toEqual([
+      ['pr.opened', 42], ['pr.opened', 43],
+    ]);
+  });
+
+  it('never treats a MERGED/CLOSED-resolved row as open evidence', () => {
+    const text = [
+      claim('RQ-A'),
+      publish('RQ-A', PR_URL, '2026-10-28T11:00:00-0400', { state: 'MERGED' }),
+      merged('RQ-A'),
+      line({ event: 'publish', job: 'RQ-B', url: 'https://github.com/ashlrai/phantom/pull/43', state: 'CLOSED', ts: '2026-10-28T11:00:00-0400' }),
+    ].join('\n');
+    const { candidates } = foldJobsLedgerPrLifecycle(text, NOW_MS);
+    expect(candidates.map((c) => c.kind)).toEqual(['pr.merged']);
+  });
+
+  it('withholds pr.opened when the PR claim is contested, but a sole claimant still emits', () => {
+    const text = [
+      claim('RQ-A'), publish('RQ-A'),
+      line({ event: 'note', job: 'RQ-C', url: PR_URL, ts: '2026-10-28T12:00:00.000Z' }),
+      publish('RQ-D', 'https://github.com/ashlrai/phantom/pull/99'),
+    ].join('\n');
+    const { candidates, opened } = foldJobsLedgerPrLifecycle(text, NOW_MS);
+    // RQ-C contests ashlrai/phantom#42 so RQ-A's open is withheld; RQ-D's
+    // publish is the only row naming #99, so it claims and emits alone.
+    expect(opened).toBe(1);
+    expect(candidates).toHaveLength(1);
+    expect(candidates[0]).toMatchObject({ kind: 'pr.opened', sessionId: 'RQ-D', pr: { number: 99 } });
+  });
+
   it('skips future-dated verdicts and malformed lines', () => {
     const text = [
       'not json',
@@ -586,6 +660,26 @@ describe('syncPrLifecycleTelemetry', () => {
     const rows = journalRows().filter((e) => e.kind === 'pr.merged');
     expect(rows).toHaveLength(1);
     expect(rows[0]).not.toHaveProperty('pr.ciPassedFirstTry');
+  });
+
+  it('appends pr.opened beside pr.merged and dedups both kinds on replay', async () => {
+    const text = [claim('RQ-A'), launch('RQ-A'), publish('RQ-A'), merged('RQ-A')].join('\n');
+    const first = await syncPrLifecycleTelemetry({ jobsText: text, now: NOW });
+    expect(first.state).toBe('read');
+    expect(first.opened).toBe(1);
+    expect(first.recorded).toBe(2);
+    const rows = journalRows().filter((e) => e.kind.startsWith('pr.'));
+    expect(rows.map((e) => e.kind)).toEqual(['pr.opened', 'pr.merged']);
+    expect(rows[0]).toMatchObject({
+      sessionId: 'RQ-A', agent: 'devin', model: 'swe-2', ts: '2026-10-28T15:00:00.000Z',
+      pr: { repo: 'ashlrai/phantom', number: 42 },
+    });
+    expect(rows[0]).not.toHaveProperty('pr.deployedToProduction');
+
+    const second = await syncPrLifecycleTelemetry({ jobsText: text, now: NOW });
+    expect(second.recorded).toBe(0);
+    expect(second.skippedRecorded).toBe(2);
+    expect(journalRows().filter((e) => e.kind.startsWith('pr.'))).toHaveLength(2);
   });
 
   it('reports missing ledger state without writing', async () => {
