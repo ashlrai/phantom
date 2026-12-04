@@ -983,6 +983,9 @@ export function agentDocsText(): string {
   lines.push('Agent bus channels: ashlr_agent_bus_channels — the `phm agents bus');
   lines.push('channel list [--agent]`/`fleet_agent_channels` channel roster over MCP;');
   lines.push('read-only, optional agent ref, unknown-agent stays unknown.');
+  lines.push('Agent bus bot seats: ashlr_agent_bus_bot_seats — the `phm bots seats`/');
+  lines.push('`fleet_bot_seats` seat roster over MCP; read-only, no arguments,');
+  lines.push('persisted stays false and unavailable stays honest.');
   lines.push('Comms owner history: ashlr_comms_owner_history — the archived');
   lines.push('owner-thread read (`phm fleet owner-history`/`fleet_owner_history`)');
   lines.push('over MCP; read-only, the same view slice ashlr_comms_thread applies.');
