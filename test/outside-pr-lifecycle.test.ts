@@ -176,6 +176,46 @@ describe('foldOutsidePrOutcomeJournal', () => {
     expect(candidates[0]!.kind).toBe('pr.merged');
   });
 
+  it('stamps ciPassedFirstTry false only on a recorded check failure', () => {
+    const failed = foldOutsidePrOutcomeJournal(outcome({ ci: 'failure', reverted: 'yes' }), NOW_MS);
+    expect(failed.candidates.map((c) => c.kind)).toEqual(['pr.merged', 'pr.reverted']);
+    for (const c of failed.candidates) {
+      expect(c.pr.ciPassedFirstTry).toBe(false);
+    }
+
+    // 'success' cannot prove first-try — gh's rollup shows each check's
+    // latest state, so a retried-then-green check reads identical. The
+    // field stays absent for every non-failure verdict and missing ci.
+    for (const ci of ['success', 'pending', 'none', null] as const) {
+      const { candidates } = foldOutsidePrOutcomeJournal(outcome({ ci }), NOW_MS);
+      expect(candidates[0]!.pr).not.toHaveProperty('ciPassedFirstTry');
+    }
+    const missing = foldOutsidePrOutcomeJournal(line({
+      v: 1, kind: 'fleet.outside-pr-outcome.v1', at: RECORDED_AT,
+      repo: 'ashlrai/phantom', number: 42, title: 't', author: null,
+      agent: null, model: null, mergedAt: MERGED_AT, createdAt: null,
+      reviews: null, diff: null, reverted: 'no',
+    }), NOW_MS);
+    expect(missing.candidates[0]!.pr).not.toHaveProperty('ciPassedFirstTry');
+  });
+
+  it('lets the newest journaled row per PR decide the ci verdict', () => {
+    const flipped = [
+      outcome({ ci: 'failure', at: '2026-10-28T16:00:00.000Z' }),
+      outcome({ ci: 'success', at: '2026-10-28T18:00:00.000Z' }),
+    ].join('\n');
+    const { candidates } = foldOutsidePrOutcomeJournal(flipped, NOW_MS);
+    expect(candidates).toHaveLength(1);
+    expect(candidates[0]!.pr).not.toHaveProperty('ciPassedFirstTry');
+
+    const held = [
+      outcome({ ci: 'success', at: '2026-10-28T16:00:00.000Z' }),
+      outcome({ ci: 'failure', at: '2026-10-28T18:00:00.000Z' }),
+    ].join('\n');
+    const red = foldOutsidePrOutcomeJournal(held, NOW_MS);
+    expect(red.candidates[0]!.pr.ciPassedFirstTry).toBe(false);
+  });
+
   it('drops receipts stamped ahead of the read bound', () => {
     const text = outcome({ at: '2026-10-28T21:00:00.000Z' });
     const { candidates, folded } = foldOutsidePrOutcomeJournal(text, NOW_MS);
@@ -205,6 +245,26 @@ describe('syncOutsidePrLifecycleTelemetry', () => {
     expect(second.recorded).toBe(0);
     expect(second.skippedRecorded).toBe(2);
     expect(journalRows().filter((e) => e.kind.startsWith('pr.'))).toHaveLength(2);
+  });
+
+  it('records ciPassedFirstTry false on rows whose journal ci verdict is failure', async () => {
+    const result = await syncOutsidePrLifecycleTelemetry({
+      journalText: outcome({ ci: 'failure' }), now: NOW,
+    });
+    expect(result.state).toBe('read');
+    expect(result.recorded).toBe(1);
+    const rows = journalRows().filter((e) => e.kind === 'pr.merged');
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ pr: { ciPassedFirstTry: false } });
+
+    // A green rollup cannot prove first-try, so the field stays absent.
+    await syncOutsidePrLifecycleTelemetry({
+      journalText: outcome({ number: 77, ci: 'success' }), now: NOW,
+    });
+    const green = journalRows().filter((e) => e.kind === 'pr.merged' && e.pr.number === 77);
+    expect(green).toHaveLength(1);
+    expect(green[0]).toMatchObject({ pr: { repo: 'ashlrai/phantom', number: 77 } });
+    expect(green[0]).not.toHaveProperty('pr.ciPassedFirstTry');
   });
 
   it('reads the journal from the runs dir when no text is injected', async () => {

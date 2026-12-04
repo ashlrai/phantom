@@ -129,7 +129,17 @@ merged list does not record the base ref, so a merge into a non-default
 base would over-credit, the recorded limitation of this evidence class.
 A newest revert verdict of 'yes' adds a `pr.reverted` row stamped at
 the journal's record time; 'no' and 'unknown' emit none, and
-closed-without-merge rows produce no row. First-write-wins dedup on
+closed-without-merge rows produce no row. The journal's recorded `ci`
+check-rollup verdict also stamps `ciPassedFirstTry`, but only its
+adverse half: a 'failure' verdict — at least one recorded head check
+ended failed, so the merge observably landed on red checks — sets
+`false` on the merge and revert rows, the same reading the fleet
+channel's merge-events fold gives any recorded check failure. Every
+other verdict stays absent: 'success' shows each check's latest state
+only, so a failed-then-rerun check reads identical to a first-try
+pass and the journal records no retry evidence; 'pending' and 'none'
+record no pass and no failure; null is evidence never captured.
+First-write-wins dedup on
 `(kind, sessionId, repo#number)` and the same fail-closed
 unreadable-journal rule apply. `pr.opened`, `pr.rated` and
 the `tool.called` kind remain manual or producer-less until their own
