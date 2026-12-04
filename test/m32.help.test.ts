@@ -247,3 +247,38 @@ describe('cmdHelp routing', () => {
     expect(errs.join('\n')).toContain('autonomy');
   });
 });
+
+describe('contributor work-discovery coverage', () => {
+  // `phm fleet supply --contributor` is the command `phm node join`'s reply,
+  // `phm node contributor` status lines and three contributor docs name as
+  // the way to pick work — but it sat in no agent-facing registry, so an
+  // outside contributor's agent running `phm help --search supply` or
+  // `phm docs --agent` could not find it. These pin the discovery path.
+  it('surfaces fleet supply through help --search supply and contributor', async () => {
+    for (const term of ['supply', 'contributor']) {
+      const hits = searchHelpEntries(term);
+      expect(
+        hits.some((e) => e.cmd.startsWith('fleet supply')),
+        `help --search ${term} finds no fleet supply row`,
+      ).toBe(true);
+    }
+    expect(await cmdHelp(['--search', 'supply'])).toBe(0);
+    expect(output()).toContain('fleet supply');
+    expect(await cmdHelp(['--search', 'contributor'])).toBe(0);
+    expect(output()).toContain('fleet supply --contributor');
+  });
+
+  it('lists fleet supply under phm help fleet and its autonomy topic', async () => {
+    expect(await cmdHelp(['fleet'])).toBe(0);
+    expect(output()).toContain('fleet supply');
+    expect(await cmdHelp(['autonomy'])).toBe(0);
+    expect(output()).toContain('fleet supply --contributor');
+  });
+
+  it('names fleet supply in the agent command cheat sheet as a read', () => {
+    const row = AGENT_COMMANDS.find((e) => e.usage.startsWith('phm fleet supply'));
+    expect(row, 'phm docs --agent has no fleet supply row').toBeDefined();
+    expect(row!.safety).toBe('read');
+    expect(row!.usage).toContain('--contributor');
+  });
+});
