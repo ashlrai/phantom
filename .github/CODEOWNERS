@@ -262,6 +262,7 @@
 /test/adaptive-throughput.test.ts @masonwyatt23
 /test/agent-bus-adapters.test.ts @masonwyatt23
 /test/agent-bus-api-mirror.test.ts @masonwyatt23
+/test/agent-bus-hops-mcp.test.ts @masonwyatt23
 /test/agent-network-policy.test.ts @masonwyatt23
 /test/agents-app-adapters.test.ts @masonwyatt23
 /test/amplify.test.ts @masonwyatt23
