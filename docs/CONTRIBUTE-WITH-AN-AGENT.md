@@ -48,7 +48,8 @@ git switch -c <topic-branch>
 npm ci
 ```
 
-Requires Node 22.15 or newer, git, and the GitHub CLI (`gh`) signed in to the GitHub
+Requires Node 22.15 or newer, git 2.23+ (`git switch`; on older git
+`git checkout -b` does the same), and the GitHub CLI (`gh`) signed in to the GitHub
 account that owns your fork — run `gh auth login` once; every `gh` step below
 (the issue and pull-request searches, `pr create`, `pr merge --auto`) goes
 through it. If you run several agents in parallel
