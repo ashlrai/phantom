@@ -174,6 +174,19 @@ state file plus the ledger tail, first stamp wins per job even when the
 PR head moves, gh reads per pass and per-job misses are capped, and an
 unreadable jobs ledger blocks every append. It is best-effort, never
 throws, and writes only under the runs dir.
+A `judge-lessons` off-tick job on the same `selfImprove` cadence —
+launched only when `foundry.acePlaybook` is on, the flag that gates the
+judge playbook's render — folds the judge-trace store's qualified
+verdict→outcome pairs into ACE judge lessons
+(`src/core/vision/judge-lessons.ts`): a verdict class that keeps landing
+on its surprising outcome (a `ship` later reverted/rejected, a `noise` or
+`harmful` that merged anyway) earns one stable `addDelta('judge', ...)`
+lesson the manager's JUDGE_SYSTEM then renders, closing the
+judge-starved producer gap. Only systematic patterns clear the sample
+and share bars; unqualified or in-flight outcomes never fold, a missing
+or degraded trace source withholds every lesson, and stable lesson text
+lets addDelta's dedupe reinforce a recurring pattern through hits. It is
+best-effort, never throws, and writes only the playbook journal.
 A job that ignores
 cancellation remains single-flight until its work settles; shutdown cancels
 running jobs with bounded waiting. Once ticks keep reflection in-tick;
@@ -257,6 +270,7 @@ and persists the outcome in a `finally`, whatever `tick()` did.
 | `visit-sync`     | 1 min            | `TICK_PHASE_VISIT_SYNC_MS`; resident off-tick queue-visit journal feed |
 | `swapout-sync`   | 1 min            | `TICK_PHASE_SWAPOUT_SYNC_MS`; resident off-tick memstat → swapout-rate ledger feed |
 | `ci-boundary-sync` | 2 min          | `TICK_PHASE_CI_BOUNDARY_SYNC_MS`; resident off-tick gh → jobs.jsonl CI-boundary feed |
+| `judge-lessons`  | 1 min            | `TICK_PHASE_JUDGE_LESSONS_MS`; resident off-tick judge-trace → ACE judge-playbook lesson feed (acePlaybook only) |
 | `ci-rerun`       | 5 min            | `TICK_PHASE_CI_RERUN_MS`; optional resident off-tick flake maintenance |
 | `auto-merge`, `proposal-repair` | 5 min | `TICK_PHASE_MAINTENANCE_MS`                   |
 | `capacity`       | 30 s             | `TICK_PHASE_CAPACITY_MS`; internally probed             |
