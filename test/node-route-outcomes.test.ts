@@ -9,7 +9,7 @@ import type { RouterOutcome } from '../src/core/router/outcomes.js';
 const GIB = 1024 ** 3, MIB = 1024 ** 2;
 
 const outcome = (job: string, lane: string | null, merged: boolean | null, reverted: boolean | null = null): RouterOutcome => ({
-  schema: 'router.outcome.v1', job_id: job, lane, model: null, tier: null, work_class: null, repo: null, area: null, batch: null,
+  schema: 'router.outcome.v1', job_id: job, lane, model: null, tier: null, work_class: null, repo: null, area: null, batch: null, batch_size: null,
   lane_hint: null, lane_override: null,
   sublane: null, ab: null, arm: null,
   merged, reverted, ci_first_pass: null, cost_usd: null, pool_pct_used: null, wall_s: null,

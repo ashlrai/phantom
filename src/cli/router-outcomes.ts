@@ -94,7 +94,12 @@
  * inferred rather than measured — the publish-yield verdict the
  * per-job `publish_class=`/`publish_inferred=` labels and the
  * finish→publish wait boundary alone could not answer, folded by
- * foldPublishOutcomes over the whole retained window.
+ * foldPublishOutcomes over the whole retained window. The report's
+ * `batch_sizes` block rolls the batch session's recorded member count
+ * up per size — the same figures — the dose-response verdict the
+ * per-job `batch_size=` label, the batch-membership cohort tallies
+ * and the batcher's size constants alone could not answer, folded by
+ * foldBatchSizeOutcomes over the whole retained window.
  * RQ-BATCH-* session rows are infrastructure evidence counted in
  * session_rows, never outcomes. Never writes; a missing ledger reports
  * `missing`, an unreadable or non-file one exits 1. Each read retains the
@@ -139,10 +144,14 @@ import {
   foldPublishOutcomes,
   type PublishOutcomeTally,
 } from '../core/router/publish-outcomes.js';
+import {
+  foldBatchSizeOutcomes,
+  type BatchSizeOutcomeTally,
+} from '../core/router/batch-size-outcomes.js';
 
 export const ROUTER_OUTCOMES_USAGE =
   'Usage: ashlr router outcomes [--json] [--runs-dir <dir>] [--lane <lane>] [--limit <1..1000>]\n' +
-  'Reads the newest bounded tail of <runs-dir>/metrics/jobs.jsonl (default ASHLR_RUNS_DIR, then ~/.ashlr-runs) joined with metrics/api-spend.jsonl for cost_usd, metrics/merge-events.jsonl for merge_queue, metrics/launch-cost.jsonl for the recorded launch resource probe, plus <ashlr>/metrics/reward-signals.jsonl fills unresolved merged/ttm_s/ci_wall_s/cost_usd/repo and supplies pool_pct_used, <ashlr>/fleet/cross-review.jsonl supplies the standing PR\'s newest cross-model review verdict (cross_review), <ashlr>/devin/review-signals.jsonl supplies the standing PR\'s newest Devin review-gate observation (review_load); one router.outcome.v1 row per job in the retained window, newest first, truncated=true when older rows were not read. passk is advisory eval evidence, null when unknown. The arms block tallies the recorded ab/arm experiment labels per pair over the retained window; the models block tallies the recorded per-job model per (lane, model) pair the same way; the tiers block tallies the recorded queue tier per tier — jobs, resolved, held and reverted merges, the held-merge rate, CI first-pass rate, mean cost, mean wall and the recorded empty-finish rate — the scope-budget verdict the per-job tier= label alone could not answer; the repos block tallies the recorded repo cell per repo — the same figures — the per-repo outcome verdict the market\'s repo_share attention allocation cannot show; the classes block tallies the recorded work_class label per class — the same figures — the per-class outcome verdict the weight fold\'s (work_class, lane) pairs cannot show; the publishes block tallies the publish station\'s recorded class verdict per class — the same figures plus the count the reaper inferred rather than measured — the publish-yield verdict the per-job publish_class label and the finish-to-publish wait cannot show. Exit 0 report (a missing ledger reports state=missing, not an error), 1 unreadable/non-file ledger, 2 usage.';
+  'Reads the newest bounded tail of <runs-dir>/metrics/jobs.jsonl (default ASHLR_RUNS_DIR, then ~/.ashlr-runs) joined with metrics/api-spend.jsonl for cost_usd, metrics/merge-events.jsonl for merge_queue, metrics/launch-cost.jsonl for the recorded launch resource probe, plus <ashlr>/metrics/reward-signals.jsonl fills unresolved merged/ttm_s/ci_wall_s/cost_usd/repo and supplies pool_pct_used, <ashlr>/fleet/cross-review.jsonl supplies the standing PR\'s newest cross-model review verdict (cross_review), <ashlr>/devin/review-signals.jsonl supplies the standing PR\'s newest Devin review-gate observation (review_load); one router.outcome.v1 row per job in the retained window, newest first, truncated=true when older rows were not read. passk is advisory eval evidence, null when unknown. The arms block tallies the recorded ab/arm experiment labels per pair over the retained window; the models block tallies the recorded per-job model per (lane, model) pair the same way; the tiers block tallies the recorded queue tier per tier — jobs, resolved, held and reverted merges, the held-merge rate, CI first-pass rate, mean cost, mean wall and the recorded empty-finish rate — the scope-budget verdict the per-job tier= label alone could not answer; the repos block tallies the recorded repo cell per repo — the same figures — the per-repo outcome verdict the market\'s repo_share attention allocation cannot show; the classes block tallies the recorded work_class label per class — the same figures — the per-class outcome verdict the weight fold\'s (work_class, lane) pairs cannot show; the publishes block tallies the publish station\'s recorded class verdict per class — the same figures plus the count the reaper inferred rather than measured — the publish-yield verdict the per-job publish_class label and the finish-to-publish wait cannot show; the batch_sizes block tallies the batch session\'s recorded member count per size — the same figures — the dose-response verdict the per-job batch_size label and the batched/solo cohort tallies cannot show. Exit 0 report (a missing ledger reports state=missing, not an error), 1 unreadable/non-file ledger, 2 usage.';
 
 const DEFAULT_LIMIT = 100;
 const MAX_LIMIT = 1000;
@@ -313,6 +322,22 @@ export interface RouterOutcomesReport {
    * carried a recorded publish class.
    */
   publishes: PublishOutcomeTally[];
+  /**
+   * Per-batch-size tallies folded from every outcome in the retained
+   * window — not just the returned page — by
+   * foldBatchSizeOutcomes (src/core/router/batch-size-outcomes.ts):
+   * the batch session's recorded `batch_size` member count (the
+   * RQ-BATCH-* wrapper's own launch/finish receipt, joined onto each
+   * member outcome) aggregated into jobs, resolved, held and reverted
+   * merges, the held-merge rate, CI first-pass rate, mean cost, mean
+   * wall and the recorded empty-finish rate — the dose-response
+   * verdict the per-job `batch_size=` label, the batched/solo cohort
+   * tallies and the batcher's size constants alone could not answer.
+   * Cells sort by member count ascending — the size ladder the
+   * batcher tunes. Empty when no retained outcome's batch session
+   * recorded a member count.
+   */
+  batch_sizes: BatchSizeOutcomeTally[];
 }
 
 /** Wraps the core fold in the command's report shape; the page is the newest `limit` rows. */
@@ -356,6 +381,7 @@ export function buildRouterOutcomesReport(read: RouterOutcomeRead, limit: number
     repos: foldRepoOutcomes(read.outcomes),
     classes: foldWorkClassOutcomes(read.outcomes),
     publishes: foldPublishOutcomes(read.outcomes),
+    batch_sizes: foldBatchSizeOutcomes(read.outcomes),
   };
 }
 
@@ -432,6 +458,18 @@ function publishLine(p: PublishOutcomeTally): string {
   ].join(' ');
 }
 
+function batchSizeLine(b: BatchSizeOutcomeTally): string {
+  return [
+    `batch_size=${b.batch_size}`,
+    `jobs=${b.jobs}`, `resolved=${b.resolved}`, `held=${b.held}`, `reverted=${b.reverted}`,
+    `merge_rate=${text(b.merge_rate)}`,
+    `ci_first_pass=${b.ci_first_pass_rate === null ? 'unknown' : `${b.ci_first_pass_rate} (${b.ci_first_pass_known} known)`}`,
+    `cost_usd_mean=${text(b.cost_usd_mean)}`,
+    `wall_s_mean=${text(b.wall_s_mean)}`,
+    `empty=${b.empty_rate === null ? 'unknown' : `${b.empty_rate} (${b.empty_known} known)`}`,
+  ].join(' ');
+}
+
 function outcomeLine(o: RouterOutcome): string {
   const mq = o.merge_queue;
   const mergeQueue = mq === null ? 'unknown'
@@ -451,7 +489,7 @@ function outcomeLine(o: RouterOutcome): string {
     `lane_hint=${text(o.lane_hint)}`, `lane_override=${text(o.lane_override)}`,
     `sublane=${text(o.sublane)}`, `ab=${text(o.ab)}`, `arm=${text(o.arm)}`,
     `merged=${text(o.merged)}`, `reverted=${text(o.reverted)}`, `ci_first_pass=${text(o.ci_first_pass)}`,
-    `cost_usd=${text(o.cost_usd)}`, `pool_pct_used=${text(o.pool_pct_used)}`, `acus=${text(o.acus)}`, `wall_s=${text(o.wall_s)}`, `ttm_s=${text(o.ttm_s)}`, `queue_wait_s=${text(o.queue_wait_s)}`, `ci_wall_s=${text(o.ci_wall_s)}`, `publish_wait_s=${text(o.publish_wait_s)}`, `publish_class=${text(o.publish_class)}`, `publish_inferred=${text(o.publish_inferred)}`, `tokens_total=${text(o.tokens_total)}`, `passk=${text(o.passk)}`,
+    `cost_usd=${text(o.cost_usd)}`, `pool_pct_used=${text(o.pool_pct_used)}`, `acus=${text(o.acus)}`, `wall_s=${text(o.wall_s)}`, `ttm_s=${text(o.ttm_s)}`, `queue_wait_s=${text(o.queue_wait_s)}`, `ci_wall_s=${text(o.ci_wall_s)}`, `publish_wait_s=${text(o.publish_wait_s)}`, `publish_class=${text(o.publish_class)}`, `publish_inferred=${text(o.publish_inferred)}`, `batch_size=${text(o.batch_size)}`, `tokens_total=${text(o.tokens_total)}`, `passk=${text(o.passk)}`,
     `empty=${text(o.empty)}`, `exit_code=${text(o.exit_code)}`, `failure_class=${text(o.failure_class)}`,
     `empty_class=${text(o.empty_class)}`, `empty_tag=${text(o.empty_tag)}`, `task_outcome=${text(o.task_outcome)}`,
     `skipped=${text(o.skipped)}`, `skip_reason=${text(o.skip_reason)}`, `skip_code=${text(o.skip_code)}`,
@@ -497,6 +535,7 @@ export function routerOutcomeLines(report: RouterOutcomesReport): string[] {
     ...report.repos.map(repoLine),
     ...report.classes.map(classLine),
     ...report.publishes.map(publishLine),
+    ...report.batch_sizes.map(batchSizeLine),
     ...report.outcomes.map(outcomeLine),
   ];
 }

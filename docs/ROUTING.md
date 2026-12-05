@@ -624,6 +624,31 @@ later publish or the PR landed anyway. Cells sort by jobs descending
 then `publish_class` and cap at 32; the block covers the whole
 retained window, not just the `--limit` page, and stays empty when
 no retained outcome carried a recorded publish verdict.
+The report's `batch_sizes` block is the same rollup for the batch
+session's recorded member count: `foldBatchSizeOutcomes`
+(`src/core/router/batch-size-outcomes.ts`) tallies every
+retained-window outcome per recorded `batch_size` — an outcome joins
+a cell when `batch_size` is non-null — reporting the same jobs,
+resolved, held, reverted, held-merge rate, CI first-pass rate, mean
+`cost_usd` and mean `wall_s` figures, plus the recorded
+empty-finish verdict. `batch_size` is the session's own receipt,
+not the member's: dispatchd's `launch` row for the `RQ-BATCH-*` id
+writes the claimed member count and its `finish` row the reaped
+member count, and the outcome fold joins it onto each member
+outcome through the shared session id (member rows never carry the
+field). The member count is the batcher's dose axis —
+`contrib/mac/batcher.py` forms sessions of bounded sizes (2 through
+10 by default) and tunes them per lane — so this is the
+dose-response verdict the per-job `batch_size=` label, the
+batched/solo cohort tallies (which answer *whether* work ran
+batched, not *how large* the session was) and the batcher's size
+constants cannot show: whether size-8 sessions merge as often as
+size-2 ones, at what cost and wall, and whether the recorded
+empty-finish rate climbs with session size. Cells present by member
+count ascending — the size ladder — then jobs descending, capped at
+32 keeping the best-evidenced cells; the block covers the whole
+retained window, not just the `--limit` page, and stays empty when
+no retained outcome's batch session recorded a member count.
 Batch sessions fold per member like the sibling
 fleet readers: `RQ-BATCH-*` session rows — the bundle's launch, finish
 and session-aggregate usage — are infrastructure evidence counted in the
