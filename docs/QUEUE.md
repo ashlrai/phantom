@@ -685,15 +685,27 @@ derived report compares lane counts with `ready.tsv` hints; when
 the dispatcher would record (`derivedReasons: true` in `--json`), otherwise
 reasons stay unknown. For API lanes whose derived cost class is metered, rows
 without `max_cost_class=metered` receive `metered_api_opt_in_required`. The
-dispatcher verdict includes any changes in cost class from promotional windows.
+derived view reads the same `state/resource-live.json` promo windows the
+dispatcher does: an API lane advertised `included` flips to `metered` exactly
+when no verified, fresh metered-included USD allowance with headroom covers
+it, so the opt-in code appears and disappears with the window. The derived
+view also replays dispatchd's other published per-destination gates:
+`queue/claude-recoveries.json` marks active recovery children, which the
+dispatcher excludes from `claude`, `claude-api` and every metered lane as
+`claude_recovery_lane_excluded`; `bin/batch-sessions.json` scopes Devin, so
+an out-of-scope repo — or an envelope-declared `size<=N` over `sm_max_lines`
+— records `devin_scope_unavailable` (a devin-hinted row only while a
+fallback lane stays open); and a codex-local-hinted row whose
+router-queue.md envelope declares `size<=N` over 60 records
+`local_scope_unavailable`. Gates with no published reading stay unmodelled:
+codex-local health and its mid-tier concurrency cap, prompt-file `size<=`
+declarations an envelope does not shadow, and per-tick fallback evaluation.
 The derived view reads the same status.json lane records the report already
 trusts, so a published `healthy: false` on omlx — the dispatcher's per-tick
 loopback verdict — records `local_unhealthy` on that lane exactly as the
 dispatcher's per-destination gate does, replacing `invalid_capability_advertisement`
 (the lane keeps one `unavailable` code, last writer wins); a missing or
-non-boolean reading stays unknown and blocks nothing. Per-destination gates
-with no published reading — codex-local health and scope, Devin scope and
-recovery-lane exclusion — stay unmodelled.
+non-boolean reading stays unknown and blocks nothing.
 Ready rows are validated exactly like the dispatcher's
 `work_market.requirements`: a malformed job id, tier or requirements spec —
 including a spec-less row whose `queue/router-queue.md` `(attrs)` envelope
@@ -1266,10 +1278,13 @@ so it can differ from `ready`. When `ready.tsv` is missing, the split reads
 in JSON, and `open_rows` is `null`. An empty file yields zero counts. Lane
 selection and the exit code still use the status snapshot.
 When the market inputs are readable — `queue/slots.json`, `models.json`,
-`queue/budget-overrides.json`, `queue/adaptive.json` and `HOLD` under the
+`queue/budget-overrides.json`, `queue/adaptive.json`, `HOLD`,
+`bin/batch-sessions.json`, `queue/claude-recoveries.json` and
+`state/resource-live.json` under the
 runs root — each starved lane also reports `blocked`, a tally of the
 work-market reason codes its own market-hinted ready rows are rejected
-for (the same `derivedRowCodes` rules `phm fleet unfed` replays), and
+for (the same `derivedRowCodes` rules `phm fleet unfed` replays, including
+the Devin scope, recovery-lane and promo cost-class gates), and
 `scored`, how many ready rows the tally covers. Lane-open rows and rows in
 other ready.tsv dialects are never scored. `blocked` and `scored` stay
 `null` when `slots.json` is absent or unreadable, and the text output says
@@ -1323,8 +1338,10 @@ envelopes);
 set `ASHLR_RUNS_DIR` to inspect another runs directory.
 
 When the market inputs are readable — the same `queue/slots.json`,
-`models.json`, `queue/budget-overrides.json`, `queue/adaptive.json` and
-`HOLD` under the runs root `phm fleet lane-starve` reads — each lane
+`models.json`, `queue/budget-overrides.json`, `queue/adaptive.json`,
+`HOLD`, `bin/batch-sessions.json`, `queue/claude-recoveries.json` and
+`state/resource-live.json` under the runs root `phm fleet lane-starve`
+reads — each lane
 replays its surviving rows through the shared work market
 (`derivedRowCodes`, the per-lane view `phm fleet unfed` derives):
 `launchable` then counts only the hinted rows the market would not

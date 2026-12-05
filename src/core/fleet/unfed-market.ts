@@ -123,6 +123,12 @@ export interface UnfedMarketInputs {
   hold?: string | null;
   /** queue/router-queue.md: `(attrs)` envelopes resolve spec-less ready rows' requirements. */
   routerQueue?: string | null;
+  /** bin/batch-sessions.json at the runs root: the dispatcher's Devin routing scope (devin_route). */
+  batchSessions?: string | null;
+  /** queue/claude-recoveries.json: recovery children the dispatcher excludes from claude/metered lanes. */
+  claudeRecoveries?: string | null;
+  /** state/resource-live.json at the runs root: promotional windows that keep API lanes' included cost class. */
+  resourceLive?: string | null;
   /** Evaluation instant (epoch ms); adaptive signals older than 300 s are ignored, and status.json's last_tick freshness is judged against it. */
   nowMs?: number;
 }
@@ -148,6 +154,16 @@ export interface ReadyMarketRow extends ReadyMarketFields {
   prompt: string;
   /** Column tier; always a market tier — other rows are rejected before parsing finishes. */
   tier: string;
+  /** The row's raw repo column — the value dispatchd's per-job gates see (f[1]),
+   * which can differ from the resolved `repo` when the column is empty and the
+   * requirements spec names one. */
+  repoCell: string;
+  /** dispatchd's `_size_hint`: the `size<=N` bound of the job's
+   * router-queue.md `(attrs)` envelope — N when declared, Infinity when the
+   * envelope exists without one (it shadows the prompt-file fallback), and
+   * null when no envelope matched, where the prompt file could still declare
+   * a size this view cannot see. */
+  sizeHint: number | null;
 }
 
 const parseJson = (text: string | null | undefined): unknown => {
@@ -357,7 +373,18 @@ export function readyMarketLine(
   }
   const row = resolveReadyMarketRow(cols, spec);
   if (row === null) return 'invalid';
-  return { ...row, id: job, prompt: cols[4]!, tier };
+  // dispatchd's _size_hint: the job's router-queue.md `(attrs)` envelope is
+  // searched for every row — spec cell or not — and a matching envelope
+  // shadows the prompt-file fallback entirely, so an envelope without
+  // `size<=N` proves the unbounded hint (Infinity) while no envelope leaves
+  // the prompt file's declaration unknowable here (null).
+  const attrs = envelopeAttrs(routerQueue, job);
+  let sizeHint: number | null = null;
+  if (attrs !== null) {
+    const size = /(?:^|[,;\s])size<=([0-9]+)(?=[,;\s]|$)/.exec(attrs);
+    sizeHint = size === null ? Infinity : Number(size[1]);
+  }
+  return { ...row, id: job, prompt: cols[4]!, tier, repoCell: cols[1] ?? '', sizeHint };
 }
 
 /**
@@ -406,6 +433,18 @@ export function stoppedReadyHints(readyTsv: string): { waiting: number; byLane: 
   return { waiting: jobs.size, byLane };
 }
 
+/** dispatchd's Devin routing scope (batch_sessions.load_config + devin_route):
+ * null when the config file is absent or fails its schema, which leaves
+ * Devin routing off and the scope gate inert — the same as the dispatcher. */
+interface DevinRouteGate {
+  /** batch_sessions `devin.eligible_repos`: repos Devin keeps lines for. */
+  eligibleRepos: ReadonlySet<string>;
+  /** batch_sessions `devin.sm_max_lines`: the declared-size bound for Devin work. */
+  smMaxLines: number;
+  /** batch_sessions `devin.fallback_lanes`: lanes a devin-hinted row may fall back to. */
+  fallbackLanes: readonly string[];
+}
+
 /** Shared market inputs parsed once per report. */
 interface MarketContext {
   slots: Record<string, unknown>;
@@ -415,6 +454,108 @@ interface MarketContext {
   /** lane -> adaptive signal record; empty unless adaptive.json is fresh. */
   signals: Record<string, unknown>;
   holds: ReadonlySet<string>;
+  /** API lanes with an active promotional window (dispatchd `_PROMOS`). */
+  promos: ReadonlySet<string>;
+  /** Active claude-recovery child job ids (queue/claude-recoveries.json, done !== true). */
+  recoveryChildren: ReadonlySet<string>;
+  /** The Devin scope gate's config; null when batch-sessions.json keeps routing off. */
+  devinRoute: DevinRouteGate | null;
+  /** True when a Devin fallback lane is in the market view and unheld — the
+   * dispatcher's `any(x in view and not view[x]["held"])` clause for
+   * devin-hinted rows. "In view" is approximated as a builtin lane or an
+   * executor-ready slots.json advertisement. */
+  devinFallbackOpen: boolean;
+}
+
+const BATCH_SESSIONS_SCHEMA = 'ashlr.batch-sessions.v1';
+
+/** Port of batch_sessions.load_config's devin section + devin_route inputs:
+ * a valid-schema file turns routing on unless `devin.route` says false;
+ * absent or malformed files keep the defaults (route off). */
+function devinRouteGate(text: string | null | undefined): DevinRouteGate | null {
+  const raw = parseJson(text);
+  if (!isRecord(raw) || raw.schema !== BATCH_SESSIONS_SCHEMA) return null;
+  const dv = isRecord(raw.devin) ? raw.devin : {};
+  const route = typeof dv.route === 'boolean' ? dv.route : true;
+  if (!route) return null;
+  const eligible = Array.isArray(dv.eligible_repos)
+    ? dv.eligible_repos.filter((r): r is string => typeof r === 'string') : ['phantom'];
+  const sm = dv.sm_max_lines;
+  const fallback = Array.isArray(dv.fallback_lanes)
+    ? dv.fallback_lanes.filter((l): l is string => typeof l === 'string'
+      && l !== 'devin' && l !== 'claude-api' && l !== 'codex-cmp')
+    : ['claude', 'codex-personal'];
+  return {
+    eligibleRepos: new Set(eligible),
+    smMaxLines: typeof sm === 'number' && Number.isInteger(sm) && sm > 0 ? sm : 100,
+    fallbackLanes: fallback,
+  };
+}
+
+/** Job ids of active claude recoveries: queue/claude-recoveries.json entries
+ * whose `done` flag is falsy — the set dispatchd's `recovery_children` maps
+ * back to parents for the per-job lane exclusions. */
+function recoveryChildIds(text: string | null | undefined): ReadonlySet<string> {
+  const out = new Set<string>();
+  const raw = parseJson(text);
+  if (!isRecord(raw)) return out;
+  for (const entry of Object.values(raw)) {
+    if (isRecord(entry) && typeof entry.job === 'string' && !entry.done) out.add(entry.job);
+  }
+  return out;
+}
+
+/** work_market._epoch: a finite epoch number or an ISO-8601 instant (naive
+ * reads as UTC, like fromisoformat with the utc fallback). */
+function epochValue(value: unknown): number | null {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+  if (typeof value !== 'string' || value.length > 40 || !/^\d{4}-\d{2}-\d{2}/.test(value)) return null;
+  let text = value.replace('Z', '+00:00').replace(' ', 'T');
+  if (!text.includes('T')) text += 'T00:00:00';
+  if (!/([zZ]|[+-]\d{2}:?\d{2})$/.test(text)) text += 'Z';
+  const ms = Date.parse(text);
+  return Number.isNaN(ms) ? null : ms / 1000;
+}
+
+/** dispatchd's live_allowance + promo_window for one API lane: the lane has an
+ * active promotional window only when resource-live.json carries a verified,
+ * fresh metered-included USD reading with headroom left. */
+function promoWindow(row: Record<string, unknown>, nowS: number): boolean {
+  if (row.class !== 'metered-included' || row.unit !== 'usd') return false;
+  const expiry = epochValue(row.expires_at);
+  const used = typeof row.used === 'number' && Number.isFinite(row.used) ? row.used : null;
+  const limit = typeof row.limit === 'number' && Number.isFinite(row.limit) ? row.limit : null;
+  return expiry !== null && expiry > nowS && used !== null && limit !== null && used >= 0 && used < limit;
+}
+
+/** API lanes (dispatchd `_API_LANES`) with an active promo in resource-live.json. */
+function promoLanes(text: string | null | undefined, nowMs: number | undefined): ReadonlySet<string> {
+  const out = new Set<string>();
+  const sidecar = parseJson(text);
+  if (!isRecord(sidecar) || sidecar.schema !== 'resource-live.v1' || !Array.isArray(sidecar.readings)) return out;
+  const nowS = nowMs === undefined ? NaN : nowMs / 1000;
+  if (!Number.isFinite(nowS)) return out;
+  for (const lane of METERED_API_LANES) {
+    const row = sidecar.readings.find(r => isRecord(r) && r.id === lane);
+    if (!isRecord(row) || row.verified !== true) continue;
+    const obs = epochValue(row.observed_at);
+    const stale = epochValue(row.stale_after);
+    // live_allowance: 0 <= now - observed_at < 900 and now < stale_after.
+    if (obs === null || stale === null || !(nowS - obs >= 0 && nowS - obs < 900) || !(nowS < stale)) continue;
+    if (promoWindow(row, nowS)) out.add(lane);
+  }
+  return out;
+}
+
+/** dispatchd's lane-in-view test for the Devin fallback clause: a builtin lane
+ * or a slots.json advertisement with executor_ready and valid target/ceiling/
+ * hard_cap integers (contrib/mac/dispatchd.py LANES construction). */
+function laneInView(lane: string, slots: Record<string, unknown>): boolean {
+  if (MARKET_BUILTIN.has(lane)) return true;
+  const slot = slots[lane];
+  return MARKET_LANE_ID.test(lane) && isRecord(slot) && slot.executor_ready === true
+    && Array.isArray(slot.capabilities)
+    && ['target', 'ceiling', 'hard_cap'].every(k => typeof slot[k] === 'number' && Number.isInteger(slot[k]) && (slot[k] as number) >= 0);
 }
 
 /** Parse the optional market inputs. Null when slots.json is absent or unreadable. */
@@ -446,7 +587,17 @@ export function marketContext(market: UnfedMarketInputs | undefined): MarketCont
     }
   }
   const holds = new Set((market.hold ?? '').split(/\s+/).filter(Boolean));
-  return { slots, modelKeys, quota, signals, holds };
+  const devinRoute = devinRouteGate(market.batchSessions);
+  const devinFallbackOpen = devinRoute !== null && devinRoute.fallbackLanes.some(lane => {
+    const slot = isRecord(slots[lane]) ? slots[lane] : {};
+    return laneInView(lane, slots) && !(slot.held === true || holds.has(lane));
+  });
+  return {
+    slots, modelKeys, quota, signals, holds,
+    promos: promoLanes(market.resourceLive, market.nowMs),
+    recoveryChildren: recoveryChildIds(market.claudeRecoveries),
+    devinRoute, devinFallbackOpen,
+  };
 }
 
 /** The eligibility-relevant slice of work_market.lane_view for one lane. */
@@ -467,6 +618,13 @@ interface MarketLaneView {
    * status.json `healthy`; only a proven false marks the lane unhealthy —
    * missing or non-boolean stays unknown and never blocks. */
   localUnhealthy: boolean;
+  /** Shared per-job gate inputs (recovery children, Devin scope); identical
+   * across lanes, carried on the view so derivedRowCodes keeps its signature. */
+  gates: {
+    recoveryChildren: ReadonlySet<string>;
+    devinRoute: DevinRouteGate | null;
+    devinFallbackOpen: boolean;
+  };
 }
 
 function executorCapabilities(lane: string, slot: Record<string, unknown>): ReadonlySet<string> | null {
@@ -513,10 +671,16 @@ export function marketLaneView(
     tiers = tiers.filter(t => ctx.modelKeys.has(family) || ctx.modelKeys.has(family + '.' + t));
   }
   const costRaw = slot.cost_class;
-  const costClass = typeof costRaw === 'string' ? costRaw
+  let costClass = typeof costRaw === 'string' ? costRaw
     : costRaw === undefined
       ? (local ? 'local' : lane === 'claude-api' || lane === 'devin' ? 'metered' : MARKET_BUILTIN.has(lane) ? 'included' : null)
       : null;
+  // dispatchd rewrites an API lane's advertised 'included' to 'metered' when no
+  // promotional window is active (contrib/mac/dispatchd.py per-destination gate);
+  // resource-live.json is the same reading readFleetResourcePlan already uses.
+  if (METERED_API_LANES.has(lane) && costClass === 'included' && !ctx.promos.has(lane)) {
+    costClass = 'metered';
+  }
   const knownQuota = [finite(slot.quota), ctx.quota.get(lane)?.remainingPct ?? null, ctx.quota.get(lane)?.creditsRemaining ?? null]
     .filter((n): n is number => n !== null);
   let repos: ReadonlySet<string> | null = null;
@@ -540,6 +704,11 @@ export function marketLaneView(
     local, repos, dataClass,
     running, target,
     localUnhealthy: lane === 'omlx' && localHealthy === false,
+    gates: {
+      recoveryChildren: ctx.recoveryChildren,
+      devinRoute: ctx.devinRoute,
+      devinFallbackOpen: ctx.devinFallbackOpen,
+    },
   };
 }
 
@@ -576,18 +745,45 @@ export function derivedRowCodes(row: ReadyMarketRow, lane: string, v: MarketLane
   if (v.quota !== null && v.quota <= 0) reasons.push('quota_exhausted');
   if (v.backoff) reasons.push('provider_backoff');
   if (v.running >= v.target) reasons.push('saturated');
-  // The dispatcher keeps one `unavailable` verdict per lane, last writer
-  // wins: lane_view's invalid_capability_advertisement is overwritten by the
-  // per-destination metered-API opt-in gate, and choose appends that single
-  // code — never both. dispatchd's omlx loopback-health gate writes last for
-  // that lane, so a proven unhealthy omlx replaces every earlier unavailable
-  // code with local_unhealthy.
-  if (v.localUnhealthy) {
-    reasons.push('local_unhealthy');
-  } else if (METERED_API_LANES.has(lane) && v.costClass === 'metered' && row.maxCostClass !== 'metered') {
-    reasons.push('metered_api_opt_in_required');
-  } else if (v.capabilities === null) {
-    reasons.push('invalid_capability_advertisement');
+  // dispatchd keeps one `unavailable` verdict per lane, last writer wins, in
+  // this order: lane_view's invalid_capability_advertisement, the metered-API
+  // opt-in gate, the recovery-lane exclusion, the Devin scope gate, then the
+  // local-executor gates (omlx loopback health, codex-local scope). Each later
+  // writer replaces the earlier code — never both.
+  let unavailable: string | null = null;
+  if (v.capabilities === null) unavailable = 'invalid_capability_advertisement';
+  if (METERED_API_LANES.has(lane) && v.costClass === 'metered' && row.maxCostClass !== 'metered') {
+    unavailable = 'metered_api_opt_in_required';
   }
+  if (v.gates.recoveryChildren.has(row.id)
+      && (lane === 'claude' || lane === 'claude-api' || v.costClass === 'metered')) {
+    unavailable = 'claude_recovery_lane_excluded';
+  }
+  if (lane === 'devin' && devinScopeUnavailable(row, v.gates)) {
+    unavailable = 'devin_scope_unavailable';
+  }
+  if (v.localUnhealthy) unavailable = 'local_unhealthy';
+  if (lane === 'codex-local' && row.hint === 'codex-local' && row.sizeHint !== null && row.sizeHint > 60) {
+    unavailable = 'local_scope_unavailable';
+  }
+  if (unavailable !== null) reasons.push(unavailable);
   return reasons.length ? reasons : ['deferred_after_selection'];
+}
+
+/** dispatchd's Devin scope gate (devin_route): fires when the scope is
+ * provably out — repo not eligible, or an envelope-declared size over
+ * sm_max_lines (or unbounded) — and the row would leave Devin: any
+ * non-devin hint, or a devin hint while a fallback lane stays open. A
+ * devin-hinted row with every fallback held or absent keeps its deferred
+ * verdict instead. Prompt-file sizes stay unmodelled. */
+function devinScopeUnavailable(
+  row: ReadyMarketRow,
+  gates: { devinRoute: DevinRouteGate | null; devinFallbackOpen: boolean },
+): boolean {
+  const cfg = gates.devinRoute;
+  if (cfg === null) return false;
+  const outOfScope = !cfg.eligibleRepos.has(row.repoCell)
+    || (row.sizeHint !== null && (row.sizeHint === Infinity || row.sizeHint > cfg.smMaxLines));
+  if (!outOfScope) return false;
+  return row.hint !== 'devin' || gates.devinFallbackOpen;
 }

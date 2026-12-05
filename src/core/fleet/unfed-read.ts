@@ -99,13 +99,20 @@ export async function readUnfedReport(options: UnfedReadOptions = {}): Promise<U
     throw new Error('unfed-status-invalid');
   }
   const ready = await readOptional(join(root, 'queue', 'ready.tsv'));
-  const [slots, models, budget, adaptive, hold, routerQueue, runEntries] = await Promise.all([
+  const [slots, models, budget, adaptive, hold, routerQueue, batchSessions, claudeRecoveries, resourceLive, runEntries] = await Promise.all([
     readOptional(join(root, 'queue', 'slots.json')),
     readOptional(join(root, 'models.json')),
     readOptional(join(root, 'queue', 'budget-overrides.json')),
     readOptional(join(root, 'queue', 'adaptive.json')),
     readOptional(join(root, 'HOLD')),
     readOptional(join(root, 'queue', 'router-queue.md'), ROUTER_QUEUE_MAX_BYTES),
+    // The dispatcher's per-job gates read the same files: batch-sessions.json
+    // scopes Devin, claude-recoveries.json excludes recovery children from
+    // claude/metered lanes, and resource-live.json decides whether an API
+    // lane's advertised 'included' cost class survives the promo rewrite.
+    readOptional(join(root, 'bin', 'batch-sessions.json')),
+    readOptional(join(root, 'queue', 'claude-recoveries.json')),
+    readOptional(join(root, 'state', 'resource-live.json')),
     // The .diskguard marks are optional evidence like the market inputs: an
     // unlistable queue/run degrades diskGuardedRows and the disk_guarded
     // blocked codes to null/absent, never to a guessed zero.
@@ -127,7 +134,10 @@ export async function readUnfedReport(options: UnfedReadOptions = {}): Promise<U
   const jobsTruncated = jobsRead?.truncated ?? false;
   let current: ReturnType<typeof currentUnfed>;
   try {
-    current = currentUnfed(status, ready, { slots, models, budget, adaptive, hold, routerQueue, nowMs },
+    current = currentUnfed(status, ready, {
+      slots, models, budget, adaptive, hold, routerQueue,
+      batchSessions, claudeRecoveries, resourceLive, nowMs,
+    },
       runEntries === null ? null : diskGuardedJobIds(runEntries), diskGate);
   } catch (error) {
     // Only status.json shape errors carry currentUnfed's 'invalid status'/

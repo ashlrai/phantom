@@ -92,19 +92,24 @@ export async function cmdFleetLaunchable(args: string[]): Promise<number> {
   // The market inputs are advisory evidence like lane-starve's: any read
   // failure degrades the replay to unmeasured, never to a wrong answer.
   const soft = (path: string): Promise<string | null> => read(path, true).catch(() => null);
-  const [slots, models, budget, adaptive, operatorHold] = await Promise.all([
+  const [slots, models, budget, adaptive, operatorHold, batchSessions, claudeRecoveries, resourceLive] = await Promise.all([
     soft(join(queue, 'slots.json')),
     soft(join(runsDir, 'models.json')),
     soft(join(queue, 'budget-overrides.json')),
     soft(join(queue, 'adaptive.json')),
     soft(join(runsDir, 'HOLD')),
+    // dispatchd's per-job gates read these: Devin scope, recovery-lane
+    // exclusion and the API promo->metered cost rewrite.
+    soft(join(runsDir, 'bin', 'batch-sessions.json')),
+    soft(join(queue, 'claude-recoveries.json')),
+    soft(join(runsDir, 'state', 'resource-live.json')),
   ]);
   let plan: LaunchablePlan;
   try {
     plan = await planLaunchable(
       {
         statusJson: statusText, readyTsv: ready, routerQueue, skippedEmpty: skipped,
-        market: { slots, models, budget, adaptive, hold: operatorHold },
+        market: { slots, models, budget, adaptive, hold: operatorHold, batchSessions, claudeRecoveries, resourceLive },
       },
       { fillerHold: hold, promptExists: path => exists(path, true), now: Date.now() },
     );

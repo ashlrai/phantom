@@ -92,6 +92,174 @@ describe('readyMarketLine', () => {
   });
 });
 
+describe('derived per-job market gates', () => {
+  const NOW = 1_800_000_000_000;
+  const statusWith = (lanes: Record<string, unknown>) => JSON.stringify({ lanes });
+  const resourceLive = (row: Record<string, unknown>) => JSON.stringify({
+    schema: 'resource-live.v1',
+    readings: [{
+      id: 'claude-api', verified: true, class: 'metered-included', unit: 'usd',
+      observed_at: new Date(NOW - 60_000).toISOString(), stale_after: new Date(NOW + 3_600_000).toISOString(),
+      expires_at: new Date(NOW + 3_600_000).toISOString(), used: 1, limit: 100, ...row,
+    }],
+  });
+
+  it('replays the promo->metered rewrite: an API lane advertising included reads metered with no live promo', () => {
+    const lanes = {
+      'claude-api': { running: 0, target: 2, held: false },
+      claude: { running: 0, target: 2, held: false },
+    };
+    const report = currentUnfed(statusWith(lanes), row('RQ-A', 'claude') + '\n', {
+      slots: JSON.stringify({ 'claude-api': { cost_class: 'included' } }), nowMs: NOW,
+    });
+    const api = report.resources.find(r => r.lane === 'claude-api')!;
+    expect(api.blocked['metered_api_opt_in_required']).toBe(1);
+    expect(api.feedable).toBe(0);
+  });
+
+  it('keeps an API lane included while resource-live.json shows an active promo window', () => {
+    const lanes = {
+      'claude-api': { running: 0, target: 2, held: false },
+      claude: { running: 0, target: 2, held: false },
+    };
+    const report = currentUnfed(statusWith(lanes), row('RQ-A', 'claude') + '\n', {
+      slots: JSON.stringify({ 'claude-api': { cost_class: 'included' } }),
+      resourceLive: resourceLive({}), nowMs: NOW,
+    });
+    const api = report.resources.find(r => r.lane === 'claude-api')!;
+    expect(api.blocked['metered_api_opt_in_required']).toBeUndefined();
+    expect(api.feedable).toBe(1);
+  });
+
+  it('expires the promo rewrite once the allowance window goes stale', () => {
+    const lanes = {
+      'claude-api': { running: 0, target: 2, held: false },
+      claude: { running: 0, target: 2, held: false },
+    };
+    const report = currentUnfed(statusWith(lanes), row('RQ-A', 'claude') + '\n', {
+      slots: JSON.stringify({ 'claude-api': { cost_class: 'included' } }),
+      resourceLive: resourceLive({ observed_at: new Date(NOW - 901_000).toISOString() }),
+      nowMs: NOW,
+    });
+    const api = report.resources.find(r => r.lane === 'claude-api')!;
+    expect(api.blocked['metered_api_opt_in_required']).toBe(1);
+  });
+
+  it('excludes active claude-recovery children from claude and metered lanes only', () => {
+    const lanes = {
+      claude: { running: 0, target: 2, held: false },
+      'claude-api': { running: 0, target: 2, held: false },
+      'codex-personal': { running: 0, target: 2, held: false },
+    };
+    const report = currentUnfed(statusWith(lanes), row('RQ-CHILD', 'claude') + '\n', {
+      slots: '{}',
+      claudeRecoveries: JSON.stringify({ 'RQ-PARENT': { job: 'RQ-CHILD', done: false } }),
+      nowMs: NOW,
+    });
+    const byLane = Object.fromEntries(report.resources.map(r => [r.lane, r]));
+    // The row hints claude, so its code lands in that lane's hintedBlocked.
+    expect(byLane.claude.hintedBlocked?.['claude_recovery_lane_excluded']).toBe(1);
+    expect(byLane['claude-api'].blocked['claude_recovery_lane_excluded']).toBe(1);
+    expect(byLane['codex-personal'].blocked['claude_recovery_lane_excluded']).toBeUndefined();
+    expect(byLane['codex-personal'].feedable).toBe(1);
+  });
+
+  it('lets a done recovery child back onto claude lanes', () => {
+    const lanes = { claude: { running: 0, target: 2, held: false } };
+    const report = currentUnfed(statusWith(lanes), row('RQ-CHILD', 'claude') + '\n', {
+      slots: '{}',
+      claudeRecoveries: JSON.stringify({ 'RQ-PARENT': { job: 'RQ-CHILD', done: true } }),
+      nowMs: NOW,
+    });
+    expect(report.resources[0]!.hintedBlocked?.['claude_recovery_lane_excluded']).toBeUndefined();
+  });
+
+  it('replays the Devin scope gate: ineligible repo and oversize envelope both reject', () => {
+    const lanes = { devin: { running: 0, target: 3, held: false }, claude: { running: 0, target: 2, held: false } };
+    const batch = JSON.stringify({
+      schema: 'ashlr.batch-sessions.v1',
+      devin: { route: true, eligible_repos: ['other-repo'], sm_max_lines: 100, fallback_lanes: ['claude', 'codex-personal'] },
+    });
+    const report = currentUnfed(statusWith(lanes), row('RQ-A', 'claude') + '\n', {
+      slots: '{}', batchSessions: batch, nowMs: NOW,
+    });
+    const devin = report.resources.find(r => r.lane === 'devin')!;
+    expect(devin.blocked['devin_scope_unavailable']).toBe(1);
+    expect(devin.feedable).toBe(0);
+  });
+
+  it('fires the Devin scope gate for a devin hint while a fallback lane stays open', () => {
+    const lanes = {
+      devin: { running: 0, target: 3, held: false },
+      claude: { running: 0, target: 2, held: false },
+    };
+    const batch = JSON.stringify({
+      schema: 'ashlr.batch-sessions.v1',
+      devin: { route: true, eligible_repos: ['other-repo'], sm_max_lines: 100, fallback_lanes: ['claude', 'codex-personal'] },
+    });
+    const report = currentUnfed(statusWith(lanes), row('RQ-A', 'devin') + '\n', {
+      slots: '{}', batchSessions: batch, nowMs: NOW,
+    });
+    const devin = report.resources.find(r => r.lane === 'devin')!;
+    expect(devin.hintedBlocked?.['devin_scope_unavailable']).toBe(1);
+  });
+
+  it('keeps a devin-hinted out-of-scope row deferred when every fallback lane is held', () => {
+    const lanes = { devin: { running: 0, target: 3, held: false } };
+    const batch = JSON.stringify({
+      schema: 'ashlr.batch-sessions.v1',
+      devin: { route: true, eligible_repos: ['other-repo'], sm_max_lines: 100, fallback_lanes: ['claude'] },
+    });
+    const report = currentUnfed(statusWith(lanes), row('RQ-A', 'devin') + '\n', {
+      slots: JSON.stringify({ claude: { held: true } }), batchSessions: batch, nowMs: NOW,
+    });
+    const devin = report.resources[0]!;
+    expect(devin.hintedBlocked?.['devin_scope_unavailable']).toBeUndefined();
+    expect(devin.hintedBlocked?.['deferred_after_selection']).toBe(1);
+  });
+
+  it('fires the Devin size bound only on an envelope-declared oversize', () => {
+    const lanes = { devin: { running: 0, target: 3, held: false } };
+    const batch = JSON.stringify({
+      schema: 'ashlr.batch-sessions.v1',
+      devin: { route: true, eligible_repos: ['phantom'], sm_max_lines: 100, fallback_lanes: ['claude'] },
+    });
+    const routerQueue = '- READY RQ-BIG (size<=150):\n- READY RQ-SMALL (size<=40):\n';
+    const ready = row('RQ-BIG', 'claude') + '\n' + row('RQ-SMALL', 'claude') + '\n';
+    const report = currentUnfed(statusWith(lanes), ready, {
+      slots: '{}', batchSessions: batch, routerQueue, nowMs: NOW,
+    });
+    const devin = report.resources[0]!;
+    expect(devin.blocked['devin_scope_unavailable']).toBe(1);
+    expect(devin.blocked['deferred_after_selection']).toBe(1);
+  });
+
+  it('replays the codex-local scope gate from the envelope size hint', () => {
+    const lanes = { 'codex-local': { running: 0, target: 2, held: false }, claude: { running: 0, target: 2, held: false } };
+    const routerQueue = '- READY RQ-BIG (size<=100):\n';
+    // codex-local serves fast/mid tiers only, and a matching envelope would
+    // make a spec-less row lane-open — the hint needs the requirements cell.
+    const specRow = ['RQ-BIG', 'phantom', 'codex-local', 'mid', '/q/prompts/RQ-BIG.md',
+      JSON.stringify({ preferred_lane: 'codex-local' })].join('\t');
+    const report = currentUnfed(statusWith(lanes), specRow + '\n', {
+      slots: '{}', routerQueue, nowMs: NOW,
+    });
+    const local = report.resources.find(r => r.lane === 'codex-local')!;
+    expect(local.hintedBlocked?.['local_scope_unavailable']).toBe(1);
+  });
+
+  it('keeps the codex-local gate inert without an envelope size declaration', () => {
+    const lanes = { 'codex-local': { running: 0, target: 2, held: false }, claude: { running: 0, target: 2, held: false } };
+    const midRow = ['RQ-A', 'phantom', 'codex-local', 'mid', '/q/prompts/RQ-A.md'].join('\t');
+    const report = currentUnfed(statusWith(lanes), midRow + '\n', {
+      slots: '{}', nowMs: NOW,
+    });
+    const local = report.resources.find(r => r.lane === 'codex-local')!;
+    expect(local.hintedBlocked?.['local_scope_unavailable']).toBeUndefined();
+    expect(local.hintedBlocked?.['deferred_after_selection']).toBe(1);
+  });
+});
+
 describe('currentUnfed', () => {
   it('derives unfed lanes from counts and hints when the dispatcher publishes no block', () => {
     const report = currentUnfed(JSON.stringify({ lanes: LANES }), READY);
