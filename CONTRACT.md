@@ -1309,8 +1309,9 @@ filters authority rows with a supplied `at` timestamp to parseable times
 at or before report start. Explicit structural evidence rows may omit
 `at` for compatibility. A second, independent revert source joins
 under the same claim rule: `improve/revert-outcomes.jsonl`, the bounded
-append-only ledger `phm fleet reverts --record` writes from its
-72h-window git-history scan. Its newest record per `owner/repo#n` key
+append-only ledger `phm fleet reverts --record` and the cloud
+scheduler's hourly `syncRevertOutcomes` mirror scan append from their
+72h-window git-history detections. Its newest record per `owner/repo#n` key
 decides — a later detection whose `relandedBy` is set clears the key —
 and `RouterOutcomeRead.revert_ledger_state` reports the ledger's health
 (`read`/`missing`/`unreadable`/`too-large`); anything but `read`

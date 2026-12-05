@@ -2412,6 +2412,14 @@ There are two ways to launch backlog items:
   `observed` events — a proposal still naming the closed cloud PR is
   re-pointed at the fleet PR — so standing reverts discount the proposals
   that caused them without anyone running `phm improve observe` by hand.
+  Earlier in the same pass, `syncRevertOutcomes` journals git-history
+  reverts into `improve/revert-outcomes.jsonl`: each present fleet
+  mirror's windowed `gh` merged-PR export meets a bounded scan of the
+  mirror's fresh base-branch history, and detections append through the
+  same deduplicated fail-closed path `phm fleet reverts --record` uses —
+  so reverts of fleet and community merges reach the router's hold-rate,
+  observe-sync and lesson-withholding consumers on the hourly tick
+  instead of only when an operator runs the scan by hand.
   Scheduled launches need
   self-improvement switched on **and** the self-improvement gate open. So with
   the defaults Phantom starts at most 4 sessions a day on its own, and stops

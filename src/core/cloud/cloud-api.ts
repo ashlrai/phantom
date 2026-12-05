@@ -629,6 +629,21 @@ export function startCloudScheduler(env: NodeJS.ProcessEnv = process.env, deps: 
   const improve = deps.improve ?? (async () => {
     const held = await unattendedHold();
     if (held) { try { log(`cloud improve skipped: ${held}`); } catch { /* never throws */ } return null; }
+    // Journal git-history reverts into improve/revert-outcomes.jsonl BEFORE
+    // the outside-PR outcomes read and discovery — the standing revert set
+    // they consult was fed only by the manual `phm fleet reverts --record`
+    // verb, so fleet and community merges reverted in git history reached
+    // no consumer on a schedule. The sync scans each present fleet mirror's
+    // fresh base-branch history (mirrors reset to origin/<base> every
+    // daemon tick) against gh's windowed merged-PR export plus the ledger's
+    // own recorded PRs; best-effort like the syncs below, and a second pass
+    // on unchanged evidence appends nothing.
+    try {
+      const { syncRevertOutcomes } = await import('../improve/revert-sync.js');
+      const reverted = await syncRevertOutcomes();
+      if (reverted.appended > 0) try { log(`cloud improve: recorded ${reverted.appended} git-history revert(s) across ${reverted.scanned} mirror(s)`) } catch { /* never throws */ }
+      else if (reverted.state !== 'ok' || reverted.reason !== undefined) try { log(`cloud improve: revert scan degraded (${reverted.state}${reverted.reason ? `/${reverted.reason}` : ''})`) } catch { /* never throws */ }
+    } catch { /* never throws */ }
     // Journal merged outside-PR outcomes — community contributions the
     // fleet's own ledgers never see — into
     // metrics/outside-pr-outcomes.jsonl BEFORE discovery, so this same

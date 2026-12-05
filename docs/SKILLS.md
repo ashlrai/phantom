@@ -33,7 +33,7 @@ conflicting PR references supplies no verdict. Reverts without a PR
 reference retain job-wide attribution.
 Reverted also covers the
 standing revert set the daemon supplies (`revertedPrKeys` — outcome-ledger,
-cloud-task, `phm fleet reverts --record` detections and the daemon's
+cloud-task, revert-outcomes-ledger detections and the daemon's
 post-merge observation ledger): a merged job whose
 standing verdict row identifies a PR claimed by exactly that job and whose
 lowercase `owner/repo#n` key stands in the set counts as reverted, the same
