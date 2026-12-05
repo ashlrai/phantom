@@ -1388,7 +1388,7 @@ No public broker is deployed, so the command is a plan, not a service:
   imply, in the order the documented fork pull-request path hits them —
   the runtime floor, git, npm, the github.com route, the checkout's presence and repo access,
   the npm-registry route, the checkout's deps, git identity,
-  the api.github.com route, gh sign-in, the fork, the fork remote, push auth, disk and phm drift — checkout drift first, then
+  the api.github.com route, gh sign-in, the gh credential's repo scope, the fork, the upstream remote, the fork remote, push auth, disk and phm drift — checkout drift first, then
   the published-release fallback when no checkout target exists — as one
   fix string, or `null`
   when no reported verdict names a blocker. Only a positive `missing`,
