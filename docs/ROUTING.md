@@ -724,6 +724,35 @@ recurring reverted merges). Cells sort by jobs descending then
 `area` and cap at 64; the block covers the whole retained window,
 not just the `--limit` page, and stays empty when no retained
 outcome carried a recorded area.
+The report's `failure_classes` block is the same rollup for the
+recorded failure classification: `foldFailureClassOutcomes`
+(`src/core/router/failure-class-outcomes.ts`) tallies every
+retained-window outcome per recorded `failure_class` — an outcome
+joins a cell when `failure_class` is non-null — reporting the same
+jobs, resolved, held, reverted, held-merge rate, CI first-pass
+rate, mean `cost_usd`, mean `wall_s` and recorded empty-finish
+figures. The label is the job's last recorded cause, joined by the
+outcome fold from the finish row's `failure_class`/`failure_reason`/
+`pool_error` precedence or a `launch_failed` `give_up` row's fixed
+`reason` — the fleet's failure taxonomy the per-job
+`failure_class=` label prints but nothing aggregated. What this
+answers is the transient-vs-terminal verdict: because the label is
+sticky, a job that failed under a cause and later recovered to a
+held merge still counts in that class's cell, so a class's
+`merge_rate` is its recorded recovery rate — a high rate marks a
+transient cause worth retrying (`launch_timeout`,
+`provider_unavailable`), a zero rate a terminal one worth fixing
+upstream (`authentication`, `quota`, `launch_script_error`). Every
+existing consumer sees failure evidence only sliced — the weight
+fold's `unknown_failure_classes` counts the labels inside each
+proposal group without joining them to outcomes, the
+session-outcome and task-churn backlogs fold the label into their
+own item shapes, and `launch_failures` sees only the launch-side
+receipt's reason, blind to the finish-row causes that make up most
+of the failure mass. Cells sort by jobs descending then
+`failure_class` and cap at 64; the block covers the whole retained
+window, not just the `--limit` page, and stays empty when no
+retained outcome carried a recorded failure classification.
 Batch sessions fold per member like the sibling
 fleet readers: `RQ-BATCH-*` session rows — the bundle's launch, finish
 and session-aggregate usage — are infrastructure evidence counted in the
