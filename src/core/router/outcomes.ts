@@ -1089,6 +1089,59 @@ export interface RouterOutcome {
   launch_mem_free_pct: number | null;
   launch_swap_gb: number | null;
   /**
+   * The fleet's recorded launch-retry receipt for the job — the
+   * `launch_failed` rows dispatchd's launch_failed() appends through
+   * `metric()` when a launch attempt dies before the agent starts
+   * (contrib/mac/dispatchd.py, the launch_precheck.launch_failure
+   * receipt vocabulary mirrored here). This is the launch-side churn
+   * evidence every other outcome field lacks: `failure_class` borrows
+   * only the give_up row's `reason` as the job's terminal cause, so a
+   * job that burned two retries and then launched reads identically
+   * to one that never failed — and a job that gave up reads only its
+   * reason, never how deep the bounded retry budget went or whether
+   * the fleet judged the failure retryable at all.
+   * `launch_fail_reason` joins the row's `reason` — launch_precheck's
+   * fixed cause labels (`launch_timeout`, `launch_interrupted`,
+   * `local_backend_unavailable`, `authentication`,
+   * `resource_exhausted`, `provider_unavailable`,
+   * `launch_script_error`) — only in the bounded identifier-label
+   * shape `failure_class` uses; `launch_fail_class` the receipt's
+   * `class` in the producer's closed two-value vocabulary
+   * (`retryable` — a later attempt can succeed: host pressure,
+   * timeout, local backend down — or `permanent` — retrying cannot
+   * help until someone changes credentials or the job); and
+   * `launch_fail_action` the receipt's `action` in the closed
+   * two-value vocabulary (`retry` — the line went back to ready.tsv
+   * under backoff, `give_up` — the bounded budget is spent or the
+   * failure permanent and the line was dropped). `launch_fail_attempt`
+   * is the receipt's recorded `attempt` — the cumulative failure
+   * count under the job+prompt key, 1..`max_attempts` — joining only
+   * as a positive safe integer. The row counts only on the
+   * `launch_failed` event name (the `event`/`type`/`kind` alias set,
+   * case-folded like the sibling verdict folds) with a bounded
+   * `reason` — the payload field every producer launch_failed row
+   * carries; a row without one is skipped entirely, never recorded
+   * raw, while class, action and attempt join independently so a
+   * malformed value drops to null without discarding the recorded
+   * reason. The receipt is attempt evidence, not a launch or
+   * terminal verdict — like the pool and provider-wall joins it
+   * competes with nothing: the newest recognized launch_failed row
+   * replaces the quad wholesale (a retried-then-relaunched job keeps
+   * its failure history — the churn is the evidence), and rows of
+   * every other event — including later `claim`/`launch` dispatches
+   * and `launch_ok`'s state clear, which are producer bookkeeping,
+   * not ledger rows — leave it alone. The row's `lane` already joins
+   * through the generic lane read; `max_attempts`/`retry_at` are
+   * producer bookkeeping and never join. All four stay null when no
+   * retained launch_failed row named the job — the window recorded
+   * no classified launch failure, which is unknown, not "every
+   * launch succeeded".
+   */
+  launch_fail_reason: string | null;
+  launch_fail_class: string | null;
+  launch_fail_action: string | null;
+  launch_fail_attempt: number | null;
+  /**
    * The node runner's recorded execution verdict for the job — a
    * `phm-node-runner.v1` finish row's `outcome` word in the producer's
    * closed three-value vocabulary (src/core/drive/nodes/runner.ts):
@@ -2047,6 +2100,33 @@ const memFreePct = (v: unknown): number | null => {
 };
 
 /**
+ * The launch-retry receipt's event name and closed vocabularies,
+ * mirrored from the producer (contrib/mac/dispatchd.py's
+ * launch_failed(), backed by launch_precheck.launch_failure's
+ * receipt): every classified launch death appends a `launch_failed`
+ * row carrying the fixed `reason` label, the retryability `class`,
+ * the cumulative `attempt` count, the `max_attempts` budget, the
+ * `action` (`retry` requeues the line under backoff, `give_up`
+ * drops it) and `retry_at`; the no-line give_up shape writes
+ * reason/action/attempt only. The fold keeps its own copies of the
+ * vocabularies so a producer-side rename can never leak an
+ * unbounded label into router.outcome.v1: `reason` joins in the
+ * same bounded identifier-label shape failure_class uses (the
+ * producer's labels are fixed today, but the fold records whatever
+ * bounded label a producer wrote rather than second-guessing it —
+ * and a row without one is not a recognized receipt), `class` and
+ * `action` only inside their closed two-value sets, and `attempt`
+ * only as a positive safe integer — the receipt's 1-based count
+ * under the job+prompt key (`max_attempts`/`retry_at` are producer
+ * bookkeeping and never join).
+ */
+const LAUNCH_FAIL_EVENT = 'launch_failed';
+const LAUNCH_FAIL_CLASSES: ReadonlySet<string> = new Set(['retryable', 'permanent']);
+const LAUNCH_FAIL_ACTIONS: ReadonlySet<string> = new Set(['retry', 'give_up']);
+const launchFailAttempt = (v: unknown): number | null =>
+  Number.isSafeInteger(v) && (v as number) >= 1 ? v as number : null;
+
+/**
  * The claude-recovery spawn receipt's event name — dispatchd's
  * `metric(dict(event='claude_recovery', parent_job=…, job=child, …))`
  * row. The row's `job` field names the spawned `-CR1` child and
@@ -2495,6 +2575,8 @@ function foldRouterOutcomesWithCiCoverage(
       provider_wall_trigger: null, provider_wall_pattern: null, provider_wall_lane: null,
       pool_kind: null, pool_mem_free_pct: null, pool_swap_gb: null,
       launch_mem_free_pct: null, launch_swap_gb: null,
+      launch_fail_reason: null, launch_fail_class: null,
+      launch_fail_action: null, launch_fail_attempt: null,
       node_outcome: null, node_id: null, node_pack: null,
       recovery_parent: null, recovery_reason: null,
       spawned_recovery: null, spawned_recovery_child: null,
@@ -2831,6 +2913,34 @@ function foldRouterOutcomesWithCiCoverage(
     if (str(r, ...EVENT_NAME_KEYS)?.toLowerCase() === LAUNCH_EVENT) {
       o.launch_mem_free_pct = memFreePct(r['mem_free_pct']);
       o.launch_swap_gb = num(r['swap_gb']);
+    }
+    // The launch_failed receipt is the fleet's recorded launch-retry
+    // verdict for the job — attempt evidence like the pool and
+    // provider-wall joins, not a launch or terminal decision, so it
+    // competes with nothing: the newest recognized row replaces the
+    // quad wholesale and every other event leaves it alone. The row
+    // counts only on the launch_failed event name (the
+    // event|type|kind alias set, case-folded like the sibling verdict
+    // folds) with a bounded `reason` — the payload field every
+    // producer launch_failed row carries; a row without one is
+    // skipped entirely, never recorded raw — while class, action and
+    // attempt join independently in their closed vocabularies, so a
+    // malformed value drops to null without discarding the recorded
+    // reason. Unlike the standing launch-decision verdicts a later
+    // successful launch does not supersede it: the receipt records
+    // that a classified launch failure happened, and the churn —
+    // retryable or permanent, first attempt or budget spent — is the
+    // evidence the outcome exists to keep.
+    if (str(r, ...EVENT_NAME_KEYS)?.toLowerCase() === LAUNCH_FAIL_EVENT) {
+      const reason = str(r, 'reason');
+      if (reason !== null && LEDGER_LABEL.test(reason)) {
+        const cls = str(r, 'class');
+        const action = str(r, 'action');
+        o.launch_fail_reason = reason;
+        o.launch_fail_class = cls !== null && LAUNCH_FAIL_CLASSES.has(cls) ? cls : null;
+        o.launch_fail_action = action !== null && LAUNCH_FAIL_ACTIONS.has(action) ? action : null;
+        o.launch_fail_attempt = launchFailAttempt(r['attempt']);
+      }
     }
     // The node runner's finish receipt is the fleet's recorded
     // execution verdict for an offloaded node-pack job — attempt

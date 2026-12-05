@@ -33,7 +33,11 @@
  * folded from autobackoff_hold receipts), the fleet's recorded
  * slot-throttle detection
  * (pool_kind/pool_mem_free_pct/pool_swap_gb, folded from pool
- * receipts), the node runner's recorded execution verdict
+ * receipts), the fleet's recorded launch-retry receipt
+ * (launch_fail_reason/launch_fail_class/launch_fail_action/
+ * launch_fail_attempt, folded from launch_failed receipts — the
+ * launch_precheck reason/class/action/attempt vocabulary), the node
+ * runner's recorded execution verdict
  * (node_outcome/node_id/node_pack, folded from phm-node-runner.v1
  * finish rows keyed on the logical jobId), the fleet's recorded
  * empty tag
@@ -99,7 +103,16 @@
  * up per size — the same figures — the dose-response verdict the
  * per-job `batch_size=` label, the batch-membership cohort tallies
  * and the batcher's size constants alone could not answer, folded by
- * foldBatchSizeOutcomes over the whole retained window.
+ * foldBatchSizeOutcomes over the whole retained window. The report's
+ * `launch_failures` block rolls the launch_failed
+ * receipt's recorded `reason` label up per reason — jobs, the
+ * gave_up/retried action counts, the permanent/retryable class
+ * counts, the mean recorded attempt, resolved, held and reverted
+ * merges, the held-merge rate, CI first-pass rate, mean cost, mean
+ * wall and the recorded empty-finish rate — the launch-churn verdict
+ * the per-job `launch_fail_*` labels and failure_class's
+ * give_up-only reason alone could not answer, folded by
+ * foldLaunchFailureOutcomes over the whole retained window.
  * RQ-BATCH-* session rows are infrastructure evidence counted in
  * session_rows, never outcomes. Never writes; a missing ledger reports
  * `missing`, an unreadable or non-file one exits 1. Each read retains the
@@ -148,10 +161,14 @@ import {
   foldBatchSizeOutcomes,
   type BatchSizeOutcomeTally,
 } from '../core/router/batch-size-outcomes.js';
+import {
+  foldLaunchFailureOutcomes,
+  type LaunchFailureOutcomeTally,
+} from '../core/router/launch-failure-outcomes.js';
 
 export const ROUTER_OUTCOMES_USAGE =
   'Usage: ashlr router outcomes [--json] [--runs-dir <dir>] [--lane <lane>] [--limit <1..1000>]\n' +
-  'Reads the newest bounded tail of <runs-dir>/metrics/jobs.jsonl (default ASHLR_RUNS_DIR, then ~/.ashlr-runs) joined with metrics/api-spend.jsonl for cost_usd, metrics/merge-events.jsonl for merge_queue, metrics/launch-cost.jsonl for the recorded launch resource probe, plus <ashlr>/metrics/reward-signals.jsonl fills unresolved merged/ttm_s/ci_wall_s/cost_usd/repo and supplies pool_pct_used, <ashlr>/fleet/cross-review.jsonl supplies the standing PR\'s newest cross-model review verdict (cross_review), <ashlr>/devin/review-signals.jsonl supplies the standing PR\'s newest Devin review-gate observation (review_load); one router.outcome.v1 row per job in the retained window, newest first, truncated=true when older rows were not read. passk is advisory eval evidence, null when unknown. The arms block tallies the recorded ab/arm experiment labels per pair over the retained window; the models block tallies the recorded per-job model per (lane, model) pair the same way; the tiers block tallies the recorded queue tier per tier — jobs, resolved, held and reverted merges, the held-merge rate, CI first-pass rate, mean cost, mean wall and the recorded empty-finish rate — the scope-budget verdict the per-job tier= label alone could not answer; the repos block tallies the recorded repo cell per repo — the same figures — the per-repo outcome verdict the market\'s repo_share attention allocation cannot show; the classes block tallies the recorded work_class label per class — the same figures — the per-class outcome verdict the weight fold\'s (work_class, lane) pairs cannot show; the publishes block tallies the publish station\'s recorded class verdict per class — the same figures plus the count the reaper inferred rather than measured — the publish-yield verdict the per-job publish_class label and the finish-to-publish wait cannot show; the batch_sizes block tallies the batch session\'s recorded member count per size — the same figures — the dose-response verdict the per-job batch_size label and the batched/solo cohort tallies cannot show. Exit 0 report (a missing ledger reports state=missing, not an error), 1 unreadable/non-file ledger, 2 usage.';
+  'Reads the newest bounded tail of <runs-dir>/metrics/jobs.jsonl (default ASHLR_RUNS_DIR, then ~/.ashlr-runs) joined with metrics/api-spend.jsonl for cost_usd, metrics/merge-events.jsonl for merge_queue, metrics/launch-cost.jsonl for the recorded launch resource probe, plus <ashlr>/metrics/reward-signals.jsonl fills unresolved merged/ttm_s/ci_wall_s/cost_usd/repo and supplies pool_pct_used, <ashlr>/fleet/cross-review.jsonl supplies the standing PR\'s newest cross-model review verdict (cross_review), <ashlr>/devin/review-signals.jsonl supplies the standing PR\'s newest Devin review-gate observation (review_load); one router.outcome.v1 row per job in the retained window, newest first, truncated=true when older rows were not read. passk is advisory eval evidence, null when unknown. The arms block tallies the recorded ab/arm experiment labels per pair over the retained window; the models block tallies the recorded per-job model per (lane, model) pair the same way; the tiers block tallies the recorded queue tier per tier — jobs, resolved, held and reverted merges, the held-merge rate, CI first-pass rate, mean cost, mean wall and the recorded empty-finish rate — the scope-budget verdict the per-job tier= label alone could not answer; the repos block tallies the recorded repo cell per repo — the same figures — the per-repo outcome verdict the market\'s repo_share attention allocation cannot show; the classes block tallies the recorded work_class label per class — the same figures — the per-class outcome verdict the weight fold\'s (work_class, lane) pairs cannot show; the publishes block tallies the publish station\'s recorded class verdict per class — the same figures plus the count the reaper inferred rather than measured — the publish-yield verdict the per-job publish_class label and the finish-to-publish wait cannot show; the batch_sizes block tallies the batch session\'s recorded member count per size — the same figures — the dose-response verdict the per-job batch_size label and the batched/solo cohort tallies cannot show; the launch_failures block tallies the launch_failed receipt\'s recorded reason per reason — jobs, the gave_up/retried action counts, the permanent/retryable class counts, the mean recorded attempt, resolved, held and reverted merges, the held-merge rate, CI first-pass rate, mean cost, mean wall and the recorded empty-finish rate — the launch-churn verdict the per-job launch_fail_* labels and failure_class\'s give_up-only reason cannot show. Exit 0 report (a missing ledger reports state=missing, not an error), 1 unreadable/non-file ledger, 2 usage.';
 
 const DEFAULT_LIMIT = 100;
 const MAX_LIMIT = 1000;
@@ -338,6 +355,23 @@ export interface RouterOutcomesReport {
    * recorded a member count.
    */
   batch_sizes: BatchSizeOutcomeTally[];
+  /**
+   * Per-launch-failure-reason tallies folded from every outcome in the
+   * retained window — not just the returned page — by
+   * foldLaunchFailureOutcomes (src/core/router/launch-failure-outcomes.ts):
+   * the launch_failed receipt's recorded `reason` label (dispatchd's
+   * launch_precheck vocabulary — launch_timeout, launch_interrupted,
+   * local_backend_unavailable, authentication, resource_exhausted,
+   * provider_unavailable, launch_script_error) aggregated into jobs,
+   * the gave_up/retried action counts, the permanent/retryable class
+   * counts, the mean recorded attempt, resolved, held and reverted
+   * merges, the held-merge rate, CI first-pass rate, mean cost, mean
+   * wall and the recorded empty-finish rate — the launch-churn verdict
+   * the per-job launch_fail_* labels and failure_class's give_up-only
+   * reason alone could not answer. Empty when no retained outcome
+   * carried a recorded launch failure.
+   */
+  launch_failures: LaunchFailureOutcomeTally[];
 }
 
 /** Wraps the core fold in the command's report shape; the page is the newest `limit` rows. */
@@ -382,6 +416,7 @@ export function buildRouterOutcomesReport(read: RouterOutcomeRead, limit: number
     classes: foldWorkClassOutcomes(read.outcomes),
     publishes: foldPublishOutcomes(read.outcomes),
     batch_sizes: foldBatchSizeOutcomes(read.outcomes),
+    launch_failures: foldLaunchFailureOutcomes(read.outcomes),
   };
 }
 
@@ -470,6 +505,21 @@ function batchSizeLine(b: BatchSizeOutcomeTally): string {
   ].join(' ');
 }
 
+function launchFailureLine(l: LaunchFailureOutcomeTally): string {
+  return [
+    `reason=${text(l.reason)}`,
+    `jobs=${l.jobs}`, `gave_up=${l.gave_up}`, `retried=${l.retried}`,
+    `permanent=${l.permanent}`, `retryable=${l.retryable}`,
+    `attempt_mean=${text(l.attempt_mean)}`,
+    `resolved=${l.resolved}`, `held=${l.held}`, `reverted=${l.reverted}`,
+    `merge_rate=${text(l.merge_rate)}`,
+    `ci_first_pass=${l.ci_first_pass_rate === null ? 'unknown' : `${l.ci_first_pass_rate} (${l.ci_first_pass_known} known)`}`,
+    `cost_usd_mean=${text(l.cost_usd_mean)}`,
+    `wall_s_mean=${text(l.wall_s_mean)}`,
+    `empty=${l.empty_rate === null ? 'unknown' : `${l.empty_rate} (${l.empty_known} known)`}`,
+  ].join(' ');
+}
+
 function outcomeLine(o: RouterOutcome): string {
   const mq = o.merge_queue;
   const mergeQueue = mq === null ? 'unknown'
@@ -491,6 +541,8 @@ function outcomeLine(o: RouterOutcome): string {
     `merged=${text(o.merged)}`, `reverted=${text(o.reverted)}`, `ci_first_pass=${text(o.ci_first_pass)}`,
     `cost_usd=${text(o.cost_usd)}`, `pool_pct_used=${text(o.pool_pct_used)}`, `acus=${text(o.acus)}`, `wall_s=${text(o.wall_s)}`, `ttm_s=${text(o.ttm_s)}`, `queue_wait_s=${text(o.queue_wait_s)}`, `ci_wall_s=${text(o.ci_wall_s)}`, `publish_wait_s=${text(o.publish_wait_s)}`, `publish_class=${text(o.publish_class)}`, `publish_inferred=${text(o.publish_inferred)}`, `batch_size=${text(o.batch_size)}`, `tokens_total=${text(o.tokens_total)}`, `passk=${text(o.passk)}`,
     `empty=${text(o.empty)}`, `exit_code=${text(o.exit_code)}`, `failure_class=${text(o.failure_class)}`,
+    `launch_fail_reason=${text(o.launch_fail_reason)}`, `launch_fail_class=${text(o.launch_fail_class)}`,
+    `launch_fail_action=${text(o.launch_fail_action)}`, `launch_fail_attempt=${text(o.launch_fail_attempt)}`,
     `empty_class=${text(o.empty_class)}`, `empty_tag=${text(o.empty_tag)}`, `task_outcome=${text(o.task_outcome)}`,
     `skipped=${text(o.skipped)}`, `skip_reason=${text(o.skip_reason)}`, `skip_code=${text(o.skip_code)}`,
     `deferred=${text(o.deferred)}`, `defer_reason=${text(o.defer_reason)}`, `defer_repeat_of=${text(o.defer_repeat_of)}`,
@@ -536,6 +588,7 @@ export function routerOutcomeLines(report: RouterOutcomesReport): string[] {
     ...report.classes.map(classLine),
     ...report.publishes.map(publishLine),
     ...report.batch_sizes.map(batchSizeLine),
+    ...report.launch_failures.map(launchFailureLine),
     ...report.outcomes.map(outcomeLine),
   ];
 }
