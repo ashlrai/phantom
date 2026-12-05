@@ -1123,7 +1123,17 @@ No public broker is deployed, so the command is a plan, not a service:
   file-presence verdict `phm node status` prints as `unverified-caps=` —
   advertised agent-CLI lanes with no binary at the checked install paths —
   so a node advertising `aider` it does not have reads as unverified here
-  too; the field is absent when the probe finds no misses. `recovery` names
+  too; the field is absent when the probe finds no misses. `signedOutLanes`
+  carries the sign-in half of the same honesty check: advertised lanes
+  (`codex`, `claude`, or a provider pack cap like `pack:codex-file`) whose
+  provider's current sign-in probe reads `signed-out` — the provider CLI's
+  own refusal — so a node that joined while codex was signed in and has
+  since signed out names the lanes jobs requiring them still route to but
+  the provider can no longer serve. The caps stay advertised — the fix is
+  the provider's own login (`codex login`, `claude auth login`), not a
+  re-join — and the field is absent when every provider lane's sign-in
+  reads `ok`, `unknown` or was never probed: a check that could not
+  complete is never a verdict. `recovery` names
   the command that restores a node's routing when its record needs one — the
   profile-restoring `join --watch` rejoin for an expired session, the
   keep-alive `beat --watch` for a live session whose heartbeat went stale —

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cmdNode } from '../src/cli/node.js';
 import { cmdNodeContributor, CONTRIBUTOR_USAGE } from '../src/cli/node-contributor.js';
-import { CONTRIBUTOR_GUIDE, CONTRIBUTOR_MIN_FREE_DISK_BYTES, CONTRIBUTOR_READINESS_COMMAND, CONTRIBUTOR_REPO_URL, contributorDisk, contributorForkRepo, contributorLocalNodes, contributorMemory, contributorPhm, contributorPlan, contributorProviderSignIn, contributorVerbAnswer, CONTRIBUTOR_PLAN_COMMAND, CONTRIBUTOR_SPEC, CONTRIBUTOR_WORK_COMMAND, type ContributorLocalNode } from '../src/core/drive/nodes/contributor.js';
+import { CONTRIBUTOR_GUIDE, CONTRIBUTOR_MIN_FREE_DISK_BYTES, CONTRIBUTOR_READINESS_COMMAND, CONTRIBUTOR_REPO_URL, contributorDisk, contributorForkRepo, contributorLocalNodes, contributorMemory, contributorPhm, contributorPlan, contributorProviderSignIn, contributorSignedOutLanes, contributorVerbAnswer, CONTRIBUTOR_PLAN_COMMAND, CONTRIBUTOR_SPEC, CONTRIBUTOR_WORK_COMMAND, type ContributorLocalNode } from '../src/core/drive/nodes/contributor.js';
 import type { HostHeadroom } from '../src/core/run/host-headroom.js';
 import { emptyState, type NodesState } from '../src/core/drive/nodes/state.js';
 
@@ -240,6 +240,42 @@ describe('node contributor verbs while the broker is absent', () => {
     const { log } = capture();
     expect(await cmdNodeContributor(['status', '--json'], { localNodes: async () => null })).toBe(0);
     expect(JSON.parse(log.mock.calls[0]![0] as string)).toHaveProperty('localNodes', null);
+  });
+
+  it('status --json marks the localNodes lanes whose provider sign-in reads signed-out', async () => {
+    const { log } = capture();
+    const nodes: ContributorLocalNode[] = [
+      // codex and its pack cap ride the dead sign-in; claude reads 'ok' and
+      // pack:shell-check names no provider, so neither marks.
+      { nodeId: 'codex-box', owners: ['mason'], lanes: ['build', 'claude', 'codex', 'pack:codex-file', 'pack:shell-check'], session: 7, sessionLive: true, routingLive: true, openJobs: 0, running: 0 },
+      { nodeId: 'plain-box', owners: ['mason'], lanes: ['build', 'gh'], session: 3, sessionLive: true, routingLive: true, openJobs: 0, running: 0 },
+    ];
+    expect(await cmdNodeContributor(['status', '--json'], {
+      localNodes: async () => nodes,
+      providerSignIn: () => ({ codex: 'signed-out', claude: 'ok' }),
+    })).toBe(0);
+    const out = JSON.parse(log.mock.calls[0]![0] as string);
+    const rows = out['localNodes'] as Record<string, unknown>[];
+    expect(rows[0]).toMatchObject({ nodeId: 'codex-box', signedOutLanes: ['codex', 'pack:codex-file'] });
+    // The unmarked node keeps no field at all — absent means every provider
+    // lane's sign-in serves or could not be proven dead, never a guess.
+    expect(rows[1]).not.toHaveProperty('signedOutLanes');
+  });
+
+  it('status text names the lanes a dead provider sign-in strands, beside the login fix', async () => {
+    const { log } = capture();
+    const nodes: ContributorLocalNode[] = [
+      { nodeId: 'codex-box', owners: ['mason'], lanes: ['codex', 'build'], session: 7, sessionLive: true, routingLive: true, openJobs: 0, running: 0 },
+    ];
+    expect(await cmdNodeContributor(['status'], {
+      localNodes: async () => nodes,
+      providerSignIn: () => ({ codex: 'signed-out' }),
+    })).toBe(0);
+    const out = log.mock.calls.map(([line]) => line).join('\n');
+    // The node row names which advertised lanes the dead sign-in strands;
+    // the providerSignIn clause still carries the `codex login` fix itself.
+    expect(out).toContain('signed-out lanes codex');
+    expect(out).toContain('codex login');
   });
 
   it('join and leave never read the local registry and carry no localNodes field', async () => {
@@ -533,6 +569,50 @@ describe('contributorLocalNodes projects the local registry snapshot', () => {
     // The same claims under a dead leader epoch act for nobody.
     s.leader = null;
     expect(contributorLocalNodes(s)[0]).toMatchObject({ openJobs: 2, running: 0 });
+  });
+});
+
+describe('contributorSignedOutLanes ties provider sign-in drift back to advertised lanes', () => {
+  const node = (nodeId: string, lanes: string[]): ContributorLocalNode =>
+    ({ nodeId, owners: ['mason'], lanes, session: 1, sessionLive: true, routingLive: true, openJobs: 0, running: 0 });
+
+  it('marks provider lanes and provider pack caps whose provider reads signed-out, sorted and deduped', () => {
+    const out = contributorSignedOutLanes([
+      node('codex-box', ['pack:codex-worktree', 'build', 'codex', 'pack:codex-file', 'claude']),
+      node('claude-box', ['claude', 'pack:claude-file']),
+    ], { codex: 'signed-out', claude: 'signed-out' });
+    // Both providers read signed-out, so codex-box's claude lane marks too —
+    // the field is the node's dead lanes, not one provider's.
+    expect(out[0]).toMatchObject({ nodeId: 'codex-box', signedOutLanes: ['claude', 'codex', 'pack:codex-file', 'pack:codex-worktree'] });
+    expect(out[1]).toMatchObject({ nodeId: 'claude-box', signedOutLanes: ['claude', 'pack:claude-file'] });
+  });
+
+  it('marks nothing for ok, unknown, absent or unprobed providers — unknown stays unknown', () => {
+    // Only the CLI's own refusal marks: 'ok' serves, 'absent' is the
+    // missing-binary case unverifiedCaps names, 'unknown' is a check that
+    // could not complete, and a provider the map never probed has no
+    // verdict at all. Non-provider caps — build, gh, runner-declared packs —
+    // map to no provider and can never mark.
+    const out = contributorSignedOutLanes([
+      node('box', ['codex', 'claude', 'pack:codex-file', 'pack:shell-check', 'build', 'gh']),
+    ], { codex: 'unknown', claude: 'absent' });
+    expect(out[0]).not.toHaveProperty('signedOutLanes');
+    const unprobed = contributorSignedOutLanes([node('box', ['codex'])], {});
+    expect(unprobed[0]).not.toHaveProperty('signedOutLanes');
+    const noVerdicts = contributorSignedOutLanes([node('box', ['codex'])], undefined);
+    expect(noVerdicts[0]).not.toHaveProperty('signedOutLanes');
+  });
+
+  it('keeps unmarked rows identical and returns a new list when the probe never ran', () => {
+    const plain = node('plain', ['build']);
+    const out = contributorSignedOutLanes([plain], { codex: 'signed-out' });
+    // A row with no marked lane keeps its object identity — the enrichment
+    // adds a field only where a verdict proves one.
+    expect(out[0]).toBe(plain);
+    const input = [plain];
+    const copy = contributorSignedOutLanes(input, undefined);
+    expect(copy).not.toBe(input);
+    expect(copy[0]).toBe(plain);
   });
 });
 
