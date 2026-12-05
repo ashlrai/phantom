@@ -461,6 +461,10 @@ exports[`MCP CLI JSON inventory > keeps the inventory fields and native classifi
       "safety": "read",
     },
     {
+      "name": "ashlr_comms_work_trace",
+      "safety": "read",
+    },
+    {
       "name": "ashlr_comms_email_outbox",
       "safety": "read",
     },
@@ -3728,6 +3732,23 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
       "type": "object",
     },
     "name": "ashlr_comms_work_board",
+  },
+  {
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "description": "<description>",
+          "pattern": "^[^\\x00]{1,200}$",
+          "type": "string",
+        },
+      },
+      "required": [
+        "id",
+      ],
+      "type": "object",
+    },
+    "name": "ashlr_comms_work_trace",
   },
   {
     "inputSchema": {

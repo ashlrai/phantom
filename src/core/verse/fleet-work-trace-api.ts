@@ -4,10 +4,12 @@ import { sendJson } from '../web/api.js';
 import { ashlrHome } from '../cloud/store.js';
 import { collectBusWorkItemEvidenceBatch, type BusWorkItemEvidenceResult } from '../comms/work-item-bus-evidence.js';
 import { classifyWorkItem } from '../comms/work-item-state.js';
+import { WORK_TRACE_MAX_ID_LENGTH } from '../comms/work-trace-mcp.js';
 import { scrubSecrets } from '../util/scrub.js';
 
+export { WORK_TRACE_MAX_ID_LENGTH };
+
 export const WORK_TRACE_MAX_IDS = 20;
-export const WORK_TRACE_MAX_ID_LENGTH = 200;
 
 type Collect = (id: string, options: { root: string; now: number }) => BusWorkItemEvidenceResult;
 
