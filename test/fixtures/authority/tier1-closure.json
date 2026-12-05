@@ -819,6 +819,7 @@
     "src/core/comms/phantom-outbound-echo.ts",
     "src/core/comms/phantom-own-texts.ts",
     "src/core/comms/reply-state.ts",
+    "src/core/comms/requests-mcp.ts",
     "src/core/comms/requests.ts",
     "src/core/comms/slack-evidence-mcp.ts",
     "src/core/comms/slack-replies-mcp.ts",

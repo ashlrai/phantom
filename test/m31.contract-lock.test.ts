@@ -147,6 +147,7 @@ describe('native MCP tool surface lock', () => {
       'ashlr_comms_notify_rules:read',
       'ashlr_comms_owner_history:read',
       'ashlr_comms_readiness:read',
+      'ashlr_comms_requests:read',
       'ashlr_comms_send_owner:append',
       'ashlr_comms_slack_evidence:read',
       'ashlr_comms_slack_replies:read',

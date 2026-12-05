@@ -1144,6 +1144,11 @@ export function agentDocsText(): string {
   lines.push('plan for one owner-bound update (`phm notify route`/');
   lines.push('`fleet_notify_route`) over MCP; read-only, sent is always');
   lines.push('false and an outside-team recipient plans a draft, never a send.');
+  lines.push('Comms requests: ashlr_comms_requests — the request ledger');
+  lines.push('read (`phm comms requests`/`fleet_comms_requests`) over MCP;');
+  lines.push('read-only, status/type/kind/id/since/before/contains/limit');
+  lines.push('filters, missing stays a verified-empty ledger and');
+  lines.push('unavailable stays unavailable — never an invented list.');
   lines.push('Wiki tools (commit-pinned repo knowledge, read-only): phm_wiki_map reads a');
   lines.push('source map for one enrolled repo, phm_wiki_ecosystem reads relationships across');
   lines.push('the signed repository scope, and phm_wiki_brain reads system-map evidence and');

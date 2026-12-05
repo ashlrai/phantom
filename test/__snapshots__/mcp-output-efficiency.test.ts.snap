@@ -405,6 +405,10 @@ exports[`MCP CLI JSON inventory > keeps the inventory fields and native classifi
       "safety": "read",
     },
     {
+      "name": "ashlr_comms_requests",
+      "safety": "read",
+    },
+    {
       "name": "ashlr_comms_diagnose",
       "safety": "read",
     },
@@ -3358,6 +3362,77 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
       "type": "object",
     },
     "name": "ashlr_comms_inbox",
+  },
+  {
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "before": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "contains": {
+          "description": "<description>",
+          "maxLength": 512,
+          "minLength": 1,
+          "type": "string",
+        },
+        "id": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
+          "type": "string",
+        },
+        "kind": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
+          "type": "string",
+        },
+        "limit": {
+          "default": 50,
+          "description": "<description>",
+          "maximum": 200,
+          "minimum": 1,
+          "type": "integer",
+        },
+        "since": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "status": {
+          "description": "<description>",
+          "items": {
+            "enum": [
+              "pending",
+              "sent",
+              "answered",
+              "expired",
+            ],
+            "type": "string",
+          },
+          "maxItems": 4,
+          "minItems": 1,
+          "type": "array",
+          "uniqueItems": true,
+        },
+        "type": {
+          "description": "<description>",
+          "items": {
+            "enum": [
+              "question",
+              "approval",
+              "report",
+            ],
+            "type": "string",
+          },
+          "maxItems": 3,
+          "minItems": 1,
+          "type": "array",
+          "uniqueItems": true,
+        },
+      },
+      "type": "object",
+    },
+    "name": "ashlr_comms_requests",
   },
   {
     "inputSchema": {
