@@ -324,6 +324,16 @@ no eligible executor records `chosen_lane:null`. No task text or credentials
 appear in these records. This versioned event is also an input seam for the Jev
 typed-decision learner; it does not itself activate a learner.
 
+Each row's `ranking_inputs` records every lane's market view at that instant —
+the running/target/quota posture plus the `empty_rate`, `yield_rate`,
+`cost_class`, `latency_s`, `latency_source`, `posture`, `spend_down` and `fit`
+fields `choose()` sorts eligible lanes on. Rows of one tick share its timestamp.
+`phm route explain --json` reads the newest row's snapshot; `phm improve
+discover` also folds the journal's recurring per-lane trends in the three
+quality sort inputs — yield below the market's own 0.5 neutral, empty_rate at
+the fleet's low-yield bar, latency far above the same-instant fleet median —
+into self-improvement backlog items.
+
 Actual assignments persist under `ready.lock` in `queue/route-state.json`.
 Enqueue hints have `assigned:false` until a runnable claim. Existing receipts
 without that field remain binding. Assigned routes keep the 60-minute residency
