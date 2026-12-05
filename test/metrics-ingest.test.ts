@@ -81,6 +81,8 @@ describe('deterministic local metrics feed', () => {
       emptyJobs: 1, revertedPRs: 0, tokenSamples: 3, timeToMergeSamples: 1, revertSamples: 1,
       impactSamples: 1, knownTokens: 1000, mergeRate: 1 / 3, emptyJobRate: 1 / 3,
       tokensPerMergedPR: 1000, timeToMergeMs: 7_200_000, revertRate: 0, mergedImpactPerToken: 0.004,
+      retrySamples: 0, knownRetries: 0, recutSamples: 0, knownRecuts: 0,
+      failureClassSamples: 0, failureClasses: null,
     });
     expect(result.lanes[1]).toMatchObject({ mergedPRs: 2, revertedPRs: 1, knownTokens: 300,
       tokensPerMergedPR: 150, timeToMergeMs: 2_700_000, revertRate: 0.5, mergedImpactPerToken: 0.02 });
@@ -91,6 +93,33 @@ describe('deterministic local metrics feed', () => {
       lanes: [{ key: 'codex-cmp', mergedImpactPerToken: 0.004 }, { key: 'grok', mergedImpactPerToken: 0.02 },
         { key: 'local', mergedImpactPerToken: null }] });
     expect(result.laneTiers[0]).toMatchObject({ lane: 'codex-cmp', tier: 'frontier', mergedImpactPerToken: 0.004 });
+  });
+
+  it('surfaces recorded retry, recut and failure-class evidence per completed-job group', () => {
+    const result = feed([
+      { ...merged, id: 'a', lane: 'alpha', retries: 2, recuts: 1, failureClass: 'zzz_class' },
+      { ...base, id: 'b', lane: 'alpha', outcome: 'failed', tokens: 50, retries: 1, failureClass: 'aaa_class' },
+      { ...base, id: 'c', lane: 'beta', outcome: 'empty', retries: 0, recuts: 0 },
+      { ...base, id: 'd', lane: 'beta', outcome: 'running', retries: 9, failureClass: 'launch_timeout' },
+      { ...merged, id: 'e', lane: 'beta', pr: 'owner/repo#2', impact: 4 },
+    ]);
+    // The running job's partial retry count and failure class stay excluded.
+    expect(result.overall).toMatchObject({ completedJobs: 4, retrySamples: 3, knownRetries: 3,
+      recutSamples: 2, knownRecuts: 1, failureClassSamples: 2,
+      failureClasses: { aaa_class: 1, zzz_class: 1 } });
+    expect(result.lanes.find(g => g.key === 'alpha')).toMatchObject({ retrySamples: 2, knownRetries: 3,
+      recutSamples: 1, knownRecuts: 1, failureClassSamples: 2,
+      failureClasses: { aaa_class: 1, zzz_class: 1 } });
+    // A recorded zero counts as coverage; a group with no class records null, not {}.
+    expect(result.lanes.find(g => g.key === 'beta')).toMatchObject({ retrySamples: 1, knownRetries: 0,
+      recutSamples: 1, knownRecuts: 0, failureClassSamples: 0, failureClasses: null });
+    expect(feed([merged]).overall).toMatchObject({ retrySamples: 0, knownRetries: 0, recutSamples: 0,
+      knownRecuts: 0, failureClassSamples: 0, failureClasses: null });
+    // The status overlay supplies the same evidence fields.
+    const overlaid = feed([{ ...base }], [{ id: 'job', outcome: 'merged', pr: 'owner/repo#9',
+      retries: 4, recuts: 2, failureClass: 'quota' }]);
+    expect(overlaid.overall).toMatchObject({ retrySamples: 1, knownRetries: 4, recutSamples: 1,
+      knownRecuts: 2, failureClassSamples: 1, failureClasses: { quota: 1 } });
   });
 
   it('is byte deterministic and independent of job order apart from source digests', () => {

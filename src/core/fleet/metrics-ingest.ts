@@ -40,6 +40,24 @@ export interface MetricsRollup {
   timeToMergeMs: number | null;
   revertRate: number | null;
   mergedImpactPerToken: number | null;
+  /**
+   * Completed jobs carrying a recorded `retries` count and the sum of those
+   * counts — launch attempts beyond the first. `knownRetries` is a lower
+   * bound unless `retrySamples` covers every completed job; incomplete jobs'
+   * partial counts stay excluded like every other completed-job metric.
+   */
+  retrySamples: number;
+  knownRetries: number;
+  /** Same recorded-evidence pair for `recuts` — recut admissions the job consumed. */
+  recutSamples: number;
+  knownRecuts: number;
+  /**
+   * Completed jobs carrying a recorded `failureClass` and the ASCII-sorted
+   * tally of those classes; `failureClasses` is null when no completed job
+   * recorded one — unknown stays unknown, never an empty tally.
+   */
+  failureClassSamples: number;
+  failureClasses: Record<string, number> | null;
 }
 
 export interface MetricsGroup extends MetricsRollup { key: string }
@@ -159,6 +177,15 @@ function rollup(jobs: MetricsJob[]): MetricsRollup {
   const impacts = merged.filter(j => j.reverted === true || j.reverted === false && j.impact !== undefined)
     .map(j => j.reverted ? 0 : j.impact!);
   const tokensComplete = tokenSamples === done.length;
+  // Recorded waste evidence rides the same completed-job scope: retries and
+  // recuts count extra attempts a job consumed, failureClass names the
+  // recorded failure mode. Each pair keeps its own coverage count so a
+  // partial record never reads as a complete tally.
+  const retryRows = done.filter(j => j.retries !== undefined);
+  const recutRows = done.filter(j => j.recuts !== undefined);
+  const failureRows = done.filter(j => j.failureClass !== undefined);
+  const classes: Record<string, number> = {};
+  for (const j of failureRows) classes[j.failureClass!] = (classes[j.failureClass!] ?? 0) + 1;
   return {
     jobs: jobs.length, completedJobs: done.length, incompleteJobs: jobs.length - done.length,
     mergedPRs: merged.length, emptyJobs, revertedPRs, tokenSamples,
@@ -169,6 +196,11 @@ function rollup(jobs: MetricsJob[]): MetricsRollup {
     timeToMergeMs: merged.length && durations.length === merged.length ? sum(durations) / merged.length : null,
     revertRate: merged.length && revertSamples === merged.length ? revertedPRs / merged.length : null,
     mergedImpactPerToken: tokensComplete && knownTokens > 0 && impacts.length === merged.length ? sum(impacts) / knownTokens : null,
+    retrySamples: retryRows.length, knownRetries: sum(retryRows.map(j => j.retries!)),
+    recutSamples: recutRows.length, knownRecuts: sum(recutRows.map(j => j.recuts!)),
+    failureClassSamples: failureRows.length,
+    failureClasses: failureRows.length === 0 ? null
+      : Object.fromEntries(Object.entries(classes).sort(([a], [b]) => compare(a, b))),
   };
 }
 
