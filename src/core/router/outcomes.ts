@@ -183,7 +183,27 @@ import { prAreaLabel } from '../metrics/telemetry.js';
 // class, and a `kind` outside the vocabulary skips the row entirely,
 // never recorded raw. All three stay null when no pool row named the
 // job: the retained window recorded no throttle detection, which is
-// unknown, not "no throttle ever". jobs.jsonl `claude_recovery` rows —
+// unknown, not "no throttle ever". jobs.jsonl `launch` rows —
+// dispatchd's per-dispatch receipts, appended through the same
+// `metric()` path only after the launcher spawn succeeds — fold as
+// launch_mem_free_pct/launch_swap_gb: the host resource posture the
+// dispatcher measured at that tick (`mem()`'s memory_pressure free
+// percentage and vm.swapusage figure) stamped on every launch the
+// tick made. The pair is dispatch-time evidence, not a launch or
+// terminal verdict: it competes with nothing, the newest recognized
+// launch row replaces it wholesale — including a launch whose own
+// readings came back unmeasured, which clears an earlier launch's
+// figures rather than attributing a stale posture to the last
+// dispatch — and every other event leaves it alone. Each value joins
+// only as a bounded number — `mem_free_pct` inside [0, 100] like the
+// pool reading, `swap_gb` non-negative — so a malformed value drops
+// to null without discarding the row's other reading, and a dialect
+// whose launch rows carry no host readings (the node session pool's
+// `launch` events, remote executors) leaves both null — unknown,
+// never a guessed posture. All stay null when no launch row named
+// the job: the retained window recorded no dispatch, which is
+// unknown, not "never launched under pressure". jobs.jsonl
+// `claude_recovery` rows —
 // dispatchd's exit-1-empty respawn receipts, appended through the
 // same `metric()` path when `claude_recoveries()` finds two fresh
 // exit-1/empty claude finishes on distinct attempts of one parent job
@@ -1012,6 +1032,44 @@ export interface RouterOutcome {
   pool_kind: string | null;
   pool_mem_free_pct: number | null;
   pool_swap_gb: number | null;
+  /**
+   * The fleet's recorded host resource posture at the job's last
+   * recorded launch — dispatchd's `launch` receipts (jobs.jsonl rows
+   * the claim loop appends through `metric()` only after the launcher
+   * spawn succeeds; the contrib/mac/dispatchd.py producer mirrored
+   * here). Every launch in a tick carries that tick's `mem()`
+   * reading — the macOS `memory_pressure` free percentage and the
+   * `vm.swapusage` used figure — so the pair is the fleet's own
+   * record of how much host memory headroom the dispatch ran under,
+   * the environmental evidence every other outcome field lacks: a
+   * job launched while the host was memory-pressured is a different
+   * bet than the same job launched into headroom, and until now that
+   * difference stopped at the ledger row. The pair is dispatch-time
+   * evidence, not a launch or terminal verdict: it competes with
+   * nothing, the newest recognized launch row replaces it wholesale —
+   * a later launch whose `mem()` readings came back unmeasured
+   * (`mem_free_pct`/`swap_gb` null on the row) clears an earlier
+   * launch's figures rather than attributing a stale posture to the
+   * last dispatch — and rows of every other event leave it alone.
+   * `launch_mem_free_pct` joins only inside [0, 100] like
+   * `pool_mem_free_pct`, `launch_swap_gb` only as a non-negative
+   * figure like `pool_swap_gb`; a malformed value drops to null
+   * without discarding the row's other reading, never recorded raw.
+   * The reading describes the dispatching host: lanes whose work
+   * executes off this machine (the devin lane's cloud sessions, the
+   * node pool's `fleet.session-pool.v1`/`phm-node-runner.v1` rows,
+   * which carry no host readings at all) keep both null or record a
+   * posture that does not describe their executor — consumers judge
+   * per lane. Batch members never get their own `launch` rows (the
+   * shared RQ-BATCH-* wrapper does, and wrapper rows are session
+   * infrastructure the fold never sees), so batched work reads null
+   * here — a recorded floor, never a guessed posture. Both stay null
+   * when no launch row named the job: the retained window recorded
+   * no dispatch, which is unknown, not "never launched under
+   * pressure".
+   */
+  launch_mem_free_pct: number | null;
+  launch_swap_gb: number | null;
   /**
    * The node runner's recorded execution verdict for the job — a
    * `phm-node-runner.v1` finish row's `outcome` word in the producer's
@@ -1900,6 +1958,16 @@ const POOL_EVENT = 'pool';
 const POOL_KINDS: ReadonlySet<string> = new Set([
   'credits_exhausted', 'usage_limit', 'model_capacity', 'rate_limit',
 ]);
+/**
+ * The dispatch launch receipt's event name — dispatchd's
+ * `metric({"event":"launch", job, repo, lane, tier, model,
+ * mem_free_pct, swap_gb, batch_size})` row, appended only after the
+ * launcher spawn succeeds. The node session pool's `fleet.session-pool.v1`
+ * dialect writes `launch` events of its own under the same name; those
+ * rows carry no host readings, so the vitals pair joins null there —
+ * unknown, never a guessed posture.
+ */
+const LAUNCH_EVENT = 'launch';
 /** A recorded free-memory percentage joins only inside its physical range. */
 const memFreePct = (v: unknown): number | null => {
   const n = num(v);
@@ -2340,6 +2408,7 @@ function foldRouterOutcomesWithCiCoverage(
       handoff_trigger: null, handoff_lane: null, handoff_target: null,
       provider_wall_trigger: null, provider_wall_pattern: null, provider_wall_lane: null,
       pool_kind: null, pool_mem_free_pct: null, pool_swap_gb: null,
+      launch_mem_free_pct: null, launch_swap_gb: null,
       node_outcome: null, node_id: null, node_pack: null,
       recovery_parent: null, recovery_reason: null,
       spawned_recovery: null, spawned_recovery_child: null,
@@ -2656,6 +2725,25 @@ function foldRouterOutcomesWithCiCoverage(
         o.pool_mem_free_pct = memFreePct(r['mem_free_pct']);
         o.pool_swap_gb = num(r['swap_gb']);
       }
+    }
+    // The launch receipt is the fleet's recorded host resource
+    // posture at dispatch — attempt evidence like the pool join, not
+    // a launch or terminal verdict, so it competes with nothing: the
+    // newest recognized launch row replaces the pair wholesale —
+    // including a launch whose own readings came back unmeasured,
+    // which clears an earlier launch's figures rather than
+    // attributing a stale posture to the last dispatch — and every
+    // other event leaves it alone. The row counts on the `launch`
+    // event name (the `event`/`type`/`kind` alias set,
+    // case-folded like the sibling verdict folds); the readings join
+    // independently as bounded numbers, so a malformed value drops
+    // to null without discarding the row's other reading, and a
+    // dialect whose launch rows carry no host readings (the node
+    // session pool's `launch` events) leaves both null — unknown,
+    // never a guessed posture.
+    if (str(r, ...EVENT_NAME_KEYS)?.toLowerCase() === LAUNCH_EVENT) {
+      o.launch_mem_free_pct = memFreePct(r['mem_free_pct']);
+      o.launch_swap_gb = num(r['swap_gb']);
     }
     // The node runner's finish receipt is the fleet's recorded
     // execution verdict for an offloaded node-pack job — attempt

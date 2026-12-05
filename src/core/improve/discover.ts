@@ -4068,6 +4068,33 @@
  *     re-derive rather than twin, and items emit only for the
  *     fleet's own repository since the ledgers describe this
  *     install's dispatch machinery;
+ *   - the launch-time host-pressure outcome contrast the outcome
+ *     fold now carries: dispatchd's mem() reads the dispatching
+ *     Mac's memory_pressure free percentage and vm.swapusage figure
+ *     once per tick and stamps both on every `launch` receipt, and
+ *     the fold keeps the newest launch's bounded readings as
+ *     router.outcome.v1 `launch_mem_free_pct`/`launch_swap_gb` —
+ *     until now the host posture each dispatch ran under stopped at
+ *     the ledger row, so "do jobs launched while the host's recorded
+ *     free memory sat below the fleet's own low line — or its swap
+ *     past the backstop — produce held merges and diffs at the same
+ *     rate as jobs launched into headroom" stayed unanswerable as
+ *     recorded evidence, and the admission-control machinery tuned
+ *     on live readings with no outcome feedback
+ *     (launchPressureBacklogItems below). A cell emits only at the
+ *     feed's bars — both cohorts carrying >=8 resolved merge verdicts
+ *     with the pressured held share trailing unpressured's by >=0.25,
+ *     or >=6 recorded finish verdicts per cohort with >=3 absolute
+ *     no-diff finishes and the pressured empty share leading by
+ *     >=0.25 — outcomes whose launches recorded no usable vitals
+ *     (pre-vitals rows, vitals-less dialects, batch members, never-
+ *     launched jobs) join neither cohort, merged:null unknowns never
+ *     count, every rate and mean stays null on a zero denominator,
+ *     truncated tails and degraded side ledgers are named as
+ *     recorded floors, item ids hash the signal identity so
+ *     refreshes re-derive rather than twin, and items emit only for
+ *     the fleet's own repository since the ledgers describe this
+ *     install's dispatch machinery;
  *
  * Items land in the operator backlog (`appendUserBacklogItems`), which dedupes
  * by id and title: running discovery again adds only what is new and
@@ -4328,6 +4355,7 @@ import { frictionItemBacklogItems } from './friction-item-backlog.js';
 import { routerWeightBacklogItems } from './router-weights-backlog.js';
 import { batchAreaBacklogItems } from './batch-area-backlog.js';
 import { batchCohortBacklogItems } from './batch-cohort-backlog.js';
+import { launchPressureBacklogItems } from './launch-pressure-backlog.js';
 import { taskChurnBacklogItems } from './task-churn-backlog.js';
 import { promptVariantBacklogItems } from './prompt-variant-backlog.js';
 import { stewardBacklogItems } from './steward-backlog.js';
@@ -8497,6 +8525,35 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // own repository since the ledgers describe this install's
   // dispatch machinery.
   await feed('taskChurnBacklogItems', () => taskChurnBacklogItems({ repo }));
+
+  // Launch-time host-pressure outcome evidence
+  // (launchPressureBacklogItems below): dispatchd's mem() reads the
+  // dispatching Mac's memory_pressure free percentage and
+  // vm.swapusage figure once per tick and stamps both on every
+  // `launch` receipt the claim loop writes after a successful spawn;
+  // the outcome fold keeps the newest launch's bounded readings as
+  // router.outcome.v1 launch_mem_free_pct/launch_swap_gb, but until
+  // now no tally or feed ever joined the recorded launch posture to
+  // the per-job merge/CI/cost/wall verdicts, so "do jobs launched
+  // while the host's recorded free memory sat below the fleet's own
+  // low line — or its swap past the backstop — produce held merges
+  // and diffs at the same rate as jobs launched into headroom"
+  // stayed unanswerable as recorded evidence, and the
+  // admission-control machinery tuned on live readings with no
+  // outcome feedback. A cell emits only at the feed's bars (both
+  // cohorts >=8 resolved merge verdicts with the pressured held
+  // share trailing unpressured's by >=0.25, or >=6 recorded finish
+  // verdicts per cohort with >=3 absolute no-diff finishes and the
+  // pressured empty share leading by >=0.25); outcomes whose
+  // launches recorded no usable vitals join neither cohort — a
+  // recorded floor, never a guessed posture — merged:null unknowns
+  // never count, every rate stays null on a zero denominator,
+  // truncated tails and degraded side ledgers are named as recorded
+  // floors, item ids hash the signal identity so refreshes re-derive
+  // rather than twin, and items emit only for the fleet's own
+  // repository since the ledgers describe this install's dispatch
+  // machinery.
+  await feed('launchPressureBacklogItems', () => launchPressureBacklogItems({ repo }));
 
   // Prompt-variant promotion registry (~/.ashlr/eval/prompts/
   // promotions.json): gate-passed prompt-variant winners that

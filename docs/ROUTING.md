@@ -807,6 +807,31 @@ so rows of every other event leave it standing. All three stay
 `null` when no pool row named the job — the retained window
 recorded no throttle detection, which is unknown, not "no throttle
 ever".
+`launch_mem_free_pct`/`launch_swap_gb` carry the fleet's recorded
+host resource posture at the job's last recorded launch —
+dispatchd's `launch` receipts (jobs.jsonl rows the claim loop
+appends through `metric()` only after the launcher spawn
+succeeds). Every launch in a tick carries that tick's `mem()`
+reading — the macOS `memory_pressure` free percentage and the
+`vm.swapusage` used figure — so the pair records how much host
+memory headroom the dispatch ran under. The pair is dispatch-time
+evidence, not a launch or terminal verdict: the newest recognized
+launch row replaces it wholesale — including a launch whose own
+readings came back unmeasured, which clears an earlier launch's
+figures rather than attributing a stale posture to the last
+dispatch — and rows of every other event leave it standing. Each
+reading joins only as a bounded number (`launch_mem_free_pct`
+inside [0, 100], `launch_swap_gb` non-negative); a malformed value
+drops to `null` without discarding the row's other reading, never
+recorded raw. The reading describes the dispatching host: lanes
+whose work executes off this machine (the devin lane's cloud
+sessions, the node pool's rows, which carry no host readings at
+all) keep both `null` or record a posture that does not describe
+their executor — consumers judge per lane. Batch members never get
+their own `launch` rows, so batched work reads `null` here — a
+recorded floor, never a guessed posture. Both stay `null` when no
+launch row named the job — the retained window recorded no
+dispatch, which is unknown, not "never launched under pressure".
 `node_outcome`/`node_id`/`node_pack` carry the node runner's recorded
 execution verdict — `phm-node-runner.v1` finish rows, the multi-Mac
 node pool's pack executor receipts (src/core/drive/nodes/runner.ts).
