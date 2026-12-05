@@ -180,6 +180,23 @@ MEMORY_GUARD condition would have fired across the samples carrying that
 field — the calibration denominator the constants' tune-from-the-ledger
 note asks for, advisory only and never a routing input; unknown stays
 unknown.
+A `runs-history-sample` off-tick job on the same `selfImprove` cadence
+offers `sampleIfDue` (`src/core/fleet/runs-history.ts`), which appends one
+counts-only `RunsSample` — per-lane running/target/queued/held plus worker,
+leader and paused readings — to `~/.ashlr/fleet/runs-history.jsonl`, the
+journal the runs-history API window, the stall-window projection, the
+console capacity panes and the runs-history improvement-backlog feed
+read. Before this job the ONLY writer trigger was a read of
+`GET /api/verse/runs-history`, so journal freshness depended on someone
+viewing the console and every consumer went dark together; now the
+resident daemon keeps the series fed whether or not the console is open.
+The sampler self-throttles to one sample per minute against the persisted
+journal (not in-process state), so it is safe beside the route's own
+demand-driven calls and never backfills — gaps still mean neither driver
+was active, and the stall-window projection's 150-second continuity rule
+still limits stall evidence to densely sampled stretches. It is
+best-effort and single-flight; an append failure degrades the phase
+record rather than the tick.
 A `ci-boundary-sync` off-tick job on the same `selfImprove` cadence
 polls each published fleet job's pull request via
 `gh pr view --json statusCheckRollup` and appends the check suite's real
@@ -287,6 +304,7 @@ and persists the outcome in a `finally`, whatever `tick()` did.
 | `empty-tag-sync` | 1 min            | `TICK_PHASE_EMPTY_TAG_SYNC_MS`; resident off-tick empty-tag/dupcheck evidence feed |
 | `visit-sync`     | 1 min            | `TICK_PHASE_VISIT_SYNC_MS`; resident off-tick queue-visit journal feed |
 | `swapout-sync`   | 1 min            | `TICK_PHASE_SWAPOUT_SYNC_MS`; resident off-tick memstat → swapout-rate ledger feed |
+| `runs-history-sample` | 1 min       | `TICK_PHASE_RUNS_HISTORY_SAMPLE_MS`; resident off-tick runs-history.jsonl sampler feed |
 | `ci-boundary-sync` | 2 min          | `TICK_PHASE_CI_BOUNDARY_SYNC_MS`; resident off-tick gh → jobs.jsonl CI-boundary feed |
 | `judge-playbook-sync` | 1 min       | `TICK_PHASE_JUDGE_PLAYBOOK_SYNC_MS`; resident off-tick judge-trace → playbook lesson feed, acePlaybook-gated |
 | `ci-rerun`       | 5 min            | `TICK_PHASE_CI_RERUN_MS`; optional resident off-tick flake maintenance |

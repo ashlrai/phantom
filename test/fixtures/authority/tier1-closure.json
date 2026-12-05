@@ -1285,6 +1285,7 @@
     "src/core/fleet/run-cancel.ts",
     "src/core/fleet/running-stuck.ts",
     "src/core/fleet/runs-dir-state.ts",
+    "src/core/fleet/runs-history.ts",
     "src/core/fleet/runs-job-activity.ts",
     "src/core/fleet/runs-job-changes.ts",
     "src/core/fleet/runs-job-detail.ts",

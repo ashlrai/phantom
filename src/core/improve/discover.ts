@@ -2587,10 +2587,11 @@
  *     the RunsSample rows sampleIfDue appends to
  *     $ASHLR_HOME/fleet/runs-history.jsonl (runsHistoryFile() in
  *     src/core/fleet/runs-history.ts) on every read of
- *     GET /api/verse/runs-history — per-lane {running, target,
+ *     GET /api/verse/runs-history and on the daemon's
+ *     runs-history-sample off-tick job — per-lane {running, target,
  *     queued, held} plus workers, leaders and the dispatcher's paused
- *     flag, counts only, at most one sample per minute while the API
- *     is read, the file compacting past 2 MiB to a seven-day
+ *     flag, counts only, at most one sample per minute per driver,
+ *     the file compacting past 2 MiB to a seven-day
  *     retention (runsHistoryBacklogItems below). Until now the file's
  *     only readers were the API window itself and display
  *     projections — the Command capacity panes, lane-streaks and
@@ -7928,7 +7929,8 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
 
   // Fleet runs-history journal ($ASHLR_HOME/fleet/runs-history.jsonl):
   // the RunsSample rows sampleIfDue appends on every read of
-  // GET /api/verse/runs-history — per-lane {running, target, queued,
+  // GET /api/verse/runs-history and on the daemon's
+  // runs-history-sample off-tick job — per-lane {running, target, queued,
   // held} plus workers, leaders and the dispatcher's paused flag
   // (runsHistoryBacklogItems below). Until now the file's only readers
   // were the API window and display projections — capacity panes,
