@@ -1481,7 +1481,9 @@ eligibility depends on each job’s requirements and available resources.
 `--json` adds
 `starved_lanes`, `waiting_elsewhere` and `open_rows` under the `fleet.starved.v1`
 schema. `waiting_elsewhere` is null when the lane snapshot is unavailable or
-a starved lane exists and a held or drained lane has an unknown READY count.
+a held or drained lane has an unknown READY count — the total is unknown
+whether or not a lane is starved; with no starved lane and a known total it
+reports zero.
 The command exits 1 when a lane is starved. The same data is the `starved` object of the
 `fleet.lanes.v1` read (`phm fleet lanes --json`, `GET /api/fleet/lanes`): per lane
 `free_slots` (slot target minus running, 0 when held or drained), `ready_rows` and `starved_since`,

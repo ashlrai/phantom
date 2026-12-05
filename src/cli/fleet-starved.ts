@@ -44,7 +44,7 @@ export interface FleetStarvedView {
   lanes: FleetStarvedLane[];
   /** Lanes with free slots and no ready rows, most free slots first; null when the lanes read failed. */
   starved_lanes: FleetStarvedIdleLane[] | null;
-  /** READY rows hinted to held or drained lanes, or null if their total is unknown. */
+  /** READY rows hinted to held or drained lanes while a lane is starved — zero for a known total with none starved, null when the total is unknown. */
   waiting_elsewhere: number | null;
   /** Lane-open READY rows — open supply any lane may claim; null when the lanes read failed. */
   open_rows: number | null;

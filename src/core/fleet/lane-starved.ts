@@ -47,7 +47,13 @@ export interface StarvedLane {
 
 export interface StarvedRead {
   lanes: Record<string, StarvedLane>;
-  /** READY rows hinted to held or drained lanes, or null if their total is unknown. */
+  /**
+   * READY rows hinted to held or drained lanes. The count qualifies a
+   * starved verdict, so a snapshot with no starved lane reports zero for a
+   * known total — but an UNKNOWN total is not a count to suppress: null
+   * stays null whether or not a lane is starved, since an unreadable queue
+   * cannot prove how much work waits on a held or drained pool.
+   */
   waiting_elsewhere: number | null;
   /**
    * Lane-open READY rows suppress starvation for lanes that accept open work.
@@ -103,7 +109,12 @@ export function readStarved(
     }
   }
   const any = Object.values(lanes).some(row => row.starved);
-  return { lanes, waiting_elsewhere: any ? waiting : 0, open_rows: openCount };
+  // The starvation gate suppresses a KNOWN held/drained count when nothing is
+  // starved — the count has no verdict to qualify. An unknown total is not a
+  // count to suppress: a held or drained lane whose READY rows could not be
+  // read leaves the total unknown, and null is the honest answer starved or
+  // not — the same verdict open_rows and each lane's ready_rows already give.
+  return { lanes, waiting_elsewhere: any || waiting === null ? waiting : 0, open_rows: openCount };
 }
 
 export function parseStarvedState(text: string | null): StarvedState {
