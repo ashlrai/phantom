@@ -6,7 +6,7 @@ import type { NodeRow } from '../../../../core/nodes/view.js';
 
 const profile = { label: 'MacBook Pro (8 GB)', ramGb: 8, maxCliAgents: 2, localModels: false, memoryFloorPercent: 15 };
 const base: NodeRow = { id: 'mbp8', role: 'worker', owners: ['ashlr'], caps: [], status: 'offline', heartbeatAt: null, heartbeatAgeMs: null,
-  liveJobs: [], ghAuth: 'unknown', leader: false, source: 'profile', profile };
+  liveJobs: [], ghAuth: 'unknown', slots: null, held: null, usage: null, leader: false, source: 'profile', profile };
 const plain: NodeRow = { ...base, id: 'muse', profile: undefined, status: 'ready', source: 'registry' };
 const snap = (nodes: NodeRow[]) => ({ schema: 'phantom.nodes.v1', generatedAt: '2026-11-16T00:00:00.000Z', sourcePath: '/tmp/n.json', observedAt: null, leaderId: null, nodes, error: null });
 
