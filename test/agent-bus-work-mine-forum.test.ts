@@ -340,6 +340,34 @@ describe('readBusWorkMineForum', () => {
     expect(result.items).toEqual([]);
     expect(result.skipped).toBe(2);
   });
+
+  it('never lists a review-request or mention whose id no act command could carry', async () => {
+    const options = setup();
+    register(options, 'atlas');
+    const root = writeForum(scratch('bus-work-mine-forum-badid-'), [
+      reviewRequest({ reviewer: 'atlas', subject: 'valid ask' }, { id: 'p-rr-ok', authorId: 'devin', threadId: 'th-ok' }),
+      // An id no act command could carry is pendingForumPosts' skip, never
+      // this section's emit — the same gate the unified inbox's cuts apply.
+      reviewRequest({ reviewer: 'atlas' }, { id: 'has space', authorId: 'devin', threadId: 'th-bad' }),
+      // The same act-unsafe id with unreadable fields: the pending cut owns
+      // the row's one skip — the scans must not recount it.
+      reviewRequest({ reviewer: 'atlas' }, { id: 'bad id', createdAt: 'not-a-date', threadId: 'th-bad2' }),
+      // A mention post with an act-unsafe id never lists either.
+      post({ id: 'also bad!', authorId: 'devin', threadId: 'th-men', body: '@atlas ping', payload: { kind: 'note' } }),
+      // Nor does a mention post whose payload is not an object — the
+      // pending cut counts that row skipped, the mention scan refuses it.
+      { ...post({ id: 'p-null', authorId: 'devin', threadId: 'th-null', body: '@atlas ping', payload: { kind: 'note' } }), payload: null } as unknown as ForumPost,
+    ]);
+    const result = await readBusWorkMineForum('atlas', { ...options, forum: { root } });
+    expect(result.status).toBe('ok');
+    if (result.status !== 'ok') throw new Error('unreachable');
+    expect(result.items.map(item => item.postId)).toEqual(['p-rr-ok']);
+    expect(result.matched).toBe(1);
+    // Four stored rows the pending cut cannot classify — one skip each,
+    // never an item and never a second count from the review-request or
+    // mention scans.
+    expect(result.skipped).toBe(4);
+  });
 });
 
 describe('forum mention live-wake hand-off', () => {

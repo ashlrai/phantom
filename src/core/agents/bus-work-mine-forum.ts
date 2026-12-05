@@ -9,10 +9,10 @@
  * unified inbox's forum source and `phm forum commitments` serve for the
  * commitment/proposal half, so those surfaces can never disagree. The
  * scans also share pending.ts's `forumPendingFields` re-validation,
- * `forumThreadActivity` settle index and `forumMentionRowOwnedElsewhere`
- * malformed-row ownership rule — the same stored-post-is-data checks the
- * unified inbox's cuts apply, so a row can never classify one way here
- * and another there.
+ * `forumThreadActivity` settle index, `forumMentionRowOwnedElsewhere`
+ * malformed-row ownership rule and `FORUM_PENDING_ID` emit gate — the
+ * same stored-post-is-data checks the unified inbox's cuts apply, so a
+ * row can never classify one way here and another there.
  * Without this section an agent's forum obligations were invisible in the
  * one read that lists its pending work.
  *
@@ -58,7 +58,7 @@ import { agentLabels, readAgentRegistry, resolveAgent, type AgentIdentity, type 
 import { busBodyForumMention } from './bus-unified.js';
 import { scanBusInbox } from '../fleet/bus-inbox.js';
 import { agentName } from '../fleet/agent-messages.js';
-import { forumMentionRowOwnedElsewhere, forumPendingFields, forumThreadActivity, pendingForumPosts } from '../fleet/forum/pending.js';
+import { FORUM_PENDING_ID, forumMentionRowOwnedElsewhere, forumPendingFields, forumThreadActivity, pendingForumPosts } from '../fleet/forum/pending.js';
 import { readState as readForumState } from '../fleet/forum/store.js';
 import { forumRoot } from '../fleet/forum/view.js';
 import { isAgentId, parseMentions } from '../fleet/forum/canon.js';
@@ -192,9 +192,11 @@ function pendingForumSectionItems(
  * Review-requests carry no lifecycle field and no job citation, so `job`
  * never matches them; `contains` searches the scrubbed subject and
  * `since`/`before` bound `createdAt` exactly like the pending kinds.
- * Only review-request posts whose own fields fail re-validation count
- * `skipped` — every other kind's classification belongs to the pending
- * cut, so the two scans never double-count a row.
+ * A request whose id no act command could carry is `pendingForumPosts`'s
+ * skip, never this scan's — the same emit gate `unansweredReviewRequests`
+ * applies. Only review-request posts whose own fields fail re-validation
+ * count `skipped` — every other kind's classification belongs to the
+ * pending cut, so the scans never double-count a row.
  */
 function reviewRequestForumItems(
   posts: readonly ForumPost[],
@@ -208,6 +210,7 @@ function reviewRequestForumItems(
   for (const post of posts) {
     const payload = post?.payload;
     if (payload === null || typeof payload !== 'object' || payload.kind !== 'review-request') continue;
+    if (typeof post?.id !== 'string' || !FORUM_PENDING_ID.test(post.id)) continue;
     const fields = forumPendingFields(post);
     if (fields === undefined) { skipped += 1; continue; }
     const reviewer = typeof payload.reviewer === 'string' ? payload.reviewer : '';
@@ -307,8 +310,11 @@ function liveMentionPostIds(
  * excerpt and `since`/`before` bound `createdAt` exactly like the other
  * kinds. `liveWakes` is a thunk so the bus-store scan runs only when an
  * unanswered mention candidate actually exists — the common no-mention
- * read never pays for it. A fields-failing post that mentions the agent
- * counts `skipped` only when no other scan owns its malformed-row
+ * read never pays for it. A post whose payload is not an object or whose
+ * id no act command could carry is `pendingForumPosts`'s skip — the same
+ * emit gates `unansweredForumMentions` applies — never this scan's emit
+ * or count. A fields-failing post that mentions the agent counts
+ * `skipped` only when no other scan owns its malformed-row
  * classification, so the section's `skipped` stays a per-row count
  * across all four scans.
  */
@@ -325,6 +331,9 @@ function mentionForumItems(
   let skipped = 0;
   let wakes: ReadonlySet<string> | undefined;
   for (const post of posts) {
+    const payload = post?.payload;
+    if (payload === null || typeof payload !== 'object') continue;
+    if (typeof post?.id !== 'string' || !FORUM_PENDING_ID.test(post.id)) continue;
     const fields = forumPendingFields(post);
     const body = typeof post?.body === 'string' ? post.body : '';
     const mentioned = parseMentions(body).some(denotes);
