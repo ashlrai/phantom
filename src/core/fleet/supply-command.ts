@@ -105,6 +105,15 @@ const GITHUB_SOURCE_FIX = 'the GitHub scan could not be read — it uses the ano
 // no gh, and its rate-limit window still resets.
 const GITHUB_SOURCE_FIX_GH_ABSENT = 'the GitHub scan could not be read — it uses the anonymous REST read or `gh api` under `gh auth login`; gh is not installed on this machine — install gh and run `gh auth login`, or retry once an anonymous rate-limit window resets';
 const GITHUB_SOURCES = new Set(['issues', 'prs', 'timelines']);
+// The remediation a checkout whose remotes prove no upstream tracking needs
+// named once on the report: the same divergence that withholds
+// checkout-local blob URLs also means this checkout cannot be the
+// contribution clone — the flow's verify-changed step diffs against
+// origin/master, and the documented layout pins origin to the upstream
+// repo, not the fork a first-time contributor naturally clones. The fix
+// names the doc carrying that layout so a --json consumer need not infer
+// it from checkoutRemotes alone.
+const CHECKOUT_REMOTE_FIX = `no remote tracks ${ISSUES_REPO} — the contribution flow needs origin to be https://github.com/${ISSUES_REPO}.git because \`node scripts/verify-changed.mjs\` diffs against origin/master; clone upstream as origin per ${CONTRIBUTOR_GUIDE}`;
 
 export interface SupplyWorkDeps {
   /** Runs root holding queue/router-queue.md. Default: ASHLR_RUNS_DIR, else ~/.ashlr-runs. */
@@ -360,6 +369,13 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
       readiness: CONTRIBUTOR_READINESS_COMMAND,
       ...(checkoutElsewhere === null ? {} : { checkoutElsewhere }),
       ...(checkoutRemotes === undefined ? {} : { checkoutRemotes }),
+      // `checkoutRemoteFix` rides only the withheld verdict: the same
+      // remotes that prove no upstream tracking also mean this checkout
+      // cannot be the contribution clone (verify-changed diffs against
+      // origin/master), so the report names the remediation the way an
+      // unknown source's `fix` does — absent on every other remote read,
+      // where no divergence was proven.
+      ...(checkoutUrlsWithheld ? { checkoutRemoteFix: CHECKOUT_REMOTE_FIX } : {}),
       requested: limit, emitted: items.length, available: ranked.length, gap: limit - items.length, sources, items, inFlight, mergedRefs, mergedRefsUnknown: mergedUnknownSorted };
     if (json) { console.log(JSON.stringify(report)); return 0; }
     const flightByIssue = new Map(inFlight.map(entry => [entry.issue, entry.prs]));
@@ -482,9 +498,15 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
     // When the checkout's remotes prove it does not track the canonical repo,
     // checkout-local items printed no blob URL — name why once, with the
     // remotes the report's checkoutRemotes field carries, so a bare missing
-    // link never reads as a scan gap. Issue items are unaffected.
+    // link never reads as a scan gap. Issue items are unaffected. The same
+    // divergence also means this checkout cannot serve the contribution
+    // flow's diff base — verify-changed reads origin/master, which must
+    // track the upstream repo — so the fix prints under the same
+    // `  name: fix` shape the unknown-source block uses, carrying the JSON
+    // report's checkoutRemoteFix string verbatim.
     if (checkoutUrlsWithheld) {
       console.log(`Checkout-local items carry no blob URL — this checkout's remotes track ${checkoutRemotes!.join(', ')}, not ${ISSUES_REPO}; their refs are file:line pointers into that checkout.`);
+      console.log(`  checkout remotes: ${CHECKOUT_REMOTE_FIX}.`);
     }
     // `found` is the emitted page; `available` is the whole deduplicated
     // supply, so a full page reads "20 of 137 available" rather than looking
