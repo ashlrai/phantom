@@ -767,6 +767,25 @@ describe('phm node lanes reports node coverage for the planned caps', () => {
     expect(out['joins']).toEqual(['phm node join --node old-mini --owner mason --caps build --slots 2 --watch']);
   });
 
+  it('names a first join for a job-only scope no expired record covers', async () => {
+    // A scope the store knows only through queued jobs has no node record to
+    // re-join: beside each expired record's profile restore, the coverage
+    // names the first join that would carry the plan's caps to it — the same
+    // coverage the record-less store branch gives every known scope.
+    writeFileSync(configPath, JSON.stringify(enable));
+    const store = new MemoryStore();
+    joinNode(store, 'old-mini', ['build'], ['mason'], 2);
+    store.state.nodes.find(n => n.nodeId === 'old-mini')!.expiresAt = 1;
+    new DriveNodes(store).enqueue('beta-job', { owner: 'beta', requires: ['build'] });
+    const laneDeps = deps({ headroom: headroom(), endpoint: { fetch: refusedFetch() } });
+    const { out } = await lanesJson(store, laneDeps);
+    expect(out['nodes']).toBeUndefined();
+    expect(out['joins']).toEqual([
+      'phm node join --node old-mini --owner mason --caps build --slots 2 --watch',
+      'phm node join --owner <scope> --watch — this store knows: beta, mason',
+    ]);
+  });
+
   it('stays silent on join coverage when the plan produces no caps', async () => {
     // No local-lanes.json: the lane is held, so there are no caps a join
     // could carry — the coverage field stays absent like `nodes`.

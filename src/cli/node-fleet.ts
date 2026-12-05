@@ -1167,10 +1167,12 @@ export interface LocalLaneCoverage {
   /** The joins that would carry the plan's caps onto a live node. Caps are
    * join-time state, so a plan that produces caps on a store holding no live
    * node record advertises them nowhere: `joins` names the first join on a
-   * record-less store, or each expired record's profile-restoring rejoin.
-   * Empty when a live node exists — a matching advertisement needs nothing
-   * and a mismatch already has its own leave+join report — or when the plan
-   * produces no caps. */
+   * record-less store, each expired record's profile-restoring rejoin, and —
+   * when a scope the store knows only through queued jobs has no record to
+   * re-join — the first join that would carry caps to it. Empty when a live
+   * node exists — a matching advertisement needs nothing and a mismatch
+   * already has its own leave+join report — or when the plan produces no
+   * caps. */
   joins: string[];
 }
 
@@ -1255,6 +1257,13 @@ export async function localLaneNodeReports(plan: Pick<OmlxLanePlan, 'caps' | 'ba
           joins.push(joinHintCommand(rec.nodeId, { owners: rec.owners, caps: refreshCaps,
             ...(rec.slotsBound === undefined ? {} : { slots: rec.slotsBound }) }, { watch: true }));
         }
+        // An expired record restores only the scopes it joined under; a scope
+        // the store knows through queued jobs alone has no record to re-join,
+        // so the first join that would carry caps to it is named too — the
+        // same coverage the record-less branch gives every known scope.
+        const covered = new Set(expired.flatMap(rec => rec.owners ?? []));
+        const scopes = ownerScopesFromState(state);
+        if (scopes.some(scope => !covered.has(scope))) joins.push(firstLaneJoin(scopes));
       }
     }
     return { nodes: out.sort((a, b) => a.nodeId < b.nodeId ? -1 : a.nodeId > b.nodeId ? 1 : 0), joins };
