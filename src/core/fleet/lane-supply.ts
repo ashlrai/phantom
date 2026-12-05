@@ -100,13 +100,18 @@ export function laneSupplyLane(view: FleetLaneView, nowMs: number, openRows: num
     resetAt: view.credit.resetAt, hoursToReset,
   };
   const idle = free !== null && free > 0 && view.queueDepth === 0;
-  const openSupply = !LOCAL_LANES.has(view.lane) && typeof openRows === 'number' && Number.isSafeInteger(openRows) && openRows > 0;
+  // Lane-open rows feed only executors that accept open work: codex-local and
+  // omlx run explicitly hinted jobs only (the market's local_execution_required),
+  // the same exclusion readStarved's hasOpenSupply applies — so for them an
+  // unknown open_rows reading is irrelevant and the idle verdict stands.
+  const acceptsOpen = !LOCAL_LANES.has(view.lane);
+  const openSupply = acceptsOpen && typeof openRows === 'number' && Number.isSafeInteger(openRows) && openRows > 0;
   let verdict: LaneSupplyVerdict;
   let text: string;
   let detail: string | null = null;
   if (held) { verdict = 'held'; detail = view.hold?.reason ?? null; text = `${view.lane} held${detail ? `: ${detail}` : ''}`; }
   else if (drained) { verdict = 'out-of-usage'; detail = `until ${resetWords(view.credit.resetAt)}`; text = `${view.lane} out of usage ${detail}`; }
-  else if (idle && openRows === null) { verdict = 'unknown'; detail = 'lane-open supply unknown'; text = `${view.lane}: ${detail}`; }
+  else if (idle && acceptsOpen && openRows === null) { verdict = 'unknown'; detail = 'lane-open supply unknown'; text = `${view.lane}: ${detail}`; }
   else if (idle && leftPct !== null && openSupply) { verdict = 'open-supply'; text = `${view.lane} open supply: ${plural(free, 'free slot')}, ${pct(leftPct)}% left, ${plural(openRows, 'open row')} wait`; }
   else if (idle && leftPct !== null) { verdict = 'idle-with-usage-left'; text = `${view.lane} idle: ${plural(free, 'free slot')}, ${pct(leftPct)}% left`; }
   else if (idle) { verdict = 'idle-usage-unknown'; text = `${view.lane} idle: ${plural(free, 'free slot')}, usage unknown`; }
