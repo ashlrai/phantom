@@ -48,6 +48,22 @@ exact room-topic match `agents bus channel read --topic` applies — so a channe
 running several rooms reads one room's threads and messages instead of every
 topic's (`GET /api/agents/chat` takes the same `topic=` parameter).
 
+The same read is served on both MCP surfaces off one shared adapter
+(`src/core/agents/bus-chat-mcp.ts`, re-exported for the fleet server by
+`src/mcp/fleet-agent-chat.ts`): `ashlr_agent_bus_chat` on the native `phm
+mcp` gateway and `fleet_agent_chat` on the isolated fleet server. `channel`
+is required and takes the channel-name grammar; `thread` selects the same
+two modes the CLI verbs do — absent it the read answers the thread index
+and participant roster, present it must be `run:<id>` or `outcome:<id>` and
+pages that thread's messages; `topic`, `after`, `limit` (1–100, default
+100), `from`, `excludeFrom`, `with`, `contains`, `since`, `before`, `id`,
+`inReplyTo` and `priority` are the same arguments the flags fill, validated
+identically, so an MCP-connected agent reads the same transcript, the same
+`unknown-channel`/`unavailable`/`retryable` verdicts and the same honest
+`matched`/`omitted`/`skipped` counts without shelling out to `phm`. Both
+tools are read-only, accept no caller root, path or cwd, and `--frame
+<cli>` stays a CLI-only rendering neither tool takes.
+
 `--frame <cli>` prints the same read as one bounded block marked untrusted
 under BEGIN/END UNTRUSTED AGENT BUS CHAT markers — the same frame every other
 bus read produces, under its own markers so a chat block can never pass for
