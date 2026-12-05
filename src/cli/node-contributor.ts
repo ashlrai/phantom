@@ -1454,13 +1454,14 @@ function localNodesLine(localNodes: readonly ContributorLocalNode[] | null): str
     const held = typeof n.held === 'string' ? `, held ${n.held}` : '';
     const slots = n.slots === 0 ? ', slots 0' : '';
     const open = n.openJobs > 0 ? `, ${n.openJobs} open ${n.openJobs === 1 ? 'job' : 'jobs'} in scope` : '';
+    const running = n.running > 0 ? `, ${n.running} ${n.running === 1 ? 'job' : 'jobs'} running` : '';
     const auth = n.auth !== undefined && n.auth !== 'ok' && n.lanes.includes('gh') ? `, gh auth ${n.auth}` : '';
     // The same unverified-caps verdict node status and phm nodes print: an
     // advertised agent-CLI cap with no binary at the checked install paths
     // would otherwise read as a ready lane here too.
     const unverified = n.unverifiedCaps !== undefined && n.unverifiedCaps.length > 0
       ? `, unverified-caps=${n.unverifiedCaps.join(',')}` : '';
-    return `${n.nodeId} (owner ${n.owners.join(', ') || 'none'}, lanes ${n.lanes.join(', ') || 'none'}) ${session}${held}${slots}${open}${auth}${unverified}`;
+    return `${n.nodeId} (owner ${n.owners.join(', ') || 'none'}, lanes ${n.lanes.join(', ') || 'none'}) ${session}${held}${slots}${open}${running}${auth}${unverified}`;
   });
   return ` This machine's local registry holds ${localNodes.length === 1 ? 'a node' : `${localNodes.length} nodes`}: ${nodes.join('; ')} — the compute path that works today; docs/add-a-computer.md has the keep-alive and rejoin.`;
 }

@@ -130,7 +130,7 @@ describe('phm node contributor status reads the local registry', () => {
     // rule reads it live and its empty scope holds no open jobs.
     expect(out).toMatchObject({ enrolled: false, localNodes: [{
       nodeId: 'mini-8gb', owners: ['mason'], lanes: ['build', 'gh'],
-      session: session!.session, sessionLive: true, routingLive: true, openJobs: 0,
+      session: session!.session, sessionLive: true, routingLive: true, openJobs: 0, running: 0,
     }] });
   });
 
@@ -151,8 +151,25 @@ describe('phm node contributor status reads the local registry', () => {
     expect(out['localNodes']).toEqual([{
       nodeId: 'mini-8gb', owners: ['mason'], lanes: ['build', 'gh'],
       session: session!.session, sessionLive: true, routingLive: true,
-      openJobs: 2, slots: 0, auth: 'ok', held: 'memory-pressure',
+      openJobs: 2, running: 0, slots: 0, auth: 'ok', held: 'memory-pressure',
     }]);
+  });
+
+  it('counts a job whose claim the node still holds as running, apart from openJobs', async () => {
+    const nodes = new DriveNodes(new LocalNodesStore(nodesDir()));
+    const session = nodes.join('mini-8gb', { owners: ['mason'], caps: ['build'] });
+    expect(session).not.toBeNull();
+    const beat = nodes.heartbeat(session!, {});
+    nodes.enqueue('held-job', { owner: 'mason' });
+    nodes.enqueue('waiting-job', { owner: 'mason' });
+    // One claim in flight under the live leader epoch; the second job still
+    // waits — openJobs counts only routable unfenced work, so the claimed
+    // job leaves that count while running names what the node holds.
+    expect(nodes.claim(beat!.leader!, session!, 'held-job')).not.toBeNull();
+    const { out } = await statusJson();
+    expect(out['localNodes']).toEqual([expect.objectContaining({
+      nodeId: 'mini-8gb', openJobs: 1, running: 1,
+    })]);
   });
 
   it('lists an expired node as sessionLive:false rather than hiding it', async () => {
@@ -163,7 +180,7 @@ describe('phm node contributor status reads the local registry', () => {
     const { out } = await statusJson();
     expect(out['localNodes']).toEqual([
       { nodeId: 'old-box', owners: ['mason'], lanes: ['build'], session: expect.any(Number),
-        sessionLive: false, routingLive: false, openJobs: 0 },
+        sessionLive: false, routingLive: false, openJobs: 0, running: 0 },
     ]);
   });
 
@@ -212,7 +229,7 @@ describe('phm node contributor status reads the local registry', () => {
     const { out } = await statusJson({
       localNodes: async () => [{
         nodeId: 'stub', owners: ['mason'], lanes: ['aider'], session: 1,
-        sessionLive: true, routingLive: true, openJobs: 0,
+        sessionLive: true, routingLive: true, openJobs: 0, running: 0,
       }],
       cliBinaryDeps: { executable: () => false },
     });
