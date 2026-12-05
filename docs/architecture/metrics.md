@@ -332,9 +332,14 @@ Secrets. Phantom ships no key and makes no network call here.
 
 ## 4. Attribution and allocation
 
-`rollup()` aggregates value, tokens, wall time and cost by agent, model and
-strategy (leaderboards sorted by value per 1M tokens), plus per-day
-throughput. When a shipped merge's `repo#number` also carries a recorded
+`rollup()` aggregates value, tokens, wall time and cost by every attribution
+dimension the journal stamps on session rows — agent, model, strategy, task
+type and repo (leaderboards sorted by value per 1M tokens), plus per-day
+throughput. Sessions whose rows never recorded a dimension's label group
+under `unknown` rather than being guessed onto one; `byTaskType` is the same
+per-class cut `recommend()` scopes its UCB1 pick on, and `byRepo` is the
+per-repository efficiency view — both read-only folds of evidence already
+recorded, writing nothing new. When a shipped merge's `repo#number` also carries a recorded
 `pr.opened` stamp, the rollup reports open→merge minutes — per PR on
 `prs[]` as `openToMergeMinutes`, pooled p50 per arm as
 `openToMergeP50Minutes`, and a rollup-level `openToMerge`
@@ -365,8 +370,8 @@ subscription windows, local RAM/concurrency caps and budgets.
 
 `phm metrics dashboard [--out file]` writes one self-contained HTML file (no
 scripts, no network). It shows a hero number (value per 1M tokens), KPIs, value
-per day, a quality trend, leaderboards by agent, strategy and model, cost per
-day, and context/disk health from the steward. There is **one primary action**:
+per day, a quality trend, leaderboards by agent, strategy, model, task type
+and repo, cost per day, and context/disk health from the steward. There is **one primary action**:
 `phm steward disk --apply` when disk is over quota, otherwise
 `phm improve propose`. Phase 2 moves this into the Verse UI.
 
