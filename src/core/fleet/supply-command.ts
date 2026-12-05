@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { defaultRunsDir } from './landed-closes-read.js';
 import { checkoutRemoteRepos as readCheckoutRemoteRepos } from './repo-identity.js';
 import { readSource } from './runs-parked-queue.js';
-import { ISSUES_REPO, SUPPLY_REPO_URL, isGoodFirstIssueItem, phantomCheckoutRoot, planSupply, probeCheckoutElsewhere, probeGhPresence, readIssueMergedRefs, readIssues, readOpenPrIssueRefs, readRoadmap, readTodos, supplyContributorItems, supplyIssueNumber, type IssueMergedRefs, type SupplyCandidate, type SupplyGhPresence, type SupplyIssueScanDeps, type SupplySource } from './supply.js';
+import { ISSUES_REPO, SUPPLY_REPO_URL, isGoodFirstIssueItem, phantomCheckoutRoot, planSupply, probeCheckoutElsewhere, probeGhPresence, readIssueMergedRefs, readIssues, readOpenPrIssueRefs, readRoadmap, readTodos, supplyContributorItems, supplyIssueNumber, type IssueMergedRefs, type SupplyCandidate, type SupplyContributorItem, type SupplyGhPresence, type SupplyIssueScanDeps, type SupplySource } from './supply.js';
 import { CONTRIBUTOR_GUIDE, CONTRIBUTOR_READINESS_COMMAND } from '../drive/nodes/contributor.js';
 
 const usage = 'Usage: phm fleet supply --lane <lane> --n <1-100> [--json]\n'
@@ -354,6 +354,38 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
       ...(res.truncated ? { truncated: true as const } : {}),
     }]).sort((a, b) => a.issue - b.issue);
     const mergedUnknownSorted = [...new Set(mergedUnknown)].sort((a, b) => a - b);
+    // The per-item marks: the same vetting evidence the report-level
+    // inFlight, mergedRefs and mergedRefsUnknown arrays carry keyed by
+    // issue number, repeated on each emitted item so a --json consumer
+    // reads claimed, possibly-landed and check-incomplete straight off
+    // the item instead of parsing `ref` back into a number and joining
+    // three report arrays — the joins text mode prints inline for free.
+    // Only emitted items are stamped: an issue past the page bound lists
+    // nowhere, so its marks would be noise (the report arrays still cover
+    // every checked candidate). Checkout-local items have no issue number
+    // and never carry them; a failed PR scan leaves inFlight empty, so its
+    // items carry no claim marks — unknown stays unknown, never a guessed
+    // clean bill.
+    const inFlightByIssue = new Map(inFlight.map(entry => [entry.issue, entry]));
+    const landedByIssue = new Map(mergedRefs.map(entry => [entry.issue, entry]));
+    const unknownByIssue = new Set(mergedUnknownSorted);
+    const markedItems: SupplyContributorItem[] = items.map(item => {
+      const issue = supplyIssueNumber(item.ref);
+      if (issue === null) return item;
+      const flight = inFlightByIssue.get(issue);
+      const landed = landedByIssue.get(issue);
+      const unknown = unknownByIssue.has(issue);
+      if (flight === undefined && landed === undefined && !unknown) return item;
+      return {
+        ...item,
+        ...(flight === undefined ? {} : {
+          inFlightPrs: flight.prs,
+          ...(flight.claimActivity === undefined ? {} : { claimActivity: flight.claimActivity }),
+        }),
+        ...(landed === undefined ? {} : { landedRefs: landed.prs }),
+        ...(unknown ? { mergedRefsUnknown: true as const } : {}),
+      };
+    });
     // The report names the tracker every repo-relative string in it resolves
     // against — `guide`, and any consumer-built path from an item's `ref` —
     // the same repo/repoUrl pair the contributor plan carries for its doc
@@ -393,18 +425,9 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
       // unknown source's `fix` does — absent on every other remote read,
       // where no divergence was proven.
       ...(checkoutUrlsWithheld ? { checkoutRemoteFix: CHECKOUT_REMOTE_FIX } : {}),
-      requested: limit, emitted: items.length, available: ranked.length, gap: limit - items.length, sources, items, inFlight, mergedRefs, mergedRefsUnknown: mergedUnknownSorted };
+      requested: limit, emitted: items.length, available: ranked.length, gap: limit - items.length, sources, items: markedItems, inFlight, mergedRefs, mergedRefsUnknown: mergedUnknownSorted };
     if (json) { console.log(JSON.stringify(report)); return 0; }
-    const flightByIssue = new Map(inFlight.map(entry => [entry.issue, entry.prs]));
-    // The claims' freshness read, kept beside the PR list it describes: the
-    // freshest claiming-PR `updated_at` the scan verified, printed as a date
-    // like the issue activity triple's — a live claim and a possibly
-    // abandoned one stop reading identically.
-    const activityByIssue = new Map(inFlight.flatMap(entry =>
-      entry.claimActivity === undefined ? [] : [[entry.issue, entry.claimActivity] as const]));
-    const landedByIssue = new Map(mergedRefs.map(entry => [entry.issue, entry]));
-    const unknownByIssue = new Set(mergedUnknownSorted);
-    for (const item of items) {
+    for (const item of markedItems) {
       console.log(`${item.ref} — ${item.title}`);
       if (item.url !== undefined) console.log(`  ${item.url}`);
       // The issue's opening rides under its URL: the bounded preview the
@@ -445,13 +468,17 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
       if (item.guidance !== undefined) console.log(`  ${item.guidance}`);
       // Printed after the issue URL so the mark reads as a caveat on the
       // finished item block, not part of the title line. At most three PR
-      // links show; the JSON report always carries the full list.
+      // links show; the JSON report always carries the full list. The
+      // claim's verified last-activity date rides the mark as a
+      // parenthetical — the freshness half of "check before duplicate
+      // work": a live claim and a possibly abandoned one stop reading
+      // identically.
       const issue = supplyIssueNumber(item.ref);
-      const prs = issue === null ? undefined : flightByIssue.get(issue);
-      if (prs !== undefined) {
-        const shown = prs.slice(0, 3);
-        const claimActivity = issue === null ? undefined : activityByIssue.get(issue);
-        console.log(`  in flight: ${shown.map(pr => `PR #${pr} https://github.com/${ISSUES_REPO}/pull/${pr}`).join(', ')}${prs.length > shown.length ? ` +${prs.length - shown.length} more` : ''}${claimActivity === undefined ? '' : ` (claim activity ${claimActivity.slice(0, 10)})`} — an open pull request already claims this issue; check it before starting duplicate work`);
+      const flight = issue === null ? undefined : inFlightByIssue.get(issue);
+      if (flight !== undefined) {
+        const shown = flight.prs.slice(0, 3);
+        const claimActivity = flight.claimActivity;
+        console.log(`  in flight: ${shown.map(pr => `PR #${pr} https://github.com/${ISSUES_REPO}/pull/${pr}`).join(', ')}${flight.prs.length > shown.length ? ` +${flight.prs.length - shown.length} more` : ''}${claimActivity === undefined ? '' : ` (claim activity ${claimActivity.slice(0, 10)})`} — an open pull request already claims this issue; check it before starting duplicate work`);
       }
       // The assignment mark prints with the claimed-work caveats: the tracker
       // itself names an owner, so the issue may already be taken — the

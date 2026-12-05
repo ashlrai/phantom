@@ -125,8 +125,10 @@ export interface SupplyCandidate {
    * master before implementing. A candidate whose timeline check did not
    * complete carries none — unknown stays unknown, never a guessed verdict.
    * The contributor item path reads it for ranking only: supplyContributorItems
-   * demotes landed items behind verified-clean supply the same way, while
-   * the per-item marks stay on the command's report.
+   * demotes landed items behind verified-clean supply the same way, while the
+   * command repeats the references on the emitted item as `landedRefs` and
+   * keeps the report-wide `mergedRefs` coverage for checked candidates the
+   * page bound kept off the list.
    */
   landedRefs?: readonly number[];
 }
@@ -766,6 +768,37 @@ export interface SupplyContributorItem {
    *  carries no field rather than a guessed count; checkout-local items
    *  never carry it. */
   reactionCount?: number;
+  /** Issue items only: the open pull requests whose closing reference
+   *  already claims this issue — the in-flight evidence the report's
+   *  `inFlight` entries carry keyed by issue number, repeated on the item
+   *  so a --json consumer reads the claim off the item itself instead of
+   *  parsing `ref` back into a number and joining the report array.
+   *  Sorted positive integers, exactly the report entry's `prs`; absent
+   *  when the PR scan could not read or named no claim — unknown stays
+   *  unknown, never an empty list. Checkout-local items never carry it. */
+  inFlightPrs?: number[];
+  /** Issue items only: the freshest `updated_at` among the claiming pull
+   *  requests the scan verified — the claim's freshness read, the same
+   *  value the report's `inFlight` entry carries as `claimActivity`.
+   *  Present only beside `inFlightPrs` when the scan verified a timestamp;
+   *  a timestamp-less scan emits no field rather than a guessed date.
+   *  Checkout-local items never carry it. */
+  claimActivity?: string;
+  /** Issue items only: the merged pull requests that referenced this
+   *  issue without closing it — possibly-landed work the ranking demotes
+   *  behind verified-clean supply, repeated from the report's `mergedRefs`
+   *  entry so the item carries its own verify-first evidence. Sorted
+   *  positive integers; absent when the timeline check found no merged
+   *  reference or did not complete — unknown stays unknown, never a
+   *  guessed empty verdict. Checkout-local items never carry it. */
+  landedRefs?: number[];
+  /** Issue items only: true when this issue's merged-reference timeline
+   *  check did not complete — the timeline was unreadable or the walk hit
+   *  its page bound — so related merged work can be neither confirmed nor
+   *  ruled out; the report's `mergedRefsUnknown` membership repeated on
+   *  the item. An absent `landedRefs` beside this mark is an unrun check,
+   *  never verified-clean. Checkout-local items never carry it. */
+  mergedRefsUnknown?: true;
 }
 
 /** readIssues' source spelling; the captured number builds the issue URL. */
