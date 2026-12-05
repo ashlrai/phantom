@@ -1,21 +1,37 @@
-import { buildCommsCutoverReadiness, type CommsCutoverReadinessDeps } from '../comms/cutover-readiness.js';
+/**
+ * `fleet_comms_readiness` MCP adapter — a re-export shim. The parser,
+ * reader and cutover projection live in
+ * `src/core/comms/cutover-readiness-mcp.ts` so the isolated fleet server
+ * and the native `phm mcp` gateway (`ashlr_comms_readiness`) validate
+ * identically and can never disagree on the argument rule, a
+ * capability's state or the observed-count bound. See that module's
+ * header for the full contract.
+ *
+ * This module keeps only the fleet-facing names `fleet-server.ts` and
+ * the fleet tests import.
+ */
+import {
+  parseCommsReadinessArgs, readCommsReadiness,
+} from '../comms/cutover-readiness-mcp.js';
+import type { CommsReadinessDeps } from '../comms/cutover-readiness-mcp.js';
+import type { CommsCutoverReport } from '../comms/cutover-readiness.js';
 
-export function parseFleetCommsReadinessArgs(args: Record<string, unknown>): Record<string, never> | null {
-  return Object.keys(args).length === 0 ? {} : null;
+export type FleetCommsReadinessArgs = Record<string, never>;
+export type FleetCommsReadinessDeps = CommsReadinessDeps;
+export type FleetCommsReadinessResult = CommsCutoverReport;
+
+/** Validate MCP arguments into the shared readiness read — the shared core parser. */
+export function parseFleetCommsReadinessArgs(args: Record<string, unknown>): FleetCommsReadinessArgs | null {
+  return parseCommsReadinessArgs(args);
 }
 
-/** Server-owned local evidence; the shared reader owns the state mapping. */
-export async function readFleetCommsReadiness(deps: CommsCutoverReadinessDeps = {}) {
-  const report = await buildCommsCutoverReadiness(deps);
-  const counts = report.capabilities.emailOutbox.counts;
-  if (counts) {
-    // Only the four observed numeric counts may cross the MCP boundary.
-    const { queued, drafted, sent, stuck } = counts;
-    if ([queued, drafted, sent, stuck].every(n => Number.isSafeInteger(n) && n >= 0)) {
-      report.capabilities.emailOutbox.counts = { queued, drafted, sent, stuck };
-    } else {
-      delete report.capabilities.emailOutbox.counts;
-    }
-  }
-  return report;
+/**
+ * One comms cutover-readiness read through the shared
+ * `buildCommsCutoverReadiness` projection — the shared core read
+ * `ashlr_comms_readiness` runs identically.
+ */
+export function readFleetCommsReadiness(
+  deps: FleetCommsReadinessDeps = {},
+): Promise<FleetCommsReadinessResult> {
+  return readCommsReadiness(deps);
 }
