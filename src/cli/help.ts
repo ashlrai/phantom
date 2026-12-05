@@ -1043,6 +1043,10 @@ export function agentDocsText(): string {
   lines.push('and ashlr_fleet_coordination_returns — the `phm fleet coordination`');
   lines.push('board|inbox|claims|returns reads (`fleet_coordination_*`) over MCP;');
   lines.push('read-only, server-owned ledger, unknown stays unknown.');
+  lines.push('Fleet claim execution: ashlr_fleet_claim_execution — the');
+  lines.push('`fleet_claim_execution` claim-vs-worker join');
+  lines.push('(`fleet.claim-execution.v1`) over MCP; read-only, no');
+  lines.push('arguments, RUNNING needs a matched worker, unknown stays unknown.');
   lines.push('Comms owner history: ashlr_comms_owner_history — the archived');
   lines.push('owner-thread read (`phm fleet owner-history`/`fleet_owner_history`)');
   lines.push('over MCP; read-only, the same view slice ashlr_comms_thread applies.');

@@ -1040,6 +1040,8 @@
     "src/core/fleet/ci-fix-generations.ts",
     "src/core/fleet/ci-flakes.ts",
     "src/core/fleet/ci-rerun.ts",
+    "src/core/fleet/claim-execution-evidence.ts",
+    "src/core/fleet/claim-execution-mcp.ts",
     "src/core/fleet/claim-lease-reap.ts",
     "src/core/fleet/claim-store-drift.ts",
     "src/core/fleet/claude-quota-reading.ts",
