@@ -98,6 +98,7 @@ export const REAL_IO_TEST_FILES = [
   'test/phantom-discovery.test.ts', // Compiles the generated client with a real tsc child.
   'test/fleet-coordination.test.ts', // Spawns tsx children that contend for the coordination lock.
   'test/coordination-return-durable-retry-378s.test.ts', // Spawns a tsx child racing a concurrent owner return on the coordination lock.
+  'test/coordination-writer-lock.test.ts', // Holds the coordination writer.lock across a real bounded wait and a spawned tsx child acquire.
   'test/release-articles.test.ts', // Real temporary Git repositories driven through git children.
   'test/release-status.test.ts', // Local publication fixtures use real Git repositories and child processes.
   'test/real-home-child.test.ts', // Spawns a Node child to prove the test preload keeps KILL and enrollment inside HOME.
