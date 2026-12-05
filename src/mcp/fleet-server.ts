@@ -1922,7 +1922,7 @@ export function createFleetServer(readers: FleetReaders = { status: readFleetSta
     },
     {
       name: 'fleet_gmail_triage_latest',
-      description: 'Read the last saved Gmail triage result: scanned, updates, drafted, review, failed, unreadInSample, target and archiveCandidateCount, a short directory label and the save time, plus overTarget (unreadInSample > target) and ageSeconds. Local saved counts only — never subjects, senders, bodies, message ids or absolute paths, and not proof of delivery or archiving. A missing, unreadable, oversized or invalid file reports state missing with null fields. Takes no arguments: no caller directory, root, cwd or path is accepted, and the tool never reads mail, archives, drafts or writes anything.',
+      description: 'Read the last saved Gmail triage result: scanned, updates, drafted, review, failed, unreadInSample, target and archiveCandidateCount, a short directory label and the save time, plus overTarget (unreadInSample > target) and ageSeconds. Local saved counts only — never subjects, senders, bodies, message ids or absolute paths, and not proof of delivery or archiving. A missing, unreadable, oversized or invalid file reports state missing with null fields — the native `ashlr_comms_gmail_triage_latest` tool serves this same read on the native gateway. Takes no arguments: no caller directory, root, cwd or path is accepted, and the tool never reads mail, archives, drafts or writes anything.',
       inputSchema: { type: 'object', properties: {}, additionalProperties: false },
       annotations,
     },
@@ -1934,7 +1934,7 @@ export function createFleetServer(readers: FleetReaders = { status: readFleetSta
     },
     {
       name: 'fleet_gmail_archive_plan_latest',
-      description: 'Read the latest saved Gmail archive plan per inbox: inbox label, save time, unread, target, archiveCount, overTarget (unread > target) and up to three top sender addresses with counts, so the Comms agent can see which inbox is over target. Optional `inbox` filter (max 64 chars); an unknown inbox returns an empty plans list. Local saved counts and sender addresses only — never subjects, bodies, message ids or absolute paths. A missing, unreadable, oversized or invalid file reports state missing with no plans. No caller directory, root, cwd or path is accepted, and the tool never moves, archives, sends or deletes mail or writes anything.',
+      description: 'Read the latest saved Gmail archive plan per inbox: inbox label, save time, unread, target, archiveCount, overTarget (unread > target) and up to three top sender addresses with counts, so the Comms agent can see which inbox is over target. Optional `inbox` filter (max 64 chars); an unknown inbox returns an empty plans list. Local saved counts and sender addresses only — never subjects, bodies, message ids or absolute paths. A missing, unreadable, oversized or invalid file reports state missing with no plans — the native `ashlr_comms_gmail_archive_plan_latest` tool serves this same read on the native gateway. No caller directory, root, cwd or path is accepted, and the tool never moves, archives, sends or deletes mail or writes anything.',
       inputSchema: { type: 'object', properties: { inbox: { type: 'string', maxLength: 64 } }, additionalProperties: false },
       annotations,
     },

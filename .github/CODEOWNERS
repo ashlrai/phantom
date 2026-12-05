@@ -338,6 +338,7 @@
 /test/comms-agent-send-policy.test.ts @masonwyatt23
 /test/comms-bus-send-gate.test.ts @masonwyatt23
 /test/comms-email-outbox-mcp.test.ts @masonwyatt23
+/test/comms-gmail-mcp.test.ts @masonwyatt23
 /test/comms-send-policy-typefix-s133.test.ts @masonwyatt23
 /test/comms-telegram-leader-314.test.ts @masonwyatt23
 /test/comms-telegram-leader-thread-real-314.test.ts @masonwyatt23
