@@ -1409,6 +1409,13 @@ merge — as means over the rows carrying the journaled triple) — rows
 journaled before the fields existed, or gh rows missing them, count in
 no denominator and read as unknown, never as zero reviews, zero CI,
 zero latency or empty diffs — and
+`community_seats_areas` folds the same in-window cohort per journaled
+area label — the directory-surface labels the sync's bounded per-PR
+files read derives — into kept/reverted/unknown merge verdicts and
+non-superseded closure counts per label (a submission touching several
+areas counts once per label, so per-label `prs` can sum past the seat
+merge total), with `unknown`/`empty` counting the cohort's submissions
+whose `areas` was null versus the recorded `[]`; and
 `community_seats_coverage` carries the newest scan row's recorded
 `source_state`/`revert_ledger` plus the degraded repo list so a
 partial community picture reads as partial. `community_seats_truncated`

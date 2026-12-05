@@ -8,6 +8,8 @@ import { cmdFleetRouterWeights } from '../src/cli/fleet-router-weights.js';
 import {
   COMMUNITY_SEATS_DEFAULT_WINDOW_DAYS,
   COMMUNITY_SEATS_JOURNAL_MAX_BYTES,
+  COMMUNITY_SEATS_MAX_AREA_CELLS,
+  foldCommunityAreas,
   foldCommunitySeats,
   readOutsidePrCommunitySeats,
   type CommunitySeatOutcome,
@@ -485,12 +487,87 @@ describe('foldCommunitySeats', () => {
   });
 });
 
+describe('foldCommunityAreas', () => {
+  const opts = { nowMs: NOW, windowDays: COMMUNITY_SEATS_DEFAULT_WINDOW_DAYS };
+
+  it('groups in-window submissions per recorded area label across every seat', () => {
+    const tally = foldCommunityAreas([
+      // devin #1: kept merge touching two areas — counts once per label.
+      row('acme/widgets', 1, 'no', 'devin', daysAgo(2), { areas: ['src/core', 'docs'] }),
+      // devin #2: reverted merge on src/core only.
+      row('acme/widgets', 2, 'yes', 'devin', daysAgo(3), { areas: ['src/core'] }),
+      // cursor #3: unknown-verdict merge on docs.
+      row('acme/other', 3, 'unknown', 'cursor', daysAgo(4), { areas: ['docs'] }),
+      // Unattributed #4: kept merge, duplicate label dedupes to one count.
+      row('acme/widgets', 4, 'no', null, daysAgo(5), { areas: ['src/core', 'src/core'] }),
+    ], [
+      // devin #7: closure touching src/core — the merge side never sees it.
+      closedRow('acme/widgets', 7, 'devin', daysAgo(6), { areas: ['src/core'] }),
+    ], opts);
+    expect(tally.unknown).toBe(0);
+    expect(tally.empty).toBe(0);
+    expect(tally.cells).toEqual([
+      // src/core: 3 merges (1 kept devin#1? no — #1 kept? verdict 'no' = kept) ...
+      { area: 'src/core', agents: 2, prs: 3, kept: 2, reverted: 1, unknown: 0, closed: 1 },
+      { area: 'docs', agents: 2, prs: 2, kept: 1, reverted: 0, unknown: 1, closed: 0 },
+    ]);
+  });
+
+  it('splits null areas into unknown and the recorded empty list into empty', () => {
+    const tally = foldCommunityAreas([
+      row('acme/widgets', 1, 'no', 'devin', daysAgo(2)),                    // areas null → unknown
+      row('acme/widgets', 2, 'no', 'devin', daysAgo(3), { areas: null }),    // explicit null → unknown
+      row('acme/widgets', 3, 'no', 'devin', daysAgo(4), { areas: [] }),      // recorded no surface → empty
+      row('acme/widgets', 4, 'no', 'devin', daysAgo(5), { areas: ['docs'] }),
+    ], [
+      closedRow('acme/widgets', 9, 'cursor', daysAgo(6)),                    // closure, no areas → unknown
+      closedRow('acme/widgets', 10, 'cursor', daysAgo(7), { areas: [] }),    // closure, recorded empty → empty
+    ], opts);
+    expect(tally.cells).toEqual([
+      { area: 'docs', agents: 1, prs: 1, kept: 1, reverted: 0, unknown: 0, closed: 0 },
+    ]);
+    expect(tally.unknown).toBe(3);
+    expect(tally.empty).toBe(2);
+  });
+
+  it('windows on the same event stamps and never counts a superseded closure', () => {
+    const tally = foldCommunityAreas([
+      // #1 merged in-window 2d ago — its older closure is superseded.
+      row('acme/widgets', 1, 'no', 'devin', daysAgo(2), { areas: ['src/core'] }),
+      // #2 merged outside the window — its closure still counts.
+      row('acme/widgets', 2, 'no', 'devin', daysAgo(40), { areas: ['docs'] }),
+    ], [
+      closedRow('acme/widgets', 1, 'devin', daysAgo(10), { areas: ['src/core'] }),
+      closedRow('acme/widgets', 2, 'devin', daysAgo(3), { areas: ['docs'] }),
+      closedRow('acme/widgets', 3, 'devin', daysAgo(COMMUNITY_SEATS_DEFAULT_WINDOW_DAYS + 1), { areas: ['docs'] }),
+    ], opts);
+    expect(tally.cells).toEqual([
+      // docs: #2's out-of-window merge never enters; only the in-window
+      // closure counts → closed=1 (#3's closure is outside the window).
+      { area: 'docs', agents: 1, prs: 0, kept: 0, reverted: 0, unknown: 0, closed: 1 },
+      { area: 'src/core', agents: 1, prs: 1, kept: 1, reverted: 0, unknown: 0, closed: 0 },
+    ]);
+  });
+
+  it('caps cells at COMMUNITY_SEATS_MAX_AREA_CELLS with the largest kept', () => {
+    const rows = Array.from({ length: COMMUNITY_SEATS_MAX_AREA_CELLS + 4 }, (_, i) =>
+      row('acme/widgets', i + 1, 'no', 'devin', daysAgo(2), { areas: [`area-${String(i).padStart(2, '0')}`] }));
+    // Give the last label a second submission so it outranks nothing —
+    // every cell has prs=1 except the duplicated one with prs=2.
+    rows.push(row('acme/widgets', 999, 'yes', 'devin', daysAgo(3), { areas: [`area-${String(COMMUNITY_SEATS_MAX_AREA_CELLS + 3).padStart(2, '0')}`] }));
+    const tally = foldCommunityAreas(rows, [], opts);
+    expect(tally.cells).toHaveLength(COMMUNITY_SEATS_MAX_AREA_CELLS);
+    expect(tally.cells[0]).toMatchObject({ prs: 2, reverted: 1 });
+  });
+});
+
 describe('readOutsidePrCommunitySeats', () => {
   it('reports a missing journal as state missing with no seats', async () => {
     const read = await readOutsidePrCommunitySeats({ runsDir: runs, now: new Date(NOW) });
     expect(read).toMatchObject({
       state: 'missing', truncated: false, ignored_rows: null,
-      window_days: COMMUNITY_SEATS_DEFAULT_WINDOW_DAYS, seats: [], coverage: null,
+      window_days: COMMUNITY_SEATS_DEFAULT_WINDOW_DAYS, seats: [],
+      areas: { cells: [], unknown: null, empty: null }, coverage: null,
     });
     expect(read.path).toBe(journalPath());
     expect(Date.parse(read.since)).toBe(NOW - COMMUNITY_SEATS_DEFAULT_WINDOW_DAYS * DAY);
@@ -498,9 +575,9 @@ describe('readOutsidePrCommunitySeats', () => {
 
   it('folds journaled outcome rows into per-agent seats and carries scan coverage', async () => {
     writeJournal([
-      outcomeLine('acme/widgets', 11, 'yes', 'devin', 2),
-      outcomeLine('acme/widgets', 12, 'no', 'devin', 4),
-      outcomeLine('acme/other', 13, 'yes', 'cursor', 6),
+      outcomeLine('acme/widgets', 11, 'yes', 'devin', 2, { areas: ['src/core', 'docs'] }),
+      outcomeLine('acme/widgets', 12, 'no', 'devin', 4, { areas: ['src/core'] }),
+      outcomeLine('acme/other', 13, 'yes', 'cursor', 6, { areas: [] }),
       outcomeLine('acme/widgets', 14, 'unknown', null, 8),
       'not json at all',
       scanLine({
@@ -520,6 +597,17 @@ describe('readOutsidePrCommunitySeats', () => {
       { agent: null, model: null, repos: 1, prs: 1, reverted: 0, kept: 0, unknown: 1, ...NO_EVIDENCE },
       { agent: 'cursor', model: null, repos: 1, prs: 1, reverted: 1, kept: 0, unknown: 0, ...NO_EVIDENCE },
     ]);
+    // The same cohort folds per area: #11 touches src/core+docs, #12
+    // src/core, #13 recorded no directory surface, #14 carried no area
+    // evidence at all.
+    expect(read.areas).toEqual({
+      cells: [
+        { area: 'src/core', agents: 1, prs: 2, kept: 1, reverted: 1, unknown: 0, closed: 0 },
+        { area: 'docs', agents: 1, prs: 1, kept: 0, reverted: 1, unknown: 0, closed: 0 },
+      ],
+      unknown: 1,
+      empty: 1,
+    });
     expect(read.coverage).toEqual({
       source_state: 'degraded', revert_ledger: 'unreadable', degraded_repos: ['acme/widgets'],
     });
@@ -534,15 +622,16 @@ describe('readOutsidePrCommunitySeats', () => {
 
   it('folds journaled closure rows into the same seats, superseded closures excluded', async () => {
     writeJournal([
-      outcomeLine('acme/widgets', 11, 'yes', 'devin', 2),
+      outcomeLine('acme/widgets', 11, 'yes', 'devin', 2, { areas: ['src/core'] }),
       // #12 closed unmerged 3d ago, then reopened and merged 1d ago — the
       // same-key in-window merge supersedes the closure.
-      outcomeLine('acme/widgets', 12, 'no', 'devin', 1),
-      closedLine('acme/widgets', 12, 'devin', 3),
+      outcomeLine('acme/widgets', 12, 'no', 'devin', 1, { areas: ['docs'] }),
+      closedLine('acme/widgets', 12, 'devin', 3, { areas: ['docs'] }),
       closedLine('acme/widgets', 13, 'cursor', 5, {
         createdAt: new Date(NOW - 5 * DAY - 90 * MIN).toISOString(),
+        areas: ['docs'],
       }),
-      closedLine('acme/widgets', 14, 'devin', 40),
+      closedLine('acme/widgets', 14, 'devin', 40, { areas: ['docs'] }),
       scanLine(),
     ]);
     const read = await readOutsidePrCommunitySeats({ runsDir: runs, now: new Date(NOW) });
@@ -557,6 +646,15 @@ describe('readOutsidePrCommunitySeats', () => {
         ...NO_EVIDENCE, closed: 1, closed_ttc_known: 1, closed_ttc_minutes_mean: 90,
       },
     ]);
+    // The area fold applies the same supersede rule: #12's closure never
+    // reaches docs — its in-window merge postdates the close. docs sees
+    // only cursor's closure; src/core sees devin's merge.
+    expect(read.areas.cells).toEqual([
+      { area: 'docs', agents: 2, prs: 1, kept: 1, reverted: 0, unknown: 0, closed: 1 },
+      { area: 'src/core', agents: 1, prs: 1, kept: 0, reverted: 1, unknown: 0, closed: 0 },
+    ]);
+    expect(read.areas.unknown).toBe(0);
+    expect(read.areas.empty).toBe(0);
   });
 
   it('selects verdicts and coverage from receipts visible at report time', async () => {
@@ -621,6 +719,9 @@ describe('router weight proposal report', () => {
     expect((report.community_seats ?? []).map(seatCore)).toEqual([
       { agent: 'devin', model: null, repos: 1, prs: 2, reverted: 1, kept: 1, unknown: 0, ...NO_EVIDENCE },
     ]);
+    // The area tally rides the same read: journal rows without an `areas`
+    // field count as unknown evidence, never as a guessed label.
+    expect(report.community_seats_areas).toEqual({ cells: [], unknown: 2, empty: 0 });
     expect(report.community_seats_coverage).toMatchObject({ source_state: 'healthy', revert_ledger: 'read' });
   });
 
@@ -636,7 +737,7 @@ describe('router weight proposal report', () => {
     const missing = buildRouterWeightProposalReport(read, asOf, {
       communitySeats: await readOutsidePrCommunitySeats({ runsDir: runs, now: new Date(NOW) }),
     });
-    expect(missing).toMatchObject({ community_seats_state: 'missing', community_seats: null });
+    expect(missing).toMatchObject({ community_seats_state: 'missing', community_seats: null, community_seats_areas: null });
   });
 
   it('still reports community seats when the jobs ledger itself is unavailable', async () => {
@@ -664,8 +765,9 @@ describe('phm fleet router-weights', () => {
         reviews: { decision: 'APPROVED', latest: 1 },
         ci: 'success',
         diff: { additions: 40, deletions: 10, changedFiles: 4 },
+        areas: ['src/core', 'docs'],
       }),
-      outcomeLine('acme/widgets', 12, 'no', 'devin', 4),
+      outcomeLine('acme/widgets', 12, 'no', 'devin', 4, { areas: ['src/core'] }),
       outcomeLine('acme/widgets', 13, 'unknown', null, 6),
       // devin #15 closed unmerged 3d ago after 45 open minutes on a
       // failed check rollup with a standing changes-requested review —
@@ -675,6 +777,7 @@ describe('phm fleet router-weights', () => {
         reviews: { decision: 'CHANGES_REQUESTED', latest: 1 },
         ci: 'failure',
         diff: { additions: 30, deletions: 10, changedFiles: 3 },
+        areas: ['src/core'],
       }),
       scanLine(),
     ]);
@@ -683,6 +786,17 @@ describe('phm fleet router-weights', () => {
     expect(code).toBe(0);
     const report = JSON.parse(logged.join('\n'));
     expect(report.community_seats_state).toBe('read');
+    // #11 touches src/core+docs, #12 src/core, #13 carried no area
+    // evidence, #15's closure touches src/core — src/core sees two
+    // merges plus one closure, all devin-attributed.
+    expect(report.community_seats_areas).toEqual({
+      cells: [
+        { area: 'src/core', agents: 1, prs: 2, kept: 1, reverted: 1, unknown: 0, closed: 1 },
+        { area: 'docs', agents: 1, prs: 1, kept: 0, reverted: 1, unknown: 0, closed: 0 },
+      ],
+      unknown: 1,
+      empty: 0,
+    });
     expect((report.community_seats ?? []).map(seatCore)).toEqual([
       {
         agent: 'devin', model: null, repos: 1, prs: 2, reverted: 1, kept: 1, unknown: 0,
@@ -709,6 +823,10 @@ describe('phm fleet router-weights', () => {
     expect(out).toContain('devin: prs=2 reverted=1 kept=1 unknown=0 durability=50.0% over 2 resolved closed=1 cttc=45m mean over 1 closures creviews=1 reviewed/0 unreviewed/0 approved/1 changes-requested/0 review-required over 1 closures cci=0 green/1 red/0 pending/0 no-checks over 1 closures cdiff=40 lines/3 files mean over 1 closures repos=1 ttm=90m mean over 1 merges reviews=1 reviewed/0 unreviewed/1 approved/0 changes-requested/0 review-required over 1 merges ci=1 green/0 red/0 pending/0 no-checks over 1 merges diff=50 lines/4 files mean over 1 merges');
     expect(out).toContain('unattributed: prs=1 reverted=0 kept=0 unknown=1 durability=unknown closed=0 repos=1 ttm=unknown reviews=unknown ci=unknown diff=unknown');
     expect(out).toContain('model/<label> is the seat\'s single declared model aside');
+    expect(out).toContain('community areas (journaled file-path labels');
+    expect(out).toContain('src/core: prs=2 kept=1 reverted=1 unknown=0 closed=1 agents=1');
+    expect(out).toContain('docs: prs=1 kept=0 reverted=1 unknown=0 closed=0 agents=1');
+    expect(out).toContain('area coverage: 1 submission(s) carried no area evidence, 0 recorded no directory surface');
   });
 
   it('reports a missing community journal as coverage, never as zero seats', async () => {

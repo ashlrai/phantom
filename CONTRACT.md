@@ -1757,11 +1757,14 @@ command failure) and renders the verdicts as advisory context alongside
 the proposals. Nothing here routes, weights or applies anything.
 
 `router/community-seats.ts` exports `readOutsidePrCommunitySeats`,
-`foldCommunitySeats`, `COMMUNITY_SEATS_JOURNAL_MAX_BYTES` (8 MiB),
+`foldCommunitySeats`, `foldCommunityAreas`,
+`COMMUNITY_SEATS_JOURNAL_MAX_BYTES` (8 MiB),
 `COMMUNITY_SEATS_DEFAULT_WINDOW_DAYS` (30),
 `COMMUNITY_SEATS_MAX_WINDOW_DAYS` (365), `COMMUNITY_SEATS_FUTURE_SKEW_MS`
-(60 s) and `COMMUNITY_SEATS_MAX_SEATS` (32), plus the
+(60 s), `COMMUNITY_SEATS_MAX_SEATS` (32) and
+`COMMUNITY_SEATS_MAX_AREA_CELLS` (24), plus the
 `OutsidePrCommunitySeatsRead`/`CommunitySeatOutcome`/
+`CommunityAreaOutcome`/`CommunityAreaTally`/
 `CommunitySeatsCoverage`/`CommunitySeatsState` types. It reads
 `<runsDir>/metrics/outside-pr-outcomes.jsonl` — the
 `fleet.outside-pr-outcome.v1`/`fleet.outside-pr-closed.v1`/
@@ -1839,7 +1842,23 @@ with the same denominators and honest-unknown rules the merge-side
 fields follow — a seat whose PRs keep closing unmerged on failing
 checks or standing changes-requested reviews reads as exactly that,
 while pre-fields closures stay unknowns, never guessed zeros.
-`coverage` carries the
+`foldCommunityAreas(rows, closures, opts)` folds the same in-window
+merge and non-superseded-closure cohort into per-area tallies over the
+journaled `areas` labels — the directory-surface labels the sync's
+bounded per-PR files read derives through pr-areas.ts. Each cell
+carries the label, the distinct seat buckets whose submissions touched
+it, merge kept/reverted/unknown verdict counts and the non-superseded
+closure count under the identical window and supersede rules the seat
+fold applies; a submission touching several labels counts once per
+label (cells are "touching" counts, not a partition). A submission's
+`areas === null` tallies `unknown` (evidence never captured) while the
+recorded `[]` tallies `empty` (gh's files read succeeded and named no
+directory surface) — the same missing-vs-empty split every other field
+keeps. Cells sort by submissions (prs + closed) descending then label
+ascending and cap at `COMMUNITY_SEATS_MAX_AREA_CELLS`. The read
+reports the tally as `areas` (`{cells, unknown, empty}` — on non-'read'
+states cells is empty and both counts are null, unmeasured rather than
+a guessed zero). `coverage` carries the
 newest scan row's `source_state`, `revert_ledger` and bounded
 `degraded_repos`; `truncated`/`ignored_rows` mark a cut tail and
 contract-rejected lines. The read feeds the advisory
@@ -1847,6 +1866,8 @@ contract-rejected lines. The read feeds the advisory
 accepts `opts.communitySeats` and reports `community_seats_state`
 (`'unreported'` when no read was supplied — distinct from `missing`),
 `community_seats` (the tallies, `null` unless state is `read`),
+`community_seats_areas` (the per-area tallies over the same cohort,
+`null` under the same rule),
 `community_seats_coverage`, `community_seats_truncated`,
 `community_seats_ignored` and `community_seats_window_days`.
 `phm fleet router-weights` performs the read itself (a read failure
@@ -7041,14 +7062,19 @@ required-check bucket lacks resolved outcomes.
 `buildFleetEvalReport` accepts an optional `communitySeats` input — the
 `readOutsidePrCommunitySeats` result for the outside-PR outcome journal —
 and reports it as `communitySeats` (`windowDays`, `since`, `seats`,
-`coverage`) plus `sources.communitySeats` (`state`, `truncated`,
+`areas`, `coverage`) plus `sources.communitySeats` (`state`, `truncated`,
 `ignored`). Each seat carries the derived `durability` merge-survival
 measure described in the community-seats contract above, so an outside
 agent's kept-vs-reverted rate and Wilson interval read alongside the
 fleet lanes' `durability` without entering the fleet cohort, group
 rollups or rankings. The section is advisory context: outside PRs carry no
 lane/work_class and never enter the merged cohort, group rollups or
-rankings. `communitySeats` is null unless the read state is 'read';
+rankings. The section's `areas` member carries the per-area tallies
+`foldCommunityAreas` derives over the same cohort — kept/reverted/
+unknown merge verdicts and non-superseded closure counts per journaled
+directory-surface label, with `unknown`/`empty` counting the cohort's
+submissions whose `areas` was null versus the recorded `[]`.
+`communitySeats` is null unless the read state is 'read';
 `sources.communitySeats.state` is 'unreported' when the caller supplies no
 read, distinct from 'missing' (no journal yet) and the degraded states.
 

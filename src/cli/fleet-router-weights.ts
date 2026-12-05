@@ -14,6 +14,7 @@ import { isAbsolute } from 'node:path';
 import {
   COMMUNITY_SEATS_DEFAULT_WINDOW_DAYS,
   readOutsidePrCommunitySeats,
+  type CommunityAreaOutcome,
   type CommunitySeatOutcome,
   type OutsidePrCommunitySeatsRead,
 } from '../core/router/community-seats.js';
@@ -192,9 +193,20 @@ function seatLine(s: CommunitySeatOutcome): string {
 }
 
 /**
+ * One compact text rendering of a community area tally; the cell
+ * aggregates every seat's submissions touching the recorded label, so
+ * per-label prs can sum past the seat merge total — the counts are
+ * "touching" tallies, not a partition.
+ */
+function areaLine(a: CommunityAreaOutcome): string {
+  return `    ${a.area}: prs=${a.prs} kept=${a.kept} reverted=${a.reverted} unknown=${a.unknown} closed=${a.closed} agents=${a.agents}`;
+}
+
+/**
  * The community-seat section: per attributed-agent outside-PR tallies
- * when the journal read, a coverage line for degraded states, nothing when
- * the caller supplied no read ('unreported').
+ * when the journal read, the per-area tallies the same submissions'
+ * journaled file-path labels fold into, a coverage line for degraded
+ * states, nothing when the caller supplied no read ('unreported').
  */
 function communitySeatLines(report: RouterWeightProposalReport): string[] {
   if (report.community_seats_state === 'unreported') return [];
@@ -207,6 +219,18 @@ function communitySeatLines(report: RouterWeightProposalReport): string[] {
       ? ['  no outside merges or closures journaled inside the window']
       : (report.community_seats ?? []).map(seatLine)),
   ];
+  const areas = report.community_seats_areas;
+  if (areas !== null) {
+    if (areas.cells.length > 0) {
+      lines.push('  community areas (journaled file-path labels; a submission touching several areas counts once per label):');
+      for (const a of areas.cells) lines.push(areaLine(a));
+    }
+    const areaUnknown = areas.unknown ?? 0;
+    const areaEmpty = areas.empty ?? 0;
+    if (areas.cells.length > 0 || areaUnknown > 0 || areaEmpty > 0) {
+      lines.push(`  area coverage: ${areaUnknown} submission(s) carried no area evidence, ${areaEmpty} recorded no directory surface`);
+    }
+  }
   const coverage = report.community_seats_coverage;
   if (report.community_seats_truncated) {
     lines.push('  community-seat coverage: retained tail only; seat counts cover the newest bytes');
@@ -420,7 +444,8 @@ export async function cmdFleetRouterWeights(
   const communitySeats = await readOutsidePrCommunitySeats(runsOpts).catch(
     (): OutsidePrCommunitySeatsRead => ({
       state: 'unreadable', path: '', truncated: false, ignored_rows: null,
-      window_days: COMMUNITY_SEATS_DEFAULT_WINDOW_DAYS, since: '', seats: [], coverage: null,
+      window_days: COMMUNITY_SEATS_DEFAULT_WINDOW_DAYS, since: '', seats: [],
+      areas: { cells: [], unknown: null, empty: null }, coverage: null,
     }));
   const report = buildRouterWeightProposalReport(result, now(), { controllerQuality: controller, communitySeats });
   console.log(parsed.json ? JSON.stringify(report) : proposalLines(report).join('\n'));
