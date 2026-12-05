@@ -3195,6 +3195,20 @@ const TOOLS: NativeToolImpl[] = [
       return handleCoordinationReturnsTool(args);
     },
   },
+  {
+    name: 'ashlr_fleet_claim_execution',
+    description: 'Read the claim-execution evidence join — the same readClaimExecution projection the isolated fleet server\'s fleet_claim_execution and the Verse runtime-identity claim-execution API serve, where ashlr_fleet_coordination_claims and ashlr_agent_bus_claims list the live advisory claim rows and ashlr_agent_bus_status\'s claim-drift verdict joins the two claim stores — none answers "of the claims live right now, which have a worker process actually running them" in one call, so an MCP-connected agent on the native gateway had to shell out to `phm` or reach for the isolated fleet server before treating a claim as staffed. Takes no arguments — the coordination ledger path, the live worker process table, the read clock and every store root stay server-owned and any key, caller root, path or cwd is refused before any store read — because the shared gateway has no per-caller scope the join could narrow to. The result is the fleet.claim-execution.v1 report: authority \'none\', asOf, ledger and processes source states (known|unavailable and healthy|unavailable), rows capped at 50 newest-first temporally-qualified live claims each carrying claimId, agent, repo, jobId, state — RUNNING only on a matched usable worker under a fresh healthy process snapshot (pid, lane, tier, ageSeconds), CLAIMED_NO_WORKER on a healthy table with no match, UNKNOWN when the evidence cannot prove either — plus expiresInSeconds, counts {running, claimedNoWorker, unknown}, fixed sanitized reasons and the note authority line. Claim task text, tokens and absolute paths never enter the report; a missing or unreadable board yields no rows, a stale, future or malformed process snapshot marks every row UNKNOWN, and a read that never settles or throws degrades to the bounded unavailable report — unknown stays unknown, never an invented RUNNING or CLAIMED_NO_WORKER row. Read-only: the join only reads the board and the process table, writes nothing, claims nothing, launches nothing and grants no dispatch, claim or merge authority; evidence only — a RUNNING row is observed process evidence on this computer, never proof of progress, merge or delivery.',
+    inputSchema: {
+      type: 'object',
+      properties: {},
+      additionalProperties: false,
+    },
+    safety: 'read',
+    handler: async args => {
+      const { handleFleetClaimExecutionTool } = await import('./fleet/claim-execution-mcp.js');
+      return handleFleetClaimExecutionTool(args);
+    },
+  },
 ];
 
 // ---------------------------------------------------------------------------
