@@ -313,6 +313,8 @@ function fakeFleet() {
   const s = { kill: false, paused: false, switch: 'autonomous' as 'off' | 'propose' | 'autonomous', service: 'running' as 'running' | 'absent', grant: 'active' as string, calls: [] as string[] };
   const deps: FleetControlDeps = {
     now: () => Date.now(),
+    // A Mac, as the rest of this suite assumes (Windows has no custody helper).
+    platform: 'darwin',
     authority: async () => authority({ kill: s.kill, switch: s.switch, effectiveSwitch: s.switch }, { state: s.grant as 'active' }),
     pause: () => ({ paused: s.paused, pausedAt: s.paused ? new Date().toISOString() : null }),
     liveness: () => ({ state: s.service === 'running' ? 'alive' : 'stopped', pid: null, lastTickAt: null, reason: 'fake' }),
@@ -588,3 +590,23 @@ function queuedTaskFixture() {
   if (!result.ok) throw new Error(result.reason);
   return result.task;
 }
+
+describe('fleetControlVerdict on Windows (no custody helper)', () => {
+  it('says unattended autonomy needs macOS instead of offering a sudo install, and the wire shape is unchanged', () => {
+    const windows = inputs({ custody: { installed: false, keyInitialized: null, hubCheckout: null, supported: false } }, { state: 'none' });
+    const verdict = fleetControlVerdict(windows);
+    expect(verdict.state).toBe('blocked');
+    expect(verdict.headline).toMatch(/needs macOS/);
+    // Not a button and no command: nothing can be installed here.
+    expect(verdict.blocker?.action).toMatchObject({ kind: 'wait', command: null });
+    expect(verdict.blocker?.action.label).toMatch(/Propose|Work with me/);
+    // `supported` shapes the verdict only; the custody object on the wire keeps its three fields.
+    expect(Object.keys(buildFleetControlState(windows).custody).sort()).toEqual(['hubCheckout', 'installed', 'keyInitialized']);
+  });
+
+  it('keeps the macOS/Linux order when supported is true or absent', () => {
+    const missing = inputs({ custody: { installed: false, keyInitialized: null, hubCheckout: null } }, { state: 'none' });
+    expect(fleetControlVerdict(missing).blocker?.action.kind).toBe('install-custody');
+    expect(fleetControlVerdict({ ...missing, custody: { ...missing.custody, supported: true } }).blocker?.action.kind).toBe('install-custody');
+  });
+});

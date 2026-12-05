@@ -152,6 +152,8 @@ function harness(opts: {
     stop: async () => { throw new Error('stop must not run'); },
   };
   const deps: Partial<AuthorityCliDeps> = {
+    // These tests describe a Mac; the custody helper exists only there.
+    platform: 'darwin',
     out: (line) => out.push(line),
     err: (line) => err.push(line),
     confirm: async (question) => (typeof opts.confirm === 'function' ? opts.confirm(question) : opts.confirm ?? false),
@@ -872,5 +874,20 @@ describe('the dry run finds the trust-root PR through gh api reads (and so does 
     expect(h.calls.every((c) => isReadOnlyGhApiCall(c.bin as 'gh', c.args))).toBe(true);
     const offline = harness();
     expect((await dryRunReport(offline)).steps.find((s) => s.id === 'trust-root')?.detail).toMatch(/^add this root yourself/);
+  });
+});
+
+describe('setup on Windows (no custody helper exists there)', () => {
+  it('says unattended autonomy needs macOS and what works instead, never a sudo command, and touches nothing', async () => {
+    const h = harness({ installed: false });
+    expect(await runAuthorityCli(['setup', '--dry-run', '--json'], { ...h.deps, platform: 'win32' })).toBe(0);
+    const report = JSON.parse(h.out[0]!) as AuthoritySetupReportV1;
+    const text = JSON.stringify(report);
+    expect(text).toMatch(/needs macOS/);
+    expect(text).toMatch(/Propose mode and Work with me/);
+    expect(text).not.toMatch(/install-custody\.sh|authority grant/);
+    // No step offers a command or a sudo/Touch ID badge it cannot honour here.
+    expect(report.steps.every((step) => step.command === null && step.needs.length === 0)).toBe(true);
+    expect(h.calls).toEqual([]);
   });
 });

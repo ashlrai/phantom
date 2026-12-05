@@ -48,7 +48,7 @@ The command consumes route evidence because invoking the legacy router can publi
 | Build web console UI bundle only (`dist/core/web/public/next/`, used by `npm run dev -- verse`) | `npm run build:web` |
 | Run the CLI from source, no build | `npm run dev -- <command>` or `npx tsx src/cli/index.ts <command>` |
 | Run the built CLI | `node bin/ashlr <command>` (shim that imports `dist/cli/index.js`) |
-| Install the source build on `PATH` | `./install.sh` (builds, symlinks `bin/ashlr` into `~/.local/bin`) |
+| Install the source build on `PATH` | `./install.sh` (builds, symlinks `bin/ashlr` into `~/.local/bin`); on Windows `powershell -ExecutionPolicy Bypass -File .\install.ps1` (writes `phm.cmd`, `ashlr.cmd` and Git Bash shims there instead of symlinks) |
 | Worker pre-PR static checks | `node scripts/verify-changed.mjs` once in the foreground; replaces worker runs of full typecheck and lint, runs the docs link check when the diff touches markdown or deletes files, the quarantine-ledger check when test files or `queue/quarantine.tsv` change, and a syntax check of each changed file by type (Python, shell, Perl, shebang scripts, JSON, XML, Rust, Swift, YAML, TOML, CSS, Vitest snapshots, patch diffs, embedded payloads in HTML files, and scripts in the independently-owned `src/raycast/` and `examples/universe-site/` trees), plus the `contrib/` and `scripts/` program type checks when their inputs change (both run under `tsx`/node and no `tsconfig` project covers them) and file-scoped `tsc` checks of changed `.ts` files under `test/`, `examples/` (outside `examples/universe-site/`) and `benchmarks/`; reference in [verify-changed.md](verify-changed.md) |
 | Type check (backend + web + desktop) | `npm run typecheck` |
 | Fast type check via the native compiler (same projects as `typecheck`) | `npm run typecheck:fast` |
@@ -954,7 +954,7 @@ use [LOCAL-FLEET.md](LOCAL-FLEET.md), `phm models` and `phm local-runtime status
 | Symptom | Command |
 | --- | --- |
 | Not sure what is wrong | `phm doctor` (then `phm doctor --fix` for safe fixes), `phm preflight` |
-| `phm` not found after install | `phm doctor` checks `~/.local/bin` on `PATH`; from source run `./install.sh` |
+| `phm` not found after install | `phm doctor` checks `~/.local/bin` on `PATH`; from source run `./install.sh` (Windows: `.\install.ps1`) |
 | Agent does not see Phantom tools | `phm mcp doctor`, `phm mcp list`, then `phm wire <client>` |
 | No local provider reachable | `phm models`, `phm models start`, `phm local-runtime status\|logs` |
 | `phm run --engine claude --sandbox-engine` refuses with exit 2 | Run as a non-root user (Claude Code refuses unattended mode as root), or hand the task to `phm cloud launch "<task>"`. Inside a Claude Code cloud container the session's sign-in is not passed into the sandbox: export `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`) first |

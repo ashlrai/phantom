@@ -16,6 +16,7 @@ import { Button } from '../../../components/primitives/Button.js';
 import { Dialog } from '../../../components/primitives/Dialog.js';
 import { defaultPrTitle, diffstatText, formatCount, mergeDrift, mergeHeadFact, type GitStatusView, type PinnedMerge } from './git-model.js';
 import styles from './GitDialogs.module.css';
+import { keyHint } from '../shell/command-keys.js';
 
 interface BaseProps {
   open: boolean;
@@ -105,8 +106,7 @@ export function CommitDialog({ open, status, onClose, onSubmit, error, busy }: C
           required
         />
         <p className={styles.hint}>
-          Git hooks in this repository run as usual. <kbd>⌘</kbd>
-          <kbd>Enter</kbd> commits.
+          Git hooks in this repository run as usual. <kbd>{keyHint('⌘Enter')}</kbd> commits.
         </p>
         <ErrorLine error={error} />
         <div className={styles.actions}>

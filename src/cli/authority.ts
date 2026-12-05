@@ -67,6 +67,8 @@ export interface GhResult {
 }
 
 export interface AuthorityCliDeps {
+  /** Host OS; injectable for tests. Windows has no custody helper. */
+  platform?: NodeJS.Platform;
   out(line: string): void;
   err(line: string): void;
   /** Ask a yes/no question; false when not interactive. */
@@ -1971,7 +1973,7 @@ const SETUP_STEP_COMMAND: Readonly<Record<string, string | null>> = Object.freez
 const RESIDENT_NEEDS_GRANT =
   'blocked until a grant is active (`ashlr authority grant`, Touch ID); then `ashlr authority resident start` in your own terminal installs the resident daemon under it';
 
-type SetupRow = { step: string; status: StepStatus; detail: string; command?: string | null; link?: string | null };
+type SetupRow = { step: string; status: StepStatus; detail: string; command?: string | null; link?: string | null; needs?: readonly SetupNeed[] };
 
 function setupStepId(step: string): string {
   return step.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
@@ -1989,7 +1991,7 @@ export function authoritySetupReport(report: readonly SetupRow[], dryRun: boolea
       step: r.step,
       status: r.status,
       detail: r.detail,
-      needs: SETUP_STEP_NEEDS[id] ?? [],
+      needs: r.needs ?? SETUP_STEP_NEEDS[id] ?? [],
       command: open ? (r.command !== undefined ? r.command : SETUP_STEP_COMMAND[id] ?? null) : null,
       link: open ? r.link ?? null : null,
     };
@@ -2123,7 +2125,7 @@ interface SetupRunOptions {
 async function runSetup(parsed: Parsed, deps: AuthorityCliDeps, opts: SetupRunOptions): Promise<SetupRow[]> {
   const { dryRun, yes } = opts;
   const report: SetupRow[] = [];
-  const note = (step: string, status: StepStatus, detail: string, extra: { command?: string | null; link?: string | null } = {}): void => {
+  const note = (step: string, status: StepStatus, detail: string, extra: { command?: string | null; link?: string | null; needs?: readonly SetupNeed[] } = {}): void => {
     report.push({ step, status, detail, ...extra });
     if (!opts.print) return;
     // 'skipped' gets its own glyph: a ✓ on a step a dry run did not perform read as done.
@@ -2157,6 +2159,16 @@ async function runSetup(parsed: Parsed, deps: AuthorityCliDeps, opts: SetupRunOp
   let current = 'custody helper';
 
   try {
+    // 0. Windows has no custody helper to install, so no later step can apply.
+    // Say what works here instead of a sudo command that cannot exist.
+    if ((deps.platform ?? process.platform) === 'win32') {
+      // Same words as UNATTENDED_NEEDS_MACOS in fleet-control-model.ts, inlined so the
+      // fleet model stays out of the Tier-1 authority import closure (SPEC-310B §2).
+      note('custody helper', 'blocked', `unattended autonomy needs macOS for now — the custody helper that signs grants (Touch ID, root) is Mac-only. On this computer, Propose mode and Work with me (interactive chat) still work.`, { command: null, needs: [] });
+      // done() would add the resident step pointing at `authority grant`, which cannot run here either.
+      note('resident runtime', 'blocked', 'needs macOS: the resident fleet runs only under a grant the custody helper signs', { command: null, needs: [] });
+      return done();
+    }
     // 1. Custody helper (installing it needs sudo — Mason runs that himself).
     let custody: Awaited<ReturnType<typeof deps.custody.custodyStatus>> | null = null;
     try {
@@ -2165,7 +2177,7 @@ async function runSetup(parsed: Parsed, deps: AuthorityCliDeps, opts: SetupRunOp
       note('custody helper', 'failed', `status unavailable (${failure(error)})`);
     }
     if (!custody || !custody.installed) {
-      note('custody helper', 'waiting-on-you', 'run `sudo scripts/install-custody.sh` from the ashlr-hub checkout, then run setup again');
+      note('custody helper', 'waiting-on-you', 'run `sudo scripts/install-custody.sh` from the Phantom checkout, then run setup again');
       if (stopHere()) return done();
     } else {
       note('custody helper', 'already', `installed${custody.version ? ` (${custody.version})` : ''}`);

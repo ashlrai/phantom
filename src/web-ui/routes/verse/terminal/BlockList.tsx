@@ -35,6 +35,7 @@ import { AskGlyph, BrowserGlyph, FilterGlyph, LinkGlyph, RerunGlyph, StarGlyph }
 import { FixChips, type AskTarget } from './FixChips.js';
 import styles from './TerminalPanel.module.css';
 import extra from './TerminalExtras.module.css';
+import { detectKeyPlatform } from '../shell/command-keys.js';
 
 export type BlockAction =
   | 'copy-output' | 'copy-command' | 'send' | 'explain' | 'paste' | 'jump'
@@ -176,7 +177,7 @@ const BlockCard = memo(function BlockCard({ block, open, onToggle, loadOutput, o
       data-selected={selected || undefined} data-testid={`block-${block.id}`} aria-selected={extras ? selected : undefined}>
       <div className={`${styles.blockTop}${block.running && terminal ? ` ${extra.runningTop}` : ''}`}>
         <button type="button" className={styles.blockHead} aria-expanded={open} onClick={onHead}
-          title={extras ? `${block.command || 'Command'} — ⇧-click or ⌘-click to select several` : block.command || 'Command'}>
+          title={extras ? `${block.command || 'Command'} — ⇧-click or ${detectKeyPlatform() === 'mac' ? '⌘' : 'Ctrl'}-click to select several` : block.command || 'Command'}>
           <span className={styles.chevron} aria-hidden="true"><IconChevronRight size={12} /></span>
           <span className={styles.prompt} aria-hidden="true">$</span>
           <span className={styles.command} data-empty={block.command ? undefined : true}>{block.command || 'command'}</span>
@@ -377,7 +378,7 @@ export function BlockList({ blocks, loadOutput, onAction, actions, emptyTitle, e
                 <IconX size={10} />
               </button>
             </>
-          ) : <span>⇧/⌘-click blocks to select several</span>}
+          ) : <span>{detectKeyPlatform() === 'mac' ? '⇧/⌘-click' : 'Shift/Ctrl-click'} blocks to select several</span>}
           <span className={extra.barSpacer} />
           {bookmarkCount > 0 ? (
             <button type="button" className={styles.toggle} aria-pressed={bookmarkedOnly} title="Show only bookmarked blocks"

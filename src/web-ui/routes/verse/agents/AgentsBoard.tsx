@@ -62,6 +62,7 @@ import {
 import { AgentDetails } from './AgentDetails.js';
 import { NewAgentDialog } from './NewAgentDialog.js';
 import styles from './Agents.module.css';
+import { keyHint, detectKeyPlatform } from '../shell/command-keys.js';
 
 type Notice = { tone: 'neutral' | 'danger'; text: string } | null;
 
@@ -298,8 +299,8 @@ export function AgentsBoard() {
           <Button size="sm" variant="ghost" onClick={() => runBulk('read', markReadTargets(cards), 'Mark all read')} busy={busy === 'bulk:read'} title="Needs you is never cleared by this">
             Mark all read
           </Button>
-          <Button size="sm" variant="subtle" onClick={() => openNewAgent(true)} title="⇧⌘N">Same task on N seats</Button>
-          <Button size="sm" variant="primary" onClick={() => openNewAgent(false)} title="⌘N">New agent</Button>
+          <Button size="sm" variant="subtle" onClick={() => openNewAgent(true)} title={keyHint('⇧⌘N')}>Same task on N seats</Button>
+          <Button size="sm" variant="primary" onClick={() => openNewAgent(false)} title={keyHint('⌘N')}>New agent</Button>
         </div>
       </header>
 
@@ -337,7 +338,7 @@ export function AgentsBoard() {
         ) : allCards.length === 0 ? (
           <EmptyState
             title="No agents yet"
-            body="Start one with ⌘N: it gets its own worktree and branch, runs the repo’s setup, and shows up here while it works."
+            body={`Start one with ${keyHint('⌘N')}: it gets its own worktree and branch, runs the repo’s setup, and shows up here while it works.`}
             action={<Button variant="primary" size="sm" onClick={() => openNewAgent(false)}>New agent</Button>}
           />
         ) : cards.length === 0 ? (
@@ -387,7 +388,7 @@ export function AgentsBoard() {
         ) : null}
       </div>
       <p className={styles.keyHint}>
-        ←→↑↓ move · Enter open · Space details · x select · e mark read · r resolve · s stop · ⌘N new agent · ⇧⌘N same task on N seats
+        ←→↑↓ move · Enter open · Space details · x select · e mark read · r resolve · s stop · {keyHint('⌘N')} new agent · {keyHint('⇧⌘N')} same task on N seats
       </p>
 
       <NewAgentDialog
@@ -487,7 +488,7 @@ export function CardView({ card, now, active, selected, onFocus, onOpen, onDetai
       aria-label={`${card.title}. ${card.reasonText}.${card.unread ? ' Unread.' : ''}`}
       onFocus={onFocus}
       onClick={(e) => {
-        if (e.shiftKey || e.metaKey) onToggleSelect();
+        if (e.shiftKey || e.metaKey || (e.ctrlKey && detectKeyPlatform() !== 'mac')) onToggleSelect();
         else onDetails();
       }}
       onDoubleClick={onOpen}

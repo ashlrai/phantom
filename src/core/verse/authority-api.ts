@@ -662,7 +662,7 @@ export interface DevinDraftChoice {
 
 export const DEVIN_CUSTODY_REINSTALL_NOTE =
   'Devin is not in this grant: the installed custody helper cannot sign a grant that names Devin yet. '
-  + 'Reinstall it with `sudo scripts/install-custody.sh` (from the ashlr-hub checkout), then draft again.';
+  + 'Reinstall it with `sudo scripts/install-custody.sh` (from the Phantom checkout), then draft again.';
 
 export interface DevinDraftChoiceDeps {
   config?: () => { enabled?: boolean; fleet?: boolean } | undefined;

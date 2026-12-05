@@ -58,6 +58,7 @@ import {
 import { ChevronDownGlyph, ScreenReaderGlyph, TerminalGlyph } from './terminal-icons.js';
 import chrome from '../pane-chrome.module.css';
 import styles from './TerminalPane.module.css';
+import { keyHint } from '../../shell/command-keys.js';
 
 // ---------------------------------------------------------------------------
 // Seams
@@ -462,7 +463,7 @@ export function TerminalPane({ sessionId, roots, request, onSendToChat, visible,
     if (text.includes('\n') && !rec.view.bracketedPaste()) {
       // Without bracketed paste a shell would RUN each line as it arrives.
       deps.writeClipboard(text).then(
-        () => setNotice({ tone: 'info', text: 'That command has several lines, so it was copied instead: paste it with ⌘V.' }),
+        () => setNotice({ tone: 'info', text: `That command has several lines, so it was copied instead: paste it with ${keyHint('⌘V')}.` }),
         () => setNotice({ tone: 'error', text: 'That command has several lines and could not be pasted safely.' }),
       );
     } else {

@@ -222,7 +222,47 @@ fn process_is_zombie(pid: i32) -> bool {
         .starts_with('Z')
 }
 
-#[cfg(not(unix))]
+/// A console helper (tasklist, taskkill, PowerShell) run without flashing a
+/// console window over the app.
+#[cfg(windows)]
+fn hidden_command(program: &str) -> std::process::Command {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let mut command = std::process::Command::new(program);
+    command.creation_flags(CREATE_NO_WINDOW);
+    command
+}
+
+/// Windows: `tasklist` filtered to the pid. Windows has no zombies, and an
+/// unreadable answer is reported as *alive* so nothing is killed on a guess.
+#[cfg(windows)]
+pub fn process_is_alive(pid: i32) -> bool {
+    if pid <= 1 {
+        return false;
+    }
+    let Ok(out) = hidden_command("tasklist")
+        .args(["/FI", &format!("PID eq {pid}"), "/NH", "/FO", "CSV"])
+        .output()
+    else {
+        return true;
+    };
+    if !out.status.success() {
+        return true;
+    }
+    tasklist_has_pid(&String::from_utf8_lossy(&out.stdout), pid)
+}
+
+/// PURE: does `tasklist /NH /FO CSV` output list `pid`? Rows look like
+/// `"ashlr.exe","35632","Console","7","258,872 K"`; with no match tasklist
+/// prints an INFO line instead.
+pub fn tasklist_has_pid(output: &str, pid: i32) -> bool {
+    let needle = format!("\"{pid}\"");
+    output
+        .lines()
+        .any(|line| line.split(',').nth(1).map(str::trim) == Some(needle.as_str()))
+}
+
+#[cfg(not(any(unix, windows)))]
 pub fn process_is_alive(_pid: i32) -> bool {
     false
 }
@@ -248,7 +288,41 @@ fn process_argv(pid: i32) -> Option<String> {
     }
 }
 
-#[cfg(not(unix))]
+/// Windows: the process's command line from CIM, with a quoted program path
+/// unquoted so it compares like a unix argv line (`C:\…\ashlr.exe verse …`).
+#[cfg(windows)]
+fn process_argv(pid: i32) -> Option<String> {
+    if pid <= 0 {
+        return None;
+    }
+    let script = format!("(Get-CimInstance Win32_Process -Filter 'ProcessId={pid}').CommandLine");
+    let out = hidden_command("powershell.exe")
+        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    normalize_windows_command_line(&String::from_utf8_lossy(&out.stdout))
+}
+
+/// PURE: `"C:\Program Files\Phantom\ashlr.exe" verse --port 7777` →
+/// `C:\Program Files\Phantom\ashlr.exe verse --port 7777`. An unquoted line is
+/// returned trimmed; an empty one is `None`.
+pub fn normalize_windows_command_line(line: &str) -> Option<String> {
+    let line = line.trim();
+    if line.is_empty() {
+        return None;
+    }
+    let Some(rest) = line.strip_prefix('"') else {
+        return Some(line.to_string());
+    };
+    let (program, args) = rest.split_once('"')?;
+    let args = args.trim_start();
+    Some(if args.is_empty() { program.to_string() } else { format!("{program} {args}") })
+}
+
+#[cfg(not(any(unix, windows)))]
 fn process_argv(_pid: i32) -> Option<String> {
     None
 }
@@ -350,6 +424,18 @@ pub fn kill_tree(pid: i32) {
             libc::kill(pid, libc::SIGKILL);
         }
     }
+    #[cfg(windows)]
+    taskkill_tree(pid);
+}
+
+/// Windows: end `pid` and every process it started (`/T`), forcibly (`/F`).
+/// A windowless console child cannot receive a close request, so there is no
+/// graceful stage to offer; taskkill walks the tree while the parent lives.
+#[cfg(windows)]
+fn taskkill_tree(pid: i32) {
+    let _ = hidden_command("taskkill")
+        .args(["/PID", &pid.to_string(), "/T", "/F"])
+        .output();
 }
 
 #[cfg(unix)]
@@ -430,6 +516,14 @@ pub fn terminate_tree(pid: i32) {
             }
         }
     }
+    // Windows: no SIGTERM equivalent reaches a windowless console child, so the
+    // quit path ends the tree at once. KNOWN GAP: the sidecar's SIGINT/SIGTERM
+    // close handlers do not run, so the quota-refresh lease release described
+    // above is skipped, exactly as with SIGKILL. A graceful Windows stop needs a
+    // channel the sidecar listens on (e.g. close-on-stdin-EOF); until then this
+    // still beats the previous no-op, which left the whole tree running.
+    #[cfg(windows)]
+    taskkill_tree(pid);
 }
 
 // ── crash repair ─────────────────────────────────────────────────────────────
@@ -527,6 +621,26 @@ pub fn install_signal_handlers(_request_exit: impl FnOnce(i32) + Send + 'static)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn windows_command_line_is_unquoted_like_an_argv_line() {
+        let args = ["verse", "--port", "7777", "--no-open", "--json"];
+        let line = "\"C:\\Program Files\\Phantom\\ashlr.exe\" verse --port 7777 --no-open --json\r\n";
+        let argv = normalize_windows_command_line(line).unwrap();
+        assert_eq!(argv, "C:\\Program Files\\Phantom\\ashlr.exe verse --port 7777 --no-open --json");
+        assert_eq!(binary_path_from_argv(&argv, &args).as_deref(), Some("C:\\Program Files\\Phantom\\ashlr.exe"));
+        assert_eq!(normalize_windows_command_line("C:\\x\\ashlr.exe verse").as_deref(), Some("C:\\x\\ashlr.exe verse"));
+        assert_eq!(normalize_windows_command_line("\"C:\\x\\ashlr.exe\"").as_deref(), Some("C:\\x\\ashlr.exe"));
+        assert_eq!(normalize_windows_command_line("  \r\n"), None);
+    }
+
+    #[test]
+    fn tasklist_output_matches_only_the_exact_pid() {
+        let row = "\"ashlr.exe\",\"35632\",\"Console\",\"7\",\"258,872 K\"\r\n";
+        assert!(tasklist_has_pid(row, 35632));
+        assert!(!tasklist_has_pid(row, 3563));
+        assert!(!tasklist_has_pid("INFO: No tasks are running which match the specified criteria.\r\n", 35632));
+    }
 
     fn sample() -> SidecarRecord {
         SidecarRecord {

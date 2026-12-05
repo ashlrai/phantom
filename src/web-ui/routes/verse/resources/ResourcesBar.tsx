@@ -64,6 +64,7 @@ import { projectResourceDisplay, type ResourceDisplayView } from './resource-dis
 import { LazyProviderResourceGroups } from './useResourceDisplayClock.js';
 import { firstReadSession, markFirstReadAttempted, shouldAutoCheck } from './first-read.js';
 import { refreshAccountReading } from '../useSeatsRefresh.js';
+import { keyHint } from '../shell/command-keys.js';
 
 type Level = RailLevel;
 
@@ -309,7 +310,7 @@ function RowTip({ row }: { row: BarRow }) {
       {row.detail.map((line) => (
         <div key={line} className={styles.tipLine}>{line}</div>
       ))}
-      <div className={styles.tipHint}>Click for Resources · ⌘.</div>
+      <div className={styles.tipHint}>Click for Resources · {keyHint('⌘.')}</div>
     </div>
   );
 }
@@ -560,7 +561,7 @@ export function ResourcesBar({ expanded, now: fixedNow }: { expanded: boolean; n
             </div>;
           })}
           <div className={styles.tipLine}>Automatic use held · billing, account binding and signed API authority need verification.</div>
-          <div className={styles.tipHint}>Click for Resources · ⌘.</div>
+          <div className={styles.tipHint}>Click for Resources · {keyHint('⌘.')}</div>
         </div>
       }>
         <button type="button" className={styles.row} data-level="unknown"
@@ -584,7 +585,7 @@ export function ResourcesBar({ expanded, now: fixedNow }: { expanded: boolean; n
               <div className={styles.tipHead}><BrandMark brand="claude" size={14} /><strong>Cloud estimate</strong></div>
               <div className={styles.tipSummary}>{formatUsd(cloud.remainingUsd)} of {formatUsd(cloud.totalUsd)} left · estimate</div>
               <div className={styles.tipLine}>{formatMetric(cloud.running)} running · {formatMetric(cloud.sessionsToday)} today</div>
-              <div className={styles.tipHint}>Click for Resources · ⌘.</div>
+              <div className={styles.tipHint}>Click for Resources · {keyHint('⌘.')}</div>
             </div>
           }
           placement="right"
@@ -625,7 +626,7 @@ export function ResourcesBar({ expanded, now: fixedNow }: { expanded: boolean; n
               {devinUsage ? <div className={styles.tipLine}>{formatAcu(devinUsage.reported)} reported usage + adjustment · {formatAcu(devinUsage.held)} held exposure</div> : null}
               {devinAccountingKnown ? <div className={styles.tipLine}>{formatMetric(devin.budget.running)} running · {formatMetric(devin.budget.sessionsToday)} today</div> : null}
               {devinNewChatPause ? <div className={styles.tipLine}>New chats paused: {devinNewChatPause}</div> : null}
-              <div className={styles.tipHint}>Click for Resources · ⌘.</div>
+              <div className={styles.tipHint}>Click for Resources · {keyHint('⌘.')}</div>
             </div>
           }
           placement="right"
@@ -737,7 +738,7 @@ export function ResourcesBar({ expanded, now: fixedNow }: { expanded: boolean; n
       <span className={styles.visuallyHidden} role="status">{announcement}</span>
       {(observeRead.data !== undefined || observeRead.error) && !observationsAvailable ? <span role="status">Usage observations unavailable.</span> : null}
       <WorldLaneRows expanded={expanded} enabled={resources.bar} now={fixedNow} onLive={onWorldLive} />
-      <NodeProfileRows enabled={resources.bar} />
+      <NodeProfileRows enabled={resources.bar} expanded={expanded} />
       {providerView && expanded ? <Suspense fallback={null}>
         <LazyProviderResourceGroups resources={descriptors} nowMs={now} maxAgeMs={data.budget?.readingMaxAgeMs} kind="bar" ready={providerView === 2} onReady={setProviderView}
           classes={{ group: styles.providerGroup, account: styles.accountGroup, note: styles.coverageNote }}

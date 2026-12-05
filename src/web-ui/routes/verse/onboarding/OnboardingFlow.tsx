@@ -87,6 +87,7 @@ import {
 import { useOnboarding } from './useOnboarding.js';
 import { FirstResultGuide } from './FirstResultGuide.js';
 import styles from './onboarding.module.css';
+import { keyHint } from '../shell/command-keys.js';
 
 // The setup checklist is its own chunk (shared with the "Autonomy is off" state).
 const SetupChecklist = lazy(() => import('../autonomy/SetupChecklist.js'));
@@ -137,7 +138,7 @@ function WelcomeStep() {
               </span>
               <span className={styles.sectionText}>
                 <span className={styles.sectionName}>
-                  {entry.label} <kbd className={styles.kbd}>⌘{index + 1}</kbd>
+                  {entry.label} <kbd className={styles.kbd}>{keyHint(`⌘${index + 1}`)}</kbd>
                 </span>
                 <span className={styles.sectionBlurb}>{SECTION_BLURBS[entry.id]}</span>
               </span>
@@ -146,7 +147,7 @@ function WelcomeStep() {
         })}
       </ul>
       <p className={styles.sectionBlurb}>
-        <kbd className={styles.kbd}>⌘K</kbd> runs anything by name · <kbd className={styles.kbd}>⌘J</kbd> is everything
+        <kbd className={styles.kbd}>{keyHint('⌘K')}</kbd> runs anything by name · <kbd className={styles.kbd}>{keyHint('⌘J')}</kbd> is everything
         waiting on you · Settings, Apps &amp; Accounts and Usage are under the gear.
       </p>
     </StepBody>
@@ -301,7 +302,7 @@ function AutonomyStep() {
       </div>
       <p className={styles.findingDetail}>{detail}</p>
       <p className={styles.lead}>
-        The switch on Command <kbd className={styles.kbd}>⌘1</kbd> — Off, Propose, Autonomous — decides what the fleet
+        The switch on Command <kbd className={styles.kbd}>{keyHint('⌘1')}</kbd> — Off, Propose, Autonomous — decides what the fleet
         may do on its own. Raising it past your grant asks for Touch ID; lowering it never does.
       </p>
       {needsSetup ? (
@@ -327,7 +328,7 @@ function AutonomyStep() {
         </Button>
       )}
       <p className={styles.aside}>
-        <kbd className={styles.kbd}>⌘K</kbd> “Autonomy: …” and “Approve grant…” work from any surface.
+        <kbd className={styles.kbd}>{keyHint('⌘K')}</kbd> “Autonomy: …” and “Approve grant…” work from any surface.
       </p>
     </StepBody>
   );
@@ -373,7 +374,7 @@ function StopsStep() {
   return (
     <StepBody>
       <p className={styles.lead}>
-        Fleet <kbd className={styles.kbd}>⌘2</kbd> has three stop controls. They are not interchangeable, and the
+        Fleet <kbd className={styles.kbd}>{keyHint('⌘2')}</kbd> has three stop controls. They are not interchangeable, and the
         difference is the most important thing on this screen.
       </p>
       <ul className={styles.findings}>
@@ -402,7 +403,7 @@ function FinishStep() {
     <StepBody>
       <FirstResultGuide />
       <p className={styles.lead}>
-        Settings <kbd className={styles.kbd}>⌘,</kbd> carries theme, accent hue, density, display font, corner radius
+        Settings <kbd className={styles.kbd}>{keyHint('⌘,')}</kbd> carries theme, accent hue, density, display font, corner radius
         and reduced motion. Every change applies as you make it — there is no save button.
       </p>
       <Button

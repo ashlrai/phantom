@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { WhatsNewCard } from './WhatsNewCard.js';
 import { APP_VERSION } from '../sections/app-version.js';
+import { keyHint } from '../shell/command-keys.js';
 
 const mocks = vi.hoisted(() => ({ data: undefined as unknown, section: vi.fn(), open: vi.fn(), seen: vi.fn() }));
 vi.mock('../../../data/hooks.js', () => ({ useQuery: () => ({ data: mocks.data }) }));
@@ -18,7 +19,7 @@ it.each(['missing', 'unknown'])('opens Settings without fleet panes when presenc
   render(<WhatsNewCard />);
   expect(screen.queryByText(/Fleet workspace:|Leaders' inbox:/)).toBeNull();
   expect(screen.getByText('Update now in Settings ▸ Desktop')).toBeTruthy();
-  expect(screen.getByText('Open dock panes with /pane; ⌘/ lists keyboard shortcuts.')).toBeTruthy();
+  expect(screen.getByText(`Open dock panes with /pane; ${keyHint('⌘/')} lists keyboard shortcuts.`)).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: presence === 'missing' ? 'Open Settings ▸ Fleet sources' : 'Open Settings' }));
   if (presence === 'missing') expect(mocks.section).toHaveBeenCalledWith('settings', 'fleet-sources');
   else expect(mocks.section).toHaveBeenCalledWith('settings');

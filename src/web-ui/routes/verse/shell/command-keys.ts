@@ -510,6 +510,24 @@ const KEY_NAMES: Readonly<Record<string, string>> = {
 };
 
 /**
+ * A key hint written in Mac notation ("⌘N", "⇧⌘Y", "⌘↵", "⌘ Return", "⌘.")
+ * shown in the platform's own form: unchanged on a Mac, "Ctrl+Shift+Y" /
+ * "Ctrl+Enter" elsewhere. For prose hints that are not catalog commands;
+ * catalog commands print through `formatChord`. Leading modifier glyphs are
+ * read in any order; ↵ and Return both mean Enter.
+ */
+export function keyHint(macText: string, platform: KeyPlatform = detectKeyPlatform()): string {
+  if (platform === 'mac') return macText;
+  const match = /^([⌃⌥⇧⌘]+)\s*(.+)$/u.exec(macText.trim());
+  if (!match) return macText;
+  const mods = match[1]!;
+  const rest = match[2]!;
+  const key = rest === '↵' || /^return$/i.test(rest) ? 'Enter' : rest.length === 1 ? rest.toUpperCase() : rest;
+  const parts = [mods.includes('⌘') || mods.includes('⌃') ? 'Ctrl' : '', mods.includes('⌥') ? 'Alt' : '', mods.includes('⇧') ? 'Shift' : '', key];
+  return parts.filter(Boolean).join('+');
+}
+
+/**
  * How a chord is printed. macOS uses Apple's modifier order (⌃ ⌥ ⇧ ⌘) with
  * no separators ("⇧⌘B", "⌃`", "⌥↑"); elsewhere "Ctrl+Shift+B".
  */

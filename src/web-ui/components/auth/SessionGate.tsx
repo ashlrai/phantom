@@ -135,6 +135,7 @@ function BrowserSessionGate({ onAuthenticated, heading = `Connect to ${PRODUCT_N
   return (
     <div className={styles.wrap}>
       <div className={styles.card}>
+        {/* The product's own mark (the rail's ghost), not an emoji the OS colours. */}
         <div className={styles.badge} aria-hidden="true">
           <PhantomMark size={44} />
         </div>

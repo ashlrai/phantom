@@ -387,8 +387,11 @@ async function checkGit(): Promise<DoctorCheck> {
 /** ~/.local/bin on PATH */
 function checkLocalBin(phm: string | null): DoctorCheck {
   const localBin = join(homedir(), '.local/bin');
-  const pathDirs = (process.env['PATH'] ?? '').split(delimiter);
-  if (pathDirs.includes(localBin)) {
+  const windows = process.platform === 'win32';
+  // Windows paths compare case-insensitively and PATH entries may keep a trailing separator.
+  const normalize = (dir: string) => (windows ? dir.replace(/[\\/]+$/, '').toLowerCase() : dir);
+  const pathDirs = (process.env['PATH'] ?? '').split(delimiter).map(normalize);
+  if (pathDirs.includes(normalize(localBin))) {
     return check('local-bin', '~/.local/bin on PATH', 'pass', `${localBin} is on PATH`);
   }
   // A global npm install already puts phm on PATH; the ~/.local/bin link is then only a spare.
@@ -400,7 +403,9 @@ function checkLocalBin(phm: string | null): DoctorCheck {
     '~/.local/bin on PATH',
     'warn',
     `${localBin} is NOT on PATH`,
-    `Add to your shell profile: export PATH="$HOME/.local/bin:$PATH"`,
+    windows
+      ? `In PowerShell: [Environment]::SetEnvironmentVariable('Path', "${localBin};" + [Environment]::GetEnvironmentVariable('Path', 'User'), 'User'), then open a new terminal`
+      : `Add to your shell profile: export PATH="$HOME/.local/bin:$PATH"`,
   );
 }
 

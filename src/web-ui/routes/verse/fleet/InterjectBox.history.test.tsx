@@ -4,6 +4,7 @@ import { clearMutationToken, setMutationToken } from '../../../data/auth-store.j
 import { evictAll } from '../../../data/cache.js';
 import { InterjectBox } from './InterjectBox.js';
 import { HISTORY_KEY } from './interject-history.js';
+import { keyHint } from '../shell/command-keys.js';
 
 beforeEach(() => { localStorage.clear(); sessionStorage.clear(); evictAll(); setMutationToken('a'.repeat(64)); });
 afterEach(() => { clearMutationToken(); vi.unstubAllGlobals(); });
@@ -28,7 +29,7 @@ it('recalls confirmed sends and restores the live draft', async () => {
   expect(box).toHaveValue('Last message');
   fireEvent.keyDown(box, { key: 'ArrowDown' });
   expect(box).toHaveValue('Live draft');
-  expect(screen.getByText('⌘↵ or Ctrl↵ send · ↑ history · Esc clear')).toBeInTheDocument();
+  expect(screen.getByText(`${keyHint('⌘↵')} send · ↑ history · Esc clear`)).toBeInTheDocument();
 });
 
 it('leaves up on the second line and down on the first line to normal editing', () => {
