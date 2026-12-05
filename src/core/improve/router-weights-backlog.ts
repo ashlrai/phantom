@@ -28,6 +28,18 @@
  * fix the upstream evidence (work-class joins, outcome capture, lane
  * placement) that makes the proposal wrong.
  *
+ * Each item's prompt quotes the same recorded evidence the report
+ * renders: every per-(work_class, lane) outcome-quality signal the fold
+ * tallies (cost units, wall/queue/CI/publish waits, lane overrides,
+ * market decisions and rejections, handoffs, provider walls, pool
+ * throttles, merge-queue friction, node and recovery provenance, repo
+ * mix) plus the set-level unknown-cohort resolution — how the
+ * merged:null remainder splits into the fleet's recorded explanations
+ * and the genuinely unresolved share. Side-ledger tallies are quoted
+ * only when that ledger read, matching the report's own null-gating;
+ * degraded ledgers are named in the coverage clause so an absent tally
+ * reads as "unread", never as "none recorded".
+ *
  * Honesty rules, same as every other backlog source:
  *  - Read-only. readRouterOutcomes applies its own bounded no-follow
  *    tails to jobs.jsonl and every joined ledger; nothing is written
@@ -61,7 +73,7 @@ import { join } from 'node:path';
 import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readRouterOutcomes, type RouterOutcomeEvidenceRow, type RouterOutcomeRead } from '../router/outcomes.js';
-import { proposeRouterWeights, type RouterWeightEvidence, type RouterWeightProposal } from '../router/weight-proposals.js';
+import { proposeRouterWeights, type RouterWeightEvidence, type RouterWeightProposal, type RouterWeightProposalSet } from '../router/weight-proposals.js';
 
 /** Items one call may emit; proposal cells are bounded by work_class x lane diversity. */
 export const ROUTER_WEIGHTS_MAX_ITEMS = 8;
@@ -108,11 +120,24 @@ function round(value: number): string {
   return Number.isInteger(value) ? String(value) : String(Math.round(value * 1000) / 1000);
 }
 
+/** One `{<field>: string, jobs: number}` tally row the fold caps upstream; the label extractor names its recorded key. */
+type TallyRow = { jobs: number };
+
+/** `reason:jobs,…` over a recorded tally; '' when the fold recorded none — never a guessed zero. */
+function tallyText<R extends TallyRow>(rows: readonly R[] | null | undefined, label: (row: R) => string): string {
+  if (rows === null || rows === undefined || rows.length === 0) return '';
+  return rows.map((r) => `${label(r)}:${r.jobs}`).join(',');
+}
+
 /**
  * The group's recorded outcome-quality signals in the report's own
- * name=value(known) style, capped to the signals a session weighs
- * first. Every figure carries its coverage count; a signal with no
- * recorded evidence is omitted — never rendered as zero.
+ * name=value(known) style and order — every signal `phm fleet
+ * router-weights` prints for the same cohort, plus the group's
+ * usage_missing coverage count (a jobs-ledger field the report tallies
+ * only at set level), so the session weighs the same evidence the
+ * report shows. A signal with no recorded coverage is omitted — never
+ * rendered as zero; the alternative cost units (acus, pool_pct_used)
+ * print beside cost_usd exactly as the report keeps them un-summed.
  */
 function evidenceText(e: RouterWeightEvidence): string {
   const parts: string[] = [];
@@ -121,10 +146,36 @@ function evidenceText(e: RouterWeightEvidence): string {
     const c = e.cross_review;
     parts.push(`cross_review=approve:${c.approve},reject:${c.reject},failed:${c.failed},skipped:${c.skipped}(${e.cross_review_known})`);
   }
+  if (e.review_load !== null) {
+    const r = e.review_load;
+    parts.push(`review_load=${e.review_load_known}` +
+      `(triggered:${r.triggered},refused:${r.refused}` +
+      (r.findings_mean !== null ? `,findings:${r.findings_mean}` : '') + ')');
+  }
   if (e.cost_usd_mean !== null) parts.push(`cost_usd=${round(e.cost_usd_mean)}(${e.cost_known})`);
+  if (e.acus_mean !== null) parts.push(`acus=${round(e.acus_mean)}(${e.acus_known})`);
+  if (e.pool_pct_used_mean !== null) parts.push(`pool_pct_used=${round(e.pool_pct_used_mean)}(${e.pool_pct_used_known})`);
+  if (e.launch_cost_known > 0) {
+    parts.push(`launch_cost=${e.launch_cost_known}` +
+      `(measured:${e.launch_cost_measured}` +
+      (e.launch_peak_processes_mean !== null ? `,peak_processes:${e.launch_peak_processes_mean}` : '') +
+      (e.launch_cpu_pct_mean !== null ? `,cpu_pct_mean:${e.launch_cpu_pct_mean}` : '') +
+      (e.launch_cpu_pct_peak_mean !== null ? `,cpu_pct_peak:${e.launch_cpu_pct_peak_mean}` : '') +
+      ')');
+  }
   if (e.wall_s_mean !== null) parts.push(`wall_s=${round(e.wall_s_mean)}(${e.wall_known})`);
   if (e.ttm_s_mean !== null) parts.push(`ttm_s=${round(e.ttm_s_mean)}(${e.ttm_known})`);
   if (e.queue_wait_s_mean !== null) parts.push(`queue_wait_s=${round(e.queue_wait_s_mean)}(${e.queue_wait_known})`);
+  if (e.ci_wall_s_mean !== null) parts.push(`ci_wall_s=${round(e.ci_wall_s_mean)}(${e.ci_wall_known})`);
+  if (e.publish_wait_s_mean !== null) parts.push(`publish_wait_s=${round(e.publish_wait_s_mean)}(${e.publish_wait_known})`);
+  if (e.lane_blocked_known > 0 && e.lane_blocked_reasons !== null) {
+    parts.push(`lane_blocked=${e.lane_blocked_known}(${e.lane_blocked_reasons.map((r) => `${r.reason}:${r.jobs}`).join(',')})`);
+  }
+  if (e.tokens_total_mean !== null) parts.push(`tokens_total=${round(e.tokens_total_mean)}(${e.tokens_known})`);
+  if (e.diff_files_mean !== null) parts.push(`diff_files=${round(e.diff_files_mean)}(${e.diff_files_known})`);
+  if (e.diff_lines_mean !== null) parts.push(`diff_lines=${round(e.diff_lines_mean)}(${e.diff_lines_known})`);
+  if (e.passk_mean !== null) parts.push(`passk=${round(e.passk_mean)}(${e.passk_known})`);
+  if (e.usage_missing_known > 0) parts.push(`usage_missing=${e.usage_missing_known}`);
   if (e.lane_overrides_known > 0 && e.lane_override_reasons !== null) {
     parts.push(`lane_overrides=${e.lane_overrides_known}(${e.lane_override_reasons.map((r) => `${r.reason}:${r.jobs}`).join(',')})`);
   }
@@ -139,6 +190,11 @@ function evidenceText(e: RouterWeightEvidence): string {
       (e.market_lanes !== null && e.market_lanes.length > 0
         ? `,lanes:${e.market_lanes.map((l) => `${l.lane}:${l.jobs}`).join(',')}` : '') + ')');
   }
+  if (e.handoff_known > 0) {
+    parts.push(`handoff=${e.handoff_known}` +
+      (e.handoff_triggers !== null && e.handoff_triggers.length > 0
+        ? `(${e.handoff_triggers.map((r) => `${r.trigger}:${r.jobs}`).join(',')})` : ''));
+  }
   if (e.provider_wall_known > 0) {
     parts.push(`provider_wall=${e.provider_wall_known}` +
       (e.provider_wall_triggers !== null && e.provider_wall_triggers.length > 0
@@ -149,10 +205,102 @@ function evidenceText(e: RouterWeightEvidence): string {
       (e.pool_kinds !== null && e.pool_kinds.length > 0
         ? `(${e.pool_kinds.map((r) => `${r.kind}:${r.jobs}`).join(',')})` : ''));
   }
-  if (e.repos !== null && e.repos_known > 0) {
-    parts.push(`repos=${e.repos.map((r) => `${r.repo}:${r.jobs}`).join(',')}`);
+  if (e.node_outcomes_known > 0) {
+    parts.push(`node=${e.node_outcomes_known}` +
+      (e.node_verdicts !== null && e.node_verdicts.length > 0
+        ? `(${e.node_verdicts.map((r) => `${r.verdict}:${r.jobs}`).join(',')})` : ''));
+  }
+  if (e.recovery_children_known > 0) {
+    parts.push(`recovery_children=${e.recovery_children_known}` +
+      (e.recovery_reasons !== null && e.recovery_reasons.length > 0
+        ? `(${e.recovery_reasons.map((r) => `${r.reason}:${r.jobs}`).join(',')})` : ''));
+  }
+  if (e.spawned_recovery_known > 0) parts.push(`spawned_recovery=${e.spawned_recovery_known}`);
+  if (e.merge_queue_known > 0) {
+    parts.push(`merge_queue=${e.merge_queue_known}` +
+      (e.merge_queue_blocked_reasons !== null && e.merge_queue_blocked_reasons.length > 0
+        ? `(blocked:${e.merge_queue_blocked_known}[${e.merge_queue_blocked_reasons.map((r) => `${r.reason}:${r.jobs}`).join(',')}],` +
+          `check_failures:${e.merge_queue_check_failures_known},conflicts:${e.merge_queue_conflicts_known},` +
+          `retries:${e.merge_queue_retries_known},recuts:${e.merge_queue_recuts_known})`
+        : `(check_failures:${e.merge_queue_check_failures_known},conflicts:${e.merge_queue_conflicts_known},` +
+          `retries:${e.merge_queue_retries_known},recuts:${e.merge_queue_recuts_known})`));
+  }
+  if (e.repos_known > 0 && e.repos !== null) {
+    parts.push(`repos=${e.repos_known}(${e.repos.map((r) => `${r.repo}:${r.jobs}`).join(',')})`);
   }
   return parts.join(', ');
+}
+
+/**
+ * The fold's unknown-cohort resolution in the report's own
+ * `unknown resolution:` shape — the merged:null outcomes the weight
+ * math never counts, split into the fleet's recorded explanations
+ * (empty finishes, nonzero exits, skip-gate declines, keep-queued
+ * deferrals, terminal no-ops, rate-limit handoffs, provider-wall
+ * holds, node-runner verdicts) and the genuinely unresolved remainder,
+ * with the recorded reason tallies the report prints. Every figure is
+ * the fold's own count over the retained window — 0 is a real
+ * measurement here, and the tally lists arrive already top-capped
+ * upstream, so the line stays bounded. This is the context that says
+ * whether a proposal's known_n cohort is the fleet's real merge
+ * evidence or a residue of jobs whose verdicts were never recorded.
+ */
+function resolutionText(set: RouterWeightProposalSet, read: RouterOutcomeRead): string {
+  const parts = [
+    `empty=${set.unknown_empty}`,
+    `nonzero_exit=${set.unknown_nonzero_exit}`,
+    `skipped=${set.unknown_skipped}`,
+    `deferred=${set.unknown_deferred}`,
+    `noop=${set.unknown_noop}`,
+    `handoffs=${set.unknown_handoffs}`,
+    `provider_walls=${set.unknown_provider_walls}`,
+    `node_outcomes=${set.unknown_node_outcomes}`,
+    `unresolved=${set.unknown_unresolved}`,
+  ];
+  const add = (name: string, value: string): void => {
+    if (value !== '') parts.push(`${name}=${value}`);
+  };
+  add('failure_classes', tallyText(set.unknown_failure_classes, (r) => r.failure_class));
+  add('empty_classes', tallyText(set.unknown_empty_classes, (r) => r.empty_class));
+  add('task_outcomes', tallyText(set.unknown_task_outcomes, (r) => r.task_outcome));
+  add('skip_reasons', tallyText(set.unknown_skip_reasons, (r) => r.reason));
+  add('defer_reasons', tallyText(set.unknown_defer_reasons, (r) => r.reason));
+  add('noop_reasons', tallyText(set.unknown_noop_reasons, (r) => r.reason));
+  // The remaining tallies join through side ledgers: the report nulls
+  // them unless that ledger read, and a 0 here would claim "none
+  // recorded" when the fold only knows "unread" — gate the same way.
+  if (read.empty_tag_state === 'read') {
+    add('empty_tags', tallyText(set.unknown_empty_tags, (r) => r.tag));
+  }
+  if (read.market_state === 'read') {
+    add('market_reasons', tallyText(set.unknown_market_reasons, (r) => r.reason));
+    if (set.unknown_market_rejected > 0) {
+      const reasons = tallyText(set.unknown_market_rejected_reasons, (r) => r.reason);
+      parts.push(`market_rejected=${set.unknown_market_rejected}` + (reasons === '' ? '' : `(${reasons})`));
+    }
+  }
+  add('handoff_triggers', tallyText(set.unknown_handoff_triggers, (r) => r.trigger));
+  add('provider_wall_triggers', tallyText(set.unknown_provider_wall_triggers, (r) => r.trigger));
+  if (set.unknown_pool_throttles > 0) {
+    const kinds = tallyText(set.unknown_pool_kinds, (r) => r.kind);
+    parts.push(`pool_throttles=${set.unknown_pool_throttles}` + (kinds === '' ? '' : `(${kinds})`));
+  }
+  add('node_verdicts', tallyText(set.unknown_node_verdicts, (r) => r.verdict));
+  if (read.merge_events_state === 'read' && set.unknown_merge_queue > 0) {
+    const queue = `check_failures:${set.unknown_merge_queue_check_failures},conflicts:${set.unknown_merge_queue_conflicts},` +
+      `retries:${set.unknown_merge_queue_retries},recuts:${set.unknown_merge_queue_recuts}`;
+    const blocked = set.unknown_merge_queue_blocked > 0
+      ? `blocked:${set.unknown_merge_queue_blocked}` +
+        (set.unknown_merge_queue_blocked_reasons.length > 0
+          ? `[${set.unknown_merge_queue_blocked_reasons.map((r) => `${r.reason}:${r.jobs}`).join(',')}]` : '') + ','
+      : '';
+    parts.push(`merge_queue=${set.unknown_merge_queue}(${blocked}${queue})`);
+  }
+  if (read.cross_review_state === 'read' && set.unknown_cross_reviews > 0) {
+    const verdicts = tallyText(set.unknown_cross_review_verdicts, (r) => r.verdict);
+    parts.push(`cross_reviews=${set.unknown_cross_reviews}` + (verdicts === '' ? '' : `(${verdicts})`));
+  }
+  return `unknown resolution: ${parts.join(' ')}`;
 }
 
 const NO_CHANGE = 'If the window has rolled forward, the deviation traces to work-class misclassification or lane placement already fixed, or the cause is owner-side — report no-change and name the evidence.';
@@ -172,16 +320,28 @@ function coverageText(read: RouterOutcomeRead): string {
   } else if (read.market_truncated) {
     parts.push('the work-market read is a bounded newest-bytes tail, so work_class joins cover only the newest decisions');
   }
+  // The resolution line withholds a side-ledger tally when that ledger
+  // did not read; name each degraded ledger so the omission reads as
+  // "unread", never as "none recorded" — the report's own coverage rule.
+  if (read.empty_tag_state !== 'read') {
+    parts.push(`the empty-tags ledger is ${read.empty_tag_state}, so empty-tag tallies are unrecorded`);
+  }
+  if (read.merge_events_state !== 'read') {
+    parts.push(`the merge-events ledger is ${read.merge_events_state}, so merge-queue tallies are unrecorded`);
+  }
+  if (read.cross_review_state !== 'read') {
+    parts.push(`the cross-review ledger is ${read.cross_review_state}, so cross-review tallies are unrecorded`);
+  }
   return parts.length === 0 ? '' : ` Coverage: ${parts.join('; ')}.`;
 }
 
-function routerWeightsPrompt(proposal: RouterWeightProposal, read: RouterOutcomeRead): string {
+function routerWeightsPrompt(proposal: RouterWeightProposal, read: RouterOutcomeRead, set: RouterWeightProposalSet): string {
   const reverted = proposal.reverted_n > 0 ? `, ${proposal.reverted_n} recorded as reverted (known evidence, never held)` : '';
   const evidence = evidenceText(proposal.evidence);
   return [
     `Phantom's outcome fold proposes a router weight for work_class '${proposal.work_class}' on lane '${proposal.lane}': the group's held-merge rate moved the assumed ${proposal.baseline_weight} baseline to ${proposal.proposed_weight} (shift ${proposal.shift > 0 ? '+' : ''}${proposal.shift}) over ${proposal.known_n} known outcomes${reverted} — the self-improvement work this backlog exists for.`,
     '',
-    `Each proposal is the fold's own verdict that this (work_class, lane) group's recorded held-merge rate departs from neutral over the retained outcome window. Every baseline is the fold's assumed 0.5 — no weights.json or weight consumer exists in the tree today, so 'proposed' records the departure, not a stored weight that should move.${evidence === '' ? '' : ` Recorded evidence on the same cohort: ${evidence}.`}${coverageText(read)}`,
+    `Each proposal is the fold's own verdict that this (work_class, lane) group's recorded held-merge rate departs from neutral over the retained outcome window. Every baseline is the fold's assumed 0.5 — no weights.json or weight consumer exists in the tree today, so 'proposed' records the departure, not a stored weight that should move.${evidence === '' ? '' : ` Recorded evidence on the same cohort: ${evidence}.`} ${resolutionText(set, read)}${coverageText(read)}`,
     '',
     `Reproduce the fold read-only with \`phm fleet router-weights --json\` (or --runs-dir <dir>): it folds metrics/jobs.jsonl outcomes per (work_class, lane) — the lane the job actually ran on, the class from its newest work-market route_decision row or an explicit jobs-row field — joined with api-spend costs, merge-events queue history, cross-review verdicts, launch-cost, empty-tag and reward-signal evidence under the same bounded tails. Groups below the evidence floor are refused and keep their baseline; merged:null outcomes count as unknown, never as failures.`,
     '',
@@ -189,7 +349,7 @@ function routerWeightsPrompt(proposal: RouterWeightProposal, read: RouterOutcome
   ].join('\n');
 }
 
-function routerWeightsItem(proposal: RouterWeightProposal, repo: string, read: RouterOutcomeRead): CloudBacklogItem {
+function routerWeightsItem(proposal: RouterWeightProposal, repo: string, read: RouterOutcomeRead, set: RouterWeightProposalSet): CloudBacklogItem {
   const id = `fleet-router-weights-${createHash('sha256').update(`router-weights:${proposal.work_class}:${proposal.lane}`).digest('hex').slice(0, 16)}`;
   const direction = proposal.shift > 0 ? 'above' : 'below';
   const title = `Router weight evidence: ${proposal.work_class}/${proposal.lane} held-merge rate ${direction} neutral over ${proposal.known_n} outcomes`
@@ -197,7 +357,7 @@ function routerWeightsItem(proposal: RouterWeightProposal, repo: string, read: R
   return {
     id,
     title,
-    prompt: routerWeightsPrompt(proposal, read),
+    prompt: routerWeightsPrompt(proposal, read, set),
     area: 'router-weights',
     priority: 3,
     ...(CLOUD_REPO_PATTERN.test(repo) ? { repo } : {}),
@@ -240,7 +400,7 @@ export async function routerWeightBacklogItems(opts: RouterWeightsItemsOptions):
         || a.work_class.localeCompare(b.work_class)
         || a.lane.localeCompare(b.lane))
       .slice(0, limit)
-      .map((p) => routerWeightsItem(p, repo, read));
+      .map((p) => routerWeightsItem(p, repo, read, set));
   } catch {
     return [];
   }

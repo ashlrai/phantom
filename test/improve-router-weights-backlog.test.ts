@@ -86,6 +86,69 @@ describe('routerWeightBacklogItems', () => {
     expect(down!.title).toContain('below');
   });
 
+  it('quotes the report\'s recorded evidence and the unknown-cohort resolution', async () => {
+    const richMerged = (i: number): string => J({
+      job: `ev-m-codex-judgment-${i}`, lane: 'codex', model: 'synthetic-model', tier: 'work',
+      work_class: 'judgment', phase: 'MERGED', wall_s: 300 + i, ttm_s: 3600,
+      tokens_total: 40000 + i * 100, diff_files: 3, diff_lines: 90, cost_usd: 0.4,
+      acus: 1.2, ci_first_pass: i % 5 !== 0, usage_missing: 'devin-sessions-missing',
+      repo: 'ashlrai/phantom',
+    });
+    const richClosed = (i: number): string => J({
+      job: `ev-c-claude-bulk-${i}`, lane: 'claude', model: 'synthetic-model', tier: 'work',
+      work_class: 'bulk', phase: 'CLOSED', wall_s: 500 + i, tokens_total: 60000,
+      diff_files: 8, diff_lines: 200,
+    });
+    const dir = await runsDir('runs-evidence', [
+      ...Array.from({ length: 20 }, (_, i) => richMerged(i)),
+      ...Array.from({ length: 20 }, (_, i) => richClosed(i)),
+      // The unknown cohort: one job explained by each recorded signal family.
+      J({
+        job: 'ev-u-crash', lane: 'cursor', model: 'synthetic-model', tier: 'work', work_class: 'judgment',
+        phase: 'VERIFIED', exit_code: 1, failure_class: 'agent_exit_nonzero', empty: true, empty_class: 'error',
+      }),
+      J({ event: 'skipped_empty', reason: 'already_done', job: 'ev-u-skip', lane: 'cursor', model: 'synthetic-model', tier: 'work', work_class: 'judgment' }),
+      J({ event: 'dispatch_deferred', reason: 'duplicate-request', job: 'ev-u-defer', lane: 'cursor', model: 'synthetic-model', tier: 'work', work_class: 'judgment' }),
+      J({ event: 'outcome', state: 'DONE-NOOP', reason: 'already-merged', job: 'ev-u-noop', lane: 'cursor', model: 'synthetic-model', tier: 'work', work_class: 'judgment' }),
+      // Bare verified rows carry no recorded explanation: the unresolved remainder.
+      ...unknownRows(3, 'cursor', 'judgment', 'ev-u'),
+    ]);
+    const items = await routerWeightBacklogItems(opts(dir));
+    const up = items.find((i) => i.prompt.includes("'judgment'") && i.prompt.includes("'codex'"))!;
+    expect(up).toBeDefined();
+    // Every recorded per-group signal the report prints now rides the prompt.
+    for (const signal of [
+      'wall_s=', 'ttm_s=', 'tokens_total=', 'diff_files=', 'diff_lines=',
+      'cost_usd=', 'acus=', 'ci_first_pass=', 'usage_missing=20', 'repos=',
+    ]) {
+      expect(up!.prompt).toContain(signal);
+    }
+    // The set-level unknown-cohort resolution rides every item: the
+    // explained families tally their recorded reasons, the bare
+    // verified rows stay the unresolved remainder.
+    expect(up!.prompt).toContain('unknown resolution:');
+    expect(up!.prompt).toContain('nonzero_exit=1');
+    expect(up!.prompt).toContain('skipped=1');
+    expect(up!.prompt).toContain('deferred=1');
+    expect(up!.prompt).toContain('noop=1');
+    expect(up!.prompt).toContain('failure_classes=agent_exit_nonzero:1');
+    expect(up!.prompt).toContain('empty_classes=error:1');
+    expect(up!.prompt).toContain('skip_reasons=already_done:1');
+    expect(up!.prompt).toContain('defer_reasons=duplicate-request:1');
+    expect(up!.prompt).toContain('noop_reasons=already-merged:1');
+    expect(up!.prompt).toContain('unresolved=3');
+    // Every side ledger is absent in this hermetic run: their tallies
+    // are withheld and the coverage clause names each unread ledger, so
+    // an absent group never reads as "none recorded".
+    for (const absent of ['merge_queue=', 'cross_reviews=', 'empty_tags=', 'market_reasons=', 'market_rejected=']) {
+      expect(up!.prompt).not.toContain(absent);
+    }
+    expect(up!.prompt).toContain('empty-tags ledger is missing');
+    expect(up!.prompt).toContain('merge-events ledger is missing');
+    expect(up!.prompt).toContain('cross-review ledger is missing');
+    expect(up!.prompt).toContain('work-market ledger is missing');
+  });
+
   it('emits nothing below the materiality bar or for another repository', async () => {
     // 2 merged + 2 closed on one group: known=4 >= minSamples override,
     // held-merge rate exactly 0.5 → shift 0 → 'proposed' but not material.
