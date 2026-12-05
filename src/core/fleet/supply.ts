@@ -124,7 +124,9 @@ export interface SupplyCandidate {
    * a verify-first note naming the PRs so the worker checks what remains on
    * master before implementing. A candidate whose timeline check did not
    * complete carries none — unknown stays unknown, never a guessed verdict.
-   * The contributor item path never sees it: its marks live on the report.
+   * The contributor item path reads it for ranking only: supplyContributorItems
+   * demotes landed items behind verified-clean supply the same way, while
+   * the per-item marks stay on the command's report.
    */
   landedRefs?: readonly number[];
 }
@@ -262,6 +264,17 @@ export function titleHash(title: string): string {
   return createHash('sha256').update(clean(title).toLowerCase().replace(/[.!?]+$/, '')).digest('hex').slice(0, 16);
 }
 
+/** The deduped, sorted, positive-integer merged-PR numbers a candidate's
+ *  landedRefs carries — the landed-work verdict both suggestion rankings
+ *  share: an absent or empty refs list is no landed verdict, and entries
+ *  that are not positive integers never count, so unknown stays unknown
+ *  rather than a guessed demotion. */
+function landedPrs(candidate: SupplyCandidate): number[] {
+  const refs = candidate.landedRefs;
+  if (refs === undefined) return [];
+  return [...new Set(refs.filter(pr => Number.isInteger(pr) && pr > 0))].sort((a, b) => a - b);
+}
+
 export function planSupply(candidates: SupplyCandidate[], queue: string, lane: string, n: number) {
   const seen = new Set<string>();
   for (const line of queue.split(/\r?\n/)) {
@@ -305,11 +318,6 @@ export function planSupply(candidates: SupplyCandidate[], queue: string, lane: s
   // landedRefs and stays in the clean tier: unknown is never demoted on a
   // check that never finished.
   const isStarter = (candidate: SupplyCandidate) => hasGoodFirstIssueLabel(candidate.labels);
-  const landedPrs = (candidate: SupplyCandidate): number[] => {
-    const refs = candidate.landedRefs;
-    if (refs === undefined) return [];
-    return [...new Set(refs.filter(pr => Number.isInteger(pr) && pr > 0))].sort((a, b) => a - b);
-  };
   const isLanded = (candidate: SupplyCandidate) => landedPrs(candidate).length > 0;
   const tiered = (list: SupplyCandidate[]) => [...list.filter(isStarter), ...list.filter(candidate => !isStarter(candidate))];
   const ranked = [...tiered(candidates.filter(candidate => !isLanded(candidate))), ...tiered(candidates.filter(isLanded))];
@@ -908,21 +916,39 @@ function checkoutItemUrl(ref: string): string | undefined {
  * checkout's `ref` would pair local content with an upstream link that may
  * not carry it — the item keeps its honest `ref` pointer instead.
  *
- * Items carrying the maintainer's 'good first issue' mark list first — the
- * label names small, well-scoped starter work, which is exactly what a
- * first-time contributor should see at the top of the page. The other
- * starter signals ('help wanted', 'agent-ready') and the unlabeled
- * checkout-local items carry no scope order, so inventing one would be
- * editorial: they keep scan order behind the promoted tier. The partition
- * is stable and the page bound applies after ranking, so a starter item
- * that scanned past position n still makes the emitted page instead of
- * reading as absent supply.
+ * Items carrying the maintainer's 'good first issue' mark list first within
+ * their landed tier — the label names small, well-scoped starter work,
+ * which is exactly what a first-time contributor should see at the top of
+ * the page. The other starter signals ('help wanted', 'agent-ready') and
+ * the unlabeled checkout-local items carry no scope order, so inventing one
+ * would be editorial: they keep scan order behind the promoted tier. Items
+ * whose issue a merged pull request referenced (landedRefs) rank behind
+ * every verified-clean item regardless of marks — possibly-landed work
+ * never leads the page — and the starter promotion composes inside each
+ * landed tier, so a landed starter never outranks clean ordinary work; the
+ * per-item merged-PR caveat the command prints carries the evidence. The
+ * partitions are stable and the page bound applies after ranking, so a
+ * starter item that scanned past position n still makes the emitted page
+ * instead of reading as absent supply, and a landed item emits last rather
+ * than dropping when clean supply runs short.
  */
 export function supplyContributorItems(candidates: SupplyCandidate[], n: number,
   options?: { checkoutItemUrls?: boolean }): SupplyContributorItem[] {
   const seenTitles = new Set<string>();
   const seenIssues = new Set<number>();
-  const items: SupplyContributorItem[] = [];
+  // Landed-work evidence splits the emitted items into two tiers, the same
+  // demotion planSupply applies to READY lines: an item whose issue a merged
+  // pull request referenced (landedRefs, set by the command's per-issue
+  // timeline check) may be partly or fully on master, so it trails every
+  // verified-clean item — the starter mark says the work is small and
+  // well-scoped, never that it is still undone. Nothing is dropped: when
+  // clean supply runs short the landed item still emits, last. Dedupe runs
+  // on the single scan-order pass above exactly as before — the tier split
+  // happens only at emit, so a landed issue and a clean checkout-local item
+  // sharing a title still collapse the local item into whichever emitted
+  // first in scan order, never listing the same work twice.
+  const cleanItems: SupplyContributorItem[] = [];
+  const landedItems: SupplyContributorItem[] = [];
   // Checkout-local blob URLs resolve on the canonical repo's default branch;
   // the command withholds them (checkoutItemUrls:false) when the checkout's
   // remotes prove the local read came from a repository that does not track
@@ -960,7 +986,7 @@ export function supplyContributorItems(candidates: SupplyCandidate[], n: number,
       : [...new Set(candidate.labels.map(clean).filter(l => l.length > 0))].sort();
     const reactionCount = issue ? activityCount(candidate.reactionCount) : undefined;
     const excerpt = issue ? boundExcerpt(candidate.excerpt) : undefined;
-    items.push({
+    const item: SupplyContributorItem = {
       kind: issue ? 'issue' : ref.startsWith('ROADMAP.md:') ? 'roadmap' : 'todo',
       ref,
       title,
@@ -1003,11 +1029,17 @@ export function supplyContributorItems(candidates: SupplyCandidate[], n: number,
       // else emits no field rather than an unvalidated tracker number, the
       // same re-validation the activity triple gets.
       ...(reactionCount === undefined ? {} : { reactionCount }),
-    });
+    };
+    (landedPrs(candidate).length > 0 ? landedItems : cleanItems).push(item);
   }
-  const starter = items.filter(isGoodFirstIssueItem);
-  const rest = items.filter(item => !isGoodFirstIssueItem(item));
-  return [...starter, ...rest].slice(0, Math.max(0, n));
+  // Within each landed tier the maintainer's 'good first issue' mark still
+  // promotes — a landed starter leads the landed block but never outranks
+  // clean ordinary work, the same tiered composition planSupply applies.
+  const tiered = (list: SupplyContributorItem[]) => [
+    ...list.filter(isGoodFirstIssueItem),
+    ...list.filter(item => !isGoodFirstIssueItem(item)),
+  ];
+  return [...tiered(cleanItems), ...tiered(landedItems)].slice(0, Math.max(0, n));
 }
 
 const GH_TIMEOUT_MS = 15_000;

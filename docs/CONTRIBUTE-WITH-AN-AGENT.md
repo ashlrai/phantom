@@ -92,8 +92,11 @@ checkout-local ones), so nothing repo-relative dead-ends on a machine with
 no clone. Issue items also carry `excerpt` — the issue body's opening,
 flattened to one bounded line — so you or your agent can judge the work
 before opening the issue page, which still has the full text. Items an issue carries the
-`good first issue` label on list first — the maintainer's mark for small,
-well-scoped starter work — with every other item behind them in scan order.
+`good first issue` label on list first within their landed tier — the
+maintainer's mark for small, well-scoped starter work — with every other
+item of the same tier behind them in scan order; an item a merged pull
+request already referenced (the `mergedRefs` mark below) ranks behind all
+verified-clean items, so possibly-landed work never leads the list.
 Each issue item also carries its tracker activity — when it was opened,
 when it was last touched and how many comments it has — so a fresh,
 discussed issue reads differently from one untouched since it was filed;
