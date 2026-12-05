@@ -136,6 +136,40 @@ describe('metrics scoring evidence', () => {
     expect(loudOnly.reason).not.toContain('unmeasured');
   });
 
+  it('groups efficiency by recorded task type and repo, with unlabeled sessions under unknown', () => {
+    // taskType/repo are stamped per session row by the fleet sync; like
+    // model/strategy the first recorded label wins for the whole session.
+    const r = rollup([
+      { ...base, id: 'j-start', sessionId: 'j', kind: 'session.started', taskType: 'judgment', repo: 'ashlrai/phantom' },
+      { ...base, id: 'j-usage', sessionId: 'j', kind: 'usage', inputTokens: 10_000, outputTokens: 0 },
+      { ...base, id: 'j-merge', sessionId: 'j', kind: 'pr.merged', pr: { ...pr, number: 701 } },
+      { ...base, id: 'b-start', sessionId: 'b', kind: 'session.started', taskType: 'bulk', repo: 'ashlrai/phantom-secrets' },
+      { ...base, id: 'b-usage', sessionId: 'b', kind: 'usage', inputTokens: 20_000, outputTokens: 0 },
+      { ...base, id: 'b-merge', sessionId: 'b', kind: 'pr.merged', pr: { ...pr, repo: 'ashlrai/phantom-secrets', number: 702 } },
+      { ...base, id: 'u-usage', sessionId: 'u', kind: 'usage', inputTokens: 5_000, outputTokens: 0 },
+      { ...base, id: 'u-merge', sessionId: 'u', kind: 'pr.merged', pr: { ...pr, number: 703 } },
+    ]);
+    const byType = new Map(r.byTaskType.map((a) => [a.key, a]));
+    expect([...byType.keys()].sort()).toEqual(['bulk', 'judgment', 'unknown']);
+    expect(byType.get('judgment')!.sessions).toBe(1);
+    expect(byType.get('judgment')!.prsShipped).toBe(1);
+    expect(byType.get('judgment')!.tokens).toBe(10_000);
+    expect(byType.get('bulk')!.tokens).toBe(20_000);
+    // The unlabeled session reports its own cell, never guessed onto a class.
+    expect(byType.get('unknown')!.sessions).toBe(1);
+    expect(byType.get('unknown')!.valuePerMTok).not.toBeNull();
+    const byRepo = new Map(r.byRepo.map((a) => [a.key, a]));
+    expect([...byRepo.keys()].sort()).toEqual(['ashlrai/phantom', 'ashlrai/phantom-secrets', 'unknown']);
+    expect(byRepo.get('ashlrai/phantom')!.prsShipped).toBe(1);
+    expect(byRepo.get('ashlrai/phantom-secrets')!.tokens).toBe(20_000);
+    // A session with no recorded repo is unknown, and a session with no
+    // denominator evidence keeps a null ratio rather than a fabricated zero.
+    const bare = rollup([{ ...base, id: 'bare-merge', kind: 'pr.merged', pr: { ...pr, repo: 'ashlrai/phantom', number: 704, deployedToProduction: true } }]);
+    expect(bare.byRepo[0]!.key).toBe('unknown');
+    expect(bare.byRepo[0]!.valuePerMTok).toBeNull();
+    expect(bare.byTaskType[0]!.key).toBe('unknown');
+  });
+
   it('retains the original upside-weighted scoring formula', () => {
     expect(significance({ repo: 'a/b', number: 1 })).toBe(1.3);
     expect(quality(pr)).toBe(0.75);

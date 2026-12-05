@@ -31,7 +31,7 @@ ${over ? '<code class="cta">phm steward disk --apply</code>' : '<code class="cta
 ${leverage ? `<section><h2>Merge mix · last 24 hours</h2><p>${leverage.improvedShare === null ? 'Share of merges improving the product or fleet: unknown.' : `${fmt(leverage.improvedShare * 100, 1)}% of merges are known to have improved the product or fleet.`}</p>${leverage.total ? `<figure aria-label="Merge mix by class">${leverage.classes.map(c => `<div>${esc(c.name)}: ${fmt((c.share ?? 0) * 100, 1)}% (${c.count}) <div style="background:#7c5cff;height:8px;width:${(c.share ?? 0) * 100}%"></div></div>`).join('')}</figure>` : '<p class="muted">No measured merges.</p>'}<p class="muted">Unknown classifications are included in the total. PR file evidence: ${esc(leverage.sources.pullRequests)}.</p></section>` : ''}
 <section><h2>Value shipped per day</h2>${bars(r.byDay.map((d) => ({ label: d.day, v: d.value })))}</section>
 <section><h2>Quality trend</h2>${bars(r.prs.map((p) => ({ label: `${p.repo}#${p.number}`, v: p.quality })))}</section>
-${board('By agent', r.byAgent)}${board('By strategy', r.byStrategy)}${board('By model', r.byModel)}
+${board('By agent', r.byAgent)}${board('By strategy', r.byStrategy)}${board('By model', r.byModel)}${board('By task type', r.byTaskType)}${board('By repo', r.byRepo)}
 <section><h2>Cost per day</h2>${bars(r.byDay.map((d) => ({ label: d.day, v: d.costUsd })))}</section>
 ${disk ? `<section><h2>Context &amp; disk health</h2><table><tr><th>Root</th><th>Used</th><th>Quota</th><th></th></tr>${disk}</table></section>` : ''}
 <p class="muted">Local only · generated ${esc(generatedAt)} · telemetry never leaves this machine unless you opt in.</p></html>`;

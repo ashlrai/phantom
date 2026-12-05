@@ -48,7 +48,7 @@ export function quality(pr: PrRef, ratings: number[] = [], reverted = false): nu
  * valuePerUsd already follows for missing cost.
  */
 export interface ArmStats { key: string; sessions: number; successes: number; prsShipped: number; value: number; tokens: number; wallMs: number; costUsd: number; valuePerMTok: number | null; valuePerHour: number | null; valuePerUsd: number | null; avgQuality: number | null; openToMergeP50Minutes: number | null }
-export interface Rollup { totals: ArmStats; byAgent: ArmStats[]; byModel: ArmStats[]; byStrategy: ArmStats[]; byDay: { day: string; prs: number; value: number; tokens: number; costUsd: number }[]; prs: { repo: string; number: number; significance: number; quality: number; value: number; agent: string; strategy?: string; openToMergeMinutes?: number }[]; openToMerge: { samples: number; p50Minutes: number | null; p90Minutes: number | null } | null }
+export interface Rollup { totals: ArmStats; byAgent: ArmStats[]; byModel: ArmStats[]; byStrategy: ArmStats[]; byTaskType: ArmStats[]; byRepo: ArmStats[]; byDay: { day: string; prs: number; value: number; tokens: number; costUsd: number }[]; prs: { repo: string; number: number; significance: number; quality: number; value: number; agent: string; strategy?: string; openToMergeMinutes?: number }[]; openToMerge: { samples: number; p50Minutes: number | null; p90Minutes: number | null } | null }
 
 const prKey = (p: PrRef) => `${p.repo.toLowerCase()}#${p.number}`;
 const round1 = (n: number) => Math.round(n * 10) / 10;
@@ -70,8 +70,8 @@ export function rollup(events: TelemetryEvent[]): Rollup {
   // Replayed receipts must not inflate either usage or delivered value.
   events = [...new Map(events.map((event) => [event.id, event])).values()];
   const shipped = new Set<string>();
-  const sess = new Map<string, { agent: string; model?: string; strategy?: string; tokens: number; wallMs: number; usageWallMs: number; endedWallMs: number; cost: number; success: boolean; value: number; prs: number; q: number[]; otm: number[] }>();
-  const s = (e: TelemetryEvent) => { let x = sess.get(e.sessionId); if (!x) { x = { agent: e.agent, model: e.model, strategy: e.strategy, tokens: 0, wallMs: 0, usageWallMs: 0, endedWallMs: 0, cost: 0, success: false, value: 0, prs: 0, q: [], otm: [] }; sess.set(e.sessionId, x); } x.model ??= e.model; x.strategy ??= e.strategy; return x; };
+  const sess = new Map<string, { agent: string; model?: string; strategy?: string; taskType?: string; repo?: string; tokens: number; wallMs: number; usageWallMs: number; endedWallMs: number; cost: number; success: boolean; value: number; prs: number; q: number[]; otm: number[] }>();
+  const s = (e: TelemetryEvent) => { let x = sess.get(e.sessionId); if (!x) { x = { agent: e.agent, model: e.model, strategy: e.strategy, taskType: e.taskType, repo: e.repo, tokens: 0, wallMs: 0, usageWallMs: 0, endedWallMs: 0, cost: 0, success: false, value: 0, prs: 0, q: [], otm: [] }; sess.set(e.sessionId, x); } x.model ??= e.model; x.strategy ??= e.strategy; x.taskType ??= e.taskType; x.repo ??= e.repo; return x; };
   const ratings = new Map<string, number[]>(); const reverted = new Set<string>();
   // pr.opened rows observe a PR's open stamp — earliest recorded wins per
   // repo#number, the same key shipped merges dedupe on.
@@ -129,7 +129,7 @@ export function rollup(events: TelemetryEvent[]): Rollup {
   const empty: ArmStats = { key: 'all', sessions: 0, successes: 0, prsShipped: 0, value: 0, tokens: 0, wallMs: 0, costUsd: 0, valuePerMTok: null, valuePerHour: null, valuePerUsd: null, avgQuality: null, openToMergeP50Minutes: null };
   const p50 = otmAll.length ? percentile(otmAll, 0.5) : null;
   const p90 = otmAll.length ? percentile(otmAll, 0.9) : null;
-  return { totals: group(() => 'all')[0] ?? empty, byAgent: group((v) => v.agent), byModel: group((v) => v.model), byStrategy: group((v) => v.strategy), byDay: [...days.values()].sort((a, b) => a.day.localeCompare(b.day)), prs, openToMerge: otmAll.length ? { samples: otmAll.length, p50Minutes: p50 === null ? null : round1(p50), p90Minutes: p90 === null ? null : round1(p90) } : null };
+  return { totals: group(() => 'all')[0] ?? empty, byAgent: group((v) => v.agent), byModel: group((v) => v.model), byStrategy: group((v) => v.strategy), byTaskType: group((v) => v.taskType), byRepo: group((v) => v.repo), byDay: [...days.values()].sort((a, b) => a.day.localeCompare(b.day)), prs, openToMerge: otmAll.length ? { samples: otmAll.length, p50Minutes: p50 === null ? null : round1(p50), p90Minutes: p90 === null ? null : round1(p90) } : null };
 }
 
 /**
