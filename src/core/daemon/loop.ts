@@ -4893,8 +4893,10 @@ export async function tick(
       // the cloud scheduler's hourly sync writes into pr.merged/pr.reverted
       // rows in metrics/events.jsonl — the community-merge half of the
       // outcome channel the jobs-ledger fold cannot see. The journal's own
-      // recorded agent attribution, merge stamp, diff size and resolved
-      // revert verdict carry over; gh records no model so none is emitted.
+      // recorded agent attribution, declared model label, merge stamp,
+      // diff size and resolved
+      // revert verdict carry over; the model is the declared "Agent
+      // used:" aside, author-declared evidence never a gh-verified claim.
       // First-write-wins dedup; best-effort; launchOffTickJob keeps it
       // single-flight.
       launchOffTickJob('outside-pr-telemetry-sync', async signal => {

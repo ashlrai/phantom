@@ -39,7 +39,12 @@
  * when the convention is silent (see outside-pr-outcomes.ts
  * outsidePrAgentAttribution / declaredOutsidePrAgent) — a well-formed
  * lowercase slug or null, never a model/runtime claim — and `model` is
- * always null because gh records none. `reverted: 'unknown'` marks a
+ * the model label the same declaration recorded in parentheses
+ * ("Agent used: Devin (SWE-2)", "local model (qwen3-coder)"), carried
+ * only when it resolves to one distinct label consistent with the
+ * row's attributed product — a well-formed lowercase label or null,
+ * author-declared evidence, never a gh-verified claim. `reverted:
+ * 'unknown'` marks a
  * verdict the revert ledger could not support, never a guess at 'no'.
  * `createdAt` is the PR's open timestamp (null when gh recorded none)
  * and `reviews` is gh's review evidence — a bounded `latest` reviewer
@@ -114,8 +119,15 @@ export interface OutsidePrOutcomeJournalRow {
    * null (nothing recorded matched). Never a model/runtime claim.
    */
   agent: string | null;
-  /** gh never records which model produced the change — always null. */
-  model: null;
+  /**
+   * The model label the PR body's declared "Agent used:" line recorded
+   * in parentheses, carried only when it resolves to one distinct label
+   * consistent with the row's attributed product — author-declared
+   * evidence in the same bounded lowercase-label alphabet `agent`
+   * uses, never a gh-verified claim; null when undeclared, ambiguous or
+   * inconsistent with the attribution.
+   */
+  model: string | null;
   mergedAt: string;
   /** When the PR opened, or null when gh recorded none — open→merge latency needs both stamps. */
   createdAt: string | null;
@@ -141,7 +153,8 @@ export interface OutsidePrOutcomeJournalRow {
  * close stamp (the evidence clock), `createdAt` the open stamp for
  * open→close latency, `reviews`/`ci`/`diff` the same honest-null
  * evidence triple, `agent` the same recorded attribution and `model`
- * always null. No `reverted`: a PR that never landed cannot be
+ * the same declared-model rule the outcome row carries. No `reverted`:
+ * a PR that never landed cannot be
  * reverted, and gh records no who-or-why on the close.
  */
 export interface OutsidePrClosedJournalRow {
@@ -156,8 +169,8 @@ export interface OutsidePrClosedJournalRow {
   author: string | null;
   /** Agent product recorded evidence attributes; null = unattributed. */
   agent: string | null;
-  /** gh never records which model produced the change — always null. */
-  model: null;
+  /** Declared model label consistent with the attributed product; null otherwise. */
+  model: string | null;
   /** When the PR closed without merging (ISO) — gh's recorded close stamp. */
   closedAt: string;
   /** When the PR opened, or null when gh recorded none. */
@@ -199,7 +212,7 @@ export interface OutsidePrScanJournalRow {
 }
 
 const VERDICTS: ReadonlySet<string> = new Set(['yes', 'no', 'unknown']);
-/** Agent attribution is a lowercase product slug; anything else reads as unattributed, never carried raw. */
+/** Recorded attribution labels — agent slugs and declared model labels — share one bounded lowercase shape; anything else reads as absent, never carried raw. */
 const AGENT_SLUG = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const SOURCE_STATES: ReadonlySet<string> = new Set(['healthy', 'missing', 'degraded']);
 const REPO_STATES: ReadonlySet<string> = new Set(['healthy', 'degraded']);
@@ -278,6 +291,7 @@ function parseOutcomeRow(row: Record<string, unknown>): OutsidePrOutcomeJournalR
   const title = str(row['title']);
   const author = row['author'];
   const agent = row['agent'];
+  const model = row['model'];
   const createdAt = str(row['createdAt']);
   const reviews = row['reviews'] === undefined || row['reviews'] === null ? null : parseReviewEvidenceRow(row['reviews']);
   const ciRaw = row['ci'];
@@ -293,7 +307,7 @@ function parseOutcomeRow(row: Record<string, unknown>): OutsidePrOutcomeJournalR
     title: title ?? '',
     author: typeof author === 'string' ? author : null,
     agent: typeof agent === 'string' && AGENT_SLUG.test(agent) ? agent : null,
-    model: null,
+    model: typeof model === 'string' && AGENT_SLUG.test(model) ? model : null,
     mergedAt,
     createdAt,
     reviews,
@@ -320,6 +334,7 @@ function parseClosedRow(row: Record<string, unknown>): OutsidePrClosedJournalRow
   const title = str(row['title']);
   const author = row['author'];
   const agent = row['agent'];
+  const model = row['model'];
   const createdAt = str(row['createdAt']);
   const reviews = row['reviews'] === undefined || row['reviews'] === null ? null : parseReviewEvidenceRow(row['reviews']);
   const ciRaw = row['ci'];
@@ -335,7 +350,7 @@ function parseClosedRow(row: Record<string, unknown>): OutsidePrClosedJournalRow
     title: title ?? '',
     author: typeof author === 'string' ? author : null,
     agent: typeof agent === 'string' && AGENT_SLUG.test(agent) ? agent : null,
-    model: null,
+    model: typeof model === 'string' && AGENT_SLUG.test(model) ? model : null,
     closedAt,
     createdAt,
     reviews,

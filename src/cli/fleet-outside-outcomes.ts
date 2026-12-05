@@ -14,8 +14,10 @@
  * list` and reads the local revert ledger; it never merges, records or
  * dispatches. Agent is recorded attribution (branch/login convention
  * first, else the body's declared "Agent used:" line, null when
- * nothing recorded matched); model is always null — gh never records
- * which model produced a change.
+ * nothing recorded matched); model is the declared model label that
+ * line recorded in parentheses when it resolves consistently with the
+ * attribution — author-declared evidence, never a gh-verified claim,
+ * and null when undeclared, ambiguous or inconsistent.
  */
 import { listOutsidePrOutcomes, outsidePrAgentFilterSlug, type OutsidePrOutcomesV1 } from '../core/fleet/outside-pr-outcomes.js';
 
@@ -31,7 +33,9 @@ reverted/kept/unknown ('unknown' is missing ledger evidence, never a
 kept merge). The agent rollup is attributed by recorded evidence —
 branch/login convention first, else the body's declared "Agent used:"
 line (nothing recorded matched → unattributed, never guessed); model is
-always null — gh records none.
+the declared model label that line recorded in parentheses when it
+resolves consistently with the row's attribution — author-declared
+evidence, null when undeclared, ambiguous or inconsistent.
 --author keeps only PRs by that gh login (case-insensitive; ghost-author
 rows carry no login and never match), dropping other rows before the
 per-PR evidence reads. --agent keeps only PRs whose recorded attribution
@@ -103,7 +107,7 @@ function renderText(r: OutsidePrOutcomesV1): string {
       }
       if (pr.ci !== null) bits.push(`ci ${pr.ci}`);
       if (pr.diff !== null) bits.push(`+${pr.diff.additions}/-${pr.diff.deletions} in ${pr.diff.changedFiles} files`);
-      lines.push(`  #${pr.number} ${pr.title} — ${pr.author ?? 'unknown author'}${pr.agent !== null ? ` [${pr.agent}]` : ''} — ${bits.join(' — ')}`);
+      lines.push(`  #${pr.number} ${pr.title} — ${pr.author ?? 'unknown author'}${pr.agent !== null ? ` [${pr.agent}${pr.model !== null ? `/${pr.model}` : ''}]` : ''} — ${bits.join(' — ')}`);
     }
   }
   if (r.authors.length > 0) {
@@ -111,7 +115,7 @@ function renderText(r: OutsidePrOutcomesV1): string {
     for (const a of r.authors) lines.push(`  ${a.author ?? 'unknown'}: ${a.prs} merged, ${a.reverted} reverted, ${a.kept} kept, ${a.unknown} unknown.`);
   }
   if (r.agents.length > 0) {
-    lines.push('Agents (recorded attribution — branch/login convention or declared "Agent used:" line; model never recorded):');
+    lines.push('Agents (recorded attribution — branch/login convention or declared "Agent used:" line; model is the declared parenthesized label when consistent, else unknown):');
     for (const a of r.agents) lines.push(`  ${a.agent ?? 'unattributed'}: ${a.prs} merged, ${a.reverted} reverted, ${a.kept} kept, ${a.unknown} unknown.`);
   }
   return lines.join('\n');

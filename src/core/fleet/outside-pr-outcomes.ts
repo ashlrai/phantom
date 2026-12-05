@@ -27,7 +27,16 @@
  * the diff — and anything unmatched stays null, an honest unknown
  * rather than a guess: an unrecognized declaration, several distinct
  * declared products, or no declaration at all all read null. `model`
- * is always null: no gh field records it. Each row also carries
+ * is the model label that same declaration records in parentheses —
+ * "Agent used: Devin (SWE-2)", the template's own "local model (name
+ * it)" example — author-declared evidence carried only when it
+ * resolves to one distinct normalized label AND the body's declared
+ * product set resolves to the same single product the row attributes
+ * (a convention match the body contradicts, several declared products
+ * or several distinct declared models all stay null). It is never a
+ * gh-verified claim — gh records no model field — and it stays null
+ * whenever the declaration is absent, ambiguous or inconsistent with
+ * the attribution. Each row also carries
  * the merge's own timestamps and review evidence — `createdAt` (PR open
  * time, so open→merge latency is computable) and `reviews` (gh's
  * `latestReviews` count plus its computed `reviewDecision`, the same
@@ -39,9 +48,11 @@
  * fields stay light — rollup data is ~10 KB per PR and would swamp the
  * merged-list read); null when gh returned no parseable rollup, an
  * honest unknown distinct from a real empty-rollup 'none'. The same
- * bounded pass asks for `body` only on PRs the branch/login convention
- * left unattributed, so the declared "Agent used:" line can fill the
- * silent bucket without taxing attributed rows. `diff`
+ * bounded pass asks for `body` on every surviving PR, so the declared
+ * "Agent used:" line can attribute the silent bucket AND carry its
+ * declared model label on convention-attributed rows too — a body that
+ * pushes the response past the read cap degrades that PR's evidence to
+ * the same honest nulls a failed read already reports. `diff`
  * carries gh's recorded merge size — `additions`, `deletions` and
  * `changedFiles`, three fields of the same merged-list read so they
  * cost no extra gh calls and are frozen at merge — or null when any of
@@ -104,7 +115,7 @@ const MERGED_PR_FIELDS = 'number,title,author,mergedAt,headRefName,createdAt,lat
 const CLOSED_PR_FIELDS = 'number,title,author,closedAt,headRefName,createdAt,latestReviews,reviewDecision,additions,deletions,changedFiles';
 /** The `gh pr view --json` fields the bounded per-PR evidence read always asks for: the check rollup plus the recorded file paths the area labels derive from. */
 const EVIDENCE_PR_FIELDS = 'statusCheckRollup,files';
-/** The extra `gh pr view --json` field requested only when the declared-agent line is needed. */
+/** The `gh pr view --json` field carrying the PR body — requested on every evidence read so the declared "Agent used:" line can attribute silent rows and carry its declared model label on attributed ones. */
 const BODY_PR_FIELD = 'body';
 /** Bound on file entries one evidence read parses — gh itself caps `files` at 100. */
 const MAX_FILE_ENTRIES = 200;
@@ -217,6 +228,25 @@ export function outsidePrAgentAttribution(head: string, author: string | null): 
  * match is one declaration line's remainder.
  */
 const AGENT_USED_LINE = /agent used[ \t]*:[ \t]*(.*)/gi;
+/** One parenthesized aside inside a declaration line — the model slot by template convention. */
+const PAREN_GROUP = /\(([^)]*)\)/g;
+/** The bounded lowercase-label alphabet the journal's `agent`/`model` fields validate against. */
+const DECLARED_MODEL_LABEL = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+
+/**
+ * Normalize one declared parenthesized aside into a model label, or
+ * null: lowercase, every non-label run collapses to '-', edge
+ * punctuation strips, and the result must fit the journal's bounded
+ * label shape — "(SWE-2 Max)" records 'swe-2-max', "(via API)" records
+ * 'via-api' as declared text, and anything unlabel-shaped stays null.
+ */
+function normalizeDeclaredModelLabel(raw: string): string | null {
+  const label = raw.trim().toLowerCase()
+    .replace(/[^a-z0-9._-]+/g, '-')
+    .replace(/^[._-]+/, '')
+    .replace(/[._-]+$/, '');
+  return DECLARED_MODEL_LABEL.test(label) ? label : null;
+}
 
 /**
  * Curated alias → slug table for the declared "Agent used:" text,
@@ -310,17 +340,42 @@ function declaredAgentSlugs(normalized: string): Set<string> {
  * Pure; never throws.
  */
 export function declaredOutsidePrAgent(body: unknown): string | null {
+  return declaredOutsidePrAttribution(body).agent;
+}
+
+/**
+ * The declared attribution one "Agent used:" body carries: `agent` is
+ * the single distinct product slug (the declaredOutsidePrAgent rule),
+ * `model` the single distinct normalized parenthesized label — but only
+ * when `agent` resolved, since a model label is only interpretable as
+ * "the model the declared product used". Parenthesized asides are the
+ * declaration's model slot by template convention ("Devin (SWE-2)",
+ * "local model (name it)"); each candidate normalizes to the same
+ * bounded lowercase-label alphabet the journal's `agent`/`model` fields
+ * validate against, and zero or several distinct candidates — or a
+ * declaration whose product set stayed ambiguous — read null, an honest
+ * unknown rather than a guess at which model ran. Declared evidence,
+ * never a gh-verified claim. Pure; never throws.
+ */
+export function declaredOutsidePrAttribution(body: unknown): { agent: string | null; model: string | null } {
   try {
-    if (typeof body !== 'string' || body.length === 0) return null;
+    if (typeof body !== 'string' || body.length === 0) return { agent: null, model: null };
     const slugs = new Set<string>();
+    const models = new Set<string>();
     for (const match of body.matchAll(AGENT_USED_LINE)) {
-      for (const slug of declaredAgentSlugs(normalizeDeclaredAgentText(match[1] ?? ''))) {
+      const remainder = match[1] ?? '';
+      for (const slug of declaredAgentSlugs(normalizeDeclaredAgentText(remainder))) {
         slugs.add(slug);
       }
+      for (const group of remainder.matchAll(PAREN_GROUP)) {
+        const label = normalizeDeclaredModelLabel(group[1] ?? '');
+        if (label !== null) models.add(label);
+      }
     }
-    return slugs.size === 1 ? [...slugs][0]! : null;
+    const agent = slugs.size === 1 ? [...slugs][0]! : null;
+    return { agent, model: agent !== null && models.size === 1 ? [...models][0]! : null };
   } catch {
-    return null;
+    return { agent: null, model: null };
   }
 }
 
@@ -409,8 +464,14 @@ export interface OutsidePrOutcomeV1 {
   areas: string[] | null;
   /** Agent product attributed by recorded evidence — branch/login convention first, else the body's declared "Agent used:" product; null = nothing recorded matched. */
   agent: string | null;
-  /** gh never records which model produced a change — always null. */
-  model: null;
+  /**
+   * The model label the body's declared "Agent used:" line recorded in
+   * parentheses, carried only when it resolves to one distinct label
+   * consistent with the row's attributed product — author-declared
+   * evidence, never a gh-verified claim; null when undeclared,
+   * ambiguous or inconsistent.
+   */
+  model: string | null;
   reverted: OutsidePrRevertVerdict;
 }
 
@@ -431,7 +492,10 @@ export interface OutsidePrAuthorOutcomeV1 {
    * agents (fleet data: the operator's own account authors `devin/`,
    * `cursor/` and human branches alike), so a login alone cannot
    * attribute — the per-PR `agent` field and the `agents` rollup carry
-   * the recorded attribution instead.
+   * the recorded attribution instead. `model` stays null the same way:
+   * one login's PRs may declare different models (or none), so a single
+   * label would be a guess — the per-PR `model` field carries the
+   * declared label where recorded.
    */
   agent: null; model: null;
   prs: number;
@@ -456,7 +520,11 @@ export interface OutsidePrAgentOutcomeV1 {
    * matched, an honest unknown rather than a guess.
    */
   agent: string | null;
-  /** gh never records which model produced a change — always null. */
+  /**
+   * Always null on the rollup: one agent's PRs may declare different
+   * models (or none), so a single label would be a guess — the per-PR
+   * `model` field carries the declared label where recorded.
+   */
   model: null;
   prs: number;
   /** Merges carrying a standing revert verdict ('yes'). */
@@ -643,25 +711,29 @@ function parseFileAreas(files: unknown): string[] | null {
 
 /**
  * One bounded `gh pr view` evidence read per surviving outside PR:
- * the check-rollup verdict and recorded file paths always, plus the
- * body's declared "Agent used:" product when `wantDeclaredAgent` is set
- * (the caller sets it only for PRs the branch/login convention left
- * unattributed — a convention match keeps precedence and never pays for
- * the body). `body` stays out of the `pr list` read either way: bodies
- * are unbounded text and would swamp the merged/closed list payload.
- * Null fields on any gh/parse failure; declaredAgent null when no clean
+ * the check-rollup verdict, the recorded file paths the area labels
+ * derive from and the body, whose declared "Agent used:" line supplies
+ * the product attribution (filling only the convention-silent bucket —
+ * a convention match keeps precedence) and, when it resolves to one
+ * product consistent with that attribution, the declared model label.
+ * `body` rides every read: a convention-attributed PR can still declare
+ * its model, and gh offers no cheaper partial-body field. `body` stays
+ * out of the `pr list` read either way: bodies are unbounded text and
+ * would swamp the merged/closed list payload. Null fields on any
+ * gh/parse failure; declared attribution null when no clean
  * single-product declaration was recorded; areas null when no usable
  * file-path evidence arrived.
  */
 async function readPrEvidence(
-  gh: OutsidePrsGhRunner, cwd: string, repo: string, number: number, wantDeclaredAgent: boolean,
-): Promise<{ ci: OutsidePrCiVerdict | null; declaredAgent: string | null; areas: string[] | null }> {
-  const fields = wantDeclaredAgent ? `${EVIDENCE_PR_FIELDS},${BODY_PR_FIELD}` : EVIDENCE_PR_FIELDS;
-  const raw = safeJson(await gh(cwd, ['pr', 'view', String(number), '--repo', repo, '--json', fields]));
-  if (!isRecord(raw)) return { ci: null, declaredAgent: null, areas: null };
+  gh: OutsidePrsGhRunner, cwd: string, repo: string, number: number,
+): Promise<{ ci: OutsidePrCiVerdict | null; declaredAgent: string | null; declaredModel: string | null; areas: string[] | null }> {
+  const raw = safeJson(await gh(cwd, ['pr', 'view', String(number), '--repo', repo, '--json', `${EVIDENCE_PR_FIELDS},${BODY_PR_FIELD}`]));
+  if (!isRecord(raw)) return { ci: null, declaredAgent: null, declaredModel: null, areas: null };
+  const declared = declaredOutsidePrAttribution(raw['body']);
   return {
     ci: parseCheckRollupCi(raw['statusCheckRollup']),
-    declaredAgent: wantDeclaredAgent ? declaredOutsidePrAgent(raw['body']) : null,
+    declaredAgent: declared.agent,
+    declaredModel: declared.model,
     areas: parseFileAreas(raw['files']),
   };
 }
@@ -782,27 +854,33 @@ async function computeOutsidePrOutcomes(opts: ListOutsidePrOutcomesOptions): Pro
   // Bounded per-PR evidence reads: one `gh pr view` per surviving
   // outside merge, capped globally at MAX_CI_READS so a wide window
   // cannot turn the read into a call storm. Each read fetches the CI
-  // rollup, the recorded file paths the area labels derive from and —
-  // only for PRs the branch/login convention left unattributed — the
-  // body, whose declared "Agent used:" line fills the silent bucket (a
-  // convention match keeps precedence and never pays for the body). PRs
-  // past the cap keep ci:null, areas:null and convention-only
+  // rollup, the recorded file paths the area labels derive from and the
+  // body — the declared "Agent used:" line fills the convention-silent
+  // bucket (a convention match keeps precedence) and, when it resolves
+  // to the row's attributed product, carries the declared model label.
+  // PRs past the cap keep ci:null, areas:null and convention-only
   // attribution — the honest unknowns — and a failed read degrades
   // nothing: this evidence is additive, never a reason to mark the repo
   // read unhealthy.
-  const evidenceTargets: Array<{ cwd: string; repo: string; pr: OutsidePrOutcomeV1; wantDeclaredAgent: boolean }> = [];
+  const evidenceTargets: Array<{ cwd: string; repo: string; pr: OutsidePrOutcomeV1 }> = [];
   for (const repoRow of result.repos) {
     const cwd = discovery.repoCwds.get(repoRow.repo);
     if (cwd === undefined) continue;
     for (const pr of repoRow.prs) {
-      evidenceTargets.push({ cwd, repo: repoRow.repo, pr, wantDeclaredAgent: pr.agent === null });
+      evidenceTargets.push({ cwd, repo: repoRow.repo, pr });
     }
   }
   await mapConcurrent(evidenceTargets.slice(0, MAX_CI_READS), 6, async (target) => {
-    const evidence = await readPrEvidence(gh, target.cwd, target.repo, target.pr.number, target.wantDeclaredAgent);
+    const evidence = await readPrEvidence(gh, target.cwd, target.repo, target.pr.number);
     target.pr.ci = evidence.ci;
     target.pr.areas = evidence.areas;
     if (target.pr.agent === null) target.pr.agent = evidence.declaredAgent;
+    // The declared model counts only when the body's declared product
+    // resolves to the row's final attribution — a convention match the
+    // body contradicts, or an ambiguous declaration, keeps model null.
+    if (evidence.declaredAgent !== null && evidence.declaredAgent === target.pr.agent) {
+      target.pr.model = evidence.declaredModel;
+    }
   });
 
   // The agent filter resolves only now: a declared "Agent used:" fill can
@@ -884,8 +962,8 @@ export interface OutsidePrClosureV1 {
   areas: string[] | null;
   /** Agent product attributed by recorded evidence — branch/login convention first, else the body's declared "Agent used:" product; null = nothing recorded matched. */
   agent: string | null;
-  /** gh never records which model produced a change — always null. */
-  model: null;
+  /** Declared model label consistent with the attributed product; null when undeclared, ambiguous or inconsistent — author-declared evidence, never a gh-verified claim. */
+  model: string | null;
 }
 
 export interface OutsidePrClosuresRepoV1 {
@@ -990,23 +1068,27 @@ async function computeOutsidePrClosures(opts: ListOutsidePrClosuresOptions): Pro
 
   // Bounded per-PR evidence reads, the same cap and fields the merged
   // pass applies — a closed PR's head-check verdict at close is the
-  // same rollup read, its files list the same area evidence, and an
-  // unattributed closure's body can carry the same declared "Agent
-  // used:" line. PRs past the cap keep ci:null, areas:null and
-  // convention-only attribution, the honest unknowns.
-  const evidenceTargets: Array<{ cwd: string; repo: string; pr: OutsidePrClosureV1; wantDeclaredAgent: boolean }> = [];
+  // same rollup read, its files list the same area evidence, and the
+  // body carries the same declared "Agent used:" line (attribution fill
+  // plus the consistent declared model label). PRs past the cap keep
+  // ci:null, areas:null and convention-only attribution, the honest
+  // unknowns.
+  const evidenceTargets: Array<{ cwd: string; repo: string; pr: OutsidePrClosureV1 }> = [];
   for (const repoRow of result.repos) {
     const cwd = discovery.repoCwds.get(repoRow.repo);
     if (cwd === undefined) continue;
     for (const pr of repoRow.prs) {
-      evidenceTargets.push({ cwd, repo: repoRow.repo, pr, wantDeclaredAgent: pr.agent === null });
+      evidenceTargets.push({ cwd, repo: repoRow.repo, pr });
     }
   }
   await mapConcurrent(evidenceTargets.slice(0, MAX_CI_READS), 6, async (target) => {
-    const evidence = await readPrEvidence(gh, target.cwd, target.repo, target.pr.number, target.wantDeclaredAgent);
+    const evidence = await readPrEvidence(gh, target.cwd, target.repo, target.pr.number);
     target.pr.ci = evidence.ci;
     target.pr.areas = evidence.areas;
     if (target.pr.agent === null) target.pr.agent = evidence.declaredAgent;
+    if (evidence.declaredAgent !== null && evidence.declaredAgent === target.pr.agent) {
+      target.pr.model = evidence.declaredModel;
+    }
   });
   return result;
 }

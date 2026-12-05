@@ -296,7 +296,7 @@ describe('outsidePrDiffBacklogItems', () => {
     expect(item!.prompt).toContain('devin (1)');
     expect(item!.prompt).toContain('cursor (1)');
     expect(item!.prompt).toContain('unattributed (1)');
-    expect(item!.prompt).toContain('model is never recorded');
+    expect(item!.prompt).toContain('model is the declared "Agent used:" parenthesized label');
     expect(item!.prompt).toContain('outside-pr-outcomes.jsonl');
     expect(item!.prompt).toContain('phm fleet outside-outcomes');
     expect(item!.prompt).toContain('no-change');

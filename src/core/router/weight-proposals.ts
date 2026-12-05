@@ -1706,8 +1706,9 @@ export interface RouterWeightProposalReport {
    * `changes_requested`/`review_required`), check-rollup CI-verdict
    * (`ci_known`/`ci_passed`/`ci_failed`/`ci_pending`/`ci_none`) and
    * diff-size (`diff_known`/`diff_lines_mean`/`diff_files_mean`)
-   * tallies, each with its own honest denominator; model always null
-   * (gh records none). Null unless community_seats_state==='read'; an
+   * tallies, each with its own honest denominator; `model` is the seat's
+   * single declared "Agent used:" model label or null (never a
+   * gh-verified claim). Null unless community_seats_state==='read'; an
    * empty array then means no outside merges or closures were journaled
    * inside the window, a real measurement.
    */

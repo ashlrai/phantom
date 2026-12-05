@@ -1108,7 +1108,7 @@ export function formatFleetEvalReport(report: FleetEvalReport): string {
         const ttc = s.closed === 0 ? ''
           : `, closed-ttc ${s.closed_ttc_known === 0 ? 'unknown' : `${s.closed_ttc_minutes_mean}m mean over ${s.closed_ttc_known}`}`;
         const durability = `durability ${pct(s.durability.rate)} (${s.durability.resolved} resolved)`;
-        lines.push(`  ${s.agent ?? 'unattributed'}: ${s.prs} merged (${s.kept} kept/${s.reverted} reverted/${s.unknown} unknown), ` +
+        lines.push(`  ${s.agent ?? 'unattributed'}${s.model !== null ? `/${s.model}` : ''}: ${s.prs} merged (${s.kept} kept/${s.reverted} reverted/${s.unknown} unknown), ` +
           `${durability}, ${s.closed} closed-unmerged${ttc}, ${s.repos} repos, ttm ${ttm}, reviews ${reviews}, ci ${seatCi}, diff ${diff}`);
       }
     }

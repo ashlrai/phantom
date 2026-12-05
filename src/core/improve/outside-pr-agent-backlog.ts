@@ -56,9 +56,11 @@
  *    the prompt when they are not fully healthy, and a truncated tail
  *    or ignored lines make every count a recorded floor ("at least"),
  *    matching the sibling feeds' lower-bound rule.
- *  - Agent is recorded-attributed, never a model claim. The cell key
- *    is the journaled product slug; prompts say so and never claim a
- *    model — gh records none.
+ *  - Agent is recorded-attributed; the model field is the declared
+ *    "Agent used:" parenthesized label when it resolves consistently —
+ *    author-declared evidence, never a gh-verified claim. The cell key
+ *    is the journaled product slug; prompts say so and quote only that
+ *    declared label.
  *  - Repo spread is evidence, not blame. The per-repo tally shows
  *    whether the reverts concentrate on one repository (where the
  *    sibling per-repo item may already own the cause) or disperse
@@ -413,7 +415,7 @@ function outsidePrAgentPrompt(
     : `Outside contributors' pull requests attributed to agent product '${agent}' keep being merged and then reverted — ${cell.reverted} of the recorded ${cell.merged} outside merges inside the ${windowHours}-hour window carry a standing revert verdict, the self-improvement work this backlog exists for.`;
   const scope = `The reverts themselves are evidence, not the defect — what is in scope is the fleet-side question an agent-level pattern raises: whether this repository's outside-contributor guidance (CONTRIBUTING.md, docs/CONTRIBUTE-WITH-AN-AGENT.md) names the conventions '${agent}'-produced PRs keep violating, whether the recorded attribution in outside-pr-outcomes.ts (branch/login convention, then the body's declared "Agent used:" line) mislabels this product's work, whether the fleet's intake or merge machinery treats this agent's PR shape differently than human or fleet work, and whether the per-repository causes the sibling per-repo backlog items already own explain the pattern instead. Per-repo gate fixes belong to those items — this item owns the cross-repo, agent-attributed signal. Run the affected suite. ` + NO_CHANGE;
   const lines = [lead, '',
-    `An "outside" PR is a merged pull request whose head is not a fleet 'codex-bridge/*' branch and whose author is not the fleet App — community work the fleet's own ledgers never record. Each journaled row is one such merge joined to the standing revert set: 'yes' means a revert of that PR is standing, 'no' means none is, 'unknown' means the revert ledger could not be read when the sync ran. The 'agent' field is recorded attribution — the product whose branch namespace, agent-bot login or declared "Agent used:" line the sync matched (outsidePrAgentAttribution / declaredOutsidePrAgent); rows nothing recorded matched stay unattributed and form no agent cell, and the model is never recorded because gh records none. ${tallyText(cell)}${seenText(cell)}${reposText(cell)}${authorsText(cell)}${reviewText(cell)}${diffText(cell)}${examplesText(cell)}`,
+    `An "outside" PR is a merged pull request whose head is not a fleet 'codex-bridge/*' branch and whose author is not the fleet App — community work the fleet's own ledgers never record. Each journaled row is one such merge joined to the standing revert set: 'yes' means a revert of that PR is standing, 'no' means none is, 'unknown' means the revert ledger could not be read when the sync ran. The 'agent' field is recorded attribution — the product whose branch namespace, agent-bot login or declared "Agent used:" line the sync matched (outsidePrAgentAttribution / declaredOutsidePrAgent); rows nothing recorded matched stay unattributed and form no agent cell, and the model is the declared "Agent used:" parenthesized label when it resolves consistently with that attribution — author-declared evidence, never a gh-verified claim. ${tallyText(cell)}${seenText(cell)}${reposText(cell)}${authorsText(cell)}${reviewText(cell)}${diffText(cell)}${examplesText(cell)}`,
     '', EVIDENCE, '', scope];
   const coverage = coverageText(scan);
   if (coverage.length > 0) lines.push('', ...coverage);

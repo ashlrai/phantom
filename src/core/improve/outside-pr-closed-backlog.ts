@@ -67,8 +67,8 @@
  *    product the sync's recorded evidence matched — branch/login
  *    convention first, else the body's declared "Agent used:" line —
  *    or null for the unattributed bucket;
- *    prompts quote that tally and never claim a model — gh records
- *    none.
+ *    prompts quote that tally and claim only the declared "Agent used:"
+ *    model label — author-declared evidence, never a gh-verified claim.
  *  - Review, CI and size evidence is evidence, not blame. Closures'
  *    journaled createdAt/reviews/ci/diff fields tally usable
  *    open→close latency, gh's recorded review coverage — including
@@ -376,7 +376,7 @@ function authorsText(cell: OutsidePrClosedBacklogCell): string {
 function agentsText(cell: OutsidePrClosedBacklogCell): string {
   if (cell.agents.length === 0) return '';
   const parts = cell.agents.map((a) => `${a.agent ?? 'unattributed'} (${a.closed})`);
-  return ` Closures by attributed agent (the journal's recorded attribution — branch/login convention or the body's declared "Agent used:" line; 'unattributed' means nothing recorded matched, and the model is never recorded): ${parts.join(', ')}.`;
+  return ` Closures by attributed agent (the journal's recorded attribution — branch/login convention or the body's declared "Agent used:" line; 'unattributed' means nothing recorded matched, and the model is the declared "Agent used:" parenthesized label when it resolves consistently, else unknown): ${parts.join(', ')}.`;
 }
 
 /**

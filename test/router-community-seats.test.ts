@@ -170,6 +170,26 @@ describe('foldCommunitySeats', () => {
     ]);
   });
 
+  it('stamps the seat model only when every in-window row declared the same label', () => {
+    const seats = foldCommunitySeats([
+      row('acme/widgets', 1, 'yes', 'devin', daysAgo(2), { model: 'swe-2-max' }),
+      row('acme/widgets', 2, 'no', 'devin', daysAgo(3), { model: 'swe-2-max' }),
+      row('acme/widgets', 3, 'yes', 'cursor', daysAgo(4), { model: 'swe-2-max' }),
+      row('acme/widgets', 4, 'no', 'cursor', daysAgo(5), { model: 'swe-1' }),
+      // The unattributed bucket folds the same way: one declared label
+      // across its rows still resolves to that label.
+      row('acme/widgets', 5, 'no', null, daysAgo(6), { model: 'gpt-5' }),
+    ], [
+      // A closure's declared model counts toward the same seat fold.
+      closedRow('acme/widgets', 9, 'devin', daysAgo(6), { model: 'swe-2-max' }),
+    ], opts);
+    expect(seats.map((s) => [s.agent, s.model, s.prs, s.closed])).toEqual([
+      ['devin', 'swe-2-max', 2, 1],
+      ['cursor', null, 2, 0],
+      [null, 'gpt-5', 1, 0],
+    ]);
+  });
+
   it('tallies journaled open→merge latency and review evidence with honest denominators', () => {
     const seats = foldCommunitySeats([
       // devin #1: opened 2h before merge, two reviewers, APPROVED.
@@ -619,7 +639,7 @@ describe('phm fleet router-weights', () => {
     expect(out).toContain('community seats (outside-pr-outcomes.jsonl');
     expect(out).toContain('devin: prs=2 reverted=1 kept=1 unknown=0 durability=50.0% over 2 resolved closed=1 cttc=45m mean over 1 closures repos=1 ttm=90m mean over 1 merges reviews=1 reviewed/0 unreviewed/1 approved/0 changes-requested/0 review-required over 1 merges ci=1 green/0 red/0 pending/0 no-checks over 1 merges diff=50 lines/4 files mean over 1 merges');
     expect(out).toContain('unattributed: prs=1 reverted=0 kept=0 unknown=1 durability=unknown closed=0 repos=1 ttm=unknown reviews=unknown ci=unknown diff=unknown');
-    expect(out).toContain('model is never recorded');
+    expect(out).toContain('model/<label> is the seat\'s single declared model aside');
   });
 
   it('reports a missing community journal as coverage, never as zero seats', async () => {
