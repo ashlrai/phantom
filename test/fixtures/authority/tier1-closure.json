@@ -837,6 +837,7 @@
     "src/core/comms/work-item-state.ts",
     "src/core/comms/work-result-body.ts",
     "src/core/comms/work-state-mcp.ts",
+    "src/core/comms/work-trace-mcp.ts",
     "src/core/config.ts",
     "src/core/connectors/profile.ts",
     "src/core/context/task-temporal-context.ts",
