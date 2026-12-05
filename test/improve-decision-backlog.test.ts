@@ -153,6 +153,28 @@ describe('foldDecisionEvents', () => {
     expect(cell.retries).toBe(2);
     expect(cell.unknownRetries).toBe(0);
     expect(cell.models.get('cheap-model')).toBe(6);
+    // Confidence folds over answered calls only: the two retried 'yes'
+    // answers recorded 0.8 each; every "unknown" verdict sits at 0.
+    expect(cell.answered).toBe(2);
+    expect(cell.confidenceSum).toBeCloseTo(1.6);
+    expect(cell.confidenceMin).toBe(0.8);
+  });
+
+  it('reports mean and lowest recorded confidence over answered calls', () => {
+    const rows = [
+      ...decisionsFor('cli', 6, 6, [1, 2]),
+      decided('cli', 'yes', 1, { confidence: 0.9, sessionId: 'sess-c-1' }),
+      decided('cli', 'yes', 2, { confidence: 0.4, sessionId: 'sess-c-2' }),
+      decided('cli', 'yes', 1, { confidence: 0.7, sessionId: 'sess-c-3' }),
+      decided('cli', 'yes', 2, { confidence: 0.95, sessionId: 'sess-c-4' }),
+      decided('cli', 'yes', 1, { confidence: 0.6, sessionId: 'sess-c-5' }),
+      decided('cli', 'yes', 2, { confidence: 0.8, sessionId: 'sess-c-6' }),
+    ];
+    const cell = foldDecisionEvents(parse(rows), { nowMs: NOW_MS }).cells[0]!;
+    expect(cell.calls).toBe(12);
+    expect(cell.answered).toBe(6);
+    expect(cell.confidenceSum).toBeCloseTo(4.35);
+    expect(cell.confidenceMin).toBe(0.4);
   });
 
   it('keeps per-use cells independent and buckets unlabeled rows together', () => {
@@ -194,6 +216,7 @@ describe('decisionBacklogItems', () => {
     expect(item.prompt).toContain('7 ending "unknown"');
     expect(item.prompt).toContain('distinct UTC days');
     expect(item.prompt).toContain('no model field');
+    expect(item.prompt).toContain('5 answered call(s) recorded mean confidence 0.8 (lowest 0.8)');
     expect(item.prompt).toContain('empty-jobs.ts');
     expect(item.prompt).toContain('no-change');
     expect(item.prompt).toContain('autoDiscover');
