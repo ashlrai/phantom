@@ -785,6 +785,7 @@
     "src/core/comms/teammate-reply-gap.ts",
     "src/core/comms/telegram-thread-map.ts",
     "src/core/comms/unified-inbox.ts",
+    "src/core/comms/work-board-mcp.ts",
     "src/core/comms/work-board.ts",
     "src/core/comms/work-item-bus-evidence.ts",
     "src/core/comms/work-item-state.ts",
