@@ -2579,6 +2579,32 @@ describe('text output names outcomes in plain words', () => {
       expect(last(lines)).not.toContain('phm=behind');
     } finally { vi.restoreAllMocks(); }
   });
+  it('status names a node whose caps carry no work lane', async () => {
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      const store = new MemoryStore();
+      const nodes = new DriveNodes(store);
+      const deps = { store, phmVersion: () => '9.9.9' };
+      // A bare community join advertises only the phm-<version> build stamp:
+      // caps= keeps the raw advertisement, and the work-lane verdict — the
+      // same one the join reply, `phm nodes` and contributor status give —
+      // rides the line so the stamp never reads as a lane the node serves.
+      executeNodeFleet('join', ['--node', 'pin', '--owner', 'acme', '--caps', 'phm-9.9.9'], nodes);
+      executeNodeFleet('join', ['--node', 'worker', '--owner', 'acme', '--caps', 'codex,phm-9.9.9'], nodes);
+      expect(await cmdNodeFleet('status', ['--owner', 'acme'], deps)).toBe(0);
+      const out = last(lines);
+      const nodeLine = (id: string) => out.split('\n').find(l => l.startsWith(`node ${id} `))!;
+      expect(nodeLine('pin')).toContain('caps=phm-9.9.9 — no work lanes: only jobs with no --requires route here');
+      expect(nodeLine('worker')).toContain('caps=codex,phm-9.9.9');
+      expect(nodeLine('worker')).not.toContain('no work lanes');
+      // list renders the same clause; --json stays the bare scoped view.
+      expect(await cmdNodeFleet('list', ['--owner', 'acme'], deps)).toBe(0);
+      expect(last(lines)).toContain('no work lanes');
+      expect(await cmdNodeFleet('status', ['--owner', 'acme', '--json'], deps)).toBe(0);
+      expect(last(lines)).not.toContain('no work lanes');
+    } finally { vi.restoreAllMocks(); }
+  });
   it('status keeps the self-update owner placeholder for a multi-scope view', async () => {
     const lines: string[] = [];
     vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
