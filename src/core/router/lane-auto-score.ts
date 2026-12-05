@@ -9,7 +9,7 @@ export interface LaneAutoScore {
   usdPerHeldMerge: number | null;
 }
 
-type Observation = Pick<RouterOutcome, 'lane' | 'model' | 'tier' | 'work_class' | 'merged' | 'reverted' | 'ci_first_pass' | 'cost_usd'>;
+type Observation = Pick<RouterOutcome, 'lane' | 'model' | 'tier' | 'work_class' | 'merged' | 'reverted' | 'ci_first_pass' | 'cost_usd' | 'sublane'>;
 type Tally = { resolved: number; held: number; ci: number; passed: number; costs: number; cost: number; costedMerges: number };
 const key = (lane: string, tier: string, workClass: string, model: string) => JSON.stringify([lane, tier, workClass, model]);
 const outcomeLane = (lane: string): string => {
@@ -23,7 +23,11 @@ const outcomeLane = (lane: string): string => {
 export function indexLaneAutoScores(outcomes: readonly Observation[]) {
   const totals = new Map<string, Tally>();
   for (const row of outcomes) {
-    if (!row.lane || !row.model || !row.tier || !row.work_class || (row.merged === null && row.reverted !== true)) continue;
+    // A recorded sublane marks a broker-share pick (the fable orchestrator's
+    // planning resource): dispatchd stamps the lane's configured launch label
+    // as `model`, not the model that ran, so the row is never a catalog-model
+    // sample and must not move that model's held-merge/CI/cost cell.
+    if (!row.lane || !row.model || !row.tier || !row.work_class || row.sublane !== null || (row.merged === null && row.reverted !== true)) continue;
     const id = key(outcomeLane(row.lane), row.tier, row.work_class, row.model);
     const total = totals.get(id) ?? { resolved: 0, held: 0, ci: 0, passed: 0, costs: 0, cost: 0, costedMerges: 0 };
     const held = row.merged === true && row.reverted !== true;
